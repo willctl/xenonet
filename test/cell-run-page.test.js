@@ -240,6 +240,78 @@ test("the diff shows an invisible character as the escape the service wrote, and
   const line = rule(".insp-cell .cell-line");
   assert.match(line, /unicode-bidi:\s*isolate/, "each line is isolated from the ones around it");
   assert.match(line, /overflow:\s*hidden/, "a run of combining marks is clipped to its line");
-  assert.match(line, /height:\s*\d+(\.\d+)?px/, "a line has a fixed height, so the clip is the line");
-  assert.match(line, /width:\s*max-content/, "a long line is not clipped sideways: the block scrolls");
+  assert.match(line, /min-height:\s*\d+(\.\d+)?px/, "a line is at least a row, and the clip is the line's own box");
+  assert.match(line, /white-space:\s*pre-wrap/, "a long line wraps, so nothing to its right is hidden");
+});
+
+const rule = async (selector) => {
+  const { readFileSync } = await import("node:fs");
+  const css = readFileSync(new URL("../src/style.css", import.meta.url), "utf8");
+  const at = css.indexOf(`${selector} {`);
+  assert.ok(at >= 0, `${selector} has a rule`);
+  return css.slice(at, css.indexOf("}", at));
+};
+const diffLines = (doc) => doc.made.filter((e) => e.className?.startsWith("cell-line"));
+
+test("a long line wraps inside its own box, with a hanging indent, instead of hiding what is to the right", async () => {
+  const line = await rule(".insp-cell .cell-line");
+  assert.match(line, /white-space:\s*pre-wrap/, "a line wraps");
+  assert.match(line, /overflow-wrap:\s*anywhere/, "even a word with no break in it");
+  assert.match(line, /min-height:\s*\d+(\.\d+)?px/, "a line is at least a row tall and as tall as its rows");
+  assert.doesNotMatch(line, /(^|[\s;])height:\s*\d/, "no fixed height");
+  assert.doesNotMatch(line, /max-content/, "it is as wide as the block, not as its text");
+  assert.match(line, /overflow:\s*hidden|contain:\s*paint/, "still clipped to its own box");
+  assert.match(line, /padding-left:\s*1ch/);
+  assert.match(line, /text-indent:\s*-1ch/, "a continued row is indented under the first");
+  assert.match(await rule(".insp-cell .cell-diff"), /white-space:\s*pre-wrap/);
+});
+
+test("trailing spaces and tabs of a diff line are marked, and a tab is drawn as one", async () => {
+  const doc = fakeDoc();
+  drawDiff(doc, doc.createElement("div"), [{ path: "a.js", kind: "changed", hidden: false, text: "+a\tb \t  \n+plain\n \n+  \n" }]);
+  const [tabbed, plain, blank, spaces] = diffLines(doc);
+  const marks = (l, cls) => l.children.filter((c) => c.className === cls).map((c) => c.textContent);
+  assert.deepEqual(marks(tabbed, "cell-tab"), ["\t"], "a tab inside the text");
+  assert.deepEqual(marks(tabbed, "cell-trail"), [" \t  "], "the spaces and tabs at the end");
+  assert.equal(tabbed.textContent, "+a\tb \t  ", "and the text is still all of it");
+  assert.deepEqual([marks(plain, "cell-trail"), marks(blank, "cell-trail")], [[], []], "nothing marked where there is no trailing whitespace");
+  assert.deepEqual(marks(spaces, "cell-trail"), ["  "], "a line of only spaces is all trailing");
+  assert.equal(spaces.textContent, "+  ");
+  const css = await rule(".insp-cell .cell-trail");
+  assert.match(css, /background/);
+  assert.match(await rule(".insp-cell .cell-tab"), /background|box-shadow|border/);
+  assert.match(await rule(".insp-cell .cell-diff"), /tab-size:\s*\d/);
+});
+
+test("++ and -- lines are file headers only before the file's first hunk", () => {
+  const doc = fakeDoc();
+  const text = "--- a/x.c\n+++ b/x.c\n@@ -1,2 +1,2 @@\n+++i;\n---j;\n+k\n-l\n";
+  drawDiff(doc, doc.createElement("div"), [{ path: "x.c", kind: "changed", hidden: false, text }]);
+  const got = diffLines(doc).map((l) => [l.textContent.trim(), l.className.replace("cell-line", "").trim()]).filter(([t]) => t);
+  assert.deepEqual(got, [
+    ["--- a/x.c", ""],
+    ["+++ b/x.c", ""],
+    ["@@ -1,2 +1,2 @@", "hunk"],
+    ["+++i;", "add"],
+    ["---j;", "del"],
+    ["+k", "add"],
+    ["-l", "del"],
+  ]);
+});
+
+test("each part of a path is its own isolated element, in the file list and in the diff head", async () => {
+  const path = "src/אב/app.js";
+  const parts = (root) => root.made?.filter((e) => e.className === "path-part") ?? [];
+  const doc = fakeDoc();
+  const root = doc.createElement("div");
+  drawRun(doc, root, { ...run(), changes: { added: [path], changed: [], removed: [] } }, { act: () => {} });
+  const list = doc.made.filter((e) => e.className === "path-part").map((e) => e.textContent);
+  assert.deepEqual(list, ["src", "אב", "app.js"]);
+  const code = doc.made.find((e) => e.tag === "code");
+  assert.equal(code.textContent, path, "the path reads as it is");
+  const d2 = fakeDoc();
+  drawDiff(d2, d2.createElement("div"), [{ path, kind: "added", hidden: false, text: "+x\n" }]);
+  assert.deepEqual(d2.made.filter((e) => e.className === "path-part").map((e) => e.textContent), ["src", "אב", "app.js"]);
+  assert.equal(parts(doc).length, 3);
+  assert.match(await rule(".insp-cell .path-part"), /unicode-bidi:\s*isolate/);
 });
