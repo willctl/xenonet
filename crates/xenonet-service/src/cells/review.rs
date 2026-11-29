@@ -795,13 +795,7 @@ pub fn apply_with(run: &RunFiles, opts: Options, after: &dyn Fn(&Applied) -> Res
         match &d.was {
             Was::Added => applied.wrote.push(d.rel),
             Was::Replaced(bak) | Was::Removed(bak) => {
-                let gone = (|| {
-                    #[cfg(test)]
-                    if hooks::FAIL_CLEANUP.with(std::cell::Cell::get) {
-                        return Err(std::io::Error::other("a fault the test put here"));
-                    }
-                    d.dir.unlink(bak)
-                })();
+                let gone = if fault_cleanup() { Err(std::io::Error::other("a fault the test put here")) } else { d.dir.unlink(bak) };
                 if gone.is_err() {
                     applied.leftover.push(match d.rel.rsplit_once('/') {
                         Some((folder, _)) => format!("{folder}/{bak}"),
@@ -846,14 +840,37 @@ struct Stuck {
     said: String,
 }
 
-/// A failure the tests put at the n-th step.
-fn fault(n: usize) -> std::io::Result<()> {
-    #[cfg(test)]
-    if hooks::FAIL_STEP.with(std::cell::Cell::get) == Some(n) {
-        return Err(std::io::Error::other("a fault the test put here"));
-    }
-    let _ = n;
-    Ok(())
+/// Whether a test has the n-th step fail.
+#[cfg(test)]
+fn fault_at(n: usize) -> bool {
+    hooks::FAIL_STEP.with(std::cell::Cell::get) == Some(n)
+}
+
+/// Whether a test has every restore fail.
+#[cfg(test)]
+fn fault_restore() -> bool {
+    hooks::FAIL_RESTORE.with(std::cell::Cell::get)
+}
+
+/// Whether a test has the removal of the backups fail.
+#[cfg(test)]
+fn fault_cleanup() -> bool {
+    hooks::FAIL_CLEANUP.with(std::cell::Cell::get)
+}
+
+#[cfg(not(test))]
+const fn fault_at(_n: usize) -> bool {
+    false
+}
+
+#[cfg(not(test))]
+const fn fault_restore() -> bool {
+    false
+}
+
+#[cfg(not(test))]
+const fn fault_cleanup() -> bool {
+    false
 }
 
 /// Puts one file in place, keeping what it replaces. An added file goes by a
@@ -862,7 +879,9 @@ fn fault(n: usize) -> std::io::Result<()> {
 /// same folder; a removed file is renamed away, and only the end of the
 /// apply deletes either.
 fn publish(dir: &nofollow::Dir, name: &str, tmp: Option<&str>, change: &Change, n: usize, done: &mut Vec<Done>) -> std::io::Result<()> {
-    fault(n)?;
+    if fault_at(n) {
+        return Err(std::io::Error::other("a fault the test put here"));
+    }
     let rel = escape(&change.rel);
     let keep = |was| Done { rel: rel.clone(), dir: nofollow::Dir::try_clone(dir), name: name.to_owned(), was };
     match (change.kind, tmp) {
@@ -893,18 +912,16 @@ fn publish(dir: &nofollow::Dir, name: &str, tmp: Option<&str>, change: &Change, 
 fn restore(done: &mut Vec<Done>) -> Vec<Stuck> {
     let mut stuck = Vec::new();
     while let Some(d) = done.pop() {
-        let back = (|| {
-            #[cfg(test)]
-            if hooks::FAIL_RESTORE.with(std::cell::Cell::get) {
-                return Err(std::io::Error::other("a fault the test put here"));
-            }
+        let back = if fault_restore() {
+            Err(std::io::Error::other("a fault the test put here"))
+        } else {
             match &d.was {
                 Was::Added => d.dir.unlink(&d.name),
                 Was::Replaced(bak) => d.dir.rename(bak, &d.name),
                 // Not over a file the person made there meanwhile.
                 Was::Removed(bak) => d.dir.rename_new(bak, &d.name),
             }
-        })();
+        };
         if let Err(e) = back {
             let said = match &d.was {
                 Was::Added => format!("{}: could not be taken out again ({e})", d.rel),
@@ -1453,7 +1470,13 @@ mod tests {
         let huge = "x\n".repeat(400_000);
         let f = fx_bytes(
             "hidden",
-            &bytes_of(&[("a.txt", b"text\n".to_vec()), ("b.txt", b"text\n".to_vec()), ("c.txt", b"text\n".to_vec()), ("d.bin", b"\x00one".to_vec()), ("e.txt", b"text\n".to_vec())]),
+            &bytes_of(&[
+                ("a.txt", b"text\n".to_vec()),
+                ("b.txt", b"text\n".to_vec()),
+                ("c.txt", b"text\n".to_vec()),
+                ("d.bin", b"\x00one".to_vec()),
+                ("e.txt", b"text\n".to_vec()),
+            ]),
             &bytes_of(&[
                 ("a.txt", b"\x00\x01 now binary".to_vec()),
                 ("b.txt", huge.as_bytes().to_vec()),

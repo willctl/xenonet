@@ -94,6 +94,7 @@ impl Dir {
     }
 
     /// Another handle on the same folder.
+    #[must_use]
     pub fn try_clone(&self) -> Dir {
         Dir { fd: self.fd.try_clone().expect("a descriptor can be duplicated") }
     }
