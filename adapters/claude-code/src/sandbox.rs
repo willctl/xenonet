@@ -160,8 +160,11 @@ fn allow_read(p: &Plan<'_>) -> Vec<String> {
 /// tools, which the sandbox does not cover.
 pub fn cell_settings(p: &CellSettingsPlan<'_>) -> Value {
     // The run's home holds Claude Code's own config, which it loads outside
-    // the sandbox: a command can't write it. (A command sees the home as an
-    // empty tmpfs, so a write there is lost, but the rule says so.)
+    // the sandbox. A command sees the home as an empty tmpfs (denyRead puts
+    // one over it), and Claude Code 2.1.332 leaves that tmpfs writable
+    // whatever denyWrite says (`/**` too), so a command's write there is lost
+    // with the command: the live test checks the real home stays untouched.
+    // The rule holds the file tools, whose Edit and Write rules are below.
     let mut deny_write = deny_write_for(p.folder, p.git_is_folder);
     deny_write.push(p.home.to_string());
     let mut allow: Vec<Value> = p.domains.iter().map(|d| json!(format!("WebFetch(domain:{d})"))).collect();
@@ -174,7 +177,9 @@ pub fn cell_settings(p: &CellSettingsPlan<'_>) -> Value {
     // The file tools' rules name a folder's contents with `/**`, which the
     // bare name does not: both are given for a folder (or what may be one).
     let folder_like = |path: &str| {
-        path.rsplit('/').next().is_some_and(|last| matches!(last, ".claude" | ".codex" | ".grok" | ".git" | "hooks" | "modules" | "worktrees") || last.starts_with("claude-") || path == p.home)
+        path.rsplit('/')
+            .next()
+            .is_some_and(|last| matches!(last, ".claude" | ".codex" | ".grok" | ".git" | "hooks" | "modules" | "worktrees") || last.starts_with("claude-") || path == p.home)
     };
     for tool in ["Edit", "Write"] {
         for path in &deny_write {
