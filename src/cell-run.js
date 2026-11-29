@@ -10,7 +10,8 @@
 //
 // `drawRun` draws into `root` again each time something changes, from `run`
 // (the map's node: state, last, denied, changes) and `view`, which the caller
-// keeps between draws: { diffOpen, files, error, said, confirming, busy }.
+// keeps between draws: { diffOpen, files, error, said, confirming, busy }
+// (`busy` while a request is in flight: nothing that changes anything can be pressed).
 // `act(what, view)` does what a button asks: "diff", "apply", "apply-rest",
 // "apply-hidden", "discard"; Apply and Discard ask for a second press first,
 // and a text file that is binary or too large now (its change can't be shown
@@ -111,6 +112,8 @@ export function drawRun(doc, root, run, { view = {}, act = () => {} } = {}) {
     view.confirming = what;
     redraw();
   };
+  // While a request is in flight (`view.busy`) the buttons that change anything can't be pressed again.
+  const busy = !!view.busy;
   const box = el(doc, "div", "cell-run");
   const state = el(doc, "div", "cell-state");
   state.append(el(doc, "span", `activity ${run.state === "running" ? "active" : "idle"}`, STATE_WORDS[run.state] ?? run.state ?? ""));
@@ -158,26 +161,26 @@ export function drawRun(doc, root, run, { view = {}, act = () => {} } = {}) {
   }
   if (done) {
     if (view.confirming === "apply") {
-      const go = button(doc, "Write it into your folder", "apply-confirm", { yours: true, primary: true, title: "All or nothing: a file you changed since, a link on the way or a config path stops it" });
+      const go = button(doc, "Write it into your folder", "apply-confirm", { yours: true, primary: true, disabled: busy, title: "All or nothing: a file you changed since, a link on the way or a config path stops it" });
       go.addEventListener("click", press("apply"));
-      const no = button(doc, "Cancel", "cancel");
+      const no = button(doc, "Cancel", "cancel", { disabled: busy });
       no.addEventListener("click", ask(null));
       acts.append(go, no);
     } else {
-      const a = button(doc, "Apply…", "apply", { yours: true, title: "Look at the diff first: this writes the change into your project folder" });
+      const a = button(doc, "Apply…", "apply", { yours: true, disabled: busy, title: "Look at the diff first: this writes the change into your project folder" });
       a.addEventListener("click", ask("apply"));
       acts.append(a);
     }
   }
   if (run.state !== "running") {
     if (view.confirming === "discard") {
-      const go = button(doc, "Remove it for good", "discard-confirm", { yours: true, primary: true });
+      const go = button(doc, "Remove it for good", "discard-confirm", { yours: true, primary: true, disabled: busy });
       go.addEventListener("click", press("discard"));
-      const no = button(doc, "Cancel", "cancel");
+      const no = button(doc, "Cancel", "cancel", { disabled: busy });
       no.addEventListener("click", ask(null));
       acts.append(go, no);
     } else {
-      const x = button(doc, "Discard…", "discard", { yours: true, title: "Removes the run's record and its result folder; your project is untouched" });
+      const x = button(doc, "Discard…", "discard", { yours: true, disabled: busy, title: "Removes the run's record and its result folder; your project is untouched" });
       x.addEventListener("click", ask("discard"));
       acts.append(x);
     }
@@ -189,13 +192,13 @@ export function drawRun(doc, root, run, { view = {}, act = () => {} } = {}) {
     // Files whose change the diff can't show wait for a second, separate yes that names them.
     if (!view.said.done && view.said.hidden?.length) {
       const names = view.said.hidden.join(", ");
-      const more = button(doc, `Write ${view.said.hidden.length === 1 ? "this file" : `these ${view.said.hidden.length} files`} too`, "apply-hidden", { yours: true, title: `Writes what the diff can't show: ${names}` });
+      const more = button(doc, `Write ${view.said.hidden.length === 1 ? "this file" : `these ${view.said.hidden.length} files`} too`, "apply-hidden", { yours: true, disabled: busy, title: `Writes what the diff can't show: ${names}` });
       more.addEventListener("click", press("apply-hidden"));
       box.append(more);
     }
     // Only config was in the way: the rest can go in, and the config stays in the result folder.
     if (!view.said.done && view.said.refused?.length && view.said.refused.every((r) => r.held)) {
-      const rest = button(doc, "Apply the rest", "apply-rest", { yours: true, title: "Writes everything but the config paths, which stay in the result folder" });
+      const rest = button(doc, "Apply the rest", "apply-rest", { yours: true, disabled: busy, title: "Writes everything but the config paths, which stay in the result folder" });
       rest.addEventListener("click", press("apply-rest"));
       box.append(rest);
     }
