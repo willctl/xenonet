@@ -42,6 +42,9 @@ pub struct FileDiff {
     pub kind: Kind,
     pub binary: bool,
     pub bytes: u64,
+    /// A text file whose change the diff can't show: it is binary or too
+    /// large now (or past the diff's cap), so its text isn't there to read.
+    pub hidden: bool,
     /// A unified diff for a text file, whole for an added or removed one;
     /// "binary, N bytes" for any other. Escaped, never raw.
     pub text: String,
@@ -377,69 +380,134 @@ fn check_one(root: &nofollow::Dir, protected: &[nofollow::Ident], c: &Change) ->
     }
 }
 
+/// The most text a whole diff holds; after it the rest of the files are
+/// listed by name, kind and size only.
+const DIFF_MAX: usize = 8 * 1024 * 1024;
+
 /// The run's change as a diff: every file added, changed and removed.
 pub fn diff(run: &RunFiles) -> Result<Vec<FileDiff>, String> {
+    diff_capped(run, DIFF_MAX)
+}
+
+/// [`diff`] with its own cap on the text of the whole diff.
+fn diff_capped(run: &RunFiles, cap: usize) -> Result<Vec<FileDiff>, String> {
     let changes = changes_of(run)?;
     // The old text comes from the person's folder, and only while it is still
     // what was staged: the manifest holds hashes, not text.
     let root = project_dir(run).ok();
-    let old = |c: &Change| -> Result<Vec<u8>, String> {
-        let Some(root) = &root else { return Err("your folder isn't the one this run was staged from any more".into()) };
-        let w = c.was.as_ref().ok_or("it was not staged")?;
-        let comps: Vec<&str> = c.rel.split('/').collect();
-        let (name, parents) = comps.split_last().ok_or("no name")?;
-        let dir = root.walk(parents, &[], false, &[]).map_err(|e| e.why)?;
-        if let Some(why) = host_differs(&dir, name, w) {
-            return Err(why);
-        }
-        let mut file = dir.open_file(name).map_err(|e| e.to_string())?;
-        let mut bytes = Vec::new();
-        std::io::Read::read_to_end(&mut std::io::Read::take(&mut file, SHOW_MAX + 1), &mut bytes).map_err(|e| e.to_string())?;
-        Ok(bytes)
-    };
     let mut out = Vec::new();
+    let mut total = 0usize;
     for c in &changes {
-        let path = escape(&c.rel);
-        let mut file = FileDiff { path: path.clone(), kind: c.kind, binary: false, bytes: 0, text: String::new() };
-        let new = match &c.from {
-            Some(p) => {
-                let mut f = std::fs::File::open(p).map_err(|e| format!("{path} couldn't be read: {e}"))?;
-                file.bytes = f.metadata().map_or(0, |m| m.len());
-                let mut b = Vec::new();
-                std::io::Read::read_to_end(&mut std::io::Read::take(&mut f, SHOW_MAX + 1), &mut b).map_err(|e| e.to_string())?;
-                Some(b)
-            }
-            None => None,
-        };
-        let (old_bytes, old_why) = match c.kind {
-            Kind::Added => (Some(Vec::new()), None),
-            _ => match old(c) {
-                Ok(b) => (Some(b), None),
-                Err(why) => (None, Some(why)),
-            },
-        };
-        if c.kind == Kind::Removed {
-            file.bytes = c.was.as_ref().map_or(0, |w| w.size);
-        }
-        let binary = |b: &[u8]| b.iter().take(8000).any(|x| *x == 0) || std::str::from_utf8(b).is_err();
-        // A file is too large when either side is: the old text is read only up to the most a diff shows.
-        let shown_bytes = file.bytes.max(c.was.as_ref().map_or(0, |w| w.size));
-        let too_big = shown_bytes > SHOW_MAX;
-        file.text = match (&old_bytes, &new) {
-            _ if too_big => {
-                file.bytes = shown_bytes;
-                format!("too large to show here ({shown_bytes} bytes)")
-            }
-            (None, _) => format!("can't be compared: {path} {}", old_why.unwrap_or_default()),
-            (Some(o), n) if binary(o) || n.as_deref().is_some_and(binary) => {
-                file.binary = true;
-                format!("binary, {} bytes", file.bytes)
-            }
-            (Some(o), n) => unified(&path, c.kind, &String::from_utf8_lossy(o), &String::from_utf8_lossy(n.as_deref().unwrap_or_default())),
-        };
+        let file = if total >= cap { unshown(c, cap) } else { file_diff(c, root.as_ref())? };
+        total = total.saturating_add(file.text.len()).saturating_add(file.path.len());
         out.push(file);
     }
     Ok(out)
+}
+
+/// A file past the diff's cap: its name, kind and size, and no text. A
+/// changed one is hidden, since nothing was read to say what it was.
+fn unshown(c: &Change, cap: usize) -> FileDiff {
+    let bytes = match (&c.from, &c.was) {
+        (Some(p), _) => std::fs::metadata(p).map_or(0, |m| m.len()),
+        (None, Some(w)) => w.size,
+        (None, None) => 0,
+    };
+    FileDiff {
+        path: escape(&c.rel),
+        kind: c.kind,
+        binary: false,
+        bytes,
+        hidden: c.kind == Kind::Changed,
+        text: format!("not shown: the diff already holds {cap} bytes of text. The file is in the result folder."),
+    }
+}
+
+/// Text with a NUL in its first 8 KiB is binary.
+fn is_binary(b: &[u8]) -> bool {
+    b.iter().take(8 * 1024).any(|x| *x == 0)
+}
+
+/// Bytes as text to show: what is not UTF-8 is written `\xNN`, so no byte is
+/// dropped or shown as another.
+fn lossy_escaped(mut b: &[u8]) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::with_capacity(b.len());
+    while !b.is_empty() {
+        match std::str::from_utf8(b) {
+            Ok(text) => {
+                out.push_str(text);
+                break;
+            }
+            Err(e) => {
+                let (good, rest) = b.split_at(e.valid_up_to());
+                out.push_str(std::str::from_utf8(good).unwrap_or_default());
+                let bad = e.error_len().unwrap_or(rest.len()).min(rest.len());
+                for byte in &rest[..bad] {
+                    let _ = write!(out, "\\x{byte:02x}");
+                }
+                b = &rest[bad..];
+            }
+        }
+    }
+    out
+}
+
+/// One change as the diff shows it. `root` is the project folder, when it is
+/// still the one the run was staged from.
+fn file_diff(c: &Change, root: Option<&nofollow::Dir>) -> Result<FileDiff, String> {
+    let path = escape(&c.rel);
+    let mut file = FileDiff { path: path.clone(), kind: c.kind, binary: false, bytes: 0, hidden: false, text: String::new() };
+    let read_capped = |f: &mut std::fs::File| -> Result<Vec<u8>, String> {
+        let mut b = Vec::new();
+        std::io::Read::read_to_end(&mut std::io::Read::take(f, SHOW_MAX + 1), &mut b).map_err(|e| e.to_string())?;
+        Ok(b)
+    };
+    let new = match &c.from {
+        Some(p) => {
+            let mut f = std::fs::File::open(p).map_err(|e| format!("{path} couldn't be read: {e}"))?;
+            file.bytes = f.metadata().map_or(0, |m| m.len());
+            Some(read_capped(&mut f)?)
+        }
+        None => None,
+    };
+    let old: Result<Vec<u8>, String> = match (c.kind, &c.was) {
+        (Kind::Added, _) => Ok(Vec::new()),
+        (_, None) => Err("it was not staged".into()),
+        (_, Some(w)) => (|| {
+            let root = root.ok_or("your folder isn't the one this run was staged from any more")?;
+            let comps: Vec<&str> = c.rel.split('/').collect();
+            let (name, parents) = comps.split_last().ok_or("no name")?;
+            let dir = root.walk(parents, &[], false, &[]).map_err(|e| e.why)?;
+            if let Some(why) = host_differs(&dir, name, w) {
+                return Err(why);
+            }
+            let mut f = dir.open_file(name).map_err(|e| e.to_string())?;
+            read_capped(&mut f)
+        })(),
+    };
+    if c.kind == Kind::Removed {
+        file.bytes = c.was.as_ref().map_or(0, |w| w.size);
+    }
+    // A file is too large when either side is: the old text is read only up to the most a diff shows.
+    let shown_bytes = file.bytes.max(c.was.as_ref().map_or(0, |w| w.size));
+    let too_big = shown_bytes > SHOW_MAX;
+    let new_binary = new.as_deref().is_some_and(is_binary);
+    // A text file that is binary or too large now has a change the diff can't show.
+    file.hidden = c.kind == Kind::Changed && old.as_ref().is_ok_and(|o| !is_binary(o)) && (new_binary || too_big);
+    file.text = match (&old, &new) {
+        _ if too_big => {
+            file.bytes = shown_bytes;
+            format!("too large to show here ({shown_bytes} bytes)")
+        }
+        (Err(why), _) => format!("can't be compared: {path} {why}"),
+        (Ok(o), _) if is_binary(o) || new_binary => {
+            file.binary = true;
+            format!("binary, {} bytes", file.bytes)
+        }
+        (Ok(o), n) => unified(&path, c.kind, &lossy_escaped(o), &lossy_escaped(n.as_deref().unwrap_or_default())),
+    };
+    Ok(file)
 }
 
 /// The most of one file a diff reads and shows.
@@ -1144,6 +1212,58 @@ mod tests {
         let d = diff(&run(&f)).expect("a diff");
         assert!(d[0].text.starts_with("too large to show here"), "{}", d[0].text);
         assert!(d[0].bytes > 512 * 1024, "the size shown is the larger one: {}", d[0].bytes);
+    }
+
+    #[test]
+    fn text_that_is_not_utf8_is_shown_with_its_bad_bytes_escaped_and_only_a_nul_makes_it_binary() {
+        let f = fx_bytes(
+            "latin1",
+            &bytes_of(&[("notes.txt", b"caf\xe9\nsame\n".to_vec()), ("data.bin", b"\x00old".to_vec())]),
+            &bytes_of(&[("notes.txt", b"caf\xe9!\nsame\n\xff\xfe".to_vec()), ("data.bin", b"\x00new".to_vec())]),
+        );
+        let d = diff(&run(&f)).expect("a diff");
+        let of = |p: &str| d.iter().find(|x| x.path == p).unwrap_or_else(|| panic!("{p} not in {d:?}"));
+        let notes = of("notes.txt");
+        assert!(!notes.binary && notes.text.contains("-caf\\xe9\n") && notes.text.contains("+caf\\xe9!\n") && notes.text.contains("\\xff\\xfe"), "{}", notes.text);
+        assert!(of("data.bin").binary, "a NUL in the first 8 KiB is binary");
+    }
+
+    #[test]
+    fn a_text_file_that_became_binary_or_too_large_is_flagged_hidden_in_the_diff() {
+        let huge = "x\n".repeat(400_000);
+        let f = fx_bytes(
+            "hidden",
+            &bytes_of(&[("a.txt", b"text\n".to_vec()), ("b.txt", b"text\n".to_vec()), ("c.txt", b"text\n".to_vec()), ("d.bin", b"\x00one".to_vec()), ("e.txt", b"text\n".to_vec())]),
+            &bytes_of(&[
+                ("a.txt", b"\x00\x01 now binary".to_vec()),
+                ("b.txt", huge.as_bytes().to_vec()),
+                ("c.txt", b"text, changed\n".to_vec()),
+                ("d.bin", b"\x00two".to_vec()),
+                ("e.txt", b"text\n".to_vec()),
+                ("new.bin", b"\x00fresh".to_vec()),
+            ]),
+        );
+        let d = diff(&run(&f)).expect("a diff");
+        let hidden: Vec<&str> = d.iter().filter(|x| x.hidden).map(|x| x.path.as_str()).collect();
+        assert_eq!(hidden, ["a.txt", "b.txt"], "{d:?}");
+    }
+
+    #[test]
+    fn the_whole_diff_has_a_cap_and_the_rest_is_listed_by_name_kind_and_size() {
+        let files: Vec<(String, Vec<u8>)> = (0..50).map(|i| (format!("new/{i:02}.txt"), format!("{}\n", "line ".repeat(20)).into_bytes())).collect();
+        let f = fx_bytes("cap", &bytes_of(&[("a.txt", b"a".to_vec())]), &[files, vec![("a.txt".to_owned(), b"a".to_vec())]].concat());
+        let all = diff_capped(&run(&f), usize::MAX).expect("all");
+        let capped = diff_capped(&run(&f), 3000).expect("capped");
+        assert_eq!(capped.len(), 50, "every file is still listed");
+        let shown = capped.iter().filter(|x| x.text.contains("+line")).count();
+        assert!(shown > 0 && shown < 50, "{shown} shown");
+        let total: usize = capped.iter().filter(|x| x.text.contains("+line")).map(|x| x.text.len()).sum();
+        assert!(total < 3000 + 500, "the text is capped: {total}");
+        let last = &capped[49];
+        assert_eq!((last.path.as_str(), last.kind, last.bytes), ("new/49.txt", Kind::Added, 101), "{last:?}");
+        assert!(last.text.starts_with("not shown") && !last.text.contains("+line"), "{}", last.text);
+        assert!(all.iter().all(|x| x.text.contains("+line")), "without the cap all are shown");
+        assert!(diff(&run(&f)).expect("default").iter().all(|x| x.text.contains("+line")), "the default cap is 8 MiB");
     }
 
     #[test]
