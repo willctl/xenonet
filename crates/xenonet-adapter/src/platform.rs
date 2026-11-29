@@ -502,7 +502,11 @@ mod tests {
     fn sibling_roots_are_folders_that_hold_what_the_app_keeps() {
         // Built with the platform's own join, since that is what the code under test uses.
         let at = |a: &str, b: &str| xenonet_os::paths::join(&xenonet_os::paths::join("/h", a), b);
-        let mut look = Home(vec![Box::leak(at(".claude-work", "projects").into_boxed_str()), Box::leak(at(".claude", "projects").into_boxed_str()), Box::leak(at(".claude.json", "").into_boxed_str())]);
+        let mut look = Home(vec![
+            Box::leak(at(".claude-work", "projects").into_boxed_str()),
+            Box::leak(at(".claude", "projects").into_boxed_str()),
+            Box::leak(at(".claude.json", "").into_boxed_str()),
+        ]);
         assert_eq!(sibling_roots("/h", ".claude", &["projects", ".credentials.json"], &mut look), [at(".claude-work", "")]);
     }
 
