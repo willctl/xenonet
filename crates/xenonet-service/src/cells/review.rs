@@ -666,6 +666,7 @@ mod hooks {
         pub static FAIL_RESTORE: Cell<bool> = const { Cell::new(false) };
         pub static FAIL_CLEANUP: Cell<bool> = const { Cell::new(false) };
         pub static BEFORE_PUBLISH: RefCell<Option<Box<dyn Fn()>>> = const { RefCell::new(None) };
+        pub static BEFORE_TMP: RefCell<Option<Box<dyn Fn()>>> = const { RefCell::new(None) };
     }
 }
 
@@ -770,7 +771,7 @@ fn interrupted_note(dir: &Path, id: &str) -> Option<String> {
             let at = |k: &str| st[k].as_str().unwrap_or("?");
             let folder = if at("folder").is_empty() { String::new() } else { format!("{}/", at("folder")) };
             let backup = st["backup"].as_str().map_or(String::new(), |b| format!(", original kept as {folder}{b}"));
-            format!("{folder}{} ({}{backup}, temporary copy {folder}{})", at("name"), at("kind"), at("tmp"))
+            format!("{folder}{} ({}{backup}, temporary copy {folder}{} if it is there)", at("name"), at("kind"), at("tmp"))
         })
         .collect();
     let files = if list.is_empty() { "the journal can't be read, so which files is not known".to_owned() } else { list.join("; ") };
@@ -822,21 +823,6 @@ fn new_mode(host: Option<u32>, exec: bool) -> u32 {
         None if exec => 0o755,
         None => 0o644,
     }
-}
-
-/// A new file in `dir` under a name `name` makes up, tried again with
-/// another name when one is taken: the name and the file, which this call
-/// made, so it is the only thing it may remove.
-fn create_tmp(dir: &nofollow::Dir, mode: u32, name: &mut dyn FnMut() -> String) -> std::io::Result<(String, std::fs::File)> {
-    for _ in 0..8 {
-        let tmp = name();
-        match dir.create_new(&tmp, mode) {
-            Ok(file) => return Ok((tmp, file)),
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
-            Err(e) => return Err(e),
-        }
-    }
-    Err(std::io::Error::other("no free name for a temporary file"))
 }
 
 /// Applies the run's change to the project folder, only when it is the one
@@ -925,6 +911,25 @@ pub fn apply_with(run: &RunFiles, opts: Options, after: &dyn Fn(&Applied) -> Res
         /// The name the original is kept under, for a replaced or a removed file.
         bak: Option<String>,
     }
+    // The temporary and backup names are chosen first and the journal, which lists them, is
+    // written before anything is made in the person's folder: an apply that is cut short at any
+    // point leaves a journal naming every file it may have left.
+    let names: Vec<(Option<String>, Option<String>)> =
+        todo.iter().map(|c| (c.from.as_ref().map(|_| nofollow::random_name(".xenonet-apply-")), (c.kind != Kind::Added).then(|| nofollow::random_name(".xenonet-apply-bak-")))).collect();
+    let steps: Vec<Value> = todo
+        .iter()
+        .zip(&names)
+        .map(|(c, (tmp, bak))| {
+            let (folder, name) = escape(&c.rel).rsplit_once('/').map_or((String::new(), escape(&c.rel)), |(f, n)| (f.to_owned(), n.to_owned()));
+            serde_json::json!({ "kind": c.kind, "folder": folder, "name": name, "tmp": tmp, "backup": bak })
+        })
+        .collect();
+    if let Err(e) = write_journal(&run.dir, &steps) {
+        return Err(format!("the apply's journal couldn't be written ({e}), so nothing was changed"));
+    }
+    let end_journal = || {
+        let _ = std::fs::remove_file(run.dir.join(JOURNAL));
+    };
     let mut staged: Vec<Staged<'_>> = Vec::new();
     // The folders this apply made, each as its parent and name, to be taken out again if it fails.
     let mut made: Vec<(nofollow::Dir, String)> = Vec::new();
@@ -939,23 +944,28 @@ pub fn apply_with(run: &RunFiles, opts: Options, after: &dyn Fn(&Applied) -> Res
             let _ = parent.rmdir(name);
         }
     };
+    // A failure before anything is put in place: nothing is left for a journal to name.
+    let abort = |staged: &[Staged<'_>], made: &[(nofollow::Dir, String)]| {
+        clean(staged, made);
+        end_journal();
+    };
     let comps = |c: &Change| -> (String, Vec<String>) {
         let mut parts: Vec<String> = c.rel.split('/').map(str::to_owned).collect();
         let name = parts.pop().unwrap_or_default();
         (name, parts)
     };
-    for c in &todo {
+    for (c, (tmp, bak)) in todo.iter().zip(names) {
         let (name, parents) = comps(c);
         let parents: Vec<&str> = parents.iter().map(String::as_str).collect();
         let (dir, new_dirs) = match root.walk_made(&parents, &protected, c.kind == Kind::Added, &config_guard()) {
             Ok(x) => x,
             Err(e) => {
-                clean(&staged, &made);
+                abort(&staged, &made);
                 return Err(format!("{} could not be reached, so nothing was written: {}", escape(&c.rel), e.why));
             }
         };
         made.extend(new_dirs);
-        let mut s = Staged { change: c, dir, name, tmp: None, bak: (c.kind != Kind::Added).then(|| nofollow::random_name(".xenonet-apply-bak-")) };
+        let mut s = Staged { change: c, dir, name, tmp: None, bak };
         if let Some(from) = &c.from {
             let wrote = (|| -> std::io::Result<()> {
                 use std::io::Write as _;
@@ -964,8 +974,16 @@ pub fn apply_with(run: &RunFiles, opts: Options, after: &dyn Fn(&Applied) -> Res
                 if !src.metadata()?.is_file() {
                     return Err(std::io::Error::other("the result's file is not a plain file"));
                 }
-                // The name is set only once the file is made, so the undo removes only what this call made.
-                let (tmp, mut out) = create_tmp(&s.dir, 0o600, &mut || nofollow::random_name(".xenonet-apply-"))?;
+                #[cfg(test)]
+                hooks::BEFORE_TMP.with(|h| {
+                    if let Some(f) = h.borrow().as_ref() {
+                        f();
+                    }
+                });
+                // `create_new` never takes a name that is there; the name is set only once the file
+                // is made, so the undo removes only what this call made.
+                let tmp = tmp.ok_or_else(|| std::io::Error::other("no temporary name"))?;
+                let mut out = s.dir.create_new(&tmp, 0o600)?;
                 s.tmp = Some(tmp);
                 std::io::copy(&mut src, &mut out)?;
                 let host = if c.kind == Kind::Changed { s.dir.stat(&s.name)?.map(|st| st.mode) } else { None };
@@ -975,7 +993,7 @@ pub fn apply_with(run: &RunFiles, opts: Options, after: &dyn Fn(&Applied) -> Res
             })();
             if let Err(e) = wrote {
                 staged.push(s);
-                clean(&staged, &made);
+                abort(&staged, &made);
                 return Err(format!("{} could not be written, so nothing was changed: {e}", escape(&c.rel)));
             }
         }
@@ -984,25 +1002,10 @@ pub fn apply_with(run: &RunFiles, opts: Options, after: &dyn Fn(&Applied) -> Res
     // The last look before the first replacement.
     for s in &staged {
         if let Some(why) = s.change.was.as_ref().and_then(|w| host_differs(&s.dir, &s.name, w)) {
-            clean(&staged, &made);
+            abort(&staged, &made);
             return Err(format!("{} {why}, so nothing was changed", escape(&s.change.rel)));
         }
     }
-    // The journal says what is about to happen, so an apply that is cut short can be told.
-    let steps: Vec<Value> = staged
-        .iter()
-        .map(|s| {
-            let folder = escape(&s.change.rel).rsplit_once('/').map_or(String::new(), |(f, _)| f.to_owned());
-            serde_json::json!({ "kind": s.change.kind, "folder": folder, "name": escape(&s.name), "tmp": s.tmp, "backup": s.bak })
-        })
-        .collect();
-    if let Err(e) = write_journal(&run.dir, &steps) {
-        clean(&staged, &made);
-        return Err(format!("the apply's journal couldn't be written ({e}), so nothing was changed"));
-    }
-    let end_journal = || {
-        let _ = std::fs::remove_file(run.dir.join(JOURNAL));
-    };
     #[cfg(test)]
     hooks::BEFORE_PUBLISH.with(|h| {
         if let Some(f) = h.borrow().as_ref() {
@@ -2022,6 +2025,34 @@ mod tests {
     }
 
     #[test]
+    fn the_journal_names_every_temp_file_before_the_first_one_is_made() {
+        let _reset = Reset;
+        let f = fx("journal-first", &[("a.txt", "a"), ("b.txt", "b"), ("c.txt", "c")], &[("a.txt", "A"), ("b.txt", "B"), ("c.txt", "C"), ("new/d.txt", "d")]);
+        let journal = f.runs.join(&f.id).join("apply.json");
+        // The process dies as the third temp file is about to be made, two being in the folder.
+        let (at, calls) = (journal.clone(), std::rc::Rc::new(std::cell::RefCell::new(Vec::new())));
+        let log = calls.clone();
+        hooks::BEFORE_TMP.with(|c| {
+            *c.borrow_mut() = Some(Box::new(move || {
+                log.borrow_mut().push(at.exists());
+                assert!(log.borrow().len() < 3, "the process ended here");
+            }))
+        });
+        let died = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| apply(&run(&f), false)));
+        assert!(died.is_err(), "it died");
+        assert_eq!(*calls.borrow(), [true, true, true], "the journal was there before each temp file was made");
+        let text = read(&journal);
+        let temps: Vec<String> = listing(&f.project).into_iter().filter(|n| n.rsplit('/').next().is_some_and(|b| b.starts_with(".xenonet-apply-") && !b.starts_with(".xenonet-apply-bak-"))).collect();
+        assert_eq!(temps.len(), 2, "two were made: {temps:?}");
+        for t in &temps {
+            let name = t.rsplit('/').next().expect("a name");
+            assert!(text.contains(name), "{name} is in the journal: {text}");
+        }
+        // And the fourth (in a folder the apply would make) is named too.
+        assert_eq!(text.matches(".xenonet-apply-").count() - text.matches(".xenonet-apply-bak-").count(), 4, "{text}");
+    }
+
+    #[test]
     fn a_journal_is_gone_when_an_apply_ends_cleanly_or_is_fully_put_back() {
         let _reset = Reset;
         let f = fx("journal-clean", &[("a.txt", "a"), ("b.txt", "b")], &[("a.txt", "A"), ("b.txt", "B")]);
@@ -2143,13 +2174,11 @@ mod tests {
         let f = fx("tmp-taken", &[("a.txt", "a")], &[]);
         let root = nofollow::Dir::open_root(&f.project).expect("root");
         std::fs::write(f.project.join("taken"), "the person's").expect("file");
-        let mut names = ["taken", "taken", "free"].into_iter();
-        let (tmp, _file) = create_tmp(&root, 0o600, &mut || names.next().unwrap_or("free").to_owned()).expect("a free name");
-        assert_eq!(tmp, "free");
+        // A name that is there is never taken: `create_new` fails on it, and the person's file is left alone.
+        let err = root.create_new("taken", 0o600).expect_err("a name that is taken");
+        assert_eq!(err.kind(), std::io::ErrorKind::AlreadyExists);
         assert_eq!(read(&f.project.join("taken")), "the person's", "a name already there is left alone");
-        let mut only = || "taken".to_owned();
-        assert!(create_tmp(&root, 0o600, &mut only).is_err());
-        assert_eq!(read(&f.project.join("taken")), "the person's");
+        root.create_new("free", 0o600).expect("a free name");
     }
 
     /// Every file and folder under `base`, relative, sorted: temp files and backups included.
@@ -2177,6 +2206,7 @@ mod tests {
             hooks::FAIL_RESTORE.with(|c| c.set(false));
             hooks::FAIL_CLEANUP.with(|c| c.set(false));
             hooks::BEFORE_PUBLISH.with(|c| *c.borrow_mut() = None);
+            hooks::BEFORE_TMP.with(|c| *c.borrow_mut() = None);
         }
     }
 
