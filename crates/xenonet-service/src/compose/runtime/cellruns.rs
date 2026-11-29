@@ -132,6 +132,7 @@ pub fn start(w: &Runtime, by: &Value, cwd: &str, prompt: &str, app: &str, answer
     let file = dir(w).join(&id);
     save(&file, "record.json", &record).map_err(|e| format!("the run's record couldn't be kept ({e}), and a cell run that can't be recorded isn't started"))?;
     let (run_id, run_folder) = (id.clone(), folder.clone());
+    nudge(w);
     std::thread::spawn(move || {
         let ran = runner.run_claude(&ClaudeRun { plan: &planned, token: &token, domains: &[] });
         end(&world, &file, record, &run_id, &run_folder, ran, &answer);
@@ -168,6 +169,7 @@ pub fn sweep(w: &Runtime) -> Vec<String> {
         let gone = crate::cells::review::sweep(&dir(w), now_ms(), KEEP_DAYS * 86_400e3, &remover(w));
         if !gone.is_empty() {
             w.log("info", "cells.sweep", &format!("{} cell run(s) older than {KEEP_DAYS} days removed: {}", gone.len(), gone.join(", ")));
+            nudge(w);
         }
         gone
     }
@@ -206,6 +208,7 @@ pub fn api(w: &Runtime, action: &str, id: &str, body: &Value) -> Result<Value, S
                     let mut record = run.record.clone();
                     record["applied"] = json!({ "at": now_ms(), "wrote": said.wrote, "removed": said.removed, "left": said.refused });
                     save(&run.dir, "record.json", &record).map_err(|e| format!("it was applied, but the record couldn't be updated: {e}"))?;
+                    nudge(w);
                 }
                 let mut said = json!(said);
                 said["result"] = json!(run.result.to_string_lossy());
@@ -213,10 +216,22 @@ pub fn api(w: &Runtime, action: &str, id: &str, body: &Value) -> Result<Value, S
             }
             "discard" => {
                 review::discard(&runs, id, &remover(w))?;
+                nudge(w);
                 Ok(json!({ "ok": true, "id": id }))
             }
             _ => Err(format!("no such action: {action}")),
         }
+    }
+}
+
+/// Asks the map to be made again now, since a run's record changed: the
+/// folder's watch says so too, but a system's file events can come tens of
+/// seconds late, and the person is looking at the node.
+fn nudge(w: &Runtime) {
+    if let Some(w) = w.arc() {
+        std::thread::spawn(move || {
+            let _ = w.block_on(w.map.state.refresh_after_change());
+        });
     }
 }
 
@@ -294,6 +309,7 @@ fn end(w: &Runtime, dir: &Path, mut record: Value, id: &str, folder: &str, ran: 
     if let Err(e) = save(dir, "record.json", &record) {
         w.log("warn", "start.cell", &format!("{id}'s record couldn't be kept: {e}"));
     }
+    nudge(w);
     answer(w, "ended", body);
 }
 
