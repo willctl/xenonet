@@ -14,8 +14,12 @@
 // (`busy` while a request is in flight: nothing that changes anything can be pressed).
 // `act(what, view)` does what a button asks: "diff", "apply", "apply-rest",
 // "apply-hidden", "discard"; Apply and Discard ask for a second press first,
-// and a text file that is binary or too large now (its change can't be shown
-// in the diff) is written only when its own button, which names it, is pressed.
+// and a file whose change the diff doesn't show (binary, too large, too many
+// changes) is written only when its own button, which names it, is pressed.
+// Apply writes only what was drawn in full: it is offered once the diff has been
+// drawn without stopping, and `view.seen` then holds the digest of that diff,
+// which the caller sends with the apply. A diff the page stopped drawing is
+// applied with the command instead.
 
 const STATE_WORDS = { running: "Running in its cell", finished: "Finished", failed: "Failed" };
 // The most diff lines drawn at once: a very long one says where it stopped.
@@ -62,6 +66,7 @@ function filesList(doc, changes) {
 // escaped them, coloured by their first character.
 export function drawDiff(doc, parent, files) {
   let lines = 0;
+  let truncated = false;
   for (const f of files ?? []) {
     const box = el(doc, "div", "cell-file");
     const head = el(doc, "div", "cell-file-head");
@@ -71,6 +76,7 @@ export function drawDiff(doc, parent, files) {
     const pre = el(doc, "pre", "cell-diff");
     for (const line of String(f.text ?? "").split("\n")) {
       if (lines++ >= MAX_LINES) {
+        truncated = true;
         pre.append(el(doc, "span", "cell-line dim", `… the diff goes on: xenonet cells diff shows all of it`));
         break;
       }
@@ -81,6 +87,7 @@ export function drawDiff(doc, parent, files) {
     box.append(pre);
     parent.append(box);
   }
+  return { truncated };
 }
 
 // What an apply did, in words: written, removed, refused and why.
@@ -150,6 +157,20 @@ export function drawRun(doc, root, run, { view = {}, act = () => {} } = {}) {
     s.append(names ? filesList(doc, run.changes) : el(doc, "p", "dim", "It changed nothing."));
     box.append(s);
   }
+  // The diff is drawn first: Apply is offered only for one drawn in full.
+  let diffSection = null;
+  let complete = false;
+  let truncated = false;
+  if (view.diffOpen) {
+    diffSection = section(doc, "Diff");
+    if (view.files) {
+      if (view.files.length) truncated = drawDiff(doc, diffSection, view.files).truncated;
+      if (view.more > 0) diffSection.append(el(doc, "p", "dim", `${view.more} more files are not listed. A run that changed this many is not applied: copy what you want from its result folder.`));
+      else if (!view.files.length) diffSection.append(el(doc, "p", "dim", "No change."));
+      complete = !truncated && !(view.more > 0) && !!view.digest;
+    } else diffSection.append(el(doc, "p", "dim", "Reading…"));
+  }
+  view.seen = complete ? view.digest : null;
   // A run that is still going has no change to look at or take in.
   const done = run.state === "finished" && names > 0 && !run.applied;
   const acts = el(doc, "div", "actions cell-acts");
@@ -162,15 +183,21 @@ export function drawRun(doc, root, run, { view = {}, act = () => {} } = {}) {
     });
     acts.append(d);
   }
-  if (done) {
-    if (view.confirming === "apply") {
+  if (done && truncated) {
+    // Not offered: what the page didn't draw is what it can't say the person saw.
+  } else if (done) {
+    if (view.confirming === "apply" && complete) {
       const go = button(doc, "Write it into your folder", "apply-confirm", { yours: true, primary: true, disabled: busy, title: "All or nothing: a file you changed since, a link on the way or a config path stops it" });
       go.addEventListener("click", press("apply"));
       const no = button(doc, "Cancel", "cancel", { disabled: busy });
       no.addEventListener("click", ask(null));
       acts.append(go, no);
     } else {
-      const a = button(doc, "Apply…", "apply", { yours: true, disabled: busy, title: "Look at the diff first: this writes the change into your project folder" });
+      const a = button(doc, "Apply…", "apply", {
+        yours: true,
+        disabled: busy || !complete,
+        title: complete ? "This writes the change you were shown into your project folder" : "Open the Diff first: an apply writes only what you were shown, in full",
+      });
       a.addEventListener("click", ask("apply"));
       acts.append(a);
     }
@@ -189,6 +216,16 @@ export function drawRun(doc, root, run, { view = {}, act = () => {} } = {}) {
     }
   }
   if (acts.children.length) box.append(acts);
+  if (done && truncated) {
+    box.append(
+      el(
+        doc,
+        "p",
+        "cell-text pressure",
+        `The diff is longer than this page shows, so it can't be applied from here. Run xenonet cells diff ${run.id} and look at all of it, then xenonet cells apply ${run.id} --seen <the digest it prints>.`,
+      ),
+    );
+  }
   if (view.error) box.append(el(doc, "p", "cell-text pressure", view.error));
   if (view.said) {
     box.append(saidBlock(doc, view.said));
@@ -206,14 +243,6 @@ export function drawRun(doc, root, run, { view = {}, act = () => {} } = {}) {
       box.append(rest);
     }
   }
-  if (view.diffOpen) {
-    const s = section(doc, "Diff");
-    if (view.files) {
-      if (view.files.length) drawDiff(doc, s, view.files);
-      if (view.more > 0) s.append(el(doc, "p", "dim", `${view.more} more files are not listed. A run that changed this many is not applied: copy what you want from its result folder.`));
-      else s.append(el(doc, "p", "dim", "No change."));
-    } else s.append(el(doc, "p", "dim", "Reading…"));
-    box.append(s);
-  }
+  if (diffSection) box.append(diffSection);
   root.replaceChildren(box);
 }
