@@ -145,6 +145,7 @@ pub const KEEP_DAYS: f64 = 7.0;
 
 /// How a run's result folder is removed: only one the runner made under its
 /// staging folder (or, in the demo, under its own).
+#[cfg(unix)]
 fn remover(w: &Runtime) -> impl Fn(&Path) -> Result<(), String> {
     let stage = w.starts.cells_runner().map(|r| r.stage_root()).or_else(|| adytum::home().map(|h| h.join("xn-stage")));
     let demo = w.setup.demo.then(|| Path::new(&w.setup.state_dir).join("cells").join("results"));
