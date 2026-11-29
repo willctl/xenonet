@@ -5,10 +5,12 @@
 
 use super::token::RunsToken;
 use super::{check_plain, host, on_own_thread, stage_project, wrapper, CellRunner, Guard, GUEST_IN};
-use adytum::{CellName, CellSpec, Cells, ExecOpts, Resources};
+use adytum::exec::Output;
+use adytum::{CellName, CellSpec, Cells, Driver, ExecOpts, Resources};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use xenonet_adapter::delivery::CellSettingsPlan;
@@ -47,12 +49,22 @@ fn files_of(dir: &Path) -> std::io::Result<Vec<Entry>> {
             if kind.is_dir() {
                 walk(&entry.path(), &rel, out)?;
             } else if kind.is_file() {
-                let bytes = std::fs::read(entry.path())?;
-                let sha256 = Sha256::digest(&bytes).iter().fold(String::new(), |mut h, b| {
+                // Streamed: a file of any size is hashed in blocks.
+                let mut file = std::fs::File::open(entry.path())?;
+                let (mut hash, mut size, mut block) = (Sha256::new(), 0u64, [0u8; 64 * 1024]);
+                loop {
+                    let n = file.read(&mut block)?;
+                    if n == 0 {
+                        break;
+                    }
+                    hash.update(&block[..n]);
+                    size += n as u64;
+                }
+                let sha256 = hash.finalize().iter().fold(String::new(), |mut h, b| {
                     let _ = write!(h, "{b:02x}");
                     h
                 });
-                out.push(Entry { path: rel, size: bytes.len() as u64, sha256 });
+                out.push(Entry { path: rel, size, sha256 });
             }
         }
         Ok(())
@@ -115,9 +127,68 @@ pub struct ClaudeOutcome {
     pub removed: bool,
 }
 
-/// A path or a line the guest made, as one safe line of text.
+/// A path or a line the guest made, as one safe line of text: control
+/// characters and the invisible ones that reorder or hide text (bidi
+/// controls, zero-width characters) are made spaces.
 fn plain(text: &str) -> String {
-    text.chars().map(|c| if c.is_control() { ' ' } else { c }).take(300).collect()
+    text.chars().map(|c| if super::unsafe_char(c) { ' ' } else { c }).take(300).collect()
+}
+
+/// Options that carry the token on standard input. Adytum's `ExecOpts` shows
+/// its bytes in `Debug` and can't be changed from here, so the token's
+/// options are held in this until the call that runs them, and a `{:?}` of
+/// them says nothing. No other code formats an `ExecOpts` (a test holds to it).
+struct Hidden(ExecOpts);
+
+impl std::fmt::Debug for Hidden {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ExecOpts(hidden)")
+    }
+}
+
+/// The cell's unprivileged user.
+const CELL_USER: &str = "cell";
+
+/// How many times the cell's programs are killed before one that keeps
+/// coming back is given up on.
+const KILL_TRIES: usize = 10;
+
+/// Runs one program in the guest as root.
+async fn as_root(driver: &dyn Driver, name: &CellName, argv: &[&str]) -> Result<Output, ConfineError> {
+    let argv: Vec<String> = argv.iter().map(|a| (*a).to_owned()).collect();
+    driver.exec(name, &argv, ExecOpts { deadline: Some(Duration::from_mins(2)), ..ExecOpts::root() }).await.map_err(host)
+}
+
+/// Stops every program of the cell's user, from the kernel's side: a signal
+/// to all of the user's processes at once, so one that forks can't outrun
+/// it, and again until none is left, up to [`KILL_TRIES`] times.
+async fn stop_programs(driver: &dyn Driver, name: &CellName) -> Result<(), ConfineError> {
+    let said = |what: &str, out: &Output| ConfineError::Host(format!("{what} failed: {}", plain(out.stderr_lossy().trim())));
+    for _ in 0..KILL_TRIES {
+        // 0 when it signalled some, 1 when there was none to signal.
+        let killed = as_root(driver, name, &["runuser", "-u", CELL_USER, "--", "kill", "-KILL", "-1"]).await?;
+        if killed.timed_out || !matches!(killed.status, Some(0 | 1)) {
+            return Err(said("stopping the cell's programs", &killed));
+        }
+        let left = as_root(driver, name, &["pgrep", "-u", CELL_USER]).await?;
+        match left.status {
+            Some(1) if !left.timed_out => return Ok(()),
+            Some(0) if !left.timed_out => tokio::time::sleep(Duration::from_millis(100)).await,
+            _ => return Err(said("looking for the cell's programs", &left)),
+        }
+    }
+    Err(ConfineError::Host("the cell's programs could not all be stopped, so nothing is copied out of the cell".into()))
+}
+
+/// Whether `path` is a folder (not a link to one) owned by `user`: the start
+/// point is tested, not followed.
+async fn require_folder_of(driver: &dyn Driver, name: &CellName, path: &str, user: &str) -> Result<(), ConfineError> {
+    let out = as_root(driver, name, &["find", "-P", path, "-maxdepth", "0", "-type", "d", "-user", user, "-print"]).await?;
+    if out.success() && out.stdout_lossy().trim_end_matches('\n') == path {
+        Ok(())
+    } else {
+        Err(ConfineError::Host(format!("{} is not a plain folder owned by {user} any more, so nothing is copied out of the cell", plain(path))))
+    }
 }
 
 /// What `install` writes as root, from standard input.
@@ -218,6 +289,13 @@ impl CellRunner {
         stage_project(&plan.project, &staged, &plan.copy_exclude).map_err(|e| ConfineError::Host(format!("the project could not be staged: {e}")))?;
         let git_is_folder = std::fs::symlink_metadata(staged.join(".git")).is_ok_and(|m| m.is_dir());
         let manifest = Manifest::of(&staged).map_err(|e| ConfineError::Host(format!("the staged copy could not be listed: {e}")))?;
+        // The folder the copy lands in is made by root, in a folder of root's:
+        // the cell's user owns the project folder and not the one above it, so
+        // it can't swap that folder for a link that root's cleanup would follow.
+        for argv in [["install", "-d", "-o", "root", "-g", "root", "-m", "0755", GUEST_IN], ["install", "-d", "-o", CELL_USER, "-g", CELL_USER, "-m", "0755", guest.as_str()]] {
+            let made = as_root(&*driver, name, &argv).await?;
+            exec_ok("the folder for the project could not be made", made)?;
+        }
         driver.copy_in(name, &staged, &guest, None).await.map_err(host)?;
 
         // The settings the run is held to, root-owned in a folder the cell's
@@ -244,34 +322,29 @@ impl CellRunner {
         argv.extend(plan.args.iter().cloned());
         // The one place the token meets the prompt.
         let stdin = run.token.then_prompt(plan.stdin.as_deref().unwrap_or_default());
-        let opts = ExecOpts { stdin: Some(stdin), deadline: Some(plan.deadline.unwrap_or(super::DEFAULT_DEADLINE)), ..ExecOpts::default() };
-        let out = driver.exec(name, &argv, opts).await.map_err(host)?;
+        let opts = Hidden(ExecOpts { stdin: Some(stdin), deadline: Some(plan.deadline.unwrap_or(super::DEFAULT_DEADLINE)), ..ExecOpts::default() });
+        let out = driver.exec(name, &argv, opts.0).await.map_err(host)?;
 
         // Nothing of the cell's user runs from here, and nothing it left
         // that is not a plain file or folder, nor its own git folder (whose
-        // hooks and config a host's git would run), is brought out.
-        let root = |argv: Vec<String>| (argv, ExecOpts { deadline: Some(Duration::from_mins(2)), ..ExecOpts::root() });
-        let find = ["find", "-P", &guest, "-mindepth", "1", "!", "(", "-type", "f", "-o", "-type", "d", ")", "-print", "-quit"].map(String::from).to_vec();
-        for (what, (argv, opts)) in [
-            ("stopping the cell's programs", root(["pkill", "-KILL", "-u", "cell"].map(String::from).to_vec())),
-            ("removing the run's .git", root(["rm", "-rf", "--", &format!("{guest}/.git")].map(String::from).to_vec())),
-        ] {
-            let done = driver.exec(name, &argv, opts).await.map_err(host)?;
-            // pkill says 1 when nothing was left to kill.
-            if what.starts_with("removing") && !done.success() {
-                return Err(ConfineError::Host(format!("{what} failed: {}", plain(done.stderr_lossy().trim()))));
-            }
-        }
-        let (argv, opts) = root(find);
-        let found = driver.exec(name, &argv, opts).await.map_err(host)?;
+        // hooks and config a host's git would run), is brought out. Root only
+        // touches the folder once it is known to be the cell's own folder
+        // inside root's, and tests each path without following a link.
+        stop_programs(&*driver, name).await?;
+        require_folder_of(&*driver, name, &guest, CELL_USER).await?;
+        require_folder_of(&*driver, name, GUEST_IN, "root").await?;
+        let git = format!("{guest}/.git");
+        let removed = as_root(&*driver, name, &["rm", "-rf", "--", &git]).await?;
+        exec_ok("removing the run's .git failed", removed)?;
+        let found = as_root(&*driver, name, &["find", "-P", &guest, "-mindepth", "0", "!", "(", "-type", "f", "-o", "-type", "d", ")", "-print", "-quit"]).await?;
         if !found.success() {
             return Err(ConfineError::Host(format!("looking at what the run left failed: {}", plain(found.stderr_lossy().trim()))));
         }
         if let Some(first) = found.stdout_lossy().lines().next().filter(|l| !l.trim().is_empty()) {
             return Err(ConfineError::ResultRefused { path: plain(first.trim()) });
         }
-        let (argv, opts) = root(["chmod", "-R", "u+rwX,go+rX", "--", &guest].map(String::from).to_vec());
-        exec_ok("the result could not be made readable", driver.exec(name, &argv, opts).await.map_err(host)?)?;
+        let readable = as_root(&*driver, name, &["find", "-P", &guest, "(", "-type", "f", "-o", "-type", "d", ")", "-exec", "chmod", "u+rwX,go+rX", "--", "{}", "+"]).await?;
+        exec_ok("the result could not be made readable", readable)?;
 
         let dest = stage.join("out");
         std::fs::create_dir(&dest).map_err(|e| ConfineError::Host(format!("the folder for the result could not be made (it must not exist): {e}")))?;
@@ -310,6 +383,11 @@ mod tests {
         fails: bool,
         /// What `find` says it found in the guest folder.
         found: String,
+        /// The guest folder is not what the run was given (a link, or not the
+        /// cell's own): the check of its owner finds nothing.
+        swapped: bool,
+        /// How many times `pgrep` still finds a process of the cell's user.
+        survivors: usize,
         /// The spec of the cell the run was made in, as the driver had it
         /// while the program ran (the fake forgets a removed cell's).
         spec: Option<CellSpec>,
@@ -351,6 +429,18 @@ mod tests {
                 return ok(
                     "{\"type\":\"system\",\"session_id\":\"0190d3e0-0000-7000-8000-00000000c001\"}\n{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"Tidied atlas.\",\"permission_denials\":[{\"tool_name\":\"WebFetch\"}]}\n",
                 );
+            }
+            if e.root && line.starts_with("find -P") && line.contains("-maxdepth 0") {
+                return if h.lock().expect("lock").swapped { ok("") } else { ok(&format!("{}\n", e.argv[2])) };
+            }
+            if e.argv.first().is_some_and(|a| a == "pgrep") {
+                let mut how = h.lock().expect("lock");
+                return if how.survivors > 0 {
+                    how.survivors -= 1;
+                    ok("4242\n")
+                } else {
+                    failed(1, "")
+                };
             }
             if e.root && line.starts_with("find ") {
                 return ok(&h.lock().expect("lock").found);
@@ -539,11 +629,13 @@ mod tests {
         let calls: Vec<String> = w.driver.calls().iter().skip(before).map(ToString::to_string).collect();
         let at = |needle: &str| calls.iter().position(|c| c.contains(needle)).unwrap_or_else(|| panic!("{needle} in {calls:?}"));
         let (run, kill, rm, find, chmod, copy, remove) =
-            (at("env -i -C"), at("pkill -KILL -u cell"), at(&format!("rm -rf -- {GUEST}/.git")), at(&format!("find -P {GUEST}")), at("chmod -R"), at("copy_out"), at("remove "));
+            (at("env -i -C"), at("runuser -u cell -- kill -KILL -1"), at(&format!("rm -rf -- {GUEST}/.git")), at(&format!("find -P {GUEST} -mindepth 0")), at("-exec chmod"), at("copy_out"), at("remove "));
         assert!(run < kill && kill < rm && rm < find && find < chmod && chmod < copy && copy < remove, "{calls:?}");
         for c in [kill, rm, find, chmod] {
             assert!(calls[c].starts_with("exec ") && calls[c].contains("(root)"), "as root: {}", calls[c]);
         }
+        assert!(calls.iter().any(|c| c.contains("pgrep -u cell")), "it looks for what is left: {calls:?}");
+        assert!(!calls.iter().any(|c| c.contains("chmod -R") || c.contains("pkill")), "no recursive chmod that follows a link, no one pass of pkill: {calls:?}");
         assert!(out.result.starts_with(w.root.join("adytum/xn-stage")) && out.result.ends_with("out"), "{:?}", out.result);
         assert!(out.result.join("notes.md").exists());
         assert!(out.stdout.starts_with(b"{\"type\":\"system\""));
@@ -562,6 +654,100 @@ mod tests {
         assert!(std::fs::read_dir(w.root.join("adytum/xn-stage")).expect("stage").next().is_none(), "nothing of the run is kept");
         assert!(w.driver.cells().iter().all(|(n, _)| n.as_str().contains("ready")), "the cell is gone");
         cleanup(&w);
+    }
+
+    #[test]
+    fn the_guest_folder_is_made_by_root_inside_a_root_owned_folder_before_anything_is_copied_in() {
+        let w = world("owner");
+        prepared(&w);
+        let before = w.driver.calls().len();
+        go(&w, &[]).expect("runs");
+        let calls: Vec<String> = w.driver.calls().iter().skip(before).map(ToString::to_string).collect();
+        let at = |needle: &str| calls.iter().position(|c| c.contains(needle)).unwrap_or_else(|| panic!("{needle} in {calls:?}"));
+        let (top, own, copy) = (at("install -d -o root -g root -m 0755 /tmp/xn-in"), at(&format!("install -d -o cell -g cell -m 0755 {GUEST}")), at("copy_in"));
+        assert!(top < own && own < copy, "{calls:?}");
+        for c in [top, own] {
+            assert!(calls[c].contains("(root)"), "as root: {}", calls[c]);
+        }
+        cleanup(&w);
+    }
+
+    #[test]
+    fn a_guest_folder_that_is_no_longer_the_cells_own_directory_is_refused_before_root_touches_it() {
+        let w = world("swapped");
+        prepared(&w);
+        w.how.lock().expect("lock").swapped = true;
+        let before = w.driver.calls().len();
+        let err = go(&w, &[]).expect_err("refused");
+        assert!(err.to_string().contains("is not a plain folder owned by cell"), "{err}");
+        let calls: Vec<String> = w.driver.calls().iter().skip(before).map(ToString::to_string).collect();
+        let stop = calls.iter().position(|c| c.contains("kill -KILL")).expect("the cell's programs are stopped first");
+        let refused = calls.iter().position(|c| c.contains("-maxdepth 0") && c.contains(GUEST)).expect("the guest is checked");
+        assert!(stop < refused, "{calls:?}");
+        for after in &calls[refused..] {
+            assert!(!after.contains("rm -rf") && !after.contains("chmod") && !after.starts_with("copy_out"), "root touched it after the check failed: {after}");
+        }
+        cleanup(&w);
+    }
+
+    #[test]
+    fn the_cells_programs_are_killed_by_the_kernel_until_none_is_left_and_a_survivor_refuses_the_copy_out() {
+        let w = world("kill");
+        prepared(&w);
+        w.how.lock().expect("lock").survivors = 3;
+        let before = w.driver.calls().len();
+        go(&w, &[]).expect("runs once they are gone");
+        let calls: Vec<String> = w.driver.calls().iter().skip(before).map(ToString::to_string).collect();
+        assert_eq!(calls.iter().filter(|c| c.contains("runuser -u cell -- kill -KILL -1")).count(), 4, "again until pgrep finds none: {calls:?}");
+        let last_kill = calls.iter().rposition(|c| c.contains("kill -KILL")).expect("kill");
+        assert!(calls[last_kill..].iter().position(|c| c.contains("pgrep")).is_some(), "{calls:?}");
+        // One that keeps coming back is not waited for forever.
+        w.how.lock().expect("lock").survivors = 1000;
+        let before = w.driver.calls().len();
+        let err = go(&w, &[]).expect_err("refused");
+        assert!(err.to_string().contains("could not all be stopped"), "{err}");
+        let calls: Vec<String> = w.driver.calls().iter().skip(before).map(ToString::to_string).collect();
+        assert_eq!(calls.iter().filter(|c| c.contains("kill -KILL")).count(), 10, "bounded: {calls:?}");
+        assert!(!calls.iter().any(|c| c.starts_with("copy_out")), "nothing is copied out of a cell that still runs a program");
+        cleanup(&w);
+    }
+
+    #[test]
+    fn a_name_with_an_invisible_formatting_character_is_shown_without_it() {
+        let shown = plain("src/evil\u{202e}txt.rs\u{2066}\u{200b}\ncontrol\u{7}");
+        assert!(!shown.chars().any(|c| c.is_control() || matches!(c, '\u{202e}' | '\u{2066}' | '\u{200b}')), "{shown:?}");
+        assert!(shown.contains("evil") && shown.contains("txt.rs"));
+    }
+
+    #[test]
+    fn the_tokens_options_say_nothing_of_it_and_no_other_code_formats_exec_options() {
+        let hidden = Hidden(ExecOpts { stdin: Some(TOKEN.as_bytes().to_vec()), ..ExecOpts::default() });
+        let shown = format!("{hidden:?} {:?}", Some(&hidden));
+        assert!(!shown.contains("made-up") && !shown.contains("115, 107"), "{shown}");
+        // What the runner builds is never printed: Adytum's own `Debug` shows the bytes.
+        for (file, text) in [("claude.rs", include_str!("claude.rs")), ("../cells.rs", include_str!("../cells.rs")), ("prepare.rs", include_str!("prepare.rs"))] {
+            let code = text.split("#[cfg(test)]").next().unwrap_or_default();
+            for bad in ["{opts", "opts:?", "{:?}\", opts", "dbg!(opts", "format!(\"{opts"] {
+                assert!(!code.contains(bad), "{file} formats an ExecOpts: {bad}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_large_file_is_hashed_in_blocks_with_its_size() {
+        let d = std::env::temp_dir().join(format!("xn-hash-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).expect("dir");
+        // More than one block, and not a whole number of them.
+        let big: Vec<u8> = (0..(64 * 1024 * 2 + 17)).map(|i| (i % 251) as u8).collect();
+        std::fs::write(d.join("big.bin"), &big).expect("file");
+        let m = Manifest::of(&d).expect("manifest");
+        let want = Sha256::digest(&big).iter().fold(String::new(), |mut h, b| {
+            let _ = write!(h, "{b:02x}");
+            h
+        });
+        assert_eq!((m.files[0].size, m.files[0].sha256.as_str()), (big.len() as u64, want.as_str()));
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
