@@ -44,13 +44,17 @@ fn flags() -> [&'static str; 13] {
 
 /// The wrapper's text, starting the Claude Code at `claude`.
 ///
-/// The token never leaves a shell variable until it is written to a pipe:
-/// the first line of standard input is read, a background pipeline writes it
-/// to a new pipe whose read end becomes descriptor 3 of Claude Code (which
-/// reads it up to the newline and drops the variable that names the
-/// descriptor), and the wrapper forgets it. Standard input is put back as
-/// it was, so what is left of it, the prompt, is Claude Code's own. If
-/// descriptor 3 is not a pipe the wrapper stops before Claude Code starts.
+/// The first line of standard input is read into a shell variable and made
+/// the body of a here-document that becomes descriptor 3: the shell writes
+/// a small one to a new pipe and gives the read end (dash does; a shell that
+/// would use a temporary file instead fails the pipe checks below, so this
+/// refuses rather than leaving the token in a file). The variable is then
+/// unset and the shell is replaced by Claude Code with `exec`, so no shell
+/// that read the token outlives the hand-over, and Claude Code reads
+/// descriptor 3 up to the newline and drops the variable that names it.
+/// Standard input is untouched past that line, so what is left of it, the
+/// prompt, is Claude Code's own. If descriptor 3 is not a pipe the wrapper
+/// stops before Claude Code starts.
 pub fn text(claude: &str) -> String {
     let quote = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
     let mut env = vec![
@@ -63,7 +67,7 @@ pub fn text(claude: &str) -> String {
     ];
     env.extend(crate::compose::runtime::sandbox::git_guard());
     let exports = env.iter().fold(String::new(), |mut out, (k, v)| {
-        let _ = writeln!(out, "  export {k}={}", quote(v));
+        let _ = writeln!(out, "export {k}={}", quote(v));
         out
     });
     let flags: String = flags().iter().map(|f| quote(f)).collect::<Vec<_>>().join(" ");
@@ -71,24 +75,20 @@ pub fn text(claude: &str) -> String {
         r#"#!/bin/sh
 # Written by `xenonet cells prepare`. Root-owned: the cell's user cannot change it.
 # Reads the sign-in from the first line of standard input and hands it to
-# Claude Code on descriptor 3, a pipe. What is left of standard input is the prompt.
+# Claude Code on descriptor 3, a pipe, by exec: no shell outlives it.
+# What is left of standard input is the prompt.
 ulimit -c 0
 IFS= read -r tok || exit 64
 [ -n "$tok" ] || exit 64
-exec 4<&0
-printf '%s\n' "$tok" | (
-  unset tok
-  exec 3<&0 0<&4 4<&-
-  [ -p /dev/fd/3 ] || exit 70
-  if [ -d /proc/self/fd ]; then
-    case "$(readlink /proc/self/fd/3)" in pipe:*) ;; *) exit 70 ;; esac
-  fi
-{exports}  exec {claude} {flags}
-) &
-child=$!
+exec 3<<EOF
+$tok
+EOF
 unset tok
-wait "$child"
-exit $?
+[ -p /dev/fd/3 ] || exit 70
+if [ -d /proc/self/fd ]; then
+  case "$(readlink /proc/self/fd/3)" in pipe:*) ;; *) exit 70 ;; esac
+fi
+{exports}exec {claude} {flags}
 "#,
         claude = quote(claude),
     )
@@ -107,6 +107,18 @@ mod tests {
         d
     }
 
+    /// The shell the wrapper is run under. The cell's is dash (Ubuntu's
+    /// `/bin/sh`), which gives a small here-document as a pipe; macOS's
+    /// `/bin/sh` is bash, which uses a temporary file, so dash is used where
+    /// it is installed, and `/bin/sh` where it is not.
+    fn shell() -> &'static str {
+        if std::path::Path::new("/bin/dash").exists() {
+            "/bin/dash"
+        } else {
+            "/bin/sh"
+        }
+    }
+
     /// A stand-in for Claude Code that records what it was given.
     fn fake_claude(dir: &std::path::Path) -> std::path::PathBuf {
         let out = dir.display();
@@ -114,7 +126,7 @@ mod tests {
         std::fs::write(
             &file,
             format!(
-                "#!/bin/sh\nif [ -p /dev/fd/3 ]; then echo pipe > '{out}/kind'; else echo not-a-pipe > '{out}/kind'; fi\nread -r t <&3; printf '%s' \"$t\" > '{out}/fd3'\ncat > '{out}/stdin'\nenv > '{out}/env'\nprintf '%s\\n' \"$@\" > '{out}/args'\n"
+                "#!/bin/sh\nif [ -p /dev/fd/3 ]; then echo pipe > '{out}/kind'; else echo not-a-pipe > '{out}/kind'; fi\nread -r t <&3; printf '%s' \"$t\" > '{out}/fd3'\necho \"$$ $PPID\" > '{out}/pids'\ncat > '{out}/stdin'\nenv > '{out}/env'\nprintf '%s\\n' \"$@\" > '{out}/args'\n"
             ),
         )
         .expect("a script");
@@ -127,10 +139,15 @@ mod tests {
     }
 
     fn run(dir: &std::path::Path, stdin: &[u8]) -> std::process::ExitStatus {
+        run_as(dir, stdin).0
+    }
+
+    /// The wrapper's exit status and its process id.
+    fn run_as(dir: &std::path::Path, stdin: &[u8]) -> (std::process::ExitStatus, u32) {
         let claude = fake_claude(dir);
         let script = dir.join("wrapper.sh");
         std::fs::write(&script, text(&claude.to_string_lossy())).expect("the wrapper");
-        let mut child = Command::new("/bin/sh")
+        let mut child = Command::new(shell())
             .arg(&script)
             .env_clear()
             .env("PATH", "/usr/bin:/bin")
@@ -141,7 +158,8 @@ mod tests {
             .spawn()
             .expect("sh");
         child.stdin.take().expect("stdin").write_all(stdin).expect("write");
-        child.wait().expect("exit")
+        let pid = child.id();
+        (child.wait().expect("exit"), pid)
     }
 
     #[test]
@@ -168,6 +186,35 @@ mod tests {
             assert!(env.lines().any(|l| l == want), "{want} is set: {env}");
         }
         assert!(!env.lines().any(|l| l.starts_with("tok=") || l.starts_with("CLAUDE_CODE_OAUTH_TOKEN=")), "{env}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn no_shell_that_read_the_token_outlives_the_hand_over() {
+        let dir = temp("exec");
+        let (status, pid) = run_as(&dir, b"sk-ant-made-up-token\nhi\n");
+        assert!(status.success());
+        let pids = std::fs::read_to_string(dir.join("pids")).unwrap_or_default();
+        let (me, parent) = pids.split_once(' ').map(|(a, b)| (a.trim().to_owned(), b.trim().to_owned())).unwrap_or_default();
+        assert_eq!(me, pid.to_string(), "claude is the process the wrapper was started as: it was exec'd, not run under a shell that kept the token");
+        assert_eq!(parent, std::process::id().to_string(), "nothing of the wrapper stands between claude and whoever started it");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn under_a_shell_that_makes_the_here_document_a_file_it_stops_and_claude_never_starts() {
+        let dir = temp("posix");
+        let claude = fake_claude(&dir);
+        let script = dir.join("wrapper.sh");
+        std::fs::write(&script, text(&claude.to_string_lossy())).expect("the wrapper");
+        let mut child = Command::new("/bin/sh").arg(&script).env_clear().env("PATH", "/usr/bin:/bin").stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().expect("sh");
+        child.stdin.take().expect("stdin").write_all(b"sk-ant-made-up-token\nhi\n").expect("write");
+        let ok = child.wait().expect("exit").success();
+        // Whatever this machine's /bin/sh does, claude sees a pipe or never starts.
+        match std::fs::read_to_string(dir.join("kind")) {
+            Ok(kind) => assert!(ok && kind.trim() == "pipe", "{kind}"),
+            Err(_) => assert!(!ok, "no claude, and the wrapper says it failed"),
+        }
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -210,6 +257,7 @@ mod tests {
         assert!(t.starts_with("#!/bin/sh\n"), "{t}");
         assert!(t.contains("ulimit -c 0"), "a crash leaves no core with the token in it");
         assert!(t.contains("exec '/home/cell/.local/bin/claude'"), "{t}");
+        assert!(t.contains("exec 3<<EOF") && t.contains("unset tok") && !t.contains("wait") && !t.contains(") &"), "no background shell holds the token: {t}");
         assert!(!t.contains("export tok") && !t.contains("sk-ant"), "{t}");
     }
 }

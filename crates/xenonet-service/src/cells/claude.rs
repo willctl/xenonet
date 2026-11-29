@@ -273,7 +273,7 @@ impl CellRunner {
         let folder = Self::project_folder_name(&plan.project)?;
         let guest = format!("{GUEST_IN}/{folder}");
         let as_cell = |deadline: Duration| ExecOpts { deadline: Some(deadline), ..ExecOpts::default() };
-        let exec_ok = |what: &'static str, out: adytum::exec::Output| {
+        let exec_ok = |what: &'static str, out: Output| {
             if out.success() {
                 Ok(())
             } else {
