@@ -668,12 +668,50 @@ async fn a_session_cannot_ask_for_no_sandbox_not_even_of_a_peer_that_would_not_k
     let _ = std::fs::remove_dir_all(root);
 }
 
+/// The cell side of a machine in these tests: a fake driver that keeps each
+/// cell's files as folders, and answers a run of Claude Code as a stand-in.
+fn cells_on(root: &std::path::Path) -> (adytum::testing::FakeDriver, std::sync::Arc<xenonet_service::cells::CellRunner>) {
+    use adytum::testing::{ok, Exec, FakeDriver};
+    use adytum::{Arch, ImagePin, Kind, LimaOptions};
+    use xenonet_service::cells::CellRunner;
+    let driver = FakeDriver::in_folders(root.join("guests"));
+    let d = driver.clone();
+    driver.on_exec(move |e: &Exec| {
+        let line = e.argv.join(" ");
+        if line.contains("--version") {
+            return ok("2.1.999 (Claude Code)\n");
+        }
+        if line.contains("ptrace_scope") {
+            return ok("1\n");
+        }
+        if e.argv.first().is_some_and(|a| a == "env") {
+            let guest = d.folder(&e.cell, "/tmp/xn-in/atlas").expect("a folder driver");
+            std::fs::write(guest.join("notes.md"), "new").expect("a new file");
+            return ok("{\"type\":\"system\",\"session_id\":\"0190d3e0-0000-7000-8000-00000000c0de\"}\n{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"Tidied atlas.\",\"permission_denials\":[]}\n");
+        }
+        ok("")
+    });
+    let image = ImagePin::new("https://example.test/a.img".into(), format!("sha256:{}", "ab".repeat(32)), Arch::Aarch64).expect("a pin");
+    let runner = CellRunner::with_drivers(std::sync::Arc::new(driver.clone()), Kind::Lima(LimaOptions::new(image)), root.join("adytum"), CellRunner::claude_apps()).with_prefix("adytum-test-").expect("prefix");
+    (driver, std::sync::Arc::new(runner))
+}
+
+/// The wall of the person at `desk`, whose own starts run behind it.
+fn desk_wall(w: &xenonet_service::compose::runtime::Runtime) -> adytum::Wall {
+    let g = xenonet_service::compose::runtime::ground::ground(w, None).expect("governance");
+    let person = xenonet_authz::PersonId::new(&g.facts.identity.person_id().expect("a person")).expect("an id");
+    xenonet_engine::confine::wall_for_identity(&person).expect("a wall")
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
-async fn a_cell_start_is_yours_alone_and_not_yet_wired() {
+async fn a_cell_start_is_yours_alone_and_needs_a_prepared_cell() {
     let root = root("confine-cell");
     let t = two_networks(&root).await;
     desk_takes_starts(&t).await;
     let atlas = root.join("desk/home/atlas").to_string_lossy().into_owned();
+    let (driver, runner) = cells_on(&root);
+    t.desk.world.starts.set_cells(runner);
+    t.desk.world.starts.set_sign_in("sk-ant-oat01-made-up-token");
     // A session, here or on another machine, is refused in words that say why, and nothing goes out.
     let (s, v) =
         as_agent(&t.contractor, VM_ATLAS, "POST", "/api/start", json!({ "machine": "desk", "network": "work", "folder": atlas, "prompt": "tidy atlas", "confine": "cell" })).await;
@@ -692,10 +730,11 @@ async fn a_cell_start_is_yours_alone_and_not_yet_wired() {
     });
     t.contractor.svc.net().send(Outgoing { network: None, authority: None, to: To::Host("desk".into()), kind: Kind::Message, body: frame }).unwrap();
     until("desk logs the refusal", 20, || async { t.desk.logged("start").iter().any(|l| l.contains("was refused") && l.contains("cell")) }).await;
-    // The person's own, on this machine: cells aren't wired to session starts, and it says so.
+    // The person's own, on this machine, with no cell prepared: it says which command makes one.
     let (s, v) = t.desk.window("POST", "/api/start", json!({ "folder": atlas, "prompt": "tidy atlas", "confine": "cell" })).await;
     assert_eq!(s, 409, "{v}");
-    assert!(v["error"].as_str().is_some_and(|e| e.contains("cell starts aren't wired yet")), "{v}");
+    assert!(v["error"].as_str().is_some_and(|e| e.contains("xenonet cells prepare") && !e.contains("aren't wired")), "{v}");
+    assert!(driver.calls().is_empty(), "no cell was made for it");
     // A request never names a wall.
     let (s, v) = t.desk.window("POST", "/api/start", json!({ "folder": atlas, "prompt": "tidy atlas", "confine": "cell", "wall": "wall_nova_0123456789abcdef" })).await;
     assert_eq!(s, 400, "{v}");
@@ -706,6 +745,99 @@ async fn a_cell_start_is_yours_alone_and_not_yet_wired() {
     let (s, v) = t.desk.window("POST", "/api/start", json!({ "folder": atlas, "prompt": "tidy atlas once more", "confine": "vendor" })).await;
     assert_eq!(s, 200, "{v}");
     let _ = ran(&t.desk, 1).await;
+    drop(t);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn a_cell_start_with_no_runs_token_is_refused_naming_the_command() {
+    let root = root("confine-cell-token");
+    let t = two_networks(&root).await;
+    let atlas = root.join("desk/home/atlas").to_string_lossy().into_owned();
+    let (driver, runner) = cells_on(&root);
+    runner.prepare(&desk_wall(&t.desk.world)).expect("prepared");
+    let before = driver.calls().len();
+    t.desk.world.starts.set_cells(runner);
+    // An empty token means none, and the credential store is not asked.
+    t.desk.world.starts.set_sign_in("");
+    let (s, v) = t.desk.window("POST", "/api/start", json!({ "folder": atlas, "prompt": "tidy atlas", "confine": "cell" })).await;
+    assert_eq!(s, 409, "{v}");
+    assert!(v["error"].as_str().is_some_and(|e| e.contains("xenonet runs sign-in") && e.contains("claude setup-token")), "{v}");
+    assert_eq!(driver.calls().len(), before, "no cell was made for it");
+    drop(t);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// A cell run is for the person's own start here: an intent's run carries
+/// their id but is unattended, and a start another machine asked for is not
+/// made at their console.
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn a_cell_start_from_an_intent_or_another_machine_is_refused() {
+    use std::sync::Arc;
+    use xenonet_engine::delivery::starts::{ConfineAsk, Request};
+    use xenonet_service::compose::runtime::intents::Intended;
+    use xenonet_service::compose::runtime::starts::{run_here, Answer, Apart, Kind};
+    let root = root("confine-cell-intent");
+    let t = two_networks(&root).await;
+    let atlas = root.join("desk/home/atlas").to_string_lossy().into_owned();
+    let (driver, runner) = cells_on(&root);
+    runner.prepare(&desk_wall(&t.desk.world)).expect("prepared");
+    let before = driver.calls().len();
+    t.desk.world.starts.set_cells(runner);
+    t.desk.world.starts.set_sign_in("sk-ant-oat01-made-up-token");
+    let by = json!({ "kind": "you", "id": xenonet_model::ids::YOU, "title": "you" });
+    let answer: Answer = Arc::new(|_, _, _| {});
+    let start = |intent: Option<Intended>| Apart {
+        request: Request { folder: atlas.clone(), app: "claude".into(), mode: None, prompt: String::new(), delegate: false, confine: ConfineAsk::Cell },
+        prompt: xenonet_authz::Information::new("Tidy atlas".to_string()),
+        intent,
+    };
+    let why = run_here(&t.desk.world, &by, None, Kind::You, xenonet_model::ids::YOU, &start(Some(Intended { id: "int_nova".into(), delegation: "dlg_0123456789abcdef".into(), from: None })), answer.clone()).unwrap_err();
+    assert!(why.contains("cell") && why.contains("intent"), "{why}");
+    let why = run_here(&t.desk.world, &by, Some("contractor-vm"), Kind::You, xenonet_model::ids::YOU, &start(None), answer.clone()).unwrap_err();
+    assert!(why.contains("cell") && why.contains("another machine"), "{why}");
+    assert_eq!(driver.calls().len(), before, "no cell was made");
+    drop(t);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn a_cell_run_is_kept_as_a_record_marked_confined_and_never_resumed_forked_woken_or_messaged() {
+    use xenonet_service::compose::runtime::sandbox;
+    let root = root("confine-cell-run");
+    let t = two_networks(&root).await;
+    let w = &t.desk.world;
+    let atlas = root.join("desk/home/atlas");
+    std::fs::create_dir_all(&atlas).unwrap();
+    std::fs::write(atlas.join("README.md"), "atlas").unwrap();
+    let (driver, runner) = cells_on(&root);
+    runner.prepare(&desk_wall(w)).expect("prepared");
+    w.starts.set_cells(runner);
+    w.starts.set_sign_in("sk-ant-oat01-made-up-token");
+    let (s, v) = t.desk.window("POST", "/api/start", json!({ "folder": atlas.to_string_lossy(), "prompt": "tidy atlas", "confine": "cell" })).await;
+    assert_eq!(s, 200, "{v}");
+    let id = v["session"].as_str().expect("the run's id").to_string();
+    assert!(v["cell"] == true, "{v}");
+    // The record, kept under XenoNet's own state folder and nowhere an app reads: the last
+    // message, the denials, and what changed against what was staged.
+    let record_file = std::path::Path::new(&w.setup.state_dir).join("cells").join("runs").join(&id).join("record.json");
+    let record = until_value("the run's end", 20, || async {
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(&record_file).ok()?).ok()?;
+        (v["state"] == "finished").then_some(v)
+    })
+    .await;
+    assert_eq!(record["last"], "Tidied atlas.", "{record}");
+    assert_eq!(record["changes"], json!({ "added": ["notes.md"], "changed": [], "removed": [] }), "{record}");
+    assert_eq!(record["confined"], "cell", "{record}");
+    assert!(std::fs::read_to_string(record_file.with_file_name("output.jsonl")).unwrap().contains("Tidied atlas."), "the text of the run is its stream-json");
+    assert!(!std::fs::read_to_string(&record_file).unwrap().contains("made-up-token"), "the token is in no record");
+    assert!(driver.cells().iter().all(|(n, _)| n.as_str().contains("ready")), "the run's cell is gone");
+    assert!(sandbox::confined_for(w, &id).unwrap().is_some_and(|who| who.contains("cell")), "marked in the store");
+    let why = sandbox::for_turn(w, &id).unwrap_err();
+    assert!(why.contains("cell") && why.contains("never"), "{why}");
+    let named = "claude:0190d3e0-0000-7000-8000-00000000c0de";
+    let why = sandbox::for_turn(w, named).unwrap_err();
+    assert!(why.contains("cell"), "the session Claude Code named inside the cell is refused too: {why}");
     drop(t);
     let _ = std::fs::remove_dir_all(root);
 }

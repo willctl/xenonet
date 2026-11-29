@@ -26,6 +26,11 @@
 //!   thrown away whole if it holds anything but plain files and folders.
 //!   The caller looks at it and then calls [`CellRunner::discard_result`].
 
+pub mod claude;
+pub mod prepare;
+pub mod token;
+pub mod wrapper;
+
 use adytum::{CellId, CellName, CellSpec, Cells, Drivers, ExecOpts, Kind, LimaOptions, Resources};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -581,6 +586,36 @@ mod tests {
         let files = driver.copied.lock().expect("lock").join(";");
         assert_eq!(files, ".git,.git/HEAD,agent.sh,envfile,src,src/main.rs,sub", "{files}");
         assert!(!std::fs::read_dir(home.join("xn-stage")).expect("stage").flatten().any(|e| e.path().join("in").exists()), "the staged copy is removed");
+        cleanup(&[&home, &project]);
+    }
+
+    #[test]
+    fn staging_leaves_out_git_hooks_and_every_nested_git_config() {
+        let (home, project) = (dir("g-home"), dir("g-proj"));
+        let files = [
+            ".git/HEAD",
+            ".git/config",
+            ".git/config.worktree",
+            ".git/hooks/pre-commit",
+            ".git/modules/lib/config",
+            ".git/modules/lib/HEAD",
+            "vendor/lib/.git/HEAD",
+            "vendor/lib/.git/config",
+            "vendor/lib/.git/hooks/post-merge",
+            "src/hooks/run.rs",
+            "docs/config",
+        ];
+        for f in files {
+            let path = project.join(f);
+            std::fs::create_dir_all(path.parent().expect("parent")).expect("dirs");
+            std::fs::write(path, "x").expect("file");
+        }
+        let (r, _, _) = runner(Behave::default(), &home);
+        let plan = make_plan(&r, &project, false, false);
+        let dst = home.join("staged");
+        std::fs::create_dir_all(&dst).expect("dst");
+        stage_project(&plan.project, &dst, &plan.copy_exclude).expect("staged");
+        assert_eq!(listing(&dst), ".git,.git/HEAD,.git/modules,.git/modules/lib,.git/modules/lib/HEAD,docs,docs/config,src,src/hooks,src/hooks/run.rs,vendor,vendor/lib,vendor/lib/.git,vendor/lib/.git/HEAD");
         cleanup(&[&home, &project]);
     }
 

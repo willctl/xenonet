@@ -212,6 +212,7 @@ impl Platform for Adapter {
                 turn: sandbox_turn,
                 reads_whole_disk: true,
                 temp_var: None,
+                cell: None,
             }),
             ..Ways::default()
         })
