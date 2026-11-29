@@ -2077,6 +2077,44 @@ ol.agents li.empty {
   background: rgba(0, 0, 0, 0.25);
   padding: 10px 12px;
 }
+/* a run in a cell, in the inspector (cell-run.js) */
+
+.insp-cell {
+  border: 1px solid var(--line);
+  background: rgba(0, 0, 0, 0.25);
+  padding: 10px 12px;
+}
+.insp-cell .cell-sec { margin-top: 8px; }
+.insp-cell .cell-text {
+  margin: 4px 0 0;
+  font-size: 12px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--text);
+}
+.insp-cell .cell-files { list-style: none; margin: 4px 0 0; padding: 0; font-size: 11.5px; }
+.insp-cell .cell-files li { overflow-wrap: anywhere; padding: 1px 0; }
+.insp-cell .cell-acts { margin-top: 10px; display: flex; flex-wrap: wrap; gap: 6px; }
+.insp-cell .cell-said { margin-top: 8px; font-size: 11.5px; overflow-wrap: anywhere; }
+.insp-cell .cell-file { margin-top: 8px; }
+.insp-cell .cell-file-head { font-size: 11.5px; overflow-wrap: anywhere; }
+.insp-cell .cell-diff {
+  margin: 4px 0 0;
+  max-height: 320px;
+  overflow: auto;
+  padding: 6px 8px;
+  background: rgba(0, 0, 0, 0.35);
+  border: 1px solid var(--line);
+  font-size: 11px;
+  line-height: 1.4;
+  white-space: pre;
+}
+.insp-cell .cell-line { display: block; }
+.insp-cell .cell-line.add { color: var(--accent); }
+.insp-cell .cell-line.del { color: var(--danger); }
+.insp-cell .cell-line.hunk { color: var(--violet); }
+
 .live-none {
   font-size: 10.5px;
   letter-spacing: 0.14em;

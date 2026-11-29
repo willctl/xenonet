@@ -18,5 +18,6 @@ export function cleanTitle(title) {
 }
 
 // Whether a node is a session XenoNet can rename: one of this machine's.
-// Another machine's are read-only (see hosts/hub.js).
-export const renamable = (n) => n?.kind === "session" && !n.host && (n.app === "claude" || n.app === "codex");
+// Another machine's are read-only (see hosts/hub.js), and so is a run in a
+// cell, which is XenoNet's own record and not a session of the app's.
+export const renamable = (n) => n?.kind === "session" && !n.host && n.runsIn !== "cell" && (n.app === "claude" || n.app === "codex");

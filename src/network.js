@@ -30,6 +30,7 @@
 import { escapeHtml as h, tildePath } from "./format.js";
 import { hostOfId } from "./hosts.js";
 import { ARM_MS } from "./actor-requests.js";
+import { isWindows } from "./platform.js";
 import { keepSecret, forgetSecrets, secretHtml, secretClick, hideOnBlur, secretValue } from "./secret.js";
 import { personOf, servicesOf, devicesHtml, servicesHtml, publishHtml, publishBody } from "./network-person.js";
 import { contextOf, contextHtml, approveBody, signBody } from "./network-context.js";
@@ -468,13 +469,20 @@ export function createNetwork({ modals, calls, sfx = () => {}, toast = () => {},
   // How confined the run is: off by default for a start on this machine,
   // which is yours, and the app's own sandbox (vendor) for one on another
   // machine. A start from here that isn't confined on another machine is
-  // yours to ask for. Cell is left out: no start runs in one yet.
+  // yours to ask for. A cell is yours alone, for Claude Code, on this machine,
+  // on macOS or Linux (Adytum's Lima cells): it runs once and its change
+  // comes back to look at.
   const LEVELS = [["off", "Off"], ["vendor", "Its app's sandbox"]];
+  const CELL = ["cell", "A cell"];
   const confineOf = (host) => view.confine ?? (host && host !== state.self?.id ? "vendor" : "off");
+  const cellOk = (host, app) => !isWindows && (!host || host === state.self?.id) && (app ?? "claude") === "claude";
+  const CELL_WORDS = "It runs once in a sealed VM that reaches the internet but not this machine, with Claude Code's own sandbox inside it. What it changes comes back to look at on its node: nothing reaches your folder until you apply it. It needs a prepared cell (xenonet cells prepare) and XenoNet's run sign-in (xenonet runs sign-in).";
   function confineHtml(host) {
     const level = confineOf(host);
-    return `<span class="net-seg-k">Confinement</span>${LEVELS.map(([id, label]) => choice("data-net-start-confine", id, label, id === level)).join("")}
-      <div class="ac-form" data-net-start-domains-row${level === "vendor" ? "" : " hidden"}><label class="ac-field"><span class="ac-k">Domains it may reach</span><input class="ac-input" data-net-start-domains value="${h(view.domains ?? "")}" placeholder="none: github.com, *.npmjs.org" spellcheck="false" autocomplete="off"></label></div>`;
+    const ok = cellOk(host, view.app);
+    return `<span class="net-seg-k">Confinement</span>${[...LEVELS, ...(isWindows ? [] : [CELL])].map(([id, label]) => choice("data-net-start-confine", id, label, id === level).replace("<button", id === "cell" && !ok ? "<button hidden" : "<button")).join("")}
+      <div class="ac-form" data-net-start-domains-row${level === "vendor" ? "" : " hidden"}><label class="ac-field"><span class="ac-k">Domains it may reach</span><input class="ac-input" data-net-start-domains value="${h(view.domains ?? "")}" placeholder="none: github.com, *.npmjs.org" spellcheck="false" autocomplete="off"></label></div>
+      <p class="pj-note" data-net-start-cell-note${level === "cell" ? "" : " hidden"}>${h(CELL_WORDS)}</p>`;
   }
 
   function sessionHtml() {
@@ -526,6 +534,18 @@ export function createNetwork({ modals, calls, sfx = () => {}, toast = () => {},
     if (key === "confine") {
       const row = body()?.querySelector("[data-net-start-domains-row]");
       if (row) row.hidden = value !== "vendor";
+      const note = body()?.querySelector("[data-net-start-cell-note]");
+      if (note) note.hidden = value !== "cell";
+    }
+    // A cell is for Claude Code on this machine: another machine or app takes the choice away.
+    if (key === "host" || key === "app") {
+      const ok = cellOk(key === "host" ? value : view.host, key === "app" ? value : view.app);
+      const cell = body()?.querySelector('[data-net-start-confine="cell"]');
+      if (cell) cell.hidden = !ok;
+      if (!ok && view.confine === "cell") {
+        view.confine = null;
+        pick("data-net-start-confine", confineOf(key === "host" ? value : view.host), false);
+      }
     }
     if (key === "host") {
       // The level follows the machine until it's been touched.
@@ -563,7 +583,7 @@ export function createNetwork({ modals, calls, sfx = () => {}, toast = () => {},
       const r = await calls.call("POST", "/api/start", { ...(remote ? { machine: host } : {}), ...(network ? { network } : {}), folder, app, ...(mode ? { mode } : {}), confine, ...(confine === "vendor" && domains.length ? { domains } : {}), prompt });
       if (!r.ok) return failed(r, `xenonet start${remote ? ` --on ${host}` : ""}${network ? ` --network ${network}` : ""} --confine ${confine}${confine === "vendor" && domains.length ? ` --allow ${domains.join(",")}` : ""} "<prompt>"`);
       sfx("success");
-      toast(r.data.state === "sent" ? `Sent to ${r.data.host}: whether it started comes to the feed.` : `Started ${r.data.session ?? "a Codex session"} in ${r.data.folder}.`);
+      toast(r.data.state === "sent" ? `Sent to ${r.data.host}: whether it started comes to the feed.` : r.data.cell ? `Started a run in a cell in ${r.data.folder}. Its change comes back on its node, for you to apply or discard.` : `Started ${r.data.session ?? "a Codex session"} in ${r.data.folder}.`);
       lastStart = { ...r.data, at: Date.now() };
       go({ name: "main" });
       return { ok: true, ...r.data };

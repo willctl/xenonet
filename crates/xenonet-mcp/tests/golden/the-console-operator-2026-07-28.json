@@ -567,6 +567,46 @@
             }
           },
           {
+            "name": "cell_run",
+            "title": "A run in a cell",
+            "description": "Reads the selected run in a cell as its inspector panel draws it: its state, what it was asked, its last message, the tools it was denied, the files it changed (added, changed, removed), whether its diff is open and the diff's text, what an apply said, and where its buttons are on screen. Select the run's session first (find it by its project). `diff` opens or closes the Diff view and waits for the service's answer. Applying a run's change to the person's folder and discarding it are the person's, so this tool does neither.",
+            "inputSchema": {
+              "type": "object",
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "properties": {
+                "action": {
+                  "description": "read (the default) reads the panel; diff opens or closes the Diff view.",
+                  "type": "string",
+                  "enum": [
+                    "read",
+                    "diff"
+                  ]
+                },
+                "settle": {
+                  "description": "Wait for the view to settle before returning (default true).",
+                  "type": "boolean"
+                },
+                "instance": {
+                  "description": "Which XenoNet: installed (the default for installed Tools), demo (made-up data; the default in this checkout), dev, test or film. Stays picked for later calls.",
+                  "type": "string",
+                  "enum": [
+                    "dev",
+                    "demo",
+                    "test",
+                    "film",
+                    "installed",
+                    "showcase"
+                  ]
+                }
+              }
+            },
+            "annotations": {
+              "readOnlyHint": false,
+              "destructiveHint": false,
+              "openWorldHint": false
+            }
+          },
+          {
             "name": "refusals",
             "title": "Browse provider refusals",
             "description": "Opens the provider refusal browser. Filter the full collection, sort it, or select a record from the current page. Returns result metadata and selected ID. Viewing a saved request is the person's to do, so this tool can't. Browsing does not change recording settings.",
