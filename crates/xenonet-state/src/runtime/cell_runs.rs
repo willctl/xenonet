@@ -49,7 +49,8 @@ pub fn session_of(record: &Value) -> Option<Value> {
     let at = record["at"].as_f64();
     let cwd = record["project"].as_str().or_else(|| record["folder"].as_str()).map(|c| cut(c, 400));
     let ended = record["ended"].as_f64();
-    let denied: Vec<String> = record["denied"].as_array().into_iter().flatten().filter_map(Value::as_str).take(50).map(|d| xenonet_text::shown::escape(&cut(d, 120), false)).collect();
+    let denied: Vec<String> =
+        record["denied"].as_array().into_iter().flatten().filter_map(Value::as_str).take(50).map(|d| xenonet_text::shown::escape(&cut(d, 120), false)).collect();
     Some(json!({
         "id": format!("{app}:{id}"),
         "app": app,
