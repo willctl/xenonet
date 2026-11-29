@@ -165,7 +165,13 @@ impl CellRunner {
         // Read and write, not append: on Windows a lock needs a handle with real
         // read or write access, and an append-only one is refused, which looked
         // like a lock someone else held.
-        File::options().create(true).truncate(false).read(true).write(true).open(dir.join("prepare.lock")).map_err(|e| ConfineError::Host(format!("the prepare lock could not be opened: {e}")))
+        File::options()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(dir.join("prepare.lock"))
+            .map_err(|e| ConfineError::Host(format!("the prepare lock could not be opened: {e}")))
     }
 
     /// Takes the lock that keeps runs from cloning (what `prepare` holds
