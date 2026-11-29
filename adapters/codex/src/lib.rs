@@ -312,7 +312,7 @@ mod tests {
 
     fn files(domains: &[String]) -> SandboxFiles<'_> {
         SandboxFiles {
-            plan: Plan { folder: "/w/atlas", home: "/h", domains, port: "47840", bin: "/usr/bin/xenonet", temp: None },
+            plan: Plan { folder: "/w/atlas", home: "/h", domains, port: "47840", bin: "/usr/bin/xenonet", temp: None, reads: &[] },
             settings: "",
             mcp: "",
             server: "xenonet",
@@ -367,7 +367,7 @@ mod tests {
     #[test]
     fn codex_has_no_sandbox_for_native_windows_and_none_that_names_domains() {
         let some = vec!["github.com".to_string()];
-        let plan = |d| Plan { folder: "/w", home: "/h", domains: d, port: "1", bin: "x", temp: None };
+        let plan = |d| Plan { folder: "/w", home: "/h", domains: d, port: "1", bin: "x", temp: None, reads: &[] };
         assert!(sandbox_unavailable(&plan(&[]), true).is_some_and(|w| w.contains("WSL2")));
         assert!(sandbox_unavailable(&plan(&some), false).is_some_and(|w| w.contains("named domains")));
         assert!(sandbox_unavailable(&plan(&[]), false).is_none());

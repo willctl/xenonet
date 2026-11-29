@@ -314,6 +314,8 @@ fn run_tmpdir_seen(h: &Host, n: usize) -> (String, String) {
 async fn a_sandboxed_run_has_a_temp_folder_of_its_own_and_no_other_sessions() {
     let root = root("sandbox-tmp");
     let t = two_networks(&root).await;
+    let gitconfig = root.join("desk/home/.gitconfig");
+    std::fs::write(&gitconfig, "[user]\n\tname = Nova\n").unwrap();
     let mut env = service_env();
     env.push(("CLAUDE_CODE_TMPDIR".into(), "/tmp/shared-by-every-session".into()));
     t.desk.world.starts.set_environment(env);
@@ -336,6 +338,10 @@ async fn a_sandboxed_run_has_a_temp_folder_of_its_own_and_no_other_sessions() {
         let (settings, _) = files_ready(&t.desk, n).await;
         let settings: Value = serde_json::from_str(&settings.unwrap()).unwrap();
         assert!(settings["sandbox"]["filesystem"]["allowRead"].as_array().unwrap().contains(&json!(dir)), "run {n} may read its own: {settings}");
+        assert!(
+            settings["sandbox"]["filesystem"]["allowRead"].as_array().unwrap().contains(&json!(gitconfig.to_string_lossy())),
+            "and the person's git config, which git needs: {settings}"
+        );
         seen.push(dir);
     }
     assert_ne!(seen[0], seen[1], "each run has its own");

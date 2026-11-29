@@ -581,7 +581,7 @@ pub fn run_here(w: &Runtime, by: &Value, from: Option<&str>, kind: Kind, id: &st
     let sandbox_words = match &record {
         Some(rec) => {
             let (port, bin) = (w.setup.port.to_string(), crate::compose::connect::bin(&w.setup));
-            let plan = xenonet_adapter::delivery::Plan { folder: &rec.folder, home: &w.setup.home, domains: &rec.domains, port: &port, bin: &bin, temp: None };
+            let plan = xenonet_adapter::delivery::Plan { folder: &rec.folder, home: &w.setup.home, domains: &rec.domains, port: &port, bin: &bin, temp: None, reads: &[] };
             Some(starts::sandbox_plan(r, &plan, cfg!(windows))?)
         }
         None => None,

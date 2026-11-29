@@ -236,7 +236,8 @@ pub fn turn(w: &Runtime, app: &str, rec: &Record, run: &str, args: Vec<String>) 
     let ways = apps::of(app).and_then(|x| x.sandbox).ok_or_else(|| format!("{app} has no sandbox XenoNet can drive"))?;
     let port = w.setup.port.to_string();
     let bin = crate::compose::connect::bin(&w.setup);
-    let given = Plan { folder: &rec.folder, home: &w.setup.home, domains: &rec.domains, port: &port, bin: &bin, temp: None };
+    let reads = git_config_files(Path::new(&w.setup.home));
+    let given = Plan { folder: &rec.folder, home: &w.setup.home, domains: &rec.domains, port: &port, bin: &bin, temp: None, reads: &reads };
     if let Some(why) = (ways.unavailable)(&given, cfg!(windows)) {
         return Err(why);
     }
@@ -315,6 +316,75 @@ fn git_guard() -> Vec<(String, String)> {
         env.push((format!("GIT_CONFIG_VALUE_{i}"), (*v).to_string()));
     }
     env
+}
+
+/// The person's own git config files, which git in a sandboxed run reads
+/// though they are in the home folder the run can't otherwise read: git
+/// stops on a config file, or a file one includes, that it can't read.
+/// `~/.gitconfig` and git's own folder in `~/.config`, and what they
+/// include (`[include]` and every `[includeIf]`, whatever its condition,
+/// since which applies depends on the folder), each by the path git is
+/// given and by its real path, as the sandbox matches real paths.
+fn git_config_files(home: &Path) -> Vec<String> {
+    let mut todo: Vec<PathBuf> = vec![home.join(".gitconfig")];
+    todo.extend(["config", "ignore", "attributes"].map(|f| home.join(".config/git").join(f)));
+    let mut out: Vec<String> = Vec::new();
+    let mut seen: Vec<PathBuf> = Vec::new();
+    while let Some(file) = todo.pop() {
+        // Each file once, so a config that includes itself ends, and no
+        // more than git itself would follow.
+        if seen.contains(&file) || seen.len() >= 64 {
+            continue;
+        }
+        seen.push(file.clone());
+        let Ok(text) = std::fs::read_to_string(&file) else { continue };
+        for p in [Some(file.clone()), std::fs::canonicalize(&file).ok()].into_iter().flatten() {
+            let p = p.to_string_lossy().into_owned();
+            if !out.contains(&p) {
+                out.push(p);
+            }
+        }
+        // A relative path is from the file's folder: by the path git was
+        // given, and by its real one, since a linked config may be read
+        // either way.
+        let mut dirs: Vec<PathBuf> = file.parent().map(Path::to_path_buf).into_iter().collect();
+        if let Some(d) = std::fs::canonicalize(&file).ok().and_then(|f| f.parent().map(Path::to_path_buf)) {
+            if !dirs.contains(&d) {
+                dirs.push(d);
+            }
+        }
+        for p in included(&text) {
+            match p.strip_prefix("~/") {
+                Some(rest) => todo.push(home.join(rest)),
+                None if Path::new(&p).is_absolute() => todo.push(PathBuf::from(p)),
+                None => todo.extend(dirs.iter().map(|d| d.join(&p))),
+            }
+        }
+    }
+    out
+}
+
+/// The `path` values in a git config's `[include]` and `[includeIf …]`
+/// sections, and the files `core.excludesFile` and `core.attributesFile`
+/// name.
+fn included(text: &str) -> Vec<String> {
+    let mut section = String::new();
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let line = line.trim();
+        if line.starts_with('[') {
+            section = line.trim_start_matches('[').split([']', ' ', '"']).next().unwrap_or("").to_ascii_lowercase();
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else { continue };
+        let key = key.trim().to_ascii_lowercase();
+        let file = (section == "include" || section == "includeif") && key == "path" || section == "core" && (key == "excludesfile" || key == "attributesfile");
+        let value = value.trim().trim_matches('"');
+        if file && !value.is_empty() {
+            out.push(value.to_string());
+        }
+    }
+    out
 }
 
 /// A run's own temp folder, removed when this is dropped.
@@ -416,6 +486,35 @@ pub fn env_from(vars: Vec<(String, String)>) -> Vec<(String, String)> {
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    #[cfg(unix)]
+    fn git_in_a_run_may_read_the_persons_git_config_and_what_it_includes_and_nothing_else() {
+        let home = std::env::temp_dir().join(format!("xenonet-sandbox-gitconfig-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(home.join("dotfiles")).unwrap();
+        std::fs::create_dir_all(home.join(".config/git")).unwrap();
+        std::fs::write(
+            home.join("dotfiles/gitconfig"),
+            "[user]\n\tname = Nova\n[includeIf \"gitdir:~/work/\"]\n\tpath = ~/.gitconfig-work\n[include]\n\tpath = \"extra.inc\"\n[alias]\n\tpath = ~/.ssh/id_ed25519\n",
+        )
+        .unwrap();
+        std::os::unix::fs::symlink(home.join("dotfiles/gitconfig"), home.join(".gitconfig")).unwrap();
+        std::fs::write(home.join(".gitconfig-work"), "[core]\n\texcludesFile = ~/.gitignore-work\n[include]\n\tpath = ~/.gitconfig-work\n").unwrap();
+        std::fs::write(home.join("dotfiles/extra.inc"), "[core]\n").unwrap();
+        std::fs::write(home.join(".config/git/ignore"), "*.log\n").unwrap();
+        std::fs::write(home.join(".gitignore-work"), "*.tmp\n").unwrap();
+        let real = |p: &str| std::fs::canonicalize(home.join(p)).unwrap().to_string_lossy().into_owned();
+        let got = git_config_files(&home);
+        for want in
+            [home.join(".gitconfig").to_string_lossy().into_owned(), real("dotfiles/gitconfig"), real(".gitconfig-work"), real("dotfiles/extra.inc"), real(".config/git/ignore")]
+        {
+            assert!(got.contains(&want), "{want} is readable: {got:?}");
+        }
+        assert!(got.contains(&real(".gitignore-work")), "and the excludes file one names: {got:?}");
+        assert!(!got.iter().any(|g| g.contains(".ssh")), "a `path` outside an include section is nothing to git: {got:?}");
+        let _ = std::fs::remove_dir_all(&home);
+    }
 
     #[test]
     #[cfg(unix)]
