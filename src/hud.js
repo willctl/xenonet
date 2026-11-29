@@ -700,10 +700,11 @@ export function createHud({ onSelect, onBack, onStep, onFilters, onLayout, onPre
         redraw();
         const diff = await call("GET", "/diff");
         view.more = diff.more ?? 0;
+        view.digest = diff.digest ?? null;
         view.files = diff.files;
       } else if (what === "apply" || what === "apply-rest" || what === "apply-hidden") {
         if (what !== "apply-hidden") view.leaveHeldOut = what === "apply-rest";
-        view.said = await call("POST", "/apply", { leaveHeldOut: !!view.leaveHeldOut, withHidden: what === "apply-hidden" ? view.said?.hidden ?? [] : false });
+        view.said = await call("POST", "/apply", { leaveHeldOut: !!view.leaveHeldOut, withHidden: what === "apply-hidden" ? view.said?.hidden ?? [] : false, seen: view.digest });
         if (view.said.done) toast(`Applied: ${view.said.wrote.length} written, ${view.said.removed.length} removed`);
       } else if (what === "discard") {
         await call("POST", "/discard", {});
