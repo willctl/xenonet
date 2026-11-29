@@ -27,7 +27,9 @@
 //!   The caller looks at it and then calls [`CellRunner::discard_result`].
 
 pub mod claude;
+pub mod nofollow;
 pub mod prepare;
+pub mod review;
 pub mod token;
 pub mod wrapper;
 
@@ -336,7 +338,7 @@ where
 /// (or at the top); any other with a `/` names that path from the top; both
 /// take `*` for one whole folder or file name. A pattern ending in `*` with
 /// no `/` is a prefix of a name, and any other is a name, at any depth.
-fn excluded(rel: &str, patterns: &[String]) -> bool {
+pub(crate) fn excluded(rel: &str, patterns: &[String]) -> bool {
     let segs: Vec<&str> = rel.split('/').collect();
     let name = segs.last().copied().unwrap_or(rel);
     let same = |have: &[&str], want: &[&str]| have.len() == want.len() && have.iter().zip(want).all(|(h, w)| *w == "*" || h == w);
@@ -358,7 +360,7 @@ fn excluded(rel: &str, patterns: &[String]) -> bool {
 /// folders only, without what `exclude` names. A symbolic link, a socket, a
 /// device or a pipe is left out, so nothing in the copy leads back to the
 /// host.
-fn stage_project(src: &Path, dst: &Path, exclude: &[String]) -> std::io::Result<()> {
+pub(crate) fn stage_project(src: &Path, dst: &Path, exclude: &[String]) -> std::io::Result<()> {
     fn walk(src: &Path, dst: &Path, rel: &str, exclude: &[String]) -> std::io::Result<()> {
         for entry in std::fs::read_dir(src)? {
             let entry = entry?;

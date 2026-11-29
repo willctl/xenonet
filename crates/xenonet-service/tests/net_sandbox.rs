@@ -878,6 +878,56 @@ async fn a_cell_run_is_kept_as_a_record_marked_confined_and_never_resumed_forked
     let _ = std::fs::remove_dir_all(root);
 }
 
+/// What a run in a cell brought back is the person's to look at and take in:
+/// the list of runs, the diff, the apply and the discard, from the window,
+/// and none of them from an agent.
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn a_cell_run_comes_back_as_a_diff_the_person_applies_or_discards_and_no_agent_does() {
+    let root = root("confine-cell-review");
+    let t = two_networks(&root).await;
+    let w = &t.desk.world;
+    let atlas = root.join("desk/home/atlas");
+    std::fs::create_dir_all(&atlas).unwrap();
+    std::fs::write(atlas.join("README.md"), "atlas").unwrap();
+    let (_, runner) = cells_on(&root);
+    runner.prepare(&desk_wall(w)).expect("prepared");
+    w.starts.set_cells(runner);
+    w.starts.set_sign_in("sk-ant-oat01-made-up-token");
+    let (s, v) = t.desk.window("POST", "/api/start", json!({ "folder": atlas.to_string_lossy(), "prompt": "tidy atlas", "confine": "cell" })).await;
+    assert_eq!(s, 200, "{v}");
+    let id = v["session"].as_str().expect("the run's id").to_string();
+    let listed = until_value("the run's end in the list", 20, || async {
+        let (s, v) = t.desk.window("GET", "/api/cells/runs", Value::Null).await;
+        assert_eq!(s, 200, "{v}");
+        v["runs"].as_array()?.iter().find(|r| r["id"] == id.as_str() && r["state"] == "finished").cloned()
+    })
+    .await;
+    assert_eq!(listed["changes"], json!({ "added": ["notes.md"], "changed": [], "removed": [] }), "{listed}");
+    let (s, v) = t.desk.window("GET", &format!("/api/cells/runs/{id}/diff"), Value::Null).await;
+    assert_eq!(s, 200, "{v}");
+    assert!(v["files"][0]["path"] == "notes.md" && v["files"][0]["text"].as_str().is_some_and(|t| t.contains("+new")), "{v}");
+    // No agent applies it or throws it away.
+    for what in ["apply", "discard"] {
+        let (s, v) = as_agent(&t.desk, DESK_ATLAS, "POST", &format!("/api/cells/runs/{id}/{what}"), json!({})).await;
+        assert!(s >= 400, "{what}: {s} {v}");
+    }
+    assert!(!atlas.join("notes.md").exists(), "an agent's apply wrote nothing");
+    let (s, v) = t.desk.window("POST", &format!("/api/cells/runs/{id}/apply"), json!({})).await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!((v["done"].clone(), v["wrote"].clone()), (json!(true), json!(["notes.md"])), "{v}");
+    assert_eq!(std::fs::read_to_string(atlas.join("notes.md")).unwrap(), "new");
+    // Again: the file is there now and the manifest has none, so it is refused.
+    let (_, v) = t.desk.window("POST", &format!("/api/cells/runs/{id}/apply"), json!({})).await;
+    assert_eq!(v["done"], false, "{v}");
+    let (s, _) = t.desk.window("POST", &format!("/api/cells/runs/{id}/discard"), json!({})).await;
+    assert_eq!(s, 200);
+    let (_, v) = t.desk.window("GET", "/api/cells/runs", Value::Null).await;
+    assert!(v["runs"].as_array().unwrap().is_empty(), "{v}");
+    assert!(!std::path::Path::new(&w.setup.state_dir).join("cells/runs").join(&id).exists());
+    drop(t);
+    let _ = std::fs::remove_dir_all(root);
+}
+
 /// A delegated, confined run's file tools: a read within its folder is
 /// answered by the delegation and any other, however the path is written,
 /// comes to the person, who is the only one who can let it be sent.
