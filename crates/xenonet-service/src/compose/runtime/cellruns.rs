@@ -118,7 +118,9 @@ pub fn start(w: &Runtime, by: &Value, cwd: &str, prompt: &str, app: &str, answer
     let world = w.arc().ok_or("this XenoNet can't run a start in the background")?;
     let id = format!("cell_{}", crate::compose::runtime::starts::uuid()?);
     // No mark, no record, no run.
+    // Marked by the id it has on the map too, so it is refused under either.
     crate::compose::runtime::sandbox::mark_cell(w, &id)?;
+    crate::compose::runtime::sandbox::mark_cell(w, &format!("claude:{id}"))?;
     let folder = xenonet_os::paths::tilde(cwd, &w.setup.home);
     let now = now_ms();
     // The folder as the plan resolved it, with its device and inode, so what the

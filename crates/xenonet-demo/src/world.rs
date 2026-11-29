@@ -833,8 +833,74 @@ impl Demo {
         self.write_history(now, around)?;
         self.write_wiki(now, around)?;
         self.write_claude_limits(now)?;
+        self.write_cell_run(now, around)?;
         self.remembered = Some(self.write_identities(now, around, git_ok)?);
         Ok(self.world.to_value())
+    }
+
+    // A run in a cell that came back with a change in atlas-api: XenoNet's
+    // own record of it, the manifest of what was staged, the result folder
+    // and the stream-json, where the service keeps them. The change is not
+    // applied, so the diff, the apply and the discard all have something to do.
+    fn write_cell_run(&self, now: f64, around: &mut dyn Around) -> Result<(), files::FsError> {
+        use sha2::{Digest, Sha256};
+        fn walk(dir: &str, rel: &str, out: &mut Vec<(String, Vec<u8>)>) {
+            let Ok(entries) = std::fs::read_dir(dir) else { return };
+            for e in entries.flatten() {
+                let name = e.file_name().to_string_lossy().into_owned();
+                if rel.is_empty() && name == ".git" {
+                    continue;
+                }
+                let rel = if rel.is_empty() { name.clone() } else { format!("{rel}/{name}") };
+                match e.file_type() {
+                    Ok(t) if t.is_dir() => walk(&e.path().to_string_lossy(), &rel, out),
+                    Ok(t) if t.is_file() => out.push((rel, std::fs::read(e.path()).unwrap_or_default())),
+                    _ => {}
+                }
+            }
+        }
+        let project = self.p("atlas-api");
+        let mut staged = Vec::new();
+        walk(&project, "", &mut staged);
+        staged.sort();
+        let id = format!("cell_{}", around.uuid());
+        let run = NATIVE.join(&[&self.world.state_dir, "cells", "runs", &id]);
+        let result = NATIVE.join(&[&self.world.state_dir, "cells", "results", &id, "out"]);
+        let hex = |b: &[u8]| Sha256::digest(b).iter().map(|x| format!("{x:02x}")).collect::<String>();
+        let manifest: Vec<Value> = staged.iter().map(|(p, b)| json!({ "path": p, "size": b.len(), "sha256": hex(b) })).collect();
+        // What the cell left: the same files, one rewritten and one new.
+        let refund =
+            "export function refund(orderId: string, cents: number) {\n  if (cents <= 0) throw new Error(\"a refund must be positive\");\n  return { orderId, cents };\n}\n";
+        let test = "import { refund } from \"./refunds\";\n\ntest(\"a partial refund keeps the order id\", () => {\n  expect(refund(\"o_1\", 250)).toEqual({ orderId: \"o_1\", cents: 250 });\n});\n";
+        for (rel, bytes) in &staged {
+            let text: &[u8] = if rel == "src/orders/refunds.ts" { refund.as_bytes() } else { bytes };
+            let f = NATIVE.join(&[&result, rel]);
+            files::mkdir_p(&NATIVE.dirname(&f), None)?;
+            files::write_file(&f, text, None)?;
+        }
+        files::write_file(&NATIVE.join(&[&result, "src/orders/refunds.test.ts"]), test.as_bytes(), None)?;
+        #[cfg(unix)]
+        let project_id = {
+            use std::os::unix::fs::MetadataExt;
+            std::fs::metadata(&project).map_or(Value::Null, |m| json!([m.dev(), m.ino()]))
+        };
+        #[cfg(not(unix))]
+        let project_id = Value::Null;
+        let last = "Made refund() take the order and an amount and refuse one that isn't positive, and added a test for a partial refund. I couldn't run the tests: the cell's sandbox reaches no network, so npm couldn't install anything.";
+        let record = json!({
+            "id": id, "app": "claude", "confined": "cell", "folder": project, "project": project, "projectId": project_id,
+            "prompt": "Add a test for partial refunds and tighten the refund helper.", "state": "finished", "outcome": "denied",
+            "at": n(now - 40.0 * MIN), "ended": n(now - 33.0 * MIN), "by": { "kind": "you", "id": "you", "title": "you" },
+            "last": last, "denied": ["Bash"],
+            "changes": { "added": ["src/orders/refunds.test.ts"], "changed": ["src/orders/refunds.ts"], "removed": [] },
+            "result": result, "cell": "adytum-xn-demo", "status": 0, "timedOut": false, "outputCapped": false, "session": null,
+        });
+        files::mkdir_p(&run, None)?;
+        files::write_file(&NATIVE.join(&[&run, "record.json"]), stringify(&record, 2).as_bytes(), None)?;
+        files::write_file(&NATIVE.join(&[&run, "manifest.json"]), stringify(&json!({ "files": manifest }), 2).as_bytes(), None)?;
+        let out = json!({ "type": "result", "subtype": "success", "is_error": false, "result": last, "permission_denials": [{ "tool_name": "Bash" }] });
+        files::write_file(&NATIVE.join(&[&run, "output.jsonl"]), format!("{}\n", stringify(&out, 0)).as_bytes(), None)?;
+        Ok(())
     }
 
     // History: every session gets its past turns, spread over the hours

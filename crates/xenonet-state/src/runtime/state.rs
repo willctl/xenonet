@@ -700,9 +700,13 @@ impl MapState {
         }
         self.checkouts(&mut projects, &session_dirs);
         // Each of this machine's sessions is an agent, its id made the
-        // first time the map lists it.
-        let mine: Vec<String> =
-            sessions.iter().filter(|s| s.get("host").is_none() && s.get("observed").is_none()).filter_map(|s| s.get("id").and_then(Value::as_str).map(String::from)).collect();
+        // first time the map lists it; a run in a cell is not one, since
+        // nothing is ever sent to it.
+        let mine: Vec<String> = sessions
+            .iter()
+            .filter(|s| s.get("host").is_none() && s.get("observed").is_none() && s.get("runsIn") != Some(&json!("cell")))
+            .filter_map(|s| s.get("id").and_then(Value::as_str).map(String::from))
+            .collect();
         let agents = self.store.agents_of(&mine);
         for s in &mut sessions {
             if let Some(a) = s.get("id").and_then(Value::as_str).and_then(|id| agents.get(id)).cloned() {
@@ -900,6 +904,8 @@ impl MapState {
     /// runs actors report.
     fn observed_sessions(&self) -> Vec<Value> {
         let mut all: Vec<Value> = self.observed.iter().flat_map(|o| o.sessions()).collect();
+        // The person's own runs in a cell, from XenoNet's records of them.
+        all.extend(crate::runtime::cell_runs::sessions(&self.cfg.state_dir));
         all.extend(lock(&self.runs).sessions(self.now()).iter().filter_map(crate::runtime::util::native_out));
         // One session per id: the first source to list it wins.
         let ids: Vec<Option<Value>> = all.iter().map(|x| x.get("id").cloned()).collect();
@@ -1201,6 +1207,8 @@ impl MapState {
         for o in &self.observed {
             self.live.watch(&format!("{OBSERVED_WATCH}{}", o.source), o.watch());
         }
+        // A run in a cell moving from running to finished makes the map again.
+        self.live.watch(&format!("{OBSERVED_WATCH}cell-runs"), vec![WatchSpec::tree("cell-runs", crate::runtime::cell_runs::dir(&self.cfg.state_dir), &["*/record.json"])]);
         // Build the search index in the background, then keep it current.
         let search = self.search.clone();
         tasks.push(tokio::spawn(async move {
