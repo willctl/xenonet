@@ -40,11 +40,16 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 use xenonet_authz::PersonId;
 
-/// What is not copied into a cell from a project: files that hold secrets,
-/// and what git runs on its own (hooks, and the config that can name a
-/// program), in the project's repository and in every one nested in it
-/// (`**/` is any folder above, or none).
-pub const COPY_EXCLUDE: &[&str] = &[".env", ".env.*", ".git/config", "**/.git/config", "**/.git/hooks", "**/.git/config.worktree", "**/.git/modules/*/config"];
+/// What is not copied into a cell from a project: files that hold secrets
+/// (`.env*`, `.envrc`, `.npmrc` and `.pypirc` at any depth, which often hold
+/// tokens), and what git runs on its own (hooks, and the config that can
+/// name a program), in the project's repository and in every one nested in
+/// it (`**/` is any folder above, or none). Submodule repositories
+/// (`.git/modules`, at any depth of nesting) and worktree metadata
+/// (`.git/worktrees`) are left out whole: a run in the copy needs neither,
+/// and each holds configs a host's git would read.
+pub const COPY_EXCLUDE: &[&str] =
+    &[".env", ".env.*", ".envrc", ".npmrc", ".pypirc", ".git/config", "**/.git/config", "**/.git/hooks", "**/.git/config.worktree", "**/.git/modules", "**/.git/worktrees"];
 
 /// The program a Claude Code run in a cell is planned with: the wrapper the
 /// prepared cell holds, root-owned, which reads the sign-in from the first
@@ -755,7 +760,10 @@ mod tests {
         let c = cell_for("git:x");
         let fake = Fake::with(&[("fake-agent", "/bin/sh")]);
         let plan = plan(&fake, &request(&c, "git:x", work())).expect("a plan");
-        assert_eq!(plan.copy_exclude, [".env", ".env.*", ".git/config", "**/.git/config", "**/.git/hooks", "**/.git/config.worktree", "**/.git/modules/*/config"]);
+        assert_eq!(
+            plan.copy_exclude,
+            [".env", ".env.*", ".envrc", ".npmrc", ".pypirc", ".git/config", "**/.git/config", "**/.git/hooks", "**/.git/config.worktree", "**/.git/modules", "**/.git/worktrees"]
+        );
     }
 
     #[test]
