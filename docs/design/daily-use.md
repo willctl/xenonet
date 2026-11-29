@@ -156,5 +156,7 @@ Scenario 1 needs no new code, only both machines on a current release.
   it includes, since git doesn't run without it, so it can read the name
   and email in it. git doesn't work in a confined run in a linked worktree
   under the home folder, whose repository is in the main checkout.
-- A cell run is a record, not a session: it isn't on the map yet, and the
-  change it made can be listed but not yet shown in full or applied.
+- A cell run has been tested only with Adytum's fake driver, not in a
+  real Lima cell with a signed-in Claude Code: that needs a runs token and
+  the person's choice of which account may be signed in inside a cell.
+  Codex and Grok Build don't run in a cell, and a cell run is one turn.
