@@ -489,8 +489,8 @@ fn file_diff(c: &Change, root: Option<&nofollow::Dir>) -> Result<FileDiff, Strin
         }
         None => None,
     };
-    let old: Result<Vec<u8>, String> = match (c.kind, &c.was) {
-        (Kind::Added, _) => Ok(Vec::new()),
+    let old: Result<(Vec<u8>, Option<u32>), String> = match (c.kind, &c.was) {
+        (Kind::Added, _) => Ok((Vec::new(), None)),
         (_, None) => Err("it was not staged".into()),
         (_, Some(w)) => (|| {
             let root = root.ok_or("your folder isn't the one this run was staged from any more")?;
@@ -500,8 +500,9 @@ fn file_diff(c: &Change, root: Option<&nofollow::Dir>) -> Result<FileDiff, Strin
             if let Some(why) = host_differs(&dir, name, w) {
                 return Err(why);
             }
+            let mode = dir.stat(name).ok().flatten().map(|s| s.mode);
             let mut f = dir.open_file(name).map_err(|e| e.to_string())?;
-            read_capped(&mut f)
+            read_capped(&mut f).map(|b| (b, mode))
         })(),
     };
     if c.kind == Kind::Removed {
@@ -512,19 +513,27 @@ fn file_diff(c: &Change, root: Option<&nofollow::Dir>) -> Result<FileDiff, Strin
     let too_big = shown_bytes > SHOW_MAX;
     let new_binary = new.as_deref().is_some_and(is_binary);
     // A text file that is binary or too large now has a change the diff can't show.
-    file.hidden = c.kind == Kind::Changed && old.as_ref().is_ok_and(|o| !is_binary(o)) && (new_binary || too_big);
+    file.hidden = c.kind == Kind::Changed && old.as_ref().is_ok_and(|(o, _)| !is_binary(o)) && (new_binary || too_big);
     file.text = match (&old, &new) {
         _ if too_big => {
             file.bytes = shown_bytes;
             format!("too large to show here ({shown_bytes} bytes)")
         }
         (Err(why), _) => format!("can't be compared: {path} {why}"),
-        (Ok(o), _) if is_binary(o) || new_binary => {
+        (Ok((o, _)), _) if is_binary(o) || new_binary => {
             file.binary = true;
             format!("binary, {} bytes", file.bytes)
         }
-        (Ok(o), n) => unified(&path, c.kind, &lossy_escaped(o), &lossy_escaped(n.as_deref().unwrap_or_default())),
+        (Ok((o, _)), n) => unified(&path, c.kind, &lossy_escaped(o), &lossy_escaped(n.as_deref().unwrap_or_default())),
     };
+    // The executable bit is part of the change, so it is said before the text.
+    let host = old.as_ref().ok().and_then(|(_, m)| *m);
+    let mode_note = match (c.kind, host) {
+        (Kind::Added, _) => format!("new file mode 100{:03o}\n", new_mode(None, c.exec)),
+        (Kind::Changed, Some(m)) if (m & 0o111 != 0) != c.exec => format!("old mode 100{:03o}\nnew mode 100{:03o}\n", m & 0o777, new_mode(Some(m), c.exec)),
+        _ => String::new(),
+    };
+    file.text = format!("{mode_note}{}", file.text);
     Ok(file)
 }
 
@@ -636,6 +645,17 @@ fn lock_run(dir: &Path) -> Result<nofollow::FolderLock, String> {
     }
 }
 
+/// The permission bits a file is written with: the host file's own, except
+/// the executable bits, which follow the result (an executable bit is given
+/// to whoever can read it); a new file is 0644, or 0755 when executable.
+fn new_mode(host: Option<u32>, exec: bool) -> u32 {
+    match host {
+        Some(m) => (m & 0o666) | if exec { (m & 0o444) >> 2 } else { 0 },
+        None if exec => 0o755,
+        None => 0o644,
+    }
+}
+
 /// A new file in `dir` under a name `name` makes up, tried again with
 /// another name when one is taken: the name and the file, which this call
 /// made, so it is the only thing it may remove.
@@ -739,7 +759,8 @@ pub fn apply_with(run: &RunFiles, opts: Options, after: &dyn Fn(&Applied) -> Res
                 let (tmp, mut out) = create_tmp(&s.dir, 0o600, &mut || nofollow::random_name(".xenonet-apply-"))?;
                 s.tmp = Some(tmp);
                 std::io::copy(&mut src, &mut out)?;
-                out.set_permissions(std::fs::Permissions::from_mode(if c.exec { 0o755 } else { 0o644 }))?;
+                let host = if c.kind == Kind::Changed { s.dir.stat(&s.name)?.map(|st| st.mode) } else { None };
+                out.set_permissions(std::fs::Permissions::from_mode(new_mode(host, c.exec)))?;
                 out.flush()?;
                 out.sync_all()
             })();
@@ -1673,6 +1694,33 @@ mod tests {
         root.rename_new("from", "fresh").expect("a free name");
         assert_eq!(read(&f.project.join("fresh")), "f");
         assert!(!f.project.join("from").exists());
+    }
+
+    #[test]
+    fn a_changed_file_keeps_its_modes_but_the_executable_bits_and_the_diff_shows_that_change() {
+        let f = fx(
+            "modes",
+            &[("a.txt", "a"), ("b.sh", "b"), ("c.txt", "c"), ("d.txt", "d")],
+            &[("a.txt", "A"), ("b.sh", "B"), ("c.txt", "C"), ("d.txt", "D"), ("e.sh", "#!/bin/sh\n"), ("f.txt", "f")],
+        );
+        let set = |p: &Path, m: u32| std::fs::set_permissions(p, std::fs::Permissions::from_mode(m)).expect("mode");
+        for (p, m) in [("a.txt", 0o640), ("b.sh", 0o755), ("c.txt", 0o600), ("d.txt", 0o664)] {
+            set(&f.project.join(p), m);
+        }
+        for (p, m) in [("a.txt", 0o755), ("b.sh", 0o644), ("c.txt", 0o700), ("d.txt", 0o644), ("e.sh", 0o775), ("f.txt", 0o666)] {
+            set(&f.result.join(p), m);
+        }
+        let d = diff(&run(&f)).expect("a diff");
+        let text = |p: &str| d.iter().find(|x| x.path == p).unwrap_or_else(|| panic!("{p}")).text.clone();
+        assert!(text("a.txt").starts_with("old mode 100640\nnew mode 100750\n"), "{}", text("a.txt"));
+        assert!(text("b.sh").starts_with("old mode 100755\nnew mode 100644\n"), "{}", text("b.sh"));
+        assert!(text("c.txt").starts_with("old mode 100600\nnew mode 100700\n"), "{}", text("c.txt"));
+        assert!(!text("d.txt").contains("mode"), "no change of the executable bits, nothing to say: {}", text("d.txt"));
+        assert!(text("e.sh").starts_with("new file mode 100755\n") && text("f.txt").starts_with("new file mode 100644\n"));
+        let a = apply(&run(&f), false).expect("applied");
+        assert!(a.done, "{a:?}");
+        let mode = |p: &str| std::fs::metadata(f.project.join(p)).expect("meta").permissions().mode() & 0o7777;
+        assert_eq!([mode("a.txt"), mode("b.sh"), mode("c.txt"), mode("d.txt"), mode("e.sh"), mode("f.txt")], [0o750, 0o644, 0o700, 0o664, 0o755, 0o644]);
     }
 
     #[test]
