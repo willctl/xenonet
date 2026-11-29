@@ -241,11 +241,23 @@ impl CellRunner {
             return Err(refuse("it is not a folder"));
         }
         let name = project.file_name().and_then(|n| n.to_str()).ok_or_else(|| refuse("its name is not plain text"))?;
-        if name.is_empty() || name.chars().any(|c| c.is_control() || c == '/' || c == ':') || name == ".." {
+        if name.is_empty() || name.chars().any(|c| unsafe_char(c) || c == '/' || c == ':') || name == ".." {
             return Err(refuse("its name has a character a cell path cannot hold"));
         }
         Ok(name.to_owned())
     }
+}
+
+/// A character that has no place in a name or a line shown to the person:
+/// a control character, or an invisible one that reorders or hides text
+/// (Unicode's format characters: bidi controls such as U+202E and
+/// U+2066 to U+2069, zero-width ones such as U+200B to U+200F, the byte
+/// order mark, soft hyphen and the tag characters).
+pub(crate) fn unsafe_char(c: char) -> bool {
+    c.is_control()
+        || matches!(c as u32,
+            0x00AD | 0x0600..=0x0605 | 0x061C | 0x06DD | 0x070F | 0x08E2 | 0x180E | 0x200B..=0x200F | 0x202A..=0x202E | 0x2060..=0x2064 | 0x2066..=0x206F
+            | 0xFEFF | 0xFFF9..=0xFFFB | 0x110BD | 0x110CD | 0x13430..=0x1343F | 0x1BCA0..=0x1BCA3 | 0x1D173..=0x1D17A | 0xE0001 | 0xE0020..=0xE007F)
 }
 
 /// Removes the cell when it goes out of scope with the cell still there:
@@ -350,6 +362,11 @@ fn stage_project(src: &Path, dst: &Path, exclude: &[String]) -> std::io::Result<
             if excluded(&rel, exclude) {
                 continue;
             }
+            // A name that hides or reorders text would show as another in the
+            // outcome and the record.
+            if name.chars().any(unsafe_char) {
+                return Err(std::io::Error::other(format!("{:?} has a control or invisible formatting character in its name", shown(&name))));
+            }
             let kind = entry.file_type()?;
             if kind.is_dir() {
                 std::fs::create_dir(dst.join(&name))?;
@@ -363,6 +380,11 @@ fn stage_project(src: &Path, dst: &Path, exclude: &[String]) -> std::io::Result<
     walk(src, dst, "", exclude)
 }
 
+/// A name as one safe line: what hides or reorders text shown as `?`.
+fn shown(name: &str) -> String {
+    name.chars().map(|c| if unsafe_char(c) { '?' } else { c }).take(300).collect()
+}
+
 /// Refuses a result folder that holds a symbolic link, a device, a pipe or
 /// a socket, anywhere in it, and removes the whole run's folder then.
 fn check_plain(dir: &Path) -> Result<(), ConfineError> {
@@ -374,7 +396,10 @@ fn check_plain(dir: &Path) -> Result<(), ConfineError> {
             if kind.is_dir() {
                 walk(&entry.path())?;
             } else if !kind.is_file() {
-                return Err(ConfineError::ResultRefused { path: entry.file_name().to_string_lossy().into_owned() });
+                return Err(ConfineError::ResultRefused { path: shown(&entry.file_name().to_string_lossy()) });
+            }
+            if entry.file_name().to_string_lossy().chars().any(unsafe_char) {
+                return Err(ConfineError::ResultRefused { path: shown(&entry.file_name().to_string_lossy()) });
             }
         }
         Ok(())
@@ -675,6 +700,25 @@ mod tests {
         stage_project(&plan.project, &dst, &plan.copy_exclude).expect("staged");
         assert_eq!(listing(&dst), ".git,.git/HEAD,keep.rs,pkg,pkg/deep,pkg/npmrc.md,sub,sub/.git,sub/deep,sub/deep/.git");
         cleanup(&[&home, &project]);
+    }
+
+    #[test]
+    fn names_with_control_or_invisible_formatting_characters_are_refused_in_the_copy_and_the_result() {
+        for name in ["evil\u{202e}gpj.exe", "a\u{2066}b", "zero\u{200b}width", "bom\u{feff}", "tab\tname"] {
+            assert!(name.chars().any(unsafe_char), "{name:?}");
+            let (home, project) = (dir("u-home"), dir("u-proj"));
+            std::fs::write(project.join(name), "x").expect("file");
+            let dst = home.join("staged");
+            std::fs::create_dir_all(&dst).expect("dst");
+            let err = stage_project(&project, &dst, &[]).expect_err("refused when staged");
+            assert!(err.to_string().contains("invisible"), "{err}");
+            let err = check_plain(&project).expect_err("refused in a result");
+            assert!(matches!(err, ConfineError::ResultRefused { ref path } if !path.chars().any(unsafe_char)), "{err}");
+            cleanup(&[&home, &project]);
+        }
+        for ok in ["plain.rs", "naïve.txt", "日本語.md", "emoji-\u{1f600}.txt"] {
+            assert!(!ok.chars().any(unsafe_char), "{ok:?}");
+        }
     }
 
     #[test]
