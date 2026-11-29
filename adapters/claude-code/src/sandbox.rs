@@ -159,7 +159,11 @@ fn allow_read(p: &Plan<'_>) -> Vec<String> {
 /// by the sandbox for commands and by `Edit` and `Write` rules for the file
 /// tools, which the sandbox does not cover.
 pub fn cell_settings(p: &CellSettingsPlan<'_>) -> Value {
-    let deny_write = deny_write_for(p.folder, p.git_is_folder);
+    // The run's home holds Claude Code's own config, which it loads outside
+    // the sandbox: a command can't write it. (A command sees the home as an
+    // empty tmpfs, so a write there is lost, but the rule says so.)
+    let mut deny_write = deny_write_for(p.folder, p.git_is_folder);
+    deny_write.push(p.home.to_string());
     let mut allow: Vec<Value> = p.domains.iter().map(|d| json!(format!("WebFetch(domain:{d})"))).collect();
     allow.sort_by_key(Value::to_string);
     let mut deny: Vec<Value> = vec![json!("WebSearch")];
@@ -170,7 +174,7 @@ pub fn cell_settings(p: &CellSettingsPlan<'_>) -> Value {
     // The file tools' rules name a folder's contents with `/**`, which the
     // bare name does not: both are given for a folder (or what may be one).
     let folder_like = |path: &str| {
-        path.rsplit('/').next().is_some_and(|last| matches!(last, ".claude" | ".codex" | ".grok" | ".git" | "hooks" | "modules" | "worktrees") || last.starts_with("claude-"))
+        path.rsplit('/').next().is_some_and(|last| matches!(last, ".claude" | ".codex" | ".grok" | ".git" | "hooks" | "modules" | "worktrees") || last.starts_with("claude-") || path == p.home)
     };
     for tool in ["Edit", "Write"] {
         for path in &deny_write {
@@ -186,7 +190,10 @@ pub fn cell_settings(p: &CellSettingsPlan<'_>) -> Value {
             "failIfUnavailable": true,
             "allowUnsandboxedCommands": false,
             "autoAllowBashIfSandboxed": true,
-            "credentials": { "envVars": [{ "name": crate::SIGN_IN_VARIABLE, "mode": "deny" }] },
+            // Claude Code puts its own messaging token in the environment of
+            // the commands it runs (seen live: the command's shell holds it),
+            // beside the sign-in, so both are unset for a command.
+            "credentials": { "envVars": [{ "name": crate::SIGN_IN_VARIABLE, "mode": "deny" }, { "name": "CLAUDE_CODE_MESSAGING_TOKEN", "mode": "deny" }] },
             "filesystem": { "allowWrite": [p.folder], "denyWrite": deny_write, "denyRead": [p.home], "allowRead": [p.folder, p.temp] },
             "network": { "allowedDomains": p.domains, "strictAllowlist": true, "allowUnixSockets": [], "allowAllUnixSockets": false },
         },
@@ -408,7 +415,11 @@ mod tests {
         assert_eq!(s["sandbox"]["filesystem"]["denyRead"], json!(["/tmp/xn-home"]), "the run's home, which holds Claude Code's own files, is not for its commands");
         assert_eq!(s["hooks"], json!({}), "a hook of XenoNet's would have nothing to reach in a cell: {s}");
         assert!(s.get("mcpServers").is_none() && s.get("enableAllProjectMcpServers").is_none(), "{s}");
-        assert_eq!(s["sandbox"]["credentials"]["envVars"], json!([{ "name": "CLAUDE_CODE_OAUTH_TOKEN", "mode": "deny" }]), "{s}");
+        assert_eq!(
+            s["sandbox"]["credentials"]["envVars"],
+            json!([{ "name": "CLAUDE_CODE_OAUTH_TOKEN", "mode": "deny" }, { "name": "CLAUDE_CODE_MESSAGING_TOKEN", "mode": "deny" }]),
+            "{s}"
+        );
         assert_eq!(s["sandbox"]["network"]["allowedDomains"], json!([]));
         assert_eq!(
             s["permissions"]["deny"].as_array().map(|d| d.iter().filter(|x| *x == "WebSearch" || *x == "WebFetch").count()),
@@ -423,7 +434,9 @@ mod tests {
     fn a_cells_settings_deny_the_vendor_runs_paths_from_the_guest_folder_and_the_same_for_edit_and_write() {
         let s = cell_settings(&cell_plan(&[], true));
         let deny: Vec<String> = s["sandbox"]["filesystem"]["denyWrite"].as_array().expect("denyWrite").iter().filter_map(|d| d.as_str().map(str::to_string)).collect();
-        assert_eq!(deny, deny_write_for("/tmp/xn-in/atlas", true));
+        let mut want = deny_write_for("/tmp/xn-in/atlas", true);
+        want.push("/tmp/xn-home".to_string());
+        assert_eq!(deny, want, "the folder's paths, and the run's home, where Claude Code keeps its own config");
         assert!(deny.iter().all(|d| d.starts_with('/')), "every pattern is a full path: {deny:?}");
         for want in ["/tmp/xn-in/atlas/.claude", "/tmp/xn-in/atlas/**/.mcp.json", "/tmp/xn-in/atlas/.git/hooks", "/tmp/xn-in/atlas/.git/config", "/tmp/xn-in/atlas/*/**/.git"] {
             assert!(deny.iter().any(|d| d == want), "{want}: {deny:?}");
@@ -445,6 +458,7 @@ mod tests {
             "/tmp/xn-in/atlas/.git/modules",
             "/tmp/xn-in/atlas/.git/worktrees",
             "/tmp/xn-in/atlas/*/**/.git",
+            "/tmp/xn-home",
         ] {
             for tool in ["Edit", "Write"] {
                 for rule in [format!("{tool}(/{folder})"), format!("{tool}(/{folder}/**)")] {
