@@ -635,7 +635,45 @@ mod tests {
         let dst = home.join("staged");
         std::fs::create_dir_all(&dst).expect("dst");
         stage_project(&plan.project, &dst, &plan.copy_exclude).expect("staged");
-        assert_eq!(listing(&dst), ".git,.git/HEAD,.git/modules,.git/modules/lib,.git/modules/lib/HEAD,docs,docs/config,src,src/hooks,src/hooks/run.rs,vendor,vendor/lib,vendor/lib/.git,vendor/lib/.git/HEAD");
+        assert_eq!(listing(&dst), ".git,.git/HEAD,docs,docs/config,src,src/hooks,src/hooks/run.rs,vendor,vendor/lib,vendor/lib/.git,vendor/lib/.git/HEAD");
+        cleanup(&[&home, &project]);
+    }
+
+    #[test]
+    fn staging_leaves_out_submodule_and_worktree_metadata_whole_and_files_that_often_hold_tokens() {
+        let (home, project) = (dir("m-home"), dir("m-proj"));
+        let files = [
+            "keep.rs",
+            ".git/HEAD",
+            ".git/modules/libs/foo/config",
+            ".git/modules/libs/foo/HEAD",
+            ".git/modules/a/modules/b/config",
+            ".git/modules/a/modules/b/config.worktree",
+            ".git/modules/with space/config",
+            ".git/worktrees/w1/config.worktree",
+            ".git/worktrees/w1/HEAD",
+            ".git/config.worktree",
+            "sub/.git/hooks/pre-push",
+            "sub/deep/.git/modules/x/config",
+            ".npmrc",
+            ".pypirc",
+            ".envrc",
+            "pkg/.npmrc",
+            "pkg/deep/.pypirc",
+            "pkg/.envrc",
+            "pkg/npmrc.md",
+        ];
+        for f in files {
+            let path = project.join(f);
+            std::fs::create_dir_all(path.parent().expect("parent")).expect("dirs");
+            std::fs::write(path, "x").expect("file");
+        }
+        let (r, _, _) = runner(Behave::default(), &home);
+        let plan = make_plan(&r, &project, false, false);
+        let dst = home.join("staged");
+        std::fs::create_dir_all(&dst).expect("dst");
+        stage_project(&plan.project, &dst, &plan.copy_exclude).expect("staged");
+        assert_eq!(listing(&dst), ".git,.git/HEAD,keep.rs,pkg,pkg/deep,pkg/npmrc.md,sub,sub/.git,sub/deep,sub/deep/.git");
         cleanup(&[&home, &project]);
     }
 
