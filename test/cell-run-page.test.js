@@ -156,3 +156,13 @@ test("while a request is in flight, Apply and Discard can't be pressed again", (
   const rest = doc.made.find((e) => e.tag === "button" && e.dataset.cellAction === "apply-rest");
   assert.ok(rest && rest.disabled === true);
 });
+
+test("an apply that could not put everything back says which files and where the originals are", () => {
+  const doc = fakeDoc();
+  const root = doc.createElement("div");
+  const view = { said: { done: false, wrote: ["a.txt"], removed: [], refused: [], partial: [`a.txt: could not be put back (x); the original is kept as .xenonet-apply-bak-${EVIL}`], leftover: [] } };
+  drawRun(doc, root, run(), { view, act: () => {} });
+  assert.ok(root.textContent.includes("the original is kept as .xenonet-apply-bak-") && root.textContent.includes("could not be put back"), root.textContent);
+  assert.ok(!root.textContent.includes("Nothing was written to your folder"), "it is not true here");
+  assert.ok(!doc.made.some((e) => e.tag === "img"));
+});

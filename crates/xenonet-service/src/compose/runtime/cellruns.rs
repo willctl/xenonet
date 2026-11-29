@@ -207,11 +207,15 @@ pub fn api(w: &Runtime, action: &str, id: &str, body: &Value) -> Result<Value, S
                 // The record is written while the run's folder is still locked, so a second
                 // apply can't begin between the files and the note of them.
                 let note = |said: &review::Applied| -> Result<(), String> {
-                    if !said.done {
+                    let mut record = run.record.clone();
+                    if said.done {
+                        record["applied"] = json!({ "at": now_ms(), "wrote": said.wrote, "removed": said.removed, "left": said.refused, "leftover": said.leftover });
+                    } else if !said.partial.is_empty() {
+                        // Part of a failed apply could not be put back: the record says which files, and where each original is.
+                        record["partial"] = json!({ "at": now_ms(), "wrote": said.wrote, "removed": said.removed, "notPutBack": said.partial });
+                    } else {
                         return Ok(());
                     }
-                    let mut record = run.record.clone();
-                    record["applied"] = json!({ "at": now_ms(), "wrote": said.wrote, "removed": said.removed, "left": said.refused });
                     save(&run.dir, "record.json", &record).map_err(|e| format!("it was applied, but the record couldn't be updated: {e}"))?;
                     nudge(w);
                     Ok(())

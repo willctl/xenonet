@@ -72,6 +72,12 @@ pub struct Applied {
     /// Text files whose change the diff can't show (binary or too large
     /// now): nothing was written until the person asks for them by name.
     pub hidden: Vec<String>,
+    /// Paths a failed apply could not put back: they are written, and the
+    /// original of each is kept beside it (named in the entry).
+    pub partial: Vec<String>,
+    /// Backup files beside the person's that could not be removed after a
+    /// good apply: safe to delete by hand.
+    pub leftover: Vec<String>,
 }
 
 /// What an apply is asked to do.
@@ -522,6 +528,21 @@ fn file_diff(c: &Change, root: Option<&nofollow::Dir>) -> Result<FileDiff, Strin
     Ok(file)
 }
 
+/// What a test puts into an apply: a failure at the n-th step, a failure of
+/// every restore or of the cleanup, and something done just before the
+/// first file is put in place.
+#[cfg(test)]
+mod hooks {
+    use std::cell::{Cell, RefCell};
+
+    thread_local! {
+        pub static FAIL_STEP: Cell<Option<usize>> = const { Cell::new(None) };
+        pub static FAIL_RESTORE: Cell<bool> = const { Cell::new(false) };
+        pub static FAIL_CLEANUP: Cell<bool> = const { Cell::new(false) };
+        pub static BEFORE_PUBLISH: RefCell<Option<Box<dyn Fn()>>> = const { RefCell::new(None) };
+    }
+}
+
 /// The most of one file a diff reads and shows.
 const SHOW_MAX: u64 = 512 * 1024;
 
@@ -665,20 +686,28 @@ pub fn apply_with(run: &RunFiles, opts: Options, after: &dyn Fn(&Applied) -> Res
             return Ok(applied);
         }
     }
-    // Everything is written to a temporary file in its own folder first, and the
-    // person's files are checked again, before the first one is replaced.
+    // All or nothing: everything is first written to a temporary file in its own folder
+    // and the person's files are looked at again; then each file is put in place with
+    // the original kept (a hard link beside it, or the file itself renamed away), and a
+    // failure at any step puts every step back before anything is said.
     struct Staged<'a> {
         change: &'a Change,
-        dir: Option<nofollow::Dir>,
+        dir: nofollow::Dir,
         name: String,
         tmp: Option<String>,
     }
     let mut staged: Vec<Staged<'_>> = Vec::new();
-    let undo = |staged: &[Staged<'_>]| {
+    // The folders this apply made, each as its parent and name, to be taken out again if it fails.
+    let mut made: Vec<(nofollow::Dir, String)> = Vec::new();
+    let clean = |staged: &[Staged<'_>], made: &[(nofollow::Dir, String)]| {
         for s in staged {
-            if let (Some(d), Some(t)) = (&s.dir, &s.tmp) {
-                let _ = d.unlink(t);
+            if let Some(t) = &s.tmp {
+                let _ = s.dir.unlink(t);
             }
+        }
+        // Only what is empty goes: a folder the person put something in meanwhile stays.
+        for (parent, name) in made.iter().rev() {
+            let _ = parent.rmdir(name);
         }
     };
     let comps = |c: &Change| -> (String, Vec<String>) {
@@ -689,15 +718,15 @@ pub fn apply_with(run: &RunFiles, opts: Options, after: &dyn Fn(&Applied) -> Res
     for c in &todo {
         let (name, parents) = comps(c);
         let parents: Vec<&str> = parents.iter().map(String::as_str).collect();
-        let made = if c.kind == Kind::Added { root.walk(&parents, &protected, true, &config_guard()) } else { root.walk(&parents, &protected, false, &config_guard()) };
-        let dir = match made {
-            Ok(d) => d,
+        let (dir, new_dirs) = match root.walk_made(&parents, &protected, c.kind == Kind::Added, &config_guard()) {
+            Ok(x) => x,
             Err(e) => {
-                undo(&staged);
+                clean(&staged, &made);
                 return Err(format!("{} could not be reached, so nothing was written: {}", escape(&c.rel), e.why));
             }
         };
-        let mut s = Staged { change: c, dir: None, name, tmp: None };
+        made.extend(new_dirs);
+        let mut s = Staged { change: c, dir, name, tmp: None };
         if let Some(from) = &c.from {
             let wrote = (|| -> std::io::Result<()> {
                 use std::io::Write as _;
@@ -707,51 +736,181 @@ pub fn apply_with(run: &RunFiles, opts: Options, after: &dyn Fn(&Applied) -> Res
                     return Err(std::io::Error::other("the result's file is not a plain file"));
                 }
                 // The name is set only once the file is made, so the undo removes only what this call made.
-                let (tmp, mut out) = create_tmp(&dir, 0o600, &mut || nofollow::random_name(".xenonet-apply-"))?;
+                let (tmp, mut out) = create_tmp(&s.dir, 0o600, &mut || nofollow::random_name(".xenonet-apply-"))?;
                 s.tmp = Some(tmp);
                 std::io::copy(&mut src, &mut out)?;
                 out.set_permissions(std::fs::Permissions::from_mode(if c.exec { 0o755 } else { 0o644 }))?;
                 out.flush()?;
                 out.sync_all()
             })();
-            s.dir = Some(dir);
             if let Err(e) = wrote {
                 staged.push(s);
-                undo(&staged);
+                clean(&staged, &made);
                 return Err(format!("{} could not be written, so nothing was changed: {e}", escape(&c.rel)));
             }
-        } else {
-            s.dir = Some(dir);
         }
         staged.push(s);
     }
     // The last look before the first replacement.
     for s in &staged {
-        if let (Some(w), Some(d)) = (&s.change.was, &s.dir) {
-            if let Some(why) = host_differs(d, &s.name, w) {
-                undo(&staged);
-                return Err(format!("{} {why}, so nothing was changed", escape(&s.change.rel)));
+        if let Some(why) = s.change.was.as_ref().and_then(|w| host_differs(&s.dir, &s.name, w)) {
+            clean(&staged, &made);
+            return Err(format!("{} {why}, so nothing was changed", escape(&s.change.rel)));
+        }
+    }
+    #[cfg(test)]
+    hooks::BEFORE_PUBLISH.with(|h| {
+        if let Some(f) = h.borrow().as_ref() {
+            f();
+        }
+    });
+    let mut done: Vec<Done> = Vec::new();
+    for (n, s) in staged.iter().enumerate() {
+        if let Err(e) = publish(&s.dir, &s.name, s.tmp.as_deref(), s.change, n, &mut done) {
+            let what = if s.change.kind == Kind::Removed { "removed" } else { "put in place" };
+            let stuck = restore(&mut done);
+            clean(&staged, &made);
+            if stuck.is_empty() {
+                return Err(format!("{} could not be {what} ({e}), so nothing was changed", escape(&s.change.rel)));
             }
+            // Something could not be put back: say which, and where each original is kept.
+            for d in &stuck {
+                if d.removed {
+                    applied.removed.push(d.rel.clone());
+                } else {
+                    applied.wrote.push(d.rel.clone());
+                }
+            }
+            applied.partial = stuck.into_iter().map(|d| d.said).collect();
+            applied.refused.push(refusal(&s.change.rel, &format!("could not be {what} ({e}), and what was written before it could not all be put back: see what is left"), false));
+            after(&applied)?;
+            return Ok(applied);
         }
     }
-    for s in &staged {
-        let (Some(d), Some(tmp)) = (&s.dir, &s.tmp) else { continue };
-        if let Err(e) = d.rename(tmp, &s.name) {
-            undo(&staged);
-            return Err(format!("{} could not be put in place ({e}); {} of the files were written before it", escape(&s.change.rel), applied.wrote.len()));
-        }
-        applied.wrote.push(escape(&s.change.rel));
-    }
-    for s in staged.iter().filter(|s| s.change.kind == Kind::Removed) {
-        let Some(d) = &s.dir else { continue };
-        match d.unlink(&s.name) {
-            Ok(()) => applied.removed.push(escape(&s.change.rel)),
-            Err(e) => applied.refused.push(refusal(&s.change.rel, &format!("could not be removed: {e}"), false)),
+    for d in done {
+        match &d.was {
+            Was::Added => applied.wrote.push(d.rel),
+            Was::Replaced(bak) | Was::Removed(bak) => {
+                let gone = (|| {
+                    #[cfg(test)]
+                    if hooks::FAIL_CLEANUP.with(std::cell::Cell::get) {
+                        return Err(std::io::Error::other("a fault the test put here"));
+                    }
+                    d.dir.unlink(bak)
+                })();
+                if gone.is_err() {
+                    applied.leftover.push(match d.rel.rsplit_once('/') {
+                        Some((folder, _)) => format!("{folder}/{bak}"),
+                        None => bak.clone(),
+                    });
+                }
+                if matches!(d.was, Was::Removed(_)) {
+                    applied.removed.push(d.rel);
+                } else {
+                    applied.wrote.push(d.rel);
+                }
+            }
         }
     }
     applied.done = true;
     after(&applied)?;
     Ok(applied)
+}
+
+/// What an apply has done to one file, kept so it can be undone.
+enum Was {
+    /// A new file was put in place.
+    Added,
+    /// A file was replaced; the original is the second name given.
+    Replaced(String),
+    /// A file was removed by renaming it to the name given.
+    Removed(String),
+}
+
+struct Done {
+    /// The path, shown escaped.
+    rel: String,
+    dir: nofollow::Dir,
+    name: String,
+    was: Was,
+}
+
+/// A step an apply could not take back.
+struct Stuck {
+    rel: String,
+    removed: bool,
+    said: String,
+}
+
+/// A failure the tests put at the n-th step.
+fn fault(n: usize) -> std::io::Result<()> {
+    #[cfg(test)]
+    if hooks::FAIL_STEP.with(std::cell::Cell::get) == Some(n) {
+        return Err(std::io::Error::other("a fault the test put here"));
+    }
+    let _ = n;
+    Ok(())
+}
+
+/// Puts one file in place, keeping what it replaces. An added file goes by a
+/// no-replace rename, so a file made at its name since the check is never
+/// replaced. A replaced file gets a hard link to its original first, in the
+/// same folder; a removed file is renamed away, and only the end of the
+/// apply deletes either.
+fn publish(dir: &nofollow::Dir, name: &str, tmp: Option<&str>, change: &Change, n: usize, done: &mut Vec<Done>) -> std::io::Result<()> {
+    fault(n)?;
+    let rel = escape(&change.rel);
+    let keep = |was| Done { rel: rel.clone(), dir: nofollow::Dir::try_clone(dir), name: name.to_owned(), was };
+    match (change.kind, tmp) {
+        (Kind::Added, Some(tmp)) => {
+            dir.rename_new(tmp, name)?;
+            done.push(keep(Was::Added));
+        }
+        (Kind::Changed, Some(tmp)) => {
+            let bak = nofollow::random_name(".xenonet-apply-bak-");
+            dir.link(name, &bak)?;
+            if let Err(e) = dir.rename(tmp, name) {
+                let _ = dir.unlink(&bak);
+                return Err(e);
+            }
+            done.push(keep(Was::Replaced(bak)));
+        }
+        (Kind::Removed, _) => {
+            let bak = nofollow::random_name(".xenonet-apply-bak-");
+            dir.rename(name, &bak)?;
+            done.push(keep(Was::Removed(bak)));
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+/// Takes the steps back, latest first; what could not be taken back.
+fn restore(done: &mut Vec<Done>) -> Vec<Stuck> {
+    let mut stuck = Vec::new();
+    while let Some(d) = done.pop() {
+        let back = (|| {
+            #[cfg(test)]
+            if hooks::FAIL_RESTORE.with(std::cell::Cell::get) {
+                return Err(std::io::Error::other("a fault the test put here"));
+            }
+            match &d.was {
+                Was::Added => d.dir.unlink(&d.name),
+                Was::Replaced(bak) => d.dir.rename(bak, &d.name),
+                // Not over a file the person made there meanwhile.
+                Was::Removed(bak) => d.dir.rename_new(bak, &d.name),
+            }
+        })();
+        if let Err(e) = back {
+            let said = match &d.was {
+                Was::Added => format!("{}: could not be taken out again ({e})", d.rel),
+                Was::Replaced(bak) | Was::Removed(bak) => format!("{}: could not be put back ({e}); the original is kept as {bak}", d.rel),
+            };
+            stuck.push(Stuck { rel: d.rel.clone(), removed: matches!(d.was, Was::Removed(_)), said });
+        }
+    }
+    stuck.reverse();
+    stuck
 }
 
 /// Removes run `id`'s record and, through `remove_result`, its result.
@@ -1389,6 +1548,131 @@ mod tests {
         let mut only = || "taken".to_owned();
         assert!(create_tmp(&root, 0o600, &mut only).is_err());
         assert_eq!(read(&f.project.join("taken")), "the person's");
+    }
+
+    /// Every file and folder under `base`, relative, sorted: temp files and backups included.
+    fn listing(base: &Path) -> Vec<String> {
+        fn walk(dir: &Path, rel: &str, out: &mut Vec<String>) {
+            for e in std::fs::read_dir(dir).expect("dir") {
+                let e = e.expect("entry");
+                let rel = if rel.is_empty() { e.file_name().to_string_lossy().into_owned() } else { format!("{rel}/{}", e.file_name().to_string_lossy()) };
+                out.push(rel.clone());
+                if e.path().is_dir() {
+                    walk(&e.path(), &rel, out);
+                }
+            }
+        }
+        let mut out = Vec::new();
+        walk(base, "", &mut out);
+        out.sort();
+        out
+    }
+
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            hooks::FAIL_STEP.with(|c| c.set(None));
+            hooks::FAIL_RESTORE.with(|c| c.set(false));
+            hooks::FAIL_CLEANUP.with(|c| c.set(false));
+            hooks::BEFORE_PUBLISH.with(|c| *c.borrow_mut() = None);
+        }
+    }
+
+    #[test]
+    fn a_failure_at_any_step_puts_every_file_back_and_leaves_nothing_behind() {
+        let _reset = Reset;
+        // Sorted, the steps are: a, b, c (changed), gone (removed), new/deep/n.txt (added).
+        let project = [("a.txt", "a"), ("b.txt", "b"), ("c.txt", "c"), ("gone.txt", "g"), ("keep.txt", "k")];
+        let result = [("a.txt", "A"), ("b.txt", "B"), ("c.txt", "C"), ("keep.txt", "k"), ("new/deep/n.txt", "n")];
+        for fail_at in 0..5 {
+            let f = fx("rollback", &project, &result);
+            let before = listing(&f.project);
+            hooks::FAIL_STEP.with(|c| c.set(Some(fail_at)));
+            let why = apply(&run(&f), false).expect_err(&format!("step {fail_at} fails"));
+            hooks::FAIL_STEP.with(|c| c.set(None));
+            assert!(why.contains("nothing was changed"), "{fail_at}: {why}");
+            if fail_at == 3 {
+                assert!(why.contains("could not be removed"), "a removal's failure is said apart: {why}");
+            }
+            for (p, text) in project {
+                assert_eq!(read(&f.project.join(p)), text, "step {fail_at}: {p} is back as it was");
+            }
+            assert_eq!(listing(&f.project), before, "step {fail_at}: no temp, backup, added file or made folder is left");
+        }
+    }
+
+    #[test]
+    fn folders_an_apply_made_are_removed_when_it_fails_but_only_if_they_are_empty() {
+        let _reset = Reset;
+        let f = fx("made", &[("a.txt", "a")], &[("a.txt", "A"), ("new/deep/n.txt", "n"), ("zz/x.txt", "x")]);
+        let before = listing(&f.project);
+        hooks::FAIL_STEP.with(|c| c.set(Some(2)));
+        apply(&run(&f), false).expect_err("fails at the last file");
+        assert_eq!(listing(&f.project), before, "new/deep and zz are gone");
+        // A folder where the person put something meanwhile stays, with what they put.
+        let f = fx("made-kept", &[("a.txt", "a")], &[("a.txt", "A"), ("new/deep/n.txt", "n")]);
+        let at = f.project.clone();
+        hooks::BEFORE_PUBLISH.with(|c| *c.borrow_mut() = Some(Box::new(move || std::fs::write(at.join("new/deep/mine.txt"), "mine").expect("mine"))));
+        hooks::FAIL_STEP.with(|c| c.set(Some(1)));
+        apply(&run(&f), false).expect_err("fails");
+        assert_eq!(listing(&f.project), ["a.txt", "new", "new/deep", "new/deep/mine.txt"], "only what was theirs is left");
+        assert_eq!(read(&f.project.join("a.txt")), "a");
+    }
+
+    #[test]
+    fn when_a_file_cannot_be_put_back_the_record_says_which_and_where_the_original_is() {
+        let _reset = Reset;
+        let f = fx("partial", &[("a.txt", "a"), ("b.txt", "b"), ("gone.txt", "g")], &[("a.txt", "A"), ("b.txt", "B")]);
+        hooks::FAIL_STEP.with(|c| c.set(Some(2)));
+        hooks::FAIL_RESTORE.with(|c| c.set(true));
+        let seen = std::cell::RefCell::new(None);
+        let a = apply_with(&run(&f), Options::default(), &|a| {
+            *seen.borrow_mut() = Some(a.clone());
+            Ok(())
+        })
+        .expect("a verdict that says what is left, not a bare error");
+        assert!(!a.done && a.partial.len() == 2 && a.partial.iter().all(|p| p.contains(".xenonet-apply-bak-")), "{a:?}");
+        assert!(a.partial[0].starts_with("a.txt") && a.partial[1].starts_with("b.txt"), "{a:?}");
+        assert_eq!(seen.borrow().as_ref().map(|s| s.partial.len()), Some(2), "the record is told too");
+        assert_eq!((read(&f.project.join("a.txt")), read(&f.project.join("b.txt"))), ("A".to_owned(), "B".to_owned()), "what was written is still written");
+        let bak = a.partial[0].split("kept as ").nth(1).expect("the backup's name").trim_end_matches(')');
+        assert_eq!(read(&f.project.join(bak)), "a", "the original is kept under that name");
+    }
+
+    #[test]
+    fn a_backup_that_cannot_be_removed_after_a_good_apply_is_said_and_the_apply_is_still_done() {
+        let _reset = Reset;
+        let f = fx("leftover", &[("a.txt", "a"), ("gone.txt", "g")], &[("a.txt", "A")]);
+        hooks::FAIL_CLEANUP.with(|c| c.set(true));
+        let a = apply(&run(&f), false).expect("applied");
+        assert!(a.done && a.leftover.len() == 2 && a.refused.is_empty(), "{a:?}");
+        assert_eq!(read(&f.project.join("a.txt")), "A");
+        assert!(!f.project.join("gone.txt").exists());
+    }
+
+    #[test]
+    fn a_file_made_at_an_added_path_after_the_check_is_never_replaced() {
+        let _reset = Reset;
+        let f = fx("excl", &[("a.txt", "a")], &[("a.txt", "A"), ("new.txt", "n")]);
+        let at = f.project.clone();
+        hooks::BEFORE_PUBLISH.with(|c| *c.borrow_mut() = Some(Box::new(move || std::fs::write(at.join("new.txt"), "the person's own").expect("made after the check"))));
+        let why = apply(&run(&f), false).expect_err("it stops");
+        assert!(why.contains("nothing was changed"), "{why}");
+        assert_eq!(read(&f.project.join("new.txt")), "the person's own", "not replaced");
+        assert_eq!(read(&f.project.join("a.txt")), "a", "and the rest is back");
+        assert_eq!(listing(&f.project), ["a.txt", "new.txt"]);
+    }
+
+    #[test]
+    fn a_no_replace_rename_fails_on_an_existing_name() {
+        let f = fx("rename-new", &[("from", "f"), ("there", "t")], &[]);
+        let root = nofollow::Dir::open_root(&f.project).expect("root");
+        let err = root.rename_new("from", "there").expect_err("exists");
+        assert_eq!(err.kind(), std::io::ErrorKind::AlreadyExists, "{err}");
+        assert_eq!((read(&f.project.join("from")), read(&f.project.join("there"))), ("f".to_owned(), "t".to_owned()));
+        root.rename_new("from", "fresh").expect("a free name");
+        assert_eq!(read(&f.project.join("fresh")), "f");
+        assert!(!f.project.join("from").exists());
     }
 
     #[test]

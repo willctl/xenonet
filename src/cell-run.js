@@ -91,12 +91,15 @@ function saidBlock(doc, said) {
   for (const p of said.removed ?? []) line(`removed ${p}`);
   for (const r of said.refused ?? []) line(`refused ${r.path}: ${r.why}`, "pressure");
   for (const p of said.hidden ?? []) line(`${p} was text, and is binary or too large now: its change can't be shown in the diff`, "pressure");
+  for (const p of said.partial ?? []) line(p, "pressure");
+  if (said.partial?.length) line("The apply failed and these could not be put back, so they are changed in your folder. The original of each is kept beside it.", "pressure");
+  for (const p of said.leftover ?? []) line(`could not remove the backup ${p}: it is safe to delete`, "pressure");
   if (said.done) {
     if (said.refused?.some((r) => !r.held)) line("Applied, but not everything: see what was refused above.", "pressure");
     else if (said.refused?.length) line("The rest was applied. What was left out is still in the result folder: copy it by hand if you want it.");
     else line("Applied. Your folder has the change now.");
   } else {
-    line("Nothing was written to your folder.", "pressure");
+    if (!said.partial?.length) line("Nothing was written to your folder.", "pressure");
     if (said.refused?.some((r) => r.held)) line("Config files are never written for you: they stay in the result folder for you to copy by hand.");
   }
   return box;

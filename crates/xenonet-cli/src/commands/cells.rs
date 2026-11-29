@@ -152,6 +152,15 @@ fn apply(flags: &Flags, args: &[String]) -> Done {
     }
     let held = refused.iter().any(|r| on(r, "held"));
     let result = plain(&t(&v, "result"));
+    let partial = list("partial");
+    if !partial.is_empty() {
+        print(format!("{} The apply failed, and these could not be put back, so they are changed in your folder:", c::red("✗")));
+        for p in &partial {
+            print(format!("  {}", plain(p.as_str().unwrap_or(""))));
+        }
+        print("The original of each is kept beside it under the name given. The run's record says the same.");
+        return Ok(1);
+    }
     let hidden = list("hidden");
     if !hidden.is_empty() {
         print("Nothing was written to your folder. These were text files, and what they are now can't be shown in a diff (binary, or too large):");
@@ -162,7 +171,16 @@ fn apply(flags: &Flags, args: &[String]) -> Done {
         return Ok(1);
     }
     if on(&v, "done") {
-        if held {
+        let leftover = list("leftover");
+        if !leftover.is_empty() {
+            print(format!("{} Applied, but these backups of replaced files could not be removed; they are safe to delete:", c::red("!")));
+            for p in &leftover {
+                print(format!("  {}", plain(p.as_str().unwrap_or(""))));
+            }
+        }
+        if refused.iter().any(|r| !on(r, "held")) {
+            print("Applied, but not everything: see what was refused above.");
+        } else if held {
             print(format!("Applied the rest. What was left out is still in {result}: copy it by hand if you want it."));
         }
         Ok(0)
