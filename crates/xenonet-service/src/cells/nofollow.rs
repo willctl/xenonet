@@ -221,7 +221,9 @@ impl Dir {
             libc::S_IFLNK => Is::Link,
             _ => Is::Other,
         };
-        Ok(Some(Stat { is, ident: (u64::try_from(st.st_dev).unwrap_or(0), st.st_ino), mode: u32::from(st.st_mode & 0o7777) }))
+        #[cfg_attr(target_os = "linux", expect(clippy::useless_conversion, reason = "dev_t and mode_t are u64 and u32 on Linux, i32 and u16 on macOS"))]
+        let (dev, mode) = (u64::try_from(st.st_dev).unwrap_or(0), u32::from(st.st_mode & 0o7777));
+        Ok(Some(Stat { is, ident: (dev, st.st_ino), mode }))
     }
 
     /// The plain file `name`, opened to read, never a link or a special file.
