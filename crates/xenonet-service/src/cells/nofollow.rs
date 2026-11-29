@@ -359,7 +359,7 @@ fn flock_soon(file: File) -> std::io::Result<Option<FolderLock>> {
 }
 
 /// Takes an exclusive `flock` on the folder at `path` (not a link), waiting
-/// at most [`LOCK_WAIT`]: `Ok(None)` when another holder has it. The lock
+/// at most two seconds: `Ok(None)` when another holder has it. The lock
 /// goes when the returned value is dropped or the process ends.
 pub fn lock_folder(path: &Path) -> std::io::Result<Option<FolderLock>> {
     let folder = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC).open(path)?;
@@ -368,7 +368,7 @@ pub fn lock_folder(path: &Path) -> std::io::Result<Option<FolderLock>> {
 
 /// Takes an exclusive `flock` on the lock file at `path` (made private to
 /// the person when it isn't there, never followed if it is a link), waiting
-/// at most [`LOCK_WAIT`]: `Ok(None)` when another holder has it.
+/// at most two seconds: `Ok(None)` when another holder has it.
 pub fn lock_file(path: &Path) -> std::io::Result<Option<FolderLock>> {
     use std::os::unix::fs::OpenOptionsExt as _;
     let file = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).mode(0o600).custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC).open(path)?;
