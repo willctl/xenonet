@@ -229,12 +229,30 @@ fn protected_in(project: &Path) -> Vec<nofollow::Ident> {
 
 /// Folders (at any depth, in any letter case) that hold config: what runs
 /// on the person's machine, or what an agent is told to do.
-const CONFIG_FOLDERS: &[&str] = &[".git", ".claude", ".codex", ".grok", ".husky", ".vscode", ".devcontainer"];
+const CONFIG_FOLDERS: &[&str] = &[".git", ".claude", ".codex", ".grok", ".husky", ".vscode", ".devcontainer", ".cursor", ".gemini", ".zed", ".idea"];
 
 /// Files (at any depth, in any letter case) that are config, spelled as
 /// they usually are: a name is matched here in its folded form, and a
 /// destination is also compared with these by device and inode.
-const CONFIG_FILES: &[&str] = &["CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", ".mcp.json", ".gitmodules", ".gitattributes", ".envrc", ".npmrc", ".yarnrc.yml", ".pre-commit-config.yaml"];
+const CONFIG_FILES: &[&str] = &[
+    "CLAUDE.md",
+    "CLAUDE.local.md",
+    "AGENTS.md",
+    "GEMINI.md",
+    ".mcp.json",
+    ".gitmodules",
+    ".gitattributes",
+    ".envrc",
+    ".npmrc",
+    ".yarnrc.yml",
+    ".pre-commit-config.yaml",
+    ".cursorrules",
+    "lefthook.yml",
+    "lefthook.yaml",
+    "mise.toml",
+    ".mise.toml",
+    ".tool-versions",
+];
 
 /// The folders the walk refuses by identity at every depth.
 fn config_guard() -> Vec<&'static str> {
@@ -278,6 +296,7 @@ fn path_problem(rel: &str) -> Option<(String, bool)> {
             || (i + 1 == low.len() && files.iter().any(|f| f == c))
             || (*c == ".cargo" && low.get(i + 1).is_some_and(|n| n.starts_with("config")))
             || (*c == ".github" && low.get(i + 1) == Some(&"workflows"))
+            || (*c == ".github" && i + 2 == low.len() && low.get(i + 1) == Some(&"copilot-instructions.md"))
     });
     config.then(|| ("is config, which can change what runs on your machine, so it isn't written for you: it stays in the result folder for you to copy by hand".into(), true))
 }
@@ -874,6 +893,22 @@ mod tests {
             ".devcontainer/devcontainer.json",
             "pkg/sub/CLAUDE.md",
             "pkg/.claude/x",
+            ".cursor/rules/x.mdc",
+            ".gemini/settings.json",
+            ".zed/settings.json",
+            ".idea/workspace.xml",
+            "GEMINI.md",
+            ".cursorrules",
+            "lefthook.yml",
+            "lefthook.yaml",
+            "mise.toml",
+            ".mise.toml",
+            ".tool-versions",
+            ".github/copilot-instructions.md",
+            "pkg/.Cursor/x",
+            "pkg/Mise.toml",
+            "a/b/.GitHub/Copilot-Instructions.md",
+            "pkg/Gemini.MD",
         ];
         for name in names {
             let f = fx("config", &[("a.txt", "a")], &[("a.txt", "a"), (name, "x")]);
