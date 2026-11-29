@@ -21,6 +21,7 @@ pub mod accounts;
 pub mod acp;
 pub mod actors;
 pub mod asks;
+pub mod cellruns;
 pub mod checkouts;
 pub mod delivery;
 pub mod engine;

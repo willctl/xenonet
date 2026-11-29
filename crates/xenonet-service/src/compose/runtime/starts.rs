@@ -207,6 +207,11 @@ impl StartSide {
         *self.cells.locked() = Some(runner);
     }
 
+    /// The runner a test gave for starts in a cell, if one was.
+    pub(crate) fn cells_runner(&self) -> Option<Arc<crate::cells::CellRunner>> {
+        self.cells.locked().clone()
+    }
+
     fn sign_in_override(&self) -> Option<String> {
         self.sign_in.locked().clone()
     }
@@ -472,11 +477,6 @@ fn run_act(machine: &xenonet_authz::MachineId, r: &Request, signer: Option<&xeno
 const CELL_NOT_YOURS: &str =
     "a start in a cell is yours alone to make, from your own console: cells of different walls don't have keys of their own yet, so no session, actor or other machine starts one";
 
-/// What a `cell` start says when it is asked for: cells are not wired to
-/// session starts yet.
-const CELL_NOT_WIRED: &str =
-    "cell starts aren't wired yet: a cell has no way to carry the app's sign-in or bring its session back to the map, so nothing was started. Use vendor, the app's own sandbox";
-
 /// A plain UUID, for a new session's id.
 pub(crate) fn uuid() -> Result<String, String> {
     let id = xenonet_engine::network::new_id("s").map_err(|t| t.message)?;
@@ -553,7 +553,18 @@ pub fn run_here(w: &Runtime, by: &Value, from: Option<&str>, kind: Kind, id: &st
         if kind != Kind::You {
             return Err(CELL_NOT_YOURS.into());
         }
-        return Err(CELL_NOT_WIRED.into());
+        // Theirs alone, at their own console, here: an intent's run carries
+        // their id but is unattended, and one asked for from another
+        // machine is not made at this console.
+        if start.intent.is_some() {
+            return Err(format!("an intent's run is unattended, and {}", crate::compose::runtime::cellruns::NOT_HERE));
+        }
+        if from.is_some() {
+            return Err(format!("that start was asked for from another machine, and {}", crate::compose::runtime::cellruns::NOT_HERE));
+        }
+        let started = crate::compose::runtime::cellruns::start(w, by, &cwd, prompt.read(), &r.app, answer)?;
+        w.starts.history.locked().push((now, bucket));
+        return Ok(started);
     }
     // An intent's run carries the person's id (the intent is theirs) but is
     // unattended, and its last words go out as the outcome: for what is
@@ -853,8 +864,10 @@ fn secrets(w: &Runtime) -> crate::compose::runtime::wakes::Secrets {
 /// credential store: for its runs' environment alone, never logged or
 /// shown.
 pub fn run_token(w: &Runtime) -> Option<String> {
+    // A test's token, or its empty one, which means none and leaves the
+    // credential store alone.
     if let Some(t) = w.starts.sign_in_override() {
-        return Some(t);
+        return Some(t).filter(|t| !t.is_empty());
     }
     secrets(w).get(starts::SIGN_IN_TARGET).ok().flatten().filter(|t| !t.is_empty())
 }
@@ -1121,7 +1134,7 @@ pub fn acp_turn_end(w: &Runtime, app: &str, session: &str, finish: &starts::Fini
 /// (`outcome`), its last words, and the tools it was denied. `live` says
 /// its process is still running, listening for a reply.
 #[expect(clippy::too_many_arguments, reason = "the end's parts")]
-fn end_body(w: &Runtime, app: &str, session: Option<&String>, finish: Option<&starts::Finish>, plain: &str, said: bool, signed_out: bool, minutes: f64, live: bool) -> Value {
+pub(crate) fn end_body(w: &Runtime, app: &str, session: Option<&String>, finish: Option<&starts::Finish>, plain: &str, said: bool, signed_out: bool, minutes: f64, live: bool) -> Value {
     let mut body = json!({ "session": session, "minutes": minutes, "app": app, "live": live });
     let mut kind = starts::outcome(finish, said);
     if signed_out {
@@ -1305,6 +1318,11 @@ pub fn ask(w: &Runtime, by: Value, req: &Value, at_window: bool) -> Result<Value
     }
     if r.confine == starts::ConfineAsk::Cell && kind != Kind::You {
         return Err((409, CELL_NOT_YOURS.into()));
+    }
+    // And here, at their own console: a start for another machine or for a
+    // delegation is not one that machine's cell runs.
+    if r.confine == starts::ConfineAsk::Cell && (machine.is_some() || r.delegate) {
+        return Err((409, crate::compose::runtime::cellruns::NOT_HERE.into()));
     }
     // An actor's own token, as it called with it: decided here, and never
     // kept with the start.

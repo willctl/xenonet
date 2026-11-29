@@ -402,6 +402,9 @@ pub fn resume_turn(w: &Runtime, agent: &str, cwd: Option<&str>, input: &str, for
 /// message as its prompt: where it runs, or why it couldn't.
 fn resume_deliver(w: &Runtime, agent: &str, cwd: Option<&str>, input: &str, fork: bool) -> Delivered {
     let Some(r) = &w.router.resume else { return Err("there's no resume here".into()) };
+    // What happened in a cell is never taken up again here, whatever else
+    // is known of the session.
+    crate::compose::runtime::sandbox::refuse_cell(w, agent)?;
     let settings = r.settings.as_deref();
     let mut plans = ResumePlan { r };
     // A copy of a Claude Code session a process holds, or a turn of one

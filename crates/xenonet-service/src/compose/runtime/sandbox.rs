@@ -56,6 +56,30 @@ fn mark(w: &Runtime, session: &str, who: &str) -> Result<(), String> {
         .map_err(|e| format!("the sandbox of {session} couldn't be kept in the store ({}), and a session that can't be held to its sandbox later isn't started", e.message))
 }
 
+/// Marks `session` in the store as a run that happened in a cell. A mark is
+/// never taken back: what a cell wrote about its own session is not trusted
+/// on this machine, so the session is never resumed, copied, woken or
+/// messaged here.
+pub fn mark_cell(w: &Runtime, session: &str) -> Result<(), String> {
+    let v = json!({ "level": "cell", "for": "you, in a cell", "at": xenonet_net::node::now_ms() });
+    w.store.0.db().set_setting(&mark_key(session), Some(&v)).map_err(|e| {
+        format!("that run's mark couldn't be kept in the store ({}), and a cell run that can't be held to its cell later isn't started", e.message)
+    })
+}
+
+/// Why no turn is run for `session`, when it ran in a cell (or is a copy of
+/// one that did); Ok when it didn't, and Err too when the store can't say.
+pub fn refuse_cell(w: &Runtime, session: &str) -> Result<(), String> {
+    let root = crate::compose::runtime::starts::fork_root(w, session);
+    for s in std::iter::once(session).chain(root.as_deref()) {
+        let v = w.store.0.db().setting(&mark_key(s)).map_err(|e| format!("whether that session ran in a cell can't be read ({}), so no turn is run for it", e.message))?;
+        if v["level"] == "cell" {
+            return Err("that run happened in a cell, where what was written about the session is not trusted on this machine, so it is never resumed, copied, woken or messaged here: start a new cell run with what you want next".into());
+        }
+    }
+    Ok(())
+}
+
 /// Who `session` was started for, if the store marks it as confined for
 /// anyone but the person; Err when the store can't say.
 pub fn confined_for(w: &Runtime, session: &str) -> Result<Option<String>, String> {
@@ -154,6 +178,7 @@ pub fn fork_named(w: &Runtime, child: &str, parent: &Record) -> Result<(), Strin
 /// readable record is refused, never run bare, and so is one whose record
 /// or mark can't be read.
 pub fn for_turn(w: &Runtime, session: &str) -> Result<Option<Record>, String> {
+    refuse_cell(w, session)?;
     let root = crate::compose::runtime::starts::fork_root(w, session);
     let stored = |s: &str| dir(w).join(name(s)).exists();
     let rec = of(w, session);
@@ -204,7 +229,7 @@ fn trim(d: &Path, max: usize) {
     }
 }
 
-fn write_private(file: &Path, text: &str) -> std::io::Result<()> {
+pub(crate) fn write_private(file: &Path, text: &str) -> std::io::Result<()> {
     if let Some(d) = file.parent() {
         std::fs::create_dir_all(d)?;
     }
