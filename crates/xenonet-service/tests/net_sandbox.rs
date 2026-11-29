@@ -907,12 +907,19 @@ async fn a_cell_run_comes_back_as_a_diff_the_person_applies_or_discards() {
     let (s, v) = t.desk.window("GET", &format!("/api/cells/runs/{id}/diff"), Value::Null).await;
     assert_eq!(s, 200, "{v}");
     assert!(v["files"][0]["path"] == "notes.md" && v["files"][0]["text"].as_str().is_some_and(|t| t.contains("+new")), "{v}");
+    let digest = v["digest"].as_str().expect("the diff's digest").to_owned();
+    // An apply writes only the listing that was looked at: not without its digest, not with another.
     let (s, v) = t.desk.window("POST", &format!("/api/cells/runs/{id}/apply"), json!({})).await;
+    assert!(s >= 400 && v["error"].as_str().is_some_and(|e| e.contains("cells diff")), "{s} {v}");
+    let (s, v) = t.desk.window("POST", &format!("/api/cells/runs/{id}/apply"), json!({ "seen": "0".repeat(64) })).await;
+    assert!(s >= 400 && v["error"].as_str().is_some_and(|e| e.contains("isn't the one you looked at")), "{s} {v}");
+    assert!(!atlas.join("notes.md").exists(), "neither wrote anything");
+    let (s, v) = t.desk.window("POST", &format!("/api/cells/runs/{id}/apply"), json!({ "seen": digest })).await;
     assert_eq!(s, 200, "{v}");
     assert_eq!((v["done"].clone(), v["wrote"].clone()), (json!(true), json!(["notes.md"])), "{v}");
     assert_eq!(std::fs::read_to_string(atlas.join("notes.md")).unwrap(), "new");
     // Again: the file is there now and the manifest has none, so it is refused.
-    let (_, v) = t.desk.window("POST", &format!("/api/cells/runs/{id}/apply"), json!({})).await;
+    let (_, v) = t.desk.window("POST", &format!("/api/cells/runs/{id}/apply"), json!({ "seen": digest })).await;
     assert_eq!(v["done"], false, "{v}");
     let (s, _) = t.desk.window("POST", &format!("/api/cells/runs/{id}/discard"), json!({})).await;
     assert_eq!(s, 200);

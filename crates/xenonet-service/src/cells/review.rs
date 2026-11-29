@@ -439,7 +439,7 @@ pub fn diff(run: &RunFiles) -> Result<Vec<FileDiff>, String> {
     diff_listing(run).map(|l| l.files)
 }
 
-/// [`diff`], and how many more files the run changed than it lists, and the digest.
+/// The listing of the run's change: its files, how many more it changed than it lists, and the digest.
 pub fn diff_listing(run: &RunFiles) -> Result<Listing, String> {
     listing_with(run, DIFF_MAX)
 }
@@ -477,11 +477,14 @@ pub fn listing_digest(files: &[FileDiff], more: usize) -> String {
     h.update((files.len() as u64).to_be_bytes());
     for f in files {
         field(&mut h, f.path.as_bytes());
-        field(&mut h, match f.kind {
-            Kind::Added => b"added",
-            Kind::Changed => b"changed",
-            Kind::Removed => b"removed",
-        });
+        field(
+            &mut h,
+            match f.kind {
+                Kind::Added => b"added",
+                Kind::Changed => b"changed",
+                Kind::Removed => b"removed",
+            },
+        );
         field(&mut h, if f.hidden { b"hidden" } else { b"shown" });
         field(&mut h, f.text.as_bytes());
     }
@@ -498,7 +501,7 @@ fn digest_matches(digest: &str, seen: &str) -> bool {
     seen.len() >= 16 && seen.chars().all(|c| c.is_ascii_hexdigit()) && digest.starts_with(&seen.to_ascii_lowercase())
 }
 
-/// [`diff`] with its own cap on the text of the whole diff.
+/// The files of the listing with its own cap on the text of the whole diff.
 #[cfg(test)]
 fn diff_capped(run: &RunFiles, cap: usize) -> Result<Vec<FileDiff>, String> {
     listing_with(run, cap).map(|l| l.files)
@@ -914,8 +917,10 @@ pub fn apply_with(run: &RunFiles, opts: Options, after: &dyn Fn(&Applied) -> Res
     // The temporary and backup names are chosen first and the journal, which lists them, is
     // written before anything is made in the person's folder: an apply that is cut short at any
     // point leaves a journal naming every file it may have left.
-    let names: Vec<(Option<String>, Option<String>)> =
-        todo.iter().map(|c| (c.from.as_ref().map(|_| nofollow::random_name(".xenonet-apply-")), (c.kind != Kind::Added).then(|| nofollow::random_name(".xenonet-apply-bak-")))).collect();
+    let names: Vec<(Option<String>, Option<String>)> = todo
+        .iter()
+        .map(|c| (c.from.as_ref().map(|_| nofollow::random_name(".xenonet-apply-")), (c.kind != Kind::Added).then(|| nofollow::random_name(".xenonet-apply-bak-"))))
+        .collect();
     let steps: Vec<Value> = todo
         .iter()
         .zip(&names)
@@ -1951,8 +1956,8 @@ mod tests {
     #[test]
     fn a_file_is_shown_only_when_the_diff_holds_its_whole_change_as_text() {
         // A rewrite of 3000 lines with the first and last changed is "too many changes to show".
-        let old: String = (0..3000).map(|i| format!("line {i}\n")).collect();
-        let new: String = (0..3000).map(|i| if i == 0 || i == 2999 { format!("evil {i}\n") } else { format!("line {i}\n") }).collect();
+        let lines = |evil: bool| -> String { (0..3000).map(|i| if evil && (i == 0 || i == 2999) { "evil\n" } else { "line\n" }).collect() };
+        let (old, new) = (lines(false), lines(true));
         // A NUL far past the first 8 KiB, in a comment: the source still runs.
         let padding = "// pad\n".repeat(2000);
         let build = format!("{padding}fn main() {{}} // \0 comment\n").into_bytes();
@@ -1987,7 +1992,9 @@ mod tests {
             &bytes_of(&[("a.txt", b"text\n".to_vec()), ("b.txt", b"text\n".to_vec())]),
             &bytes_of(&[("a.txt", b"\x00one".to_vec()), ("b.txt", b"\x00two".to_vec())]),
         );
-        let with = |names: &[&str]| apply_with(&run(&f), Options { leave_held_out: false, with_hidden: Some(names.iter().map(|n| (*n).to_owned()).collect()), seen: looked_at(&run(&f)) }, &|_| Ok(()));
+        let with = |names: &[&str]| {
+            apply_with(&run(&f), Options { leave_held_out: false, with_hidden: Some(names.iter().map(|n| (*n).to_owned()).collect()), seen: looked_at(&run(&f)) }, &|_| Ok(()))
+        };
         let why = with(&["a.txt"]).expect_err("a list that misses one");
         assert!(why.contains("b.txt") && why.contains("not in your list"), "{why}");
         let why = with(&["a.txt", "b.txt", "c.txt"]).expect_err("a list with one more");
@@ -2036,13 +2043,14 @@ mod tests {
             *c.borrow_mut() = Some(Box::new(move || {
                 log.borrow_mut().push(at.exists());
                 assert!(log.borrow().len() < 3, "the process ended here");
-            }))
+            }));
         });
         let died = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| apply(&run(&f), false)));
         assert!(died.is_err(), "it died");
         assert_eq!(*calls.borrow(), [true, true, true], "the journal was there before each temp file was made");
         let text = read(&journal);
-        let temps: Vec<String> = listing(&f.project).into_iter().filter(|n| n.rsplit('/').next().is_some_and(|b| b.starts_with(".xenonet-apply-") && !b.starts_with(".xenonet-apply-bak-"))).collect();
+        let temps: Vec<String> =
+            listing(&f.project).into_iter().filter(|n| n.rsplit('/').next().is_some_and(|b| b.starts_with(".xenonet-apply-") && !b.starts_with(".xenonet-apply-bak-"))).collect();
         assert_eq!(temps.len(), 2, "two were made: {temps:?}");
         for t in &temps {
             let name = t.rsplit('/').next().expect("a name");
