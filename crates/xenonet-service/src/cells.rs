@@ -35,7 +35,7 @@ use adytum::{CellId, CellName, CellSpec, Cells, Drivers, ExecOpts, Kind, LimaOpt
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
-use xenonet_engine::confine::{check_project_unchanged, CellApp, CellHost, CellPlan, CellRun, ConfineError, CELL_HOME};
+use xenonet_engine::confine::{check_project_unchanged, CellApp, CellHost, CellPlan, CellRun, ConfineError, CELL_HOME, CELL_RUN_PROGRAM};
 
 /// Makes the prepared cell behind `wall` on this machine's Lima, in
 /// Adytum's folder (`xenonet cells prepare`, which runs in its own process
@@ -149,6 +149,11 @@ impl CellRunner {
         // The folder is checked again here, before anything is made: it is
         // the one the plan was made for, not one put in its place since.
         check_project_unchanged(plan)?;
+        // The wrapper takes the first line of standard input for the sign-in:
+        // only the run that puts the token first may run it.
+        if plan.program == CELL_RUN_PROGRAM {
+            return Err(ConfineError::WrapperRefused);
+        }
         let name = self.new_name()?;
         let stage = self.fresh_stage(&name)?;
         let result = self.run_cell(plan, &name, &stage).await;
@@ -747,6 +752,19 @@ mod tests {
         assert!(matches!(err, ConfineError::ResultRefused { ref path } if path == "link"), "{err}");
         assert!(std::fs::read_dir(home.join("xn-stage")).expect("stage").next().is_none(), "nothing of the result is kept");
         assert_eq!(driver.cells().len(), 0, "the cell is gone");
+        cleanup(&[&home, &project]);
+    }
+
+    #[test]
+    fn the_wrapper_is_never_run_by_the_plain_path_whose_standard_input_has_no_token_line() {
+        let (home, project) = (dir("w-home"), dir("w-proj"));
+        let (r, driver, execs) = runner(Behave::default(), &home);
+        let mut plan = make_plan(&r, &project, false, true);
+        plan.program = CELL_RUN_PROGRAM.to_owned();
+        let err = r.run(&plan).expect_err("refused");
+        assert!(matches!(err, ConfineError::WrapperRefused), "{err}");
+        assert!(err.to_string().contains("run_claude") || err.to_string().contains("sign-in"), "{err}");
+        assert!(driver.calls().is_empty() && execs.lock().expect("lock").is_empty(), "nothing was made: {:?}", driver.calls());
         cleanup(&[&home, &project]);
     }
 

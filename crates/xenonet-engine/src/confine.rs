@@ -98,6 +98,9 @@ pub enum ConfineError {
     NotPrepared { wall: String },
     /// A run that carries the sign-in for a program that isn't the wrapper.
     ProgramRefused { program: String },
+    /// The wrapper, planned for the plain way of running a program, which puts
+    /// no sign-in on its standard input.
+    WrapperRefused,
     /// A run in a cell that was given no sign-in.
     NoSignIn,
     /// The host failed to run it in the cell.
@@ -128,6 +131,7 @@ impl fmt::Display for ConfineError {
                 write!(f, "No cell is prepared for your wall ({wall}) yet, so a start in a cell has nothing to begin from. Run `xenonet cells prepare` once, then start again.")
             }
             Self::ProgramRefused { program } => write!(f, "A start in a cell runs the prepared cell's own wrapper and nothing else, so {program} was not run."),
+            Self::WrapperRefused => f.write_str("The cell's wrapper reads the sign-in from the first line of its standard input, and this way of running a program puts none there, so it was not run. Start Claude Code in a cell with `xenonet start --confine cell`."),
             Self::NoSignIn => f.write_str(
                 "A start in a cell signs in with the token XenoNet's runs use, and there is none. Run `xenonet runs sign-in` (`claude setup-token` makes one), then start again.",
             ),
