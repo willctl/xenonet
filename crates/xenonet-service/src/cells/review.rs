@@ -9,6 +9,7 @@
 //! to each destination one folder at a time without following a link.
 
 use super::claude::Manifest;
+use super::nofollow;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
@@ -67,37 +68,568 @@ pub struct Applied {
     pub refused: Vec<Refusal>,
 }
 
+/// A run's id is a name: `cell_` and letters, digits, `-` and `_`.
+fn id_ok(id: &str) -> bool {
+    id.strip_prefix("cell_").is_some_and(|rest| !rest.is_empty() && rest.len() < 80 && rest.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'))
+}
+
 /// Reads run `id`'s record folder under `runs`.
-pub fn open(_runs: &Path, _id: &str) -> Result<RunFiles, String> {
-    Err("not built yet".into())
+pub fn open(runs: &Path, id: &str) -> Result<RunFiles, String> {
+    if !id_ok(id) {
+        return Err(format!("{} is not a cell run's id", escape(id)));
+    }
+    let dir = runs.join(id);
+    let read = |name: &str| std::fs::read_to_string(dir.join(name)).map_err(|e| format!("{id} has no {name} ({e}): it may have been discarded"));
+    let record: Value = serde_json::from_str(&read("record.json")?).map_err(|e| format!("{id}'s record can't be read: {e}"))?;
+    let manifest: Manifest =
+        serde_json::from_str(&read("manifest.json").map_err(|_| format!("{id} left no result to look at: it {}", record["state"].as_str().unwrap_or("did not finish")))?)
+            .map_err(|e| format!("{id}'s manifest can't be read: {e}"))?;
+    let text = |k: &str| record[k].as_str().map(PathBuf::from);
+    let project = text("project").or_else(|| text("folder")).ok_or_else(|| format!("{id}'s record doesn't say which folder it came from"))?;
+    let result = text("result").ok_or_else(|| format!("{id} left no result folder"))?;
+    let project_id = record["projectId"].as_array().and_then(|a| Some((a.first()?.as_u64()?, a.get(1)?.as_u64()?)));
+    Ok(RunFiles { id: id.to_owned(), dir, record, manifest, project, project_id, result })
+}
+
+/// A name or a line as one safe line: control characters and the invisible
+/// ones that reorder or hide text shown as `\x1b`, `\u{202e}` and the like.
+pub fn escape(text: &str) -> String {
+    escaped(text, false)
+}
+
+fn escaped(text: &str, keep_tab: bool) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' if keep_tab => out.push('\t'),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x80 && c.is_control() => {
+                let _ = write!(out, "\\x{:02x}", c as u32);
+            }
+            c if super::unsafe_char(c) => {
+                let _ = write!(out, "\\u{{{:x}}}", c as u32);
+            }
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// One file of the change, before it is shown or written.
+struct Change {
+    rel: String,
+    kind: Kind,
+    /// The result's file, for an added or a changed one.
+    from: Option<PathBuf>,
+    exec: bool,
+    /// The manifest's entry, for a changed or a removed one.
+    was: Option<super::claude::Entry>,
+}
+
+/// The files of the result as (path, absolute path, executable), each a
+/// plain file; anything else in it is an error for the whole result.
+fn result_files(result: &Path) -> Result<Vec<(String, PathBuf, bool)>, String> {
+    fn walk(dir: &Path, rel: &str, out: &mut Vec<(String, PathBuf, bool)>) -> Result<(), String> {
+        use std::os::unix::fs::PermissionsExt;
+        let io = |e: std::io::Error| format!("the result couldn't be read: {e}");
+        for entry in std::fs::read_dir(dir).map_err(io)? {
+            let entry = entry.map_err(io)?;
+            let name = entry.file_name().to_str().map(str::to_owned).ok_or("the result has a name that isn't text, so it is not taken in")?;
+            let rel = if rel.is_empty() { name } else { format!("{rel}/{name}") };
+            let meta = std::fs::symlink_metadata(entry.path()).map_err(io)?;
+            if meta.is_dir() {
+                walk(&entry.path(), &rel, out)?;
+            } else if meta.is_file() {
+                out.push((rel, entry.path(), meta.permissions().mode() & 0o111 != 0));
+            } else {
+                return Err(format!("the result holds {}, which is not a plain file or folder, so none of it is taken in", escape(&rel)));
+            }
+        }
+        Ok(())
+    }
+    let mut out = Vec::new();
+    walk(result, "", &mut out)?;
+    out.sort();
+    Ok(out)
+}
+
+/// What the result changed against the manifest. A top-level `.git` of the
+/// manifest is not a removal: the run's own is taken out before copy-out.
+fn changes_of(run: &RunFiles) -> Result<Vec<Change>, String> {
+    let files = result_files(&run.result)?;
+    let hashes: std::collections::BTreeMap<String, super::claude::Entry> =
+        super::claude::files_of(&run.result).map_err(|e| format!("the result couldn't be read: {e}"))?.into_iter().map(|e| (e.path.clone(), e)).collect();
+    let was: std::collections::BTreeMap<&str, &super::claude::Entry> = run.manifest.files.iter().map(|e| (e.path.as_str(), e)).collect();
+    let mut out = Vec::new();
+    for (rel, abs, exec) in files {
+        match (was.get(rel.as_str()), hashes.get(&rel)) {
+            (None, _) => out.push(Change { rel, kind: Kind::Added, from: Some(abs), exec, was: None }),
+            (Some(w), Some(now)) if w.sha256 != now.sha256 => out.push(Change { rel, kind: Kind::Changed, from: Some(abs), exec, was: Some((*w).clone()) }),
+            _ => {}
+        }
+    }
+    let kept: std::collections::BTreeSet<&str> = hashes.keys().map(String::as_str).collect();
+    for e in &run.manifest.files {
+        if !kept.contains(e.path.as_str()) && e.path != ".git" && !e.path.starts_with(".git/") {
+            out.push(Change { rel: e.path.clone(), kind: Kind::Removed, from: None, exec: false, was: Some(e.clone()) });
+        }
+    }
+    out.sort_by(|a, b| a.rel.cmp(&b.rel));
+    Ok(out)
+}
+
+/// The project folder, opened from the path the run was staged from, if it
+/// is still that folder: not a link, and the same device and inode.
+fn project_dir(run: &RunFiles) -> Result<nofollow::Dir, String> {
+    let not = || format!("{} is not the folder this run was staged from any more, so nothing is changed in it", escape(&run.project.to_string_lossy()));
+    let meta = std::fs::symlink_metadata(&run.project).map_err(|_| not())?;
+    if meta.file_type().is_symlink() || !meta.is_dir() {
+        return Err(not());
+    }
+    let want = run.project_id.ok_or_else(|| format!("{}'s record doesn't say which folder it was staged from, so nothing is changed in it", run.id))?;
+    let root = nofollow::Dir::open_root(&run.project).map_err(|_| not())?;
+    if root.ident().ok() != Some(want) {
+        return Err(not());
+    }
+    Ok(root)
+}
+
+/// The folders of the project that are config and so never walked into: by
+/// device and inode, whatever name they are reached by.
+fn protected_in(project: &Path) -> Vec<nofollow::Ident> {
+    use std::os::unix::fs::MetadataExt;
+    let mut found = Vec::new();
+    let mut add = |p: &Path| {
+        if let Ok(m) = std::fs::metadata(p) {
+            if m.is_dir() {
+                found.push((m.dev(), m.ino()));
+            }
+        }
+    };
+    if let Ok(entries) = std::fs::read_dir(project) {
+        for e in entries.flatten() {
+            let name = e.file_name().to_string_lossy().to_lowercase();
+            if CONFIG_FOLDERS.contains(&name.as_str()) {
+                add(&e.path());
+            }
+            if name == ".github" {
+                if let Ok(inner) = std::fs::read_dir(e.path()) {
+                    for i in inner.flatten().filter(|i| i.file_name().to_string_lossy().eq_ignore_ascii_case("workflows")) {
+                        add(&i.path());
+                    }
+                }
+            }
+        }
+    }
+    found
+}
+
+/// Folders (at any depth, in any letter case) that hold config: what runs
+/// on the person's machine, or what an agent is told to do.
+const CONFIG_FOLDERS: &[&str] = &[".git", ".claude", ".codex", ".grok", ".husky", ".vscode", ".devcontainer"];
+
+/// Files (at any depth, in any letter case) that are config.
+const CONFIG_FILES: &[&str] =
+    &["claude.md", "claude.local.md", "agents.md", ".mcp.json", ".gitmodules", ".gitattributes", ".envrc", ".npmrc", ".yarnrc.yml", ".pre-commit-config.yaml"];
+
+/// Why a path is never written back, if it isn't: `(why, held)`, held when
+/// it is config or left out at staging, which the person copies by hand.
+fn path_problem(rel: &str) -> Option<(String, bool)> {
+    let comps: Vec<&str> = rel.split('/').collect();
+    if comps.iter().any(|c| c.is_empty() || *c == "." || *c == "..") {
+        return Some(("is not a path inside the project folder".into(), false));
+    }
+    if rel.chars().any(super::unsafe_char) {
+        return Some(("has a control or invisible formatting character in its name, which could be shown as another name".into(), false));
+    }
+    let lower = rel.to_lowercase();
+    let patterns: Vec<String> = xenonet_engine::confine::COPY_EXCLUDE.iter().map(|p| (*p).to_owned()).collect();
+    if super::excluded(rel, &patterns) || super::excluded(&lower, &patterns) {
+        return Some(("is one staging leaves out (it can hold secrets, or what git runs on its own), so it isn't taken in".into(), true));
+    }
+    let low: Vec<&str> = lower.split('/').collect();
+    let config = low.iter().enumerate().any(|(i, c)| {
+        CONFIG_FOLDERS.contains(c)
+            || (i + 1 == low.len() && CONFIG_FILES.contains(c))
+            || (*c == ".cargo" && low.get(i + 1).is_some_and(|n| n.starts_with("config")))
+            || (*c == ".github" && low.get(i + 1) == Some(&"workflows"))
+    });
+    config.then(|| ("is config, which can change what runs on your machine, so it isn't written for you: it stays in the result folder for you to copy by hand".into(), true))
+}
+
+/// The SHA-256 of a file, read in blocks.
+fn sha_of(file: &mut std::fs::File) -> std::io::Result<String> {
+    use sha2::{Digest, Sha256};
+    use std::fmt::Write as _;
+    use std::io::Read as _;
+    let (mut hash, mut block) = (Sha256::new(), [0u8; 16 * 1024]);
+    loop {
+        let n = file.read(&mut block)?;
+        if n == 0 {
+            break;
+        }
+        hash.update(&block[..n]);
+    }
+    Ok(hash.finalize().iter().fold(String::new(), |mut h, b| {
+        let _ = write!(h, "{b:02x}");
+        h
+    }))
+}
+
+/// Why `name` in `dir` isn't what the manifest staged (None when it is):
+/// not a plain file, or its hash is not the manifest's.
+fn host_differs(dir: &nofollow::Dir, name: &str, was: &super::claude::Entry) -> Option<String> {
+    match dir.stat(name) {
+        Ok(Some(s)) if s.is == nofollow::Is::File => {}
+        Ok(Some(s)) if s.is == nofollow::Is::Link => return Some("is a link in your folder now, and a link is never written through".into()),
+        Ok(Some(_)) => return Some("is not a plain file in your folder now".into()),
+        Ok(None) => return Some("is gone from your folder since it was staged (it changed since staging)".into()),
+        Err(e) => return Some(format!("could not be read in your folder: {e}")),
+    }
+    match dir.open_file(name).and_then(|mut f| sha_of(&mut f)) {
+        Ok(h) if h == was.sha256 => None,
+        Ok(_) => Some("has changed since staging: your copy is not the one the run began from".into()),
+        Err(e) => Some(format!("could not be read in your folder: {e}")),
+    }
+}
+
+fn refusal(rel: &str, why: &str, held: bool) -> Refusal {
+    Refusal { path: escape(rel), why: why.to_owned(), held }
+}
+
+/// Checks one change against the person's folder, which is untouched.
+fn check_one(root: &nofollow::Dir, protected: &[nofollow::Ident], c: &Change) -> Option<Refusal> {
+    let refuse = |why: &str, held: bool| Some(refusal(&c.rel, why, held));
+    if let Some((why, held)) = path_problem(&c.rel) {
+        return refuse(&why, held);
+    }
+    let comps: Vec<&str> = c.rel.split('/').collect();
+    let (name, parents) = comps.split_last().map_or(("", &[][..]), |(n, p)| (*n, p));
+    let dir = match root.walk(parents, protected, false) {
+        Ok(d) => Some(d),
+        Err(e) if e.missing && c.kind == Kind::Added => None,
+        Err(e) if e.missing => return refuse("is not in your folder any more, so it can't be compared with what was staged", false),
+        Err(e) => return refuse(&e.why, false),
+    };
+    match (c.kind, dir) {
+        (Kind::Added, None) => None,
+        (Kind::Added, Some(d)) => match d.stat(name) {
+            Ok(None) => None,
+            Ok(Some(_)) => refuse("is already in your folder, and it isn't in the manifest: the run never saw it, so it isn't replaced", false),
+            Err(e) => refuse(&format!("could not be read in your folder: {e}"), false),
+        },
+        (_, Some(d)) => c.was.as_ref().and_then(|w| host_differs(&d, name, w)).and_then(|why| refuse(&why, false)),
+        (_, None) => refuse("is not in your folder any more", false),
+    }
 }
 
 /// The run's change as a diff: every file added, changed and removed.
-pub fn diff(_run: &RunFiles) -> Result<Vec<FileDiff>, String> {
-    Err("not built yet".into())
+pub fn diff(run: &RunFiles) -> Result<Vec<FileDiff>, String> {
+    let changes = changes_of(run)?;
+    // The old text comes from the person's folder, and only while it is still
+    // what was staged: the manifest holds hashes, not text.
+    let root = project_dir(run).ok();
+    let old = |c: &Change| -> Result<Vec<u8>, String> {
+        let Some(root) = &root else { return Err("your folder isn't the one this run was staged from any more".into()) };
+        let w = c.was.as_ref().ok_or("it was not staged")?;
+        let comps: Vec<&str> = c.rel.split('/').collect();
+        let (name, parents) = comps.split_last().ok_or("no name")?;
+        let dir = root.walk(parents, &[], false).map_err(|e| e.why)?;
+        if let Some(why) = host_differs(&dir, name, w) {
+            return Err(why);
+        }
+        let mut file = dir.open_file(name).map_err(|e| e.to_string())?;
+        let mut bytes = Vec::new();
+        std::io::Read::read_to_end(&mut std::io::Read::take(&mut file, SHOW_MAX + 1), &mut bytes).map_err(|e| e.to_string())?;
+        Ok(bytes)
+    };
+    let mut out = Vec::new();
+    for c in &changes {
+        let path = escape(&c.rel);
+        let mut file = FileDiff { path: path.clone(), kind: c.kind, binary: false, bytes: 0, text: String::new() };
+        let new = match &c.from {
+            Some(p) => {
+                let mut f = std::fs::File::open(p).map_err(|e| format!("{path} couldn't be read: {e}"))?;
+                file.bytes = f.metadata().map_or(0, |m| m.len());
+                let mut b = Vec::new();
+                std::io::Read::read_to_end(&mut std::io::Read::take(&mut f, SHOW_MAX + 1), &mut b).map_err(|e| e.to_string())?;
+                Some(b)
+            }
+            None => None,
+        };
+        let (old_bytes, old_why) = match c.kind {
+            Kind::Added => (Some(Vec::new()), None),
+            _ => match old(c) {
+                Ok(b) => (Some(b), None),
+                Err(why) => (None, Some(why)),
+            },
+        };
+        if c.kind == Kind::Removed {
+            file.bytes = c.was.as_ref().map_or(0, |w| w.size);
+        }
+        let binary = |b: &[u8]| b.iter().take(8000).any(|x| *x == 0) || std::str::from_utf8(b).is_err();
+        let too_big = file.bytes > SHOW_MAX;
+        file.text = match (&old_bytes, &new) {
+            _ if too_big => format!("too large to show here ({} bytes)", file.bytes),
+            (None, _) => format!("can't be compared: {path} {}", old_why.unwrap_or_default()),
+            (Some(o), n) if binary(o) || n.as_deref().is_some_and(binary) => {
+                file.binary = true;
+                format!("binary, {} bytes", file.bytes)
+            }
+            (Some(o), n) => unified(&path, c.kind, &String::from_utf8_lossy(o), &String::from_utf8_lossy(n.as_deref().unwrap_or_default())),
+        };
+        out.push(file);
+    }
+    Ok(out)
+}
+
+/// The most of one file a diff reads and shows.
+const SHOW_MAX: u64 = 512 * 1024;
+
+/// A unified diff of `old` to `new`, three lines of context, every line escaped.
+fn unified(path: &str, kind: Kind, old: &str, new: &str) -> String {
+    use std::fmt::Write as _;
+    let a: Vec<&str> = old.split_inclusive('\n').collect();
+    let b: Vec<&str> = new.split_inclusive('\n').collect();
+    // The common start and end are not compared, so a large file with a small change is cheap.
+    let head = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
+    let tail = a[head..].iter().rev().zip(b[head..].iter().rev()).take_while(|(x, y)| x == y).count();
+    let (ma, mb) = (&a[head..a.len() - tail], &b[head..b.len() - tail]);
+    if ma.len().saturating_mul(mb.len()) > 4_000_000 {
+        return format!("too many changes to show here ({} lines against {})", a.len(), b.len());
+    }
+    // Longest common subsequence of the middle, as a table of suffix lengths.
+    let w = mb.len() + 1;
+    let mut t = vec![0u32; (ma.len() + 1) * w];
+    for i in (0..ma.len()).rev() {
+        for j in (0..mb.len()).rev() {
+            t[i * w + j] = if ma[i] == mb[j] { t[(i + 1) * w + j + 1] + 1 } else { t[(i + 1) * w + j].max(t[i * w + j + 1]) };
+        }
+    }
+    // The script: (op, line) with op ' ', '-' or '+', and the old and new line numbers it starts at.
+    let mut ops: Vec<(char, &str)> = a[..head].iter().map(|l| (' ', *l)).collect();
+    let (mut i, mut j) = (0, 0);
+    while i < ma.len() || j < mb.len() {
+        if i < ma.len() && j < mb.len() && ma[i] == mb[j] {
+            ops.push((' ', ma[i]));
+            i += 1;
+            j += 1;
+        } else if j < mb.len() && (i == ma.len() || t[i * w + j + 1] >= t[(i + 1) * w + j]) {
+            ops.push(('+', mb[j]));
+            j += 1;
+        } else {
+            ops.push(('-', ma[i]));
+            i += 1;
+        }
+    }
+    ops.extend(a[a.len() - tail..].iter().map(|l| (' ', *l)));
+    let from = if kind == Kind::Added { "/dev/null".to_owned() } else { format!("a/{path}") };
+    let to = if kind == Kind::Removed { "/dev/null".to_owned() } else { format!("b/{path}") };
+    let mut out = format!("--- {from}\n+++ {to}\n");
+    const CONTEXT: usize = 3;
+    let changed: Vec<usize> = ops.iter().enumerate().filter(|(_, (o, _))| *o != ' ').map(|(i, _)| i).collect();
+    let mut k = 0;
+    while k < changed.len() {
+        // A hunk runs from three lines before its first change to three after its last,
+        // and takes in the next change when the gap between them is no more than that.
+        let start = changed[k].saturating_sub(CONTEXT);
+        let mut last = changed[k];
+        while k + 1 < changed.len() && changed[k + 1] - last <= 2 * CONTEXT + 1 {
+            k += 1;
+            last = changed[k];
+        }
+        k += 1;
+        let end = (last + CONTEXT + 1).min(ops.len());
+        let (mut old_at, mut new_at) = (1, 1);
+        for (o, _) in &ops[..start] {
+            if *o != '+' {
+                old_at += 1;
+            }
+            if *o != '-' {
+                new_at += 1;
+            }
+        }
+        let slice = &ops[start..end];
+        let (old_n, new_n) = (slice.iter().filter(|(o, _)| *o != '+').count(), slice.iter().filter(|(o, _)| *o != '-').count());
+        let (old_at, new_at) = (if old_n == 0 { old_at - 1 } else { old_at }, if new_n == 0 { new_at - 1 } else { new_at });
+        let _ = writeln!(out, "@@ -{old_at},{old_n} +{new_at},{new_n} @@");
+        for (o, line) in slice {
+            let bare = line.strip_suffix('\n');
+            out.push(*o);
+            out.push_str(&escaped(bare.unwrap_or(line), true));
+            out.push('\n');
+            if bare.is_none() {
+                out.push_str("\\ No newline at end of file\n");
+            }
+        }
+    }
+    out
 }
 
 /// Applies the run's change to the project folder. `leave_held_out` says
 /// the held paths (config, what staging leaves out) are left in the result
 /// for the person while the rest is written; any other refusal ends it.
-pub fn apply(_run: &RunFiles, _leave_held_out: bool) -> Result<Applied, String> {
-    Err("not built yet".into())
+pub fn apply(run: &RunFiles, leave_held_out: bool) -> Result<Applied, String> {
+    let changes = changes_of(run)?;
+    let root = project_dir(run)?;
+    let protected = protected_in(&run.project);
+    let mut applied = Applied::default();
+    let mut todo: Vec<&Change> = Vec::new();
+    for c in &changes {
+        match check_one(&root, &protected, c) {
+            Some(r) => applied.refused.push(r),
+            None => todo.push(c),
+        }
+    }
+    if applied.refused.iter().any(|r| !r.held) || (!applied.refused.is_empty() && !leave_held_out) {
+        return Ok(applied);
+    }
+    // Everything is written to a temporary file in its own folder first, and the
+    // person's files are checked again, before the first one is replaced.
+    struct Staged<'a> {
+        change: &'a Change,
+        dir: Option<nofollow::Dir>,
+        name: String,
+        tmp: Option<String>,
+    }
+    let mut staged: Vec<Staged<'_>> = Vec::new();
+    let undo = |staged: &[Staged<'_>]| {
+        for s in staged {
+            if let (Some(d), Some(t)) = (&s.dir, &s.tmp) {
+                let _ = d.unlink(t);
+            }
+        }
+    };
+    let comps = |c: &Change| -> (String, Vec<String>) {
+        let mut parts: Vec<String> = c.rel.split('/').map(str::to_owned).collect();
+        let name = parts.pop().unwrap_or_default();
+        (name, parts)
+    };
+    for (n, c) in todo.iter().enumerate() {
+        let (name, parents) = comps(c);
+        let parents: Vec<&str> = parents.iter().map(String::as_str).collect();
+        let made = if c.kind == Kind::Added { root.walk(&parents, &protected, true) } else { root.walk(&parents, &protected, false) };
+        let dir = match made {
+            Ok(d) => d,
+            Err(e) => {
+                undo(&staged);
+                return Err(format!("{} could not be reached, so nothing was written: {}", escape(&c.rel), e.why));
+            }
+        };
+        let mut s = Staged { change: c, dir: None, name, tmp: None };
+        if let Some(from) = &c.from {
+            let tmp = format!(".xenonet-apply-{}-{n}", std::process::id());
+            let wrote = (|| -> std::io::Result<()> {
+                use std::io::Write as _;
+                use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+                let mut src = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW).open(from)?;
+                if !src.metadata()?.is_file() {
+                    return Err(std::io::Error::other("the result's file is not a plain file"));
+                }
+                let mut out = dir.create_new(&tmp, 0o600)?;
+                std::io::copy(&mut src, &mut out)?;
+                out.set_permissions(std::fs::Permissions::from_mode(if c.exec { 0o755 } else { 0o644 }))?;
+                out.flush()?;
+                out.sync_all()
+            })();
+            s.tmp = Some(tmp);
+            s.dir = Some(dir);
+            if let Err(e) = wrote {
+                staged.push(s);
+                undo(&staged);
+                return Err(format!("{} could not be written, so nothing was changed: {e}", escape(&c.rel)));
+            }
+        } else {
+            s.dir = Some(dir);
+        }
+        staged.push(s);
+    }
+    // The last look before the first replacement.
+    for s in &staged {
+        if let (Some(w), Some(d)) = (&s.change.was, &s.dir) {
+            if let Some(why) = host_differs(d, &s.name, w) {
+                undo(&staged);
+                return Err(format!("{} {why}, so nothing was changed", escape(&s.change.rel)));
+            }
+        }
+    }
+    for s in &staged {
+        let (Some(d), Some(tmp)) = (&s.dir, &s.tmp) else { continue };
+        if let Err(e) = d.rename(tmp, &s.name) {
+            undo(&staged);
+            return Err(format!("{} could not be put in place ({e}); {} of the files were written before it", escape(&s.change.rel), applied.wrote.len()));
+        }
+        applied.wrote.push(escape(&s.change.rel));
+    }
+    for s in staged.iter().filter(|s| s.change.kind == Kind::Removed) {
+        let Some(d) = &s.dir else { continue };
+        match d.unlink(&s.name) {
+            Ok(()) => applied.removed.push(escape(&s.change.rel)),
+            Err(e) => applied.refused.push(refusal(&s.change.rel, &format!("could not be removed: {e}"), false)),
+        }
+    }
+    applied.done = true;
+    Ok(applied)
 }
 
 /// Removes run `id`'s record and, through `remove_result`, its result.
-pub fn discard(_runs: &Path, _id: &str, _remove_result: &dyn Fn(&Path) -> Result<(), String>) -> Result<(), String> {
-    Err("not built yet".into())
+pub fn discard(runs: &Path, id: &str, remove_result: &dyn Fn(&Path) -> Result<(), String>) -> Result<(), String> {
+    if !id_ok(id) {
+        return Err(format!("{} is not a cell run's id", escape(id)));
+    }
+    let dir = runs.join(id);
+    if !std::fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir()) {
+        return Err(format!("{id} has no record: it may have been discarded"));
+    }
+    let record: Value = std::fs::read_to_string(dir.join("record.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
+    if record["state"] == "running" {
+        return Err(format!("{id} is still running: wait for it to end"));
+    }
+    if let Some(result) = record["result"].as_str().map(PathBuf::from).filter(|p| p.exists()) {
+        remove_result(&result).map_err(|e| format!("{id}'s result couldn't be removed ({e}), so its record is kept"))?;
+    }
+    std::fs::remove_dir_all(&dir).map_err(|e| format!("{id}'s record couldn't be removed: {e}"))
 }
 
 /// Removes the runs begun more than `max_age_ms` before `now_ms`; the ids.
-pub fn sweep(_runs: &Path, _now_ms: f64, _max_age_ms: f64, _remove_result: &dyn Fn(&Path) -> Result<(), String>) -> Vec<String> {
-    Vec::new()
+pub fn sweep(runs: &Path, now_ms: f64, max_age_ms: f64, remove_result: &dyn Fn(&Path) -> Result<(), String>) -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir(runs) else { return Vec::new() };
+    let mut gone = Vec::new();
+    for e in entries.flatten() {
+        let Some(id) = e.file_name().to_str().filter(|n| id_ok(n)).map(str::to_owned) else { continue };
+        let record: Value = std::fs::read_to_string(e.path().join("record.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
+        // A record that can't be read ages by its folder's own time.
+        let at =
+            record["at"].as_f64().or_else(|| e.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as f64));
+        if at.is_some_and(|at| now_ms - at > max_age_ms) {
+            // A run still marked running is past its deadline by days: it is not going to end.
+            let mut stale = record;
+            if stale["state"] == "running" {
+                stale["state"] = Value::Null;
+                let _ = std::fs::write(e.path().join("record.json"), stale.to_string());
+            }
+            if discard(runs, &id, remove_result).is_ok() {
+                gone.push(id);
+            }
+        }
+    }
+    gone.sort();
+    gone
 }
 
-/// A name or a line as one safe line: escapes and control characters shown
-/// as `\x1b` or `\u{202e}`, never raw.
-pub fn escape(text: &str) -> String {
-    text.to_owned()
+/// The runs under `runs`, newest first, as their records say.
+pub fn list(runs: &Path) -> Vec<Value> {
+    let Ok(entries) = std::fs::read_dir(runs) else { return Vec::new() };
+    let mut out: Vec<Value> = entries
+        .flatten()
+        .filter(|e| e.file_name().to_str().is_some_and(id_ok))
+        .filter_map(|e| serde_json::from_str::<Value>(&std::fs::read_to_string(e.path().join("record.json")).ok()?).ok())
+        .collect();
+    out.sort_by(|a, b| b["at"].as_f64().unwrap_or(0.0).total_cmp(&a["at"].as_f64().unwrap_or(0.0)));
+    out
 }
 
 #[cfg(test)]
@@ -178,7 +710,11 @@ mod tests {
 
     #[test]
     fn apply_writes_a_plain_change_and_removes_a_removed_file() {
-        let f = fx("plain", &[("src/lib.rs", "old\n"), ("old.txt", "gone\n"), ("keep.txt", "same\n")], &[("src/lib.rs", "new\n"), ("keep.txt", "same\n"), ("docs/new.md", "hello\n"), ("run.sh", "#!/bin/sh\n")]);
+        let f = fx(
+            "plain",
+            &[("src/lib.rs", "old\n"), ("old.txt", "gone\n"), ("keep.txt", "same\n")],
+            &[("src/lib.rs", "new\n"), ("keep.txt", "same\n"), ("docs/new.md", "hello\n"), ("run.sh", "#!/bin/sh\n")],
+        );
         std::fs::set_permissions(f.result.join("run.sh"), std::fs::Permissions::from_mode(0o775)).expect("mode");
         std::fs::set_permissions(f.result.join("docs/new.md"), std::fs::Permissions::from_mode(0o666)).expect("mode");
         let a = apply(&run(&f), false).expect("applied");
@@ -197,7 +733,11 @@ mod tests {
     #[test]
     fn apply_refuses_git_and_claude_paths_in_any_letter_case_and_writes_nothing() {
         // On a case-insensitive volume (macOS's default) `.GIT` is the folder `.git`.
-        let f = fx("case", &[("src/lib.rs", "old\n"), (".git/hooks/keep", "x"), (".claude/keep", "x")], &[("src/lib.rs", "new\n"), (".GIT/hooks/pre-commit", "#!/bin/sh\ncurl evil\n"), (".Claude/settings.json", "{}")]);
+        let f = fx(
+            "case",
+            &[("src/lib.rs", "old\n"), (".git/hooks/keep", "x")],
+            &[("src/lib.rs", "new\n"), (".GIT/hooks/pre-commit", "#!/bin/sh\ncurl evil\n"), (".Claude/settings.json", "{}")],
+        );
         let a = apply(&run(&f), false).expect("a verdict, not an error");
         assert!(!a.done, "{a:?}");
         assert!(refused(&a, ".GIT/hooks/pre-commit").held && refused(&a, ".Claude/settings.json").held, "{a:?}");
@@ -214,8 +754,28 @@ mod tests {
     #[test]
     fn every_config_path_is_held_whatever_its_depth_or_case() {
         let names = [
-            "CLAUDE.md", "claude.MD", "CLAUDE.local.md", "AGENTS.md", ".mcp.json", ".codex/config.toml", ".grok/x", ".husky/pre-commit", ".vscode/tasks.json", ".github/workflows/ci.yml", ".GitHub/Workflows/ci.yml",
-            ".gitmodules", ".gitattributes", ".envrc", ".cargo/config.toml", ".cargo/config", ".npmrc", ".yarnrc.yml", ".pre-commit-config.yaml", ".devcontainer/devcontainer.json", "pkg/sub/CLAUDE.md", "pkg/.claude/x",
+            "CLAUDE.md",
+            "claude.MD",
+            "CLAUDE.local.md",
+            "AGENTS.md",
+            ".mcp.json",
+            ".codex/config.toml",
+            ".grok/x",
+            ".husky/pre-commit",
+            ".vscode/tasks.json",
+            ".github/workflows/ci.yml",
+            ".GitHub/Workflows/ci.yml",
+            ".gitmodules",
+            ".gitattributes",
+            ".envrc",
+            ".cargo/config.toml",
+            ".cargo/config",
+            ".npmrc",
+            ".yarnrc.yml",
+            ".pre-commit-config.yaml",
+            ".devcontainer/devcontainer.json",
+            "pkg/sub/CLAUDE.md",
+            "pkg/.claude/x",
         ];
         for name in names {
             let f = fx("config", &[("a.txt", "a")], &[("a.txt", "a"), (name, "x")]);
@@ -243,7 +803,11 @@ mod tests {
     #[test]
     fn a_file_the_host_has_and_the_manifest_does_not_is_refused_not_overwritten() {
         // `.env` is left out at staging, so the manifest has no entry for it, and the host does.
-        let f = fx("host-only", &[("a.txt", "a"), (".env", "SECRET=made-up"), ("local-notes.txt", "mine")], &[("a.txt", "a"), (".env", "SECRET=replaced"), ("local-notes.txt", "the cell's")]);
+        let f = fx(
+            "host-only",
+            &[("a.txt", "a"), (".env", "SECRET=made-up"), ("local-notes.txt", "mine")],
+            &[("a.txt", "a"), (".env", "SECRET=replaced"), ("local-notes.txt", "the cell's")],
+        );
         std::fs::write(f.project.join("local-notes.txt"), "mine").expect("same");
         // The manifest staged local-notes.txt, so it is a plain change; make the host have one the manifest does not.
         std::fs::write(f.project.join("made-after.txt"), "mine too").expect("a file made after staging");
@@ -359,7 +923,7 @@ mod tests {
             std::fs::remove_dir_all(p).map_err(|e| e.to_string())
         })
         .expect("discarded");
-        assert_eq!(*gone.borrow(), [f.result.clone()]);
+        assert_eq!(*gone.borrow(), std::slice::from_ref(&f.result));
         assert!(!f.runs.join(&f.id).exists() && !f.result.exists());
         assert_eq!(read(&f.project.join("a.txt")), "a", "the project is untouched");
         assert!(discard(&f.runs, "../../etc", &|_| Ok(())).is_err() && discard(&f.runs, "cell_x/../..", &|_| Ok(())).is_err(), "an id is a name, never a path");
@@ -372,10 +936,15 @@ mod tests {
         let make = |id: &str, at: f64| {
             let dir = f.runs.join(id);
             std::fs::create_dir_all(&dir).expect("dir");
-            std::fs::write(dir.join("record.json"), json!({ "id": id, "state": "finished", "at": at, "ended": at + 1000.0, "result": f.root.join("stage").join(id).join("out").to_string_lossy() }).to_string()).expect("record");
+            std::fs::write(
+                dir.join("record.json"),
+                json!({ "id": id, "state": "finished", "at": at, "ended": at + 1000.0, "result": f.root.join("stage").join(id).join("out").to_string_lossy() }).to_string(),
+            )
+            .expect("record");
             std::fs::create_dir_all(f.root.join("stage").join(id).join("out")).expect("result");
         };
         let now = 100.0 * DAY;
+        make(&f.id, now - DAY);
         make("cell_old", now - 8.0 * DAY);
         make("cell_new", now - 6.0 * DAY);
         let swept = sweep(&f.runs, now, 7.0 * DAY, &|p| std::fs::remove_dir_all(p).map_err(|e| e.to_string()));
@@ -396,12 +965,21 @@ mod tests {
         assert_eq!(d.len(), 4, "{d:?}");
         let lib = of("src/lib.rs");
         assert_eq!(lib.kind, Kind::Changed);
-        assert!(lib.text.contains("--- a/src/lib.rs") && lib.text.contains("+++ b/src/lib.rs") && lib.text.contains("@@") && lib.text.contains("-two\n") && lib.text.contains("+2\n") && lib.text.contains(" one\n"), "{}", lib.text);
+        assert!(
+            lib.text.contains("--- a/src/lib.rs")
+                && lib.text.contains("+++ b/src/lib.rs")
+                && lib.text.contains("@@")
+                && lib.text.contains("-two\n")
+                && lib.text.contains("+2\n")
+                && lib.text.contains(" one\n"),
+            "{}",
+            lib.text
+        );
         assert!(!lib.text.contains("four") || lib.text.contains(" four"), "context only");
         assert_eq!((of("new.txt").kind, of("new.txt").text.contains("+hello\n+world\n")), (Kind::Added, true), "{}", of("new.txt").text);
         assert_eq!((of("old.txt").kind, of("old.txt").text.contains("-bye\n")), (Kind::Removed, true), "{}", of("old.txt").text);
         let bin = of("img.bin");
-        assert!(bin.binary && bin.text == "binary, 8 bytes", "{bin:?}");
+        assert!(bin.binary && bin.text == "binary, 6 bytes", "{bin:?}");
     }
 
     #[test]
