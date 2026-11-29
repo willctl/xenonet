@@ -129,7 +129,10 @@ fn diff(flags: &Flags, args: &[String]) -> Done {
     }
     let more = v["more"].as_u64().unwrap_or(0);
     if more > 0 {
-        print(format!("{more} more files are not listed here. A run that changed more than {} files is not applied: copy what you want from the result folder.", xenonet_service::cells::review::FILES_MAX));
+        print(format!(
+            "{more} more files are not listed here. A run that changed more than {} files is not applied: copy what you want from the result folder.",
+            xenonet_service::cells::review::FILES_MAX
+        ));
     }
     print(c::dim(format!("xenonet cells apply {id} writes it into your folder. The result is in {}.", plain(&t(&v, "result")))));
     Ok(0)
