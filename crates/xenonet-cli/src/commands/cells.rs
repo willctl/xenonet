@@ -124,7 +124,7 @@ fn apply(flags: &Flags, args: &[String]) -> Done {
         .map_err(|r| Fail::new(r.message, 1))?;
     if flags.on("json") {
         json(&v);
-        return Ok(if on(&v, "done") { 0 } else { 1 });
+        return Ok(i32::from(!on(&v, "done")));
     }
     let list = |k: &str| v[k].as_array().cloned().unwrap_or_default();
     for p in list("wrote") {
