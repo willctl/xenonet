@@ -127,14 +127,32 @@ fn diff(flags: &Flags, args: &[String]) -> Done {
         let text = plain(&t(f, "text"));
         write(&format!("{}{}", text, if text.ends_with('\n') { "" } else { "\n" }));
     }
+    let more = v["more"].as_u64().unwrap_or(0);
+    if more > 0 {
+        print(format!("{more} more files are not listed here. A run that changed more than {} files is not applied: copy what you want from the result folder.", xenonet_service::cells::review::FILES_MAX));
+    }
     print(c::dim(format!("xenonet cells apply {id} writes it into your folder. The result is in {}.", plain(&t(&v, "result")))));
     Ok(0)
 }
 
 fn apply(flags: &Flags, args: &[String]) -> Done {
     let id = resolve(flags, args.get(1))?;
+    // `--with-hidden` names the files the diff marks hidden, from a diff taken now and printed
+    // here: the service writes them only if they are exactly the ones it finds hidden.
+    let with_hidden = if flags.on("with-hidden") {
+        let d = need(flags)?.request("GET", &format!("/api/cells/runs/{id}/diff"), None, &[]).map_err(|r| Fail::new(r.message, 1))?;
+        let names: Vec<String> = d["files"].as_array().into_iter().flatten().filter(|f| on(f, "hidden")).map(|f| t(f, "path")).collect();
+        if !flags.on("json") {
+            for n in &names {
+                print(format!("{} its change isn't shown, and it is written because you asked: {}", c::red("!"), plain(n)));
+            }
+        }
+        json!(names)
+    } else {
+        json!(false)
+    };
     let v = need(flags)?
-        .request("POST", &format!("/api/cells/runs/{id}/apply"), Some(&json!({ "leaveHeldOut": flags.on("leave-held-out"), "withHidden": flags.on("with-hidden") })), &[])
+        .request("POST", &format!("/api/cells/runs/{id}/apply"), Some(&json!({ "leaveHeldOut": flags.on("leave-held-out"), "withHidden": with_hidden })), &[])
         .map_err(|r| Fail::new(r.message, 1))?;
     if flags.on("json") {
         json(&v);

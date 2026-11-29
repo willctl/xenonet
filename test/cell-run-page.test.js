@@ -132,6 +132,14 @@ test("a diff marks a file whose change it can't show", () => {
   assert.ok(root.textContent.includes("change not shown"), root.textContent);
 });
 
+test("a diff longer than the list the service sends says how many files are not listed", () => {
+  const doc = fakeDoc();
+  const root = doc.createElement("div");
+  const view = { diffOpen: true, files: [{ path: "a.txt", kind: "changed", binary: false, bytes: 3, hidden: false, text: "+x" }], more: 12 };
+  drawRun(doc, root, run(), { view, act: () => {} });
+  assert.ok(root.textContent.includes("12 more files are not listed") && root.textContent.includes("not applied"), root.textContent);
+});
+
 test("an apply that wrote everything but could not do one thing does not say the rest was applied", () => {
   const doc = fakeDoc();
   const root = doc.createElement("div");

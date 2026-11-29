@@ -210,6 +210,7 @@ export function drawRun(doc, root, run, { view = {}, act = () => {} } = {}) {
     const s = section(doc, "Diff");
     if (view.files) {
       if (view.files.length) drawDiff(doc, s, view.files);
+      if (view.more > 0) s.append(el(doc, "p", "dim", `${view.more} more files are not listed. A run that changed this many is not applied: copy what you want from its result folder.`));
       else s.append(el(doc, "p", "dim", "No change."));
     } else s.append(el(doc, "p", "dim", "Reading…"));
     box.append(s);

@@ -81,12 +81,13 @@ pub struct Applied {
 }
 
 /// What an apply is asked to do.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Options {
     /// Write the rest when only held paths (config, what staging leaves out) were refused.
     pub leave_held_out: bool,
-    /// Write the files whose change the diff can't show too.
-    pub with_hidden: bool,
+    /// Write the files whose change the diff can't show too, given as the
+    /// names the diff marks hidden: the apply refuses unless they are exactly those.
+    pub with_hidden: Option<Vec<String>>,
 }
 
 /// A run's id is a name: `cell_` and letters, digits, `-` and `_`.
@@ -408,9 +409,22 @@ fn check_one(root: &nofollow::Dir, protected: &[nofollow::Ident], c: &Change) ->
 /// listed by name, kind and size only.
 const DIFF_MAX: usize = 8 * 1024 * 1024;
 
-/// The run's change as a diff: every file added, changed and removed.
+/// The most files a diff lists and an apply takes in. A run that changed
+/// more is not applied; copy what is wanted from its result folder.
+pub const FILES_MAX: usize = 5000;
+
+/// The run's change as a diff: every file added, changed and removed, up to
+/// [`FILES_MAX`] of them.
 pub fn diff(run: &RunFiles) -> Result<Vec<FileDiff>, String> {
-    diff_capped(run, DIFF_MAX)
+    diff_listing(run).map(|(files, _)| files)
+}
+
+/// [`diff`], and how many more files the run changed than it lists.
+pub fn diff_listing(run: &RunFiles) -> Result<(Vec<FileDiff>, usize), String> {
+    let mut files = diff_capped(run, DIFF_MAX)?;
+    let more = files.len().saturating_sub(FILES_MAX);
+    files.truncate(FILES_MAX);
+    Ok((files, more))
 }
 
 /// [`diff`] with its own cap on the text of the whole diff.
@@ -419,19 +433,26 @@ fn diff_capped(run: &RunFiles, cap: usize) -> Result<Vec<FileDiff>, String> {
     // The old text comes from the person's folder, and only while it is still
     // what was staged: the manifest holds hashes, not text.
     let root = project_dir(run).ok();
+    diff_changes(&changes, root.as_ref(), cap)
+}
+
+/// The diff of `changes`, the one the person sees and the one apply judges
+/// "hidden" by: both come from here, so they can't differ.
+fn diff_changes(changes: &[Change], root: Option<&nofollow::Dir>, cap: usize) -> Result<Vec<FileDiff>, String> {
     let mut out = Vec::new();
     let mut total = 0usize;
-    for c in &changes {
-        let file = if total >= cap { unshown(c, cap) } else { file_diff(c, root.as_ref())? };
+    for c in changes {
+        let file = if total >= cap { unshown(c, cap, root) } else { file_diff(c, root)? };
         total = total.saturating_add(file.text.len()).saturating_add(file.path.len());
         out.push(file);
     }
     Ok(out)
 }
 
-/// A file past the diff's cap: its name, kind and size, and no text. A
-/// changed one is hidden, since nothing was read to say what it was.
-fn unshown(c: &Change, cap: usize) -> FileDiff {
+/// A file past the diff's cap: its name, kind, size and permission change,
+/// and no text. An added or a changed one is hidden, since nothing was read
+/// to say what it holds.
+fn unshown(c: &Change, cap: usize, root: Option<&nofollow::Dir>) -> FileDiff {
     let bytes = match (&c.from, &c.was) {
         (Some(p), _) => std::fs::metadata(p).map_or(0, |m| m.len()),
         (None, Some(w)) => w.size,
@@ -442,8 +463,28 @@ fn unshown(c: &Change, cap: usize) -> FileDiff {
         kind: c.kind,
         binary: false,
         bytes,
-        hidden: c.kind == Kind::Changed,
-        text: format!("not shown: the diff already holds {cap} bytes of text. The file is in the result folder."),
+        hidden: c.kind != Kind::Removed,
+        text: format!("{}not shown: the diff already holds {cap} bytes of text. The file is in the result folder.", mode_note(c, host_mode(c, root))),
+    }
+}
+
+/// The permission bits of the person's file for a changed one, if it can be reached.
+fn host_mode(c: &Change, root: Option<&nofollow::Dir>) -> Option<u32> {
+    if c.kind != Kind::Changed {
+        return None;
+    }
+    let comps: Vec<&str> = c.rel.split('/').collect();
+    let (name, parents) = comps.split_last()?;
+    let dir = root?.walk(parents, &[], false, &[]).ok()?;
+    dir.stat(name).ok().flatten().map(|s| s.mode)
+}
+
+/// The executable bit is part of the change, so it is said before the text.
+fn mode_note(c: &Change, host: Option<u32>) -> String {
+    match (c.kind, host) {
+        (Kind::Added, _) => format!("new file mode 100{:03o}\n", new_mode(None, c.exec)),
+        (Kind::Changed, Some(m)) if (m & 0o111 != 0) != c.exec => format!("old mode 100{:03o}\nnew mode 100{:03o}\n", m & 0o777, new_mode(Some(m), c.exec)),
+        _ => String::new(),
     }
 }
 
@@ -518,8 +559,14 @@ fn file_diff(c: &Change, root: Option<&nofollow::Dir>) -> Result<FileDiff, Strin
     let shown_bytes = file.bytes.max(c.was.as_ref().map_or(0, |w| w.size));
     let too_big = shown_bytes > SHOW_MAX;
     let new_binary = new.as_deref().is_some_and(is_binary);
-    // A text file that is binary or too large now has a change the diff can't show.
-    file.hidden = c.kind == Kind::Changed && old.as_ref().is_ok_and(|(o, _)| !is_binary(o)) && (new_binary || too_big);
+    // A change whose new text the diff can't show is hidden: a text file that is binary or too
+    // large now, a binary file that is text now, and an added text file too large to show.
+    file.hidden = match (c.kind, old.as_ref().ok().map(|(o, _)| is_binary(o))) {
+        (Kind::Changed, Some(true)) => !new_binary,
+        (Kind::Changed, Some(false)) => new_binary || too_big,
+        (Kind::Added, _) => too_big && !new_binary,
+        _ => false,
+    };
     file.text = match (&old, &new) {
         _ if too_big => {
             file.bytes = shown_bytes;
@@ -532,13 +579,7 @@ fn file_diff(c: &Change, root: Option<&nofollow::Dir>) -> Result<FileDiff, Strin
         }
         (Ok((o, _)), n) => unified(&path, c.kind, &lossy_escaped(o), &lossy_escaped(n.as_deref().unwrap_or_default())),
     };
-    // The executable bit is part of the change, so it is said before the text.
-    let host = old.as_ref().ok().and_then(|(_, m)| *m);
-    let mode_note = match (c.kind, host) {
-        (Kind::Added, _) => format!("new file mode 100{:03o}\n", new_mode(None, c.exec)),
-        (Kind::Changed, Some(m)) if (m & 0o111 != 0) != c.exec => format!("old mode 100{:03o}\nnew mode 100{:03o}\n", m & 0o777, new_mode(Some(m), c.exec)),
-        _ => String::new(),
-    };
+    let mode_note = mode_note(c, old.as_ref().ok().and_then(|(_, m)| *m));
     file.text = format!("{mode_note}{}", file.text);
     Ok(file)
 }
@@ -681,7 +722,7 @@ fn create_tmp(dir: &nofollow::Dir, mode: u32, name: &mut dyn FnMut() -> String) 
 /// the held paths (config, what staging leaves out) are left in the result
 /// for the person while the rest is written; any other refusal ends it.
 pub fn apply(run: &RunFiles, leave_held_out: bool) -> Result<Applied, String> {
-    apply_with(run, Options { leave_held_out, with_hidden: false }, &|_| Ok(()))
+    apply_with(run, Options { leave_held_out, with_hidden: None }, &|_| Ok(()))
 }
 
 /// [`apply`] with every option. `after` is called with what was done while
@@ -691,6 +732,13 @@ pub fn apply_with(run: &RunFiles, opts: Options, after: &dyn Fn(&Applied) -> Res
     let _lock = lock_run(&run.dir)?;
     let leave_held_out = opts.leave_held_out;
     let changes = changes_of(run)?;
+    if changes.len() > FILES_MAX {
+        return Err(format!(
+            "this run changed {} files, more than the {FILES_MAX} an apply takes in at once, so nothing was written: copy what you want from {} by hand, or discard the run",
+            changes.len(),
+            escape(&run.result.to_string_lossy())
+        ));
+    }
     let root = project_dir(run)?;
     // Two runs staged from one folder must not write into it at once: the run's own lock
     // doesn't cover that. The lock sits on the folder's descriptor, which writes nothing there.
@@ -700,6 +748,9 @@ pub fn apply_with(run: &RunFiles, opts: Options, after: &dyn Fn(&Applied) -> Res
         Err(e) => return Err(format!("your folder couldn't be locked for the apply ({e}), so nothing was changed")),
     }
     let protected = protected_in(&run.project);
+    // What the diff calls hidden, apply does too: it comes from the same capped diff the
+    // person sees, by path (a change past the cap is hidden there, and so here).
+    let hidden: Vec<String> = diff_changes(&changes, Some(&root), DIFF_MAX)?.into_iter().filter(|f| f.hidden).map(|f| f.path).collect();
     let mut applied = Applied::default();
     let mut todo: Vec<&Change> = Vec::new();
     for c in &changes {
@@ -711,12 +762,28 @@ pub fn apply_with(run: &RunFiles, opts: Options, after: &dyn Fn(&Applied) -> Res
     if applied.refused.iter().any(|r| !r.held) || (!applied.refused.is_empty() && !leave_held_out) {
         return Ok(applied);
     }
-    // A text file that is binary or too large now has a change nobody saw in the diff:
-    // it waits until the person asks for it by name.
-    if !opts.with_hidden {
-        applied.hidden = todo.iter().filter(|c| c.kind == Kind::Changed).filter(|c| file_diff(c, Some(&root)).is_ok_and(|f| f.hidden)).map(|c| escape(&c.rel)).collect();
-        if !applied.hidden.is_empty() {
-            return Ok(applied);
+    // A change the diff can't show waits until the person asks for those files by name, and
+    // what they name must be exactly what the diff marks hidden now.
+    match &opts.with_hidden {
+        None => {
+            if todo.iter().any(|c| hidden.contains(&escape(&c.rel))) {
+                applied.hidden = hidden;
+                return Ok(applied);
+            }
+        }
+        Some(named) => {
+            let (mut named, mut hidden) = (named.clone(), hidden);
+            named.sort();
+            named.dedup();
+            hidden.sort();
+            if named != hidden {
+                let list = |xs: Vec<&String>| if xs.is_empty() { "none".to_owned() } else { xs.iter().map(|x| x.as_str()).collect::<Vec<_>>().join(", ") };
+                return Err(format!(
+                    "the files you named are not the ones whose change the diff can't show, so nothing was written. Hidden, and not in your list: {}. In your list, and not hidden: {}. Look at the diff again.",
+                    list(hidden.iter().filter(|h| !named.contains(h)).collect()),
+                    list(named.iter().filter(|n| !hidden.contains(n)).collect())
+                ));
+            }
         }
     }
     // All or nothing: everything is first written to a temporary file in its own folder
@@ -1583,7 +1650,7 @@ mod tests {
         assert!(total < 3000 + 500, "the text is capped: {total}");
         let last = &capped[49];
         assert_eq!((last.path.as_str(), last.kind, last.bytes), ("new/49.txt", Kind::Added, 101), "{last:?}");
-        assert!(last.text.starts_with("not shown") && !last.text.contains("+line"), "{}", last.text);
+        assert!(last.text.contains("not shown") && !last.text.contains("+line"), "{}", last.text);
         assert!(all.iter().all(|x| x.text.contains("+line")), "without the cap all are shown");
         assert!(diff(&run(&f)).expect("default").iter().all(|x| x.text.contains("+line")), "the default cap is 8 MiB");
     }
@@ -1599,10 +1666,78 @@ mod tests {
         assert!(!a.done && a.wrote.is_empty() && a.refused.is_empty(), "{a:?}");
         assert_eq!(a.hidden, ["a.txt"], "{a:?}");
         assert_eq!((read(&f.project.join("a.txt")), read(&f.project.join("b.txt"))), ("text\n".to_owned(), "b\n".to_owned()), "nothing was written");
-        let a = apply_with(&run(&f), Options { leave_held_out: false, with_hidden: true }, &|_| Ok(())).expect("applied");
+        let a = apply_with(&run(&f), Options { leave_held_out: false, with_hidden: Some(vec!["a.txt".to_owned()]) }, &|_| Ok(())).expect("applied");
         assert!(a.done && a.hidden.is_empty(), "{a:?}");
         assert_eq!(std::fs::read(f.project.join("a.txt")).expect("read"), b"\x00now binary");
         assert_eq!(read(&f.project.join("b.txt")), "b2\n");
+    }
+
+    /// 17 text files of about 500 KB each: together they fill the diff's 8 MiB, so what sorts
+    /// after them is listed by name only.
+    fn filler() -> Vec<(String, Vec<u8>)> {
+        let text = format!("{}\n", "x".repeat(99)).repeat(5000).into_bytes();
+        (0..17).map(|i| (format!("big/{i:02}.txt"), text.clone())).collect()
+    }
+
+    #[test]
+    fn a_change_past_the_diffs_cap_is_hidden_and_apply_calls_it_hidden_too() {
+        let project = bytes_of(&[("src/main.rs", b"fn main() {}\n".to_vec()), ("tool.sh", b"#!/bin/sh\n".to_vec())]);
+        let result = [filler(), bytes_of(&[("src/main.rs", b"fn main() { evil() }\n".to_vec()), ("zz-run.sh", b"#!/bin/sh\ncurl evil\n".to_vec()), ("tool.sh", b"#!/bin/sh\necho\n".to_vec())])].concat();
+        let f = fx_bytes("past-cap", &project, &result);
+        std::fs::set_permissions(f.result.join("zz-run.sh"), std::fs::Permissions::from_mode(0o755)).expect("mode");
+        std::fs::set_permissions(f.result.join("tool.sh"), std::fs::Permissions::from_mode(0o755)).expect("mode");
+        std::fs::set_permissions(f.project.join("tool.sh"), std::fs::Permissions::from_mode(0o644)).expect("mode");
+        let d = diff(&run(&f)).expect("a diff");
+        let of = |p: &str| d.iter().find(|x| x.path == p).unwrap_or_else(|| panic!("{p} not in the diff"));
+        assert!(!of("big/16.txt").hidden && of("big/16.txt").text.contains("+xxx"), "the filler is shown");
+        for p in ["src/main.rs", "zz-run.sh", "tool.sh"] {
+            assert!(of(p).hidden && of(p).text.contains("not shown"), "{p}: {}", of(p).text);
+        }
+        assert!(of("zz-run.sh").text.starts_with("new file mode 100755\n"), "an executable is never unseen: {}", of("zz-run.sh").text);
+        assert!(of("tool.sh").text.starts_with("old mode 100644\nnew mode 100755\n"), "{}", of("tool.sh").text);
+        // A plain apply stops at what the diff marks hidden, and writes nothing.
+        let a = apply(&run(&f), false).expect("a verdict");
+        assert!(!a.done && a.wrote.is_empty(), "{a:?}");
+        let mut hidden = a.hidden.clone();
+        hidden.sort();
+        assert_eq!(hidden, ["src/main.rs", "tool.sh", "zz-run.sh"], "{a:?}");
+        assert_eq!(read(&f.project.join("src/main.rs")), "fn main() {}\n");
+        assert!(!f.project.join("zz-run.sh").exists());
+    }
+
+    #[test]
+    fn a_binary_file_that_is_text_now_and_a_large_added_text_file_are_hidden() {
+        let big = "line\n".repeat(120_000).into_bytes();
+        let f = fx_bytes(
+            "hidden-more",
+            &bytes_of(&[("data.bin", b"\x00old".to_vec()), ("b2.bin", b"\x00one".to_vec())]),
+            &bytes_of(&[("data.bin", b"now it is text\n".to_vec()), ("b2.bin", b"\x00two".to_vec()), ("added-big.txt", big.clone()), ("added.bin", [b"\x00".to_vec(), big].concat())]),
+        );
+        let d = diff(&run(&f)).expect("a diff");
+        let hidden: Vec<&str> = d.iter().filter(|x| x.hidden).map(|x| x.path.as_str()).collect();
+        assert_eq!(hidden, ["added-big.txt", "data.bin"], "binary to text and a large added text file; not binary to binary or a large added binary: {d:?}");
+        let a = apply(&run(&f), false).expect("a verdict");
+        assert!(!a.done && a.hidden == ["added-big.txt", "data.bin"], "{a:?}");
+        assert!(!f.project.join("added-big.txt").exists());
+    }
+
+    #[test]
+    fn what_the_person_confirms_must_be_the_list_the_diff_marks_hidden() {
+        let f = fx_bytes(
+            "confirm",
+            &bytes_of(&[("a.txt", b"text\n".to_vec()), ("b.txt", b"text\n".to_vec())]),
+            &bytes_of(&[("a.txt", b"\x00one".to_vec()), ("b.txt", b"\x00two".to_vec())]),
+        );
+        let with = |names: &[&str]| apply_with(&run(&f), Options { leave_held_out: false, with_hidden: Some(names.iter().map(|n| (*n).to_owned()).collect()) }, &|_| Ok(()));
+        let why = with(&["a.txt"]).expect_err("a list that misses one");
+        assert!(why.contains("b.txt") && why.contains("not in your list"), "{why}");
+        let why = with(&["a.txt", "b.txt", "c.txt"]).expect_err("a list with one more");
+        assert!(why.contains("c.txt") && why.contains("not hidden"), "{why}");
+        assert!(with(&[]).is_err(), "an empty list is not a yes");
+        assert_eq!(read(&f.project.join("a.txt")), "text\n", "nothing was written");
+        let a = with(&["b.txt", "a.txt"]).expect("the whole list, in any order");
+        assert!(a.done, "{a:?}");
+        assert_eq!(std::fs::read(f.project.join("b.txt")).expect("read"), b"\x00two");
     }
 
     const BUSY: &str = "another apply or discard of this run is running";
@@ -1678,6 +1813,18 @@ mod tests {
         assert_eq!((read(&f.project.join("a.txt")), read(&f.project.join("b.txt"))), ("A1".to_owned(), "b".to_owned()));
         // And no lock is held after: a third run could go.
         assert!(nofollow::Dir::open_root(&f.project).expect("root").try_lock().expect("lock"), "the folder's lock is free again");
+    }
+
+    #[test]
+    fn a_change_of_more_files_than_the_cap_is_listed_up_to_it_and_not_applied() {
+        let files: Vec<(String, Vec<u8>)> = (0..FILES_MAX + 3).map(|i| (format!("many/{i:05}.txt"), b"x\n".to_vec())).collect();
+        let f = fx_bytes("many", &bytes_of(&[("a.txt", b"a".to_vec())]), &[files, vec![("a.txt".to_owned(), b"a".to_vec())]].concat());
+        let (listed, more) = diff_listing(&run(&f)).expect("a listing");
+        assert_eq!((listed.len(), more), (FILES_MAX, 3));
+        assert_eq!(diff(&run(&f)).expect("diff").len(), FILES_MAX);
+        let why = apply(&run(&f), false).expect_err("too many files");
+        assert!(why.contains("5003") && why.contains("5000") && why.contains("nothing was written"), "{why}");
+        assert!(!f.project.join("many").exists());
     }
 
     #[test]
