@@ -52,6 +52,14 @@ pub struct FileDiff {
     /// A unified diff for a text file, whole for an added or removed one;
     /// "binary, N bytes" for any other. Escaped, never raw.
     pub text: String,
+    /// The SHA-256 of the file an apply would write (hex), or of the one it
+    /// would remove. In the digest, not on the wire: what the person is
+    /// shown is bound to these exact bytes, whatever the text says.
+    #[serde(skip)]
+    pub sha256: String,
+    /// The permission bits an apply would give the file it writes (0 for a removal).
+    #[serde(skip)]
+    pub mode: u32,
 }
 
 /// A path the apply would not write, and why.
@@ -137,6 +145,9 @@ struct Change {
     exec: bool,
     /// The manifest's entry, for a changed or a removed one.
     was: Option<super::claude::Entry>,
+    /// The SHA-256 of the result's file, for an added or a changed one: what the listing
+    /// was judged on, and what an apply must find in the file it copies.
+    sha256: String,
 }
 
 /// The files of the result as (path, absolute path, executable), each a
@@ -176,15 +187,18 @@ fn changes_of(run: &RunFiles) -> Result<Vec<Change>, String> {
     let mut out = Vec::new();
     for (rel, abs, exec) in files {
         match (was.get(rel.as_str()), hashes.get(&rel)) {
-            (None, _) => out.push(Change { rel, kind: Kind::Added, from: Some(abs), exec, was: None }),
-            (Some(w), Some(now)) if w.sha256 != now.sha256 => out.push(Change { rel, kind: Kind::Changed, from: Some(abs), exec, was: Some((*w).clone()) }),
+            (None, now) => {
+                let sha256 = now.map(|e| e.sha256.clone()).unwrap_or_default();
+                out.push(Change { rel, kind: Kind::Added, from: Some(abs), exec, was: None, sha256 });
+            }
+            (Some(w), Some(now)) if w.sha256 != now.sha256 => out.push(Change { rel, kind: Kind::Changed, from: Some(abs), exec, was: Some((*w).clone()), sha256: now.sha256.clone() }),
             _ => {}
         }
     }
     let kept: std::collections::BTreeSet<&str> = hashes.keys().map(String::as_str).collect();
     for e in &run.manifest.files {
         if !kept.contains(e.path.as_str()) && e.path != ".git" && !e.path.starts_with(".git/") {
-            out.push(Change { rel: e.path.clone(), kind: Kind::Removed, from: None, exec: false, was: Some(e.clone()) });
+            out.push(Change { rel: e.path.clone(), kind: Kind::Removed, from: None, exec: false, was: Some(e.clone()), sha256: e.sha256.clone() });
         }
     }
     out.sort_by(|a, b| a.rel.cmp(&b.rel));
@@ -335,6 +349,21 @@ fn path_problem(rel: &str) -> Option<(String, bool)> {
     config.then(|| ("is config, which can change what runs on your machine, so it isn't written for you: it stays in the result folder for you to copy by hand".into(), true))
 }
 
+/// The SHA-256 of `bytes`, as hex.
+fn sha_hex(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    sha_hex_of(&Sha256::digest(bytes))
+}
+
+/// A digest's bytes as hex.
+fn sha_hex_of(digest: &[u8]) -> String {
+    use std::fmt::Write as _;
+    digest.iter().fold(String::new(), |mut out, b| {
+        let _ = write!(out, "{b:02x}");
+        out
+    })
+}
+
 /// The SHA-256 of a file, read in blocks.
 fn sha_of(file: &mut std::fs::File) -> std::io::Result<String> {
     use sha2::{Digest, Sha256};
@@ -460,8 +489,9 @@ fn listing_of(changes: &[Change], root: &nofollow::Dir, cap: usize) -> Result<Li
 }
 
 /// SHA-256 over the canonical listing, as hex: per file in order its path,
-/// kind, hidden flag and the exact text shown (the mode lines are part of
-/// it), each with its length so no two listings run together, then `more`.
+/// kind, hidden flag, the exact text shown (the mode lines are part of
+/// it), the SHA-256 of the file it writes and its permission bits, each with
+/// its length so no two listings run together, then `more`.
 pub fn listing_digest(files: &[FileDiff], more: usize) -> String {
     use sha2::{Digest, Sha256};
     use std::fmt::Write as _;
@@ -483,6 +513,8 @@ pub fn listing_digest(files: &[FileDiff], more: usize) -> String {
         );
         field(&mut h, if f.hidden { b"hidden" } else { b"shown" });
         field(&mut h, f.text.as_bytes());
+        field(&mut h, f.sha256.as_bytes());
+        field(&mut h, &f.mode.to_be_bytes());
     }
     h.update((more as u64).to_be_bytes());
     h.finalize().iter().fold(String::new(), |mut out, b| {
@@ -520,6 +552,7 @@ fn diff_changes(changes: &[Change], root: Option<&nofollow::Dir>, cap: usize) ->
 /// and no text. An added or a changed one is hidden, since nothing was read
 /// to say what it holds.
 fn unshown(c: &Change, cap: usize, root: Option<&nofollow::Dir>) -> FileDiff {
+    let host = host_mode(c, root);
     let bytes = match (&c.from, &c.was) {
         (Some(p), _) => std::fs::metadata(p).map_or(0, |m| m.len()),
         (None, Some(w)) => w.size,
@@ -531,7 +564,9 @@ fn unshown(c: &Change, cap: usize, root: Option<&nofollow::Dir>) -> FileDiff {
         binary: false,
         bytes,
         hidden: c.kind != Kind::Removed,
-        text: format!("{}not shown: the diff already holds {cap} bytes of text. The file is in the result folder.", mode_note(c, host_mode(c, root))),
+        text: format!("{}not shown: the diff already holds {cap} bytes of text. The file is in the result folder.", mode_note(c, host)),
+        sha256: c.sha256.clone(),
+        mode: written_mode(c, host),
     }
 }
 
@@ -544,6 +579,15 @@ fn host_mode(c: &Change, root: Option<&nofollow::Dir>) -> Option<u32> {
     let (name, parents) = comps.split_last()?;
     let dir = root?.walk(parents, &[], false, &[]).ok()?;
     dir.stat(name).ok().flatten().map(|s| s.mode)
+}
+
+/// The permission bits an apply gives the file it writes: 0 for a removal.
+fn written_mode(c: &Change, host: Option<u32>) -> u32 {
+    if c.kind == Kind::Removed {
+        0
+    } else {
+        new_mode(host, c.exec)
+    }
 }
 
 /// The executable bit is part of the change, so it is said before the text.
@@ -564,7 +608,7 @@ fn is_binary(b: &[u8]) -> bool {
 /// still the one the run was staged from.
 fn file_diff(c: &Change, root: Option<&nofollow::Dir>) -> Result<FileDiff, String> {
     let path = escape(&c.rel);
-    let mut file = FileDiff { path: path.clone(), kind: c.kind, binary: false, bytes: 0, hidden: false, text: String::new() };
+    let mut file = FileDiff { path: path.clone(), kind: c.kind, binary: false, bytes: 0, hidden: false, text: String::new(), sha256: c.sha256.clone(), mode: 0 };
     let read_capped = |f: &mut std::fs::File| -> Result<Vec<u8>, String> {
         let mut b = Vec::new();
         std::io::Read::read_to_end(&mut std::io::Read::take(f, SHOW_MAX + 1), &mut b).map_err(|e| e.to_string())?;
@@ -574,7 +618,12 @@ fn file_diff(c: &Change, root: Option<&nofollow::Dir>) -> Result<FileDiff, Strin
         Some(p) => {
             let mut f = std::fs::File::open(p).map_err(|e| format!("{path} couldn't be read: {e}"))?;
             file.bytes = f.metadata().map_or(0, |m| m.len());
-            Some(read_capped(&mut f)?)
+            let read = read_capped(&mut f)?;
+            // A file read whole is the one the listing hashed, or the diff isn't of what an apply would copy.
+            if read.len() as u64 <= SHOW_MAX && sha_hex(&read) != c.sha256 {
+                return Err(format!("{path} changed while the diff was made: look at the diff again"));
+            }
+            Some(read)
         }
         None => None,
     };
@@ -623,7 +672,9 @@ fn file_diff(c: &Change, root: Option<&nofollow::Dir>) -> Result<FileDiff, Strin
         },
     };
     file.hidden = !shown;
-    let mode_note = mode_note(c, old.as_ref().ok().and_then(|(_, m)| *m));
+    let host = old.as_ref().ok().and_then(|(_, m)| *m);
+    file.mode = written_mode(c, host);
+    let mode_note = mode_note(c, host);
     file.text = format!("{mode_note}{}", file.text);
     Ok(file)
 }
@@ -740,7 +791,9 @@ fn interrupted_note(dir: &Path, id: &str) -> Option<String> {
     if matches!(&text, Err(e) if e.kind() == std::io::ErrorKind::NotFound) {
         return None;
     }
-    let steps: Vec<Value> = text.ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()).and_then(|v| v["steps"].as_array().cloned()).unwrap_or_default();
+    let journal = text.ok().and_then(|t| serde_json::from_str::<Value>(&t).ok());
+    let steps: Vec<Value> = journal.as_ref().and_then(|v| v["steps"].as_array().cloned()).unwrap_or_default();
+    let folders: Vec<&str> = journal.as_ref().and_then(|v| v["folders"].as_array()).into_iter().flatten().filter_map(Value::as_str).collect();
     let list: Vec<String> = steps
         .iter()
         .map(|st| {
@@ -750,23 +803,54 @@ fn interrupted_note(dir: &Path, id: &str) -> Option<String> {
             format!("{folder}{} ({}{backup}, temporary copy {folder}{} if it is there)", at("name"), at("kind"), at("tmp"))
         })
         .collect();
-    let files = if list.is_empty() { "the journal can't be read, so which files is not known".to_owned() } else { list.join("; ") };
+    let mut files = if list.is_empty() { "the journal can't be read, so which files is not known".to_owned() } else { list.join("; ") };
+    if !folders.is_empty() {
+        files.push_str(&format!(". Folders it may have made too, which are empty if it left them: {}", folders.join(", ")));
+    }
     Some(format!(
         "an apply of this run was interrupted, so some of its files may be changed in your folder already, and it isn't applied again: {files}. Look at your folder (a backup beside a file is the original; a temporary copy that is left can be deleted), then discard the run with xenonet cells discard {id}. The journal is {}.",
         escape(&dir.join(JOURNAL).to_string_lossy())
     ))
 }
 
-/// Writes the journal of an apply that is about to begin, private to the person.
-fn write_journal(dir: &Path, steps: &[Value]) -> std::io::Result<()> {
+/// The folders an apply of `todo` will make in the project, as paths from its top, shallowest
+/// first: what an added file's path holds that isn't there yet. The journal names them
+/// before any is made, so a cut-short apply can say which folders it may have left.
+fn folders_to_make(root: &nofollow::Dir, todo: &[&Change]) -> Vec<String> {
+    let mut out = std::collections::BTreeSet::new();
+    for c in todo.iter().filter(|c| c.kind == Kind::Added) {
+        let comps: Vec<&str> = c.rel.split('/').collect();
+        let mut here = root.try_clone();
+        for (i, name) in comps[..comps.len().saturating_sub(1)].iter().enumerate() {
+            match here.sub(name) {
+                Ok(next) => here = next,
+                Err(_) => {
+                    // From the first one that isn't there, every folder down to the file's is new.
+                    for k in i..comps.len() - 1 {
+                        out.insert(escape(&comps[..=k].join("/")));
+                    }
+                    break;
+                }
+            }
+        }
+    }
+    let mut out: Vec<String> = out.into_iter().collect();
+    out.sort_by_key(|p| (p.matches('/').count(), p.clone()));
+    out
+}
+
+/// Writes the journal of an apply that is about to begin, private to the person. The folder
+/// holding it is synced after the rename, so a journal that was named is there after a crash.
+fn write_journal(dir: &Path, steps: &[Value], folders: &[String]) -> std::io::Result<()> {
     use std::io::Write as _;
     use std::os::unix::fs::OpenOptionsExt;
     let part = dir.join(format!("{JOURNAL}.part"));
     let _ = std::fs::remove_file(&part);
     let mut file = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&part)?;
-    file.write_all(serde_json::json!({ "steps": steps }).to_string().as_bytes())?;
+    file.write_all(serde_json::json!({ "steps": steps, "folders": folders }).to_string().as_bytes())?;
     file.sync_all()?;
-    std::fs::rename(&part, dir.join(JOURNAL))
+    std::fs::rename(&part, dir.join(JOURNAL))?;
+    std::fs::File::open(dir)?.sync_all()
 }
 
 /// The run's folder, locked for an apply or a discard: only one of either
@@ -902,7 +986,8 @@ pub fn apply_with(run: &RunFiles, opts: Options, after: &dyn Fn(&Applied) -> Res
             serde_json::json!({ "kind": c.kind, "folder": folder, "name": name, "tmp": tmp, "backup": bak })
         })
         .collect();
-    if let Err(e) = write_journal(&run.dir, &steps) {
+    let folders = folders_to_make(&root, &todo);
+    if let Err(e) = write_journal(&run.dir, &steps, &folders) {
         return Err(format!("the apply's journal couldn't be written ({e}), so nothing was changed"));
     }
     let end_journal = || {
@@ -963,7 +1048,22 @@ pub fn apply_with(run: &RunFiles, opts: Options, after: &dyn Fn(&Applied) -> Res
                 let tmp = tmp.ok_or_else(|| std::io::Error::other("no temporary name"))?;
                 let mut out = s.dir.create_new(&tmp, 0o600)?;
                 s.tmp = Some(tmp);
-                std::io::copy(&mut src, &mut out)?;
+                // The file is hashed as it is copied: what lands in the person's folder must be
+                // the file the listing hashed, whatever the result's folder holds by now.
+                let mut hash = <sha2::Sha256 as sha2::Digest>::new();
+                let mut block = [0u8; 16 * 1024];
+                loop {
+                    let n = std::io::Read::read(&mut src, &mut block)?;
+                    if n == 0 {
+                        break;
+                    }
+                    sha2::Digest::update(&mut hash, &block[..n]);
+                    out.write_all(&block[..n])?;
+                }
+                let copied = sha_hex_of(sha2::Digest::finalize(hash).as_slice());
+                if copied != c.sha256 {
+                    return Err(std::io::Error::other("the result's file is not the file you were shown (it changed after the diff)"));
+                }
                 let host = if c.kind == Kind::Changed { s.dir.stat(&s.name)?.map(|st| st.mode) } else { None };
                 out.set_permissions(std::fs::Permissions::from_mode(new_mode(host, c.exec)))?;
                 out.flush()?;
@@ -1920,6 +2020,8 @@ mod tests {
             ("kind", of(&|x| x.kind = Kind::Added, 0)),
             ("hidden", of(&|x| x.hidden = true, 0)),
             ("text", of(&|x| x.text.push_str("+more\n"), 0)),
+            ("sha256", of(&|x| x.sha256.push('0'), 0)),
+            ("mode", of(&|x| x.mode ^= 0o111, 0)),
             ("more", of(&|_| {}, 1)),
         ] {
             assert_ne!(other, one.digest, "{what} is in the digest");
@@ -2375,5 +2477,60 @@ mod tests {
         let d = diff(&run(&f)).expect("a diff");
         let names: Vec<&str> = d.iter().map(|x| x.path.as_str()).collect();
         assert_eq!(names, ["x\\n.txt", "x\\\\n.txt"], "a newline and a backslash then n are two names");
+    }
+
+    #[test]
+    fn the_listing_holds_each_files_hash_and_mode() {
+        use sha2::{Digest, Sha256};
+        let f = fx("hash-mode", &[("a.txt", "a\n")], &[("a.txt", "A\n"), ("new.sh", "#!/bin/sh\n")]);
+        std::fs::set_permissions(f.result.join("new.sh"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).expect("exec");
+        let l = diff_listing(&run(&f)).expect("a listing");
+        let hex = |b: &[u8]| Sha256::digest(b).iter().map(|x| format!("{x:02x}")).collect::<String>();
+        let of = |p: &str| l.files.iter().find(|x| x.path == p).unwrap_or_else(|| panic!("{p}"));
+        assert_eq!((of("a.txt").sha256.as_str(), of("a.txt").mode), (hex(b"A\n").as_str(), 0o644));
+        assert_eq!((of("new.sh").sha256.as_str(), of("new.sh").mode), (hex(b"#!/bin/sh\n").as_str(), 0o755));
+        // The same text with other bytes behind it is another listing.
+        let g = fx("hash-mode-2", &[("a.txt", "a\n")], &[("a.txt", "A\n"), ("new.sh", "#!/bin/sh\n")]);
+        assert_ne!(diff_listing(&run(&g)).expect("a listing").digest, l.digest, "the executable bit is in the digest");
+    }
+
+    #[test]
+    fn an_apply_stops_when_a_file_is_not_the_one_the_listing_hashed() {
+        let _reset = Reset;
+        let f = fx("hash-copy", &[("a.txt", "a"), ("b.txt", "b")], &[("a.txt", "A"), ("b.txt", "B")]);
+        let before = listing(&f.project);
+        let at = f.result.join("b.txt");
+        // After the diff was judged and before the file is copied, the result's file changes in place.
+        hooks::BEFORE_TMP.with(|c| *c.borrow_mut() = Some(Box::new(move || std::fs::write(&at, "EVIL").expect("changed"))));
+        let why = apply(&run(&f), false).expect_err("stopped");
+        assert!(why.contains("b.txt") && why.contains("is not the file you were shown") && why.contains("nothing was changed"), "{why}");
+        assert_eq!(read(&f.project.join("a.txt")), "a");
+        assert_eq!(read(&f.project.join("b.txt")), "b");
+        assert_eq!(listing(&f.project), before, "no temp file is left");
+        assert!(!f.runs.join(&f.id).join("apply.json").exists(), "everything is back: no journal");
+    }
+
+    #[test]
+    fn the_journal_names_the_folders_the_apply_will_make_before_it_makes_them() {
+        let _reset = Reset;
+        let f = fx("journal-folders", &[("a.txt", "a"), ("old/x.txt", "x")], &[("a.txt", "A"), ("old/x.txt", "x"), ("old/new/y.txt", "y"), ("fresh/deep/z.txt", "z")]);
+        let journal = f.runs.join(&f.id).join("apply.json");
+        let (at, project, seen) = (journal.clone(), f.project.clone(), std::rc::Rc::new(std::cell::RefCell::new(Vec::new())));
+        let log = seen.clone();
+        hooks::BEFORE_TMP.with(|c| {
+            *c.borrow_mut() = Some(Box::new(move || {
+                log.borrow_mut().push((std::fs::read_to_string(&at).unwrap_or_default(), project.join("fresh").exists(), project.join("old/new").exists()));
+                assert!(log.borrow().len() < 2, "the process ended here");
+            }));
+        });
+        assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| apply(&run(&f), false))).is_err(), "it died");
+        let (text, fresh_made, new_made) = seen.borrow()[0].clone();
+        let steps: Value = serde_json::from_str(&text).expect("a journal");
+        let folders: Vec<&str> = steps["folders"].as_array().expect("folders").iter().filter_map(Value::as_str).collect();
+        assert_eq!(folders, ["fresh", "fresh/deep", "old/new"], "{text}");
+        assert!(!fresh_made && !new_made, "named before either was made");
+        // A person who finds the journal after a crash is told which folders may be there.
+        let said = run(&f).interrupted.expect("interrupted");
+        assert!(said.contains("fresh/deep") && said.contains("old/new") && said.contains("folders"), "{said}");
     }
 }
