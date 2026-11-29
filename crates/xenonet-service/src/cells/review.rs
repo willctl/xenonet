@@ -231,9 +231,25 @@ fn protected_in(project: &Path) -> Vec<nofollow::Ident> {
 /// on the person's machine, or what an agent is told to do.
 const CONFIG_FOLDERS: &[&str] = &[".git", ".claude", ".codex", ".grok", ".husky", ".vscode", ".devcontainer"];
 
-/// Files (at any depth, in any letter case) that are config.
-const CONFIG_FILES: &[&str] =
-    &["claude.md", "claude.local.md", "agents.md", ".mcp.json", ".gitmodules", ".gitattributes", ".envrc", ".npmrc", ".yarnrc.yml", ".pre-commit-config.yaml"];
+/// Files (at any depth, in any letter case) that are config, spelled as
+/// they usually are: a name is matched here in its folded form, and a
+/// destination is also compared with these by device and inode.
+const CONFIG_FILES: &[&str] = &["CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", ".mcp.json", ".gitmodules", ".gitattributes", ".envrc", ".npmrc", ".yarnrc.yml", ".pre-commit-config.yaml"];
+
+/// The folders the walk refuses by identity at every depth.
+fn config_guard() -> Vec<&'static str> {
+    let mut g = CONFIG_FOLDERS.to_vec();
+    g.push(".github/workflows");
+    g
+}
+
+/// A name as a case-insensitive volume reads it: Unicode's compatibility
+/// form, lower case, and `ß` as `ss`. APFS folds `ſ` to `s`, `ﬁ` to `fi` and
+/// `ß` to `ss`, which `to_lowercase` leaves alone.
+fn folded(name: &str) -> String {
+    use unicode_normalization::UnicodeNormalization as _;
+    name.nfkc().collect::<String>().to_lowercase().replace('ß', "ss")
+}
 
 /// Why a path is never written back, if it isn't: `(why, held)`, held when
 /// it is config or left out at staging, which the person copies by hand.
@@ -245,15 +261,21 @@ fn path_problem(rel: &str) -> Option<(String, bool)> {
     if rel.chars().any(super::unsafe_char) {
         return Some(("has a control or invisible formatting character in its name, which could be shown as another name".into(), false));
     }
+    // A letter a case-insensitive disk folds into another (`ſ`, `ﬁ`, `ß`) could spell a
+    // config name that no list here would match: such a name is never written.
+    if comps.iter().any(|c| folded(c) != c.to_lowercase()) {
+        return Some(("has a letter that a case-insensitive disk reads as another (such as ſ, ﬁ or ß), so it could name a config file as that disk sees it".into(), false));
+    }
     let lower = rel.to_lowercase();
     let patterns: Vec<String> = xenonet_engine::confine::COPY_EXCLUDE.iter().map(|p| (*p).to_owned()).collect();
     if super::excluded(rel, &patterns) || super::excluded(&lower, &patterns) {
         return Some(("is one staging leaves out (it can hold secrets, or what git runs on its own), so it isn't taken in".into(), true));
     }
     let low: Vec<&str> = lower.split('/').collect();
+    let files: Vec<String> = CONFIG_FILES.iter().map(|f| f.to_lowercase()).collect();
     let config = low.iter().enumerate().any(|(i, c)| {
         CONFIG_FOLDERS.contains(c)
-            || (i + 1 == low.len() && CONFIG_FILES.contains(c))
+            || (i + 1 == low.len() && files.iter().any(|f| f == c))
             || (*c == ".cargo" && low.get(i + 1).is_some_and(|n| n.starts_with("config")))
             || (*c == ".github" && low.get(i + 1) == Some(&"workflows"))
     });
@@ -279,10 +301,20 @@ fn sha_of(file: &mut std::fs::File) -> std::io::Result<String> {
     }))
 }
 
+const CONFIG_ALIAS: &str = "is the same file as a config file of your project, whatever it is called, so it isn't written for you";
+
+/// Whether the file with identity `id` in `dir` is one of the config files
+/// that folder holds, by device and inode: a name that a case-insensitive
+/// volume folds into `AGENTS.md`, or a hard link to it, is that file.
+fn is_config_file(dir: &nofollow::Dir, id: nofollow::Ident) -> bool {
+    CONFIG_FILES.iter().any(|f| matches!(dir.stat(f), Ok(Some(s)) if s.is == nofollow::Is::File && s.ident == id))
+}
+
 /// Why `name` in `dir` isn't what the manifest staged (None when it is):
 /// not a plain file, or its hash is not the manifest's.
 fn host_differs(dir: &nofollow::Dir, name: &str, was: &super::claude::Entry) -> Option<String> {
     match dir.stat(name) {
+        Ok(Some(s)) if s.is == nofollow::Is::File && is_config_file(dir, s.ident) => return Some(CONFIG_ALIAS.into()),
         Ok(Some(s)) if s.is == nofollow::Is::File => {}
         Ok(Some(s)) if s.is == nofollow::Is::Link => return Some("is a link in your folder now, and a link is never written through".into()),
         Ok(Some(_)) => return Some("is not a plain file in your folder now".into()),
@@ -308,7 +340,7 @@ fn check_one(root: &nofollow::Dir, protected: &[nofollow::Ident], c: &Change) ->
     }
     let comps: Vec<&str> = c.rel.split('/').collect();
     let (name, parents) = comps.split_last().map_or(("", &[][..]), |(n, p)| (*n, p));
-    let dir = match root.walk(parents, protected, false) {
+    let dir = match root.walk(parents, protected, false, &config_guard()) {
         Ok(d) => Some(d),
         Err(e) if e.missing && c.kind == Kind::Added => None,
         Err(e) if e.missing => return refuse("is not in your folder any more, so it can't be compared with what was staged", false),
@@ -337,7 +369,7 @@ pub fn diff(run: &RunFiles) -> Result<Vec<FileDiff>, String> {
         let w = c.was.as_ref().ok_or("it was not staged")?;
         let comps: Vec<&str> = c.rel.split('/').collect();
         let (name, parents) = comps.split_last().ok_or("no name")?;
-        let dir = root.walk(parents, &[], false).map_err(|e| e.why)?;
+        let dir = root.walk(parents, &[], false, &[]).map_err(|e| e.why)?;
         if let Some(why) = host_differs(&dir, name, w) {
             return Err(why);
         }
@@ -511,7 +543,7 @@ pub fn apply(run: &RunFiles, leave_held_out: bool) -> Result<Applied, String> {
     for (n, c) in todo.iter().enumerate() {
         let (name, parents) = comps(c);
         let parents: Vec<&str> = parents.iter().map(String::as_str).collect();
-        let made = if c.kind == Kind::Added { root.walk(&parents, &protected, true) } else { root.walk(&parents, &protected, false) };
+        let made = if c.kind == Kind::Added { root.walk(&parents, &protected, true, &config_guard()) } else { root.walk(&parents, &protected, false, &config_guard()) };
         let dir = match made {
             Ok(d) => d,
             Err(e) => {
@@ -708,6 +740,72 @@ mod tests {
         a.refused.iter().find(|r| r.path == path).unwrap_or_else(|| panic!("{path} was not refused: {a:?}"))
     }
 
+    /// Whether this volume reads two letter cases as one name (macOS's default).
+    fn folds_case(dir: &Path) -> bool {
+        let probe = dir.join("xn-fold-probe");
+        std::fs::write(&probe, "x").expect("probe");
+        let folds = dir.join("XN-FOLD-PROBE").exists();
+        let _ = std::fs::remove_file(&probe);
+        folds
+    }
+
+    #[test]
+    fn letters_a_case_insensitive_disk_folds_do_not_get_config_past_the_hold() {
+        // APFS reads U+017F as `s`, U+FB01 as `fi` and U+00DF as `ss`, which `to_lowercase` doesn't.
+        let names = [
+            ".cargo/con\u{fb01}g.toml",
+            "AGENT\u{17f}.md",
+            ".mcp.j\u{17f}on",
+            ".v\u{17f}code/tasks.json",
+            "packages/web/.v\u{17f}code/x.json",
+            "\u{fb02}ow.txt",
+            "stra\u{df}e.txt",
+            "STRA\u{1e9e}E.txt",
+        ];
+        for name in names {
+            let f = fx("fold", &[("a.txt", "a"), ("packages/web/.vscode/tasks.json", "{}")], &[("a.txt", "a"), (name, "x")]);
+            let a = apply(&run(&f), false).expect("a verdict");
+            assert!(!a.done, "{name}: {a:?}");
+            assert!(a.refused.iter().any(|r| !r.held), "{name} is refused, not held: {a:?}");
+            let top: Vec<String> = std::fs::read_dir(&f.project).expect("dir").map(|e| e.expect("entry").file_name().to_string_lossy().into_owned()).collect();
+            assert_eq!(top.len(), 2, "{name}: nothing was made in the project: {top:?}");
+            assert!(!f.project.join(".cargo").exists(), "{name}: no .cargo was made");
+        }
+        // A plain name with no such letter is not caught by it.
+        let f = fx("fold-ok", &[("a.txt", "a")], &[("a.txt", "a"), ("docs/caf\u{e9}.txt", "x")]);
+        assert!(apply(&run(&f), false).expect("applied").done);
+    }
+
+    #[test]
+    fn a_config_folder_is_found_by_its_identity_at_every_depth() {
+        // Where the volume folds case, `.VSCODE` is `.vscode` by another name; the walk
+        // refuses it by device and inode, nested or not, whatever the name check says.
+        use crate::cells::nofollow::Dir;
+        let f = fx("nested", &[("pkg/.vscode/x.json", "{}"), ("pkg/ok/y.txt", "y"), (".github/workflows/ci.yml", "x")], &[]);
+        if !folds_case(&f.root) {
+            return;
+        }
+        let root = Dir::open_root(&f.project).expect("root");
+        for names in [vec!["pkg", ".VSCODE"], vec![".GITHUB", "Workflows"], vec!["pkg", ".VsCode"]] {
+            let err = root.walk(&names, &[], false, &config_guard()).map(|_| ()).expect_err(&format!("{names:?}"));
+            assert!(err.to_string().contains("protected"), "{names:?}: {err}");
+        }
+        assert!(root.walk(&["pkg", "ok"], &[], false, &config_guard()).is_ok());
+    }
+
+    #[test]
+    fn a_destination_that_is_a_config_file_by_identity_is_refused_whatever_its_name() {
+        // A name that reaches the same file as `CLAUDE.md` (here a hard link) is that file.
+        let f = fx("alias", &[("a.txt", "a"), ("notes.txt", "n")], &[("a.txt", "a"), ("notes.txt", "cell's")]);
+        std::fs::write(f.project.join("CLAUDE.md"), "n").expect("config");
+        std::fs::remove_file(f.project.join("notes.txt")).expect("rm");
+        std::fs::hard_link(f.project.join("CLAUDE.md"), f.project.join("notes.txt")).expect("link");
+        // The manifest has notes.txt as "n", and the host's is still "n".
+        let a = apply(&run(&f), false).expect("a verdict");
+        assert!(!a.done && a.refused.iter().any(|r| r.path == "notes.txt" && r.why.contains("config")), "{a:?}");
+        assert_eq!(read(&f.project.join("CLAUDE.md")), "n");
+    }
+
     #[test]
     fn apply_writes_a_plain_change_and_removes_a_removed_file() {
         let f = fx(
@@ -898,9 +996,9 @@ mod tests {
         let f = fx("ident", &[("sub/x.txt", "x"), ("open/y.txt", "y")], &[]);
         let root = Dir::open_root(&f.project).expect("root");
         let protected: Vec<Ident> = vec![root.sub("sub").expect("sub").ident().expect("ident")];
-        let err = root.walk(&["sub"], &protected, false).map(|_| ()).expect_err("the protected folder");
+        let err = root.walk(&["sub"], &protected, false, &[]).map(|_| ()).expect_err("the protected folder");
         assert!(err.to_string().contains("protected"), "{err}");
-        assert!(root.walk(&["open"], &protected, false).is_ok(), "another folder is not");
+        assert!(root.walk(&["open"], &protected, false, &[]).is_ok(), "another folder is not");
     }
 
     #[test]

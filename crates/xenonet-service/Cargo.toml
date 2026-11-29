@@ -104,6 +104,8 @@ xenonet-state.workspace = true
 regex.workspace = true
 sha2.workspace = true
 libc.workspace = true
+# The folds a case-insensitive volume applies to a name (cells/review.rs).
+unicode-normalization.workspace = true
 # The apps that start over ACP (compose/acp.rs): the generic ACP client,
 # over the runtime's asks.
 xenonet-acp.workspace = true
