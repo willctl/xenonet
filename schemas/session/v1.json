@@ -211,7 +211,7 @@
         "string",
         "null"
       ],
-      "description": "The app that runs Claude Code for the person, when it isn't the CLI or Claude desktop: `t3-code`"
+      "description": "The app that runs Claude Code for the person, when it isn't the CLI or Claude desktop: `t3-code`; or `cell`, a run in a sealed cell whose changes come back for the person to apply"
     },
     "status": {
       "type": [

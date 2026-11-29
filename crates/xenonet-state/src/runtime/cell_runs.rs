@@ -1,0 +1,114 @@
+//! The runs in a cell, as sessions on the map (docs/design/confinement.md,
+//! "A run in a cell"): one for each record XenoNet keeps under
+//! `<state folder>/cells/runs/<id>/record.json`, with `runsIn: "cell"`.
+//!
+//! The map reads XenoNet's own record, never the cell's transcript as a
+//! Claude Code session: a run's prompt, state, last message, denials and
+//! the files it changed are what its node shows. The record is the
+//! service's (a cell's own words go in it as text), so every string taken
+//! from it is cut to a length and left as text for the page to set.
+
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+
+/// The most runs the map shows: the newest.
+const MAX_RUNS: usize = 100;
+/// The most file names of each kind a node carries.
+const MAX_NAMES: usize = 200;
+
+/// Where the records are.
+pub fn dir(state_dir: &str) -> PathBuf {
+    Path::new(state_dir).join("cells").join("runs")
+}
+
+fn cut(text: &str, chars: usize) -> String {
+    text.chars().take(chars).collect()
+}
+
+fn names(v: &Value) -> Vec<String> {
+    v.as_array().into_iter().flatten().filter_map(Value::as_str).take(MAX_NAMES).map(|n| cut(n, 300)).collect()
+}
+
+/// One record as a session, or None for a record that isn't a run's.
+pub fn session_of(record: &Value) -> Option<Value> {
+    let id = record["id"].as_str().filter(|id| id.starts_with("cell_"))?;
+    let prompt = record["prompt"].as_str().unwrap_or("");
+    let title: String = prompt.lines().find(|l| !l.trim().is_empty()).map(|l| cut(l.trim(), 80)).unwrap_or_else(|| "A run in a cell".to_owned());
+    let at = record["at"].as_f64();
+    let cwd = record["project"].as_str().or_else(|| record["folder"].as_str()).map(|c| cut(c, 400));
+    let ended = record["ended"].as_f64();
+    let denied: Vec<String> = record["denied"].as_array().into_iter().flatten().filter_map(Value::as_str).take(50).map(|d| cut(d, 120)).collect();
+    Some(json!({
+        "id": format!("claude:{id}"),
+        "app": "claude",
+        "rawId": id,
+        "title": title,
+        "preview": cut(prompt, 300),
+        "cwd": cwd,
+        "createdAt": at,
+        "updatedAt": ended.or(at),
+        "archived": false,
+        "model": null,
+        "branch": null,
+        "parentId": null,
+        "parentKind": null,
+        "runsIn": "cell",
+        "cell": {
+            "id": id,
+            "state": record["state"].as_str().unwrap_or("running"),
+            "outcome": record["outcome"].as_str(),
+            "last": record["last"].as_str().map(|l| cut(l, 2000)),
+            "reason": record["reason"].as_str().map(|l| cut(l, 600)),
+            "denied": denied,
+            "changes": record.get("changes").filter(|c| c.is_object()).map(|c| json!({ "added": names(&c["added"]), "changed": names(&c["changed"]), "removed": names(&c["removed"]) })),
+            "applied": !record["applied"].is_null(),
+            "outputCapped": record["outputCapped"].as_bool().unwrap_or(false),
+        },
+    }))
+}
+
+/// The runs' sessions, newest first.
+pub fn sessions(state_dir: &str) -> Vec<Value> {
+    let Ok(entries) = std::fs::read_dir(dir(state_dir)) else { return Vec::new() };
+    let mut all: Vec<Value> = entries
+        .flatten()
+        .filter(|e| e.file_name().to_str().is_some_and(|n| n.starts_with("cell_")))
+        .filter_map(|e| serde_json::from_str::<Value>(&std::fs::read_to_string(e.path().join("record.json")).ok()?).ok())
+        .filter_map(|r| session_of(&r))
+        .collect();
+    all.sort_by(|a, b| b["createdAt"].as_f64().unwrap_or(0.0).total_cmp(&a["createdAt"].as_f64().unwrap_or(0.0)));
+    all.truncate(MAX_RUNS);
+    all
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_record_is_a_session_in_its_project_that_runs_in_a_cell() {
+        let r = json!({
+            "id": "cell_0190d3e0-0000-7000-8000-00000000f001", "state": "finished", "outcome": "denied", "prompt": "\ntidy atlas <img src=x onerror=alert(1)>\nand more", "at": 10.0, "ended": 20.0,
+            "project": "/w/atlas", "folder": "~/atlas", "last": "Done.", "denied": ["Bash"], "changes": { "added": ["a.md"], "changed": [], "removed": ["b.md"] },
+        });
+        let s = session_of(&r).expect("a session");
+        assert_eq!(
+            (s["id"].as_str(), s["rawId"].as_str(), s["app"].as_str(), s["runsIn"].as_str()),
+            (Some("claude:cell_0190d3e0-0000-7000-8000-00000000f001"), Some("cell_0190d3e0-0000-7000-8000-00000000f001"), Some("claude"), Some("cell"))
+        );
+        assert_eq!((s["cwd"].as_str(), s["createdAt"].as_f64(), s["updatedAt"].as_f64()), (Some("/w/atlas"), Some(10.0), Some(20.0)));
+        assert_eq!(s["title"], "tidy atlas <img src=x onerror=alert(1)>", "the first line, as the text it is");
+        assert_eq!(s["cell"]["changes"], json!({ "added": ["a.md"], "changed": [], "removed": ["b.md"] }));
+        assert_eq!((s["cell"]["last"].as_str(), s["cell"]["denied"].clone(), s["cell"]["applied"].clone()), (Some("Done."), json!(["Bash"]), json!(false)));
+        // Not a run's record.
+        assert!(session_of(&json!({ "id": "claude:x" })).is_none());
+    }
+
+    #[test]
+    fn a_running_run_has_no_changes_yet_and_what_the_cell_wrote_is_cut() {
+        let long = "x".repeat(5000);
+        let s = session_of(&json!({ "id": "cell_a", "state": "running", "prompt": "go", "at": 1.0, "last": long })).expect("a session");
+        assert!(s["cell"]["changes"].is_null() && s["cell"]["state"] == "running" && s["updatedAt"] == 1.0, "{s}");
+        assert_eq!(s["cell"]["last"].as_str().map(str::len), Some(2000));
+    }
+}

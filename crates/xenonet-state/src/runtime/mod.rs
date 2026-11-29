@@ -11,6 +11,7 @@
 #![expect(clippy::result_large_err, reason = "the cores' traits return the api's CoreError")]
 
 pub mod blocks;
+pub mod cell_runs;
 pub mod config;
 pub mod demo;
 pub mod gatherer;
