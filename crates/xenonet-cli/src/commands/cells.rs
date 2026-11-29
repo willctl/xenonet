@@ -295,7 +295,7 @@ pub fn run(args: &[String], flags: &Flags) -> Done {
 
 #[cfg(test)]
 mod tests {
-    use super::{bound_hidden, pick, seen_flag};
+    use super::{bound_hidden, pick, plain, seen_flag};
     use crate::args::parse;
     use serde_json::json;
 
@@ -346,5 +346,17 @@ mod tests {
         assert_eq!(pick(&ids, "0000f003").as_deref(), Ok(ids[2].as_str()), "the end");
         assert!(pick(&ids, "0190d3").expect_err("two runs").contains("more than one"));
         assert!(pick(&ids, "ffffff").expect_err("none").contains("no run"));
+    }
+
+    #[test]
+    fn the_terminal_shows_an_invisible_character_as_an_escape_and_leaves_a_rendered_line_alone() {
+        // A line with a Hangul filler that makes a second name draws as the escape, not as nothing.
+        assert_eq!(plain("const { timeout,\u{3164} } = req.query;"), "const { timeout,\\u{3164} } = req.query;");
+        for c in ['\u{a0}', '\u{2800}', '\u{fe0f}', '\u{e0041}', '\u{3000}', '\u{34f}'] {
+            assert!(!plain(&format!("a{c}b")).contains(c), "{c:?}");
+        }
+        // The service already rendered its text one-to-one (a backslash is `\\`): it is not changed again.
+        let rendered = "+\"\\xff\" and \\\\xff and \\r and \\u{202e}\n";
+        assert_eq!(plain(rendered), rendered);
     }
 }
