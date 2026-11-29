@@ -217,6 +217,9 @@ pub fn runtime(cores: &Cores, setup: Setup, env: &WireEnv) -> Option<Arc<Runtime
             w.log("info", "sandbox.backfill", &format!("{marked} sandboxed sessions kept before marks existed are marked as not yours, so none is resumed bare"));
         }
     }
+    if !demo {
+        cellruns::sweep(&w);
+    }
     if let Some(db) = &w.setup.db {
         checkouts::own(db, Arc::downgrade(&w));
     }

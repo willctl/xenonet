@@ -100,7 +100,7 @@ impl CellRunner {
     }
 
     /// The folder every run's staging folders are made in.
-    fn stage_root(&self) -> PathBuf {
+    pub(crate) fn stage_root(&self) -> PathBuf {
         self.home.join("xn-stage")
     }
 
@@ -126,12 +126,7 @@ impl CellRunner {
     /// Removes a result folder a run left, and its run folder. Only a folder
     /// under this runner's own staging folder is touched.
     pub fn discard_result(&self, result: &Path) -> Result<(), ConfineError> {
-        let root = std::fs::canonicalize(self.stage_root()).map_err(|e| ConfineError::Host(e.to_string()))?;
-        let run_dir = result.parent().and_then(|p| std::fs::canonicalize(p).ok()).filter(|p| p.parent() == Some(root.as_path()));
-        let Some(run_dir) = run_dir else {
-            return Err(ConfineError::Host(format!("{} is not a result this runner made", result.display())));
-        };
-        std::fs::remove_dir_all(run_dir).map_err(|e| ConfineError::Host(e.to_string()))
+        remove_result_under(&self.stage_root(), result)
     }
 
     /// Settles Adytum's ledger with the driver now: a cell a run left half
@@ -257,12 +252,24 @@ impl CellRunner {
     }
 }
 
+/// Removes the result folder a run left, and its run folder, when it is one
+/// made under `stage_root`; any other folder is refused, so a record that
+/// names one can't have it removed.
+pub fn remove_result_under(stage_root: &Path, result: &Path) -> Result<(), ConfineError> {
+    let root = std::fs::canonicalize(stage_root).map_err(|e| ConfineError::Host(e.to_string()))?;
+    let run_dir = result.parent().and_then(|p| std::fs::canonicalize(p).ok()).filter(|p| p.parent() == Some(root.as_path()));
+    let Some(run_dir) = run_dir else {
+        return Err(ConfineError::Host(format!("{} is not a result this runner made", result.display())));
+    };
+    std::fs::remove_dir_all(run_dir).map_err(|e| ConfineError::Host(e.to_string()))
+}
+
 /// A character that has no place in a name or a line shown to the person:
 /// a control character, or an invisible one that reorders or hides text
 /// (Unicode's format characters: bidi controls such as U+202E and
 /// U+2066 to U+2069, zero-width ones such as U+200B to U+200F, the byte
 /// order mark, soft hyphen and the tag characters).
-pub(crate) fn unsafe_char(c: char) -> bool {
+pub fn unsafe_char(c: char) -> bool {
     c.is_control()
         || matches!(c as u32,
             0x00AD | 0x0600..=0x0605 | 0x061C | 0x06DD | 0x070F | 0x08E2 | 0x180E | 0x200B..=0x200F | 0x202A..=0x202E | 0x2060..=0x2064 | 0x2066..=0x206F
