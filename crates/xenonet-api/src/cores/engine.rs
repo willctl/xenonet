@@ -110,6 +110,11 @@ pub trait Engine: Send + Sync {
     async fn runs_sandbox_domains(&self, _action: &str, _domains: Vec<String>) -> R<Value> {
         pending(ENGINE)
     }
+    /// The person's wall, and the cell prepared behind it if there is one
+    /// (`xenonet cells`): `{ wall, supported, prepared }`.
+    async fn cells(&self) -> R<Value> {
+        pending(ENGINE)
+    }
     /// A run's permission prompt (the xenonet MCP server's `permission`
     /// tool), from `me`, titled `title`, with how the route's process check
     /// found the caller (`by`): held until you answer. The answer Claude

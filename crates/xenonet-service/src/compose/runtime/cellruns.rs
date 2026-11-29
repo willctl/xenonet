@@ -55,6 +55,19 @@ fn runner(w: &Runtime) -> Result<Arc<CellRunner>, String> {
     Ok(made)
 }
 
+/// `xenonet cells`: the person's wall and the cell prepared behind it, which
+/// is how the command knows what to prepare.
+pub fn status(w: &Runtime) -> Result<Value, String> {
+    let Some(g) = crate::compose::runtime::ground::ground(w, None) else { return Err("this machine's governance isn't plugged in".into()) };
+    let person = g.facts.identity.person_id().and_then(|p| xenonet_authz::PersonId::new(&p).ok()).ok_or("this machine has no identity of yours yet, and your cells are behind your wall")?;
+    let wall = wall_for_identity(&person).map_err(|e| e.to_string())?;
+    if cfg!(windows) {
+        return Ok(json!({ "wall": wall.as_str(), "supported": false, "prepared": null }));
+    }
+    let prepared = runner(w)?.prepared(&wall).map_err(|e| e.to_string())?;
+    Ok(json!({ "wall": wall.as_str(), "supported": true, "prepared": prepared }))
+}
+
 /// Starts the run in a cell and returns at once, with the run's id; the end
 /// is told through `answer` as any start's is.
 pub fn start(w: &Runtime, by: &Value, cwd: &str, prompt: &str, app: &str, answer: Answer) -> Result<Value, String> {

@@ -31,6 +31,7 @@ pub mod messages;
 pub mod net;
 pub mod refusals;
 pub mod root;
+pub mod cells;
 pub mod runs;
 pub mod script;
 pub mod search;
@@ -106,6 +107,7 @@ pub const COMMANDS: &[Command] = &[
     cmd("start", "Start a session here or on another machine, with a first prompt", Some("[--on <machine>] \"<prompt>\"")),
     cmd("intent", "Your intents: work asked for here, done on the machine it names", Some("[list|make|cancel]")),
     cmd("runs", "The Claude Code sign-in for the sessions XenoNet runs itself", Some("[status|sign-in|forget|domains]")),
+    cmd("cells", "The cell a start in a cell begins from: see it, or prepare it", Some("[status|prepare]")),
     cmd("search", "Search every {apps lines} transcript", Some("<words>")),
     cmd("theme", "The console's look and sound: list, switch, or make your own", Some("[id]")),
     cmd("film", "Render a film of today to an MP4, in a hidden window", None),
@@ -181,6 +183,7 @@ fn text(name: &str) -> &'static str {
         "svc" => svc::HELP,
         "intent" => intent::HELP,
         "start" => start::HELP,
+        "cells" => cells::HELP,
         "runs" => runs::HELP,
         "theme" => theme::HELP,
         "uninstall" => uninstall::HELP,
@@ -228,6 +231,7 @@ pub fn run(name: &str, args: &[String], flags: &Flags) -> Done {
         "svc" => svc::run(args, flags),
         "intent" => intent::run(args, flags),
         "start" => start::run(args, flags),
+        "cells" => cells::run(args, flags),
         "runs" => runs::run(args, flags),
         "theme" => theme::run(args, flags),
         "uninstall" => uninstall::run(args, flags),

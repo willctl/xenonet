@@ -749,6 +749,26 @@ async fn a_cell_start_is_yours_alone_and_needs_a_prepared_cell() {
     let _ = std::fs::remove_dir_all(root);
 }
 
+/// `xenonet cells` asks the service for the person's wall: it is how the
+/// command knows which cell to prepare. The route is the person's
+/// (`Who::You`, as `xenonet runs sign-in`'s is), which the route table's own
+/// test holds and the harness's process check can't be fooled into here.
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn the_cells_route_names_your_wall_and_whether_a_cell_is_prepared_behind_it() {
+    let root = root("confine-cells-route");
+    let t = two_networks(&root).await;
+    let (_, runner) = cells_on(&root);
+    let wall = desk_wall(&t.desk.world);
+    t.desk.world.starts.set_cells(runner.clone());
+    let (s, v) = t.desk.window("GET", "/api/cells", Value::Null).await;
+    assert_eq!((s, v["wall"].as_str(), v["prepared"].clone()), (200, Some(wall.as_str()), Value::Null), "{v}");
+    runner.prepare(&wall).expect("prepared");
+    let (_, v) = t.desk.window("GET", "/api/cells", Value::Null).await;
+    assert_eq!(v["prepared"]["claude"], "2.1.999 (Claude Code)", "{v}");
+    drop(t);
+    let _ = std::fs::remove_dir_all(root);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
 async fn a_cell_start_with_no_runs_token_is_refused_naming_the_command() {
     let root = root("confine-cell-token");

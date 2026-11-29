@@ -23,6 +23,8 @@
 //! - `GET`, `PUT` and `DELETE /api/runs/sandbox-domains`: the domains a
 //!   sandboxed run that isn't the person's own may reach (none by default),
 //!   which only the person sets; a run they start themselves names any.
+//! - `GET /api/cells`: the person's wall and whether a cell is prepared for
+//!   it (`xenonet cells`). Yours alone.
 //! - `GET /api/runs/forks`: the copies of sessions XenoNet forked to answer
 //!   a message while the session was open elsewhere, each with the session
 //!   it came from, which the console links them to.
@@ -48,6 +50,14 @@ pub async fn route(ctx: &Arc<Ctx>, req: &mut Req) -> Option<Answer> {
             Ok(v) => Reply::json(200, v),
             Err(e) if e.is_pending() => pending_reply(&e),
             Err(e) => Reply::error(500, e.message),
+        }));
+    }
+    // The wall of the person's cells, and whether one is prepared for it.
+    if req.path == "/api/cells" {
+        return Some(Ok(match ctx.cores.engine.cells().await {
+            Ok(v) => Reply::json(200, v),
+            Err(e) if e.is_pending() => pending_reply(&e),
+            Err(e) => Reply::coded(e.status.unwrap_or(400), "refused", e.message),
         }));
     }
     // The sign-in XenoNet's runs use: yours alone, from the window or your

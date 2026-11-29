@@ -153,7 +153,7 @@ pub async fn api(ctx: &Arc<Ctx>, mut req: Req) -> Answer {
         }
     }
     // Starting sessions, and the runs XenoNet starts: Rust-only too.
-    if route == "/api/start" || route.starts_with("/api/runs/") {
+    if route == "/api/start" || route == "/api/cells" || route.starts_with("/api/runs/") {
         if let Some(a) = runs::route(ctx, req).await {
             return a;
         }
