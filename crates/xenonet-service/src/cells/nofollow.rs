@@ -93,6 +93,11 @@ impl Dir {
         Ok(Dir { fd: OwnedFd::from(file) })
     }
 
+    /// Another handle on the same folder.
+    pub fn try_clone(&self) -> Dir {
+        Dir { fd: self.fd.try_clone().expect("a descriptor can be duplicated") }
+    }
+
     fn raw(&self) -> RawFd {
         self.fd.as_raw_fd()
     }
