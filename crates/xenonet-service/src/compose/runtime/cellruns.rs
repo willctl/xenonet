@@ -145,14 +145,23 @@ fn end(w: &Runtime, dir: &Path, mut record: Value, id: &str, folder: &str, ran: 
             let signed_out = starts::signed_out("claude", &text);
             let named = starts::session_of("claude", &text);
             // The session Claude Code named in the cell is marked too, so
-            // it is not taken up by its own id either.
-            if let Some(sid) = &named {
-                if let Err(why) = crate::compose::runtime::sandbox::mark_cell(w, sid) {
-                    w.log("warn", "start.cell", &why);
-                }
-            }
+            // it is not taken up by its own id either. The mark is made here,
+            // at the end, because the id is the guest's to name: a run that
+            // can't be marked says so in its outcome.
+            let known: Vec<String> = w.map.sessions().ok().and_then(|v| v.as_array().cloned()).unwrap_or_default().iter().filter_map(|s| s["id"].as_str().map(str::to_owned)).collect();
+            let marked = mark_named(named.as_deref(), |sid| known.iter().any(|k| k == sid), |sid| crate::compose::runtime::sandbox::mark_cell(w, sid));
             let mut said = crate::compose::runtime::starts::end_body(w, "claude", Some(&id.to_string()), finish.as_ref(), out.stderr.trim(), false, signed_out, minutes, false);
-            if finish.is_none() && !signed_out && (out.timed_out || out.status != Some(0)) {
+            match &marked {
+                Err(why) => {
+                    w.log("warn", "start.cell", why);
+                    said["outcome"] = json!("failed");
+                    said["reason"] = json!(why);
+                    record["unmarked"] = json!(why);
+                }
+                Ok(Some(why)) => record["unmarked"] = json!(why),
+                Ok(None) => {}
+            }
+            if marked.is_ok() && finish.is_none() && !signed_out && (out.timed_out || out.status != Some(0)) {
                 said["outcome"] = json!("failed");
                 said["reason"] =
                     json!(if out.timed_out { "it ran half an hour, the most a turn runs".to_string() } else { format!("Claude Code exited with {:?} in the cell", out.status) });
@@ -193,6 +202,30 @@ fn end(w: &Runtime, dir: &Path, mut record: Value, id: &str, folder: &str, ran: 
     answer(w, "ended", body);
 }
 
+/// Whether `text` is a UUID: 8-4-4-4-12 hex digits.
+fn is_uuid(text: &str) -> bool {
+    let parts: Vec<&str> = text.split('-').collect();
+    parts.len() == 5 && parts.iter().zip([8, 4, 4, 4, 12]).all(|(p, n)| p.len() == n && p.chars().all(|c| c.is_ascii_hexdigit()))
+}
+
+/// Marks the session Claude Code named in the cell, when it is one that
+/// can be marked: a Claude Code session id (`claude:` and a UUID) that no
+/// session of this machine has already, since a name the guest made up must
+/// not block a real session here. `Ok(None)` is marked or none was named,
+/// `Ok(Some(why))` is a name left unmarked and why, and an error is a
+/// mark the store would not keep, in words that say the session must not be
+/// resumed.
+fn mark_named(named: Option<&str>, known: impl Fn(&str) -> bool, mark: impl FnOnce(&str) -> Result<(), String>) -> Result<Option<String>, String> {
+    let Some(named) = named else { return Ok(None) };
+    if !named.strip_prefix("claude:").is_some_and(is_uuid) {
+        return Ok(Some("the cell named a session id that isn't a Claude Code session id, so it isn't one XenoNet could resume, and it was not marked".into()));
+    }
+    if known(named) {
+        return Ok(Some("the cell named the id of a session this machine already has, so that session was left as it is, and it was not marked".into()));
+    }
+    mark(named).map(|()| None).map_err(|e| format!("the session the cell named ({named}) isn't marked as a cell run ({e}), so it must not be resumed, copied, woken or messaged here; what the run changed is kept"))
+}
+
 /// The run's output as text, cut to [`OUTPUT_CAP`] at a line, and whether
 /// it was cut.
 fn capped(bytes: &[u8]) -> (String, bool) {
@@ -207,6 +240,31 @@ fn capped(bytes: &[u8]) -> (String, bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_session_the_cell_names_is_marked_only_when_it_is_a_uuid_this_machine_does_not_have_and_a_failed_mark_says_so() {
+        let id = "claude:0190d3e0-0000-7000-8000-00000000c0de";
+        let marks = std::cell::RefCell::new(Vec::new());
+        let mark = |s: &str| {
+            marks.borrow_mut().push(s.to_owned());
+            Ok(())
+        };
+        assert_eq!(mark_named(Some(id), |_| false, mark), Ok(None));
+        assert_eq!(*marks.borrow(), [id]);
+        marks.borrow_mut().clear();
+        // None named: nothing to mark. A forged or odd id is not marked, and a real session's is left alone.
+        assert_eq!(mark_named(None, |_| false, mark), Ok(None));
+        for odd in ["claude:not-a-uuid", "claude:../../etc", "codex:0190d3e0-0000-7000-8000-00000000c0de", "0190d3e0-0000-7000-8000-00000000c0de", "claude:0190d3e0-0000-7000-8000-00000000c0dg"] {
+            let said = mark_named(Some(odd), |_| false, mark).expect("not an error").expect("and not marked");
+            assert!(said.contains("not marked") || said.contains("was not marked"), "{odd}: {said}");
+        }
+        let said = mark_named(Some(id), |s| s == id, mark).expect("not an error").expect("left alone");
+        assert!(said.contains("already has"), "{said}");
+        assert!(marks.borrow().is_empty(), "no mark was made: {:?}", marks.borrow());
+        // A mark the store won't keep is an error that says the session is not to be resumed.
+        let why = mark_named(Some(id), |_| false, |_| Err("disk full".into())).expect_err("an error");
+        assert!(why.contains("isn't marked") && why.contains("must not be resumed") && why.contains("disk full"), "{why}");
+    }
 
     #[test]
     fn output_past_the_cap_is_cut_at_a_line_and_said_to_be() {
