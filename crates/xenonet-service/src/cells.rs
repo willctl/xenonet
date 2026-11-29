@@ -60,6 +60,10 @@ const GUEST_IN: &str = "/tmp/xn-in";
 /// A run with no deadline of its own ends after this long.
 pub(crate) const DEFAULT_DEADLINE: Duration = Duration::from_mins(30);
 
+/// The most files a run's diff lists and an apply takes in. A run that
+/// changed more is not applied; copy what is wanted from its result folder.
+pub const FILES_MAX: usize = 5000;
+
 /// The cell name prefix in production.
 pub const PRODUCTION_PREFIX: &str = "adytum-xn-";
 

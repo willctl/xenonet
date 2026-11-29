@@ -446,9 +446,7 @@ fn check_one(root: &nofollow::Dir, protected: &[nofollow::Ident], c: &Change) ->
 /// listed by name, kind and size only.
 const DIFF_MAX: usize = 8 * 1024 * 1024;
 
-/// The most files a diff lists and an apply takes in. A run that changed
-/// more is not applied; copy what is wanted from its result folder.
-pub const FILES_MAX: usize = 5000;
+pub use super::FILES_MAX;
 
 /// What a person is shown of a run's change: every file added, changed and
 /// removed, up to [`FILES_MAX`] of them, how many more there were, and the
