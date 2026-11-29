@@ -4,9 +4,24 @@
 //! Claude Code itself) so a run begins in seconds and the person's sign-in
 //! is never in it.
 
-use super::CellRunner;
-use adytum::Wall;
-use xenonet_engine::confine::ConfineError;
+use super::{host, on_own_thread, wrapper, CellRunner, Guard};
+use adytum::{CellName, CellSpec, Cells, ExecOpts, Resources, Wall};
+use std::fs::File;
+use std::path::PathBuf;
+use std::time::Duration;
+use xenonet_engine::confine::{CellApp, ConfineError, CELL_RUN_PROGRAM};
+
+/// Where the installer puts Claude Code for the cell's user, whose home
+/// Adytum's guest provisioning makes at `/home/cell`.
+pub const CLAUDE_PATH: &str = "/home/cell/.local/bin/claude";
+
+/// What Anthropic's installer is run as, in the cell, by the cell's user.
+const INSTALL: &str = "curl -fsSL https://claude.ai/install.sh | bash";
+
+/// Ubuntu keeps unprivileged user namespaces from a program no profile
+/// names; bubblewrap, which Claude Code's sandbox runs commands in, is one.
+const APPARMOR_PROFILE: &str = "abi <abi/4.0>,\ninclude <tunables/global>\n\nprofile xenonet-bwrap /usr/bin/bwrap flags=(unconfined) {\n  userns,\n  include if exists <local/xenonet-bwrap>\n}\n";
+const APPARMOR_FILE: &str = "/etc/apparmor.d/xenonet-bwrap";
 
 /// What a prepared cell holds.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -16,30 +31,192 @@ pub struct Prepared {
     pub claude: String,
 }
 
+/// Who a step runs as in the cell.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum As {
+    Root,
+    Cell,
+}
+
+/// One thing prepare does in the cell: an argument list the code holds, and
+/// what is written to its standard input, if anything.
+struct Step {
+    what: &'static str,
+    who: As,
+    argv: Vec<String>,
+    stdin: Option<Vec<u8>>,
+    deadline: Duration,
+}
+
+fn argv(parts: &[&str]) -> Vec<String> {
+    parts.iter().map(|p| (*p).to_owned()).collect()
+}
+
+/// A file written as root with this mode, from standard input.
+fn write_as_root(what: &'static str, mode: &str, path: &str, text: &str) -> Step {
+    Step { what, who: As::Root, argv: argv(&["install", "-m", mode, "-o", "root", "-g", "root", "/dev/stdin", path]), stdin: Some(text.as_bytes().to_vec()), deadline: Duration::from_mins(2) }
+}
+
+/// The steps that make the cell ready, in order, before the ptrace check
+/// (which reads an answer) and the Claude Code version (which is recorded).
+fn install_steps() -> Vec<Step> {
+    let quick = Duration::from_mins(2);
+    let apt = |what, rest: &[&str]| {
+        let mut a = argv(&["env", "DEBIAN_FRONTEND=noninteractive", "apt-get"]);
+        a.extend(rest.iter().map(|r| (*r).to_owned()));
+        Step { what, who: As::Root, argv: a, stdin: None, deadline: Duration::from_mins(10) }
+    };
+    vec![
+        apt("refresh the package lists", &["update", "-q"]),
+        apt("install bubblewrap, socat, git and ca-certificates", &["install", "-y", "-q", "--no-install-recommends", "bubblewrap", "socat", "git", "ca-certificates"]),
+        write_as_root("allow bubblewrap its user namespace", "0644", APPARMOR_FILE, APPARMOR_PROFILE),
+        Step { what: "load that profile", who: As::Root, argv: argv(&["apparmor_parser", "-r", APPARMOR_FILE]), stdin: None, deadline: quick },
+        Step {
+            what: "make the folders for the wrapper and the run's settings",
+            who: As::Root,
+            argv: argv(&["install", "-d", "-m", "0755", "-o", "root", "-g", "root", "/usr/local/libexec", wrapper::CONFIG_DIR]),
+            stdin: None,
+            deadline: quick,
+        },
+        write_as_root("write the wrapper", "0755", wrapper::PATH, &wrapper::text(CLAUDE_PATH)),
+        Step { what: "install Claude Code", who: As::Cell, argv: argv(&["sh", "-c", INSTALL]), stdin: None, deadline: Duration::from_mins(10) },
+    ]
+}
+
 impl CellRunner {
-    /// The prepared cell for `wall`, if there is one.
-    pub fn prepared(&self, _wall: &Wall) -> Result<Option<Prepared>, ConfineError> {
-        todo!("the prepared cell")
+    fn ready_dir(&self) -> PathBuf {
+        self.home.join("xn-ready")
     }
 
-    /// Makes the prepared cell for `wall`, replacing any there is.
-    pub fn prepare(&self, _wall: &Wall) -> Result<Prepared, ConfineError> {
-        todo!("prepare")
+    fn record_file(&self, wall: &Wall) -> PathBuf {
+        self.ready_dir().join(format!("{wall}.json"))
     }
 
-    /// Holds the lock that keeps runs from cloning (what `prepare` holds).
-    pub fn hold_prepare_lock(&self) -> Result<std::fs::File, ConfineError> {
-        todo!("the lock")
+    /// The prepared cell's name for `wall`: this runner's prefix, `ready-`
+    /// and the 16 hex digits that end the wall.
+    pub fn prepared_name(&self, wall: &Wall) -> Result<CellName, ConfineError> {
+        let hash = wall.as_str().rsplit('_').next().unwrap_or_default();
+        format!("{}ready-{hash}", self.prefix).parse::<CellName>().map_err(host)
     }
 
-    /// The prepared cell for a run to clone: refused while a prepare works.
-    pub fn prepared_for_run(&self, _wall: &Wall) -> Result<Prepared, ConfineError> {
-        todo!("the lock")
+    fn open_lock(&self) -> Result<File, ConfineError> {
+        let dir = self.ready_dir();
+        std::fs::create_dir_all(&dir).map_err(|e| ConfineError::Host(format!("the folder for the prepared cell's record could not be made: {e}")))?;
+        File::options().create(true).append(true).open(dir.join("prepare.lock")).map_err(|e| ConfineError::Host(format!("the prepare lock could not be opened: {e}")))
+    }
+
+    /// Takes the lock that keeps runs from cloning (what `prepare` holds
+    /// while it works), or says it is taken.
+    pub fn hold_prepare_lock(&self) -> Result<File, ConfineError> {
+        let file = self.open_lock()?;
+        file.try_lock().map_err(|_| ConfineError::Host("a prepare or a run's clone is working on the prepared cell; try again in a minute".into()))?;
+        Ok(file)
+    }
+
+    /// The prepared cell for `wall`, if there is one: its record, and the
+    /// cell itself in Adytum's ledger.
+    pub fn prepared(&self, wall: &Wall) -> Result<Option<Prepared>, ConfineError> {
+        let Ok(text) = std::fs::read_to_string(self.record_file(wall)) else { return Ok(None) };
+        let Ok(found) = serde_json::from_str::<Prepared>(&text) else { return Ok(None) };
+        let name = found.cell.parse::<CellName>().map_err(host)?;
+        Ok(self.cells()?.get(&name).is_ok().then_some(found))
+    }
+
+    /// The prepared cell a run clones, with the lock that keeps a prepare
+    /// from replacing it meanwhile (held until the guard is dropped). While
+    /// a prepare works, there is nothing to clone.
+    pub fn prepared_for_run(&self, wall: &Wall) -> Result<(Prepared, File), ConfineError> {
+        let lock = self.open_lock()?;
+        lock.try_lock_shared().map_err(|_| {
+            ConfineError::Host("`xenonet cells prepare` is working on the prepared cell, so nothing can be cloned from it now: try again when it has finished".into())
+        })?;
+        let prepared = self.prepared(wall)?.ok_or_else(|| ConfineError::NotPrepared { wall: wall.to_string() })?;
+        Ok((prepared, lock))
     }
 
     /// Claude Code, the one app a prepared cell holds: its program is the wrapper.
-    pub fn claude_apps() -> Vec<xenonet_engine::confine::CellApp> {
-        Vec::new()
+    pub fn claude_apps() -> Vec<CellApp> {
+        vec![CellApp { app: "claude".into(), program: CELL_RUN_PROGRAM.into() }]
+    }
+
+    /// Makes the prepared cell for `wall`, replacing any there is. It signs
+    /// in to nothing: the cell holds Claude Code and no account.
+    pub fn prepare(&self, wall: &Wall) -> Result<Prepared, ConfineError> {
+        on_own_thread(|| self.prepare_async(wall))
+    }
+
+    async fn prepare_async(&self, wall: &Wall) -> Result<Prepared, ConfineError> {
+        let name = self.prepared_name(wall)?;
+        let lock = self.open_lock()?;
+        // A run clones while it holds the shared lock, which is seconds.
+        let waited = std::time::Instant::now();
+        while lock.try_lock().is_err() {
+            if waited.elapsed() > Duration::from_mins(2) {
+                return Err(ConfineError::Host("another prepare, or a run cloning the prepared cell, did not finish in two minutes".into()));
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+        // Nothing says the old cell is ready from here on.
+        let _ = std::fs::remove_file(self.record_file(wall));
+        let cells = self.cells()?;
+        if cells.get(&name).is_ok() {
+            cells.remove(&name).await.map_err(host)?;
+        }
+        let spec = CellSpec {
+            name: name.clone(),
+            kind: self.kind.clone(),
+            parent: None,
+            wall: wall.clone(),
+            resources: Resources::default(),
+            ports: Vec::new(),
+            mounts: Vec::new(),
+            sealed: true,
+            network: None,
+            clone_from: None,
+        };
+        cells.create(&spec).await.map_err(host)?;
+        let mut guard = Guard { drivers: self.drivers.clone(), home: self.home.clone(), name: name.clone(), armed: true };
+        let made = self.prepare_in(&cells, &name).await?;
+        cells.stop(&name).await.map_err(host)?;
+        guard.armed = false;
+        let part = self.record_file(wall).with_extension("part");
+        let text = serde_json::to_string_pretty(&made).map_err(|e| ConfineError::Host(e.to_string()))?;
+        std::fs::write(&part, text).and_then(|()| std::fs::rename(&part, self.record_file(wall))).map_err(|e| ConfineError::Host(format!("the prepared cell's record could not be kept: {e}")))?;
+        drop(lock);
+        Ok(made)
+    }
+
+    async fn prepare_in(&self, cells: &Cells, name: &CellName) -> Result<Prepared, ConfineError> {
+        cells.start(name).await.map_err(host)?;
+        let driver = cells.driver_of(name).map_err(host)?;
+        let run = |step: &Step| {
+            let opts = ExecOpts { stdin: step.stdin.clone(), deadline: Some(step.deadline), root: step.who == As::Root, ..ExecOpts::default() };
+            (step.what, opts, step.argv.clone())
+        };
+        for step in install_steps() {
+            let (what, opts, argv) = run(&step);
+            let out = driver.exec(name, &argv, opts).await.map_err(host)?;
+            if !out.success() {
+                return Err(ConfineError::Host(format!("preparing the cell failed where it was to {what}: {}", out.stderr_lossy().trim())));
+            }
+        }
+        // A process of the cell's user could read another's memory, the
+        // sign-in's among it, unless the kernel keeps it to descendants.
+        let ptrace = driver.exec(name, &argv(&["cat", "/proc/sys/kernel/yama/ptrace_scope"]), ExecOpts::root()).await.map_err(host)?;
+        let scope = ptrace.stdout_lossy().trim().parse::<u8>().ok().filter(|_| ptrace.success());
+        if scope.is_none_or(|n| n < 1) {
+            return Err(ConfineError::Host(
+                "the cell's kernel.yama.ptrace_scope is not 1 or more (or can't be read), so a program of the cell's user could read the memory of the one that holds the sign-in: this image can't be prepared".into(),
+            ));
+        }
+        let version = driver
+            .exec(name, &[CLAUDE_PATH.to_owned(), "--version".to_owned()], ExecOpts { deadline: Some(Duration::from_mins(1)), ..ExecOpts::default() })
+            .await
+            .map_err(host)?;
+        if !version.success() {
+            return Err(ConfineError::Host(format!("Claude Code is not at {CLAUDE_PATH} after its installer ran, or does not start: {}", version.stderr_lossy().trim())));
+        }
+        Ok(Prepared { cell: name.to_string(), claude: version.stdout_lossy().trim().to_owned() })
     }
 }
 
