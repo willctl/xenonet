@@ -302,13 +302,20 @@ where
 }
 
 /// Whether a path (relative to the project, `/`-separated) is left out of
-/// the copy: a pattern with a `/` names that path from the top; a pattern
-/// ending in `*` is a prefix of a name; any other is a name, at any depth.
+/// the copy. A pattern starting `**/` names the end of a path at any depth
+/// (or at the top); any other with a `/` names that path from the top; both
+/// take `*` for one whole folder or file name. A pattern ending in `*` with
+/// no `/` is a prefix of a name, and any other is a name, at any depth.
 fn excluded(rel: &str, patterns: &[String]) -> bool {
-    let name = rel.rsplit('/').next().unwrap_or(rel);
+    let segs: Vec<&str> = rel.split('/').collect();
+    let name = segs.last().copied().unwrap_or(rel);
+    let same = |have: &[&str], want: &[&str]| have.len() == want.len() && have.iter().zip(want).all(|(h, w)| *w == "*" || h == w);
     patterns.iter().any(|p| {
-        if p.contains('/') {
-            rel == p
+        if let Some(rest) = p.strip_prefix("**/") {
+            let want: Vec<&str> = rest.split('/').collect();
+            segs.len() >= want.len() && same(&segs[segs.len() - want.len()..], &want)
+        } else if p.contains('/') {
+            same(&segs, &p.split('/').collect::<Vec<_>>())
         } else if let Some(prefix) = p.strip_suffix('*') {
             name.starts_with(prefix)
         } else {

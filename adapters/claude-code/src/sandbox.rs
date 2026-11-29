@@ -96,8 +96,15 @@ fn turn(f: &SandboxFiles<'_>, args: Vec<String>) -> Vec<String> {
 /// project settings are denied too, since a session of theirs started there
 /// later would load them outside any sandbox.
 fn deny_write(folder: &str) -> Vec<String> {
+    let git_is_folder = std::fs::symlink_metadata(format!("{}/.git", folder.trim_end_matches('/'))).is_ok_and(|m| m.is_dir());
+    deny_write_for(folder, git_is_folder)
+}
+
+/// `deny_write` where whether `.git` is a folder is told, not looked for:
+/// a run in a cell has its folder on another machine, and what is known of
+/// it is the staged copy.
+fn deny_write_for(folder: &str, git_is_folder: bool) -> Vec<String> {
     let f = folder.trim_end_matches('/');
-    let git_is_folder = std::fs::symlink_metadata(format!("{f}/.git")).is_ok_and(|m| m.is_dir());
     let mut v: Vec<String> = [
         ".claude",
         "**/.claude",
@@ -142,16 +149,40 @@ fn allow_read(p: &Plan<'_>) -> Vec<String> {
     std::iter::once(p.folder).chain(p.temp).chain(p.reads.iter().map(String::as_str)).map(str::to_string).collect()
 }
 
-/// The deny list of a run in a cell: `deny_write`'s, as the cell has the
-/// folder, and where `.git` is a folder is told, not looked for.
-fn deny_write_for(_folder: &str, _git_is_folder: bool) -> Vec<String> {
-    todo!("the cell's deny list")
-}
-
-/// The settings file of one run in a cell. Not `files()`: no hooks, no
-/// servers, and every path is the cell's.
-pub fn cell_settings(_p: &CellSettingsPlan<'_>) -> Value {
-    Value::Null
+/// The settings file of one run in a cell: Claude Code's own sandbox as the
+/// inner wall, the cell as the outer. Not `files()`: no hooks of XenoNet's
+/// (nothing in a cell reaches XenoNet) and no servers, and every path is the
+/// cell's own. Nothing in a cell can answer a question, so what the sandbox
+/// holds runs without asking (`autoAllowBashIfSandboxed`) and the run is
+/// started in `acceptEdits`; whatever else would ask is denied and listed in
+/// the run's outcome. The same paths as a vendor run are held from writing,
+/// by the sandbox for commands and by `Edit` and `Write` rules for the file
+/// tools, which the sandbox does not cover.
+pub fn cell_settings(p: &CellSettingsPlan<'_>) -> Value {
+    let deny_write = deny_write_for(p.folder, p.git_is_folder);
+    let mut allow: Vec<Value> = p.domains.iter().map(|d| json!(format!("WebFetch(domain:{d})"))).collect();
+    allow.sort_by_key(Value::to_string);
+    let mut deny: Vec<Value> = vec![json!("WebSearch")];
+    if p.domains.is_empty() {
+        deny.push(json!("WebFetch"));
+    }
+    // A rule names an absolute path with a second slash.
+    for tool in ["Edit", "Write"] {
+        deny.extend(deny_write.iter().map(|path| json!(format!("{tool}(/{path})"))));
+    }
+    json!({
+        "sandbox": {
+            "enabled": true,
+            "failIfUnavailable": true,
+            "allowUnsandboxedCommands": false,
+            "autoAllowBashIfSandboxed": true,
+            "credentials": { "envVars": [{ "name": crate::SIGN_IN_VARIABLE, "mode": "deny" }] },
+            "filesystem": { "allowWrite": [p.folder], "denyWrite": deny_write, "denyRead": [p.home], "allowRead": [p.folder, p.temp] },
+            "network": { "allowedDomains": p.domains, "strictAllowlist": true, "allowUnixSockets": [], "allowAllUnixSockets": false },
+        },
+        "permissions": { "blockReadsOutsideWorkingDirectories": true, "blockWritesOutsideWorkingDirectories": true, "allow": allow, "deny": deny },
+        "hooks": {},
+    })
 }
 
 /// The settings file and the MCP configuration of one run.
