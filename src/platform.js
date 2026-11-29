@@ -18,4 +18,6 @@ export function keyLabel(combo) {
   return [...parts.sort((a, b) => ORDER.indexOf(a) - ORDER.indexOf(b)).map((p) => MAC[p] ?? p), MAC[key] ?? key.toUpperCase()].join("");
 }
 
+export const isWindows = desktop ? desktop.platform === "win32" : /Win/.test(browserPlatform);
+
 export const fileManager = isMac ? "Finder" : desktop?.platform === "win32" || /Win/.test(browserPlatform) ? "Explorer" : "the file manager";

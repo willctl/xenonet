@@ -219,6 +219,17 @@ fn defs(installed: bool) -> Vec<Def> {
             write(),
         ),
         def(
+            "cell_run",
+            "A run in a cell",
+            "Reads the selected run in a cell as its inspector panel draws it: its state, what it was asked, its last message, the tools it was denied, the files it changed (added, changed, removed), whether its diff is open and the diff's text, what an apply said, and where its buttons are on screen. Select the run's session first (find it by its project). `diff` opens or closes the Diff view and waits for the service's answer. Applying a run's change to the person's folder and discarding it are the person's, so this tool does neither.",
+            object(vec![
+                ("action", enumeration(&["read", "diff"]).optional().describe("read (the default) reads the panel; diff opens or closes the Diff view.")),
+                ("settle", settle_arg()),
+                ("instance", inst()),
+            ]),
+            write(),
+        ),
+        def(
             "refusals",
             "Browse provider refusals",
             "Opens the provider refusal browser. Filter the full collection, sort it, or select a record from the current page. Returns result metadata and selected ID. Viewing a saved request is the person's to do, so this tool can't. Browsing does not change recording settings.",
@@ -743,6 +754,7 @@ impl Console {
                 one(self.driver(&s, name, args).await?)
             }
             "needs_you" => one(self.driver(&s, "needsYou", vec![a.get("action").cloned().unwrap_or_else(|| json!("read")), arg(a, "key"), settle(a)]).await?),
+            "cell_run" => one(self.driver(&s, "cellRun", vec![a.get("action").cloned().unwrap_or_else(|| json!("read")), settle(a)]).await?),
             "refusals" => {
                 let action = a.get("action").and_then(Value::as_str).unwrap_or("open");
                 let second = match action {
@@ -1100,6 +1112,7 @@ mod tests {
                 "navigate",
                 "stats",
                 "needs_you",
+                "cell_run",
                 "refusals",
                 "intents",
                 "integrations",
@@ -1129,6 +1142,6 @@ mod tests {
             ]
         );
         let installed: Vec<&str> = defs(true).iter().map(|d| d.name).collect();
-        assert!(!installed.contains(&"eval") && !installed.contains(&"simulate") && installed.len() == 35);
+        assert!(!installed.contains(&"eval") && !installed.contains(&"simulate") && installed.len() == 36);
     }
 }

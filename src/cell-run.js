@@ -1,0 +1,200 @@
+// A run in a cell, in the inspector (docs/design/confinement.md, "A run in a
+// cell"): its state, what it said last, the tools it was denied, the files it
+// changed, a Diff view of the change, and Apply and Discard, which are yours.
+//
+// Everything here is the cell's own text (a file's name, the last message, a
+// denial, a line of the diff), so it is built as elements and set as text,
+// never as markup: a file named `<img src=x onerror=alert(1)>` shows as that
+// name and makes no element. The service already shows names and lines with
+// control and invisible characters escaped; this draws what it was given.
+//
+// `drawRun` draws into `root` again each time something changes, from `run`
+// (the map's node: state, last, denied, changes) and `view`, which the caller
+// keeps between draws: { diffOpen, files, error, said, confirming, busy }.
+// `act(what, view)` does what a button asks: "diff", "apply", "apply-rest",
+// "discard"; Apply and Discard ask for a second press first.
+
+const STATE_WORDS = { running: "Running in its cell", finished: "Finished", failed: "Failed" };
+// The most diff lines drawn at once: a very long one says where it stopped.
+const MAX_LINES = 2000;
+
+function el(doc, tag, className, text) {
+  const e = doc.createElement(tag);
+  if (className) e.className = className;
+  if (text != null) e.textContent = String(text);
+  return e;
+}
+
+function button(doc, label, action, { yours = false, primary = false, title = "", disabled = false } = {}) {
+  const b = el(doc, "button", `act${primary ? " primary" : ""}`, label);
+  b.dataset.cellAction = action;
+  if (yours) b.dataset.yours = "";
+  if (title) b.title = title;
+  if (disabled) b.disabled = true;
+  return b;
+}
+
+const section = (doc, title) => {
+  const s = el(doc, "div", "cell-sec");
+  s.append(el(doc, "div", "panel-title sub", title));
+  return s;
+};
+
+const KIND_WORDS = { added: "added", changed: "changed", removed: "removed" };
+
+// The files of a change, listed by kind: the map's node has the names.
+function filesList(doc, changes) {
+  const list = el(doc, "ul", "cell-files");
+  for (const kind of ["added", "changed", "removed"]) {
+    for (const name of changes?.[kind] ?? []) {
+      const li = el(doc, "li");
+      li.append(el(doc, "span", `tag cell-${kind}`, KIND_WORDS[kind]), " ", el(doc, "code", "", name));
+      list.append(li);
+    }
+  }
+  return list;
+}
+
+// A diff, file by file: the kind and name, then its lines as the service
+// escaped them, coloured by their first character.
+export function drawDiff(doc, parent, files) {
+  let lines = 0;
+  for (const f of files ?? []) {
+    const box = el(doc, "div", "cell-file");
+    const head = el(doc, "div", "cell-file-head");
+    head.append(el(doc, "span", `tag cell-${f.kind}`, f.kind), " ", el(doc, "code", "", f.path));
+    box.append(head);
+    const pre = el(doc, "pre", "cell-diff");
+    for (const line of String(f.text ?? "").split("\n")) {
+      if (lines++ >= MAX_LINES) {
+        pre.append(el(doc, "span", "cell-line dim", `… the diff goes on: xenonet cells diff shows all of it`));
+        break;
+      }
+      const c = line[0];
+      const cls = line.startsWith("@@") ? "hunk" : c === "+" && !line.startsWith("+++") ? "add" : c === "-" && !line.startsWith("---") ? "del" : "";
+      pre.append(el(doc, "span", `cell-line${cls ? ` ${cls}` : ""}`, line || " "));
+    }
+    box.append(pre);
+    parent.append(box);
+  }
+}
+
+// What an apply did, in words: written, removed, refused and why.
+function saidBlock(doc, said) {
+  const box = el(doc, "div", "cell-said");
+  const line = (text, cls = "") => box.append(el(doc, "div", cls, text));
+  for (const p of said.wrote ?? []) line(`wrote ${p}`);
+  for (const p of said.removed ?? []) line(`removed ${p}`);
+  for (const r of said.refused ?? []) line(`refused ${r.path}: ${r.why}`, "pressure");
+  if (said.done) {
+    if (said.refused?.length) line("The rest was applied. What was left out is still in the result folder: copy it by hand if you want it.");
+    else line("Applied. Your folder has the change now.");
+  } else {
+    line("Nothing was written to your folder.", "pressure");
+    if (said.refused?.some((r) => r.held)) line("Config files are never written for you: they stay in the result folder for you to copy by hand.");
+  }
+  return box;
+}
+
+export function drawRun(doc, root, run, { view = {}, act = () => {} } = {}) {
+  const redraw = () => drawRun(doc, root, run, { view, act });
+  const press = (what) => () => {
+    view.confirming = null;
+    return act(what, view);
+  };
+  const ask = (what) => () => {
+    view.confirming = what;
+    redraw();
+  };
+  const box = el(doc, "div", "cell-run");
+  const state = el(doc, "div", "cell-state");
+  state.append(el(doc, "span", `activity ${run.state === "running" ? "active" : "idle"}`, STATE_WORDS[run.state] ?? run.state ?? ""));
+  if (run.outcome && run.outcome !== "done") state.append(" ", el(doc, "span", "tag", run.outcome));
+  if (run.applied) state.append(" ", el(doc, "span", "tag", "applied"));
+  box.append(state);
+  if (run.prompt) {
+    const s = section(doc, "Asked");
+    s.append(el(doc, "p", "cell-text", run.prompt));
+    box.append(s);
+  }
+  if (run.last) {
+    const s = section(doc, "Last message");
+    s.append(el(doc, "p", "cell-text", run.last));
+    box.append(s);
+  }
+  if (run.reason) {
+    const s = section(doc, "Why it failed");
+    s.append(el(doc, "p", "cell-text pressure", run.reason));
+    box.append(s);
+  }
+  if (run.denied?.length) {
+    const s = section(doc, "Denied");
+    for (const d of run.denied) s.append(el(doc, "span", "tag", typeof d === "string" ? d : (d?.tool_name ?? "a tool")), " ");
+    s.append(el(doc, "p", "dim", "Nothing in a cell can answer a question, so what would have asked was denied."));
+    box.append(s);
+  }
+  const names = run.changes ? run.changes.added.length + run.changes.changed.length + run.changes.removed.length : 0;
+  if (run.changes) {
+    const s = section(doc, names ? `Files it changed · ${names}` : "Files it changed");
+    s.append(names ? filesList(doc, run.changes) : el(doc, "p", "dim", "It changed nothing."));
+    box.append(s);
+  }
+  // A run that is still going has no change to look at or take in.
+  const done = run.state === "finished" && names > 0 && !run.applied;
+  const acts = el(doc, "div", "actions cell-acts");
+  if (run.state === "finished" && names > 0) {
+    const d = button(doc, view.diffOpen ? "Hide diff" : "Diff", "diff");
+    d.addEventListener("click", () => {
+      view.diffOpen = !view.diffOpen;
+      if (view.diffOpen) act("diff", view);
+      redraw();
+    });
+    acts.append(d);
+  }
+  if (done) {
+    if (view.confirming === "apply") {
+      const go = button(doc, "Write it into your folder", "apply-confirm", { yours: true, primary: true, title: "All or nothing: a file you changed since, a link on the way or a config path stops it" });
+      go.addEventListener("click", press("apply"));
+      const no = button(doc, "Cancel", "cancel");
+      no.addEventListener("click", ask(null));
+      acts.append(go, no);
+    } else {
+      const a = button(doc, "Apply…", "apply", { yours: true, title: "Look at the diff first: this writes the change into your project folder" });
+      a.addEventListener("click", ask("apply"));
+      acts.append(a);
+    }
+  }
+  if (run.state !== "running") {
+    if (view.confirming === "discard") {
+      const go = button(doc, "Remove it for good", "discard-confirm", { yours: true, primary: true });
+      go.addEventListener("click", press("discard"));
+      const no = button(doc, "Cancel", "cancel");
+      no.addEventListener("click", ask(null));
+      acts.append(go, no);
+    } else {
+      const x = button(doc, "Discard…", "discard", { yours: true, title: "Removes the run's record and its result folder; your project is untouched" });
+      x.addEventListener("click", ask("discard"));
+      acts.append(x);
+    }
+  }
+  if (acts.children.length) box.append(acts);
+  if (view.error) box.append(el(doc, "p", "cell-text pressure", view.error));
+  if (view.said) {
+    box.append(saidBlock(doc, view.said));
+    // Only config was in the way: the rest can go in, and the config stays in the result folder.
+    if (!view.said.done && view.said.refused?.length && view.said.refused.every((r) => r.held)) {
+      const rest = button(doc, "Apply the rest", "apply-rest", { yours: true, title: "Writes everything but the config paths, which stay in the result folder" });
+      rest.addEventListener("click", press("apply-rest"));
+      box.append(rest);
+    }
+  }
+  if (view.diffOpen) {
+    const s = section(doc, "Diff");
+    if (view.files) {
+      if (view.files.length) drawDiff(doc, s, view.files);
+      else s.append(el(doc, "p", "dim", "No change."));
+    } else s.append(el(doc, "p", "dim", "Reading…"));
+    box.append(s);
+  }
+  root.replaceChildren(box);
+}
