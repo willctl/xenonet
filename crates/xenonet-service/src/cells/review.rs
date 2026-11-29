@@ -1362,7 +1362,9 @@ mod tests {
         for (f, text) in files {
             let path = base.join(f);
             std::fs::create_dir_all(path.parent().expect("parent")).expect("dirs");
-            std::fs::write(path, text).expect("file");
+            std::fs::write(&path, text).expect("file");
+            // 0644 whatever the umask (002 on some Linux setups gives 0664), since apply keeps a file's own bits.
+            std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o644)).expect("mode");
         }
     }
 
