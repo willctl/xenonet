@@ -713,6 +713,34 @@ mod tests {
     }
 
     #[test]
+    fn a_prepared_cell_whose_wrapper_or_settings_differ_from_what_the_code_writes_now_is_refused_naming_prepare() {
+        let w = world("stale");
+        prepared(&w);
+        let record = w.root.join("adytum/xn-ready").join(format!("{}.json", w.wall));
+        let original = std::fs::read_to_string(&record).expect("the record");
+        let v: serde_json::Value = serde_json::from_str(&original).expect("json");
+        assert_eq!(v["wrapperSha256"].as_str().map(str::len), Some(64), "{v}");
+        assert_eq!(v["settingsSha256"].as_str().map(str::len), Some(64), "{v}");
+        for field in ["wrapperSha256", "settingsSha256"] {
+            let mut stale = v.clone();
+            stale[field] = serde_json::json!("0".repeat(64));
+            std::fs::write(&record, stale.to_string()).expect("write");
+            let before = w.driver.calls().len();
+            let err = go(&w, &[]).expect_err("refused");
+            assert!(err.to_string().contains("xenonet cells prepare") && err.to_string().contains("differs"), "{field}: {err}");
+            assert_eq!(w.driver.calls().len(), before, "nothing was made");
+        }
+        // A record from before the hashes were kept is stale too.
+        let mut old = v.clone();
+        old.as_object_mut().expect("object").remove("wrapperSha256");
+        std::fs::write(&record, old.to_string()).expect("write");
+        assert!(go(&w, &[]).expect_err("refused").to_string().contains("xenonet cells prepare"));
+        std::fs::write(&record, original).expect("restore");
+        go(&w, &[]).expect("runs when it matches");
+        cleanup(&w);
+    }
+
+    #[test]
     fn a_name_with_an_invisible_formatting_character_is_shown_without_it() {
         let shown = plain("src/evil\u{202e}txt.rs\u{2066}\u{200b}\ncontrol\u{7}");
         assert!(!shown.chars().any(|c| c.is_control() || matches!(c, '\u{202e}' | '\u{2066}' | '\u{200b}')), "{shown:?}");

@@ -82,8 +82,11 @@ pub fn start(w: &Runtime, by: &Value, cwd: &str, prompt: &str, app: &str, answer
     let wall = wall_for_identity(&person).map_err(|e| e.to_string())?;
     // Refused here, in words, before anything is made: the same two
     // refusals the runner would make.
-    if runner.prepared(&wall).map_err(|e| e.to_string())?.is_none() {
+    let Some(prepared) = runner.prepared(&wall).map_err(|e| e.to_string())? else {
         return Err(ConfineError::NotPrepared { wall: wall.to_string() }.to_string());
+    };
+    if let Some(why) = prepared.stale() {
+        return Err(why);
     }
     let token = crate::compose::runtime::starts::run_token(w).map(RunsToken::new).filter(RunsToken::is_one_line).ok_or_else(|| ConfineError::NoSignIn.to_string())?;
     let protected = [adytum::home().unwrap_or_default(), PathBuf::from(&w.setup.state_dir)];

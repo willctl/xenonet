@@ -30,6 +30,51 @@ pub struct Prepared {
     pub cell: String,
     /// The app's `--version`, as the cell said it.
     pub version: String,
+    /// SHA-256 of the wrapper written into the cell.
+    #[serde(rename = "wrapperSha256", default)]
+    pub wrapper_sha256: String,
+    /// SHA-256 of the settings the code writes for a run, for a fixed
+    /// reference run (so a change to what a run is held to shows).
+    #[serde(rename = "settingsSha256", default)]
+    pub settings_sha256: String,
+}
+
+/// The hex SHA-256 of some text.
+fn sha256_hex(text: &str) -> String {
+    use sha2::{Digest, Sha256};
+    use std::fmt::Write as _;
+    Sha256::digest(text.as_bytes()).iter().fold(String::new(), |mut h, b| {
+        let _ = write!(h, "{b:02x}");
+        h
+    })
+}
+
+/// What the current code writes as the wrapper.
+fn current_wrapper_sha() -> String {
+    sha256_hex(&wrapper::text(CLAUDE_PATH))
+}
+
+/// What the current code writes as a run's settings, for a reference run:
+/// the same function the runner calls, with a fixed folder and no domains.
+fn current_settings_sha() -> String {
+    let make = xenonet_engine::delivery::apps::of("claude").and_then(|w| w.sandbox).and_then(|s| s.cell);
+    let text = make.map(|make| {
+        let reference = xenonet_adapter::delivery::CellSettingsPlan { folder: "/tmp/xn-in/reference", home: xenonet_engine::confine::CELL_HOME, temp: wrapper::GUEST_TEMP, domains: &[], git_is_folder: true };
+        serde_json::to_string(&make(&reference)).unwrap_or_default()
+    });
+    sha256_hex(&text.unwrap_or_default())
+}
+
+impl Prepared {
+    /// Why a run can't begin from this cell, when the wrapper or the
+    /// settings the code writes now are not the ones it was prepared with.
+    pub fn stale(&self) -> Option<String> {
+        let differs = |what: &str| format!("the prepared cell's {what} differs from what this XenoNet writes now, so a run would not be held to what it is meant to be held to: run `xenonet cells prepare` again");
+        if self.wrapper_sha256 != current_wrapper_sha() {
+            return Some(differs("wrapper"));
+        }
+        (self.settings_sha256 != current_settings_sha()).then(|| differs("settings"))
+    }
 }
 
 /// Who a step runs as in the cell.
@@ -138,6 +183,9 @@ impl CellRunner {
             ConfineError::Host("`xenonet cells prepare` is working on the prepared cell, so nothing can be cloned from it now: try again when it has finished".into())
         })?;
         let prepared = self.prepared(wall)?.ok_or_else(|| ConfineError::NotPrepared { wall: wall.to_string() })?;
+        if let Some(why) = prepared.stale() {
+            return Err(ConfineError::Host(why));
+        }
         Ok((prepared, lock))
     }
 
@@ -223,7 +271,7 @@ impl CellRunner {
         if !version.success() {
             return Err(ConfineError::Host(format!("Claude Code is not at {CLAUDE_PATH} after its installer ran, or does not start: {}", version.stderr_lossy().trim())));
         }
-        Ok(Prepared { cell: name.to_string(), version: version.stdout_lossy().trim().to_owned() })
+        Ok(Prepared { cell: name.to_string(), version: version.stdout_lossy().trim().to_owned(), wrapper_sha256: current_wrapper_sha(), settings_sha256: current_settings_sha() })
     }
 }
 
@@ -274,7 +322,9 @@ mod tests {
         let (root, driver, runner, wall) = setup("steps", "1\n");
         let made = runner.prepare(&wall).expect("prepared");
         let hash = wall.to_string().rsplit('_').next().expect("hash").to_string();
-        assert_eq!(made, Prepared { cell: format!("adytum-test-ready-{hash}"), version: "2.1.999 (Claude Code)".into() });
+        assert_eq!((made.cell.as_str(), made.version.as_str()), (format!("adytum-test-ready-{hash}").as_str(), "2.1.999 (Claude Code)"));
+        assert_eq!(made.wrapper_sha256, sha256_hex(&wrapper::text(CLAUDE_PATH)), "the hash of what was written is kept");
+        assert!(made.stale().is_none());
         let lines: Vec<String> = driver.calls().iter().map(ToString::to_string).collect();
         assert_eq!(lines.first().map(String::as_str), Some(format!("create {}", made.cell).as_str()), "{lines:?}");
         assert_eq!(lines.last().map(String::as_str), Some(format!("stop {}", made.cell).as_str()), "stopped at the end, and never started again: {lines:?}");
