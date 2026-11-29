@@ -35,6 +35,12 @@ const DEADLINE: Duration = Duration::from_mins(30);
 pub const NOT_HERE: &str =
     "a start in a cell is for your own console's starts on this machine: an intent's run, a delegated start and one asked for from another machine don't run in a cell";
 
+/// What the person is told when a run begins. The cell itself reaches the
+/// public internet (Claude Code needs its API); only what Claude Code runs
+/// in its own sandbox is held to the run's domains, and the cell can't reach
+/// this machine or private addresses.
+const WORDS: &str = "It runs once, in a sealed cell that can reach the internet but not this machine or private addresses. Claude Code's own sandbox is inside it: the commands it runs there reach no network beyond the domains you allowed (none). What it changes comes back for you to look at; nothing reaches your folder until you apply it.";
+
 /// Where the records are.
 pub fn dir(w: &Runtime) -> PathBuf {
     Path::new(&w.setup.state_dir).join("cells").join("runs")
@@ -122,8 +128,7 @@ pub fn start(w: &Runtime, by: &Value, cwd: &str, prompt: &str, app: &str, answer
         let ran = runner.run_claude(&ClaudeRun { plan: &planned, token: &token, domains: &[] });
         end(&world, &file, record, &run_id, &run_folder, ran, &answer);
     });
-    let words = "It runs once, in a sealed cell, with Claude Code's own sandbox inside it and no network. What it changes comes back for you to look at; nothing reaches your folder until you apply it.";
-    Ok(json!({ "session": id, "agent": null, "pid": null, "folder": folder, "app": app, "cell": true, "sandbox": { "domains": [], "words": words } }))
+    Ok(json!({ "session": id, "agent": null, "pid": null, "folder": folder, "app": app, "cell": true, "sandbox": { "domains": [], "words": WORDS } }))
 }
 
 /// Writes one of a run's files, private to the person.
@@ -240,6 +245,11 @@ fn capped(bytes: &[u8]) -> (String, bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_words_do_not_say_the_cell_has_no_network() {
+        assert!(!WORDS.contains("and no network") && WORDS.contains("internet") && WORDS.contains("not this machine") && WORDS.contains("commands"), "{WORDS}");
+    }
 
     #[test]
     fn the_session_the_cell_names_is_marked_only_when_it_is_a_uuid_this_machine_does_not_have_and_a_failed_mark_says_so() {
