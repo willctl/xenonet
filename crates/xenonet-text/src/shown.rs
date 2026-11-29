@@ -7,11 +7,13 @@ use std::fmt::Write as _;
 /// a control character, or an invisible one that reorders or hides text
 /// (Unicode's format characters: bidi controls such as U+202E and
 /// U+2066 to U+2069, zero-width ones such as U+200B to U+200F, the byte
-/// order mark, soft hyphen and the tag characters).
+/// order mark, soft hyphen and the tag characters), and the line and
+/// paragraph separators U+2028 and U+2029, which many viewers break a line at
+/// (U+0085, next line, is a control character already).
 pub fn unsafe_char(c: char) -> bool {
     c.is_control()
         || matches!(c as u32,
-            0x00AD | 0x0600..=0x0605 | 0x061C | 0x06DD | 0x070F | 0x08E2 | 0x180E | 0x200B..=0x200F | 0x202A..=0x202E | 0x2060..=0x2064 | 0x2066..=0x206F
+            0x00AD | 0x0600..=0x0605 | 0x061C | 0x06DD | 0x070F | 0x08E2 | 0x180E | 0x200B..=0x200F | 0x2028 | 0x2029 | 0x202A..=0x202E | 0x2060..=0x2064 | 0x2066..=0x206F
             | 0xFEFF | 0xFFF9..=0xFFFB | 0x110BD | 0x110CD | 0x13430..=0x1343F | 0x1BCA0..=0x1BCA3 | 0x1D173..=0x1D17A | 0xE0001 | 0xE0020..=0xE007F)
 }
 
@@ -48,5 +50,14 @@ mod tests {
         assert_eq!(escape("a\tb", true), "a\tb");
         assert_eq!(escape("plain text é", false), "plain text é");
         assert!(unsafe_char('\u{200b}') && unsafe_char('\u{7}') && !unsafe_char('a'));
+    }
+
+    #[test]
+    fn line_and_paragraph_separators_and_next_line_are_written_out() {
+        // Many viewers break a line at these, so a name or a diff line could show as two.
+        for c in ['\u{2028}', '\u{2029}', '\u{85}'] {
+            assert!(unsafe_char(c), "{c:?}");
+        }
+        assert_eq!(escape("a\u{2028}b\u{2029}c\u{85}d", false), "a\\u{2028}b\\u{2029}c\\u{85}d");
     }
 }
