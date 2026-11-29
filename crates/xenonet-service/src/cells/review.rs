@@ -125,11 +125,7 @@ pub fn open(runs: &Path, id: &str) -> Result<RunFiles, String> {
 /// A name or a line as one safe line: control characters and the invisible
 /// ones that reorder or hide text shown as `\x1b`, `\u{202e}` and the like.
 pub fn escape(text: &str) -> String {
-    escaped(text, false)
-}
-
-fn escaped(text: &str, keep_tab: bool) -> String {
-    xenonet_text::shown::escape(text, keep_tab)
+    xenonet_text::shown::escape(text, false)
 }
 
 /// One file of the change, before it is shown or written.
@@ -564,31 +560,6 @@ fn is_binary(b: &[u8]) -> bool {
     b.contains(&0)
 }
 
-/// Bytes as text to show: what is not UTF-8 is written `\xNN`, so no byte is
-/// dropped or shown as another.
-fn lossy_escaped(mut b: &[u8]) -> String {
-    use std::fmt::Write as _;
-    let mut out = String::with_capacity(b.len());
-    while !b.is_empty() {
-        match std::str::from_utf8(b) {
-            Ok(text) => {
-                out.push_str(text);
-                break;
-            }
-            Err(e) => {
-                let (good, rest) = b.split_at(e.valid_up_to());
-                out.push_str(std::str::from_utf8(good).unwrap_or_default());
-                let bad = e.error_len().unwrap_or(rest.len()).min(rest.len());
-                for byte in &rest[..bad] {
-                    let _ = write!(out, "\\x{byte:02x}");
-                }
-                b = &rest[bad..];
-            }
-        }
-    }
-    out
-}
-
 /// One change as the diff shows it. `root` is the project folder, when it is
 /// still the one the run was staged from.
 fn file_diff(c: &Change, root: Option<&nofollow::Dir>) -> Result<FileDiff, String> {
@@ -643,7 +614,7 @@ fn file_diff(c: &Change, root: Option<&nofollow::Dir>) -> Result<FileDiff, Strin
             file.binary = true;
             format!("binary, {} bytes", file.bytes)
         }
-        (Ok((o, _)), n) => match unified(&path, c.kind, &lossy_escaped(o), &lossy_escaped(n.as_deref().unwrap_or_default())) {
+        (Ok((o, _)), n) => match unified(&path, c.kind, o, n.as_deref().unwrap_or_default()) {
             Some(text) => {
                 shown = true;
                 text
@@ -676,11 +647,13 @@ mod hooks {
 /// The most of one file a diff reads and shows.
 const SHOW_MAX: u64 = 512 * 1024;
 
-/// A unified diff of `old` to `new`, three lines of context, every line escaped.
-fn unified(path: &str, kind: Kind, old: &str, new: &str) -> Option<String> {
+/// A unified diff of `old` to `new`, three lines of context. Lines are compared as
+/// bytes, so two lines that are shown alike but differ never compare equal; each is
+/// rendered (see `xenonet_text::shown::render`) only to be written out.
+fn unified(path: &str, kind: Kind, old: &[u8], new: &[u8]) -> Option<String> {
     use std::fmt::Write as _;
-    let a: Vec<&str> = old.split_inclusive('\n').collect();
-    let b: Vec<&str> = new.split_inclusive('\n').collect();
+    let a: Vec<&[u8]> = old.split_inclusive(|b| *b == b'\n').collect();
+    let b: Vec<&[u8]> = new.split_inclusive(|b| *b == b'\n').collect();
     // The common start and end are not compared, so a large file with a small change is cheap.
     let head = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
     let tail = a[head..].iter().rev().zip(b[head..].iter().rev()).take_while(|(x, y)| x == y).count();
@@ -697,7 +670,7 @@ fn unified(path: &str, kind: Kind, old: &str, new: &str) -> Option<String> {
         }
     }
     // The script: (op, line) with op ' ', '-' or '+', and the old and new line numbers it starts at.
-    let mut ops: Vec<(char, &str)> = a[..head].iter().map(|l| (' ', *l)).collect();
+    let mut ops: Vec<(char, &[u8])> = a[..head].iter().map(|l| (' ', *l)).collect();
     let (mut i, mut j) = (0, 0);
     while i < ma.len() || j < mb.len() {
         if i < ma.len() && j < mb.len() && ma[i] == mb[j] {
@@ -744,9 +717,9 @@ fn unified(path: &str, kind: Kind, old: &str, new: &str) -> Option<String> {
         let (old_at, new_at) = (if old_n == 0 { old_at - 1 } else { old_at }, if new_n == 0 { new_at - 1 } else { new_at });
         let _ = writeln!(out, "@@ -{old_at},{old_n} +{new_at},{new_n} @@");
         for (o, line) in slice {
-            let bare = line.strip_suffix('\n');
+            let bare = line.strip_suffix(b"\n");
             out.push(*o);
-            out.push_str(&escaped(bare.unwrap_or(line), true));
+            out.push_str(&xenonet_text::shown::render(bare.unwrap_or(line), true));
             out.push('\n');
             if bare.is_none() {
                 out.push_str("\\ No newline at end of file\n");
@@ -2356,5 +2329,51 @@ mod tests {
         assert!(d.iter().any(|x| x.path == "red\\x1b[31m.txt"), "{d:?}");
         assert_eq!(escape("a\u{1b}b\u{202e}\n"), "a\\x1bb\\u{202e}\\n");
         assert_eq!(escape("plain text é"), "plain text é");
+    }
+
+    #[test]
+    fn text_that_spells_an_escape_is_not_the_byte_it_spells() {
+        // The host file holds the four characters \xff, the result the byte 0xFF: they must not look alike.
+        let f = fx_bytes(
+            "lookalike",
+            &bytes_of(&[("a.txt", b"\"\\xff\"\nsame\n".to_vec()), ("b.txt", b"line\\r\n".to_vec()), ("c.txt", b"\\u{202e}\n".to_vec())]),
+            &bytes_of(&[("a.txt", b"\"\xff\"\nsame\n".to_vec()), ("b.txt", b"line\r\n".to_vec()), ("c.txt", "\u{202e}\n".as_bytes().to_vec())]),
+        );
+        let d = diff(&run(&f)).expect("a diff");
+        let of = |p: &str| d.iter().find(|x| x.path == p).unwrap_or_else(|| panic!("{p} not in {d:?}"));
+        let a = of("a.txt");
+        assert!(!a.hidden && a.text.contains("@@") && a.text.contains("-\"\\\\xff\"\n") && a.text.contains("+\"\\xff\"\n"), "{}", a.text);
+        let b = of("b.txt");
+        assert!(b.text.contains("@@") && b.text.contains("-line\\\\r\n") && b.text.contains("+line\\r\n"), "{}", b.text);
+        let c = of("c.txt");
+        assert!(c.text.contains("@@") && c.text.contains("-\\\\u{202e}\n") && c.text.contains("+\\u{202e}\n"), "{}", c.text);
+    }
+
+    #[test]
+    fn an_invisible_character_that_makes_a_second_name_is_shown_as_an_escape() {
+        let (old, new) = ("const { timeout } = req.query;\n", "const { timeout,\u{3164} } = req.query;\nconst x\u{a0}= 1;\n");
+        let f = fx("backdoor", &[("a.js", old)], &[("a.js", new)]);
+        let d = diff(&run(&f)).expect("a diff");
+        assert!(d[0].text.contains("+const { timeout,\\u{3164} } = req.query;\n") && d[0].text.contains("+const x\\u{a0}= 1;\n"), "{}", d[0].text);
+        assert!(!d[0].text.contains(['\u{3164}', '\u{a0}']), "nothing invisible is left raw");
+    }
+
+    #[test]
+    fn a_name_that_draws_as_nothing_or_as_a_space_is_refused() {
+        for name in ["a\u{3164}b.txt", "a\u{a0}b.txt", "a\u{2800}b.txt", "a\u{fe0f}b.txt", "a\u{3000}b.txt", "a\u{2005}b.txt", "a\u{34f}b.txt", "a\u{e0041}b.txt"] {
+            let f = fx("nothing", &[("a.txt", "a")], &[("a.txt", "a")]);
+            put(&f.result, &[(name, "x")]);
+            let a = apply(&run(&f), false).expect("a verdict");
+            assert!(!a.done && a.refused.len() == 1, "{name:?}: {a:?}");
+            assert!(!a.refused[0].path.contains(['\u{3164}', '\u{a0}', '\u{2800}', '\u{fe0f}', '\u{3000}', '\u{2005}', '\u{34f}', '\u{e0041}']), "shown escaped: {:?}", a.refused[0].path);
+        }
+    }
+
+    #[test]
+    fn a_name_with_a_backslash_is_shown_apart_from_one_with_an_escape() {
+        let f = fx("backslash-name", &[("a.txt", "a")], &[("a.txt", "a"), ("x\\n.txt", "1"), ("x\n.txt", "2")]);
+        let d = diff(&run(&f)).expect("a diff");
+        let names: Vec<&str> = d.iter().map(|x| x.path.as_str()).collect();
+        assert_eq!(names, ["x\\n.txt", "x\\\\n.txt"], "a newline and a backslash then n are two names");
     }
 }
