@@ -4,9 +4,15 @@
 //! with what changed against what was staged.
 
 use super::token::RunsToken;
-use super::CellRunner;
+use super::{check_plain, host, on_own_thread, stage_project, wrapper, CellRunner, Guard, GUEST_IN};
+use adytum::{CellName, CellSpec, Cells, ExecOpts, Resources};
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
-use xenonet_engine::confine::{CellPlan, ConfineError};
+use std::time::Duration;
+use xenonet_adapter::delivery::CellSettingsPlan;
+use xenonet_engine::confine::{check_project_unchanged, CellPlan, ConfineError, CELL_HOME, CELL_RUN_PROGRAM};
 
 /// One staged file.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -30,16 +36,56 @@ pub struct Changes {
     pub removed: Vec<String>,
 }
 
+/// Every plain file under `dir` as (path with `/`, size, SHA-256), sorted.
+fn files_of(dir: &Path) -> std::io::Result<Vec<Entry>> {
+    fn walk(dir: &Path, rel: &str, out: &mut Vec<Entry>) -> std::io::Result<()> {
+        for entry in std::fs::read_dir(dir)? {
+            let entry = entry?;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let rel = if rel.is_empty() { name } else { format!("{rel}/{name}") };
+            let kind = entry.file_type()?;
+            if kind.is_dir() {
+                walk(&entry.path(), &rel, out)?;
+            } else if kind.is_file() {
+                let bytes = std::fs::read(entry.path())?;
+                let sha256 = Sha256::digest(&bytes).iter().fold(String::new(), |mut h, b| {
+                    let _ = write!(h, "{b:02x}");
+                    h
+                });
+                out.push(Entry { path: rel, size: bytes.len() as u64, sha256 });
+            }
+        }
+        Ok(())
+    }
+    let mut out = Vec::new();
+    walk(dir, "", &mut out)?;
+    out.sort_by(|a, b| a.path.cmp(&b.path));
+    Ok(out)
+}
+
 impl Manifest {
     /// The manifest of a folder.
-    pub fn of(_dir: &Path) -> std::io::Result<Manifest> {
-        todo!("the manifest")
+    pub fn of(dir: &Path) -> std::io::Result<Manifest> {
+        Ok(Manifest { files: files_of(dir)? })
     }
 
-    /// What `result` has changed against this manifest. `.git` is not
-    /// compared: the run's own is removed before the copy out.
-    pub fn changes(&self, _result: &Path) -> std::io::Result<Changes> {
-        todo!("the changes")
+    /// What `result` has changed against this manifest. The project's own
+    /// `.git` is not compared: the run's is removed before the copy out.
+    pub fn changes(&self, result: &Path) -> std::io::Result<Changes> {
+        let skip = |path: &str| path == ".git" || path.starts_with(".git/");
+        let before: BTreeMap<&str, &str> = self.files.iter().filter(|f| !skip(&f.path)).map(|f| (f.path.as_str(), f.sha256.as_str())).collect();
+        let after = files_of(result)?;
+        let after: BTreeMap<&str, &str> = after.iter().filter(|f| !skip(&f.path)).map(|f| (f.path.as_str(), f.sha256.as_str())).collect::<BTreeMap<_, _>>();
+        let mut changes = Changes::default();
+        for (path, sha) in &after {
+            match before.get(path) {
+                None => changes.added.push((*path).to_owned()),
+                Some(was) if was != sha => changes.changed.push((*path).to_owned()),
+                Some(_) => {}
+            }
+        }
+        changes.removed = before.keys().filter(|p| !after.contains_key(*p)).map(|p| (*p).to_owned()).collect();
+        Ok(changes)
     }
 }
 
@@ -60,6 +106,8 @@ pub struct ClaudeOutcome {
     pub timed_out: bool,
     /// Claude Code's own output, stream-json.
     pub stdout: Vec<u8>,
+    /// The end of what it wrote to standard error, with control characters made spaces.
+    pub stderr: String,
     /// A fresh folder holding the project as the cell left it.
     pub result: PathBuf,
     pub manifest: Manifest,
@@ -67,10 +115,167 @@ pub struct ClaudeOutcome {
     pub removed: bool,
 }
 
+/// A path or a line the guest made, as one safe line of text.
+fn plain(text: &str) -> String {
+    text.chars().map(|c| if c.is_control() { ' ' } else { c }).take(300).collect()
+}
+
+/// What `install` writes as root, from standard input.
+fn root_file(path: &str, text: &str) -> (Vec<String>, ExecOpts) {
+    let argv = ["install", "-m", "0644", "-o", "root", "-g", "root", "/dev/stdin", path].map(String::from).to_vec();
+    (argv, ExecOpts { stdin: Some(text.as_bytes().to_vec()), deadline: Some(Duration::from_mins(1)), ..ExecOpts::root() })
+}
+
 impl CellRunner {
-    /// Runs the plan in a clone of the prepared cell.
-    pub fn run_claude(&self, _run: &ClaudeRun<'_>) -> Result<ClaudeOutcome, ConfineError> {
-        todo!("the run")
+    /// Runs the plan in a clone of the prepared cell: the program is the
+    /// wrapper, the sign-in goes in first on standard input and then the
+    /// prompt, and what comes back is the result folder, the manifest and
+    /// the changes. The cell is removed however this ends.
+    pub fn run_claude(&self, run: &ClaudeRun<'_>) -> Result<ClaudeOutcome, ConfineError> {
+        on_own_thread(|| self.run_claude_async(run))
+    }
+
+    async fn run_claude_async(&self, run: &ClaudeRun<'_>) -> Result<ClaudeOutcome, ConfineError> {
+        let plan = run.plan;
+        // The only program that is handed the sign-in: any other would
+        // take its first line, the token, for something else.
+        if plan.program != CELL_RUN_PROGRAM {
+            return Err(ConfineError::ProgramRefused { program: plan.program.clone() });
+        }
+        if !run.token.is_one_line() {
+            return Err(ConfineError::NoSignIn);
+        }
+        check_project_unchanged(plan)?;
+        let (prepared, lock) = self.prepared_for_run(&plan.wall)?;
+        let from: CellName = prepared.cell.parse().map_err(host)?;
+        let name = self.new_name()?;
+        let stage = self.fresh_stage(&name)?;
+        let result = self.claude_cell(run, &from, &name, &stage, lock).await;
+        let _ = std::fs::remove_dir_all(stage.join("in"));
+        if result.is_err() {
+            let _ = std::fs::remove_dir_all(&stage);
+        }
+        result
+    }
+
+    /// The cell's whole life, as `run_cell`'s, but from a clone.
+    async fn claude_cell(&self, run: &ClaudeRun<'_>, from: &CellName, name: &CellName, stage: &Path, lock: std::fs::File) -> Result<ClaudeOutcome, ConfineError> {
+        let cells = self.cells()?;
+        cells.reconcile().await.map_err(host)?;
+        let spec = CellSpec {
+            name: name.clone(),
+            kind: self.kind.clone(),
+            parent: None,
+            wall: run.plan.wall.clone(),
+            resources: Resources::default(),
+            ports: Vec::new(),
+            mounts: Vec::new(),
+            sealed: true,
+            network: None,
+            clone_from: Some(from.clone()),
+        };
+        cells.create(&spec).await.map_err(host)?;
+        // Cloned: a prepare may work again.
+        drop(lock);
+        let mut guard = Guard { drivers: self.drivers.clone(), home: self.home.clone(), name: name.clone(), armed: true };
+        let ran = self.claude_in(&cells, name, run, stage).await;
+        let removal = guard.remove(&cells).await;
+        match (ran, removal) {
+            (Ok(mut out), Ok(())) => {
+                out.removed = true;
+                Ok(out)
+            }
+            (Ok(out), Err(why)) => Err(ConfineError::NotRemoved { cell: name.to_string(), why, result: format!("exit status {:?}, {} changes", out.status, out.changes.added.len() + out.changes.changed.len() + out.changes.removed.len()) }),
+            (Err(e), Ok(())) => Err(e),
+            (Err(e), Err(why)) => Err(ConfineError::NotRemoved { cell: name.to_string(), why, result: e.to_string() }),
+        }
+    }
+
+    async fn claude_in(&self, cells: &Cells, name: &CellName, run: &ClaudeRun<'_>, stage: &Path) -> Result<ClaudeOutcome, ConfineError> {
+        let plan = run.plan;
+        cells.start(name).await.map_err(host)?;
+        let driver = cells.driver_of(name).map_err(host)?;
+        let folder = Self::project_folder_name(&plan.project)?;
+        let guest = format!("{GUEST_IN}/{folder}");
+        let as_cell = |deadline: Duration| ExecOpts { deadline: Some(deadline), ..ExecOpts::default() };
+        let exec_ok = |what: &'static str, out: adytum::exec::Output| {
+            if out.success() {
+                Ok(())
+            } else {
+                Err(ConfineError::Host(format!("{what}: {}", plain(out.stderr_lossy().trim()))))
+            }
+        };
+        let made = driver.exec(name, &["mkdir", "-p", "--", CELL_HOME, wrapper::GUEST_TEMP].map(String::from), as_cell(Duration::from_mins(2))).await.map_err(host)?;
+        exec_ok("the cell's home could not be made", made)?;
+
+        // What goes in, and what was sent, by hash.
+        let staged = stage.join("in");
+        std::fs::create_dir(&staged).map_err(|e| ConfineError::Host(format!("the staged copy could not be made: {e}")))?;
+        stage_project(&plan.project, &staged, &plan.copy_exclude).map_err(|e| ConfineError::Host(format!("the project could not be staged: {e}")))?;
+        let git_is_folder = std::fs::symlink_metadata(staged.join(".git")).is_ok_and(|m| m.is_dir());
+        let manifest = Manifest::of(&staged).map_err(|e| ConfineError::Host(format!("the staged copy could not be listed: {e}")))?;
+        driver.copy_in(name, &staged, &guest, None).await.map_err(host)?;
+
+        // The settings the run is held to, root-owned in a folder the cell's
+        // user cannot write, so nothing in the folder or the temp folder is
+        // loaded in their place.
+        let make = xenonet_engine::delivery::apps::of(&plan.app)
+            .and_then(|w| w.sandbox)
+            .and_then(|s| s.cell)
+            .ok_or_else(|| ConfineError::Host(format!("{} has no settings for a run in a cell", plan.app)))?;
+        let settings = make(&CellSettingsPlan { folder: &guest, home: CELL_HOME, temp: wrapper::GUEST_TEMP, domains: run.domains, git_is_folder });
+        let text = |v: &serde_json::Value| format!("{}\n", serde_json::to_string_pretty(v).unwrap_or_default());
+        for (path, body) in [(wrapper::SETTINGS_PATH, text(&settings)), (wrapper::MCP_PATH, text(&serde_json::json!({ "mcpServers": {} })))] {
+            let (argv, opts) = root_file(path, &body);
+            let out = driver.exec(name, &argv, opts).await.map_err(host)?;
+            exec_ok("the run's settings could not be written", out)?;
+        }
+
+        // The driver runs it as the cell's user. `env -i` empties whatever
+        // the guest's login gave, then names exactly the plan's variables.
+        let mut argv: Vec<String> = ["env", "-i", "-C"].map(String::from).to_vec();
+        argv.push(guest.clone());
+        argv.extend(plan.env.iter().map(|(k, v)| format!("{k}={v}")));
+        argv.push(plan.program.clone());
+        argv.extend(plan.args.iter().cloned());
+        // The one place the token meets the prompt.
+        let stdin = run.token.then_prompt(plan.stdin.as_deref().unwrap_or_default());
+        let opts = ExecOpts { stdin: Some(stdin), deadline: Some(plan.deadline.unwrap_or(super::DEFAULT_DEADLINE)), ..ExecOpts::default() };
+        let out = driver.exec(name, &argv, opts).await.map_err(host)?;
+
+        // Nothing of the cell's user runs from here, and nothing it left
+        // that is not a plain file or folder, nor its own git folder (whose
+        // hooks and config a host's git would run), is brought out.
+        let root = |argv: Vec<String>| (argv, ExecOpts { deadline: Some(Duration::from_mins(2)), ..ExecOpts::root() });
+        let find = ["find", "-P", &guest, "-mindepth", "1", "!", "(", "-type", "f", "-o", "-type", "d", ")", "-print", "-quit"].map(String::from).to_vec();
+        for (what, (argv, opts)) in [
+            ("stopping the cell's programs", root(["pkill", "-KILL", "-u", "cell"].map(String::from).to_vec())),
+            ("removing the run's .git", root(["rm", "-rf", "--", &format!("{guest}/.git")].map(String::from).to_vec())),
+        ] {
+            let done = driver.exec(name, &argv, opts).await.map_err(host)?;
+            // pkill says 1 when nothing was left to kill.
+            if what.starts_with("removing") && !done.success() {
+                return Err(ConfineError::Host(format!("{what} failed: {}", plain(done.stderr_lossy().trim()))));
+            }
+        }
+        let (argv, opts) = root(find);
+        let found = driver.exec(name, &argv, opts).await.map_err(host)?;
+        if !found.success() {
+            return Err(ConfineError::Host(format!("looking at what the run left failed: {}", plain(found.stderr_lossy().trim()))));
+        }
+        if let Some(first) = found.stdout_lossy().lines().next().filter(|l| !l.trim().is_empty()) {
+            return Err(ConfineError::ResultRefused { path: plain(first.trim()) });
+        }
+        let (argv, opts) = root(["chmod", "-R", "u+rwX,go+rX", "--", &guest].map(String::from).to_vec());
+        exec_ok("the result could not be made readable", driver.exec(name, &argv, opts).await.map_err(host)?)?;
+
+        let dest = stage.join("out");
+        std::fs::create_dir(&dest).map_err(|e| ConfineError::Host(format!("the folder for the result could not be made (it must not exist): {e}")))?;
+        driver.copy_out(name, &guest, &dest).await.map_err(host)?;
+        check_plain(&dest)?;
+        let changes = manifest.changes(&dest).map_err(|e| ConfineError::Host(format!("the result could not be compared with what was staged: {e}")))?;
+        let stderr: String = out.stderr_lossy().chars().rev().take(2000).collect::<Vec<_>>().into_iter().rev().map(|c| if c.is_control() && c != '\n' { ' ' } else { c }).collect();
+        Ok(ClaudeOutcome { cell: name.to_string(), status: out.status, timed_out: out.timed_out, stdout: out.stdout, stderr, result: dest, manifest, changes, removed: false })
     }
 }
 
@@ -104,6 +309,7 @@ mod tests {
     }
 
     fn world(tag: &str) -> World {
+        xenonet_platforms::install();
         let root = std::fs::canonicalize(std::env::temp_dir()).expect("temp").join(format!("xn-claude-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let (home, project) = (root.join("adytum"), root.join("work/atlas"));
@@ -124,7 +330,7 @@ mod tests {
             if line.contains("ptrace_scope") {
                 return ok("1\n");
             }
-            if e.argv.first().is_some_and(|a| a == "env") {
+            if e.argv.iter().take(2).eq(["env", "-i"]) {
                 let how = h.lock().expect("lock");
                 assert!(!how.panics, "this test's claude panics");
                 if how.fails {
@@ -288,7 +494,7 @@ mod tests {
         let before = execs(&w).len();
         go(&w, &["github.com".to_string()]).expect("runs");
         let all = execs(&w);
-        let settings = all.iter().skip(before).find(|e| e.root && e.argv.join(" ").contains(super::super::wrapper::SETTINGS_PATH)).expect("a root write of the settings");
+        let settings = all.iter().skip(before).find(|e| e.root && e.argv.join(" ").contains(wrapper::SETTINGS_PATH)).expect("a root write of the settings");
         let v: serde_json::Value = serde_json::from_slice(&settings.stdin).expect("json");
         assert_eq!(v["sandbox"]["enabled"], true);
         assert_eq!(v["sandbox"]["autoAllowBashIfSandboxed"], true);
@@ -301,13 +507,13 @@ mod tests {
             !v["sandbox"]["filesystem"]["denyWrite"].as_array().expect("denyWrite").iter().any(|d| d == &serde_json::json!(format!("{GUEST}/.git"))),
             "the staged copy has a .git folder, which stays writable"
         );
-        let mcp = all.iter().skip(before).find(|e| e.root && e.argv.join(" ").contains(super::super::wrapper::MCP_PATH)).expect("a root write of the empty MCP configuration");
+        let mcp = all.iter().skip(before).find(|e| e.root && e.argv.join(" ").contains(wrapper::MCP_PATH)).expect("a root write of the empty MCP configuration");
         assert_eq!(serde_json::from_slice::<serde_json::Value>(&mcp.stdin).expect("json"), serde_json::json!({ "mcpServers": {} }));
         // Without a .git folder in the staged copy, the folder itself is denied.
         std::fs::remove_dir_all(w.project.join(".git")).expect("rm");
         let before = execs(&w).len();
         go(&w, &[]).expect("runs");
-        let settings = execs(&w).into_iter().skip(before).find(|e| e.root && e.argv.join(" ").contains(super::super::wrapper::SETTINGS_PATH)).expect("settings");
+        let settings = execs(&w).into_iter().skip(before).find(|e| e.root && e.argv.join(" ").contains(wrapper::SETTINGS_PATH)).expect("settings");
         let v: serde_json::Value = serde_json::from_slice(&settings.stdin).expect("json");
         assert!(v["sandbox"]["filesystem"]["denyWrite"].as_array().expect("deny").iter().any(|d| d == &serde_json::json!(format!("{GUEST}/.git"))), "{v}");
         cleanup(&w);

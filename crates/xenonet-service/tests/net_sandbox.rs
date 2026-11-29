@@ -684,7 +684,7 @@ fn cells_on(root: &std::path::Path) -> (adytum::testing::FakeDriver, std::sync::
         if line.contains("ptrace_scope") {
             return ok("1\n");
         }
-        if e.argv.first().is_some_and(|a| a == "env") {
+        if e.argv.iter().take(2).eq(["env", "-i"]) {
             let guest = d.folder(&e.cell, "/tmp/xn-in/atlas").expect("a folder driver");
             std::fs::write(guest.join("notes.md"), "new").expect("a new file");
             return ok("{\"type\":\"system\",\"session_id\":\"0190d3e0-0000-7000-8000-00000000c0de\"}\n{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"Tidied atlas.\",\"permission_denials\":[]}\n");
