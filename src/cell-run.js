@@ -49,13 +49,45 @@ const section = (doc, title) => {
 
 const KIND_WORDS = { added: "added", changed: "changed", removed: "removed" };
 
+// A path as parts: each component is its own bidi island, so right-to-left letters in one
+// can't reorder the others or the slashes between them. Its text is the path as it is.
+function pathCode(doc, path) {
+  const code = el(doc, "code");
+  String(path ?? "").split("/").forEach((part, i) => {
+    if (i) code.append("/");
+    code.append(el(doc, "span", "path-part", part));
+  });
+  return code;
+}
+
+// A line of the diff: its marker and text, with a tab drawn as one and the spaces and tabs at the
+// end marked, so whitespace that changed can be seen. The marker (first character) is not text.
+function drawLine(doc, line, cls) {
+  const row = el(doc, "span", `cell-line${cls ? ` ${cls}` : ""}`);
+  if (!line) {
+    row.append(" ");
+    return row;
+  }
+  const rest = line.slice(1);
+  const body = rest.replace(/[ \t]+$/, "");
+  const trail = rest.slice(body.length);
+  const pieces = body.split("\t");
+  row.append(line[0] + pieces[0]);
+  for (const piece of pieces.slice(1)) {
+    row.append(el(doc, "span", "cell-tab", "\t"));
+    if (piece) row.append(piece);
+  }
+  if (trail) row.append(el(doc, "span", "cell-trail", trail));
+  return row;
+}
+
 // The files of a change, listed by kind: the map's node has the names.
 function filesList(doc, changes) {
   const list = el(doc, "ul", "cell-files");
   for (const kind of ["added", "changed", "removed"]) {
     for (const name of changes?.[kind] ?? []) {
       const li = el(doc, "li");
-      li.append(el(doc, "span", `tag cell-${kind}`, KIND_WORDS[kind]), " ", el(doc, "code", "", name));
+      li.append(el(doc, "span", `tag cell-${kind}`, KIND_WORDS[kind]), " ", pathCode(doc, name));
       list.append(li);
     }
   }
@@ -70,10 +102,13 @@ export function drawDiff(doc, parent, files) {
   for (const f of files ?? []) {
     const box = el(doc, "div", "cell-file");
     const head = el(doc, "div", "cell-file-head");
-    head.append(el(doc, "span", `tag cell-${f.kind}`, f.kind), " ", el(doc, "code", "", f.path));
+    head.append(el(doc, "span", `tag cell-${f.kind}`, f.kind), " ", pathCode(doc, f.path));
     if (f.hidden) head.append(" ", el(doc, "span", "tag pressure", "change not shown"));
     box.append(head);
     const pre = el(doc, "pre", "cell-diff");
+    // `+++` and `---` are the file's header only before its first hunk: after that they are a
+    // line added or removed that starts with `++` or `--`.
+    let inHunk = false;
     for (const line of String(f.text ?? "").split("\n")) {
       if (lines++ >= MAX_LINES) {
         truncated = true;
@@ -81,8 +116,10 @@ export function drawDiff(doc, parent, files) {
         break;
       }
       const c = line[0];
-      const cls = line.startsWith("@@") ? "hunk" : c === "+" && !line.startsWith("+++") ? "add" : c === "-" && !line.startsWith("---") ? "del" : "";
-      pre.append(el(doc, "span", `cell-line${cls ? ` ${cls}` : ""}`, line || " "));
+      if (line.startsWith("@@")) inHunk = true;
+      const header = !inHunk && (line.startsWith("+++") || line.startsWith("---"));
+      const cls = line.startsWith("@@") ? "hunk" : header ? "" : c === "+" ? "add" : c === "-" ? "del" : "";
+      pre.append(drawLine(doc, line, cls));
     }
     box.append(pre);
     parent.append(box);

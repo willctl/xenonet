@@ -115,6 +115,18 @@ test("the Diff view reads the change from the service; Apply and Discard are you
   assert.match(byPath["src/orders/refunds.ts"], /-export function refund\(\) \{\}/);
   assert.match(byPath["src/orders/refunds.ts"], /\+  return \{ orderId, cents \};/);
   assert.match(byPath["src/orders/refunds.test.ts"], /\+import \{ refund \} from/);
+  // A long line wraps inside its own box: it is taller than a row, and nothing of it is hidden
+  // to the right (the block doesn't scroll sideways for it).
+  const wrapped = await s.eval(`
+    const pre = document.querySelector("#insp-cell .cell-diff");
+    const row = document.createElement("span");
+    row.className = "cell-line add";
+    row.textContent = "+" + " ".repeat(400) + "tail_of_a_very_long_line_" + "x".repeat(300);
+    pre.append(row);
+    const one = pre.querySelector(".cell-line").getBoundingClientRect().height;
+    return { one, long: row.getBoundingClientRect().height, wider: pre.scrollWidth > pre.clientWidth, over: row.scrollWidth > row.clientWidth };`);
+  assert.ok(wrapped.long > wrapped.one * 2, JSON.stringify(wrapped));
+  assert.equal(wrapped.wider || wrapped.over, false, JSON.stringify(wrapped));
   // The driver has no action for either, and the buttons are marked.
   await assert.rejects(s.driver("cellRun", "apply"), /takes read or diff/);
   assert.equal(await s.eval('return [...document.querySelectorAll("#insp-cell [data-cell-action=apply], #insp-cell [data-cell-action=discard]")].every((b) => b.hasAttribute("data-yours"))'), true);
