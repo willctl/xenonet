@@ -4,7 +4,7 @@
 //! to Claude Code on a pipe (descriptor 3), and leaves the rest of standard
 //! input (the prompt) to Claude Code.
 
-use xenonet_engine::confine::CELL_RUN_PROGRAM;
+use xenonet_engine::confine::{CELL_HOME, CELL_PATH, CELL_RUN_PROGRAM};
 
 /// Where the settings of one run are written, as root, before it starts.
 pub const SETTINGS_PATH: &str = "/etc/xenonet-cell/settings.json";
@@ -18,9 +18,76 @@ pub const GUEST_TEMP: &str = "/tmp/xn-tmp";
 /// Where the wrapper lives.
 pub const PATH: &str = CELL_RUN_PROGRAM;
 
+/// The flags every run starts Claude Code with. `acceptEdits` lets it edit
+/// in the folder (the settings' deny rules hold the paths that matter); the
+/// settings are the one file, outside the folder and the temp folder, and no
+/// other source is read; no server and no slash command or skill of the
+/// folder's is loaded.
+fn flags() -> [&'static str; 13] {
+    [
+        "--permission-mode",
+        "acceptEdits",
+        "--settings",
+        SETTINGS_PATH,
+        "--setting-sources=",
+        "--strict-mcp-config",
+        "--mcp-config",
+        MCP_PATH,
+        "--disable-slash-commands",
+        "-p",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+    ]
+}
+
 /// The wrapper's text, starting the Claude Code at `claude`.
-pub fn text(_claude: &str) -> String {
-    todo!("the wrapper")
+///
+/// The token never leaves a shell variable until it is written to a pipe:
+/// the first line of standard input is read, a background pipeline writes it
+/// to a new pipe whose read end becomes descriptor 3 of Claude Code (which
+/// reads it up to the newline and drops the variable that names the
+/// descriptor), and the wrapper forgets it. Standard input is put back as
+/// it was, so what is left of it, the prompt, is Claude Code's own. If
+/// descriptor 3 is not a pipe the wrapper stops before Claude Code starts.
+pub fn text(claude: &str) -> String {
+    let quote = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
+    let mut env = vec![
+        ("PATH".to_owned(), CELL_PATH.to_owned()),
+        ("CLAUDE_CONFIG_DIR".to_owned(), format!("{CELL_HOME}/.claude")),
+        ("CLAUDE_CODE_TMPDIR".to_owned(), GUEST_TEMP.to_owned()),
+        ("DISABLE_AUTOUPDATER".to_owned(), "1".to_owned()),
+        ("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC".to_owned(), "1".to_owned()),
+        ("CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR".to_owned(), "3".to_owned()),
+    ];
+    env.extend(crate::compose::runtime::sandbox::git_guard());
+    let exports: String = env.iter().map(|(k, v)| format!("  export {k}={}\n", quote(v))).collect();
+    let flags: String = flags().iter().map(|f| quote(f)).collect::<Vec<_>>().join(" ");
+    format!(
+        r#"#!/bin/sh
+# Written by `xenonet cells prepare`. Root-owned: the cell's user cannot change it.
+# Reads the sign-in from the first line of standard input and hands it to
+# Claude Code on descriptor 3, a pipe. What is left of standard input is the prompt.
+ulimit -c 0
+IFS= read -r tok || exit 64
+[ -n "$tok" ] || exit 64
+exec 4<&0
+printf '%s\n' "$tok" | (
+  unset tok
+  exec 3<&0 0<&4 4<&-
+  [ -p /dev/fd/3 ] || exit 70
+  if [ -d /proc/self/fd ]; then
+    case "$(readlink /proc/self/fd/3)" in pipe:*) ;; *) exit 70 ;; esac
+  fi
+{exports}  exec {claude} {flags}
+) &
+child=$!
+unset tok
+wait "$child"
+exit $?
+"#,
+        claude = quote(claude),
+    )
 }
 
 #[cfg(all(test, unix))]
