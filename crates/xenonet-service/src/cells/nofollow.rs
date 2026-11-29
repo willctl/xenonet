@@ -197,18 +197,6 @@ impl Dir {
         Ok(())
     }
 
-    /// Takes an exclusive `flock` on this folder without waiting, and keeps it
-    /// while this handle (or any copy of it) is open: false when another
-    /// handle on the folder holds it. It writes nothing into the folder.
-    pub fn try_lock(&self) -> std::io::Result<bool> {
-        // SAFETY: the descriptor is open for the call; a failure is read from errno.
-        match check(unsafe { libc::flock(self.raw(), libc::LOCK_EX | libc::LOCK_NB) }) {
-            Ok(_) => Ok(true),
-            Err(e) if e.raw_os_error() == Some(libc::EWOULDBLOCK) => Ok(false),
-            Err(e) => Err(e),
-        }
-    }
-
     /// This folder's device and inode.
     pub fn ident(&self) -> std::io::Result<Ident> {
         let meta = File::from(self.fd.try_clone()?).metadata()?;
@@ -353,6 +341,20 @@ pub fn lock_folder(path: &Path) -> std::io::Result<Option<FolderLock>> {
     // SAFETY: the descriptor is open for the call; a failure is read from errno.
     match check(unsafe { libc::flock(folder.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) }) {
         Ok(_) => Ok(Some(FolderLock { _folder: folder })),
+        Err(e) if e.raw_os_error() == Some(libc::EWOULDBLOCK) => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// Takes an exclusive `flock` on the lock file at `path` (made private to
+/// the person when it isn't there, never followed if it is a link) without
+/// waiting: `Ok(None)` when another holder has it.
+pub fn lock_file(path: &Path) -> std::io::Result<Option<FolderLock>> {
+    use std::os::unix::fs::OpenOptionsExt as _;
+    let file = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).mode(0o600).custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC).open(path)?;
+    // SAFETY: the descriptor is open for the call; a failure is read from errno.
+    match check(unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) }) {
+        Ok(_) => Ok(Some(FolderLock { _folder: file })),
         Err(e) if e.raw_os_error() == Some(libc::EWOULDBLOCK) => Ok(None),
         Err(e) => Err(e),
     }
