@@ -787,8 +787,9 @@ After phase 6, the work is a person's real week on XenoNet
 - confined starts: one level on the signed start (off, vendor, cell), the
   app's own sandbox for every start that isn't the person's, the sign-in
   on a descriptor rather than in an environment, and the person's own cell
-  start running Claude Code once in a prepared cell ([sandbox](../guide/sandbox.md),
-  [confinement](confinement.md));
+  start running Claude Code once in a prepared cell, its change shown as a
+  diff and written into her folder only when she applies it
+  ([sandbox](../guide/sandbox.md), [confinement](confinement.md));
 - several accounts per app: folders the person names, each read as its own
   root, and a start placed in the folder whose account the rule names, for
   every turn;
