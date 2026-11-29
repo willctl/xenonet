@@ -1,0 +1,110 @@
+// What a run in a cell made, drawn in the page (src/cell-run.js): the file
+// names, the last message, the denials and the diff are the cell's own
+// text, so every one is set as text and none is ever read as markup.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { drawRun, drawDiff } from "../src/cell-run.js";
+
+// A made-up document that keeps every element made, and fails on any
+// attempt to give an element markup.
+function fakeDoc() {
+  const made = [];
+  const node = (tag) => {
+    const el = {
+      tag,
+      children: [],
+      attrs: {},
+      dataset: {},
+      style: {},
+      classList: { add() {}, remove() {}, toggle() {} },
+      listeners: {},
+      append(...c) {
+        this.children.push(...c);
+      },
+      appendChild(c) {
+        this.children.push(c);
+        return c;
+      },
+      replaceChildren(...c) {
+        this.children = c;
+      },
+      setAttribute(k, v) {
+        this.attrs[k] = String(v);
+      },
+      addEventListener(type, fn) {
+        this.listeners[type] = fn;
+      },
+      set innerHTML(v) {
+        throw new Error(`innerHTML was set: ${v}`);
+      },
+      set outerHTML(v) {
+        throw new Error(`outerHTML was set: ${v}`);
+      },
+      insertAdjacentHTML(_where, v) {
+        throw new Error(`insertAdjacentHTML was called: ${v}`);
+      },
+      set textContent(v) {
+        this._text = String(v);
+        this.children = [];
+      },
+      get textContent() {
+        return (this._text ?? "") + this.children.map((c) => (typeof c === "string" ? c : (c.textContent ?? c.text ?? ""))).join("");
+      },
+    };
+    made.push(el);
+    return el;
+  };
+  return { made, createElement: node, createTextNode: (text) => ({ text, textContent: text }) };
+}
+
+const EVIL = "<img src=x onerror=alert(1)>";
+
+const run = () => ({
+  id: "cell_0190d3e0-0000-7000-8000-00000000f001",
+  state: "finished",
+  prompt: `tidy atlas ${EVIL}`,
+  last: `Done. ${EVIL}`,
+  denied: [{ tool_name: `Bash ${EVIL}`, tool_input: { command: `curl ${EVIL}` } }],
+  changes: { added: [`${EVIL}.md`], changed: ["src/lib.rs"], removed: ["old.txt"] },
+});
+
+test("a file named like an image tag is drawn as text, and no element is made from it", () => {
+  const doc = fakeDoc();
+  const root = doc.createElement("div");
+  drawRun(doc, root, run(), { act: () => {} });
+  assert.ok(!doc.made.some((e) => e.tag === "img"), "no img element was made");
+  assert.ok(root.textContent.includes(`${EVIL}.md`), "the name is in the text of the panel");
+  assert.ok(root.textContent.includes(`Done. ${EVIL}`), "so is the message");
+  assert.ok(root.textContent.includes(`Bash ${EVIL}`), "and the denial");
+});
+
+test("the diff's text and file names are text too", () => {
+  const doc = fakeDoc();
+  const root = doc.createElement("div");
+  drawDiff(doc, root, [{ path: `${EVIL}.md`, kind: "added", binary: false, bytes: 3, text: `+${EVIL}\n+x\n` }]);
+  assert.ok(!doc.made.some((e) => e.tag === "img" || e.tag === "script"));
+  assert.ok(root.textContent.includes(`+${EVIL}`) && root.textContent.includes(`${EVIL}.md`));
+});
+
+test("apply and discard are buttons that ask for the person's go-ahead before they act", () => {
+  const doc = fakeDoc();
+  const root = doc.createElement("div");
+  const acted = [];
+  drawRun(doc, root, run(), { act: (what) => acted.push(what) });
+  const buttons = doc.made.filter((e) => e.tag === "button");
+  const by = (name) => buttons.find((b) => b.dataset.cellAction === name);
+  assert.ok(by("diff") && by("apply") && by("discard"), buttons.map((b) => b.textContent).join("|"));
+  by("apply").listeners.click();
+  assert.deepEqual(acted, [], "a click on Apply only asks");
+  const confirm = doc.made.filter((e) => e.tag === "button").find((b) => b.dataset.cellAction === "apply-confirm");
+  assert.ok(confirm, "and then there is a confirming button");
+  confirm.listeners.click();
+  assert.deepEqual(acted, ["apply"]);
+});
+
+test("a run that is still going has no apply to press", () => {
+  const doc = fakeDoc();
+  const root = doc.createElement("div");
+  drawRun(doc, root, { ...run(), state: "running", changes: undefined }, { act: () => {} });
+  assert.ok(!doc.made.some((e) => e.tag === "button" && ["apply", "diff"].includes(e.dataset.cellAction)));
+});
