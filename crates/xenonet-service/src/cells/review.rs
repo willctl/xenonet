@@ -692,6 +692,13 @@ pub fn apply_with(run: &RunFiles, opts: Options, after: &dyn Fn(&Applied) -> Res
     let leave_held_out = opts.leave_held_out;
     let changes = changes_of(run)?;
     let root = project_dir(run)?;
+    // Two runs staged from one folder must not write into it at once: the run's own lock
+    // doesn't cover that. The lock sits on the folder's descriptor, which writes nothing there.
+    match root.try_lock() {
+        Ok(true) => {}
+        Ok(false) => return Err("another apply into this folder is running: wait for it to end".into()),
+        Err(e) => return Err(format!("your folder couldn't be locked for the apply ({e}), so nothing was changed")),
+    }
     let protected = protected_in(&run.project);
     let mut applied = Applied::default();
     let mut todo: Vec<&Change> = Vec::new();
@@ -1630,6 +1637,47 @@ mod tests {
         }
         let left: Vec<String> = std::fs::read_dir(f.project.join("src")).expect("dir").map(|e| e.expect("entry").file_name().to_string_lossy().into_owned()).collect();
         assert_eq!(left.len(), 40, "no temp file is left: {left:?}");
+    }
+
+    /// A second run staged from the same project state as `f`'s, with a result of its own.
+    fn second_run(f: &Fx, result: &[(&str, &str)]) -> RunFiles {
+        let id = "cell_0190d3e0-0000-7000-8000-00000000f002".to_owned();
+        let dir = f.runs.join(&id);
+        std::fs::create_dir_all(&dir).expect("run folder");
+        std::fs::copy(f.runs.join(&f.id).join("manifest.json"), dir.join("manifest.json")).expect("manifest");
+        let out = f.root.join("stage/cell-2/out");
+        put(&out, result);
+        let mut record: Value = serde_json::from_str(&read(&f.runs.join(&f.id).join("record.json"))).expect("record");
+        record["id"] = json!(id);
+        record["result"] = json!(out.to_string_lossy());
+        std::fs::write(dir.join("record.json"), record.to_string()).expect("record file");
+        open(&f.runs, &id).expect("the second run opens")
+    }
+
+    #[test]
+    fn two_runs_into_one_folder_are_not_applied_at_once() {
+        let _reset = Reset;
+        let f = fx("two-runs", &[("a.txt", "a"), ("b.txt", "b")], &[("a.txt", "A1"), ("b.txt", "b")]);
+        let second = second_run(&f, &[("a.txt", "A2"), ("b.txt", "B2")]);
+        // While the first is about to publish, the second tries: it is refused in words.
+        let refusal = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let (seen, other) = (refusal.clone(), second);
+        hooks::BEFORE_PUBLISH.with(|c| {
+            *c.borrow_mut() = Some(Box::new(move || {
+                *seen.borrow_mut() = Some(apply(&other, false));
+            }));
+        });
+        let first = apply(&run(&f), false).expect("the first applies");
+        assert!(first.done, "{first:?}");
+        let why = refusal.borrow_mut().take().expect("the second tried").expect_err("it is refused while the first runs");
+        assert!(why.contains("another apply into this folder is running"), "{why}");
+        // After the first, the second's own look refuses the file the first changed.
+        let second = open(&f.runs, "cell_0190d3e0-0000-7000-8000-00000000f002").expect("opens");
+        let a = apply(&second, false).expect("a verdict");
+        assert!(!a.done && a.refused.iter().any(|r| r.path == "a.txt" && r.why.contains("changed since")), "{a:?}");
+        assert_eq!((read(&f.project.join("a.txt")), read(&f.project.join("b.txt"))), ("A1".to_owned(), "b".to_owned()));
+        // And no lock is held after: a third run could go.
+        assert!(nofollow::Dir::open_root(&f.project).expect("root").try_lock().expect("lock"), "the folder's lock is free again");
     }
 
     #[test]

@@ -197,6 +197,18 @@ impl Dir {
         Ok(())
     }
 
+    /// Takes an exclusive `flock` on this folder without waiting, and keeps it
+    /// while this handle (or any copy of it) is open: false when another
+    /// handle on the folder holds it. It writes nothing into the folder.
+    pub fn try_lock(&self) -> std::io::Result<bool> {
+        // SAFETY: the descriptor is open for the call; a failure is read from errno.
+        match check(unsafe { libc::flock(self.raw(), libc::LOCK_EX | libc::LOCK_NB) }) {
+            Ok(_) => Ok(true),
+            Err(e) if e.raw_os_error() == Some(libc::EWOULDBLOCK) => Ok(false),
+            Err(e) => Err(e),
+        }
+    }
+
     /// This folder's device and inode.
     pub fn ident(&self) -> std::io::Result<Ident> {
         let meta = File::from(self.fd.try_clone()?).metadata()?;
