@@ -148,7 +148,7 @@ fn diff(flags: &Flags, args: &[String]) -> Done {
     if more > 0 {
         print(format!(
             "{more} more files are not listed here. A run that changed more than {} files is not applied: copy what you want from the result folder.",
-            xenonet_service::cells::review::FILES_MAX
+            xenonet_service::cells::FILES_MAX
         ));
     }
     // An apply writes exactly the listing printed above, which this digest names.
