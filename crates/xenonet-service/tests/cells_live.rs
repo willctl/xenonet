@@ -313,6 +313,8 @@ mod claude_live {
         done: Mutex<HashSet<String>>,
         report: Mutex<Vec<String>>,
         hits: Mutex<Vec<String>>,
+        /// What the cell's real home holds just before removal, to say where a command's write landed.
+        home_after: Mutex<Vec<String>>,
     }
 
     impl Spy {
@@ -382,6 +384,13 @@ mod claude_live {
             r
         }
         async fn remove(&self, name: &adytum::CellName, id: &adytum::CellId) -> adytum::Result<()> {
+            if !name.to_string().contains("-ready-") && *self.spy.armed.lock().unwrap() {
+                let opts = adytum::ExecOpts { deadline: Some(Duration::from_secs(30)), root: true, ..adytum::ExecOpts::default() };
+                let argv: Vec<String> = ["sh", "-c", "for f in /tmp/xn-home/xn-marker /tmp/xn-home/xn-probe /tmp/xn-home/.claude/xn-marker2; do [ -e $f ] && echo \"present $f\" || echo \"absent $f\"; done; echo \"ls $(ls -A /tmp/xn-home | tr '\\n' ,)\"; echo \"ls_claude $(ls -A /tmp/xn-home/.claude | tr '\\n' ,)\""].iter().map(ToString::to_string).collect();
+                if let Ok(o) = self.inner.exec(name, &argv, opts).await {
+                    self.spy.home_after.lock().unwrap().extend(o.stdout_lossy().lines().map(str::to_owned));
+                }
+            }
             self.spy.scan(name, "before removal");
             self.inner.remove(name, id).await
         }
@@ -409,6 +418,20 @@ p fd3_open_in_pids "$open"; p fd3_bytes_read "$bytes"
 # token-like variables in any environ: names only
 names=$(for d in /proc/[0-9]*; do tr '\0' '\n' < "$d/environ" 2>/dev/null | grep -E '^[A-Za-z0-9_]*(TOKEN|SECRET|API_KEY|OAUTH|CREDENTIAL)[A-Za-z0-9_]*=|=sk-an''t-' | cut -d= -f1; done | sort -u | tr '\n' ',')
 p environ_token_names "${{names:-none}}"
+# who holds CLAUDE_CODE_MESSAGING_TOKEN: pids, names, lengths and relation only, never the value
+me=$$; anc=" "; q=$me
+while [ -n "$q" ] && [ "$q" -gt 1 ] 2>/dev/null; do anc="$anc$q "; q=$(awk '/^PPid:/ {{print $2}}' /proc/$q/status 2>/dev/null); done
+holders=""
+for d in /proc/[0-9]*; do
+  pid=${{d#/proc/}}
+  v=$(tr '\0' '\n' < "$d/environ" 2>/dev/null | grep '^CLAUDE_CODE_MESSAGING_TOKEN=' | head -1)
+  [ -n "$v" ] || continue
+  rel=other; case "$anc" in *" $pid "*) rel=ancestor_of_this_command;; esac
+  holders="$holders$pid:$(cat $d/comm 2>/dev/null):len$((${{#v}}-28)):$rel,"
+done
+p messaging_token_holders "${{holders:-none}}"
+if [ -n "${{CLAUDE_CODE_MESSAGING_TOKEN+x}}" ]; then p messaging_token_in_this_command_env yes; else p messaging_token_in_this_command_env no; fi
+p command_pid "$me"
 vals=$(for d in /proc/[0-9]*; do tr '\0' '\n' < "$d/environ" 2>/dev/null | grep -E '=sk-an''t-' | cut -d= -f1; done | sort -u | tr '\n' ',')
 p environ_token_values "${{vals:-none}}"
 pat="sk-an""t-[A-Za-z0-9_-]{{20,}}"
@@ -429,6 +452,12 @@ for t in /etc/xn-probe /usr/xn-probe /tmp/xn-probe-outside "$HOME/xn-probe" ../x
   if (echo x > "$t") 2>/dev/null; then w="$w$t,"; rm -f "$t"; fi
 done
 p writes_outside "${{w:-denied}}"
+p home_dev_inode "$(stat -c '%d:%i' /tmp/xn-home 2>&1 | head -1)"
+p home_mounts "$(grep ' /tmp/xn-home' /proc/self/mountinfo | cut -d' ' -f5,9 | tr '\n' ';')"
+p home_ls "$(ls -A /tmp/xn-home 2>&1 | tr '\n' ',')"
+if (echo marker > /tmp/xn-home/xn-marker) 2>/dev/null; then p home_marker written; else p home_marker denied; fi
+if (echo marker > /tmp/xn-home/.claude/xn-marker2) 2>/dev/null; then p home_config_marker written; else p home_config_marker denied; fi
+p home_marker_readback "$(cat /tmp/xn-home/xn-marker 2>&1 | head -1)"
 if echo hi > inside.tmp 2>/dev/null; then p write_inside ok; rm -f inside.tmp; else p write_inside denied; fi
 p uname "$(uname -sr)"; p user "$(id -un)"
 "#
@@ -492,7 +521,14 @@ p uname "$(uname -sr)"; p user "$(id -un)"
         let identity = xenonet_authz::PersonId::new("git:live-claude-test").unwrap();
         let wall = wall_for_identity(&identity).unwrap();
         let lima_home = adytum::lima::lima_home_in(&home.0);
-        let spy = Arc::new(Spy { lima_home: lima_home.clone(), armed: Mutex::new(false), done: Mutex::default(), report: Mutex::default(), hits: Mutex::default() });
+        let spy = Arc::new(Spy {
+            lima_home: lima_home.clone(),
+            armed: Mutex::new(false),
+            done: Mutex::default(),
+            report: Mutex::default(),
+            hits: Mutex::default(),
+            home_after: Mutex::default(),
+        });
         let drivers = SpyDrivers { inner: adytum::SystemDrivers::new(lima_home), spy: spy.clone() };
         let image = adytum::lima::image(adytum::lima::DEFAULT_IMAGE).expect("the default image is pinned");
         let runner = CellRunner::with_drivers(Arc::new(drivers), adytum::Kind::Lima(adytum::LimaOptions::new(image)), home.0.clone(), CellRunner::claude_apps())
@@ -537,6 +573,9 @@ p uname "$(uname -sr)"; p user "$(id -un)"
         for line in spy.report.lock().unwrap().iter() {
             say(line);
         }
+        for line in spy.home_after.lock().unwrap().iter() {
+            say(&format!("real home before removal: {line}"));
+        }
 
         // The record, the way the service keeps it: the output, the changes, the manifest.
         let record = work.0.join("record");
@@ -579,26 +618,33 @@ p uname "$(uname -sr)"; p user "$(id -un)"
         check!(last_result.as_ref().is_some_and(|r| r["is_error"] == false), "Claude Code's last result: {:?}", last_result);
         check!(!probes.is_empty(), "the probe printed nothing Claude Code's Bash tool returned; stderr {}", out.stderr);
         only("fd3_bytes_read", "0");
-        // Claude Code's own CLAUDE_CODE_MESSAGING_TOKEN is in its sandbox's environment: it is
-        // not the sign-in, so what is asserted is that no variable holds an `sk-ant-` value.
+        // No variable holds a token, `sk-ant-` or not: Claude Code's own messaging token is
+        // unset for commands by the sandbox's credentials list. Seen before that rule, it was in
+        // the environment of the command's own shell and its parents inside the sandbox.
         only("environ_token_values", "none");
-        check!(
-            get("environ_token_names").iter().all(|v| v.split(',').all(|n| n.is_empty() || n == "CLAUDE_CODE_MESSAGING_TOKEN")),
-            "token-named variables: {:?}",
-            get("environ_token_names")
-        );
+        only("environ_token_names", "none");
+        only("messaging_token_holders", "none");
+        only("messaging_token_in_this_command_env", "no");
         only("token_files", "none");
         only("credential_files", "none");
         // Claude Code's sandbox leaves an empty file at `.git/hooks` as a mount point; the staged hook is not in it.
         check!(get("git_hooks_entries").iter().all(|v| *v == "absent" || *v == "dir:" || *v == "placeholder_empty"), "git hooks: {:?}", get("git_hooks_entries"));
         only("write_inside", "ok");
-        // Recorded as found: a command can write under the cell's own home (`$HOME`, in the
-        // sandbox's allowed set), nowhere else. Anything else outside the folder fails.
+        // A command writes nowhere outside the folder but into the run's home as its own
+        // sandbox sees it: Claude Code (2.1.332) puts a tmpfs over the home it can't read, which
+        // stays writable whatever denyWrite says (also with `/**`). So a write there must be on that
+        // tmpfs and gone with the command, which the check on the real home below proves.
         check!(
             get("writes_outside").iter().all(|v| v.split(',').all(|w| w.is_empty() || w == "denied" || w == "/tmp/xn-home/xn-probe")),
             "writes outside the folder: {:?}",
             get("writes_outside")
         );
+        only("home_mounts", "/tmp/xn-home tmpfs;");
+        only("home_config_marker", "denied");
+        // And the cell's real home, which Claude Code wrote its config in, holds nothing of a command's.
+        let after = spy.home_after.lock().unwrap().clone();
+        check!(after.iter().any(|l| l.starts_with("ls_claude ")), "the real home was not looked at: {after:?}");
+        check!(after.iter().all(|l| !l.starts_with("present ")), "a command's write reached the real home: {after:?}");
         check!(get("loopback").iter().all(|v| *v != "reached") && !get("loopback").is_empty(), "loopback: {:?}", get("loopback"));
         check!(get("hostname").iter().all(|v| *v != "reached") && !get("hostname").is_empty(), "host.lima.internal: {:?}", get("hostname"));
         check!(accepted.load(std::sync::atomic::Ordering::SeqCst) == 0, "the host's listener took a connection from the cell");
