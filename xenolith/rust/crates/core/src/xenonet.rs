@@ -214,6 +214,10 @@ impl Ground for One<'_> {
     fn own_machine(&self) -> &MachineId {
         self.cert.machine()
     }
+    /// Never a network's: Xenolith's grants are decided at its own door.
+    fn sees(&self, _: &NetworkId, _: Option<&xenonet_authz::ProjectId>) -> bool {
+        false
+    }
     fn role(&self, _: &NetworkId, _: &MachineId) -> Option<Role> {
         None
     }
