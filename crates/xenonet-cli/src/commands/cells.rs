@@ -53,6 +53,23 @@ fn plain(text: &str) -> String {
     out
 }
 
+/// A diff's text with the spaces at the end of each line written `\x20`, so trailing whitespace
+/// shows on a terminal as the change it is. The first character of a line is the diff's own
+/// marker (or a context line's space) and stays. The service writes a backslash of the file
+/// doubled, so a file's own `\x20` arrives as `\\x20` and never reads as one of these.
+fn mark_trailing(text: &str) -> String {
+    text.split('\n')
+        .map(|line| {
+            let mut chars = line.chars();
+            let first = chars.next().map_or(String::new(), String::from);
+            let rest = chars.as_str();
+            let body = rest.trim_end_matches(' ');
+            format!("{first}{body}{}", "\\x20".repeat(rest.len() - body.len()))
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// The fewest characters of an id that name a run when it isn't typed whole.
 const MIN_TYPED: usize = 6;
 
@@ -124,7 +141,7 @@ fn diff(flags: &Flags, args: &[String]) -> Done {
     for f in &files {
         let note = if on(f, "hidden") { " (its change isn't shown here: --with-hidden is needed to apply it)" } else { "" };
         print(c::bold(format!("{} {}{note}", t(f, "kind"), plain(&t(f, "path")))));
-        let text = plain(&t(f, "text"));
+        let text = mark_trailing(&plain(&t(f, "text")));
         write(&format!("{}{}", text, if text.ends_with('\n') { "" } else { "\n" }));
     }
     let more = v["more"].as_u64().unwrap_or(0);
@@ -143,9 +160,9 @@ fn diff(flags: &Flags, args: &[String]) -> Done {
     Ok(0)
 }
 
-/// The fewest hex characters of a diff's digest an apply takes, and how many the diff prints.
+/// The fewest hex characters of a diff's digest an apply takes, and how many the diff prints (the service takes 16 or more).
 const MIN_SEEN: usize = 16;
-const SHOWN_DIGEST: usize = 16;
+const SHOWN_DIGEST: usize = 32;
 
 /// The digest `--seen` gives: an apply is bound to a diff the person looked at.
 fn seen_flag(flags: &Flags, id: &str) -> Result<String, Fail> {
@@ -295,7 +312,7 @@ pub fn run(args: &[String], flags: &Flags) -> Done {
 
 #[cfg(test)]
 mod tests {
-    use super::{bound_hidden, pick, plain, seen_flag};
+    use super::{bound_hidden, mark_trailing, pick, plain, seen_flag};
     use crate::args::parse;
     use serde_json::json;
 
@@ -358,5 +375,28 @@ mod tests {
         // The service already rendered its text one-to-one (a backslash is `\\`): it is not changed again.
         let rendered = "+\"\\xff\" and \\\\xff and \\r and \\u{202e}\n";
         assert_eq!(plain(rendered), rendered);
+    }
+
+    #[test]
+    fn the_diff_prints_32_hex_of_its_digest_and_the_service_still_takes_16() {
+        assert_eq!(super::SHOWN_DIGEST, 32);
+        assert_eq!(super::MIN_SEEN, 16);
+        let argv = |a: &[&str]| a.iter().map(ToString::to_string).collect::<Vec<_>>();
+        let id = "cell_0190d3e0-0000-7000-8000-00000000f001";
+        let short = parse(&argv(&["cells", "apply", id, "--seen", &DIGEST[..16]]));
+        assert_eq!(seen_flag(&short.flags, id).ok().as_deref(), Some(&DIGEST[..16]));
+    }
+
+    #[test]
+    fn trailing_spaces_of_a_diff_line_are_written_as_x20_and_the_rest_is_left_alone() {
+        let diff = "@@ -1 +1 @@ \n+a  \n+b\n \n   \n+c \t\n-  \n+d e\n+";
+        let shown = mark_trailing(diff);
+        assert_eq!(shown, "@@ -1 +1 @@\\x20\n+a\\x20\\x20\n+b\n \n \\x20\\x20\n+c \t\n-\\x20\\x20\n+d e\n+");
+        // `\x20` is not an escape the service writes for a character of the file: a backslash it
+        // writes doubled, so a file's own `\x20` arrives as `\\x20` and the two stay apart.
+        let own = "+\\\\x20";
+        assert_eq!(mark_trailing(own), own);
+        // Undone, it is the text it came from.
+        assert_eq!(shown.replace("\\x20", " "), diff);
     }
 }
