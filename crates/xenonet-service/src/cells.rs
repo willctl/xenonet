@@ -264,17 +264,7 @@ pub fn remove_result_under(stage_root: &Path, result: &Path) -> Result<(), Confi
     std::fs::remove_dir_all(run_dir).map_err(|e| ConfineError::Host(e.to_string()))
 }
 
-/// A character that has no place in a name or a line shown to the person:
-/// a control character, or an invisible one that reorders or hides text
-/// (Unicode's format characters: bidi controls such as U+202E and
-/// U+2066 to U+2069, zero-width ones such as U+200B to U+200F, the byte
-/// order mark, soft hyphen and the tag characters).
-pub fn unsafe_char(c: char) -> bool {
-    c.is_control()
-        || matches!(c as u32,
-            0x00AD | 0x0600..=0x0605 | 0x061C | 0x06DD | 0x070F | 0x08E2 | 0x180E | 0x200B..=0x200F | 0x202A..=0x202E | 0x2060..=0x2064 | 0x2066..=0x206F
-            | 0xFEFF | 0xFFF9..=0xFFFB | 0x110BD | 0x110CD | 0x13430..=0x1343F | 0x1BCA0..=0x1BCA3 | 0x1D173..=0x1D17A | 0xE0001 | 0xE0020..=0xE007F)
-}
+pub use xenonet_text::shown::unsafe_char;
 
 /// Removes the cell when it goes out of scope with the cell still there:
 /// an early `?`, a panic. The normal end calls [`Guard::remove`] and the
