@@ -25,8 +25,11 @@ fn cut(text: &str, chars: usize) -> String {
     text.chars().take(chars).collect()
 }
 
+/// File names, shown as the diff and the apply show them: control and
+/// invisible formatting characters as `\x1b` or `\u{202e}`, so the node
+/// lists the name apply sees and not another that looks like it.
 fn names(v: &Value) -> Vec<String> {
-    v.as_array().into_iter().flatten().filter_map(Value::as_str).take(MAX_NAMES).map(|n| cut(n, 300)).collect()
+    v.as_array().into_iter().flatten().filter_map(Value::as_str).take(MAX_NAMES).map(|n| xenonet_text::shown::escape(&cut(n, 300), false)).collect()
 }
 
 /// One record as a session, or None for a record that isn't a run's.
@@ -104,6 +107,19 @@ mod tests {
         assert_eq!((s["cell"]["last"].as_str(), s["cell"]["denied"].clone(), s["cell"]["applied"].clone()), (Some("Done."), json!(["Bash"]), json!(false)));
         // Not a run's record.
         assert!(session_of(&json!({ "id": "other:x" })).is_none());
+    }
+
+    #[test]
+    fn file_names_are_shown_escaped_as_the_diff_and_apply_show_them() {
+        let r = json!({
+            "id": "cell_a", "app": "some-app", "state": "finished", "prompt": "go", "at": 1.0,
+            "changes": { "added": ["report\u{202e}txt.md", "esc\u{1b}[31m.txt", "a\u{200b}b", "plain é.txt"], "changed": ["new\nline.txt"], "removed": ["tab\tname"] },
+        });
+        let s = session_of(&r).expect("a session");
+        assert_eq!(
+            s["cell"]["changes"],
+            json!({ "added": ["report\\u{202e}txt.md", "esc\\x1b[31m.txt", "a\\u{200b}b", "plain é.txt"], "changed": ["new\\nline.txt"], "removed": ["tab\\tname"] })
+        );
     }
 
     #[test]

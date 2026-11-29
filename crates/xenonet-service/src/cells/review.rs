@@ -119,24 +119,7 @@ pub fn escape(text: &str) -> String {
 }
 
 fn escaped(text: &str, keep_tab: bool) -> String {
-    use std::fmt::Write as _;
-    let mut out = String::with_capacity(text.len());
-    for c in text.chars() {
-        match c {
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' if keep_tab => out.push('\t'),
-            '\t' => out.push_str("\\t"),
-            c if (c as u32) < 0x80 && c.is_control() => {
-                let _ = write!(out, "\\x{:02x}", c as u32);
-            }
-            c if super::unsafe_char(c) => {
-                let _ = write!(out, "\\u{{{:x}}}", c as u32);
-            }
-            c => out.push(c),
-        }
-    }
-    out
+    xenonet_text::shown::escape(text, keep_tab)
 }
 
 /// One file of the change, before it is shown or written.
