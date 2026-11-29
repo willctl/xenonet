@@ -96,7 +96,11 @@ struct Walk<'a> {
 
 impl Walk<'_> {
     fn shown(&self, p: &Path) -> String {
-        p.strip_prefix(self.dir).unwrap_or(p).to_string_lossy().into_owned()
+        // A path inside the project reads the same on every platform, with `/`.
+        match p.strip_prefix(self.dir) {
+            Ok(rel) => rel.components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/"),
+            Err(_) => p.to_string_lossy().into_owned(),
+        }
     }
 
     fn words(&self, p: &Path) -> String {
