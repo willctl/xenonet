@@ -45,8 +45,9 @@ pub struct FileDiff {
     pub kind: Kind,
     pub binary: bool,
     pub bytes: u64,
-    /// A text file whose change the diff can't show: it is binary or too
-    /// large now (or past the diff's cap), so its text isn't there to read.
+    /// The diff doesn't hold this file's whole change as text. A file is shown
+    /// only when the diff has a real unified diff of it, an added text file
+    /// whole, or it is a removed file; every other case is hidden, whatever the reason.
     pub hidden: bool,
     /// A unified diff for a text file, whole for an added or removed one;
     /// "binary, N bytes" for any other. Escaped, never raw.
@@ -436,9 +437,10 @@ pub fn diff_listing(run: &RunFiles) -> Result<(Vec<FileDiff>, usize), String> {
 fn diff_capped(run: &RunFiles, cap: usize) -> Result<Vec<FileDiff>, String> {
     let changes = changes_of(run)?;
     // The old text comes from the person's folder, and only while it is still
-    // what was staged: the manifest holds hashes, not text.
-    let root = project_dir(run).ok();
-    diff_changes(&changes, root.as_ref(), cap)
+    // what was staged: the manifest holds hashes, not text. A change that can't be
+    // compared with it isn't shown at all.
+    let root = project_dir(run)?;
+    diff_changes(&changes, Some(&root), cap)
 }
 
 /// The diff of `changes`, the one the person sees and the one apply judges
@@ -493,9 +495,9 @@ fn mode_note(c: &Change, host: Option<u32>) -> String {
     }
 }
 
-/// Text with a NUL in its first 8 KiB is binary.
+/// Text with a NUL anywhere is binary: source with a NUL in a comment still runs.
 fn is_binary(b: &[u8]) -> bool {
-    b.iter().take(8 * 1024).any(|x| *x == 0)
+    b.contains(&0)
 }
 
 /// Bytes as text to show: what is not UTF-8 is written `\xNN`, so no byte is
@@ -564,14 +566,9 @@ fn file_diff(c: &Change, root: Option<&nofollow::Dir>) -> Result<FileDiff, Strin
     let shown_bytes = file.bytes.max(c.was.as_ref().map_or(0, |w| w.size));
     let too_big = shown_bytes > SHOW_MAX;
     let new_binary = new.as_deref().is_some_and(is_binary);
-    // A change whose new text the diff can't show is hidden: a text file that is binary or too
-    // large now, a binary file that is text now, and an added text file too large to show.
-    file.hidden = match (c.kind, old.as_ref().ok().map(|(o, _)| is_binary(o))) {
-        (Kind::Changed, Some(true)) => !new_binary,
-        (Kind::Changed, Some(false)) => new_binary || too_big,
-        (Kind::Added, _) => too_big && !new_binary,
-        _ => false,
-    };
+    // `shown` is set in one place each: where a real diff is made, and for a removed file,
+    // whose name is its change. Whatever else happens to a file leaves it hidden.
+    let mut shown = c.kind == Kind::Removed;
     file.text = match (&old, &new) {
         _ if too_big => {
             file.bytes = shown_bytes;
@@ -582,8 +579,15 @@ fn file_diff(c: &Change, root: Option<&nofollow::Dir>) -> Result<FileDiff, Strin
             file.binary = true;
             format!("binary, {} bytes", file.bytes)
         }
-        (Ok((o, _)), n) => unified(&path, c.kind, &lossy_escaped(o), &lossy_escaped(n.as_deref().unwrap_or_default())),
+        (Ok((o, _)), n) => match unified(&path, c.kind, &lossy_escaped(o), &lossy_escaped(n.as_deref().unwrap_or_default())) {
+            Some(text) => {
+                shown = true;
+                text
+            }
+            None => "too many changes to show here".to_owned(),
+        },
     };
+    file.hidden = !shown;
     let mode_note = mode_note(c, old.as_ref().ok().and_then(|(_, m)| *m));
     file.text = format!("{mode_note}{}", file.text);
     Ok(file)
@@ -608,7 +612,7 @@ mod hooks {
 const SHOW_MAX: u64 = 512 * 1024;
 
 /// A unified diff of `old` to `new`, three lines of context, every line escaped.
-fn unified(path: &str, kind: Kind, old: &str, new: &str) -> String {
+fn unified(path: &str, kind: Kind, old: &str, new: &str) -> Option<String> {
     use std::fmt::Write as _;
     let a: Vec<&str> = old.split_inclusive('\n').collect();
     let b: Vec<&str> = new.split_inclusive('\n').collect();
@@ -617,7 +621,7 @@ fn unified(path: &str, kind: Kind, old: &str, new: &str) -> String {
     let tail = a[head..].iter().rev().zip(b[head..].iter().rev()).take_while(|(x, y)| x == y).count();
     let (ma, mb) = (&a[head..a.len() - tail], &b[head..b.len() - tail]);
     if ma.len().saturating_mul(mb.len()) > 4_000_000 {
-        return format!("too many changes to show here ({} lines against {})", a.len(), b.len());
+        return None;
     }
     // Longest common subsequence of the middle, as a table of suffix lengths.
     let w = mb.len() + 1;
@@ -684,7 +688,7 @@ fn unified(path: &str, kind: Kind, old: &str, new: &str) -> String {
             }
         }
     }
-    out
+    Some(out)
 }
 
 /// A run's journal: written before an apply puts its first file in place and
@@ -1713,7 +1717,7 @@ mod tests {
         );
         let d = diff(&run(&f)).expect("a diff");
         let hidden: Vec<&str> = d.iter().filter(|x| x.hidden).map(|x| x.path.as_str()).collect();
-        assert_eq!(hidden, ["a.txt", "b.txt"], "{d:?}");
+        assert_eq!(hidden, ["a.txt", "b.txt", "d.bin", "new.bin"], "a text file that is binary or too large now, and any binary added or changed: {d:?}");
     }
 
     #[test]
@@ -1803,10 +1807,42 @@ mod tests {
         );
         let d = diff(&run(&f)).expect("a diff");
         let hidden: Vec<&str> = d.iter().filter(|x| x.hidden).map(|x| x.path.as_str()).collect();
-        assert_eq!(hidden, ["added-big.txt", "data.bin"], "binary to text and a large added text file; not binary to binary or a large added binary: {d:?}");
+        assert_eq!(hidden, ["added-big.txt", "added.bin", "b2.bin", "data.bin"], "binary to text, binary to binary, and a large added file of either kind: {d:?}");
         let a = apply(&run(&f), false).expect("a verdict");
-        assert!(!a.done && a.hidden == ["added-big.txt", "data.bin"], "{a:?}");
+        assert!(!a.done && a.hidden == ["added-big.txt", "added.bin", "b2.bin", "data.bin"], "{a:?}");
         assert!(!f.project.join("added-big.txt").exists());
+    }
+
+    #[test]
+    fn a_file_is_shown_only_when_the_diff_holds_its_whole_change_as_text() {
+        // A rewrite of 3000 lines with the first and last changed is "too many changes to show".
+        let old: String = (0..3000).map(|i| format!("line {i}\n")).collect();
+        let new: String = (0..3000).map(|i| if i == 0 || i == 2999 { format!("evil {i}\n") } else { format!("line {i}\n") }).collect();
+        // A NUL far past the first 8 KiB, in a comment: the source still runs.
+        let padding = "// pad\n".repeat(2000);
+        let build = format!("{padding}fn main() {{}} // \0 comment\n").into_bytes();
+        let f = fx_bytes(
+            "shown-by-construction",
+            &bytes_of(&[("rewrite.txt", old.into_bytes()), ("kept.txt", b"k\n".to_vec()), ("gone.bin", b"\x00old".to_vec())]),
+            &bytes_of(&[("rewrite.txt", new.into_bytes()), ("kept.txt", b"k2\n".to_vec()), ("build.rs", build)]),
+        );
+        let d = diff(&run(&f)).expect("a diff");
+        let of = |p: &str| d.iter().find(|x| x.path == p).unwrap_or_else(|| panic!("{p} not in {d:?}"));
+        assert!(of("rewrite.txt").hidden && of("rewrite.txt").text.contains("too many changes"), "{}", of("rewrite.txt").text);
+        assert!(of("build.rs").hidden, "a NUL anywhere makes it binary, hidden: {}", of("build.rs").text);
+        assert!(!of("kept.txt").hidden && of("kept.txt").text.contains("+k2"), "a real diff is shown");
+        assert!(!of("gone.bin").hidden, "a removed file's name is its change");
+    }
+
+    #[test]
+    fn a_diff_fails_outright_when_the_project_folder_is_not_the_staged_one() {
+        let f = fx("moved", &[("a.txt", "a\n")], &[("a.txt", "A\n")]);
+        let opened = run(&f);
+        let aside = f.root.join("work/moved-aside");
+        std::fs::rename(&f.project, &aside).expect("move it");
+        std::fs::create_dir_all(&f.project).expect("another folder in its place");
+        let why = diff(&opened).expect_err("a diff of a change that can't be compared with the host is not made");
+        assert!(why.contains("not the folder this run was staged from"), "{why}");
     }
 
     #[test]
