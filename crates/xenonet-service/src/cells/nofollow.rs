@@ -1,38 +1,214 @@
-//! Walking a folder one name at a time without following a link (the apply's
-//! way to a destination). Not built yet.
+//! Walking a folder one name at a time without following a link: the way
+//! the apply reaches a destination in the person's project folder.
+//!
+//! Each step opens one name relative to the folder before it (`openat`)
+//! with `O_NOFOLLOW`, so a link anywhere on the way is an error, not a
+//! detour, and a name swapped for a link between the check and the write
+//! cannot lead out of the folder. A folder on the way whose device and inode
+//! are a protected one's is refused whatever it is called, which covers the
+//! letter case and Unicode forms a case-insensitive volume folds together.
+//!
+//! One name per step is as strict as `openat2` with `RESOLVE_BENEATH |
+//! RESOLVE_NO_SYMLINKS`, and the same code runs on macOS and Linux.
 
+#![expect(
+    unsafe_code,
+    reason = "openat, mkdirat, fstatat, renameat and unlinkat have no std form that takes a folder's descriptor; each call passes a NUL-free C string and checks its result"
+)]
+
+use std::ffi::CString;
+use std::fs::File;
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::Path;
 
 /// A folder's device and inode.
 pub type Ident = (u64, u64);
 
-#[derive(Debug)]
-pub struct WalkError(pub String);
+/// Why a path could not be walked, in words for the person.
+#[derive(Debug, PartialEq, Eq)]
+pub struct WalkError {
+    pub why: String,
+    /// A folder on the way is not there (when none was to be made).
+    pub missing: bool,
+}
 
 impl std::fmt::Display for WalkError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
+        f.write_str(&self.why)
     }
+}
+
+impl WalkError {
+    fn said(why: String) -> Self {
+        Self { why, missing: false }
+    }
+}
+
+/// What a name is, without following it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Is {
+    File,
+    Folder,
+    Link,
+    Other,
+}
+
+/// What `stat` found of a name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stat {
+    pub is: Is,
+    pub ident: Ident,
 }
 
 /// An open folder.
 #[derive(Debug)]
-pub struct Dir;
+pub struct Dir {
+    fd: OwnedFd,
+}
+
+/// One name: not empty, not `.` or `..`, and no `/` or NUL.
+fn one_name(name: &str) -> std::io::Result<CString> {
+    if name.is_empty() || name == "." || name == ".." || name.contains('/') {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, format!("{name:?} is not one name")));
+    }
+    CString::new(name).map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "a name has a NUL"))
+}
+
+fn check(code: libc::c_int) -> std::io::Result<libc::c_int> {
+    if code < 0 {
+        Err(std::io::Error::last_os_error())
+    } else {
+        Ok(code)
+    }
+}
 
 impl Dir {
-    pub fn open_root(_path: &Path) -> std::io::Result<Dir> {
-        Err(std::io::Error::other("not built yet"))
+    /// The folder at `path`, not itself a link (the folders above it are
+    /// the path's own: the caller passes the canonical one).
+    pub fn open_root(path: &Path) -> std::io::Result<Dir> {
+        let file = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC).open(path)?;
+        Ok(Dir { fd: OwnedFd::from(file) })
     }
 
-    pub fn sub(&self, _name: &str) -> std::io::Result<Dir> {
-        Err(std::io::Error::other("not built yet"))
+    fn raw(&self) -> RawFd {
+        self.fd.as_raw_fd()
     }
 
+    fn open_at(&self, name: &str, flags: libc::c_int, mode: libc::mode_t) -> std::io::Result<OwnedFd> {
+        let c = one_name(name)?;
+        // SAFETY: `c` is a NUL-terminated string that lives through the call, the
+        // descriptor is open, and a negative result is turned into the error.
+        let fd = check(unsafe { libc::openat(self.raw(), c.as_ptr(), flags | libc::O_CLOEXEC, libc::c_uint::from(mode)) })?;
+        // SAFETY: openat returned this descriptor and nothing else owns it.
+        Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+    }
+
+    /// The folder `name` in this one, never a link.
+    pub fn sub(&self, name: &str) -> std::io::Result<Dir> {
+        self.open_at(name, libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW, 0).map(|fd| Dir { fd })
+    }
+
+    /// The folder `name` in this one, made (0755) when it isn't there.
+    pub fn make_sub(&self, name: &str) -> std::io::Result<Dir> {
+        match self.sub(name) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                let c = one_name(name)?;
+                // SAFETY: as in `open_at`.
+                match check(unsafe { libc::mkdirat(self.raw(), c.as_ptr(), 0o755) }) {
+                    Ok(_) => {}
+                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                    Err(e) => return Err(e),
+                }
+                self.sub(name)
+            }
+            other => other,
+        }
+    }
+
+    /// This folder's device and inode.
     pub fn ident(&self) -> std::io::Result<Ident> {
-        Err(std::io::Error::other("not built yet"))
+        let meta = File::from(self.fd.try_clone()?).metadata()?;
+        Ok((meta.dev(), meta.ino()))
     }
 
-    pub fn walk(&self, _names: &[&str], _protected: &[Ident], _make: bool) -> Result<Dir, WalkError> {
-        Err(WalkError("not built yet".into()))
+    /// What `name` is in this folder, or None when there is no such name;
+    /// a link is reported as a link, not followed.
+    pub fn stat(&self, name: &str) -> std::io::Result<Option<Stat>> {
+        let c = one_name(name)?;
+        // SAFETY: a zeroed `stat` is a valid buffer for fstatat to fill.
+        let mut st: libc::stat = unsafe { std::mem::zeroed() };
+        // SAFETY: as in `open_at`, and `st` is a live buffer of the right type.
+        match check(unsafe { libc::fstatat(self.raw(), c.as_ptr(), &raw mut st, libc::AT_SYMLINK_NOFOLLOW) }) {
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e),
+        }
+        let is = match st.st_mode & libc::S_IFMT {
+            libc::S_IFREG => Is::File,
+            libc::S_IFDIR => Is::Folder,
+            libc::S_IFLNK => Is::Link,
+            _ => Is::Other,
+        };
+        Ok(Some(Stat { is, ident: (u64::try_from(st.st_dev).unwrap_or(0), st.st_ino) }))
+    }
+
+    /// The plain file `name`, opened to read, never a link or a special file.
+    pub fn open_file(&self, name: &str) -> std::io::Result<File> {
+        // Non-blocking, so a pipe someone left under the name doesn't hang the open.
+        let file = File::from(self.open_at(name, libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK, 0)?);
+        if file.metadata()?.is_file() {
+            Ok(file)
+        } else {
+            Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, format!("{name:?} is not a plain file")))
+        }
+    }
+
+    /// A new file `name` to write, which must not exist (`mode` as asked,
+    /// before the umask).
+    pub fn create_new(&self, name: &str, mode: u32) -> std::io::Result<File> {
+        self.open_at(name, libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW, mode as libc::mode_t).map(File::from)
+    }
+
+    /// Renames `from` to `to`, both in this folder, replacing a plain file.
+    pub fn rename(&self, from: &str, to: &str) -> std::io::Result<()> {
+        let (a, b) = (one_name(from)?, one_name(to)?);
+        // SAFETY: as in `open_at`, for both names.
+        check(unsafe { libc::renameat(self.raw(), a.as_ptr(), self.raw(), b.as_ptr()) }).map(|_| ())
+    }
+
+    /// Removes the file `name` (not a folder; a link is removed, not followed).
+    pub fn unlink(&self, name: &str) -> std::io::Result<()> {
+        let c = one_name(name)?;
+        // SAFETY: as in `open_at`.
+        check(unsafe { libc::unlinkat(self.raw(), c.as_ptr(), 0) }).map(|_| ())
+    }
+
+    /// Goes down `names` from this folder one at a time without following a
+    /// link, and returns the folder it ends in (this one, for no names).
+    /// A folder on the way whose device and inode are in `protected` is
+    /// refused. With `make`, a folder that isn't there is made.
+    pub fn walk(&self, names: &[&str], protected: &[Ident], make: bool) -> Result<Dir, WalkError> {
+        let mut here = Dir { fd: self.fd.try_clone().map_err(|e| WalkError::said(e.to_string()))? };
+        let mut path = String::new();
+        for name in names {
+            if !path.is_empty() {
+                path.push('/');
+            }
+            path.push_str(name);
+            let next = if make { here.make_sub(name) } else { here.sub(name) };
+            here = next.map_err(|e| match e.kind() {
+                std::io::ErrorKind::NotFound => WalkError { why: format!("{path} is not a folder in your project"), missing: true },
+                _ if matches!(e.raw_os_error(), Some(libc::ELOOP | libc::ENOTDIR)) => {
+                    WalkError::said(format!("{path} is a link or not a folder in your project, and a link is never followed"))
+                }
+                _ => WalkError::said(format!("{path} could not be opened: {e}")),
+            })?;
+            let id = here.ident().map_err(|e| WalkError::said(format!("{path} could not be read: {e}")))?;
+            if protected.contains(&id) {
+                return Err(WalkError::said(format!("{path} is a protected folder of your project (the same folder as one of its config folders, whatever its name)")));
+            }
+        }
+        Ok(here)
     }
 }

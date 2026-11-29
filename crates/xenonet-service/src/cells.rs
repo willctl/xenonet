@@ -27,8 +27,10 @@
 //!   The caller looks at it and then calls [`CellRunner::discard_result`].
 
 pub mod claude;
+#[cfg(unix)]
 pub mod nofollow;
 pub mod prepare;
+#[cfg(unix)]
 pub mod review;
 pub mod token;
 pub mod wrapper;

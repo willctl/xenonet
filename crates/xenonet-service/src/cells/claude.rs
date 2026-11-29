@@ -39,7 +39,7 @@ pub struct Changes {
 }
 
 /// Every plain file under `dir` as (path with `/`, size, SHA-256), sorted.
-fn files_of(dir: &Path) -> std::io::Result<Vec<Entry>> {
+pub(super) fn files_of(dir: &Path) -> std::io::Result<Vec<Entry>> {
     fn walk(dir: &Path, rel: &str, out: &mut Vec<Entry>) -> std::io::Result<()> {
         for entry in std::fs::read_dir(dir)? {
             let entry = entry?;
