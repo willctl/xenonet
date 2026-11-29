@@ -57,13 +57,14 @@ fn plain(text: &str) -> String {
 const MIN_TYPED: usize = 6;
 
 /// The run `typed` names among `ids`: an id typed whole, or at least six
-/// characters from its start (with or without `cell_`) or its end, which
+/// characters (not counting `cell_`) from its start (with or without `cell_`) or its end, which
 /// must name exactly one. Fewer would match nearly any run.
 fn pick(ids: &[String], typed: &str) -> Result<String, String> {
     if ids.iter().any(|i| i == typed) {
         return Ok(typed.to_owned());
     }
-    if typed.chars().count() < MIN_TYPED {
+    // `cell_` is on every id, so it names nothing: only what follows it counts.
+    if typed.strip_prefix("cell_").unwrap_or(typed).chars().count() < MIN_TYPED {
         return Err(format!("{} is too short to name a run: type at least {MIN_TYPED} characters of its id. xenonet cells runs lists them.", plain(typed)));
     }
     let near: Vec<&String> = ids.iter().filter(|i| i.ends_with(typed) || i.starts_with(typed) || i.strip_prefix("cell_").is_some_and(|rest| rest.starts_with(typed))).collect();
@@ -252,7 +253,7 @@ mod tests {
     #[test]
     fn a_run_needs_six_characters_of_its_id_unless_typed_whole() {
         let ids = ids();
-        for short in ["", "1", "c", "cell_", "f001", "0190", "f003"] {
+        for short in ["", "1", "c", "cell_", "f001", "0190", "f003", "cell_0190", "cell_0190a", "cell_f001"] {
             let why = pick(&ids, short).expect_err(&format!("{short:?} names nothing"));
             assert!(why.contains("too short"), "{short:?}: {why}");
         }
