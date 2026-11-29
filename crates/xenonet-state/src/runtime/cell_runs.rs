@@ -33,7 +33,7 @@ fn names(v: &Value) -> Vec<String> {
 pub fn session_of(record: &Value) -> Option<Value> {
     let id = record["id"].as_str().filter(|id| id.starts_with("cell_"))?;
     let prompt = record["prompt"].as_str().unwrap_or("");
-    let title: String = prompt.lines().find(|l| !l.trim().is_empty()).map(|l| cut(l.trim(), 80)).unwrap_or_else(|| "A run in a cell".to_owned());
+    let title: String = prompt.lines().find(|l| !l.trim().is_empty()).map_or_else(|| "A run in a cell".to_owned(), |l| cut(l.trim(), 80));
     let at = record["at"].as_f64();
     let cwd = record["project"].as_str().or_else(|| record["folder"].as_str()).map(|c| cut(c, 400));
     let ended = record["ended"].as_f64();

@@ -866,7 +866,13 @@ impl Demo {
         let id = format!("cell_{}", around.uuid());
         let run = NATIVE.join(&[&self.world.state_dir, "cells", "runs", &id]);
         let result = NATIVE.join(&[&self.world.state_dir, "cells", "results", &id, "out"]);
-        let hex = |b: &[u8]| Sha256::digest(b).iter().map(|x| format!("{x:02x}")).collect::<String>();
+        let hex = |b: &[u8]| {
+            Sha256::digest(b).iter().fold(String::new(), |mut h, x| {
+                use std::fmt::Write as _;
+                let _ = write!(h, "{x:02x}");
+                h
+            })
+        };
         let manifest: Vec<Value> = staged.iter().map(|(p, b)| json!({ "path": p, "size": b.len(), "sha256": hex(b) })).collect();
         // What the cell left: the same files, one rewritten and one new.
         let refund =
