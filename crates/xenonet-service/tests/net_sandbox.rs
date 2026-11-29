@@ -671,7 +671,7 @@ async fn a_session_cannot_ask_for_no_sandbox_not_even_of_a_peer_that_would_not_k
 /// The cell side of a machine in these tests: a fake driver that keeps each
 /// cell's files as folders, and answers a run of Claude Code as a stand-in.
 fn cells_on(root: &std::path::Path) -> (adytum::testing::FakeDriver, std::sync::Arc<xenonet_service::cells::CellRunner>) {
-    use adytum::testing::{ok, Exec, FakeDriver};
+    use adytum::testing::{failed, ok, Exec, FakeDriver};
     use adytum::{Arch, ImagePin, Kind, LimaOptions};
     use xenonet_service::cells::CellRunner;
     let driver = FakeDriver::in_folders(root.join("guests"));
@@ -683,6 +683,13 @@ fn cells_on(root: &std::path::Path) -> (adytum::testing::FakeDriver, std::sync::
         }
         if line.contains("ptrace_scope") {
             return ok("1\n");
+        }
+        // The cleanup: no program of the cell's user is left, and the folder is its own.
+        if e.argv.first().is_some_and(|a| a == "pgrep") {
+            return failed(1, "");
+        }
+        if line.starts_with("find -P") && line.contains("-maxdepth 0") {
+            return ok(&format!("{}\n", e.argv[2]));
         }
         if e.argv.iter().take(2).eq(["env", "-i"]) {
             let guest = d.folder(&e.cell, "/tmp/xn-in/atlas").expect("a folder driver");
