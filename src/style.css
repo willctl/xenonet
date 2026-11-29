@@ -2109,8 +2109,24 @@ ol.agents li.empty {
   font-size: 11px;
   line-height: 1.4;
   white-space: pre;
+  /* The text is the cell's own: it reads left to right whatever it holds (a right-to-left
+     script still reads right to left inside its own line, and the bidi controls are escaped
+     by the service, so none can reorder a line). Isolate, not bidi-override: an override would
+     flip a legitimate Hebrew or Arabic line into backwards text. */
+  direction: ltr;
 }
-.insp-cell .cell-line { display: block; }
+/* A line is its own box, clipped to a fixed height, so a run of combining marks can't draw over
+   the lines above and below; it is as wide as its text, so a long line is still reached by
+   scrolling the block. */
+.insp-cell .cell-line {
+  display: block;
+  unicode-bidi: isolate;
+  overflow: hidden;
+  height: 15px;
+  line-height: 15px;
+  width: max-content;
+  min-width: 100%;
+}
 .insp-cell .cell-line.add { color: var(--accent); }
 .insp-cell .cell-line.del { color: var(--danger); }
 .insp-cell .cell-line.hunk { color: var(--violet); }

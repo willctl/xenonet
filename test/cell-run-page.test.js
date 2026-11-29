@@ -219,3 +219,27 @@ test("a diff with files is not followed by No change", () => {
   assert.ok(!draw({ diffOpen: true, files: small, more: 0, digest: DIGEST }).text.includes("No change."));
   assert.ok(draw({ diffOpen: true, files: [], more: 0, digest: DIGEST }).text.includes("No change."));
 });
+
+test("the diff shows an invisible character as the escape the service wrote, and each line is its own bidi island", async () => {
+  const doc = fakeDoc();
+  const root = doc.createElement("div");
+  drawDiff(doc, root, [{ path: "a.js", kind: "changed", binary: false, bytes: 40, hidden: false, text: "+const { timeout,\\u{3164} } = req.query;\n" }]);
+  assert.ok(root.textContent.includes("+const { timeout,\\u{3164} } = req.query;"), "the escape is drawn, not the character");
+  assert.ok(!root.textContent.includes("ㅤ"));
+  // What is drawn is text; how it is laid out is the stylesheet's, which keeps a line's direction
+  // and combining marks from spilling into the lines around it.
+  const { readFileSync } = await import("node:fs");
+  const css = readFileSync(new URL("../src/style.css", import.meta.url), "utf8");
+  const rule = (selector) => {
+    const at = css.indexOf(`${selector} {`);
+    assert.ok(at >= 0, `${selector} has a rule`);
+    return css.slice(at, css.indexOf("}", at));
+  };
+  const block = rule(".insp-cell .cell-diff");
+  assert.match(block, /direction:\s*ltr/, "the block reads left to right whatever its text holds");
+  const line = rule(".insp-cell .cell-line");
+  assert.match(line, /unicode-bidi:\s*isolate/, "each line is isolated from the ones around it");
+  assert.match(line, /overflow:\s*hidden/, "a run of combining marks is clipped to its line");
+  assert.match(line, /height:\s*\d+(\.\d+)?px/, "a line has a fixed height, so the clip is the line");
+  assert.match(line, /width:\s*max-content/, "a long line is not clipped sideways: the block scrolls");
+});
