@@ -44,8 +44,7 @@ use xenonet_authz::PersonId;
 /// and what git runs on its own (hooks, and the config that can name a
 /// program), in the project's repository and in every one nested in it
 /// (`**/` is any folder above, or none).
-pub const COPY_EXCLUDE: &[&str] =
-    &[".env", ".env.*", ".git/config", "**/.git/config", "**/.git/hooks", "**/.git/config.worktree", "**/.git/modules/*/config"];
+pub const COPY_EXCLUDE: &[&str] = &[".env", ".env.*", ".git/config", "**/.git/config", "**/.git/hooks", "**/.git/config.worktree", "**/.git/modules/*/config"];
 
 /// The program a Claude Code run in a cell is planned with: the wrapper the
 /// prepared cell holds, root-owned, which reads the sign-in from the first
@@ -124,7 +123,9 @@ impl fmt::Display for ConfineError {
                 write!(f, "No cell is prepared for your wall ({wall}) yet, so a start in a cell has nothing to begin from. Run `xenonet cells prepare` once, then start again.")
             }
             Self::ProgramRefused { program } => write!(f, "A start in a cell runs the prepared cell's own wrapper and nothing else, so {program} was not run."),
-            Self::NoSignIn => f.write_str("A start in a cell signs in with the token XenoNet's runs use, and there is none. Run `xenonet runs sign-in` (`claude setup-token` makes one), then start again."),
+            Self::NoSignIn => f.write_str(
+                "A start in a cell signs in with the token XenoNet's runs use, and there is none. Run `xenonet runs sign-in` (`claude setup-token` makes one), then start again.",
+            ),
             Self::Host(m) => write!(f, "The cell could not run the start: {m}"),
         }
     }

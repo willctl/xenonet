@@ -156,5 +156,5 @@ Scenario 1 needs no new code, only both machines on a current release.
   it includes, since git doesn't run without it, so it can read the name
   and email in it. git doesn't work in a confined run in a linked worktree
   under the home folder, whose repository is in the main checkout.
-- Cell starts are refused until a cell can carry the app's sign-in and
-  bring its session back to the map.
+- A cell run is a record, not a session: it isn't on the map yet, and the
+  change it made can be listed but not yet shown in full or applied.

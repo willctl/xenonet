@@ -185,7 +185,11 @@ impl CellRunner {
                 out.removed = true;
                 Ok(out)
             }
-            (Ok(out), Err(why)) => Err(ConfineError::NotRemoved { cell: name.to_string(), why, result: format!("exit status {:?}, {} changes", out.status, out.changes.added.len() + out.changes.changed.len() + out.changes.removed.len()) }),
+            (Ok(out), Err(why)) => Err(ConfineError::NotRemoved {
+                cell: name.to_string(),
+                why,
+                result: format!("exit status {:?}, {} changes", out.status, out.changes.added.len() + out.changes.changed.len() + out.changes.removed.len()),
+            }),
             (Err(e), Ok(())) => Err(e),
             (Err(e), Err(why)) => Err(ConfineError::NotRemoved { cell: name.to_string(), why, result: e.to_string() }),
         }
@@ -306,6 +310,9 @@ mod tests {
         fails: bool,
         /// What `find` says it found in the guest folder.
         found: String,
+        /// The spec of the cell the run was made in, as the driver had it
+        /// while the program ran (the fake forgets a removed cell's).
+        spec: Option<CellSpec>,
     }
 
     fn world(tag: &str) -> World {
@@ -331,7 +338,8 @@ mod tests {
                 return ok("1\n");
             }
             if e.argv.iter().take(2).eq(["env", "-i"]) {
-                let how = h.lock().expect("lock");
+                let mut how = h.lock().expect("lock");
+                how.spec = d.spec(&e.cell);
                 assert!(!how.panics, "this test's claude panics");
                 if how.fails {
                     return failed(1, "this test's claude fails");
@@ -411,7 +419,10 @@ mod tests {
         assert!(calls.iter().any(|c| c.starts_with("clone adytum-test-") && !c.contains("ready")), "{calls:?}");
         assert!(!calls.iter().any(|c| c.starts_with("create ")), "a run never makes a cell from the image: {calls:?}");
         let ready: CellName = format!("adytum-test-ready-{}", w.wall.rsplit('_').next().expect("hash")).parse().expect("name");
-        // The fake forgets a removed cell's spec, so read the clone's from the ledger of calls it took.
+        let spec = w.how.lock().expect("lock").spec.clone().expect("the cell's spec while it ran");
+        assert_eq!(spec.wall.to_string(), w.wall);
+        assert_eq!(spec.clone_from.as_ref(), Some(&ready), "a clone of the prepared cell");
+        assert!(spec.sealed && spec.mounts.is_empty() && spec.ports.is_empty() && spec.network.is_none(), "{spec:?}");
         assert!(out.removed && w.driver.cells().iter().all(|(n, _)| n == &ready), "{:?}", w.driver.cells());
         cleanup(&w);
     }
@@ -528,7 +539,7 @@ mod tests {
         let calls: Vec<String> = w.driver.calls().iter().skip(before).map(ToString::to_string).collect();
         let at = |needle: &str| calls.iter().position(|c| c.contains(needle)).unwrap_or_else(|| panic!("{needle} in {calls:?}"));
         let (run, kill, rm, find, chmod, copy, remove) =
-            (at("env -i -C"), at("pkill -KILL -u cell"), at(&format!("rm -rf -- {GUEST}/.git")), at(&format!("find -P {GUEST}")), at(&format!("chmod -R")), at("copy_out"), at("remove "));
+            (at("env -i -C"), at("pkill -KILL -u cell"), at(&format!("rm -rf -- {GUEST}/.git")), at(&format!("find -P {GUEST}")), at("chmod -R"), at("copy_out"), at("remove "));
         assert!(run < kill && kill < rm && rm < find && find < chmod && chmod < copy && copy < remove, "{calls:?}");
         for c in [kill, rm, find, chmod] {
             assert!(calls[c].starts_with("exec ") && calls[c].contains("(root)"), "as root: {}", calls[c]);

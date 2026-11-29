@@ -1134,7 +1134,17 @@ pub fn acp_turn_end(w: &Runtime, app: &str, session: &str, finish: &starts::Fini
 /// (`outcome`), its last words, and the tools it was denied. `live` says
 /// its process is still running, listening for a reply.
 #[expect(clippy::too_many_arguments, reason = "the end's parts")]
-pub(crate) fn end_body(w: &Runtime, app: &str, session: Option<&String>, finish: Option<&starts::Finish>, plain: &str, said: bool, signed_out: bool, minutes: f64, live: bool) -> Value {
+pub(crate) fn end_body(
+    w: &Runtime,
+    app: &str,
+    session: Option<&String>,
+    finish: Option<&starts::Finish>,
+    plain: &str,
+    said: bool,
+    signed_out: bool,
+    minutes: f64,
+    live: bool,
+) -> Value {
     let mut body = json!({ "session": session, "minutes": minutes, "app": app, "live": live });
     let mut kind = starts::outcome(finish, said);
     if signed_out {

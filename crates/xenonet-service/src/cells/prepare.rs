@@ -20,15 +20,16 @@ const INSTALL: &str = "curl -fsSL https://claude.ai/install.sh | bash";
 
 /// Ubuntu keeps unprivileged user namespaces from a program no profile
 /// names; bubblewrap, which Claude Code's sandbox runs commands in, is one.
-const APPARMOR_PROFILE: &str = "abi <abi/4.0>,\ninclude <tunables/global>\n\nprofile xenonet-bwrap /usr/bin/bwrap flags=(unconfined) {\n  userns,\n  include if exists <local/xenonet-bwrap>\n}\n";
+const APPARMOR_PROFILE: &str =
+    "abi <abi/4.0>,\ninclude <tunables/global>\n\nprofile xenonet-bwrap /usr/bin/bwrap flags=(unconfined) {\n  userns,\n  include if exists <local/xenonet-bwrap>\n}\n";
 const APPARMOR_FILE: &str = "/etc/apparmor.d/xenonet-bwrap";
 
 /// What a prepared cell holds.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Prepared {
     pub cell: String,
-    /// `claude --version`, as the cell said it.
-    pub claude: String,
+    /// The app's `--version`, as the cell said it.
+    pub version: String,
 }
 
 /// Who a step runs as in the cell.
@@ -54,7 +55,13 @@ fn argv(parts: &[&str]) -> Vec<String> {
 
 /// A file written as root with this mode, from standard input.
 fn write_as_root(what: &'static str, mode: &str, path: &str, text: &str) -> Step {
-    Step { what, who: As::Root, argv: argv(&["install", "-m", mode, "-o", "root", "-g", "root", "/dev/stdin", path]), stdin: Some(text.as_bytes().to_vec()), deadline: Duration::from_mins(2) }
+    Step {
+        what,
+        who: As::Root,
+        argv: argv(&["install", "-m", mode, "-o", "root", "-g", "root", "/dev/stdin", path]),
+        stdin: Some(text.as_bytes().to_vec()),
+        deadline: Duration::from_mins(2),
+    }
 }
 
 /// The steps that make the cell ready, in order, before the ptrace check
@@ -181,7 +188,9 @@ impl CellRunner {
         guard.armed = false;
         let part = self.record_file(wall).with_extension("part");
         let text = serde_json::to_string_pretty(&made).map_err(|e| ConfineError::Host(e.to_string()))?;
-        std::fs::write(&part, text).and_then(|()| std::fs::rename(&part, self.record_file(wall))).map_err(|e| ConfineError::Host(format!("the prepared cell's record could not be kept: {e}")))?;
+        std::fs::write(&part, text)
+            .and_then(|()| std::fs::rename(&part, self.record_file(wall)))
+            .map_err(|e| ConfineError::Host(format!("the prepared cell's record could not be kept: {e}")))?;
         drop(lock);
         Ok(made)
     }
@@ -209,14 +218,12 @@ impl CellRunner {
                 "the cell's kernel.yama.ptrace_scope is not 1 or more (or can't be read), so a program of the cell's user could read the memory of the one that holds the sign-in: this image can't be prepared".into(),
             ));
         }
-        let version = driver
-            .exec(name, &[CLAUDE_PATH.to_owned(), "--version".to_owned()], ExecOpts { deadline: Some(Duration::from_mins(1)), ..ExecOpts::default() })
-            .await
-            .map_err(host)?;
+        let version =
+            driver.exec(name, &[CLAUDE_PATH.to_owned(), "--version".to_owned()], ExecOpts { deadline: Some(Duration::from_mins(1)), ..ExecOpts::default() }).await.map_err(host)?;
         if !version.success() {
             return Err(ConfineError::Host(format!("Claude Code is not at {CLAUDE_PATH} after its installer ran, or does not start: {}", version.stderr_lossy().trim())));
         }
-        Ok(Prepared { cell: name.to_string(), claude: version.stdout_lossy().trim().to_owned() })
+        Ok(Prepared { cell: name.to_string(), version: version.stdout_lossy().trim().to_owned() })
     }
 }
 
@@ -245,7 +252,9 @@ mod tests {
             }
         });
         let image = ImagePin::new("https://example.test/a.img".into(), format!("sha256:{}", "ab".repeat(32)), Arch::Aarch64).expect("a pin");
-        let runner = CellRunner::with_drivers(Arc::new(driver.clone()), Kind::Lima(LimaOptions::new(image)), root.clone(), CellRunner::claude_apps()).with_prefix("adytum-test-").expect("prefix");
+        let runner = CellRunner::with_drivers(Arc::new(driver.clone()), Kind::Lima(LimaOptions::new(image)), root.clone(), CellRunner::claude_apps())
+            .with_prefix("adytum-test-")
+            .expect("prefix");
         let wall = wall_for_identity(&xenonet_authz::PersonId::new("git:x").unwrap()).expect("wall");
         (root, driver, runner, wall)
     }
@@ -265,7 +274,7 @@ mod tests {
         let (root, driver, runner, wall) = setup("steps", "1\n");
         let made = runner.prepare(&wall).expect("prepared");
         let hash = wall.to_string().rsplit('_').next().expect("hash").to_string();
-        assert_eq!(made, Prepared { cell: format!("adytum-test-ready-{hash}"), claude: "2.1.999 (Claude Code)".into() });
+        assert_eq!(made, Prepared { cell: format!("adytum-test-ready-{hash}"), version: "2.1.999 (Claude Code)".into() });
         let lines: Vec<String> = driver.calls().iter().map(ToString::to_string).collect();
         assert_eq!(lines.first().map(String::as_str), Some(format!("create {}", made.cell).as_str()), "{lines:?}");
         assert_eq!(lines.last().map(String::as_str), Some(format!("stop {}", made.cell).as_str()), "stopped at the end, and never started again: {lines:?}");

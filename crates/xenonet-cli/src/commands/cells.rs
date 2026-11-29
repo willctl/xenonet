@@ -20,7 +20,7 @@ fn show(v: &Value) {
     if !on(v, "supported") {
         print("Cells aren't available here: Adytum makes them with Lima, which runs on macOS and Linux.");
     } else if let Some(p) = v.get("prepared").filter(|p| !p.is_null()) {
-        print(format!("{} The cell {} is prepared behind your wall, with {}.", c::green("✓"), t(p, "cell"), t(p, "claude")));
+        print(format!("{} The cell {} is prepared behind your wall, with {}.", c::green("✓"), t(p, "cell"), t(p, "version")));
     } else {
         print("No cell is prepared behind your wall yet. xenonet cells prepare makes one.");
     }

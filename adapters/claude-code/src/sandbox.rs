@@ -384,7 +384,7 @@ mod tests {
         assert!(unavailable(&plan(&[]), false).is_none());
     }
 
-    fn cell_plan<'a>(domains: &'a [String], git_is_folder: bool) -> CellSettingsPlan<'a> {
+    fn cell_plan(domains: &[String], git_is_folder: bool) -> CellSettingsPlan<'_> {
         CellSettingsPlan { folder: "/tmp/xn-in/atlas", home: "/tmp/xn-home", temp: "/tmp/xn-tmp", domains, git_is_folder }
     }
 
@@ -400,7 +400,11 @@ mod tests {
         assert!(s.get("mcpServers").is_none() && s.get("enableAllProjectMcpServers").is_none(), "{s}");
         assert_eq!(s["sandbox"]["credentials"]["envVars"], json!([{ "name": "CLAUDE_CODE_OAUTH_TOKEN", "mode": "deny" }]), "{s}");
         assert_eq!(s["sandbox"]["network"]["allowedDomains"], json!([]));
-        assert_eq!(s["permissions"]["deny"].as_array().map(|d| d.iter().filter(|x| *x == "WebSearch" || *x == "WebFetch").count()), Some(2), "the web tools are denied outright with no domain: {s}");
+        assert_eq!(
+            s["permissions"]["deny"].as_array().map(|d| d.iter().filter(|x| *x == "WebSearch" || *x == "WebFetch").count()),
+            Some(2),
+            "the web tools are denied outright with no domain: {s}"
+        );
         let text = s.to_string();
         assert!(!text.contains("/Users/") && !text.contains("/home/nova"), "guest paths only: {text}");
     }

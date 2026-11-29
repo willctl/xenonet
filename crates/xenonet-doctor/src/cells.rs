@@ -110,7 +110,7 @@ fn recorded(adytum_home: &std::path::Path) -> Vec<(String, String)> {
             let path = e.path();
             let wall = path.file_name()?.to_str()?.strip_suffix(".json")?.to_string();
             let v: Value = serde_json::from_str(&std::fs::read_to_string(&path).ok()?).ok()?;
-            Some((wall, tidy(v.get("claude").and_then(Value::as_str).unwrap_or_default())))
+            Some((wall, tidy(v.get("version").and_then(Value::as_str).unwrap_or_default())))
         })
         .collect();
     out.sort();
@@ -132,7 +132,11 @@ pub fn prepared_verdict(cells: &[(String, String)]) -> Value {
     match cells {
         [] => info("No cell is prepared for starts in a cell", Some("Run xenonet cells prepare once: it makes the cell they begin from.")),
         [(_, claude)] => ok(format!("A cell is prepared for starts in a cell, with {}", version(claude))),
-        many => ok(format!("{} are prepared for starts in a cell: {}", plural(many.len() as f64, "cell", None), many.iter().take(LISTED).map(|(_, c)| version(c)).collect::<Vec<_>>().join(", "))),
+        many => ok(format!(
+            "{} are prepared for starts in a cell: {}",
+            plural(many.len() as f64, "cell", None),
+            many.iter().take(LISTED).map(|(_, c)| version(c)).collect::<Vec<_>>().join(", ")
+        )),
     }
 }
 
@@ -345,11 +349,11 @@ mod tests {
         let d = std::env::temp_dir().join(format!("xn-doctor-ready-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(d.join("xn-ready")).unwrap();
-        std::fs::write(d.join("xn-ready/wall_nova_0123456789abcdef.json"), r#"{"cell":"adytum-xn-ready-0123456789abcdef","claude":"2.1.999 (Claude Code)\u001b[31m"}"#).unwrap();
+        std::fs::write(d.join("xn-ready/wall_nova_0123456789abcdef.json"), r#"{"cell":"adytum-xn-ready-0123456789abcdef","version":"2.1.999 (Claude Code)\u001b[31m"}"#).unwrap();
         std::fs::write(d.join("xn-ready/prepare.lock"), "").unwrap();
         std::fs::write(d.join("xn-ready/broken.json"), "not json").unwrap();
         assert_eq!(recorded(&d), [("wall_nova_0123456789abcdef".to_string(), "2.1.999 (Claude Code) [31m".to_string())]);
-        assert!(recorded(&d.join("nowhere")).is_empty());
+        assert_eq!(recorded(&d.join("nowhere")).len(), 0);
         let _ = std::fs::remove_dir_all(&d);
     }
 
