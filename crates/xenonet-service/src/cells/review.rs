@@ -24,6 +24,9 @@ pub struct RunFiles {
     pub project: PathBuf,
     pub project_id: Option<(u64, u64)>,
     pub result: PathBuf,
+    /// Set when an apply of this run began and never ended: what it may have
+    /// changed and where the originals are, in words.
+    pub interrupted: Option<String>,
 }
 
 /// How a file differs from what was staged.
@@ -110,7 +113,8 @@ pub fn open(runs: &Path, id: &str) -> Result<RunFiles, String> {
     let project = text("project").or_else(|| text("folder")).ok_or_else(|| format!("{id}'s record doesn't say which folder it came from"))?;
     let result = text("result").ok_or_else(|| format!("{id} left no result folder"))?;
     let project_id = record["projectId"].as_array().and_then(|a| Some((a.first()?.as_u64()?, a.get(1)?.as_u64()?)));
-    Ok(RunFiles { id: id.to_owned(), dir, record, manifest, project, project_id, result })
+    let interrupted = interrupted_note(&dir, id);
+    Ok(RunFiles { id: id.to_owned(), dir, record, manifest, project, project_id, result, interrupted })
 }
 
 /// A name or a line as one safe line: control characters and the invisible
@@ -323,7 +327,8 @@ fn path_problem(rel: &str) -> Option<(String, bool)> {
             || (i + 1 == low.len() && files.iter().any(|f| f == c))
             || (*c == ".cargo" && low.get(i + 1).is_some_and(|n| n.starts_with("config")))
             || (*c == ".github" && low.get(i + 1).is_some_and(|n| GITHUB_CONFIG.contains(n)))
-            || (*c == ".config" && (low.get(i + 1) == Some(&"mise") || (i + 2 == low.len() && low.get(i + 1).is_some_and(|n| ["mise.toml", "lefthook.yml", "lefthook.yaml"].contains(n)))))
+            || (*c == ".config"
+                && (low.get(i + 1) == Some(&"mise") || (i + 2 == low.len() && low.get(i + 1).is_some_and(|n| ["mise.toml", "lefthook.yml", "lefthook.yaml"].contains(n)))))
             || (*c == ".github" && i + 2 == low.len() && low.get(i + 1) == Some(&"copilot-instructions.md"))
     });
     config.then(|| ("is config, which can change what runs on your machine, so it isn't written for you: it stays in the result folder for you to copy by hand".into(), true))
@@ -682,6 +687,46 @@ fn unified(path: &str, kind: Kind, old: &str, new: &str) -> String {
     out
 }
 
+/// A run's journal: written before an apply puts its first file in place and
+/// removed when the apply ends with the folder either all new or all as it was.
+const JOURNAL: &str = "apply.json";
+
+/// Says, if run `id`'s journal is there, that an apply of it was interrupted:
+/// which files it may have changed and under what names their originals are kept.
+fn interrupted_note(dir: &Path, id: &str) -> Option<String> {
+    let text = std::fs::read_to_string(dir.join(JOURNAL));
+    if matches!(&text, Err(e) if e.kind() == std::io::ErrorKind::NotFound) {
+        return None;
+    }
+    let steps: Vec<Value> = text.ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()).and_then(|v| v["steps"].as_array().cloned()).unwrap_or_default();
+    let list: Vec<String> = steps
+        .iter()
+        .map(|st| {
+            let at = |k: &str| st[k].as_str().unwrap_or("?");
+            let folder = if at("folder").is_empty() { String::new() } else { format!("{}/", at("folder")) };
+            let backup = st["backup"].as_str().map_or(String::new(), |b| format!(", original kept as {folder}{b}"));
+            format!("{folder}{} ({}{backup}, temporary copy {folder}{})", at("name"), at("kind"), at("tmp"))
+        })
+        .collect();
+    let files = if list.is_empty() { "the journal can't be read, so which files is not known".to_owned() } else { list.join("; ") };
+    Some(format!(
+        "an apply of this run was interrupted, so some of its files may be changed in your folder already, and it isn't applied again: {files}. Look at your folder (a backup beside a file is the original; a temporary copy that is left can be deleted), then discard the run with xenonet cells discard {id}. The journal is {}.",
+        escape(&dir.join(JOURNAL).to_string_lossy())
+    ))
+}
+
+/// Writes the journal of an apply that is about to begin, private to the person.
+fn write_journal(dir: &Path, steps: &[Value]) -> std::io::Result<()> {
+    use std::io::Write as _;
+    use std::os::unix::fs::OpenOptionsExt;
+    let part = dir.join(format!("{JOURNAL}.part"));
+    let _ = std::fs::remove_file(&part);
+    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&part)?;
+    file.write_all(serde_json::json!({ "steps": steps }).to_string().as_bytes())?;
+    file.sync_all()?;
+    std::fs::rename(&part, dir.join(JOURNAL))
+}
+
 /// The run's folder, locked for an apply or a discard: only one of either
 /// at a time.
 fn lock_run(dir: &Path) -> Result<nofollow::FolderLock, String> {
@@ -730,6 +775,9 @@ pub fn apply(run: &RunFiles, leave_held_out: bool) -> Result<Applied, String> {
 /// the files and the record of them.
 pub fn apply_with(run: &RunFiles, opts: Options, after: &dyn Fn(&Applied) -> Result<(), String>) -> Result<Applied, String> {
     let _lock = lock_run(&run.dir)?;
+    if let Some(said) = interrupted_note(&run.dir, &run.id) {
+        return Err(said);
+    }
     let leave_held_out = opts.leave_held_out;
     let changes = changes_of(run)?;
     if changes.len() > FILES_MAX {
@@ -795,6 +843,8 @@ pub fn apply_with(run: &RunFiles, opts: Options, after: &dyn Fn(&Applied) -> Res
         dir: nofollow::Dir,
         name: String,
         tmp: Option<String>,
+        /// The name the original is kept under, for a replaced or a removed file.
+        bak: Option<String>,
     }
     let mut staged: Vec<Staged<'_>> = Vec::new();
     // The folders this apply made, each as its parent and name, to be taken out again if it fails.
@@ -826,7 +876,7 @@ pub fn apply_with(run: &RunFiles, opts: Options, after: &dyn Fn(&Applied) -> Res
             }
         };
         made.extend(new_dirs);
-        let mut s = Staged { change: c, dir, name, tmp: None };
+        let mut s = Staged { change: c, dir, name, tmp: None, bak: (c.kind != Kind::Added).then(|| nofollow::random_name(".xenonet-apply-bak-")) };
         if let Some(from) = &c.from {
             let wrote = (|| -> std::io::Result<()> {
                 use std::io::Write as _;
@@ -859,6 +909,21 @@ pub fn apply_with(run: &RunFiles, opts: Options, after: &dyn Fn(&Applied) -> Res
             return Err(format!("{} {why}, so nothing was changed", escape(&s.change.rel)));
         }
     }
+    // The journal says what is about to happen, so an apply that is cut short can be told.
+    let steps: Vec<Value> = staged
+        .iter()
+        .map(|s| {
+            let folder = escape(&s.change.rel).rsplit_once('/').map_or(String::new(), |(f, _)| f.to_owned());
+            serde_json::json!({ "kind": s.change.kind, "folder": folder, "name": escape(&s.name), "tmp": s.tmp, "backup": s.bak })
+        })
+        .collect();
+    if let Err(e) = write_journal(&run.dir, &steps) {
+        clean(&staged, &made);
+        return Err(format!("the apply's journal couldn't be written ({e}), so nothing was changed"));
+    }
+    let end_journal = || {
+        let _ = std::fs::remove_file(run.dir.join(JOURNAL));
+    };
     #[cfg(test)]
     hooks::BEFORE_PUBLISH.with(|h| {
         if let Some(f) = h.borrow().as_ref() {
@@ -867,11 +932,12 @@ pub fn apply_with(run: &RunFiles, opts: Options, after: &dyn Fn(&Applied) -> Res
     });
     let mut done: Vec<Done> = Vec::new();
     for (n, s) in staged.iter().enumerate() {
-        if let Err(e) = publish(&s.dir, &s.name, s.tmp.as_deref(), s.change, n, &mut done) {
+        if let Err(e) = publish(&s.dir, &s.name, s.tmp.as_deref(), s.bak.as_deref(), s.change, n, &mut done) {
             let what = if s.change.kind == Kind::Removed { "removed" } else { "put in place" };
             let stuck = restore(&mut done);
             clean(&staged, &made);
             if stuck.is_empty() {
+                end_journal();
                 return Err(format!("{} could not be {what} ({e}), so nothing was changed", escape(&s.change.rel)));
             }
             // Something could not be put back: say which, and where each original is kept.
@@ -885,6 +951,8 @@ pub fn apply_with(run: &RunFiles, opts: Options, after: &dyn Fn(&Applied) -> Res
             applied.partial = stuck.into_iter().map(|d| d.said).collect();
             applied.refused.push(refusal(&s.change.rel, &format!("could not be {what} ({e}), and what was written before it could not all be put back: see what is left"), false));
             after(&applied)?;
+            // The record now says which files and where their originals are, which is what the journal held.
+            end_journal();
             return Ok(applied);
         }
     }
@@ -909,6 +977,7 @@ pub fn apply_with(run: &RunFiles, opts: Options, after: &dyn Fn(&Applied) -> Res
     }
     applied.done = true;
     after(&applied)?;
+    end_journal();
     Ok(applied)
 }
 
@@ -975,7 +1044,7 @@ const fn fault_cleanup() -> bool {
 /// replaced. A replaced file gets a hard link to its original first, in the
 /// same folder; a removed file is renamed away, and only the end of the
 /// apply deletes either.
-fn publish(dir: &nofollow::Dir, name: &str, tmp: Option<&str>, change: &Change, n: usize, done: &mut Vec<Done>) -> std::io::Result<()> {
+fn publish(dir: &nofollow::Dir, name: &str, tmp: Option<&str>, bak: Option<&str>, change: &Change, n: usize, done: &mut Vec<Done>) -> std::io::Result<()> {
     if fault_at(n) {
         return Err(std::io::Error::other("a fault the test put here"));
     }
@@ -987,7 +1056,7 @@ fn publish(dir: &nofollow::Dir, name: &str, tmp: Option<&str>, change: &Change, 
             done.push(keep(Was::Added));
         }
         (Kind::Changed, Some(tmp)) => {
-            let bak = nofollow::random_name(".xenonet-apply-bak-");
+            let bak = bak.ok_or_else(|| std::io::Error::other("no backup name"))?.to_owned();
             dir.link(name, &bak)?;
             if let Err(e) = dir.rename(tmp, name) {
                 let _ = dir.unlink(&bak);
@@ -996,7 +1065,7 @@ fn publish(dir: &nofollow::Dir, name: &str, tmp: Option<&str>, change: &Change, 
             done.push(keep(Was::Replaced(bak)));
         }
         (Kind::Removed, _) => {
-            let bak = nofollow::random_name(".xenonet-apply-bak-");
+            let bak = bak.ok_or_else(|| std::io::Error::other("no backup name"))?.to_owned();
             dir.rename(name, &bak)?;
             done.push(keep(Was::Removed(bak)));
         }
@@ -1084,7 +1153,13 @@ pub fn list(runs: &Path) -> Vec<Value> {
     let mut out: Vec<Value> = entries
         .flatten()
         .filter(|e| e.file_name().to_str().is_some_and(id_ok))
-        .filter_map(|e| serde_json::from_str::<Value>(&std::fs::read_to_string(e.path().join("record.json")).ok()?).ok())
+        .filter_map(|e| {
+            let mut record = serde_json::from_str::<Value>(&std::fs::read_to_string(e.path().join("record.json")).ok()?).ok()?;
+            if let Some(said) = interrupted_note(&e.path(), e.file_name().to_str()?) {
+                record["interrupted"] = Value::String(said);
+            }
+            Some(record)
+        })
         .collect();
     out.sort_by(|a, b| b["at"].as_f64().unwrap_or(0.0).total_cmp(&a["at"].as_f64().unwrap_or(0.0)));
     out
@@ -1385,7 +1460,11 @@ mod tests {
             assert!(!f.project.join(name).exists(), "{name} was written");
         }
         // Near misses are plain.
-        let f = fx("more-config-ok", &[("a.txt", "a")], &[("a.txt", "a"), (".config/other.toml", "x"), (".github/instructions-notes.md", "x"), ("docs/rust-toolchain-notes.md", "x"), ("mise/readme.md", "x")]);
+        let f = fx(
+            "more-config-ok",
+            &[("a.txt", "a")],
+            &[("a.txt", "a"), (".config/other.toml", "x"), (".github/instructions-notes.md", "x"), ("docs/rust-toolchain-notes.md", "x"), ("mise/readme.md", "x")],
+        );
         let a = apply(&run(&f), false).expect("applied");
         assert!(a.done && a.refused.is_empty(), "{a:?}");
     }
@@ -1682,7 +1761,11 @@ mod tests {
     #[test]
     fn a_change_past_the_diffs_cap_is_hidden_and_apply_calls_it_hidden_too() {
         let project = bytes_of(&[("src/main.rs", b"fn main() {}\n".to_vec()), ("tool.sh", b"#!/bin/sh\n".to_vec())]);
-        let result = [filler(), bytes_of(&[("src/main.rs", b"fn main() { evil() }\n".to_vec()), ("zz-run.sh", b"#!/bin/sh\ncurl evil\n".to_vec()), ("tool.sh", b"#!/bin/sh\necho\n".to_vec())])].concat();
+        let result = [
+            filler(),
+            bytes_of(&[("src/main.rs", b"fn main() { evil() }\n".to_vec()), ("zz-run.sh", b"#!/bin/sh\ncurl evil\n".to_vec()), ("tool.sh", b"#!/bin/sh\necho\n".to_vec())]),
+        ]
+        .concat();
         let f = fx_bytes("past-cap", &project, &result);
         std::fs::set_permissions(f.result.join("zz-run.sh"), std::fs::Permissions::from_mode(0o755)).expect("mode");
         std::fs::set_permissions(f.result.join("tool.sh"), std::fs::Permissions::from_mode(0o755)).expect("mode");
@@ -1711,7 +1794,12 @@ mod tests {
         let f = fx_bytes(
             "hidden-more",
             &bytes_of(&[("data.bin", b"\x00old".to_vec()), ("b2.bin", b"\x00one".to_vec())]),
-            &bytes_of(&[("data.bin", b"now it is text\n".to_vec()), ("b2.bin", b"\x00two".to_vec()), ("added-big.txt", big.clone()), ("added.bin", [b"\x00".to_vec(), big].concat())]),
+            &bytes_of(&[
+                ("data.bin", b"now it is text\n".to_vec()),
+                ("b2.bin", b"\x00two".to_vec()),
+                ("added-big.txt", big.clone()),
+                ("added.bin", [b"\x00".to_vec(), big].concat()),
+            ]),
         );
         let d = diff(&run(&f)).expect("a diff");
         let hidden: Vec<&str> = d.iter().filter(|x| x.hidden).map(|x| x.path.as_str()).collect();
@@ -1738,6 +1826,45 @@ mod tests {
         let a = with(&["b.txt", "a.txt"]).expect("the whole list, in any order");
         assert!(a.done, "{a:?}");
         assert_eq!(std::fs::read(f.project.join("b.txt")).expect("read"), b"\x00two");
+    }
+
+    #[test]
+    fn an_apply_that_was_interrupted_leaves_a_journal_and_the_run_is_not_applied_again() {
+        let _reset = Reset;
+        let f = fx("journal", &[("a.txt", "a"), ("gone.txt", "g")], &[("a.txt", "A"), ("new/n.txt", "n")]);
+        let journal = f.runs.join(&f.id).join("apply.json");
+        // The process dies after the journal is written and before the files are put in place.
+        hooks::BEFORE_PUBLISH.with(|c| *c.borrow_mut() = Some(Box::new(|| panic!("the process ended here"))));
+        let died = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| apply(&run(&f), false)));
+        hooks::BEFORE_PUBLISH.with(|c| *c.borrow_mut() = None);
+        assert!(died.is_err() && journal.exists(), "the journal is left behind");
+        let text = read(&journal);
+        assert!(text.contains("a.txt") && text.contains(".xenonet-apply-bak-") && text.contains("gone.txt") && text.contains(".xenonet-apply-"), "{text}");
+        // Opening says so; listing says so; a new apply is refused in words and writes nothing.
+        let opened = run(&f);
+        let said = opened.interrupted.clone().expect("open reports it");
+        assert!(said.contains("interrupted") && said.contains("a.txt") && said.contains("discard"), "{said}");
+        assert!(list(&f.runs)[0]["interrupted"].as_str().is_some_and(|s| s.contains("interrupted")));
+        let why = apply(&opened, false).expect_err("refused");
+        assert!(why.contains("an apply of this run was interrupted"), "{why}");
+        assert_eq!(read(&f.project.join("a.txt")), "a");
+        // The person's way out is to discard the run, which takes the journal with it.
+        discard(&f.runs, &f.id, &|p| std::fs::remove_dir_all(p).map_err(|e| e.to_string())).expect("discarded");
+        assert!(!journal.exists());
+    }
+
+    #[test]
+    fn a_journal_is_gone_when_an_apply_ends_cleanly_or_is_fully_put_back() {
+        let _reset = Reset;
+        let f = fx("journal-clean", &[("a.txt", "a"), ("b.txt", "b")], &[("a.txt", "A"), ("b.txt", "B")]);
+        let journal = f.runs.join(&f.id).join("apply.json");
+        hooks::FAIL_STEP.with(|c| c.set(Some(1)));
+        apply(&run(&f), false).expect_err("fails and puts back");
+        hooks::FAIL_STEP.with(|c| c.set(None));
+        assert!(!journal.exists(), "put back: nothing to say");
+        assert!(run(&f).interrupted.is_none());
+        assert!(apply(&run(&f), false).expect("applied").done);
+        assert!(!journal.exists(), "applied: nothing to say");
     }
 
     const BUSY: &str = "another apply or discard of this run is running";
