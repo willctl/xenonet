@@ -178,8 +178,23 @@ impl Dir {
                 return Err(e);
             }
         }
+        self.rename_by_link(from, to)
+    }
+
+    /// The no-replace rename with no kernel help: a hard link, then the old
+    /// name removed. When the old name can't be removed the new one is taken
+    /// out again, so a failed rename never leaves both names behind.
+    fn rename_by_link(&self, from: &str, to: &str) -> std::io::Result<()> {
         self.link(from, to)?;
-        self.unlink(from)
+        #[cfg(test)]
+        let gone = if FAIL_UNLINK_FROM.with(std::cell::Cell::get) { Err(std::io::Error::other("a fault the test put here")) } else { self.unlink(from) };
+        #[cfg(not(test))]
+        let gone = self.unlink(from);
+        if let Err(e) = gone {
+            let _ = self.unlink(to);
+            return Err(e);
+        }
+        Ok(())
     }
 
     /// This folder's device and inode.
@@ -341,4 +356,33 @@ pub fn random_name(prefix: &str) -> String {
         let _ = write!(name, "{b:02x}");
         name
     })
+}
+
+#[cfg(test)]
+thread_local! {
+    /// A test has the removal of the old name fail in the link-and-unlink rename.
+    static FAIL_UNLINK_FROM: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_link_rename_leaves_no_new_name_behind_when_the_old_one_cannot_be_removed() {
+        let root = std::fs::canonicalize(std::env::temp_dir()).expect("temp").join(format!("xn-nofollow-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).expect("dir");
+        std::fs::write(root.join("from"), "f").expect("file");
+        let dir = Dir::open_root(&root).expect("root");
+        // The fault is injected where the unlink would be; the real code path runs up to it.
+        FAIL_UNLINK_FROM.with(|c| c.set(true));
+        let err = dir.rename_by_link("from", "to");
+        FAIL_UNLINK_FROM.with(|c| c.set(false));
+        assert!(err.is_err());
+        assert!(root.join("from").exists() && !root.join("to").exists(), "the added file must not be left under its new name");
+        dir.rename_by_link("from", "to").expect("works without the fault");
+        assert!(!root.join("from").exists() && root.join("to").exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }
