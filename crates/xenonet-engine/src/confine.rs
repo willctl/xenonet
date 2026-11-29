@@ -19,8 +19,9 @@
 //!   directly under the home folder, or be or hold a protected folder (the
 //!   Adytum home, XenoNet's state). The plan keeps the folder's device and
 //!   inode, and a run whose folder changed is refused.
-//! - Files that hold secrets in a project (`.env`, `.env.*`, `.git/config`,
-//!   see [`COPY_EXCLUDE`]) are not copied in.
+//! - Files that hold secrets in a project (`.env`, `.env.*`, `.git/config`)
+//!   and what git runs by itself (hooks, nested repositories' configs, see
+//!   [`COPY_EXCLUDE`]) are not copied in.
 //! - What the cell makes comes back only into a fresh folder the runner
 //!   makes for it, never into the project, and only if it holds nothing but
 //!   plain files and folders.
@@ -39,8 +40,12 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 use xenonet_authz::PersonId;
 
-/// What is not copied into a cell from a project: files that hold secrets.
-pub const COPY_EXCLUDE: &[&str] = &[".env", ".env.*", ".git/config"];
+/// What is not copied into a cell from a project: files that hold secrets,
+/// and what git runs on its own (hooks, and the config that can name a
+/// program), in the project's repository and in every one nested in it
+/// (`**/` is any folder above, or none).
+pub const COPY_EXCLUDE: &[&str] =
+    &[".env", ".env.*", ".git/config", "**/.git/config", "**/.git/hooks", "**/.git/config.worktree", "**/.git/modules/*/config"];
 
 /// The program a Claude Code run in a cell is planned with: the wrapper the
 /// prepared cell holds, root-owned, which reads the sign-in from the first
