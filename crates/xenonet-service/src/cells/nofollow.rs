@@ -188,8 +188,16 @@ impl Dir {
     /// link, and returns the folder it ends in (this one, for no names).
     /// A folder on the way whose device and inode are in `protected` is
     /// refused. With `make`, a folder that isn't there is made.
-    pub fn walk(&self, names: &[&str], protected: &[Ident], make: bool) -> Result<Dir, WalkError> {
+    ///
+    /// `guard` names config folders (`.vscode`, or `.github/workflows` for
+    /// one inside another) that are refused by identity at every depth: after
+    /// each folder is opened, each guarded name is looked up beside it in the
+    /// folder it came from, and the folder is refused when it is the same
+    /// folder as one of them. A volume that reads `.vſcode` as `.vscode`
+    /// gives both names one device and inode.
+    pub fn walk(&self, names: &[&str], protected: &[Ident], make: bool, guard: &[&str]) -> Result<Dir, WalkError> {
         let mut here = Dir { fd: self.fd.try_clone().map_err(|e| WalkError::said(e.to_string()))? };
+        let mut above: Option<Dir> = None;
         let mut path = String::new();
         for name in names {
             if !path.is_empty() {
@@ -197,18 +205,30 @@ impl Dir {
             }
             path.push_str(name);
             let next = if make { here.make_sub(name) } else { here.sub(name) };
-            here = next.map_err(|e| match e.kind() {
+            let next = next.map_err(|e| match e.kind() {
                 std::io::ErrorKind::NotFound => WalkError { why: format!("{path} is not a folder in your project"), missing: true },
                 _ if matches!(e.raw_os_error(), Some(libc::ELOOP | libc::ENOTDIR)) => {
                     WalkError::said(format!("{path} is a link or not a folder in your project, and a link is never followed"))
                 }
                 _ => WalkError::said(format!("{path} could not be opened: {e}")),
             })?;
-            let id = here.ident().map_err(|e| WalkError::said(format!("{path} could not be read: {e}")))?;
-            if protected.contains(&id) {
+            let id = next.ident().map_err(|e| WalkError::said(format!("{path} could not be read: {e}")))?;
+            if protected.contains(&id) || here.is_guarded(above.as_ref(), id, guard) {
                 return Err(WalkError::said(format!("{path} is a protected folder of your project (the same folder as one of its config folders, whatever its name)")));
             }
+            above = Some(std::mem::replace(&mut here, next));
         }
         Ok(here)
+    }
+
+    /// Whether the folder with identity `next`, opened from this one, is a
+    /// guarded one (see [`Dir::walk`]). `above` is the folder this one was
+    /// opened from.
+    fn is_guarded(&self, above: Option<&Dir>, next: Ident, guard: &[&str]) -> bool {
+        let same = |dir: &Dir, name: &str, want: Ident| matches!(dir.stat(name), Ok(Some(s)) if s.is == Is::Folder && s.ident == want);
+        guard.iter().any(|g| match g.split_once('/') {
+            None => same(self, g, next),
+            Some((outer, inner)) => above.zip(self.ident().ok()).is_some_and(|(up, me)| same(up, outer, me)) && same(self, inner, next),
+        })
     }
 }
