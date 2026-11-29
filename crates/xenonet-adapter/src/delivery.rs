@@ -45,6 +45,9 @@ pub struct Plan<'a> {
     /// The run's own temp folder, for an app that is given one
     /// (`SandboxWays::temp_var`).
     pub temp: Option<&'a str>,
+    /// Files outside the folder the run may read all the same: the
+    /// person's own git config, without which git doesn't run.
+    pub reads: &'a [String],
 }
 
 /// The files a sandboxed run is started with, for an app whose sandbox is

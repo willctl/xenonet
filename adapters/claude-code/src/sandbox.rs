@@ -139,7 +139,7 @@ fn deny_read(home: &str) -> Vec<String> {
 }
 
 fn allow_read(p: &Plan<'_>) -> Vec<String> {
-    std::iter::once(p.folder).chain(p.temp).map(str::to_string).collect()
+    std::iter::once(p.folder).chain(p.temp).chain(p.reads.iter().map(String::as_str)).map(str::to_string).collect()
 }
 
 /// The settings file and the MCP configuration of one run.
@@ -202,7 +202,7 @@ mod tests {
     use super::*;
 
     fn plan(domains: &[String]) -> Plan<'_> {
-        Plan { folder: "/home/me/atlas", home: "/home/me", domains, port: "47840", bin: "/usr/bin/xenonet", temp: Some("/tmp/xenonet-run-r1") }
+        Plan { folder: "/home/me/atlas", home: "/home/me", domains, port: "47840", bin: "/usr/bin/xenonet", temp: Some("/tmp/xenonet-run-r1"), reads: &[] }
     }
 
     #[test]
