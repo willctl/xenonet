@@ -589,7 +589,9 @@ export function createHud({ onSelect, onBack, onStep, onFilters, onLayout, onPre
     const canMessage = onMessageSession && isSession && !inCell && (!node.host || node.network);
     // Another machine in your network starts a session from its node.
     const canStart = onStartSession && node.kind === "host" && node.network;
-    const actions = [...(node.actions ?? []), ...(canMessage ? [{ id: "message", label: "✉ Message", client: true }] : []), ...(canTerminal ? [{ id: "terminal", label: "›_ Open terminal here", client: true }] : []), ...(canStart ? [{ id: "start-session", label: "▸ Start a session…", client: true }] : [])]
+    // A run in a cell has no transcript to preview, no stats and no app to open or hand off from.
+    const NO_TRANSCRIPT = new Set(["preview", "stats", "handoff", "open-app", "new-claude"]);
+    const actions = [...(node.actions ?? []).filter((a) => !inCell || !NO_TRANSCRIPT.has(a.id)), ...(canMessage ? [{ id: "message", label: "✉ Message", client: true }] : []), ...(canTerminal ? [{ id: "terminal", label: "›_ Open terminal here", client: true }] : []), ...(canStart ? [{ id: "start-session", label: "▸ Start a session…", client: true }] : [])]
       .map((a, i) => `<button class="act ${i === 0 && isSession ? `primary ${h(node.app)}` : ""}" data-action="${h(a.id)}">${h(a.label)}</button>`)
       .join("");
 
