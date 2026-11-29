@@ -587,11 +587,13 @@ mod tests {
         // Stands in for Claude Code: opens /dev/fd/3 (a pipe, as on Linux)
         // for a line, then for the rest, which ends at once only if no
         // process holds the write end open (XenoNet's was closed and wasn't
-        // passed on), and lists any descriptor past 3.
+        // passed on), and lists any descriptor past 3 from a child shell:
+        // dash keeps the script it runs open at 10, close-on-exec, and a
+        // descriptor the run was handed is inherited by the child too.
         let bin = dir.join("claude");
         std::fs::write(
             &bin,
-            "#!/bin/sh\nread line\nIFS= read -r tok < /dev/fd/3\nrest=$(cat < /dev/fd/3)\necho \"len: ${#tok} rest: ${#rest}\"\necho \"env: $(env | grep -c made-up-token)\"\nn=4; while [ $n -lt 120 ]; do [ -e /dev/fd/$n ] && echo \"open $n\"; n=$((n+1)); done\necho \"fds done\"\nexit 0\n",
+            "#!/bin/sh\nread line\nIFS= read -r tok < /dev/fd/3\nrest=$(cat < /dev/fd/3)\necho \"len: ${#tok} rest: ${#rest}\"\necho \"env: $(env | grep -c made-up-token)\"\nsh -c 'n=4; while [ $n -lt 120 ]; do [ -e /dev/fd/$n ] && echo \"open $n\"; n=$((n+1)); done'\necho \"fds done\"\nexit 0\n",
         )
         .unwrap();
         {

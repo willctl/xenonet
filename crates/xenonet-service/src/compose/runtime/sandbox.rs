@@ -437,12 +437,15 @@ impl Drop for OwnTemp {
 fn own_temp(under: &Path, run: &str) -> Result<OwnTemp, String> {
     sweep_temps(under, 2.0 * 24.0 * 3600e3);
     let dir = under.join(format!("{TEMP_PREFIX}{run}"));
-    let mut b = std::fs::DirBuilder::new();
     #[cfg(unix)]
-    {
+    let b = {
         use std::os::unix::fs::DirBuilderExt;
+        let mut b = std::fs::DirBuilder::new();
         b.mode(0o700);
-    }
+        b
+    };
+    #[cfg(not(unix))]
+    let b = std::fs::DirBuilder::new();
     b.create(&dir).map_err(|e| format!("the run's temp folder couldn't be made: {e}"))?;
     Ok(OwnTemp(dir.to_string_lossy().into_owned()))
 }
