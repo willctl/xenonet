@@ -687,7 +687,13 @@ export function createHud({ onSelect, onBack, onStep, onFilters, onLayout, onPre
       if (!res.ok) throw new Error(json.error ?? `refused (${res.status})`);
       return json;
     };
+    // One request at a time: a second press of Apply or Discard while one is in flight does nothing.
+    if (view.busy) return;
     view.error = null;
+    if (what !== "diff") {
+      view.busy = true;
+      redraw();
+    }
     try {
       if (what === "diff") {
         view.files = null;
@@ -705,6 +711,8 @@ export function createHud({ onSelect, onBack, onStep, onFilters, onLayout, onPre
       }
     } catch (err) {
       view.error = err.message;
+    } finally {
+      view.busy = false;
     }
     redraw();
   }

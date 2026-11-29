@@ -605,15 +605,43 @@ fn unified(path: &str, kind: Kind, old: &str, new: &str) -> String {
     out
 }
 
+/// The run's folder, locked for an apply or a discard: only one of either
+/// at a time.
+fn lock_run(dir: &Path) -> Result<nofollow::FolderLock, String> {
+    match nofollow::lock_folder(dir) {
+        Ok(Some(lock)) => Ok(lock),
+        Ok(None) => Err("another apply or discard of this run is running: wait for it to end".into()),
+        Err(e) => Err(format!("the run's folder couldn't be locked ({e}): it may have been discarded")),
+    }
+}
+
+/// A new file in `dir` under a name `name` makes up, tried again with
+/// another name when one is taken: the name and the file, which this call
+/// made, so it is the only thing it may remove.
+fn create_tmp(dir: &nofollow::Dir, mode: u32, name: &mut dyn FnMut() -> String) -> std::io::Result<(String, std::fs::File)> {
+    for _ in 0..8 {
+        let tmp = name();
+        match dir.create_new(&tmp, mode) {
+            Ok(file) => return Ok((tmp, file)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Err(std::io::Error::other("no free name for a temporary file"))
+}
+
 /// Applies the run's change to the project folder. `leave_held_out` says
 /// the held paths (config, what staging leaves out) are left in the result
 /// for the person while the rest is written; any other refusal ends it.
 pub fn apply(run: &RunFiles, leave_held_out: bool) -> Result<Applied, String> {
-    apply_with(run, Options { leave_held_out, with_hidden: false })
+    apply_with(run, Options { leave_held_out, with_hidden: false }, &|_| Ok(()))
 }
 
-/// [`apply`] with every option.
-pub fn apply_with(run: &RunFiles, opts: Options) -> Result<Applied, String> {
+/// [`apply`] with every option. `after` is called with what was done while
+/// the run's folder is still locked, so a second apply can't begin between
+/// the files and the record of them.
+pub fn apply_with(run: &RunFiles, opts: Options, after: &dyn Fn(&Applied) -> Result<(), String>) -> Result<Applied, String> {
+    let _lock = lock_run(&run.dir)?;
     let leave_held_out = opts.leave_held_out;
     let changes = changes_of(run)?;
     let root = project_dir(run)?;
@@ -658,7 +686,7 @@ pub fn apply_with(run: &RunFiles, opts: Options) -> Result<Applied, String> {
         let name = parts.pop().unwrap_or_default();
         (name, parts)
     };
-    for (n, c) in todo.iter().enumerate() {
+    for c in &todo {
         let (name, parents) = comps(c);
         let parents: Vec<&str> = parents.iter().map(String::as_str).collect();
         let made = if c.kind == Kind::Added { root.walk(&parents, &protected, true, &config_guard()) } else { root.walk(&parents, &protected, false, &config_guard()) };
@@ -671,7 +699,6 @@ pub fn apply_with(run: &RunFiles, opts: Options) -> Result<Applied, String> {
         };
         let mut s = Staged { change: c, dir: None, name, tmp: None };
         if let Some(from) = &c.from {
-            let tmp = format!(".xenonet-apply-{}-{n}", std::process::id());
             let wrote = (|| -> std::io::Result<()> {
                 use std::io::Write as _;
                 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
@@ -679,13 +706,14 @@ pub fn apply_with(run: &RunFiles, opts: Options) -> Result<Applied, String> {
                 if !src.metadata()?.is_file() {
                     return Err(std::io::Error::other("the result's file is not a plain file"));
                 }
-                let mut out = dir.create_new(&tmp, 0o600)?;
+                // The name is set only once the file is made, so the undo removes only what this call made.
+                let (tmp, mut out) = create_tmp(&dir, 0o600, &mut || nofollow::random_name(".xenonet-apply-"))?;
+                s.tmp = Some(tmp);
                 std::io::copy(&mut src, &mut out)?;
                 out.set_permissions(std::fs::Permissions::from_mode(if c.exec { 0o755 } else { 0o644 }))?;
                 out.flush()?;
                 out.sync_all()
             })();
-            s.tmp = Some(tmp);
             s.dir = Some(dir);
             if let Err(e) = wrote {
                 staged.push(s);
@@ -722,6 +750,7 @@ pub fn apply_with(run: &RunFiles, opts: Options) -> Result<Applied, String> {
         }
     }
     applied.done = true;
+    after(&applied)?;
     Ok(applied)
 }
 
@@ -734,6 +763,8 @@ pub fn discard(runs: &Path, id: &str, remove_result: &dyn Fn(&Path) -> Result<()
     if !std::fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir()) {
         return Err(format!("{id} has no record: it may have been discarded"));
     }
+    // Held to the end: the folder is removed under the lock, which goes with it.
+    let _lock = lock_run(&dir)?;
     let record: Value = std::fs::read_to_string(dir.join("record.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
     if record["state"] == "running" {
         return Err(format!("{id} is still running: wait for it to end"));
@@ -1303,10 +1334,61 @@ mod tests {
         assert!(!a.done && a.wrote.is_empty() && a.refused.is_empty(), "{a:?}");
         assert_eq!(a.hidden, ["a.txt"], "{a:?}");
         assert_eq!((read(&f.project.join("a.txt")), read(&f.project.join("b.txt"))), ("text\n".to_owned(), "b\n".to_owned()), "nothing was written");
-        let a = apply_with(&run(&f), Options { leave_held_out: false, with_hidden: true }).expect("applied");
+        let a = apply_with(&run(&f), Options { leave_held_out: false, with_hidden: true }, &|_| Ok(())).expect("applied");
         assert!(a.done && a.hidden.is_empty(), "{a:?}");
         assert_eq!(std::fs::read(f.project.join("a.txt")).expect("read"), b"\x00now binary");
         assert_eq!(read(&f.project.join("b.txt")), "b2\n");
+    }
+
+    const BUSY: &str = "another apply or discard of this run is running";
+
+    #[test]
+    fn an_apply_or_discard_is_refused_in_words_while_another_holds_the_run() {
+        let f = fx("busy", &[("a.txt", "a")], &[("a.txt", "b")]);
+        let held = nofollow::lock_folder(&f.runs.join(&f.id)).expect("lock").expect("free");
+        let why = apply(&run(&f), false).expect_err("busy");
+        assert!(why.contains(BUSY), "{why}");
+        let why = discard(&f.runs, &f.id, &|_| Ok(())).expect_err("busy");
+        assert!(why.contains(BUSY), "{why}");
+        assert_eq!(read(&f.project.join("a.txt")), "a");
+        assert!(f.runs.join(&f.id).exists(), "the record is still there");
+        drop(held);
+        assert!(apply(&run(&f), false).expect("free now").done);
+    }
+
+    #[test]
+    fn two_applies_at_once_do_not_corrupt_each_other() {
+        let names: Vec<String> = (0..40).map(|i| format!("src/f{i:02}.txt")).collect();
+        let project: Vec<(&str, &str)> = names.iter().map(|n| (n.as_str(), "old\n")).collect();
+        let result: Vec<(&str, &str)> = names.iter().map(|n| (n.as_str(), "new\n")).collect();
+        let f = fx("race", &project, &result);
+        let outcomes: Vec<Result<Applied, String>> = std::thread::scope(|s| {
+            let handles: Vec<_> = (0..4).map(|_| s.spawn(|| apply(&run(&f), false))).collect();
+            handles.into_iter().map(|h| h.join().expect("no panic")).collect()
+        });
+        assert_eq!(outcomes.iter().filter(|o| o.as_ref().is_ok_and(|a| a.done)).count(), 1, "exactly one applies: {outcomes:?}");
+        for n in &names {
+            assert_eq!(read(&f.project.join(n)), "new\n", "{n}");
+        }
+        let left: Vec<String> = std::fs::read_dir(f.project.join("src")).expect("dir").map(|e| e.expect("entry").file_name().to_string_lossy().into_owned()).collect();
+        assert_eq!(left.len(), 40, "no temp file is left: {left:?}");
+    }
+
+    #[test]
+    fn temp_names_are_random_and_a_name_that_is_taken_is_never_removed() {
+        let a = nofollow::random_name(".xenonet-apply-");
+        let b = nofollow::random_name(".xenonet-apply-");
+        assert!(a.len() == ".xenonet-apply-".len() + 16 && a[".xenonet-apply-".len()..].chars().all(|c| c.is_ascii_hexdigit()) && a != b, "{a} {b}");
+        let f = fx("tmp-taken", &[("a.txt", "a")], &[]);
+        let root = nofollow::Dir::open_root(&f.project).expect("root");
+        std::fs::write(f.project.join("taken"), "the person's").expect("file");
+        let mut names = ["taken", "taken", "free"].into_iter();
+        let (tmp, _file) = create_tmp(&root, 0o600, &mut || names.next().unwrap_or("free").to_owned()).expect("a free name");
+        assert_eq!(tmp, "free");
+        assert_eq!(read(&f.project.join("taken")), "the person's", "a name already there is left alone");
+        let mut only = || "taken".to_owned();
+        assert!(create_tmp(&root, 0o600, &mut only).is_err());
+        assert_eq!(read(&f.project.join("taken")), "the person's");
     }
 
     #[test]

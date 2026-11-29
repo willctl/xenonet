@@ -140,3 +140,19 @@ test("an apply that wrote everything but could not do one thing does not say the
   assert.ok(!root.textContent.includes("The rest was applied"), root.textContent);
   assert.ok(root.textContent.includes("not everything"));
 });
+
+test("while a request is in flight, Apply and Discard can't be pressed again", () => {
+  for (const confirming of [null, "apply", "discard"]) {
+    const doc = fakeDoc();
+    const root = doc.createElement("div");
+    drawRun(doc, root, run(), { view: { busy: true, confirming }, act: () => {} });
+    const buttons = doc.made.filter((e) => e.tag === "button" && /^(apply|apply-confirm|discard|discard-confirm|apply-rest|apply-hidden)$/.test(e.dataset.cellAction));
+    assert.ok(buttons.length > 0, `some button is drawn when confirming ${confirming}`);
+    assert.ok(buttons.every((b) => b.disabled === true), `${buttons.map((b) => `${b.dataset.cellAction}:${b.disabled}`)}`);
+  }
+  const doc = fakeDoc();
+  const root = doc.createElement("div");
+  drawRun(doc, root, run(), { view: { said: { done: false, refused: [{ path: "CLAUDE.md", why: "is config", held: true }] }, busy: true }, act: () => {} });
+  const rest = doc.made.find((e) => e.tag === "button" && e.dataset.cellAction === "apply-rest");
+  assert.ok(rest && rest.disabled === true);
+});

@@ -59,6 +59,8 @@ pub enum Is {
 pub struct Stat {
     pub is: Is,
     pub ident: Ident,
+    /// The permission bits (`st_mode & 0o7777`).
+    pub mode: u32,
 }
 
 /// An open folder.
@@ -109,21 +111,69 @@ impl Dir {
         self.open_at(name, libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW, 0).map(|fd| Dir { fd })
     }
 
-    /// The folder `name` in this one, made (0755) when it isn't there.
-    pub fn make_sub(&self, name: &str) -> std::io::Result<Dir> {
+    /// The folder `name` in this one, made (0755) when it isn't there, and
+    /// whether this call made it.
+    pub fn make_sub(&self, name: &str) -> std::io::Result<(Dir, bool)> {
         match self.sub(name) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 let c = one_name(name)?;
                 // SAFETY: as in `open_at`.
-                match check(unsafe { libc::mkdirat(self.raw(), c.as_ptr(), 0o755) }) {
-                    Ok(_) => {}
-                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                let made = match check(unsafe { libc::mkdirat(self.raw(), c.as_ptr(), 0o755) }) {
+                    Ok(_) => true,
+                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => false,
                     Err(e) => return Err(e),
-                }
-                self.sub(name)
+                };
+                self.sub(name).map(|d| (d, made))
             }
-            other => other,
+            other => other.map(|d| (d, false)),
         }
+    }
+
+    /// Removes the folder `name`, which must be empty.
+    pub fn rmdir(&self, name: &str) -> std::io::Result<()> {
+        let c = one_name(name)?;
+        // SAFETY: as in `open_at`.
+        check(unsafe { libc::unlinkat(self.raw(), c.as_ptr(), libc::AT_REMOVEDIR) }).map(|_| ())
+    }
+
+    /// Makes `to` a second name for the file `from`, both in this folder
+    /// (a hard link; `to` must not exist, and a link `from` is not followed).
+    pub fn link(&self, from: &str, to: &str) -> std::io::Result<()> {
+        let (a, b) = (one_name(from)?, one_name(to)?);
+        // SAFETY: as in `open_at`, for both names; flag 0 never follows a link at `from`.
+        check(unsafe { libc::linkat(self.raw(), a.as_ptr(), self.raw(), b.as_ptr(), 0) }).map(|_| ())
+    }
+
+    /// Renames `from` to `to`, both in this folder, and fails when `to` is
+    /// there: the kernel's own no-replace rename where there is one
+    /// (`renameatx_np` with `RENAME_EXCL` on macOS, `renameat2` with
+    /// `RENAME_NOREPLACE` on Linux), a hard link and an unlink where there
+    /// is not (a volume that can't), which fails on an existing name too.
+    pub fn rename_new(&self, from: &str, to: &str) -> std::io::Result<()> {
+        let (a, b) = (one_name(from)?, one_name(to)?);
+        #[cfg(target_os = "macos")]
+        {
+            // SAFETY: as in `open_at`, for both names.
+            match check(unsafe { libc::renameatx_np(self.raw(), a.as_ptr(), self.raw(), b.as_ptr(), libc::RENAME_EXCL) }) {
+                Ok(_) => return Ok(()),
+                Err(e) if matches!(e.raw_os_error(), Some(libc::ENOTSUP | libc::EINVAL)) => {}
+                Err(e) => return Err(e),
+            }
+        }
+        #[cfg(target_os = "linux")]
+        {
+            // SAFETY: as in `open_at`, for both names; the flags are one the kernel defines.
+            let code = unsafe { libc::syscall(libc::SYS_renameat2, self.raw(), a.as_ptr(), self.raw(), b.as_ptr(), libc::RENAME_NOREPLACE) };
+            if code == 0 {
+                return Ok(());
+            }
+            let e = std::io::Error::last_os_error();
+            if !matches!(e.raw_os_error(), Some(libc::ENOSYS | libc::EINVAL | libc::ENOTSUP)) {
+                return Err(e);
+            }
+        }
+        self.link(from, to)?;
+        self.unlink(from)
     }
 
     /// This folder's device and inode.
@@ -150,7 +200,7 @@ impl Dir {
             libc::S_IFLNK => Is::Link,
             _ => Is::Other,
         };
-        Ok(Some(Stat { is, ident: (u64::try_from(st.st_dev).unwrap_or(0), st.st_ino) }))
+        Ok(Some(Stat { is, ident: (u64::try_from(st.st_dev).unwrap_or(0), st.st_ino), mode: u32::from(st.st_mode & 0o7777) }))
     }
 
     /// The plain file `name`, opened to read, never a link or a special file.
@@ -196,6 +246,26 @@ impl Dir {
     /// folder as one of them. A volume that reads `.vſcode` as `.vscode`
     /// gives both names one device and inode.
     pub fn walk(&self, names: &[&str], protected: &[Ident], make: bool, guard: &[&str]) -> Result<Dir, WalkError> {
+        self.walk_made(names, protected, make, guard).map(|(dir, _)| dir)
+    }
+
+    /// [`Dir::walk`], and the folders this walk made, each as the folder it
+    /// is in and its name, in the order made.
+    /// A walk that fails takes the folders it made back out (those still empty).
+    pub fn walk_made(&self, names: &[&str], protected: &[Ident], make: bool, guard: &[&str]) -> Result<(Dir, Vec<(Dir, String)>), WalkError> {
+        let mut made: Vec<(Dir, String)> = Vec::new();
+        match self.walk_into(names, protected, make, guard, &mut made) {
+            Ok(dir) => Ok((dir, made)),
+            Err(e) => {
+                for (parent, name) in made.iter().rev() {
+                    let _ = parent.rmdir(name);
+                }
+                Err(e)
+            }
+        }
+    }
+
+    fn walk_into(&self, names: &[&str], protected: &[Ident], make: bool, guard: &[&str], made: &mut Vec<(Dir, String)>) -> Result<Dir, WalkError> {
         let mut here = Dir { fd: self.fd.try_clone().map_err(|e| WalkError::said(e.to_string()))? };
         let mut above: Option<Dir> = None;
         let mut path = String::new();
@@ -204,14 +274,17 @@ impl Dir {
                 path.push('/');
             }
             path.push_str(name);
-            let next = if make { here.make_sub(name) } else { here.sub(name) };
-            let next = next.map_err(|e| match e.kind() {
+            let next = if make { here.make_sub(name) } else { here.sub(name).map(|d| (d, false)) };
+            let (next, new) = next.map_err(|e| match e.kind() {
                 std::io::ErrorKind::NotFound => WalkError { why: format!("{path} is not a folder in your project"), missing: true },
                 _ if matches!(e.raw_os_error(), Some(libc::ELOOP | libc::ENOTDIR)) => {
                     WalkError::said(format!("{path} is a link or not a folder in your project, and a link is never followed"))
                 }
                 _ => WalkError::said(format!("{path} could not be opened: {e}")),
             })?;
+            if new {
+                made.push((Dir { fd: here.fd.try_clone().map_err(|e| WalkError::said(e.to_string()))? }, (*name).to_owned()));
+            }
             let id = next.ident().map_err(|e| WalkError::said(format!("{path} could not be read: {e}")))?;
             if protected.contains(&id) || here.is_guarded(above.as_ref(), id, guard) {
                 return Err(WalkError::said(format!("{path} is a protected folder of your project (the same folder as one of its config folders, whatever its name)")));
@@ -231,4 +304,35 @@ impl Dir {
             Some((outer, inner)) => above.zip(self.ident().ok()).is_some_and(|(up, me)| same(up, outer, me)) && same(self, inner, next),
         })
     }
+}
+
+/// An exclusive lock on a folder, held until this is dropped.
+#[derive(Debug)]
+pub struct FolderLock {
+    _folder: File,
+}
+
+/// Takes an exclusive `flock` on the folder at `path` (not a link) without
+/// waiting: `Ok(None)` when another holder has it. The lock goes when the
+/// returned value is dropped or the process ends.
+pub fn lock_folder(path: &Path) -> std::io::Result<Option<FolderLock>> {
+    let folder = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC).open(path)?;
+    // SAFETY: the descriptor is open for the call; a failure is read from errno.
+    match check(unsafe { libc::flock(folder.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) }) {
+        Ok(_) => Ok(Some(FolderLock { _folder: folder })),
+        Err(e) if e.raw_os_error() == Some(libc::EWOULDBLOCK) => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// `prefix` and 16 hex characters from the system's random numbers: a name
+/// nobody can guess to put something there first.
+pub fn random_name(prefix: &str) -> String {
+    use std::fmt::Write as _;
+    let mut bytes = [0u8; 8];
+    getrandom::fill(&mut bytes).expect("the system's random numbers");
+    bytes.iter().fold(prefix.to_owned(), |mut name, b| {
+        let _ = write!(name, "{b:02x}");
+        name
+    })
 }
