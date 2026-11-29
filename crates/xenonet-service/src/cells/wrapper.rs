@@ -4,6 +4,7 @@
 //! to Claude Code on a pipe (descriptor 3), and leaves the rest of standard
 //! input (the prompt) to Claude Code.
 
+use std::fmt::Write as _;
 use xenonet_engine::confine::{CELL_HOME, CELL_PATH, CELL_RUN_PROGRAM};
 
 /// Where the settings of one run are written, as root, before it starts.
@@ -61,7 +62,10 @@ pub fn text(claude: &str) -> String {
         ("CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR".to_owned(), "3".to_owned()),
     ];
     env.extend(crate::compose::runtime::sandbox::git_guard());
-    let exports: String = env.iter().map(|(k, v)| format!("  export {k}={}\n", quote(v))).collect();
+    let exports = env.iter().fold(String::new(), |mut out, (k, v)| {
+        let _ = writeln!(out, "  export {k}={}", quote(v));
+        out
+    });
     let flags: String = flags().iter().map(|f| quote(f)).collect::<Vec<_>>().join(" ");
     format!(
         r#"#!/bin/sh

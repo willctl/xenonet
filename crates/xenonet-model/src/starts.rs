@@ -59,12 +59,20 @@ pub fn answer_words(state: &str, host: &str, a: &Value) -> String {
 /// applied.
 fn cell_end(who: &str, after: &str, a: &Value, quote: &str, tools: &str, because: &str) -> String {
     let files = |k: &str| -> Vec<String> {
-        a.get("changes").and_then(|c| c.get(k)).and_then(Value::as_array).map(|l| l.iter().filter_map(Value::as_str).map(|f| f.chars().filter(|c| !c.is_control()).take(120).collect()).collect()).unwrap_or_default()
+        a.get("changes")
+            .and_then(|c| c.get(k))
+            .and_then(Value::as_array)
+            .map(|l| l.iter().filter_map(Value::as_str).map(|f| f.chars().filter(|c| !c.is_control()).take(120).collect()).collect())
+            .unwrap_or_default()
     };
     let (added, changed, removed) = (files("added"), files("changed"), files("removed"));
     let list = |label: &str, v: &[String]| if v.is_empty() { String::new() } else { format!(" {label} {}.", v.iter().take(12).cloned().collect::<Vec<_>>().join(", ")) };
     let found = format!("{}{}{}", list("Added", &added), list("Changed", &changed), list("Removed", &removed));
-    let kept = if added.is_empty() && changed.is_empty() && removed.is_empty() { " It changed no file.".to_string() } else { format!("{found} Nothing is applied: the result is kept for you to look at.") };
+    let kept = if added.is_empty() && changed.is_empty() && removed.is_empty() {
+        " It changed no file.".to_string()
+    } else {
+        format!("{found} Nothing is applied: the result is kept for you to look at.")
+    };
     match a.get("outcome").and_then(Value::as_str) {
         Some("asked") => format!("{who} stopped to ask something{after}, and a cell run takes no answer: ask again with it.{kept}{quote}"),
         Some("denied") => format!("{who} stopped{after} for want of permission to use {tools}, which it was denied.{kept}{quote}"),
@@ -94,9 +102,16 @@ mod tests {
             "this machine",
             &json!({ "session": "cell_a1", "minutes": 3, "cell": true, "outcome": "finished", "last": "Done.", "changes": { "added": ["notes.md"], "changed": ["a\u{1b}[31m.rs"], "removed": [] } }),
         );
-        assert!(ended.contains("finished after 3 min in its cell") && ended.contains("Added notes.md.") && ended.contains("Nothing is applied") && ended.contains("«Done.»"), "{ended}");
+        assert!(
+            ended.contains("finished after 3 min in its cell") && ended.contains("Added notes.md.") && ended.contains("Nothing is applied") && ended.contains("«Done.»"),
+            "{ended}"
+        );
         assert!(!ended.contains('\u{1b}'), "a file name from a cell is shown with no escape in it: {ended:?}");
-        let none = answer_words("ended", "this machine", &json!({ "session": "cell_a1", "minutes": 1, "cell": true, "outcome": "finished", "changes": { "added": [], "changed": [], "removed": [] } }));
+        let none = answer_words(
+            "ended",
+            "this machine",
+            &json!({ "session": "cell_a1", "minutes": 1, "cell": true, "outcome": "finished", "changes": { "added": [], "changed": [], "removed": [] } }),
+        );
         assert!(none.contains("It changed no file."), "{none}");
     }
 }

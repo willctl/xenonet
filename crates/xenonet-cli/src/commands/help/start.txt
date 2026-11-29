@@ -20,8 +20,9 @@ replies.
   --confine  how confined the run is. vendor holds it to its app's own
            sandbox: Claude Code's or Codex's. It writes only in its folder
            and reaches no network beyond --allow's domains. off leaves the
-           app's own settings. cell is a sealed cell, which isn't wired
-           to session starts yet, so it is refused. Left out, a start on
+           app's own settings. cell runs Claude Code once in a sealed
+           cell and brings its changes back to look at (xenonet cells
+           prepare first); it is yours, on this machine. Left out, a start on
            this machine is yours and off, and one on another machine is
            vendor. An app with no sandbox to drive (Grok Build, Hermes
            Agent) refuses vendor; Codex refuses it with domains, since its

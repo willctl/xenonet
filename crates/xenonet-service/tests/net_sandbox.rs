@@ -692,7 +692,9 @@ fn cells_on(root: &std::path::Path) -> (adytum::testing::FakeDriver, std::sync::
         ok("")
     });
     let image = ImagePin::new("https://example.test/a.img".into(), format!("sha256:{}", "ab".repeat(32)), Arch::Aarch64).expect("a pin");
-    let runner = CellRunner::with_drivers(std::sync::Arc::new(driver.clone()), Kind::Lima(LimaOptions::new(image)), root.join("adytum"), CellRunner::claude_apps()).with_prefix("adytum-test-").expect("prefix");
+    let runner = CellRunner::with_drivers(std::sync::Arc::new(driver.clone()), Kind::Lima(LimaOptions::new(image)), root.join("adytum"), CellRunner::claude_apps())
+        .with_prefix("adytum-test-")
+        .expect("prefix");
     (driver, std::sync::Arc::new(runner))
 }
 
@@ -764,7 +766,7 @@ async fn the_cells_route_names_your_wall_and_whether_a_cell_is_prepared_behind_i
     assert_eq!((s, v["wall"].as_str(), v["prepared"].clone()), (200, Some(wall.as_str()), Value::Null), "{v}");
     runner.prepare(&wall).expect("prepared");
     let (_, v) = t.desk.window("GET", "/api/cells", Value::Null).await;
-    assert_eq!(v["prepared"]["claude"], "2.1.999 (Claude Code)", "{v}");
+    assert_eq!(v["prepared"]["version"], "2.1.999 (Claude Code)", "{v}");
     drop(t);
     let _ = std::fs::remove_dir_all(root);
 }

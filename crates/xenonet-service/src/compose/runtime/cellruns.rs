@@ -59,7 +59,8 @@ fn runner(w: &Runtime) -> Result<Arc<CellRunner>, String> {
 /// is how the command knows what to prepare.
 pub fn status(w: &Runtime) -> Result<Value, String> {
     let Some(g) = crate::compose::runtime::ground::ground(w, None) else { return Err("this machine's governance isn't plugged in".into()) };
-    let person = g.facts.identity.person_id().and_then(|p| xenonet_authz::PersonId::new(&p).ok()).ok_or("this machine has no identity of yours yet, and your cells are behind your wall")?;
+    let person =
+        g.facts.identity.person_id().and_then(|p| xenonet_authz::PersonId::new(&p).ok()).ok_or("this machine has no identity of yours yet, and your cells are behind your wall")?;
     let wall = wall_for_identity(&person).map_err(|e| e.to_string())?;
     if cfg!(windows) {
         return Ok(json!({ "wall": wall.as_str(), "supported": false, "prepared": null }));
@@ -76,7 +77,8 @@ pub fn start(w: &Runtime, by: &Value, cwd: &str, prompt: &str, app: &str, answer
     }
     let runner = runner(w)?;
     let Some(g) = crate::compose::runtime::ground::ground(w, None) else { return Err("this machine's governance isn't plugged in, so it starts nothing".into()) };
-    let person = g.facts.identity.person_id().and_then(|p| xenonet_authz::PersonId::new(&p).ok()).ok_or("this machine has no identity of yours yet, and a cell run is behind your wall")?;
+    let person =
+        g.facts.identity.person_id().and_then(|p| xenonet_authz::PersonId::new(&p).ok()).ok_or("this machine has no identity of yours yet, and a cell run is behind your wall")?;
     let wall = wall_for_identity(&person).map_err(|e| e.to_string())?;
     // Refused here, in words, before anything is made: the same two
     // refusals the runner would make.
@@ -149,7 +151,8 @@ fn end(w: &Runtime, dir: &Path, mut record: Value, id: &str, folder: &str, ran: 
             let mut said = crate::compose::runtime::starts::end_body(w, "claude", Some(&id.to_string()), finish.as_ref(), out.stderr.trim(), false, signed_out, minutes, false);
             if finish.is_none() && !signed_out && (out.timed_out || out.status != Some(0)) {
                 said["outcome"] = json!("failed");
-                said["reason"] = json!(if out.timed_out { "it ran half an hour, the most a turn runs".to_string() } else { format!("Claude Code exited with {:?} in the cell", out.status) });
+                said["reason"] =
+                    json!(if out.timed_out { "it ran half an hour, the most a turn runs".to_string() } else { format!("Claude Code exited with {:?} in the cell", out.status) });
             }
             let _ = save(dir, "manifest.json", &json!(out.manifest));
             let _ = crate::compose::runtime::sandbox::write_private(&dir.join("output.jsonl"), &text);

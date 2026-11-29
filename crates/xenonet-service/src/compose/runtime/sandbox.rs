@@ -62,9 +62,11 @@ fn mark(w: &Runtime, session: &str, who: &str) -> Result<(), String> {
 /// messaged here.
 pub fn mark_cell(w: &Runtime, session: &str) -> Result<(), String> {
     let v = json!({ "level": "cell", "for": "you, in a cell", "at": xenonet_net::node::now_ms() });
-    w.store.0.db().set_setting(&mark_key(session), Some(&v)).map_err(|e| {
-        format!("that run's mark couldn't be kept in the store ({}), and a cell run that can't be held to its cell later isn't started", e.message)
-    })
+    w.store
+        .0
+        .db()
+        .set_setting(&mark_key(session), Some(&v))
+        .map_err(|e| format!("that run's mark couldn't be kept in the store ({}), and a cell run that can't be held to its cell later isn't started", e.message))
 }
 
 /// Why no turn is run for `session`, when it ran in a cell (or is a copy of

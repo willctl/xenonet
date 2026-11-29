@@ -10,7 +10,7 @@ A start names how confined it is, one of three levels. The level is part of the 
 | --- | --- |
 | `off` | The app's own settings. Only you can start at this level. |
 | `vendor` | The app's own sandbox, which the rest of this page describes. The only level a start from anyone but you may have. |
-| `cell` | A sealed Adytum cell behind the wall of the identity that signs the start ([confinement](../design/confinement.md)). It is yours alone, and cell starts aren't wired yet: asking for one is refused in words and nothing runs. |
+| `cell` | A sealed Adytum cell behind the wall of the identity that signs the start ([confinement](../design/confinement.md)). It is yours alone, for Claude Code, from your own console on this machine ([below](#in-a-cell)). |
 
 The wall of a `cell` start is worked out from your identity on the machine that runs the start. A request never names one: a request that does is refused. A start without a level is refused, never defaulted, so an older XenoNet that doesn't know the field is refused too, unless the start is yours.
 
@@ -82,3 +82,12 @@ XenoNet also runs it with `--ignore-user-config` and `--ignore-rules`, so your `
 - Under a delegation or a grant, a command that asks to run outside the sandbox (`dangerouslyDisableSandbox`) is never answered for you. It comes to Needs you and only you can allow it.
 
 See [Starting sessions](network.md#starting-sessions) and [Delegating work to another machine](delegation.md).
+
+## In a cell
+
+`--confine cell` runs Claude Code once in a sealed VM behind your wall, with Claude Code's own sandbox inside it, and brings back what it changed for you to look at. Nothing reaches your folder.
+
+- **Before the first one:** `xenonet cells prepare` makes the VM every run is a copy of, with Claude Code installed and no sign-in in it. It takes a few minutes, needs Lima, and is yours: it is refused from under an agent. `xenonet cells` says whether one is there. Runs sign in with the token `xenonet runs sign-in` keeps; without one, or without a prepared cell, the start is refused in words that name the command.
+- **What it gets:** a copy of the folder without `.env` files, git's config and hooks, and any link. No network unless you name domains, and no permission prompt: what Claude Code's sandbox holds runs unasked, edits in the folder are allowed, and anything else that would ask is denied and listed in the outcome.
+- **What it is:** one turn, up to 30 minutes. It can't be resumed, copied, woken or messaged; ask again for another turn. The outcome says what it said last, what it was denied, and which files it added, changed and removed. The record is under XenoNet's own folder and the result under Adytum's, and neither is applied to your folder yet.
+- **Not for others:** a session, an actor, an intent, a delegation or another machine can't start one.
