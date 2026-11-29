@@ -191,7 +191,9 @@ fn changes_of(run: &RunFiles) -> Result<Vec<Change>, String> {
                 let sha256 = now.map(|e| e.sha256.clone()).unwrap_or_default();
                 out.push(Change { rel, kind: Kind::Added, from: Some(abs), exec, was: None, sha256 });
             }
-            (Some(w), Some(now)) if w.sha256 != now.sha256 => out.push(Change { rel, kind: Kind::Changed, from: Some(abs), exec, was: Some((*w).clone()), sha256: now.sha256.clone() }),
+            (Some(w), Some(now)) if w.sha256 != now.sha256 => {
+                out.push(Change { rel, kind: Kind::Changed, from: Some(abs), exec, was: Some((*w).clone()), sha256: now.sha256.clone() });
+            }
             _ => {}
         }
     }
@@ -805,7 +807,8 @@ fn interrupted_note(dir: &Path, id: &str) -> Option<String> {
         .collect();
     let mut files = if list.is_empty() { "the journal can't be read, so which files is not known".to_owned() } else { list.join("; ") };
     if !folders.is_empty() {
-        files.push_str(&format!(". Folders it may have made too, which are empty if it left them: {}", folders.join(", ")));
+        files.push_str(". Folders it may have made too, which are empty if it left them: ");
+        files.push_str(&folders.join(", "));
     }
     Some(format!(
         "an apply of this run was interrupted, so some of its files may be changed in your folder already, and it isn't applied again: {files}. Look at your folder (a backup beside a file is the original; a temporary copy that is left can be deleted), then discard the run with xenonet cells discard {id}. The journal is {}.",
@@ -2467,7 +2470,11 @@ mod tests {
             put(&f.result, &[(name, "x")]);
             let a = apply(&run(&f), false).expect("a verdict");
             assert!(!a.done && a.refused.len() == 1, "{name:?}: {a:?}");
-            assert!(!a.refused[0].path.contains(['\u{3164}', '\u{a0}', '\u{2800}', '\u{fe0f}', '\u{3000}', '\u{2005}', '\u{34f}', '\u{e0041}']), "shown escaped: {:?}", a.refused[0].path);
+            assert!(
+                !a.refused[0].path.contains(['\u{3164}', '\u{a0}', '\u{2800}', '\u{fe0f}', '\u{3000}', '\u{2005}', '\u{34f}', '\u{e0041}']),
+                "shown escaped: {:?}",
+                a.refused[0].path
+            );
         }
     }
 
@@ -2482,10 +2489,11 @@ mod tests {
     #[test]
     fn the_listing_holds_each_files_hash_and_mode() {
         use sha2::{Digest, Sha256};
+        use std::os::unix::fs::PermissionsExt as _;
         let f = fx("hash-mode", &[("a.txt", "a\n")], &[("a.txt", "A\n"), ("new.sh", "#!/bin/sh\n")]);
-        std::fs::set_permissions(f.result.join("new.sh"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).expect("exec");
+        std::fs::set_permissions(f.result.join("new.sh"), std::fs::Permissions::from_mode(0o755)).expect("exec");
         let l = diff_listing(&run(&f)).expect("a listing");
-        let hex = |b: &[u8]| Sha256::digest(b).iter().map(|x| format!("{x:02x}")).collect::<String>();
+        let hex = |b: &[u8]| sha_hex_of(&Sha256::digest(b));
         let of = |p: &str| l.files.iter().find(|x| x.path == p).unwrap_or_else(|| panic!("{p}"));
         assert_eq!((of("a.txt").sha256.as_str(), of("a.txt").mode), (hex(b"A\n").as_str(), 0o644));
         assert_eq!((of("new.sh").sha256.as_str(), of("new.sh").mode), (hex(b"#!/bin/sh\n").as_str(), 0o755));
