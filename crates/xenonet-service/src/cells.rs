@@ -41,7 +41,7 @@ use xenonet_engine::confine::{check_project_unchanged, CellApp, CellHost, CellPl
 const GUEST_IN: &str = "/tmp/xn-in";
 
 /// A run with no deadline of its own ends after this long.
-const DEFAULT_DEADLINE: Duration = Duration::from_mins(30);
+pub(crate) const DEFAULT_DEADLINE: Duration = Duration::from_mins(30);
 
 /// The cell name prefix in production.
 pub const PRODUCTION_PREFIX: &str = "adytum-xn-";
