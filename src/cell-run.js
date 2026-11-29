@@ -12,7 +12,9 @@
 // (the map's node: state, last, denied, changes) and `view`, which the caller
 // keeps between draws: { diffOpen, files, error, said, confirming, busy }.
 // `act(what, view)` does what a button asks: "diff", "apply", "apply-rest",
-// "discard"; Apply and Discard ask for a second press first.
+// "apply-hidden", "discard"; Apply and Discard ask for a second press first,
+// and a text file that is binary or too large now (its change can't be shown
+// in the diff) is written only when its own button, which names it, is pressed.
 
 const STATE_WORDS = { running: "Running in its cell", finished: "Finished", failed: "Failed" };
 // The most diff lines drawn at once: a very long one says where it stopped.
@@ -63,6 +65,7 @@ export function drawDiff(doc, parent, files) {
     const box = el(doc, "div", "cell-file");
     const head = el(doc, "div", "cell-file-head");
     head.append(el(doc, "span", `tag cell-${f.kind}`, f.kind), " ", el(doc, "code", "", f.path));
+    if (f.hidden) head.append(" ", el(doc, "span", "tag pressure", "change not shown"));
     box.append(head);
     const pre = el(doc, "pre", "cell-diff");
     for (const line of String(f.text ?? "").split("\n")) {
@@ -86,8 +89,10 @@ function saidBlock(doc, said) {
   for (const p of said.wrote ?? []) line(`wrote ${p}`);
   for (const p of said.removed ?? []) line(`removed ${p}`);
   for (const r of said.refused ?? []) line(`refused ${r.path}: ${r.why}`, "pressure");
+  for (const p of said.hidden ?? []) line(`${p} was text, and is binary or too large now: its change can't be shown in the diff`, "pressure");
   if (said.done) {
-    if (said.refused?.length) line("The rest was applied. What was left out is still in the result folder: copy it by hand if you want it.");
+    if (said.refused?.some((r) => !r.held)) line("Applied, but not everything: see what was refused above.", "pressure");
+    else if (said.refused?.length) line("The rest was applied. What was left out is still in the result folder: copy it by hand if you want it.");
     else line("Applied. Your folder has the change now.");
   } else {
     line("Nothing was written to your folder.", "pressure");
@@ -181,6 +186,13 @@ export function drawRun(doc, root, run, { view = {}, act = () => {} } = {}) {
   if (view.error) box.append(el(doc, "p", "cell-text pressure", view.error));
   if (view.said) {
     box.append(saidBlock(doc, view.said));
+    // Files whose change the diff can't show wait for a second, separate yes that names them.
+    if (!view.said.done && view.said.hidden?.length) {
+      const names = view.said.hidden.join(", ");
+      const more = button(doc, `Write ${view.said.hidden.length === 1 ? "this file" : `these ${view.said.hidden.length} files`} too`, "apply-hidden", { yours: true, title: `Writes what the diff can't show: ${names}` });
+      more.addEventListener("click", press("apply-hidden"));
+      box.append(more);
+    }
     // Only config was in the way: the rest can go in, and the config stays in the result folder.
     if (!view.said.done && view.said.refused?.length && view.said.refused.every((r) => r.held)) {
       const rest = button(doc, "Apply the rest", "apply-rest", { yours: true, title: "Writes everything but the config paths, which stay in the result folder" });

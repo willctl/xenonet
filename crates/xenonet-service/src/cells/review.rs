@@ -69,6 +69,18 @@ pub struct Applied {
     pub wrote: Vec<String>,
     pub removed: Vec<String>,
     pub refused: Vec<Refusal>,
+    /// Text files whose change the diff can't show (binary or too large
+    /// now): nothing was written until the person asks for them by name.
+    pub hidden: Vec<String>,
+}
+
+/// What an apply is asked to do.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Options {
+    /// Write the rest when only held paths (config, what staging leaves out) were refused.
+    pub leave_held_out: bool,
+    /// Write the files whose change the diff can't show too.
+    pub with_hidden: bool,
 }
 
 /// A run's id is a name: `cell_` and letters, digits, `-` and `_`.
@@ -597,6 +609,12 @@ fn unified(path: &str, kind: Kind, old: &str, new: &str) -> String {
 /// the held paths (config, what staging leaves out) are left in the result
 /// for the person while the rest is written; any other refusal ends it.
 pub fn apply(run: &RunFiles, leave_held_out: bool) -> Result<Applied, String> {
+    apply_with(run, Options { leave_held_out, with_hidden: false })
+}
+
+/// [`apply`] with every option.
+pub fn apply_with(run: &RunFiles, opts: Options) -> Result<Applied, String> {
+    let leave_held_out = opts.leave_held_out;
     let changes = changes_of(run)?;
     let root = project_dir(run)?;
     let protected = protected_in(&run.project);
@@ -610,6 +628,14 @@ pub fn apply(run: &RunFiles, leave_held_out: bool) -> Result<Applied, String> {
     }
     if applied.refused.iter().any(|r| !r.held) || (!applied.refused.is_empty() && !leave_held_out) {
         return Ok(applied);
+    }
+    // A text file that is binary or too large now has a change nobody saw in the diff:
+    // it waits until the person asks for it by name.
+    if !opts.with_hidden {
+        applied.hidden = todo.iter().filter(|c| c.kind == Kind::Changed).filter(|c| file_diff(c, Some(&root)).is_ok_and(|f| f.hidden)).map(|c| escape(&c.rel)).collect();
+        if !applied.hidden.is_empty() {
+            return Ok(applied);
+        }
     }
     // Everything is written to a temporary file in its own folder first, and the
     // person's files are checked again, before the first one is replaced.
@@ -1264,6 +1290,23 @@ mod tests {
         assert!(last.text.starts_with("not shown") && !last.text.contains("+line"), "{}", last.text);
         assert!(all.iter().all(|x| x.text.contains("+line")), "without the cap all are shown");
         assert!(diff(&run(&f)).expect("default").iter().all(|x| x.text.contains("+line")), "the default cap is 8 MiB");
+    }
+
+    #[test]
+    fn a_change_the_diff_cannot_show_is_not_applied_unless_asked_for_by_name() {
+        let f = fx_bytes(
+            "with-hidden",
+            &bytes_of(&[("a.txt", b"text\n".to_vec()), ("b.txt", b"b\n".to_vec())]),
+            &bytes_of(&[("a.txt", b"\x00now binary".to_vec()), ("b.txt", b"b2\n".to_vec())]),
+        );
+        let a = apply(&run(&f), false).expect("a verdict");
+        assert!(!a.done && a.wrote.is_empty() && a.refused.is_empty(), "{a:?}");
+        assert_eq!(a.hidden, ["a.txt"], "{a:?}");
+        assert_eq!((read(&f.project.join("a.txt")), read(&f.project.join("b.txt"))), ("text\n".to_owned(), "b\n".to_owned()), "nothing was written");
+        let a = apply_with(&run(&f), Options { leave_held_out: false, with_hidden: true }).expect("applied");
+        assert!(a.done && a.hidden.is_empty(), "{a:?}");
+        assert_eq!(std::fs::read(f.project.join("a.txt")).expect("read"), b"\x00now binary");
+        assert_eq!(read(&f.project.join("b.txt")), "b2\n");
     }
 
     #[test]

@@ -693,8 +693,9 @@ export function createHud({ onSelect, onBack, onStep, onFilters, onLayout, onPre
         view.files = null;
         redraw();
         view.files = (await call("GET", "/diff")).files;
-      } else if (what === "apply" || what === "apply-rest") {
-        view.said = await call("POST", "/apply", { leaveHeldOut: what === "apply-rest" });
+      } else if (what === "apply" || what === "apply-rest" || what === "apply-hidden") {
+        if (what !== "apply-hidden") view.leaveHeldOut = what === "apply-rest";
+        view.said = await call("POST", "/apply", { leaveHeldOut: !!view.leaveHeldOut, withHidden: what === "apply-hidden" });
         if (view.said.done) toast(`Applied: ${view.said.wrote.length} written, ${view.said.removed.length} removed`);
       } else if (what === "discard") {
         await call("POST", "/discard", {});

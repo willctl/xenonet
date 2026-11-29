@@ -108,3 +108,35 @@ test("a run that is still going has no apply to press", () => {
   drawRun(doc, root, { ...run(), state: "running", changes: undefined }, { act: () => {} });
   assert.ok(!doc.made.some((e) => e.tag === "button" && ["apply", "diff"].includes(e.dataset.cellAction)));
 });
+
+test("a text file whose change the diff can't show is written only by its own button, which names it", () => {
+  const doc = fakeDoc();
+  const root = doc.createElement("div");
+  const acted = [];
+  const view = { said: { done: false, wrote: [], removed: [], refused: [], hidden: ["notes.txt", `${EVIL}.txt`] } };
+  drawRun(doc, root, run(), { view, act: (what) => acted.push(what) });
+  const more = doc.made.find((e) => e.tag === "button" && e.dataset.cellAction === "apply-hidden");
+  assert.ok(more && more.dataset.yours !== undefined, "a button of its own, marked yours");
+  assert.ok(more.title.includes("notes.txt") && more.title.includes(`${EVIL}.txt`), more.title);
+  assert.ok(root.textContent.includes("notes.txt") && root.textContent.includes("can't be shown in the diff"));
+  assert.deepEqual(acted, []);
+  more.listeners.click();
+  assert.deepEqual(acted, ["apply-hidden"]);
+  assert.ok(!doc.made.some((e) => e.tag === "img"));
+});
+
+test("a diff marks a file whose change it can't show", () => {
+  const doc = fakeDoc();
+  const root = doc.createElement("div");
+  drawDiff(doc, root, [{ path: "a.txt", kind: "changed", binary: true, bytes: 3, hidden: true, text: "binary, 3 bytes" }]);
+  assert.ok(root.textContent.includes("change not shown"), root.textContent);
+});
+
+test("an apply that wrote everything but could not do one thing does not say the rest was applied", () => {
+  const doc = fakeDoc();
+  const root = doc.createElement("div");
+  const view = { said: { done: true, wrote: ["a.txt"], removed: [], refused: [{ path: "old.txt", why: "could not be removed", held: false }] } };
+  drawRun(doc, root, run(), { view, act: () => {} });
+  assert.ok(!root.textContent.includes("The rest was applied"), root.textContent);
+  assert.ok(root.textContent.includes("not everything"));
+});
