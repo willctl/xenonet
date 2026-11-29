@@ -162,7 +162,10 @@ impl CellRunner {
     fn open_lock(&self) -> Result<File, ConfineError> {
         let dir = self.ready_dir();
         std::fs::create_dir_all(&dir).map_err(|e| ConfineError::Host(format!("the folder for the prepared cell's record could not be made: {e}")))?;
-        File::options().create(true).append(true).open(dir.join("prepare.lock")).map_err(|e| ConfineError::Host(format!("the prepare lock could not be opened: {e}")))
+        // Read and write, not append: on Windows a lock needs a handle with real
+        // read or write access, and an append-only one is refused, which looked
+        // like a lock someone else held.
+        File::options().create(true).truncate(false).read(true).write(true).open(dir.join("prepare.lock")).map_err(|e| ConfineError::Host(format!("the prepare lock could not be opened: {e}")))
     }
 
     /// Takes the lock that keeps runs from cloning (what `prepare` holds
