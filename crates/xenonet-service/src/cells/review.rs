@@ -422,9 +422,14 @@ pub fn diff(run: &RunFiles) -> Result<Vec<FileDiff>, String> {
             file.bytes = c.was.as_ref().map_or(0, |w| w.size);
         }
         let binary = |b: &[u8]| b.iter().take(8000).any(|x| *x == 0) || std::str::from_utf8(b).is_err();
-        let too_big = file.bytes > SHOW_MAX;
+        // A file is too large when either side is: the old text is read only up to the most a diff shows.
+        let shown_bytes = file.bytes.max(c.was.as_ref().map_or(0, |w| w.size));
+        let too_big = shown_bytes > SHOW_MAX;
         file.text = match (&old_bytes, &new) {
-            _ if too_big => format!("too large to show here ({} bytes)", file.bytes),
+            _ if too_big => {
+                file.bytes = shown_bytes;
+                format!("too large to show here ({shown_bytes} bytes)")
+            }
             (None, _) => format!("can't be compared: {path} {}", old_why.unwrap_or_default()),
             (Some(o), n) if binary(o) || n.as_deref().is_some_and(binary) => {
                 file.binary = true;
@@ -709,6 +714,11 @@ mod tests {
     }
 
     fn put(base: &Path, files: &[(&str, &str)]) {
+        let files: Vec<(&str, &[u8])> = files.iter().map(|(f, t)| (*f, t.as_bytes())).collect();
+        put_bytes(base, &files);
+    }
+
+    fn put_bytes(base: &Path, files: &[(&str, &[u8])]) {
         for (f, text) in files {
             let path = base.join(f);
             std::fs::create_dir_all(path.parent().expect("parent")).expect("dirs");
@@ -719,12 +729,19 @@ mod tests {
     /// `project`: what the person's folder holds. `result`: what the cell
     /// brought back. The manifest is what staging would have copied.
     fn fx(tag: &str, project: &[(&str, &str)], result: &[(&str, &str)]) -> Fx {
+        let bytes = |l: &[(&str, &str)]| -> Vec<(String, Vec<u8>)> { l.iter().map(|(f, t)| ((*f).to_owned(), t.as_bytes().to_vec())).collect() };
+        fx_bytes(tag, &bytes(project), &bytes(result))
+    }
+
+    fn fx_bytes(tag: &str, project: &[(String, Vec<u8>)], result: &[(String, Vec<u8>)]) -> Fx {
+        let (project, result): (Vec<(&str, &[u8])>, Vec<(&str, &[u8])>) =
+            (project.iter().map(|(f, b)| (f.as_str(), b.as_slice())).collect(), result.iter().map(|(f, b)| (f.as_str(), b.as_slice())).collect());
         let root = std::fs::canonicalize(std::env::temp_dir()).expect("temp").join(format!("xn-review-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let (runs, proj, out) = (root.join("runs"), root.join("work/atlas"), root.join("stage/cell-1/out"));
-        put(&proj, project);
+        put_bytes(&proj, &project);
         std::fs::create_dir_all(&proj).expect("project");
-        put(&out, result);
+        put_bytes(&out, &result);
         std::fs::create_dir_all(&out).expect("result");
         let staged = root.join("staged");
         std::fs::create_dir_all(&staged).expect("staged");
@@ -1113,6 +1130,20 @@ mod tests {
         assert_eq!((of("old.txt").kind, of("old.txt").text.contains("-bye\n")), (Kind::Removed, true), "{}", of("old.txt").text);
         let bin = of("img.bin");
         assert!(bin.binary && bin.text == "binary, 6 bytes", "{bin:?}");
+    }
+
+    fn bytes_of(files: &[(&str, Vec<u8>)]) -> Vec<(String, Vec<u8>)> {
+        files.iter().map(|(f, b)| ((*f).to_owned(), b.clone())).collect()
+    }
+
+    #[test]
+    fn a_large_old_file_is_not_diffed_cut_off() {
+        // The old text is read only up to the most a diff shows, so a diff of a cut read is wrong.
+        let big = "line\n".repeat(120_000);
+        let f = fx("big-old", &[("big.txt", &big)], &[("big.txt", "small\n")]);
+        let d = diff(&run(&f)).expect("a diff");
+        assert!(d[0].text.starts_with("too large to show here"), "{}", d[0].text);
+        assert!(d[0].bytes > 512 * 1024, "the size shown is the larger one: {}", d[0].bytes);
     }
 
     #[test]
