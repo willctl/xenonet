@@ -37,6 +37,19 @@ use std::sync::Arc;
 use std::time::Duration;
 use xenonet_engine::confine::{check_project_unchanged, CellApp, CellHost, CellPlan, CellRun, ConfineError, CELL_HOME};
 
+/// Makes the prepared cell behind `wall` on this machine's Lima, in
+/// Adytum's folder (`xenonet cells prepare`, which runs in its own process
+/// so its minutes are not a request's).
+pub fn prepare_for(wall: &str) -> Result<prepare::Prepared, String> {
+    if cfg!(windows) {
+        return Err("a cell isn't available on Windows: Adytum makes its cells with Lima, which runs on macOS and Linux".into());
+    }
+    let wall: adytum::Wall = wall.parse().map_err(|_| format!("{wall:?} is not a wall"))?;
+    let home = adytum::home().ok_or("Adytum's folder can't be found, so there is nowhere to keep a cell")?;
+    let runner = CellRunner::lima(home, CellRunner::claude_apps()).map_err(|e| e.to_string())?;
+    runner.prepare(&wall).map_err(|e| e.to_string())
+}
+
 /// Where the project copy goes in the cell: a folder the copy lands in.
 const GUEST_IN: &str = "/tmp/xn-in";
 

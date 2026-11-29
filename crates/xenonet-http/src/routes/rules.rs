@@ -298,6 +298,7 @@ pub const RULES: &[Rule] = &[
     r("GET",    "/api/runs/sandbox-domains", YOU, Nothing),
     r("PUT",    "/api/runs/sandbox-domains", YOU, Nothing),
     r("DELETE", "/api/runs/sandbox-domains", YOU, Nothing),
+    r("GET",    "/api/cells", YOU, Nothing),
 
     // ---- delivery's controls ----
     r("POST",   "/api/delivery/pause", YOU, Nothing),
@@ -729,6 +730,7 @@ mod tests {
         assert_eq!(rule("GET", "/api/actors/you").unwrap().who, &[Local]);
         assert_eq!(rule("POST", "/api/actors/you/message").unwrap().who, &[Window]);
         assert_eq!(rule("GET", "/api/actors/wren").unwrap().act, Read(Map));
+        assert_eq!(rule("GET", "/api/cells").unwrap().who, &[You], "the person's wall is the person's to read, and not from under an agent");
         assert_eq!(rule("POST", "/api/assistant/gr_0123456789abcdef01234567/tunnel/stop").unwrap().who, &[You]);
         assert_eq!(rule("POST", "/api/assistant/gr_0123456789abcdef01234567/tunnel/start").unwrap().who, &[Window]);
         assert_eq!(rule("PATCH", "/api/svc/desk/notes/x").unwrap().who, &[Program]);

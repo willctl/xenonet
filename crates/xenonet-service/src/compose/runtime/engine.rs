@@ -627,6 +627,11 @@ impl Engine for EngineDriver {
             tokio::task::spawn_blocking(move || crate::compose::runtime::starts::sandbox_domains_for(&w, &action, &domains)).await.map_err(|e| CoreError::new(e.to_string()))?;
         out.map_err(|(status, why)| CoreError::status(status, why))
     }
+    async fn cells(&self) -> R<Value> {
+        let w = self.0.clone();
+        let out = tokio::task::spawn_blocking(move || crate::compose::runtime::cellruns::status(&w)).await.map_err(|e| CoreError::new(e.to_string()))?;
+        out.map_err(|why| CoreError::status(409, why))
+    }
     async fn permission(&self, me: &str, title: Option<String>, body: Value, by: xenonet_api::cores::door::Attestation) -> R<Value> {
         let (w, me) = (self.0.clone(), me.to_string());
         let by = match by {
