@@ -131,7 +131,9 @@ mod tests {
         let dirs = vec![a.to_string_lossy().into_owned(), b.to_string_lossy().into_owned()];
         let found = Files.files(&dirs, "s2", 0.0);
         assert_eq!(found.len(), 2, "{found:?}");
-        assert!(found[0].0.starts_with(&dirs[1]) && found[1].1.as_deref() == Some("x"));
+        // The code joins with the platform's separator, so compare against the same form.
+        let second = paths::join(&dirs[1], "");
+        assert!(found[0].0.starts_with(&second) && found[1].1.as_deref() == Some("x"));
         assert_eq!(Files.files(&dirs, "nope", 0.0), Vec::<(String, Option<String>)>::new());
         let _ = std::fs::remove_dir_all(base);
     }
