@@ -787,14 +787,15 @@ async fn a_cell_start_from_an_intent_or_another_machine_is_refused() {
     t.desk.world.starts.set_sign_in("sk-ant-oat01-made-up-token");
     let by = json!({ "kind": "you", "id": xenonet_model::ids::YOU, "title": "you" });
     let answer: Answer = Arc::new(|_, _, _| {});
-    let start = |intent: Option<Intended>| Apart {
+    let start = |intent: Option<Intended>, text: &str| Apart {
         request: Request { folder: atlas.clone(), app: "claude".into(), mode: None, prompt: String::new(), delegate: false, confine: ConfineAsk::Cell },
-        prompt: xenonet_authz::Information::new("Tidy atlas".to_string()),
+        prompt: xenonet_authz::Information::new(text.to_string()),
         intent,
     };
-    let why = run_here(&t.desk.world, &by, None, Kind::You, xenonet_model::ids::YOU, &start(Some(Intended { id: "int_nova".into(), delegation: "dlg_0123456789abcdef".into(), from: None })), answer.clone()).unwrap_err();
+    let intended = Intended { id: "int_nova".into(), delegation: "dlg_0123456789abcdef".into(), from: None };
+    let why = run_here(&t.desk.world, &by, None, Kind::You, xenonet_model::ids::YOU, &start(Some(intended), "Tidy atlas"), answer.clone()).unwrap_err();
     assert!(why.contains("cell") && why.contains("intent"), "{why}");
-    let why = run_here(&t.desk.world, &by, Some("contractor-vm"), Kind::You, xenonet_model::ids::YOU, &start(None), answer.clone()).unwrap_err();
+    let why = run_here(&t.desk.world, &by, Some("contractor-vm"), Kind::You, xenonet_model::ids::YOU, &start(None, "Tidy atlas again"), answer.clone()).unwrap_err();
     assert!(why.contains("cell") && why.contains("another machine"), "{why}");
     assert_eq!(driver.calls().len(), before, "no cell was made");
     drop(t);
@@ -835,7 +836,13 @@ async fn a_cell_run_is_kept_as_a_record_marked_confined_and_never_resumed_forked
     assert!(sandbox::confined_for(w, &id).unwrap().is_some_and(|who| who.contains("cell")), "marked in the store");
     let why = sandbox::for_turn(w, &id).unwrap_err();
     assert!(why.contains("cell") && why.contains("never"), "{why}");
+    // A wake, a message to it and a copy of it all come to the same turn.
+    for fork in [false, true] {
+        let why = xenonet_service::compose::runtime::delivery::resume_turn(w, &id, None, "one more thing", fork).unwrap_err();
+        assert!(why.contains("cell") && why.contains("never"), "{why}");
+    }
     let named = "claude:0190d3e0-0000-7000-8000-00000000c0de";
+    assert!(xenonet_service::compose::runtime::delivery::resume_turn(w, named, None, "and this", false).unwrap_err().contains("cell"));
     let why = sandbox::for_turn(w, named).unwrap_err();
     assert!(why.contains("cell"), "the session Claude Code named inside the cell is refused too: {why}");
     drop(t);
