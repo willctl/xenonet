@@ -333,31 +333,46 @@ pub struct FolderLock {
     _folder: File,
 }
 
-/// Takes an exclusive `flock` on the folder at `path` (not a link) without
-/// waiting: `Ok(None)` when another holder has it. The lock goes when the
-/// returned value is dropped or the process ends.
-pub fn lock_folder(path: &Path) -> std::io::Result<Option<FolderLock>> {
-    let folder = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC).open(path)?;
-    // SAFETY: the descriptor is open for the call; a failure is read from errno.
-    match check(unsafe { libc::flock(folder.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) }) {
-        Ok(_) => Ok(Some(FolderLock { _folder: folder })),
-        Err(e) if e.raw_os_error() == Some(libc::EWOULDBLOCK) => Ok(None),
-        Err(e) => Err(e),
+/// How long a lock is waited for before it counts as held. A process the
+/// service forks in the moment a lock is open keeps a copy of its descriptor
+/// until it runs its program, which closes it (close-on-exec): a lock just
+/// let go can look held for that long, so a free one is never refused.
+const LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// An exclusive `flock` on `file`, waited for up to [`LOCK_WAIT`]: `Ok(None)`
+/// when another holder still has it then.
+fn flock_soon(file: File) -> std::io::Result<Option<FolderLock>> {
+    let until = std::time::Instant::now() + LOCK_WAIT;
+    loop {
+        // SAFETY: the descriptor is open for the call; a failure is read from errno.
+        match check(unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) }) {
+            Ok(_) => return Ok(Some(FolderLock { _folder: file })),
+            Err(e) if e.raw_os_error() == Some(libc::EWOULDBLOCK) => {
+                if std::time::Instant::now() >= until {
+                    return Ok(None);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            Err(e) => return Err(e),
+        }
     }
 }
 
+/// Takes an exclusive `flock` on the folder at `path` (not a link), waiting
+/// at most [`LOCK_WAIT`]: `Ok(None)` when another holder has it. The lock
+/// goes when the returned value is dropped or the process ends.
+pub fn lock_folder(path: &Path) -> std::io::Result<Option<FolderLock>> {
+    let folder = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC).open(path)?;
+    flock_soon(folder)
+}
+
 /// Takes an exclusive `flock` on the lock file at `path` (made private to
-/// the person when it isn't there, never followed if it is a link) without
-/// waiting: `Ok(None)` when another holder has it.
+/// the person when it isn't there, never followed if it is a link), waiting
+/// at most [`LOCK_WAIT`]: `Ok(None)` when another holder has it.
 pub fn lock_file(path: &Path) -> std::io::Result<Option<FolderLock>> {
     use std::os::unix::fs::OpenOptionsExt as _;
     let file = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).mode(0o600).custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC).open(path)?;
-    // SAFETY: the descriptor is open for the call; a failure is read from errno.
-    match check(unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) }) {
-        Ok(_) => Ok(Some(FolderLock { _folder: file })),
-        Err(e) if e.raw_os_error() == Some(libc::EWOULDBLOCK) => Ok(None),
-        Err(e) => Err(e),
-    }
+    flock_soon(file)
 }
 
 /// `prefix` and 16 hex characters from the system's random numbers: a name
