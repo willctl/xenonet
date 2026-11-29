@@ -20,6 +20,12 @@ use std::fmt::Write as _;
 ///   space or like nothing.
 /// - The line and paragraph separators U+2028 and U+2029, which many viewers
 ///   break a line at (U+0085, next line, is a control character already).
+/// - Private-use characters (U+E000 to U+F8FF and the two private planes) and
+///   noncharacters (U+FDD0 to U+FDEF and the last two of every plane), which
+///   draw as whatever a font puts there or as nothing.
+///
+/// Letters of other scripts that look like Latin ones (homoglyphs) are not
+/// named here: they are shown as they are.
 pub fn unsafe_char(c: char) -> bool {
     c.is_control()
         || matches!(c as u32,
@@ -27,11 +33,15 @@ pub fn unsafe_char(c: char) -> bool {
             0x00AD | 0x034F | 0x061C | 0x115F..=0x1160 | 0x17B4..=0x17B5 | 0x180B..=0x180F | 0x200B..=0x200F | 0x202A..=0x202E | 0x2060..=0x206F | 0x3164
             | 0xFE00..=0xFE0F | 0xFEFF | 0xFFA0 | 0xFFF0..=0xFFF8 | 0x1BCA0..=0x1BCA3 | 0x1D173..=0x1D17A | 0xE0000..=0xE0FFF
             // Other format characters.
-            | 0x0600..=0x0605 | 0x06DD | 0x070F | 0x08E2 | 0x110BD | 0x110CD | 0x13430..=0x1343F
+            | 0x0600..=0x0605 | 0x06DD | 0x070F | 0x0890..=0x0891 | 0x08E2 | 0x110BD | 0x110CD | 0x13430..=0x1343F | 0xFFF9..=0xFFFB
+            // Private use, and noncharacters.
+            | 0xE000..=0xF8FF | 0xF0000..=0xFFFFD | 0x100000..=0x10FFFD | 0xFDD0..=0xFDEF
             // Spaces that are not U+0020, and the braille blank.
             | 0x00A0 | 0x1680 | 0x2000..=0x200A | 0x202F | 0x205F | 0x3000 | 0x2800
             // Line and paragraph separators.
             | 0x2028 | 0x2029)
+        // The last two code points of every plane are noncharacters.
+        || c as u32 & 0xFFFE == 0xFFFE
 }
 
 /// `text` as one safe line, written so that different texts never look
@@ -81,6 +91,36 @@ pub fn render(bytes: &[u8], keep_tab: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn all_unsafe(lo: u32, hi: u32) {
+        for cp in lo..=hi {
+            assert!(char::from_u32(cp).is_some_and(unsafe_char), "U+{cp:04X}");
+        }
+    }
+
+    #[test]
+    fn the_format_characters_beyond_the_ignorables_are_unsafe() {
+        // Arabic pointing marks and the interlinear annotation characters.
+        all_unsafe(0x0890, 0x0891);
+        all_unsafe(0xFFF9, 0xFFFB);
+    }
+
+    #[test]
+    fn private_use_characters_are_unsafe() {
+        // They draw as whatever a font puts there, so they can pass for a letter.
+        all_unsafe(0xE000, 0xF8FF);
+        all_unsafe(0xF0000, 0xFFFFD);
+        all_unsafe(0x100000, 0x10FFFD);
+        assert!(!unsafe_char('\u{dff}') && !unsafe_char('\u{f900}'), "the edges of the range");
+    }
+
+    #[test]
+    fn noncharacters_are_unsafe() {
+        all_unsafe(0xFDD0, 0xFDEF);
+        for plane in 0..=0x10u32 {
+            all_unsafe(plane << 16 | 0xFFFE, plane << 16 | 0xFFFF);
+        }
+    }
 
     #[test]
     fn control_and_invisible_characters_are_written_out() {
