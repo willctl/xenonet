@@ -152,7 +152,9 @@ fn seen_flag(flags: &Flags, id: &str) -> Result<String, Fail> {
     match flags.str("seen") {
         Some(d) if d.len() >= MIN_SEEN && d.chars().all(|c| c.is_ascii_hexdigit()) => Ok(d.to_owned()),
         Some(_) => Err(Fail::new(format!("--seen is the digest xenonet cells diff {id} prints, at least {MIN_SEEN} hex characters"), 2)),
-        None => Err(Fail::new(format!("an apply writes only what you looked at: run xenonet cells diff {id} first, then xenonet cells apply {id} --seen <the digest it prints>"), 2)),
+        None => {
+            Err(Fail::new(format!("an apply writes only what you looked at: run xenonet cells diff {id} first, then xenonet cells apply {id} --seen <the digest it prints>"), 2))
+        }
     }
 }
 
