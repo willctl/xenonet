@@ -122,7 +122,7 @@ fn diff(flags: &Flags, args: &[String]) -> Done {
         return Ok(0);
     }
     for f in &files {
-        let note = if on(f, "hidden") { " (its change can't be shown here: --with-hidden is needed to apply it)" } else { "" };
+        let note = if on(f, "hidden") { " (its change isn't shown here: --with-hidden is needed to apply it)" } else { "" };
         print(c::bold(format!("{} {}{note}", t(f, "kind"), plain(&t(f, "path")))));
         let text = plain(&t(f, "text"));
         write(&format!("{}{}", text, if text.ends_with('\n') { "" } else { "\n" }));
@@ -134,17 +134,45 @@ fn diff(flags: &Flags, args: &[String]) -> Done {
             xenonet_service::cells::review::FILES_MAX
         ));
     }
-    print(c::dim(format!("xenonet cells apply {id} writes it into your folder. The result is in {}.", plain(&t(&v, "result")))));
+    // An apply writes exactly the listing printed above, which this digest names.
+    let digest = t(&v, "digest");
+    if more == 0 && digest.len() >= MIN_SEEN {
+        print(c::dim(format!("To write exactly this into your folder: xenonet cells apply {id} --seen {}", &digest[..SHOWN_DIGEST.min(digest.len())])));
+    }
+    print(c::dim(format!("The result is in {}.", plain(&t(&v, "result")))));
     Ok(0)
+}
+
+/// The fewest hex characters of a diff's digest an apply takes, and how many the diff prints.
+const MIN_SEEN: usize = 16;
+const SHOWN_DIGEST: usize = 16;
+
+/// The digest `--seen` gives: an apply is bound to a diff the person looked at.
+fn seen_flag(flags: &Flags, id: &str) -> Result<String, Fail> {
+    match flags.str("seen") {
+        Some(d) if d.len() >= MIN_SEEN && d.chars().all(|c| c.is_ascii_hexdigit()) => Ok(d.to_owned()),
+        Some(_) => Err(Fail::new(format!("--seen is the digest xenonet cells diff {id} prints, at least {MIN_SEEN} hex characters"), 2)),
+        None => Err(Fail::new(format!("an apply writes only what you looked at: run xenonet cells diff {id} first, then xenonet cells apply {id} --seen <the digest it prints>"), 2)),
+    }
+}
+
+/// The names of the files `diff` marks hidden, from the diff `seen` names: refused when this
+/// diff, taken now, isn't that one.
+fn bound_hidden(diff: &Value, seen: &str) -> Result<Vec<String>, String> {
+    if seen.len() < MIN_SEEN || !t(diff, "digest").to_ascii_lowercase().starts_with(&seen.to_ascii_lowercase()) {
+        return Err("the change isn't the one you looked at: look at the diff again".into());
+    }
+    Ok(diff["files"].as_array().into_iter().flatten().filter(|f| on(f, "hidden")).map(|f| t(f, "path")).collect())
 }
 
 fn apply(flags: &Flags, args: &[String]) -> Done {
     let id = resolve(flags, args.get(1))?;
-    // `--with-hidden` names the files the diff marks hidden, from a diff taken now and printed
-    // here: the service writes them only if they are exactly the ones it finds hidden.
+    let seen = seen_flag(flags, &id)?;
+    // `--with-hidden` names the files the diff marks hidden, from the diff `--seen` names,
+    // taken again now: the service writes them only if they are exactly the ones it finds hidden.
     let with_hidden = if flags.on("with-hidden") {
         let d = need(flags)?.request("GET", &format!("/api/cells/runs/{id}/diff"), None, &[]).map_err(|r| Fail::new(r.message, 1))?;
-        let names: Vec<String> = d["files"].as_array().into_iter().flatten().filter(|f| on(f, "hidden")).map(|f| t(f, "path")).collect();
+        let names = bound_hidden(&d, &seen).map_err(|why| Fail::new(why, 1))?;
         if !flags.on("json") {
             for n in &names {
                 print(format!("{} its change isn't shown, and it is written because you asked: {}", c::red("!"), plain(n)));
@@ -155,7 +183,7 @@ fn apply(flags: &Flags, args: &[String]) -> Done {
         json!(false)
     };
     let v = need(flags)?
-        .request("POST", &format!("/api/cells/runs/{id}/apply"), Some(&json!({ "leaveHeldOut": flags.on("leave-held-out"), "withHidden": with_hidden })), &[])
+        .request("POST", &format!("/api/cells/runs/{id}/apply"), Some(&json!({ "leaveHeldOut": flags.on("leave-held-out"), "withHidden": with_hidden, "seen": seen })), &[])
         .map_err(|r| Fail::new(r.message, 1))?;
     if flags.on("json") {
         json(&v);
@@ -189,7 +217,7 @@ fn apply(flags: &Flags, args: &[String]) -> Done {
         for p in &hidden {
             print(format!("{} {}", c::red("✗"), plain(p.as_str().unwrap_or(""))));
         }
-        print(format!("Look at them in {result}. With --with-hidden they are written too."));
+        print(format!("Look at them in {result}. With --with-hidden (and --seen) they are written too."));
         return Ok(1);
     }
     if on(&v, "done") {
@@ -265,7 +293,39 @@ pub fn run(args: &[String], flags: &Flags) -> Done {
 
 #[cfg(test)]
 mod tests {
-    use super::pick;
+    use super::{bound_hidden, pick, seen_flag};
+    use crate::args::parse;
+    use serde_json::json;
+
+    const DIGEST: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+    #[test]
+    fn an_apply_without_the_digest_of_a_diff_is_refused_in_words_that_say_to_look_first() {
+        let argv = |a: &[&str]| a.iter().map(ToString::to_string).collect::<Vec<_>>();
+        let id = "cell_0190d3e0-0000-7000-8000-00000000f001";
+        let none = parse(&argv(&["cells", "apply", id]));
+        let why = seen_flag(&none.flags, id).expect_err("no digest").message;
+        assert!(why.contains(&format!("xenonet cells diff {id}")) && why.contains("--seen"), "{why}");
+        // `--seen <digest>` takes the word after it, and `--seen=<digest>` is the same.
+        let spaced = parse(&argv(&["cells", "apply", id, "--seen", DIGEST, "--with-hidden"]));
+        assert_eq!((seen_flag(&spaced.flags, id).ok().as_deref(), spaced.rest.len()), (Some(DIGEST), 3));
+        assert_eq!(seen_flag(&parse(&argv(&["cells", "apply", id, &format!("--seen={DIGEST}")])).flags, id).ok().as_deref(), Some(DIGEST));
+        // Under 16 characters is not a digest.
+        assert!(seen_flag(&parse(&argv(&["cells", "apply", id, "--seen", "0123"])).flags, id).is_err());
+    }
+
+    #[test]
+    fn with_hidden_takes_its_names_from_the_diff_the_digest_names() {
+        let diff = json!({ "digest": DIGEST, "files": [
+            { "path": "a.txt", "hidden": false },
+            { "path": "b.bin", "hidden": true },
+            { "path": "c.rs", "hidden": true },
+        ] });
+        assert_eq!(bound_hidden(&diff, &DIGEST[..16]).expect("the same diff"), ["b.bin", "c.rs"]);
+        assert_eq!(bound_hidden(&diff, DIGEST).expect("whole"), ["b.bin", "c.rs"]);
+        let why = bound_hidden(&diff, "ffffffffffffffff").expect_err("another diff");
+        assert!(why.contains("isn't the one you looked at") && why.contains("look at the diff again"), "{why}");
+    }
 
     fn ids() -> Vec<String> {
         ["cell_0190d3e0-0000-7000-8000-00000000f001", "cell_0190d3e0-0000-7000-8000-00000000f002", "cell_0190aaaa-0000-7000-8000-00000000f003"].map(str::to_owned).to_vec()

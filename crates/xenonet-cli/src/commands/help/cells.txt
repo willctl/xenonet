@@ -9,6 +9,18 @@ with Claude Code and what its sandbox needs installed, and with no sign-in.
                            It takes a few minutes: it makes the VM, installs
                            bubblewrap, socat, git and Claude Code in it, and
                            stops it. A run waits while it works
+  xenonet cells runs       the runs kept, each one a Claude Code run in a cell
+  xenonet cells diff <run>   what a run changed, and the digest of that
+                           listing
+  xenonet cells apply <run> --seen <digest>
+                           writes exactly the listing that digest names into
+                           your folder, all or nothing. It refuses without
+                           --seen, and when the change isn't the one you
+                           looked at. --with-hidden also writes the files the
+                           diff marks hidden (it takes their names from that
+                           diff), --leave-held-out leaves config paths in the
+                           result and writes the rest
+  xenonet cells discard <run>  removes a run's record and result
 
   xenonet cells prepare
   xenonet runs sign-in

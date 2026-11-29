@@ -92,6 +92,10 @@ pub struct Options {
     /// Write the files whose change the diff can't show too, given as the
     /// names the diff marks hidden: the apply refuses unless they are exactly those.
     pub with_hidden: Option<Vec<String>>,
+    /// The digest of the listing the person looked at (`diff`'s): at least its
+    /// first 16 hex characters. The apply refuses without it, and when the change
+    /// it would write is not the one that digest names.
+    pub seen: Option<String>,
 }
 
 /// A run's id is a name: `cell_` and letters, digits, `-` and `_`.
@@ -419,28 +423,85 @@ const DIFF_MAX: usize = 8 * 1024 * 1024;
 /// more is not applied; copy what is wanted from its result folder.
 pub const FILES_MAX: usize = 5000;
 
-/// The run's change as a diff: every file added, changed and removed, up to
-/// [`FILES_MAX`] of them.
+/// What a person is shown of a run's change: every file added, changed and
+/// removed, up to [`FILES_MAX`] of them, how many more there were, and the
+/// digest of exactly this listing, which an apply must carry.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct Listing {
+    pub files: Vec<FileDiff>,
+    pub more: usize,
+    pub digest: String,
+}
+
+/// The run's change as a diff: see [`Listing`].
+#[cfg(test)]
 pub fn diff(run: &RunFiles) -> Result<Vec<FileDiff>, String> {
-    diff_listing(run).map(|(files, _)| files)
+    diff_listing(run).map(|l| l.files)
 }
 
-/// [`diff`], and how many more files the run changed than it lists.
-pub fn diff_listing(run: &RunFiles) -> Result<(Vec<FileDiff>, usize), String> {
-    let mut files = diff_capped(run, DIFF_MAX)?;
-    let more = files.len().saturating_sub(FILES_MAX);
-    files.truncate(FILES_MAX);
-    Ok((files, more))
+/// [`diff`], and how many more files the run changed than it lists, and the digest.
+pub fn diff_listing(run: &RunFiles) -> Result<Listing, String> {
+    listing_with(run, DIFF_MAX)
 }
 
-/// [`diff`] with its own cap on the text of the whole diff.
-fn diff_capped(run: &RunFiles, cap: usize) -> Result<Vec<FileDiff>, String> {
+fn listing_with(run: &RunFiles, cap: usize) -> Result<Listing, String> {
     let changes = changes_of(run)?;
     // The old text comes from the person's folder, and only while it is still
     // what was staged: the manifest holds hashes, not text. A change that can't be
     // compared with it isn't shown at all.
     let root = project_dir(run)?;
-    diff_changes(&changes, Some(&root), cap)
+    listing_of(&changes, &root, cap)
+}
+
+/// The listing of `changes`: the one the person sees and the one an apply
+/// recomputes under its locks, so what it writes is what was shown.
+fn listing_of(changes: &[Change], root: &nofollow::Dir, cap: usize) -> Result<Listing, String> {
+    let mut files = diff_changes(changes, Some(root), cap)?;
+    let more = files.len().saturating_sub(FILES_MAX);
+    files.truncate(FILES_MAX);
+    let digest = listing_digest(&files, more);
+    Ok(Listing { files, more, digest })
+}
+
+/// SHA-256 over the canonical listing, as hex: per file in order its path,
+/// kind, hidden flag and the exact text shown (the mode lines are part of
+/// it), each with its length so no two listings run together, then `more`.
+pub fn listing_digest(files: &[FileDiff], more: usize) -> String {
+    use sha2::{Digest, Sha256};
+    use std::fmt::Write as _;
+    let mut h = Sha256::new();
+    let field = |h: &mut Sha256, bytes: &[u8]| {
+        h.update((bytes.len() as u64).to_be_bytes());
+        h.update(bytes);
+    };
+    h.update((files.len() as u64).to_be_bytes());
+    for f in files {
+        field(&mut h, f.path.as_bytes());
+        field(&mut h, match f.kind {
+            Kind::Added => b"added",
+            Kind::Changed => b"changed",
+            Kind::Removed => b"removed",
+        });
+        field(&mut h, if f.hidden { b"hidden" } else { b"shown" });
+        field(&mut h, f.text.as_bytes());
+    }
+    h.update((more as u64).to_be_bytes());
+    h.finalize().iter().fold(String::new(), |mut out, b| {
+        let _ = write!(out, "{b:02x}");
+        out
+    })
+}
+
+/// Whether `seen`, what the person gave, names `digest`: at least 16 hex
+/// characters of its start.
+fn digest_matches(digest: &str, seen: &str) -> bool {
+    seen.len() >= 16 && seen.chars().all(|c| c.is_ascii_hexdigit()) && digest.starts_with(&seen.to_ascii_lowercase())
+}
+
+/// [`diff`] with its own cap on the text of the whole diff.
+#[cfg(test)]
+fn diff_capped(run: &RunFiles, cap: usize) -> Result<Vec<FileDiff>, String> {
+    listing_with(run, cap).map(|l| l.files)
 }
 
 /// The diff of `changes`, the one the person sees and the one apply judges
@@ -767,16 +828,13 @@ fn create_tmp(dir: &nofollow::Dir, mode: u32, name: &mut dyn FnMut() -> String) 
     Err(std::io::Error::other("no free name for a temporary file"))
 }
 
-/// Applies the run's change to the project folder. `leave_held_out` says
-/// the held paths (config, what staging leaves out) are left in the result
-/// for the person while the rest is written; any other refusal ends it.
-pub fn apply(run: &RunFiles, leave_held_out: bool) -> Result<Applied, String> {
-    apply_with(run, Options { leave_held_out, with_hidden: None }, &|_| Ok(()))
-}
-
-/// [`apply`] with every option. `after` is called with what was done while
-/// the run's folder is still locked, so a second apply can't begin between
-/// the files and the record of them.
+/// Applies the run's change to the project folder, only when it is the one
+/// `opts.seen` names (the digest of the listing the person looked at).
+/// `leave_held_out` says the held paths (config, what staging leaves out) are
+/// left in the result for the person while the rest is written; any other
+/// refusal ends it. `after` is called with what was done while the run's
+/// folder is still locked, so a second apply can't begin between the files
+/// and the record of them.
 pub fn apply_with(run: &RunFiles, opts: Options, after: &dyn Fn(&Applied) -> Result<(), String>) -> Result<Applied, String> {
     let _lock = lock_run(&run.dir)?;
     if let Some(said) = interrupted_note(&run.dir, &run.id) {
@@ -802,7 +860,17 @@ pub fn apply_with(run: &RunFiles, opts: Options, after: &dyn Fn(&Applied) -> Res
     let protected = protected_in(&run.project);
     // What the diff calls hidden, apply does too: it comes from the same capped diff the
     // person sees, by path (a change past the cap is hidden there, and so here).
-    let hidden: Vec<String> = diff_changes(&changes, Some(&root), DIFF_MAX)?.into_iter().filter(|f| f.hidden).map(|f| f.path).collect();
+    let listing = listing_of(&changes, &root, DIFF_MAX)?;
+    let Some(seen) = opts.seen.as_deref() else {
+        return Err(format!(
+            "apply writes only what you were shown: run xenonet cells diff {} first, then xenonet cells apply {} --seen <the digest it prints>, so nothing was written",
+            run.id, run.id
+        ));
+    };
+    if !digest_matches(&listing.digest, seen) {
+        return Err("the change isn't the one you looked at: look at the diff again, so nothing was written".into());
+    }
+    let hidden: Vec<String> = listing.files.into_iter().filter(|f| f.hidden).map(|f| f.path).collect();
     let mut applied = Applied::default();
     let mut todo: Vec<&Change> = Vec::new();
     for c in &changes {
@@ -1666,6 +1734,16 @@ mod tests {
         assert!(bin.binary && bin.text == "binary, 6 bytes", "{bin:?}");
     }
 
+    /// The digest of the listing a person looking at this run's diff is given.
+    fn looked_at(run: &RunFiles) -> Option<String> {
+        diff_listing(run).ok().map(|l| l.digest)
+    }
+
+    /// An apply of what the diff shows now, the way `diff` and then `apply --seen` do.
+    fn apply(run: &RunFiles, leave_held_out: bool) -> Result<Applied, String> {
+        apply_with(run, Options { leave_held_out, with_hidden: None, seen: looked_at(run) }, &|_| Ok(()))
+    }
+
     fn bytes_of(files: &[(&str, Vec<u8>)]) -> Vec<(String, Vec<u8>)> {
         files.iter().map(|(f, b)| ((*f).to_owned(), b.clone())).collect()
     }
@@ -1749,7 +1827,7 @@ mod tests {
         assert!(!a.done && a.wrote.is_empty() && a.refused.is_empty(), "{a:?}");
         assert_eq!(a.hidden, ["a.txt"], "{a:?}");
         assert_eq!((read(&f.project.join("a.txt")), read(&f.project.join("b.txt"))), ("text\n".to_owned(), "b\n".to_owned()), "nothing was written");
-        let a = apply_with(&run(&f), Options { leave_held_out: false, with_hidden: Some(vec!["a.txt".to_owned()]) }, &|_| Ok(())).expect("applied");
+        let a = apply_with(&run(&f), Options { leave_held_out: false, with_hidden: Some(vec!["a.txt".to_owned()]), seen: looked_at(&run(&f)) }, &|_| Ok(())).expect("applied");
         assert!(a.done && a.hidden.is_empty(), "{a:?}");
         assert_eq!(std::fs::read(f.project.join("a.txt")).expect("read"), b"\x00now binary");
         assert_eq!(read(&f.project.join("b.txt")), "b2\n");
@@ -1814,6 +1892,53 @@ mod tests {
     }
 
     #[test]
+    fn an_apply_is_bound_to_the_listing_the_person_saw() {
+        let f = fx("seen", &[("a.txt", "a\n"), ("b.txt", "b\n")], &[("a.txt", "A\n"), ("b.txt", "B\n")]);
+        let go = |seen: Option<String>| apply_with(&run(&f), Options { seen, ..Options::default() }, &|_| Ok(()));
+        // Without a digest it is refused in words that say to look first.
+        let why = go(None).expect_err("no digest");
+        assert!(why.contains("cells diff") && why.contains("--seen"), "{why}");
+        let digest = diff_listing(&run(&f)).expect("a diff").digest;
+        assert_eq!(digest.len(), 64, "{digest}");
+        // The host's mode bits change after the diff: the listing it showed is not the one apply sees.
+        std::fs::set_permissions(f.project.join("a.txt"), std::fs::Permissions::from_mode(0o755)).expect("mode");
+        let why = go(Some(digest.clone())).expect_err("a stale digest");
+        assert!(why.contains("isn't the one you looked at") && why.contains("look at the diff again"), "{why}");
+        assert_eq!((read(&f.project.join("a.txt")), read(&f.project.join("b.txt"))), ("a\n".to_owned(), "b\n".to_owned()), "nothing was written");
+        std::fs::set_permissions(f.project.join("a.txt"), std::fs::Permissions::from_mode(0o644)).expect("mode back");
+        // Fewer than 16 characters, or not hex, or another digest's start, is not a yes.
+        for bad in [digest[..15].to_owned(), String::new(), "z".repeat(16), "0".repeat(16)] {
+            assert!(go(Some(bad.clone())).is_err(), "{bad:?}");
+        }
+        assert_eq!(read(&f.project.join("a.txt")), "a\n");
+        // The right digest, or its first 16 characters, applies.
+        assert!(go(Some(digest[..16].to_owned())).expect("applied").done);
+        assert_eq!(read(&f.project.join("a.txt")), "A\n");
+    }
+
+    #[test]
+    fn the_digest_covers_the_path_kind_hidden_flag_text_and_the_overflow() {
+        let f = fx("digest", &[("a.txt", "a\n")], &[("a.txt", "A\n")]);
+        let one = diff_listing(&run(&f)).expect("a diff");
+        let file = &one.files[0];
+        let of = |edit: &dyn Fn(&mut FileDiff), more: usize| {
+            let mut changed = file.clone();
+            edit(&mut changed);
+            listing_digest(&[changed], more)
+        };
+        assert_eq!(one.digest, listing_digest(&one.files, 0));
+        for (what, other) in [
+            ("path", of(&|x| x.path.push('x'), 0)),
+            ("kind", of(&|x| x.kind = Kind::Added, 0)),
+            ("hidden", of(&|x| x.hidden = true, 0)),
+            ("text", of(&|x| x.text.push_str("+more\n"), 0)),
+            ("more", of(&|_| {}, 1)),
+        ] {
+            assert_ne!(other, one.digest, "{what} is in the digest");
+        }
+    }
+
+    #[test]
     fn a_file_is_shown_only_when_the_diff_holds_its_whole_change_as_text() {
         // A rewrite of 3000 lines with the first and last changed is "too many changes to show".
         let old: String = (0..3000).map(|i| format!("line {i}\n")).collect();
@@ -1852,7 +1977,7 @@ mod tests {
             &bytes_of(&[("a.txt", b"text\n".to_vec()), ("b.txt", b"text\n".to_vec())]),
             &bytes_of(&[("a.txt", b"\x00one".to_vec()), ("b.txt", b"\x00two".to_vec())]),
         );
-        let with = |names: &[&str]| apply_with(&run(&f), Options { leave_held_out: false, with_hidden: Some(names.iter().map(|n| (*n).to_owned()).collect()) }, &|_| Ok(()));
+        let with = |names: &[&str]| apply_with(&run(&f), Options { leave_held_out: false, with_hidden: Some(names.iter().map(|n| (*n).to_owned()).collect()), seen: looked_at(&run(&f)) }, &|_| Ok(()));
         let why = with(&["a.txt"]).expect_err("a list that misses one");
         assert!(why.contains("b.txt") && why.contains("not in your list"), "{why}");
         let why = with(&["a.txt", "b.txt", "c.txt"]).expect_err("a list with one more");
@@ -1982,8 +2107,8 @@ mod tests {
     fn a_change_of_more_files_than_the_cap_is_listed_up_to_it_and_not_applied() {
         let files: Vec<(String, Vec<u8>)> = (0..FILES_MAX + 3).map(|i| (format!("many/{i:05}.txt"), b"x\n".to_vec())).collect();
         let f = fx_bytes("many", &bytes_of(&[("a.txt", b"a".to_vec())]), &[files, vec![("a.txt".to_owned(), b"a".to_vec())]].concat());
-        let (listed, more) = diff_listing(&run(&f)).expect("a listing");
-        assert_eq!((listed.len(), more), (FILES_MAX, 3));
+        let listing = diff_listing(&run(&f)).expect("a listing");
+        assert_eq!((listing.files.len(), listing.more), (FILES_MAX, 3));
         assert_eq!(diff(&run(&f)).expect("diff").len(), FILES_MAX);
         let why = apply(&run(&f), false).expect_err("too many files");
         assert!(why.contains("5003") && why.contains("5000") && why.contains("nothing was written"), "{why}");
@@ -2083,7 +2208,7 @@ mod tests {
         hooks::FAIL_STEP.with(|c| c.set(Some(2)));
         hooks::FAIL_RESTORE.with(|c| c.set(true));
         let seen = std::cell::RefCell::new(None);
-        let a = apply_with(&run(&f), Options::default(), &|a| {
+        let a = apply_with(&run(&f), Options { seen: looked_at(&run(&f)), ..Options::default() }, &|a| {
             *seen.borrow_mut() = Some(a.clone());
             Ok(())
         })

@@ -199,8 +199,9 @@ pub fn api(w: &Runtime, action: &str, id: &str, body: &Value) -> Result<Value, S
             }
             "diff" => {
                 let run = review::open(&runs, id)?;
-                let (files, more) = review::diff_listing(&run)?;
-                Ok(json!({ "id": id, "files": files, "more": more, "result": run.result.to_string_lossy() }))
+                let listing = review::diff_listing(&run)?;
+                // The digest names exactly this listing: an apply carries it back as `seen`.
+                Ok(json!({ "id": id, "files": listing.files, "more": listing.more, "digest": listing.digest, "result": run.result.to_string_lossy() }))
             }
             "apply" => {
                 let run = review::open(&runs, id)?;
@@ -209,7 +210,12 @@ pub fn api(w: &Runtime, action: &str, id: &str, body: &Value) -> Result<Value, S
                     Value::Array(names) => Some(names.iter().map(|n| n.as_str().map(str::to_owned).ok_or("withHidden is a list of file names")).collect::<Result<Vec<_>, _>>()?),
                     _ => return Err("withHidden is the list of files the diff marks hidden, by name: a yes alone is not taken".into()),
                 };
-                let opts = review::Options { leave_held_out: body["leaveHeldOut"].as_bool().unwrap_or(false), with_hidden };
+                let seen = match &body["seen"] {
+                    Value::Null => None,
+                    Value::String(digest) => Some(digest.clone()),
+                    _ => return Err("seen is the digest the diff printed".into()),
+                };
+                let opts = review::Options { leave_held_out: body["leaveHeldOut"].as_bool().unwrap_or(false), with_hidden, seen };
                 // The record is written while the run's folder is still locked, so a second
                 // apply can't begin between the files and the note of them.
                 let note = |said: &review::Applied| -> Result<(), String> {
