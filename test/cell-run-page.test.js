@@ -90,7 +90,9 @@ test("apply and discard are buttons that ask for the person's go-ahead before th
   const doc = fakeDoc();
   const root = doc.createElement("div");
   const acted = [];
-  drawRun(doc, root, run(), { act: (what) => acted.push(what) });
+  // The diff is open and drawn in full: only then is there an Apply to press.
+  const view = { diffOpen: true, files: [{ path: "a.txt", kind: "changed", binary: false, bytes: 3, hidden: false, text: "+x\n" }], more: 0, digest: "0123456789abcdef0123456789abcdef" };
+  drawRun(doc, root, run(), { view, act: (what) => acted.push(what) });
   const buttons = doc.made.filter((e) => e.tag === "button");
   const by = (name) => buttons.find((b) => b.dataset.cellAction === name);
   assert.ok(by("diff") && by("apply") && by("discard"), buttons.map((b) => b.textContent).join("|"));
@@ -173,4 +175,47 @@ test("an apply that could not put everything back says which files and where the
   assert.ok(root.textContent.includes("the original is kept as .xenonet-apply-bak-") && root.textContent.includes("could not be put back"), root.textContent);
   assert.ok(!root.textContent.includes("Nothing was written to your folder"), "it is not true here");
   assert.ok(!doc.made.some((e) => e.tag === "img"));
+});
+
+const small = [{ path: "a.txt", kind: "changed", binary: false, bytes: 3, hidden: false, text: "--- a/a.txt\n+++ b/a.txt\n@@ -1,1 +1,1 @@\n-a\n+b\n" }];
+const DIGEST = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+const draw = (view) => {
+  const doc = fakeDoc();
+  const root = doc.createElement("div");
+  drawRun(doc, root, run(), { view, act: () => {} });
+  const button = (name) => doc.made.find((e) => e.tag === "button" && e.dataset.cellAction === name);
+  return { root, button, text: root.textContent };
+};
+
+test("the page offers Apply only for a diff it drew whole, and sends that diff's digest", () => {
+  const view = { diffOpen: true, files: small, more: 0, digest: DIGEST };
+  const { button } = draw(view);
+  assert.ok(button("apply") && button("apply").disabled !== true, "Apply is there");
+  assert.equal(view.seen, DIGEST, "the digest of the diff it drew is what an apply sends");
+});
+
+test("a diff longer than the page draws is not applied from the page: it says to use the command", () => {
+  const long = [{ ...small[0], text: `${"+line\n".repeat(2500)}` }];
+  const doc = fakeDoc();
+  assert.deepEqual(drawDiff(doc, doc.createElement("div"), long), { truncated: true });
+  assert.deepEqual(drawDiff(doc, doc.createElement("div"), small), { truncated: false });
+  const view = { diffOpen: true, files: long, more: 0, digest: DIGEST };
+  const { button, text } = draw(view);
+  assert.equal(button("apply"), undefined, "no Apply");
+  assert.equal(button("apply-confirm"), undefined);
+  assert.equal(view.seen ?? null, null, "nothing to send");
+  assert.ok(text.includes("longer than this page shows") && text.includes(`xenonet cells diff ${run().id}`) && text.includes("--seen"), text);
+});
+
+test("with no diff drawn yet, Apply is there but can't be pressed, and there is no digest to send", () => {
+  for (const view of [{}, { diffOpen: true, files: null }]) {
+    const { button } = draw(view);
+    assert.ok(button("apply") && button("apply").disabled === true, JSON.stringify(view));
+    assert.equal(view.seen ?? null, null);
+  }
+});
+
+test("a diff with files is not followed by No change", () => {
+  assert.ok(!draw({ diffOpen: true, files: small, more: 0, digest: DIGEST }).text.includes("No change."));
+  assert.ok(draw({ diffOpen: true, files: [], more: 0, digest: DIGEST }).text.includes("No change."));
 });
