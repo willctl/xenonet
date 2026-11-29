@@ -59,7 +59,13 @@ fn current_wrapper_sha() -> String {
 fn current_settings_sha() -> String {
     let make = xenonet_engine::delivery::apps::of("claude").and_then(|w| w.sandbox).and_then(|s| s.cell);
     let text = make.map(|make| {
-        let reference = xenonet_adapter::delivery::CellSettingsPlan { folder: "/tmp/xn-in/reference", home: xenonet_engine::confine::CELL_HOME, temp: wrapper::GUEST_TEMP, domains: &[], git_is_folder: true };
+        let reference = xenonet_adapter::delivery::CellSettingsPlan {
+            folder: "/tmp/xn-in/reference",
+            home: xenonet_engine::confine::CELL_HOME,
+            temp: wrapper::GUEST_TEMP,
+            domains: &[],
+            git_is_folder: true,
+        };
         serde_json::to_string(&make(&reference)).unwrap_or_default()
     });
     sha256_hex(&text.unwrap_or_default())
@@ -69,7 +75,9 @@ impl Prepared {
     /// Why a run can't begin from this cell, when the wrapper or the
     /// settings the code writes now are not the ones it was prepared with.
     pub fn stale(&self) -> Option<String> {
-        let differs = |what: &str| format!("the prepared cell's {what} differs from what this XenoNet writes now, so a run would not be held to what it is meant to be held to: run `xenonet cells prepare` again");
+        let differs = |what: &str| {
+            format!("the prepared cell's {what} differs from what this XenoNet writes now, so a run would not be held to what it is meant to be held to: run `xenonet cells prepare` again")
+        };
         if self.wrapper_sha256 != current_wrapper_sha() {
             return Some(differs("wrapper"));
         }

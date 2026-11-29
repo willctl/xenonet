@@ -169,7 +169,9 @@ pub fn cell_settings(p: &CellSettingsPlan<'_>) -> Value {
     // A rule names an absolute path with a second slash.
     // The file tools' rules name a folder's contents with `/**`, which the
     // bare name does not: both are given for a folder (or what may be one).
-    let folder_like = |path: &str| path.rsplit('/').next().is_some_and(|last| matches!(last, ".claude" | ".codex" | ".grok" | ".git" | "hooks" | "modules" | "worktrees") || last.starts_with("claude-"));
+    let folder_like = |path: &str| {
+        path.rsplit('/').next().is_some_and(|last| matches!(last, ".claude" | ".codex" | ".grok" | ".git" | "hooks" | "modules" | "worktrees") || last.starts_with("claude-"))
+    };
     for tool in ["Edit", "Write"] {
         for path in &deny_write {
             deny.push(json!(format!("{tool}(/{path})")));
@@ -434,7 +436,16 @@ mod tests {
             }
         }
         // A folder's rule names what is under it too, beside the folder itself.
-        for folder in ["/tmp/xn-in/atlas/.claude", "/tmp/xn-in/atlas/**/.claude", "/tmp/xn-in/atlas/**/.codex", "/tmp/xn-in/atlas/**/.grok", "/tmp/xn-in/atlas/.git/hooks", "/tmp/xn-in/atlas/.git/modules", "/tmp/xn-in/atlas/.git/worktrees", "/tmp/xn-in/atlas/*/**/.git"] {
+        for folder in [
+            "/tmp/xn-in/atlas/.claude",
+            "/tmp/xn-in/atlas/**/.claude",
+            "/tmp/xn-in/atlas/**/.codex",
+            "/tmp/xn-in/atlas/**/.grok",
+            "/tmp/xn-in/atlas/.git/hooks",
+            "/tmp/xn-in/atlas/.git/modules",
+            "/tmp/xn-in/atlas/.git/worktrees",
+            "/tmp/xn-in/atlas/*/**/.git",
+        ] {
             for tool in ["Edit", "Write"] {
                 for rule in [format!("{tool}(/{folder})"), format!("{tool}(/{folder}/**)")] {
                     assert!(rules.contains(&rule.as_str()), "{rule}: {rules:?}");

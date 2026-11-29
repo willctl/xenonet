@@ -207,7 +207,8 @@ mod tests {
         let claude = fake_claude(&dir);
         let script = dir.join("wrapper.sh");
         std::fs::write(&script, text(&claude.to_string_lossy())).expect("the wrapper");
-        let mut child = Command::new("/bin/sh").arg(&script).env_clear().env("PATH", "/usr/bin:/bin").stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().expect("sh");
+        let mut child =
+            Command::new("/bin/sh").arg(&script).env_clear().env("PATH", "/usr/bin:/bin").stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().expect("sh");
         child.stdin.take().expect("stdin").write_all(b"sk-ant-made-up-token\nhi\n").expect("write");
         let ok = child.wait().expect("exit").success();
         // Whatever this machine's /bin/sh does, claude sees a pipe or never starts.
