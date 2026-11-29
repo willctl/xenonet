@@ -203,7 +203,7 @@ pub fn api(w: &Runtime, action: &str, id: &str, body: &Value) -> Result<Value, S
             }
             "apply" => {
                 let run = review::open(&runs, id)?;
-                let said = review::apply(&run, body["leaveHeldOut"].as_bool().unwrap_or(false))?;
+                let said = review::apply_with(&run, review::Options { leave_held_out: body["leaveHeldOut"].as_bool().unwrap_or(false), with_hidden: body["withHidden"].as_bool().unwrap_or(false) })?;
                 if said.done {
                     let mut record = run.record.clone();
                     record["applied"] = json!({ "at": now_ms(), "wrote": said.wrote, "removed": said.removed, "left": said.refused });

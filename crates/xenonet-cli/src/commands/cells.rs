@@ -53,21 +53,33 @@ fn plain(text: &str) -> String {
     out
 }
 
-/// The run's id from what the person typed: the whole id, or the end or
-/// start of one (the ids are long), which names exactly one run.
+/// The fewest characters of an id that name a run when it isn't typed whole.
+const MIN_TYPED: usize = 6;
+
+/// The run `typed` names among `ids`: an id typed whole, or at least six
+/// characters from its start (with or without `cell_`) or its end, which
+/// must name exactly one. Fewer would match nearly any run.
+fn pick(ids: &[String], typed: &str) -> Result<String, String> {
+    if ids.iter().any(|i| i == typed) {
+        return Ok(typed.to_owned());
+    }
+    if typed.chars().count() < MIN_TYPED {
+        return Err(format!("{} is too short to name a run: type at least {MIN_TYPED} characters of its id. xenonet cells runs lists them.", plain(typed)));
+    }
+    let near: Vec<&String> = ids.iter().filter(|i| i.ends_with(typed) || i.starts_with(typed) || i.strip_prefix("cell_").is_some_and(|rest| rest.starts_with(typed))).collect();
+    match near.as_slice() {
+        [one] => Ok((*one).clone()),
+        [] => Err(format!("no run is called {}. xenonet cells runs lists them.", plain(typed))),
+        _ => Err(format!("{} names more than one run: use more of its id. xenonet cells runs lists them.", plain(typed))),
+    }
+}
+
+/// The run's id from what the person typed (see [`pick`]).
 fn resolve(flags: &Flags, typed: Option<&String>) -> Result<String, Fail> {
     let Some(typed) = typed else { return Err(Fail::new("which run? xenonet cells runs lists them.", 2)) };
     let listed = need(flags)?.request("GET", "/api/cells/runs", None, &[]).map_err(|r| Fail::new(r.message, 1))?;
     let ids: Vec<String> = listed["runs"].as_array().into_iter().flatten().filter_map(|r| r["id"].as_str().map(str::to_owned)).collect();
-    if ids.iter().any(|i| i == typed) {
-        return Ok(typed.clone());
-    }
-    let near: Vec<&String> = ids.iter().filter(|i| i.ends_with(typed.as_str()) || i.starts_with(typed.as_str()) || i.starts_with(&format!("cell_{typed}"))).collect();
-    match near.as_slice() {
-        [one] => Ok((*one).clone()),
-        [] => Err(Fail::new(format!("no run is called {}. xenonet cells runs lists them.", plain(typed)), 1)),
-        _ => Err(Fail::new(format!("{} names more than one run: use more of its id. xenonet cells runs lists them.", plain(typed)), 1)),
-    }
+    pick(&ids, typed).map_err(|why| Fail::new(why, 1))
 }
 
 fn runs_list(flags: &Flags) -> Done {
@@ -109,7 +121,8 @@ fn diff(flags: &Flags, args: &[String]) -> Done {
         return Ok(0);
     }
     for f in &files {
-        print(c::bold(format!("{} {}", t(f, "kind"), plain(&t(f, "path")))));
+        let note = if on(f, "hidden") { " (its change can't be shown here: --with-hidden is needed to apply it)" } else { "" };
+        print(c::bold(format!("{} {}{note}", t(f, "kind"), plain(&t(f, "path")))));
         let text = plain(&t(f, "text"));
         write(&format!("{}{}", text, if text.ends_with('\n') { "" } else { "\n" }));
     }
@@ -120,7 +133,7 @@ fn diff(flags: &Flags, args: &[String]) -> Done {
 fn apply(flags: &Flags, args: &[String]) -> Done {
     let id = resolve(flags, args.get(1))?;
     let v = need(flags)?
-        .request("POST", &format!("/api/cells/runs/{id}/apply"), Some(&json!({ "leaveHeldOut": flags.on("leave-held-out") })), &[])
+        .request("POST", &format!("/api/cells/runs/{id}/apply"), Some(&json!({ "leaveHeldOut": flags.on("leave-held-out"), "withHidden": flags.on("with-hidden") })), &[])
         .map_err(|r| Fail::new(r.message, 1))?;
     if flags.on("json") {
         json(&v);
@@ -139,6 +152,15 @@ fn apply(flags: &Flags, args: &[String]) -> Done {
     }
     let held = refused.iter().any(|r| on(r, "held"));
     let result = plain(&t(&v, "result"));
+    let hidden = list("hidden");
+    if !hidden.is_empty() {
+        print("Nothing was written to your folder. These were text files, and what they are now can't be shown in a diff (binary, or too large):");
+        for p in &hidden {
+            print(format!("{} {}", c::red("✗"), plain(p.as_str().unwrap_or(""))));
+        }
+        print(format!("Look at them in {result}. With --with-hidden they are written too."));
+        return Ok(1);
+    }
     if on(&v, "done") {
         if held {
             print(format!("Applied the rest. What was left out is still in {result}: copy it by hand if you want it."));
@@ -198,5 +220,29 @@ pub fn run(args: &[String], flags: &Flags) -> Done {
             Ok(0)
         }
         sub => Err(Fail::new(format!("no such: xenonet cells {sub}. xenonet cells --help says more."), 2)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::pick;
+
+    fn ids() -> Vec<String> {
+        ["cell_0190d3e0-0000-7000-8000-00000000f001", "cell_0190d3e0-0000-7000-8000-00000000f002", "cell_0190aaaa-0000-7000-8000-00000000f003"].map(str::to_owned).to_vec()
+    }
+
+    #[test]
+    fn a_run_needs_six_characters_of_its_id_unless_typed_whole() {
+        let ids = ids();
+        for short in ["", "1", "c", "cell_", "f001", "0190", "f003"] {
+            let why = pick(&ids, short).expect_err(&format!("{short:?} names nothing"));
+            assert!(why.contains("too short"), "{short:?}: {why}");
+        }
+        assert_eq!(pick(&ids, &ids[0]).as_deref(), Ok(ids[0].as_str()), "the whole id");
+        assert_eq!(pick(&ids, "0190aa").as_deref(), Ok(ids[2].as_str()), "the start after cell_");
+        assert_eq!(pick(&ids, "cell_0190aa").as_deref(), Ok(ids[2].as_str()), "the start with cell_");
+        assert_eq!(pick(&ids, "0000f003").as_deref(), Ok(ids[2].as_str()), "the end");
+        assert!(pick(&ids, "0190d3").expect_err("two runs").contains("more than one"));
+        assert!(pick(&ids, "ffffff").expect_err("none").contains("no run"));
     }
 }
