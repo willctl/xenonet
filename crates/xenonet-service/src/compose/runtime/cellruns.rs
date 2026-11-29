@@ -153,7 +153,8 @@ fn end(w: &Runtime, dir: &Path, mut record: Value, id: &str, folder: &str, ran: 
             // it is not taken up by its own id either. The mark is made here,
             // at the end, because the id is the guest's to name: a run that
             // can't be marked says so in its outcome.
-            let known: Vec<String> = w.map.sessions().ok().and_then(|v| v.as_array().cloned()).unwrap_or_default().iter().filter_map(|s| s["id"].as_str().map(str::to_owned)).collect();
+            let known: Vec<String> =
+                w.map.sessions().ok().and_then(|v| v.as_array().cloned()).unwrap_or_default().iter().filter_map(|s| s["id"].as_str().map(str::to_owned)).collect();
             let marked = mark_named(named.as_deref(), |sid| known.iter().any(|k| k == sid), |sid| crate::compose::runtime::sandbox::mark_cell(w, sid));
             let mut said = crate::compose::runtime::starts::end_body(w, "claude", Some(&id.to_string()), finish.as_ref(), out.stderr.trim(), false, signed_out, minutes, false);
             match &marked {
@@ -228,7 +229,9 @@ fn mark_named(named: Option<&str>, known: impl Fn(&str) -> bool, mark: impl FnOn
     if known(named) {
         return Ok(Some("the cell named the id of a session this machine already has, so that session was left as it is, and it was not marked".into()));
     }
-    mark(named).map(|()| None).map_err(|e| format!("the session the cell named ({named}) isn't marked as a cell run ({e}), so it must not be resumed, copied, woken or messaged here; what the run changed is kept"))
+    mark(named).map(|()| None).map_err(|e| {
+        format!("the session the cell named ({named}) isn't marked as a cell run ({e}), so it must not be resumed, copied, woken or messaged here; what the run changed is kept")
+    })
 }
 
 /// The run's output as text, cut to [`OUTPUT_CAP`] at a line, and whether
@@ -264,7 +267,13 @@ mod tests {
         marks.borrow_mut().clear();
         // None named: nothing to mark. A forged or odd id is not marked, and a real session's is left alone.
         assert_eq!(mark_named(None, |_| false, mark), Ok(None));
-        for odd in ["claude:not-a-uuid", "claude:../../etc", "codex:0190d3e0-0000-7000-8000-00000000c0de", "0190d3e0-0000-7000-8000-00000000c0de", "claude:0190d3e0-0000-7000-8000-00000000c0dg"] {
+        for odd in [
+            "claude:not-a-uuid",
+            "claude:../../etc",
+            "codex:0190d3e0-0000-7000-8000-00000000c0de",
+            "0190d3e0-0000-7000-8000-00000000c0de",
+            "claude:0190d3e0-0000-7000-8000-00000000c0dg",
+        ] {
             let said = mark_named(Some(odd), |_| false, mark).expect("not an error").expect("and not marked");
             assert!(said.contains("not marked") || said.contains("was not marked"), "{odd}: {said}");
         }

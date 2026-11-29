@@ -51,7 +51,7 @@ fn files_of(dir: &Path) -> std::io::Result<Vec<Entry>> {
             } else if kind.is_file() {
                 // Streamed: a file of any size is hashed in blocks.
                 let mut file = std::fs::File::open(entry.path())?;
-                let (mut hash, mut size, mut block) = (Sha256::new(), 0u64, [0u8; 64 * 1024]);
+                let (mut hash, mut size, mut block) = (Sha256::new(), 0u64, [0u8; 16 * 1024]);
                 loop {
                     let n = file.read(&mut block)?;
                     if n == 0 {
@@ -628,8 +628,15 @@ mod tests {
         let out = go(&w, &[]).expect("runs");
         let calls: Vec<String> = w.driver.calls().iter().skip(before).map(ToString::to_string).collect();
         let at = |needle: &str| calls.iter().position(|c| c.contains(needle)).unwrap_or_else(|| panic!("{needle} in {calls:?}"));
-        let (run, kill, rm, find, chmod, copy, remove) =
-            (at("env -i -C"), at("runuser -u cell -- kill -KILL -1"), at(&format!("rm -rf -- {GUEST}/.git")), at(&format!("find -P {GUEST} -mindepth 0")), at("-exec chmod"), at("copy_out"), at("remove "));
+        let (run, kill, rm, find, chmod, copy, remove) = (
+            at("env -i -C"),
+            at("runuser -u cell -- kill -KILL -1"),
+            at(&format!("rm -rf -- {GUEST}/.git")),
+            at(&format!("find -P {GUEST} -mindepth 0")),
+            at("-exec chmod"),
+            at("copy_out"),
+            at("remove "),
+        );
         assert!(run < kill && kill < rm && rm < find && find < chmod && chmod < copy && copy < remove, "{calls:?}");
         for c in [kill, rm, find, chmod] {
             assert!(calls[c].starts_with("exec ") && calls[c].contains("(root)"), "as root: {}", calls[c]);
