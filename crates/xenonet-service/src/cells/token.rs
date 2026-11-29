@@ -4,7 +4,6 @@
 /// to a cell. It is never cloned, never shown by `Debug` and never part of a
 /// plan, a record, a log line or an error: the runner joins it to the prompt
 /// only inside the call that runs the program.
-#[derive(Debug)]
 pub struct RunsToken(String);
 
 impl RunsToken {
@@ -12,9 +11,24 @@ impl RunsToken {
         Self(token)
     }
 
+    /// Whether this can be one line the wrapper reads.
+    pub fn is_one_line(&self) -> bool {
+        !self.0.is_empty() && !self.0.contains(['\n', '\r', '\0'])
+    }
+
     /// What the wrapper reads: this token as the first line, then the prompt.
-    pub(crate) fn then_prompt(&self, _prompt: &[u8]) -> Vec<u8> {
-        todo!("the token's line, then the prompt")
+    pub(crate) fn then_prompt(&self, prompt: &[u8]) -> Vec<u8> {
+        let mut out = Vec::with_capacity(self.0.len() + 1 + prompt.len());
+        out.extend_from_slice(self.0.as_bytes());
+        out.push(b'\n');
+        out.extend_from_slice(prompt);
+        out
+    }
+}
+
+impl std::fmt::Debug for RunsToken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("RunsToken(hidden)")
     }
 }
 

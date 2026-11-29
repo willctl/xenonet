@@ -308,7 +308,7 @@ fn temp_root() -> PathBuf {
 /// taken for a bare repository unless named. Claude Code's own git calls
 /// run outside its sandbox, so a config a command of the run managed to
 /// plant can't make them run anything.
-fn git_guard() -> Vec<(String, String)> {
+pub(crate) fn git_guard() -> Vec<(String, String)> {
     let set = [("core.fsmonitor", "false"), ("core.hooksPath", "/dev/null"), ("safe.bareRepository", "explicit")];
     let mut env = vec![("GIT_CONFIG_COUNT".to_string(), set.len().to_string())];
     for (i, (k, v)) in set.iter().enumerate() {
