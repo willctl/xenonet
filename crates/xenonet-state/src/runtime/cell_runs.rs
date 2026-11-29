@@ -32,6 +32,13 @@ fn names(v: &Value) -> Vec<String> {
     v.as_array().into_iter().flatten().filter_map(Value::as_str).take(MAX_NAMES).map(|n| xenonet_text::shown::escape(&cut(n, 300), false)).collect()
 }
 
+/// Text the cell wrote as the person reads it: each line written out as the diff and the names are
+/// (a backslash doubled, any control or invisible character as an escape), the line breaks kept so
+/// a message still reads as lines.
+fn said(text: &str) -> String {
+    text.split('\n').map(|l| xenonet_text::shown::escape(l, true)).collect::<Vec<_>>().join("\n")
+}
+
 /// One record as a session, or None for a record that isn't a run's.
 pub fn session_of(record: &Value) -> Option<Value> {
     let id = record["id"].as_str().filter(|id| id.starts_with("cell_"))?;
@@ -42,7 +49,7 @@ pub fn session_of(record: &Value) -> Option<Value> {
     let at = record["at"].as_f64();
     let cwd = record["project"].as_str().or_else(|| record["folder"].as_str()).map(|c| cut(c, 400));
     let ended = record["ended"].as_f64();
-    let denied: Vec<String> = record["denied"].as_array().into_iter().flatten().filter_map(Value::as_str).take(50).map(|d| cut(d, 120)).collect();
+    let denied: Vec<String> = record["denied"].as_array().into_iter().flatten().filter_map(Value::as_str).take(50).map(|d| xenonet_text::shown::escape(&cut(d, 120), false)).collect();
     Some(json!({
         "id": format!("{app}:{id}"),
         "app": app,
@@ -62,8 +69,8 @@ pub fn session_of(record: &Value) -> Option<Value> {
             "id": id,
             "state": record["state"].as_str().unwrap_or("running"),
             "outcome": record["outcome"].as_str(),
-            "last": record["last"].as_str().map(|l| cut(l, 2000)),
-            "reason": record["reason"].as_str().map(|l| cut(l, 600)),
+            "last": record["last"].as_str().map(|l| said(&cut(l, 2000))),
+            "reason": record["reason"].as_str().map(|l| said(&cut(l, 600))),
             "denied": denied,
             "changes": record.get("changes").filter(|c| c.is_object()).map(|c| json!({ "added": names(&c["added"]), "changed": names(&c["changed"]), "removed": names(&c["removed"]) })),
             "applied": !record["applied"].is_null(),
@@ -120,6 +127,21 @@ mod tests {
             s["cell"]["changes"],
             json!({ "added": ["report\\u{202e}txt.md", "esc\\x1b[31m.txt", "a\\u{200b}b", "plain é.txt"], "changed": ["new\\nline.txt"], "removed": ["tab\\tname"] })
         );
+    }
+
+    #[test]
+    fn the_last_message_the_reason_and_the_denials_are_shown_escaped_too() {
+        let r = json!({
+            "id": "cell_a", "app": "some-app", "state": "failed", "prompt": "go", "at": 1.0,
+            "last": "line one\nrun \u{1b}[31mthis\u{1b}[0m\tand\u{202e}that \\ x",
+            "reason": "it said\u{3164}\u{e000} no",
+            "denied": ["Bash\u{202e}", "Edit\u{1b}[2J"],
+        });
+        let c = &session_of(&r).expect("a session")["cell"];
+        // A line break stays one, so a message still reads as lines; every other character is written out.
+        assert_eq!(c["last"], "line one\nrun \\x1b[31mthis\\x1b[0m\tand\\u{202e}that \\\\ x");
+        assert_eq!(c["reason"], "it said\\u{3164}\\u{e000} no");
+        assert_eq!(c["denied"], json!(["Bash\\u{202e}", "Edit\\x1b[2J"]));
     }
 
     #[test]
