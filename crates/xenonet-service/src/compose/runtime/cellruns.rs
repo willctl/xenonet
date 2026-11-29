@@ -82,6 +82,7 @@ pub fn start(w: &Runtime, by: &Value, cwd: &str, prompt: &str, app: &str, answer
         return Err(format!("only Claude Code runs in a cell yet, and {app} was asked for"));
     }
     let runner = runner(w)?;
+    sweep(w);
     let Some(g) = crate::compose::runtime::ground::ground(w, None) else { return Err("this machine's governance isn't plugged in, so it starts nothing".into()) };
     let person =
         g.facts.identity.person_id().and_then(|p| xenonet_authz::PersonId::new(&p).ok()).ok_or("this machine has no identity of yours yet, and a cell run is behind your wall")?;
@@ -120,7 +121,12 @@ pub fn start(w: &Runtime, by: &Value, cwd: &str, prompt: &str, app: &str, answer
     crate::compose::runtime::sandbox::mark_cell(w, &id)?;
     let folder = xenonet_os::paths::tilde(cwd, &w.setup.home);
     let now = now_ms();
-    let record = json!({ "id": id, "app": app, "confined": "cell", "folder": cwd, "prompt": prompt, "state": "running", "at": now, "by": by });
+    // The folder as the plan resolved it, with its device and inode, so what the
+    // run brings back is only ever taken in to that same folder.
+    let record = json!({
+        "id": id, "app": app, "confined": "cell", "folder": cwd, "prompt": prompt, "state": "running", "at": now, "by": by,
+        "project": planned.project.to_string_lossy(), "projectId": planned.project_id.map(|(dev, ino)| json!([dev, ino])),
+    });
     let file = dir(w).join(&id);
     save(&file, "record.json", &record).map_err(|e| format!("the run's record couldn't be kept ({e}), and a cell run that can't be recorded isn't started"))?;
     let (run_id, run_folder) = (id.clone(), folder.clone());
@@ -129,6 +135,87 @@ pub fn start(w: &Runtime, by: &Value, cwd: &str, prompt: &str, app: &str, answer
         end(&world, &file, record, &run_id, &run_folder, ran, &answer);
     });
     Ok(json!({ "session": id, "agent": null, "pid": null, "folder": folder, "app": app, "cell": true, "sandbox": { "domains": [], "words": WORDS } }))
+}
+
+/// Runs older than this are removed, record and result.
+pub const KEEP_DAYS: f64 = 7.0;
+
+/// How a run's result folder is removed: only one the runner made under its
+/// staging folder (or, in the demo, under its own).
+fn remover(w: &Runtime) -> impl Fn(&Path) -> Result<(), String> {
+    let stage = w.starts.cells_runner().map(|r| r.stage_root()).or_else(|| adytum::home().map(|h| h.join("xn-stage")));
+    let demo = w.setup.demo.then(|| Path::new(&w.setup.state_dir).join("cells").join("results"));
+    move |result: &Path| {
+        if let Some(root) = &demo {
+            let (root, run) = (std::fs::canonicalize(root).map_err(|e| e.to_string())?, result.parent().and_then(|p| std::fs::canonicalize(p).ok()));
+            return match run.filter(|r| r.parent() == Some(root.as_path())) {
+                Some(run) => std::fs::remove_dir_all(run).map_err(|e| e.to_string()),
+                None => Err(format!("{} is not a result this demo made", result.display())),
+            };
+        }
+        let stage = stage.as_ref().ok_or("Adytum's folder can't be found, so a result can't be removed")?;
+        crate::cells::remove_result_under(stage, result).map_err(|e| e.to_string())
+    }
+}
+
+/// Removes the runs more than [`KEEP_DAYS`] old, record and result. Called
+/// when a run starts, when they are listed and when the service starts.
+pub fn sweep(w: &Runtime) -> Vec<String> {
+    #[cfg(unix)]
+    {
+        let gone = crate::cells::review::sweep(&dir(w), now_ms(), KEEP_DAYS * 86_400e3, &remover(w));
+        if !gone.is_empty() {
+            w.log("info", "cells.sweep", &format!("{} cell run(s) older than {KEEP_DAYS} days removed: {}", gone.len(), gone.join(", ")));
+        }
+        gone
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = w;
+        Vec::new()
+    }
+}
+
+/// What the API does with a run in a cell: `list`, `diff`, `apply` or
+/// `discard` (the person's own, by the routes' rules).
+pub fn api(w: &Runtime, action: &str, id: &str, body: &Value) -> Result<Value, String> {
+    #[cfg(not(unix))]
+    {
+        let _ = (w, action, id, body);
+        Err("a start in a cell isn't available on Windows".into())
+    }
+    #[cfg(unix)]
+    {
+        use crate::cells::review;
+        let runs = dir(w);
+        match action {
+            "list" => {
+                sweep(w);
+                Ok(json!({ "runs": review::list(&runs) }))
+            }
+            "diff" => {
+                let run = review::open(&runs, id)?;
+                Ok(json!({ "id": id, "files": review::diff(&run)?, "result": run.result.to_string_lossy() }))
+            }
+            "apply" => {
+                let run = review::open(&runs, id)?;
+                let said = review::apply(&run, body["leaveHeldOut"].as_bool().unwrap_or(false))?;
+                if said.done {
+                    let mut record = run.record.clone();
+                    record["applied"] = json!({ "at": now_ms(), "wrote": said.wrote, "removed": said.removed, "left": said.refused });
+                    save(&run.dir, "record.json", &record).map_err(|e| format!("it was applied, but the record couldn't be updated: {e}"))?;
+                }
+                let mut said = json!(said);
+                said["result"] = json!(run.result.to_string_lossy());
+                Ok(said)
+            }
+            "discard" => {
+                review::discard(&runs, id, &remover(w))?;
+                Ok(json!({ "ok": true, "id": id }))
+            }
+            _ => Err(format!("no such action: {action}")),
+        }
+    }
 }
 
 /// Writes one of a run's files, private to the person.

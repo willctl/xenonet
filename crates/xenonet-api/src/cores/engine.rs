@@ -115,6 +115,12 @@ pub trait Engine: Send + Sync {
     async fn cells(&self) -> R<Value> {
         pending(ENGINE)
     }
+    /// What a run in a cell brought back, for you to look at and take in
+    /// (`xenonet cells runs|diff|apply|discard`): `action` is `list`, `diff`,
+    /// `apply` (with `leaveHeldOut` in `body`) or `discard`, and `id` the run.
+    async fn cell_runs(&self, _action: &str, _id: &str, _body: Value) -> R<Value> {
+        pending(ENGINE)
+    }
     /// A run's permission prompt (the xenonet MCP server's `permission`
     /// tool), from `me`, titled `title`, with how the route's process check
     /// found the caller (`by`): held until you answer. The answer Claude

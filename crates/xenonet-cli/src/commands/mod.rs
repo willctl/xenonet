@@ -107,7 +107,7 @@ pub const COMMANDS: &[Command] = &[
     cmd("start", "Start a session here or on another machine, with a first prompt", Some("[--on <machine>] \"<prompt>\"")),
     cmd("intent", "Your intents: work asked for here, done on the machine it names", Some("[list|make|cancel]")),
     cmd("runs", "The Claude Code sign-in for the sessions XenoNet runs itself", Some("[status|sign-in|forget|domains]")),
-    cmd("cells", "The cell a start in a cell begins from: see it, or prepare it", Some("[status|prepare]")),
+    cmd("cells", "The cell a start in a cell begins from, and what its runs brought back", Some("[status|prepare|runs|diff|apply|discard]")),
     cmd("search", "Search every {apps lines} transcript", Some("<words>")),
     cmd("theme", "The console's look and sound: list, switch, or make your own", Some("[id]")),
     cmd("film", "Render a film of today to an MP4, in a hidden window", None),
