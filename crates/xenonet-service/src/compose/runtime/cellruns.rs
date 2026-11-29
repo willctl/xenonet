@@ -199,11 +199,17 @@ pub fn api(w: &Runtime, action: &str, id: &str, body: &Value) -> Result<Value, S
             }
             "diff" => {
                 let run = review::open(&runs, id)?;
-                Ok(json!({ "id": id, "files": review::diff(&run)?, "result": run.result.to_string_lossy() }))
+                let (files, more) = review::diff_listing(&run)?;
+                Ok(json!({ "id": id, "files": files, "more": more, "result": run.result.to_string_lossy() }))
             }
             "apply" => {
                 let run = review::open(&runs, id)?;
-                let opts = review::Options { leave_held_out: body["leaveHeldOut"].as_bool().unwrap_or(false), with_hidden: body["withHidden"].as_bool().unwrap_or(false) };
+                let with_hidden = match &body["withHidden"] {
+                    Value::Null | Value::Bool(false) => None,
+                    Value::Array(names) => Some(names.iter().map(|n| n.as_str().map(str::to_owned).ok_or("withHidden is a list of file names")).collect::<Result<Vec<_>, _>>()?),
+                    _ => return Err("withHidden is the list of files the diff marks hidden, by name: a yes alone is not taken".into()),
+                };
+                let opts = review::Options { leave_held_out: body["leaveHeldOut"].as_bool().unwrap_or(false), with_hidden };
                 // The record is written while the run's folder is still locked, so a second
                 // apply can't begin between the files and the note of them.
                 let note = |said: &review::Applied| -> Result<(), String> {
