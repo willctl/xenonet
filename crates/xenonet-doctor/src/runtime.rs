@@ -34,7 +34,7 @@ const EVERY_MS: u64 = 30 * 60 * 1000;
 const FIRST_AFTER_MS: u64 = 60 * 1000;
 
 /// The checks the demo runs: itself, never your machine.
-pub const DEMO_ONLY: [&str; 11] = [
+pub const DEMO_ONLY: [&str; 12] = [
     "xenonet.server",
     "xenonet.sources",
     "xenonet.blocks",
@@ -45,6 +45,7 @@ pub const DEMO_ONLY: [&str; 11] = [
     "system.projects",
     "system.runtime",
     "cells.adytum",
+    "cells.prepared",
     "cells.eidolon",
 ];
 
