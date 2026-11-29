@@ -802,6 +802,17 @@ fn lock_run(dir: &Path) -> Result<nofollow::FolderLock, String> {
     }
 }
 
+/// The lock every apply on this machine holds besides its run's, in XenoNet's
+/// `cells` folder (the one above the runs'): `cells/apply.lock`.
+fn lock_machine(run_dir: &Path) -> Result<nofollow::FolderLock, String> {
+    let path = run_dir.parent().and_then(Path::parent).ok_or("the run's folder has no place for the apply's lock")?.join("apply.lock");
+    match nofollow::lock_file(&path) {
+        Ok(Some(lock)) => Ok(lock),
+        Ok(None) => Err("another apply is running on this machine: wait for it to end".into()),
+        Err(e) => Err(format!("the apply's lock couldn't be taken ({e}), so nothing was changed")),
+    }
+}
+
 /// The permission bits a file is written with: the host file's own, except
 /// the executable bits, which follow the result (an executable bit is given
 /// to whoever can read it); a new file is 0644, or 0755 when executable.
@@ -850,13 +861,9 @@ pub fn apply_with(run: &RunFiles, opts: Options, after: &dyn Fn(&Applied) -> Res
         ));
     }
     let root = project_dir(run)?;
-    // Two runs staged from one folder must not write into it at once: the run's own lock
-    // doesn't cover that. The lock sits on the folder's descriptor, which writes nothing there.
-    match root.try_lock() {
-        Ok(true) => {}
-        Ok(false) => return Err("another apply into this folder is running: wait for it to end".into()),
-        Err(e) => return Err(format!("your folder couldn't be locked for the apply ({e}), so nothing was changed")),
-    }
+    // One apply at a time on this machine, whatever the runs and folders: the run's own lock
+    // doesn't cover two runs, and a lock on the project folder misses a project inside another.
+    let _machine = lock_machine(&run.dir)?;
     let protected = protected_in(&run.project);
     // What the diff calls hidden, apply does too: it comes from the same capped diff the
     // person sees, by path (a change past the cap is hidden there, and so here).
@@ -2093,14 +2100,27 @@ mod tests {
         let first = apply(&run(&f), false).expect("the first applies");
         assert!(first.done, "{first:?}");
         let why = refusal.borrow_mut().take().expect("the second tried").expect_err("it is refused while the first runs");
-        assert!(why.contains("another apply into this folder is running"), "{why}");
+        assert!(why.contains("another apply is running on this machine"), "{why}");
         // After the first, the second's own look refuses the file the first changed.
         let second = open(&f.runs, "cell_0190d3e0-0000-7000-8000-00000000f002").expect("opens");
         let a = apply(&second, false).expect("a verdict");
         assert!(!a.done && a.refused.iter().any(|r| r.path == "a.txt" && r.why.contains("changed since")), "{a:?}");
         assert_eq!((read(&f.project.join("a.txt")), read(&f.project.join("b.txt"))), ("A1".to_owned(), "b".to_owned()));
         // And no lock is held after: a third run could go.
-        assert!(nofollow::Dir::open_root(&f.project).expect("root").try_lock().expect("lock"), "the folder's lock is free again");
+        assert!(nofollow::lock_file(&f.root.join("apply.lock")).expect("lock").is_some(), "the machine's apply lock is free again");
+    }
+
+    #[test]
+    fn one_apply_at_a_time_on_the_machine_whatever_the_folders_and_it_is_refused_in_words() {
+        // Two projects, one inside the other: a lock on the project folder would miss it.
+        let f = fx("one-lock", &[("a.txt", "a")], &[("a.txt", "A")]);
+        let lock = f.root.join("apply.lock");
+        let held = nofollow::lock_file(&lock).expect("lock").expect("free");
+        let why = apply(&run(&f), false).expect_err("another apply holds the machine's lock");
+        assert!(why.contains("another apply is running on this machine") && why.contains("wait for it to end"), "{why}");
+        assert_eq!(read(&f.project.join("a.txt")), "a");
+        drop(held);
+        assert!(apply(&run(&f), false).expect("free now").done);
     }
 
     #[test]
