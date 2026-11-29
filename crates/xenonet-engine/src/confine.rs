@@ -42,6 +42,12 @@ use xenonet_authz::PersonId;
 /// What is not copied into a cell from a project: files that hold secrets.
 pub const COPY_EXCLUDE: &[&str] = &[".env", ".env.*", ".git/config"];
 
+/// The program a Claude Code run in a cell is planned with: the wrapper the
+/// prepared cell holds, root-owned, which reads the sign-in from the first
+/// line of standard input and starts Claude Code. No other program is run
+/// for such a start, so a prompt can never be taken for the sign-in's line.
+pub const CELL_RUN_PROGRAM: &str = "/usr/local/libexec/xenonet-cell-run";
+
 /// The variables a cell may be given besides its fixed `PATH` and `HOME`:
 /// how text and the terminal are shown, nothing that grants anything.
 pub const ENV_ALLOWED: &[&str] = &["LANG", "LC_ALL", "LC_CTYPE", "TERM", "TZ", "NO_COLOR"];
@@ -79,6 +85,12 @@ pub enum ConfineError {
     NotRemoved { cell: String, why: String, result: String },
     /// A project folder that is the home folder or holds it, or is not absolute.
     ProjectRefused { project: String, why: &'static str },
+    /// No cell has been prepared for the wall, so there is nothing to clone.
+    NotPrepared { wall: String },
+    /// A run that carries the sign-in for a program that isn't the wrapper.
+    ProgramRefused { program: String },
+    /// A run in a cell that was given no sign-in.
+    NoSignIn,
     /// The host failed to run it in the cell.
     Host(String),
 }
@@ -103,6 +115,11 @@ impl fmt::Display for ConfineError {
             }
             Self::NotRemoved { cell, why, result } => write!(f, "The cell {cell} could not be removed ({why}). Remove it with `adytum rm {cell}`. The run itself: {result}."),
             Self::ProjectRefused { project, why } => write!(f, "The project folder {project} cannot be copied into a cell: {why}."),
+            Self::NotPrepared { wall } => {
+                write!(f, "No cell is prepared for your wall ({wall}) yet, so a start in a cell has nothing to begin from. Run `xenonet cells prepare` once, then start again.")
+            }
+            Self::ProgramRefused { program } => write!(f, "A start in a cell runs the prepared cell's own wrapper and nothing else, so {program} was not run."),
+            Self::NoSignIn => f.write_str("A start in a cell signs in with the token XenoNet's runs use, and there is none. Run `xenonet runs sign-in` (`claude setup-token` makes one), then start again."),
             Self::Host(m) => write!(f, "The cell could not run the start: {m}"),
         }
     }
@@ -732,7 +749,7 @@ mod tests {
         let c = cell_for("git:x");
         let fake = Fake::with(&[("fake-agent", "/bin/sh")]);
         let plan = plan(&fake, &request(&c, "git:x", work())).expect("a plan");
-        assert_eq!(plan.copy_exclude, [".env", ".env.*", ".git/config"]);
+        assert_eq!(plan.copy_exclude, [".env", ".env.*", ".git/config", "**/.git/config", "**/.git/hooks", "**/.git/config.worktree", "**/.git/modules/*/config"]);
     }
 
     #[test]

@@ -144,6 +144,9 @@ pub struct StartSide {
     /// The sign-in the runs are given, unless the credential store has one:
     /// only a test gives it (`set_sign_in`).
     sign_in: Mutex<Option<String>>,
+    /// The runner of starts in a cell: made from Adytum's folder when the
+    /// first one is asked for, unless a test gave another.
+    cells: Mutex<Option<Arc<crate::cells::CellRunner>>>,
 }
 
 #[derive(Default)]
@@ -195,6 +198,13 @@ impl StartSide {
     #[doc(hidden)]
     pub fn set_sign_in(&self, token: &str) {
         *self.sign_in.locked() = Some(token.to_string());
+    }
+
+    /// Gives starts in a cell this runner, in place of one on Adytum's
+    /// folder and Lima, which a test mustn't touch.
+    #[doc(hidden)]
+    pub fn set_cells(&self, runner: Arc<crate::cells::CellRunner>) {
+        *self.cells.locked() = Some(runner);
     }
 
     fn sign_in_override(&self) -> Option<String> {

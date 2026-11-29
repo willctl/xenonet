@@ -18,13 +18,13 @@
 
 use serde_json::{json, Map, Value};
 use xenonet_adapter::apps::app;
-use xenonet_adapter::delivery::{Plan, SandboxFiles, SandboxWays};
+use xenonet_adapter::delivery::{CellSettingsPlan, Plan, SandboxFiles, SandboxWays};
 
 pub fn ways() -> SandboxWays {
     // Claude Code's sandbox lets a command write anywhere in its temp folder,
     // `/tmp/claude-<uid>` unless CLAUDE_CODE_TMPDIR names another, which
     // every session of the user shares (2.1.327).
-    SandboxWays { unavailable, files: Some(files), words, turn, reads_whole_disk: false, temp_var: Some("CLAUDE_CODE_TMPDIR") }
+    SandboxWays { unavailable, files: Some(files), words, turn, reads_whole_disk: false, temp_var: Some("CLAUDE_CODE_TMPDIR"), cell: Some(cell_settings) }
 }
 
 /// Native Windows has no sandbox in Claude Code: it runs commands
@@ -140,6 +140,18 @@ fn deny_read(home: &str) -> Vec<String> {
 
 fn allow_read(p: &Plan<'_>) -> Vec<String> {
     std::iter::once(p.folder).chain(p.temp).chain(p.reads.iter().map(String::as_str)).map(str::to_string).collect()
+}
+
+/// The deny list of a run in a cell: `deny_write`'s, as the cell has the
+/// folder, and where `.git` is a folder is told, not looked for.
+fn deny_write_for(_folder: &str, _git_is_folder: bool) -> Vec<String> {
+    todo!("the cell's deny list")
+}
+
+/// The settings file of one run in a cell. Not `files()`: no hooks, no
+/// servers, and every path is the cell's.
+pub fn cell_settings(_p: &CellSettingsPlan<'_>) -> Value {
+    Value::Null
 }
 
 /// The settings file and the MCP configuration of one run.
@@ -339,5 +351,64 @@ mod tests {
     fn native_windows_has_no_sandbox_to_ask_for() {
         assert!(unavailable(&plan(&[]), true).is_some_and(|w| w.contains("WSL2")));
         assert!(unavailable(&plan(&[]), false).is_none());
+    }
+
+    fn cell_plan<'a>(domains: &'a [String], git_is_folder: bool) -> CellSettingsPlan<'a> {
+        CellSettingsPlan { folder: "/tmp/xn-in/atlas", home: "/tmp/xn-home", temp: "/tmp/xn-tmp", domains, git_is_folder }
+    }
+
+    #[test]
+    fn a_cells_settings_have_the_sandbox_on_with_guest_paths_no_hooks_and_no_servers() {
+        let s = cell_settings(&cell_plan(&[], true));
+        assert_eq!((&s["sandbox"]["enabled"], &s["sandbox"]["failIfUnavailable"], &s["sandbox"]["allowUnsandboxedCommands"]), (&json!(true), &json!(true), &json!(false)), "{s}");
+        assert_eq!(s["sandbox"]["autoAllowBashIfSandboxed"], json!(true), "nothing in a cell can answer a question, so what the sandbox holds runs: {s}");
+        assert_eq!(s["sandbox"]["filesystem"]["allowWrite"], json!(["/tmp/xn-in/atlas"]));
+        assert_eq!(s["sandbox"]["filesystem"]["allowRead"], json!(["/tmp/xn-in/atlas", "/tmp/xn-tmp"]));
+        assert_eq!(s["sandbox"]["filesystem"]["denyRead"], json!(["/tmp/xn-home"]), "the run's home, which holds Claude Code's own files, is not for its commands");
+        assert_eq!(s["hooks"], json!({}), "a hook of XenoNet's would have nothing to reach in a cell: {s}");
+        assert!(s.get("mcpServers").is_none() && s.get("enableAllProjectMcpServers").is_none(), "{s}");
+        assert_eq!(s["sandbox"]["credentials"]["envVars"], json!([{ "name": "CLAUDE_CODE_OAUTH_TOKEN", "mode": "deny" }]), "{s}");
+        assert_eq!(s["sandbox"]["network"]["allowedDomains"], json!([]));
+        assert_eq!(s["permissions"]["deny"].as_array().map(|d| d.iter().filter(|x| *x == "WebSearch" || *x == "WebFetch").count()), Some(2), "the web tools are denied outright with no domain: {s}");
+        let text = s.to_string();
+        assert!(!text.contains("/Users/") && !text.contains("/home/nova"), "guest paths only: {text}");
+    }
+
+    #[test]
+    fn a_cells_settings_deny_the_vendor_runs_paths_from_the_guest_folder_and_the_same_for_edit_and_write() {
+        let s = cell_settings(&cell_plan(&[], true));
+        let deny: Vec<String> = s["sandbox"]["filesystem"]["denyWrite"].as_array().expect("denyWrite").iter().filter_map(|d| d.as_str().map(str::to_string)).collect();
+        assert_eq!(deny, deny_write_for("/tmp/xn-in/atlas", true));
+        assert!(deny.iter().all(|d| d.starts_with('/')), "every pattern is a full path: {deny:?}");
+        for want in ["/tmp/xn-in/atlas/.claude", "/tmp/xn-in/atlas/**/.mcp.json", "/tmp/xn-in/atlas/.git/hooks", "/tmp/xn-in/atlas/.git/config", "/tmp/xn-in/atlas/*/**/.git"] {
+            assert!(deny.iter().any(|d| d == want), "{want}: {deny:?}");
+        }
+        let rules: Vec<&str> = s["permissions"]["deny"].as_array().expect("deny").iter().filter_map(Value::as_str).collect();
+        for path in &deny {
+            for tool in ["Edit", "Write"] {
+                let rule = format!("{tool}(/{path})");
+                assert!(rules.contains(&rule.as_str()), "{rule} is a rule, so the file tools hold what the sandbox holds for commands: {rules:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_cells_git_folder_is_told_by_the_staged_copy_never_looked_for_on_the_host() {
+        // Nothing of this name is on this machine: the answer is the argument's.
+        let folder = "/tmp/xn-in/no-such-folder-on-the-host";
+        assert!(!deny_write_for(folder, true).contains(&format!("{folder}/.git")), "a git folder stays writable, so a run can commit");
+        assert!(deny_write_for(folder, false).contains(&format!("{folder}/.git")), "a file or none can't be written");
+        let with = cell_settings(&CellSettingsPlan { git_is_folder: true, ..cell_plan(&[], true) });
+        let without = cell_settings(&CellSettingsPlan { git_is_folder: false, ..cell_plan(&[], true) });
+        assert_ne!(with["sandbox"]["filesystem"]["denyWrite"], without["sandbox"]["filesystem"]["denyWrite"]);
+    }
+
+    #[test]
+    fn a_cells_network_is_the_runs_domains_and_none_by_default() {
+        let domains = vec!["github.com".to_string()];
+        let s = cell_settings(&cell_plan(&domains, true));
+        assert_eq!(s["sandbox"]["network"]["allowedDomains"], json!(["github.com"]));
+        assert_eq!(s["permissions"]["allow"], json!(["WebFetch(domain:github.com)"]));
+        assert!(s["permissions"]["deny"].as_array().is_some_and(|d| d.contains(&json!("WebSearch")) && !d.contains(&json!("WebFetch"))), "{s}");
     }
 }

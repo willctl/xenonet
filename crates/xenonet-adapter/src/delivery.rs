@@ -73,6 +73,28 @@ pub struct SandboxFiles<'a> {
 /// configuration.
 pub type SandboxMake = fn(&Plan<'_>, Option<&Value>, &str) -> (Value, Value);
 
+/// What a run in a cell holds its app's own sandbox to, inside the cell:
+/// every path is the cell's, never the host's.
+#[derive(Clone, Copy, Debug)]
+pub struct CellSettingsPlan<'a> {
+    /// The project folder as the cell has it: the one place a command writes.
+    pub folder: &'a str,
+    /// The run's home folder in the cell, which holds the app's own
+    /// configuration and which a command may not read.
+    pub home: &'a str,
+    /// The run's own temp folder in the cell.
+    pub temp: &'a str,
+    /// The domains the run may reach: none unless the person named some.
+    pub domains: &'a [String],
+    /// Whether the copy staged for the cell has `.git` as a folder (not a
+    /// file, as a linked worktree has, and not missing). Taken from the
+    /// staged copy, never from the host's folder.
+    pub git_is_folder: bool,
+}
+
+/// The settings file of one run in a cell (see `SandboxWays::cell`).
+pub type CellSettingsMake = fn(&CellSettingsPlan<'_>) -> Value;
+
 /// How an app's own sandbox is driven. An app without one has no
 /// `Ways::sandbox`, and a sandboxed start of it is refused.
 #[derive(Clone, Copy, Debug)]
@@ -103,6 +125,10 @@ pub struct SandboxWays {
     /// every session of the user: each sandboxed run is given one of its
     /// own in it.
     pub temp_var: Option<&'static str>,
+    /// For an app that can run inside a cell: the settings file of one run
+    /// there, with the sandbox on, no hooks and no servers, and guest paths
+    /// only. None for an app that can't.
+    pub cell: Option<CellSettingsMake>,
 }
 
 /// The command that starts a new session with a first prompt: the program
