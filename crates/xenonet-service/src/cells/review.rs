@@ -221,7 +221,7 @@ fn protected_in(project: &Path) -> Vec<nofollow::Ident> {
             }
             if name == ".github" {
                 if let Ok(inner) = std::fs::read_dir(e.path()) {
-                    for i in inner.flatten().filter(|i| i.file_name().to_string_lossy().eq_ignore_ascii_case("workflows")) {
+                    for i in inner.flatten().filter(|i| GITHUB_CONFIG.iter().any(|g| i.file_name().to_string_lossy().eq_ignore_ascii_case(g))) {
                         add(&i.path());
                     }
                 }
@@ -233,7 +233,10 @@ fn protected_in(project: &Path) -> Vec<nofollow::Ident> {
 
 /// Folders (at any depth, in any letter case) that hold config: what runs
 /// on the person's machine, or what an agent is told to do.
-const CONFIG_FOLDERS: &[&str] = &[".git", ".claude", ".codex", ".grok", ".husky", ".vscode", ".devcontainer", ".cursor", ".gemini", ".zed", ".idea"];
+const CONFIG_FOLDERS: &[&str] = &[".git", ".claude", ".codex", ".grok", ".husky", ".vscode", ".devcontainer", ".cursor", ".gemini", ".zed", ".idea", ".mise"];
+
+/// The folders of `.github` that hold config: what runs, or what an agent is told.
+const GITHUB_CONFIG: &[&str] = &["workflows", "instructions", "prompts", "agents"];
 
 /// Files (at any depth, in any letter case) that are config, spelled as
 /// they usually are: a name is matched here in its folded form, and a
@@ -256,12 +259,31 @@ const CONFIG_FILES: &[&str] = &[
     "mise.toml",
     ".mise.toml",
     ".tool-versions",
+    "mise.local.toml",
+    ".mise.local.toml",
+    ".lefthook.yml",
+    ".lefthook.yaml",
+    "lefthook-local.yml",
+    "lefthook-local.yaml",
+    "lefthook.json",
+    "lefthook.toml",
+    ".lefthook.json",
+    ".lefthook.toml",
+    ".devcontainer.json",
+    "AGENTS.override.md",
+    ".yarnrc",
+    ".pnpmfile.cjs",
+    "bunfig.toml",
+    "rust-toolchain",
+    "rust-toolchain.toml",
 ];
 
-/// The folders the walk refuses by identity at every depth.
+/// The folders the walk refuses by identity at every depth: the config
+/// folders, and the ones of `.github` and `.config` that hold config
+/// (`GITHUB_CONFIG` spelled out, since the walk takes names).
 fn config_guard() -> Vec<&'static str> {
     let mut g = CONFIG_FOLDERS.to_vec();
-    g.push(".github/workflows");
+    g.extend([".github/workflows", ".github/instructions", ".github/prompts", ".github/agents", ".config/mise"]);
     g
 }
 
@@ -299,7 +321,8 @@ fn path_problem(rel: &str) -> Option<(String, bool)> {
         CONFIG_FOLDERS.contains(c)
             || (i + 1 == low.len() && files.iter().any(|f| f == c))
             || (*c == ".cargo" && low.get(i + 1).is_some_and(|n| n.starts_with("config")))
-            || (*c == ".github" && low.get(i + 1) == Some(&"workflows"))
+            || (*c == ".github" && low.get(i + 1).is_some_and(|n| GITHUB_CONFIG.contains(n)))
+            || (*c == ".config" && (low.get(i + 1) == Some(&"mise") || (i + 2 == low.len() && low.get(i + 1).is_some_and(|n| ["mise.toml", "lefthook.yml", "lefthook.yaml"].contains(n)))))
             || (*c == ".github" && i + 2 == low.len() && low.get(i + 1) == Some(&"copilot-instructions.md"))
     });
     config.then(|| ("is config, which can change what runs on your machine, so it isn't written for you: it stays in the result folder for you to copy by hand".into(), true))
@@ -1240,6 +1263,55 @@ mod tests {
         }
         // A near miss is plain.
         let f = fx("config-ok", &[("a.txt", "a")], &[("a.txt", "a"), (".github/ISSUE_TEMPLATE/bug.md", "x"), ("docs/CLAUDE-notes.md", "x"), (".cargo/registry.md", "x")]);
+        let a = apply(&run(&f), false).expect("applied");
+        assert!(a.done && a.refused.is_empty(), "{a:?}");
+    }
+
+    #[test]
+    fn more_config_names_are_held_at_any_depth_and_in_any_case() {
+        let names = [
+            "mise.local.toml",
+            ".mise.local.toml",
+            ".lefthook.yml",
+            ".lefthook.yaml",
+            "lefthook-local.yml",
+            "lefthook-local.yaml",
+            "lefthook.json",
+            "lefthook.toml",
+            ".lefthook.json",
+            ".lefthook.toml",
+            ".devcontainer.json",
+            "AGENTS.override.md",
+            ".yarnrc",
+            ".pnpmfile.cjs",
+            "bunfig.toml",
+            "rust-toolchain",
+            "rust-toolchain.toml",
+            ".mise/config.toml",
+            ".config/mise.toml",
+            ".config/mise/config.toml",
+            ".config/lefthook.yml",
+            ".config/lefthook.yaml",
+            ".github/instructions/a.instructions.md",
+            ".github/prompts/a.prompt.md",
+            ".github/agents/a.agent.md",
+            "pkg/sub/Mise.Local.toml",
+            "pkg/.LEFTHOOK.json",
+            "pkg/agents.OVERRIDE.md",
+            "pkg/Rust-Toolchain",
+            "pkg/.MISE/x",
+            "pkg/.Config/Mise/x.toml",
+            "pkg/.Config/LeftHook.YAML",
+            "pkg/.GitHub/Prompts/x.md",
+        ];
+        for name in names {
+            let f = fx("more-config", &[("a.txt", "a")], &[("a.txt", "a"), (name, "x")]);
+            let a = apply(&run(&f), false).expect("a verdict");
+            assert!(!a.done && a.refused.iter().any(|r| r.path == name && r.held), "{name}: {a:?}");
+            assert!(!f.project.join(name).exists(), "{name} was written");
+        }
+        // Near misses are plain.
+        let f = fx("more-config-ok", &[("a.txt", "a")], &[("a.txt", "a"), (".config/other.toml", "x"), (".github/instructions-notes.md", "x"), ("docs/rust-toolchain-notes.md", "x"), ("mise/readme.md", "x")]);
         let a = apply(&run(&f), false).expect("applied");
         assert!(a.done && a.refused.is_empty(), "{a:?}");
     }
