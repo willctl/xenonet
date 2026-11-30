@@ -469,20 +469,28 @@ export function createNetwork({ modals, calls, sfx = () => {}, toast = () => {},
   // How confined the run is: off by default for a start on this machine,
   // which is yours, and the app's own sandbox (vendor) for one on another
   // machine. A start from here that isn't confined on another machine is
-  // yours to ask for. A cell is yours alone, for Claude Code, on this machine,
-  // on macOS or Linux (Adytum's Lima cells): it runs once and its change
-  // comes back to look at.
+  // yours to ask for. A cell is yours alone, for Claude Code or Codex, on this
+  // machine, on macOS or Linux (Adytum's Lima cells): it runs once and its
+  // change comes back to look at.
   const LEVELS = [["off", "Off"], ["vendor", "Its app's sandbox"]];
   const CELL = ["cell", "A cell"];
   const confineOf = (host) => view.confine ?? (host && host !== state.self?.id ? "vendor" : "off");
-  const cellOk = (host, app) => !isWindows && (!host || host === state.self?.id) && (app ?? "claude") === "claude";
-  const CELL_WORDS = "It runs once in a sealed VM that reaches the internet but not this machine, with Claude Code's own sandbox inside it. What it changes comes back to look at on its node: nothing reaches your folder until you apply it. It needs a prepared cell (xenonet cells prepare) and XenoNet's run sign-in (xenonet runs sign-in).";
+  const CELL_APPS = ["claude", "codex"];
+  const cellOk = (host, app) => !isWindows && (!host || host === state.self?.id) && CELL_APPS.includes(app ?? "claude");
+  // What each app's cell run is and what it needs: Codex's sandbox is a different one, and its sign-in is an API key that bills.
+  const CELL_WORDS = {
+    claude:
+      "It runs once in a sealed VM that reaches the internet but not this machine, with Claude Code's own sandbox inside it. What it changes comes back to look at on its node: nothing reaches your folder until you apply it. It needs a prepared cell (xenonet cells prepare) and XenoNet's run sign-in (xenonet runs sign-in).",
+    codex:
+      "It runs once in a sealed VM that reaches the internet but not this machine, with Codex's own sandbox inside it. Its commands have no network and can read the whole VM, which holds nothing of yours, but write only in a copy of your folder. It signs in with an OpenAI API key, and a run bills it. What it changes comes back to look at on its node: nothing reaches your folder until you apply it. It needs a prepared cell (xenonet cells prepare) and the key (xenonet runs sign-in --app codex).",
+  };
+  const cellWords = (app) => CELL_WORDS[app ?? "claude"] ?? CELL_WORDS.claude;
   function confineHtml(host) {
     const level = confineOf(host);
     const ok = cellOk(host, view.app);
     return `<span class="net-seg-k">Confinement</span>${[...LEVELS, ...(isWindows ? [] : [CELL])].map(([id, label]) => choice("data-net-start-confine", id, label, id === level).replace("<button", id === "cell" && !ok ? "<button hidden" : "<button")).join("")}
       <div class="ac-form" data-net-start-domains-row${level === "vendor" ? "" : " hidden"}><label class="ac-field"><span class="ac-k">Domains it may reach</span><input class="ac-input" data-net-start-domains value="${h(view.domains ?? "")}" placeholder="none: github.com, *.npmjs.org" spellcheck="false" autocomplete="off"></label></div>
-      <p class="pj-note" data-net-start-cell-note${level === "cell" ? "" : " hidden"}>${h(CELL_WORDS)}</p>`;
+      <p class="pj-note" data-net-start-cell-note${level === "cell" ? "" : " hidden"}>${h(cellWords(view.app))}</p>`;
   }
 
   function sessionHtml() {
@@ -537,7 +545,11 @@ export function createNetwork({ modals, calls, sfx = () => {}, toast = () => {},
       const note = body()?.querySelector("[data-net-start-cell-note]");
       if (note) note.hidden = value !== "cell";
     }
-    // A cell is for Claude Code on this machine: another machine or app takes the choice away.
+    // A cell is for Claude Code or Codex on this machine: another machine or app takes the choice away.
+    if (key === "app") {
+      const note = body()?.querySelector("[data-net-start-cell-note]");
+      if (note) note.textContent = cellWords(value);
+    }
     if (key === "host" || key === "app") {
       const ok = cellOk(key === "host" ? value : view.host, key === "app" ? value : view.app);
       const cell = body()?.querySelector('[data-net-start-confine="cell"]');
@@ -1171,6 +1183,7 @@ export function createNetwork({ modals, calls, sfx = () => {}, toast = () => {},
               network: view.network ?? null,
               prompt: body()?.querySelector("[data-net-start-prompt]")?.value ?? null,
               confine: body()?.querySelector("[data-net-start-confine].on")?.dataset.netStartConfine ?? null,
+              cellNote: body()?.querySelector("[data-net-start-cell-note]")?.textContent ?? null,
               domains: body()?.querySelector("[data-net-start-domains]")?.value ?? "",
               armed: armed(),
               at: { send: centre("[data-net-start-send]"), hosts: centres("data-net-start-host"), networks: centres("data-net-start-network"), apps: centres("data-net-start-app"), modes: centres("data-net-start-mode"), confine: centres("data-net-start-confine") },
