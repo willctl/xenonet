@@ -57,6 +57,12 @@ pub const COPY_EXCLUDE: &[&str] =
 /// for such a start, so a prompt can never be taken for the sign-in's line.
 pub const CELL_RUN_PROGRAM: &str = "/usr/local/libexec/xenonet-cell-run";
 
+/// The same for a Codex run: the wrapper that reads the API key from the
+/// first line of standard input and starts `codex exec` with it in its own
+/// environment. The Claude Code wrapper is never planned for Codex, nor this
+/// one for Claude Code.
+pub const CELL_RUN_PROGRAM_CODEX: &str = "/usr/local/libexec/xenonet-cell-run-codex";
+
 /// The variables a cell may be given besides its fixed `PATH` and `HOME`:
 /// how text and the terminal are shown, nothing that grants anything.
 pub const ENV_ALLOWED: &[&str] = &["LANG", "LC_ALL", "LC_CTYPE", "TERM", "TZ", "NO_COLOR"];
