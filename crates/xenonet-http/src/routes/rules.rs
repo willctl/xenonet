@@ -738,6 +738,10 @@ mod tests {
         for (m, p) in [("GET", "/api/cells/runs"), ("GET", "/api/cells/runs/cell_x/diff"), ("POST", "/api/cells/runs/cell_x/apply"), ("POST", "/api/cells/runs/cell_x/discard")] {
             assert_eq!(rule(m, p).unwrap().who, &[You], "{m} {p}: what a cell brought back is the person's to look at and take in, never an agent's");
         }
+        // A sign-in, for either app (Codex's is the same route, with app=codex), is the person's own and never an agent's.
+        for m in ["GET", "POST", "DELETE"] {
+            assert_eq!(rule(m, "/api/runs/sign-in").unwrap().who, &[You], "{m}: the key or token XenoNet's runs sign in with is the person's to give, and not from under an agent");
+        }
         assert_eq!(rule("POST", "/api/assistant/gr_0123456789abcdef01234567/tunnel/stop").unwrap().who, &[You]);
         assert_eq!(rule("POST", "/api/assistant/gr_0123456789abcdef01234567/tunnel/start").unwrap().who, &[Window]);
         assert_eq!(rule("PATCH", "/api/svc/desk/notes/x").unwrap().who, &[Program]);

@@ -10,6 +10,13 @@ has only Claude desktop's Claude Code, give XenoNet a long-lived token.
                           runs alone, as CLAUDE_CODE_OAUTH_TOKEN; nothing shows
                           it again
   xenonet runs forget     takes it out of the credential store
+  xenonet runs sign-in --app codex
+                          the same for the OpenAI API key (made at
+                          platform.openai.com, with a spend limit: a run
+                          bills it) that XenoNet's Codex runs in a cell sign
+                          in with. It goes to those runs alone, as
+                          CODEX_API_KEY in Codex's own environment. Status
+                          and forget take --app codex too
   xenonet runs domains [set <domain>… | clear]
                           the domains a sandboxed run that isn't yours may
                           reach: a session's, an actor's, another machine's
