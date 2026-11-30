@@ -2077,6 +2077,72 @@ ol.agents li.empty {
   background: rgba(0, 0, 0, 0.25);
   padding: 10px 12px;
 }
+/* a run in a cell, in the inspector (cell-run.js) */
+
+.insp-cell {
+  border: 1px solid var(--line);
+  background: rgba(0, 0, 0, 0.25);
+  padding: 10px 12px;
+}
+.insp-cell .cell-sec { margin-top: 8px; }
+.insp-cell .cell-text {
+  margin: 4px 0 0;
+  font-size: 12px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--text);
+}
+.insp-cell .cell-files { list-style: none; margin: 4px 0 0; padding: 0; font-size: 11.5px; }
+.insp-cell .cell-files li { overflow-wrap: anywhere; padding: 1px 0; }
+/* The panel is built again each time the map redraws the inspector, so a
+   button under the pointer would start its hover transition afresh each
+   time and the view would never settle on a slow display. */
+.insp-cell .act { transition: none; }
+.insp-cell .cell-acts { margin-top: 10px; display: flex; flex-wrap: wrap; gap: 6px; }
+.insp-cell .cell-said { margin-top: 8px; font-size: 11.5px; overflow-wrap: anywhere; }
+.insp-cell .cell-file { margin-top: 8px; }
+.insp-cell .cell-file-head { font-size: 11.5px; overflow-wrap: anywhere; }
+.insp-cell .cell-diff {
+  margin: 4px 0 0;
+  max-height: 320px;
+  overflow: auto;
+  padding: 6px 8px;
+  background: rgba(0, 0, 0, 0.35);
+  border: 1px solid var(--line);
+  font-size: 11px;
+  line-height: 1.4;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  tab-size: 4;
+  /* The text is the cell's own: it reads left to right whatever it holds (a right-to-left
+     script still reads right to left inside its own line, and the bidi controls are escaped
+     by the service, so none can reorder a line). Isolate, not bidi-override: an override would
+     flip a legitimate Hebrew or Arabic line into backwards text. */
+  direction: ltr;
+}
+/* A line is its own box, as tall as its rows and clipped to them, so a run of combining marks
+   can't draw over the lines above and below. It wraps (a long line is read whole, not reached by
+   scrolling), and a continued row hangs one character in, under the text after the marker. */
+.insp-cell .cell-line {
+  display: block;
+  unicode-bidi: isolate;
+  overflow: hidden;
+  min-height: 15px;
+  line-height: 15px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding-left: 1ch;
+  text-indent: -1ch;
+}
+/* Whitespace that is easy to miss: the spaces and tabs at the end of a line, and each tab. */
+.insp-cell .cell-trail { background: rgba(255, 90, 90, 0.35); }
+.insp-cell .cell-tab { background: rgba(255, 255, 255, 0.1); box-shadow: inset 0 -1px 0 var(--dim); }
+.insp-cell .path-part { unicode-bidi: isolate; }
+.insp-cell .cell-line.add { color: var(--accent); }
+.insp-cell .cell-line.del { color: var(--danger); }
+.insp-cell .cell-line.hunk { color: var(--violet); }
+
 .live-none {
   font-size: 10.5px;
   letter-spacing: 0.14em;

@@ -220,6 +220,8 @@ pub const RULES: &[Rule] = &[
     r("POST",   "/api/workspace/check", LOCAL, Nothing),
     r("GET",    "/api/workspace/roots", LOCAL, Nothing),
     r("PUT",    "/api/workspace/roots", YOU, Nothing),
+    r("GET",    "/api/workspace/app-roots", LOCAL, Nothing),
+    r("PUT",    "/api/workspace/app-roots", YOU, Nothing),
     // This machine's checkouts; a candidate joins its project only by your
     // word, at the window (a folder that copies a repo's remote mustn't
     // take its project's claims, grants or intents).
@@ -233,9 +235,11 @@ pub const RULES: &[Rule] = &[
     r("POST",   "/api/projects/codex", YOU, Nothing),
     r("DELETE", "/api/projects/codex", YOU, Nothing),
     r("GET",    "/api/identities", LOCAL, Nothing),
+    r("GET",    "/api/identities/project", LOCAL, Nothing),
     r("POST",   "/api/identities/name", YOU, Nothing),
     r("POST",   "/api/identities/hidden", YOU, Nothing),
     r("POST",   "/api/identities/pin", YOU, Nothing),
+    r("POST",   "/api/identities/rule", YOU, Nothing),
     r("POST",   "/api/identities/rescan", LOCAL, Nothing),
     r("GET",    "/api/spotify", LOCAL, Nothing),
     r("POST",   "/api/spotify/disconnect", YOU, Nothing),
@@ -291,6 +295,14 @@ pub const RULES: &[Rule] = &[
     r("GET",    "/api/runs/sign-in", YOU, Nothing),
     r("POST",   "/api/runs/sign-in", YOU, Nothing),
     r("DELETE", "/api/runs/sign-in", YOU, Nothing),
+    r("GET",    "/api/runs/sandbox-domains", YOU, Nothing),
+    r("PUT",    "/api/runs/sandbox-domains", YOU, Nothing),
+    r("DELETE", "/api/runs/sandbox-domains", YOU, Nothing),
+    r("GET",    "/api/cells", YOU, Nothing),
+    r("GET",    "/api/cells/runs", YOU, Nothing),
+    r("GET",    "/api/cells/runs/*/diff", YOU, Nothing),
+    r("POST",   "/api/cells/runs/*/apply", YOU, Nothing),
+    r("POST",   "/api/cells/runs/*/discard", YOU, Nothing),
 
     // ---- delivery's controls ----
     r("POST",   "/api/delivery/pause", YOU, Nothing),
@@ -722,6 +734,10 @@ mod tests {
         assert_eq!(rule("GET", "/api/actors/you").unwrap().who, &[Local]);
         assert_eq!(rule("POST", "/api/actors/you/message").unwrap().who, &[Window]);
         assert_eq!(rule("GET", "/api/actors/wren").unwrap().act, Read(Map));
+        assert_eq!(rule("GET", "/api/cells").unwrap().who, &[You], "the person's wall is the person's to read, and not from under an agent");
+        for (m, p) in [("GET", "/api/cells/runs"), ("GET", "/api/cells/runs/cell_x/diff"), ("POST", "/api/cells/runs/cell_x/apply"), ("POST", "/api/cells/runs/cell_x/discard")] {
+            assert_eq!(rule(m, p).unwrap().who, &[You], "{m} {p}: what a cell brought back is the person's to look at and take in, never an agent's");
+        }
         assert_eq!(rule("POST", "/api/assistant/gr_0123456789abcdef01234567/tunnel/stop").unwrap().who, &[You]);
         assert_eq!(rule("POST", "/api/assistant/gr_0123456789abcdef01234567/tunnel/start").unwrap().who, &[Window]);
         assert_eq!(rule("PATCH", "/api/svc/desk/notes/x").unwrap().who, &[Program]);

@@ -1,6 +1,7 @@
-//! How much a start is walled in: `off` (the app's own settings), `vendor`
-//! (the app's own sandbox, asked for by the adapter) or `cell` (the app runs
-//! inside an Adytum cell behind one wall, in a VM or container of its own).
+//! The `cell` level of confinement: the app runs inside an Adytum cell
+//! behind one wall, in a VM or container of its own. The levels themselves
+//! (`off`, `vendor`, `cell`) are `xenonet_authz::Confine`, which the person
+//! signs on a start; this file holds what only a cell needs.
 //!
 //! This file holds only the rules, as pure functions, and the trait the
 //! engine calls to run a start in a cell. It names Adytum's wall type and
@@ -9,8 +10,6 @@
 //! engine's other traits on the machine.
 //!
 //! The rules, each with its refusal test:
-//! - A level is always named. A missing one is refused, never defaulted.
-//! - `cell` names a wall, and no other level does.
 //! - The wall is the starting identity's wall, derived from the identity's
 //!   id by [`wall_for_identity`]. Another identity's wall is refused.
 //! - The project folder is copied into the cell, never mounted. It is
@@ -20,8 +19,9 @@
 //!   directly under the home folder, or be or hold a protected folder (the
 //!   Adytum home, XenoNet's state). The plan keeps the folder's device and
 //!   inode, and a run whose folder changed is refused.
-//! - Files that hold secrets in a project (`.env`, `.env.*`, `.git/config`,
-//!   see [`COPY_EXCLUDE`]) are not copied in.
+//! - Files that hold secrets in a project (`.env`, `.env.*`, `.git/config`)
+//!   and what git runs by itself (hooks, nested repositories' configs, see
+//!   [`COPY_EXCLUDE`]) are not copied in.
 //! - What the cell makes comes back only into a fresh folder the runner
 //!   makes for it, never into the project, and only if it holds nothing but
 //!   plain files and folders.
@@ -38,9 +38,24 @@ use sha2::{Digest, Sha256};
 use std::fmt::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+use xenonet_authz::PersonId;
 
-/// What is not copied into a cell from a project: files that hold secrets.
-pub const COPY_EXCLUDE: &[&str] = &[".env", ".env.*", ".git/config"];
+/// What is not copied into a cell from a project: files that hold secrets
+/// (`.env*`, `.envrc`, `.npmrc` and `.pypirc` at any depth, which often hold
+/// tokens), and what git runs on its own (hooks, and the config that can
+/// name a program), in the project's repository and in every one nested in
+/// it (`**/` is any folder above, or none). Submodule repositories
+/// (`.git/modules`, at any depth of nesting) and worktree metadata
+/// (`.git/worktrees`) are left out whole: a run in the copy needs neither,
+/// and each holds configs a host's git would read.
+pub const COPY_EXCLUDE: &[&str] =
+    &[".env", ".env.*", ".envrc", ".npmrc", ".pypirc", ".git/config", "**/.git/config", "**/.git/hooks", "**/.git/config.worktree", "**/.git/modules", "**/.git/worktrees"];
+
+/// The program a Claude Code run in a cell is planned with: the wrapper the
+/// prepared cell holds, root-owned, which reads the sign-in from the first
+/// line of standard input and starts Claude Code. No other program is run
+/// for such a start, so a prompt can never be taken for the sign-in's line.
+pub const CELL_RUN_PROGRAM: &str = "/usr/local/libexec/xenonet-cell-run";
 
 /// The variables a cell may be given besides its fixed `PATH` and `HOME`:
 /// how text and the terminal are shown, nothing that grants anything.
@@ -53,37 +68,16 @@ pub const CELL_PATH: &str = "/usr/local/bin:/usr/bin:/bin";
 /// never the user's home folder.
 pub const CELL_HOME: &str = "/tmp/xn-home";
 
-/// How much a start is walled in.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Confinement {
-    /// The app's own settings; no sandbox is asked for.
-    Off,
-    /// The app's own sandbox, which the adapter turns on.
-    Vendor,
-    /// Inside a cell behind this wall.
-    Cell { wall: Wall },
-}
-
 /// Why a start was not confined, or could not run confined. Each reads as a
 /// sentence that says what to do.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ConfineError {
-    /// No level was named.
-    LevelMissing,
-    /// A level other than off, vendor or cell.
-    LevelUnknown(String),
-    /// `cell` without a wall.
-    WallMissing,
-    /// A wall with off or vendor.
-    WallNotAllowed(String),
     /// A wall that is not written as a wall.
     WallMalformed(String),
     /// A wall that is not the starting identity's.
     WallNotIdentitys { wall: String, expected: String },
     /// An identity id that is empty.
     IdentityMissing,
-    /// A start at `off` or `vendor` was sent to a cell.
-    NotACellStart,
     /// An app with no build in the cell image.
     NoLinuxBuild { app: String },
     /// A variable outside the allowlist.
@@ -100,6 +94,15 @@ pub enum ConfineError {
     NotRemoved { cell: String, why: String, result: String },
     /// A project folder that is the home folder or holds it, or is not absolute.
     ProjectRefused { project: String, why: &'static str },
+    /// No cell has been prepared for the wall, so there is nothing to clone.
+    NotPrepared { wall: String },
+    /// A run that carries the sign-in for a program that isn't the wrapper.
+    ProgramRefused { program: String },
+    /// The wrapper, planned for the plain way of running a program, which puts
+    /// no sign-in on its standard input.
+    WrapperRefused,
+    /// A run in a cell that was given no sign-in.
+    NoSignIn,
     /// The host failed to run it in the cell.
     Host(String),
 }
@@ -107,16 +110,11 @@ pub enum ConfineError {
 impl fmt::Display for ConfineError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::LevelMissing => f.write_str("The start does not say how confined it is. Name one: off, vendor or cell."),
-            Self::LevelUnknown(l) => write!(f, "{l:?} is not a confinement level. Use off, vendor or cell."),
-            Self::WallMissing => f.write_str("A start in a cell needs the wall of the identity it runs as. Name the wall, or choose off or vendor."),
-            Self::WallNotAllowed(l) => write!(f, "A wall only goes with the cell level, and this start is {l}. Leave the wall out, or choose cell."),
             Self::WallMalformed(w) => write!(f, "{w:?} is not a wall. A wall is written wall_ and then lowercase letters, digits, _ or -."),
             Self::WallNotIdentitys { wall, expected } => {
                 write!(f, "The wall {wall} is not this identity's. A start runs behind its own identity's wall, which is {expected}.")
             }
             Self::IdentityMissing => f.write_str("A start in a cell needs the identity it runs as, to find its wall. Name the identity."),
-            Self::NotACellStart => f.write_str("Only a start at the cell level runs in a cell. Choose cell, or run it the way its level says."),
             Self::NoLinuxBuild { app } => {
                 write!(f, "{app} has no Linux build in the cell image, so it cannot run in a cell. Start it with vendor confinement or off, or add it to the image.")
             }
@@ -129,6 +127,14 @@ impl fmt::Display for ConfineError {
             }
             Self::NotRemoved { cell, why, result } => write!(f, "The cell {cell} could not be removed ({why}). Remove it with `adytum rm {cell}`. The run itself: {result}."),
             Self::ProjectRefused { project, why } => write!(f, "The project folder {project} cannot be copied into a cell: {why}."),
+            Self::NotPrepared { wall } => {
+                write!(f, "No cell is prepared for your wall ({wall}) yet, so a start in a cell has nothing to begin from. Run `xenonet cells prepare` once, then start again.")
+            }
+            Self::ProgramRefused { program } => write!(f, "A start in a cell runs the prepared cell's own wrapper and nothing else, so {program} was not run."),
+            Self::WrapperRefused => f.write_str("The cell's wrapper reads the sign-in from the first line of its standard input, and this way of running a program puts none there, so it was not run. Start Claude Code in a cell with `xenonet start --confine cell`."),
+            Self::NoSignIn => f.write_str(
+                "A start in a cell signs in with the token XenoNet's runs use, and there is none. Run `xenonet runs sign-in` (`claude setup-token` makes one), then start again.",
+            ),
             Self::Host(m) => write!(f, "The cell could not run the start: {m}"),
         }
     }
@@ -136,20 +142,11 @@ impl fmt::Display for ConfineError {
 
 impl std::error::Error for ConfineError {}
 
-impl Confinement {
-    /// The level a request names, with the wall it names for `cell`. A level
-    /// is never defaulted: `None` is refused.
-    pub fn parse(level: Option<&str>, wall: Option<&str>) -> Result<Self, ConfineError> {
-        let level = level.filter(|l| !l.is_empty()).ok_or(ConfineError::LevelMissing)?;
-        match (level, wall.filter(|w| !w.is_empty())) {
-            ("cell", None) => Err(ConfineError::WallMissing),
-            ("cell", Some(w)) => w.parse::<Wall>().map(|wall| Self::Cell { wall }).map_err(|_| ConfineError::WallMalformed(w.to_owned())),
-            ("off" | "vendor", Some(_)) => Err(ConfineError::WallNotAllowed(level.to_owned())),
-            ("off", None) => Ok(Self::Off),
-            ("vendor", None) => Ok(Self::Vendor),
-            (other, _) => Err(ConfineError::LevelUnknown(other.to_owned())),
-        }
-    }
+/// The wall of the person who signs a start, from their id as the chain gives
+/// it (`prs_…`): never the id of the account an app signs in with, which is
+/// another kind of id and has its own type (or none) wherever it is kept.
+pub fn wall_for_identity(person: &PersonId) -> Result<Wall, ConfineError> {
+    wall_of(person.as_str())
 }
 
 /// The wall of an identity, from its id (`claude:<account>:<org>`,
@@ -157,7 +154,7 @@ impl Confinement {
 /// (anything outside a-z and 0-9 becomes one `-`, at most 32 characters),
 /// `_`, and the first 16 hex digits of the id's SHA-256. The hash is of the
 /// id as written, so two ids that slug alike still get two walls.
-pub fn wall_for_identity(identity_id: &str) -> Result<Wall, ConfineError> {
+fn wall_of(identity_id: &str) -> Result<Wall, ConfineError> {
     if identity_id.trim().is_empty() {
         return Err(ConfineError::IdentityMissing);
     }
@@ -182,21 +179,16 @@ pub fn wall_for_identity(identity_id: &str) -> Result<Wall, ConfineError> {
     wall.parse::<Wall>().map_err(|_| ConfineError::WallMalformed(wall))
 }
 
-impl Confinement {
-    /// Whether this level fits the identity the start runs as: a cell's wall
-    /// must be that identity's. Off and vendor name no wall.
-    pub fn check_identity(&self, identity_id: &str) -> Result<(), ConfineError> {
-        match self {
-            Self::Cell { wall } => {
-                let expected = wall_for_identity(identity_id)?;
-                if *wall == expected {
-                    Ok(())
-                } else {
-                    Err(ConfineError::WallNotIdentitys { wall: wall.to_string(), expected: expected.to_string() })
-                }
-            }
-            Self::Off | Self::Vendor => Ok(()),
-        }
+/// Whether `wall` is the wall of the identity the start runs as. The wall
+/// of a start comes from the signed act and the identity from the verified
+/// signer, never from the request.
+pub fn check_wall(wall: &str, person: &PersonId) -> Result<Wall, ConfineError> {
+    let given = wall.parse::<Wall>().map_err(|_| ConfineError::WallMalformed(wall.to_owned()))?;
+    let expected = wall_for_identity(person)?;
+    if given == expected {
+        Ok(given)
+    } else {
+        Err(ConfineError::WallNotIdentitys { wall: given.to_string(), expected: expected.to_string() })
     }
 }
 
@@ -243,9 +235,13 @@ pub struct CellApp {
 /// A start, as the engine hands it to a cell.
 #[derive(Clone, Debug)]
 pub struct CellRequest<'a> {
-    pub confinement: &'a Confinement,
-    /// The identity the start runs as (`identity/v1`'s id).
-    pub identity_id: &'a str,
+    /// The wall the signed act names: the signer's own, or refused.
+    pub wall: &'a str,
+    /// The id the wall is made from: the verified signer's person id
+    /// (`prs_…`), the one the service made the signed wall from
+    /// (`wall_for_identity`), never the id of the account the app signs in
+    /// with.
+    pub signer_id: &'a PersonId,
     pub app: &'a str,
     /// The arguments after the program. The host's own path to the app is
     /// not here: the program run is the image's.
@@ -322,10 +318,7 @@ pub trait CellHost: Send + Sync {
 /// Checks every rule for a start and makes its plan. Nothing is run or
 /// written.
 pub fn plan(host: &dyn CellHost, req: &CellRequest<'_>) -> Result<CellPlan, ConfineError> {
-    let Confinement::Cell { wall } = req.confinement else {
-        return Err(ConfineError::NotACellStart);
-    };
-    req.confinement.check_identity(req.identity_id)?;
+    let wall = check_wall(req.wall, req.signer_id)?;
     let program = host
         .apps()
         .into_iter()
@@ -339,7 +332,7 @@ pub fn plan(host: &dyn CellHost, req: &CellRequest<'_>) -> Result<CellPlan, Conf
         return Err(ConfineError::ArgRefused);
     }
     Ok(CellPlan {
-        wall: wall.clone(),
+        wall,
         app: req.app.to_owned(),
         program,
         args: req.args.to_vec(),
@@ -519,14 +512,19 @@ mod tests {
         }
     }
 
-    fn cell_for(identity: &str) -> Confinement {
-        Confinement::Cell { wall: wall_for_identity(identity).expect("a wall") }
+    fn person(id: &str) -> PersonId {
+        PersonId::new(id).expect("a person id")
     }
 
-    fn request<'a>(c: &'a Confinement, identity: &'a str, project: &'a Path) -> CellRequest<'a> {
+    fn cell_for(identity: &str) -> String {
+        wall_for_identity(&person(identity)).expect("a wall").to_string()
+    }
+
+    fn request<'a>(wall: &'a str, identity: &str, project: &'a Path) -> CellRequest<'a> {
         CellRequest {
-            confinement: c,
-            identity_id: identity,
+            wall,
+            // Leaked: a test's request borrows its signer for as long as the test.
+            signer_id: Box::leak(Box::new(person(identity))),
             app: "fake-agent",
             args: &[],
             stdin: None,
@@ -541,44 +539,33 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_level_is_refused_never_defaulted() {
-        assert_eq!(Confinement::parse(None, None), Err(ConfineError::LevelMissing));
-        assert_eq!(Confinement::parse(Some(""), None), Err(ConfineError::LevelMissing));
-        assert_eq!(Confinement::parse(None, Some("wall_a")), Err(ConfineError::LevelMissing));
+    fn the_wall_the_service_signs_is_the_one_the_plan_checks_by_the_signers_id() {
+        // The service signs wall_for_identity(<the verified signer's person id>)
+        // into the act; the plan is handed that same id and no other.
+        let (signer, account) = ("prs_nova0123456789abcdefghijklmnopq", "claude:acct_1:org_1");
+        let signed = cell_for(signer);
+        let fake = Fake::with(&[("fake-agent", "/bin/sh")]);
+        let tree = Tree::new("signer-wall");
+        let (project, home) = (tree.base.join("home/Projects/atlas"), tree.home());
+        let mut req = request(&signed, signer, &project);
+        req.host_home = &home;
+        assert!(plan(&fake, &req).is_ok(), "the signer's id: the wall passes");
+        // The id of the account the app signs in with is not the id the wall was made from.
+        let account = person(account);
+        req.signer_id = &account;
+        assert!(matches!(plan(&fake, &req), Err(ConfineError::WallNotIdentitys { .. })));
     }
 
     #[test]
-    fn a_cell_start_without_a_wall_is_refused() {
-        assert_eq!(Confinement::parse(Some("cell"), None), Err(ConfineError::WallMissing));
-        assert_eq!(Confinement::parse(Some("cell"), Some("")), Err(ConfineError::WallMissing));
-        assert!(ConfineError::WallMissing.to_string().contains("needs the wall"));
-    }
-
-    #[test]
-    fn a_wall_with_any_other_level_is_refused() {
-        for level in ["off", "vendor"] {
-            assert_eq!(Confinement::parse(Some(level), Some("wall_a")), Err(ConfineError::WallNotAllowed(level.into())));
-        }
-    }
-
-    #[test]
-    fn an_unknown_level_or_a_malformed_wall_is_refused() {
-        assert_eq!(Confinement::parse(Some("strict"), None), Err(ConfineError::LevelUnknown("strict".into())));
-        assert_eq!(Confinement::parse(Some("Cell"), Some("wall_a")), Err(ConfineError::LevelUnknown("Cell".into())));
-        assert_eq!(Confinement::parse(Some("cell"), Some("work")), Err(ConfineError::WallMalformed("work".into())));
-    }
-
-    #[test]
-    fn the_levels_parse() {
-        assert_eq!(Confinement::parse(Some("off"), None), Ok(Confinement::Off));
-        assert_eq!(Confinement::parse(Some("vendor"), None), Ok(Confinement::Vendor));
-        assert!(matches!(Confinement::parse(Some("cell"), Some("wall_a")), Ok(Confinement::Cell { .. })));
+    fn a_malformed_wall_is_refused() {
+        assert_eq!(check_wall("work", &person("git:x")), Err(ConfineError::WallMalformed("work".into())));
+        assert_eq!(check_wall("", &person("git:x")), Err(ConfineError::WallMalformed(String::new())));
     }
 
     #[test]
     fn another_identitys_wall_is_refused() {
         let theirs = cell_for("github:github.com/other");
-        assert!(matches!(theirs.check_identity("github:github.com/nova"), Err(ConfineError::WallNotIdentitys { .. })));
+        assert!(matches!(check_wall(&theirs, &person("github:github.com/nova")), Err(ConfineError::WallNotIdentitys { .. })));
         let fake = Fake::with(&[("fake-agent", "/bin/sh")]);
         let req = request(&theirs, "github:github.com/nova", work());
         assert!(matches!(plan(&fake, &req), Err(ConfineError::WallNotIdentitys { .. })));
@@ -588,43 +575,34 @@ mod tests {
     #[test]
     fn an_identitys_own_wall_passes() {
         let mine = cell_for("github:github.com/nova");
-        assert_eq!(mine.check_identity("github:github.com/nova"), Ok(()));
-        assert_eq!(Confinement::Off.check_identity("anything"), Ok(()));
+        assert_eq!(check_wall(&mine, &person("github:github.com/nova")).map(|w| w.to_string()), Ok(mine));
     }
 
     #[test]
     fn the_wall_for_an_identity_is_derived_the_documented_way() {
-        let w = wall_for_identity("claude:Nova@Example.com:Atlas Org").expect("a wall");
+        let w = wall_of("claude:Nova@Example.com:Atlas Org").expect("a wall");
         let text = w.to_string();
         assert!(text.starts_with("wall_claude-nova-example-com-atlas-or_"), "{text}");
         assert_eq!(text.len(), "wall_claude-nova-example-com-atlas-or_".len() + 16);
-        assert_eq!(wall_for_identity("claude:Nova@Example.com:Atlas Org").expect("again"), w, "the same id gives the same wall");
+        assert_eq!(wall_of("claude:Nova@Example.com:Atlas Org").expect("again"), w, "the same id gives the same wall");
     }
 
     #[test]
     fn ids_that_slug_alike_get_different_walls() {
-        let a = wall_for_identity("git:a.b").expect("a");
-        let b = wall_for_identity("git:a-b").expect("b");
-        let c = wall_for_identity("GIT:A_B").expect("c");
+        let a = wall_for_identity(&person("git:a.b")).expect("a");
+        let b = wall_for_identity(&person("git:a-b")).expect("b");
+        let c = wall_for_identity(&person("GIT:A_B")).expect("c");
         assert!(a != b && b != c && a != c);
     }
 
     #[test]
     fn a_long_or_odd_id_still_gives_a_valid_wall() {
         for id in [&"x".repeat(500)[..], "::::", "é", "a b\tc"] {
-            let w = wall_for_identity(id).expect(id);
+            let w = wall_of(id).expect(id);
             assert!(w.as_str().len() <= 5 + 64, "{w}");
         }
-        assert_eq!(wall_for_identity(""), Err(ConfineError::IdentityMissing));
-        assert_eq!(wall_for_identity("  "), Err(ConfineError::IdentityMissing));
-    }
-
-    #[test]
-    fn a_start_at_off_or_vendor_is_not_sent_to_a_cell() {
-        let fake = Fake::with(&[("fake-agent", "/bin/sh")]);
-        for c in [Confinement::Off, Confinement::Vendor] {
-            assert_eq!(plan(&fake, &request(&c, "git:x", work())), Err(ConfineError::NotACellStart));
-        }
+        assert_eq!(wall_of(""), Err(ConfineError::IdentityMissing));
+        assert_eq!(wall_of("  "), Err(ConfineError::IdentityMissing));
     }
 
     #[test]
@@ -786,7 +764,10 @@ mod tests {
         let c = cell_for("git:x");
         let fake = Fake::with(&[("fake-agent", "/bin/sh")]);
         let plan = plan(&fake, &request(&c, "git:x", work())).expect("a plan");
-        assert_eq!(plan.copy_exclude, [".env", ".env.*", ".git/config"]);
+        assert_eq!(
+            plan.copy_exclude,
+            [".env", ".env.*", ".envrc", ".npmrc", ".pypirc", ".git/config", "**/.git/config", "**/.git/hooks", "**/.git/config.worktree", "**/.git/modules", "**/.git/worktrees"]
+        );
     }
 
     #[test]
@@ -808,7 +789,7 @@ mod tests {
         assert_eq!(names, ["PATH", "HOME", "LANG"]);
         assert_eq!(plan.env[1].1, CELL_HOME);
         assert!(!plan.env.iter().any(|(_, v)| v.contains(HOME)));
-        assert_eq!(plan.wall, wall_for_identity("git:x").expect("wall"));
+        assert_eq!(plan.wall, wall_for_identity(&person("git:x")).expect("wall"));
     }
 
     #[test]

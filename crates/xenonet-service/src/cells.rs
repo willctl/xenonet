@@ -26,17 +26,43 @@
 //!   thrown away whole if it holds anything but plain files and folders.
 //!   The caller looks at it and then calls [`CellRunner::discard_result`].
 
+pub mod claude;
+#[cfg(unix)]
+pub mod nofollow;
+pub mod prepare;
+#[cfg(unix)]
+pub mod review;
+pub mod token;
+pub mod wrapper;
+
 use adytum::{CellId, CellName, CellSpec, Cells, Drivers, ExecOpts, Kind, LimaOptions, Resources};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
-use xenonet_engine::confine::{check_project_unchanged, CellApp, CellHost, CellPlan, CellRun, ConfineError, CELL_HOME};
+use xenonet_engine::confine::{check_project_unchanged, CellApp, CellHost, CellPlan, CellRun, ConfineError, CELL_HOME, CELL_RUN_PROGRAM};
+
+/// Makes the prepared cell behind `wall` on this machine's Lima, in
+/// Adytum's folder (`xenonet cells prepare`, which runs in its own process
+/// so its minutes are not a request's).
+pub fn prepare_for(wall: &str) -> Result<prepare::Prepared, String> {
+    if cfg!(windows) {
+        return Err("a cell isn't available on Windows: Adytum makes its cells with Lima, which runs on macOS and Linux".into());
+    }
+    let wall: adytum::Wall = wall.parse().map_err(|_| format!("{wall:?} is not a wall"))?;
+    let home = adytum::home().ok_or("Adytum's folder can't be found, so there is nowhere to keep a cell")?;
+    let runner = CellRunner::lima(home, CellRunner::claude_apps()).map_err(|e| e.to_string())?;
+    runner.prepare(&wall).map_err(|e| e.to_string())
+}
 
 /// Where the project copy goes in the cell: a folder the copy lands in.
 const GUEST_IN: &str = "/tmp/xn-in";
 
 /// A run with no deadline of its own ends after this long.
-const DEFAULT_DEADLINE: Duration = Duration::from_mins(30);
+pub(crate) const DEFAULT_DEADLINE: Duration = Duration::from_mins(30);
+
+/// The most files a run's diff lists and an apply takes in. A run that
+/// changed more is not applied; copy what is wanted from its result folder.
+pub const FILES_MAX: usize = 5000;
 
 /// The cell name prefix in production.
 pub const PRODUCTION_PREFIX: &str = "adytum-xn-";
@@ -78,7 +104,7 @@ impl CellRunner {
     }
 
     /// The folder every run's staging folders are made in.
-    fn stage_root(&self) -> PathBuf {
+    pub(crate) fn stage_root(&self) -> PathBuf {
         self.home.join("xn-stage")
     }
 
@@ -104,12 +130,7 @@ impl CellRunner {
     /// Removes a result folder a run left, and its run folder. Only a folder
     /// under this runner's own staging folder is touched.
     pub fn discard_result(&self, result: &Path) -> Result<(), ConfineError> {
-        let root = std::fs::canonicalize(self.stage_root()).map_err(|e| ConfineError::Host(e.to_string()))?;
-        let run_dir = result.parent().and_then(|p| std::fs::canonicalize(p).ok()).filter(|p| p.parent() == Some(root.as_path()));
-        let Some(run_dir) = run_dir else {
-            return Err(ConfineError::Host(format!("{} is not a result this runner made", result.display())));
-        };
-        std::fs::remove_dir_all(run_dir).map_err(|e| ConfineError::Host(e.to_string()))
+        remove_result_under(&self.stage_root(), result)
     }
 
     /// Settles Adytum's ledger with the driver now: a cell a run left half
@@ -131,6 +152,11 @@ impl CellRunner {
         // The folder is checked again here, before anything is made: it is
         // the one the plan was made for, not one put in its place since.
         check_project_unchanged(plan)?;
+        // The wrapper takes the first line of standard input for the sign-in:
+        // only the run that puts the token first may run it.
+        if plan.program == CELL_RUN_PROGRAM {
+            return Err(ConfineError::WrapperRefused);
+        }
         let name = self.new_name()?;
         let stage = self.fresh_stage(&name)?;
         let result = self.run_cell(plan, &name, &stage).await;
@@ -223,12 +249,26 @@ impl CellRunner {
             return Err(refuse("it is not a folder"));
         }
         let name = project.file_name().and_then(|n| n.to_str()).ok_or_else(|| refuse("its name is not plain text"))?;
-        if name.is_empty() || name.chars().any(|c| c.is_control() || c == '/' || c == ':') || name == ".." {
+        if name.is_empty() || name.chars().any(|c| unsafe_char(c) || c == '/' || c == ':') || name == ".." {
             return Err(refuse("its name has a character a cell path cannot hold"));
         }
         Ok(name.to_owned())
     }
 }
+
+/// Removes the result folder a run left, and its run folder, when it is one
+/// made under `stage_root`; any other folder is refused, so a record that
+/// names one can't have it removed.
+pub fn remove_result_under(stage_root: &Path, result: &Path) -> Result<(), ConfineError> {
+    let root = std::fs::canonicalize(stage_root).map_err(|e| ConfineError::Host(e.to_string()))?;
+    let run_dir = result.parent().and_then(|p| std::fs::canonicalize(p).ok()).filter(|p| p.parent() == Some(root.as_path()));
+    let Some(run_dir) = run_dir else {
+        return Err(ConfineError::Host(format!("{} is not a result this runner made", result.display())));
+    };
+    std::fs::remove_dir_all(run_dir).map_err(|e| ConfineError::Host(e.to_string()))
+}
+
+pub use xenonet_text::shown::unsafe_char;
 
 /// Removes the cell when it goes out of scope with the cell still there:
 /// an early `?`, a panic. The normal end calls [`Guard::remove`] and the
@@ -297,13 +337,20 @@ where
 }
 
 /// Whether a path (relative to the project, `/`-separated) is left out of
-/// the copy: a pattern with a `/` names that path from the top; a pattern
-/// ending in `*` is a prefix of a name; any other is a name, at any depth.
-fn excluded(rel: &str, patterns: &[String]) -> bool {
-    let name = rel.rsplit('/').next().unwrap_or(rel);
+/// the copy. A pattern starting `**/` names the end of a path at any depth
+/// (or at the top); any other with a `/` names that path from the top; both
+/// take `*` for one whole folder or file name. A pattern ending in `*` with
+/// no `/` is a prefix of a name, and any other is a name, at any depth.
+pub(crate) fn excluded(rel: &str, patterns: &[String]) -> bool {
+    let segs: Vec<&str> = rel.split('/').collect();
+    let name = segs.last().copied().unwrap_or(rel);
+    let same = |have: &[&str], want: &[&str]| have.len() == want.len() && have.iter().zip(want).all(|(h, w)| *w == "*" || h == w);
     patterns.iter().any(|p| {
-        if p.contains('/') {
-            rel == p
+        if let Some(rest) = p.strip_prefix("**/") {
+            let want: Vec<&str> = rest.split('/').collect();
+            segs.len() >= want.len() && same(&segs[segs.len() - want.len()..], &want)
+        } else if p.contains('/') {
+            same(&segs, &p.split('/').collect::<Vec<_>>())
         } else if let Some(prefix) = p.strip_suffix('*') {
             name.starts_with(prefix)
         } else {
@@ -316,7 +363,7 @@ fn excluded(rel: &str, patterns: &[String]) -> bool {
 /// folders only, without what `exclude` names. A symbolic link, a socket, a
 /// device or a pipe is left out, so nothing in the copy leads back to the
 /// host.
-fn stage_project(src: &Path, dst: &Path, exclude: &[String]) -> std::io::Result<()> {
+pub(crate) fn stage_project(src: &Path, dst: &Path, exclude: &[String]) -> std::io::Result<()> {
     fn walk(src: &Path, dst: &Path, rel: &str, exclude: &[String]) -> std::io::Result<()> {
         for entry in std::fs::read_dir(src)? {
             let entry = entry?;
@@ -324,6 +371,11 @@ fn stage_project(src: &Path, dst: &Path, exclude: &[String]) -> std::io::Result<
             let rel = if rel.is_empty() { name.clone() } else { format!("{rel}/{name}") };
             if excluded(&rel, exclude) {
                 continue;
+            }
+            // A name that hides or reorders text would show as another in the
+            // outcome and the record.
+            if name.chars().any(unsafe_char) {
+                return Err(std::io::Error::other(format!("{:?} has a control or invisible formatting character in its name", shown(&name))));
             }
             let kind = entry.file_type()?;
             if kind.is_dir() {
@@ -338,6 +390,11 @@ fn stage_project(src: &Path, dst: &Path, exclude: &[String]) -> std::io::Result<
     walk(src, dst, "", exclude)
 }
 
+/// A name as one safe line: what hides or reorders text shown as `?`.
+fn shown(name: &str) -> String {
+    name.chars().map(|c| if unsafe_char(c) { '?' } else { c }).take(300).collect()
+}
+
 /// Refuses a result folder that holds a symbolic link, a device, a pipe or
 /// a socket, anywhere in it, and removes the whole run's folder then.
 fn check_plain(dir: &Path) -> Result<(), ConfineError> {
@@ -349,7 +406,10 @@ fn check_plain(dir: &Path) -> Result<(), ConfineError> {
             if kind.is_dir() {
                 walk(&entry.path())?;
             } else if !kind.is_file() {
-                return Err(ConfineError::ResultRefused { path: entry.file_name().to_string_lossy().into_owned() });
+                return Err(ConfineError::ResultRefused { path: shown(&entry.file_name().to_string_lossy()) });
+            }
+            if entry.file_name().to_string_lossy().chars().any(unsafe_char) {
+                return Err(ConfineError::ResultRefused { path: shown(&entry.file_name().to_string_lossy()) });
             }
         }
         Ok(())
@@ -374,7 +434,7 @@ mod tests {
     use adytum::testing::{failed, ok, Exec, FakeDriver, Leaves, Op};
     use adytum::{Arch, CellId, CellState, Driver, Host, ImagePin, KindName, Listed};
     use std::sync::Mutex;
-    use xenonet_engine::confine::{plan, CellRequest, Confinement};
+    use xenonet_engine::confine::{plan, CellRequest};
 
     #[derive(Clone, Copy, Default)]
     struct Behave {
@@ -513,12 +573,11 @@ mod tests {
     }
 
     fn make_plan(r: &CellRunner, project: &Path, keep: bool, copy_out: bool) -> CellPlan {
-        let wall = xenonet_engine::confine::wall_for_identity("git:x").expect("wall");
-        let c = Confinement::Cell { wall };
+        let wall = xenonet_engine::confine::wall_for_identity(&xenonet_authz::PersonId::new("git:x").unwrap()).expect("wall").to_string();
         let args = ["agent.sh".to_owned()];
         let req = CellRequest {
-            confinement: &c,
-            identity_id: "git:x",
+            wall: &wall,
+            signer_id: &xenonet_authz::PersonId::new("git:x").unwrap(),
             app: "fake-agent",
             args: &args,
             stdin: Some(b"prompt"),
@@ -552,7 +611,7 @@ mod tests {
         let name: CellName = run.cell.parse().expect("a name");
         let spec = driver.created.lock().expect("lock").iter().find(|s| s.name == name).cloned().expect("the spec");
         assert!(spec.sealed && spec.mounts.is_empty() && spec.ports.is_empty() && spec.network.is_none());
-        assert_eq!(spec.wall, xenonet_engine::confine::wall_for_identity("git:x").expect("wall"));
+        assert_eq!(spec.wall, xenonet_engine::confine::wall_for_identity(&xenonet_authz::PersonId::new("git:x").unwrap()).expect("wall"));
         let execs = execs.lock().expect("lock");
         assert_eq!(execs[0].argv, ["mkdir", "-p", "--", "/tmp/xn-home"], "the cell's user makes its home");
         let ran = execs[1].argv.join(" ");
@@ -586,6 +645,97 @@ mod tests {
     }
 
     #[test]
+    fn staging_leaves_out_git_hooks_and_every_nested_git_config() {
+        let (home, project) = (dir("g-home"), dir("g-proj"));
+        let files = [
+            ".git/HEAD",
+            ".git/config",
+            ".git/config.worktree",
+            ".git/hooks/pre-commit",
+            ".git/modules/lib/config",
+            ".git/modules/lib/HEAD",
+            "vendor/lib/.git/HEAD",
+            "vendor/lib/.git/config",
+            "vendor/lib/.git/hooks/post-merge",
+            "src/hooks/run.rs",
+            "docs/config",
+        ];
+        for f in files {
+            let path = project.join(f);
+            std::fs::create_dir_all(path.parent().expect("parent")).expect("dirs");
+            std::fs::write(path, "x").expect("file");
+        }
+        let (r, _, _) = runner(Behave::default(), &home);
+        let plan = make_plan(&r, &project, false, false);
+        let dst = home.join("staged");
+        std::fs::create_dir_all(&dst).expect("dst");
+        stage_project(&plan.project, &dst, &plan.copy_exclude).expect("staged");
+        assert_eq!(listing(&dst), ".git,.git/HEAD,docs,docs/config,src,src/hooks,src/hooks/run.rs,vendor,vendor/lib,vendor/lib/.git,vendor/lib/.git/HEAD");
+        cleanup(&[&home, &project]);
+    }
+
+    #[test]
+    fn staging_leaves_out_submodule_and_worktree_metadata_whole_and_files_that_often_hold_tokens() {
+        let (home, project) = (dir("m-home"), dir("m-proj"));
+        let files = [
+            "keep.rs",
+            ".git/HEAD",
+            ".git/modules/libs/foo/config",
+            ".git/modules/libs/foo/HEAD",
+            ".git/modules/a/modules/b/config",
+            ".git/modules/a/modules/b/config.worktree",
+            ".git/modules/with space/config",
+            ".git/worktrees/w1/config.worktree",
+            ".git/worktrees/w1/HEAD",
+            ".git/config.worktree",
+            "sub/.git/hooks/pre-push",
+            "sub/deep/.git/modules/x/config",
+            ".npmrc",
+            ".pypirc",
+            ".envrc",
+            "pkg/.npmrc",
+            "pkg/deep/.pypirc",
+            "pkg/.envrc",
+            "pkg/npmrc.md",
+        ];
+        for f in files {
+            let path = project.join(f);
+            std::fs::create_dir_all(path.parent().expect("parent")).expect("dirs");
+            std::fs::write(path, "x").expect("file");
+        }
+        let (r, _, _) = runner(Behave::default(), &home);
+        let plan = make_plan(&r, &project, false, false);
+        let dst = home.join("staged");
+        std::fs::create_dir_all(&dst).expect("dst");
+        stage_project(&plan.project, &dst, &plan.copy_exclude).expect("staged");
+        assert_eq!(listing(&dst), ".git,.git/HEAD,keep.rs,pkg,pkg/deep,pkg/npmrc.md,sub,sub/.git,sub/deep,sub/deep/.git");
+        cleanup(&[&home, &project]);
+    }
+
+    #[test]
+    fn names_with_control_or_invisible_formatting_characters_are_refused_in_the_copy_and_the_result() {
+        for name in ["evil\u{202e}gpj.exe", "a\u{2066}b", "zero\u{200b}width", "bom\u{feff}", "tab\tname"] {
+            assert!(name.chars().any(unsafe_char), "{name:?}");
+            // Windows refuses a control character in a file name itself.
+            if cfg!(windows) && name.chars().any(|c| c.is_ascii_control()) {
+                continue;
+            }
+            let (home, project) = (dir("u-home"), dir("u-proj"));
+            std::fs::write(project.join(name), "x").expect("file");
+            let dst = home.join("staged");
+            std::fs::create_dir_all(&dst).expect("dst");
+            let err = stage_project(&project, &dst, &[]).expect_err("refused when staged");
+            assert!(err.to_string().contains("invisible"), "{err}");
+            let err = check_plain(&project).expect_err("refused in a result");
+            assert!(matches!(err, ConfineError::ResultRefused { ref path } if !path.chars().any(unsafe_char)), "{err}");
+            cleanup(&[&home, &project]);
+        }
+        for ok in ["plain.rs", "naïve.txt", "日本語.md", "emoji-\u{1f600}.txt"] {
+            assert!(!ok.chars().any(unsafe_char), "{ok:?}");
+        }
+    }
+
+    #[test]
     fn what_a_cell_made_comes_back_only_into_a_fresh_folder_and_never_the_project() {
         let (home, project) = (dir("o-home"), dir("o-proj"));
         let (r, driver, _) = runner(Behave::default(), &home);
@@ -611,6 +761,19 @@ mod tests {
         assert!(matches!(err, ConfineError::ResultRefused { ref path } if path == "link"), "{err}");
         assert!(std::fs::read_dir(home.join("xn-stage")).expect("stage").next().is_none(), "nothing of the result is kept");
         assert_eq!(driver.cells().len(), 0, "the cell is gone");
+        cleanup(&[&home, &project]);
+    }
+
+    #[test]
+    fn the_wrapper_is_never_run_by_the_plain_path_whose_standard_input_has_no_token_line() {
+        let (home, project) = (dir("w-home"), dir("w-proj"));
+        let (r, driver, execs) = runner(Behave::default(), &home);
+        let mut plan = make_plan(&r, &project, false, true);
+        plan.program = CELL_RUN_PROGRAM.to_owned();
+        let err = r.run(&plan).expect_err("refused");
+        assert!(matches!(err, ConfineError::WrapperRefused), "{err}");
+        assert!(err.to_string().contains("run_claude") || err.to_string().contains("sign-in"), "{err}");
+        assert!(driver.calls().is_empty() && execs.lock().expect("lock").is_empty(), "nothing was made: {:?}", driver.calls());
         cleanup(&[&home, &project]);
     }
 

@@ -65,6 +65,8 @@ export function createDriver(app) {
       const live = liveOf(n.id);
       Object.assign(out, { app: n.app, project: home ? (home.name ?? home.title) : null, activity: n.activity, status: live?.status ?? "idle" });
       if (n.archived) out.archived = true;
+      // A run in a cell: where it ran, and how it stands.
+      if (n.runsIn === "cell") Object.assign(out, { runsIn: "cell", cell: { state: n.cell?.state ?? null, applied: !!n.cell?.applied } });
       if (live?.needsYou) out.needsYou = live.needsYou.kind;
       if (n.ranAs && app.identities) out.ranAs = app.identities.label(n.ranAs.id);
       if (live?.stuck) out.stuck = live.stuck.reasons;
@@ -662,6 +664,52 @@ export function createDriver(app) {
       const st = await act(async () => (done = await app.rename(n.id, String(title ?? ""))), opts);
       if (!done.ok) throw new Error(done.error);
       return { ...st, renamed: { title: done.title, saved: done.saved, note: done.note, demo: done.demo } };
+    },
+    // The selected run in a cell, as its inspector panel draws it
+    // (cell-run.js): its state, the last message, what it was denied, the
+    // files it changed, whether the diff is open and its text, what an
+    // apply said, and where its buttons are. `diff` opens or closes the
+    // Diff view and waits for the service's answer. Apply and Discard are
+    // yours alone, so there's no action for either: `at` says where their
+    // buttons are, and the demo and test instances' control channel presses
+    // them as a click.
+    async cellRun(action = "read", opts) {
+      const id = app.selectedId();
+      const n = id && nodeOf(id);
+      if (!n || n.runsIn !== "cell") throw new Error("select a run in a cell first: find with a query for its project, then select its session");
+      const panel = () => document.querySelector("#insp-cell");
+      const button = (name) => panel()?.querySelector(`[data-cell-action="${name}"]`) ?? null;
+      const text = (sel) => [...(panel()?.querySelectorAll(sel) ?? [])].map((e) => e.textContent);
+      if (action === "diff") {
+        const b = button("diff");
+        if (!b) throw new Error("this run has no diff to open: it is still running or changed nothing");
+        const wasOpen = b.textContent === "Hide diff";
+        await act(() => b.click(), opts);
+        // The service's answer comes after the press.
+        if (!wasOpen) {
+          for (let i = 0; i < 100 && !panel()?.querySelector(".cell-diff, .cell-text.pressure, .cell-sec .dim"); i++) await new Promise((r) => setTimeout(r, 50));
+        }
+      } else if (action !== "read") throw new Error(`cellRun takes read or diff, and not ${action}`);
+      const at = {};
+      for (const name of ["diff", "apply", "apply-confirm", "discard", "discard-confirm", "cancel", "apply-rest"]) {
+        const r = button(name)?.getBoundingClientRect();
+        if (r?.width) at[name] = { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) };
+      }
+      const section = (title) => [...(panel()?.querySelectorAll(".cell-sec") ?? [])].find((s) => s.querySelector(".panel-title")?.textContent.startsWith(title));
+      return {
+        id: n.cell?.id ?? null,
+        state: panel()?.querySelector(".cell-state")?.textContent.trim() ?? null,
+        asked: section("Asked")?.querySelector(".cell-text")?.textContent ?? null,
+        last: section("Last message")?.querySelector(".cell-text")?.textContent ?? null,
+        denied: [...(section("Denied")?.querySelectorAll(".tag") ?? [])].map((e) => e.textContent),
+        files: [...(section("Files it changed")?.querySelectorAll("li") ?? [])].map((li) => ({ kind: li.querySelector(".tag")?.textContent ?? null, path: li.querySelector("code")?.textContent ?? null })),
+        diff: panel()?.querySelector(".cell-diff") ? { open: true, files: [...panel().querySelectorAll(".cell-file")].map((f) => ({ path: f.querySelector("code")?.textContent ?? null, text: f.querySelector(".cell-diff")?.textContent ?? "" })) } : { open: false, files: [] },
+        said: text(".cell-said > div"),
+        error: panel()?.querySelector(".cell-run > .cell-text.pressure")?.textContent ?? null,
+        // Whether any element in the panel was made from the cell's own text.
+        elements: [...(panel()?.querySelectorAll("*") ?? [])].map((e) => e.tagName.toLowerCase()).filter((t, i, a) => a.indexOf(t) === i).sort(),
+        at,
+      };
     },
     // What you've done in the console, as steps (oplog.js), oldest first;
     // xenonet script record saves them, xenonet script run plays them again.
