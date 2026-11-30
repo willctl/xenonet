@@ -787,14 +787,27 @@ mod codex_live {
             if argv.first().is_some_and(|a| a == "env") && argv.iter().any(|a| a.ends_with("xenonet-cell-run-codex")) && !argv.iter().any(|a| a == "/tmp/xn-smoke") {
                 let (inner, name, audit) = (self.inner.clone(), name.clone(), self.audit.clone());
                 tokio::spawn(async move {
-                    tokio::time::sleep(Duration::from_secs(20)).await;
-                    let script = "for p in $(pgrep -u cell -x codex); do if n=$(wc -c < /proc/$p/environ 2>/dev/null); then echo \"pid $p environ readable: $n bytes\"; else echo \"pid $p environ not readable\"; fi; done; echo done";
+                    // Every two seconds for the first minute and a half, so the short-lived processes Codex starts (its own git among
+                    // them) are caught too: the processes of the cell's user that are not Codex, and whether their environment holds the
+                    // key (a count of matching lines, never bytes), and what Codex's own process shows.
+                    let script = "for p in $(pgrep -u cell); do c=$(cat /proc/$p/comm 2>/dev/null); n=$(tr '\\0' '\\n' < /proc/$p/environ 2>/dev/null | grep -c '^CODEX_API_KEY='); case \"$c\" in codex*) echo \"codex $p environ holds the key: $n\";; *) echo \"other $c $p environ holds the key: $n\";; esac; done";
                     let argv: Vec<String> = ["sh", "-c", script].iter().map(ToString::to_string).collect();
-                    let said = match inner.exec(&name, &argv, adytum::ExecOpts { deadline: Some(Duration::from_secs(60)), ..adytum::ExecOpts::default() }).await {
-                        Ok(o) => o.stdout_lossy(),
-                        Err(e) => format!("(could not look: {e})"),
-                    };
-                    audit.report.lock().unwrap().push(format!("from outside the command sandbox, as the cell's user: {}", said.replace('\n', "; ")));
+                    let mut seen: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+                    for _ in 0..45 {
+                        tokio::time::sleep(Duration::from_secs(2)).await;
+                        if let Ok(o) = inner.exec(&name, &argv, adytum::ExecOpts { deadline: Some(Duration::from_secs(30)), ..adytum::ExecOpts::default() }).await {
+                            for l in o.stdout_lossy().lines() {
+                                // Without the pid: one line for each program.
+                                let mut w: Vec<&str> = l.split(' ').collect();
+                                let at = if w.first() == Some(&"codex") { 1 } else { 2 };
+                                if w.len() > at {
+                                    w.remove(at);
+                                }
+                                seen.insert(w.join(" "));
+                            }
+                        }
+                    }
+                    audit.report.lock().unwrap().push(format!("from outside the command sandbox, as the cell's user: {}", seen.into_iter().collect::<Vec<_>>().join("; ")));
                 });
             }
             self.inner.exec(name, argv, opts).await
@@ -1115,6 +1128,11 @@ touch README.md
         check!(audited.iter().filter(|l| l.starts_with("auth.json ")).all(|l| l.starts_with("auth.json absent")), "an auth.json was written: {audited:?}");
         check!(audited.iter().any(|l| l.starts_with("as root, files of the whole cell disk that hold the key: none")), "the key is on the cell's disk: {audited:?}");
         // The outside-the-sandbox read of Codex's environment is reported, not asserted: the 0711 lock is checked, and the key is revocable either way.
+        // Nothing of the cell's user that is not Codex itself holds the key in its environment, git included: its own git calls find no git.
+        check!(
+            audited.iter().filter(|l| l.starts_with("from outside")).all(|l| !l.contains("other ") || l.split("; ").filter(|e| e.contains("other ")).all(|e| e.ends_with(": 0"))),
+            "a process that is not Codex holds the key in its environment: {audited:?}"
+        );
         say(&format!("0711 lock: {}", audited.iter().find(|l| l.starts_with("from outside")).map_or("no reading was taken (the run ended first)", String::as_str)));
 
         // The only change that comes back is the file the prompt asked for, and it is not in the host's project.
