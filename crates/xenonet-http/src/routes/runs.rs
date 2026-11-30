@@ -11,7 +11,8 @@
 //! - `GET`, `POST` and `DELETE /api/runs/sign-in`: whether XenoNet's runs
 //!   have a Claude Code sign-in, a token from `claude setup-token` for them
 //!   (kept in your credential store, never given back), and forgetting it.
-//!   Yours alone.
+//!   With `app: "codex"` (in the body, or `?app=codex`) the same for the
+//!   OpenAI API key XenoNet's Codex runs in a cell sign in with. Yours alone.
 //! - `POST /api/runs/permission`: a run's permission prompt, from the
 //!   xenonet MCP server's `permission` tool (x-xenonet-agent): held until
 //!   you answer, and refused for a session XenoNet didn't start.
@@ -241,16 +242,19 @@ async fn cell_runs(ctx: &Ctx, req: &mut Req) -> Reply {
 }
 
 async fn sign_in(ctx: &Ctx, req: &mut Req) -> Reply {
-    let (action, token) = match req.method.as_str() {
-        "GET" => ("status", String::new()),
-        "DELETE" => ("forget", String::new()),
+    // The app whose runs the sign-in is for: `claude` unless `app` says
+    // `codex`, in the body of a POST and in the query of the others.
+    let queried = req.query.iter().find(|(k, _)| k == "app").map(|(_, v)| v.clone());
+    let (action, token, app) = match req.method.as_str() {
+        "GET" => ("status", String::new(), queried),
+        "DELETE" => ("forget", String::new(), queried),
         "POST" => match req.json(4 << 10).await {
-            Ok(b) => ("sign-in", b.get("token").and_then(Value::as_str).unwrap_or("").to_string()),
+            Ok(b) => ("sign-in", b.get("token").and_then(Value::as_str).unwrap_or("").to_string(), b.get("app").and_then(Value::as_str).map(str::to_owned).or(queried)),
             Err(e) => return Reply::error(e.status, e.message),
         },
         _ => return Reply::error(404, "not found"),
     };
-    match ctx.cores.engine.runs_sign_in(action, &token).await {
+    match ctx.cores.engine.runs_sign_in(app.as_deref().unwrap_or("claude"), action, &token).await {
         Ok(v) => Reply::json(200, v),
         Err(e) if e.is_pending() => pending_reply(&e),
         Err(e) => Reply::coded(e.status.unwrap_or(400), "refused", e.message),

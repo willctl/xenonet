@@ -86,12 +86,16 @@ impl NoEcho {
     }
 }
 
-// The token, pasted at a terminal (up to Enter) or piped in.
-fn read_token() -> String {
+// The token or key, pasted at a terminal (up to Enter) or piped in.
+fn read_token(codex: bool) -> String {
     let tty = std::io::stdin().is_terminal();
     let mut text = String::new();
     if tty {
-        write("Paste the token claude setup-token printed, then Enter (it doesn't show): ");
+        write(if codex {
+            "Paste the OpenAI API key made at platform.openai.com, then Enter (it doesn't show): "
+        } else {
+            "Paste the token claude setup-token printed, then Enter (it doesn't show): "
+        });
         let quiet = NoEcho::new();
         let _ = std::io::stdin().read_line(&mut text);
         drop(quiet);
@@ -105,7 +109,12 @@ fn read_token() -> String {
 }
 
 fn show(v: &Value) {
-    if on(v, "signedIn") {
+    let codex = t(v, "app") == "codex";
+    if on(v, "signedIn") && codex {
+        print(format!("{} XenoNet's Codex runs in a cell sign in with the OpenAI API key kept in {}", c::green("✓"), t(v, "store")));
+    } else if codex {
+        print("XenoNet's Codex runs in a cell have no OpenAI API key. Make one at platform.openai.com (with a spend limit: a run bills it), then run xenonet runs sign-in --app codex.");
+    } else if on(v, "signedIn") {
         print(format!("{} XenoNet's runs sign in to Claude Code with the token kept in {}", c::green("✓"), t(v, "store")));
     } else {
         print("XenoNet's runs use Claude Code's own sign-in. If they say it isn't signed in, run claude setup-token, then xenonet runs sign-in.");
@@ -145,12 +154,19 @@ pub fn run(args: &[String], flags: &Flags) -> Done {
         return domains(&args[1..], flags);
     }
     let s = need(flags)?;
-    let call = |method: &str, body: Option<&Value>| s.request(method, "/api/runs/sign-in", body, &[]).map_err(|r| Fail::new(r.message, 1));
+    // The app whose runs this is for: Claude Code's unless --app codex.
+    let app = match flags.str("app") {
+        None | Some("claude") => "claude",
+        Some("codex") => "codex",
+        Some(other) => return Err(Fail::new(format!("xenonet runs signs in claude or codex, not {other}: --app codex, or leave --app out for Claude Code."), 2)),
+    };
+    let route = format!("/api/runs/sign-in?app={app}");
+    let call = |method: &str, body: Option<&Value>| s.request(method, &route, body, &[]).map_err(|r| Fail::new(r.message, 1));
     let v = match args.first().map_or("status", String::as_str) {
         "status" => call("GET", None)?,
         "sign-in" => {
-            let token = read_token();
-            call("POST", Some(&json!({ "token": token })))?
+            let token = read_token(app == "codex");
+            call("POST", Some(&json!({ "token": token, "app": app })))?
         }
         "forget" => call("DELETE", None)?,
         sub => return Err(Fail::new(format!("no such: xenonet runs {sub}. xenonet runs --help says more."), 2)),

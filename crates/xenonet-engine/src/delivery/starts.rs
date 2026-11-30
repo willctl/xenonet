@@ -584,6 +584,39 @@ pub use xenonet_model::starts::{answer_words, ENV_WARNING};
 /// quotes or backslashes (`secret_store::TARGET`).
 pub const SIGN_IN_TARGET: &str = "XenoNet/Claude Code runs";
 
+/// Where your computer's credential store keeps the OpenAI API key XenoNet's
+/// Codex runs in a cell sign in with (`xenonet runs sign-in --app codex`).
+/// It goes to those runs alone, in Codex's own environment as
+/// `CODEX_API_KEY`, and a run bills it.
+pub const CODEX_SIGN_IN_TARGET: &str = "XenoNet/Codex runs";
+
+/// The credential store's target for the runs of `app`, for the apps whose
+/// runs XenoNet signs in itself.
+pub fn sign_in_target(app: &str) -> Option<&'static str> {
+    match app {
+        "claude" => Some(SIGN_IN_TARGET),
+        "codex" => Some(CODEX_SIGN_IN_TARGET),
+        _ => None,
+    }
+}
+
+/// An API key as you pasted it, trimmed, or why it isn't one: `sk-` and
+/// then no spaces, 20 to 400 characters. A Claude Code token also starts
+/// `sk-`, and is told apart so it isn't kept as a Codex key.
+pub fn codex_key(pasted: &str) -> Result<String, String> {
+    let t = pasted.trim();
+    if t.is_empty() {
+        return Err("paste the OpenAI API key made at platform.openai.com".into());
+    }
+    if t.starts_with("sk-ant-") {
+        return Err("that is a Claude Code token, not an OpenAI API key: paste the key made at platform.openai.com".into());
+    }
+    if !t.starts_with("sk-") || t.len() < 20 || t.len() > 400 || t.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err("that isn't an OpenAI API key: it is made at platform.openai.com, starts sk- and is one line".into());
+    }
+    Ok(t.to_string())
+}
+
 /// A token as you pasted it, trimmed, or why it isn't one: what `claude
 /// setup-token` prints, one line with no spaces.
 pub fn sign_in_token(pasted: &str) -> Result<String, String> {
@@ -936,6 +969,18 @@ mod tests {
         assert!(signed_out("claude", "Not logged in · Please run /login"));
         assert!(!signed_out("claude", "{\"type\":\"result\",\"subtype\":\"success\"}"));
         assert!(!signed_out("codex", "Not logged in"), "only an app whose runs XenoNet signs in");
+    }
+
+    #[test]
+    fn a_codex_key_is_sk_and_one_line_and_never_a_claude_token_and_each_app_has_its_own_target() {
+        let key = "sk-proj-made-up-0123456789abcdefABCDEF";
+        assert_eq!(codex_key(&format!("  {key}\n")), Ok(key.to_string()));
+        for bad in ["", "   ", "sk-short", "pk-0123456789abcdefghijklmnop", "sk-0123456789 abcdefghijklmnop", &format!("sk-{}", "a".repeat(401)), "sk-0123456789abcdefghij\u{7}k"] {
+            assert!(codex_key(bad).is_err(), "{bad:?}");
+        }
+        assert!(codex_key("sk-ant-oat01-0123456789abcdefghij").unwrap_err().contains("Claude Code token"));
+        assert_ne!(CODEX_SIGN_IN_TARGET, SIGN_IN_TARGET);
+        assert_eq!((sign_in_target("claude"), sign_in_target("codex"), sign_in_target("grok")), (Some(SIGN_IN_TARGET), Some(CODEX_SIGN_IN_TARGET), None));
     }
 
     #[test]
