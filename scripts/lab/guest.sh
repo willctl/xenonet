@@ -1,10 +1,15 @@
-# The XenoNet lab's steps inside a VM, run as the lab user. lab.mjs sends this
-# over SSH to `bash -s`, with the values a step needs set above this text, so
-# nothing from the Mac's environment comes along.
+# The XenoNet lab's steps inside a cell, run as Adytum's exec user (cell),
+# or as root for the root steps at the end. lab.mjs sends this through
+# `adytum exec` to `bash -s`, with the values a step needs set above this
+# text, so nothing from the Mac's environment comes along.
 set -euo pipefail
 umask 022
-export PATH="$HOME/.local/bin:$HOME/.local/node/bin:$HOME/.cargo/bin:/usr/local/bin:/usr/bin:/bin"
+export PATH="$HOME/.local/bin:$HOME/.local/node/bin:$HOME/.cargo/bin:/usr/local/bin:/usr/bin:/usr/sbin:/bin:/sbin"
 export DISABLE_AUTOUPDATER=1
+# `adytum exec` starts no login session, so systemctl --user needs to be told
+# where the user's manager is (it runs without a login: linger, below).
+export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
 
 say() { printf '  %s\n' "$*"; }
 health() { curl -fsS -m 5 "http://127.0.0.1:$1/api/health"; }
@@ -72,9 +77,22 @@ tools() {
   git config --global init.defaultBranch main
   if [ ! -d "$HOME/xenonet/.git" ]; then
     git init -q -b lab "$HOME/xenonet"
-    # A push to the branch that's checked out updates the files too.
-    git -C "$HOME/xenonet" config receive.denyCurrentBranch updateInstead
   fi
+}
+
+# The commit the checkout has on BRANCH, or nothing, so the lab can send
+# only what the cell lacks.
+have() {
+  git -C "$HOME/xenonet" rev-parse -q --verify "refs/heads/$BRANCH^{commit}" 2>/dev/null || true
+}
+
+# XenoNet's code arrives as a git bundle (lab.mjs puts it in BUNDLE), so a
+# cell needs no GitHub access. SHA goes on BRANCH; on lab, the branch that's
+# checked out, the files follow.
+receive() {
+  git -C "$HOME/xenonet" fetch -q --update-head-ok "$BUNDLE" "+$SHA:refs/heads/$BRANCH"
+  if [ "$BRANCH" = lab ]; then git -C "$HOME/xenonet" reset -q --hard "$SHA"; fi
+  rm -f "$BUNDLE"
 }
 
 # After a push: the xenonet binary built from it, the xenonet command, and
@@ -94,6 +112,16 @@ deploy() {
     if systemctl --user -q is-enabled "$u" 2>/dev/null; then systemctl --user restart "$u"; restarted=1; fi
   done
   if [ "$restarted" = 1 ]; then answering; fi
+}
+
+# The real XenoNet stopped or started, for the checks that take a machine
+# off its network.
+stopreal() {
+  systemctl --user stop xenonet.service
+}
+
+startreal() {
+  systemctl --user start xenonet.service
 }
 
 # Until both XenoNets answer, for a minute at most.
@@ -183,7 +211,6 @@ facts() {
   echo "health-47840=$(health 47840 2>/dev/null | head -c 60 || true)"
   echo "health-47841=$(health 47841 2>/dev/null | head -c 60 || true)"
   echo "lan=$(ip -o -4 addr show dev "$LAN_DEV" 2>/dev/null | awk '{print $4}' | paste -sd, -)"
-  echo "mac=$(ip -o -4 addr show dev "$MAC_DEV" 2>/dev/null | awk '{print $4}' | paste -sd, -)"
   echo "zone=$(timedatectl show -p Timezone --value 2>/dev/null || true)"
   # Read from the installs rather than run: starting Claude Code writes ids
   # into ~/.claude.json.
@@ -197,26 +224,21 @@ subjects() {
   git -C "$HOME/xenonet" log --format=%s -n 5000 2>/dev/null || true
 }
 
-# The VM's addresses on the lab's LAN (LAN_DEV) and on the network it shares
-# with the Mac (MAC_DEV), as `ip -j` gives them.
+# The cell's addresses on the lab's LAN (LAN_DEV), as `ip -j` gives them.
 lanaddrs() {
   ip -j addr show dev "$LAN_DEV"
 }
 
-macaddrs() {
-  ip -j addr show dev "$MAC_DEV"
-}
-
 # Lima's name for the Mac, host.lima.internal: on user-v2, the gateway that
-# forwards to the Mac's 127.0.0.1 and carries the Mac's SSH into the VM.
+# forwards to the Mac's 127.0.0.1 and carries the Mac's SSH into the cell.
 hostaddr() {
   getent hosts host.lima.internal | awk '{print $1}'
 }
 
-# Every address a guest could take for the Mac, one a line: that name and
-# each default gateway.
+# Every address a guest could take for the Mac, one a line: that name, each
+# default gateway, and Lima's user-mode host address.
 macgateways() {
-  { hostaddr; ip -4 route show default | awk '{print $3}'; } | sort -u
+  { hostaddr; ip -4 route show default | awk '{print $3}'; echo 192.168.5.2; } | sort -u
 }
 
 # This VM's XenoNet's network, as `xenonet net status --json` gives it, or
@@ -454,6 +476,49 @@ s.bind(Number(PORT), GROUP ? undefined : mine, () => {
   setTimeout(() => done("none"), 5000);
 });
 EOF
+}
+
+# ---------- as root (adytum exec --root) ----------
+
+# What a golden copy needs as root, once: git and what the tools' downloads
+# need, the C compiler XenoNet's build needs (SQLite and ring), openssl and
+# tcpdump for the relay checks, and linger, so the lab user's XenoNets run
+# without a login.
+rootsetup() {
+  local cmd missing=0
+  for cmd in git curl tar xz zstd cc openssl tcpdump; do
+    command -v "$cmd" >/dev/null || missing=1
+  done
+  if [ "$missing" = 1 ]; then
+    if command -v apt-get >/dev/null; then
+      export DEBIAN_FRONTEND=noninteractive
+      apt-get update -q
+      apt-get install -y -q --no-install-recommends git curl ca-certificates tar xz-utils zstd gcc libc6-dev openssl tcpdump
+    else
+      dnf install -y -q --setopt=install_weak_deps=False git-core curl tar xz zstd gcc openssl tcpdump
+    fi
+  fi
+  loginctl enable-linger "$LAB_USER"
+  # The user's manager, now rather than at the next boot.
+  local i
+  for i in $(seq 1 30); do
+    [ -S "/run/user/$(id -u "$LAB_USER")/bus" ] && return 0
+    sleep 1
+  done
+  echo "the lab user's systemd didn't start" >&2
+  exit 1
+}
+
+# The cell's time zone, so the lab's hosts disagree on local time.
+zone() {
+  timedatectl set-timezone "$ZONE"
+}
+
+# Before a golden copy stops: an empty machine id, which systemd fills with
+# a new one at each clone's first boot, so no two cells share one.
+rootseal() {
+  truncate -s 0 /etc/machine-id
+  rm -f /var/lib/dbus/machine-id
 }
 
 "$STEP"
