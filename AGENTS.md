@@ -54,8 +54,8 @@ answer the alignment check in `goals.md` in the design doc or the PR.
   collision, a stuck loop), and actors and other machines too
   (`actor-request`, `actor-needs-you`, `actor-tunnel`, `host-offline`,
   `net-founder`, `net-remote-waiting`…), so you can check how they look.
-- Changes for other machines can be checked in the VM lab (`npm run lab`,
-  `scripts/lab/README.md`), Linux VMs that each run XenoNet. Joining
+- Changes for other machines can be checked in the lab (`npm run lab`,
+  `scripts/lab/README.md`), Linux Adytum cells that each run XenoNet. Joining
   machines into a network is the owner's to do, since XenoNet refuses it
   from under an agent; `simulate` with the `net-*` kinds stands in. The network itself is tested
   with three services in one process (`crates/xenonet-service/tests/net*.rs`).
@@ -96,7 +96,7 @@ as possible.
 - Never wait on CI or report its status. It is a backstop for what can't
   run here (Windows-only code, paths refused under an agent): fix what it
   finds in the next commit.
-- Use the VM lab (`scripts/lab/`, Linux VMs that each run XenoNet) for
+- Use the lab (`scripts/lab/`, Linux Adytum cells that each run XenoNet) for
   changes that span machines.
 - Skip ceremony a prototype doesn't need: a reviewer pass only for a
   design that changes the security model, no tests for cases nobody hits

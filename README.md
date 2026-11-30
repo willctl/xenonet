@@ -489,7 +489,7 @@ npm test          # the page's, Desktop's and the scripts' unit tests
 npm run test:e2e  # end-to-end tests, on a hidden XenoNet Dev with made-up data
 npm run formal    # the Quint models of feed delivery and shared-context spaces (formal/README.md)
 npm run drive -- launch shot:overview  # drive XenoNet Dev from a terminal
-npm run lab -- status  # macOS: the VM lab, Linux VMs to try other machines in
+npm run lab -- status  # macOS: the lab, Linux cells to try other machines in
 npm run dist      # the installers for this OS, in release/ (dist:win, dist:mac)
 ```
 
@@ -500,7 +500,7 @@ with the `xenonet-console` MCP tools, `xenonet console` and the end-to-end
 tests. XenoNet's core is Rust, in `crates/`, with a crate per platform in
 `adapters/`; Desktop and the console page are JS.
 [Development](docs/guide/development.md) covers driving XenoNet, the test
-instances, the VM lab, the golden files and how the code is laid out.
+instances, the lab, the golden files and how the code is laid out.
 
 ## Contributing
 
