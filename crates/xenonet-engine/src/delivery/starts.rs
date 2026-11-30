@@ -505,6 +505,14 @@ pub fn signed_out(app: &str, log: &str) -> bool {
     apps::of(app).and_then(|w| w.sign_in).is_some_and(|s| (s.signed_out)(log))
 }
 
+/// Whether a run in a cell's output says the key or token it was given was
+/// missing or refused, as the app's adapter reads it for a cell: the one
+/// place a cell run's sign-in is judged, apart from the vendor runs' own
+/// (`signed_out`), which an app without a runs token of its own never has.
+pub fn cell_signed_out(app: &str, log: &str) -> bool {
+    apps::of(app).and_then(|w| w.sandbox).and_then(|s| s.cell).is_some_and(|c| (c.signed_out)(log))
+}
+
 /// The session a run's output names, as the app's adapter reads it:
 /// Claude Code's session_id (its first stream-json event, or its result),
 /// Codex's thread_id (thread.started).
@@ -928,6 +936,17 @@ mod tests {
         assert!(signed_out("claude", "Not logged in · Please run /login"));
         assert!(!signed_out("claude", "{\"type\":\"result\",\"subtype\":\"success\"}"));
         assert!(!signed_out("codex", "Not logged in"), "only an app whose runs XenoNet signs in");
+    }
+
+    #[test]
+    fn a_run_in_a_cell_says_its_key_was_refused_by_each_apps_own_reading_and_a_vendor_run_of_codex_is_never_signed_out() {
+        xenonet_platforms::install();
+        let refused = "{\"type\":\"error\",\"message\":\"unexpected status 401 Unauthorized: Incorrect API key provided\"}";
+        assert!(cell_signed_out("codex", refused));
+        assert!(!cell_signed_out("codex", "{\"type\":\"turn.completed\"}"));
+        assert!(!signed_out("codex", refused), "XenoNet signs in no vendor run of Codex, so none is told it is signed out");
+        assert!(cell_signed_out("claude", "Not logged in · Please run /login"));
+        assert!(!cell_signed_out("opencode", refused), "an app with no way in a cell");
     }
 
     #[test]

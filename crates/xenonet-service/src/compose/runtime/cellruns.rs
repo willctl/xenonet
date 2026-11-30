@@ -56,7 +56,7 @@ fn runner(w: &Runtime) -> Result<Arc<CellRunner>, String> {
         return Err("a start in a cell isn't available on Windows: Adytum makes its cells with Lima, which runs on macOS and Linux".into());
     }
     let home = adytum::home().ok_or("Adytum's folder can't be found, so a start in a cell has nowhere to keep its cells")?;
-    let made = Arc::new(CellRunner::lima(home, CellRunner::claude_apps()).map_err(|e| e.to_string())?);
+    let made = Arc::new(CellRunner::lima(home, CellRunner::apps()).map_err(|e| e.to_string())?);
     w.starts.set_cells(made.clone());
     Ok(made)
 }
@@ -92,7 +92,7 @@ pub fn start(w: &Runtime, by: &Value, cwd: &str, prompt: &str, app: &str, answer
     let Some(prepared) = runner.prepared(&wall).map_err(|e| e.to_string())? else {
         return Err(ConfineError::NotPrepared { wall: wall.to_string() }.to_string());
     };
-    if let Some(why) = prepared.stale() {
+    if let Some(why) = prepared.stale(app) {
         return Err(why);
     }
     let token = crate::compose::runtime::starts::run_token(w).map(RunSecret::new).filter(RunSecret::is_one_line).ok_or_else(|| ConfineError::NoSignIn.to_string())?;

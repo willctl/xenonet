@@ -678,6 +678,16 @@ fn cells_on(root: &std::path::Path) -> (adytum::testing::FakeDriver, std::sync::
     let d = driver.clone();
     driver.on_exec(move |e: &Exec| {
         let line = e.argv.join(" ");
+        // What prepare asks of Codex: its version, a sandbox with a /proc of its own, and OpenAI refusing a made-up key.
+        if line.contains("/usr/local/libexec/xenonet-codex/codex --version") {
+            return ok("codex-cli 0.171.0\n");
+        }
+        if line.contains(" sandbox -P :workspace ") {
+            return ok("1 bwrap\n2 sh\n");
+        }
+        if line.starts_with("env -i") && line.contains("xenonet-cell-run-codex") {
+            return ok("{\"type\":\"error\",\"message\":\"unexpected status 401 Unauthorized: Incorrect API key provided\"}\n");
+        }
         if line.contains("--version") {
             return ok("2.1.999 (Claude Code)\n");
         }
@@ -699,7 +709,7 @@ fn cells_on(root: &std::path::Path) -> (adytum::testing::FakeDriver, std::sync::
         ok("")
     });
     let image = ImagePin::new("https://example.test/a.img".into(), format!("sha256:{}", "ab".repeat(32)), Arch::Aarch64).expect("a pin");
-    let runner = CellRunner::with_drivers(std::sync::Arc::new(driver.clone()), Kind::Lima(LimaOptions::new(image)), root.join("adytum"), CellRunner::claude_apps())
+    let runner = CellRunner::with_drivers(std::sync::Arc::new(driver.clone()), Kind::Lima(LimaOptions::new(image)), root.join("adytum"), CellRunner::apps())
         .with_prefix("adytum-test-")
         .expect("prefix");
     (driver, std::sync::Arc::new(runner))

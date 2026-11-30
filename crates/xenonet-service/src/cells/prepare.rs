@@ -9,7 +9,7 @@ use adytum::{CellName, CellSpec, Cells, ExecOpts, Resources, Wall};
 use std::fs::File;
 use std::path::PathBuf;
 use std::time::Duration;
-use xenonet_engine::confine::{CellApp, ConfineError, CELL_RUN_PROGRAM};
+use xenonet_engine::confine::{CellApp, ConfineError, CELL_RUN_PROGRAM, CELL_RUN_PROGRAM_CODEX};
 
 /// Where the installer puts Claude Code for the cell's user, whose home
 /// Adytum's guest provisioning makes at `/home/cell`.
@@ -24,19 +24,32 @@ const APPARMOR_PROFILE: &str =
     "abi <abi/4.0>,\ninclude <tunables/global>\n\nprofile xenonet-bwrap /usr/bin/bwrap flags=(unconfined) {\n  userns,\n  include if exists <local/xenonet-bwrap>\n}\n";
 const APPARMOR_FILE: &str = "/etc/apparmor.d/xenonet-bwrap";
 
+/// What a prepared cell holds of one app.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PreparedApp {
+    pub app: String,
+    /// The app's `--version`, as the cell said it.
+    pub version: String,
+    /// SHA-256 of the wrapper written into the cell for the app.
+    #[serde(rename = "wrapperSha256", default)]
+    pub wrapper_sha256: String,
+    /// SHA-256 of what the code writes for a run of the app, for a fixed
+    /// reference run (so a change to what a run is held to shows): its
+    /// settings, and for Codex its requirements and the release pinned.
+    #[serde(rename = "settingsSha256", default)]
+    pub settings_sha256: String,
+}
+
 /// What a prepared cell holds.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Prepared {
     pub cell: String,
-    /// The app's `--version`, as the cell said it.
+    /// Claude Code's `--version`, as the cell said it.
     pub version: String,
-    /// SHA-256 of the wrapper written into the cell.
-    #[serde(rename = "wrapperSha256", default)]
-    pub wrapper_sha256: String,
-    /// SHA-256 of the settings the code writes for a run, for a fixed
-    /// reference run (so a change to what a run is held to shows).
-    #[serde(rename = "settingsSha256", default)]
-    pub settings_sha256: String,
+    /// Each app the cell was prepared with, with the hashes of what the code
+    /// wrote for it: a run of an app is held to its own entry.
+    #[serde(default)]
+    pub apps: Vec<PreparedApp>,
 }
 
 /// The hex SHA-256 of some text.
@@ -49,40 +62,75 @@ fn sha256_hex(text: &str) -> String {
     })
 }
 
-/// What the current code writes as the wrapper.
-fn current_wrapper_sha() -> String {
-    sha256_hex(&wrapper::text(CLAUDE_PATH))
+/// What the current code writes as the wrapper of `app`.
+fn current_wrapper_sha(app: &str) -> String {
+    match app {
+        "claude" => sha256_hex(&wrapper::text(CLAUDE_PATH)),
+        "codex" => sha256_hex(&wrapper::codex_text(wrapper::CODEX_PATH)),
+        _ => String::new(),
+    }
 }
 
-/// What the current code writes as a run's settings, for a reference run:
-/// the same function the runner calls, with a fixed folder and no domains.
-fn current_settings_sha() -> String {
-    let make = xenonet_engine::delivery::apps::of("claude").and_then(|w| w.sandbox).and_then(|s| s.cell).map(|c| c.settings);
-    let text = make.map(|make| {
-        let reference = xenonet_adapter::delivery::CellSettingsPlan {
-            folder: "/tmp/xn-in/reference",
-            home: xenonet_engine::confine::CELL_HOME,
-            temp: wrapper::GUEST_TEMP,
-            domains: &[],
-            git_is_folder: true,
-            path: xenonet_engine::confine::CELL_PATH,
-        };
-        serde_json::to_string(&make(&reference)).unwrap_or_default()
-    });
-    sha256_hex(&text.unwrap_or_default())
+/// The plan every reference hash is made from: a fixed folder and no domains.
+fn reference() -> xenonet_adapter::delivery::CellSettingsPlan<'static> {
+    xenonet_adapter::delivery::CellSettingsPlan {
+        folder: "/tmp/xn-in/reference",
+        home: xenonet_engine::confine::CELL_HOME,
+        temp: wrapper::GUEST_TEMP,
+        domains: &[],
+        git_is_folder: true,
+        path: xenonet_engine::confine::CELL_PATH,
+    }
+}
+
+/// What the current code writes for a run of `app`, for a reference run: the
+/// same function the runner calls. For Codex it also holds what no project
+/// file may widen (the requirements) and the release pinned, so a bump of
+/// either makes the old cell stale.
+fn current_settings_sha(app: &str) -> String {
+    codex_settings_sha(app, &super::codex::PIN)
+}
+
+fn codex_settings_sha(app: &str, pin: &super::codex::Pin) -> String {
+    let make = xenonet_engine::delivery::apps::of(app).and_then(|w| w.sandbox).and_then(|s| s.cell);
+    let Some(ways) = make else { return sha256_hex("") };
+    let plan = reference();
+    let text = if app == "codex" {
+        let files = super::codex::config_files(&plan).map(|f| f.into_iter().map(|(_, t)| t).collect::<Vec<_>>().join("\n---\n")).unwrap_or_default();
+        format!("{files}\n---\n{}\n{}\n{}", pin.version, pin.aarch64_sha256, pin.x86_64_sha256)
+    } else {
+        serde_json::to_string(&(ways.settings)(&plan)).unwrap_or_default()
+    };
+    sha256_hex(&text)
+}
+
+/// An app's name as a person reads it.
+fn name_of(app: &str) -> &str {
+    match app {
+        "claude" => "Claude Code",
+        "codex" => "Codex",
+        other => other,
+    }
 }
 
 impl Prepared {
-    /// Why a run can't begin from this cell, when the wrapper or the
-    /// settings the code writes now are not the ones it was prepared with.
-    pub fn stale(&self) -> Option<String> {
-        let differs = |what: &str| {
-            format!("the prepared cell's {what} differs from what this XenoNet writes now, so a run would not be held to what it is meant to be held to: run `xenonet cells prepare` again")
+    /// Why a run of `app` can't begin from this cell, when the cell doesn't
+    /// hold the app, or the wrapper or the settings the code writes now are
+    /// not the ones it was prepared with. Each app's entry stands alone: a
+    /// change to what Codex's run is held to leaves Claude Code's runs as
+    /// they are.
+    pub fn stale(&self, app: &str) -> Option<String> {
+        let who = name_of(app);
+        let Some(entry) = self.apps.iter().find(|e| e.app == app) else {
+            return Some(format!("the prepared cell was made without {who} in it, so a run of it can't begin from it: run `xenonet cells prepare` again"));
         };
-        if self.wrapper_sha256 != current_wrapper_sha() {
+        let differs = |what: &str| {
+            format!("the prepared cell's {who} {what} differs from what this XenoNet writes now, so a run would not be held to what it is meant to be held to: run `xenonet cells prepare` again")
+        };
+        if entry.wrapper_sha256 != current_wrapper_sha(app) {
             return Some(differs("wrapper"));
         }
-        (self.settings_sha256 != current_settings_sha()).then(|| differs("settings"))
+        (entry.settings_sha256 != current_settings_sha(app)).then(|| differs("settings"))
     }
 }
 
@@ -119,14 +167,19 @@ fn write_as_root(what: &'static str, mode: &str, path: &str, text: &str) -> Step
 }
 
 /// The steps that make the cell ready, in order, before the ptrace check
-/// (which reads an answer) and the Claude Code version (which is recorded).
-fn install_steps() -> Vec<Step> {
+/// (which reads an answer), the app versions (which are recorded) and the
+/// Codex smoke. `arch` is the cell's CPU, as Codex's release names it.
+fn install_steps(arch: &str) -> Vec<Step> {
     let quick = Duration::from_mins(2);
     let apt = |what, rest: &[&str]| {
         let mut a = argv(&["env", "DEBIAN_FRONTEND=noninteractive", "apt-get"]);
         a.extend(rest.iter().map(|r| (*r).to_owned()));
         Step { what, who: As::Root, argv: a, stdin: None, deadline: Duration::from_mins(10) }
     };
+    let root = |what, parts: &[&str], deadline| Step { what, who: As::Root, argv: argv(parts), stdin: None, deadline };
+    let pin = &super::codex::PIN;
+    let (dl, archive) = (CODEX_DOWNLOAD_DIR, format!("{CODEX_DOWNLOAD_DIR}/codex.tar.gz"));
+    let binary = format!("{CODEX_DOWNLOAD_DIR}/codex-{arch}-unknown-linux-musl");
     vec![
         apt("refresh the package lists", &["update", "-q"]),
         apt("install bubblewrap, socat, git and ca-certificates", &["install", "-y", "-q", "--no-install-recommends", "bubblewrap", "socat", "git", "ca-certificates"]),
@@ -141,8 +194,42 @@ fn install_steps() -> Vec<Step> {
         },
         write_as_root("write the wrapper", "0755", wrapper::PATH, &wrapper::text(CLAUDE_PATH)),
         Step { what: "install Claude Code", who: As::Cell, argv: argv(&["sh", "-c", INSTALL]), stdin: None, deadline: Duration::from_mins(10) },
+        // Codex: a release asset checked against the digest this code holds
+        // (never one fetched with it), then its one binary, root-owned and
+        // executable but not readable (0711), so a process outside its
+        // command sandbox can't read its memory's environment.
+        root("make the folder for Codex", &["install", "-d", "-m", "0755", "-o", "root", "-g", "root", "/usr/local/libexec/xenonet-codex"], quick),
+        root("clear Codex's download folder", &["rm", "-rf", "--", dl], quick),
+        root("make Codex's download folder", &["install", "-d", "-m", "0700", "-o", "root", "-g", "root", dl], quick),
+        Step {
+            what: "download Codex",
+            who: As::Root,
+            argv: ["curl", "-fsSL", "--proto", "=https", "--tlsv1.2", "-o", archive.as_str(), pin.url(arch).as_str()].iter().map(|a| (*a).to_owned()).collect(),
+            stdin: None,
+            deadline: Duration::from_mins(10),
+        },
+        Step {
+            what: "check the download against the digest held in the code",
+            who: As::Root,
+            argv: argv(&["sha256sum", "-c", "-"]),
+            stdin: Some(format!("{}  {archive}\n", pin.sha256(arch)).into_bytes()),
+            deadline: quick,
+        },
+        Step { what: "unpack Codex", who: As::Root, argv: argv(&["tar", "-xzf", archive.as_str(), "-C", dl]), stdin: None, deadline: quick },
+        Step {
+            what: "install Codex",
+            who: As::Root,
+            argv: argv(&["install", "-m", "0711", "-o", "root", "-g", "root", binary.as_str(), wrapper::CODEX_PATH]),
+            stdin: None,
+            deadline: quick,
+        },
+        root("remove the download", &["rm", "-rf", "--", dl], quick),
+        write_as_root("write Codex's wrapper", "0755", wrapper::CODEX_WRAPPER_PATH, &wrapper::codex_text(wrapper::CODEX_PATH)),
     ]
 }
+
+/// Where the Codex release is unpacked, then removed.
+const CODEX_DOWNLOAD_DIR: &str = "/var/tmp/xn-codex-dl";
 
 impl CellRunner {
     fn ready_dir(&self) -> PathBuf {
@@ -195,25 +282,26 @@ impl CellRunner {
     /// The prepared cell a run clones, with the lock that keeps a prepare
     /// from replacing it meanwhile (held until the guard is dropped). While
     /// a prepare works, there is nothing to clone.
-    pub fn prepared_for_run(&self, wall: &Wall) -> Result<(Prepared, File), ConfineError> {
+    pub fn prepared_for_run(&self, wall: &Wall, app: &str) -> Result<(Prepared, File), ConfineError> {
         let lock = self.open_lock()?;
         lock.try_lock_shared().map_err(|_| {
             ConfineError::Host("`xenonet cells prepare` is working on the prepared cell, so nothing can be cloned from it now: try again when it has finished".into())
         })?;
         let prepared = self.prepared(wall)?.ok_or_else(|| ConfineError::NotPrepared { wall: wall.to_string() })?;
-        if let Some(why) = prepared.stale() {
+        if let Some(why) = prepared.stale(app) {
             return Err(ConfineError::Host(why));
         }
         Ok((prepared, lock))
     }
 
-    /// Claude Code, the one app a prepared cell holds: its program is the wrapper.
-    pub fn claude_apps() -> Vec<CellApp> {
-        vec![CellApp { app: "claude".into(), program: CELL_RUN_PROGRAM.into() }]
+    /// The apps a prepared cell holds, each with its own wrapper as its
+    /// program: Claude Code and Codex.
+    pub fn apps() -> Vec<CellApp> {
+        vec![CellApp { app: "claude".into(), program: CELL_RUN_PROGRAM.into() }, CellApp { app: "codex".into(), program: CELL_RUN_PROGRAM_CODEX.into() }]
     }
 
     /// Makes the prepared cell for `wall`, replacing any there is. It signs
-    /// in to nothing: the cell holds Claude Code and no account.
+    /// in to nothing: the cell holds Claude Code and Codex and no account.
     pub fn prepare(&self, wall: &Wall) -> Result<Prepared, ConfineError> {
         on_own_thread(|| self.prepare_async(wall))
     }
@@ -268,7 +356,8 @@ impl CellRunner {
             let opts = ExecOpts { stdin: step.stdin.clone(), deadline: Some(step.deadline), root: step.who == As::Root, ..ExecOpts::default() };
             (step.what, opts, step.argv.clone())
         };
-        for step in install_steps() {
+        let arch = super::codex::arch_of(&self.kind)?;
+        for step in install_steps(arch) {
             let (what, opts, argv) = run(&step);
             let out = driver.exec(name, &argv, opts).await.map_err(host)?;
             if !out.success() {
@@ -284,12 +373,137 @@ impl CellRunner {
                 "the cell's kernel.yama.ptrace_scope is not 1 or more (or can't be read), so a program of the cell's user could read the memory of the one that holds the sign-in: this image can't be prepared".into(),
             ));
         }
-        let version =
-            driver.exec(name, &[CLAUDE_PATH.to_owned(), "--version".to_owned()], ExecOpts { deadline: Some(Duration::from_mins(1)), ..ExecOpts::default() }).await.map_err(host)?;
+        let probe = ExecOpts { deadline: Some(Duration::from_mins(1)), ..ExecOpts::default() };
+        let version = driver.exec(name, &[CLAUDE_PATH.to_owned(), "--version".to_owned()], probe.clone()).await.map_err(host)?;
         if !version.success() {
             return Err(ConfineError::Host(format!("Claude Code is not at {CLAUDE_PATH} after its installer ran, or does not start: {}", version.stderr_lossy().trim())));
         }
-        Ok(Prepared { cell: name.to_string(), version: version.stdout_lossy().trim().to_owned(), wrapper_sha256: current_wrapper_sha(), settings_sha256: current_settings_sha() })
+        let claude = version.stdout_lossy().trim().to_owned();
+        let codex = Self::smoke_codex(&*driver, name).await?;
+        let entry = |app: &str, version: String| PreparedApp { app: app.into(), version, wrapper_sha256: current_wrapper_sha(app), settings_sha256: current_settings_sha(app) };
+        Ok(Prepared { cell: name.to_string(), version: claude.clone(), apps: vec![entry("claude", claude), entry("codex", codex)] })
+    }
+
+    /// Codex in the cell as a run would have it, against the Linux binary:
+    /// it starts as the cell's user, a command in its sandbox sees only
+    /// sandbox processes in `/proc` (if bubblewrap can't make a procfs of its
+    /// own Codex silently runs the command with the cell's, where Codex's
+    /// process and its environment are), and a run through the wrapper with a
+    /// made-up key reaches OpenAI's refusal and not a sandbox or a settings
+    /// error. Returns Codex's version.
+    async fn smoke_codex(driver: &dyn adytum::Driver, name: &CellName) -> Result<String, ConfineError> {
+        let said = |what: &str, out: &adytum::exec::Output| ConfineError::Host(format!("{what}: {}", out.stderr_lossy().trim()));
+        let plan = reference();
+        let smoke_dir = "/tmp/xn-smoke";
+        let as_cell = |deadline| ExecOpts { deadline: Some(deadline), ..ExecOpts::default() };
+        // The same files and folders a run is given.
+        let mut dirs = argv(&["install", "-d", "-m", "0755", "-o", "root", "-g", "root", wrapper::CODEX_ETC_DIR, wrapper::CODEX_XDG_DIR]);
+        let made = driver.exec(name, &dirs, ExecOpts::root()).await.map_err(host)?;
+        if !made.success() {
+            return Err(said("the folders for Codex's settings could not be made", &made));
+        }
+        for (path, text) in super::codex::config_files(&plan)? {
+            let (argv, opts) = super::shared::root_file(path, &text);
+            let out = driver.exec(name, &argv, opts).await.map_err(host)?;
+            if !out.success() {
+                return Err(said("Codex's settings could not be written", &out));
+            }
+        }
+        dirs = argv(&["mkdir", "-p", "--", wrapper::CODEX_STATE_DIR, xenonet_engine::confine::CELL_HOME, wrapper::GUEST_TEMP, smoke_dir]);
+        let made = driver.exec(name, &dirs, as_cell(Duration::from_mins(1))).await.map_err(host)?;
+        if !made.success() {
+            return Err(said("Codex's folders could not be made", &made));
+        }
+        let version = driver.exec(name, &[wrapper::CODEX_PATH.to_owned(), "--version".to_owned()], as_cell(Duration::from_mins(1))).await.map_err(host)?;
+        let version_text = version.stdout_lossy().trim().to_owned();
+        if !version.success() || !version_text.contains(super::codex::PIN.version) {
+            return Err(ConfineError::Host(format!(
+                "Codex is not at {} after it was installed, or is not the release this XenoNet pins ({}): {} {}",
+                wrapper::CODEX_PATH,
+                super::codex::PIN.version,
+                version_text,
+                version.stderr_lossy().trim()
+            )));
+        }
+        // The environment a run gives Codex, for the two probes.
+        let env = |extra: &[&str]| -> Vec<String> {
+            let mut a = argv(&["env", "-i", "-C", smoke_dir]);
+            a.extend(
+                [
+                    format!("PATH={}", xenonet_engine::confine::CELL_PATH),
+                    format!("HOME={}", wrapper::CODEX_HOME_DIR),
+                    format!("CODEX_HOME={}", wrapper::CODEX_STATE_DIR),
+                    format!("XDG_CONFIG_HOME={}", wrapper::CODEX_XDG_DIR),
+                    "GIT_CONFIG_GLOBAL=/dev/null".to_owned(),
+                ]
+                .into_iter()
+                .chain(extra.iter().map(|e| (*e).to_owned())),
+            );
+            a
+        };
+        let mut sandbox = env(&[]);
+        sandbox.extend(argv(&[wrapper::CODEX_PATH, "sandbox", "-P", ":workspace", "-C", smoke_dir, "--", "sh", "-c", PROC_LISTING]));
+        let out = driver.exec(name, &sandbox, as_cell(Duration::from_mins(2))).await.map_err(host)?;
+        if !out.success() {
+            return Err(said("Codex's sandbox does not run in this cell, so no run could be held to it", &out));
+        }
+        proc_only_sandbox(&out.stdout_lossy()).map_err(ConfineError::Host)?;
+        let mut run = env(&[]);
+        run.push(wrapper::CODEX_WRAPPER_PATH.to_owned());
+        let opts = ExecOpts { stdin: Some(b"sk-xenonet-prepare-smoke-not-a-real-key\nSay ok.\n".to_vec()), deadline: Some(Duration::from_mins(3)), ..ExecOpts::default() };
+        let out = driver.exec(name, &run, opts).await.map_err(host)?;
+        if !xenonet_engine::delivery::starts::cell_signed_out("codex", &out.stdout_lossy()) {
+            let tail = |t: &str| -> String { t.chars().rev().take(400).collect::<Vec<_>>().into_iter().rev().collect() };
+            return Err(ConfineError::Host(format!(
+                "Codex did not reach OpenAI's refusal of a made-up key in this cell, so what a run would do could not be trusted (a settings or sandbox error, or no network): {} {}",
+                tail(&super::shared::plain(&out.stdout_lossy())),
+                tail(&super::shared::plain(&out.stderr_lossy()))
+            )));
+        }
+        Ok(version_text)
+    }
+}
+
+/// What a command lists of its `/proc`, one `pid name` line each.
+const PROC_LISTING: &str = r#"for p in /proc/[0-9]*; do printf '%s %s\n' "${p#/proc/}" "$(cat "$p/comm" 2>/dev/null)"; done"#;
+
+/// Whether a command's `/proc` listing is the sandbox's own: pid 1 is there
+/// and is not the cell's init, and no process is Codex. Anything else means
+/// bubblewrap's own `/proc` was not made and Codex fell back to the cell's.
+fn proc_only_sandbox(listing: &str) -> Result<(), String> {
+    let procs: Vec<(&str, &str)> = listing.lines().filter_map(|l| l.split_once(' ')).collect();
+    let refused = |why: &str| {
+        Err(format!(
+            "a command in Codex's sandbox sees {why} in /proc, so bubblewrap did not make a /proc of its own (Codex then runs the command with the cell's, where its own process and the environment that holds the key can be read): this image can't be prepared"
+        ))
+    };
+    let Some((_, init)) = procs.iter().find(|(pid, _)| *pid == "1") else {
+        return refused("no process 1");
+    };
+    if matches!(*init, "systemd" | "init") {
+        return refused("the cell's own init as process 1");
+    }
+    if procs.iter().any(|(_, comm)| comm.starts_with("codex")) {
+        return refused("a codex process");
+    }
+    Ok(())
+}
+
+/// What a fake cell says to the commands prepare runs to look at Codex, for
+/// the tests that prepare a cell and then run from it: Codex's version, a
+/// sandbox that lists only its own processes, and OpenAI refusing a made-up
+/// key. None for any other command.
+#[cfg(test)]
+pub(super) fn fake_codex_answer(line: &str) -> Option<adytum::exec::Output> {
+    use adytum::testing::ok;
+    if line.contains(&format!("{} --version", wrapper::CODEX_PATH)) {
+        Some(ok("codex-cli 0.171.0\n"))
+    } else if line.contains(" sandbox -P :workspace ") {
+        Some(ok("1 bwrap\n2 sh\n3 cat\n"))
+    } else if line.starts_with("env -i") && line.contains(wrapper::CODEX_WRAPPER_PATH) {
+        Some(ok("{\"type\":\"error\",\"message\":\"unexpected status 401 Unauthorized: Incorrect API key provided\"}\n"))
+    } else {
+        None
     }
 }
 
@@ -311,6 +525,8 @@ mod tests {
             let line = e.argv.join(" ");
             if line.contains("ptrace_scope") {
                 ok(ptrace)
+            } else if let Some(said) = fake_codex_answer(&line) {
+                said
             } else if line.contains("--version") {
                 ok("2.1.999 (Claude Code)\n")
             } else {
@@ -318,9 +534,8 @@ mod tests {
             }
         });
         let image = ImagePin::new("https://example.test/a.img".into(), format!("sha256:{}", "ab".repeat(32)), Arch::Aarch64).expect("a pin");
-        let runner = CellRunner::with_drivers(Arc::new(driver.clone()), Kind::Lima(LimaOptions::new(image)), root.clone(), CellRunner::claude_apps())
-            .with_prefix("adytum-test-")
-            .expect("prefix");
+        let runner =
+            CellRunner::with_drivers(Arc::new(driver.clone()), Kind::Lima(LimaOptions::new(image)), root.clone(), CellRunner::apps()).with_prefix("adytum-test-").expect("prefix");
         let wall = wall_for_identity(&xenonet_authz::PersonId::new("git:x").unwrap()).expect("wall");
         (root, driver, runner, wall)
     }
@@ -341,8 +556,12 @@ mod tests {
         let made = runner.prepare(&wall).expect("prepared");
         let hash = wall.to_string().rsplit('_').next().expect("hash").to_string();
         assert_eq!((made.cell.as_str(), made.version.as_str()), (format!("adytum-test-ready-{hash}").as_str(), "2.1.999 (Claude Code)"));
-        assert_eq!(made.wrapper_sha256, sha256_hex(&wrapper::text(CLAUDE_PATH)), "the hash of what was written is kept");
-        assert!(made.stale().is_none());
+        let claude = made.apps.iter().find(|a| a.app == "claude").expect("claude's entry");
+        let codex = made.apps.iter().find(|a| a.app == "codex").expect("codex's entry");
+        assert_eq!((claude.version.as_str(), codex.version.as_str()), ("2.1.999 (Claude Code)", "codex-cli 0.171.0"), "the record holds both apps' versions");
+        assert_eq!(claude.wrapper_sha256, sha256_hex(&wrapper::text(CLAUDE_PATH)), "the hash of what was written is kept");
+        assert_eq!(codex.wrapper_sha256, sha256_hex(&wrapper::codex_text(wrapper::CODEX_PATH)));
+        assert!(made.stale("claude").is_none() && made.stale("codex").is_none());
         let lines: Vec<String> = driver.calls().iter().map(ToString::to_string).collect();
         assert_eq!(lines.first().map(String::as_str), Some(format!("create {}", made.cell).as_str()), "{lines:?}");
         assert_eq!(lines.last().map(String::as_str), Some(format!("stop {}", made.cell).as_str()), "stopped at the end, and never started again: {lines:?}");
@@ -365,7 +584,10 @@ mod tests {
         assert!(all.iter().any(|e| e.root && e.argv.join(" ").contains("/etc/xenonet-cell")), "the settings folder is made, root-owned: {joined}");
         let said = all.iter().map(|e| e.argv.join(" ")).collect::<Vec<_>>().join("\n");
         assert!(!said.contains("setup-token") && !said.contains("auth login") && !said.contains("/login"), "prepare never signs in: {said}");
-        assert!(all.iter().all(|e| e.stdin.is_empty() || e.root), "only root steps carry files");
+        assert!(
+            all.iter().all(|e| e.stdin.is_empty() || e.root || e.argv.iter().any(|a| a == wrapper::CODEX_WRAPPER_PATH)),
+            "only root steps carry files, and the smoke run of the wrapper a made-up key"
+        );
         assert_eq!(runner.prepared(&wall).expect("read"), Some(made));
         let _ = std::fs::remove_dir_all(root);
     }
@@ -399,11 +621,147 @@ mod tests {
         let (root, driver, runner, wall) = setup("lock", "1\n");
         runner.prepare(&wall).expect("prepared");
         let held = runner.hold_prepare_lock().expect("the lock");
-        let err = runner.prepared_for_run(&wall).expect_err("refused while it works");
+        let err = runner.prepared_for_run(&wall, "claude").expect_err("refused while it works");
         assert!(err.to_string().contains("xenonet cells prepare") && err.to_string().contains("working"), "{err}");
         drop(held);
-        assert!(runner.prepared_for_run(&wall).is_ok());
+        assert!(runner.prepared_for_run(&wall, "claude").is_ok());
         let _ = driver;
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn codex_is_installed_as_root_from_a_release_checked_against_the_digest_in_the_code_and_left_executable_not_readable() {
+        let (root, driver, runner, wall) = setup("codex-install", "1\n");
+        runner.prepare(&wall).expect("prepared");
+        let all = execs(&driver);
+        let at = |needle: &str| {
+            all.iter().position(|e| e.argv.join(" ").contains(needle)).unwrap_or_else(|| panic!("{needle} in {:?}", all.iter().map(|e| e.argv.join(" ")).collect::<Vec<_>>()))
+        };
+        let (download, check, unpack, install, wrapper_at, smoke) =
+            (at("curl -fsSL --proto =https"), at("sha256sum -c -"), at("tar -xzf"), at("install -m 0711"), at(wrapper::CODEX_WRAPPER_PATH), at(" sandbox -P :workspace "));
+        assert!(
+            download < check && check < unpack && unpack < install && install < wrapper_at && wrapper_at < smoke,
+            "download, check, unpack, install, wrapper, smoke in that order"
+        );
+        let dl = &all[download];
+        assert!(dl.root && dl.argv.join(" ").contains("github.com/openai/codex/releases/download/rust-v0.171.0/codex-aarch64-unknown-linux-musl.tar.gz"), "{dl:?}");
+        let sum = &all[check];
+        assert!(
+            sum.root && String::from_utf8_lossy(&sum.stdin).starts_with(&format!("{}  ", super::super::codex::PIN.aarch64_sha256)),
+            "the digest is the one held in the code, for this CPU: {sum:?}"
+        );
+        let inst = &all[install];
+        assert!(inst.root && inst.argv.join(" ").contains(&format!("-o root -g root /var/tmp/xn-codex-dl/codex-aarch64-unknown-linux-musl {}", wrapper::CODEX_PATH)), "{inst:?}");
+        let wrap = &all[wrapper_at];
+        assert!(wrap.root && wrap.argv.join(" ").contains("0755") && String::from_utf8_lossy(&wrap.stdin) == wrapper::codex_text(wrapper::CODEX_PATH), "{wrap:?}");
+        // Every step is an argument list; a shell is only the installer the vendor tells people to run.
+        let shells: Vec<String> = all.iter().filter(|e| e.argv.first().is_some_and(|a| a == "sh" || a == "bash")).map(|e| e.argv.join(" ")).collect();
+        assert!(shells.iter().all(|l| l.contains("claude.ai/install.sh") || l.contains("/proc/")), "{shells:?}");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_digest_that_does_not_match_aborts_before_anything_of_codex_is_installed_and_the_cell_is_removed() {
+        let (root, driver, runner, wall) = setup("codex-digest", "1\n");
+        driver.on_exec(|e: &Exec| if e.argv.first().is_some_and(|a| a == "sha256sum") { adytum::testing::failed(1, "/var/tmp/xn-codex-dl/codex.tar.gz: FAILED") } else { ok("") });
+        let err = runner.prepare(&wall).expect_err("refused");
+        assert!(err.to_string().contains("check the download against the digest") && err.to_string().contains("FAILED"), "{err}");
+        let said: Vec<String> = execs(&driver).iter().map(|e| e.argv.join(" ")).collect();
+        assert!(
+            !said.iter().any(|l| l.contains("install -m 0711") || l.contains("tar -xzf") || l.contains(wrapper::CODEX_WRAPPER_PATH)),
+            "nothing of the download was used: {said:?}"
+        );
+        assert!(driver.cells().is_empty() && runner.prepared(&wall).expect("read").is_none(), "no half-made cell is left or recorded");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn each_apps_entry_goes_stale_on_its_own() {
+        let (root, _driver, runner, wall) = setup("per-app", "1\n");
+        let made = runner.prepare(&wall).expect("prepared");
+        // What Codex's run is held to changes: its entry is stale and Claude Code's is not.
+        let mut codex_changed = made.clone();
+        codex_changed.apps.iter_mut().find(|a| a.app == "codex").expect("codex").settings_sha256 = "0".repeat(64);
+        assert!(codex_changed.stale("codex").is_some_and(|w| w.contains("Codex settings differs") && w.contains("xenonet cells prepare")));
+        assert!(codex_changed.stale("claude").is_none());
+        // And the reverse.
+        let mut claude_changed = made.clone();
+        claude_changed.apps.iter_mut().find(|a| a.app == "claude").expect("claude").wrapper_sha256 = "0".repeat(64);
+        assert!(claude_changed.stale("claude").is_some_and(|w| w.contains("Claude Code wrapper differs")));
+        assert!(claude_changed.stale("codex").is_none());
+        // A cell prepared without Codex refuses a Codex run in words, and Claude Code's still runs.
+        let mut without = made.clone();
+        without.apps.retain(|a| a.app == "claude");
+        assert!(without.stale("codex").is_some_and(|w| w.contains("without Codex") && w.contains("xenonet cells prepare")));
+        assert!(without.stale("claude").is_none());
+        // What Codex's hash holds: a bump of the release changes it, and Claude Code's has no such input.
+        let bumped = super::super::codex::Pin { version: "9.9.9", ..super::super::codex::PIN };
+        assert_ne!(codex_settings_sha("codex", &bumped), current_settings_sha("codex"));
+        let new_digest = super::super::codex::Pin { x86_64_sha256: "f".repeat(64).leak(), ..super::super::codex::PIN };
+        assert_ne!(codex_settings_sha("codex", &new_digest), current_settings_sha("codex"));
+        assert_eq!(codex_settings_sha("claude", &bumped), current_settings_sha("claude"), "Claude Code's entry does not hold Codex's pin");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn the_cells_proc_is_the_sandboxs_or_the_cell_is_refused_in_words() {
+        assert!(proc_only_sandbox("1 bwrap\n2 sh\n3 cat\n").is_ok());
+        for outer in ["1 systemd\n812 sh\n", "1 init\n", "7 sh\n8 cat\n", "1 bwrap\n40 codex\n", "1 bwrap\n40 codex-linux-sand\n", ""] {
+            let why = proc_only_sandbox(outer).expect_err(outer);
+            assert!(why.contains("/proc") && why.contains("can't be prepared"), "{outer}: {why}");
+        }
+        // Prepare says so, and leaves no cell and no record.
+        let (root, driver, runner, wall) = setup("proc", "1\n");
+        driver.on_exec(|e: &Exec| {
+            let line = e.argv.join(" ");
+            if line.contains("ptrace_scope") {
+                ok("1\n")
+            } else if line.contains(&format!("{} --version", wrapper::CODEX_PATH)) {
+                ok("codex-cli 0.171.0\n")
+            } else if line.contains("--version") {
+                ok("2.1.999 (Claude Code)\n")
+            } else if line.contains(" sandbox -P :workspace ") {
+                ok("1 systemd\n2 kthreadd\n812 codex\n")
+            } else {
+                ok("")
+            }
+        });
+        let err = runner.prepare(&wall).expect_err("refused");
+        assert!(err.to_string().contains("did not make a /proc of its own"), "{err}");
+        assert!(driver.cells().is_empty() && runner.prepared(&wall).expect("read").is_none());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_made_up_key_must_reach_openais_refusal_and_not_a_sandbox_or_settings_error() {
+        let (root, driver, runner, wall) = setup("smoke", "1\n");
+        let before = runner.prepare(&wall).expect("prepared");
+        let all = execs(&driver);
+        let run = all.iter().find(|e| e.argv.first().is_some_and(|a| a == "env") && e.argv.iter().any(|a| a == wrapper::CODEX_WRAPPER_PATH)).expect("the wrapper is run");
+        assert!(!run.root && String::from_utf8_lossy(&run.stdin).starts_with("sk-xenonet-prepare-smoke-not-a-real-key\n"), "as the cell's user, with a made-up key: {run:?}");
+        assert!(run.argv.join(" ").contains("env -i -C /tmp/xn-smoke") && run.argv.join(" ").contains("CODEX_HOME=/home/cell/xn-codex/.codex"), "{run:?}");
+        // A settings error from Codex is not a refusal by OpenAI.
+        let (root2, driver2, runner2, wall2) = setup("smoke2", "1\n");
+        driver2.on_exec(|e: &Exec| {
+            let line = e.argv.join(" ");
+            if line.contains("ptrace_scope") {
+                ok("1\n")
+            } else if line.contains(&format!("{} --version", wrapper::CODEX_PATH)) {
+                ok("codex-cli 0.171.0\n")
+            } else if line.contains("--version") {
+                ok("2.1.999 (Claude Code)\n")
+            } else if line.contains(" sandbox -P :workspace ") {
+                ok("1 bwrap\n")
+            } else if line.starts_with("env -i") && line.contains(wrapper::CODEX_WRAPPER_PATH) {
+                ok("Error: unknown configuration key `featurez` in /etc/codex/config.toml\n")
+            } else {
+                ok("")
+            }
+        });
+        let err = runner2.prepare(&wall2).expect_err("refused");
+        assert!(err.to_string().contains("OpenAI's refusal") && err.to_string().contains("unknown configuration key"), "{err}");
+        let _ = (before, driver2);
+        let _ = std::fs::remove_dir_all(root);
+        let _ = std::fs::remove_dir_all(root2);
     }
 }

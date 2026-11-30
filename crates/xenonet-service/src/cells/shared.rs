@@ -260,7 +260,7 @@ impl CellRunner {
             return Err(ConfineError::NoSignIn);
         }
         check_project_unchanged(plan)?;
-        let (prepared, lock) = self.prepared_for_run(&plan.wall)?;
+        let (prepared, lock) = self.prepared_for_run(&plan.wall, &plan.app)?;
         let from: CellName = prepared.cell.parse().map_err(host)?;
         let name = self.new_name()?;
         let stage = self.fresh_stage(&name)?;
