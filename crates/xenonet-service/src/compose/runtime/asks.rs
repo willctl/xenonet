@@ -907,6 +907,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(base);
     }
 
+    // Windows paths are never resolved (see `resolved_with`).
+    #[cfg(unix)]
     #[test]
     fn a_path_outside_the_folder_is_never_resolved() {
         let seen = std::cell::RefCell::new(Vec::<String>::new());
@@ -926,6 +928,8 @@ mod tests {
         assert!(seen.borrow().iter().any(|p| p == "/home/jo/work/a.rs"), "{:?}", seen.borrow());
     }
 
+    // Windows paths are never resolved (see `resolved_with`).
+    #[cfg(unix)]
     #[test]
     fn a_path_that_climbs_out_with_dots_is_outside_and_never_resolved() {
         let seen = std::cell::RefCell::new(Vec::<String>::new());
