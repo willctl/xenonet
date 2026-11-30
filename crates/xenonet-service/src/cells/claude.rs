@@ -30,6 +30,10 @@ impl Job for ClaudeRun<'_> {
         self.plan
     }
 
+    fn app(&self) -> &'static str {
+        "claude"
+    }
+
     fn wrapper(&self) -> &'static str {
         CELL_RUN_PROGRAM
     }

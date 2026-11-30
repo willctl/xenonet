@@ -81,6 +81,10 @@ impl Job for CodexRun<'_> {
         self.plan
     }
 
+    fn app(&self) -> &'static str {
+        "codex"
+    }
+
     fn wrapper(&self) -> &'static str {
         CELL_RUN_PROGRAM_CODEX
     }
@@ -457,6 +461,22 @@ mod tests {
         assert!(matches!(err, ConfineError::ProgramRefused { ref program } if program == CELL_RUN_PROGRAM_CODEX), "{err}");
         // And each app's own plan names its own wrapper.
         assert_eq!((make_plan(&w, "claude").program.as_str(), make_plan(&w, "codex").program.as_str()), (CELL_RUN_PROGRAM, CELL_RUN_PROGRAM_CODEX));
+        assert_eq!(w.driver.calls().len(), before, "nothing was made");
+        cleanup(&w);
+    }
+
+    #[test]
+    fn a_plan_made_for_another_app_is_refused_even_with_this_apps_wrapper_as_its_program() {
+        let w = world("appmatch");
+        prepared(&w);
+        let before = w.driver.calls().len();
+        let mut plan = make_plan(&w, "claude");
+        plan.program = CELL_RUN_PROGRAM_CODEX.to_owned();
+        let err = w.runner.run_codex(&CodexRun { plan: &plan, key: &RunSecret::new(KEY.into()) }).expect_err("refused");
+        assert!(err.to_string().contains("claude") && err.to_string().contains("codex"), "{err}");
+        let mut plan = make_plan(&w, "codex");
+        plan.program = CELL_RUN_PROGRAM.to_owned();
+        assert!(w.runner.run_claude(&ClaudeRun { plan: &plan, token: &RunSecret::new("sk-ant-made-up-token-0123456789".into()), domains: &[] }).is_err());
         assert_eq!(w.driver.calls().len(), before, "nothing was made");
         cleanup(&w);
     }
