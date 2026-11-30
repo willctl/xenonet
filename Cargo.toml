@@ -20,7 +20,7 @@ publish = false
 # one crate. Here with no features, its types and process runner alone; the
 # service and the doctor add lima, openshell and doctor themselves
 # (scripts/rust-layers.mjs).
-adytum = { git = "https://github.com/willctl/adytum", rev = "39ea9f75786959fe758eb2d48b34765d88adf69f", default-features = false }
+adytum = { git = "https://github.com/willctl/adytum", rev = "73f8af34d311142416efb1731c072aac77cdb267", default-features = false }
 xenonet-actors = { path = "crates/xenonet-actors" }
 # The formats XenoNet writes: JSON, text, times, units, orderings.
 xenonet-text = { path = "crates/xenonet-text" }
@@ -185,7 +185,7 @@ iroh = { version = "1.4.1", default-features = false, features = ["tls-ring"] }
 iroh-mdns-address-lookup = "=0.6.1"
 # A real self-hosted relay in the transport's tests (iroh's own relay
 # server, at iroh's version): a dev-dependency only, so the server never
-# ships. Its own iroh-relay binary is what the VM lab and people run.
+# ships. Its own iroh-relay binary is what the lab and people run.
 iroh-relay = { version = "=1.4.1", default-features = false, features = ["server", "tls-ring"] }
 # The test CA and relay certificate those tests trust, on ring as the
 # rest is (iroh-relay's server brings rcgen into the lock already).
