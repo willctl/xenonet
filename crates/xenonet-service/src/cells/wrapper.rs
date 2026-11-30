@@ -113,6 +113,14 @@ pub const CODEX_CONFIG_PATH: &str = "/etc/codex/config.toml";
 pub const CODEX_REQUIREMENTS_PATH: &str = "/etc/codex/requirements.toml";
 /// Codex's folder of root's, in `/etc`.
 pub const CODEX_ETC_DIR: &str = "/etc/codex";
+/// The one folder on Codex's own `PATH`, root-owned, holding a link to
+/// `bwrap` and nothing else. Codex runs git outside its sandbox with its whole
+/// environment (the key included), and git is readable, so such a process is
+/// dumpable and a process of the same user outside the sandbox could read its
+/// environment: with no git on Codex's `PATH` its git calls (which are
+/// optional) find nothing. The commands keep `CELL_PATH` through the shell
+/// environment policy.
+pub const CODEX_BIN_DIR: &str = "/usr/local/libexec/xenonet-codex/bin";
 /// Where prepare puts the Codex binary: root-owned, mode 0711 (run, never
 /// read, so the kernel makes its process non-dumpable and a process outside
 /// the command sandbox can't read its `environ`).
@@ -143,7 +151,7 @@ const CODEX_FLAGS_AFTER_CWD: [&str; 4] = ["--skip-git-repo-check", "-c", "approv
 pub fn codex_text(codex: &str) -> String {
     let quote = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
     let mut env = vec![
-        ("PATH".to_owned(), CELL_PATH.to_owned()),
+        ("PATH".to_owned(), CODEX_BIN_DIR.to_owned()),
         ("HOME".to_owned(), CODEX_HOME_DIR.to_owned()),
         ("CODEX_HOME".to_owned(), CODEX_STATE_DIR.to_owned()),
         ("TMPDIR".to_owned(), GUEST_TEMP.to_owned()),
@@ -351,7 +359,7 @@ mod tests {
         let file = dir.join("codex");
         std::fs::write(
             &file,
-            format!("#!/bin/sh\necho \"$$ $PPID\" > '{out}/pids'\npwd > '{out}/cwd'\ncat > '{out}/stdin'\nenv > '{out}/env'\nprintf '%s\\n' \"$@\" > '{out}/args'\n"),
+            format!("#!/bin/sh\necho \"$$ $PPID\" > '{out}/pids'\npwd > '{out}/cwd'\n/bin/cat > '{out}/stdin'\n/usr/bin/env > '{out}/env'\nprintf '%s\\n' \"$@\" > '{out}/args'\n"),
         )
         .expect("a script");
         {
@@ -394,6 +402,9 @@ mod tests {
         let holders: Vec<&str> = env.lines().filter(|l| l.contains("made-up-codex-key")).collect();
         assert_eq!(holders, ["CODEX_API_KEY=sk-made-up-codex-key-0123456789"], "only the one variable holds it: {env}");
         assert!(!env.lines().any(|l| l.starts_with("tok=")), "the shell's own variable did not follow it: {env}");
+        // Codex's own PATH holds one root-owned folder and not /usr/bin: the git it runs outside its sandbox with its whole
+        // environment, key included, is not found (and a process that is dumpable could be read from outside the sandbox).
+        assert_eq!(env.lines().filter(|l| l.starts_with("PATH=")).collect::<Vec<_>>(), ["PATH=/usr/local/libexec/xenonet-codex/bin"], "{env}");
         assert!(!read("args").contains("made-up"), "no argument carries it: {}", read("args"));
         assert_eq!(read("stdin"), "tidy atlas\nsecond line\n", "the prompt arrives intact, without the key's line");
         // What could sign in another way or send the key elsewhere is gone, and git is told to read nothing of anyone's.
@@ -401,6 +412,7 @@ mod tests {
             assert!(!env.lines().any(|l| l.starts_with(&format!("{gone}="))), "{gone} is dropped: {env}");
         }
         for want in [
+            "PATH=/usr/local/libexec/xenonet-codex/bin",
             "HOME=/home/cell/xn-codex",
             "CODEX_HOME=/home/cell/xn-codex/.codex",
             "TMPDIR=/tmp/xn-tmp",

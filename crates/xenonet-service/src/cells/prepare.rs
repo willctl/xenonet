@@ -224,6 +224,8 @@ fn install_steps(arch: &str) -> Vec<Step> {
             deadline: quick,
         },
         root("remove the download", &["rm", "-rf", "--", dl], quick),
+        root("make the folder on Codex's own PATH", &["install", "-d", "-m", "0755", "-o", "root", "-g", "root", wrapper::CODEX_BIN_DIR], quick),
+        root("link bubblewrap into it", &["ln", "-sf", "/usr/bin/bwrap", &format!("{}/bwrap", wrapper::CODEX_BIN_DIR)], quick),
         write_as_root("write Codex's wrapper", "0755", wrapper::CODEX_WRAPPER_PATH, &wrapper::codex_text(wrapper::CODEX_PATH)),
     ]
 }
@@ -449,7 +451,7 @@ impl CellRunner {
 fn codex_env(dir: &str) -> Vec<String> {
     let mut a = argv(&["env", "-i", "-C", dir]);
     a.extend([
-        format!("PATH={}", xenonet_engine::confine::CELL_PATH),
+        format!("PATH={}", wrapper::CODEX_BIN_DIR),
         format!("HOME={}", wrapper::CODEX_HOME_DIR),
         format!("CODEX_HOME={}", wrapper::CODEX_STATE_DIR),
         format!("XDG_CONFIG_HOME={}", wrapper::CODEX_XDG_DIR),
@@ -461,7 +463,7 @@ fn codex_env(dir: &str) -> Vec<String> {
 /// A command in Codex's sandbox, in `dir`, that lists its `/proc`.
 pub(super) fn sandbox_probe(dir: &str) -> Vec<String> {
     let mut a = codex_env(dir);
-    a.extend(argv(&[wrapper::CODEX_PATH, "sandbox", "-P", ":workspace", "-C", dir, "--", "sh", "-c", PROC_LISTING]));
+    a.extend(argv(&[wrapper::CODEX_PATH, "sandbox", "-P", ":workspace", "-C", dir, "--", "/bin/sh", "-c", PROC_LISTING]));
     a
 }
 
@@ -650,6 +652,11 @@ mod tests {
         let at = |needle: &str| {
             all.iter().position(|e| e.argv.join(" ").contains(needle)).unwrap_or_else(|| panic!("{needle} in {:?}", all.iter().map(|e| e.argv.join(" ")).collect::<Vec<_>>()))
         };
+        let bin = at("ln -sf /usr/bin/bwrap /usr/local/libexec/xenonet-codex/bin/bwrap");
+        assert!(
+            all[bin].root && at("install -d -m 0755 -o root -g root /usr/local/libexec/xenonet-codex/bin") < bin,
+            "Codex's own PATH folder holds a bwrap link and nothing else, made as root"
+        );
         let (download, check, unpack, install, wrapper_at, smoke) =
             (at("curl -fsSL --proto =https"), at("sha256sum -c -"), at("tar -xzf"), at("install -m 0711"), at(wrapper::CODEX_WRAPPER_PATH), at(" sandbox -P :workspace "));
         assert!(
