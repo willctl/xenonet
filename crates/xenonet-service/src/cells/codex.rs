@@ -149,6 +149,10 @@ impl Job for CodexRun<'_> {
                 "+",
             ],
         ));
+        // Codex decides per command, silently, whether bubblewrap made a
+        // /proc of its own or it runs the command with the cell's, so this
+        // is looked at on every run, as the user the run is, before the wrapper.
+        steps.push(Setup::checked("Codex's sandbox could not be checked", super::prepare::sandbox_probe(guest.folder), super::prepare::check_proc));
         Ok(steps)
     }
 }
@@ -193,6 +197,8 @@ mod tests {
         fails: bool,
         stderr: Option<String>,
         stdout: Option<String>,
+        /// What a command in Codex's sandbox lists of its /proc, when not the sandbox's own.
+        proc: Option<String>,
         spec: Option<CellSpec>,
     }
 
@@ -212,6 +218,11 @@ mod tests {
         let (d, h) = (driver.clone(), how.clone());
         driver.on_exec(move |e: &Exec| {
             let line = e.argv.join(" ");
+            if line.contains(" sandbox -P :workspace ") {
+                if let Some(listing) = &h.lock().expect("lock").proc {
+                    return ok(listing);
+                }
+            }
             if let Some(said) = crate::cells::prepare::fake_codex_answer(&line) {
                 return said;
             }
@@ -358,6 +369,34 @@ mod tests {
         let out = go(&w).expect("runs");
         let said = String::from_utf8_lossy(&out.stdout).into_owned();
         assert!(said.contains("key [key] and [key]") && !said.contains("made-up") && !said.contains("sk-proj"), "{said}");
+        cleanup(&w);
+    }
+
+    #[test]
+    fn every_run_checks_the_commands_proc_as_the_cells_user_before_the_wrapper_and_is_refused_in_words_when_it_is_the_cells() {
+        let w = world("proc");
+        prepared(&w);
+        let before = execs(&w).len();
+        go(&w).expect("runs");
+        let all: Vec<Exec> = execs(&w).into_iter().skip(before).collect();
+        let at = |needle: &str| all.iter().position(|e| e.argv.join(" ").contains(needle)).unwrap_or_else(|| panic!("{needle}"));
+        let (config, check, run) = (at("/dev/stdin /etc/codex/requirements.toml"), at(" sandbox -P :workspace "), at("xenonet-cell-run-codex"));
+        assert!(config < check && check < run, "the check is after the settings and before the wrapper");
+        assert!(!all[check].root && all[check].argv.join(" ").contains(&format!("-C {GUEST}")), "as the cell's user, in the folder: {}", all[check].argv.join(" "));
+        // The cell's own /proc: refused, nothing of Codex is started, and the cell is gone.
+        w.how.lock().expect("lock").proc = Some("1 systemd\n2 kthreadd\n812 codex\n".into());
+        let before = execs(&w).len();
+        let err = go(&w).expect_err("refused");
+        assert!(err.to_string().contains("did not make a /proc of its own"), "{err}");
+        assert!(
+            !execs(&w)
+                .into_iter()
+                .skip(before)
+                .any(|e| e.argv.first().is_some_and(|a| a == "env") && e.argv.iter().any(|a| a == CELL_RUN_PROGRAM_CODEX) && !String::from_utf8_lossy(&e.stdin).is_empty()),
+            "the wrapper, which is given the key, never ran"
+        );
+        assert!(w.driver.cells().iter().all(|(n, _)| n.as_str().contains("ready")), "{:?}", w.driver.cells());
+        // A sandbox that doesn't start at all is refused too.
         cleanup(&w);
     }
 
