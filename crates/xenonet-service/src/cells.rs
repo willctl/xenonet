@@ -716,6 +716,10 @@ mod tests {
     fn names_with_control_or_invisible_formatting_characters_are_refused_in_the_copy_and_the_result() {
         for name in ["evil\u{202e}gpj.exe", "a\u{2066}b", "zero\u{200b}width", "bom\u{feff}", "tab\tname"] {
             assert!(name.chars().any(unsafe_char), "{name:?}");
+            // Windows refuses a control character in a file name itself.
+            if cfg!(windows) && name.chars().any(|c| c.is_ascii_control()) {
+                continue;
+            }
             let (home, project) = (dir("u-home"), dir("u-proj"));
             std::fs::write(project.join(name), "x").expect("file");
             let dst = home.join("staged");
