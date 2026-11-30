@@ -120,6 +120,8 @@ mod tests {
         fails: bool,
         /// What a failing claude writes to standard error, when it is not the fixed words.
         stderr: Option<String>,
+        /// What a succeeding claude writes to standard output instead of its events.
+        stdout: Option<String>,
         /// What `find` says it found in the guest folder.
         found: String,
         /// The guest folder is not what the run was given (a link, or not the
@@ -168,6 +170,9 @@ mod tests {
                 std::fs::write(guest.join("notes.md"), "new").expect("a new file");
                 std::fs::write(guest.join("src/lib.rs"), "changed").expect("a changed file");
                 std::fs::remove_file(guest.join("old.txt")).expect("a removed file");
+                if let Some(said) = &how.stdout {
+                    return ok(said);
+                }
                 return ok(
                     "{\"type\":\"system\",\"session_id\":\"0190d3e0-0000-7000-8000-00000000c001\"}\n{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"Tidied atlas.\",\"permission_denials\":[{\"tool_name\":\"WebFetch\"}]}\n",
                 );
@@ -502,6 +507,18 @@ mod tests {
         let out = go(&w, &[]).expect("a failed claude is a result");
         assert!(out.stderr.contains("401") && out.stderr.contains("[key]"), "{}", out.stderr);
         assert!(!out.stderr.contains("made-up") && !out.stderr.contains("sk-proj") && !out.stderr.contains("sk-ant"), "{}", out.stderr);
+        cleanup(&w);
+    }
+
+    #[test]
+    fn the_output_the_record_keeps_has_neither_the_token_nor_anything_shaped_like_a_key() {
+        let w = world("stdout");
+        prepared(&w);
+        w.how.lock().expect("lock").stdout = Some(format!("{{\"type\":\"result\",\"result\":\"I was given {TOKEN} and sk-proj-{}\"}}\n", "a1".repeat(12)));
+        let out = go(&w, &[]).expect("runs");
+        let said = String::from_utf8_lossy(&out.stdout).into_owned();
+        assert!(said.contains("I was given [key] and [key]"), "{said}");
+        assert!(!said.contains("made-up") && !said.contains("sk-proj"), "{said}");
         cleanup(&w);
     }
 

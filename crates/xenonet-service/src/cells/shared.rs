@@ -396,6 +396,16 @@ impl CellRunner {
         let changes = manifest.changes(&dest).map_err(|e| ConfineError::Host(format!("the result could not be compared with what was staged: {e}")))?;
         let stderr: String =
             job.redact(&out.stderr_lossy()).chars().rev().take(2000).collect::<Vec<_>>().into_iter().rev().map(|c| if c.is_control() && c != '\n' { ' ' } else { c }).collect();
-        Ok(Outcome { cell: name.to_string(), status: out.status, timed_out: out.timed_out, stdout: out.stdout, stderr, result: dest, manifest, changes, removed: false })
+        Ok(Outcome {
+            cell: name.to_string(),
+            status: out.status,
+            timed_out: out.timed_out,
+            stdout: job.redact(&String::from_utf8_lossy(&out.stdout)).into_bytes(),
+            stderr,
+            result: dest,
+            manifest,
+            changes,
+            removed: false,
+        })
     }
 }

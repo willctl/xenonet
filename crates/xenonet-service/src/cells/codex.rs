@@ -192,6 +192,7 @@ mod tests {
         panics: bool,
         fails: bool,
         stderr: Option<String>,
+        stdout: Option<String>,
         spec: Option<CellSpec>,
     }
 
@@ -226,6 +227,9 @@ mod tests {
                 assert!(!how.panics, "this test's codex panics");
                 if how.fails {
                     return failed(1, how.stderr.as_deref().unwrap_or("this test's codex fails"));
+                }
+                if let Some(said) = &how.stdout {
+                    return ok(said);
                 }
                 let guest = d.folder(&e.cell, GUEST).expect("a folder driver");
                 std::fs::write(guest.join("notes.md"), "new").expect("a new file");
@@ -342,6 +346,18 @@ mod tests {
         let broken = go(&w).expect("a failed codex is a result");
         assert!(broken.stderr.contains("[key]") && !broken.stderr.contains("made-up") && !broken.stderr.contains("sk-proj"), "{}", broken.stderr);
         assert!(!format!("{broken:?}").contains("made-up"));
+        cleanup(&w);
+    }
+
+    #[test]
+    fn the_output_the_record_keeps_has_neither_the_key_nor_anything_shaped_like_one() {
+        let w = world("stdout");
+        prepared(&w);
+        w.how.lock().expect("lock").stdout =
+            Some(format!("{{\"type\":\"item.completed\",\"item\":{{\"type\":\"agent_message\",\"text\":\"key {KEY} and sk-proj-{}\"}}}}\n", "z9".repeat(12)));
+        let out = go(&w).expect("runs");
+        let said = String::from_utf8_lossy(&out.stdout).into_owned();
+        assert!(said.contains("key [key] and [key]") && !said.contains("made-up") && !said.contains("sk-proj"), "{said}");
         cleanup(&w);
     }
 
