@@ -151,6 +151,8 @@ pub fn codex_text(codex: &str) -> String {
         ("GIT_CONFIG_NOSYSTEM".to_owned(), "1".to_owned()),
         ("GIT_ATTR_NOSYSTEM".to_owned(), "1".to_owned()),
         ("XDG_CONFIG_HOME".to_owned(), CODEX_XDG_DIR.to_owned()),
+        // A backstop: git looks for a repository in the project folder and no higher.
+        ("GIT_CEILING_DIRECTORIES".to_owned(), "/tmp/xn-in".to_owned()),
     ];
     env.extend(crate::compose::runtime::sandbox::git_guard());
     let exports = env.iter().fold(String::new(), |mut out, (k, v)| {
@@ -406,6 +408,7 @@ mod tests {
             "GIT_CONFIG_NOSYSTEM=1",
             "GIT_ATTR_NOSYSTEM=1",
             "XDG_CONFIG_HOME=/etc/xenonet-cell/xdg",
+            "GIT_CEILING_DIRECTORIES=/tmp/xn-in",
             "GIT_CONFIG_COUNT=3",
             "GIT_CONFIG_KEY_0=core.fsmonitor",
             "GIT_CONFIG_KEY_1=core.hooksPath",
