@@ -7,8 +7,8 @@
 
 pub use super::shared::{Changes, Entry, Manifest};
 pub(super) use super::shared::files_of;
-use super::shared::{root_file, Guest, Job, Setup};
-use super::token::RunsToken;
+use super::shared::{Guest, Job, Setup};
+use super::secret::RunSecret;
 use super::{wrapper, CellRunner};
 use xenonet_adapter::delivery::CellSettingsPlan;
 use xenonet_engine::confine::{CellPlan, ConfineError, CELL_HOME, CELL_RUN_PROGRAM};
@@ -20,7 +20,7 @@ pub type ClaudeOutcome = super::shared::Outcome;
 pub struct ClaudeRun<'a> {
     /// Planned with the wrapper as the program and the prompt as stdin.
     pub plan: &'a CellPlan,
-    pub token: &'a RunsToken,
+    pub token: &'a RunSecret,
     /// The domains the run's commands may reach: none unless named.
     pub domains: &'a [String],
 }
@@ -40,6 +40,10 @@ impl Job for ClaudeRun<'_> {
 
     fn stdin(&self) -> Vec<u8> {
         self.token.then_prompt(self.plan.stdin.as_deref().unwrap_or_default())
+    }
+
+    fn redact(&self, text: &str) -> String {
+        self.token.redact(text)
     }
 
     fn folders(&self) -> Vec<String> {
@@ -102,6 +106,8 @@ mod tests {
     struct How {
         panics: bool,
         fails: bool,
+        /// What a failing claude writes to standard error, when it is not the fixed words.
+        stderr: Option<String>,
         /// What `find` says it found in the guest folder.
         found: String,
         /// The guest folder is not what the run was given (a link, or not the
@@ -141,7 +147,7 @@ mod tests {
                 how.spec = d.spec(&e.cell);
                 assert!(!how.panics, "this test's claude panics");
                 if how.fails {
-                    return failed(1, "this test's claude fails");
+                    return failed(1, how.stderr.as_deref().unwrap_or("this test's claude fails"));
                 }
                 let guest = d.folder(&e.cell, GUEST).expect("a folder driver");
                 std::fs::write(guest.join("notes.md"), "new").expect("a new file");
@@ -200,7 +206,7 @@ mod tests {
     }
 
     fn go(w: &World, domains: &[String]) -> Result<ClaudeOutcome, ConfineError> {
-        let token = RunsToken::new(TOKEN.into());
+        let token = RunSecret::new(TOKEN.into());
         let plan = make_plan(w, "claude", "tidy atlas");
         w.runner.run_claude(&ClaudeRun { plan: &plan, token: &token, domains })
     }
@@ -252,7 +258,7 @@ mod tests {
     fn the_token_is_in_no_plan_log_record_error_or_file_copied_in_and_reaches_the_program_only_on_stdin() {
         let w = world("token");
         prepared(&w);
-        let token = RunsToken::new(TOKEN.into());
+        let token = RunSecret::new(TOKEN.into());
         let plan = make_plan(&w, "claude", "tidy atlas");
         let before = w.driver.calls().len();
         let out = w.runner.run_claude(&ClaudeRun { plan: &plan, token: &token, domains: &[] }).expect("runs");
@@ -301,7 +307,7 @@ mod tests {
         let w = world("program");
         prepared(&w);
         let before = w.driver.calls().len();
-        let token = RunsToken::new(TOKEN.into());
+        let token = RunSecret::new(TOKEN.into());
         let plan = make_plan(&w, "fake-agent", "tidy atlas");
         let err = w.runner.run_claude(&ClaudeRun { plan: &plan, token: &token, domains: &[] }).expect_err("refused");
         assert!(matches!(err, ConfineError::ProgramRefused { ref program } if program == "/bin/sh"), "{err}");
@@ -465,6 +471,21 @@ mod tests {
         assert!(go(&w, &[]).expect_err("refused").to_string().contains("xenonet cells prepare"));
         std::fs::write(&record, original).expect("restore");
         go(&w, &[]).expect("runs when it matches");
+        cleanup(&w);
+    }
+
+    #[test]
+    fn the_stderr_the_record_keeps_has_neither_the_token_nor_anything_shaped_like_a_key() {
+        let w = world("stderr");
+        prepared(&w);
+        {
+            let mut how = w.how.lock().expect("lock");
+            how.fails = true;
+            how.stderr = Some(format!("401: bad credential {TOKEN} (also sk-proj-{} and sk-ant-{})", "a1".repeat(12), "b2".repeat(12)));
+        }
+        let out = go(&w, &[]).expect("a failed claude is a result");
+        assert!(out.stderr.contains("401") && out.stderr.contains("[key]"), "{}", out.stderr);
+        assert!(!out.stderr.contains("made-up") && !out.stderr.contains("sk-proj") && !out.stderr.contains("sk-ant"), "{}", out.stderr);
         cleanup(&w);
     }
 
