@@ -685,7 +685,7 @@ fn cells_on(root: &std::path::Path) -> (adytum::testing::FakeDriver, std::sync::
         if line.contains(" sandbox -P :workspace ") {
             return ok("1 bwrap\n2 sh\n");
         }
-        if line.starts_with("env -i") && line.contains("xenonet-cell-run-codex") {
+        if line.starts_with("env -i -C /tmp/xn-smoke") && line.contains("xenonet-cell-run-codex") {
             return ok("{\"type\":\"error\",\"message\":\"unexpected status 401 Unauthorized: Incorrect API key provided\"}\n");
         }
         if line.contains("--version") {

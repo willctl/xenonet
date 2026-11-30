@@ -500,7 +500,7 @@ pub(super) fn fake_codex_answer(line: &str) -> Option<adytum::exec::Output> {
         Some(ok("codex-cli 0.171.0\n"))
     } else if line.contains(" sandbox -P :workspace ") {
         Some(ok("1 bwrap\n2 sh\n3 cat\n"))
-    } else if line.starts_with("env -i") && line.contains(wrapper::CODEX_WRAPPER_PATH) {
+    } else if line.starts_with("env -i -C /tmp/xn-smoke") && line.contains(wrapper::CODEX_WRAPPER_PATH) {
         Some(ok("{\"type\":\"error\",\"message\":\"unexpected status 401 Unauthorized: Incorrect API key provided\"}\n"))
     } else {
         None
@@ -752,7 +752,7 @@ mod tests {
                 ok("2.1.999 (Claude Code)\n")
             } else if line.contains(" sandbox -P :workspace ") {
                 ok("1 bwrap\n")
-            } else if line.starts_with("env -i") && line.contains(wrapper::CODEX_WRAPPER_PATH) {
+            } else if line.starts_with("env -i -C /tmp/xn-smoke") && line.contains(wrapper::CODEX_WRAPPER_PATH) {
                 ok("Error: unknown configuration key `featurez` in /etc/codex/config.toml\n")
             } else {
                 ok("")
