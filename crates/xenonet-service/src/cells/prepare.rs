@@ -425,30 +425,10 @@ impl CellRunner {
                 version.stderr_lossy().trim()
             )));
         }
-        // The environment a run gives Codex, for the two probes.
-        let env = |extra: &[&str]| -> Vec<String> {
-            let mut a = argv(&["env", "-i", "-C", smoke_dir]);
-            a.extend(
-                [
-                    format!("PATH={}", xenonet_engine::confine::CELL_PATH),
-                    format!("HOME={}", wrapper::CODEX_HOME_DIR),
-                    format!("CODEX_HOME={}", wrapper::CODEX_STATE_DIR),
-                    format!("XDG_CONFIG_HOME={}", wrapper::CODEX_XDG_DIR),
-                    "GIT_CONFIG_GLOBAL=/dev/null".to_owned(),
-                ]
-                .into_iter()
-                .chain(extra.iter().map(|e| (*e).to_owned())),
-            );
-            a
-        };
-        let mut sandbox = env(&[]);
-        sandbox.extend(argv(&[wrapper::CODEX_PATH, "sandbox", "-P", ":workspace", "-C", smoke_dir, "--", "sh", "-c", PROC_LISTING]));
+        let sandbox = sandbox_probe(smoke_dir);
         let out = driver.exec(name, &sandbox, as_cell(Duration::from_mins(2))).await.map_err(host)?;
-        if !out.success() {
-            return Err(said("Codex's sandbox does not run in this cell, so no run could be held to it", &out));
-        }
-        proc_only_sandbox(&out.stdout_lossy()).map_err(ConfineError::Host)?;
-        let mut run = env(&[]);
+        check_proc(&out).map_err(ConfineError::Host)?;
+        let mut run = codex_env(smoke_dir);
         run.push(wrapper::CODEX_WRAPPER_PATH.to_owned());
         let opts = ExecOpts { stdin: Some(b"sk-xenonet-prepare-smoke-not-a-real-key\nSay ok.\n".to_vec()), deadline: Some(Duration::from_mins(3)), ..ExecOpts::default() };
         let out = driver.exec(name, &run, opts).await.map_err(host)?;
@@ -462,6 +442,35 @@ impl CellRunner {
         }
         Ok(version_text)
     }
+}
+
+/// `env -i -C <dir>` and the environment a run gives Codex's own process, for
+/// the probes (the wrapper sets the same itself).
+fn codex_env(dir: &str) -> Vec<String> {
+    let mut a = argv(&["env", "-i", "-C", dir]);
+    a.extend([
+        format!("PATH={}", xenonet_engine::confine::CELL_PATH),
+        format!("HOME={}", wrapper::CODEX_HOME_DIR),
+        format!("CODEX_HOME={}", wrapper::CODEX_STATE_DIR),
+        format!("XDG_CONFIG_HOME={}", wrapper::CODEX_XDG_DIR),
+        "GIT_CONFIG_GLOBAL=/dev/null".to_owned(),
+    ]);
+    a
+}
+
+/// A command in Codex's sandbox, in `dir`, that lists its `/proc`.
+pub(super) fn sandbox_probe(dir: &str) -> Vec<String> {
+    let mut a = codex_env(dir);
+    a.extend(argv(&[wrapper::CODEX_PATH, "sandbox", "-P", ":workspace", "-C", dir, "--", "sh", "-c", PROC_LISTING]));
+    a
+}
+
+/// Whether the probe ran and listed the sandbox's own `/proc`, in words if not.
+pub(super) fn check_proc(out: &adytum::exec::Output) -> Result<(), String> {
+    if !out.success() {
+        return Err(format!("Codex's sandbox does not run in this cell, so no run could be held to it: {}", out.stderr_lossy().trim()));
+    }
+    proc_only_sandbox(&out.stdout_lossy())
 }
 
 /// What a command lists of its `/proc`, one `pid name` line each.

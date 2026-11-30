@@ -227,18 +227,26 @@ pub(super) struct Setup {
     pub argv: Vec<String>,
     pub stdin: Option<Vec<u8>>,
     pub root: bool,
+    /// What judges the step's output, for a step that is a check and not a
+    /// write: its words refuse the run.
+    pub check: Option<fn(&Output) -> Result<(), String>>,
 }
 
 impl Setup {
     /// A file written as root, mode 0644, owned by root.
     pub fn root_file(what: &'static str, path: &str, text: &str) -> Setup {
         let (argv, opts) = root_file(path, text);
-        Setup { what, argv, stdin: opts.stdin, root: true }
+        Setup { what, argv, stdin: opts.stdin, root: true, check: None }
     }
 
     /// A program run as root.
     pub fn as_root(what: &'static str, argv: &[&str]) -> Setup {
-        Setup { what, argv: argv.iter().map(|a| (*a).to_owned()).collect(), stdin: None, root: true }
+        Setup { what, argv: argv.iter().map(|a| (*a).to_owned()).collect(), stdin: None, root: true, check: None }
+    }
+
+    /// A program run as the cell's user whose output `check` judges.
+    pub fn checked(what: &'static str, argv: Vec<String>, check: fn(&Output) -> Result<(), String>) -> Setup {
+        Setup { what, argv, stdin: None, root: false, check: Some(check) }
     }
 }
 
@@ -354,7 +362,10 @@ impl CellRunner {
         for step in job.setup(&Guest { folder: &guest, git_is_folder })? {
             let opts = ExecOpts { stdin: step.stdin, deadline: Some(Duration::from_mins(1)), root: step.root, ..ExecOpts::default() };
             let out = driver.exec(name, &step.argv, opts).await.map_err(host)?;
-            exec_ok(step.what, out)?;
+            match step.check {
+                Some(check) => check(&out).map_err(ConfineError::Host)?,
+                None => exec_ok(step.what, out)?,
+            }
         }
 
         // The driver runs it as the cell's user. `env -i` empties whatever
