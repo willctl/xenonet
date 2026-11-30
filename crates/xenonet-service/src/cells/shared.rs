@@ -201,6 +201,9 @@ pub(super) trait Job: Sync {
     /// The sign-in, then the prompt, as the wrapper reads them. Used only in
     /// the exec call.
     fn stdin(&self) -> Vec<u8>;
+    /// Text the run wrote that is kept, with the sign-in and anything shaped
+    /// like a key taken out.
+    fn redact(&self, text: &str) -> String;
     /// Folders the cell's user makes before anything is copied in.
     fn folders(&self) -> Vec<String>;
     /// What is done as root once the project is in the cell, from the folder
@@ -386,7 +389,7 @@ impl CellRunner {
         driver.copy_out(name, &guest, &dest).await.map_err(host)?;
         check_plain(&dest)?;
         let changes = manifest.changes(&dest).map_err(|e| ConfineError::Host(format!("the result could not be compared with what was staged: {e}")))?;
-        let stderr: String = out.stderr_lossy().chars().rev().take(2000).collect::<Vec<_>>().into_iter().rev().map(|c| if c.is_control() && c != '\n' { ' ' } else { c }).collect();
+        let stderr: String = job.redact(&out.stderr_lossy()).chars().rev().take(2000).collect::<Vec<_>>().into_iter().rev().map(|c| if c.is_control() && c != '\n' { ' ' } else { c }).collect();
         Ok(Outcome { cell: name.to_string(), status: out.status, timed_out: out.timed_out, stdout: out.stdout, stderr, result: dest, manifest, changes, removed: false })
     }
 }

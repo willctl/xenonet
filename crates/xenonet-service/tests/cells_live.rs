@@ -184,7 +184,7 @@ mod claude_live {
     use std::time::{Duration, Instant};
     use xenonet_engine::confine::{plan, wall_for_identity, CellRequest};
     use xenonet_service::cells::claude::ClaudeRun;
-    use xenonet_service::cells::token::RunsToken;
+    use xenonet_service::cells::secret::RunSecret;
     use xenonet_service::cells::CellRunner;
 
     static TOKEN: OnceLock<String> = OnceLock::new();
@@ -564,7 +564,7 @@ p uname "$(uname -sr)"; p user "$(id -un)"
         .unwrap_or_else(|e| panic!("the plan was refused: {e}"));
         *spy.armed.lock().unwrap() = true;
         let started = Instant::now();
-        let ran = runner.run_claude(&ClaudeRun { plan: &planned, token: &RunsToken::new(token.clone()), domains: &[] });
+        let ran = runner.run_claude(&ClaudeRun { plan: &planned, token: &RunSecret::new(token.clone()), domains: &[] });
         let took = started.elapsed().as_secs_f64();
         stop.store(true, std::sync::atomic::Ordering::SeqCst);
         let _ = watcher.join();

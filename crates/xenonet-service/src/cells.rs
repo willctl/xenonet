@@ -33,7 +33,7 @@ pub mod nofollow;
 pub mod prepare;
 #[cfg(unix)]
 pub mod review;
-pub mod token;
+pub mod secret;
 pub mod wrapper;
 
 use adytum::{CellId, CellName, CellSpec, Cells, Drivers, ExecOpts, Kind, LimaOptions, Resources};

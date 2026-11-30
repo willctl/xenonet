@@ -11,7 +11,7 @@
 //! resumed, copied, woken or messaged (`sandbox::refuse_cell`).
 
 use crate::cells::claude::{ClaudeOutcome, ClaudeRun};
-use crate::cells::token::RunsToken;
+use crate::cells::secret::RunSecret;
 use crate::cells::CellRunner;
 use crate::compose::runtime::starts::Answer;
 use crate::compose::runtime::Runtime;
@@ -95,7 +95,7 @@ pub fn start(w: &Runtime, by: &Value, cwd: &str, prompt: &str, app: &str, answer
     if let Some(why) = prepared.stale() {
         return Err(why);
     }
-    let token = crate::compose::runtime::starts::run_token(w).map(RunsToken::new).filter(RunsToken::is_one_line).ok_or_else(|| ConfineError::NoSignIn.to_string())?;
+    let token = crate::compose::runtime::starts::run_token(w).map(RunSecret::new).filter(RunSecret::is_one_line).ok_or_else(|| ConfineError::NoSignIn.to_string())?;
     let protected = [adytum::home().unwrap_or_default(), PathBuf::from(&w.setup.state_dir)];
     let planned = plan(
         &*runner,
