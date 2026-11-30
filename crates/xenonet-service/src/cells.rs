@@ -34,7 +34,7 @@ pub mod prepare;
 #[cfg(unix)]
 pub mod review;
 pub mod secret;
-mod shared;
+pub(crate) mod shared;
 pub mod wrapper;
 
 use adytum::{CellId, CellName, CellSpec, Cells, Drivers, ExecOpts, Kind, LimaOptions, Resources};

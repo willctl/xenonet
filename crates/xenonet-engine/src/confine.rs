@@ -107,8 +107,8 @@ pub enum ConfineError {
     /// The wrapper, planned for the plain way of running a program, which puts
     /// no sign-in on its standard input.
     WrapperRefused,
-    /// A run in a cell that was given no sign-in.
-    NoSignIn,
+    /// A run in a cell that was given no sign-in: the app that has none.
+    NoSignIn { app: String },
     /// The host failed to run it in the cell.
     Host(String),
 }
@@ -138,7 +138,10 @@ impl fmt::Display for ConfineError {
             }
             Self::ProgramRefused { program } => write!(f, "A start in a cell runs the prepared cell's own wrapper and nothing else, so {program} was not run."),
             Self::WrapperRefused => f.write_str("The cell's wrapper reads the sign-in from the first line of its standard input, and this way of running a program puts none there, so it was not run. Start Claude Code in a cell with `xenonet start --confine cell`."),
-            Self::NoSignIn => f.write_str(
+            Self::NoSignIn { app } if app == "codex" => f.write_str(
+                "A start of Codex in a cell signs in with the OpenAI API key XenoNet's Codex runs use, and there is none. Make a key at platform.openai.com (with a spend limit: a run bills the key), run `xenonet runs sign-in --app codex` in your own terminal and paste it, then start again.",
+            ),
+            Self::NoSignIn { .. } => f.write_str(
                 "A start in a cell signs in with the token XenoNet's runs use, and there is none. Run `xenonet runs sign-in` (`claude setup-token` makes one), then start again.",
             ),
             Self::Host(m) => write!(f, "The cell could not run the start: {m}"),
@@ -622,6 +625,29 @@ mod tests {
         // A program that is not an absolute path in the image is no build either.
         let fake = Fake::with(&[("fake-agent", "agent")]);
         assert!(matches!(plan(&fake, &request(&c, "git:x", work())), Err(ConfineError::NoLinuxBuild { .. })));
+    }
+
+    #[test]
+    fn each_app_is_planned_with_its_own_wrapper_and_never_a_path_of_the_hosts() {
+        let c = cell_for("git:x");
+        let fake = Fake::with(&[("claude", CELL_RUN_PROGRAM), ("codex", CELL_RUN_PROGRAM_CODEX)]);
+        for (app, wrapper) in [("claude", CELL_RUN_PROGRAM), ("codex", CELL_RUN_PROGRAM_CODEX)] {
+            let planned = plan(&fake, &CellRequest { app, ..request(&c, "git:x", work()) }).expect("a plan");
+            assert_eq!(planned.program, wrapper, "{app}");
+            assert!(!planned.program.contains("/Users/") && planned.program.starts_with("/usr/local/libexec/"), "{}", planned.program);
+        }
+        assert_ne!(CELL_RUN_PROGRAM, CELL_RUN_PROGRAM_CODEX, "the Claude wrapper is never Codex's");
+        // An app the image doesn't hold has no wrapper to be planned with.
+        let only_claude = Fake::with(&[("claude", CELL_RUN_PROGRAM)]);
+        assert!(matches!(plan(&only_claude, &CellRequest { app: "codex", ..request(&c, "git:x", work()) }), Err(ConfineError::NoLinuxBuild { ref app }) if app == "codex"));
+    }
+
+    #[test]
+    fn a_start_with_no_sign_in_names_the_command_that_gives_that_apps_one() {
+        let claude = ConfineError::NoSignIn { app: "claude".into() }.to_string();
+        assert!(claude.contains("xenonet runs sign-in") && claude.contains("claude setup-token") && !claude.contains("--app codex"), "{claude}");
+        let codex = ConfineError::NoSignIn { app: "codex".into() }.to_string();
+        assert!(codex.contains("xenonet runs sign-in --app codex") && codex.contains("platform.openai.com") && codex.contains("bills"), "{codex}");
     }
 
     #[test]

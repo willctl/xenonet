@@ -1,5 +1,5 @@
 //! A start in a cell: the person's own `confine: cell` start of Claude Code
-//! on this machine (docs/design/confinement.md, "A run in a cell").
+//! or Codex on this machine (docs/design/confinement.md, "A run in a cell").
 //!
 //! The run is one turn in a clone of the prepared cell. What it keeps here
 //! is a record of its own, not a session Claude Code wrote: under XenoNet's
@@ -10,8 +10,10 @@
 //! store marks the run "confined: cell" before it begins, so it is never
 //! resumed, copied, woken or messaged (`sandbox::refuse_cell`).
 
-use crate::cells::claude::{ClaudeOutcome, ClaudeRun};
+use crate::cells::claude::ClaudeRun;
+use crate::cells::codex::CodexRun;
 use crate::cells::secret::RunSecret;
+use crate::cells::shared::Outcome;
 use crate::cells::CellRunner;
 use crate::compose::runtime::starts::Answer;
 use crate::compose::runtime::Runtime;
@@ -36,10 +38,25 @@ pub const NOT_HERE: &str =
     "a start in a cell is for your own console's starts on this machine: an intent's run, a delegated start and one asked for from another machine don't run in a cell";
 
 /// What the person is told when a run begins. The cell itself reaches the
-/// public internet (Claude Code needs its API); only what Claude Code runs
-/// in its own sandbox is held to the run's domains, and the cell can't reach
-/// this machine or private addresses.
+/// public internet (the app needs its API); only what the app runs in its
+/// own sandbox is held to the run's domains, and the cell can't reach this
+/// machine or private addresses.
 const WORDS: &str = "It runs once, in a sealed cell that can reach the internet but not this machine or private addresses. Claude Code's own sandbox is inside it: the commands it runs there reach no network beyond the domains you allowed (none). What it changes comes back for you to look at; nothing reaches your folder until you apply it.";
+
+/// The same for Codex, whose sandbox is different: its commands have no
+/// network at all (it takes no list of domains), they can read the whole cell
+/// and not only your folder (the cell holds nothing of yours), and the run
+/// signs in with an OpenAI API key, which bills.
+const CODEX_WORDS: &str = "It runs once, in a sealed cell that can reach the internet but not this machine or private addresses. Codex's own sandbox is inside it: the commands it runs there have no network, and can read the whole cell, which holds nothing of yours, but write only in your folder's copy. It signs in with your OpenAI API key, and a run bills it. What it changes comes back for you to look at; nothing reaches your folder until you apply it.";
+
+/// What the person is told when a run of `app` begins.
+fn words(app: &str) -> &'static str {
+    if app == "codex" {
+        CODEX_WORDS
+    } else {
+        WORDS
+    }
+}
 
 /// Where the records are.
 pub fn dir(w: &Runtime) -> PathBuf {
@@ -78,8 +95,8 @@ pub fn status(w: &Runtime) -> Result<Value, String> {
 /// Starts the run in a cell and returns at once, with the run's id; the end
 /// is told through `answer` as any start's is.
 pub fn start(w: &Runtime, by: &Value, cwd: &str, prompt: &str, app: &str, answer: Answer) -> Result<Value, String> {
-    if app != "claude" {
-        return Err(format!("only Claude Code runs in a cell yet, and {app} was asked for"));
+    if !matches!(app, "claude" | "codex") {
+        return Err(format!("only Claude Code and Codex run in a cell yet, and {app} was asked for"));
     }
     let runner = runner(w)?;
     sweep(w);
@@ -95,7 +112,9 @@ pub fn start(w: &Runtime, by: &Value, cwd: &str, prompt: &str, app: &str, answer
     if let Some(why) = prepared.stale(app) {
         return Err(why);
     }
-    let token = crate::compose::runtime::starts::run_token(w).map(RunSecret::new).filter(RunSecret::is_one_line).ok_or_else(|| ConfineError::NoSignIn.to_string())?;
+    // The app's own sign-in: Claude Code's runs token, or Codex's API key.
+    let given = if app == "codex" { crate::compose::runtime::starts::codex_run_key(w) } else { crate::compose::runtime::starts::run_token(w) };
+    let token = given.map(RunSecret::new).filter(RunSecret::is_one_line).ok_or_else(|| ConfineError::NoSignIn { app: app.to_owned() }.to_string())?;
     let protected = [adytum::home().unwrap_or_default(), PathBuf::from(&w.setup.state_dir)];
     let planned = plan(
         &*runner,
@@ -120,7 +139,7 @@ pub fn start(w: &Runtime, by: &Value, cwd: &str, prompt: &str, app: &str, answer
     // No mark, no record, no run.
     // Marked by the id it has on the map too, so it is refused under either.
     crate::compose::runtime::sandbox::mark_cell(w, &id)?;
-    crate::compose::runtime::sandbox::mark_cell(w, &format!("claude:{id}"))?;
+    crate::compose::runtime::sandbox::mark_cell(w, &format!("{app}:{id}"))?;
     let folder = xenonet_os::paths::tilde(cwd, &w.setup.home);
     let now = now_ms();
     // The folder as the plan resolved it, with its device and inode, so what the
@@ -131,13 +150,17 @@ pub fn start(w: &Runtime, by: &Value, cwd: &str, prompt: &str, app: &str, answer
     });
     let file = dir(w).join(&id);
     save(&file, "record.json", &record).map_err(|e| format!("the run's record couldn't be kept ({e}), and a cell run that can't be recorded isn't started"))?;
-    let (run_id, run_folder) = (id.clone(), folder.clone());
+    let (run_id, run_folder, run_app) = (id.clone(), folder.clone(), app.to_owned());
     nudge(w);
     std::thread::spawn(move || {
-        let ran = runner.run_claude(&ClaudeRun { plan: &planned, token: &token, domains: &[] });
-        end(&world, &file, record, &run_id, &run_folder, ran, &answer);
+        let ran = if run_app == "codex" {
+            runner.run_codex(&CodexRun { plan: &planned, key: &token })
+        } else {
+            runner.run_claude(&ClaudeRun { plan: &planned, token: &token, domains: &[] })
+        };
+        end(&world, &file, record, &run_id, &run_folder, &run_app, ran, &answer);
     });
-    Ok(json!({ "session": id, "agent": null, "pid": null, "folder": folder, "app": app, "cell": true, "sandbox": { "domains": [], "words": WORDS } }))
+    Ok(json!({ "session": id, "agent": null, "pid": null, "folder": folder, "app": app, "cell": true, "sandbox": { "domains": [], "words": words(app) } }))
 }
 
 /// Runs older than this are removed, record and result.
@@ -266,25 +289,35 @@ fn save(dir: &Path, name: &str, value: &Value) -> std::io::Result<()> {
     crate::compose::runtime::sandbox::write_private(&part, &text).and_then(|()| std::fs::rename(&part, dir.join(name)))
 }
 
-/// The end of a run: its record and files kept, then told.
-fn end(w: &Runtime, dir: &Path, mut record: Value, id: &str, folder: &str, ran: Result<ClaudeOutcome, ConfineError>, answer: &Answer) {
+/// The end of a run of `app`: its record and files kept, then told.
+#[expect(clippy::too_many_arguments, reason = "the end's parts")]
+fn end(w: &Runtime, dir: &Path, mut record: Value, id: &str, folder: &str, app: &str, ran: Result<Outcome, ConfineError>, answer: &Answer) {
     let minutes = ((now_ms() - record["at"].as_f64().unwrap_or(0.0)) / 60e3).round();
-    let mut body = json!({ "session": id, "minutes": minutes, "app": "claude", "live": false, "cell": true, "folder": folder });
+    let mut body = json!({ "session": id, "minutes": minutes, "app": app, "live": false, "cell": true, "folder": folder });
     record["ended"] = json!(now_ms());
     match ran {
         Ok(out) => {
             let (text, capped) = capped(&out.stdout);
-            let finish = starts::finish("claude", &text);
-            let signed_out = starts::signed_out("claude", &text);
-            let named = starts::session_of("claude", &text);
+            let finish = starts::finish(app, &text);
+            let signed_out = starts::cell_signed_out(app, &text);
+            let named = starts::session_of(app, &text);
             // The session Claude Code named in the cell is marked too, so
             // it is not taken up by its own id either. The mark is made here,
             // at the end, because the id is the guest's to name: a run that
             // can't be marked says so in its outcome.
             let known: Vec<String> =
                 w.map.sessions().ok().and_then(|v| v.as_array().cloned()).unwrap_or_default().iter().filter_map(|s| s["id"].as_str().map(str::to_owned)).collect();
-            let marked = mark_named(named.as_deref(), |sid| known.iter().any(|k| k == sid), |sid| crate::compose::runtime::sandbox::mark_cell(w, sid));
-            let mut said = crate::compose::runtime::starts::end_body(w, "claude", Some(&id.to_string()), finish.as_ref(), out.stderr.trim(), false, signed_out, minutes, false);
+            let marked = mark_named(named.as_deref(), app, |sid| known.iter().any(|k| k == sid), |sid| crate::compose::runtime::sandbox::mark_cell(w, sid));
+            // Claude Code's sign-in is told to the person as a need (a sign-in
+            // to give); Codex's key is its own, so its refusal is said here.
+            let mut said =
+                crate::compose::runtime::starts::end_body(w, app, Some(&id.to_string()), finish.as_ref(), out.stderr.trim(), false, signed_out && app != "codex", minutes, false);
+            if signed_out && app == "codex" {
+                said["outcome"] = json!("failed");
+                said["reason"] = json!(
+                    "OpenAI refused the API key Codex runs in a cell sign in with, or there was none: make a key at platform.openai.com and run xenonet runs sign-in --app codex"
+                );
+            }
             match &marked {
                 Err(why) => {
                     w.log("warn", "start.cell", why);
@@ -297,8 +330,11 @@ fn end(w: &Runtime, dir: &Path, mut record: Value, id: &str, folder: &str, ran: 
             }
             if marked.is_ok() && finish.is_none() && !signed_out && (out.timed_out || out.status != Some(0)) {
                 said["outcome"] = json!("failed");
-                said["reason"] =
-                    json!(if out.timed_out { "it ran half an hour, the most a turn runs".to_string() } else { format!("Claude Code exited with {:?} in the cell", out.status) });
+                said["reason"] = json!(if out.timed_out {
+                    "it ran half an hour, the most a turn runs".to_string()
+                } else {
+                    format!("{} exited with {:?} in the cell", if app == "codex" { "Codex" } else { "Claude Code" }, out.status)
+                });
             }
             let _ = save(dir, "manifest.json", &json!(out.manifest));
             let _ = crate::compose::runtime::sandbox::write_private(&dir.join("output.jsonl"), &text);
@@ -343,17 +379,17 @@ fn is_uuid(text: &str) -> bool {
     parts.len() == 5 && parts.iter().zip([8, 4, 4, 4, 12]).all(|(p, n)| p.len() == n && p.chars().all(|c| c.is_ascii_hexdigit()))
 }
 
-/// Marks the session Claude Code named in the cell, when it is one that
-/// can be marked: a Claude Code session id (`claude:` and a UUID) that no
-/// session of this machine has already, since a name the guest made up must
-/// not block a real session here. `Ok(None)` is marked or none was named,
-/// `Ok(Some(why))` is a name left unmarked and why, and an error is a
-/// mark the store would not keep, in words that say the session must not be
+/// Marks the session the app named in the cell, when it is one that can be
+/// marked: the app's own session id (`<app>:` and a UUID) that no session
+/// of this machine has already, since a name the guest made up must not
+/// block a real session here. `Ok(None)` is marked or none was named,
+/// `Ok(Some(why))` is a name left unmarked and why, and an error is a mark
+/// the store would not keep, in words that say the session must not be
 /// resumed.
-fn mark_named(named: Option<&str>, known: impl Fn(&str) -> bool, mark: impl FnOnce(&str) -> Result<(), String>) -> Result<Option<String>, String> {
+fn mark_named(named: Option<&str>, app: &str, known: impl Fn(&str) -> bool, mark: impl FnOnce(&str) -> Result<(), String>) -> Result<Option<String>, String> {
     let Some(named) = named else { return Ok(None) };
-    if !named.strip_prefix("claude:").is_some_and(is_uuid) {
-        return Ok(Some("the cell named a session id that isn't a Claude Code session id, so it isn't one XenoNet could resume, and it was not marked".into()));
+    if !named.strip_prefix(&format!("{app}:")).is_some_and(is_uuid) {
+        return Ok(Some(format!("the cell named a session id that isn't a session id of {app}, so it isn't one XenoNet could resume, and it was not marked")));
     }
     if known(named) {
         return Ok(Some("the cell named the id of a session this machine already has, so that session was left as it is, and it was not marked".into()));
@@ -384,6 +420,18 @@ mod tests {
     }
 
     #[test]
+    fn codexs_words_say_what_is_different_about_its_sandbox_and_its_key() {
+        let said = words("codex");
+        assert!(
+            said.contains("no network") && said.contains("whole cell") && said.contains("holds nothing of yours") && said.contains("OpenAI API key") && said.contains("bills"),
+            "{said}"
+        );
+        assert!(!said.contains("domains you allowed"), "Codex takes no list of domains: {said}");
+        assert_eq!((words("claude"), words("other")), (WORDS, WORDS));
+        assert_ne!(CODEX_WORDS, WORDS);
+    }
+
+    #[test]
     fn the_session_the_cell_names_is_marked_only_when_it_is_a_uuid_this_machine_does_not_have_and_a_failed_mark_says_so() {
         let id = "claude:0190d3e0-0000-7000-8000-00000000c0de";
         let marks = std::cell::RefCell::new(Vec::new());
@@ -391,11 +439,11 @@ mod tests {
             marks.borrow_mut().push(s.to_owned());
             Ok(())
         };
-        assert_eq!(mark_named(Some(id), |_| false, mark), Ok(None));
+        assert_eq!(mark_named(Some(id), "claude", |_| false, mark), Ok(None));
         assert_eq!(*marks.borrow(), [id]);
         marks.borrow_mut().clear();
         // None named: nothing to mark. A forged or odd id is not marked, and a real session's is left alone.
-        assert_eq!(mark_named(None, |_| false, mark), Ok(None));
+        assert_eq!(mark_named(None, "claude", |_| false, mark), Ok(None));
         for odd in [
             "claude:not-a-uuid",
             "claude:../../etc",
@@ -403,15 +451,36 @@ mod tests {
             "0190d3e0-0000-7000-8000-00000000c0de",
             "claude:0190d3e0-0000-7000-8000-00000000c0dg",
         ] {
-            let said = mark_named(Some(odd), |_| false, mark).expect("not an error").expect("and not marked");
+            let said = mark_named(Some(odd), "claude", |_| false, mark).expect("not an error").expect("and not marked");
             assert!(said.contains("not marked") || said.contains("was not marked"), "{odd}: {said}");
         }
-        let said = mark_named(Some(id), |s| s == id, mark).expect("not an error").expect("left alone");
+        let said = mark_named(Some(id), "claude", |s| s == id, mark).expect("not an error").expect("left alone");
         assert!(said.contains("already has"), "{said}");
         assert!(marks.borrow().is_empty(), "no mark was made: {:?}", marks.borrow());
         // A mark the store won't keep is an error that says the session is not to be resumed.
-        let why = mark_named(Some(id), |_| false, |_| Err("disk full".into())).expect_err("an error");
+        let why = mark_named(Some(id), "claude", |_| false, |_| Err("disk full".into())).expect_err("an error");
         assert!(why.contains("isn't marked") && why.contains("must not be resumed") && why.contains("disk full"), "{why}");
+    }
+
+    #[test]
+    fn the_thread_codex_names_is_marked_under_its_own_prefix_and_never_under_claudes() {
+        let thread = "codex:019a0000-aaaa-bbbb-cccc-000000000001";
+        let marks = std::cell::RefCell::new(Vec::new());
+        let mark = |s: &str| {
+            marks.borrow_mut().push(s.to_owned());
+            Ok(())
+        };
+        assert_eq!(mark_named(Some(thread), "codex", |_| false, mark), Ok(None));
+        assert_eq!(*marks.borrow(), [thread]);
+        marks.borrow_mut().clear();
+        // A Claude Code id from a Codex run, or the reverse, is a name the cell made up.
+        for (named, app) in [("claude:0190d3e0-0000-7000-8000-00000000c0de", "codex"), (thread, "claude"), ("codex:../../etc", "codex")] {
+            let said = mark_named(Some(named), app, |_| false, mark).expect("not an error").expect("not marked");
+            assert!(said.contains("was not marked"), "{named}: {said}");
+        }
+        // A thread this machine already has is left alone.
+        assert!(mark_named(Some(thread), "codex", |s| s == thread, mark).expect("not an error").is_some_and(|w| w.contains("already has")));
+        assert!(marks.borrow().is_empty());
     }
 
     #[test]
