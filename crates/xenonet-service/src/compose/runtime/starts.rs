@@ -894,7 +894,7 @@ pub fn codex_run_key(w: &Runtime) -> Option<String> {
     if let Some(k) = w.starts.codex_key_override() {
         return Some(k).filter(|k| !k.is_empty());
     }
-    secrets(w).get(starts::CODEX_SIGN_IN_TARGET).ok().flatten().filter(|k| !k.is_empty())
+    starts::sign_in_target("codex").and_then(|target| secrets(w).get(target).ok().flatten()).filter(|k| !k.is_empty())
 }
 
 /// XenoNet's sign-in for a run, when you gave it one. On unix, for an app
@@ -1714,7 +1714,9 @@ mod tests {
     #[test]
     fn each_apps_sign_in_is_kept_forgotten_and_answered_on_its_own_target_and_never_shows_the_secret() {
         use crate::compose::runtime::wakes::Secrets;
-        assert!(xenonet_actors::secret_store::is_target(starts::CODEX_SIGN_IN_TARGET), "{}", starts::CODEX_SIGN_IN_TARGET);
+        xenonet_platforms::install();
+        let codex_target = starts::sign_in_target("codex").expect("Codex's target");
+        assert!(xenonet_actors::secret_store::is_target(codex_target), "{codex_target}");
         let s = Secrets::new(true);
         let (token, key) = (format!("sk-ant-oat01-{}", "a".repeat(80)), format!("sk-proj-{}", "k".repeat(60)));
         let said = std::cell::RefCell::new(Vec::new());
@@ -1727,21 +1729,21 @@ mod tests {
         let v = super::sign_in_on(&s, "codex", "sign-in", &key, &log).expect("kept");
         assert_eq!((v["signedIn"].clone(), v["app"].clone()), (json!(true), json!("codex")));
         assert!(!v.to_string().contains(&key) && !said.borrow().join(" ").contains(&key), "the answer and the log never carry the key");
-        assert_eq!((s.get(starts::SIGN_IN_TARGET).ok().flatten(), s.get(starts::CODEX_SIGN_IN_TARGET).ok().flatten()), (Some(token.clone()), Some(key.clone())));
+        assert_eq!((s.get(starts::SIGN_IN_TARGET).ok().flatten(), s.get(codex_target).ok().flatten()), (Some(token.clone()), Some(key.clone())));
         // Forgetting one leaves the other.
         let v = super::sign_in_on(&s, "codex", "forget", "", &log).expect("forgotten");
         assert_eq!(v["signedIn"], json!(false));
         assert_eq!(s.get(starts::SIGN_IN_TARGET).ok().flatten(), Some(token.clone()), "Claude Code's stays");
         super::sign_in_on(&s, "codex", "sign-in", &key, &log).expect("kept");
         super::sign_in_on(&s, "claude", "forget", "", &log).expect("forgotten");
-        assert_eq!((s.has(starts::SIGN_IN_TARGET).ok(), s.has(starts::CODEX_SIGN_IN_TARGET).ok()), (Some(false), Some(true)), "Codex's stays");
+        assert_eq!((s.has(starts::SIGN_IN_TARGET).ok(), s.has(codex_target).ok()), (Some(false), Some(true)), "Codex's stays");
         // What is not a key, a Claude Code token for Codex, another app, and another action are refused, and nothing is kept.
         for (app, pasted) in [("codex", "not a key"), ("codex", token.as_str()), ("claude", key.as_str())] {
-            let before = (s.get(starts::SIGN_IN_TARGET).ok().flatten(), s.get(starts::CODEX_SIGN_IN_TARGET).ok().flatten());
+            let before = (s.get(starts::SIGN_IN_TARGET).ok().flatten(), s.get(codex_target).ok().flatten());
             let (status, why) = super::sign_in_on(&s, app, "sign-in", pasted, &log).expect_err("refused");
             assert_eq!(status, 400, "{app}: {why}");
             assert!(!why.contains(pasted) || pasted == "not a key", "{why}");
-            assert_eq!(before, (s.get(starts::SIGN_IN_TARGET).ok().flatten(), s.get(starts::CODEX_SIGN_IN_TARGET).ok().flatten()));
+            assert_eq!(before, (s.get(starts::SIGN_IN_TARGET).ok().flatten(), s.get(codex_target).ok().flatten()));
         }
         assert_eq!(super::sign_in_on(&s, "grok", "status", "", &log).expect_err("no such app").0, 400);
         assert_eq!(super::sign_in_on(&s, "codex", "show", "", &log).expect_err("no such action").0, 400);

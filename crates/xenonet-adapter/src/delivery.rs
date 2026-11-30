@@ -112,6 +112,14 @@ pub struct CellWays {
     /// Whether a run's output says the key or token it was given is missing
     /// or was refused.
     pub signed_out: fn(&str) -> bool,
+    /// Where the credential store keeps the key or token XenoNet's runs of
+    /// the app in a cell sign in with. The store takes names without quotes
+    /// or backslashes.
+    pub sign_in_target: &'static str,
+    /// What a person is told to do when a start has none, finishing "A start
+    /// of the app in a cell signs in with the sign-in XenoNet's runs of it
+    /// use, and there is none."
+    pub sign_in_how: &'static str,
 }
 
 /// A value written as TOML, for the settings of an app that reads TOML:
@@ -120,6 +128,7 @@ pub struct CellWays {
 /// as its heading alone. Null is left out. Only what a settings file holds:
 /// strings, numbers, booleans, arrays of those and tables.
 pub fn toml_text(v: &Value) -> String {
+    use std::fmt::Write as _;
     fn key(k: &str) -> String {
         if !k.is_empty() && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
             k.to_owned()
@@ -138,10 +147,10 @@ pub fn toml_text(v: &Value) -> String {
             if !out.is_empty() {
                 out.push('\n');
             }
-            out.push_str(&format!("[{}]\n", path.join(".")));
+            let _ = writeln!(out, "[{}]", path.join("."));
         }
         for (k, v) in map.iter().filter(|(_, v)| !v.is_object() && !v.is_null()) {
-            out.push_str(&format!("{} = {}\n", key(k), scalar(v)));
+            let _ = writeln!(out, "{} = {}", key(k), scalar(v));
         }
         for (k, v) in map.iter().filter(|(_, v)| v.is_object()) {
             let mut inner = path.to_vec();

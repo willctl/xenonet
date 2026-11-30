@@ -213,7 +213,10 @@ impl Platform for Adapter {
                 turn: sandbox_turn,
                 reads_whole_disk: true,
                 temp_var: None,
-                cell: Some(delivery::CellWays { settings: sandbox::cell_settings, toml: true, requirements: Some(sandbox::cell_requirements), signed_out: sandbox::signed_out }),
+                cell: Some(delivery::CellWays { settings: sandbox::cell_settings, toml: true, requirements: Some(sandbox::cell_requirements), signed_out: sandbox::signed_out,
+                    sign_in_target: "XenoNet/Codex runs",
+                    sign_in_how: "Make an OpenAI API key at platform.openai.com (with a spend limit: a run bills it), run `xenonet runs sign-in --app codex` in your own terminal and paste it, then start again.",
+                }),
             }),
             ..Ways::default()
         })

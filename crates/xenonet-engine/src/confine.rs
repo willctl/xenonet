@@ -107,8 +107,9 @@ pub enum ConfineError {
     /// The wrapper, planned for the plain way of running a program, which puts
     /// no sign-in on its standard input.
     WrapperRefused,
-    /// A run in a cell that was given no sign-in: the app that has none.
-    NoSignIn { app: String },
+    /// A run in a cell that was given no sign-in: the app that has none, and
+    /// what the person does about it (the app's adapter says).
+    NoSignIn { app: String, how: String },
     /// The host failed to run it in the cell.
     Host(String),
 }
@@ -138,12 +139,7 @@ impl fmt::Display for ConfineError {
             }
             Self::ProgramRefused { program } => write!(f, "A start in a cell runs the prepared cell's own wrapper and nothing else, so {program} was not run."),
             Self::WrapperRefused => f.write_str("The cell's wrapper reads the sign-in from the first line of its standard input, and this way of running a program puts none there, so it was not run. Start Claude Code in a cell with `xenonet start --confine cell`."),
-            Self::NoSignIn { app } if app == "codex" => f.write_str(
-                "A start of Codex in a cell signs in with the OpenAI API key XenoNet's Codex runs use, and there is none. Make a key at platform.openai.com (with a spend limit: a run bills the key), run `xenonet runs sign-in --app codex` in your own terminal and paste it, then start again.",
-            ),
-            Self::NoSignIn { .. } => f.write_str(
-                "A start in a cell signs in with the token XenoNet's runs use, and there is none. Run `xenonet runs sign-in` (`claude setup-token` makes one), then start again.",
-            ),
+            Self::NoSignIn { app, how } => write!(f, "A start of {app} in a cell signs in with the sign-in XenoNet's runs of it use, and there is none. {how}"),
             Self::Host(m) => write!(f, "The cell could not run the start: {m}"),
         }
     }
@@ -643,11 +639,9 @@ mod tests {
     }
 
     #[test]
-    fn a_start_with_no_sign_in_names_the_command_that_gives_that_apps_one() {
-        let claude = ConfineError::NoSignIn { app: "claude".into() }.to_string();
-        assert!(claude.contains("xenonet runs sign-in") && claude.contains("claude setup-token") && !claude.contains("--app codex"), "{claude}");
-        let codex = ConfineError::NoSignIn { app: "codex".into() }.to_string();
-        assert!(codex.contains("xenonet runs sign-in --app codex") && codex.contains("platform.openai.com") && codex.contains("bills"), "{codex}");
+    fn a_start_with_no_sign_in_says_which_app_and_what_to_do_in_the_words_it_was_given() {
+        let said = ConfineError::NoSignIn { app: "fake-agent".into(), how: "Run `fake sign-in`, then start again.".into() }.to_string();
+        assert!(said.contains("fake-agent") && said.contains("there is none") && said.ends_with("Run `fake sign-in`, then start again."), "{said}");
     }
 
     #[test]

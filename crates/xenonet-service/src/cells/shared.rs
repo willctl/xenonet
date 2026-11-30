@@ -257,7 +257,7 @@ impl CellRunner {
             return Err(ConfineError::ProgramRefused { program: plan.program.clone() });
         }
         if !job.signed_in() {
-            return Err(ConfineError::NoSignIn { app: plan.app.clone() });
+            return Err(super::secret::no_sign_in(&plan.app));
         }
         check_project_unchanged(plan)?;
         let (prepared, lock) = self.prepared_for_run(&plan.wall, &plan.app)?;

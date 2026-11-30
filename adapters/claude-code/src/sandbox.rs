@@ -31,7 +31,14 @@ pub fn ways() -> SandboxWays {
         turn,
         reads_whole_disk: false,
         temp_var: Some("CLAUDE_CODE_TMPDIR"),
-        cell: Some(CellWays { settings: cell_settings, toml: false, requirements: None, signed_out: crate::signed_out }),
+        cell: Some(CellWays {
+            settings: cell_settings,
+            toml: false,
+            requirements: None,
+            signed_out: crate::signed_out,
+            sign_in_target: "XenoNet/Claude Code runs",
+            sign_in_how: "Run `xenonet runs sign-in` (`claude setup-token` makes one), then start again.",
+        }),
     }
 }
 

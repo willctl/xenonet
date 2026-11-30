@@ -9,6 +9,12 @@
 /// the program, and takes it out of any text that is kept.
 pub struct RunSecret(String);
 
+/// A start of `app` that has no sign-in: the words are the app's adapter's.
+pub fn no_sign_in(app: &str) -> xenonet_engine::confine::ConfineError {
+    let how = xenonet_engine::delivery::apps::of(app).and_then(|w| w.sandbox).and_then(|s| s.cell).map_or("Give it one with `xenonet runs sign-in`.", |c| c.sign_in_how);
+    xenonet_engine::confine::ConfineError::NoSignIn { app: app.to_owned(), how: how.to_owned() }
+}
+
 /// What an API key or token is made of, after its `sk-`.
 fn key_char(c: char) -> bool {
     c.is_ascii_alphanumeric() || c == '-' || c == '_'
@@ -86,6 +92,15 @@ mod tests {
         assert!(!format!("{:?}", Some(&t)).contains("made-up"));
         assert_eq!(t.then_prompt(b"tidy atlas"), b"sk-ant-oat01-made-up-token\ntidy atlas");
         assert!(t.is_one_line() && !RunSecret::new("a\nb".into()).is_one_line() && !RunSecret::new(String::new()).is_one_line());
+    }
+
+    #[test]
+    fn a_start_with_no_sign_in_names_the_command_that_gives_that_apps_one() {
+        xenonet_platforms::install();
+        let claude = no_sign_in("claude").to_string();
+        assert!(claude.contains("xenonet runs sign-in") && claude.contains("claude setup-token") && !claude.contains("--app codex"), "{claude}");
+        let codex = no_sign_in("codex").to_string();
+        assert!(codex.contains("xenonet runs sign-in --app codex") && codex.contains("platform.openai.com") && codex.contains("bills"), "{codex}");
     }
 
     #[test]

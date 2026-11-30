@@ -584,20 +584,12 @@ pub use xenonet_model::starts::{answer_words, ENV_WARNING};
 /// quotes or backslashes (`secret_store::TARGET`).
 pub const SIGN_IN_TARGET: &str = "XenoNet/Claude Code runs";
 
-/// Where your computer's credential store keeps the OpenAI API key XenoNet's
-/// Codex runs in a cell sign in with (`xenonet runs sign-in --app codex`).
-/// It goes to those runs alone, in Codex's own environment as
-/// `CODEX_API_KEY`, and a run bills it.
-pub const CODEX_SIGN_IN_TARGET: &str = "XenoNet/Codex runs";
-
-/// The credential store's target for the runs of `app`, for the apps whose
-/// runs XenoNet signs in itself.
+/// The credential store's target for the runs of `app` in a cell, as the
+/// app's adapter says it (Claude Code's is `SIGN_IN_TARGET`; Codex's holds the
+/// OpenAI API key its runs sign in with, `xenonet runs sign-in --app codex`),
+/// for the apps whose runs XenoNet signs in itself.
 pub fn sign_in_target(app: &str) -> Option<&'static str> {
-    match app {
-        "claude" => Some(SIGN_IN_TARGET),
-        "codex" => Some(CODEX_SIGN_IN_TARGET),
-        _ => None,
-    }
+    apps::of(app).and_then(|w| w.sandbox).and_then(|s| s.cell).map(|c| c.sign_in_target)
 }
 
 /// An API key as you pasted it, trimmed, or why it isn't one: `sk-` and
@@ -979,8 +971,11 @@ mod tests {
             assert!(codex_key(bad).is_err(), "{bad:?}");
         }
         assert!(codex_key("sk-ant-oat01-0123456789abcdefghij").unwrap_err().contains("Claude Code token"));
-        assert_ne!(CODEX_SIGN_IN_TARGET, SIGN_IN_TARGET);
-        assert_eq!((sign_in_target("claude"), sign_in_target("codex"), sign_in_target("grok")), (Some(SIGN_IN_TARGET), Some(CODEX_SIGN_IN_TARGET), None));
+        xenonet_platforms::install();
+        assert_eq!(sign_in_target("claude"), Some(SIGN_IN_TARGET), "the adapter's target is the one the vendor runs use");
+        let codex = sign_in_target("codex").expect("a target");
+        assert!(codex != SIGN_IN_TARGET && codex.contains("Codex"), "{codex}");
+        assert_eq!(sign_in_target("grok"), None);
     }
 
     #[test]
