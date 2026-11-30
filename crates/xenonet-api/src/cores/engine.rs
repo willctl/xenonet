@@ -104,6 +104,23 @@ pub trait Engine: Send + Sync {
     async fn runs_sign_in(&self, _action: &str, _token: &str) -> R<Value> {
         pending(ENGINE)
     }
+    /// The domains a sandboxed run that isn't the person's own may reach
+    /// (`xenonet runs domains`): `action` is status, set (with `domains`)
+    /// or clear. `{ domains }` back.
+    async fn runs_sandbox_domains(&self, _action: &str, _domains: Vec<String>) -> R<Value> {
+        pending(ENGINE)
+    }
+    /// The person's wall, and the cell prepared behind it if there is one
+    /// (`xenonet cells`): `{ wall, supported, prepared }`.
+    async fn cells(&self) -> R<Value> {
+        pending(ENGINE)
+    }
+    /// What a run in a cell brought back, for you to look at and take in
+    /// (`xenonet cells runs|diff|apply|discard`): `action` is `list`, `diff`,
+    /// `apply` (with `leaveHeldOut` in `body`) or `discard`, and `id` the run.
+    async fn cell_runs(&self, _action: &str, _id: &str, _body: Value) -> R<Value> {
+        pending(ENGINE)
+    }
     /// A run's permission prompt (the xenonet MCP server's `permission`
     /// tool), from `me`, titled `title`, with how the route's process check
     /// found the caller (`by`): held until you answer. The answer Claude
@@ -163,6 +180,11 @@ pub trait Connect: Send + Sync {
         pending(CONNECT)
     }
     async fn remove(&self) -> R<Value> {
+        pending(CONNECT)
+    }
+    /// XenoNet's hooks out of the folder `root`, which she named for `app`
+    /// and has taken away. `{ app, root, hooks: "removed" }`.
+    async fn remove_root_hooks(&self, _app: &str, _root: &str) -> R<Value> {
         pending(CONNECT)
     }
     /// Whether connect's own Claude Code hook for `event` is in Claude

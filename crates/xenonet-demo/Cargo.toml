@@ -11,6 +11,8 @@ publish.workspace = true
 
 [dependencies]
 serde_json.workspace = true
+# The hashes a run in a cell's manifest holds.
+sha2.workspace = true
 xenonet-os.workspace = true
 xenonet-text.workspace = true
 

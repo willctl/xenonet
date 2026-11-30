@@ -1,0 +1,30 @@
+The cell a start in a cell begins from. A start with confine cell runs Claude
+Code once, in a sealed Lima VM behind your wall, and brings back what it
+changed for you to look at. That VM is a copy of one prepared ahead of time,
+with Claude Code and what its sandbox needs installed, and with no sign-in.
+
+  xenonet cells [status]   whether a cell is prepared behind your wall, and
+                           which Claude Code it holds
+  xenonet cells prepare    make it, or make it again, replacing the old one.
+                           It takes a few minutes: it makes the VM, installs
+                           bubblewrap, socat, git and Claude Code in it, and
+                           stops it. A run waits while it works
+  xenonet cells runs       the runs kept, each one a Claude Code run in a cell
+  xenonet cells diff <run>   what a run changed, and the digest of that
+                           listing
+  xenonet cells apply <run> --seen <digest>
+                           writes exactly the listing that digest names into
+                           your folder, all or nothing. It refuses without
+                           --seen, and when the change isn't the one you
+                           looked at. --with-hidden also writes the files the
+                           diff marks hidden (it takes their names from that
+                           diff), --leave-held-out leaves config paths in the
+                           result and writes the rest
+  xenonet cells discard <run>  removes a run's record and result
+
+  xenonet cells prepare
+  xenonet runs sign-in
+
+Preparing is yours: XenoNet refuses it from under an agent. A start in a cell
+signs in with the token XenoNet's runs use (xenonet runs sign-in), and is
+refused in words that name this command when no cell is prepared.

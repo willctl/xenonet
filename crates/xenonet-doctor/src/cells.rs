@@ -16,7 +16,11 @@ use xenonet_os::error::Failure;
 use xenonet_text::units::plural;
 
 /// The checks, in order: id, group and title.
-pub const CHECKS: [(&str, &str, &str); 2] = [("cells.adytum", "Integrations", "Adytum can keep cells"), ("cells.eidolon", "Integrations", "Eidolon keeps this machine's targets")];
+pub const CHECKS: [(&str, &str, &str); 3] = [
+    ("cells.adytum", "Integrations", "Adytum can keep cells"),
+    ("cells.prepared", "Integrations", "A cell is prepared for starts in a cell"),
+    ("cells.eidolon", "Integrations", "Eidolon keeps this machine's targets"),
+];
 
 /// How to get the tools' programs, from checkouts of their repositories.
 const BUILD: &str =
@@ -49,6 +53,7 @@ pub(crate) async fn run(c: &Ctx<'_>, id: &str) -> Result<Value, Failure> {
     let demo = c.f.data.get("demo").and_then(Value::as_bool) == Some(true);
     match id {
         "cells.adytum" => Ok(adytum(c, demo).await),
+        "cells.prepared" => Ok(prepared(demo)),
         "cells.eidolon" => Ok(eidolon(c, demo).await),
         other => Err(Failure::msg(format!("no such check: {other}"))),
     }
@@ -90,6 +95,48 @@ async fn adytum(c: &Ctx<'_>, demo: bool) -> Value {
     match tokio::time::timeout(std::time::Duration::from_millis(ADYTUM_MS as u64), adytum::doctor::gather()).await {
         Ok(machine) => adytum_verdict(&adytum::doctor::checks(&machine)),
         Err(_) => warn(format!("adytum didn't answer within {} seconds", ADYTUM_MS / 1000.0), Some("Run adytum doctor yourself to see where it waits.")),
+    }
+}
+
+/// The prepared cells `xenonet cells prepare` recorded, as (wall, what
+/// Claude Code said it is). The record is its own file per wall, in Adytum's
+/// folder; the doctor has no wall of its own, and `prepare` only ever makes
+/// the person's.
+fn recorded(adytum_home: &std::path::Path) -> Vec<(String, String)> {
+    let Ok(entries) = std::fs::read_dir(adytum_home.join("xn-ready")) else { return Vec::new() };
+    let mut out: Vec<(String, String)> = entries
+        .flatten()
+        .filter_map(|e| {
+            let path = e.path();
+            let wall = path.file_name()?.to_str()?.strip_suffix(".json")?.to_string();
+            let v: Value = serde_json::from_str(&std::fs::read_to_string(&path).ok()?).ok()?;
+            Some((wall, tidy(v.get("version").and_then(Value::as_str).unwrap_or_default())))
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+fn prepared(demo: bool) -> Value {
+    if demo {
+        return prepared_verdict(&[("wall_nova_0123456789abcdef".into(), "2.1.999 (Claude Code)".into())]);
+    }
+    prepared_verdict(&adytum::home().map(|h| recorded(&h)).unwrap_or_default())
+}
+
+/// Whether a cell is prepared for starts in a cell, and which Claude Code
+/// it holds. None is not a fault: it is what a person who never starts one
+/// has, and what `xenonet cells prepare` makes.
+pub fn prepared_verdict(cells: &[(String, String)]) -> Value {
+    let version = |v: &str| if v.is_empty() { "a Claude Code whose version wasn't recorded".to_string() } else { format!("Claude Code {v}") };
+    match cells {
+        [] => info("No cell is prepared for starts in a cell", Some("Run xenonet cells prepare once: it makes the cell they begin from.")),
+        [(_, claude)] => ok(format!("A cell is prepared for starts in a cell, with {}", version(claude))),
+        many => ok(format!(
+            "{} are prepared for starts in a cell: {}",
+            plural(many.len() as f64, "cell", None),
+            many.iter().take(LISTED).map(|(_, c)| version(c)).collect::<Vec<_>>().join(", ")
+        )),
     }
 }
 
@@ -288,9 +335,34 @@ mod tests {
     }
 
     #[test]
+    fn a_prepared_cell_says_which_claude_code_it_holds_and_none_is_an_info_with_the_command() {
+        let none = prepared_verdict(&[]);
+        assert_eq!(none["status"], "info");
+        assert!(none["fix"].as_str().unwrap().contains("xenonet cells prepare"));
+        let one = prepared_verdict(&[("wall_nova_0123456789abcdef".into(), "2.1.999 (Claude Code)".into())]);
+        assert_eq!((one["status"].as_str(), one["detail"].as_str()), (Some("ok"), Some("A cell is prepared for starts in a cell, with Claude Code 2.1.999 (Claude Code)")));
+        assert!(prepared_verdict(&[("w".into(), String::new())])["detail"].as_str().unwrap().contains("version wasn't recorded"));
+    }
+
+    #[test]
+    fn the_records_prepare_kept_are_read_from_adytums_folder_and_nothing_else() {
+        let d = std::env::temp_dir().join(format!("xn-doctor-ready-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("xn-ready")).unwrap();
+        std::fs::write(d.join("xn-ready/wall_nova_0123456789abcdef.json"), r#"{"cell":"adytum-xn-ready-0123456789abcdef","version":"2.1.999 (Claude Code)\u001b[31m"}"#).unwrap();
+        std::fs::write(d.join("xn-ready/prepare.lock"), "").unwrap();
+        std::fs::write(d.join("xn-ready/broken.json"), "not json").unwrap();
+        assert_eq!(recorded(&d), [("wall_nova_0123456789abcdef".to_string(), "2.1.999 (Claude Code) [31m".to_string())]);
+        assert_eq!(recorded(&d.join("nowhere")).len(), 0);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
     fn the_demo_shows_made_up_data_and_runs_nothing() {
         let a = drive("cells.adytum", true, |_, _| unreachable!("the demo runs no program"), true);
         assert_eq!(a["status"], "warn");
+        let p = drive("cells.prepared", false, |_, _| unreachable!("the demo runs no program"), true);
+        assert_eq!(p["status"], "ok");
         let e = drive("cells.eidolon", false, |_, _| unreachable!("the demo runs no program"), true);
         assert!(e["detail"].as_str().unwrap().starts_with("Eidolon holds 2 of 2 targets here"), "{e}");
     }

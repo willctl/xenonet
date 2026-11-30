@@ -6,6 +6,7 @@ import { fileManager } from "./platform.js";
 import { whereHtml, hostRows, tipText, hostTag, sameHost, alertText } from "./hosts.js";
 import { stoppedWords, turnEndWords } from "./live-words.js";
 import { cleanTitle, renamable, MAX_TITLE } from "./shared/rename.js";
+import { drawRun } from "./cell-run.js";
 
 const $ = (sel) => document.querySelector(sel);
 
@@ -512,7 +513,7 @@ export function createHud({ onSelect, onBack, onStep, onFilters, onLayout, onPre
         row("branch", mono(node.branch)) +
         row("folder", mono(shortPath(node.cwd, 40))) +
         row("worktree", mono(node.worktree && shortPath(node.worktree, 40))) +
-        row("origin", mono(node.originator ?? (node.observed || node.reader || node.network ? null : node.inDesktop ? "Claude desktop" : node.app === "claude" ? "CLI / SDK" : node.app === "grok" ? grokOrigin(node) : null))) +
+        row("origin", mono(node.originator ?? (node.observed || node.reader || node.network ? null : node.inDesktop ? "Claude desktop" : node.runsIn === "cell" ? "Cell" : node.runsIn === "t3-code" ? "T3 Code" : node.app === "claude" ? "CLI / SDK" : node.app === "grok" ? grokOrigin(node) : null))) +
         row("seen", node.reader === "experimental" ? `read from ${h(APP_LABEL[node.app] ?? node.app)}'s own records (experimental)` : node.observed === "numbat" ? "observed through numbat's records" : node.observed === "gateway" ? `reported through the gateway${node.reportedBy ? ` by ${h(node.reportedBy)}` : ""}` : null) +
         row("parent", p ? `<a href="#" data-goto="${h(p.id)}">${h(p.title)}</a> <span class="dim">${h(node.parentKind ?? "")}</span>` : null) +
         row("id", `<code class="copy" data-copy="${h(node.rawId)}" title="copy">${h(node.rawId)}</code>`);
@@ -583,10 +584,14 @@ export function createHud({ onSelect, onBack, onStep, onFilters, onLayout, onPre
     const canTerminal = onTerminal && !node.host && (node.kind === "project" || node.kind === "zone" || node.kind === "wiki" || (isSession && node.cwd));
     // A session of this machine's takes a message from you, from here, and
     // so does one on another machine in your network.
-    const canMessage = onMessageSession && isSession && (!node.host || node.network);
+    // A run in a cell is never sent a message: it ran once, and its record is XenoNet's own.
+    const inCell = isSession && node.runsIn === "cell" && !!node.cell;
+    const canMessage = onMessageSession && isSession && !inCell && (!node.host || node.network);
     // Another machine in your network starts a session from its node.
     const canStart = onStartSession && node.kind === "host" && node.network;
-    const actions = [...(node.actions ?? []), ...(canMessage ? [{ id: "message", label: "✉ Message", client: true }] : []), ...(canTerminal ? [{ id: "terminal", label: "›_ Open terminal here", client: true }] : []), ...(canStart ? [{ id: "start-session", label: "▸ Start a session…", client: true }] : [])]
+    // A run in a cell has no transcript to preview, no stats and no app to open or hand off from.
+    const NO_TRANSCRIPT = new Set(["preview", "stats", "handoff", "open-app", "new-claude"]);
+    const actions = [...(node.actions ?? []).filter((a) => !inCell || !NO_TRANSCRIPT.has(a.id)), ...(canMessage ? [{ id: "message", label: "✉ Message", client: true }] : []), ...(canTerminal ? [{ id: "terminal", label: "›_ Open terminal here", client: true }] : []), ...(canStart ? [{ id: "start-session", label: "▸ Start a session…", client: true }] : [])]
       .map((a, i) => `<button class="act ${i === 0 && isSession ? `primary ${h(node.app)}` : ""}" data-action="${h(a.id)}">${h(a.label)}</button>`)
       .join("");
 
@@ -617,13 +622,15 @@ export function createHud({ onSelect, onBack, onStep, onFilters, onLayout, onPre
       <div class="insp-sub">${h(sub)}</div>
       ${whereHtml(node, index)}
       ${actions ? `<div class="actions">${actions}</div>` : ""}
-      ${isSession ? `<div class="panel-title sub"><span>${node.network === true ? "Presence" : "Live"}</span><span class="tick live-tick">● live</span></div><div id="insp-live" class="insp-live">${liveSectionHtml(node)}</div>` : ""}
+      ${inCell ? `<div class="panel-title sub"><span>Run in a cell</span></div><div id="insp-cell" class="insp-cell"></div>` : ""}
+      ${isSession && !inCell ? `<div class="panel-title sub"><span>${node.network === true ? "Presence" : "Live"}</span><span class="tick live-tick">● live</span></div><div id="insp-live" class="insp-live">${liveSectionHtml(node)}</div>` : ""}
       <div class="panel-title sub"><span>Details</span></div>
       <div class="grid">${grid}</div>
       ${mcp && ["resource", "wiki"].includes(node.kind) ? '<div class="panel-title sub"><span>MCP server</span></div><div id="insp-mcp"></div>' : ""}
       ${identities?.sectionHtml(node, { index, parent }) ?? ""}
       ${listHtml}`;
     el.hidden = false;
+    if (inCell) drawCell(node);
     if (mcp && ["resource", "wiki"].includes(node.kind)) mcp.inspect(node);
     if (!quiet) {
       el.classList.remove("enter");
@@ -650,6 +657,67 @@ export function createHud({ onSelect, onBack, onStep, onFilters, onLayout, onPre
     } catch (err) {
       toast(`Couldn't open it: ${err.message}`, true);
     }
+  }
+
+  // ---------- a run in a cell ----------
+
+  // What each run's panel keeps between draws (the diff, what an apply said,
+  // a press waiting for its second): the map redraws the inspector as it
+  // moves. The panel is built as text (cell-run.js): what a cell made is
+  // never read as markup.
+  const cellViews = new Map();
+
+  function drawCell(node) {
+    const root = $("#insp-cell");
+    if (!root || !node.cell) return;
+    const view = cellViews.get(node.cell.id) ?? cellViews.set(node.cell.id, {}).get(node.cell.id);
+    const redraw = () => {
+      const n = current && fresh(current);
+      if (n?.cell?.id === node.cell.id) drawCell(n);
+    };
+    drawRun(document, root, { ...node.cell, prompt: node.preview }, { view, act: (what) => cellAct(node.cell.id, what, view, redraw) });
+  }
+
+  // Diff, Apply and Discard go to the service as you, from this window
+  // (the route is yours alone): a diff is read, an apply is all or nothing.
+  async function cellAct(id, what, view, redraw) {
+    const call = async (method, path, body) => {
+      const res = await fetch(`/api/cells/runs/${encodeURIComponent(id)}${path}`, { method, headers: { "content-type": "application/json" }, ...(body ? { body: JSON.stringify(body) } : {}) });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error ?? `refused (${res.status})`);
+      return json;
+    };
+    // One request at a time: a second press of Apply or Discard while one is in flight does nothing.
+    if (view.busy) return;
+    view.error = null;
+    if (what !== "diff") {
+      view.busy = true;
+      redraw();
+    }
+    try {
+      if (what === "diff") {
+        view.files = null;
+        redraw();
+        const diff = await call("GET", "/diff");
+        view.more = diff.more ?? 0;
+        view.digest = diff.digest ?? null;
+        view.files = diff.files;
+      } else if (what === "apply" || what === "apply-rest" || what === "apply-hidden") {
+        if (what !== "apply-hidden") view.leaveHeldOut = what === "apply-rest";
+        view.said = await call("POST", "/apply", { leaveHeldOut: !!view.leaveHeldOut, withHidden: what === "apply-hidden" ? view.said?.hidden ?? [] : false, seen: view.seen });
+        if (view.said.done) toast(`Applied: ${view.said.wrote.length} written, ${view.said.removed.length} removed`);
+      } else if (what === "discard") {
+        await call("POST", "/discard", {});
+        cellViews.delete(id);
+        toast("Discarded: its record and result are gone");
+        return onSelect(null);
+      }
+    } catch (err) {
+      view.error = err.message;
+    } finally {
+      view.busy = false;
+    }
+    redraw();
   }
 
   // ---------- a checkout's project ----------
