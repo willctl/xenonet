@@ -144,6 +144,9 @@ mod tests {
         let (d, h) = (driver.clone(), how.clone());
         driver.on_exec(move |e: &Exec| {
             let line = e.argv.join(" ");
+            if let Some(said) = crate::cells::prepare::fake_codex_answer(&line) {
+                return said;
+            }
             if line.contains("--version") {
                 return ok("2.1.999 (Claude Code)\n");
             }
@@ -183,7 +186,7 @@ mod tests {
             ok("")
         });
         let image = ImagePin::new("https://example.test/a.img".into(), format!("sha256:{}", "ab".repeat(32)), Arch::Aarch64).expect("a pin");
-        let mut apps = CellRunner::claude_apps();
+        let mut apps = CellRunner::apps();
         apps.push(CellApp { app: "fake-agent".into(), program: "/bin/sh".into() });
         let runner = CellRunner::with_drivers(Arc::new(driver.clone()), Kind::Lima(LimaOptions::new(image)), home, apps).with_prefix("adytum-test-").expect("prefix");
         let wall = wall_for_identity(&xenonet_authz::PersonId::new("git:x").unwrap()).expect("wall").to_string();
@@ -461,20 +464,21 @@ mod tests {
         let record = w.root.join("adytum/xn-ready").join(format!("{}.json", w.wall));
         let original = std::fs::read_to_string(&record).expect("the record");
         let v: serde_json::Value = serde_json::from_str(&original).expect("json");
-        assert_eq!(v["wrapperSha256"].as_str().map(str::len), Some(64), "{v}");
-        assert_eq!(v["settingsSha256"].as_str().map(str::len), Some(64), "{v}");
+        let claude = v["apps"].as_array().and_then(|a| a.iter().position(|e| e["app"] == "claude")).expect("claude's entry");
+        assert_eq!(v["apps"][claude]["wrapperSha256"].as_str().map(str::len), Some(64), "{v}");
+        assert_eq!(v["apps"][claude]["settingsSha256"].as_str().map(str::len), Some(64), "{v}");
         for field in ["wrapperSha256", "settingsSha256"] {
             let mut stale = v.clone();
-            stale[field] = serde_json::json!("0".repeat(64));
+            stale["apps"][claude][field] = serde_json::json!("0".repeat(64));
             std::fs::write(&record, stale.to_string()).expect("write");
             let before = w.driver.calls().len();
             let err = go(&w, &[]).expect_err("refused");
             assert!(err.to_string().contains("xenonet cells prepare") && err.to_string().contains("differs"), "{field}: {err}");
             assert_eq!(w.driver.calls().len(), before, "nothing was made");
         }
-        // A record from before the hashes were kept is stale too.
+        // A record from before the apps were kept is stale too.
         let mut old = v.clone();
-        old.as_object_mut().expect("object").remove("wrapperSha256");
+        old.as_object_mut().expect("object").remove("apps");
         std::fs::write(&record, old.to_string()).expect("write");
         assert!(go(&w, &[]).expect_err("refused").to_string().contains("xenonet cells prepare"));
         std::fs::write(&record, original).expect("restore");

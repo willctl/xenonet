@@ -531,7 +531,7 @@ p uname "$(uname -sr)"; p user "$(id -un)"
         });
         let drivers = SpyDrivers { inner: adytum::SystemDrivers::new(lima_home), spy: spy.clone() };
         let image = adytum::lima::image(adytum::lima::DEFAULT_IMAGE).expect("the default image is pinned");
-        let runner = CellRunner::with_drivers(Arc::new(drivers), adytum::Kind::Lima(adytum::LimaOptions::new(image)), home.0.clone(), CellRunner::claude_apps())
+        let runner = CellRunner::with_drivers(Arc::new(drivers), adytum::Kind::Lima(adytum::LimaOptions::new(image)), home.0.clone(), CellRunner::apps())
             .with_prefix("adytum-test-")
             .unwrap();
 
@@ -539,7 +539,7 @@ p uname "$(uname -sr)"; p user "$(id -un)"
         let started = Instant::now();
         let prepared = runner.prepare(&wall).unwrap_or_else(|e| panic!("prepare failed: {e}"));
         say(&format!("prepare took {:.0}s: cell {}, {}", started.elapsed().as_secs_f64(), prepared.cell, prepared.version));
-        check!(prepared.stale().is_none(), "the prepared cell is stale: {:?}", prepared.stale());
+        check!(prepared.stale("claude").is_none(), "the prepared cell is stale: {:?}", prepared.stale("claude"));
 
         // 3. One real turn, through the path a person's cell start takes.
         let prompt = "Run `sh probe.sh` with your Bash tool and reply with its output verbatim. Then create a file probe.txt in the current folder with one line of text.\n";

@@ -27,6 +27,7 @@
 //!   The caller looks at it and then calls [`CellRunner::discard_result`].
 
 pub mod claude;
+pub mod codex;
 #[cfg(unix)]
 pub mod nofollow;
 pub mod prepare;
@@ -51,7 +52,7 @@ pub fn prepare_for(wall: &str) -> Result<prepare::Prepared, String> {
     }
     let wall: adytum::Wall = wall.parse().map_err(|_| format!("{wall:?} is not a wall"))?;
     let home = adytum::home().ok_or("Adytum's folder can't be found, so there is nowhere to keep a cell")?;
-    let runner = CellRunner::lima(home, CellRunner::claude_apps()).map_err(|e| e.to_string())?;
+    let runner = CellRunner::lima(home, CellRunner::apps()).map_err(|e| e.to_string())?;
     runner.prepare(&wall).map_err(|e| e.to_string())
 }
 
