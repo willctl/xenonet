@@ -5,13 +5,13 @@
 //! shares are in `shared`; this is what is Claude Code's: its wrapper, its
 //! settings and its sign-in.
 
-pub use super::shared::{Changes, Entry, Manifest};
-pub(super) use super::shared::files_of;
-use super::shared::{Guest, Job, Setup};
 use super::secret::RunSecret;
+pub(super) use super::shared::files_of;
+pub use super::shared::{Changes, Entry, Manifest};
+use super::shared::{Guest, Job, Setup};
 use super::{wrapper, CellRunner};
 use xenonet_adapter::delivery::CellSettingsPlan;
-use xenonet_engine::confine::{CellPlan, ConfineError, CELL_HOME, CELL_RUN_PROGRAM};
+use xenonet_engine::confine::{CellPlan, ConfineError, CELL_HOME, CELL_PATH, CELL_RUN_PROGRAM};
 
 /// What a Claude Code run in a cell left.
 pub type ClaudeOutcome = super::shared::Outcome;
@@ -55,8 +55,16 @@ impl Job for ClaudeRun<'_> {
         let make = xenonet_engine::delivery::apps::of(&plan.app)
             .and_then(|w| w.sandbox)
             .and_then(|s| s.cell)
+            .map(|c| c.settings)
             .ok_or_else(|| ConfineError::Host(format!("{} has no settings for a run in a cell", plan.app)))?;
-        let settings = make(&CellSettingsPlan { folder: guest.folder, home: CELL_HOME, temp: wrapper::GUEST_TEMP, domains: self.domains, git_is_folder: guest.git_is_folder });
+        let settings = make(&CellSettingsPlan {
+            folder: guest.folder,
+            home: CELL_HOME,
+            temp: wrapper::GUEST_TEMP,
+            domains: self.domains,
+            git_is_folder: guest.git_is_folder,
+            path: CELL_PATH,
+        });
         let text = |v: &serde_json::Value| format!("{}\n", serde_json::to_string_pretty(v).unwrap_or_default());
         let (settings_text, mcp_text) = (text(&settings), text(&serde_json::json!({ "mcpServers": {} })));
         Ok(vec![
@@ -80,12 +88,12 @@ impl CellRunner {
 mod tests {
     use super::super::shared::{plain, Hidden};
     use super::*;
+    use adytum::testing::{failed, ok, Exec, FakeDriver};
+    use adytum::{Arch, CellName, ImagePin, Kind, LimaOptions};
     use adytum::{CellSpec, ExecOpts};
     use sha2::{Digest, Sha256};
     use std::fmt::Write as _;
     use std::path::{Path, PathBuf};
-    use adytum::testing::{failed, ok, Exec, FakeDriver};
-    use adytum::{Arch, CellName, ImagePin, Kind, LimaOptions};
     use std::sync::{Arc, Mutex};
     use xenonet_engine::confine::{plan, wall_for_identity, CellApp, CellRequest, CELL_RUN_PROGRAM};
 
@@ -502,7 +510,12 @@ mod tests {
         let shown = format!("{hidden:?} {:?}", Some(&hidden));
         assert!(!shown.contains("made-up") && !shown.contains("115, 107"), "{shown}");
         // What the runner builds is never printed: Adytum's own `Debug` shows the bytes.
-        for (file, text) in [("claude.rs", include_str!("claude.rs")), ("shared.rs", include_str!("shared.rs")), ("../cells.rs", include_str!("../cells.rs")), ("prepare.rs", include_str!("prepare.rs"))] {
+        for (file, text) in [
+            ("claude.rs", include_str!("claude.rs")),
+            ("shared.rs", include_str!("shared.rs")),
+            ("../cells.rs", include_str!("../cells.rs")),
+            ("prepare.rs", include_str!("prepare.rs")),
+        ] {
             let code = text.split("#[cfg(test)]").next().unwrap_or_default();
             for bad in ["{opts", "opts:?", "{:?}\", opts", "dbg!(opts", "format!(\"{opts"] {
                 assert!(!code.contains(bad), "{file} formats an ExecOpts: {bad}");

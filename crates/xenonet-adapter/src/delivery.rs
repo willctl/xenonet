@@ -90,10 +90,73 @@ pub struct CellSettingsPlan<'a> {
     /// file, as a linked worktree has, and not missing). Taken from the
     /// staged copy, never from the host's folder.
     pub git_is_folder: bool,
+    /// The `PATH` a command in the cell gets: the image's own folders.
+    pub path: &'a str,
 }
 
 /// The settings file of one run in a cell (see `SandboxWays::cell`).
 pub type CellSettingsMake = fn(&CellSettingsPlan<'_>) -> Value;
+
+/// How an app runs in a cell: the files that hold its run to the cell's
+/// rules, and how its output says it is not signed in.
+#[derive(Clone, Copy, Debug)]
+pub struct CellWays {
+    /// The settings file of one run in the cell, with the app's own sandbox
+    /// on, no hooks and no servers, and guest paths only.
+    pub settings: CellSettingsMake,
+    /// Whether the settings are TOML (written with `toml_text`), not JSON.
+    pub toml: bool,
+    /// For an app that has one: the file of requirements that no project
+    /// file can widen (TOML, root-owned, beside the settings).
+    pub requirements: Option<CellSettingsMake>,
+    /// Whether a run's output says the key or token it was given is missing
+    /// or was refused.
+    pub signed_out: fn(&str) -> bool,
+}
+
+/// A value written as TOML, for the settings of an app that reads TOML:
+/// scalars and arrays first, then each table under its own heading
+/// (`[a.b]`), in the order the value holds them. An empty table is written
+/// as its heading alone. Null is left out. Only what a settings file holds:
+/// strings, numbers, booleans, arrays of those and tables.
+pub fn toml_text(v: &Value) -> String {
+    fn key(k: &str) -> String {
+        if !k.is_empty() && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
+            k.to_owned()
+        } else {
+            serde_json::to_string(k).unwrap_or_default()
+        }
+    }
+    fn scalar(v: &Value) -> String {
+        match v {
+            Value::Array(items) => format!("[{}]", items.iter().map(scalar).collect::<Vec<_>>().join(", ")),
+            other => other.to_string(),
+        }
+    }
+    fn table(path: &[String], map: &serde_json::Map<String, Value>, out: &mut String) {
+        if !path.is_empty() {
+            if !out.is_empty() {
+                out.push('\n');
+            }
+            out.push_str(&format!("[{}]\n", path.join(".")));
+        }
+        for (k, v) in map.iter().filter(|(_, v)| !v.is_object() && !v.is_null()) {
+            out.push_str(&format!("{} = {}\n", key(k), scalar(v)));
+        }
+        for (k, v) in map.iter().filter(|(_, v)| v.is_object()) {
+            let mut inner = path.to_vec();
+            inner.push(key(k));
+            if let Some(m) = v.as_object() {
+                table(&inner, m, out);
+            }
+        }
+    }
+    let mut out = String::new();
+    if let Some(m) = v.as_object() {
+        table(&[], m, &mut out);
+    }
+    out
+}
 
 /// How an app's own sandbox is driven. An app without one has no
 /// `Ways::sandbox`, and a sandboxed start of it is refused.
@@ -125,10 +188,9 @@ pub struct SandboxWays {
     /// every session of the user: each sandboxed run is given one of its
     /// own in it.
     pub temp_var: Option<&'static str>,
-    /// For an app that can run inside a cell: the settings file of one run
-    /// there, with the sandbox on, no hooks and no servers, and guest paths
-    /// only. None for an app that can't.
-    pub cell: Option<CellSettingsMake>,
+    /// For an app that can run inside a cell: how it does. None for an app
+    /// that can't.
+    pub cell: Option<CellWays>,
 }
 
 /// The command that starts a new session with a first prompt: the program
@@ -317,4 +379,31 @@ pub fn reset_passed(x: Option<&Value>, now: f64) -> bool {
 /// A plan reading's percent, when it's a finite number.
 pub fn finite(v: Option<&Value>) -> Option<f64> {
     v.and_then(Value::as_f64).filter(|n| n.is_finite())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_value_is_written_as_toml_with_scalars_first_then_each_table() {
+        let v = json!({
+            "mode": "workspace-write",
+            "on": false,
+            "n": 3,
+            "list": ["a", "b\"c"],
+            "none": [],
+            "skipped": null,
+            "first": { "x": "1", "deep": { "y": true } },
+            "empty": {},
+            "set": { "A_B": "/dev/null", "odd key": "v" },
+            "later": 1,
+        });
+        assert_eq!(
+            toml_text(&v),
+            "mode = \"workspace-write\"\non = false\nn = 3\nlist = [\"a\", \"b\\\"c\"]\nnone = []\nlater = 1\n\n[first]\nx = \"1\"\n\n[first.deep]\ny = true\n\n[empty]\n\n[set]\nA_B = \"/dev/null\"\n\"odd key\" = \"v\"\n"
+        );
+        assert_eq!(toml_text(&json!({})), "");
+    }
 }
