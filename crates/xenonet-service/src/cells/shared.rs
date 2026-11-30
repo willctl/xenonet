@@ -194,6 +194,8 @@ pub(super) fn root_file(path: &str, text: &str) -> (Vec<String>, ExecOpts) {
 pub(super) trait Job: Sync {
     /// The plan: the wrapper is its program and the prompt its standard input.
     fn plan(&self) -> &CellPlan;
+    /// The app this job runs: a plan made for another app is refused.
+    fn app(&self) -> &'static str;
     /// The one program that is handed the sign-in; any other plan is refused.
     fn wrapper(&self) -> &'static str;
     /// Whether the sign-in is one line the wrapper can read.
@@ -255,6 +257,9 @@ impl CellRunner {
         // take its first line, the sign-in, for something else.
         if plan.program != job.wrapper() {
             return Err(ConfineError::ProgramRefused { program: plan.program.clone() });
+        }
+        if plan.app != job.app() {
+            return Err(ConfineError::Host(format!("a plan made for {} was given to a run of {}, so nothing was made", plan.app, job.app())));
         }
         if !job.signed_in() {
             return Err(super::secret::no_sign_in(&plan.app));
