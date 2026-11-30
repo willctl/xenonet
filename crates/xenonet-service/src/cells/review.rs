@@ -255,7 +255,7 @@ fn protected_in(project: &Path) -> Vec<nofollow::Ident> {
 
 /// Folders (at any depth, in any letter case) that hold config: what runs
 /// on the person's machine, or what an agent is told to do.
-const CONFIG_FOLDERS: &[&str] = &[".git", ".claude", ".codex", ".grok", ".husky", ".vscode", ".devcontainer", ".cursor", ".gemini", ".zed", ".idea", ".mise"];
+const CONFIG_FOLDERS: &[&str] = &[".git", ".claude", ".codex", ".agents", ".grok", ".husky", ".vscode", ".devcontainer", ".cursor", ".gemini", ".zed", ".idea", ".mise"];
 
 /// The folders of `.github` that hold config: what runs, or what an agent is told.
 const GITHUB_CONFIG: &[&str] = &["workflows", "instructions", "prompts", "agents"];
@@ -1535,6 +1535,10 @@ mod tests {
             ".mcp.json",
             ".codex/config.toml",
             ".grok/x",
+            // Codex reads skills from here, so it is what an agent is told, as `.codex` is.
+            ".agents/skills/tidy/SKILL.md",
+            ".AGENTS/skills/x",
+            "pkg/.agents/x",
             ".husky/pre-commit",
             ".vscode/tasks.json",
             ".github/workflows/ci.yml",
