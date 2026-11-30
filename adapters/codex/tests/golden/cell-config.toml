@@ -1,0 +1,29 @@
+sandbox_mode = "workspace-write"
+approval_policy = "never"
+cli_auth_credentials_store = "ephemeral"
+web_search = "disabled"
+
+[sandbox_workspace_write]
+network_access = false
+writable_roots = []
+exclude_tmpdir_env_var = false
+exclude_slash_tmp = false
+
+[shell_environment_policy]
+inherit = "none"
+ignore_default_excludes = false
+exclude = ["CODEX_*", "OPENAI_*", "*KEY*", "*SECRET*", "*TOKEN*"]
+
+[shell_environment_policy.set]
+PATH = "/usr/local/bin:/usr/bin:/bin"
+HOME = "/tmp/xn-home"
+TMPDIR = "/tmp/xn-tmp"
+GIT_CONFIG_GLOBAL = "/dev/null"
+GIT_CONFIG_NOSYSTEM = "1"
+GIT_ATTR_NOSYSTEM = "1"
+
+[features]
+hooks = false
+plugins = false
+apps = false
+shell_snapshot = false

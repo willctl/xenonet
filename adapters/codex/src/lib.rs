@@ -165,6 +165,7 @@ pub mod connect;
 pub mod map;
 mod open;
 pub mod reader;
+mod sandbox;
 pub mod watch;
 
 /// The adapter.
@@ -212,7 +213,7 @@ impl Platform for Adapter {
                 turn: sandbox_turn,
                 reads_whole_disk: true,
                 temp_var: None,
-                cell: None,
+                cell: Some(delivery::CellWays { settings: sandbox::cell_settings, toml: true, requirements: Some(sandbox::cell_requirements), signed_out: sandbox::signed_out }),
             }),
             ..Ways::default()
         })

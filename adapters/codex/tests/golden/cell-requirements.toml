@@ -1,0 +1,8 @@
+allowed_sandbox_modes = ["workspace-write"]
+allowed_approval_policies = ["never"]
+allowed_web_search_modes = ["disabled"]
+cli_auth_credentials_store = "ephemeral"
+allow_managed_hooks_only = true
+allow_login_shell = false
+
+[mcp_servers]

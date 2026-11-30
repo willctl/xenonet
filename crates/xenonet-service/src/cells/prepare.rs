@@ -57,7 +57,7 @@ fn current_wrapper_sha() -> String {
 /// What the current code writes as a run's settings, for a reference run:
 /// the same function the runner calls, with a fixed folder and no domains.
 fn current_settings_sha() -> String {
-    let make = xenonet_engine::delivery::apps::of("claude").and_then(|w| w.sandbox).and_then(|s| s.cell);
+    let make = xenonet_engine::delivery::apps::of("claude").and_then(|w| w.sandbox).and_then(|s| s.cell).map(|c| c.settings);
     let text = make.map(|make| {
         let reference = xenonet_adapter::delivery::CellSettingsPlan {
             folder: "/tmp/xn-in/reference",
@@ -65,6 +65,7 @@ fn current_settings_sha() -> String {
             temp: wrapper::GUEST_TEMP,
             domains: &[],
             git_is_folder: true,
+            path: xenonet_engine::confine::CELL_PATH,
         };
         serde_json::to_string(&make(&reference)).unwrap_or_default()
     });

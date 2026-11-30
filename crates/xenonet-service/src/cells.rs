@@ -27,13 +27,13 @@
 //!   The caller looks at it and then calls [`CellRunner::discard_result`].
 
 pub mod claude;
-mod shared;
 #[cfg(unix)]
 pub mod nofollow;
 pub mod prepare;
 #[cfg(unix)]
 pub mod review;
 pub mod secret;
+mod shared;
 pub mod wrapper;
 
 use adytum::{CellId, CellName, CellSpec, Cells, Drivers, ExecOpts, Kind, LimaOptions, Resources};

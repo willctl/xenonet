@@ -389,7 +389,8 @@ impl CellRunner {
         driver.copy_out(name, &guest, &dest).await.map_err(host)?;
         check_plain(&dest)?;
         let changes = manifest.changes(&dest).map_err(|e| ConfineError::Host(format!("the result could not be compared with what was staged: {e}")))?;
-        let stderr: String = job.redact(&out.stderr_lossy()).chars().rev().take(2000).collect::<Vec<_>>().into_iter().rev().map(|c| if c.is_control() && c != '\n' { ' ' } else { c }).collect();
+        let stderr: String =
+            job.redact(&out.stderr_lossy()).chars().rev().take(2000).collect::<Vec<_>>().into_iter().rev().map(|c| if c.is_control() && c != '\n' { ' ' } else { c }).collect();
         Ok(Outcome { cell: name.to_string(), status: out.status, timed_out: out.timed_out, stdout: out.stdout, stderr, result: dest, manifest, changes, removed: false })
     }
 }
