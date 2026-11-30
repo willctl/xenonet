@@ -114,7 +114,7 @@ pub fn start(w: &Runtime, by: &Value, cwd: &str, prompt: &str, app: &str, answer
     }
     // The app's own sign-in: Claude Code's runs token, or Codex's API key.
     let given = if app == "codex" { crate::compose::runtime::starts::codex_run_key(w) } else { crate::compose::runtime::starts::run_token(w) };
-    let token = given.map(RunSecret::new).filter(RunSecret::is_one_line).ok_or_else(|| ConfineError::NoSignIn { app: app.to_owned() }.to_string())?;
+    let token = given.map(RunSecret::new).filter(RunSecret::is_one_line).ok_or_else(|| crate::cells::secret::no_sign_in(app).to_string())?;
     let protected = [adytum::home().unwrap_or_default(), PathBuf::from(&w.setup.state_dir)];
     let planned = plan(
         &*runner,

@@ -54,7 +54,10 @@ pub fn cell_settings(p: &CellSettingsPlan<'_>) -> Value {
 /// the sign-in store, the servers, the hooks and the login shell.
 pub fn cell_requirements(_: &CellSettingsPlan<'_>) -> Value {
     json!({
-        "allowed_sandbox_modes": ["workspace-write"],
+        // Codex refuses a requirement that leaves out `read-only` ("must include
+        // 'read-only' to allow any PermissionProfile", seen on 0.171.0): the run's
+        // own flags and config ask for workspace-write, and nothing is wider.
+        "allowed_sandbox_modes": ["read-only", "workspace-write"],
         "allowed_approval_policies": ["never"],
         "allowed_web_search_modes": ["disabled"],
         "cli_auth_credentials_store": "ephemeral",
@@ -115,7 +118,7 @@ mod tests {
         assert_eq!(s["shell_environment_policy"]["set"]["HOME"], "/tmp/xn-home");
         assert!(!toml_text(&s).contains("CODEX_HOME"));
         let r = cell_requirements(&plan());
-        assert_eq!(r["allowed_sandbox_modes"], json!(["workspace-write"]));
+        assert_eq!(r["allowed_sandbox_modes"], json!(["read-only", "workspace-write"]), "never danger-full-access, and Codex insists on read-only being allowed");
         assert_eq!(r["allowed_approval_policies"], json!(["never"]));
         assert_eq!(r["allowed_web_search_modes"], json!(["disabled"]));
         assert_eq!(r["cli_auth_credentials_store"], "ephemeral");

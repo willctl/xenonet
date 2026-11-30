@@ -240,8 +240,7 @@ mod tests {
             ok("")
         });
         let image = ImagePin::new("https://example.test/a.img".into(), format!("sha256:{}", "ab".repeat(32)), Arch::Aarch64).expect("a pin");
-        let runner =
-            CellRunner::with_drivers(Arc::new(driver.clone()), adytum::Kind::Lima(LimaOptions::new(image)), home, CellRunner::apps()).with_prefix("adytum-test-").expect("prefix");
+        let runner = CellRunner::with_drivers(Arc::new(driver.clone()), Kind::Lima(LimaOptions::new(image)), home, CellRunner::apps()).with_prefix("adytum-test-").expect("prefix");
         let wall = wall_for_identity(&xenonet_authz::PersonId::new("git:x").unwrap()).expect("wall").to_string();
         World { root, project, driver, runner, wall, how }
     }
@@ -369,7 +368,7 @@ mod tests {
                 && c.contains("cli_auth_credentials_store = \"ephemeral\""),
             "{c}"
         );
-        assert!(r.contains("allowed_sandbox_modes = [\"workspace-write\"]") && r.contains("allow_managed_hooks_only = true"), "{r}");
+        assert!(r.contains("allowed_sandbox_modes = [\"read-only\", \"workspace-write\"]") && r.contains("allow_managed_hooks_only = true"), "{r}");
         for text in [&c, &r] {
             assert!(!text.contains(GUEST) && !text.contains(&w.root.to_string_lossy().into_owned()) && !text.contains("/Users/"), "{text}");
         }

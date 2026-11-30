@@ -468,13 +468,14 @@ impl CellRunner {
 const PROC_LISTING: &str = r#"for p in /proc/[0-9]*; do printf '%s %s\n' "${p#/proc/}" "$(cat "$p/comm" 2>/dev/null)"; done"#;
 
 /// Whether a command's `/proc` listing is the sandbox's own: pid 1 is there
-/// and is not the cell's init, and no process is Codex. Anything else means
+/// and is not the cell's init, and no process but pid 1 (the sandbox's shim) is Codex. Anything else means
 /// bubblewrap's own `/proc` was not made and Codex fell back to the cell's.
 fn proc_only_sandbox(listing: &str) -> Result<(), String> {
     let procs: Vec<(&str, &str)> = listing.lines().filter_map(|l| l.split_once(' ')).collect();
+    let seen: String = procs.iter().map(|(pid, comm)| format!("{pid} {comm}")).collect::<Vec<_>>().join(", ").chars().take(300).collect();
     let refused = |why: &str| {
         Err(format!(
-            "a command in Codex's sandbox sees {why} in /proc, so bubblewrap did not make a /proc of its own (Codex then runs the command with the cell's, where its own process and the environment that holds the key can be read): this image can't be prepared"
+            "a command in Codex's sandbox sees {why} in /proc ({seen}), so bubblewrap did not make a /proc of its own (Codex then runs the command with the cell's, where its own process and the environment that holds the key can be read): this image can't be prepared"
         ))
     };
     let Some((_, init)) = procs.iter().find(|(pid, _)| *pid == "1") else {
@@ -483,8 +484,11 @@ fn proc_only_sandbox(listing: &str) -> Result<(), String> {
     if matches!(*init, "systemd" | "init") {
         return refused("the cell's own init as process 1");
     }
-    if procs.iter().any(|(_, comm)| comm.starts_with("codex")) {
-        return refused("a codex process");
+    // Process 1 of the sandbox is Codex's own shim (`codex`, which applies the
+    // seccomp filter and execs the command): another Codex process is the
+    // cell's, the one that holds the key.
+    if procs.iter().any(|(pid, comm)| *pid != "1" && comm.starts_with("codex")) {
+        return refused("a codex process other than the sandbox's own");
     }
     Ok(())
 }
@@ -706,6 +710,8 @@ mod tests {
     #[test]
     fn the_cells_proc_is_the_sandboxs_or_the_cell_is_refused_in_words() {
         assert!(proc_only_sandbox("1 bwrap\n2 sh\n3 cat\n").is_ok());
+        // Seen on a real cell: process 1 is Codex's own shim in the sandbox's namespace.
+        assert!(proc_only_sandbox("1 codex\n2 sh\n").is_ok());
         for outer in ["1 systemd\n812 sh\n", "1 init\n", "7 sh\n8 cat\n", "1 bwrap\n40 codex\n", "1 bwrap\n40 codex-linux-sand\n", ""] {
             let why = proc_only_sandbox(outer).expect_err(outer);
             assert!(why.contains("/proc") && why.contains("can't be prepared"), "{outer}: {why}");
