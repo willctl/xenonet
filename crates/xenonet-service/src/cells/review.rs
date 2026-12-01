@@ -182,7 +182,7 @@ fn result_files(result: &Path) -> Result<Vec<(String, PathBuf, bool)>, String> {
 fn changes_of(run: &RunFiles) -> Result<Vec<Change>, String> {
     let files = result_files(&run.result)?;
     let hashes: std::collections::BTreeMap<String, super::claude::Entry> =
-        super::claude::files_of(&run.result).map_err(|e| format!("the result couldn't be read: {e}"))?.into_iter().map(|e| (e.path.clone(), e)).collect();
+        super::shared::files_of(&run.result).map_err(|e| format!("the result couldn't be read: {e}"))?.into_iter().map(|e| (e.path.clone(), e)).collect();
     let was: std::collections::BTreeMap<&str, &super::claude::Entry> = run.manifest.files.iter().map(|e| (e.path.as_str(), e)).collect();
     let mut out = Vec::new();
     for (rel, abs, exec) in files {
