@@ -37,6 +37,8 @@ pub mod review;
 pub mod revoke;
 pub mod secret;
 pub(crate) mod shared;
+#[cfg(test)]
+pub(crate) mod testing;
 pub mod wrapper;
 
 use adytum::{CellId, CellName, CellSpec, Cells, Drivers, ExecOpts, Kind, LimaOptions, Resources};

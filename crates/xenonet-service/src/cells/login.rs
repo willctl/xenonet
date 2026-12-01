@@ -272,16 +272,7 @@ mod tests {
         how: Arc<Mutex<How>>,
     }
 
-    fn session(tag: &str) -> String {
-        let id = "eyJhbGciOiJub25lIn0.eyJodHRwczovL2FwaS5vcGVuYWkuY29tL2F1dGgiOnsiY2hhdGdwdF9wbGFuX3R5cGUiOiJwbHVzIiwiY2hhdGdwdF91c2VyX2lkIjoidXNlci1tYWRlLXVwLTEiLCJjaGF0Z3B0X2FjY291bnRfaWQiOiJhY2N0LW1hZGUtdXAtMSJ9fQ.bWFkZS11cC1zaWduYXR1cmU";
-        serde_json::json!({
-            "auth_mode": "chatgpt", "OPENAI_API_KEY": null,
-            "tokens": { "id_token": id, "access_token": format!("made-up-access-{tag}"), "refresh_token": format!("made-up-refresh-{tag}"),
-                        "oauth_provenance": { "issuer": "https://auth.openai.com", "client_id": "app_EMoamEEZ73f0CkXaXp7hrann" }, "account_id": "acct-made-up-1" },
-            "last_refresh": "2026-11-30T09:15:00.5Z",
-        })
-        .to_string()
-    }
+    use crate::cells::testing::{session, session_for};
 
     fn world(tag: &str) -> World {
         xenonet_platforms::install();
@@ -592,7 +583,7 @@ mod tests {
         }
         assert!(revoked.lock().expect("lock").is_empty());
         // Another account's: dropped and revoked, never kept in its place.
-        let other = session("other").replace("acct-made-up-1", "acct-made-up-2");
+        let other = session_for("acct-made-up-2", "user-made-up-1", "other");
         assert!(chatgpt::settle(&secrets, TARGET, &handed, Some(other.clone()), &revoke).contains("another account"));
         assert_eq!((kept_now(), revoked.lock().expect("lock").clone()), (one.clone(), vec![other]));
         revoked.lock().expect("lock").clear();

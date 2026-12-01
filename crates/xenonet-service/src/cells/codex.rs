@@ -655,16 +655,11 @@ mod tests {
         cleanup(&w);
     }
 
+    use crate::cells::testing::session as made_up;
+
     /// A made-up ChatGPT session as Codex writes it, and what a refresh of it looks like.
     fn session(refresh: &str) -> String {
-        let id = "eyJhbGciOiJub25lIn0.eyJodHRwczovL2FwaS5vcGVuYWkuY29tL2F1dGgiOnsiY2hhdGdwdF9wbGFuX3R5cGUiOiJwbHVzIiwiY2hhdGdwdF91c2VyX2lkIjoidXNlci1tYWRlLXVwLTEiLCJjaGF0Z3B0X2FjY291bnRfaWQiOiJhY2N0LW1hZGUtdXAtMSJ9fQ.bWFkZS11cC1zaWduYXR1cmU";
-        serde_json::json!({
-            "auth_mode": "chatgpt", "OPENAI_API_KEY": null,
-            "tokens": { "id_token": id, "access_token": format!("made-up-access-{refresh}"), "refresh_token": refresh,
-                        "oauth_provenance": { "issuer": "https://auth.openai.com", "client_id": "app_EMoamEEZ73f0CkXaXp7hrann" }, "account_id": "acct-made-up-1" },
-            "last_refresh": "2026-11-30T09:15:00Z",
-        })
-        .to_string()
+        made_up(refresh.trim_start_matches("made-up-refresh-"))
     }
 
     const STATE: &str = "/home/cell/xn-codex/.codex";
@@ -855,9 +850,9 @@ mod tests {
         let w = world("chatgpt-redact");
         prepared(&w);
         let file = session("made-up-refresh-one-0123");
-        w.how.lock().expect("lock").stdout = Some(
-            "{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"token made-up-refresh-one-0123 and made-up-access-made-up-refresh-one-0123\"}}\n".into(),
-        );
+        let access = serde_json::from_str::<serde_json::Value>(&file).expect("json")["tokens"]["access_token"].as_str().expect("an access token").to_owned();
+        w.how.lock().expect("lock").stdout =
+            Some(format!("{{\"type\":\"item.completed\",\"item\":{{\"type\":\"agent_message\",\"text\":\"token made-up-refresh-one-0123 and {access}\"}}}}\n"));
         let (_, out) = go_session(&w, &file);
         let said = String::from_utf8_lossy(&out.expect("runs").stdout).into_owned();
         assert!(said.contains("token [key] and [key]") && !said.contains("made-up"), "{said}");
