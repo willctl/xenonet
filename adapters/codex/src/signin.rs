@@ -331,7 +331,7 @@ mod tests {
             (with(&|v| v["tokens"]["access_token"] = json!("made-up-access-token-0123")), "access token is not one"),
             (
                 with(&|v| {
-                    v["tokens"]["access_token"] = json!(jwt(&json!({ "https://api.openai.com/auth": { "chatgpt_account_id": "acct-someone-else", "chatgpt_user_id": "u" } })))
+                    v["tokens"]["access_token"] = json!(jwt(&json!({ "https://api.openai.com/auth": { "chatgpt_account_id": "acct-someone-else", "chatgpt_user_id": "u" } })));
                 }),
                 "access token does not name the account",
             ),

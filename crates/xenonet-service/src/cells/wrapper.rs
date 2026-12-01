@@ -237,12 +237,12 @@ pub fn login_text(codex: &str) -> String {
     let args =
         ["-c", "cli_auth_credentials_store=\"file\"", "-c", "forced_login_method=\"chatgpt\"", "login", "--device-auth"].iter().map(|a| quote(a)).collect::<Vec<_>>().join(" ");
     format!(
-        r#"#!/bin/sh
+        r"#!/bin/sh
 # Written by `xenonet cells prepare`. Root-owned: the cell's user cannot change it.
 # Signs in to ChatGPT with a device code, in a home that is a tmpfs. It reads nothing.
 {clean}ulimit -c 0
 {exports}exec {codex} {args}
-"#,
+",
         clean = CLEAN_ENV,
         exports = codex_exports(),
         codex = quote(codex),

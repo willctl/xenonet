@@ -372,7 +372,7 @@ pub type Revoke = Arc<dyn Fn(&str) -> Result<(), String> + Send + Sync>;
 
 /// Revokes a session with a request of this service's own (`cells/revoke.rs`).
 pub fn real_revoke() -> Revoke {
-    Arc::new(|json| crate::cells::revoke::revoke_session(json))
+    Arc::new(crate::cells::revoke::revoke_session)
 }
 
 /// Starts a device sign-in in the background and returns what the route
