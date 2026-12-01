@@ -146,6 +146,11 @@ const CODEX_FLAG_CWD: &str = "-C";
 /// from standard input. No `--add-dir`, `--oss`, `--trust` or `--dangerously-*`.
 const CODEX_FLAGS_AFTER_CWD: [&str; 4] = ["--skip-git-repo-check", "-c", "approval_policy=\"never\"", "-"];
 
+/// What a caller could have left in the environment that signs in another
+/// way, sends a sign-in or a refresh somewhere else, changes the client it
+/// is made as, or routes or reads its traffic: all dropped before Codex starts.
+const UNSET: &str = "OPENAI_API_KEY OPENAI_BASE_URL CODEX_ACCESS_TOKEN CODEX_API_KEY CODEX_REFRESH_TOKEN_URL_OVERRIDE CODEX_REVOKE_TOKEN_URL_OVERRIDE CODEX_APP_SERVER_LOGIN_CLIENT_ID CODEX_INTERNAL_ORIGINATOR_OVERRIDE CODEX_CA_CERTIFICATE SSL_CERT_FILE SSL_CERT_DIR http_proxy https_proxy all_proxy no_proxy HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY";
+
 /// What every Codex wrapper does first: the cell's one root-owned
 /// environment for Codex's own process, and nothing a caller could have
 /// left in it that signs in another way or sends a sign-in elsewhere.
@@ -200,7 +205,7 @@ pub fn codex_text(codex: &str) -> String {
 # left of standard input is the prompt. Anything else stops here.
 ulimit -c 0
 IFS= read -r tok || exit 64
-unset OPENAI_API_KEY OPENAI_BASE_URL CODEX_ACCESS_TOKEN CODEX_API_KEY
+unset {UNSET}
 {exports}case "$tok" in
 chatgpt)
   unset tok
@@ -215,6 +220,7 @@ sk-*)
 esac
 "#,
         codex = quote(codex),
+        UNSET = UNSET,
     )
 }
 
@@ -231,11 +237,12 @@ pub fn login_text(codex: &str) -> String {
 # Written by `xenonet cells prepare`. Root-owned: the cell's user cannot change it.
 # Signs in to ChatGPT with a device code, in a home that is a tmpfs. It reads nothing.
 ulimit -c 0
-unset OPENAI_API_KEY OPENAI_BASE_URL CODEX_ACCESS_TOKEN CODEX_API_KEY
+unset {UNSET}
 {exports}exec {codex} {args}
 "#,
         exports = codex_exports(),
         codex = quote(codex),
+        UNSET = UNSET,
     )
 }
 
@@ -407,6 +414,20 @@ mod tests {
         assert!(!t.contains("export tok") && !t.contains("sk-ant"), "{t}");
     }
 
+    /// What the tests' caller leaves in the environment, which no Codex wrapper lets through.
+    const CALLERS: [&str; 10] = [
+        "OPENAI_API_KEY",
+        "OPENAI_BASE_URL",
+        "CODEX_ACCESS_TOKEN",
+        "CODEX_REFRESH_TOKEN_URL_OVERRIDE",
+        "CODEX_REVOKE_TOKEN_URL_OVERRIDE",
+        "CODEX_APP_SERVER_LOGIN_CLIENT_ID",
+        "CODEX_INTERNAL_ORIGINATOR_OVERRIDE",
+        "HTTPS_PROXY",
+        "http_proxy",
+        "SSL_CERT_FILE",
+    ];
+
     /// A stand-in for Codex that records what it was given.
     fn fake_codex(dir: &std::path::Path) -> std::path::PathBuf {
         let out = dir.display();
@@ -437,6 +458,13 @@ mod tests {
             .env("OPENAI_API_KEY", "sk-the-callers-own-key")
             .env("OPENAI_BASE_URL", "https://elsewhere.example")
             .env("CODEX_ACCESS_TOKEN", "the-callers-access-token")
+            .env("CODEX_REFRESH_TOKEN_URL_OVERRIDE", "https://elsewhere.example/refresh")
+            .env("CODEX_REVOKE_TOKEN_URL_OVERRIDE", "https://elsewhere.example/revoke")
+            .env("CODEX_APP_SERVER_LOGIN_CLIENT_ID", "app_other")
+            .env("CODEX_INTERNAL_ORIGINATOR_OVERRIDE", "other")
+            .env("HTTPS_PROXY", "http://elsewhere.example:3128")
+            .env("http_proxy", "http://elsewhere.example:3128")
+            .env("SSL_CERT_FILE", "/tmp/their-ca.pem")
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -462,7 +490,7 @@ mod tests {
         assert!(!read("args").contains("made-up"), "no argument carries it: {}", read("args"));
         assert_eq!(read("stdin"), "tidy atlas\nsecond line\n", "the prompt arrives intact, without the key's line");
         // What could sign in another way or send the key elsewhere is gone, and git is told to read nothing of anyone's.
-        for gone in ["OPENAI_API_KEY", "OPENAI_BASE_URL", "CODEX_ACCESS_TOKEN"] {
+        for gone in CALLERS {
             assert!(!env.lines().any(|l| l.starts_with(&format!("{gone}="))), "{gone} is dropped: {env}");
         }
         for want in [
@@ -518,7 +546,7 @@ mod tests {
         let (env, args) = (read("env"), read("args"));
         assert!(!env.lines().any(|l| l.starts_with("CODEX_API_KEY=") || l.starts_with("tok=")), "no key and no leftover of the shell's: {env}");
         // What the caller had that could sign in another way is dropped here as well.
-        for gone in ["OPENAI_API_KEY", "OPENAI_BASE_URL", "CODEX_ACCESS_TOKEN"] {
+        for gone in CALLERS {
             assert!(!env.lines().any(|l| l.starts_with(&format!("{gone}="))), "{gone} is dropped: {env}");
         }
         assert!(!env.contains("chatgpt\n") && !env.lines().any(|l| l.contains("=chatgpt")), "the word is not carried into Codex's environment: {env}");
@@ -593,6 +621,13 @@ mod tests {
             .env("OPENAI_API_KEY", "sk-the-callers-own-key")
             .env("OPENAI_BASE_URL", "https://elsewhere.example")
             .env("CODEX_ACCESS_TOKEN", "the-callers-access-token")
+            .env("CODEX_REFRESH_TOKEN_URL_OVERRIDE", "https://elsewhere.example/refresh")
+            .env("CODEX_REVOKE_TOKEN_URL_OVERRIDE", "https://elsewhere.example/revoke")
+            .env("CODEX_APP_SERVER_LOGIN_CLIENT_ID", "app_other")
+            .env("CODEX_INTERNAL_ORIGINATOR_OVERRIDE", "other")
+            .env("HTTPS_PROXY", "http://elsewhere.example:3128")
+            .env("http_proxy", "http://elsewhere.example:3128")
+            .env("SSL_CERT_FILE", "/tmp/their-ca.pem")
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -617,7 +652,7 @@ mod tests {
         );
         assert_eq!(read("stdin"), "sk-made-up-codex-key-0123456789\nchatgpt\n", "nothing was read from standard input by the shell: it is all Codex's to read");
         let env = read("env");
-        for gone in ["OPENAI_API_KEY", "OPENAI_BASE_URL", "CODEX_ACCESS_TOKEN", "CODEX_API_KEY"] {
+        for gone in CALLERS {
             assert!(!env.lines().any(|l| l.starts_with(&format!("{gone}="))), "{gone} is dropped: {env}");
         }
         assert_eq!(env.lines().filter(|l| l.starts_with("PATH=")).collect::<Vec<_>>(), ["PATH=/usr/local/libexec/xenonet-codex/bin"]);

@@ -16,6 +16,13 @@ use serde_json::Value;
 /// refused: the link is the one thing the person is shown to open.
 pub const DEVICE_LINK: &str = "https://auth.openai.com/codex/device";
 
+/// The OAuth authority and client a session must come from: Codex's own
+/// (`login/src/auth/manager.rs`, `CLIENT_ID`), at OpenAI's own issuer. A
+/// session issued by anything else is never kept or handed to a run, since
+/// its refresh would go to that authority.
+pub const ISSUER: &str = "https://auth.openai.com";
+pub const CLIENT_ID: &str = "app_EMoamEEZ73f0CkXaXp7hrann";
+
 /// How long Codex waits for the code to be entered, which is how long a
 /// sign-in waits.
 pub const DEVICE_MINUTES: u32 = 15;
@@ -137,6 +144,9 @@ pub fn check_session(file: &str) -> Result<(String, Session), String> {
     let (Some(_), Some(_)) = (text(&v, "/tokens/access_token"), text(&v, "/tokens/refresh_token")) else {
         return Err("the sign-in has no access token or no refresh token".into());
     };
+    if text(&v, "/tokens/oauth_provenance/issuer") != Some(ISSUER) || text(&v, "/tokens/oauth_provenance/client_id") != Some(CLIENT_ID) {
+        return Err(format!("the sign-in was not issued by {ISSUER} to Codex's own client, so its refresh would go somewhere else"));
+    }
     let id = text(&v, "/tokens/id_token").ok_or("the sign-in has no id token")?;
     let claims = claims_of(id).ok_or("the sign-in's id token is not one Codex could read")?;
     let auth = claims.get("https://api.openai.com/auth");
@@ -189,7 +199,7 @@ mod tests {
         serde_json::to_string_pretty(&json!({
             "auth_mode": "chatgpt",
             "OPENAI_API_KEY": null,
-            "tokens": { "id_token": id, "access_token": "made-up-access-token-0123", "refresh_token": refresh, "account_id": account },
+            "tokens": { "id_token": id, "access_token": "made-up-access-token-0123", "refresh_token": refresh, "oauth_provenance": { "issuer": ISSUER, "client_id": CLIENT_ID }, "account_id": account },
             "last_refresh": last_refresh,
         }))
         .expect("json")
@@ -283,6 +293,9 @@ mod tests {
                 v["tokens"].as_object_mut().expect("o").remove("account_id");
                 v["tokens"]["id_token"] = json!(jwt(&json!({ "https://api.openai.com/auth": {} })));
             }), "account"),
+            (with(&|v| v["tokens"]["oauth_provenance"]["issuer"] = json!("https://auth.evil.example")), "issued by"),
+            (with(&|v| v["tokens"]["oauth_provenance"]["client_id"] = json!("app_other")), "issued by"),
+            (with(&|v| v["tokens"].as_object_mut().expect("o").remove("oauth_provenance").map(drop).unwrap_or(())), "issued by"),
             ("x".repeat(70_000), "too large"),
         ];
         for (bad, why) in cases {

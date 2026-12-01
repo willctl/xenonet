@@ -30,17 +30,6 @@ pub fn cell_settings(p: &CellSettingsPlan<'_>) -> Value {
             "forced_login_method": "chatgpt",
             "default_permissions": PROFILE,
             "web_search": "disabled",
-            // The commands bind the whole disk read-only, so the session in
-            // Codex's own home would be readable by them: the profile masks
-            // it, and the cell's settings, and keeps the network off. A
-            // profile does not compose with `sandbox_mode`, so neither is set.
-            "permissions": {
-                PROFILE: {
-                    "extends": ":workspace",
-                    "filesystem": { CODEX_HOME_DIR: "deny", CELL_CONFIG_DIR: "deny" },
-                    "network": { "enabled": false },
-                },
-            },
         })
     } else {
         json!({
@@ -76,7 +65,7 @@ pub fn cell_settings(p: &CellSettingsPlan<'_>) -> Value {
         );
         // What reaches out or runs a program of the project's or the home's
         // outside the sandbox.
-        map.insert("features".into(), json!({ "hooks": false, "plugins": false, "apps": false, "shell_snapshot": false }));
+        map.insert("features".into(), json!({ "hooks": false, "plugins": false, "apps": false, "shell_snapshot": false, "code_mode_host": false, "skill_mcp_dependency_install": false, "multi_agent": false, "image_generation": false, "browser_use": false, "computer_use": false }));
     }
     s
 }
@@ -86,6 +75,9 @@ pub const PROFILE: &str = "xn-cell";
 /// Codex's own home in the cell: its state folder, where the ChatGPT
 /// session is, is under it. The runner makes it and the wrapper names it.
 pub const CODEX_HOME_DIR: &str = "/home/cell/xn-codex";
+/// Codex's state databases and logs, under its state folder (the tmpfs).
+pub const SQLITE_DIR: &str = "/home/cell/xn-codex/.codex/sqlite";
+pub const LOG_DIR: &str = "/home/cell/xn-codex/.codex/log";
 /// The cell's root-owned settings folder.
 pub const CELL_CONFIG_DIR: &str = "/etc/xenonet-cell";
 
@@ -99,10 +91,33 @@ pub fn cell_requirements(p: &CellSettingsPlan<'_>) -> Value {
             "allowed_web_search_modes": ["disabled"],
             "default_permissions": PROFILE,
             "cli_auth_credentials_store": "file",
+            "allowed_login_methods": ["chatgpt"],
+            // Where the session is sent and refreshed from, and which
+            // provider takes the requests: pinned, so no file of a project's
+            // or the home's can send a token anywhere else.
+            "chatgpt_base_url": "https://chatgpt.com/backend-api/",
+            "model_provider": "openai",
+            "model_providers": {},
+            // What Codex writes besides the session lives under the folder the
+            // commands can't read, which is a tmpfs.
+            "sqlite_home": SQLITE_DIR,
+            "log_dir": LOG_DIR,
             "allow_managed_hooks_only": true,
             "allow_login_shell": false,
             "allowed_permission_profiles": { PROFILE: true },
             "mcp_servers": {},
+            // The profile is defined here, where a config file's own of the
+            // same name is an error and so can't replace it. The commands
+            // read neither Codex's state (where the session is) nor the
+            // cell's root-owned settings, and have no network. A profile does
+            // not compose with `sandbox_mode`, so neither is set.
+            "permissions": {
+                PROFILE: {
+                    "extends": ":workspace",
+                    "filesystem": { CODEX_HOME_DIR: "deny", CELL_CONFIG_DIR: "deny" },
+                    "network": { "enabled": false },
+                },
+            },
         })
     } else {
         json!({
@@ -171,21 +186,31 @@ mod tests {
     #[test]
     fn a_chatgpt_run_is_held_by_a_permission_profile_that_denies_codexs_own_home_and_the_cells_settings() {
         let s = cell_settings(&chatgpt_plan());
+        let r = cell_requirements(&chatgpt_plan());
         assert_eq!(s["default_permissions"], "xn-cell");
-        assert_eq!(s["permissions"]["xn-cell"]["extends"], ":workspace");
+        assert!(s.get("permissions").is_none(), "the profile is the requirements' alone: a config file's profile of the same name is an error in Codex, so none can replace it");
+        assert_eq!(r["permissions"]["xn-cell"]["extends"], ":workspace");
         assert_eq!(
-            s["permissions"]["xn-cell"]["filesystem"],
+            r["permissions"]["xn-cell"]["filesystem"],
             json!({ "/home/cell/xn-codex": "deny", "/etc/xenonet-cell": "deny" }),
             "the commands read neither Codex's state (where the session is) nor the cell's root-owned settings"
         );
-        assert_eq!(s["permissions"]["xn-cell"]["network"]["enabled"], false);
+        assert_eq!(r["permissions"]["xn-cell"]["network"]["enabled"], false);
+        // Where the session goes, which provider takes the requests, how one may log in, and where its state is written: pinned.
+        assert_eq!(r["chatgpt_base_url"], "https://chatgpt.com/backend-api/");
+        assert_eq!((&r["model_provider"], &r["model_providers"], &r["allowed_login_methods"]), (&json!("openai"), &json!({}), &json!(["chatgpt"])));
+        for dir in [&r["sqlite_home"], &r["log_dir"]] {
+            assert!(dir.as_str().is_some_and(|d| d.starts_with("/home/cell/xn-codex/.codex/")), "under the folder the commands can't read, which is a tmpfs: {dir}");
+        }
+        for off in ["code_mode_host", "skill_mcp_dependency_install", "multi_agent", "image_generation", "browser_use", "computer_use", "hooks", "plugins", "apps", "shell_snapshot"] {
+            assert_eq!(s["features"][off], false, "{off}");
+        }
         // Permission profiles do not compose with the older sandbox settings: either one makes Codex ignore the profile.
         assert!(s.get("sandbox_mode").is_none() && s.get("sandbox_workspace_write").is_none(), "{s}");
         // The session is a file in Codex's own home, and the login must be the matching one.
         assert_eq!((&s["cli_auth_credentials_store"], &s["forced_login_method"]), (&json!("file"), &json!("chatgpt")));
         assert_eq!(s["approval_policy"], "never");
         assert_eq!(s["shell_environment_policy"]["inherit"], "none");
-        let r = cell_requirements(&chatgpt_plan());
         assert_eq!((&r["allowed_permission_profiles"], &r["default_permissions"]), (&json!({ "xn-cell": true }), &json!("xn-cell")), "no profile but this one");
         assert!(r.get("allowed_sandbox_modes").is_none(), "{r}");
         assert_eq!(r["cli_auth_credentials_store"], "file");
@@ -217,7 +242,7 @@ mod tests {
             assert!(excluded.contains(&pattern), "{pattern}: {excluded:?}");
         }
         assert!(s.get("mcp_servers").is_none(), "no server is configured");
-        assert_eq!(s["features"], json!({ "hooks": false, "plugins": false, "apps": false, "shell_snapshot": false }));
+        assert!(s["features"].as_object().is_some_and(|f| f.len() >= 10 && f.values().all(|v| v == &json!(false))), "{}", s["features"]);
         // The commands' home is the run's own, and Codex's own home is not named here at all.
         assert_eq!(s["shell_environment_policy"]["set"]["HOME"], "/tmp/xn-home");
         assert!(!toml_text(&s).contains("CODEX_HOME"));
