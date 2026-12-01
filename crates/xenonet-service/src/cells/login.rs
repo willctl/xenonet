@@ -196,7 +196,12 @@ impl CellRunner {
             cell.put_session(old).await?;
         }
         let argv = [wrapper::CODEX_LOGIN_PATH, "login"].map(String::from).to_vec();
-        let mut duplex = cell.driver.stream(&cell.name, &argv, ExecOpts { deadline: Some(DEADLINE), ..ExecOpts::default() }).await.map_err(host).map_err(|e| LoginError::Failed(e.to_string()))?;
+        let mut duplex = cell
+            .driver
+            .stream(&cell.name, &argv, ExecOpts { deadline: Some(DEADLINE), ..ExecOpts::default() })
+            .await
+            .map_err(host)
+            .map_err(|e| LoginError::Failed(e.to_string()))?;
         let mut errors = duplex.take_stderr();
         let (mut printed, mut said, mut announced) = (String::new(), String::new(), false);
         let mut buf = [0u8; 4096];
@@ -238,7 +243,11 @@ impl CellRunner {
             return Err(LoginError::NotEnabled);
         }
         if !out.success() {
-            return Err(LoginError::Failed(format!("Codex's login ended with {}: {}", out.status.map_or("no exit status".to_owned(), |s| format!("exit {s}")), plain(&redact_said(&said)))));
+            return Err(LoginError::Failed(format!(
+                "Codex's login ended with {}: {}",
+                out.status.map_or("no exit status".to_owned(), |s| format!("exit {s}")),
+                plain(&redact_said(&said))
+            )));
         }
         let file = cell.read_session().await?.ok_or_else(|| LoginError::Failed("Codex's login ended, but left no sign-in".into()))?;
         let (line, session) = signin::check_session(&file).map_err(|why| LoginError::Failed(format!("Codex's login left something that is not a ChatGPT sign-in: {why}")))?;
@@ -361,7 +370,9 @@ mod tests {
             Ok(ours)
         });
         let image = ImagePin::new("https://example.test/a.img".into(), format!("sha256:{}", "ab".repeat(32)), Arch::Aarch64).expect("a pin");
-        let runner = Arc::new(CellRunner::with_drivers(Arc::new(driver.clone()), Kind::Lima(LimaOptions::new(image)), root.clone(), CellRunner::apps()).with_prefix("adytum-test-").expect("prefix"));
+        let runner = Arc::new(
+            CellRunner::with_drivers(Arc::new(driver.clone()), Kind::Lima(LimaOptions::new(image)), root.clone(), CellRunner::apps()).with_prefix("adytum-test-").expect("prefix"),
+        );
         let wall = wall_for_identity(&xenonet_authz::PersonId::new("git:x").unwrap()).expect("wall");
         runner.prepare(&wall).expect("prepared");
         World { root, driver, runner, wall, how }
@@ -421,7 +432,7 @@ mod tests {
         }
         let (out, seen) = login(&w, None);
         assert_eq!(out.expect_err("refused"), LoginError::NotEnabled);
-        assert!(seen.is_empty());
+        assert_eq!(seen, Vec::<DevicePrompt>::new());
         {
             let mut h = w.how.lock().expect("lock");
             h.status = 0;
@@ -498,7 +509,11 @@ mod tests {
         assert!(w.runner.chatgpt_logout(&w.wall, &s).expect("logged out"));
         let lines: Vec<String> = calls(&w).into_iter().skip(before).collect();
         let at = |n: &str| lines.iter().position(|l| l.contains(n)).unwrap_or_else(|| panic!("{n} in {lines:?}"));
-        assert!(at("mount -t tmpfs") < at("/dev/stdin /home/cell/xn-codex/.codex/auth.json") && at("/dev/stdin /home/cell/xn-codex/.codex/auth.json") < at("xenonet-cell-login-codex logout") && at("xenonet-cell-login-codex logout") < at("umount"));
+        assert!(
+            at("mount -t tmpfs") < at("/dev/stdin /home/cell/xn-codex/.codex/auth.json")
+                && at("/dev/stdin /home/cell/xn-codex/.codex/auth.json") < at("xenonet-cell-login-codex logout")
+                && at("xenonet-cell-login-codex logout") < at("umount")
+        );
         assert!(!lines.iter().any(|l| l.contains("made-up")));
         w.how.lock().expect("lock").stderr = "WARN codex_login: failed to revoke auth tokens during logout: timeout\n".into();
         assert!(!w.runner.chatgpt_logout(&w.wall, &s).expect("logged out"), "Codex's warning is the failure");

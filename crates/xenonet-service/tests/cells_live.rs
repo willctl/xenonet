@@ -700,7 +700,7 @@ p uname "$(uname -sr)"; p user "$(id -un)"
 
 #[expect(clippy::print_stdout, clippy::unwrap_used, reason = "a live test says what it did and fails on any step that does not work")]
 mod codex_live {
-    use super::claude_live::{holding, red as red_token, strings, SecurityRun, Spy, SpyDrivers, TOKEN};
+    use super::claude_live::{holding, red as red_token, strings, Spy, SpyDrivers, TOKEN};
     use super::{Dir, Home};
     use std::collections::HashSet;
     use std::path::{Path, PathBuf};
@@ -960,7 +960,13 @@ touch README.md
             }
         };
         xenonet_platforms::install();
-        let _ = TOKEN.set(session.as_ref().and_then(|s| serde_json::from_str::<serde_json::Value>(&s.json).ok()).and_then(|v| v.pointer("/tokens/refresh_token").and_then(|t| t.as_str().map(str::to_owned))).unwrap_or_else(|| key.clone()));
+        let _ = TOKEN.set(
+            session
+                .as_ref()
+                .and_then(|s| serde_json::from_str::<serde_json::Value>(&s.json).ok())
+                .and_then(|v| v.pointer("/tokens/refresh_token").and_then(|t| t.as_str().map(str::to_owned)))
+                .unwrap_or_else(|| key.clone()),
+        );
         std::panic::set_hook(Box::new(|info| {
             let msg = info.payload().downcast_ref::<String>().cloned().or_else(|| info.payload().downcast_ref::<&str>().map(|s| (*s).to_owned())).unwrap_or_default();
             let at = info.location().map(|l| format!("{}:{}", l.file(), l.line())).unwrap_or_default();
@@ -1199,7 +1205,12 @@ touch README.md
             .unwrap_or_else(|e| panic!("the second plan was refused: {e}"));
             let second_run = CodexRun::session(&again, &second_secret);
             let second = runner.run_codex(&second_run).unwrap_or_else(|e| panic!("the second run failed: {e}"));
-            check!(second.status == Some(0) && String::from_utf8_lossy(&second.stdout).contains("turn.completed"), "the second run did not sign in with the stored session: {:?} {}", second.status, second.stderr);
+            check!(
+                second.status == Some(0) && String::from_utf8_lossy(&second.stdout).contains("turn.completed"),
+                "the second run did not sign in with the stored session: {:?} {}",
+                second.status,
+                second.stderr
+            );
             // Keep whatever it refreshed too, the way a run does.
             if let Some(newer) = second_run.session_back() {
                 let m = xenonet_service::compose::runtime::chatgpt::settle(&store, target, &stored, Some(newer), &|_| false);

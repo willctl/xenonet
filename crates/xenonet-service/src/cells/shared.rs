@@ -386,7 +386,8 @@ impl CellRunner {
         drop(lock);
         let mounted = Arc::new(AtomicBool::new(false));
         let paths: Vec<String> = job.tmpfs().iter().map(|t| t.path.to_owned()).collect();
-        let mut guard = Guard { drivers: self.drivers.clone(), home: self.home.clone(), name: name.clone(), armed: true, mounted: (!paths.is_empty()).then(|| (mounted.clone(), paths)) };
+        let mut guard =
+            Guard { drivers: self.drivers.clone(), home: self.home.clone(), name: name.clone(), armed: true, mounted: (!paths.is_empty()).then(|| (mounted.clone(), paths)) };
         let ran = self.job_in(&cells, name, job, stage, &mounted).await;
         let removal = guard.remove(&cells).await;
         match (ran, removal) {
@@ -486,7 +487,8 @@ impl CellRunner {
         // the cell's user (a link is not followed) and of a size a sign-in has, and
         // the tmpfs goes before anything is copied out.
         for file in job.secret_files() {
-            let read = as_root(&*driver, name, &["find", "-P", file.path, "-maxdepth", "0", "-type", "f", "-user", CELL_USER, "-size", BACK_SIZE, "-exec", "cat", "{}", "+"]).await?;
+            let read =
+                as_root(&*driver, name, &["find", "-P", file.path, "-maxdepth", "0", "-type", "f", "-user", CELL_USER, "-size", BACK_SIZE, "-exec", "cat", "{}", "+"]).await?;
             if read.success() && !read.stdout.is_empty() {
                 job.take_back(file.path, read.stdout);
             }

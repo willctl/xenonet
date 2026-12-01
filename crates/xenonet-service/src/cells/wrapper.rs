@@ -582,7 +582,9 @@ mod tests {
         ];
         assert_eq!(args.lines().collect::<Vec<_>>(), want, "the profile and not `-s`: a sandbox mode makes Codex ignore the profile");
         assert_eq!(read("stdin"), "tidy atlas\nsecond line\n", "the prompt arrives intact, without the word's line");
-        for want in ["PATH=/usr/local/libexec/xenonet-codex/bin", "HOME=/home/cell/xn-codex", "CODEX_HOME=/home/cell/xn-codex/.codex", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_COUNT=3"] {
+        for want in
+            ["PATH=/usr/local/libexec/xenonet-codex/bin", "HOME=/home/cell/xn-codex", "CODEX_HOME=/home/cell/xn-codex/.codex", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_COUNT=3"]
+        {
             assert!(env.lines().any(|l| l == want), "{want} is set: {env}");
         }
         let _ = std::fs::remove_dir_all(dir);

@@ -138,7 +138,10 @@ pub fn check_session(file: &str) -> Result<(String, Session), String> {
     if text(&v, "/auth_mode") != Some("chatgpt") {
         return Err("that is not a ChatGPT sign-in (its auth_mode is not chatgpt)".into());
     }
-    if v.get("OPENAI_API_KEY").is_some_and(|k| !k.is_null()) || v.get("personal_access_token").is_some_and(|k| !k.is_null()) || v.get("agent_identity").is_some_and(|k| !k.is_null()) {
+    if v.get("OPENAI_API_KEY").is_some_and(|k| !k.is_null())
+        || v.get("personal_access_token").is_some_and(|k| !k.is_null())
+        || v.get("agent_identity").is_some_and(|k| !k.is_null())
+    {
         return Err("that holds a key or another kind of sign-in beside the ChatGPT session".into());
     }
     let (Some(_), Some(_)) = (text(&v, "/tokens/access_token"), text(&v, "/tokens/refresh_token")) else {
@@ -162,7 +165,12 @@ pub fn check_session(file: &str) -> Result<(String, Session), String> {
 /// out of it. Strings of 8 or more characters only.
 pub fn tokens_of(file: &str) -> Vec<String> {
     let Ok(v) = serde_json::from_str::<Value>(file) else { return Vec::new() };
-    ["/tokens/id_token", "/tokens/access_token", "/tokens/refresh_token"].iter().filter_map(|p| v.pointer(p).and_then(Value::as_str)).filter(|t| t.len() >= 8).map(str::to_owned).collect()
+    ["/tokens/id_token", "/tokens/access_token", "/tokens/refresh_token"]
+        .iter()
+        .filter_map(|p| v.pointer(p).and_then(Value::as_str))
+        .filter(|t| t.len() >= 8)
+        .map(str::to_owned)
+        .collect()
 }
 
 /// A session file whose refresh is due: `last_refresh` set back by `days`
@@ -195,7 +203,8 @@ mod tests {
 
     /// A made-up session as Codex 0.171.0 writes it: pretty-printed.
     fn session_file(account: &str, user: &str, refresh: &str, last_refresh: &str) -> String {
-        let id = jwt(&json!({ "email": "nova@example.test", "https://api.openai.com/auth": { "chatgpt_plan_type": "plus", "chatgpt_user_id": user, "chatgpt_account_id": account } }));
+        let id =
+            jwt(&json!({ "email": "nova@example.test", "https://api.openai.com/auth": { "chatgpt_plan_type": "plus", "chatgpt_user_id": user, "chatgpt_account_id": account } }));
         serde_json::to_string_pretty(&json!({
             "auth_mode": "chatgpt",
             "OPENAI_API_KEY": null,
@@ -286,16 +295,19 @@ mod tests {
             (with(&|v| v["tokens"] = Value::Null), "access token"),
             (with(&|v| v["tokens"]["id_token"] = json!("not.a-jwt")), "id token"),
             (with(&|v| v["tokens"]["id_token"] = json!("a.b.c.d")), "id token"),
-            (with(&|v| v["tokens"].as_object_mut().expect("o").remove("id_token").map(drop).unwrap_or(())), "id token"),
+            (with(&|v| v["tokens"].as_object_mut().expect("o").remove("id_token").map_or((), drop)), "id token"),
             (with(&|v| v["OPENAI_API_KEY"] = json!("sk-made-up-key-0123456789")), "beside"),
             (with(&|v| v["personal_access_token"] = json!("at-made-up")), "beside"),
-            (with(&|v| {
-                v["tokens"].as_object_mut().expect("o").remove("account_id");
-                v["tokens"]["id_token"] = json!(jwt(&json!({ "https://api.openai.com/auth": {} })));
-            }), "account"),
+            (
+                with(&|v| {
+                    v["tokens"].as_object_mut().expect("o").remove("account_id");
+                    v["tokens"]["id_token"] = json!(jwt(&json!({ "https://api.openai.com/auth": {} })));
+                }),
+                "account",
+            ),
             (with(&|v| v["tokens"]["oauth_provenance"]["issuer"] = json!("https://auth.evil.example")), "issued by"),
             (with(&|v| v["tokens"]["oauth_provenance"]["client_id"] = json!("app_other")), "issued by"),
-            (with(&|v| v["tokens"].as_object_mut().expect("o").remove("oauth_provenance").map(drop).unwrap_or(())), "issued by"),
+            (with(&|v| v["tokens"].as_object_mut().expect("o").remove("oauth_provenance").map_or((), drop)), "issued by"),
             ("x".repeat(70_000), "too large"),
         ];
         for (bad, why) in cases {

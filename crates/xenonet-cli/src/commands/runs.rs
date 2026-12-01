@@ -132,7 +132,11 @@ fn show(v: &Value) {
     let codex = t(v, "app") == "codex";
     if on(v, "signedIn") && codex && t(v, "kind") == "chatgpt" {
         let plan = Some(t(v, "plan")).filter(|p| !p.is_empty()).map_or(String::new(), |p| format!(" ({p} plan)"));
-        print(format!("{} XenoNet's Codex runs in a cell sign in with your ChatGPT subscription{plan}, kept in {}. A run counts against its usage limits, shared with your own Codex.", c::green("✓"), t(v, "store")));
+        print(format!(
+            "{} XenoNet's Codex runs in a cell sign in with your ChatGPT subscription{plan}, kept in {}. A run counts against its usage limits, shared with your own Codex.",
+            c::green("✓"),
+            t(v, "store")
+        ));
     } else if on(v, "signedIn") && codex {
         print(format!("{} XenoNet's Codex runs in a cell sign in with the OpenAI API key kept in {}", c::green("✓"), t(v, "store")));
     } else if codex {

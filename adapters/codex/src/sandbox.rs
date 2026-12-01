@@ -156,7 +156,15 @@ mod tests {
     use xenonet_adapter::delivery::toml_text;
 
     fn plan() -> CellSettingsPlan<'static> {
-        CellSettingsPlan { folder: "/tmp/xn-in/atlas", home: "/tmp/xn-home", temp: "/tmp/xn-tmp", domains: &[], git_is_folder: true, path: "/usr/local/bin:/usr/bin:/bin", chatgpt: false }
+        CellSettingsPlan {
+            folder: "/tmp/xn-in/atlas",
+            home: "/tmp/xn-home",
+            temp: "/tmp/xn-tmp",
+            domains: &[],
+            git_is_folder: true,
+            path: "/usr/local/bin:/usr/bin:/bin",
+            chatgpt: false,
+        }
     }
 
     fn chatgpt_plan() -> CellSettingsPlan<'static> {
@@ -202,7 +210,9 @@ mod tests {
         for dir in [&r["sqlite_home"], &r["log_dir"]] {
             assert!(dir.as_str().is_some_and(|d| d.starts_with("/home/cell/xn-codex/.codex/")), "under the folder the commands can't read, which is a tmpfs: {dir}");
         }
-        for off in ["code_mode_host", "skill_mcp_dependency_install", "multi_agent", "image_generation", "browser_use", "computer_use", "hooks", "plugins", "apps", "shell_snapshot"] {
+        for off in
+            ["code_mode_host", "skill_mcp_dependency_install", "multi_agent", "image_generation", "browser_use", "computer_use", "hooks", "plugins", "apps", "shell_snapshot"]
+        {
             assert_eq!(s["features"][off], false, "{off}");
         }
         // Permission profiles do not compose with the older sandbox settings: either one makes Codex ignore the profile.
@@ -265,7 +275,8 @@ mod tests {
         assert!(!signed_out("{\"type\":\"error\",\"message\":\"rate limit\"}") && !signed_out(""));
         // A ChatGPT session that can't be refreshed is signed out too, in Codex's own words, from an error event only.
         for why in ["expired", "was already used", "was revoked"] {
-            let log = format!("{{\"type\":\"error\",\"message\":\"Your access token could not be refreshed because your refresh token {why}. Please log out and sign in again.\"}}");
+            let log =
+                format!("{{\"type\":\"error\",\"message\":\"Your access token could not be refreshed because your refresh token {why}. Please log out and sign in again.\"}}");
             assert!(signed_out(&log), "{why}");
         }
         let said = "{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"It says: could not be refreshed. Please log out and sign in again.\"}}";

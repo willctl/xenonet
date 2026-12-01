@@ -198,7 +198,11 @@ pub fn start(w: &Runtime, by: &Value, cwd: &str, prompt: &str, app: &str, answer
         if let Some(handed) = &handed {
             let store = crate::compose::runtime::starts::secrets(&world);
             let revoke = |json: &str| runner.chatgpt_logout(&wall_for_revoke, &RunSecret::holding(json.to_owned(), xenonet_codex::signin::tokens_of(json))).unwrap_or(false);
-            let said = if overridden { "a test's session is not kept".to_owned() } else { chatgpt::settle(&store, starts::sign_in_target("codex").unwrap_or_default(), handed, back, &revoke) };
+            let said = if overridden {
+                "a test's session is not kept".to_owned()
+            } else {
+                chatgpt::settle(&store, starts::sign_in_target("codex").unwrap_or_default(), handed, back, &revoke)
+            };
             world.log("info", "cells.chatgpt", &said);
         }
         end(&world, &file, record, &run_id, &run_folder, &run_app, chatgpt_mode, ran, &answer);
@@ -476,7 +480,14 @@ mod tests {
         assert_ne!(CODEX_WORDS, WORDS);
         // ChatGPT's words say whose usage limits it uses in place of API cost, and keep the sign-in out of the commands' reach.
         let chatgpt = words("codex", true);
-        assert!(chatgpt.contains("ChatGPT subscription") && chatgpt.contains("usage limits") && chatgpt.contains("your Codex on this machine") && !chatgpt.contains("bills") && !chatgpt.contains("API key"), "{chatgpt}");
+        assert!(
+            chatgpt.contains("ChatGPT subscription")
+                && chatgpt.contains("usage limits")
+                && chatgpt.contains("your Codex on this machine")
+                && !chatgpt.contains("bills")
+                && !chatgpt.contains("API key"),
+            "{chatgpt}"
+        );
         assert!(chatgpt.contains("no network") && chatgpt.contains("whole cell") && chatgpt.contains("holds nothing of yours"), "{chatgpt}");
     }
 
