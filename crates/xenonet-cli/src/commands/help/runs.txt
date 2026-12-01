@@ -10,6 +10,22 @@ has only Claude desktop's Claude Code, give XenoNet a long-lived token.
                           runs alone, as CLAUDE_CODE_OAUTH_TOKEN; nothing shows
                           it again
   xenonet runs forget     takes it out of the credential store
+  xenonet runs sign-in --app codex
+                          signs XenoNet's Codex runs in a cell in with your
+                          ChatGPT subscription: it prints a link and a code,
+                          you enter the code at OpenAI's page (turn on
+                          "Enable device code login" in ChatGPT's security
+                          settings first). The sign-in is XenoNet's own, made
+                          in a cell, never your Mac's Codex sign-in, and a run
+                          counts against your plan's usage limits, shared with
+                          your own Codex. Status says which kind is kept;
+                          forget revokes it first
+  xenonet runs sign-in --app codex --api-key
+                          the same for an OpenAI API key (made at
+                          platform.openai.com, with a spend limit: a run
+                          bills it), pasted here. It goes to those runs
+                          alone, as CODEX_API_KEY in Codex's own environment.
+                          Status and forget take --app codex too
   xenonet runs domains [set <domain>… | clear]
                           the domains a sandboxed run that isn't yours may
                           reach: a session's, an actor's, another machine's

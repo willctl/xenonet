@@ -289,6 +289,11 @@ impl SecretStore {
 #[derive(Default)]
 pub struct MemorySecrets {
     kept: HashMap<String, String>,
+    /// Targets holding any of these words are refused, as a store that won't take a write or a delete does: for a test.
+    refused: Vec<String>,
+    /// Writes taken so far, and how many may be taken in all (None: any number): for a test of a store that fails partway.
+    writes: usize,
+    limit: Option<usize>,
 }
 
 impl MemorySecrets {
@@ -304,6 +309,10 @@ impl MemorySecrets {
         if !is_target(target) {
             return Err(BAD_TARGET.into());
         }
+        if self.is_refused(target) || self.limit.is_some_and(|l| self.writes >= l) {
+            return Err("the store refused it".into());
+        }
+        self.writes += 1;
         if !is_secret(secret) {
             return Err(BAD_SECRET.into());
         }
@@ -312,6 +321,39 @@ impl MemorySecrets {
     }
     pub fn remove(&mut self, target: &str) -> bool {
         self.kept.remove(target).is_some()
+    }
+    /// From now on, refuses to write or delete a target that holds `word`.
+    #[doc(hidden)]
+    pub fn refuse(&mut self, word: &str) {
+        self.refused.push(word.to_owned());
+    }
+    /// Takes `more` more writes and refuses every one after them.
+    #[doc(hidden)]
+    pub fn refuse_after_writes(&mut self, more: usize) {
+        self.limit = Some(self.writes + more);
+    }
+    /// How many writes were taken.
+    #[doc(hidden)]
+    pub fn writes(&self) -> usize {
+        self.writes
+    }
+    /// Takes the refusals away again.
+    #[doc(hidden)]
+    pub fn accept_all(&mut self) {
+        self.refused.clear();
+        self.limit = None;
+    }
+    /// Whether a write or delete of `target` is refused.
+    #[doc(hidden)]
+    pub fn is_refused(&self, target: &str) -> bool {
+        self.refused.iter().any(|w| target.contains(w.as_str()))
+    }
+    /// Every target kept, sorted: for a test that looks for what is left over.
+    #[doc(hidden)]
+    pub fn targets(&self) -> Vec<String> {
+        let mut all: Vec<String> = self.kept.keys().cloned().collect();
+        all.sort();
+        all
     }
 }
 

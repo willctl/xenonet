@@ -27,12 +27,18 @@
 //!   The caller looks at it and then calls [`CellRunner::discard_result`].
 
 pub mod claude;
+pub mod codex;
+pub mod login;
 #[cfg(unix)]
 pub mod nofollow;
 pub mod prepare;
 #[cfg(unix)]
 pub mod review;
-pub mod token;
+pub mod revoke;
+pub mod secret;
+pub(crate) mod shared;
+#[cfg(test)]
+pub(crate) mod testing;
 pub mod wrapper;
 
 use adytum::{CellId, CellName, CellSpec, Cells, Drivers, ExecOpts, Kind, LimaOptions, Resources};
@@ -50,7 +56,7 @@ pub fn prepare_for(wall: &str) -> Result<prepare::Prepared, String> {
     }
     let wall: adytum::Wall = wall.parse().map_err(|_| format!("{wall:?} is not a wall"))?;
     let home = adytum::home().ok_or("Adytum's folder can't be found, so there is nowhere to keep a cell")?;
-    let runner = CellRunner::lima(home, CellRunner::claude_apps()).map_err(|e| e.to_string())?;
+    let runner = CellRunner::lima(home, CellRunner::apps()).map_err(|e| e.to_string())?;
     runner.prepare(&wall).map_err(|e| e.to_string())
 }
 
@@ -188,7 +194,7 @@ impl CellRunner {
             clone_from: None,
         };
         cells.create(&spec).await.map_err(host)?;
-        let mut guard = Guard { drivers: self.drivers.clone(), home: self.home.clone(), name: name.clone(), armed: true };
+        let mut guard = Guard { drivers: self.drivers.clone(), home: self.home.clone(), name: name.clone(), armed: true, mounted: None };
         let ran = self.run_in(&cells, name, plan, stage).await;
         if plan.keep && ran.is_ok() {
             guard.armed = false;
@@ -278,10 +284,32 @@ struct Guard {
     home: PathBuf,
     name: CellName,
     armed: bool,
+    /// A tmpfs the run mounted (a secret is in it), set while it is mounted:
+    /// it is unmounted before the cell is removed, on every path.
+    mounted: Option<(Arc<std::sync::atomic::AtomicBool>, Vec<String>)>,
+}
+
+/// Unmounts what a run mounted, if it still is, as root: best effort, since
+/// removing the cell takes the RAM with it either way.
+async fn unmount_leftovers(cells: &Cells, name: &CellName, mounted: Option<&(Arc<std::sync::atomic::AtomicBool>, Vec<String>)>) {
+    let Some((flag, paths)) = mounted else { return };
+    if !flag.swap(false, std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    let Ok(driver) = cells.driver_of(name) else { return };
+    for path in paths {
+        let argv = ["umount", path.as_str()].map(String::from).to_vec();
+        let out = driver.exec(name, &argv, ExecOpts { deadline: Some(Duration::from_secs(30)), ..ExecOpts::root() }).await;
+        if !out.is_ok_and(|o| o.success()) {
+            let lazy = ["umount", "-l", path.as_str()].map(String::from).to_vec();
+            let _ = driver.exec(name, &lazy, ExecOpts { deadline: Some(Duration::from_secs(30)), ..ExecOpts::root() }).await;
+        }
+    }
 }
 
 impl Guard {
     async fn remove(&mut self, cells: &Cells) -> Result<(), String> {
+        unmount_leftovers(cells, &self.name, self.mounted.as_ref()).await;
         let done = cells.remove(&self.name).await.map_err(|e| e.to_string());
         self.armed = done.is_err();
         done
@@ -295,11 +323,12 @@ impl Drop for Guard {
         }
         // A thread and runtime of their own: Drop may run inside a runtime
         // that is unwinding, which cannot start another.
-        let (drivers, home, name) = (self.drivers.clone(), self.home.clone(), self.name.clone());
+        let (drivers, home, name, mounted) = (self.drivers.clone(), self.home.clone(), self.name.clone(), self.mounted.clone());
         let _ = std::thread::spawn(move || {
             let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_all().build() else { return };
             rt.block_on(async {
                 if let Ok(cells) = Cells::open(&home, drivers) {
+                    unmount_leftovers(&cells, &name, mounted.as_ref()).await;
                     let _ = cells.remove(&name).await;
                 }
             });

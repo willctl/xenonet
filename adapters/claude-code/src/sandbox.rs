@@ -18,13 +18,28 @@
 
 use serde_json::{json, Map, Value};
 use xenonet_adapter::apps::app;
-use xenonet_adapter::delivery::{CellSettingsPlan, Plan, SandboxFiles, SandboxWays};
+use xenonet_adapter::delivery::{CellSettingsPlan, CellWays, Plan, SandboxFiles, SandboxWays};
 
 pub fn ways() -> SandboxWays {
     // Claude Code's sandbox lets a command write anywhere in its temp folder,
     // `/tmp/claude-<uid>` unless CLAUDE_CODE_TMPDIR names another, which
     // every session of the user shares (2.1.327).
-    SandboxWays { unavailable, files: Some(files), words, turn, reads_whole_disk: false, temp_var: Some("CLAUDE_CODE_TMPDIR"), cell: Some(cell_settings) }
+    SandboxWays {
+        unavailable,
+        files: Some(files),
+        words,
+        turn,
+        reads_whole_disk: false,
+        temp_var: Some("CLAUDE_CODE_TMPDIR"),
+        cell: Some(CellWays {
+            settings: cell_settings,
+            toml: false,
+            requirements: None,
+            signed_out: crate::signed_out,
+            sign_in_target: "XenoNet/Claude Code runs",
+            sign_in_how: "Run `xenonet runs sign-in` (`claude setup-token` makes one), then start again.",
+        }),
+    }
 }
 
 /// Native Windows has no sandbox in Claude Code: it runs commands
@@ -407,7 +422,7 @@ mod tests {
     }
 
     fn cell_plan(domains: &[String], git_is_folder: bool) -> CellSettingsPlan<'_> {
-        CellSettingsPlan { folder: "/tmp/xn-in/atlas", home: "/tmp/xn-home", temp: "/tmp/xn-tmp", domains, git_is_folder }
+        CellSettingsPlan { folder: "/tmp/xn-in/atlas", home: "/tmp/xn-home", temp: "/tmp/xn-tmp", domains, git_is_folder, path: "/usr/local/bin:/usr/bin:/bin", chatgpt: false }
     }
 
     #[test]
