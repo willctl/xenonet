@@ -104,7 +104,7 @@ fn codex_settings_sha(app: &str, pin: &super::codex::Pin) -> String {
             super::codex::config_files(&plan).map(|f| f.into_iter().map(|(_, t)| t).collect::<Vec<_>>().join("\n---\n")).unwrap_or_default()
         };
         let files = format!("{}\n=== chatgpt ===\n{}", both(false), both(true));
-        format!("{files}\n---\n{}\n{}\n{}", pin.version, pin.aarch64_sha256, pin.x86_64_sha256)
+        format!("{files}\n---\n{}\n{}\n{}\n{}\n{}", pin.version, pin.aarch64_sha256, pin.x86_64_sha256, pin.host_aarch64_sha256, pin.host_x86_64_sha256)
     } else {
         serde_json::to_string(&(ways.settings)(&plan)).unwrap_or_default()
     };
@@ -187,6 +187,7 @@ fn install_steps(arch: &str) -> Vec<Step> {
     let pin = &super::codex::PIN;
     let (dl, archive) = (CODEX_DOWNLOAD_DIR, format!("{CODEX_DOWNLOAD_DIR}/codex.tar.gz"));
     let binary = format!("{CODEX_DOWNLOAD_DIR}/codex-{arch}-unknown-linux-musl");
+    let (host_archive, host_binary) = (format!("{CODEX_DOWNLOAD_DIR}/host.tar.gz"), format!("{CODEX_DOWNLOAD_DIR}/codex-code-mode-host-{arch}-unknown-linux-musl"));
     vec![
         apt("refresh the package lists", &["update", "-q"]),
         apt("install bubblewrap, socat, git and ca-certificates", &["install", "-y", "-q", "--no-install-recommends", "bubblewrap", "socat", "git", "ca-certificates"]),
@@ -227,6 +228,30 @@ fn install_steps(arch: &str) -> Vec<Step> {
             what: "install Codex",
             who: As::Root,
             argv: argv(&["install", "-m", "0711", "-o", "root", "-g", "root", binary.as_str(), wrapper::CODEX_PATH]),
+            stdin: None,
+            deadline: quick,
+        },
+        // The code-mode host, beside Codex where Codex looks for it: a
+        // code-mode-only model runs every command through it.
+        Step {
+            what: "download Codex's code-mode host",
+            who: As::Root,
+            argv: ["curl", "-fsSL", "--proto", "=https", "--tlsv1.2", "-o", host_archive.as_str(), pin.host_url(arch).as_str()].iter().map(|a| (*a).to_owned()).collect(),
+            stdin: None,
+            deadline: Duration::from_mins(10),
+        },
+        Step {
+            what: "check the code-mode host against the digest held in the code",
+            who: As::Root,
+            argv: argv(&["sha256sum", "-c", "-"]),
+            stdin: Some(format!("{}  {host_archive}\n", pin.host_sha256(arch)).into_bytes()),
+            deadline: quick,
+        },
+        Step { what: "unpack the code-mode host", who: As::Root, argv: argv(&["tar", "-xzf", host_archive.as_str(), "-C", dl]), stdin: None, deadline: quick },
+        Step {
+            what: "install the code-mode host",
+            who: As::Root,
+            argv: argv(&["install", "-m", "0711", "-o", "root", "-g", "root", host_binary.as_str(), wrapper::CODEX_HOST_PATH]),
             stdin: None,
             deadline: quick,
         },
@@ -809,6 +834,11 @@ mod tests {
         assert!(inst.root && inst.argv.join(" ").contains(&format!("-o root -g root /var/tmp/xn-codex-dl/codex-aarch64-unknown-linux-musl {}", wrapper::CODEX_PATH)), "{inst:?}");
         let wrap = &all[wrapper_at];
         assert!(wrap.root && wrap.argv.join(" ").contains("0755") && String::from_utf8_lossy(&wrap.stdin) == wrapper::codex_text(wrapper::CODEX_PATH), "{wrap:?}");
+        // The code-mode host, which a code-mode-only model runs every command through: the same way, beside Codex.
+        let host_dl = at("codex-code-mode-host-aarch64-unknown-linux-musl.tar.gz");
+        let host_sum = all.iter().position(|e| String::from_utf8_lossy(&e.stdin).starts_with(&format!("{}  ", super::super::codex::PIN.host_aarch64_sha256))).expect("the host's digest is checked");
+        let host_install = at(&format!("/var/tmp/xn-codex-dl/codex-code-mode-host-aarch64-unknown-linux-musl {}", wrapper::CODEX_HOST_PATH));
+        assert!(host_dl < host_sum && host_sum < host_install && all[host_install].root && all[host_install].argv.join(" ").contains("install -m 0711 -o root -g root"), "host: download, check, install as root 0711");
         // Every step is an argument list; a shell is only the installer the vendor tells people to run.
         let shells: Vec<String> = all.iter().filter(|e| e.argv.first().is_some_and(|a| a == "sh" || a == "bash")).map(|e| e.argv.join(" ")).collect();
         assert!(shells.iter().all(|l| l.contains("claude.ai/install.sh") || l.contains("/proc/")), "{shells:?}");

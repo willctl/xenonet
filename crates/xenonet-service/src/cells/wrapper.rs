@@ -126,6 +126,9 @@ pub const CODEX_BIN_DIR: &str = "/usr/local/libexec/xenonet-codex/bin";
 /// the command sandbox can't read its `environ`).
 pub const CODEX_PATH: &str = "/usr/local/libexec/xenonet-codex/codex";
 
+/// Codex's code-mode host, where Codex looks for it: beside its binary.
+pub const CODEX_HOST_PATH: &str = "/usr/local/libexec/xenonet-codex/codex-code-mode-host";
+
 /// Where Codex's login wrapper lives: the program a throwaway cell runs to
 /// sign in with ChatGPT, with fixed arguments and nothing to read.
 pub const CODEX_LOGIN_PATH: &str = "/usr/local/libexec/xenonet-cell-login-codex";
