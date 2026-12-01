@@ -313,6 +313,13 @@ impl MemorySecrets {
     pub fn remove(&mut self, target: &str) -> bool {
         self.kept.remove(target).is_some()
     }
+    /// Every target kept, sorted: for a test that looks for what is left over.
+    #[doc(hidden)]
+    pub fn targets(&self) -> Vec<String> {
+        let mut all: Vec<String> = self.kept.keys().cloned().collect();
+        all.sort();
+        all
+    }
 }
 
 #[cfg(test)]

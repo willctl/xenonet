@@ -59,8 +59,52 @@ fn split(len: usize) -> (usize, usize) {
     (count, len.div_ceil(count))
 }
 
-fn piece_target(target: &str, n: usize) -> String {
-    format!("{target} {n}")
+/// The target of piece `n` of the generation `generation`: a generation is a
+/// session's own pieces, named by what they add up to, so writing the next
+/// one never touches the pieces the manifest in force names.
+fn piece_target(target: &str, generation: &str, n: usize) -> String {
+    format!("{target} {generation} {n}")
+}
+
+/// The target of the index of generations that have pieces in the store.
+fn index_target(target: &str) -> String {
+    format!("{target} index")
+}
+
+/// The generation a manifest names: the first characters of its digest.
+fn generation_of(manifest: &str) -> Option<(String, usize)> {
+    let mut parts = manifest.splitn(3, ':');
+    let (Some(MANIFEST), Some(n), Some(hash)) = (parts.next(), parts.next(), parts.next()) else { return None };
+    let n: usize = n.parse().ok().filter(|n| (1..=MAX_PIECES).contains(n))?;
+    (hash.len() >= 8).then(|| (hash[..8].to_owned(), n))
+}
+
+/// Every generation that may have pieces in the store: the ones the index
+/// lists (a write puts a generation there before its first piece, so a write
+/// that stopped is on it) and the one the manifest in force names.
+fn generations(s: &Secrets, target: &str) -> Vec<(String, usize)> {
+    let mut all: Vec<(String, usize)> = s
+        .get(&index_target(target))
+        .ok()
+        .flatten()
+        .map(|v| v.split(',').filter_map(|e| e.split_once(':')).filter_map(|(g, n)| Some((g.to_owned(), n.parse::<usize>().ok()?.min(MAX_PIECES)))).collect())
+        .unwrap_or_default();
+    if let Some(current) = s.get(target).ok().flatten().as_deref().and_then(generation_of) {
+        if !all.contains(&current) {
+            all.push(current);
+        }
+    }
+    all
+}
+
+fn index_value(gens: &[(String, usize)]) -> String {
+    gens.iter().map(|(g, n)| format!("{g}:{n}")).collect::<Vec<_>>().join(",")
+}
+
+fn remove_generation(s: &Secrets, target: &str, (generation, n): &(String, usize)) {
+    for i in 1..=*n {
+        let _ = s.remove(&piece_target(target, generation, i));
+    }
 }
 
 fn digest(text: &str) -> String {
@@ -107,9 +151,10 @@ pub fn read(s: &Secrets, target: &str) -> Result<Option<Kept>, String> {
     if n == 0 || n > MAX_PIECES {
         return Err(damaged());
     }
+    let (generation, _) = generation_of(&head).ok_or_else(damaged)?;
     let mut encoded = String::new();
     for i in 1..=n {
-        encoded.push_str(&s.get(&piece_target(target, i))?.ok_or_else(damaged)?);
+        encoded.push_str(&s.get(&piece_target(target, &generation, i))?.ok_or_else(damaged)?);
     }
     if digest(&encoded) != want {
         return Err(damaged());
@@ -119,10 +164,18 @@ pub fn read(s: &Secrets, target: &str) -> Result<Option<Kept>, String> {
     Ok(Some(Kept::Session(KeptSession { json, manifest: head })))
 }
 
-/// Keeps `json` (one line) as the session under `target`, replacing what is
-/// there. Returns the manifest that now names it. Pieces left over from a
-/// longer one are removed.
-pub fn write_session(s: &Secrets, target: &str, json: &str, comment: &str) -> Result<String, String> {
+/// A session's pieces, written, and not yet named by a manifest.
+pub struct Staged {
+    manifest: String,
+    generation: String,
+    pieces: usize,
+}
+
+/// First half of keeping a session: its generation goes on the index, then
+/// its pieces are written. Until the manifest names them nothing reads them,
+/// so a write that stops here leaves what was kept whole, and the index says
+/// where the pieces it left are.
+pub fn stage_session(s: &Secrets, target: &str, json: &str, comment: &str) -> Result<Staged, String> {
     let encoded = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(json.as_bytes());
     // Equal pieces: the store refuses a secret of fewer than 8 bytes, which a short last piece would be.
     let size = split(encoded.len()).1.max(1);
@@ -130,30 +183,58 @@ pub fn write_session(s: &Secrets, target: &str, json: &str, comment: &str) -> Re
     if pieces.is_empty() || pieces.len() > MAX_PIECES {
         return Err("that is not a sign-in that can be kept".into());
     }
-    let old = old_pieces(s, target);
-    for (i, piece) in pieces.iter().enumerate() {
-        s.set(&piece_target(target, i + 1), piece, comment).map_err(|e| format!("your credential store didn't keep it: {e}"))?;
-    }
     let manifest = manifest_for(&encoded);
-    s.set(target, &manifest, comment).map_err(|e| format!("your credential store didn't keep it: {e}"))?;
-    for i in (pieces.len() + 1)..=old {
-        let _ = s.remove(&piece_target(target, i));
+    let (generation, count) = generation_of(&manifest).ok_or("that is not a sign-in that can be kept")?;
+    let kept = |e: String| format!("your credential store didn't keep it: {e}");
+    let mut gens = generations(s, target);
+    if !gens.contains(&(generation.clone(), count)) {
+        gens.push((generation.clone(), count));
     }
+    s.set(&index_target(target), &index_value(&gens), comment).map_err(kept)?;
+    for (i, piece) in pieces.iter().enumerate() {
+        s.set(&piece_target(target, &generation, i + 1), piece, comment).map_err(kept)?;
+    }
+    Ok(Staged { manifest, generation, pieces: count })
+}
+
+/// Second half, first step: the manifest names the generation, the one write
+/// that makes it the session.
+pub fn publish_manifest(s: &Secrets, target: &str, staged: &Staged, comment: &str) -> Result<String, String> {
+    s.set(target, &staged.manifest, comment).map_err(|e| format!("your credential store didn't keep it: {e}"))?;
+    Ok(staged.manifest.clone())
+}
+
+/// Second half, last step: every other generation is deleted and the index
+/// says only this one is left. A write that stopped before it leaves old
+/// pieces the index still lists, for the next write or a forget to sweep.
+pub fn sweep_generations(s: &Secrets, target: &str, staged: &Staged, comment: &str) -> Result<(), String> {
+    let mine = (staged.generation.clone(), staged.pieces);
+    for gen in generations(s, target).into_iter().filter(|g| g.0 != mine.0) {
+        remove_generation(s, target, &gen);
+    }
+    s.set(&index_target(target), &index_value(std::slice::from_ref(&mine)), comment).map(drop).map_err(|e| format!("your credential store didn't keep it: {e}"))
+}
+
+/// Keeps `json` (one line) as the session under `target`, replacing what is
+/// there, in steps that are safe to stop between (`stage_session`,
+/// `publish_manifest`, `sweep_generations`). Returns the manifest that now names it.
+pub fn write_session(s: &Secrets, target: &str, json: &str, comment: &str) -> Result<String, String> {
+    let staged = stage_session(s, target, json, comment)?;
+    let manifest = publish_manifest(s, target, &staged, comment)?;
+    sweep_generations(s, target, &staged, comment)?;
     Ok(manifest)
 }
 
-fn old_pieces(s: &Secrets, target: &str) -> usize {
-    s.get(target).ok().flatten().and_then(|h| h.split(':').nth(1).and_then(|n| n.parse::<usize>().ok())).unwrap_or(0).min(MAX_PIECES)
-}
-
-/// Takes out whatever is kept under `target`, pieces and all. True when there was something.
+/// Takes out whatever is kept under `target`: the manifest, the index and every
+/// generation's pieces, those of a write that stopped included. True when there was something.
 pub fn forget(s: &Secrets, target: &str) -> Result<bool, String> {
-    let pieces = old_pieces(s, target);
+    let gens = generations(s, target);
     let had = s.remove(target)?;
-    for i in 1..=pieces {
-        let _ = s.remove(&piece_target(target, i));
+    for gen in &gens {
+        remove_generation(s, target, gen);
     }
-    Ok(had)
+    let indexed = s.remove(&index_target(target)).unwrap_or(false);
+    Ok(had || indexed)
 }
 
 /// Replaces the kept session with `json` only if the store still holds the
@@ -462,17 +543,28 @@ mod tests {
 
     const T: &str = "XenoNet/Codex runs";
 
+    /// Every target of the store that is this sign-in's, whatever generation it is.
+    fn ours(s: &Secrets) -> Vec<String> {
+        s.memory_targets().into_iter().filter(|t| t.starts_with(T)).collect()
+    }
+
+    fn manifest_n(s: &Secrets) -> usize {
+        s.get(T).expect("get").expect("head").split(':').nth(1).and_then(|n| n.parse().ok()).expect("n")
+    }
+
     #[test]
-    fn a_session_far_over_the_stores_limit_is_kept_in_pieces_and_read_back_whole() {
+    fn a_session_far_over_the_stores_limit_is_kept_in_pieces_named_by_generation_and_read_back_whole() {
         let s = store();
         let json = session(6000, "refresh-one");
         let manifest = write_session(&s, T, &json, "a session").expect("kept");
-        assert!(manifest.starts_with("chatgpt1:") && manifest.split(':').nth(1).and_then(|n| n.parse::<usize>().ok()).is_some_and(|n| n >= 8), "{manifest}");
+        assert!(manifest.starts_with("chatgpt1:") && manifest_n(&s) >= 8, "{manifest}");
         assert_eq!(s.get(T).expect("get").as_deref(), Some(manifest.as_str()));
-        for i in 1..=8 {
-            let piece = s.get(&piece_target(T, i)).expect("get").expect("a piece");
+        let generation = manifest.rsplit(':').next().expect("hash")[..8].to_owned();
+        for i in 1..=manifest_n(&s) {
+            let piece = s.get(&format!("{T} {generation} {i}")).expect("get").expect("a piece");
             assert!(piece.len() <= 900 && !piece.contains(['"', '\\']), "{i}");
         }
+        assert!(s.get(&format!("{T} 1")).expect("get").is_none(), "no piece is named by number alone");
         match read(&s, T).expect("read").expect("kept") {
             Kept::Session(k) => assert_eq!((k.json, k.manifest), (json, manifest)),
             Kept::Key(_) => panic!("a session"),
@@ -492,12 +584,13 @@ mod tests {
     fn a_damaged_session_is_an_error_in_words_and_never_a_partial_one() {
         let s = store();
         write_session(&s, T, &session(3000, "refresh-one"), "x").expect("kept");
-        // A missing piece, a changed piece, a manifest that isn't one.
-        s.remove(&piece_target(T, 2)).expect("remove");
+        let piece = ours(&s).into_iter().find(|t| t.matches(' ').count() >= 3 && t.ends_with(" 2")).expect("a second piece");
+        s.remove(&piece).expect("remove");
         assert!(read(&s, T).expect_err("damaged").contains("damaged"));
         let s = store();
         write_session(&s, T, &session(3000, "refresh-one"), "x").expect("kept");
-        s.set(&piece_target(T, 1), "AAAAAAAAAA", "x").expect("set");
+        let piece = ours(&s).into_iter().find(|t| t.ends_with(" 1")).expect("a first piece");
+        s.set(&piece, "AAAAAAAAAA", "x").expect("set");
         assert!(read(&s, T).is_err());
         s.set(T, "chatgpt1:0:abc", "x").expect("set");
         assert!(read(&s, T).is_err());
@@ -506,17 +599,60 @@ mod tests {
     }
 
     #[test]
-    fn a_shorter_session_leaves_none_of_a_longer_ones_pieces_and_forget_takes_out_all() {
+    fn a_new_session_leaves_none_of_the_old_ones_pieces_and_forget_takes_out_all() {
         let s = store();
         write_session(&s, T, &session(6000, "a"), "x").expect("kept");
+        let before = ours(&s).len();
         write_session(&s, T, &session(1500, "b"), "x").expect("kept");
-        let n: usize = s.get(T).expect("get").expect("head").split(':').nth(1).and_then(|n| n.parse().ok()).expect("n");
-        assert!(n < 5 && s.get(&piece_target(T, n + 1)).expect("get").is_none(), "{n}");
+        let n = manifest_n(&s);
+        // The head, the index and the new generation's pieces: nothing of the first.
+        assert_eq!(ours(&s).len(), n + 2, "{:?} (it was {before})", ours(&s));
+        assert!(matches!(read(&s, T).expect("read"), Some(Kept::Session(k)) if k.json.contains("\"b\"")));
+        // The same session again is one generation, and none of it is deleted.
+        write_session(&s, T, &session(1500, "b"), "x").expect("kept");
+        assert_eq!(ours(&s).len(), n + 2);
+        assert!(matches!(read(&s, T).expect("read"), Some(Kept::Session(_))));
         assert!(forget(&s, T).expect("forget"));
-        for i in 0..=n + 1 {
-            assert!(s.get(&if i == 0 { T.to_owned() } else { piece_target(T, i) }).expect("get").is_none(), "{i}");
-        }
+        assert_eq!(ours(&s), Vec::<String>::new(), "nothing of it is left");
         assert!(!forget(&s, T).expect("forget"), "nothing left to forget");
+    }
+
+    #[test]
+    fn a_write_that_stops_anywhere_leaves_the_old_session_whole_and_the_next_write_or_a_forget_sweeps_what_it_left() {
+        let s = store();
+        let old = session(3000, "old");
+        write_session(&s, T, &old, "x").expect("kept");
+        let whole = ours(&s).len();
+        let kept_now = |s: &Secrets| match read(s, T).expect("read") {
+            Some(Kept::Session(k)) => k.json,
+            other => panic!("{other:?}"),
+        };
+        // Stopped after the new pieces and before the manifest: the old one is read, whole; the new pieces are there.
+        let torn = stage_session(&s, T, &session(4000, "torn"), "x").expect("staged");
+        assert_eq!(kept_now(&s), old);
+        assert!(ours(&s).len() > whole, "the torn generation's pieces are in the store");
+        // A forget sweeps them too, though no manifest names them.
+        let again = store();
+        write_session(&again, T, &old, "x").expect("kept");
+        stage_session(&again, T, &session(4000, "torn"), "x").expect("staged");
+        assert!(forget(&again, T).expect("forget"));
+        assert_eq!(ours(&again), Vec::<String>::new());
+        // The next write sweeps them: the torn generation, and the old one it replaces.
+        let new = session(2000, "new");
+        write_session(&s, T, &new, "x").expect("kept");
+        assert_eq!(kept_now(&s), new);
+        assert_eq!(ours(&s).len(), manifest_n(&s) + 2, "only the new generation, the head and the index: {:?}", ours(&s));
+        // Stopped after the manifest and before the old generation was deleted: the new one is read, and the next write sweeps the old.
+        let mid = store();
+        write_session(&mid, T, &old, "x").expect("kept");
+        let new2 = session(2000, "new2");
+        let staged = stage_session(&mid, T, &new2, "x").expect("staged");
+        publish_manifest(&mid, T, &staged, "x").expect("manifest");
+        assert_eq!(kept_now(&mid), new2);
+        assert!(ours(&mid).len() > manifest_n(&mid) + 2, "the old generation is still there");
+        write_session(&mid, T, &new2, "x").expect("kept");
+        assert_eq!(ours(&mid).len(), manifest_n(&mid) + 2, "{:?}", ours(&mid));
+        let _ = torn;
     }
 
     #[test]

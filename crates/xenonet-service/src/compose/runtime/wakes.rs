@@ -52,6 +52,15 @@ impl Secrets {
         Secrets::System(SecretStore::new(crate::compose::runtime::platform(), tool))
     }
 
+    /// Every target the demo's memory holds, for a test that looks for what is left over.
+    #[cfg(test)]
+    pub(crate) fn memory_targets(&self) -> Vec<String> {
+        match self {
+            Secrets::Memory(m) => m.locked().targets(),
+            Secrets::System(_) => Vec::new(),
+        }
+    }
+
     pub(crate) fn kind(&self) -> &'static str {
         match self {
             Secrets::System(s) => s.kind(),

@@ -1766,16 +1766,17 @@ mod tests {
         // A key replaces it whole: no piece is left under the numbered targets.
         super::sign_in_on(&s, "codex", "sign-in", "sk-made-up-codex-key-0123456789", &log).expect("a key");
         assert_eq!(super::sign_in_on(&s, "codex", "status", "", &log).expect("status")["kind"], json!("api-key"));
-        assert!(s.get(&format!("{target} 1")).expect("get").is_none());
+        assert_eq!(s.memory_targets().into_iter().filter(|t| t.starts_with(target)).collect::<Vec<_>>(), [target.to_owned()], "no piece is left under the key");
         // Forgetting a session takes the pieces too, and Claude Code's token is untouched.
         chatgpt::write_session(&s, target, &file, "x").expect("kept");
         s.set(starts::SIGN_IN_TARGET, "sk-ant-made-up-token-0123456789", "t").expect("claude");
         super::sign_in_on(&s, "codex", "forget", "", &log).expect("forgotten");
-        assert!(s.get(target).expect("get").is_none() && s.get(&format!("{target} 1")).expect("get").is_none());
+        assert!(s.memory_targets().into_iter().all(|t| !t.starts_with(target)), "nothing of it is left: {:?}", s.memory_targets());
         assert!(s.get(starts::SIGN_IN_TARGET).expect("get").is_some());
         // A damaged session says so, in words, without a token.
         chatgpt::write_session(&s, target, &file, "x").expect("kept");
-        s.remove(&format!("{target} 1")).expect("remove");
+        let piece = s.memory_targets().into_iter().find(|t| t.starts_with(target) && t.ends_with(" 1")).expect("a piece");
+        s.remove(&piece).expect("remove");
         let v = super::sign_in_on(&s, "codex", "status", "", &log).expect("status");
         assert!(v["problem"].as_str().is_some_and(|p| p.contains("damaged")), "{v}");
     }
