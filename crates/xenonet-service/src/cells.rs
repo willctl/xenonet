@@ -28,6 +28,7 @@
 
 pub mod claude;
 pub mod codex;
+pub mod login;
 #[cfg(unix)]
 pub mod nofollow;
 pub mod prepare;
