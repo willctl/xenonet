@@ -67,6 +67,7 @@ impl Job for ClaudeRun<'_> {
             domains: self.domains,
             git_is_folder: guest.git_is_folder,
             path: CELL_PATH,
+            chatgpt: false,
         });
         let text = |v: &serde_json::Value| format!("{}\n", serde_json::to_string_pretty(v).unwrap_or_default());
         let (settings_text, mcp_text) = (text(&settings), text(&serde_json::json!({ "mcpServers": {} })));

@@ -108,7 +108,7 @@ impl Job for CodexRun<'_> {
     }
 
     fn setup(&self, guest: &Guest<'_>) -> Result<Vec<Setup>, ConfineError> {
-        let plan = CellSettingsPlan { folder: guest.folder, home: CELL_HOME, temp: wrapper::GUEST_TEMP, domains: &[], git_is_folder: guest.git_is_folder, path: CELL_PATH };
+        let plan = CellSettingsPlan { folder: guest.folder, home: CELL_HOME, temp: wrapper::GUEST_TEMP, domains: &[], git_is_folder: guest.git_is_folder, path: CELL_PATH, chatgpt: false };
         let mut steps = vec![Setup::as_root(
             "the folders for Codex's settings could not be made",
             &["install", "-d", "-m", "0755", "-o", "root", "-g", "root", wrapper::CODEX_ETC_DIR, wrapper::CODEX_XDG_DIR],
@@ -567,7 +567,7 @@ mod tests {
     #[test]
     fn the_config_files_are_root_owned_system_layer_paths_and_toml() {
         xenonet_platforms::install();
-        let plan = CellSettingsPlan { folder: "/tmp/xn-in/atlas", home: CELL_HOME, temp: wrapper::GUEST_TEMP, domains: &[], git_is_folder: true, path: CELL_PATH };
+        let plan = CellSettingsPlan { folder: "/tmp/xn-in/atlas", home: CELL_HOME, temp: wrapper::GUEST_TEMP, domains: &[], git_is_folder: true, path: CELL_PATH, chatgpt: false };
         let files = config_files(&plan).expect("files");
         assert_eq!(files.iter().map(|(p, _)| *p).collect::<Vec<_>>(), ["/etc/codex/config.toml", "/etc/codex/requirements.toml"]);
         assert!(files[0].1.contains("cli_auth_credentials_store = \"ephemeral\"") && files[1].1.contains("allow_managed_hooks_only = true"));

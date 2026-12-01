@@ -13,6 +13,8 @@ publish.workspace = true
 [dependencies]
 # The doctor's checks wait on the machine (which, exists, run).
 async-trait.workspace = true
+# A ChatGPT session's id token, read for the account and the plan.
+base64.workspace = true
 regex.workspace = true
 # Codex desktop's state database, read-only.
 rusqlite.workspace = true

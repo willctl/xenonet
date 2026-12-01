@@ -165,7 +165,8 @@ pub mod connect;
 pub mod map;
 mod open;
 pub mod reader;
-mod sandbox;
+pub mod sandbox;
+pub mod signin;
 pub mod watch;
 
 /// The adapter.

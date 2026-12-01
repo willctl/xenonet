@@ -92,6 +92,10 @@ pub struct CellSettingsPlan<'a> {
     pub git_is_folder: bool,
     /// The `PATH` a command in the cell gets: the image's own folders.
     pub path: &'a str,
+    /// Whether the run signs in with a login of the cell's own (a ChatGPT
+    /// session kept as a file) and not with a key it is handed in its
+    /// environment: an app that has only a key ignores it.
+    pub chatgpt: bool,
 }
 
 /// The settings file of one run in a cell (see `SandboxWays::cell`).
