@@ -602,6 +602,16 @@ pub(super) fn canary_probe(dir: &str) -> Vec<String> {
     a
 }
 
+/// A command in the ChatGPT run's sandbox, in `dir`, as the cell's user: the
+/// way the live test runs its probe beside a real turn, with the session in
+/// place, since the model declines to run a script that looks for secrets.
+pub fn in_chatgpt_sandbox(dir: &str, command: &[&str]) -> Vec<String> {
+    let mut a = codex_env(dir);
+    a.extend(argv(&[wrapper::CODEX_PATH, "sandbox", "-P", "xn-cell", "--include-managed-config", "-C", dir, "--"]));
+    a.extend(argv(command));
+    a
+}
+
 /// Whether the canary probe ran to its end and read nothing of the session's
 /// folder, in words if not.
 pub(super) fn check_canary(out: &adytum::exec::Output) -> Result<(), String> {
