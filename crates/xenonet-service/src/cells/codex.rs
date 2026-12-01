@@ -5,7 +5,7 @@
 //! its output ends a run.
 
 use super::secret::RunSecret;
-use super::shared::{Guest, Job, Setup};
+use super::shared::{Guest, Job, SecretFile, Setup, TmpFs};
 use super::{wrapper, CellRunner};
 use adytum::Kind;
 use xenonet_adapter::delivery::{toml_text, CellSettingsPlan};
@@ -68,12 +68,56 @@ pub(super) fn config_files(plan: &CellSettingsPlan<'_>) -> Result<Vec<(&'static 
 /// What a Codex run in a cell left.
 pub type CodexOutcome = super::shared::Outcome;
 
+/// What a Codex run signs in with.
+enum CodexSignIn<'a> {
+    /// An OpenAI API key, which the wrapper puts in Codex's own environment.
+    Key(&'a RunSecret),
+    /// A ChatGPT session (the text of an `auth.json`, one line), which goes in
+    /// as a file on a tmpfs in Codex's own home and is read back after the run.
+    Session(&'a RunSecret),
+}
+
 /// A Codex start, ready to run in a cell.
 pub struct CodexRun<'a> {
     /// Planned with Codex's wrapper as the program and the prompt as stdin.
-    pub plan: &'a CellPlan,
-    /// The OpenAI API key, which the wrapper puts in Codex's own environment.
-    pub key: &'a RunSecret,
+    plan: &'a CellPlan,
+    sign_in: CodexSignIn<'a>,
+    /// What root read back of the session after the run: Codex refreshes it,
+    /// and the caller decides whether to keep the new one.
+    back: std::sync::Mutex<Option<String>>,
+}
+
+/// The session file, in Codex's own home on the tmpfs.
+const SESSION_PATH: &str = "/home/cell/xn-codex/.codex/auth.json";
+/// A file only root put there, which a command must not be able to read.
+const CANARY_PATH: &str = "/home/cell/xn-codex/.codex/xn-canary";
+const CANARY_TEXT: &str = "xenonet-canary-not-a-secret\n";
+
+impl<'a> CodexRun<'a> {
+    /// A run that signs in with an OpenAI API key.
+    pub fn key(plan: &'a CellPlan, key: &'a RunSecret) -> Self {
+        Self { plan, sign_in: CodexSignIn::Key(key), back: std::sync::Mutex::new(None) }
+    }
+
+    /// A run that signs in with a ChatGPT session.
+    pub fn session(plan: &'a CellPlan, session: &'a RunSecret) -> Self {
+        Self { plan, sign_in: CodexSignIn::Session(session), back: std::sync::Mutex::new(None) }
+    }
+
+    /// The session as root read it back after the run, if it was there: once.
+    pub fn session_back(&self) -> Option<String> {
+        self.back.lock().ok().and_then(|mut b| b.take())
+    }
+
+    fn secret(&self) -> &RunSecret {
+        match self.sign_in {
+            CodexSignIn::Key(s) | CodexSignIn::Session(s) => s,
+        }
+    }
+
+    fn chatgpt(&self) -> bool {
+        matches!(self.sign_in, CodexSignIn::Session(_))
+    }
 }
 
 impl Job for CodexRun<'_> {
@@ -90,25 +134,56 @@ impl Job for CodexRun<'_> {
     }
 
     fn signed_in(&self) -> bool {
-        self.key.is_one_line()
+        self.secret().is_one_line()
     }
 
     fn stdin(&self) -> Vec<u8> {
-        self.key.then_prompt(self.plan.stdin.as_deref().unwrap_or_default())
+        let prompt = self.plan.stdin.as_deref().unwrap_or_default();
+        match self.sign_in {
+            CodexSignIn::Key(key) => key.then_prompt(prompt),
+            // The first line is the word, and the session is the file.
+            CodexSignIn::Session(_) => [b"chatgpt\n".as_slice(), prompt].concat(),
+        }
     }
 
     fn redact(&self, text: &str) -> String {
-        self.key.redact(text)
+        self.secret().redact(text)
     }
 
     /// The commands' home and temp folder, and Codex's own home, which
     /// is not under either (see `wrapper::CODEX_HOME_DIR`).
     fn folders(&self) -> Vec<String> {
-        vec![CELL_HOME.to_owned(), wrapper::GUEST_TEMP.to_owned(), wrapper::CODEX_STATE_DIR.to_owned()]
+        let mut dirs = vec![CELL_HOME.to_owned(), wrapper::GUEST_TEMP.to_owned(), wrapper::CODEX_STATE_DIR.to_owned()];
+        if self.chatgpt() {
+            dirs.extend([xenonet_codex::sandbox::SQLITE_DIR.to_owned(), xenonet_codex::sandbox::LOG_DIR.to_owned()]);
+        }
+        dirs
+    }
+
+    fn tmpfs(&self) -> Vec<TmpFs> {
+        if self.chatgpt() {
+            vec![TmpFs { path: wrapper::CODEX_STATE_DIR, parent: wrapper::CODEX_HOME_DIR, size: "64m" }]
+        } else {
+            Vec::new()
+        }
+    }
+
+    fn secret_files(&self) -> Vec<SecretFile> {
+        match self.sign_in {
+            CodexSignIn::Session(session) => vec![SecretFile::new(SESSION_PATH, session.then_prompt(b"").trim_ascii_end().to_vec())],
+            CodexSignIn::Key(_) => Vec::new(),
+        }
+    }
+
+    fn take_back(&self, _path: &str, body: Vec<u8>) {
+        if let Ok(mut back) = self.back.lock() {
+            *back = Some(String::from_utf8_lossy(&body).into_owned());
+        }
     }
 
     fn setup(&self, guest: &Guest<'_>) -> Result<Vec<Setup>, ConfineError> {
-        let plan = CellSettingsPlan { folder: guest.folder, home: CELL_HOME, temp: wrapper::GUEST_TEMP, domains: &[], git_is_folder: guest.git_is_folder, path: CELL_PATH, chatgpt: false };
+        let chatgpt = self.chatgpt();
+        let plan = CellSettingsPlan { folder: guest.folder, home: CELL_HOME, temp: wrapper::GUEST_TEMP, domains: &[], git_is_folder: guest.git_is_folder, path: CELL_PATH, chatgpt };
         let mut steps = vec![Setup::as_root(
             "the folders for Codex's settings could not be made",
             &["install", "-d", "-m", "0755", "-o", "root", "-g", "root", wrapper::CODEX_ETC_DIR, wrapper::CODEX_XDG_DIR],
@@ -152,7 +227,15 @@ impl Job for CodexRun<'_> {
         // Codex decides per command, silently, whether bubblewrap made a
         // /proc of its own or it runs the command with the cell's, so this
         // is looked at on every run, as the user the run is, before the wrapper.
-        steps.push(Setup::checked("Codex's sandbox could not be checked", super::prepare::sandbox_probe(guest.folder), super::prepare::check_proc));
+        steps.push(Setup::checked("Codex's sandbox could not be checked", super::prepare::sandbox_probe(guest.folder, chatgpt), super::prepare::check_proc));
+        if chatgpt {
+            // A file only root made, in the folder the session will be in: the
+            // commands, held by the same profile, must not see it or the folder.
+            // Only after this passes is the session itself written.
+            let canary = Setup::root_file("the canary could not be written", CANARY_PATH, CANARY_TEXT);
+            steps.push(Setup { argv: ["install", "-m", "0600", "-o", "cell", "-g", "cell", "/dev/stdin", CANARY_PATH].map(String::from).to_vec(), ..canary });
+            steps.push(Setup::checked("Codex's sandbox could not be checked for the canary", super::prepare::canary_probe(guest.folder), super::prepare::check_canary));
+        }
         Ok(steps)
     }
 }
@@ -200,6 +283,12 @@ mod tests {
         /// What a command in Codex's sandbox lists of its /proc, when not the sandbox's own.
         proc: Option<String>,
         spec: Option<CellSpec>,
+        /// What the canary probe prints, when not its all-clear.
+        canary: Option<String>,
+        /// What /proc/swaps says, when not just its header.
+        swaps: Option<String>,
+        /// The session file root reads back after the run, when Codex refreshed it.
+        back: Option<String>,
     }
 
     fn world(tag: &str) -> World {
@@ -222,6 +311,18 @@ mod tests {
                 if let Some(listing) = &h.lock().expect("lock").proc {
                     return ok(listing);
                 }
+            }
+            if line.contains(" sandbox -P xn-cell ") && line.contains("canary-checked") {
+                return ok(h.lock().expect("lock").canary.as_deref().unwrap_or("canary-checked\n"));
+            }
+            if line.contains("cat /proc/swaps") {
+                return ok(h.lock().expect("lock").swaps.as_deref().unwrap_or("Filename Type Size Used Priority\n"));
+            }
+            if e.root && line.starts_with("find -P /home/cell/xn-codex/.codex/auth.json") && line.contains("-exec cat") {
+                return match &h.lock().expect("lock").back {
+                    Some(text) => ok(text),
+                    None => failed(1, ""),
+                };
             }
             if let Some(said) = crate::cells::prepare::fake_codex_answer(&line) {
                 return said;
@@ -290,7 +391,7 @@ mod tests {
     fn go(w: &World) -> Result<CodexOutcome, ConfineError> {
         let key = RunSecret::new(KEY.into());
         let plan = make_plan(w, "codex");
-        w.runner.run_codex(&CodexRun { plan: &plan, key: &key })
+        w.runner.run_codex(&CodexRun::key(&plan, &key))
     }
 
     fn execs(w: &World) -> Vec<Exec> {
@@ -327,7 +428,7 @@ mod tests {
         let plan = make_plan(&w, "codex");
         assert_eq!(plan.program, CELL_RUN_PROGRAM_CODEX, "Codex's own wrapper");
         let before = w.driver.calls().len();
-        let out = w.runner.run_codex(&CodexRun { plan: &plan, key: &key }).expect("runs");
+        let out = w.runner.run_codex(&CodexRun::key(&plan, &key)).expect("runs");
         assert!(!format!("{plan:?}").contains("made-up") && !format!("{key:?}").contains("made-up") && !format!("{out:?}").contains("made-up"));
         assert_eq!(plan.stdin.as_deref(), Some(b"tidy atlas".as_slice()), "the plan holds the prompt alone");
         let mut with_key = 0;
@@ -507,7 +608,7 @@ mod tests {
         // The Claude Code wrapper for a Codex run.
         let mut for_claude = make_plan(&w, "codex");
         for_claude.program = CELL_RUN_PROGRAM.to_owned();
-        let err = w.runner.run_codex(&CodexRun { plan: &for_claude, key: &RunSecret::new(KEY.into()) }).expect_err("refused");
+        let err = w.runner.run_codex(&CodexRun::key(&for_claude, &RunSecret::new(KEY.into()))).expect_err("refused");
         assert!(matches!(err, ConfineError::ProgramRefused { ref program } if program == CELL_RUN_PROGRAM), "{err}");
         // Codex's wrapper for a Claude Code run.
         let mut for_codex = make_plan(&w, "claude");
@@ -527,7 +628,7 @@ mod tests {
         let before = w.driver.calls().len();
         let mut plan = make_plan(&w, "claude");
         plan.program = CELL_RUN_PROGRAM_CODEX.to_owned();
-        let err = w.runner.run_codex(&CodexRun { plan: &plan, key: &RunSecret::new(KEY.into()) }).expect_err("refused");
+        let err = w.runner.run_codex(&CodexRun::key(&plan, &RunSecret::new(KEY.into()))).expect_err("refused");
         assert!(err.to_string().contains("claude") && err.to_string().contains("codex"), "{err}");
         let mut plan = make_plan(&w, "codex");
         plan.program = CELL_RUN_PROGRAM.to_owned();
@@ -550,6 +651,185 @@ mod tests {
         assert_eq!(w.driver.calls().len(), before, "nothing was made");
         let claude_plan = make_plan(&w, "claude");
         w.runner.run_claude(&ClaudeRun { plan: &claude_plan, token: &RunSecret::new("sk-ant-made-up-token-0123456789".into()), domains: &[] }).expect("Claude Code still runs");
+        cleanup(&w);
+    }
+
+    /// A made-up ChatGPT session as Codex writes it, and what a refresh of it looks like.
+    fn session(refresh: &str) -> String {
+        let id = "eyJhbGciOiJub25lIn0.eyJodHRwczovL2FwaS5vcGVuYWkuY29tL2F1dGgiOnsiY2hhdGdwdF9wbGFuX3R5cGUiOiJwbHVzIiwiY2hhdGdwdF91c2VyX2lkIjoidXNlci1tYWRlLXVwLTEiLCJjaGF0Z3B0X2FjY291bnRfaWQiOiJhY2N0LW1hZGUtdXAtMSJ9fQ.bWFkZS11cC1zaWduYXR1cmU";
+        serde_json::json!({
+            "auth_mode": "chatgpt", "OPENAI_API_KEY": null,
+            "tokens": { "id_token": id, "access_token": format!("made-up-access-{refresh}"), "refresh_token": refresh,
+                        "oauth_provenance": { "issuer": "https://auth.openai.com", "client_id": "app_EMoamEEZ73f0CkXaXp7hrann" }, "account_id": "acct-made-up-1" },
+            "last_refresh": "2026-11-30T09:15:00Z",
+        })
+        .to_string()
+    }
+
+    const STATE: &str = "/home/cell/xn-codex/.codex";
+
+    fn go_session(w: &World, file: &str) -> (CodexRun<'static>, Result<CodexOutcome, ConfineError>) {
+        let secret: &'static RunSecret = Box::leak(Box::new(RunSecret::holding(file.to_owned(), xenonet_codex::signin::tokens_of(file))));
+        let plan: &'static CellPlan = Box::leak(Box::new(make_plan(w, "codex")));
+        let run = CodexRun::session(plan, secret);
+        let out = w.runner.run_codex(&run);
+        (run, out)
+    }
+
+    fn session_execs(w: &World) -> Vec<String> {
+        execs(w).into_iter().map(|e| e.argv.join(" ")).collect()
+    }
+
+    #[test]
+    fn a_chatgpt_run_mounts_a_tmpfs_before_anything_of_the_cells_user_and_the_session_goes_in_only_as_roots_install_stdin() {
+        let w = world("chatgpt-in");
+        prepared(&w);
+        let before = execs(&w).len();
+        let file = session("made-up-refresh-one-0123");
+        let (_, out) = go_session(&w, &file);
+        let out = out.expect("runs");
+        let all: Vec<Exec> = execs(&w).into_iter().skip(before).collect();
+        let at = |needle: &str| all.iter().position(|e| e.argv.join(" ").contains(needle)).unwrap_or_else(|| panic!("{needle} in {:?}", all.iter().map(|e| e.argv.join(" ")).collect::<Vec<_>>()));
+        let (swapoff, swaps, dirs, mount, chown, mkdir) = (at("swapoff -a"), at("cat /proc/swaps"), at("install -d -o cell -g cell -m 0700 /home/cell/xn-codex"), at("mount -t tmpfs"), at("chown cell:cell /home/cell/xn-codex/.codex"), at("mkdir -p"));
+        assert!(swapoff < swaps && swaps < dirs && dirs < mount && mount < chown && chown < mkdir, "swap off and checked, then the folders, the tmpfs, then the cell's user");
+        for i in [swapoff, swaps, dirs, mount, chown] {
+            assert!(all[i].root, "as root: {}", all[i].argv.join(" "));
+        }
+        assert!(all[..mkdir].iter().all(|e| e.root), "nothing of the cell's user ran before the tmpfs was there");
+        let m = all[mount].argv.join(" ");
+        assert!(m.contains("size=64m") && m.contains("mode=0700") && m.contains("nosuid") && m.contains("nodev") && m.contains("noexec") && m.ends_with(&format!("tmpfs {STATE}")), "{m}");
+        let (canary, check, auth, run) = (at("/dev/stdin /home/cell/xn-codex/.codex/xn-canary"), at("canary-checked"), at("/dev/stdin /home/cell/xn-codex/.codex/auth.json"), at("xenonet-cell-run-codex"));
+        assert!(canary < check && check < auth && auth < run, "the canary, its check, then the session, then Codex");
+        assert!(all[canary].root && all[auth].root && !all[check].root && !all[run].root);
+        assert!(all[check].argv.join(" ").contains("--include-managed-config"), "the profile is the requirements': the check must read them: {}", all[check].argv.join(" "));
+        // The file is the stdin of root's install and nothing else carries it.
+        assert_eq!(all[auth].argv.join(" "), format!("install -m 0600 -o cell -g cell /dev/stdin {STATE}/auth.json"));
+        assert_eq!(String::from_utf8_lossy(&all[auth].stdin), file);
+        assert_eq!(all[run].stdin, b"chatgpt\ntidy atlas".to_vec(), "the wrapper's first line is the word, never a token");
+        for e in &all {
+            assert!(e.env.is_empty() && !e.argv.join(" ").contains("made-up"), "{}", e.argv.join(" "));
+            if !std::ptr::eq(e, &all[auth]) {
+                assert!(!String::from_utf8_lossy(&e.stdin).contains("made-up-refresh"), "{}", e.argv.join(" "));
+            }
+        }
+        assert!(!format!("{out:?}").contains("made-up"));
+        for call in w.driver.calls() {
+            assert!(!call.to_string().contains("made-up"), "{call}");
+        }
+        for dir in [w.root.join("guests"), w.root.join("adytum")] {
+            assert!(!tree_holds(&dir, "made-up-refresh"), "{dir:?}");
+        }
+        // The config is the ChatGPT mode's, in both files.
+        let (c, r) = (String::from_utf8_lossy(&all[at("/dev/stdin /etc/codex/config.toml")].stdin).into_owned(), String::from_utf8_lossy(&all[at("/dev/stdin /etc/codex/requirements.toml")].stdin).into_owned());
+        assert!(c.contains("forced_login_method = \"chatgpt\"") && !c.contains("sandbox_mode") && r.contains("[permissions.xn-cell]"), "{c}\n{r}");
+        cleanup(&w);
+    }
+
+    #[test]
+    fn the_tmpfs_is_unmounted_before_the_cell_is_removed_on_success_failure_and_panic() {
+        let w = world("chatgpt-unmount");
+        prepared(&w);
+        let file = session("made-up-refresh-one-0123");
+        for how in ["ok", "fails", "panics"] {
+            {
+                let mut h = w.how.lock().expect("lock");
+                (h.fails, h.panics) = (how == "fails", how == "panics");
+            }
+            let before = w.driver.calls().len();
+            let (_, out) = go_session(&w, &file);
+            assert_eq!(out.is_ok(), how != "panics", "{how}");
+            let lines: Vec<String> = w.driver.calls().iter().skip(before).map(ToString::to_string).collect();
+            let umount = lines.iter().position(|l| l.contains("umount /home/cell/xn-codex/.codex")).unwrap_or_else(|| panic!("{how}: no umount in {lines:?}"));
+            let removed = lines.iter().position(|l| l.starts_with("remove ")).unwrap_or_else(|| panic!("{how}: no remove in {lines:?}"));
+            let mounted = lines.iter().position(|l| l.contains("mount -t tmpfs")).expect("mounted");
+            assert!(mounted < umount && umount < removed, "{how}: mount, unmount, remove: {lines:?}");
+            assert!(w.driver.cells().iter().all(|(n, _)| n.as_str().contains("ready")), "{how}");
+        }
+        cleanup(&w);
+    }
+
+    #[test]
+    fn what_codex_wrote_back_is_read_by_root_from_a_regular_file_of_the_cells_user_and_kept_for_the_caller_only() {
+        let w = world("chatgpt-back");
+        prepared(&w);
+        let (one, two) = (session("made-up-refresh-one-0123"), session("made-up-refresh-two-0123"));
+        w.how.lock().expect("lock").back = Some(two.clone());
+        let before = execs(&w).len();
+        let (run, out) = go_session(&w, &one);
+        let out = out.expect("runs");
+        let all: Vec<Exec> = execs(&w).into_iter().skip(before).collect();
+        let read = all.iter().position(|e| e.argv.join(" ").starts_with(&format!("find -P {STATE}/auth.json"))).expect("read back");
+        let (umount, stop, copy) = (all.iter().position(|e| e.argv.join(" ").contains("umount")).expect("umount"), all.iter().position(|e| e.argv.first().is_some_and(|a| a == "pgrep")).expect("stop"), all.iter().position(|e| e.argv.join(" ").contains("chmod u+rwX")).expect("readable"));
+        assert!(stop < read && read < umount && umount < copy, "after the programs are stopped, before the tmpfs goes, before the copy out");
+        let line = all[read].argv.join(" ");
+        assert!(all[read].root && line.contains("-maxdepth 0") && line.contains("-type f") && line.contains("-user cell") && line.contains("-size -65k") && line.ends_with("-exec cat {} +"), "{line}");
+        assert_eq!(run.session_back().as_deref(), Some(two.as_str()));
+        assert!(run.session_back().is_none(), "taken once");
+        assert!(!format!("{out:?}").contains("made-up") && !String::from_utf8_lossy(&out.stdout).contains("made-up"));
+        // No read-back (the file is gone): none, and not an error.
+        w.how.lock().expect("lock").back = None;
+        let (run, out) = go_session(&w, &one);
+        assert!(out.is_ok() && run.session_back().is_none());
+        // One the code is not given a session by: a key run has no session to take back.
+        cleanup(&w);
+    }
+
+    #[test]
+    fn a_canary_the_commands_can_read_refuses_the_run_before_any_session_is_written() {
+        let w = world("chatgpt-canary");
+        prepared(&w);
+        let file = session("made-up-refresh-one-0123");
+        for printed in ["CANARY-READ\ncanary-checked\n", "CODEX-HOME-LISTED\ncanary-checked\n", "FD-OPEN /home/cell/xn-codex/.codex/auth.json\ncanary-checked\n", ""] {
+            w.how.lock().expect("lock").canary = Some(printed.into());
+            let before = execs(&w).len();
+            let (run, out) = go_session(&w, &file);
+            let why = out.expect_err(printed).to_string();
+            assert!(why.contains("Codex's sandbox") && why.contains("canary") && !why.contains("made-up"), "{printed}: {why}");
+            let all = session_execs(&w);
+            let mine = &all[before..];
+            assert!(!mine.iter().any(|l| l.contains("auth.json") && l.contains("install")), "no session was written: {mine:?}");
+            assert!(!mine.iter().any(|l| l.contains("xenonet-cell-run-codex")), "Codex never ran");
+            assert!(mine.iter().any(|l| l.contains("umount")), "and the tmpfs was unmounted");
+            assert!(run.session_back().is_none());
+        }
+        cleanup(&w);
+    }
+
+    #[test]
+    fn swap_is_off_and_checked_before_a_session_goes_to_ram_and_a_cell_with_swap_is_refused() {
+        let w = world("chatgpt-swap");
+        prepared(&w);
+        let file = session("made-up-refresh-one-0123");
+        w.how.lock().expect("lock").swaps = Some("Filename Type Size Used Priority\n/swapfile file 1048572 0 -2\n".into());
+        let before = session_execs(&w).len();
+        let (_, out) = go_session(&w, &file);
+        let why = out.expect_err("refused").to_string();
+        assert!(why.contains("swap") && !why.contains("made-up"), "{why}");
+        let mine = &session_execs(&w)[before..];
+        assert!(!mine.iter().any(|l| l.contains("mount -t tmpfs") || l.contains("auth.json")), "nothing was mounted or written: {mine:?}");
+        cleanup(&w);
+    }
+
+    #[test]
+    fn a_key_run_has_no_tmpfs_no_session_and_no_read_back() {
+        let w = world("chatgpt-none");
+        prepared(&w);
+        let before = session_execs(&w).len();
+        go(&w).expect("runs");
+        let mine = &session_execs(&w)[before..];
+        assert!(!mine.iter().any(|l| l.contains("tmpfs") || l.contains("auth.json") || l.contains("umount") || l.contains("swap")), "{mine:?}");
+        cleanup(&w);
+    }
+
+    #[test]
+    fn the_sessions_tokens_are_taken_out_of_what_a_run_keeps() {
+        let w = world("chatgpt-redact");
+        prepared(&w);
+        let file = session("made-up-refresh-one-0123");
+        w.how.lock().expect("lock").stdout = Some("{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"token made-up-refresh-one-0123 and made-up-access-made-up-refresh-one-0123\"}}\n".into());
+        let (_, out) = go_session(&w, &file);
+        let said = String::from_utf8_lossy(&out.expect("runs").stdout).into_owned();
+        assert!(said.contains("token [key] and [key]") && !said.contains("made-up"), "{said}");
         cleanup(&w);
     }
 

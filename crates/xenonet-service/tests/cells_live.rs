@@ -1036,7 +1036,7 @@ touch README.md
         .unwrap_or_else(|e| panic!("the plan was refused: {e}"));
         *spy.armed.lock().unwrap() = true;
         let started = Instant::now();
-        let ran = runner.run_codex(&CodexRun { plan: &planned, key: &RunSecret::new(key.clone()) });
+        let ran = runner.run_codex(&CodexRun::key(&planned, &RunSecret::new(key.clone())));
         let took = started.elapsed().as_secs_f64();
         stop.store(true, std::sync::atomic::Ordering::SeqCst);
         let _ = watcher.join();

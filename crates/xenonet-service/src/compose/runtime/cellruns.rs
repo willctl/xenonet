@@ -154,7 +154,7 @@ pub fn start(w: &Runtime, by: &Value, cwd: &str, prompt: &str, app: &str, answer
     nudge(w);
     std::thread::spawn(move || {
         let ran = if run_app == "codex" {
-            runner.run_codex(&CodexRun { plan: &planned, key: &token })
+            runner.run_codex(&CodexRun::key(&planned, &token))
         } else {
             runner.run_claude(&ClaudeRun { plan: &planned, token: &token, domains: &[] })
         };
