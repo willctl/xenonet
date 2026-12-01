@@ -15,6 +15,13 @@ pub const REVOKE_URL: &str = "https://auth.openai.com/oauth/revoke";
 /// How long the revoke may take, as Codex's own.
 const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
+/// What Codex calls itself to OpenAI (`login/src/auth/default_client.rs`):
+/// originator, version, then the machine and a terminal word, so a revoke
+/// looks like the client the session was made for.
+fn user_agent() -> String {
+    format!("codex_cli_rs/{} ({}; {}) xenonet", super::codex::PIN.version, std::env::consts::OS, std::env::consts::ARCH)
+}
+
 /// Revokes the refresh token of a session (`auth.json` text) at OpenAI.
 pub fn revoke_session(session: &str) -> Result<(), String> {
     revoke_at(REVOKE_URL, session)
@@ -41,6 +48,7 @@ pub fn revoke_at(endpoint: &str, session: &str) -> Result<(), String> {
                     let answer = client
                         .post(&endpoint)
                         .header("content-type", "application/json")
+                        .header("user-agent", user_agent())
                         .body(body.to_string())
                         .send()
                         .await
@@ -104,6 +112,9 @@ mod tests {
         let body: serde_json::Value = serde_json::from_str(request.split("\r\n\r\n").nth(1).unwrap_or_default()).expect("json body");
         assert_eq!(body, serde_json::json!({ "token": "made-up-refresh-token-0123", "token_type_hint": "refresh_token", "client_id": "app_EMoamEEZ73f0CkXaXp7hrann" }));
         assert!(!request.to_lowercase().contains("authorization"), "{request}");
+        // Codex's own form (originator, version, the machine, a terminal word), so OpenAI sees what it sees of Codex.
+        let agent = request.lines().find_map(|l| l.to_lowercase().strip_prefix("user-agent:").map(|v| v.trim().to_owned())).expect("a user agent");
+        assert!(agent.starts_with("codex_cli_rs/0.171.0 (") && agent.contains("; ") && agent.contains(") "), "{agent}");
     }
 
     #[test]

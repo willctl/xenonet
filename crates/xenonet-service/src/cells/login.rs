@@ -175,7 +175,9 @@ impl CellRunner {
     }
 
     async fn login_in(&self, cell: &LoginCell, on_prompt: &mut (dyn FnMut(DevicePrompt) + Send)) -> Result<LoggedIn, LoginError> {
-        let argv = [wrapper::CODEX_LOGIN_PATH].map(String::from).to_vec();
+        // Under `env -i` from here, so nothing the guest's login left in the environment (or a marker that
+        // says the wrapper has cleaned it already) is the wrapper's to trust.
+        let argv = ["env", "-i", wrapper::CODEX_LOGIN_PATH].map(String::from).to_vec();
         let mut duplex = cell
             .driver
             .stream(&cell.name, &argv, ExecOpts { deadline: Some(DEADLINE), ..ExecOpts::default() })
@@ -364,7 +366,11 @@ mod tests {
         let at = |needle: &str| lines.iter().position(|l| l.contains(needle)).unwrap_or_else(|| panic!("{needle} in {lines:?}"));
         let (mount, stream, umount, remove) = (at("mount -t tmpfs"), at("stream "), at("umount /home/cell/xn-codex/.codex"), at("remove "));
         assert!(mount < stream && stream < umount && umount < remove, "tmpfs, login, unmount, remove: {lines:?}");
-        assert!(lines[stream].ends_with("xenonet-cell-login-codex"), "only the login wrapper, fixed: {}", lines[stream]);
+        assert!(
+            lines[stream].ends_with("env -i /usr/local/libexec/xenonet-cell-login-codex"),
+            "only the login wrapper, fixed, under env -i whatever the guest left: {}",
+            lines[stream]
+        );
         assert!(!lines[stream].contains("(root)"), "as the cell's user");
         assert!(!lines.iter().any(|l| l.contains("CODEX_HOME=") && !l.contains("/home/cell/xn-codex/.codex")), "never a Codex home but the tmpfs");
         assert!(lines.iter().take(mount).all(|l| !l.starts_with("exec") || l.contains("(root)")), "nothing of the cell's user before the tmpfs: {lines:?}");
@@ -637,21 +643,21 @@ mod tests {
         let secrets = memory();
         chatgpt::write_session(&secrets, TARGET, &session("one"), "x").expect("kept");
         let (revoke, asked) = revoker(Ok(()));
-        let out = chatgpt::forget_with_revoke(&secrets, TARGET, &revoke);
+        let out = chatgpt::forget_with_revoke(&secrets, TARGET, &revoke).expect("forgotten");
         assert_eq!((out["signedIn"].clone(), out["revoked"].clone()), (serde_json::json!(false), serde_json::json!(true)));
         assert!(chatgpt::read(&secrets, TARGET).expect("read").is_none());
         assert!(asked.lock().expect("lock")[0].contains("made-up-refresh-one"), "the kept session is what is revoked");
         // OpenAI refuses: said in words with the reason, no token in them, and the sign-in is deleted all the same.
         chatgpt::write_session(&secrets, TARGET, &session("two"), "x").expect("kept");
         let (revoke, _) = revoker(Err("OpenAI answered 400 Bad Request to the revoke"));
-        let out = chatgpt::forget_with_revoke(&secrets, TARGET, &revoke);
+        let out = chatgpt::forget_with_revoke(&secrets, TARGET, &revoke).expect("forgotten");
         assert_eq!(out["revoked"], serde_json::json!(false));
         assert!(out["words"].as_str().is_some_and(|t| t.contains("chatgpt.com") && t.contains("own Codex") && t.contains("400") && !t.contains("made-up")), "{out}");
         assert!(chatgpt::read(&secrets, TARGET).expect("read").is_none());
         // A key: nothing to revoke.
         secrets.set(TARGET, "sk-made-up-codex-key-0123456789", "k").expect("key");
         let (revoke, asked) = revoker(Ok(()));
-        let out = chatgpt::forget_with_revoke(&secrets, TARGET, &revoke);
+        let out = chatgpt::forget_with_revoke(&secrets, TARGET, &revoke).expect("forgotten");
         assert_eq!(out["revoked"], serde_json::Value::Null);
         assert!(asked.lock().expect("lock").is_empty());
         assert!(chatgpt::read(&secrets, TARGET).expect("read").is_none());
@@ -699,5 +705,151 @@ mod tests {
         drop(first);
         assert!(SessionLock::take_at(&path).is_some(), "released when dropped");
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_damaged_session_is_forgotten_with_revoked_false_and_words_and_a_delete_the_store_refuses_is_an_error() {
+        let secrets = memory();
+        chatgpt::write_session(&secrets, TARGET, &session("one"), "x").expect("kept");
+        let piece = secrets.memory_targets().into_iter().find(|t| t.ends_with(" 1")).expect("a piece");
+        secrets.remove(&piece).expect("remove");
+        let (revoke, asked) = revoker(Ok(()));
+        let out = chatgpt::forget_with_revoke(&secrets, TARGET, &revoke).expect("forgotten");
+        assert_eq!(out["revoked"], serde_json::json!(false), "a session was there and was never revoked: {out}");
+        assert!(out["words"].as_str().is_some_and(|t| t.contains("damaged") && t.contains("chatgpt.com")), "{out}");
+        assert!(asked.lock().expect("lock").is_empty() && secrets.memory_targets().is_empty());
+        // The store refuses the delete: that is not "signed out".
+        chatgpt::write_session(&secrets, TARGET, &session("two"), "x").expect("kept");
+        secrets.refuse("XenoNet");
+        let (revoke, _) = revoker(Ok(()));
+        let (status, why) = chatgpt::forget_with_revoke(&secrets, TARGET, &revoke).expect_err("refused");
+        assert!(status >= 500 && why.contains("didn't delete") && !why.contains("made-up"), "{status} {why}");
+        secrets.accept_all();
+        assert!(matches!(chatgpt::read(&secrets, TARGET).expect("read"), Some(Kept::Session(_))), "it is still kept");
+    }
+
+    /// How many writes a full write of `json` takes over a kept `before`.
+    fn writes_of(before: &str, json: &str) -> usize {
+        let scratch = memory();
+        chatgpt::write_session(&scratch, TARGET, before, "x").expect("kept");
+        let n = scratch.writes();
+        chatgpt::write_session(&scratch, TARGET, json, "x").expect("kept");
+        scratch.writes() - n
+    }
+
+    #[test]
+    fn a_sweep_the_store_refuses_after_the_manifest_is_not_a_failed_write_and_the_next_write_cleans_up() {
+        let (old, new) = (session("old"), session("new"));
+        let secrets = memory();
+        chatgpt::write_session(&secrets, TARGET, &old, "x").expect("kept");
+        secrets.refuse_after_writes(writes_of(&old, &new) - 1);
+        chatgpt::write_session(&secrets, TARGET, &new, "x").expect("the session is kept: only the sweep was refused");
+        secrets.accept_all();
+        assert!(matches!(chatgpt::read(&secrets, TARGET).expect("read"), Some(Kept::Session(k)) if k.json == new));
+        let index = || secrets.get(&format!("{TARGET} index")).expect("get").expect("an index");
+        assert!(index().contains(','), "the index still lists the old generation, whose sweep was refused: {}", index());
+        chatgpt::write_session(&secrets, TARGET, &new, "x").expect("kept again");
+        assert!(!index().contains(','), "the next write left only the current generation: {}", index());
+    }
+
+    #[test]
+    fn a_sign_in_whose_sweep_is_refused_is_still_a_sign_in_and_still_revokes_the_old_session() {
+        let w = world("flow-sweep");
+        {
+            let mut h = w.how.lock().expect("lock");
+            h.printed = PROMPT.replace("{code}", "ABCD-12345");
+            h.left = Some(session("new"));
+        }
+        let secrets = memory();
+        chatgpt::write_session(&secrets, TARGET, &session("old"), "x").expect("kept");
+        secrets.refuse_after_writes(writes_of(&session("old"), &session("new")) - 1);
+        let (revoke, asked) = revoker(Ok(()));
+        let flow = chatgpt::begin(w.runner.clone(), w.wall.clone(), secrets.clone(), TARGET, lock_in(&w.root), revoke);
+        let out = flow.outcome(Duration::from_secs(30), "x").expect("signed in");
+        assert_eq!(out["signedIn"], serde_json::json!(true), "{out}");
+        secrets.accept_all();
+        assert!(matches!(chatgpt::read(&secrets, TARGET).expect("read"), Some(Kept::Session(k)) if k.json.contains("made-up-refresh-new")));
+        assert_eq!(asked.lock().expect("lock").len(), 1, "the old session was revoked all the same");
+        let _ = std::fs::remove_dir_all(&w.root);
+    }
+
+    #[test]
+    fn a_swap_whose_sweep_is_refused_is_a_kept_session() {
+        let secrets = memory();
+        chatgpt::write_session(&secrets, TARGET, &session("one"), "x").expect("kept");
+        let handed = match chatgpt::read(&secrets, TARGET).expect("read") {
+            Some(Kept::Session(k)) => k,
+            other => panic!("{other:?}"),
+        };
+        secrets.refuse_after_writes(writes_of(&session("one"), &session("two")) - 1);
+        let said = chatgpt::settle(&secrets, TARGET, &handed, Some(session("two")), &|_| true);
+        secrets.accept_all();
+        assert!(said.contains("is kept"), "{said}");
+        assert!(matches!(chatgpt::read(&secrets, TARGET).expect("read"), Some(Kept::Session(k)) if k.json.contains("made-up-refresh-two")));
+    }
+
+    #[test]
+    fn a_read_back_that_did_not_come_says_the_kept_session_may_need_a_new_sign_in() {
+        let secrets = memory();
+        chatgpt::write_session(&secrets, TARGET, &session("one"), "x").expect("kept");
+        let handed = match chatgpt::read(&secrets, TARGET).expect("read") {
+            Some(Kept::Session(k)) => k,
+            other => panic!("{other:?}"),
+        };
+        let said = chatgpt::settle(&secrets, TARGET, &handed, None, &|_| true);
+        assert!(said.contains("sign in again") && !said.contains("stands"), "{said}");
+    }
+
+    #[test]
+    fn a_sign_in_thread_that_panics_ends_the_flow_in_words_and_lets_go_of_the_lock() {
+        let w = world("flow-panic");
+        {
+            let mut h = w.how.lock().expect("lock");
+            h.printed = PROMPT.replace("{code}", "ABCD-12345");
+            h.left = Some(session("new"));
+        }
+        let secrets = memory();
+        chatgpt::write_session(&secrets, TARGET, &session("old"), "x").expect("kept");
+        let revoke: Revoke = Arc::new(|_| panic!("this test's revoke panics"));
+        let flow = chatgpt::begin(w.runner.clone(), w.wall.clone(), secrets, TARGET, lock_in(&w.root), revoke);
+        let why = flow.outcome(Duration::from_secs(30), "x").expect_err("ended, not wedged");
+        assert!(why.contains("stopped unexpectedly") && why.contains("sign in again"), "{why}");
+        assert!(!flow.running());
+        assert!(SessionLock::take_at(&w.root.join("locks/session.lock")).is_some(), "the lock is free");
+        let _ = std::fs::remove_dir_all(&w.root);
+    }
+
+    #[test]
+    fn a_damaged_read_outside_the_lock_waits_for_it_a_moment_and_reads_again_and_no_home_is_no_lock() {
+        let secrets = memory();
+        chatgpt::write_session(&secrets, TARGET, &session("one"), "x").expect("kept");
+        let piece = secrets.memory_targets().into_iter().find(|t| t.ends_with(" 1")).expect("a piece");
+        let whole = secrets.get(&piece).expect("get").expect("piece");
+        secrets.remove(&piece).expect("remove");
+        assert!(chatgpt::read(&secrets, TARGET).is_err(), "torn: a writer is in the middle of it");
+        let dir = std::env::temp_dir().join(format!("xn-settled-{}", std::process::id()));
+        let path = dir.join("session.lock");
+        let held = SessionLock::take_at(&path).expect("a writer's lock");
+        let secrets = Arc::new(secrets);
+        let writer = {
+            let secrets = secrets.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(300));
+                secrets.set(&piece, &whole, "x").expect("the writer finishes");
+                drop(held);
+            })
+        };
+        let kept = chatgpt::read_settled(&secrets, TARGET, &path, Duration::from_secs(5)).expect("read after the writer ended");
+        writer.join().expect("writer");
+        assert!(matches!(kept, Some(Kept::Session(_))));
+        // Damaged for good: still an error, after the wait.
+        let piece = secrets.memory_targets().into_iter().find(|t| t.ends_with(" 1")).expect("a piece");
+        secrets.remove(&piece).expect("remove");
+        assert!(chatgpt::read_settled(&secrets, TARGET, &path, Duration::from_millis(300)).expect_err("damaged").contains("damaged"));
+        let _ = std::fs::remove_dir_all(dir);
+        // With no folder to put it in there is no lock, and the words say so.
+        let why = SessionLock::path_in(None).expect_err("no home");
+        assert!(why.contains("ADYTUM_HOME") && why.contains("HOME"), "{why}");
+        assert!(SessionLock::path_in(Some(PathBuf::from("/x/adytum"))).is_ok_and(|p| p == std::path::Path::new("/x/adytum/xn-codex-session.lock")));
     }
 }

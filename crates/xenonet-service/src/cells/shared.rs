@@ -503,10 +503,14 @@ impl CellRunner {
         }
         let mut unmounted = Ok(());
         for t in &tmpfs {
-            unmounted = match as_root(&*driver, name, &["umount", t.path]).await {
+            let one = match as_root(&*driver, name, &["umount", t.path]).await {
                 Ok(gone) => exec_ok("the run's tmpfs could not be unmounted", gone),
                 Err(e) => Err(e),
             };
+            // The first that failed is what is said: a later one that worked does not make it so.
+            if unmounted.is_ok() {
+                unmounted = one;
+            }
         }
         if unmounted.is_ok() {
             mounted.store(false, Ordering::SeqCst);
