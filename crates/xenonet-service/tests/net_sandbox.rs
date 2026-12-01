@@ -852,7 +852,7 @@ async fn a_codex_cell_start_signed_in_with_chatgpt_runs_says_its_plan_limits_and
     runner.prepare(&desk_wall(w)).expect("prepared");
     w.starts.set_cells(runner);
     let id = "eyJhbGciOiJub25lIn0.eyJodHRwczovL2FwaS5vcGVuYWkuY29tL2F1dGgiOnsiY2hhdGdwdF9wbGFuX3R5cGUiOiJwbHVzIiwiY2hhdGdwdF91c2VyX2lkIjoidXNlci1tYWRlLXVwLTEiLCJjaGF0Z3B0X2FjY291bnRfaWQiOiJhY2N0LW1hZGUtdXAtMSJ9fQ.bWFkZS11cC1zaWduYXR1cmU";
-    let session = json!({ "auth_mode": "chatgpt", "OPENAI_API_KEY": null, "tokens": { "id_token": id, "access_token": "made-up-access-token-0123", "refresh_token": "made-up-refresh-token-0123",
+    let session = json!({ "auth_mode": "chatgpt", "OPENAI_API_KEY": null, "tokens": { "id_token": id, "access_token": id, "refresh_token": "made-up-refresh-token-0123",
         "oauth_provenance": { "issuer": "https://auth.openai.com", "client_id": "app_EMoamEEZ73f0CkXaXp7hrann" }, "account_id": "acct-made-up-1" }, "last_refresh": "2026-11-30T09:15:00Z" })
     .to_string();
     w.starts.set_codex_session(&session);

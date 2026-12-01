@@ -93,7 +93,7 @@ pub fn device_not_enabled(printed: &str) -> bool {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Session {
     pub account_id: String,
-    pub user_id: Option<String>,
+    pub user_id: String,
     /// As the id token's claims name it (`plus`, `pro`, ...).
     pub plan: Option<String>,
     /// When Codex last refreshed the tokens, in ms since the epoch.
@@ -102,9 +102,11 @@ pub struct Session {
 
 impl Session {
     /// Whether two sessions are one login of one account and user: a
-    /// read-back of another account's is never taken in its place.
+    /// read-back of another account's is never taken in its place. Both
+    /// ids are always there (`check_session` refuses a session without
+    /// either), so two sessions that name no one are not one login.
     pub fn same_login(&self, other: &Session) -> bool {
-        self.account_id == other.account_id && self.user_id == other.user_id
+        !self.account_id.is_empty() && !self.user_id.is_empty() && self.account_id == other.account_id && self.user_id == other.user_id
     }
 }
 
@@ -123,6 +125,11 @@ fn claims_of(jwt: &str) -> Option<Value> {
 
 fn text<'a>(v: &'a Value, pointer: &str) -> Option<&'a str> {
     v.pointer(pointer).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty())
+}
+
+/// A claim of a token's `https://api.openai.com/auth` object, as it is.
+fn auth_claim(claims: &Value, key: &str) -> Option<String> {
+    claims.pointer("/https:~1~1api.openai.com~1auth").and_then(|a| a.get(key)).and_then(Value::as_str).filter(|s| !s.is_empty() && s.trim() == *s).map(str::to_owned)
 }
 
 /// What `auth.json` is, or why it is not a ChatGPT session Codex would use:
@@ -147,18 +154,35 @@ pub fn check_session(file: &str) -> Result<(String, Session), String> {
     let (Some(_), Some(_)) = (text(&v, "/tokens/access_token"), text(&v, "/tokens/refresh_token")) else {
         return Err("the sign-in has no access token or no refresh token".into());
     };
-    if text(&v, "/tokens/oauth_provenance/issuer") != Some(ISSUER) || text(&v, "/tokens/oauth_provenance/client_id") != Some(CLIENT_ID) {
+    // Compared as they are, with no trimming: a value that differs by a space is another value.
+    let raw = |p: &str| v.pointer(p).and_then(Value::as_str);
+    if raw("/tokens/oauth_provenance/issuer") != Some(ISSUER) || raw("/tokens/oauth_provenance/client_id") != Some(CLIENT_ID) {
         return Err(format!("the sign-in was not issued by {ISSUER} to Codex's own client, so its refresh would go somewhere else"));
     }
+    // Every field of the file was written by the cell, so what the cell says of itself is
+    // not taken on its word: the account and the user come from the id token's claims, the
+    // file's own account field and the access token's claims must say the same, and a
+    // session that names no user is refused.
     let id = text(&v, "/tokens/id_token").ok_or("the sign-in has no id token")?;
     let claims = claims_of(id).ok_or("the sign-in's id token is not one Codex could read")?;
-    let auth = claims.get("https://api.openai.com/auth");
-    let claim = |k: &str| auth.and_then(|a| a.get(k)).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned);
-    let account_id = text(&v, "/tokens/account_id").map(str::to_owned).or_else(|| claim("chatgpt_account_id")).ok_or("the sign-in names no ChatGPT account")?;
-    let user_id = claim("chatgpt_user_id").or_else(|| claim("user_id"));
+    let account_id = auth_claim(&claims, "chatgpt_account_id").ok_or("the sign-in's id token names no ChatGPT account")?;
+    if raw("/tokens/account_id") != Some(account_id.as_str()) {
+        return Err("the sign-in's account field is not the account its id token names".into());
+    }
+    let user_id = auth_claim(&claims, "chatgpt_user_id").or_else(|| auth_claim(&claims, "user_id")).ok_or("the sign-in's id token names no user")?;
+    let access = claims_of(text(&v, "/tokens/access_token").unwrap_or_default()).ok_or("the sign-in's access token is not one Codex could read")?;
+    if auth_claim(&access, "chatgpt_account_id").as_deref() != Some(account_id.as_str()) {
+        return Err("the sign-in's access token does not name the account its id token names".into());
+    }
+    if let Some(theirs) = auth_claim(&access, "chatgpt_user_id").or_else(|| auth_claim(&access, "user_id")) {
+        if theirs != user_id {
+            return Err("the sign-in's access token names another user than its id token".into());
+        }
+    }
+    let plan = auth_claim(&claims, "chatgpt_plan_type");
     let last_refresh = text(&v, "/last_refresh").and_then(xenonet_text::time::parse_iso).filter(|ms| *ms >= 0.0).map(|ms| ms as u64);
     let line = serde_json::to_string(&v).map_err(|e| e.to_string())?;
-    Ok((line, Session { account_id, user_id, plan: claim("chatgpt_plan_type"), last_refresh }))
+    Ok((line, Session { account_id, user_id, plan, last_refresh }))
 }
 
 /// Every token in a session file, for text that is kept to have them taken
@@ -205,10 +229,11 @@ mod tests {
     fn session_file(account: &str, user: &str, refresh: &str, last_refresh: &str) -> String {
         let id =
             jwt(&json!({ "email": "nova@example.test", "https://api.openai.com/auth": { "chatgpt_plan_type": "plus", "chatgpt_user_id": user, "chatgpt_account_id": account } }));
+        let access = jwt(&json!({ "https://api.openai.com/auth": { "chatgpt_user_id": user, "chatgpt_account_id": account } }));
         serde_json::to_string_pretty(&json!({
             "auth_mode": "chatgpt",
             "OPENAI_API_KEY": null,
-            "tokens": { "id_token": id, "access_token": "made-up-access-token-0123", "refresh_token": refresh, "oauth_provenance": { "issuer": ISSUER, "client_id": CLIENT_ID }, "account_id": account },
+            "tokens": { "id_token": id, "access_token": access, "refresh_token": refresh, "oauth_provenance": { "issuer": ISSUER, "client_id": CLIENT_ID }, "account_id": account },
             "last_refresh": last_refresh,
         }))
         .expect("json")
@@ -271,7 +296,7 @@ mod tests {
         assert!(file.contains('\n'), "Codex writes it pretty-printed");
         let (line, s) = check_session(&file).expect("a session");
         assert!(!line.contains('\n') && serde_json::from_str::<Value>(&line).expect("json") == serde_json::from_str::<Value>(&file).expect("json"), "one line, the same JSON");
-        assert_eq!((s.account_id.as_str(), s.user_id.as_deref(), s.plan.as_deref()), ("acct-made-up-1", Some("user-made-up-1"), Some("plus")));
+        assert_eq!((s.account_id.as_str(), s.user_id.as_str(), s.plan.as_deref()), ("acct-made-up-1", "user-made-up-1", Some("plus")));
         assert_eq!(s.last_refresh, xenonet_text::time::parse_iso("2026-11-30T09:15:00.123Z").map(|ms| ms as u64));
         assert!(!format!("{s:?}").contains("made-up-refresh") && !format!("{s:?}").contains("made-up-access"));
         assert_eq!(tokens_of(&file).len(), 3);
@@ -298,13 +323,25 @@ mod tests {
             (with(&|v| v["tokens"].as_object_mut().expect("o").remove("id_token").map_or((), drop)), "id token"),
             (with(&|v| v["OPENAI_API_KEY"] = json!("sk-made-up-key-0123456789")), "beside"),
             (with(&|v| v["personal_access_token"] = json!("at-made-up")), "beside"),
+            // What the cell wrote about itself must agree with itself: field and claims, and the access token's.
+            (with(&|v| v["tokens"]["account_id"] = json!("acct-someone-else")), "account field"),
+            (with(&|v| v["tokens"].as_object_mut().expect("o").remove("account_id").map_or((), drop)), "account field"),
+            (with(&|v| v["tokens"]["id_token"] = json!(jwt(&json!({ "https://api.openai.com/auth": { "chatgpt_account_id": "a" } })))), "names no user"),
+            (with(&|v| v["tokens"]["id_token"] = json!(jwt(&json!({ "https://api.openai.com/auth": { "chatgpt_user_id": "u" } })))), "names no ChatGPT account"),
+            (with(&|v| v["tokens"]["access_token"] = json!("made-up-access-token-0123")), "access token is not one"),
             (
                 with(&|v| {
-                    v["tokens"].as_object_mut().expect("o").remove("account_id");
-                    v["tokens"]["id_token"] = json!(jwt(&json!({ "https://api.openai.com/auth": {} })));
+                    v["tokens"]["access_token"] = json!(jwt(&json!({ "https://api.openai.com/auth": { "chatgpt_account_id": "acct-someone-else", "chatgpt_user_id": "u" } })))
                 }),
-                "account",
+                "access token does not name the account",
             ),
+            (with(&|v| v["tokens"]["access_token"] = json!(jwt(&json!({ "https://api.openai.com/auth": { "chatgpt_user_id": "u" } })))), "access token does not name the account"),
+            (
+                with(&|v| v["tokens"]["access_token"] = json!(jwt(&json!({ "https://api.openai.com/auth": { "chatgpt_account_id": "a", "chatgpt_user_id": "someone-else" } })))),
+                "another user",
+            ),
+            (with(&|v| v["tokens"]["oauth_provenance"]["issuer"] = json!("https://auth.openai.com ")), "issued by"),
+            (with(&|v| v["tokens"]["oauth_provenance"]["client_id"] = json!(" app_EMoamEEZ73f0CkXaXp7hrann")), "issued by"),
             (with(&|v| v["tokens"]["oauth_provenance"]["issuer"] = json!("https://auth.evil.example")), "issued by"),
             (with(&|v| v["tokens"]["oauth_provenance"]["client_id"] = json!("app_other")), "issued by"),
             (with(&|v| v["tokens"].as_object_mut().expect("o").remove("oauth_provenance").map_or((), drop)), "issued by"),
@@ -315,12 +352,6 @@ mod tests {
             assert!(said.contains(why), "{why}: {said}");
             assert!(!said.contains("made-up"), "no token in what is said: {said}");
         }
-        // The account is also read from the id token's claims when the file has none of its own.
-        let (_, s) = check_session(&with(&|v| {
-            v["tokens"].as_object_mut().expect("o").remove("account_id");
-        }))
-        .expect("from the claims");
-        assert_eq!(s.account_id, "a");
     }
 
     #[test]
@@ -328,6 +359,11 @@ mod tests {
         let of = |acct: &str, user: &str| check_session(&session_file(acct, user, "made-up-refresh-token-0123", "2026-11-30T09:15:00Z")).expect("session").1;
         assert!(of("a", "u").same_login(&of("a", "u")));
         assert!(!of("a", "u").same_login(&of("b", "u")) && !of("a", "u").same_login(&of("a", "v")));
+        // Sessions that name no one are not one login, whatever else they share.
+        let nobody = Session { account_id: String::new(), user_id: String::new(), plan: None, last_refresh: None };
+        assert!(!nobody.same_login(&nobody.clone()));
+        let no_user = Session { user_id: String::new(), ..of("a", "u") };
+        assert!(!no_user.same_login(&no_user.clone()));
     }
 
     #[test]

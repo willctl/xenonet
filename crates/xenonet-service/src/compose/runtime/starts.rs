@@ -1758,8 +1758,7 @@ mod tests {
         let s = crate::compose::runtime::wakes::Secrets::Memory(std::sync::Mutex::new(xenonet_actors::secret_store::MemorySecrets::default()));
         let log = |_: &str| {};
         let target = starts::sign_in_target("codex").expect("target");
-        let id = "eyJhbGciOiJub25lIn0.eyJodHRwczovL2FwaS5vcGVuYWkuY29tL2F1dGgiOnsiY2hhdGdwdF9wbGFuX3R5cGUiOiJwbHVzIiwiY2hhdGdwdF91c2VyX2lkIjoidXNlci1tYWRlLXVwLTEiLCJjaGF0Z3B0X2FjY291bnRfaWQiOiJhY2N0LW1hZGUtdXAtMSJ9fQ.bWFkZS11cC1zaWduYXR1cmU";
-        let file = json!({ "auth_mode": "chatgpt", "OPENAI_API_KEY": null, "tokens": { "id_token": id, "access_token": "made-up-access", "refresh_token": "made-up-refresh-0123", "oauth_provenance": { "issuer": "https://auth.openai.com", "client_id": "app_EMoamEEZ73f0CkXaXp7hrann" }, "account_id": "acct-made-up-1" }, "last_refresh": "2026-11-30T09:15:00Z" }).to_string();
+        let file = crate::cells::testing::session("one");
         chatgpt::write_session(&s, target, &file, "x").expect("kept");
         let v = super::sign_in_on(&s, "codex", "status", "", &log).expect("status");
         assert_eq!((v["signedIn"].clone(), v["kind"].clone(), v["plan"].clone()), (json!(true), json!("chatgpt"), json!("plus")));
