@@ -1,13 +1,17 @@
-//! Codex's ChatGPT sign-in and sign-out, in a throwaway cell: a clone of the
-//! prepared cell whose Codex state folder is a tmpfs, so the session Codex
-//! writes (or is given to revoke) is in RAM only and never reaches a disk.
+//! Codex's ChatGPT sign-in, in a throwaway cell: a clone of the prepared cell
+//! whose Codex state folder is a tmpfs, so the session Codex writes is in RAM
+//! only and never reaches a disk. It starts with an empty tmpfs: the session
+//! that was kept is never handed to it (Codex's login revokes what it finds
+//! before it asks for a code, so a sign-in that did not finish would leave
+//! the old one revoked and kept); the caller revokes it after the new one is
+//! kept (`revoke.rs`).
 //! The login is `codex login --device-auth` through a root-owned wrapper with
 //! fixed arguments; nothing of the person's own Codex (`~/.codex`) is read or
 //! touched, and the answers carry the link, the code and the outcome, never a
 //! token.
 
 use super::secret::RunSecret;
-use super::shared::{as_root, plain, stop_programs, Hidden, TmpFs, CELL_USER};
+use super::shared::{as_root, plain, stop_programs, TmpFs, CELL_USER};
 use super::{host, on_own_thread, wrapper, CellRunner, Guard};
 use adytum::exec::Output;
 use adytum::{CellName, CellSpec, Cells, Driver, ExecOpts, Resources, Wall};
@@ -22,23 +26,16 @@ use xenonet_engine::confine::{ConfineError, CELL_HOME, CELL_PATH};
 /// How long a device login may take: Codex's own 15 minutes, and a minute for the cell.
 const DEADLINE: Duration = Duration::from_mins(16);
 
-/// What Codex says on stderr when revoking a refresh token failed: it is only
-/// a warning, and `codex logout` and a login's clearing of what was there
-/// both exit 0 with it.
-const REVOKE_FAILED: &str = "failed to revoke";
-
 /// A sign-in that ended.
 pub struct LoggedIn {
     /// The session as one line of JSON, for the credential store.
     pub line: String,
     pub session: Session,
-    /// Whether the session that was there before could be revoked, when one was handed in.
-    pub old_revoked: Option<bool>,
 }
 
 impl std::fmt::Debug for LoggedIn {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("LoggedIn").field("line", &"hidden").field("session", &self.session).field("old_revoked", &self.old_revoked).finish()
+        f.debug_struct("LoggedIn").field("line", &"hidden").field("session", &self.session).finish()
     }
 }
 
@@ -75,18 +72,6 @@ impl LoginCell {
 
     async fn root(&self, argv: &[&str]) -> Result<Output, ConfineError> {
         as_root(&*self.driver, &self.name, argv).await
-    }
-
-    /// Puts a session in Codex's home as root, from the stdin of `install`.
-    async fn put_session(&self, session: &RunSecret) -> Result<(), ConfineError> {
-        let argv = ["install", "-m", "0600", "-o", CELL_USER, "-g", CELL_USER, "/dev/stdin", SESSION_PATH].map(String::from).to_vec();
-        let opts = Hidden(ExecOpts { stdin: Some(session.then_prompt(b"").trim_ascii_end().to_vec()), deadline: Some(Duration::from_mins(1)), ..ExecOpts::root() });
-        let out = self.driver.exec(&self.name, &argv, opts.0).await.map_err(host)?;
-        if out.success() {
-            Ok(())
-        } else {
-            Err(ConfineError::Host(format!("the session could not be put in the cell: {}", plain(out.stderr_lossy().trim()))))
-        }
     }
 
     /// The session Codex left, from a plain file of the cell's user, or none.
@@ -173,16 +158,14 @@ impl CellRunner {
     /// Signs in to ChatGPT with a device code in a throwaway cell. `on_prompt`
     /// gets the link and the one-time code when Codex prints them, and the
     /// call waits until the code is entered, fails or runs out (15 minutes).
-    /// `old` is the session that was kept: it is put in the cell first, so the
-    /// login's own clearing of what was there revokes it (best effort).
-    pub fn chatgpt_login(&self, wall: &Wall, old: Option<&RunSecret>, on_prompt: &mut (dyn FnMut(DevicePrompt) + Send)) -> Result<LoggedIn, LoginError> {
+    pub fn chatgpt_login(&self, wall: &Wall, on_prompt: &mut (dyn FnMut(DevicePrompt) + Send)) -> Result<LoggedIn, LoginError> {
         // The thread's own error is the sign-in's own: a panic is a failed sign-in.
-        on_own_thread(|| async { Ok(self.login_async(wall, old, on_prompt).await) }).unwrap_or_else(|e| Err(e.into()))
+        on_own_thread(|| async { Ok(self.login_async(wall, on_prompt).await) }).unwrap_or_else(|e| Err(e.into()))
     }
 
-    async fn login_async(&self, wall: &Wall, old: Option<&RunSecret>, on_prompt: &mut (dyn FnMut(DevicePrompt) + Send)) -> Result<LoggedIn, LoginError> {
+    async fn login_async(&self, wall: &Wall, on_prompt: &mut (dyn FnMut(DevicePrompt) + Send)) -> Result<LoggedIn, LoginError> {
         let cell = self.open_login_cell(wall).await?;
-        let ran = self.login_in(&cell, old, on_prompt).await;
+        let ran = self.login_in(&cell, on_prompt).await;
         let removed = cell.close().await;
         match (ran, removed) {
             (Ok(done), Ok(())) => Ok(done),
@@ -191,11 +174,8 @@ impl CellRunner {
         }
     }
 
-    async fn login_in(&self, cell: &LoginCell, old: Option<&RunSecret>, on_prompt: &mut (dyn FnMut(DevicePrompt) + Send)) -> Result<LoggedIn, LoginError> {
-        if let Some(old) = old {
-            cell.put_session(old).await?;
-        }
-        let argv = [wrapper::CODEX_LOGIN_PATH, "login"].map(String::from).to_vec();
+    async fn login_in(&self, cell: &LoginCell, on_prompt: &mut (dyn FnMut(DevicePrompt) + Send)) -> Result<LoggedIn, LoginError> {
+        let argv = [wrapper::CODEX_LOGIN_PATH].map(String::from).to_vec();
         let mut duplex = cell
             .driver
             .stream(&cell.name, &argv, ExecOpts { deadline: Some(DEADLINE), ..ExecOpts::default() })
@@ -251,27 +231,7 @@ impl CellRunner {
         }
         let file = cell.read_session().await?.ok_or_else(|| LoginError::Failed("Codex's login ended, but left no sign-in".into()))?;
         let (line, session) = signin::check_session(&file).map_err(|why| LoginError::Failed(format!("Codex's login left something that is not a ChatGPT sign-in: {why}")))?;
-        Ok(LoggedIn { line, session, old_revoked: old.map(|_| !said.contains(REVOKE_FAILED)) })
-    }
-
-    /// Signs a session out in a throwaway cell, which revokes its refresh
-    /// token. True when Codex said nothing of failing to revoke it.
-    pub fn chatgpt_logout(&self, wall: &Wall, session: &RunSecret) -> Result<bool, ConfineError> {
-        on_own_thread(|| async {
-            let cell = self.open_login_cell(wall).await?;
-            let ran = async {
-                cell.put_session(session).await?;
-                let argv = [wrapper::CODEX_LOGIN_PATH, "logout"].map(String::from).to_vec();
-                let out = cell.driver.exec(&cell.name, &argv, ExecOpts { deadline: Some(Duration::from_mins(3)), ..ExecOpts::default() }).await.map_err(host)?;
-                Ok::<bool, ConfineError>(out.success() && !format!("{}{}", out.stderr_lossy(), out.stdout_lossy()).contains(REVOKE_FAILED))
-            }
-            .await;
-            let removed = cell.close().await;
-            match (ran, removed) {
-                (Ok(done), Ok(())) => Ok(done),
-                (Ok(_), Err(e)) | (Err(e), _) => Err(e),
-            }
-        })
+        Ok(LoggedIn { line, session })
     }
 }
 
@@ -348,10 +308,6 @@ mod tests {
             if line.contains("cat /proc/swaps") {
                 return ok("Filename Type Size Used Priority\n");
             }
-            if line.ends_with("xenonet-cell-login-codex logout") {
-                let how = h.lock().expect("lock").clone();
-                return if how.status == 0 { Output { status: Some(0), stderr: how.stderr.into_bytes(), ..Output::default() } } else { failed(how.status, &how.stderr) };
-            }
             if let Some(said) = crate::cells::prepare::fake_codex_answer(&line) {
                 return said;
             }
@@ -382,9 +338,9 @@ mod tests {
         w.driver.calls().iter().map(ToString::to_string).collect()
     }
 
-    fn login(w: &World, old: Option<&RunSecret>) -> (Result<LoggedIn, LoginError>, Vec<DevicePrompt>) {
+    fn login(w: &World) -> (Result<LoggedIn, LoginError>, Vec<DevicePrompt>) {
         let mut seen = Vec::new();
-        let out = w.runner.chatgpt_login(&w.wall, old, &mut |p| seen.push(p));
+        let out = w.runner.chatgpt_login(&w.wall, &mut |p| seen.push(p));
         (out, seen)
     }
 
@@ -397,17 +353,17 @@ mod tests {
             h.left = Some(serde_json::to_string_pretty(&serde_json::from_str::<serde_json::Value>(&session("one")).expect("json")).expect("pretty"));
         }
         let before = calls(&w).len();
-        let (out, seen) = login(&w, None);
+        let (out, seen) = login(&w);
         let done = out.expect("signed in");
         assert_eq!(seen, [DevicePrompt { link: "https://auth.openai.com/codex/device".into(), code: "ABCD-12345".into() }], "the prompt, once");
-        assert!(!done.line.contains('\n') && done.line.contains("made-up-refresh-one") && done.old_revoked.is_none());
+        assert!(!done.line.contains('\n') && done.line.contains("made-up-refresh-one"));
         assert_eq!((done.session.account_id.as_str(), done.session.plan.as_deref()), ("acct-made-up-1", Some("plus")));
         assert!(!format!("{done:?}").contains("made-up-refresh") && !format!("{done:?}").contains("made-up-access"), "Debug holds no token: {done:?}");
         let lines: Vec<String> = calls(&w).into_iter().skip(before).collect();
         let at = |needle: &str| lines.iter().position(|l| l.contains(needle)).unwrap_or_else(|| panic!("{needle} in {lines:?}"));
         let (mount, stream, umount, remove) = (at("mount -t tmpfs"), at("stream "), at("umount /home/cell/xn-codex/.codex"), at("remove "));
         assert!(mount < stream && stream < umount && umount < remove, "tmpfs, login, unmount, remove: {lines:?}");
-        assert!(lines[stream].ends_with("xenonet-cell-login-codex login"), "only the login wrapper, fixed: {}", lines[stream]);
+        assert!(lines[stream].ends_with("xenonet-cell-login-codex"), "only the login wrapper, fixed: {}", lines[stream]);
         assert!(!lines[stream].contains("(root)"), "as the cell's user");
         assert!(!lines.iter().any(|l| l.contains("CODEX_HOME=") && !l.contains("/home/cell/xn-codex/.codex")), "never a Codex home but the tmpfs");
         assert!(lines.iter().take(mount).all(|l| !l.starts_with("exec") || l.contains("(root)")), "nothing of the cell's user before the tmpfs: {lines:?}");
@@ -430,7 +386,7 @@ mod tests {
             h.status = 1;
             h.stderr = "Error logging in with device code: device code login is not enabled for this Codex server. Use the browser login or verify the server URL.\n".into();
         }
-        let (out, seen) = login(&w, None);
+        let (out, seen) = login(&w);
         assert_eq!(out.expect_err("refused"), LoginError::NotEnabled);
         assert_eq!(seen, Vec::<DevicePrompt>::new());
         {
@@ -440,7 +396,7 @@ mod tests {
             h.printed = PROMPT.replace("{code}", "ABCD-12345").replace("https://auth.openai.com/codex/device", "https://auth.openai.com.evil.example/codex/device");
             h.left = Some(session("one"));
         }
-        let (out, seen) = login(&w, None);
+        let (out, seen) = login(&w);
         assert!(matches!(out, Err(LoginError::Failed(ref why)) if why.contains("not shown")), "{out:?}");
         assert!(seen.is_empty(), "a link that is not OpenAI's is never shown");
         assert!(w.driver.cells().iter().all(|(n, _)| n.as_str().contains("ready")), "the cell is gone either way");
@@ -456,19 +412,19 @@ mod tests {
             h.printed = PROMPT.replace("{code}", "ABCD-12345");
             h.left = Some(serde_json::json!({ "auth_mode": "apikey", "OPENAI_API_KEY": "sk-made-up-codex-key-0123456789" }).to_string());
         }
-        let why = match login(&w, None).0 {
+        let why = match login(&w).0 {
             Err(LoginError::Failed(why)) => why,
             other => panic!("{other:?}"),
         };
         assert!(why.contains("not a ChatGPT sign-in") && !why.contains("sk-made-up"), "{why}");
         w.how.lock().expect("lock").left = None;
-        assert!(matches!(login(&w, None).0, Err(LoginError::Failed(ref why)) if why.contains("left no sign-in")));
+        assert!(matches!(login(&w).0, Err(LoginError::Failed(ref why)) if why.contains("left no sign-in")));
         {
             let mut h = w.how.lock().expect("lock");
             h.status = 2;
             h.stderr = "boom with sk-0123456789abcdef0123456789 in it".into();
         }
-        let why = match login(&w, None).0 {
+        let why = match login(&w).0 {
             Err(LoginError::Failed(why)) => why,
             other => panic!("{other:?}"),
         };
@@ -476,56 +432,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(&w.root);
     }
 
-    #[test]
-    fn the_old_session_goes_into_the_tmpfs_first_so_the_login_revokes_it_and_a_failed_revoke_is_said() {
-        let w = world("old");
-        {
-            let mut h = w.how.lock().expect("lock");
-            h.printed = PROMPT.replace("{code}", "ABCD-12345");
-            h.left = Some(session("new"));
-        }
-        let old_text = session("old");
-        let old = RunSecret::holding(old_text.clone(), vec![]);
-        let before = w.driver.calls().len();
-        let done = login(&w, Some(&old)).0.expect("signed in");
-        assert_eq!(done.old_revoked, Some(true));
-        let all: Vec<DriverCall> = w.driver.calls().into_iter().skip(before).collect();
-        let put = all.iter().position(|c| matches!(c, DriverCall::Exec(e) if e.root && e.argv.join(" ").contains("/dev/stdin /home/cell/xn-codex/.codex/auth.json"))).expect("put");
-        let stream = all.iter().position(|c| matches!(c, DriverCall::Stream { .. })).expect("stream");
-        assert!(put < stream, "the old session is in the cell before the login starts");
-        if let DriverCall::Exec(e) = &all[put] {
-            assert_eq!(String::from_utf8_lossy(&e.stdin), old_text);
-        }
-        w.how.lock().expect("lock").stderr = "WARN codex_login: failed to revoke auth tokens during logout: 503\n".into();
-        assert_eq!(login(&w, Some(&old)).0.expect("signed in").old_revoked, Some(false), "it signed in, and the old one was not revoked: the caller says so");
-        let _ = std::fs::remove_dir_all(&w.root);
-    }
-
-    #[test]
-    fn a_logout_puts_the_session_in_the_tmpfs_runs_codex_logout_and_reads_a_failed_revoke() {
-        let w = world("logout");
-        let s = RunSecret::holding(session("one"), vec![]);
-        let before = w.driver.calls().len();
-        assert!(w.runner.chatgpt_logout(&w.wall, &s).expect("logged out"));
-        let lines: Vec<String> = calls(&w).into_iter().skip(before).collect();
-        let at = |n: &str| lines.iter().position(|l| l.contains(n)).unwrap_or_else(|| panic!("{n} in {lines:?}"));
-        assert!(
-            at("mount -t tmpfs") < at("/dev/stdin /home/cell/xn-codex/.codex/auth.json")
-                && at("/dev/stdin /home/cell/xn-codex/.codex/auth.json") < at("xenonet-cell-login-codex logout")
-                && at("xenonet-cell-login-codex logout") < at("umount")
-        );
-        assert!(!lines.iter().any(|l| l.contains("made-up")));
-        w.how.lock().expect("lock").stderr = "WARN codex_login: failed to revoke auth tokens during logout: timeout\n".into();
-        assert!(!w.runner.chatgpt_logout(&w.wall, &s).expect("logged out"), "Codex's warning is the failure");
-        w.how.lock().expect("lock").status = 1;
-        assert!(!w.runner.chatgpt_logout(&w.wall, &s).expect("ran"));
-        assert!(w.driver.cells().iter().all(|(n, _)| n.as_str().contains("ready")));
-        let _ = std::fs::remove_dir_all(&w.root);
-    }
-
     // ---------- what the service does with them ----------
 
-    use crate::compose::runtime::chatgpt::{self, Kept, KeptSession, SessionLock};
+    use crate::compose::runtime::chatgpt::{self, Kept, KeptSession, Revoke, SessionLock};
     use crate::compose::runtime::wakes::Secrets;
     use xenonet_actors::secret_store::MemorySecrets;
 
@@ -533,6 +442,23 @@ mod tests {
 
     fn memory() -> Arc<Secrets> {
         Arc::new(Secrets::Memory(Mutex::new(MemorySecrets::default())))
+    }
+
+    /// A revoke that is told which sessions it was asked for, and answers as it is told.
+    fn revoker(answer: Result<(), &'static str>) -> (Revoke, Arc<Mutex<Vec<String>>>) {
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let seen = asked.clone();
+        (
+            Arc::new(move |json: &str| {
+                seen.lock().expect("lock").push(json.to_owned());
+                answer.map_err(str::to_owned)
+            }),
+            asked,
+        )
+    }
+
+    fn lock_in(root: &std::path::Path) -> SessionLock {
+        SessionLock::take_at(&root.join("locks/session.lock")).expect("lock")
     }
 
     #[test]
@@ -545,10 +471,8 @@ mod tests {
         }
         let secrets = memory();
         secrets.set(TARGET, "sk-made-up-codex-key-0123456789", "a key").expect("key");
-        let flag = Arc::new(AtomicBool::new(false));
-        let lock = SessionLock::take(&flag).expect("lock");
-        assert!(SessionLock::take(&flag).is_none(), "one at a time");
-        let flow = chatgpt::begin(w.runner.clone(), w.wall.clone(), secrets.clone(), TARGET, lock);
+        let (revoke, asked) = revoker(Ok(()));
+        let flow = chatgpt::begin(w.runner.clone(), w.wall.clone(), secrets.clone(), TARGET, lock_in(&w.root), revoke);
         let prompt = flow.prompt(Duration::from_secs(30)).expect("the prompt");
         assert_eq!((prompt["link"].as_str(), prompt["code"].as_str(), prompt["minutes"].as_u64()), (Some("https://auth.openai.com/codex/device"), Some("ABCD-12345"), Some(15)));
         assert!(!prompt.to_string().contains("made-up-refresh"), "the answer carries no token");
@@ -559,8 +483,68 @@ mod tests {
             Some(Kept::Session(k)) => assert!(k.json.contains("made-up-refresh-one")),
             other => panic!("the session replaced the key: {other:?}"),
         }
-        assert!(SessionLock::take(&flag).is_some(), "the lock is released when it ends");
+        assert!(asked.lock().expect("lock").is_empty(), "a key is nothing to revoke");
         assert!(!flow.running());
+        assert!(SessionLock::take_at(&w.root.join("locks/session.lock")).is_some(), "the lock is released when it ends");
+        let _ = std::fs::remove_dir_all(&w.root);
+    }
+
+    #[test]
+    fn a_sign_in_that_does_not_finish_leaves_the_old_session_kept_and_unrevoked_and_a_finished_one_revokes_it_after_it_is_kept() {
+        let w = world("flow-old");
+        let secrets = memory();
+        let old = chatgpt::read(&secrets, TARGET).expect("read");
+        assert!(old.is_none());
+        chatgpt::write_session(&secrets, TARGET, &session("old"), "x").expect("kept");
+        // It ends in a failure: the old session is kept, still, and nothing was revoked.
+        {
+            let mut h = w.how.lock().expect("lock");
+            h.status = 1;
+            h.stderr = "Error logging in with device code: device code request failed with status 500\n".into();
+        }
+        let (revoke, asked) = revoker(Ok(()));
+        let flow = chatgpt::begin(w.runner.clone(), w.wall.clone(), secrets.clone(), TARGET, lock_in(&w.root), revoke);
+        assert!(flow.outcome(Duration::from_secs(30), "x").is_err());
+        assert!(matches!(chatgpt::read(&secrets, TARGET).expect("read"), Some(Kept::Session(k)) if k.json.contains("made-up-refresh-old")));
+        assert!(asked.lock().expect("lock").is_empty());
+        // The login's cell was never given the old session: not as a file, not on any stdin.
+        for call in w.driver.calls() {
+            if let DriverCall::Exec(e) = call {
+                assert!(
+                    !String::from_utf8_lossy(&e.stdin).contains("made-up-refresh-old") && !e.argv.join(" ").contains("/dev/stdin /home/cell/xn-codex/.codex/auth.json"),
+                    "{}",
+                    e.argv.join(" ")
+                );
+            }
+        }
+        // It finishes: the new one is kept, and only then is the old one revoked.
+        {
+            let mut h = w.how.lock().expect("lock");
+            h.status = 0;
+            h.stderr.clear();
+            h.printed = PROMPT.replace("{code}", "ABCD-12345");
+            h.left = Some(session("new"));
+        }
+        let seen_kept = Arc::new(Mutex::new(Vec::<bool>::new()));
+        let (inner, asked) = revoker(Ok(()));
+        let (s2, seen) = (secrets.clone(), seen_kept.clone());
+        let revoke: Revoke = Arc::new(move |json: &str| {
+            seen.lock().expect("lock").push(matches!(chatgpt::read(&s2, TARGET), Ok(Some(Kept::Session(k))) if k.json.contains("made-up-refresh-new")));
+            inner(json)
+        });
+        let flow = chatgpt::begin(w.runner.clone(), w.wall.clone(), secrets.clone(), TARGET, lock_in(&w.root), revoke);
+        let out = flow.outcome(Duration::from_secs(30), "x").expect("signed in");
+        assert!(out.get("words").is_none(), "{out}");
+        assert_eq!(*seen_kept.lock().expect("lock"), [true], "the new session was already kept when the old one was revoked");
+        let asked = asked.lock().expect("lock").clone();
+        assert!(asked.len() == 1 && asked[0].contains("made-up-refresh-old"), "{asked:?}");
+        // A revoke OpenAI refuses is said, and the sign-in still stands.
+        chatgpt::write_session(&secrets, TARGET, &session("older"), "x").expect("kept");
+        let (revoke, _) = revoker(Err("OpenAI answered 400 Bad Request to the revoke"));
+        let flow = chatgpt::begin(w.runner.clone(), w.wall.clone(), secrets.clone(), TARGET, lock_in(&w.root), revoke);
+        let out = flow.outcome(Duration::from_secs(30), "x").expect("signed in");
+        assert!(out["words"].as_array().is_some_and(|w| w.iter().any(|t| t.as_str().is_some_and(|t| t.contains("chatgpt.com")))), "{out}");
+        assert!(!out.to_string().contains("made-up"));
         let _ = std::fs::remove_dir_all(&w.root);
     }
 
@@ -573,7 +557,8 @@ mod tests {
             h.stderr = "Error logging in with device code: device code login is not enabled for this Codex server.\n".into();
         }
         let secrets = memory();
-        let flow = chatgpt::begin(w.runner.clone(), w.wall.clone(), secrets.clone(), TARGET, SessionLock::take(&Arc::new(AtomicBool::new(false))).expect("lock"));
+        let (revoke, _) = revoker(Ok(()));
+        let flow = chatgpt::begin(w.runner.clone(), w.wall.clone(), secrets.clone(), TARGET, lock_in(&w.root), revoke);
         let why = flow.prompt(Duration::from_secs(30)).expect_err("no prompt");
         assert!(why.contains("device code login") && why.contains("security settings") && why.contains("chatgpt.com"), "{why}");
         assert_eq!(flow.outcome(Duration::from_secs(5), "x").expect_err("ended"), why);
@@ -620,33 +605,75 @@ mod tests {
         chatgpt::write_session(&secrets, TARGET, &three, "x").expect("signed in again");
         assert!(chatgpt::settle(&secrets, TARGET, &handed, Some(four.clone()), &revoke).contains("changed while the run was going"));
         assert_eq!((kept_now(), revoked.lock().expect("lock").clone()), (three, vec![four]));
+        let _ = KeptSession { json: String::new(), manifest: String::new() };
     }
 
     #[test]
-    fn forgetting_a_session_revokes_it_in_a_cell_then_deletes_it_and_a_key_needs_no_cell() {
-        let w = world("forget");
+    fn forgetting_a_session_revokes_it_at_openai_then_deletes_it_and_a_refused_revoke_is_said_and_a_key_needs_none() {
         let secrets = memory();
         chatgpt::write_session(&secrets, TARGET, &session("one"), "x").expect("kept");
-        let before = calls(&w).len();
-        let out = chatgpt::forget_with_revoke(&w.runner, &w.wall, &secrets, TARGET);
+        let (revoke, asked) = revoker(Ok(()));
+        let out = chatgpt::forget_with_revoke(&secrets, TARGET, &revoke);
         assert_eq!((out["signedIn"].clone(), out["revoked"].clone()), (serde_json::json!(false), serde_json::json!(true)));
-        assert!(chatgpt::read(&secrets, TARGET).expect("read").is_none() && secrets.get(&format!("{TARGET} 1")).expect("get").is_none());
-        assert!(calls(&w).iter().skip(before).any(|l| l.ends_with("xenonet-cell-login-codex logout")));
-        // Codex's warning that the revoke failed is said, and the sign-in is deleted all the same.
+        assert!(chatgpt::read(&secrets, TARGET).expect("read").is_none());
+        assert!(asked.lock().expect("lock")[0].contains("made-up-refresh-one"), "the kept session is what is revoked");
+        // OpenAI refuses: said in words with the reason, no token in them, and the sign-in is deleted all the same.
         chatgpt::write_session(&secrets, TARGET, &session("two"), "x").expect("kept");
-        w.how.lock().expect("lock").stderr = "WARN codex_login: failed to revoke auth tokens during logout: 503\n".into();
-        let out = chatgpt::forget_with_revoke(&w.runner, &w.wall, &secrets, TARGET);
+        let (revoke, _) = revoker(Err("OpenAI answered 400 Bad Request to the revoke"));
+        let out = chatgpt::forget_with_revoke(&secrets, TARGET, &revoke);
         assert_eq!(out["revoked"], serde_json::json!(false));
-        assert!(out["words"].as_str().is_some_and(|t| t.contains("chatgpt.com") && t.contains("own Codex")), "{out}");
+        assert!(out["words"].as_str().is_some_and(|t| t.contains("chatgpt.com") && t.contains("own Codex") && t.contains("400") && !t.contains("made-up")), "{out}");
         assert!(chatgpt::read(&secrets, TARGET).expect("read").is_none());
-        // A key: nothing to revoke, no cell.
+        // A key: nothing to revoke.
         secrets.set(TARGET, "sk-made-up-codex-key-0123456789", "k").expect("key");
-        let before = calls(&w).len();
-        let out = chatgpt::forget_with_revoke(&w.runner, &w.wall, &secrets, TARGET);
+        let (revoke, asked) = revoker(Ok(()));
+        let out = chatgpt::forget_with_revoke(&secrets, TARGET, &revoke);
         assert_eq!(out["revoked"], serde_json::Value::Null);
-        assert_eq!(calls(&w).len(), before, "no cell was made");
+        assert!(asked.lock().expect("lock").is_empty());
         assert!(chatgpt::read(&secrets, TARGET).expect("read").is_none());
-        let _ = KeptSession { json: String::new(), manifest: String::new() };
-        let _ = std::fs::remove_dir_all(&w.root);
+    }
+
+    #[test]
+    fn pasting_a_key_over_a_session_revokes_it_and_the_answer_carries_whether_that_went_through() {
+        xenonet_platforms::install();
+        let log = |_: &str| {};
+        let secrets = memory();
+        chatgpt::write_session(&secrets, TARGET, &session("one"), "x").expect("kept");
+        let (revoke, asked) = revoker(Ok(()));
+        let out = chatgpt::paste_key(&secrets, TARGET, "sk-made-up-codex-key-0123456789", &revoke, &log).expect("kept");
+        assert_eq!((out["kind"].clone(), out["revoked"].clone()), (serde_json::json!("api-key"), serde_json::json!(true)), "{out}");
+        assert_eq!(asked.lock().expect("lock").len(), 1);
+        assert!(matches!(chatgpt::read(&secrets, TARGET).expect("read"), Some(Kept::Key(_))));
+        // A refused revoke is in the answer, in words, and the key is kept all the same.
+        chatgpt::write_session(&secrets, TARGET, &session("two"), "x").expect("kept");
+        let (revoke, _) = revoker(Err("OpenAI answered 503 Service Unavailable to the revoke"));
+        let out = chatgpt::paste_key(&secrets, TARGET, "sk-made-up-codex-key-0123456789", &revoke, &log).expect("kept");
+        assert_eq!(out["revoked"], serde_json::json!(false));
+        assert!(out["words"].as_str().is_some_and(|t| t.contains("503") && t.contains("chatgpt.com") && !t.contains("made-up")), "{out}");
+        assert!(matches!(chatgpt::read(&secrets, TARGET).expect("read"), Some(Kept::Key(_))));
+        // A key that is not one revokes nothing, and a key over a key has nothing to say of revoking.
+        chatgpt::write_session(&secrets, TARGET, &session("three"), "x").expect("kept");
+        let (revoke, asked) = revoker(Ok(()));
+        assert!(chatgpt::paste_key(&secrets, TARGET, "not a key", &revoke, &log).is_err());
+        assert!(asked.lock().expect("lock").is_empty() && matches!(chatgpt::read(&secrets, TARGET).expect("read"), Some(Kept::Session(_))));
+        secrets.set(TARGET, "sk-made-up-codex-key-0123456789", "k").expect("key");
+        let out = chatgpt::paste_key(&secrets, TARGET, "sk-made-up-other-key-9876543210", &revoke, &log).expect("kept");
+        assert!(out.get("revoked").is_none());
+    }
+
+    #[test]
+    fn two_holders_of_one_sign_in_cannot_exist_whoever_asks() {
+        let dir = std::env::temp_dir().join(format!("xn-lock-{}", std::process::id()));
+        let path = dir.join("session.lock");
+        let first = SessionLock::take_at(&path).expect("the first holder");
+        assert!(SessionLock::take_at(&path).is_none(), "a second, from the same process or another XenoNet's, is refused");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&path).expect("file").permissions().mode() & 0o777, 0o600, "the person's alone");
+        }
+        drop(first);
+        assert!(SessionLock::take_at(&path).is_some(), "released when dropped");
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

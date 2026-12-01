@@ -128,12 +128,18 @@ pub fn start(w: &Runtime, by: &Value, cwd: &str, prompt: &str, app: &str, answer
     // The app's own sign-in: Claude Code's runs token, or Codex's API key or ChatGPT session.
     let no_sign_in = || crate::cells::secret::no_sign_in(app).to_string();
     let (token, handed, held): (RunSecret, Option<KeptSession>, Option<SessionLock>) = if app == "codex" {
-        match crate::compose::runtime::starts::codex_run_sign_in(w)? {
+        let kept = crate::compose::runtime::starts::codex_run_sign_in(w)?;
+        match kept {
             Some(Kept::Key(k)) => (RunSecret::new(k), None, None),
-            Some(Kept::Session(k)) => {
-                // One run at a time per sign-in: two refreshing one token would sign it out.
-                let held = SessionLock::take(&w.starts.codex_lock).ok_or(chatgpt::BUSY)?;
-                (RunSecret::holding(k.json.clone(), xenonet_codex::signin::tokens_of(&k.json)), Some(k), Some(held))
+            Some(Kept::Session(_)) => {
+                // One user of a sign-in at a time, across every XenoNet of the person: two refreshing one token
+                // would sign it out. The lock is taken first and the session read again under it, so a sign-in
+                // that ended while this waited is the one the run is handed.
+                let held = SessionLock::take_at(&w.starts.codex_lock_path()).ok_or(chatgpt::BUSY)?;
+                match crate::compose::runtime::starts::codex_run_sign_in(w)? {
+                    Some(Kept::Session(k)) => (RunSecret::holding(k.json.clone(), xenonet_codex::signin::tokens_of(&k.json)), Some(k), Some(held)),
+                    _ => return Err(no_sign_in()),
+                }
             }
             None => return Err(no_sign_in()),
         }
@@ -181,7 +187,7 @@ pub fn start(w: &Runtime, by: &Value, cwd: &str, prompt: &str, app: &str, answer
     let (run_id, run_folder, run_app) = (id.clone(), folder.clone(), app.to_owned());
     nudge(w);
     let chatgpt_mode = handed.is_some();
-    let (wall_for_revoke, overridden) = (wall.clone(), w.starts.codex_key_overridden());
+    let overridden = w.starts.codex_key_overridden();
     std::thread::spawn(move || {
         let _held = held;
         let mut back = None;
@@ -197,7 +203,7 @@ pub fn start(w: &Runtime, by: &Value, cwd: &str, prompt: &str, app: &str, answer
         // replaced the sign-in meanwhile, and a copy that is dropped is revoked.
         if let Some(handed) = &handed {
             let store = crate::compose::runtime::starts::secrets(&world);
-            let revoke = |json: &str| runner.chatgpt_logout(&wall_for_revoke, &RunSecret::holding(json.to_owned(), xenonet_codex::signin::tokens_of(json))).unwrap_or(false);
+            let revoke = |json: &str| crate::cells::revoke::revoke_session(json).is_ok();
             let said = if overridden {
                 "a test's session is not kept".to_owned()
             } else {

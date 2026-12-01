@@ -34,6 +34,7 @@ pub mod nofollow;
 pub mod prepare;
 #[cfg(unix)]
 pub mod review;
+pub mod revoke;
 pub mod secret;
 pub(crate) mod shared;
 pub mod wrapper;

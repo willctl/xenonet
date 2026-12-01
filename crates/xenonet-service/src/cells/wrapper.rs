@@ -146,10 +146,12 @@ const CODEX_FLAG_CWD: &str = "-C";
 /// from standard input. No `--add-dir`, `--oss`, `--trust` or `--dangerously-*`.
 const CODEX_FLAGS_AFTER_CWD: [&str; 4] = ["--skip-git-repo-check", "-c", "approval_policy=\"never\"", "-"];
 
-/// What a caller could have left in the environment that signs in another
-/// way, sends a sign-in or a refresh somewhere else, changes the client it
-/// is made as, or routes or reads its traffic: all dropped before Codex starts.
-const UNSET: &str = "OPENAI_API_KEY OPENAI_BASE_URL CODEX_ACCESS_TOKEN CODEX_API_KEY CODEX_REFRESH_TOKEN_URL_OVERRIDE CODEX_REVOKE_TOKEN_URL_OVERRIDE CODEX_APP_SERVER_LOGIN_CLIENT_ID CODEX_INTERNAL_ORIGINATOR_OVERRIDE CODEX_CA_CERTIFICATE SSL_CERT_FILE SSL_CERT_DIR http_proxy https_proxy all_proxy no_proxy HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY";
+/// The first thing every Codex wrapper does: start again under `env -i`, so
+/// nothing a caller left in the environment (a key, a base URL, a refresh or
+/// revoke URL, a client id, a proxy, a CA file, anything) reaches Codex, and
+/// only the wrapper's own fixed exports follow. The marker that says it has
+/// is dropped at once. Standard input is not touched before this.
+const CLEAN_ENV: &str = "if [ \"${XN_CLEAN:-}\" != 1 ]; then exec /usr/bin/env -i XN_CLEAN=1 PATH=/usr/bin:/bin /bin/sh \"$0\" \"$@\"; fi\nunset XN_CLEAN\n";
 
 /// What every Codex wrapper does first: the cell's one root-owned
 /// environment for Codex's own process, and nothing a caller could have
@@ -202,10 +204,10 @@ pub fn codex_text(codex: &str) -> String {
 # The first line of standard input is the word chatgpt (the session is the
 # file in Codex's own home) or an API key, which Codex gets as CODEX_API_KEY
 # in that one process's environment, by exec: no shell outlives it. What is
-# left of standard input is the prompt. Anything else stops here.
-ulimit -c 0
+# left of standard input is the prompt. Anything else stops here. It starts
+# again under env -i, so nothing of the caller's environment is Codex's.
+{clean}ulimit -c 0
 IFS= read -r tok || exit 64
-unset {UNSET}
 {exports}case "$tok" in
 chatgpt)
   unset tok
@@ -220,42 +222,30 @@ sk-*)
 esac
 "#,
         codex = quote(codex),
-        UNSET = UNSET,
+        clean = CLEAN_ENV,
     )
 }
 
-/// The login wrapper's text: Codex's `login --device-auth` or `logout` with a
-/// ChatGPT session kept as a file, in the throwaway cell it runs in. Its one
-/// argument is the word `login` or `logout` and anything else stops it; the
-/// rest is fixed, so nothing can pass it a flag, and it reads nothing from
+/// The login wrapper's text: Codex's `login --device-auth` with a ChatGPT
+/// session kept as a file, in the throwaway cell it runs in. The arguments are
+/// fixed and none of its own are passed on, and it reads nothing from
 /// standard input. Codex's own home is the tmpfs the runner mounted before
-/// this started. `logout` revokes the session's refresh token, which Codex
-/// reports only as a warning, so its log level is raised to show it.
+/// this started. Signing out is not here: Codex's logout only logs a failed
+/// revoke, so XenoNet revokes from this machine and reads the answer.
 pub fn login_text(codex: &str) -> String {
     let quote = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
-    let before = ["-c", "cli_auth_credentials_store=\"file\"", "-c", "forced_login_method=\"chatgpt\""].iter().map(|a| quote(a)).collect::<Vec<_>>().join(" ");
+    let args =
+        ["-c", "cli_auth_credentials_store=\"file\"", "-c", "forced_login_method=\"chatgpt\"", "login", "--device-auth"].iter().map(|a| quote(a)).collect::<Vec<_>>().join(" ");
     format!(
         r#"#!/bin/sh
 # Written by `xenonet cells prepare`. Root-owned: the cell's user cannot change it.
-# Signs in to ChatGPT with a device code, or signs out (revoking), in a home that is a tmpfs.
-# It reads nothing.
-ulimit -c 0
-unset {UNSET}
-{exports}case "$1" in
-login)
-  exec {codex} {before} 'login' '--device-auth'
-  ;;
-logout)
-  RUST_LOG=codex_login=warn exec {codex} {before} 'logout'
-  ;;
-*)
-  exit 64
-  ;;
-esac
+# Signs in to ChatGPT with a device code, in a home that is a tmpfs. It reads nothing.
+{clean}ulimit -c 0
+{exports}exec {codex} {args}
 "#,
+        clean = CLEAN_ENV,
         exports = codex_exports(),
         codex = quote(codex),
-        UNSET = UNSET,
     )
 }
 
@@ -428,7 +418,7 @@ mod tests {
     }
 
     /// What the tests' caller leaves in the environment, which no Codex wrapper lets through.
-    const CALLERS: [&str; 10] = [
+    const CALLERS: [&str; 12] = [
         "OPENAI_API_KEY",
         "OPENAI_BASE_URL",
         "CODEX_ACCESS_TOKEN",
@@ -439,6 +429,8 @@ mod tests {
         "HTTPS_PROXY",
         "http_proxy",
         "SSL_CERT_FILE",
+        "LD_PRELOAD",
+        "A_VARIABLE_NO_LIST_NAMES",
     ];
 
     /// A stand-in for Codex that records what it was given.
@@ -478,6 +470,8 @@ mod tests {
             .env("HTTPS_PROXY", "http://elsewhere.example:3128")
             .env("http_proxy", "http://elsewhere.example:3128")
             .env("SSL_CERT_FILE", "/tmp/their-ca.pem")
+            .env("LD_PRELOAD", "/tmp/theirs.so")
+            .env("A_VARIABLE_NO_LIST_NAMES", "1")
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -624,13 +618,13 @@ mod tests {
 
     /// The login wrapper's exit status and process id, run with a stand-in for Codex and the
     /// caller's own `OPENAI_API_KEY`, `OPENAI_BASE_URL` and `CODEX_ACCESS_TOKEN`; it is given a stdin that is not read.
-    fn run_login(dir: &std::path::Path, word: &str, stdin: &[u8]) -> (std::process::ExitStatus, u32) {
+    fn run_login(dir: &std::path::Path, stdin: &[u8]) -> (std::process::ExitStatus, u32) {
         let codex = fake_codex(dir);
         let script = dir.join("login.sh");
         std::fs::write(&script, login_text(&codex.to_string_lossy())).expect("the wrapper");
         let mut child = Command::new(shell())
             .arg(&script)
-            .arg(word)
+            .arg("--extra-flag")
             .current_dir(dir)
             .env_clear()
             .env("PATH", "/usr/bin:/bin")
@@ -644,6 +638,8 @@ mod tests {
             .env("HTTPS_PROXY", "http://elsewhere.example:3128")
             .env("http_proxy", "http://elsewhere.example:3128")
             .env("SSL_CERT_FILE", "/tmp/their-ca.pem")
+            .env("LD_PRELOAD", "/tmp/theirs.so")
+            .env("A_VARIABLE_NO_LIST_NAMES", "1")
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -657,14 +653,14 @@ mod tests {
     #[test]
     fn the_login_wrapper_runs_codex_login_with_fixed_arguments_in_codexs_own_home_and_reads_nothing() {
         let dir = temp("codex-login");
-        let (status, pid) = run_login(&dir, "login", b"sk-made-up-codex-key-0123456789\nchatgpt\n");
+        let (status, pid) = run_login(&dir, b"sk-made-up-codex-key-0123456789\nchatgpt\n");
         assert!(status.success());
         let read = |f: &str| std::fs::read_to_string(dir.join(f)).unwrap_or_default();
         let args = read("args");
         assert_eq!(
             args.lines().collect::<Vec<_>>(),
             ["-c", "cli_auth_credentials_store=\"file\"", "-c", "forced_login_method=\"chatgpt\"", "login", "--device-auth"],
-            "the arguments are the wrapper's, fixed, and nothing the caller passed is added"
+            "the arguments are the wrapper's, fixed, and nothing the caller passed (here `--extra-flag`) is added"
         );
         assert_eq!(read("stdin"), "sk-made-up-codex-key-0123456789\nchatgpt\n", "nothing was read from standard input by the shell: it is all Codex's to read");
         let env = read("env");
@@ -682,26 +678,10 @@ mod tests {
     }
 
     #[test]
-    fn logout_revokes_with_codexs_warnings_shown_and_any_other_word_never_starts_codex() {
-        let dir = temp("codex-logout");
-        assert!(run_login(&dir, "logout", b"").0.success());
-        let read = |f: &str| std::fs::read_to_string(dir.join(f)).unwrap_or_default();
-        assert_eq!(read("args").lines().collect::<Vec<_>>(), ["-c", "cli_auth_credentials_store=\"file\"", "-c", "forced_login_method=\"chatgpt\"", "logout"]);
-        assert!(read("env").lines().any(|l| l == "RUST_LOG=codex_login=warn"), "a failed revoke is only a warning, so it is made visible: {}", read("env"));
-        let _ = std::fs::remove_dir_all(dir);
-        for (tag, word) in [("none", ""), ("other", "status"), ("flag", "--help"), ("both", "login logout")] {
-            let dir = temp(&format!("codex-login-{tag}"));
-            assert_eq!(run_login(&dir, word, b"").0.code(), Some(64), "{word:?}");
-            assert!(!dir.join("env").exists(), "codex never started for {word:?}");
-            let _ = std::fs::remove_dir_all(dir);
-        }
-    }
-
-    #[test]
     fn the_login_text_is_not_the_run_wrapper_and_holds_no_key_no_prompt_and_no_read() {
         let t = login_text("/usr/local/libexec/xenonet-codex/codex");
         assert!(t.starts_with("#!/bin/sh\n") && t.contains("ulimit -c 0"), "{t}");
-        assert!(t.contains("exec '/usr/local/libexec/xenonet-codex/codex' '-c'") && t.contains("'login' '--device-auth'") && t.contains("'logout'"), "{t}");
+        assert!(t.contains("exec '/usr/local/libexec/xenonet-codex/codex' '-c'") && t.contains("'login' '--device-auth'"), "{t}");
         assert!(!t.contains("read ") && !t.contains("CODEX_API_KEY=\"") && !t.contains("$tok") && !t.contains("<<"), "{t}");
         assert_ne!(t, codex_text("/usr/local/libexec/xenonet-codex/codex"));
         assert_ne!(CODEX_LOGIN_PATH, CODEX_WRAPPER_PATH);
