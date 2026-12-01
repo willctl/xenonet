@@ -856,7 +856,17 @@ async fn a_codex_cell_start_signed_in_with_chatgpt_runs_says_its_plan_limits_and
         "oauth_provenance": { "issuer": "https://auth.openai.com", "client_id": "app_EMoamEEZ73f0CkXaXp7hrann" }, "account_id": "acct-made-up-1" }, "last_refresh": "2026-11-30T09:15:00Z" })
     .to_string();
     w.starts.set_codex_session(&session);
+    // Another XenoNet (or a sign-in, or a run) holds the sign-in: the start is refused in words and nothing is made.
+    let lock = root.join("locks/codex-session.lock");
+    w.starts.set_codex_lock_path(lock.clone());
+    let held = xenonet_service::compose::runtime::chatgpt::SessionLock::take_at(&lock).expect("the lock");
+    let before = driver.calls().len();
     let (s, v) = t.desk.window("POST", "/api/start", json!({ "folder": atlas_path, "app": "codex", "prompt": "tidy atlas", "confine": "cell" })).await;
+    assert_eq!(s, 409, "{v}");
+    assert!(v["error"].as_str().is_some_and(|e| e.contains("in use") && e.contains("two users of one session")), "{v}");
+    assert_eq!(driver.calls().len(), before, "no cell was made");
+    drop(held);
+    let (s, v) = t.desk.window("POST", "/api/start", json!({ "folder": atlas_path, "app": "codex", "prompt": "tidy atlas once the lock is free", "confine": "cell" })).await;
     assert_eq!(s, 200, "{v}");
     let words = v["sandbox"]["words"].as_str().unwrap_or_default();
     assert!(words.contains("ChatGPT subscription") && words.contains("usage limits") && !words.contains("bills"), "{v}");
