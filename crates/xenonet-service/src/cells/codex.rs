@@ -19,12 +19,18 @@ pub struct Pin {
     pub version: &'static str,
     pub aarch64_sha256: &'static str,
     pub x86_64_sha256: &'static str,
+    /// The code-mode host's assets: Codex runs a code-mode-only model's
+    /// commands through it, from beside its own binary.
+    pub host_aarch64_sha256: &'static str,
+    pub host_x86_64_sha256: &'static str,
 }
 
 pub const PIN: Pin = Pin {
     version: "0.171.0",
     aarch64_sha256: "bcf50b836385e51bd2976ab2bbe92b1b08a1cbe37712eb8dbe378aa78d24871c",
     x86_64_sha256: "01baa2e47809f8597be5b2f8abd4e4dfe3fb5bcb6e504c2fbaaad97056c15e8d",
+    host_aarch64_sha256: "7669c881b78669b5f13ddb99996b5cef3fb10dab5b69f43be31d19e82e9cd62b",
+    host_x86_64_sha256: "d78619030c1b8d0a4d9c9c67667c1bfa23ad9d9edc63d87ffeaa86796f3d868c",
 };
 
 /// The cell's CPU, as Codex's release names it.
@@ -51,6 +57,20 @@ impl Pin {
     /// Where the release asset is downloaded from.
     pub fn url(&self, arch: &str) -> String {
         format!("https://github.com/openai/codex/releases/download/rust-v{}/codex-{arch}-unknown-linux-musl.tar.gz", self.version)
+    }
+
+    /// The digest of the code-mode host's asset for `arch`.
+    pub fn host_sha256(&self, arch: &str) -> &'static str {
+        if arch == "aarch64" {
+            self.host_aarch64_sha256
+        } else {
+            self.host_x86_64_sha256
+        }
+    }
+
+    /// Where the code-mode host's asset is downloaded from.
+    pub fn host_url(&self, arch: &str) -> String {
+        format!("https://github.com/openai/codex/releases/download/rust-v{}/codex-code-mode-host-{arch}-unknown-linux-musl.tar.gz", self.version)
     }
 }
 
