@@ -731,6 +731,7 @@ mod codex_live {
     /// What Codex's runs sign in with as the service reads it: its own credential store, the same target, a key or a ChatGPT
     /// session (kept in pieces). None when nothing is kept, or the store can't be reached.
     fn runs_kept() -> Option<xenonet_service::compose::runtime::chatgpt::Kept> {
+        xenonet_platforms::install();
         let store = xenonet_service::compose::runtime::wakes::Secrets::new(false);
         let target = xenonet_engine::delivery::starts::sign_in_target("codex").expect("Codex has a target");
         xenonet_service::compose::runtime::chatgpt::read(&store, target).ok().flatten()

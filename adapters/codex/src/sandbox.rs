@@ -64,8 +64,11 @@ pub fn cell_settings(p: &CellSettingsPlan<'_>) -> Value {
             }),
         );
         // What reaches out or runs a program of the project's or the home's
-        // outside the sandbox.
-        map.insert("features".into(), json!({ "hooks": false, "plugins": false, "apps": false, "shell_snapshot": false, "code_mode_host": false, "skill_mcp_dependency_install": false, "multi_agent": false, "image_generation": false, "browser_use": false, "computer_use": false }));
+        // outside the sandbox. The code-mode host stays on: models whose
+        // tool mode is code-mode only (the ChatGPT plans' default in 0.171)
+        // run every command through it, and it runs the model's script in
+        // V8 and sends each command back through the same sandbox.
+        map.insert("features".into(), json!({ "hooks": false, "plugins": false, "apps": false, "shell_snapshot": false, "skill_mcp_dependency_install": false, "multi_agent": false, "image_generation": false, "browser_use": false, "computer_use": false }));
     }
     s
 }
@@ -211,10 +214,12 @@ mod tests {
             assert!(dir.as_str().is_some_and(|d| d.starts_with("/home/cell/xn-codex/.codex/")), "under the folder the commands can't read, which is a tmpfs: {dir}");
         }
         for off in
-            ["code_mode_host", "skill_mcp_dependency_install", "multi_agent", "image_generation", "browser_use", "computer_use", "hooks", "plugins", "apps", "shell_snapshot"]
+            ["skill_mcp_dependency_install", "multi_agent", "image_generation", "browser_use", "computer_use", "hooks", "plugins", "apps", "shell_snapshot"]
         {
             assert_eq!(s["features"][off], false, "{off}");
         }
+        // Off, a code-mode-only model can run no command at all.
+        assert!(s["features"].get("code_mode_host").is_none(), "{s}");
         // Permission profiles do not compose with the older sandbox settings: either one makes Codex ignore the profile.
         assert!(s.get("sandbox_mode").is_none() && s.get("sandbox_workspace_write").is_none(), "{s}");
         // The session is a file in Codex's own home, and the login must be the matching one.
@@ -252,7 +257,7 @@ mod tests {
             assert!(excluded.contains(&pattern), "{pattern}: {excluded:?}");
         }
         assert!(s.get("mcp_servers").is_none(), "no server is configured");
-        assert!(s["features"].as_object().is_some_and(|f| f.len() >= 10 && f.values().all(|v| v == &json!(false))), "{}", s["features"]);
+        assert!(s["features"].as_object().is_some_and(|f| f.len() >= 9 && f.values().all(|v| v == &json!(false))), "{}", s["features"]);
         // The commands' home is the run's own, and Codex's own home is not named here at all.
         assert_eq!(s["shell_environment_policy"]["set"]["HOME"], "/tmp/xn-home");
         assert!(!toml_text(&s).contains("CODEX_HOME"));
