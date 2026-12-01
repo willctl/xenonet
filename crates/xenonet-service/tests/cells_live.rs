@@ -1259,3 +1259,51 @@ touch README.md
         let _ = std::panic::take_hook();
     }
 }
+
+// Codex's ChatGPT sign-in for the runs in a cell, done the way
+// `xenonet runs sign-in --app codex` does it but in a cell this test
+// prepares under /tmp, so it needs no XenoNet service or identity. Yours to
+// run in your own terminal (refused under an agent):
+//   ADYTUM_LIVE_CODEX_SIGNIN=1 cargo test -p xenonet-service --test cells_live \
+//     codex_sign_in -- --nocapture
+// It prints a link and a code; the session is kept in your credential store
+// as `XenoNet/Codex runs`, never printed.
+#[cfg(unix)]
+mod codex_sign_in {
+    use super::Home;
+    use std::path::PathBuf;
+    use xenonet_engine::confine::wall_for_identity;
+    use xenonet_service::cells::login::LoginError;
+    use xenonet_service::cells::CellRunner;
+    use xenonet_service::compose::runtime::chatgpt;
+
+    #[test]
+    fn codex_sign_in() {
+        if std::env::var("ADYTUM_LIVE_CODEX_SIGNIN").as_deref() != Ok("1") {
+            println!("skipped: set ADYTUM_LIVE_CODEX_SIGNIN=1 to sign Codex's cell runs in with ChatGPT");
+            return;
+        }
+        if std::env::var_os("CLAUDECODE").is_some() || std::env::var_os("CODEX_SANDBOX").is_some() || std::env::var_os("CODEX_THREAD_ID").is_some() {
+            panic!("signing in is yours: run this in your own terminal, not under an agent");
+        }
+        xenonet_platforms::install();
+        let home = Home(PathBuf::from("/tmp").join(format!("axs-{:x}", std::process::id())));
+        let wall = wall_for_identity(&xenonet_authz::PersonId::new("git:live-codex-sign-in").unwrap()).unwrap();
+        let runner = CellRunner::lima(home.0.clone(), CellRunner::apps()).unwrap().with_prefix("adytum-test-").unwrap();
+        println!("Preparing a cell (a few minutes the first time)...");
+        let prepared = runner.prepare(&wall).unwrap_or_else(|e| panic!("prepare failed: {e}"));
+        println!("Prepared: Codex {}", prepared.apps.iter().find(|a| a.app == "codex").map(|a| a.version.as_str()).unwrap_or("?"));
+        let done = match runner.chatgpt_login(&wall, &mut |p| {
+            println!("\nOpen {} and enter {} (15 minutes). Your Mac's own Codex sign-in is not touched.\n", p.link, p.code);
+        }) {
+            Ok(done) => done,
+            Err(LoginError::NotEnabled) => panic!("{}", chatgpt::NOT_ENABLED),
+            Err(LoginError::Failed(why)) => panic!("the sign-in failed: {why}"),
+        };
+        let store = xenonet_service::compose::runtime::wakes::Secrets::new(false);
+        let target = xenonet_engine::delivery::starts::sign_in_target("codex").expect("Codex has a target");
+        chatgpt::write_session(&store, target, &done.line, "Codex's ChatGPT sign-in for the runs XenoNet makes in a cell").unwrap_or_else(|e| panic!("not kept: {e}"));
+        println!("Signed in: ChatGPT {} kept in your credential store as {target}.", done.session.plan.as_deref().unwrap_or("plan"));
+        drop(home);
+    }
+}
