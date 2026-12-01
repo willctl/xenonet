@@ -682,7 +682,10 @@ fn cells_on(root: &std::path::Path) -> (adytum::testing::FakeDriver, std::sync::
         if line.contains("/usr/local/libexec/xenonet-codex/codex --version") {
             return ok("codex-cli 0.171.0\n");
         }
-        if line.contains(" sandbox -P :workspace ") {
+        if line.contains(" sandbox -P xn-cell ") && line.contains("canary-checked") {
+            return ok("canary-checked\n");
+        }
+        if line.contains(" sandbox -P :workspace ") || line.contains(" sandbox -P xn-cell ") {
             return ok("1 bwrap\n2 sh\n");
         }
         if line.starts_with("env -i -C /tmp/xn-smoke") && line.contains("xenonet-cell-run-codex") {
@@ -828,6 +831,51 @@ async fn a_codex_cell_start_from_anyone_but_the_person_is_refused_and_the_person
         assert!(sandbox::confined_for(w, &marked).unwrap().is_some_and(|who| who.contains("cell")), "{marked} is marked");
         assert!(sandbox::for_turn(w, &marked).unwrap_err().contains("cell"), "{marked} is never resumed");
     }
+    assert!(driver.cells().iter().all(|(n, _)| n.as_str().contains("ready")), "the run's cell is gone");
+    drop(t);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// Codex signed in with ChatGPT runs in a cell too: the words say whose usage limits it uses in place of
+/// API money, and no token is in the record, the output or any call the driver saw.
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn a_codex_cell_start_signed_in_with_chatgpt_runs_says_its_plan_limits_and_keeps_no_token() {
+    let root = root("confine-codex-chatgpt");
+    let t = two_networks(&root).await;
+    desk_takes_starts(&t).await;
+    let w = &t.desk.world;
+    let atlas = root.join("desk/home/atlas");
+    std::fs::create_dir_all(&atlas).unwrap();
+    std::fs::write(atlas.join("README.md"), "atlas").unwrap();
+    let atlas_path = atlas.to_string_lossy().into_owned();
+    let (driver, runner) = cells_on(&root);
+    runner.prepare(&desk_wall(w)).expect("prepared");
+    w.starts.set_cells(runner);
+    let id = "eyJhbGciOiJub25lIn0.eyJodHRwczovL2FwaS5vcGVuYWkuY29tL2F1dGgiOnsiY2hhdGdwdF9wbGFuX3R5cGUiOiJwbHVzIiwiY2hhdGdwdF91c2VyX2lkIjoidXNlci1tYWRlLXVwLTEiLCJjaGF0Z3B0X2FjY291bnRfaWQiOiJhY2N0LW1hZGUtdXAtMSJ9fQ.bWFkZS11cC1zaWduYXR1cmU";
+    let session = json!({ "auth_mode": "chatgpt", "OPENAI_API_KEY": null, "tokens": { "id_token": id, "access_token": "made-up-access-token-0123", "refresh_token": "made-up-refresh-token-0123",
+        "oauth_provenance": { "issuer": "https://auth.openai.com", "client_id": "app_EMoamEEZ73f0CkXaXp7hrann" }, "account_id": "acct-made-up-1" }, "last_refresh": "2026-11-30T09:15:00Z" })
+    .to_string();
+    w.starts.set_codex_session(&session);
+    let (s, v) = t.desk.window("POST", "/api/start", json!({ "folder": atlas_path, "app": "codex", "prompt": "tidy atlas", "confine": "cell" })).await;
+    assert_eq!(s, 200, "{v}");
+    let words = v["sandbox"]["words"].as_str().unwrap_or_default();
+    assert!(words.contains("ChatGPT subscription") && words.contains("usage limits") && !words.contains("bills"), "{v}");
+    let run = v["session"].as_str().expect("the run's id").to_string();
+    let record_file = std::path::Path::new(&w.setup.state_dir).join("cells").join("runs").join(&run).join("record.json");
+    let record = until_value("the run's end", 20, || async {
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(&record_file).ok()?).ok()?;
+        (v["state"] == "finished").then_some(v)
+    })
+    .await;
+    assert_eq!(record["last"].as_str(), Some("Tidied atlas with Codex."), "{record}");
+    for file in [record_file.clone(), record_file.with_file_name("output.jsonl")] {
+        let text = std::fs::read_to_string(file).unwrap();
+        assert!(!text.contains("made-up-refresh") && !text.contains("made-up-access") && !text.contains("eyJ"), "no token is kept");
+    }
+    for call in driver.calls() {
+        assert!(!call.to_string().contains("made-up-refresh"), "{call}");
+    }
+    assert!(driver.calls().iter().any(|c| c.to_string().contains("mount -t tmpfs")) && driver.calls().iter().any(|c| c.to_string().contains("umount")));
     assert!(driver.cells().iter().all(|(n, _)| n.as_str().contains("ready")), "the run's cell is gone");
     drop(t);
     let _ = std::fs::remove_dir_all(root);

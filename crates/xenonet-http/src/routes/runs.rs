@@ -11,8 +11,14 @@
 //! - `GET`, `POST` and `DELETE /api/runs/sign-in`: whether XenoNet's runs
 //!   have a Claude Code sign-in, a token from `claude setup-token` for them
 //!   (kept in your credential store, never given back), and forgetting it.
-//!   With `app: "codex"` (in the body, or `?app=codex`) the same for the
-//!   OpenAI API key XenoNet's Codex runs in a cell sign in with. Yours alone.
+//!   With `app: "codex"` (in the body, or `?app=codex`) the same for what
+//!   XenoNet's Codex runs in a cell sign in with: an OpenAI API key (a POST
+//!   with `token`), or a ChatGPT sign-in of the cell's own (a POST with
+//!   `action: "device-start"`, which answers with the link and the one-time
+//!   code, then `action: "device-wait"`, which answers `pending: true` until
+//!   the code is entered, and then the outcome). A GET says which kind is
+//!   kept, with its plan and last refresh; a DELETE revokes a ChatGPT
+//!   sign-in and forgets it. Never a token back. Yours alone.
 //! - `POST /api/runs/permission`: a run's permission prompt, from the
 //!   xenonet MCP server's `permission` tool (x-xenonet-agent): held until
 //!   you answer, and refused for a session XenoNet didn't start.
@@ -241,6 +247,16 @@ async fn cell_runs(ctx: &Ctx, req: &mut Req) -> Reply {
     }
 }
 
+/// What a POST to the sign-in route asks: Codex's ChatGPT device sign-in (`device-start`, then
+/// `device-wait`), or, for anything else, the pasted key or token.
+fn sign_in_action(body: &Value) -> &'static str {
+    match body.get("action").and_then(Value::as_str) {
+        Some("device-start") => "device-start",
+        Some("device-wait") => "device-wait",
+        _ => "sign-in",
+    }
+}
+
 async fn sign_in(ctx: &Ctx, req: &mut Req) -> Reply {
     // The app whose runs the sign-in is for: `claude` unless `app` says
     // `codex`, in the body of a POST and in the query of the others.
@@ -249,7 +265,11 @@ async fn sign_in(ctx: &Ctx, req: &mut Req) -> Reply {
         "GET" => ("status", String::new(), queried),
         "DELETE" => ("forget", String::new(), queried),
         "POST" => match req.json(4 << 10).await {
-            Ok(b) => ("sign-in", b.get("token").and_then(Value::as_str).unwrap_or("").to_string(), b.get("app").and_then(Value::as_str).map(str::to_owned).or(queried)),
+            Ok(b) => {
+                // `device-start` and `device-wait` are Codex's ChatGPT sign-in (a code the person enters at
+                // OpenAI's own page); anything else is the pasted key or token.
+                (sign_in_action(&b), b.get("token").and_then(Value::as_str).unwrap_or("").to_string(), b.get("app").and_then(Value::as_str).map(str::to_owned).or(queried))
+            }
             Err(e) => return Reply::error(e.status, e.message),
         },
         _ => return Reply::error(404, "not found"),
@@ -294,5 +314,22 @@ async fn start(ctx: &Ctx, req: &mut Req) -> Reply {
         Ok(v) => Reply::json(200, v),
         Err(e) if e.is_pending() => pending_reply(&e),
         Err(e) => Reply::coded(e.status.unwrap_or(400), if e.status == Some(409) { "refused" } else { "bad-request" }, e.message),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_sign_in_post_is_a_paste_unless_it_asks_for_the_device_flow_and_nothing_else_names_an_action() {
+        assert_eq!(sign_in_action(&json!({ "token": "sk-x", "app": "codex" })), "sign-in");
+        assert_eq!(sign_in_action(&json!({ "app": "codex", "action": "device-start" })), "device-start");
+        assert_eq!(sign_in_action(&json!({ "app": "codex", "action": "device-wait" })), "device-wait");
+        // No other action can be named through the body: forget is a DELETE, status a GET.
+        for other in ["forget", "status", "Device-Start", "", "device-start "] {
+            assert_eq!(sign_in_action(&json!({ "action": other })), "sign-in", "{other}");
+        }
+        assert_eq!(sign_in_action(&json!({ "action": 7 })), "sign-in");
     }
 }

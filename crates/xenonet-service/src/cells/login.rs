@@ -298,7 +298,7 @@ mod tests {
     struct World {
         root: PathBuf,
         driver: FakeDriver,
-        runner: CellRunner,
+        runner: Arc<CellRunner>,
         wall: Wall,
         how: Arc<Mutex<How>>,
     }
@@ -361,7 +361,7 @@ mod tests {
             Ok(ours)
         });
         let image = ImagePin::new("https://example.test/a.img".into(), format!("sha256:{}", "ab".repeat(32)), Arch::Aarch64).expect("a pin");
-        let runner = CellRunner::with_drivers(Arc::new(driver.clone()), Kind::Lima(LimaOptions::new(image)), root.clone(), CellRunner::apps()).with_prefix("adytum-test-").expect("prefix");
+        let runner = Arc::new(CellRunner::with_drivers(Arc::new(driver.clone()), Kind::Lima(LimaOptions::new(image)), root.clone(), CellRunner::apps()).with_prefix("adytum-test-").expect("prefix"));
         let wall = wall_for_identity(&xenonet_authz::PersonId::new("git:x").unwrap()).expect("wall");
         runner.prepare(&wall).expect("prepared");
         World { root, driver, runner, wall, how }
@@ -505,6 +505,133 @@ mod tests {
         w.how.lock().expect("lock").status = 1;
         assert!(!w.runner.chatgpt_logout(&w.wall, &s).expect("ran"));
         assert!(w.driver.cells().iter().all(|(n, _)| n.as_str().contains("ready")));
+        let _ = std::fs::remove_dir_all(&w.root);
+    }
+
+    // ---------- what the service does with them ----------
+
+    use crate::compose::runtime::chatgpt::{self, Kept, KeptSession, SessionLock};
+    use crate::compose::runtime::wakes::Secrets;
+    use xenonet_actors::secret_store::MemorySecrets;
+
+    const TARGET: &str = "XenoNet/Codex runs";
+
+    fn memory() -> Arc<Secrets> {
+        Arc::new(Secrets::Memory(Mutex::new(MemorySecrets::default())))
+    }
+
+    #[test]
+    fn a_device_sign_in_answers_with_the_link_and_code_then_keeps_the_session_in_place_of_a_key() {
+        let w = world("flow");
+        {
+            let mut h = w.how.lock().expect("lock");
+            h.printed = PROMPT.replace("{code}", "ABCD-12345");
+            h.left = Some(session("one"));
+        }
+        let secrets = memory();
+        secrets.set(TARGET, "sk-made-up-codex-key-0123456789", "a key").expect("key");
+        let flag = Arc::new(AtomicBool::new(false));
+        let lock = SessionLock::take(&flag).expect("lock");
+        assert!(SessionLock::take(&flag).is_none(), "one at a time");
+        let flow = chatgpt::begin(w.runner.clone(), w.wall.clone(), secrets.clone(), TARGET, lock);
+        let prompt = flow.prompt(Duration::from_secs(30)).expect("the prompt");
+        assert_eq!((prompt["link"].as_str(), prompt["code"].as_str(), prompt["minutes"].as_u64()), (Some("https://auth.openai.com/codex/device"), Some("ABCD-12345"), Some(15)));
+        assert!(!prompt.to_string().contains("made-up-refresh"), "the answer carries no token");
+        let out = flow.outcome(Duration::from_secs(30), "the store").expect("the outcome");
+        assert_eq!((out["signedIn"].clone(), out["kind"].clone(), out["plan"].clone()), (serde_json::json!(true), serde_json::json!("chatgpt"), serde_json::json!("plus")));
+        assert!(!out.to_string().contains("made-up"), "{out}");
+        match chatgpt::read(&secrets, TARGET).expect("read") {
+            Some(Kept::Session(k)) => assert!(k.json.contains("made-up-refresh-one")),
+            other => panic!("the session replaced the key: {other:?}"),
+        }
+        assert!(SessionLock::take(&flag).is_some(), "the lock is released when it ends");
+        assert!(!flow.running());
+        let _ = std::fs::remove_dir_all(&w.root);
+    }
+
+    #[test]
+    fn a_device_sign_in_that_is_refused_says_the_setting_in_words_and_keeps_nothing() {
+        let w = world("flow-404");
+        {
+            let mut h = w.how.lock().expect("lock");
+            h.status = 1;
+            h.stderr = "Error logging in with device code: device code login is not enabled for this Codex server.\n".into();
+        }
+        let secrets = memory();
+        let flow = chatgpt::begin(w.runner.clone(), w.wall.clone(), secrets.clone(), TARGET, SessionLock::take(&Arc::new(AtomicBool::new(false))).expect("lock"));
+        let why = flow.prompt(Duration::from_secs(30)).expect_err("no prompt");
+        assert!(why.contains("device code login") && why.contains("security settings") && why.contains("chatgpt.com"), "{why}");
+        assert_eq!(flow.outcome(Duration::from_secs(5), "x").expect_err("ended"), why);
+        assert!(chatgpt::read(&secrets, TARGET).expect("read").is_none());
+        let _ = std::fs::remove_dir_all(&w.root);
+    }
+
+    #[test]
+    fn a_refreshed_session_is_swapped_in_only_when_it_is_the_same_login_and_nobody_replaced_it_and_a_dropped_one_is_revoked() {
+        let secrets = memory();
+        let one = session("one");
+        chatgpt::write_session(&secrets, TARGET, &one, "x").expect("kept");
+        let handed = match chatgpt::read(&secrets, TARGET).expect("read") {
+            Some(Kept::Session(k)) => k,
+            other => panic!("{other:?}"),
+        };
+        let revoked = Mutex::new(Vec::<String>::new());
+        let revoke = |json: &str| {
+            revoked.lock().expect("lock").push(json.to_owned());
+            true
+        };
+        let kept_now = || match chatgpt::read(&secrets, TARGET).expect("read") {
+            Some(Kept::Session(k)) => k.json,
+            other => panic!("{other:?}"),
+        };
+        // Not refreshed, none written back, and not a sign-in at all: the kept one stands, nothing revoked.
+        for back in [None, Some(one.clone()), Some("not json".to_owned())] {
+            let said = chatgpt::settle(&secrets, TARGET, &handed, back, &revoke);
+            assert!(!said.contains("made-up"), "{said}");
+            assert_eq!(kept_now(), one);
+        }
+        assert!(revoked.lock().expect("lock").is_empty());
+        // Another account's: dropped and revoked, never kept in its place.
+        let other = session("other").replace("acct-made-up-1", "acct-made-up-2");
+        assert!(chatgpt::settle(&secrets, TARGET, &handed, Some(other.clone()), &revoke).contains("another account"));
+        assert_eq!((kept_now(), revoked.lock().expect("lock").clone()), (one.clone(), vec![other]));
+        revoked.lock().expect("lock").clear();
+        // The refreshed copy of the same login replaces it while the store holds what was handed in.
+        let two = session("two");
+        assert!(chatgpt::settle(&secrets, TARGET, &handed, Some(two.clone()), &revoke).contains("is kept"));
+        assert_eq!(kept_now(), two);
+        // But not once the person signed in again meanwhile: dropped, and revoked.
+        let (three, four) = (session("three"), session("four"));
+        chatgpt::write_session(&secrets, TARGET, &three, "x").expect("signed in again");
+        assert!(chatgpt::settle(&secrets, TARGET, &handed, Some(four.clone()), &revoke).contains("changed while the run was going"));
+        assert_eq!((kept_now(), revoked.lock().expect("lock").clone()), (three, vec![four]));
+    }
+
+    #[test]
+    fn forgetting_a_session_revokes_it_in_a_cell_then_deletes_it_and_a_key_needs_no_cell() {
+        let w = world("forget");
+        let secrets = memory();
+        chatgpt::write_session(&secrets, TARGET, &session("one"), "x").expect("kept");
+        let before = calls(&w).len();
+        let out = chatgpt::forget_with_revoke(&w.runner, &w.wall, &secrets, TARGET);
+        assert_eq!((out["signedIn"].clone(), out["revoked"].clone()), (serde_json::json!(false), serde_json::json!(true)));
+        assert!(chatgpt::read(&secrets, TARGET).expect("read").is_none() && secrets.get(&format!("{TARGET} 1")).expect("get").is_none());
+        assert!(calls(&w).iter().skip(before).any(|l| l.ends_with("xenonet-cell-login-codex logout")));
+        // Codex's warning that the revoke failed is said, and the sign-in is deleted all the same.
+        chatgpt::write_session(&secrets, TARGET, &session("two"), "x").expect("kept");
+        w.how.lock().expect("lock").stderr = "WARN codex_login: failed to revoke auth tokens during logout: 503\n".into();
+        let out = chatgpt::forget_with_revoke(&w.runner, &w.wall, &secrets, TARGET);
+        assert_eq!(out["revoked"], serde_json::json!(false));
+        assert!(out["words"].as_str().is_some_and(|t| t.contains("chatgpt.com") && t.contains("own Codex")), "{out}");
+        assert!(chatgpt::read(&secrets, TARGET).expect("read").is_none());
+        // A key: nothing to revoke, no cell.
+        secrets.set(TARGET, "sk-made-up-codex-key-0123456789", "k").expect("key");
+        let before = calls(&w).len();
+        let out = chatgpt::forget_with_revoke(&w.runner, &w.wall, &secrets, TARGET);
+        assert_eq!(out["revoked"], serde_json::Value::Null);
+        assert_eq!(calls(&w).len(), before, "no cell was made");
+        assert!(chatgpt::read(&secrets, TARGET).expect("read").is_none());
+        let _ = KeptSession { json: String::new(), manifest: String::new() };
         let _ = std::fs::remove_dir_all(&w.root);
     }
 }

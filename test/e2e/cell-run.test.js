@@ -169,7 +169,7 @@ test("Start a session offers a cell for Claude Code and Codex on this machine, w
   assert.ok((await network()).session.at.confine.cell, "a cell is offered here, for Claude Code");
   assert.match((await network()).session.cellNote, /Claude Code's own sandbox inside it/);
   assert.doesNotMatch((await network()).session.cellNote, /OpenAI/);
-  // Codex's words say what is different: no network for its commands, a readable cell, a key that bills.
+  // Codex's words say what is different: no network for its commands, a readable cell, ChatGPT's usage limits in place of API cost (or a key that bills).
   ({ network: n } = await s.driver("network", "start", { host: here, app: "codex", prompt: "Tidy the billing tests" }));
   await until(async () => (await network()).session?.app === "codex");
   assert.ok((await network()).session.at.confine.cell, "a cell is offered for Codex too");
@@ -177,6 +177,9 @@ test("Start a session offers a cell for Claude Code and Codex on this machine, w
   assert.match(note, /Codex's own sandbox inside it/);
   assert.match(note, /no network/);
   assert.match(note, /read the whole VM/);
+  assert.match(note, /ChatGPT subscription/);
+  assert.match(note, /usage limits/);
+  assert.match(note, /your own Codex shares/);
   assert.match(note, /OpenAI API key/);
   assert.match(note, /bills/);
   assert.match(note, /xenonet runs sign-in --app codex/);

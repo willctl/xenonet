@@ -15,6 +15,7 @@ use crate::cells::codex::CodexRun;
 use crate::cells::secret::RunSecret;
 use crate::cells::shared::Outcome;
 use crate::cells::CellRunner;
+use crate::compose::runtime::chatgpt::{self, Kept, KeptSession, SessionLock};
 use crate::compose::runtime::starts::Answer;
 use crate::compose::runtime::Runtime;
 use serde_json::{json, Value};
@@ -49,12 +50,16 @@ const WORDS: &str = "It runs once, in a sealed cell that can reach the internet 
 /// signs in with an OpenAI API key, which bills.
 const CODEX_WORDS: &str = "It runs once, in a sealed cell that can reach the internet but not this machine or private addresses. Codex's own sandbox is inside it: the commands it runs there have no network, and can read the whole cell, which holds nothing of yours, but write only in your folder's copy. It signs in with your OpenAI API key, and a run bills it. What it changes comes back for you to look at; nothing reaches your folder until you apply it.";
 
+/// The same when Codex signs in with your ChatGPT subscription: no API cost,
+/// the plan's usage limits, shared with your own Codex on this machine.
+const CODEX_CHATGPT_WORDS: &str = "It runs once, in a sealed cell that can reach the internet but not this machine or private addresses. Codex's own sandbox is inside it: the commands it runs there have no network, and can read the whole cell, which holds nothing of yours (the ChatGPT sign-in is kept out of their reach), but write only in your folder's copy. It signs in with your ChatGPT subscription through a sign-in of its own, not your Codex's here, and a run counts against your plan's usage limits, which your Codex on this machine shares. What it changes comes back for you to look at; nothing reaches your folder until you apply it.";
+
 /// What the person is told when a run of `app` begins.
-fn words(app: &str) -> &'static str {
-    if app == "codex" {
-        CODEX_WORDS
-    } else {
-        WORDS
+fn words(app: &str, chatgpt: bool) -> &'static str {
+    match (app, chatgpt) {
+        ("codex", true) => CODEX_CHATGPT_WORDS,
+        ("codex", false) => CODEX_WORDS,
+        _ => WORDS,
     }
 }
 
@@ -65,7 +70,7 @@ pub fn dir(w: &Runtime) -> PathBuf {
 
 /// The runner for starts in a cell: the one a test gave, else one on
 /// Adytum's folder and Lima.
-fn runner(w: &Runtime) -> Result<Arc<CellRunner>, String> {
+pub(crate) fn runner(w: &Runtime) -> Result<Arc<CellRunner>, String> {
     if let Some(r) = w.starts.cells_runner() {
         return Ok(r);
     }
@@ -76,6 +81,14 @@ fn runner(w: &Runtime) -> Result<Arc<CellRunner>, String> {
     let made = Arc::new(CellRunner::lima(home, CellRunner::apps()).map_err(|e| e.to_string())?);
     w.starts.set_cells(made.clone());
     Ok(made)
+}
+
+/// The person's wall, for what runs in a cell for them.
+pub(crate) fn wall_of(w: &Runtime) -> Result<adytum::Wall, String> {
+    let Some(g) = crate::compose::runtime::ground::ground(w, None) else { return Err("this machine's governance isn't plugged in".into()) };
+    let person =
+        g.facts.identity.person_id().and_then(|p| xenonet_authz::PersonId::new(&p).ok()).ok_or("this machine has no identity of yours yet, and your cells are behind your wall")?;
+    wall_for_identity(&person).map_err(|e| e.to_string())
 }
 
 /// `xenonet cells`: the person's wall and the cell prepared behind it, which
@@ -112,9 +125,24 @@ pub fn start(w: &Runtime, by: &Value, cwd: &str, prompt: &str, app: &str, answer
     if let Some(why) = prepared.stale(app) {
         return Err(why);
     }
-    // The app's own sign-in: Claude Code's runs token, or Codex's API key.
-    let given = if app == "codex" { crate::compose::runtime::starts::codex_run_key(w) } else { crate::compose::runtime::starts::run_token(w) };
-    let token = given.map(RunSecret::new).filter(RunSecret::is_one_line).ok_or_else(|| crate::cells::secret::no_sign_in(app).to_string())?;
+    // The app's own sign-in: Claude Code's runs token, or Codex's API key or ChatGPT session.
+    let no_sign_in = || crate::cells::secret::no_sign_in(app).to_string();
+    let (token, handed, held): (RunSecret, Option<KeptSession>, Option<SessionLock>) = if app == "codex" {
+        match crate::compose::runtime::starts::codex_run_sign_in(w)? {
+            Some(Kept::Key(k)) => (RunSecret::new(k), None, None),
+            Some(Kept::Session(k)) => {
+                // One run at a time per sign-in: two refreshing one token would sign it out.
+                let held = SessionLock::take(&w.starts.codex_lock).ok_or(chatgpt::BUSY)?;
+                (RunSecret::holding(k.json.clone(), xenonet_codex::signin::tokens_of(&k.json)), Some(k), Some(held))
+            }
+            None => return Err(no_sign_in()),
+        }
+    } else {
+        (crate::compose::runtime::starts::run_token(w).map(RunSecret::new).ok_or_else(no_sign_in)?, None, None)
+    };
+    if !token.is_one_line() {
+        return Err(no_sign_in());
+    }
     let protected = [adytum::home().unwrap_or_default(), PathBuf::from(&w.setup.state_dir)];
     let planned = plan(
         &*runner,
@@ -152,15 +180,30 @@ pub fn start(w: &Runtime, by: &Value, cwd: &str, prompt: &str, app: &str, answer
     save(&file, "record.json", &record).map_err(|e| format!("the run's record couldn't be kept ({e}), and a cell run that can't be recorded isn't started"))?;
     let (run_id, run_folder, run_app) = (id.clone(), folder.clone(), app.to_owned());
     nudge(w);
+    let chatgpt_mode = handed.is_some();
+    let (wall_for_revoke, overridden) = (wall.clone(), w.starts.codex_key_overridden());
     std::thread::spawn(move || {
+        let _held = held;
+        let mut back = None;
         let ran = if run_app == "codex" {
-            runner.run_codex(&CodexRun::key(&planned, &token))
+            let run = if chatgpt_mode { CodexRun::session(&planned, &token) } else { CodexRun::key(&planned, &token) };
+            let ran = runner.run_codex(&run);
+            back = run.session_back();
+            ran
         } else {
             runner.run_claude(&ClaudeRun { plan: &planned, token: &token, domains: &[] })
         };
-        end(&world, &file, record, &run_id, &run_folder, &run_app, ran, &answer);
+        // What Codex refreshed of the session, before anything is told: kept if nobody
+        // replaced the sign-in meanwhile, and a copy that is dropped is revoked.
+        if let Some(handed) = &handed {
+            let store = crate::compose::runtime::starts::secrets(&world);
+            let revoke = |json: &str| runner.chatgpt_logout(&wall_for_revoke, &RunSecret::holding(json.to_owned(), xenonet_codex::signin::tokens_of(json))).unwrap_or(false);
+            let said = if overridden { "a test's session is not kept".to_owned() } else { chatgpt::settle(&store, starts::sign_in_target("codex").unwrap_or_default(), handed, back, &revoke) };
+            world.log("info", "cells.chatgpt", &said);
+        }
+        end(&world, &file, record, &run_id, &run_folder, &run_app, chatgpt_mode, ran, &answer);
     });
-    Ok(json!({ "session": id, "agent": null, "pid": null, "folder": folder, "app": app, "cell": true, "sandbox": { "domains": [], "words": words(app) } }))
+    Ok(json!({ "session": id, "agent": null, "pid": null, "folder": folder, "app": app, "cell": true, "sandbox": { "domains": [], "words": words(app, chatgpt_mode) } }))
 }
 
 /// Runs older than this are removed, record and result.
@@ -291,7 +334,7 @@ fn save(dir: &Path, name: &str, value: &Value) -> std::io::Result<()> {
 
 /// The end of a run of `app`: its record and files kept, then told.
 #[expect(clippy::too_many_arguments, reason = "the end's parts")]
-fn end(w: &Runtime, dir: &Path, mut record: Value, id: &str, folder: &str, app: &str, ran: Result<Outcome, ConfineError>, answer: &Answer) {
+fn end(w: &Runtime, dir: &Path, mut record: Value, id: &str, folder: &str, app: &str, chatgpt: bool, ran: Result<Outcome, ConfineError>, answer: &Answer) {
     let minutes = ((now_ms() - record["at"].as_f64().unwrap_or(0.0)) / 60e3).round();
     let mut body = json!({ "session": id, "minutes": minutes, "app": app, "live": false, "cell": true, "folder": folder });
     record["ended"] = json!(now_ms());
@@ -314,9 +357,11 @@ fn end(w: &Runtime, dir: &Path, mut record: Value, id: &str, folder: &str, app: 
                 crate::compose::runtime::starts::end_body(w, app, Some(&id.to_string()), finish.as_ref(), out.stderr.trim(), false, signed_out && app != "codex", minutes, false);
             if signed_out && app == "codex" {
                 said["outcome"] = json!("failed");
-                said["reason"] = json!(
+                said["reason"] = json!(if chatgpt {
+                    "ChatGPT no longer accepts the sign-in Codex's runs in a cell use (it expired, was used by another copy or was revoked): run xenonet runs sign-in --app codex to sign in again"
+                } else {
                     "OpenAI refused the API key Codex runs in a cell sign in with, or there was none: make a key at platform.openai.com and run xenonet runs sign-in --app codex"
-                );
+                });
             }
             match &marked {
                 Err(why) => {
@@ -421,14 +466,18 @@ mod tests {
 
     #[test]
     fn codexs_words_say_what_is_different_about_its_sandbox_and_its_key() {
-        let said = words("codex");
+        let said = words("codex", false);
         assert!(
             said.contains("no network") && said.contains("whole cell") && said.contains("holds nothing of yours") && said.contains("OpenAI API key") && said.contains("bills"),
             "{said}"
         );
         assert!(!said.contains("domains you allowed"), "Codex takes no list of domains: {said}");
-        assert_eq!((words("claude"), words("other")), (WORDS, WORDS));
+        assert_eq!((words("claude", false), words("other", false), words("claude", true)), (WORDS, WORDS, WORDS));
         assert_ne!(CODEX_WORDS, WORDS);
+        // ChatGPT's words say whose usage limits it uses in place of API cost, and keep the sign-in out of the commands' reach.
+        let chatgpt = words("codex", true);
+        assert!(chatgpt.contains("ChatGPT subscription") && chatgpt.contains("usage limits") && chatgpt.contains("your Codex on this machine") && !chatgpt.contains("bills") && !chatgpt.contains("API key"), "{chatgpt}");
+        assert!(chatgpt.contains("no network") && chatgpt.contains("whole cell") && chatgpt.contains("holds nothing of yours"), "{chatgpt}");
     }
 
     #[test]

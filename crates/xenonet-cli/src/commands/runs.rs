@@ -108,12 +108,35 @@ fn read_token(codex: bool) -> String {
     xenonet_text::text::trim(&text).to_string()
 }
 
+/// What the person is told to do for a ChatGPT sign-in: open OpenAI's page and enter the code.
+fn device_words(prompt: &Value) -> String {
+    format!(
+        "Open {} and enter {} ({} minutes). Your Mac's own Codex sign-in is not touched.",
+        t(prompt, "link"),
+        t(prompt, "code"),
+        prompt.get("minutes").and_then(Value::as_u64).unwrap_or(15)
+    )
+}
+
+/// Asks for the sign-in's outcome until it has one: each answer is `pending` until the code is entered, fails or runs out.
+fn wait_for(mut ask: impl FnMut() -> Result<Value, Fail>) -> Result<Value, Fail> {
+    loop {
+        let v = ask()?;
+        if !on(&v, "pending") {
+            return Ok(v);
+        }
+    }
+}
+
 fn show(v: &Value) {
     let codex = t(v, "app") == "codex";
-    if on(v, "signedIn") && codex {
+    if on(v, "signedIn") && codex && t(v, "kind") == "chatgpt" {
+        let plan = Some(t(v, "plan")).filter(|p| !p.is_empty()).map_or(String::new(), |p| format!(" ({p} plan)"));
+        print(format!("{} XenoNet's Codex runs in a cell sign in with your ChatGPT subscription{plan}, kept in {}. A run counts against its usage limits, shared with your own Codex.", c::green("✓"), t(v, "store")));
+    } else if on(v, "signedIn") && codex {
         print(format!("{} XenoNet's Codex runs in a cell sign in with the OpenAI API key kept in {}", c::green("✓"), t(v, "store")));
     } else if codex {
-        print("XenoNet's Codex runs in a cell have no OpenAI API key. Make one at platform.openai.com (with a spend limit: a run bills it), then run xenonet runs sign-in --app codex.");
+        print("XenoNet's Codex runs in a cell have no sign-in. Run xenonet runs sign-in --app codex to sign in with ChatGPT (a code you enter at OpenAI's page), or xenonet runs sign-in --app codex --api-key to paste an OpenAI API key (made at platform.openai.com, with a spend limit: a run bills it).");
     } else if on(v, "signedIn") {
         print(format!("{} XenoNet's runs sign in to Claude Code with the token kept in {}", c::green("✓"), t(v, "store")));
     } else {
@@ -164,11 +187,27 @@ pub fn run(args: &[String], flags: &Flags) -> Done {
     let call = |method: &str, body: Option<&Value>| s.request(method, &route, body, &[]).map_err(|r| Fail::new(r.message, 1));
     let v = match args.first().map_or("status", String::as_str) {
         "status" => call("GET", None)?,
+        // Codex's default: a ChatGPT sign-in of the cell's own, by a code entered at OpenAI's page.
+        "sign-in" if app == "codex" && !flags.on("api-key") => {
+            let prompt = call("POST", Some(&json!({ "app": app, "action": "device-start" })))?;
+            if flags.on("json") {
+                json(&prompt);
+            } else {
+                print(device_words(&prompt));
+            }
+            wait_for(|| call("POST", Some(&json!({ "app": app, "action": "device-wait" }))))?
+        }
         "sign-in" => {
             let token = read_token(app == "codex");
             call("POST", Some(&json!({ "token": token, "app": app })))?
         }
-        "forget" => call("DELETE", None)?,
+        "forget" => {
+            let v = call("DELETE", None)?;
+            if !flags.on("json") && !t(&v, "words").is_empty() {
+                print(t(&v, "words"));
+            }
+            v
+        }
         sub => return Err(Fail::new(format!("no such: xenonet runs {sub}. xenonet runs --help says more."), 2)),
     };
     if flags.on("json") {
@@ -177,4 +216,32 @@ pub fn run(args: &[String], flags: &Flags) -> Done {
         show(&v);
     }
     Ok(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_prompt_tells_the_person_where_to_go_and_that_their_own_codex_is_left_alone() {
+        let said = device_words(&json!({ "link": "https://auth.openai.com/codex/device", "code": "ABCD-12345", "minutes": 15 }));
+        assert_eq!(said, "Open https://auth.openai.com/codex/device and enter ABCD-12345 (15 minutes). Your Mac's own Codex sign-in is not touched.");
+    }
+
+    #[test]
+    fn it_asks_again_while_the_answer_is_pending_and_stops_at_the_outcome_or_a_refusal() {
+        let mut answers = vec![json!({ "pending": true }), json!({ "pending": true }), json!({ "signedIn": true, "kind": "chatgpt" })].into_iter();
+        let done = wait_for(|| Ok(answers.next().expect("asked no more than there are answers"))).expect("done");
+        assert!(on(&done, "signedIn") && answers.next().is_none(), "it stopped at the outcome");
+        let mut asked = 0;
+        let refused = wait_for(|| {
+            asked += 1;
+            if asked < 2 {
+                Ok(json!({ "pending": true }))
+            } else {
+                Err(Fail::new("ChatGPT says device code login is not enabled for this account", 1))
+            }
+        });
+        assert!(refused.is_err() && asked == 2);
+    }
 }
