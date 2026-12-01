@@ -475,29 +475,49 @@ impl CellRunner {
         argv.extend(plan.args.iter().cloned());
         // The one place the sign-in meets the prompt.
         let opts = Hidden(ExecOpts { stdin: Some(job.stdin()), deadline: Some(plan.deadline.unwrap_or(super::DEFAULT_DEADLINE)), ..ExecOpts::default() });
-        let out = driver.exec(name, &argv, opts.0).await.map_err(host)?;
+        // On its own task, so a panic in it is an end like any other: whatever happened, what comes
+        // next is done, and only then is the end reported.
+        let ran = {
+            let (driver, name, opts) = (driver.clone(), name.clone(), opts.0);
+            tokio::spawn(async move { driver.exec(&name, &argv, opts).await }).await
+        };
 
         // Nothing of the cell's user runs from here, and nothing it left
         // that is not a plain file or folder, nor its own git folder (whose
         // hooks and config a host's git would run), is brought out. Root only
         // touches the folder once it is known to be the cell's own folder
         // inside root's, and tests each path without following a link.
-        stop_programs(&*driver, name).await?;
+        let stopped = stop_programs(&*driver, name).await;
         // What Codex rewrote of its sign-in is read by root, only from a plain file of
         // the cell's user (a link is not followed) and of a size a sign-in has, and
-        // the tmpfs goes before anything is copied out.
+        // the tmpfs goes before anything is copied out. All of it is done on every end
+        // after the wrapper started (a failure, a panic, a program that would not stop),
+        // since Codex may have refreshed a session that nothing else holds now.
         for file in job.secret_files() {
-            let read =
-                as_root(&*driver, name, &["find", "-P", file.path, "-maxdepth", "0", "-type", "f", "-user", CELL_USER, "-size", BACK_SIZE, "-exec", "cat", "{}", "+"]).await?;
-            if read.success() && !read.stdout.is_empty() {
-                job.take_back(file.path, read.stdout);
+            let read = as_root(&*driver, name, &["find", "-P", file.path, "-maxdepth", "0", "-type", "f", "-user", CELL_USER, "-size", BACK_SIZE, "-exec", "cat", "{}", "+"]).await;
+            if let Ok(read) = read {
+                if read.success() && !read.stdout.is_empty() {
+                    job.take_back(file.path, read.stdout);
+                }
             }
         }
+        let mut unmounted = Ok(());
         for t in &tmpfs {
-            let gone = as_root(&*driver, name, &["umount", t.path]).await?;
-            exec_ok("the run's tmpfs could not be unmounted", gone)?;
+            unmounted = match as_root(&*driver, name, &["umount", t.path]).await {
+                Ok(gone) => exec_ok("the run's tmpfs could not be unmounted", gone),
+                Err(e) => Err(e),
+            };
         }
-        mounted.store(false, Ordering::SeqCst);
+        if unmounted.is_ok() {
+            mounted.store(false, Ordering::SeqCst);
+        }
+        let out = match ran {
+            Ok(Ok(out)) => out,
+            Ok(Err(e)) => return Err(host(e)),
+            Err(_) => return Err(ConfineError::Host("the run stopped unexpectedly; its cell was removed".into())),
+        };
+        stopped?;
+        unmounted?;
         require_folder_of(&*driver, name, &guest, CELL_USER).await?;
         require_folder_of(&*driver, name, GUEST_IN, "root").await?;
         let git = format!("{guest}/.git");

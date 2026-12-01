@@ -85,6 +85,8 @@ pub struct CodexRun<'a> {
     /// What root read back of the session after the run: Codex refreshes it,
     /// and the caller decides whether to keep the new one.
     back: std::sync::Mutex<Option<String>>,
+    /// The tokens of what was read back: as secret as the ones handed in, and taken out of what is kept too.
+    back_tokens: std::sync::Mutex<Vec<String>>,
 }
 
 /// The session file, in Codex's own home on the tmpfs.
@@ -96,12 +98,12 @@ const CANARY_TEXT: &str = "xenonet-canary-not-a-secret\n";
 impl<'a> CodexRun<'a> {
     /// A run that signs in with an OpenAI API key.
     pub fn key(plan: &'a CellPlan, key: &'a RunSecret) -> Self {
-        Self { plan, sign_in: CodexSignIn::Key(key), back: std::sync::Mutex::new(None) }
+        Self { plan, sign_in: CodexSignIn::Key(key), back: std::sync::Mutex::new(None), back_tokens: std::sync::Mutex::new(Vec::new()) }
     }
 
     /// A run that signs in with a ChatGPT session.
     pub fn session(plan: &'a CellPlan, session: &'a RunSecret) -> Self {
-        Self { plan, sign_in: CodexSignIn::Session(session), back: std::sync::Mutex::new(None) }
+        Self { plan, sign_in: CodexSignIn::Session(session), back: std::sync::Mutex::new(None), back_tokens: std::sync::Mutex::new(Vec::new()) }
     }
 
     /// The session as root read it back after the run, if it was there: once.
@@ -147,7 +149,11 @@ impl Job for CodexRun<'_> {
     }
 
     fn redact(&self, text: &str) -> String {
-        self.secret().redact(text)
+        let mut text = self.secret().redact(text);
+        for token in self.back_tokens.lock().map(|t| t.clone()).unwrap_or_default() {
+            text = text.replace(token.as_str(), "[key]");
+        }
+        text
     }
 
     /// The commands' home and temp folder, and Codex's own home, which
@@ -176,8 +182,13 @@ impl Job for CodexRun<'_> {
     }
 
     fn take_back(&self, _path: &str, body: Vec<u8>) {
+        let text = String::from_utf8_lossy(&body).into_owned();
+        if let Ok(mut tokens) = self.back_tokens.lock() {
+            tokens.extend(xenonet_codex::signin::tokens_of(&text));
+            tokens.push(text.clone());
+        }
         if let Ok(mut back) = self.back.lock() {
-            *back = Some(String::from_utf8_lossy(&body).into_owned());
+            *back = Some(text);
         }
     }
 
@@ -290,6 +301,8 @@ mod tests {
         swaps: Option<String>,
         /// The session file root reads back after the run, when Codex refreshed it.
         back: Option<String>,
+        /// Whether a program of the cell's user can't be stopped.
+        stuck: bool,
     }
 
     fn world(tag: &str) -> World {
@@ -337,7 +350,11 @@ mod tests {
             if e.argv.iter().take(2).eq(["env", "-i"]) {
                 let mut how = h.lock().expect("lock");
                 how.spec = d.spec(&e.cell);
-                assert!(!how.panics, "this test's codex panics");
+                if how.panics {
+                    // Let go of the lock first, so that a panic does not poison what the rest of the run reads.
+                    drop(how);
+                    panic!("this test's codex panics");
+                }
                 if how.fails {
                     return failed(1, how.stderr.as_deref().unwrap_or("this test's codex fails"));
                 }
@@ -356,7 +373,7 @@ mod tests {
                 return ok(&format!("{}\n", e.argv[2]));
             }
             if e.argv.first().is_some_and(|a| a == "pgrep") {
-                return failed(1, "");
+                return if h.lock().expect("lock").stuck { ok("812\n") } else { failed(1, "") };
             }
             ok("")
         });
@@ -856,6 +873,51 @@ mod tests {
         let (_, out) = go_session(&w, &file);
         let said = String::from_utf8_lossy(&out.expect("runs").stdout).into_owned();
         assert!(said.contains("token [key] and [key]") && !said.contains("made-up"), "{said}");
+        cleanup(&w);
+    }
+
+    #[test]
+    fn what_codex_refreshed_is_read_back_on_every_end_after_the_wrapper_started_a_panic_and_a_program_that_cannot_be_stopped_included() {
+        let w = world("chatgpt-every-end");
+        prepared(&w);
+        let (one, two) = (session("made-up-refresh-one-0123"), session("made-up-refresh-two-0123"));
+        w.how.lock().expect("lock").back = Some(two.clone());
+        // The run panics: the file is still read, and the tmpfs is still unmounted, before the cell is removed.
+        w.how.lock().expect("lock").panics = true;
+        let before = w.driver.calls().len();
+        let (run, out) = go_session(&w, &one);
+        assert!(matches!(out, Err(ConfineError::Host(ref m)) if m.contains("stopped unexpectedly")), "{out:?}");
+        assert_eq!(run.session_back().as_deref(), Some(two.as_str()), "the refreshed session was read back after a panic");
+        let lines: Vec<String> = w.driver.calls().iter().skip(before).map(ToString::to_string).collect();
+        let at = |n: &str| lines.iter().position(|l| l.contains(n)).unwrap_or_else(|| panic!("{n} in {lines:?}"));
+        assert!(at("find -P /home/cell/xn-codex/.codex/auth.json") < at("umount") && at("umount") < at("remove "), "{lines:?}");
+        // A program of the cell's user that will not stop: the run is an error, and the file is read all the same.
+        {
+            let mut h = w.how.lock().expect("lock");
+            h.panics = false;
+            h.stuck = true;
+        }
+        let (run, out) = go_session(&w, &one);
+        assert!(matches!(out, Err(ConfineError::Host(ref m)) if m.contains("could not all be stopped")), "{out:?}");
+        assert_eq!(run.session_back().as_deref(), Some(two.as_str()), "read back though a program was still there");
+        assert!(w.driver.cells().iter().all(|(n, _)| n.as_str().contains("ready")), "{:?}", w.driver.cells());
+        cleanup(&w);
+    }
+
+    #[test]
+    fn the_tokens_of_what_was_read_back_are_taken_out_of_what_a_run_keeps_as_well_as_the_ones_it_was_handed() {
+        let w = world("chatgpt-redact-back");
+        prepared(&w);
+        let (one, two) = (session("made-up-refresh-one-0123"), session("made-up-refresh-two-0123"));
+        let new_access = serde_json::from_str::<serde_json::Value>(&two).expect("json")["tokens"]["access_token"].as_str().expect("an access token").to_owned();
+        {
+            let mut h = w.how.lock().expect("lock");
+            h.back = Some(two.clone());
+            h.stdout = Some(format!("{{\"type\":\"item.completed\",\"item\":{{\"type\":\"agent_message\",\"text\":\"new {new_access} and made-up-refresh-two-0123\"}}}}\n"));
+        }
+        let (_, out) = go_session(&w, &one);
+        let said = String::from_utf8_lossy(&out.expect("runs").stdout).into_owned();
+        assert!(said.contains("new [key] and [key]") && !said.contains("made-up") && !said.contains("eyJ"), "{said}");
         cleanup(&w);
     }
 
