@@ -14,13 +14,11 @@
 use super::wakes::Secrets;
 use super::Runtime;
 use crate::cells::login::LoginError;
-use crate::cells::secret::RunSecret;
 use crate::cells::CellRunner;
 use base64::Engine as _;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::fmt::Write as _;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 use xenonet_codex::signin::DevicePrompt;
@@ -175,19 +173,34 @@ pub fn swap(s: &Secrets, target: &str, handed: &str, json: &str, comment: &str) 
 /// token sign it out ("serialize refreshes for the same session").
 pub const BUSY: &str = "Codex's ChatGPT sign-in is in use (a run, a sign-in or a sign-out): two users of one session would sign it out, so wait for that to end and try again";
 
-/// Held while a run, a sign-in or a sign-out uses the kept ChatGPT session;
-/// released when dropped, however that happens.
-pub struct SessionLock(Arc<AtomicBool>);
+/// Held while a run, a sign-in or a sign-out uses the kept ChatGPT session:
+/// an OS lock (`flock`) on a file in Adytum's folder, which every XenoNet of
+/// the person shares as it shares the credential store, so an installed
+/// service and a dev one can't use one refresh token at once. Released when
+/// dropped, and by the system if the process dies.
+pub struct SessionLock(#[expect(dead_code, reason = "held for its lock, which is released when it is closed")] std::fs::File);
 
 impl SessionLock {
-    pub fn take(flag: &Arc<AtomicBool>) -> Option<SessionLock> {
-        flag.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).ok().map(|_| SessionLock(flag.clone()))
+    /// The lock file: Adytum's own folder (where the cells are, the same for
+    /// every instance), or the temp folder where there is none.
+    pub fn default_path() -> std::path::PathBuf {
+        adytum::home().unwrap_or_else(std::env::temp_dir).join("xn-codex-session.lock")
     }
-}
 
-impl Drop for SessionLock {
-    fn drop(&mut self) {
-        self.0.store(false, Ordering::SeqCst);
+    /// The lock at `path`, or None when someone holds it. The file is the person's alone (0600).
+    pub fn take_at(path: &std::path::Path) -> Option<SessionLock> {
+        let mut opts = std::fs::OpenOptions::new();
+        opts.create(true).truncate(false).read(true).write(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let file = opts.open(path).ok()?;
+        file.try_lock().ok().map(|()| SessionLock(file))
     }
 }
 
@@ -273,24 +286,37 @@ impl DeviceFlow {
     }
 }
 
+/// Revokes a session at OpenAI: Ok when the answer was a success.
+pub type Revoke = Arc<dyn Fn(&str) -> Result<(), String> + Send + Sync>;
+
+/// Revokes a session with a request of this service's own (`cells/revoke.rs`).
+pub fn real_revoke() -> Revoke {
+    Arc::new(|json| crate::cells::revoke::revoke_session(json))
+}
+
 /// Starts a device sign-in in the background and returns what the route
-/// follows: the lock is held until it ends. The session it gets replaces
-/// what is kept (a key, or the session before, which the login revokes).
-pub fn begin(runner: Arc<CellRunner>, wall: adytum::Wall, secrets: Arc<Secrets>, target: &'static str, lock: SessionLock) -> Arc<DeviceFlow> {
+/// follows: the lock is held until it ends. The login starts with an empty
+/// home, so one that does not finish leaves what was kept as it was. The
+/// session it gets replaces what was kept (a key, or the session before),
+/// and only then is the session before revoked, with words if that did not
+/// go through.
+pub fn begin(runner: Arc<CellRunner>, wall: adytum::Wall, secrets: Arc<Secrets>, target: &'static str, lock: SessionLock, revoke: Revoke) -> Arc<DeviceFlow> {
     let flow = Arc::new(DeviceFlow::default());
     let thread_flow = flow.clone();
     std::thread::spawn(move || {
         let _held = lock;
         let old = match read(&secrets, target) {
-            Ok(Some(Kept::Session(k))) => Some(RunSecret::holding(k.json.clone(), xenonet_codex::signin::tokens_of(&k.json))),
+            Ok(Some(Kept::Session(k))) => Some(k.json),
             _ => None,
         };
-        let outcome = match runner.chatgpt_login(&wall, old.as_ref(), &mut |p| thread_flow.prompted(p)) {
+        let outcome = match runner.chatgpt_login(&wall, &mut |p| thread_flow.prompted(p)) {
             Ok(done) => match write_session(&secrets, target, &done.line, "Codex's ChatGPT sign-in for the runs XenoNet makes in a cell") {
                 Ok(_) => {
                     let mut words = Vec::new();
-                    if done.old_revoked == Some(false) {
-                        words.push("the sign-in this replaced could not be revoked: sign out other sessions at chatgpt.com if it should stop working".to_owned());
+                    if let Some(old) = old.filter(|o| *o != done.line) {
+                        if revoke(&old).is_err() {
+                            words.push(NOT_REVOKED.to_owned());
+                        }
                     }
                     Ok(Done { plan: done.session.plan.clone(), last_refresh: done.session.last_refresh, words })
                 }
@@ -303,6 +329,10 @@ pub fn begin(runner: Arc<CellRunner>, wall: adytum::Wall, secrets: Arc<Secrets>,
     });
     flow
 }
+
+/// What the person is told when a sign-in could not be revoked at OpenAI.
+pub const NOT_REVOKED: &str =
+    "OpenAI did not take the revoke of the sign-in this replaced: sign out other sessions at chatgpt.com (which signs your own Codex out too) if it should stop working";
 
 /// What a run's read-back comes to: the kept session replaced by the
 /// refreshed one if it is the same login and the store still holds the copy
@@ -329,17 +359,15 @@ pub fn settle(s: &Secrets, target: &str, handed: &KeptSession, back: Option<Stri
     }
 }
 
-/// Signs the kept session out and forgets it: revoked in a throwaway cell
-/// (Codex exits 0 when the revoke fails, so its warning is what is read),
-/// then deleted whatever happened. `revoked` is None when no session was
-/// kept or its cell could not start, and the words say what the person can do
-/// when it did not happen.
-pub fn forget_with_revoke(runner: &CellRunner, wall: &adytum::Wall, s: &Secrets, target: &str) -> Value {
+/// Signs the kept session out and forgets it: revoked at OpenAI by this
+/// service (the answer's status is read), then deleted whatever happened.
+/// `revoked` is None when no session was kept, and the words say what the
+/// person can do when the revoke did not go through.
+pub fn forget_with_revoke(s: &Secrets, target: &str, revoke: &Revoke) -> Value {
     let (revoked, words) = match read(s, target) {
-        Ok(Some(Kept::Session(k))) => match runner.chatgpt_logout(wall, &RunSecret::holding(k.json.clone(), xenonet_codex::signin::tokens_of(&k.json))) {
-            Ok(true) => (Some(true), None),
-            Ok(false) => (Some(false), Some("ChatGPT's revoke did not go through: sign out other sessions at chatgpt.com (which signs your own Codex out too) if this sign-in should stop working".to_owned())),
-            Err(e) => (None, Some(format!("the cell to revoke it in could not start ({e}): sign out other sessions at chatgpt.com (which signs your own Codex out too) if this sign-in should stop working"))),
+        Ok(Some(Kept::Session(k))) => match revoke(&k.json) {
+            Ok(()) => (Some(true), None),
+            Err(why) => (Some(false), Some(format!("{NOT_REVOKED} ({why})"))),
         },
         _ => (None, None),
     };
@@ -351,13 +379,29 @@ pub fn forget_with_revoke(runner: &CellRunner, wall: &adytum::Wall, s: &Secrets,
     out
 }
 
+/// Pastes an API key over what is kept: a session is revoked first and the
+/// answer says whether that went through (`revoked`, and words when not).
+pub fn paste_key(secrets: &Secrets, target: &str, pasted: &str, revoke: &Revoke, log: &dyn Fn(&str)) -> Result<Value, (u16, String)> {
+    // A key is checked before anything is revoked.
+    xenonet_engine::delivery::starts::codex_key(pasted).map_err(|why| (400, why))?;
+    let was = matches!(read(secrets, target), Ok(Some(Kept::Session(_)))).then(|| forget_with_revoke(secrets, target, revoke));
+    let mut out = super::starts::sign_in_on(secrets, "codex", "sign-in", pasted, log)?;
+    if let Some(was) = was {
+        out["revoked"] = was["revoked"].clone();
+        if !was["words"].is_null() {
+            out["words"] = was["words"].clone();
+        }
+    }
+    Ok(out)
+}
+
 /// `xenonet runs sign-in --app codex` and its kin, for the ChatGPT sign-in:
 /// `device-start` (the link and code), `device-wait` (the outcome, or
 /// pending), `forget` (revoked first), `sign-in` with a pasted key (which
 /// replaces a ChatGPT sign-in, revoking it) and `status`.
 pub fn codex_sign_in(w: &Runtime, action: &str, pasted: &str) -> Result<Value, (u16, String)> {
     let target = xenonet_engine::delivery::starts::sign_in_target("codex").ok_or((400, "codex has no sign-in of XenoNet's to keep".to_owned()))?;
-    let busy = || (409, BUSY.to_owned());
+    let lock = || SessionLock::take_at(&w.starts.codex_lock_path()).ok_or_else(|| (409, BUSY.to_owned()));
     match action {
         "device-start" => {
             if let Some(flow) = w.starts.device.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone() {
@@ -365,10 +409,10 @@ pub fn codex_sign_in(w: &Runtime, action: &str, pasted: &str) -> Result<Value, (
                     return flow.prompt(Duration::from_secs(5)).map_err(|why| (409, why));
                 }
             }
-            let lock = SessionLock::take(&w.starts.codex_lock).ok_or_else(busy)?;
+            let held = lock()?;
             let runner = crate::compose::runtime::cellruns::runner(w).map_err(|why| (409, why))?;
             let wall = crate::compose::runtime::cellruns::wall_of(w).map_err(|why| (409, why))?;
-            let flow = begin(runner, wall, Arc::new(crate::compose::runtime::starts::secrets(w)), target, lock);
+            let flow = begin(runner, wall, Arc::new(crate::compose::runtime::starts::secrets(w)), target, held, real_revoke());
             *w.starts.device.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(flow.clone());
             w.log("info", "runs.sign-in", "a ChatGPT sign-in for XenoNet's Codex runs was started in a cell of its own");
             flow.prompt(Duration::from_secs(120)).map_err(|why| (409, why))
@@ -388,34 +432,14 @@ pub fn codex_sign_in(w: &Runtime, action: &str, pasted: &str) -> Result<Value, (
             Ok(out)
         }
         "forget" => {
-            let lock = SessionLock::take(&w.starts.codex_lock).ok_or_else(busy)?;
-            let secrets = crate::compose::runtime::starts::secrets(w);
-            let kept_session = matches!(read(&secrets, target), Ok(Some(Kept::Session(_))));
-            let out = match (kept_session, crate::compose::runtime::cellruns::runner(w), crate::compose::runtime::cellruns::wall_of(w)) {
-                (true, Ok(runner), Ok(wall)) => forget_with_revoke(&runner, &wall, &secrets, target),
-                (true, _, _) => {
-                    let _ = forget(&secrets, target);
-                    json!({ "app": "codex", "signedIn": false, "store": secrets.kind(), "revoked": null, "words": "no cell could be made to revoke it in: sign out other sessions at chatgpt.com (which signs your own Codex out too) if this sign-in should stop working" })
-                }
-                (false, _, _) => return super::starts::sign_in_with(w, "codex", "forget", pasted),
-            };
-            drop(lock);
+            let _held = lock()?;
+            let out = forget_with_revoke(&crate::compose::runtime::starts::secrets(w), target, &real_revoke());
             w.log("info", "runs.sign-in", "XenoNet forgot its Codex runs' sign-in");
             Ok(out)
         }
         "sign-in" => {
-            let lock = SessionLock::take(&w.starts.codex_lock).ok_or_else(busy)?;
-            // A key is checked before anything is revoked.
-            xenonet_engine::delivery::starts::codex_key(pasted).map_err(|why| (400, why))?;
-            let secrets = crate::compose::runtime::starts::secrets(w);
-            if matches!(read(&secrets, target), Ok(Some(Kept::Session(_)))) {
-                if let (Ok(runner), Ok(wall)) = (crate::compose::runtime::cellruns::runner(w), crate::compose::runtime::cellruns::wall_of(w)) {
-                    let _ = forget_with_revoke(&runner, &wall, &secrets, target);
-                }
-            }
-            let out = super::starts::sign_in_with(w, "codex", "sign-in", pasted);
-            drop(lock);
-            out
+            let _held = lock()?;
+            paste_key(&crate::compose::runtime::starts::secrets(w), target, pasted, &real_revoke(), &|said| w.log("info", "runs.sign-in", said))
         }
         _ => super::starts::sign_in_with(w, "codex", action, pasted),
     }

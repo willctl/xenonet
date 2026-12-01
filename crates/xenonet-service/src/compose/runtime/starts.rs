@@ -147,10 +147,10 @@ pub struct StartSide {
     /// The same for Codex's runs in a cell: the API key a test gives
     /// (`set_codex_key`), in place of the credential store's.
     codex_key: Mutex<Option<String>>,
-    /// The one lock a Codex ChatGPT sign-in has: a run with it, a sign-in
-    /// and a sign-out each hold it while they work, since two users of one
-    /// refresh token sign it out.
-    pub(crate) codex_lock: Arc<std::sync::atomic::AtomicBool>,
+    /// Where the one lock a Codex ChatGPT sign-in has is: a run with it, a
+    /// sign-in and a sign-out each hold it while they work, since two users of
+    /// one refresh token sign it out. Only a test gives another.
+    codex_lock_path: Mutex<Option<std::path::PathBuf>>,
     /// The device sign-in in progress or last finished.
     pub(crate) device: Mutex<Option<Arc<crate::compose::runtime::chatgpt::DeviceFlow>>>,
     /// The runner of starts in a cell: made from Adytum's folder when the
@@ -214,6 +214,17 @@ impl StartSide {
     #[doc(hidden)]
     pub fn set_codex_key(&self, key: &str) {
         *self.codex_key.locked() = Some(key.to_string());
+    }
+
+    /// Where the ChatGPT sign-in's lock is.
+    pub(crate) fn codex_lock_path(&self) -> std::path::PathBuf {
+        self.codex_lock_path.locked().clone().unwrap_or_else(crate::compose::runtime::chatgpt::SessionLock::default_path)
+    }
+
+    /// Puts the ChatGPT sign-in's lock elsewhere, so a test's isn't the person's.
+    #[doc(hidden)]
+    pub fn set_codex_lock_path(&self, path: std::path::PathBuf) {
+        *self.codex_lock_path.locked() = Some(path);
     }
 
     /// Gives Codex's runs in a cell this ChatGPT session (one line of JSON), in
@@ -1006,7 +1017,7 @@ pub(crate) fn sign_in_with(w: &Runtime, app: &str, action: &str, pasted: &str) -
 }
 
 /// `sign_in` on a given store, saying what it did through `log`.
-fn sign_in_on(s: &crate::compose::runtime::wakes::Secrets, app: &str, action: &str, pasted: &str, log: &dyn Fn(&str)) -> Result<Value, (u16, String)> {
+pub(crate) fn sign_in_on(s: &crate::compose::runtime::wakes::Secrets, app: &str, action: &str, pasted: &str, log: &dyn Fn(&str)) -> Result<Value, (u16, String)> {
     let kind = s.kind();
     let target = starts::sign_in_target(app).ok_or_else(|| (400, format!("{app} has no sign-in of XenoNet's to keep: its apps are claude and codex")))?;
     let codex = app == "codex";
