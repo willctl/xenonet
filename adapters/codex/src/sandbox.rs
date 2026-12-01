@@ -13,69 +13,124 @@
 use serde_json::{json, Value};
 use xenonet_adapter::delivery::CellSettingsPlan;
 
-/// The settings of one run. The commands' own environment is built from
-/// nothing (`inherit = "none"`) because Codex's default hands a command
-/// everything Codex has, key included; the key's variable and anything
-/// shaped like one are excluded again in case a name slips in. Commands
-/// have no network, write only in the folder and the cell's temp folder,
-/// and see no git configuration of anyone's.
+/// The settings of one run, for the way it signs in: with a key it is
+/// handed (`chatgpt` off), or with a ChatGPT session kept in Codex's own
+/// home (on). The commands' own environment is built from nothing
+/// (`inherit = "none"`) because Codex's default hands a command everything
+/// Codex has, key included; the key's variable and anything shaped like one
+/// are excluded again in case a name slips in. Commands have no network,
+/// write only in the folder and the cell's temp folder, and see no git
+/// configuration of anyone's.
 pub fn cell_settings(p: &CellSettingsPlan<'_>) -> Value {
-    json!({
-        "sandbox_mode": "workspace-write",
-        "approval_policy": "never",
-        "cli_auth_credentials_store": "ephemeral",
-        "web_search": "disabled",
-        "sandbox_workspace_write": {
-            "network_access": false,
-            "writable_roots": [],
-            "exclude_tmpdir_env_var": false,
-            "exclude_slash_tmp": false,
-        },
-        "shell_environment_policy": {
-            "inherit": "none",
-            "ignore_default_excludes": false,
-            "exclude": ["CODEX_*", "OPENAI_*", "*KEY*", "*SECRET*", "*TOKEN*"],
-            "set": {
-                "PATH": p.path,
-                "HOME": p.home,
-                "TMPDIR": p.temp,
-                "GIT_CONFIG_GLOBAL": "/dev/null",
-                "GIT_CONFIG_NOSYSTEM": "1",
-                "GIT_ATTR_NOSYSTEM": "1",
+    let mut s = if p.chatgpt {
+        json!({
+            "approval_policy": "never",
+            "cli_auth_credentials_store": "file",
+            // A login that is not ChatGPT's makes Codex sign out and stop.
+            "forced_login_method": "chatgpt",
+            "default_permissions": PROFILE,
+            "web_search": "disabled",
+            // The commands bind the whole disk read-only, so the session in
+            // Codex's own home would be readable by them: the profile masks
+            // it, and the cell's settings, and keeps the network off. A
+            // profile does not compose with `sandbox_mode`, so neither is set.
+            "permissions": {
+                PROFILE: {
+                    "extends": ":workspace",
+                    "filesystem": { CODEX_HOME_DIR: "deny", CELL_CONFIG_DIR: "deny" },
+                    "network": { "enabled": false },
+                },
             },
-        },
+        })
+    } else {
+        json!({
+            "sandbox_mode": "workspace-write",
+            "approval_policy": "never",
+            "cli_auth_credentials_store": "ephemeral",
+            "forced_login_method": "api",
+            "web_search": "disabled",
+            "sandbox_workspace_write": {
+                "network_access": false,
+                "writable_roots": [],
+                "exclude_tmpdir_env_var": false,
+                "exclude_slash_tmp": false,
+            },
+        })
+    };
+    if let Some(map) = s.as_object_mut() {
+        map.insert(
+            "shell_environment_policy".into(),
+            json!({
+                "inherit": "none",
+                "ignore_default_excludes": false,
+                "exclude": ["CODEX_*", "OPENAI_*", "*KEY*", "*SECRET*", "*TOKEN*"],
+                "set": {
+                    "PATH": p.path,
+                    "HOME": p.home,
+                    "TMPDIR": p.temp,
+                    "GIT_CONFIG_GLOBAL": "/dev/null",
+                    "GIT_CONFIG_NOSYSTEM": "1",
+                    "GIT_ATTR_NOSYSTEM": "1",
+                },
+            }),
+        );
         // What reaches out or runs a program of the project's or the home's
         // outside the sandbox.
-        "features": { "hooks": false, "plugins": false, "apps": false, "shell_snapshot": false },
-    })
+        map.insert("features".into(), json!({ "hooks": false, "plugins": false, "apps": false, "shell_snapshot": false }));
+    }
+    s
 }
 
-/// What no project file may widen: the sandbox, the approvals, the search,
-/// the sign-in store, the servers, the hooks and the login shell.
-pub fn cell_requirements(_: &CellSettingsPlan<'_>) -> Value {
-    json!({
-        // Codex refuses a requirement that leaves out `read-only` ("must include
-        // 'read-only' to allow any PermissionProfile", seen on 0.171.0): the run's
-        // own flags and config ask for workspace-write, and nothing is wider.
-        "allowed_sandbox_modes": ["read-only", "workspace-write"],
-        "allowed_approval_policies": ["never"],
-        "allowed_web_search_modes": ["disabled"],
-        "cli_auth_credentials_store": "ephemeral",
-        "allow_managed_hooks_only": true,
-        "allow_login_shell": false,
-        "mcp_servers": {},
-    })
+/// The permission profile of a ChatGPT run.
+pub const PROFILE: &str = "xn-cell";
+/// Codex's own home in the cell: its state folder, where the ChatGPT
+/// session is, is under it. The runner makes it and the wrapper names it.
+pub const CODEX_HOME_DIR: &str = "/home/cell/xn-codex";
+/// The cell's root-owned settings folder.
+pub const CELL_CONFIG_DIR: &str = "/etc/xenonet-cell";
+
+/// What no project file may widen: the sandbox (or the one profile), the
+/// approvals, the search, the sign-in store, the servers, the hooks and the
+/// login shell.
+pub fn cell_requirements(p: &CellSettingsPlan<'_>) -> Value {
+    if p.chatgpt {
+        json!({
+            "allowed_approval_policies": ["never"],
+            "allowed_web_search_modes": ["disabled"],
+            "default_permissions": PROFILE,
+            "cli_auth_credentials_store": "file",
+            "allow_managed_hooks_only": true,
+            "allow_login_shell": false,
+            "allowed_permission_profiles": { PROFILE: true },
+            "mcp_servers": {},
+        })
+    } else {
+        json!({
+            // Codex refuses a requirement that leaves out `read-only` ("must include
+            // 'read-only' to allow any PermissionProfile", seen on 0.171.0): the run's
+            // own flags and config ask for workspace-write, and nothing is wider.
+            "allowed_sandbox_modes": ["read-only", "workspace-write"],
+            "allowed_approval_policies": ["never"],
+            "allowed_web_search_modes": ["disabled"],
+            "cli_auth_credentials_store": "ephemeral",
+            "allow_managed_hooks_only": true,
+            "allow_login_shell": false,
+            "mcp_servers": {},
+        })
+    }
 }
 
-/// Whether a run's output says the key it was given is missing or was
-/// refused: an `error` or `turn.failed` event (never what the model said)
-/// that reads as OpenAI's refusal.
+/// Whether a run's output says the key or the ChatGPT session it was given
+/// is missing, was refused or can't be refreshed: an `error` or
+/// `turn.failed` event (never what the model said) that reads as OpenAI's
+/// refusal, or as Codex's own words for a refresh token that is gone.
 pub fn signed_out(log: &str) -> bool {
     log.lines().filter_map(|l| serde_json::from_str::<Value>(l.trim()).ok()).any(|v| {
         matches!(v.get("type").and_then(Value::as_str), Some("error" | "turn.failed"))
             && v.pointer("/error/message").or_else(|| v.get("message")).and_then(Value::as_str).is_some_and(|m| {
                 let m = m.to_lowercase();
                 ["401", "unauthorized", "incorrect api key", "invalid_api_key", "not logged in", "missing bearer", "no api key"].iter().any(|w| m.contains(w))
+                    || crate::signin::refresh_failed(&m)
             })
     })
 }
@@ -86,7 +141,11 @@ mod tests {
     use xenonet_adapter::delivery::toml_text;
 
     fn plan() -> CellSettingsPlan<'static> {
-        CellSettingsPlan { folder: "/tmp/xn-in/atlas", home: "/tmp/xn-home", temp: "/tmp/xn-tmp", domains: &[], git_is_folder: true, path: "/usr/local/bin:/usr/bin:/bin" }
+        CellSettingsPlan { folder: "/tmp/xn-in/atlas", home: "/tmp/xn-home", temp: "/tmp/xn-tmp", domains: &[], git_is_folder: true, path: "/usr/local/bin:/usr/bin:/bin", chatgpt: false }
+    }
+
+    fn chatgpt_plan() -> CellSettingsPlan<'static> {
+        CellSettingsPlan { chatgpt: true, ..plan() }
     }
 
     #[test]
@@ -100,9 +159,54 @@ mod tests {
     }
 
     #[test]
+    fn the_chatgpt_cells_config_is_the_golden_file() {
+        assert_eq!(toml_text(&cell_settings(&chatgpt_plan())), include_str!("../tests/golden/cell-config-chatgpt.toml"));
+    }
+
+    #[test]
+    fn the_chatgpt_cells_requirements_are_the_golden_file() {
+        assert_eq!(toml_text(&cell_requirements(&chatgpt_plan())), include_str!("../tests/golden/cell-requirements-chatgpt.toml"));
+    }
+
+    #[test]
+    fn a_chatgpt_run_is_held_by_a_permission_profile_that_denies_codexs_own_home_and_the_cells_settings() {
+        let s = cell_settings(&chatgpt_plan());
+        assert_eq!(s["default_permissions"], "xn-cell");
+        assert_eq!(s["permissions"]["xn-cell"]["extends"], ":workspace");
+        assert_eq!(
+            s["permissions"]["xn-cell"]["filesystem"],
+            json!({ "/home/cell/xn-codex": "deny", "/etc/xenonet-cell": "deny" }),
+            "the commands read neither Codex's state (where the session is) nor the cell's root-owned settings"
+        );
+        assert_eq!(s["permissions"]["xn-cell"]["network"]["enabled"], false);
+        // Permission profiles do not compose with the older sandbox settings: either one makes Codex ignore the profile.
+        assert!(s.get("sandbox_mode").is_none() && s.get("sandbox_workspace_write").is_none(), "{s}");
+        // The session is a file in Codex's own home, and the login must be the matching one.
+        assert_eq!((&s["cli_auth_credentials_store"], &s["forced_login_method"]), (&json!("file"), &json!("chatgpt")));
+        assert_eq!(s["approval_policy"], "never");
+        assert_eq!(s["shell_environment_policy"]["inherit"], "none");
+        let r = cell_requirements(&chatgpt_plan());
+        assert_eq!((&r["allowed_permission_profiles"], &r["default_permissions"]), (&json!({ "xn-cell": true }), &json!("xn-cell")), "no profile but this one");
+        assert!(r.get("allowed_sandbox_modes").is_none(), "{r}");
+        assert_eq!(r["cli_auth_credentials_store"], "file");
+        assert_eq!((&r["allow_managed_hooks_only"], &r["allow_login_shell"], &r["mcp_servers"]), (&json!(true), &json!(false), &json!({})));
+        // The key's way keeps its sandbox mode and says its login is the key.
+        let key = cell_settings(&plan());
+        assert_eq!((&key["forced_login_method"], &key["cli_auth_credentials_store"]), (&json!("api"), &json!("ephemeral")));
+        assert!(key.get("default_permissions").is_none() && key.get("permissions").is_none(), "{key}");
+    }
+
+    #[test]
+    fn the_two_modes_settings_are_not_one_another() {
+        assert_ne!(toml_text(&cell_settings(&plan())), toml_text(&cell_settings(&chatgpt_plan())));
+        assert_ne!(toml_text(&cell_requirements(&plan())), toml_text(&cell_requirements(&chatgpt_plan())));
+    }
+
+    #[test]
     fn what_a_command_may_do_is_held_by_value_not_only_by_name() {
         let s = cell_settings(&plan());
         assert_eq!(s["cli_auth_credentials_store"], "ephemeral", "the key is never written to auth.json");
+        assert_eq!(s["forced_login_method"], "api", "a login that is not the key's makes Codex sign out and stop");
         assert_eq!(s["approval_policy"], "never");
         assert_eq!(s["sandbox_workspace_write"]["network_access"], false);
         assert_eq!(s["sandbox_workspace_write"]["writable_roots"], json!([]));
@@ -134,6 +238,13 @@ mod tests {
         let said = "{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"The server returned 401 Unauthorized.\"}}\n{\"type\":\"turn.completed\"}";
         assert!(!signed_out(said), "a model's words about a 401 are not a refusal");
         assert!(!signed_out("{\"type\":\"error\",\"message\":\"rate limit\"}") && !signed_out(""));
+        // A ChatGPT session that can't be refreshed is signed out too, in Codex's own words, from an error event only.
+        for why in ["expired", "was already used", "was revoked"] {
+            let log = format!("{{\"type\":\"error\",\"message\":\"Your access token could not be refreshed because your refresh token {why}. Please log out and sign in again.\"}}");
+            assert!(signed_out(&log), "{why}");
+        }
+        let said = "{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"It says: could not be refreshed. Please log out and sign in again.\"}}";
+        assert!(!signed_out(said));
     }
 
     #[test]

@@ -1,0 +1,11 @@
+allowed_approval_policies = ["never"]
+allowed_web_search_modes = ["disabled"]
+default_permissions = "xn-cell"
+cli_auth_credentials_store = "file"
+allow_managed_hooks_only = true
+allow_login_shell = false
+
+[allowed_permission_profiles]
+xn-cell = true
+
+[mcp_servers]

@@ -1,6 +1,7 @@
 sandbox_mode = "workspace-write"
 approval_policy = "never"
 cli_auth_credentials_store = "ephemeral"
+forced_login_method = "api"
 web_search = "disabled"
 
 [sandbox_workspace_write]

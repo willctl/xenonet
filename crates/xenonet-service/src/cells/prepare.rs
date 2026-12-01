@@ -80,6 +80,7 @@ fn reference() -> xenonet_adapter::delivery::CellSettingsPlan<'static> {
         domains: &[],
         git_is_folder: true,
         path: xenonet_engine::confine::CELL_PATH,
+        chatgpt: false,
     }
 }
 

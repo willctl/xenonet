@@ -422,7 +422,7 @@ mod tests {
     }
 
     fn cell_plan(domains: &[String], git_is_folder: bool) -> CellSettingsPlan<'_> {
-        CellSettingsPlan { folder: "/tmp/xn-in/atlas", home: "/tmp/xn-home", temp: "/tmp/xn-tmp", domains, git_is_folder, path: "/usr/local/bin:/usr/bin:/bin" }
+        CellSettingsPlan { folder: "/tmp/xn-in/atlas", home: "/tmp/xn-home", temp: "/tmp/xn-tmp", domains, git_is_folder, path: "/usr/local/bin:/usr/bin:/bin", chatgpt: false }
     }
 
     #[test]
