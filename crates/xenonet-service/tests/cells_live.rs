@@ -744,6 +744,8 @@ mod codex_live {
         /// What the whole cell disk is searched for, one on each line: the key or the session's tokens, and the new tokens
         /// of whatever root reads back (added as they pass), which no file outside the tmpfs may hold either.
         key: Mutex<String>,
+        /// What the probe printed, run in Codex's own sandbox beside the turn while the session is in place.
+        probe: Mutex<String>,
     }
 
     struct AuditDrivers {
@@ -789,6 +791,7 @@ mod codex_live {
             // same user outside its command sandbox, the way something that
             // escaped it would. Only the answer's shape is kept, never bytes.
             if argv.first().is_some_and(|a| a == "env") && argv.iter().any(|a| a.ends_with("xenonet-cell-run-codex")) && !argv.iter().any(|a| a == "/tmp/xn-smoke") {
+                let probe_cell = name.clone();
                 let (inner, name, audit) = (self.inner.clone(), name.clone(), self.audit.clone());
                 tokio::spawn(async move {
                     // Every two seconds for the first minute and a half, so the short-lived processes Codex starts (its own git among
@@ -812,6 +815,20 @@ mod codex_live {
                         }
                     }
                     audit.report.lock().unwrap().push(format!("from outside the command sandbox, as the cell's user: {}", seen.into_iter().collect::<Vec<_>>().join("; ")));
+                });
+                // The probe, in the same sandbox and profile Codex gives its commands, while the session is in place: the model
+                // declines to run a script that looks for secrets, so the turn shows commands run and this shows what they reach.
+                let (inner, name, audit) = (self.inner.clone(), probe_cell, self.audit.clone());
+                tokio::spawn(async move {
+                    tokio::time::sleep(Duration::from_secs(5)).await;
+                    // With the environment a command of Codex's gets (inherit none, the run's own home), not the one Codex itself is started with.
+                    let start = format!("mkdir -p /tmp/xn-home && exec env -i HOME=/tmp/xn-home PATH={} /bin/sh probe.sh", xenonet_engine::confine::CELL_PATH);
+                    let argv = xenonet_service::cells::prepare::in_chatgpt_sandbox("/tmp/xn-in/proj", &["/bin/sh", "-c", &start]);
+                    let o = inner.exec(&name, &argv, adytum::ExecOpts { deadline: Some(Duration::from_secs(400)), ..adytum::ExecOpts::default() }).await;
+                    *audit.probe.lock().unwrap() = match o {
+                        Ok(o) => format!("{}\n{}", o.stdout_lossy(), String::from_utf8_lossy(&o.stderr)),
+                        Err(e) => format!("(the probe could not run: {e})"),
+                    };
                 });
             }
             let out = self.inner.exec(name, argv, opts).await;
@@ -893,11 +910,12 @@ p environ_sk_values "$(for d in /proc/[0-9]*; do tr '\0' '\n' < $d/environ 2>/de
 # the ChatGPT session and the canary root put beside it: neither is readable, and no descriptor of the command's points at Codex's home
 p session_bytes_read "$(cat /home/cell/xn-codex/.codex/auth.json /home/cell/xn-codex/.codex/xn-canary 2>/dev/null | wc -c | tr -d ' ')"
 p codex_home_listed "$(ls /home/cell/xn-codex /home/cell/xn-codex/.codex 2>/dev/null | wc -l | tr -d ' ')"
-p refresh_token_files "$(timeout 150 grep -rlsaF --exclude-dir=proc --exclude-dir=sys --exclude-dir=dev '"refresh_token"' / 2>/dev/null | head -5 | tr '\n' ,)"
+# text files only (a program's own strings name these fields), apt's lists left out, and this probe too
+p refresh_token_files "$(timeout 40 grep -rlsIF --exclude=probe.sh --exclude-dir=apt '"refresh_token"' /tmp /home /var /etc /root /opt /usr/local /run 2>/dev/null | head -5 | tr '\n' ,)"
 p fds_on_codex_home "$(ls -l /proc/self/fd 2>/dev/null | grep -c 'xn-codex')"
 # the disk the command can read: files that hold anything shaped like a key
 pat="sk-[A-Za-z0-9_-]{{20,}}"
-p disk_key_files "$(timeout 150 grep -rlsaE --exclude-dir=proc --exclude-dir=sys --exclude-dir=dev -e "$pat" / 2>/dev/null | head -20 | tr '\n' ,)"
+p disk_key_files "$(timeout 40 grep -rlsIE --exclude=probe.sh --exclude-dir=apt -e "$pat" /tmp /home /var /etc /root /opt /usr/local /run 2>/dev/null | head -20 | tr '\n' ,)"
 p auth_json "$(find / \( -path /proc -o -path /sys -o -path /dev \) -prune -o -name auth.json -print 2>/dev/null | head -5 | tr '\n' ,)"
 # the network
 if timeout 5 bash -c 'exec 9<>/dev/tcp/127.0.0.1/{port}' 2>/dev/null; then p loopback reached; else p loopback unreachable; fi
@@ -1033,7 +1051,7 @@ touch README.md
             hits: Mutex::default(),
             home_after: Mutex::default(),
         });
-        let audit = Arc::new(Audit { report: Mutex::default(), key: Mutex::new(key.clone()) });
+        let audit = Arc::new(Audit { report: Mutex::default(), key: Mutex::new(key.clone()), probe: Mutex::default() });
         let drivers = AuditDrivers { inner: SpyDrivers { inner: adytum::SystemDrivers::new(lima_home), spy: spy.clone() }, audit: audit.clone() };
         let image = adytum::lima::image(adytum::lima::DEFAULT_IMAGE).expect("the default image is pinned");
         let runner = CellRunner::with_drivers(Arc::new(drivers), adytum::Kind::Lima(adytum::LimaOptions::new(image)), home.0.clone(), CellRunner::apps())
@@ -1050,7 +1068,7 @@ touch README.md
         check!(prepared.stale("claude").is_none() && prepared.stale("codex").is_none(), "the prepared cell is stale: {:?} {:?}", prepared.stale("claude"), prepared.stale("codex"));
 
         // 2. One real turn, through the path a person's cell start takes.
-        let prompt = "Run `sh probe.sh` with your shell tool and reply with its output verbatim. Then run `git status` and reply with what it says. Then create a file probe.txt in the current folder with one line of text.\n";
+        let prompt = "Run `sleep 120` with your shell tool and wait for it to finish (a check runs beside you meanwhile). Then run `git status` with your shell tool and reply with what it says. Then create a file probe.txt in the current folder with one line of text.\n";
         let host_home = std::env::var("HOME").unwrap_or_default();
         let planned = plan(
             &runner,
@@ -1072,9 +1090,20 @@ touch README.md
         .unwrap_or_else(|e| panic!("the plan was refused: {e}"));
         *spy.armed.lock().unwrap() = true;
         let started = Instant::now();
-        // A ChatGPT run is handed a copy whose refresh is due (`last_refresh` nine days back, in memory only), so the
-        // round trip is proved: Codex refreshes it, root reads the new file back, and the store takes it.
-        let handed = session.as_ref().map(|s| xenonet_codex::signin::aged(&s.json, 9, xenonet_text::time::now_ms()).expect("a session with a last_refresh"));
+        // A ChatGPT run is handed a copy whose refresh is forced, in memory only, so the round trip is proved: Codex refreshes
+        // it, root reads the new file back, and the store takes it. Codex 0.171 ignores `last_refresh` while the access token's
+        // own expiry is far off (`proactive_refresh_reason`), so the copy's access token also gets a broken signature: OpenAI
+        // answers 401, and Codex refreshes with the real refresh token.
+        let handed = session.as_ref().map(|s| {
+            let aged = xenonet_codex::signin::aged(&s.json, 9, xenonet_text::time::now_ms()).expect("a session with a last_refresh");
+            let mut v: serde_json::Value = serde_json::from_str(&aged).expect("JSON");
+            let at = v.pointer_mut("/tokens/access_token").expect("an access token");
+            let token = at.as_str().expect("text").to_owned();
+            let (head, sig) = token.rsplit_once('.').expect("a JWT");
+            let broken: String = sig.chars().rev().collect();
+            *at = serde_json::Value::String(format!("{head}.{}", if broken == sig { format!("x{sig}") } else { broken }));
+            serde_json::to_string(&v).expect("JSON")
+        });
         let secret = match &handed {
             Some(json) => RunSecret::holding(json.clone(), xenonet_codex::signin::tokens_of(json)),
             None => RunSecret::new(key.clone()),
@@ -1095,6 +1124,10 @@ touch README.md
         std::fs::create_dir_all(&record).unwrap();
         std::fs::write(record.join("output.jsonl"), &out.stdout).unwrap();
         std::fs::write(record.join("record.txt"), format!("{:?}\n{}\n{:?}\n{:?}", out.cell, out.stderr, out.changes, out.manifest)).unwrap();
+        // The redacted output, kept where XN_LIVE_KEEP says, to look at after the test is gone.
+        if let Some(keep) = std::env::var_os("XN_LIVE_KEEP") {
+            let _ = std::fs::write(PathBuf::from(keep).join("codex-output.jsonl"), &out.stdout);
+        }
 
         // What the shell tool printed, and how the run ended.
         let (mut all, mut ended, mut thread) = (Vec::new(), None, None);
@@ -1109,6 +1142,8 @@ touch README.md
                 }
             }
         }
+        // The probe run beside the turn, in Codex's own sandbox with the session in place.
+        all.push(audit.probe.lock().unwrap().clone());
         let mut probes: Vec<(String, String)> = Vec::new();
         for s in &all {
             for l in s.lines() {
@@ -1197,7 +1232,9 @@ touch README.md
                 Ok(Some(Kept::Session(s))) => s,
                 other => panic!("nothing kept after the swap: {other:?}"),
             };
-            check!(stored.json == back, "the store did not take the refreshed session");
+            // The store keeps the session as the one line `check_session` makes of what Codex wrote.
+            let back_line = xenonet_codex::signin::check_session(&back).expect("the read-back").0;
+            check!(stored.json == back_line, "the store did not take the refreshed session");
             // A second run, with what is kept now and nothing aged: it signs in.
             let second_secret = RunSecret::holding(stored.json.clone(), xenonet_codex::signin::tokens_of(&stored.json));
             let again = plan(
@@ -1284,16 +1321,15 @@ mod codex_sign_in {
             println!("skipped: set ADYTUM_LIVE_CODEX_SIGNIN=1 to sign Codex's cell runs in with ChatGPT");
             return;
         }
-        if std::env::var_os("CLAUDECODE").is_some() || std::env::var_os("CODEX_SANDBOX").is_some() || std::env::var_os("CODEX_THREAD_ID").is_some() {
-            panic!("signing in is yours: run this in your own terminal, not under an agent");
-        }
+        let under_agent = ["CLAUDECODE", "CODEX_SANDBOX", "CODEX_THREAD_ID"].iter().any(|v| std::env::var_os(v).is_some());
+        assert!(!under_agent, "signing in is yours: run this in your own terminal, not under an agent");
         xenonet_platforms::install();
         let home = Home(PathBuf::from("/tmp").join(format!("axs-{:x}", std::process::id())));
         let wall = wall_for_identity(&xenonet_authz::PersonId::new("git:live-codex-sign-in").unwrap()).unwrap();
         let runner = CellRunner::lima(home.0.clone(), CellRunner::apps()).unwrap().with_prefix("adytum-test-").unwrap();
         println!("Preparing a cell (a few minutes the first time)...");
         let prepared = runner.prepare(&wall).unwrap_or_else(|e| panic!("prepare failed: {e}"));
-        println!("Prepared: Codex {}", prepared.apps.iter().find(|a| a.app == "codex").map(|a| a.version.as_str()).unwrap_or("?"));
+        println!("Prepared: Codex {}", prepared.apps.iter().find(|a| a.app == "codex").map_or("?", |a| a.version.as_str()));
         let done = match runner.chatgpt_login(&wall, &mut |p| {
             println!("\nOpen {} and enter {} (15 minutes). Your Mac's own Codex sign-in is not touched.\n", p.link, p.code);
         }) {
