@@ -262,6 +262,8 @@ mod tests {
         stderr: String,
         /// What root reads of the session afterwards.
         left: Option<String>,
+        /// Whether Codex keeps waiting for the code after it prints it: the login does not end until `parked` is cleared.
+        wait: bool,
     }
 
     struct World {
@@ -270,6 +272,7 @@ mod tests {
         runner: Arc<CellRunner>,
         wall: Wall,
         how: Arc<Mutex<How>>,
+        parked: Arc<Mutex<Vec<tokio::io::DuplexStream>>>,
     }
 
     use crate::cells::testing::{session, session_for};
@@ -308,11 +311,18 @@ mod tests {
             ok("")
         });
         let h = how.clone();
+        let parked: Arc<Mutex<Vec<tokio::io::DuplexStream>>> = Arc::new(Mutex::new(Vec::new()));
+        let park = parked.clone();
         driver.on_stream(move |_argv| {
             let how = h.lock().expect("lock").clone();
+            let park = park.clone();
             let (ours, mut theirs) = duplex_ending(Output { status: Some(how.status), stderr: how.stderr.clone().into_bytes(), ..Output::default() });
             tokio::spawn(async move {
                 let _ = theirs.write_all(how.printed.as_bytes()).await;
+                if how.wait {
+                    // The far end stays open, so the login does not end, until the test lets go.
+                    park.lock().expect("lock").push(theirs);
+                }
             });
             Ok(ours)
         });
@@ -322,7 +332,7 @@ mod tests {
         );
         let wall = wall_for_identity(&xenonet_authz::PersonId::new("git:x").unwrap()).expect("wall");
         runner.prepare(&wall).expect("prepared");
-        World { root, driver, runner, wall, how }
+        World { root, driver, runner, wall, how, parked }
     }
 
     fn calls(w: &World) -> Vec<String> {
@@ -536,6 +546,29 @@ mod tests {
         let out = flow.outcome(Duration::from_secs(30), "x").expect("signed in");
         assert!(out["words"].as_array().is_some_and(|w| w.iter().any(|t| t.as_str().is_some_and(|t| t.contains("chatgpt.com")))), "{out}");
         assert!(!out.to_string().contains("made-up"));
+        let _ = std::fs::remove_dir_all(&w.root);
+    }
+
+    #[test]
+    fn a_sign_in_that_is_waiting_for_its_code_holds_the_lock_so_no_run_or_second_sign_in_can_take_it() {
+        let w = world("flow-lock");
+        {
+            let mut h = w.how.lock().expect("lock");
+            h.printed = PROMPT.replace("{code}", "ABCD-12345");
+            h.left = Some(session("one"));
+            h.wait = true;
+        }
+        let secrets = memory();
+        let (revoke, _) = revoker(Ok(()));
+        let flow = chatgpt::begin(w.runner.clone(), w.wall.clone(), secrets.clone(), TARGET, lock_in(&w.root), revoke);
+        flow.prompt(Duration::from_secs(30)).expect("the prompt");
+        assert!(flow.running());
+        let path = w.root.join("locks/session.lock");
+        assert!(SessionLock::take_at(&path).is_none(), "a run, a sign-out or a second sign-in is refused while the code is awaited");
+        // It ends when the code is entered, and the lock is free.
+        w.parked.lock().expect("lock").clear();
+        flow.outcome(Duration::from_secs(30), "x").expect("signed in");
+        assert!(SessionLock::take_at(&path).is_some());
         let _ = std::fs::remove_dir_all(&w.root);
     }
 
