@@ -13,6 +13,8 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 use xenonet_engine::confine::{check_project_unchanged, CellPlan, ConfineError};
 
@@ -188,6 +190,40 @@ pub(super) fn root_file(path: &str, text: &str) -> (Vec<String>, ExecOpts) {
     (argv, ExecOpts { stdin: Some(text.as_bytes().to_vec()), deadline: Some(Duration::from_mins(1)), ..ExecOpts::root() })
 }
 
+/// A folder the run mounts a tmpfs on, as root, before anything of the cell's
+/// user runs: what is written there is in RAM only, and is unmounted before
+/// the cell is removed.
+pub(super) struct TmpFs {
+    /// The folder the cell's user is to find, owned by it, with the tmpfs on it.
+    pub path: &'static str,
+    /// Its parent, made here too, owned by the cell's user.
+    pub parent: &'static str,
+    pub size: &'static str,
+}
+
+/// A file written into the cell as root after every check has passed, and
+/// read back as root after the run. Its bytes are never in `Debug`, a plan, a
+/// record, a log or an error.
+pub(super) struct SecretFile {
+    pub path: &'static str,
+    body: Vec<u8>,
+}
+
+impl SecretFile {
+    pub fn new(path: &'static str, body: Vec<u8>) -> Self {
+        Self { path, body }
+    }
+}
+
+impl std::fmt::Debug for SecretFile {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SecretFile(hidden)")
+    }
+}
+
+/// The most of a secret file that is read back: `find -size -65k` is under 65 KiB.
+const BACK_SIZE: &str = "-65k";
+
 /// What one app's run needs besides what every run does. The runner calls
 /// these in order: the folders as the cell's user, then (after the project is
 /// copied in) the setup as root, then the wrapper with the sign-in first.
@@ -211,6 +247,19 @@ pub(super) trait Job: Sync {
     /// What is done as root once the project is in the cell, from the folder
     /// as the guest has it.
     fn setup(&self, guest: &Guest<'_>) -> Result<Vec<Setup>, ConfineError>;
+    /// Folders with a tmpfs on them, made first of all, as root, with swap
+    /// off (a tmpfs can be swapped to the cell's disk).
+    fn tmpfs(&self) -> Vec<TmpFs> {
+        Vec::new()
+    }
+    /// Files written as root, as the stdin of `install`, once the setup's
+    /// checks have all passed.
+    fn secret_files(&self) -> Vec<SecretFile> {
+        Vec::new()
+    }
+    /// What root read back from a secret file after the run, once the cell's
+    /// programs were stopped. The job keeps it for its caller.
+    fn take_back(&self, _path: &str, _body: Vec<u8>) {}
 }
 
 /// The project as the cell has it.
@@ -251,6 +300,37 @@ impl Setup {
 }
 
 impl CellRunner {
+    /// Swap off and checked empty, then each tmpfs mounted on a folder of the
+    /// cell's user. `mounted` is set before the mount, so a run that ends
+    /// anywhere from here unmounts it.
+    async fn mount_tmpfs(&self, driver: &dyn Driver, name: &CellName, tmpfs: &[TmpFs], mounted: &AtomicBool) -> Result<(), ConfineError> {
+        let exec_ok = |what: &str, out: Output| {
+            if out.success() {
+                Ok(())
+            } else {
+                Err(ConfineError::Host(format!("{what}: {}", plain(out.stderr_lossy().trim()))))
+            }
+        };
+        // A tmpfs is memory the kernel may write to swap, which is a disk.
+        exec_ok("swap could not be turned off, so a sign-in kept in RAM could be written to the cell's disk", as_root(driver, name, &["swapoff", "-a"]).await?)?;
+        let swaps = as_root(driver, name, &["cat", "/proc/swaps"]).await?;
+        if !swaps.success() || swaps.stdout_lossy().lines().filter(|l| !l.trim().is_empty()).count() > 1 {
+            return Err(ConfineError::Host("the cell has swap on, so a sign-in kept in RAM could be written to its disk: the run was not started".into()));
+        }
+        for t in tmpfs {
+            let made = as_root(driver, name, &["install", "-d", "-o", CELL_USER, "-g", CELL_USER, "-m", "0700", t.parent, t.path]).await?;
+            exec_ok("the folder for the run's tmpfs could not be made", made)?;
+            mounted.store(true, Ordering::SeqCst);
+            let opts = format!("size={},mode=0700,nosuid,nodev,noexec", t.size);
+            let mount = as_root(driver, name, &["mount", "-t", "tmpfs", "-o", opts.as_str(), "tmpfs", t.path]).await?;
+            exec_ok("the run's tmpfs could not be mounted", mount)?;
+            let owner = format!("{CELL_USER}:{CELL_USER}");
+            let chown = as_root(driver, name, &["chown", owner.as_str(), t.path]).await?;
+            exec_ok("the run's tmpfs could not be given to the cell's user", chown)?;
+        }
+        Ok(())
+    }
+
     /// Runs the job's plan in a clone of the prepared cell: the program is
     /// the app's wrapper, the sign-in goes in first on standard input and then
     /// the prompt, and what comes back is the result folder, the manifest and
@@ -304,8 +384,10 @@ impl CellRunner {
         cells.create(&spec).await.map_err(host)?;
         // Cloned: a prepare may work again.
         drop(lock);
-        let mut guard = Guard { drivers: self.drivers.clone(), home: self.home.clone(), name: name.clone(), armed: true };
-        let ran = self.job_in(&cells, name, job, stage).await;
+        let mounted = Arc::new(AtomicBool::new(false));
+        let paths: Vec<String> = job.tmpfs().iter().map(|t| t.path.to_owned()).collect();
+        let mut guard = Guard { drivers: self.drivers.clone(), home: self.home.clone(), name: name.clone(), armed: true, mounted: (!paths.is_empty()).then(|| (mounted.clone(), paths)) };
+        let ran = self.job_in(&cells, name, job, stage, &mounted).await;
         let removal = guard.remove(&cells).await;
         match (ran, removal) {
             (Ok(mut out), Ok(())) => {
@@ -322,7 +404,7 @@ impl CellRunner {
         }
     }
 
-    async fn job_in(&self, cells: &Cells, name: &CellName, job: &dyn Job, stage: &Path) -> Result<Outcome, ConfineError> {
+    async fn job_in(&self, cells: &Cells, name: &CellName, job: &dyn Job, stage: &Path, mounted: &AtomicBool) -> Result<Outcome, ConfineError> {
         let plan = job.plan();
         cells.start(name).await.map_err(host)?;
         let driver = cells.driver_of(name).map_err(host)?;
@@ -336,6 +418,12 @@ impl CellRunner {
                 Err(ConfineError::Host(format!("{what}: {}", plain(out.stderr_lossy().trim()))))
             }
         };
+        // Anything a run keeps in RAM is mounted before a program of the cell's
+        // user has run at all, so nothing it made could hold the mount point.
+        let tmpfs = job.tmpfs();
+        if !tmpfs.is_empty() {
+            self.mount_tmpfs(&*driver, name, &tmpfs, mounted).await?;
+        }
         let mut mkdir: Vec<String> = ["mkdir", "-p", "--"].map(String::from).to_vec();
         mkdir.extend(job.folders());
         let made = driver.exec(name, &mkdir, as_cell(Duration::from_mins(2))).await.map_err(host)?;
@@ -368,6 +456,15 @@ impl CellRunner {
             }
         }
 
+        // The secret files go in last, once every check has passed, as the
+        // stdin of root's `install`: never an argument, never a plan.
+        for file in job.secret_files() {
+            let argv = ["install", "-m", "0600", "-o", CELL_USER, "-g", CELL_USER, "/dev/stdin", file.path].map(String::from).to_vec();
+            let opts = Hidden(ExecOpts { stdin: Some(file.body), deadline: Some(Duration::from_mins(1)), ..ExecOpts::root() });
+            let put = driver.exec(name, &argv, opts.0).await.map_err(host)?;
+            exec_ok("a file the run signs in with could not be put in the cell", put)?;
+        }
+
         // The driver runs it as the cell's user. `env -i` empties whatever
         // the guest's login gave, then names exactly the plan's variables.
         let mut argv: Vec<String> = ["env", "-i", "-C"].map(String::from).to_vec();
@@ -385,6 +482,20 @@ impl CellRunner {
         // touches the folder once it is known to be the cell's own folder
         // inside root's, and tests each path without following a link.
         stop_programs(&*driver, name).await?;
+        // What Codex rewrote of its sign-in is read by root, only from a plain file of
+        // the cell's user (a link is not followed) and of a size a sign-in has, and
+        // the tmpfs goes before anything is copied out.
+        for file in job.secret_files() {
+            let read = as_root(&*driver, name, &["find", "-P", file.path, "-maxdepth", "0", "-type", "f", "-user", CELL_USER, "-size", BACK_SIZE, "-exec", "cat", "{}", "+"]).await?;
+            if read.success() && !read.stdout.is_empty() {
+                job.take_back(file.path, read.stdout);
+            }
+        }
+        for t in &tmpfs {
+            let gone = as_root(&*driver, name, &["umount", t.path]).await?;
+            exec_ok("the run's tmpfs could not be unmounted", gone)?;
+        }
+        mounted.store(false, Ordering::SeqCst);
         require_folder_of(&*driver, name, &guest, CELL_USER).await?;
         require_folder_of(&*driver, name, GUEST_IN, "root").await?;
         let git = format!("{guest}/.git");

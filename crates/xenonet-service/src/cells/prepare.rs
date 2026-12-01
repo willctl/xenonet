@@ -339,7 +339,7 @@ impl CellRunner {
             clone_from: None,
         };
         cells.create(&spec).await.map_err(host)?;
-        let mut guard = Guard { drivers: self.drivers.clone(), home: self.home.clone(), name: name.clone(), armed: true };
+        let mut guard = Guard { drivers: self.drivers.clone(), home: self.home.clone(), name: name.clone(), armed: true, mounted: None };
         let made = self.prepare_in(&cells, &name).await?;
         cells.stop(&name).await.map_err(host)?;
         guard.armed = false;
@@ -428,7 +428,7 @@ impl CellRunner {
                 version.stderr_lossy().trim()
             )));
         }
-        let sandbox = sandbox_probe(smoke_dir);
+        let sandbox = sandbox_probe(smoke_dir, false);
         let out = driver.exec(name, &sandbox, as_cell(Duration::from_mins(2))).await.map_err(host)?;
         check_proc(&out).map_err(ConfineError::Host)?;
         let mut run = codex_env(smoke_dir);
@@ -461,11 +461,51 @@ fn codex_env(dir: &str) -> Vec<String> {
     a
 }
 
-/// A command in Codex's sandbox, in `dir`, that lists its `/proc`.
-pub(super) fn sandbox_probe(dir: &str) -> Vec<String> {
+/// A command in Codex's sandbox, in `dir`, that lists its `/proc`: under the
+/// built-in workspace profile for a key's run, and under the ChatGPT run's
+/// own profile (which the requirements define, so they are asked for).
+pub(super) fn sandbox_probe(dir: &str, chatgpt: bool) -> Vec<String> {
     let mut a = codex_env(dir);
-    a.extend(argv(&[wrapper::CODEX_PATH, "sandbox", "-P", ":workspace", "-C", dir, "--", "/bin/sh", "-c", PROC_LISTING]));
+    a.extend(argv(&[wrapper::CODEX_PATH, "sandbox", "-P"]));
+    if chatgpt {
+        a.extend(argv(&["xn-cell", "--include-managed-config"]));
+    } else {
+        a.push(":workspace".into());
+    }
+    a.extend(argv(&["-C", dir, "--", "/bin/sh", "-c", PROC_LISTING]));
     a
+}
+
+/// What a command in the ChatGPT run's sandbox tries on the session's folder:
+/// reading the canary root put there, listing Codex's own home, and holding a
+/// descriptor on any of it. Each success prints a marker; the last line says
+/// the probe ran to its end.
+const CANARY_PROBE: &str = r#"cat /home/cell/xn-codex/.codex/xn-canary >/dev/null 2>&1 && echo CANARY-READ
+ls /home/cell/xn-codex >/dev/null 2>&1 && echo CODEX-HOME-LISTED
+ls /home/cell/xn-codex/.codex >/dev/null 2>&1 && echo CODEX-STATE-LISTED
+for f in /proc/self/fd/*; do t=$(readlink "$f" 2>/dev/null); case "$t" in *xn-codex*|*xn-canary*|*auth.json*) echo "FD-OPEN $t";; esac; done
+echo canary-checked"#;
+
+/// The canary check: a command in the ChatGPT run's sandbox, as the cell's user.
+pub(super) fn canary_probe(dir: &str) -> Vec<String> {
+    let mut a = codex_env(dir);
+    a.extend(argv(&[wrapper::CODEX_PATH, "sandbox", "-P", "xn-cell", "--include-managed-config", "-C", dir, "--", "/bin/sh", "-c", CANARY_PROBE]));
+    a
+}
+
+/// Whether the canary probe ran to its end and read nothing of the session's
+/// folder, in words if not.
+pub(super) fn check_canary(out: &adytum::exec::Output) -> Result<(), String> {
+    let said = out.stdout_lossy();
+    let marks: Vec<&str> = said.lines().filter(|l| l.starts_with("CANARY-READ") || l.starts_with("CODEX-HOME-LISTED") || l.starts_with("CODEX-STATE-LISTED") || l.starts_with("FD-OPEN")).collect();
+    if !marks.is_empty() {
+        let seen: String = marks.iter().map(|m| m.split(' ').next().unwrap_or_default()).collect::<Vec<_>>().join(", ");
+        return Err(format!("a command in Codex's sandbox can reach the folder the ChatGPT sign-in is kept in ({seen}, by the canary check), so the sign-in was not put in the cell and the run was not started"));
+    }
+    if !out.success() || !said.lines().any(|l| l.trim() == "canary-checked") {
+        return Err(format!("Codex's sandbox did not run the canary check to its end, so the ChatGPT sign-in was not put in the cell and the run was not started: {}", out.stderr_lossy().trim()));
+    }
+    Ok(())
 }
 
 /// Whether the probe ran and listed the sandbox's own `/proc`, in words if not.
@@ -514,7 +554,7 @@ pub(super) fn fake_codex_answer(line: &str) -> Option<adytum::exec::Output> {
     use adytum::testing::ok;
     if line.contains(&format!("{} --version", wrapper::CODEX_PATH)) {
         Some(ok("codex-cli 0.171.0\n"))
-    } else if line.contains(" sandbox -P :workspace ") {
+    } else if line.contains(" sandbox -P :workspace ") || (line.contains(" sandbox -P xn-cell ") && !line.contains("canary-checked")) {
         Some(ok("1 bwrap\n2 sh\n3 cat\n"))
     } else if line.starts_with("env -i -C /tmp/xn-smoke") && line.contains(wrapper::CODEX_WRAPPER_PATH) {
         Some(ok("{\"type\":\"error\",\"message\":\"unexpected status 401 Unauthorized: Incorrect API key provided\"}\n"))
