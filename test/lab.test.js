@@ -9,7 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { BASES, VMS, LAB_INSTANCES, HOST_ID, LAN_DEV, MAC_DEV, fitSets, labPaths, envFileText, guestScript, shq, sha512crypt, randomSalt, newPassword } from "../scripts/lab/config.mjs";
+import { BASES, VMS, LAB_CELLS, HOST_ID, LAN_DEV, LAB_USER, WALL, NETWORK, SIZE, adytumPin, labPaths, shellLine, envFileText, guestScript, shq } from "../scripts/lab/config.mjs";
 import { CHECKS, LANDS, OWNER, RELAY_CHECKS, metric, missing, relayRow, runCheck, rules, addrsOf, networksOf, sharedNetwork } from "../scripts/lab/transport.mjs";
 import { REPOS, reposFor, reposScript } from "../scripts/lab/fixtures.mjs";
 import { XCHECKS, XLANDS, XOWNER, NAMES, OLD_TAG, REHEARSAL, SPACE, folderPath, rehearsalVerdict, runXCheck, xenolithOps, xmissing } from "../scripts/lab/xenolith.mjs";
@@ -26,40 +26,42 @@ after(() => made.forEach((dir) => fs.rmSync(dir, { recursive: true, force: true,
 
 const H = "/Users/me";
 
-test("SHA-512 crypt matches the specification's results and OpenSSL's", () => {
-  assert.equal(sha512crypt("Hello world!", "saltstring"), "$6$saltstring$svn8UoSVapNtMuq1ukKS4tPQd8iKwSMHWjl/O817G3uBnIFNjnQJuesI68u4OTLiBFdcbYEdFCoEOfaS35inz1");
-  // Salts stop at 16 characters; rounds are written out when they're given.
-  assert.equal(sha512crypt("Hello world!", "saltstringsaltstring"), "$6$saltstringsaltst$e.3mR68CqZEpesEX1HlFZT6sEanSOjM/b5UoDyDo00a8syek2cJldMjrbtKP86.FJvzluVR7nc3DNzelAwTxj.");
-  assert.equal(sha512crypt("Hello world!", "saltstringsaltstring", { rounds: 10000 }), "$6$rounds=10000$saltstringsaltst$OW1/O6BYHV6BcXZu8QVeXbDWra3Oeqh0sbHbbMCVNSnCM/UrjmM0Dp8vOuZeHBy/YTBmSK6H9qs/y3RnOaw5v.");
-  assert.equal(sha512crypt("we have a short salt string but not a short password", "short"), "$6$short$qmfj2meTBr5G2EAGIJ4vjX7RpefsD4JzpEyTAeEUJdzdxlBS6pe8gdMHm5zFftaFSj/2p2bjBwyVS9ZhWpLZt.");
-  // A password longer than two SHA-512 blocks.
-  assert.equal(sha512crypt("p".repeat(130), "abcdefgh12345678"), "$6$abcdefgh12345678$vNtNwbew.y5XXSX3MuSD6Bzw5OaW46zZW.yvujFekbkZLlqEA3NWiOwDtxNy.anEkNf3cn5a5E3E.KXIYTUGU0");
-  assert.match(randomSalt(), /^[./0-9A-Za-z]{16}$/);
-  assert.match(newPassword(), /^[\w-]{32}$/);
-  assert.notEqual(newPassword(), newPassword());
-});
-
-test("the VMs: host ids, one SSH port each, golden copies that exist, names teardown knows", () => {
-  const ports = Object.values(VMS).map((v) => v.sshPort);
-  assert.equal(new Set(ports).size, ports.length);
+test("the cells: host ids, a golden copy each clones from, names teardown knows, Adytum's names", () => {
   for (const [id, vm] of Object.entries(VMS)) {
     assert.match(id, HOST_ID);
     assert.ok(BASES[vm.base], `${id}'s golden copy`);
-    assert.ok(LAB_INSTANCES.includes(vm.instance));
+    assert.ok(LAB_CELLS.includes(vm.cell));
   }
-  for (const b of Object.values(BASES)) {
-    assert.ok(LAB_INSTANCES.includes(b.instance));
-    assert.ok(fs.existsSync(lab("lima", b.template)), b.template);
-  }
-  // Only one VM asks Anthropic for plan usage, and the two disagree on the time.
+  for (const b of Object.values(BASES)) assert.ok(LAB_CELLS.includes(b.cell));
+  // Adytum's names: cells adytum-…, a wall wall_…, a network net-….
+  for (const name of LAB_CELLS) assert.match(name, /^adytum-[a-z0-9-]+$/);
+  assert.equal(new Set(LAB_CELLS).size, LAB_CELLS.length);
+  assert.match(WALL, /^wall_[a-z0-9_]+$/);
+  assert.match(NETWORK, /^net-[a-z0-9-]+$/);
+  // Teardown takes the working cells before the golden copy they came from.
+  assert.deepEqual(LAB_CELLS.slice(-Object.keys(BASES).length), Object.values(BASES).map((b) => b.cell));
+  // Room for XenoNet's Rust build.
+  assert.ok(SIZE.diskGib >= 20 && SIZE.memoryMib >= 4096);
+  // Only one cell asks Anthropic for plan usage, and the two disagree on the time.
   assert.equal(Object.values(VMS).filter((v) => v.env.XENONET_CLAUDE_USAGE !== "off").length, 1);
   assert.notEqual(VMS.vm1.timezone, VMS.vm2.timezone);
   for (const vm of Object.values(VMS)) assert.match(vm.timezone, /^[A-Za-z_]+(\/[A-Za-z0-9_+-]+)*$/);
+  assert.equal(LAN_DEV, "eth0");
+  assert.equal(LAB_USER, "cell");
+  assert.equal(shellLine("adytum-lab-vm1"), "LIMA_HOME=~/.adytum/lima limactl shell adytum-lab-vm1 sudo -iu cell");
 });
 
-test("each VM's password goes in its Lima folder, or where LIMA_HOME says", () => {
-  assert.equal(labPaths({ env: {}, home: H }).password("xenonet-vm1"), path.join(H, ".lima", "xenonet-vm1", "xenonet-lab-password"));
-  assert.equal(labPaths({ env: { LIMA_HOME: "/m" }, home: H }).instanceDir("xenonet-vm2"), path.join(path.resolve("/m"), "xenonet-vm2"));
+test("the lab's Adytum is the rev Cargo.toml pins, in ~/.xenonet-lab unless XENONET_LAB_ADYTUM names another", () => {
+  const rev = adytumPin(fs.readFileSync(path.join(root, "Cargo.toml"), "utf8"));
+  assert.match(rev, /^[0-9a-f]{40}$/);
+  assert.throws(() => adytumPin("[workspace.dependencies]\nadytum = { path = \"../adytum\" }\n"), /pins no Adytum rev/);
+  const own = labPaths({ env: {}, home: H });
+  assert.equal(own.adytum, path.join(H, ".xenonet-lab", "bin", "adytum"));
+  assert.equal(own.adytumRev, path.join(H, ".xenonet-lab", "adytum.rev"));
+  assert.ok(own.ownAdytum);
+  const other = labPaths({ env: { XENONET_LAB_ADYTUM: "/build/adytum" }, home: H });
+  assert.equal(other.adytum, path.resolve("/build/adytum"));
+  assert.ok(!other.ownAdytum);
 });
 
 test("a VM's settings file and guest.sh's values are quoted for the shell", { skip: !bash && "Bash is required" }, () => {
@@ -89,39 +91,27 @@ test("versions.json pins Node with its checksum, Claude Code, Codex, and iroh-re
   assert.match(v.codex, /^\d+\.\d+\.\d+$/);
 });
 
-test("the templates: plain mode, no mounts, a made-up user, no agent forwarding, the loopback blocked", () => {
-  const shared = fs.readFileSync(lab("lima", "lab.yaml"), "utf8");
-  for (const line of ["plain: true", "mounts: []", "propagateProxyEnv: false", "  name: will", "  comment: Will", "  forwardAgent: false", "  loadDotSSHPubKeys: false", "  overVsock: false"]) {
-    assert.ok(shared.split("\n").includes(line), line);
-  }
-  // New TCP connections and UDP to the Mac's loopback are dropped by flags,
-  // not conntrack's state, which would drop replies on an SSH connection
-  // that was open before the rules loaded.
-  // user-v2's gateway, host.lima.internal, is what forwards to it.
-  assert.match(shared, /ip daddr 192\.168\.104\.2 tcp flags & \(syn \| ack\) == syn drop/);
-  assert.match(shared, /ip daddr 192\.168\.104\.2 meta l4proto udp drop/);
-  assert.ok(!/192\.168\.5\.2/.test(shared), "Lima's user network isn't in the VM");
-  assert.ok(!/ct state/.test(shared));
-  assert.match(shared, /ssh_deletekeys: false/);
-  // user-v2 (eth0) for the VMs to reach each other, and Apple's shared NAT
-  // (lima0) for the Mac to reach them.
-  assert.match(shared, /^networks:\n- vzNAT: true\n- lima: user-v2$/m);
-  assert.equal(LAN_DEV, "eth0");
-  assert.equal(MAC_DEV, "lima0");
-  assert.match(shared, /PasswordAuthentication no/);
-  assert.match(shared, /will ALL=\(ALL\) ALL\n/);
-  assert.match(shared, /loginctl enable-linger will/);
-  // Lima ignores its own timezone setting in plain mode, so a parameter carries it.
-  assert.ok(!/^timezone:/m.test(shared));
-  assert.match(shared, /^ {2}labTimezone: UTC$/m);
-  assert.match(shared, /timedatectl set-timezone "\$\{PARAM_labTimezone:-UTC\}"/);
-  for (const b of Object.values(BASES)) {
-    const t = fs.readFileSync(lab("lima", b.template), "utf8");
-    assert.match(t, /^- template:_images\/(ubuntu-24\.04|fedora-44)$/m, `${b.template} uses the image alone, without Lima's home-folder mount`);
-    assert.match(t, /^- \.\/lab\.yaml$/m);
-  }
+test("lab.mjs makes cells only through Adytum, open, behind the lab's wall, on its network, and roots only by exec --root", () => {
+  const src = fs.readFileSync(lab("lab.mjs"), "utf8");
+  assert.ok(!/["'`]limactl["'`],\s*\[["'`](create|clone|start|stop|delete|shell|edit)/.test(src), "no limactl lifecycle calls");
+  assert.ok(!/\bssh\b["'`]/.test(src) && !/ssh\.config/.test(src), "no SSH of its own");
+  assert.match(src, /"create", b\.cell, "--image", b\.image, "--wall", WALL, "--network", NETWORK, "--cpus", String\(SIZE\.cpus\), "--memory", String\(SIZE\.memoryMib\), "--disk", String\(SIZE\.diskGib\)/);
+  assert.ok(!/--sealed/.test(src), "the lab's cells reach the internet");
+  assert.ok(!/sudo -S|password/.test(src), "no sudo password");
+  assert.match(src, /\["exec", "--root", cell, "--", "bash", "-c", script\]/);
 });
 
+test("guest.sh's root steps: the build's tools, linger for the lab user, the time zone, a fresh machine id per clone", { skip: !bash && "Bash is required" }, () => {
+  const g = fs.readFileSync(lab("guest.sh"), "utf8");
+  assert.match(g, /^rootsetup\(\) \{$/m);
+  assert.match(g, /loginctl enable-linger "\$LAB_USER"/);
+  assert.match(g, /timedatectl set-timezone "\$ZONE"/);
+  assert.match(g, /truncate -s 0 \/etc\/machine-id/);
+  // systemctl --user under adytum exec, which starts no login session.
+  assert.match(g, /^export XDG_RUNTIME_DIR="\/run\/user\/\$\(id -u\)"$/m);
+  // The code comes as a bundle; on the checked-out branch the files follow.
+  assert.match(g, /fetch -q --update-head-ok "\$BUNDLE" "\+\$SHA:refs\/heads\/\$BRANCH"/);
+});
 test("the made-up repos: atlas-api on every host with one remote, the rest on one host, Linux edge cases", { skip: !bash && "Bash is required" }, () => {
   const paths = (host) => reposFor(host).map((r) => r.path);
   assert.deepEqual(paths("vm1"), ["atlas-api", "atlas-web", "labs", "labs/geofence", "Café Zones", "atlas-kit"]);
@@ -154,15 +144,15 @@ test("a transport check waits on the phase 5 commits it needs, found by their su
   assert.deepEqual(Object.values(LANDS).map((l) => l.commit), [9, 10, 11, 13, "13b"]);
 });
 
-test("the transport checks: the plan's eight, the LAN's three and the own relay's four, each saying what it needs and changes", () => {
+test("the transport checks: the plan's eight, the LAN's two and the own relay's four, each saying what it needs and changes", () => {
   const ids = CHECKS.map((c) => c.id);
-  assert.deepEqual(ids, ["lan-udp", "lan-multicast", "mac-udp", "mdns", "lan-message", ...RELAY_CHECKS, "mailbox", "gap", "skew", "networks", "restore"]);
+  assert.deepEqual(ids, ["lan-udp", "lan-multicast", "mdns", "lan-message", ...RELAY_CHECKS, "mailbox", "gap", "skew", "networks", "restore"]);
   for (const c of CHECKS) {
     for (const n of c.needs) assert.ok(LANDS[n], `${c.id} needs ${n}`);
     assert.ok(c.what && c.changes && typeof c.run === "function", c.id);
     // Every check past the LAN's own needs a network, which is the owner's
     // to make, and names what an agent looks at instead.
-    if (!/^(lan-udp|lan-multicast|mac-udp)$/.test(c.id)) assert.ok(c.owner?.includes(OWNER.join) && c.standIn, c.id);
+    if (!/^(lan-udp|lan-multicast)$/.test(c.id)) assert.ok(c.owner?.includes(OWNER.join) && c.standIn, c.id);
   }
   const by = Object.fromEntries(CHECKS.map((c) => [c.id, c.needs]));
   assert.deepEqual(by.mailbox, ["link/2", "mailboxes"]);
@@ -170,9 +160,8 @@ test("the transport checks: the plan's eight, the LAN's three and the own relay'
   assert.deepEqual(by.networks, ["link/2", "networks"]);
   assert.deepEqual(by.restore, [], "a restore's new incarnation is in this build");
   for (const id of RELAY_CHECKS) assert.deepEqual(by[id], ["link/2", "own relays"], id);
-  // Only the Mac's own datagram may open a macOS window, so it runs only
-  // when named.
-  assert.deepEqual(CHECKS.filter((c) => c.optIn).map((c) => c.id), ["mac-udp"]);
+  // No check opens a macOS window, so none waits to be named.
+  assert.deepEqual(CHECKS.filter((c) => c.optIn).map((c) => c.id), []);
 });
 
 // A made-up lab that answers each check as it should: two VMs in one
@@ -202,7 +191,6 @@ function fakeLab({ subjects = [...BEFORE, ...PLANNED], network = true, relays = 
     lab,
     both: true,
     lanDev: "eth0",
-    macDev: "lima0",
     hostAddr: async () => ["192.168.104.2"],
     sleep: async () => {},
     session: () => `s-${Math.random().toString(16).slice(2)}`,
@@ -320,21 +308,12 @@ test("the checks' firewall rules: UDP to a peer dropped, or a VM cut off its LAN
   assert.throws(() => rules({}), /no rules/);
 });
 
-test("a VM made from an older golden copy gets the template's networks and firewall", () => {
-  const sets = fitSets(fs.readFileSync(lab("lima", "lab.yaml"), "utf8"));
-  assert.equal(sets.length, 2);
-  assert.equal(sets[0], '.networks = [{"vzNAT":true},{"lima":"user-v2"}]');
-  assert.match(sets[1], /^\(\.provision\[\] \| select\(\.path == "\/etc\/xenonet-lab\/nftables\.nft"\)\)\.content = "# The XenoNet lab's firewall[^"]*\\ntable inet xenonet_lab\\n/);
-  assert.match(sets[1], /ip daddr 192\.168\.104\.2 meta l4proto udp drop/);
-  assert.throws(() => fitSets("networks: []\nprovision: []\n"), /no networks or no firewall/);
-});
-
 test("lan-multicast: a datagram that crosses is ok, and one that can't on user-v2 is the owner's to fix, never a failure", async () => {
   const check = CHECKS.find((c) => c.id === "lan-multicast");
   assert.equal((await runCheck(check, { ...fakeLab({}), udp: async () => true })).status, "ok");
   const r = await runCheck(check, { ...fakeLab({}), udp: async () => false });
   assert.equal(r.status, "owner");
-  assert.match(r.detail, /multicast doesn't cross user-v2/);
+  assert.match(r.detail, /multicast doesn't cross Lima's user-v2 switch/);
 });
 
 test("a VM's networks and addresses, as its XenoNet and ip give them", () => {
@@ -361,8 +340,11 @@ test("guest.sh parses, and so does each Node script it runs in a VM", { skip: !b
     const r = spawnSync(process.execPath, ["--check", file], { encoding: "utf8" });
     assert.equal(r.status, 0, r.stderr);
   });
-  // The steps lab.mjs runs are all there.
-  for (const step of ["vm", "facts", "subjects", "lanaddrs", "macaddrs", "hostaddr", "macgateways", "netstate", "standin", "relay", "relayoff", "relayca", "trustca", "ownrelay", "relaymetrics", "udpsend", "udplisten", "answering"]) assert.match(text, new RegExp(`^${step}\\(\\) \\{`, "m"), step);
+  // The steps lab.mjs runs, as it names them, are all there.
+  const src = fs.readFileSync(lab("lab.mjs"), "utf8");
+  const steps = new Set([...src.matchAll(/\b(?:guest|rootStep|later|g|lines)\((?:[^,()]|\([^()]*\))+, "([a-z]+)"/g)].map((m) => m[1]));
+  for (const step of ["vm", "facts", "receive", "have", "rootsetup", "zone", "rootseal", "standin", "udplisten", "startreal"]) assert.ok(steps.has(step), `lab.mjs runs ${step}`);
+  for (const step of steps) assert.match(text, new RegExp(`^${step}\\(\\) \\{`, "m"), step);
   assert.ok(!/authorized_keys\.new|hosts self|relay --port/.test(text), "nothing of the retired SSH hosts");
   assert.ok(!/iroh-relay"? --dev/.test(text), "the lab's relays are real ones, with TLS, never --dev");
 });

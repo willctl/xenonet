@@ -9,7 +9,7 @@
 //! both ends see, and ALPNs offered or not. It authenticates nothing (the
 //! hello names its sender) and runs none of iroh's hooks, which is what
 //! the mesh's own admission is tested against. Real iroh is tested on
-//! loopback (`endpoint`) and in the VM lab.
+//! loopback (`endpoint`) and in the lab.
 //!
 //! On the wire, each connection is a TCP stream that opens with a hello
 //! (`conn`) and carries only its close; each QUIC-like stream is a TCP

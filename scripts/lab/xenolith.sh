@@ -1,6 +1,6 @@
-# Xenolith's steps inside a lab VM, run as the lab user, for the Xenolith checks
-# (xenolith.mjs). lab.mjs sends this over SSH to `bash -s`, with the values a step needs set above
-# this text, as it does guest.sh. Xenolith is built from the checkout lab.mjs pushed XenoNet to
+# Xenolith's steps inside a lab cell, run as the lab user, for the Xenolith checks
+# (xenolith.mjs). lab.mjs sends this through `adytum exec` to `bash -s`, with the values a step
+# needs set above this text, as it does guest.sh. Xenolith is built from the checkout lab.mjs pushed XenoNet to
 # (~/xenonet/xenolith), and 1.10.0, for the rehearsal, from the tag pushed beside it into a
 # worktree of its own (~/xenolith-1x). Each Xenolith here has its own home and folder under
 # ~/.local/share/xenonet-lab, runs as a transient user service, and is never installed: nothing
@@ -8,6 +8,9 @@
 set -euo pipefail
 umask 022
 export PATH="$HOME/.local/bin:$HOME/.local/node/bin:$HOME/.cargo/bin:/usr/local/bin:/usr/bin:/bin"
+# `adytum exec` starts no login session; the user's manager runs by linger.
+export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
 
 LAB="$HOME/.local/share/xenonet-lab"
 NEW="$HOME/xenonet/xenolith/rust/target/debug"

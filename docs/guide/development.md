@@ -11,7 +11,7 @@ npm run dev:install  # macOS: XenoNet Dev.app in ~/Applications, running this ch
 npm test          # unit tests
 npm run test:e2e  # end-to-end tests, on a hidden XenoNet Dev with made-up data
 npm run drive -- launch shot:overview  # drive XenoNet Dev from a terminal (see below)
-npm run lab -- status  # macOS: the VM lab, Linux VMs to try other machines in (see below)
+npm run lab -- status  # macOS: the lab, Linux cells to try other machines in (see below)
 npm run dist      # the installers for this OS, in release/ (dist:win, dist:mac)
 npm run lint:rust   # the layering check, formatting, clippy, docs and the dependency checks
 npm run cargo -- test --workspace  # the Rust tests, golden files included, on the pinned toolchain (build xenolith/rust's xenolith-cli and xenolith-service first for the service's Xenolith test)
@@ -27,7 +27,7 @@ XenoNet is a prototype with one user, so the loop is local and quick. [AGENTS.md
 - Before a push, run the whole suite once: `npm run cargo -- test --workspace`, `npm test`, `npm run lint:rust` when `crates/` or `adapters/` changed, and `npm run test:e2e` when the change reaches the page, the API or tokens.
 - Land work on `main` in small Conventional Commits and push in batches. Open a pull request only for a change Will wants to read first.
 - Don't wait on CI. It catches what can't run here (Windows-only code, paths refused from under an agent); fix what it finds in the next commit.
-- Use [the VM lab](#the-vm-lab) for changes that span machines.
+- Use [the lab](#the-lab) for changes that span machines.
 - There is no backwards compatibility. Old networks, keys, tokens and state files are refused or ignored, and machines are set up again from scratch after a change to them.
 
 ## XenoNet Dev
@@ -62,13 +62,13 @@ For machines with many cores, `npm test -- --test-concurrency=4` keeps the unit 
 
 The page runs under a Content-Security-Policy, set in `crates/xenonet-http/src/static_files.rs` for the service, and in `electron/lib/static.js` for XenoNet Dev's own frontend server and `vite.config.js`. Scripts load only from XenoNet's own server, with nothing inline and no `eval`, and the page connects only to that server. An inline script, an `eval` or a script from elsewhere won't run, so don't add one.
 
-## The VM lab
+## The lab
 
-`npm run lab` builds a lab of Linux VMs on a Mac, with Lima 2.1 or later, to try [a network across machines](network.md) against. Each VM runs Claude Code, the Codex CLI and a headless XenoNet, with made-up repos.
+`npm run lab` builds a lab of Linux machines on a Mac, each an [Adytum](https://github.com/willctl/adytum) Lima cell, with Lima 2.1.2, to try [a network across machines](network.md) against. Each cell runs Claude Code, the Codex CLI and a headless XenoNet, with made-up repos, and the cells share a LAN of their own.
 
-`npm run lab -- check` checks that each VM's XenoNets answer, that the VM is walled off from the Mac, and that only made-up names are in it.
+`npm run lab -- check` checks that each cell's XenoNets answer, that the cell is walled off from the Mac, that only made-up names are in it, and that root comes only from the Mac.
 
-[scripts/lab/README.md](../../scripts/lab/README.md) says how to build and use the lab. Signing in inside the VMs, and joining them into a network, are yours to do.
+[scripts/lab/README.md](../../scripts/lab/README.md) says how to build and use the lab. Signing in inside the cells, and joining them into a network, are yours to do.
 
 ## Developing on another computer
 
@@ -369,7 +369,7 @@ Golden files hold its contract with the outside, and the Rust tests replay them.
 - `dev-install.mjs`
 - `dist.mjs`, `component-build.mjs`
 - `builder-hooks.mjs`, the build hooks
-- `lab/`, the VM lab
+- `lab/`, the lab
 - `demo/`, OpenCode sessions messaging each other through a XenoNet from the checkout, with the tools it gives them (see [OpenCode sessions messaging each other](opencode-messaging.md))
 
 ### `tray/`

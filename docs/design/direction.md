@@ -437,8 +437,8 @@ Work lands on `main` directly, in small Conventional Commits, not as a
 stream of pull requests; a pull request is for a change Will wants to
 read before it lands, and nothing else. Checks run locally and before
 the commit: `cargo test --workspace`, `npm test`, the console tools, and
-the VM lab (`scripts/lab/`) for anything that spans machines, with each
-VM running the build under test. CI runs after the push as a backstop;
+the lab (`scripts/lab/`) for anything that spans machines, with each
+cell running the build under test. CI runs after the push as a backstop;
 no one waits for it, and what it finds is fixed in the next commit.
 Releases are cut at the end of a phase, or when Will wants the installed
 XenoNet on a new build, not per change; between releases the installed

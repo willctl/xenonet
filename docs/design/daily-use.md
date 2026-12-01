@@ -26,7 +26,7 @@ Scenario 1 needs no new code, only both machines on a current release.
 - **Harness.** The engine test harness is shared
   (`crates/xenonet-service/tests/common/engine.rs`), with
   `two_networks()`: `desk` in `home` with `tower` and in `work` with
-  `contractor-vm`, `work` shown only `atlas`. The lab's VMs reach each
+  `contractor-vm`, `work` shown only `atlas`. The lab's cells reach each
   other on Lima's `user-v2` network ([the lab's README](../../scripts/lab/README.md)).
 - **An identity guard that warns.** A project's rule names its git email
   and push account; a mismatch shows in Needs you and the inspector, a

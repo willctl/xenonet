@@ -1142,7 +1142,7 @@ in several.
   a member acting as holder or mailbox as the adversary.
 - The fuzz targets `net_roster`, `net_envelope`, `net_bodies`, `net_svc`
   and `feed_decode`.
-- The VM lab runs the transport across Linux VMs, with three real
+- The lab runs the transport across Linux Adytum cells, with three real
   iroh-relays in one ([scripts/lab/README.md](../../scripts/lab/README.md)).
 
 ## Not built yet
