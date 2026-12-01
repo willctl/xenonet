@@ -28,7 +28,6 @@ hooks = false
 plugins = false
 apps = false
 shell_snapshot = false
-code_mode_host = false
 skill_mcp_dependency_install = false
 multi_agent = false
 image_generation = false
