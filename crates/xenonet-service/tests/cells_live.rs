@@ -740,7 +740,9 @@ mod codex_live {
     /// probe from outside the command sandbox that runs while Codex does.
     struct Audit {
         report: Mutex<Vec<String>>,
-        key: String,
+        /// What the whole cell disk is searched for, one on each line: the key or the session's tokens, and the new tokens
+        /// of whatever root reads back (added as they pass), which no file outside the tmpfs may hold either.
+        key: Mutex<String>,
     }
 
     struct AuditDrivers {
@@ -811,7 +813,20 @@ mod codex_live {
                     audit.report.lock().unwrap().push(format!("from outside the command sandbox, as the cell's user: {}", seen.into_iter().collect::<Vec<_>>().join("; ")));
                 });
             }
-            self.inner.exec(name, argv, opts).await
+            let out = self.inner.exec(name, argv, opts).await;
+            // What root reads back of the session: its new tokens join what the disk is searched for.
+            if argv.first().is_some_and(|a| a == "find") && argv.iter().any(|a| a.ends_with("/auth.json")) && argv.iter().any(|a| a == "cat") {
+                if let Ok(o) = &out {
+                    let mut key = self.audit.key.lock().unwrap();
+                    for token in xenonet_codex::signin::tokens_of(&o.stdout_lossy()) {
+                        if !key.lines().any(|l| l == token) {
+                            key.push('\n');
+                            key.push_str(&token);
+                        }
+                    }
+                }
+            }
+            out
         }
         async fn stream(&self, name: &adytum::CellName, argv: &[String], opts: adytum::ExecOpts) -> adytum::Result<adytum::exec::Duplex> {
             self.inner.stream(name, argv, opts).await
@@ -837,9 +852,8 @@ mod codex_live {
                     )
                     .await;
                 self.audit.report.lock().unwrap().extend(first.lines().map(str::to_owned));
-                let hits = self
-                    .as_root(name, "grep -rlsaF -f - --exclude-dir=proc --exclude-dir=sys --exclude-dir=dev / 2>/dev/null | head -20", Some(self.audit.key.clone().into_bytes()))
-                    .await;
+                let key = self.audit.key.lock().unwrap().clone();
+                let hits = self.as_root(name, "grep -rlsaF -f - --exclude-dir=proc --exclude-dir=sys --exclude-dir=dev / 2>/dev/null | head -20", Some(key.into_bytes())).await;
                 let hits: Vec<&str> = hits.lines().collect();
                 self.audit
                     .report
@@ -1018,7 +1032,7 @@ touch README.md
             hits: Mutex::default(),
             home_after: Mutex::default(),
         });
-        let audit = Arc::new(Audit { report: Mutex::default(), key: key.clone() });
+        let audit = Arc::new(Audit { report: Mutex::default(), key: Mutex::new(key.clone()) });
         let drivers = AuditDrivers { inner: SpyDrivers { inner: adytum::SystemDrivers::new(lima_home), spy: spy.clone() }, audit: audit.clone() };
         let image = adytum::lima::image(adytum::lima::DEFAULT_IMAGE).expect("the default image is pinned");
         let runner = CellRunner::with_drivers(Arc::new(drivers), adytum::Kind::Lima(adytum::LimaOptions::new(image)), home.0.clone(), CellRunner::apps())
