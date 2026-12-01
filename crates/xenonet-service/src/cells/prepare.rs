@@ -846,9 +846,15 @@ mod tests {
         assert!(wrap.root && wrap.argv.join(" ").contains("0755") && String::from_utf8_lossy(&wrap.stdin) == wrapper::codex_text(wrapper::CODEX_PATH), "{wrap:?}");
         // The code-mode host, which a code-mode-only model runs every command through: the same way, beside Codex.
         let host_dl = at("codex-code-mode-host-aarch64-unknown-linux-musl.tar.gz");
-        let host_sum = all.iter().position(|e| String::from_utf8_lossy(&e.stdin).starts_with(&format!("{}  ", super::super::codex::PIN.host_aarch64_sha256))).expect("the host's digest is checked");
+        let host_sum = all
+            .iter()
+            .position(|e| String::from_utf8_lossy(&e.stdin).starts_with(&format!("{}  ", super::super::codex::PIN.host_aarch64_sha256)))
+            .expect("the host's digest is checked");
         let host_install = at(&format!("/var/tmp/xn-codex-dl/codex-code-mode-host-aarch64-unknown-linux-musl {}", wrapper::CODEX_HOST_PATH));
-        assert!(host_dl < host_sum && host_sum < host_install && all[host_install].root && all[host_install].argv.join(" ").contains("install -m 0711 -o root -g root"), "host: download, check, install as root 0711");
+        assert!(
+            host_dl < host_sum && host_sum < host_install && all[host_install].root && all[host_install].argv.join(" ").contains("install -m 0711 -o root -g root"),
+            "host: download, check, install as root 0711"
+        );
         // Every step is an argument list; a shell is only the installer the vendor tells people to run.
         let shells: Vec<String> = all.iter().filter(|e| e.argv.first().is_some_and(|a| a == "sh" || a == "bash")).map(|e| e.argv.join(" ")).collect();
         assert!(shells.iter().all(|l| l.contains("claude.ai/install.sh") || l.contains("/proc/")), "{shells:?}");

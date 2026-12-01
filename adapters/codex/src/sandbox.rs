@@ -213,9 +213,7 @@ mod tests {
         for dir in [&r["sqlite_home"], &r["log_dir"]] {
             assert!(dir.as_str().is_some_and(|d| d.starts_with("/home/cell/xn-codex/.codex/")), "under the folder the commands can't read, which is a tmpfs: {dir}");
         }
-        for off in
-            ["skill_mcp_dependency_install", "multi_agent", "image_generation", "browser_use", "computer_use", "hooks", "plugins", "apps", "shell_snapshot"]
-        {
+        for off in ["skill_mcp_dependency_install", "multi_agent", "image_generation", "browser_use", "computer_use", "hooks", "plugins", "apps", "shell_snapshot"] {
             assert_eq!(s["features"][off], false, "{off}");
         }
         // Off, a code-mode-only model can run no command at all.
