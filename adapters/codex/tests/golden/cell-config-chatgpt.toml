@@ -4,18 +4,6 @@ forced_login_method = "chatgpt"
 default_permissions = "xn-cell"
 web_search = "disabled"
 
-[permissions]
-
-[permissions.xn-cell]
-extends = ":workspace"
-
-[permissions.xn-cell.filesystem]
-"/home/cell/xn-codex" = "deny"
-"/etc/xenonet-cell" = "deny"
-
-[permissions.xn-cell.network]
-enabled = false
-
 [shell_environment_policy]
 inherit = "none"
 ignore_default_excludes = false
@@ -34,3 +22,9 @@ hooks = false
 plugins = false
 apps = false
 shell_snapshot = false
+code_mode_host = false
+skill_mcp_dependency_install = false
+multi_agent = false
+image_generation = false
+browser_use = false
+computer_use = false
