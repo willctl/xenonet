@@ -135,7 +135,7 @@ pub fn start(w: &Runtime, by: &Value, cwd: &str, prompt: &str, app: &str, answer
                 // One user of a sign-in at a time, across every XenoNet of the person: two refreshing one token
                 // would sign it out. The lock is taken first and the session read again under it, so a sign-in
                 // that ended while this waited is the one the run is handed.
-                let held = SessionLock::take_at(&w.starts.codex_lock_path()).ok_or(chatgpt::BUSY)?;
+                let held = SessionLock::take_at(&w.starts.codex_lock_path()?).ok_or(chatgpt::BUSY)?;
                 match crate::compose::runtime::starts::codex_run_sign_in(w)? {
                     Some(Kept::Session(k)) => (RunSecret::holding(k.json.clone(), xenonet_codex::signin::tokens_of(&k.json)), Some(k), Some(held)),
                     _ => return Err(no_sign_in()),

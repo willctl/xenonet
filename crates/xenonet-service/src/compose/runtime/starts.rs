@@ -217,8 +217,11 @@ impl StartSide {
     }
 
     /// Where the ChatGPT sign-in's lock is.
-    pub(crate) fn codex_lock_path(&self) -> std::path::PathBuf {
-        self.codex_lock_path.locked().clone().unwrap_or_else(crate::compose::runtime::chatgpt::SessionLock::default_path)
+    pub(crate) fn codex_lock_path(&self) -> Result<std::path::PathBuf, String> {
+        match self.codex_lock_path.locked().clone() {
+            Some(path) => Ok(path),
+            None => crate::compose::runtime::chatgpt::SessionLock::default_path(),
+        }
     }
 
     /// Puts the ChatGPT sign-in's lock elsewhere, so a test's isn't the person's.
@@ -930,7 +933,11 @@ pub fn codex_run_sign_in(w: &Runtime) -> Result<Option<crate::compose::runtime::
         });
     }
     match starts::sign_in_target("codex") {
-        Some(target) => crate::compose::runtime::chatgpt::read(&secrets(w), target),
+        // A read that finds it damaged may be a write in the middle: it waits for the lock a moment and reads again.
+        Some(target) => match w.starts.codex_lock_path() {
+            Ok(lock) => crate::compose::runtime::chatgpt::read_settled(&secrets(w), target, &lock, Duration::from_secs(3)),
+            Err(_) => crate::compose::runtime::chatgpt::read(&secrets(w), target),
+        },
         None => Ok(None),
     }
 }
