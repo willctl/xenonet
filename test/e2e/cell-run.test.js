@@ -156,7 +156,7 @@ test("the Diff view reads the change from the service; Apply and Discard are you
   assert.deepEqual(logs.entries.filter((e) => e.source === "page"), []);
 });
 
-test("Start a session offers a cell for Claude Code on this machine, and not on another or for another app", { timeout: limit(60000) }, async () => {
+test("Start a session offers a cell for Claude Code and Codex on this machine, with each one's own words, and not on another machine or for another app", { timeout: limit(60000) }, async () => {
   const done = await s.simulate("net-founder", {});
   assert.equal(done.ok, true, JSON.stringify(done));
   const network = () => s.driver("network", "read");
@@ -167,7 +167,27 @@ test("Start a session offers a cell for Claude Code on this machine, and not on 
   ({ network: n } = await s.driver("network", "start", { host: here, prompt: "Tidy the billing tests" }));
   assert.ok(await until(async () => (await network()).session?.armed), "armed");
   assert.ok((await network()).session.at.confine.cell, "a cell is offered here, for Claude Code");
-  ({ network: n } = await s.driver("network", "start", { host: "laptop", prompt: "Tidy the billing tests" }));
+  assert.match((await network()).session.cellNote, /Claude Code's own sandbox inside it/);
+  assert.doesNotMatch((await network()).session.cellNote, /OpenAI/);
+  // Codex's words say what is different: no network for its commands, a readable cell, ChatGPT's usage limits in place of API cost (or a key that bills).
+  ({ network: n } = await s.driver("network", "start", { host: here, app: "codex", prompt: "Tidy the billing tests" }));
+  await until(async () => (await network()).session?.app === "codex");
+  assert.ok((await network()).session.at.confine.cell, "a cell is offered for Codex too");
+  const note = (await network()).session.cellNote;
+  assert.match(note, /Codex's own sandbox inside it/);
+  assert.match(note, /no network/);
+  assert.match(note, /read the whole VM/);
+  assert.match(note, /ChatGPT subscription/);
+  assert.match(note, /usage limits/);
+  assert.match(note, /your own Codex shares/);
+  assert.match(note, /OpenAI API key/);
+  assert.match(note, /bills/);
+  assert.match(note, /xenonet runs sign-in --app codex/);
+  // Not for an app with no way in a cell.
+  ({ network: n } = await s.driver("network", "start", { host: here, app: "grok", prompt: "Tidy the billing tests" }));
+  await until(async () => (await network()).session?.app === "grok");
+  assert.equal((await network()).session.at.confine.cell, undefined, "not for an app with no way in a cell");
+  ({ network: n } = await s.driver("network", "start", { host: "laptop", app: "claude", prompt: "Tidy the billing tests" }));
   await until(async () => (await network()).session?.host === "laptop");
   assert.equal((await network()).session.at.confine.cell, undefined, "not on another machine");
   await s.driver("network", "close");

@@ -144,6 +144,15 @@ pub struct StartSide {
     /// The sign-in the runs are given, unless the credential store has one:
     /// only a test gives it (`set_sign_in`).
     sign_in: Mutex<Option<String>>,
+    /// The same for Codex's runs in a cell: the API key a test gives
+    /// (`set_codex_key`), in place of the credential store's.
+    codex_key: Mutex<Option<String>>,
+    /// Where the one lock a Codex ChatGPT sign-in has is: a run with it, a
+    /// sign-in and a sign-out each hold it while they work, since two users of
+    /// one refresh token sign it out. Only a test gives another.
+    codex_lock_path: Mutex<Option<std::path::PathBuf>>,
+    /// The device sign-in in progress or last finished.
+    pub(crate) device: Mutex<Option<Arc<crate::compose::runtime::chatgpt::DeviceFlow>>>,
     /// The runner of starts in a cell: made from Adytum's folder when the
     /// first one is asked for, unless a test gave another.
     cells: Mutex<Option<Arc<crate::cells::CellRunner>>>,
@@ -200,6 +209,34 @@ impl StartSide {
         *self.sign_in.locked() = Some(token.to_string());
     }
 
+    /// Gives Codex's runs in a cell this API key, in place of the credential
+    /// store's, which a test mustn't touch. An empty one means none.
+    #[doc(hidden)]
+    pub fn set_codex_key(&self, key: &str) {
+        *self.codex_key.locked() = Some(key.to_string());
+    }
+
+    /// Where the ChatGPT sign-in's lock is.
+    pub(crate) fn codex_lock_path(&self) -> Result<std::path::PathBuf, String> {
+        match self.codex_lock_path.locked().clone() {
+            Some(path) => Ok(path),
+            None => crate::compose::runtime::chatgpt::SessionLock::default_path(),
+        }
+    }
+
+    /// Puts the ChatGPT sign-in's lock elsewhere, so a test's isn't the person's.
+    #[doc(hidden)]
+    pub fn set_codex_lock_path(&self, path: std::path::PathBuf) {
+        *self.codex_lock_path.locked() = Some(path);
+    }
+
+    /// Gives Codex's runs in a cell this ChatGPT session (one line of JSON), in
+    /// place of the credential store's.
+    #[doc(hidden)]
+    pub fn set_codex_session(&self, json: &str) {
+        *self.codex_key.locked() = Some(json.to_string());
+    }
+
     /// Gives starts in a cell this runner, in place of one on Adytum's
     /// folder and Lima, which a test mustn't touch.
     #[doc(hidden)]
@@ -214,6 +251,14 @@ impl StartSide {
 
     fn sign_in_override(&self) -> Option<String> {
         self.sign_in.locked().clone()
+    }
+
+    pub(crate) fn codex_key_overridden(&self) -> bool {
+        self.codex_key.locked().is_some()
+    }
+
+    fn codex_key_override(&self) -> Option<String> {
+        self.codex_key.locked().clone()
     }
 
     /// Holds what names a run to the store until the guard is dropped, so a
@@ -856,7 +901,7 @@ fn over_acp(
 
 // ---------- signing in for unattended runs ----------
 
-fn secrets(w: &Runtime) -> crate::compose::runtime::wakes::Secrets {
+pub(crate) fn secrets(w: &Runtime) -> crate::compose::runtime::wakes::Secrets {
     crate::compose::runtime::wakes::Secrets::new(w.setup.demo)
 }
 
@@ -870,6 +915,31 @@ pub fn run_token(w: &Runtime) -> Option<String> {
         return Some(t).filter(|t| !t.is_empty());
     }
     secrets(w).get(starts::SIGN_IN_TARGET).ok().flatten().filter(|t| !t.is_empty())
+}
+
+/// What XenoNet's Codex runs in a cell sign in with, from your credential
+/// store: an OpenAI API key or a ChatGPT session, for the wrapper and the
+/// run's own files alone, never logged, shown or put in an environment
+/// XenoNet makes. None when nothing is kept; an error in words when what is
+/// kept is damaged.
+pub fn codex_run_sign_in(w: &Runtime) -> Result<Option<crate::compose::runtime::chatgpt::Kept>, String> {
+    use crate::compose::runtime::chatgpt::{manifest_of_json, Kept, KeptSession};
+    // A test's key or session, or its empty one, which means none.
+    if let Some(k) = w.starts.codex_key_override() {
+        return Ok(match k {
+            k if k.is_empty() => None,
+            k if k.starts_with('{') => Some(Kept::Session(KeptSession { manifest: manifest_of_json(&k), json: k })),
+            k => Some(Kept::Key(k)),
+        });
+    }
+    match starts::sign_in_target("codex") {
+        // A read that finds it damaged may be a write in the middle: it waits for the lock a moment and reads again.
+        Some(target) => match w.starts.codex_lock_path() {
+            Ok(lock) => crate::compose::runtime::chatgpt::read_settled(&secrets(w), target, &lock, Duration::from_secs(3)),
+            Err(_) => crate::compose::runtime::chatgpt::read(&secrets(w), target),
+        },
+        None => Ok(None),
+    }
 }
 
 /// XenoNet's sign-in for a run, when you gave it one. On unix, for an app
@@ -937,27 +1007,69 @@ pub fn sandbox_domains_for(w: &Runtime, action: &str, domains: &[String]) -> Res
 }
 
 /// `xenonet runs sign-in` and its kin: `status` (whether a token is kept,
-/// and where), `sign-in` with the token you pasted, `forget`. The answer
-/// never carries the token.
-pub fn sign_in(w: &Runtime, action: &str, pasted: &str) -> Result<Value, (u16, String)> {
-    let s = secrets(w);
+/// and where), `sign-in` with the token you pasted, `forget`, for the runs of
+/// `app` (`claude`, whose runs sign in with Claude Code's token, or `codex`,
+/// whose runs in a cell sign in with an OpenAI API key). The answer never
+/// carries the token or the key.
+pub fn sign_in(w: &Runtime, app: &str, action: &str, pasted: &str) -> Result<Value, (u16, String)> {
+    if app == "codex" {
+        return crate::compose::runtime::chatgpt::codex_sign_in(w, action, pasted);
+    }
+    sign_in_with(w, app, action, pasted)
+}
+
+/// `sign_in` for the key or token alone, on the credential store.
+pub(crate) fn sign_in_with(w: &Runtime, app: &str, action: &str, pasted: &str) -> Result<Value, (u16, String)> {
+    sign_in_on(&secrets(w), app, action, pasted, &|said| w.log("info", "runs.sign-in", said))
+}
+
+/// `sign_in` on a given store, saying what it did through `log`.
+pub(crate) fn sign_in_on(s: &crate::compose::runtime::wakes::Secrets, app: &str, action: &str, pasted: &str, log: &dyn Fn(&str)) -> Result<Value, (u16, String)> {
     let kind = s.kind();
+    let target = starts::sign_in_target(app).ok_or_else(|| (400, format!("{app} has no sign-in of XenoNet's to keep: its apps are claude and codex")))?;
+    let codex = app == "codex";
     match action {
         "sign-in" => {
-            let token = starts::sign_in_token(pasted).map_err(|why| (400, why))?;
-            let comment = "Claude Code's token for the sessions XenoNet runs, from claude setup-token";
-            s.set(starts::SIGN_IN_TARGET, &token, comment).map_err(|t| (500, format!("your credential store didn't keep it: {t}")))?;
-            w.log("info", "runs.sign-in", &format!("a Claude Code token for XenoNet's runs is kept in {kind}"));
+            let (secret, comment, said) = if codex {
+                (starts::codex_key(pasted), "An OpenAI API key for the Codex runs XenoNet makes in a cell", "an OpenAI API key for XenoNet's Codex runs is kept in")
+            } else {
+                (starts::sign_in_token(pasted), "Claude Code's token for the sessions XenoNet runs, from claude setup-token", "a Claude Code token for XenoNet's runs is kept in")
+            };
+            let secret = secret.map_err(|why| (400, why))?;
+            // A key replaces a ChatGPT sign-in whole, pieces and all.
+            if codex {
+                let _ = crate::compose::runtime::chatgpt::forget(s, target);
+            }
+            s.set(target, &secret, comment).map_err(|t| (500, format!("your credential store didn't keep it: {t}")))?;
+            log(&format!("{said} {kind}"));
         }
         "forget" => {
-            let _ = s.remove(starts::SIGN_IN_TARGET);
-            w.log("info", "runs.sign-in", "XenoNet forgot its runs' Claude Code token");
+            if codex {
+                let _ = crate::compose::runtime::chatgpt::forget(s, target);
+            } else {
+                let _ = s.remove(target);
+            }
+            log(if codex { "XenoNet forgot its Codex runs' sign-in" } else { "XenoNet forgot its runs' Claude Code token" });
         }
         "status" => {}
         other => return Err((400, format!("{other} isn't something xenonet runs does: status, sign-in or forget"))),
     }
-    let kept = s.has(starts::SIGN_IN_TARGET).is_ok_and(|v| v);
-    Ok(json!({ "signedIn": kept, "store": kind }))
+    let kept = s.has(target).is_ok_and(|v| v);
+    let mut out = json!({ "app": app, "signedIn": kept, "store": kind });
+    if codex && kept {
+        match crate::compose::runtime::chatgpt::describe(s, target) {
+            Ok(d) => out["kind"] = d["kind"].clone(),
+            Err(why) => out["problem"] = json!(why),
+        }
+        if let Ok(d) = crate::compose::runtime::chatgpt::describe(s, target) {
+            for k in ["plan", "lastRefresh"] {
+                if !d[k].is_null() {
+                    out[k] = d[k].clone();
+                }
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// The folder a session was started in under the person's delegation, if
@@ -1647,6 +1759,36 @@ mod tests {
     }
 
     #[test]
+    fn codexs_status_says_which_kind_is_kept_and_a_key_or_a_forget_takes_a_sessions_pieces_with_it() {
+        use crate::compose::runtime::chatgpt;
+        xenonet_platforms::install();
+        let s = crate::compose::runtime::wakes::Secrets::Memory(std::sync::Mutex::new(xenonet_actors::secret_store::MemorySecrets::default()));
+        let log = |_: &str| {};
+        let target = starts::sign_in_target("codex").expect("target");
+        let file = crate::cells::testing::session("one");
+        chatgpt::write_session(&s, target, &file, "x").expect("kept");
+        let v = super::sign_in_on(&s, "codex", "status", "", &log).expect("status");
+        assert_eq!((v["signedIn"].clone(), v["kind"].clone(), v["plan"].clone()), (json!(true), json!("chatgpt"), json!("plus")));
+        assert!(v["lastRefresh"].as_u64().is_some() && !v.to_string().contains("made-up-refresh") && !v.to_string().contains("eyJ"), "{v}");
+        // A key replaces it whole: no piece is left under the numbered targets.
+        super::sign_in_on(&s, "codex", "sign-in", "sk-made-up-codex-key-0123456789", &log).expect("a key");
+        assert_eq!(super::sign_in_on(&s, "codex", "status", "", &log).expect("status")["kind"], json!("api-key"));
+        assert_eq!(s.memory_targets().into_iter().filter(|t| t.starts_with(target)).collect::<Vec<_>>(), [target.to_owned()], "no piece is left under the key");
+        // Forgetting a session takes the pieces too, and Claude Code's token is untouched.
+        chatgpt::write_session(&s, target, &file, "x").expect("kept");
+        s.set(starts::SIGN_IN_TARGET, "sk-ant-made-up-token-0123456789", "t").expect("claude");
+        super::sign_in_on(&s, "codex", "forget", "", &log).expect("forgotten");
+        assert!(s.memory_targets().into_iter().all(|t| !t.starts_with(target)), "nothing of it is left: {:?}", s.memory_targets());
+        assert!(s.get(starts::SIGN_IN_TARGET).expect("get").is_some());
+        // A damaged session says so, in words, without a token.
+        chatgpt::write_session(&s, target, &file, "x").expect("kept");
+        let piece = s.memory_targets().into_iter().find(|t| t.starts_with(target) && t.ends_with(" 1")).expect("a piece");
+        s.remove(&piece).expect("remove");
+        let v = super::sign_in_on(&s, "codex", "status", "", &log).expect("status");
+        assert!(v["problem"].as_str().is_some_and(|p| p.contains("damaged")), "{v}");
+    }
+
+    #[test]
     fn a_run_never_keeps_a_sign_in_it_inherited_from_the_service() {
         let ways = xenonet_adapter::delivery::SignIn { variable: "CLAUDE_CODE_OAUTH_TOKEN", fd_variable: Some("CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR"), signed_out: |_| false };
         let inherited = || {
@@ -1672,6 +1814,44 @@ mod tests {
             assert_eq!(handed, None);
             assert!(env.iter().any(|(k, v)| k == "CLAUDE_CODE_OAUTH_TOKEN" && v == "held-token-atlas"), "{env:?}");
         }
+    }
+
+    #[test]
+    fn each_apps_sign_in_is_kept_forgotten_and_answered_on_its_own_target_and_never_shows_the_secret() {
+        use crate::compose::runtime::wakes::Secrets;
+        xenonet_platforms::install();
+        let codex_target = starts::sign_in_target("codex").expect("Codex's target");
+        assert!(xenonet_actors::secret_store::is_target(codex_target), "{codex_target}");
+        let s = Secrets::new(true);
+        let (token, key) = (format!("sk-ant-oat01-{}", "a".repeat(80)), format!("sk-proj-{}", "k".repeat(60)));
+        let said = std::cell::RefCell::new(Vec::new());
+        let log = |m: &str| said.borrow_mut().push(m.to_owned());
+        // Claude Code's, as it was.
+        let v = super::sign_in_on(&s, "claude", "sign-in", &token, &log).expect("kept");
+        assert_eq!((v["signedIn"].clone(), v["app"].clone()), (json!(true), json!("claude")));
+        // Codex's goes to its own target and leaves Claude Code's alone.
+        assert_eq!(super::sign_in_on(&s, "codex", "status", "", &log).expect("status")["signedIn"], json!(false), "Claude Code's token is not Codex's key");
+        let v = super::sign_in_on(&s, "codex", "sign-in", &key, &log).expect("kept");
+        assert_eq!((v["signedIn"].clone(), v["app"].clone()), (json!(true), json!("codex")));
+        assert!(!v.to_string().contains(&key) && !said.borrow().join(" ").contains(&key), "the answer and the log never carry the key");
+        assert_eq!((s.get(starts::SIGN_IN_TARGET).ok().flatten(), s.get(codex_target).ok().flatten()), (Some(token.clone()), Some(key.clone())));
+        // Forgetting one leaves the other.
+        let v = super::sign_in_on(&s, "codex", "forget", "", &log).expect("forgotten");
+        assert_eq!(v["signedIn"], json!(false));
+        assert_eq!(s.get(starts::SIGN_IN_TARGET).ok().flatten(), Some(token.clone()), "Claude Code's stays");
+        super::sign_in_on(&s, "codex", "sign-in", &key, &log).expect("kept");
+        super::sign_in_on(&s, "claude", "forget", "", &log).expect("forgotten");
+        assert_eq!((s.has(starts::SIGN_IN_TARGET).ok(), s.has(codex_target).ok()), (Some(false), Some(true)), "Codex's stays");
+        // What is not a key, a Claude Code token for Codex, another app, and another action are refused, and nothing is kept.
+        for (app, pasted) in [("codex", "not a key"), ("codex", token.as_str()), ("claude", key.as_str())] {
+            let before = (s.get(starts::SIGN_IN_TARGET).ok().flatten(), s.get(codex_target).ok().flatten());
+            let (status, why) = super::sign_in_on(&s, app, "sign-in", pasted, &log).expect_err("refused");
+            assert_eq!(status, 400, "{app}: {why}");
+            assert!(!why.contains(pasted) || pasted == "not a key", "{why}");
+            assert_eq!(before, (s.get(starts::SIGN_IN_TARGET).ok().flatten(), s.get(codex_target).ok().flatten()));
+        }
+        assert_eq!(super::sign_in_on(&s, "grok", "status", "", &log).expect_err("no such app").0, 400);
+        assert_eq!(super::sign_in_on(&s, "codex", "show", "", &log).expect_err("no such action").0, 400);
     }
 
     #[test]

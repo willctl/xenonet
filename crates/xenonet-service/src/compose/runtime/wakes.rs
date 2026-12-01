@@ -52,6 +52,47 @@ impl Secrets {
         Secrets::System(SecretStore::new(crate::compose::runtime::platform(), tool))
     }
 
+    /// Makes the demo's memory refuse writes and deletes of targets holding `word`, for a test.
+    #[cfg(test)]
+    pub(crate) fn refuse(&self, word: &str) {
+        if let Secrets::Memory(m) = self {
+            m.locked().refuse(word);
+        }
+    }
+
+    /// Lets the next `more` writes through and refuses the rest, for a test of a store that fails partway.
+    #[cfg(test)]
+    pub(crate) fn refuse_after_writes(&self, more: usize) {
+        if let Secrets::Memory(m) = self {
+            m.locked().refuse_after_writes(more);
+        }
+    }
+
+    /// How many writes the demo's memory has taken.
+    #[cfg(test)]
+    pub(crate) fn writes(&self) -> usize {
+        match self {
+            Secrets::Memory(m) => m.locked().writes(),
+            Secrets::System(_) => 0,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn accept_all(&self) {
+        if let Secrets::Memory(m) = self {
+            m.locked().accept_all();
+        }
+    }
+
+    /// Every target the demo's memory holds, for a test that looks for what is left over.
+    #[cfg(test)]
+    pub(crate) fn memory_targets(&self) -> Vec<String> {
+        match self {
+            Secrets::Memory(m) => m.locked().targets(),
+            Secrets::System(_) => Vec::new(),
+        }
+    }
+
     pub(crate) fn kind(&self) -> &'static str {
         match self {
             Secrets::System(s) => s.kind(),
@@ -89,7 +130,13 @@ impl Secrets {
 
     pub(crate) fn remove(&self, target: &str) -> Result<bool, String> {
         match self {
-            Secrets::Memory(m) => Ok(m.locked().remove(target)),
+            Secrets::Memory(m) => {
+                let mut m = m.locked();
+                if m.is_refused(target) {
+                    return Err("the store refused it".into());
+                }
+                Ok(m.remove(target))
+            }
             Secrets::System(s) => s.remove(&mut Runner, target),
         }
     }

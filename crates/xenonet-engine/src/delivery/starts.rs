@@ -505,6 +505,14 @@ pub fn signed_out(app: &str, log: &str) -> bool {
     apps::of(app).and_then(|w| w.sign_in).is_some_and(|s| (s.signed_out)(log))
 }
 
+/// Whether a run in a cell's output says the key or token it was given was
+/// missing or refused, as the app's adapter reads it for a cell: the one
+/// place a cell run's sign-in is judged, apart from the vendor runs' own
+/// (`signed_out`), which an app without a runs token of its own never has.
+pub fn cell_signed_out(app: &str, log: &str) -> bool {
+    apps::of(app).and_then(|w| w.sandbox).and_then(|s| s.cell).is_some_and(|c| (c.signed_out)(log))
+}
+
 /// The session a run's output names, as the app's adapter reads it:
 /// Claude Code's session_id (its first stream-json event, or its result),
 /// Codex's thread_id (thread.started).
@@ -575,6 +583,31 @@ pub use xenonet_model::starts::{answer_words, ENV_WARNING};
 /// to them alone as CLAUDE_CODE_OAUTH_TOKEN. The store takes names without
 /// quotes or backslashes (`secret_store::TARGET`).
 pub const SIGN_IN_TARGET: &str = "XenoNet/Claude Code runs";
+
+/// The credential store's target for the runs of `app` in a cell, as the
+/// app's adapter says it (Claude Code's is `SIGN_IN_TARGET`; Codex's holds the
+/// OpenAI API key its runs sign in with, `xenonet runs sign-in --app codex`),
+/// for the apps whose runs XenoNet signs in itself.
+pub fn sign_in_target(app: &str) -> Option<&'static str> {
+    apps::of(app).and_then(|w| w.sandbox).and_then(|s| s.cell).map(|c| c.sign_in_target)
+}
+
+/// An API key as you pasted it, trimmed, or why it isn't one: `sk-` and
+/// then no spaces, 20 to 400 characters. A Claude Code token also starts
+/// `sk-`, and is told apart so it isn't kept as a Codex key.
+pub fn codex_key(pasted: &str) -> Result<String, String> {
+    let t = pasted.trim();
+    if t.is_empty() {
+        return Err("paste the OpenAI API key made at platform.openai.com".into());
+    }
+    if t.starts_with("sk-ant-") {
+        return Err("that is a Claude Code token, not an OpenAI API key: paste the key made at platform.openai.com".into());
+    }
+    if !t.starts_with("sk-") || t.len() < 20 || t.len() > 400 || t.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err("that isn't an OpenAI API key: it is made at platform.openai.com, starts sk- and is one line".into());
+    }
+    Ok(t.to_string())
+}
 
 /// A token as you pasted it, trimmed, or why it isn't one: what `claude
 /// setup-token` prints, one line with no spaces.
@@ -928,6 +961,32 @@ mod tests {
         assert!(signed_out("claude", "Not logged in · Please run /login"));
         assert!(!signed_out("claude", "{\"type\":\"result\",\"subtype\":\"success\"}"));
         assert!(!signed_out("codex", "Not logged in"), "only an app whose runs XenoNet signs in");
+    }
+
+    #[test]
+    fn a_codex_key_is_sk_and_one_line_and_never_a_claude_token_and_each_app_has_its_own_target() {
+        let key = "sk-proj-made-up-0123456789abcdefABCDEF";
+        assert_eq!(codex_key(&format!("  {key}\n")), Ok(key.to_string()));
+        for bad in ["", "   ", "sk-short", "pk-0123456789abcdefghijklmnop", "sk-0123456789 abcdefghijklmnop", &format!("sk-{}", "a".repeat(401)), "sk-0123456789abcdefghij\u{7}k"] {
+            assert!(codex_key(bad).is_err(), "{bad:?}");
+        }
+        assert!(codex_key("sk-ant-oat01-0123456789abcdefghij").unwrap_err().contains("Claude Code token"));
+        xenonet_platforms::install();
+        assert_eq!(sign_in_target("claude"), Some(SIGN_IN_TARGET), "the adapter's target is the one the vendor runs use");
+        let codex = sign_in_target("codex").expect("a target");
+        assert!(codex != SIGN_IN_TARGET && codex.contains("Codex"), "{codex}");
+        assert_eq!(sign_in_target("grok"), None);
+    }
+
+    #[test]
+    fn a_run_in_a_cell_says_its_key_was_refused_by_each_apps_own_reading_and_a_vendor_run_of_codex_is_never_signed_out() {
+        xenonet_platforms::install();
+        let refused = "{\"type\":\"error\",\"message\":\"unexpected status 401 Unauthorized: Incorrect API key provided\"}";
+        assert!(cell_signed_out("codex", refused));
+        assert!(!cell_signed_out("codex", "{\"type\":\"turn.completed\"}"));
+        assert!(!signed_out("codex", refused), "XenoNet signs in no vendor run of Codex, so none is told it is signed out");
+        assert!(cell_signed_out("claude", "Not logged in · Please run /login"));
+        assert!(!cell_signed_out("opencode", refused), "an app with no way in a cell");
     }
 
     #[test]

@@ -182,7 +182,7 @@ fn result_files(result: &Path) -> Result<Vec<(String, PathBuf, bool)>, String> {
 fn changes_of(run: &RunFiles) -> Result<Vec<Change>, String> {
     let files = result_files(&run.result)?;
     let hashes: std::collections::BTreeMap<String, super::claude::Entry> =
-        super::claude::files_of(&run.result).map_err(|e| format!("the result couldn't be read: {e}"))?.into_iter().map(|e| (e.path.clone(), e)).collect();
+        super::shared::files_of(&run.result).map_err(|e| format!("the result couldn't be read: {e}"))?.into_iter().map(|e| (e.path.clone(), e)).collect();
     let was: std::collections::BTreeMap<&str, &super::claude::Entry> = run.manifest.files.iter().map(|e| (e.path.as_str(), e)).collect();
     let mut out = Vec::new();
     for (rel, abs, exec) in files {
@@ -255,7 +255,7 @@ fn protected_in(project: &Path) -> Vec<nofollow::Ident> {
 
 /// Folders (at any depth, in any letter case) that hold config: what runs
 /// on the person's machine, or what an agent is told to do.
-const CONFIG_FOLDERS: &[&str] = &[".git", ".claude", ".codex", ".grok", ".husky", ".vscode", ".devcontainer", ".cursor", ".gemini", ".zed", ".idea", ".mise"];
+const CONFIG_FOLDERS: &[&str] = &[".git", ".claude", ".codex", ".agents", ".grok", ".husky", ".vscode", ".devcontainer", ".cursor", ".gemini", ".zed", ".idea", ".mise"];
 
 /// The folders of `.github` that hold config: what runs, or what an agent is told.
 const GITHUB_CONFIG: &[&str] = &["workflows", "instructions", "prompts", "agents"];
@@ -1535,6 +1535,10 @@ mod tests {
             ".mcp.json",
             ".codex/config.toml",
             ".grok/x",
+            // Codex reads skills from here, so it is what an agent is told, as `.codex` is.
+            ".agents/skills/tidy/SKILL.md",
+            ".AGENTS/skills/x",
+            "pkg/.agents/x",
             ".husky/pre-commit",
             ".vscode/tasks.json",
             ".github/workflows/ci.yml",

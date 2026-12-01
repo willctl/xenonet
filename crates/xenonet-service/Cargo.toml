@@ -56,6 +56,9 @@ xenonet-os.workspace = true
 # The adapters the binary runs with (adapters/*), put in place at start,
 # and the registry as the routes ask it (serve.rs's wire_root).
 xenonet-platforms.workspace = true
+# What Codex's ChatGPT sign-in prints and keeps (signin.rs): the composition
+# root reads it with the adapter's own functions.
+xenonet-codex.workspace = true
 xenonet-adapter.workspace = true
 xenonet-actors.workspace = true
 # JSON, text and times as XenoNet writes them.
@@ -103,6 +106,8 @@ xenonet-sources.workspace = true
 xenonet-state.workspace = true
 regex.workspace = true
 sha2.workspace = true
+# A ChatGPT session is kept in the credential store in pieces of base64url.
+base64.workspace = true
 libc.workspace = true
 # The folds a case-insensitive volume applies to a name (cells/review.rs).
 unicode-normalization.workspace = true

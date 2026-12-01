@@ -678,6 +678,19 @@ fn cells_on(root: &std::path::Path) -> (adytum::testing::FakeDriver, std::sync::
     let d = driver.clone();
     driver.on_exec(move |e: &Exec| {
         let line = e.argv.join(" ");
+        // What prepare asks of Codex: its version, a sandbox with a /proc of its own, and OpenAI refusing a made-up key.
+        if line.contains("/usr/local/libexec/xenonet-codex/codex --version") {
+            return ok("codex-cli 0.171.0\n");
+        }
+        if line.contains(" sandbox -P xn-cell ") && line.contains("canary-checked") {
+            return ok("canary-checked\n");
+        }
+        if line.contains(" sandbox -P :workspace ") || line.contains(" sandbox -P xn-cell ") {
+            return ok("1 bwrap\n2 sh\n");
+        }
+        if line.starts_with("env -i -C /tmp/xn-smoke") && line.contains("xenonet-cell-run-codex") {
+            return ok("{\"type\":\"error\",\"message\":\"unexpected status 401 Unauthorized: Incorrect API key provided\"}\n");
+        }
         if line.contains("--version") {
             return ok("2.1.999 (Claude Code)\n");
         }
@@ -691,6 +704,12 @@ fn cells_on(root: &std::path::Path) -> (adytum::testing::FakeDriver, std::sync::
         if line.starts_with("find -P") && line.contains("-maxdepth 0") {
             return ok(&format!("{}\n", e.argv[2]));
         }
+        // A Codex run: its events are JSONL, and it names a thread.
+        if line.starts_with("env -i -C /tmp/xn-in/atlas") && line.contains("xenonet-cell-run-codex") {
+            let guest = d.folder(&e.cell, "/tmp/xn-in/atlas").expect("a folder driver");
+            std::fs::write(guest.join("notes.md"), "new").expect("a new file");
+            return ok("{\"type\":\"thread.started\",\"thread_id\":\"019a0000-aaaa-bbbb-cccc-000000000002\"}\n{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"Tidied atlas with Codex.\"}}\n{\"type\":\"turn.completed\"}\n");
+        }
         if e.argv.iter().take(2).eq(["env", "-i"]) {
             let guest = d.folder(&e.cell, "/tmp/xn-in/atlas").expect("a folder driver");
             std::fs::write(guest.join("notes.md"), "new").expect("a new file");
@@ -699,7 +718,7 @@ fn cells_on(root: &std::path::Path) -> (adytum::testing::FakeDriver, std::sync::
         ok("")
     });
     let image = ImagePin::new("https://example.test/a.img".into(), format!("sha256:{}", "ab".repeat(32)), Arch::Aarch64).expect("a pin");
-    let runner = CellRunner::with_drivers(std::sync::Arc::new(driver.clone()), Kind::Lima(LimaOptions::new(image)), root.join("adytum"), CellRunner::claude_apps())
+    let runner = CellRunner::with_drivers(std::sync::Arc::new(driver.clone()), Kind::Lima(LimaOptions::new(image)), root.join("adytum"), CellRunner::apps())
         .with_prefix("adytum-test-")
         .expect("prefix");
     (driver, std::sync::Arc::new(runner))
@@ -754,6 +773,158 @@ async fn a_cell_start_is_yours_alone_and_needs_a_prepared_cell() {
     let (s, v) = t.desk.window("POST", "/api/start", json!({ "folder": atlas, "prompt": "tidy atlas once more", "confine": "vendor" })).await;
     assert_eq!(s, 200, "{v}");
     let _ = ran(&t.desk, 1).await;
+    drop(t);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// Codex in a cell is the person's own start, exactly as Claude Code's is:
+/// anyone else's is refused in words, and the person's own is accepted and
+/// runs (the first alone would pass if every Codex start were refused).
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn a_codex_cell_start_from_anyone_but_the_person_is_refused_and_the_persons_own_is_accepted_and_runs() {
+    use xenonet_service::compose::runtime::sandbox;
+    let root = root("confine-codex-cell");
+    let t = two_networks(&root).await;
+    desk_takes_starts(&t).await;
+    let w = &t.desk.world;
+    let atlas = root.join("desk/home/atlas");
+    std::fs::create_dir_all(&atlas).unwrap();
+    std::fs::write(atlas.join("README.md"), "atlas").unwrap();
+    let atlas_path = atlas.to_string_lossy().into_owned();
+    let (driver, runner) = cells_on(&root);
+    runner.prepare(&desk_wall(w)).expect("prepared");
+    w.starts.set_cells(runner);
+    w.starts.set_codex_key("sk-proj-made-up-codex-key-0123456789");
+    // A session on this machine or another is refused in words that say why, and nothing is made.
+    let before = driver.calls().len();
+    let (s, v) = as_agent(
+        &t.contractor,
+        VM_ATLAS,
+        "POST",
+        "/api/start",
+        json!({ "machine": "desk", "network": "work", "folder": atlas_path, "app": "codex", "prompt": "tidy atlas", "confine": "cell" }),
+    )
+    .await;
+    assert!(s >= 400 && v["error"].as_str().is_some_and(|e| e.contains("cell") && e.contains("yours alone")), "{s} {v}");
+    let (s, v) = as_agent(&t.desk, DESK_ATLAS, "POST", "/api/start", json!({ "folder": atlas_path, "app": "codex", "prompt": "tidy atlas", "confine": "cell" })).await;
+    assert!(s >= 400 && v["error"].as_str().is_some_and(|e| e.contains("cell") && e.contains("yours alone")), "{s} {v}");
+    assert_eq!(driver.calls().len(), before, "no cell was made for either");
+    // The person's own is accepted, says what is different about Codex, and runs.
+    let (s, v) = t.desk.window("POST", "/api/start", json!({ "folder": atlas_path, "app": "codex", "prompt": "tidy atlas", "confine": "cell" })).await;
+    assert_eq!(s, 200, "{v}");
+    assert!(v["cell"] == true && v["app"] == "codex", "{v}");
+    assert!(v["sandbox"]["words"].as_str().is_some_and(|x| x.contains("Codex's own sandbox") && x.contains("OpenAI API key")), "{v}");
+    let id = v["session"].as_str().expect("the run's id").to_string();
+    let record_file = std::path::Path::new(&w.setup.state_dir).join("cells").join("runs").join(&id).join("record.json");
+    let record = until_value("the run's end", 20, || async {
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(&record_file).ok()?).ok()?;
+        (v["state"] == "finished").then_some(v)
+    })
+    .await;
+    assert_eq!((record["app"].as_str(), record["last"].as_str()), (Some("codex"), Some("Tidied atlas with Codex.")), "{record}");
+    assert_eq!(record["changes"], json!({ "added": ["notes.md"], "changed": [], "removed": [] }), "{record}");
+    assert_eq!(record["session"], "codex:019a0000-aaaa-bbbb-cccc-000000000002", "the thread Codex named is the record's session: {record}");
+    assert!(!std::fs::read_to_string(&record_file).unwrap().contains("made-up-codex-key"), "the key is in no record");
+    assert!(!std::fs::read_to_string(record_file.with_file_name("output.jsonl")).unwrap().contains("made-up-codex-key"));
+    // Marked by the run's id under both ids, and the thread Codex named inside the cell.
+    for marked in [id.clone(), format!("codex:{id}"), "codex:019a0000-aaaa-bbbb-cccc-000000000002".to_string()] {
+        assert!(sandbox::confined_for(w, &marked).unwrap().is_some_and(|who| who.contains("cell")), "{marked} is marked");
+        assert!(sandbox::for_turn(w, &marked).unwrap_err().contains("cell"), "{marked} is never resumed");
+    }
+    assert!(driver.cells().iter().all(|(n, _)| n.as_str().contains("ready")), "the run's cell is gone");
+    drop(t);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// Codex signed in with ChatGPT runs in a cell too: the words say whose usage limits it uses in place of
+/// API money, and no token is in the record, the output or any call the driver saw.
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn a_codex_cell_start_signed_in_with_chatgpt_runs_says_its_plan_limits_and_keeps_no_token() {
+    let root = root("confine-codex-chatgpt");
+    let t = two_networks(&root).await;
+    desk_takes_starts(&t).await;
+    let w = &t.desk.world;
+    let atlas = root.join("desk/home/atlas");
+    std::fs::create_dir_all(&atlas).unwrap();
+    std::fs::write(atlas.join("README.md"), "atlas").unwrap();
+    let atlas_path = atlas.to_string_lossy().into_owned();
+    let (driver, runner) = cells_on(&root);
+    runner.prepare(&desk_wall(w)).expect("prepared");
+    w.starts.set_cells(runner);
+    let id = "eyJhbGciOiJub25lIn0.eyJodHRwczovL2FwaS5vcGVuYWkuY29tL2F1dGgiOnsiY2hhdGdwdF9wbGFuX3R5cGUiOiJwbHVzIiwiY2hhdGdwdF91c2VyX2lkIjoidXNlci1tYWRlLXVwLTEiLCJjaGF0Z3B0X2FjY291bnRfaWQiOiJhY2N0LW1hZGUtdXAtMSJ9fQ.bWFkZS11cC1zaWduYXR1cmU";
+    let session = json!({ "auth_mode": "chatgpt", "OPENAI_API_KEY": null, "tokens": { "id_token": id, "access_token": id, "refresh_token": "made-up-refresh-token-0123",
+        "oauth_provenance": { "issuer": "https://auth.openai.com", "client_id": "app_EMoamEEZ73f0CkXaXp7hrann" }, "account_id": "acct-made-up-1" }, "last_refresh": "2026-11-30T09:15:00Z" })
+    .to_string();
+    w.starts.set_codex_session(&session);
+    // Another XenoNet (or a sign-in, or a run) holds the sign-in: the start is refused in words and nothing is made.
+    let lock = root.join("locks/codex-session.lock");
+    w.starts.set_codex_lock_path(lock.clone());
+    let held = xenonet_service::compose::runtime::chatgpt::SessionLock::take_at(&lock).expect("the lock");
+    let before = driver.calls().len();
+    let (s, v) = t.desk.window("POST", "/api/start", json!({ "folder": atlas_path, "app": "codex", "prompt": "tidy atlas", "confine": "cell" })).await;
+    assert_eq!(s, 409, "{v}");
+    assert!(v["error"].as_str().is_some_and(|e| e.contains("in use") && e.contains("two users of one session")), "{v}");
+    assert_eq!(driver.calls().len(), before, "no cell was made");
+    drop(held);
+    let (s, v) = t.desk.window("POST", "/api/start", json!({ "folder": atlas_path, "app": "codex", "prompt": "tidy atlas once the lock is free", "confine": "cell" })).await;
+    assert_eq!(s, 200, "{v}");
+    let words = v["sandbox"]["words"].as_str().unwrap_or_default();
+    assert!(words.contains("ChatGPT subscription") && words.contains("usage limits") && !words.contains("bills"), "{v}");
+    let run = v["session"].as_str().expect("the run's id").to_string();
+    let record_file = std::path::Path::new(&w.setup.state_dir).join("cells").join("runs").join(&run).join("record.json");
+    let record = until_value("the run's end", 20, || async {
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(&record_file).ok()?).ok()?;
+        (v["state"] == "finished").then_some(v)
+    })
+    .await;
+    assert_eq!(record["last"].as_str(), Some("Tidied atlas with Codex."), "{record}");
+    for file in [record_file.clone(), record_file.with_file_name("output.jsonl")] {
+        let text = std::fs::read_to_string(file).unwrap();
+        assert!(!text.contains("made-up-refresh") && !text.contains("made-up-access") && !text.contains("eyJ"), "no token is kept");
+    }
+    for call in driver.calls() {
+        assert!(!call.to_string().contains("made-up-refresh"), "{call}");
+    }
+    assert!(driver.calls().iter().any(|c| c.to_string().contains("mount -t tmpfs")) && driver.calls().iter().any(|c| c.to_string().contains("umount")));
+    assert!(driver.cells().iter().all(|(n, _)| n.as_str().contains("ready")), "the run's cell is gone");
+    drop(t);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// A Codex start with no API key of its own is refused naming the command that makes one
+/// (Claude Code's token is never Codex's key), and a cell prepared without Codex names prepare.
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn a_codex_cell_start_with_no_key_or_a_cell_without_codex_is_refused_in_words() {
+    let root = root("confine-codex-cell-refused");
+    let t = two_networks(&root).await;
+    let w = &t.desk.world;
+    let atlas = root.join("desk/home/atlas").to_string_lossy().into_owned();
+    let (driver, runner) = cells_on(&root);
+    let wall = desk_wall(w);
+    runner.prepare(&wall).expect("prepared");
+    w.starts.set_cells(runner.clone());
+    // Claude Code's token is there, and Codex's key is not.
+    w.starts.set_sign_in("sk-ant-oat01-made-up-token");
+    w.starts.set_codex_key("");
+    let before = driver.calls().len();
+    let (s, v) = t.desk.window("POST", "/api/start", json!({ "folder": atlas, "app": "codex", "prompt": "tidy atlas", "confine": "cell" })).await;
+    assert_eq!(s, 409, "{v}");
+    assert!(v["error"].as_str().is_some_and(|e| e.contains("xenonet runs sign-in --app codex") && e.contains("platform.openai.com")), "{v}");
+    assert_eq!(driver.calls().len(), before, "no cell was made for it");
+    // A cell prepared without Codex in it (an older XenoNet's) is refused naming prepare.
+    w.starts.set_codex_key("sk-proj-made-up-codex-key-0123456789");
+    let record = std::path::Path::new(&root).join("adytum/xn-ready").join(format!("{wall}.json"));
+    let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&record).unwrap()).unwrap();
+    v["apps"].as_array_mut().unwrap().retain(|a| a["app"] == "claude");
+    std::fs::write(&record, v.to_string()).unwrap();
+    let (s, v) = t.desk.window("POST", "/api/start", json!({ "folder": atlas, "app": "codex", "prompt": "tidy atlas again", "confine": "cell" })).await;
+    assert_eq!(s, 409, "{v}");
+    assert!(v["error"].as_str().is_some_and(|e| e.contains("without Codex") && e.contains("xenonet cells prepare")), "{v}");
+    assert_eq!(driver.calls().len(), before, "still no cell was made");
+    // An app that has no way in a cell is told so.
+    let (s, v) = t.desk.window("POST", "/api/start", json!({ "folder": atlas, "app": "grok", "prompt": "tidy atlas once more", "confine": "cell" })).await;
+    assert_eq!(s, 409, "{v}");
+    assert!(v["error"].as_str().is_some_and(|e| e.contains("only Claude Code and Codex run in a cell")), "{v}");
     drop(t);
     let _ = std::fs::remove_dir_all(root);
 }

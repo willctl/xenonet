@@ -98,10 +98,10 @@ pub trait Engine: Send + Sync {
     async fn start(&self, _by: Value, _req: Value, _strong: bool) -> R<Value> {
         pending(ENGINE)
     }
-    /// XenoNet's runs' Claude Code sign-in (`xenonet runs`): `action` is
-    /// status, sign-in (with the token you pasted) or forget. Never the
-    /// token back.
-    async fn runs_sign_in(&self, _action: &str, _token: &str) -> R<Value> {
+    /// XenoNet's runs' sign-in for `app` (`xenonet runs`; `claude`'s token or
+    /// `codex`'s API key): `action` is status, sign-in (with the token or
+    /// key you pasted) or forget. Never the token or key back.
+    async fn runs_sign_in(&self, _app: &str, _action: &str, _token: &str) -> R<Value> {
         pending(ENGINE)
     }
     /// The domains a sandboxed run that isn't the person's own may reach
