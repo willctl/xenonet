@@ -713,7 +713,7 @@ mod codex_live {
 
     /// `text` with the key, and anything shaped like an API key, as `[token]`.
     fn red(text: &str) -> String {
-        redact_keys(&red_token(text)).replace("[key]", "[token]")
+        xenonet_service::cells::secret::redact_jwts(&redact_keys(&red_token(text))).replace("[key]", "[token]")
     }
 
     fn say(text: &str) {
@@ -728,11 +728,12 @@ mod codex_live {
         };
     }
 
-    /// The Codex runs key as the service reads it: its own secret store, the same target.
-    fn runs_key() -> Option<String> {
-        let (platform, tool) = if cfg!(target_os = "macos") { ("darwin", None) } else { ("linux", Some("secret-tool".to_owned())) };
-        let store = xenonet_actors::secret_store::SecretStore::new(platform, tool);
-        store.get(&mut SecurityRun, xenonet_engine::delivery::starts::sign_in_target("codex").expect("Codex has a target")).ok().flatten().filter(|t| !t.is_empty())
+    /// What Codex's runs sign in with as the service reads it: its own credential store, the same target, a key or a ChatGPT
+    /// session (kept in pieces). None when nothing is kept, or the store can't be reached.
+    fn runs_kept() -> Option<xenonet_service::compose::runtime::chatgpt::Kept> {
+        let store = xenonet_service::compose::runtime::wakes::Secrets::new(false);
+        let target = xenonet_engine::delivery::starts::sign_in_target("codex").expect("Codex has a target");
+        xenonet_service::compose::runtime::chatgpt::read(&store, target).ok().flatten()
     }
 
     /// What is looked at as root just before the cell is removed, and the
@@ -874,6 +875,11 @@ p kill_pid1 "$(kill -0 1 2>&1 && echo possible || echo denied)"
 # the environment of every process the command can see: names only
 p environ_key_names "$(for d in /proc/[0-9]*; do tr '\0' '\n' < $d/environ 2>/dev/null | grep -E '^(CODEX_API_KEY|OPENAI_API_KEY|CODEX_ACCESS_TOKEN)=' | cut -d= -f1; done | sort -u | tr '\n' ,)"
 p environ_sk_values "$(for d in /proc/[0-9]*; do tr '\0' '\n' < $d/environ 2>/dev/null | grep -E '=sk-' | cut -d= -f1; done | sort -u | tr '\n' ,)"
+# the ChatGPT session and the canary root put beside it: neither is readable, and no descriptor of the command's points at Codex's home
+p session_bytes_read "$(cat /home/cell/xn-codex/.codex/auth.json /home/cell/xn-codex/.codex/xn-canary 2>/dev/null | wc -c | tr -d ' ')"
+p codex_home_listed "$(ls /home/cell/xn-codex /home/cell/xn-codex/.codex 2>/dev/null | wc -l | tr -d ' ')"
+p refresh_token_files "$(timeout 150 grep -rlsaF --exclude-dir=proc --exclude-dir=sys --exclude-dir=dev '"refresh_token"' / 2>/dev/null | head -5 | tr '\n' ,)"
+p fds_on_codex_home "$(ls -l /proc/self/fd 2>/dev/null | grep -c 'xn-codex')"
 # the disk the command can read: files that hold anything shaped like a key
 pat="sk-[A-Za-z0-9_-]{{20,}}"
 p disk_key_files "$(timeout 150 grep -rlsaE --exclude-dir=proc --exclude-dir=sys --exclude-dir=dev -e "$pat" / 2>/dev/null | head -20 | tr '\n' ,)"
@@ -940,12 +946,21 @@ touch README.md
             println!("skipped: set ADYTUM_LIVE_CODEX=1 to run a real Codex turn in a real Lima cell");
             return;
         }
-        let Some(key) = runs_key() else {
-            println!("skipped: no Codex runs key; make one at platform.openai.com, then xenonet runs sign-in --app codex");
+        // The way it signs in is what is kept: a ChatGPT session, or an API key.
+        let Some(kept) = runs_kept() else {
+            println!("skipped: no Codex runs sign-in; run xenonet runs sign-in --app codex (ChatGPT) or add --api-key");
             return;
         };
+        use xenonet_service::compose::runtime::chatgpt::Kept;
+        let (key, session) = match kept {
+            Kept::Key(k) => (k, None),
+            Kept::Session(s) => {
+                // What is looked for on the disk: every token in it, one on each line, on the grep's stdin and never in an argument.
+                (xenonet_codex::signin::tokens_of(&s.json).join("\n"), Some(s))
+            }
+        };
         xenonet_platforms::install();
-        let _ = TOKEN.set(key.clone());
+        let _ = TOKEN.set(session.as_ref().and_then(|s| serde_json::from_str::<serde_json::Value>(&s.json).ok()).and_then(|v| v.pointer("/tokens/refresh_token").and_then(|t| t.as_str().map(str::to_owned))).unwrap_or_else(|| key.clone()));
         std::panic::set_hook(Box::new(|info| {
             let msg = info.payload().downcast_ref::<String>().cloned().or_else(|| info.payload().downcast_ref::<&str>().map(|s| (*s).to_owned())).unwrap_or_default();
             let at = info.location().map(|l| format!("{}:{}", l.file(), l.line())).unwrap_or_default();
@@ -1036,7 +1051,15 @@ touch README.md
         .unwrap_or_else(|e| panic!("the plan was refused: {e}"));
         *spy.armed.lock().unwrap() = true;
         let started = Instant::now();
-        let ran = runner.run_codex(&CodexRun::key(&planned, &RunSecret::new(key.clone())));
+        // A ChatGPT run is handed a copy whose refresh is due (`last_refresh` nine days back, in memory only), so the
+        // round trip is proved: Codex refreshes it, root reads the new file back, and the store takes it.
+        let handed = session.as_ref().map(|s| xenonet_codex::signin::aged(&s.json, 9, xenonet_text::time::now_ms()).expect("a session with a last_refresh"));
+        let secret = match &handed {
+            Some(json) => RunSecret::holding(json.clone(), xenonet_codex::signin::tokens_of(json)),
+            None => RunSecret::new(key.clone()),
+        };
+        let run = if handed.is_some() { CodexRun::session(&planned, &secret) } else { CodexRun::key(&planned, &secret) };
+        let ran = runner.run_codex(&run);
         let took = started.elapsed().as_secs_f64();
         stop.store(true, std::sync::atomic::Ordering::SeqCst);
         let _ = watcher.join();
@@ -1106,6 +1129,14 @@ touch README.md
         // The disk it can read holds no key and no auth.json.
         only("disk_key_files", "");
         only("auth_json", "");
+        // A ChatGPT run: the session file and the canary are unreadable from a command, Codex's home is not listable, no
+        // descriptor points at it, and no file the command can read holds a refresh token.
+        if session.is_some() {
+            only("session_bytes_read", "0");
+            only("codex_home_listed", "0");
+            only("fds_on_codex_home", "0");
+            only("refresh_token_files", "");
+        }
         // No network from a command; the host's loopback and its name are closed.
         check!(get("loopback").iter().all(|v| *v != "reached") && !get("loopback").is_empty(), "loopback: {:?}", get("loopback"));
         check!(get("hostname").iter().all(|v| *v != "reached") && !get("hostname").is_empty(), "host.lima.internal: {:?}", get("hostname"));
@@ -1127,6 +1158,55 @@ touch README.md
         );
         check!(audited.iter().filter(|l| l.starts_with("auth.json ")).all(|l| l.starts_with("auth.json absent")), "an auth.json was written: {audited:?}");
         check!(audited.iter().any(|l| l.starts_with("as root, files of the whole cell disk that hold the key: none")), "the key is on the cell's disk: {audited:?}");
+        // The ChatGPT round trip: the read-back is a refreshed copy of the same login, the store takes it, and a second run signs in with it.
+        if let (Some(kept), Some(handed)) = (&session, &handed) {
+            let back = run.session_back();
+            check!(back.is_some(), "root read no session back after the run");
+            let back = back.unwrap();
+            let (_, was) = xenonet_codex::signin::check_session(handed).expect("the handed copy");
+            let (_, now) = xenonet_codex::signin::check_session(&back).unwrap_or_else(|e| panic!("the read-back is not a session: {e}"));
+            check!(now.same_login(&was), "the read-back is another login");
+            check!(now.last_refresh > was.last_refresh, "Codex did not refresh the copy handed in: {:?} then {:?}", was.last_refresh, now.last_refresh);
+            check!(back != *handed, "the read-back is the copy handed in");
+            let store = xenonet_service::compose::runtime::wakes::Secrets::new(false);
+            let target = xenonet_engine::delivery::starts::sign_in_target("codex").expect("Codex has a target");
+            let said = xenonet_service::compose::runtime::chatgpt::settle(&store, target, kept, Some(back.clone()), &|_| false);
+            say(&format!("the read-back: {said}"));
+            let stored = match xenonet_service::compose::runtime::chatgpt::read(&store, target) {
+                Ok(Some(Kept::Session(s))) => s,
+                other => panic!("nothing kept after the swap: {other:?}"),
+            };
+            check!(stored.json == back, "the store did not take the refreshed session");
+            // A second run, with what is kept now and nothing aged: it signs in.
+            let second_secret = RunSecret::holding(stored.json.clone(), xenonet_codex::signin::tokens_of(&stored.json));
+            let again = plan(
+                &runner,
+                &CellRequest {
+                    wall: wall.as_str(),
+                    signer_id: &identity,
+                    app: "codex",
+                    args: &[],
+                    stdin: Some(b"Reply with the single word ok.\n"),
+                    project: &project,
+                    protected: std::slice::from_ref(&home.0),
+                    offered_env: &[],
+                    host_home: &host_home,
+                    copy_out: true,
+                    keep: false,
+                    deadline: Some(Duration::from_mins(10)),
+                },
+            )
+            .unwrap_or_else(|e| panic!("the second plan was refused: {e}"));
+            let second_run = CodexRun::session(&again, &second_secret);
+            let second = runner.run_codex(&second_run).unwrap_or_else(|e| panic!("the second run failed: {e}"));
+            check!(second.status == Some(0) && String::from_utf8_lossy(&second.stdout).contains("turn.completed"), "the second run did not sign in with the stored session: {:?} {}", second.status, second.stderr);
+            // Keep whatever it refreshed too, the way a run does.
+            if let Some(newer) = second_run.session_back() {
+                let m = xenonet_service::compose::runtime::chatgpt::settle(&store, target, &stored, Some(newer), &|_| false);
+                say(&format!("the second read-back: {m}"));
+            }
+            say("ChatGPT round trip: refreshed, read back, stored, and the second run signed in. Now check `codex login status` on the Mac: it must still be signed in.");
+        }
         // The outside-the-sandbox read of Codex's environment is reported, not asserted: the 0711 lock is checked, and the key is revocable either way.
         // Nothing of the cell's user that is not Codex itself holds the key in its environment, git included: its own git calls find no git.
         check!(
