@@ -1,14 +1,15 @@
 // The transport lab: the checks of phase 5's plan (section 4b) across the
-// lab's VMs, which `npm run lab -- check` runs after each VM's own checks.
+// lab's cells, which `npm run lab -- check` runs after each cell's own checks.
 // Each check needs vm1 and vm2 running. A check that waits on phase 5 code
-// says "not in this build yet" when the VMs' XenoNet was built without it,
+// says "not in this build yet" when the cells' XenoNet was built without it,
 // and one that needs a network says what the owner runs, since joining
 // machines is the owner's (XenoNet refuses it from under an agent). Neither
 // counts as a failure.
 //
-// lab.mjs gives each check `ctx`, which does the work in the VMs (`Ctx`
+// lab.mjs gives each check `ctx`, which does the work in the cells (`Ctx`
 // below); everything else here is pure, so the tests can check it.
 import { randomBytes } from "node:crypto";
+import { VMS, shellLine } from "./config.mjs";
 
 // The phase 5 pieces the checks wait on, by the subject of the commit that
 // lands each one on main (Conventional Commits, scope net). The lab looks
@@ -33,10 +34,10 @@ export const waitsOn = (pieces) => `waits on ${pieces.map((p) => `${p} (phase 5 
 // an agent. An agent looks at the same states in XenoNet Dev with the
 // `simulate` kinds each check names.
 export const OWNER = {
-  join: "join vm1 and vm2 to one network with this Mac, as host ids vm1 and vm2: Add a machine in the Mac's XenoNet window, then run the line it shows inside the VM (limactl shell xenonet-vm1), and the same for vm2. Say yes to finding machines on the LAN (mDNS) when it asks",
+  join: `join vm1 and vm2 to one network with this Mac, as host ids vm1 and vm2: Add a machine in the Mac's XenoNet window, then run the line it shows inside the cell (${shellLine(VMS.vm1.cell)}), and the same for vm2. Say yes to finding machines on the LAN (mDNS) when it asks`,
   relays: (urls) =>
     `add ${urls.join(" and ")} (the lab's own iroh-relays in vm1, with TLS from the lab's CA, which the checks start) as relays of the lab's network in the Mac's XenoNet window, Network settings, then run npm run lab -- check --only ${RELAY_CHECKS.join(",")} again`,
-  tcpdump: "install tcpdump in vm1 (limactl shell xenonet-vm1, then sudo apt-get install -y tcpdump), or build the golden copies again, which have it",
+  tcpdump: `install tcpdump in vm1 (adytum exec --root ${VMS.vm1.cell} -- apt-get install -y tcpdump), or build the golden copy again, which has it`,
   mailbox: "name this Mac as a mailbox of the lab's network in its XenoNet window: Network settings, Mailboxes, Make a mailbox beside the Mac",
   networks: "make a second network, N1, of this Mac and vm1 only, and share atlas-web into it and no other network; the lab's network (N2) keeps vm2 and atlas-api",
 };
@@ -52,8 +53,9 @@ export const UDP_PORT = 47850;
 export const GROUP = "239.255.47.85";
 // Lima's user-v2 carries unicast between guests and nothing else: no
 // multicast, no broadcast (measured with tcpdump on the other guest). mDNS
-// can't find a VM there; socket_vmnet's shared network would carry it.
-export const NO_MULTICAST = "multicast doesn't cross user-v2, the lab's LAN, so mDNS can't find the other VM there; it needs socket_vmnet's shared network, whose install needs root (README.md, Networking and root)";
+// can't find a cell there; containers in one Lima cell share a bridge that
+// carries it.
+export const NO_MULTICAST = "multicast doesn't cross Lima's user-v2 switch, the lab's LAN, so mDNS can't find the other cell there; mDNS between peers needs container cells in one Lima cell (README.md, Networking and root)";
 export const nonce = (what) => `lab-${what}-${randomBytes(6).toString("hex")}`;
 
 // ---------- reading a VM's network ----------
@@ -268,20 +270,6 @@ export const CHECKS = [
     run: async (ctx) => ((await ctx.udp("vm1", "vm2", { group: GROUP })) ? ok(`${GROUP} from vm1 to vm2`) : owner(NO_MULTICAST)),
   },
   {
-    id: "mac-udp",
-    what: "this Mac reaches each VM over UDP on the network they share (vzNAT)",
-    needs: [],
-    changes: "nothing",
-    // macOS may ask once whether the app this runs in may reach the local
-    // network, in a window: so only when named, by someone at the Mac.
-    optIn: "npm run lab -- check --only mac-udp, from your own terminal: macOS may ask once to let it reach the local network",
-    run: async (ctx) => {
-      const bad = [];
-      for (const vm of ["vm1", "vm2"]) if (!(await ctx.udp("mac", vm))) bad.push(vm);
-      return bad.length ? fail(`no datagram reached ${bad.join(", ")}`) : ok("vm1 and vm2");
-    },
-  },
-  {
     id: "mdns",
     what: "mDNS finds the other machines, and the path to each is direct",
     needs: ["link/2"],
@@ -471,9 +459,9 @@ export const CHECKS = [
       const goal = nonce("gap");
       try {
         await ctx.standin("vm2", { session: b, project: "atlas-api", calls: [{ name: "whoami" }] });
-        // Both interfaces go, so the gap can't fill from the Mac either; the
-        // user-v2 gateway stays, since it carries the Mac's SSH into the VM.
-        const cut = { isolate: [ctx.lanDev, ctx.macDev] };
+        // The LAN goes, all but the user-v2 gateway (DNS); adytum exec comes
+        // in over vsock, not the LAN.
+        const cut = { isolate: [ctx.lanDev] };
         const gateway = await ctx.hostAddr("vm2");
         await ctx.nft("vm2", rules({ ...cut, allow: gateway }));
         for (const i of [1, 2, 3]) await handoff(ctx, "vm1", `${goal} ${i}`);

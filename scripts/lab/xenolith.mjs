@@ -12,13 +12,13 @@
 // a transient user service; nothing is installed.
 //
 // A join's code is typed by whoever joins. Here the lab stands in for that person: it carries
-// the code from vm1's invite to vm2's join on stdin, never in an argument or its output, as it
-// carries a VM's sudo password. When the invite is refused the check says what the owner runs.
+// the code from vm1's invite to vm2's join on stdin, never in an argument or its output. When the invite is refused the check says what the owner runs.
 //
 // lab.mjs gives each check `ctx`: the transport's (transport.mjs), with `x`, Xenolith's steps in
 // the VMs (`xenolithOps` below). Everything else here is pure, so the tests can check it.
 import { randomBytes } from "node:crypto";
 import { OWNER as NET_OWNER, sharedNetwork } from "./transport.mjs";
+import { VMS, shellLine } from "./config.mjs";
 
 // The pieces the checks wait on, by the subject of the commit that lands each on main, which the
 // lab looks for in the history the VM's checkout was built from. The last isn't built: the commit
@@ -53,7 +53,7 @@ const as = (vm) => `XENOLITH_HOME=~/.local/share/xenonet-lab/xenolith/${NAMES[vm
 
 // What the owner runs, which the lab can't.
 export const XOWNER = {
-  join: `join vm2 to vm1's ${SPACE} yourself: in vm1 (limactl shell xenonet-vm1), ${as("vm1")} invite ${SPACE} --level write; in vm2, ${as("vm2")} join <the invite> --at <vm1's LAN address>:${SYNC_PORT}, and type the code vm1 showed`,
+  join: `join vm2 to vm1's ${SPACE} yourself: in vm1 (${shellLine(VMS.vm1.cell)}), ${as("vm1")} invite ${SPACE} --level write; in vm2, ${as("vm2")} join <the invite> --at <vm1's LAN address>:${SYNC_PORT}, and type the code vm1 showed`,
   grant: "give the Xenolith in vm1 and in vm2 its grant from XenoNet (key(id) and forward(xenolith/sync/2)): approve it for each in the Mac's XenoNet window, then pipe it into xenolith sync grant in that VM",
   share: `share vm1's ${SPACE} into the lab's network: the curator drafts the entry (${as("vm1")} spaces draft), a device of yours signs it with your presence in the Mac's XenoNet window, and the curator sequences it (spaces sequence)`,
   old: `fetch Xenolith ${OLD_TAG.slice(10)}'s tag into this checkout (git fetch origin tag ${OLD_TAG}), then run npm run lab -- check --only xenolith-rehearsal`,

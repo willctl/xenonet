@@ -138,4 +138,4 @@ The file is a setting of that machine alone and never goes into a chain. Machine
 
 When a relay goes down, connections that have a direct path keep it. A machine whose home relay is gone moves to another relay its networks list within seconds, and the address record it sends from then on names the new one. With no other relay, machines behind a NAT that blocks direct paths can't reach each other until it's back; the LAN and direct paths still work.
 
-The VM lab runs a relay like this one, with a lab CA, and checks each of these ([scripts/lab/README.md](../../scripts/lab/README.md)).
+The lab runs a relay like this one, with a lab CA, and checks each of these ([scripts/lab/README.md](../../scripts/lab/README.md)).
