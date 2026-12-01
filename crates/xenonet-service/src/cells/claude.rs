@@ -6,7 +6,6 @@
 //! settings and its sign-in.
 
 use super::secret::RunSecret;
-pub(super) use super::shared::files_of;
 pub use super::shared::{Changes, Entry, Manifest};
 use super::shared::{Guest, Job, Setup};
 use super::{wrapper, CellRunner};
