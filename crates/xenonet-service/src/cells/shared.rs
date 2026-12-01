@@ -303,7 +303,7 @@ impl CellRunner {
     /// Swap off and checked empty, then each tmpfs mounted on a folder of the
     /// cell's user. `mounted` is set before the mount, so a run that ends
     /// anywhere from here unmounts it.
-    async fn mount_tmpfs(&self, driver: &dyn Driver, name: &CellName, tmpfs: &[TmpFs], mounted: &AtomicBool) -> Result<(), ConfineError> {
+    pub(super) async fn mount_tmpfs(&self, driver: &dyn Driver, name: &CellName, tmpfs: &[TmpFs], mounted: &AtomicBool) -> Result<(), ConfineError> {
         let exec_ok = |what: &str, out: Output| {
             if out.success() {
                 Ok(())

@@ -106,6 +106,8 @@ xenonet-sources.workspace = true
 xenonet-state.workspace = true
 regex.workspace = true
 sha2.workspace = true
+# A ChatGPT session is kept in the credential store in pieces of base64url.
+base64.workspace = true
 libc.workspace = true
 # The folds a case-insensitive volume applies to a name (cells/review.rs).
 unicode-normalization.workspace = true
