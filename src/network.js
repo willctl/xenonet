@@ -477,12 +477,12 @@ export function createNetwork({ modals, calls, sfx = () => {}, toast = () => {},
   const confineOf = (host) => view.confine ?? (host && host !== state.self?.id ? "vendor" : "off");
   const CELL_APPS = ["claude", "codex"];
   const cellOk = (host, app) => !isWindows && (!host || host === state.self?.id) && CELL_APPS.includes(app ?? "claude");
-  // What each app's cell run is and what it needs: Codex's sandbox is a different one, and its sign-in is an API key that bills.
+  // What each app's cell run is and what it needs: Codex's sandbox is a different one, and its sign-in is ChatGPT's usage limits or an API key that bills.
   const CELL_WORDS = {
     claude:
       "It runs once in a sealed VM that reaches the internet but not this machine, with Claude Code's own sandbox inside it. What it changes comes back to look at on its node: nothing reaches your folder until you apply it. It needs a prepared cell (xenonet cells prepare) and XenoNet's run sign-in (xenonet runs sign-in).",
     codex:
-      "It runs once in a sealed VM that reaches the internet but not this machine, with Codex's own sandbox inside it. Its commands have no network and can read the whole VM, which holds nothing of yours, but write only in a copy of your folder. It signs in with an OpenAI API key, and a run bills it. What it changes comes back to look at on its node: nothing reaches your folder until you apply it. It needs a prepared cell (xenonet cells prepare) and the key (xenonet runs sign-in --app codex).",
+      "It runs once in a sealed VM that reaches the internet but not this machine, with Codex's own sandbox inside it. Its commands have no network and can read the whole VM, which holds nothing of yours, but write only in a copy of your folder. It signs in with your ChatGPT subscription, through a sign-in of its own that is not your Codex's here: a run counts against your plan's usage limits, which your own Codex shares (or, if you kept an OpenAI API key instead, with that key, and a run bills it). What it changes comes back to look at on its node: nothing reaches your folder until you apply it. It needs a prepared cell (xenonet cells prepare) and a sign-in (xenonet runs sign-in --app codex).",
   };
   const cellWords = (app) => CELL_WORDS[app ?? "claude"] ?? CELL_WORDS.claude;
   function confineHtml(host) {

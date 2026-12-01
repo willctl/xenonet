@@ -216,7 +216,7 @@ impl Platform for Adapter {
                 temp_var: None,
                 cell: Some(delivery::CellWays { settings: sandbox::cell_settings, toml: true, requirements: Some(sandbox::cell_requirements), signed_out: sandbox::signed_out,
                     sign_in_target: "XenoNet/Codex runs",
-                    sign_in_how: "Make an OpenAI API key at platform.openai.com (with a spend limit: a run bills it), run `xenonet runs sign-in --app codex` in your own terminal and paste it, then start again.",
+                    sign_in_how: "Run `xenonet runs sign-in --app codex` in your own terminal to sign in with your ChatGPT subscription (a code you enter at OpenAI's page; its usage limits are shared with your own Codex), or add --api-key to paste an OpenAI API key made at platform.openai.com (with a spend limit: a run bills it), then start again.",
                 }),
             }),
             ..Ways::default()

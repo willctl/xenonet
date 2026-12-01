@@ -66,7 +66,8 @@ fn sha256_hex(text: &str) -> String {
 fn current_wrapper_sha(app: &str) -> String {
     match app {
         "claude" => sha256_hex(&wrapper::text(CLAUDE_PATH)),
-        "codex" => sha256_hex(&wrapper::codex_text(wrapper::CODEX_PATH)),
+        // Both of Codex's wrappers: the run's, and the login's.
+        "codex" => sha256_hex(&format!("{}\n---\n{}", wrapper::codex_text(wrapper::CODEX_PATH), wrapper::login_text(wrapper::CODEX_PATH))),
         _ => String::new(),
     }
 }
@@ -86,8 +87,9 @@ fn reference() -> xenonet_adapter::delivery::CellSettingsPlan<'static> {
 
 /// What the current code writes for a run of `app`, for a reference run: the
 /// same function the runner calls. For Codex it also holds what no project
-/// file may widen (the requirements) and the release pinned, so a bump of
-/// either makes the old cell stale.
+/// file may widen (the requirements), in both ways of signing in (a key, and
+/// a ChatGPT session with its permission profile), and the release pinned, so
+/// a bump of any of them makes the old cell stale.
 fn current_settings_sha(app: &str) -> String {
     codex_settings_sha(app, &super::codex::PIN)
 }
@@ -97,7 +99,11 @@ fn codex_settings_sha(app: &str, pin: &super::codex::Pin) -> String {
     let Some(ways) = make else { return sha256_hex("") };
     let plan = reference();
     let text = if app == "codex" {
-        let files = super::codex::config_files(&plan).map(|f| f.into_iter().map(|(_, t)| t).collect::<Vec<_>>().join("\n---\n")).unwrap_or_default();
+        let both = |chatgpt: bool| {
+            let plan = xenonet_adapter::delivery::CellSettingsPlan { chatgpt, ..plan };
+            super::codex::config_files(&plan).map(|f| f.into_iter().map(|(_, t)| t).collect::<Vec<_>>().join("\n---\n")).unwrap_or_default()
+        };
+        let files = format!("{}\n=== chatgpt ===\n{}", both(false), both(true));
         format!("{files}\n---\n{}\n{}\n{}", pin.version, pin.aarch64_sha256, pin.x86_64_sha256)
     } else {
         serde_json::to_string(&(ways.settings)(&plan)).unwrap_or_default()
@@ -228,6 +234,7 @@ fn install_steps(arch: &str) -> Vec<Step> {
         root("make the folder on Codex's own PATH", &["install", "-d", "-m", "0755", "-o", "root", "-g", "root", wrapper::CODEX_BIN_DIR], quick),
         root("link bubblewrap into it", &["ln", "-sf", "/usr/bin/bwrap", &format!("{}/bwrap", wrapper::CODEX_BIN_DIR)], quick),
         write_as_root("write Codex's wrapper", "0755", wrapper::CODEX_WRAPPER_PATH, &wrapper::codex_text(wrapper::CODEX_PATH)),
+        write_as_root("write Codex's login wrapper", "0755", wrapper::CODEX_LOGIN_PATH, &wrapper::login_text(wrapper::CODEX_PATH)),
     ]
 }
 
@@ -443,9 +450,88 @@ impl CellRunner {
                 tail(&super::shared::plain(&out.stderr_lossy()))
             )));
         }
+        Self::smoke_chatgpt(driver, name, smoke_dir).await?;
         Ok(version_text)
     }
+
+    /// What a ChatGPT run relies on, against the Linux binary and kernel: bubblewrap takes
+    /// `--argv0` (Codex's sandbox names its program that way, and fails closed without it),
+    /// swap is off, a tmpfs can be mounted on Codex's state folder, the commands in the run's
+    /// profile can't read a canary there or list the folder, and the wrapper with the word
+    /// `chatgpt` and no session reaches Codex's "not signed in" and not a settings error (the
+    /// requirements that define the profile are accepted).
+    async fn smoke_chatgpt(driver: &dyn adytum::Driver, name: &CellName, smoke_dir: &str) -> Result<(), ConfineError> {
+        let said = |what: &str, out: &adytum::exec::Output| ConfineError::Host(format!("{what}: {}", out.stderr_lossy().trim()));
+        let as_cell = |deadline| ExecOpts { deadline: Some(deadline), ..ExecOpts::default() };
+        let argv0 = driver.exec(name, &argv(&["bwrap", "--argv0", "xn-probe", "--ro-bind", "/", "/", "/bin/true"]), as_cell(Duration::from_mins(1))).await.map_err(host)?;
+        if !argv0.success() {
+            return Err(said("bubblewrap in this image does not take --argv0, so Codex's commands would not start in its sandbox", &argv0));
+        }
+        let plan = xenonet_adapter::delivery::CellSettingsPlan { chatgpt: true, ..reference() };
+        for (path, text) in super::codex::config_files(&plan)? {
+            let (argv, opts) = super::shared::root_file(path, &text);
+            let out = driver.exec(name, &argv, opts).await.map_err(host)?;
+            if !out.success() {
+                return Err(said("Codex's ChatGPT settings could not be written", &out));
+            }
+        }
+        let root = |parts: &[&str]| {
+            let line = argv(parts);
+            async move { driver.exec(name, &line, ExecOpts::root()).await }
+        };
+        let off = root(&["swapoff", "-a"]).await.map_err(host)?;
+        let swaps = root(&["cat", "/proc/swaps"]).await.map_err(host)?;
+        if !off.success() || !swaps.success() || swaps.stdout_lossy().lines().filter(|l| !l.trim().is_empty()).count() > 1 {
+            return Err(ConfineError::Host("this image has swap that can't be turned off, so a sign-in kept in RAM could be written to its disk: it can't be prepared".into()));
+        }
+        let state = wrapper::CODEX_STATE_DIR;
+        for parts in [
+            &["install", "-d", "-o", "cell", "-g", "cell", "-m", "0700", wrapper::CODEX_HOME_DIR, state][..],
+            &["mount", "-t", "tmpfs", "-o", "size=64m,mode=0700,nosuid,nodev,noexec", "tmpfs", state][..],
+            &["chown", "cell:cell", state][..],
+        ] {
+            let out = root(parts).await.map_err(host)?;
+            if !out.success() {
+                return Err(said("a tmpfs could not be mounted on Codex's state folder in this image", &out));
+            }
+        }
+        let checked = async {
+            let (put, opts) = super::shared::root_file("/home/cell/xn-codex/.codex/xn-canary", "xenonet-canary-not-a-secret\n");
+            let out = driver.exec(name, &put, opts).await.map_err(host)?;
+            if !out.success() {
+                return Err(said("the canary could not be written", &out));
+            }
+            let made = driver
+                .exec(name, &argv(&["mkdir", "-p", "--", wrapper::GUEST_TEMP, xenonet_codex::sandbox::SQLITE_DIR, xenonet_codex::sandbox::LOG_DIR]), as_cell(Duration::from_mins(1)))
+                .await
+                .map_err(host)?;
+            if !made.success() {
+                return Err(said("Codex's folders could not be made", &made));
+            }
+            let canary = driver.exec(name, &canary_probe(smoke_dir), as_cell(Duration::from_mins(2))).await.map_err(host)?;
+            check_canary(&canary).map_err(ConfineError::Host)?;
+            // The profile and requirements are Codex's to accept: with no session, the wrapper must reach "not signed in".
+            let mut run = codex_env(smoke_dir);
+            run.push(wrapper::CODEX_WRAPPER_PATH.to_owned());
+            let opts = ExecOpts { stdin: Some(b"chatgpt\nSay ok.\n".to_vec()), deadline: Some(Duration::from_mins(3)), ..ExecOpts::default() };
+            let out = driver.exec(name, &run, opts).await.map_err(host)?;
+            if !xenonet_engine::delivery::starts::cell_signed_out("codex", &out.stdout_lossy()) {
+                let tail = |t: &str| -> String { t.chars().rev().take(400).collect::<Vec<_>>().into_iter().rev().collect() };
+                return Err(ConfineError::Host(format!(
+                    "Codex did not say it was not signed in for a ChatGPT run with no session in this cell, so what a ChatGPT run would do could not be trusted (its settings or requirements were refused, or the sandbox did not start): {} {}",
+                    tail(&super::shared::plain(&out.stdout_lossy())),
+                    tail(&super::shared::plain(&out.stderr_lossy()))
+                )));
+            }
+            Ok(())
+        }
+        .await;
+        let _ = root(&["umount", state]).await;
+        checked
+    }
 }
+
+
 
 /// `env -i -C <dir>` and the environment a run gives Codex's own process, for
 /// the probes (the wrapper sets the same itself).
@@ -554,7 +640,9 @@ pub(super) fn fake_codex_answer(line: &str) -> Option<adytum::exec::Output> {
     use adytum::testing::ok;
     if line.contains(&format!("{} --version", wrapper::CODEX_PATH)) {
         Some(ok("codex-cli 0.171.0\n"))
-    } else if line.contains(" sandbox -P :workspace ") || (line.contains(" sandbox -P xn-cell ") && !line.contains("canary-checked")) {
+    } else if line.contains(" sandbox -P xn-cell ") && line.contains("canary-checked") {
+        Some(ok("canary-checked\n"))
+    } else if line.contains(" sandbox -P :workspace ") || line.contains(" sandbox -P xn-cell ") {
         Some(ok("1 bwrap\n2 sh\n3 cat\n"))
     } else if line.starts_with("env -i -C /tmp/xn-smoke") && line.contains(wrapper::CODEX_WRAPPER_PATH) {
         Some(ok("{\"type\":\"error\",\"message\":\"unexpected status 401 Unauthorized: Incorrect API key provided\"}\n"))
@@ -616,7 +704,7 @@ mod tests {
         let codex = made.apps.iter().find(|a| a.app == "codex").expect("codex's entry");
         assert_eq!((claude.version.as_str(), codex.version.as_str()), ("2.1.999 (Claude Code)", "codex-cli 0.171.0"), "the record holds both apps' versions");
         assert_eq!(claude.wrapper_sha256, sha256_hex(&wrapper::text(CLAUDE_PATH)), "the hash of what was written is kept");
-        assert_eq!(codex.wrapper_sha256, sha256_hex(&wrapper::codex_text(wrapper::CODEX_PATH)));
+        assert_eq!(codex.wrapper_sha256, sha256_hex(&format!("{}\n---\n{}", wrapper::codex_text(wrapper::CODEX_PATH), wrapper::login_text(wrapper::CODEX_PATH))), "both of Codex's wrappers are in the hash");
         assert!(made.stale("claude").is_none() && made.stale("codex").is_none());
         let lines: Vec<String> = driver.calls().iter().map(ToString::to_string).collect();
         assert_eq!(lines.first().map(String::as_str), Some(format!("create {}", made.cell).as_str()), "{lines:?}");
@@ -826,5 +914,101 @@ mod tests {
         let _ = (before, driver2);
         let _ = std::fs::remove_dir_all(root);
         let _ = std::fs::remove_dir_all(root2);
+    }
+
+    #[test]
+    fn the_login_wrapper_is_written_as_root_and_codexs_hash_covers_both_wrappers_both_modes_and_the_profile() {
+        let (root, driver, runner, wall) = setup("login-wrapper", "1\n");
+        runner.prepare(&wall).expect("prepared");
+        let all = execs(&driver);
+        let login = all.iter().find(|e| e.argv.join(" ").contains(wrapper::CODEX_LOGIN_PATH) && e.argv.iter().any(|a| a == "/dev/stdin")).expect("the login wrapper is written");
+        assert!(login.root && login.argv.join(" ").contains("0755") && String::from_utf8_lossy(&login.stdin) == wrapper::login_text(wrapper::CODEX_PATH), "{login:?}");
+        // The hash changes with the login wrapper's text, with either mode's files, and with the profile in the requirements.
+        let base = current_wrapper_sha("codex");
+        assert_ne!(base, sha256_hex(&wrapper::codex_text(wrapper::CODEX_PATH)), "not the run wrapper alone");
+        assert_ne!(base, sha256_hex(&format!("{}\n---\n{}", wrapper::codex_text(wrapper::CODEX_PATH), wrapper::login_text("/elsewhere"))));
+        let plan = reference();
+        let key_only = |chatgpt: bool| {
+            let p = xenonet_adapter::delivery::CellSettingsPlan { chatgpt, ..plan };
+            super::super::codex::config_files(&p).expect("files").into_iter().map(|(_, t)| t).collect::<Vec<_>>().join("\n---\n")
+        };
+        let (key, chatgpt) = (key_only(false), key_only(true));
+        assert!(chatgpt.contains("[permissions.xn-cell]") && !key.contains("[permissions.xn-cell]"), "the profile is in the ChatGPT mode's requirements");
+        assert_ne!(sha256_hex(&key), current_settings_sha("codex"), "the settings hash is not the key mode's alone");
+        assert_ne!(sha256_hex(&chatgpt), current_settings_sha("codex"), "nor the ChatGPT mode's alone");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn prepare_checks_swap_bubblewraps_argv0_a_tmpfs_the_canary_and_a_chatgpt_run_with_no_session_and_unmounts() {
+        let (root, driver, runner, wall) = setup("chatgpt-smoke", "1\n");
+        runner.prepare(&wall).expect("prepared");
+        let lines: Vec<String> = execs(&driver).iter().map(|e| e.argv.join(" ")).collect();
+        let at = |n: &str| lines.iter().position(|l| l.contains(n)).unwrap_or_else(|| panic!("{n} in {lines:?}"));
+        let (argv0, swap, mount, canary, check, run, umount) = (
+            at("bwrap --argv0"),
+            at("cat /proc/swaps"),
+            at("mount -t tmpfs"),
+            at("/dev/stdin /home/cell/xn-codex/.codex/xn-canary"),
+            at("canary-checked"),
+            lines.iter().rposition(|l| l.starts_with("env -i -C /tmp/xn-smoke") && l.contains(wrapper::CODEX_WRAPPER_PATH)).expect("the chatgpt wrapper run"),
+            at("umount /home/cell/xn-codex/.codex"),
+        );
+        assert!(argv0 < swap && swap < mount && mount < canary && canary < check && check < run && run < umount, "{lines:?}");
+        let ran = &execs(&driver)[run];
+        assert_eq!(String::from_utf8_lossy(&ran.stdin), "chatgpt\nSay ok.\n", "the word and no session");
+        assert!(execs(&driver)[check].argv.join(" ").contains("--include-managed-config"));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_cell_where_bubblewrap_has_no_argv0_or_swap_stays_on_or_the_commands_can_read_the_canary_is_not_prepared() {
+        for (tag, breaks, why) in [("argv0", "bwrap --argv0", "--argv0"), ("swap", "swapoff -a", "swap"), ("canary", "canary-checked", "canary")] {
+            let (root, driver, runner, wall) = setup(&format!("smoke-{tag}"), "1\n");
+            driver.on_exec(move |e: &Exec| {
+                let line = e.argv.join(" ");
+                if line.contains("ptrace_scope") {
+                    ok("1\n")
+                } else if tag == "argv0" && line.contains(breaks) {
+                    adytum::testing::failed(1, "bwrap: Unknown option --argv0")
+                } else if tag == "swap" && line.contains("cat /proc/swaps") {
+                    ok("Filename Type Size Used Priority\n/swapfile file 1048572 0 -2\n")
+                } else if tag == "canary" && line.contains(breaks) {
+                    ok("CANARY-READ\ncanary-checked\n")
+                } else if let Some(said) = fake_codex_answer(&line) {
+                    said
+                } else if line.contains("--version") {
+                    ok("2.1.999 (Claude Code)\n")
+                } else {
+                    ok("")
+                }
+            });
+            let err = runner.prepare(&wall).expect_err(tag);
+            assert!(err.to_string().contains(why), "{tag}: {err}");
+            assert!(driver.cells().is_empty() && runner.prepared(&wall).expect("read").is_none(), "{tag}: nothing half-made is left or recorded");
+            let _ = std::fs::remove_dir_all(root);
+        }
+    }
+
+    #[test]
+    fn a_chatgpt_run_with_no_session_that_hits_a_settings_error_is_not_trusted() {
+        let (root, driver, runner, wall) = setup("chatgpt-settings", "1\n");
+        driver.on_exec(|e: &Exec| {
+            let line = e.argv.join(" ");
+            if line.contains("ptrace_scope") {
+                ok("1\n")
+            } else if line.starts_with("env -i -C /tmp/xn-smoke") && line.contains(wrapper::CODEX_WRAPPER_PATH) && String::from_utf8_lossy(&e.stdin).starts_with("chatgpt") {
+                ok("Error: allowed_permission_profiles names a profile that is not defined\n")
+            } else if let Some(said) = fake_codex_answer(&line) {
+                said
+            } else if line.contains("--version") {
+                ok("2.1.999 (Claude Code)\n")
+            } else {
+                ok("")
+            }
+        });
+        let err = runner.prepare(&wall).expect_err("refused");
+        assert!(err.to_string().contains("ChatGPT run") && err.to_string().contains("not defined"), "{err}");
+        let _ = std::fs::remove_dir_all(root);
     }
 }
