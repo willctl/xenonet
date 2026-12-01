@@ -531,8 +531,6 @@ impl CellRunner {
     }
 }
 
-
-
 /// `env -i -C <dir>` and the environment a run gives Codex's own process, for
 /// the probes (the wrapper sets the same itself).
 fn codex_env(dir: &str) -> Vec<String> {
@@ -583,13 +581,17 @@ pub(super) fn canary_probe(dir: &str) -> Vec<String> {
 /// folder, in words if not.
 pub(super) fn check_canary(out: &adytum::exec::Output) -> Result<(), String> {
     let said = out.stdout_lossy();
-    let marks: Vec<&str> = said.lines().filter(|l| l.starts_with("CANARY-READ") || l.starts_with("CODEX-HOME-LISTED") || l.starts_with("CODEX-STATE-LISTED") || l.starts_with("FD-OPEN")).collect();
+    let marks: Vec<&str> =
+        said.lines().filter(|l| l.starts_with("CANARY-READ") || l.starts_with("CODEX-HOME-LISTED") || l.starts_with("CODEX-STATE-LISTED") || l.starts_with("FD-OPEN")).collect();
     if !marks.is_empty() {
         let seen: String = marks.iter().map(|m| m.split(' ').next().unwrap_or_default()).collect::<Vec<_>>().join(", ");
         return Err(format!("a command in Codex's sandbox can reach the folder the ChatGPT sign-in is kept in ({seen}, by the canary check), so the sign-in was not put in the cell and the run was not started"));
     }
     if !out.success() || !said.lines().any(|l| l.trim() == "canary-checked") {
-        return Err(format!("Codex's sandbox did not run the canary check to its end, so the ChatGPT sign-in was not put in the cell and the run was not started: {}", out.stderr_lossy().trim()));
+        return Err(format!(
+            "Codex's sandbox did not run the canary check to its end, so the ChatGPT sign-in was not put in the cell and the run was not started: {}",
+            out.stderr_lossy().trim()
+        ));
     }
     Ok(())
 }
@@ -704,7 +706,11 @@ mod tests {
         let codex = made.apps.iter().find(|a| a.app == "codex").expect("codex's entry");
         assert_eq!((claude.version.as_str(), codex.version.as_str()), ("2.1.999 (Claude Code)", "codex-cli 0.171.0"), "the record holds both apps' versions");
         assert_eq!(claude.wrapper_sha256, sha256_hex(&wrapper::text(CLAUDE_PATH)), "the hash of what was written is kept");
-        assert_eq!(codex.wrapper_sha256, sha256_hex(&format!("{}\n---\n{}", wrapper::codex_text(wrapper::CODEX_PATH), wrapper::login_text(wrapper::CODEX_PATH))), "both of Codex's wrappers are in the hash");
+        assert_eq!(
+            codex.wrapper_sha256,
+            sha256_hex(&format!("{}\n---\n{}", wrapper::codex_text(wrapper::CODEX_PATH), wrapper::login_text(wrapper::CODEX_PATH))),
+            "both of Codex's wrappers are in the hash"
+        );
         assert!(made.stale("claude").is_none() && made.stale("codex").is_none());
         let lines: Vec<String> = driver.calls().iter().map(ToString::to_string).collect();
         assert_eq!(lines.first().map(String::as_str), Some(format!("create {}", made.cell).as_str()), "{lines:?}");

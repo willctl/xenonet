@@ -169,7 +169,6 @@ pub fn swap(s: &Secrets, target: &str, handed: &str, json: &str, comment: &str) 
     Ok(true)
 }
 
-
 // ---------- one user of a sign-in at a time ----------
 
 /// What a second use of a ChatGPT sign-in is told: two users of one refresh
@@ -242,7 +241,7 @@ impl DeviceFlow {
     /// Waits until the prompt is there or the sign-in has ended.
     fn wait_for(&self, how_long: Duration, ready: impl Fn(&DeviceState) -> bool) -> std::sync::MutexGuard<'_, DeviceState> {
         let guard = self.lock();
-        self.cv.wait_timeout_while(guard, how_long, |s| !ready(s)).map(|(g, _)| g).unwrap_or_else(|e| e.into_inner().0)
+        self.cv.wait_timeout_while(guard, how_long, |s| !ready(s)).map_or_else(|e| e.into_inner().0, |(g, _)| g)
     }
 
     /// The prompt, or why there is none.
@@ -375,7 +374,13 @@ pub fn codex_sign_in(w: &Runtime, action: &str, pasted: &str) -> Result<Value, (
             flow.prompt(Duration::from_secs(120)).map_err(|why| (409, why))
         }
         "device-wait" => {
-            let flow = w.starts.device.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone().ok_or((400, "no ChatGPT sign-in is waiting for its code: run xenonet runs sign-in --app codex".to_owned()))?;
+            let flow = w
+                .starts
+                .device
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone()
+                .ok_or((400, "no ChatGPT sign-in is waiting for its code: run xenonet runs sign-in --app codex".to_owned()))?;
             let out = flow.outcome(Duration::from_secs(50), crate::compose::runtime::starts::secrets(w).kind()).map_err(|why| (409, why))?;
             if out["signedIn"] == json!(true) {
                 w.log("info", "runs.sign-in", "a ChatGPT sign-in for XenoNet's Codex runs is kept");

@@ -288,7 +288,7 @@ struct Guard {
 
 /// Unmounts what a run mounted, if it still is, as root: best effort, since
 /// removing the cell takes the RAM with it either way.
-async fn unmount_leftovers(cells: &Cells, name: &CellName, mounted: &Option<(Arc<std::sync::atomic::AtomicBool>, Vec<String>)>) {
+async fn unmount_leftovers(cells: &Cells, name: &CellName, mounted: Option<&(Arc<std::sync::atomic::AtomicBool>, Vec<String>)>) {
     let Some((flag, paths)) = mounted else { return };
     if !flag.swap(false, std::sync::atomic::Ordering::SeqCst) {
         return;
@@ -306,7 +306,7 @@ async fn unmount_leftovers(cells: &Cells, name: &CellName, mounted: &Option<(Arc
 
 impl Guard {
     async fn remove(&mut self, cells: &Cells) -> Result<(), String> {
-        unmount_leftovers(cells, &self.name, &self.mounted).await;
+        unmount_leftovers(cells, &self.name, self.mounted.as_ref()).await;
         let done = cells.remove(&self.name).await.map_err(|e| e.to_string());
         self.armed = done.is_err();
         done
@@ -325,7 +325,7 @@ impl Drop for Guard {
             let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_all().build() else { return };
             rt.block_on(async {
                 if let Ok(cells) = Cells::open(&home, drivers) {
-                    unmount_leftovers(&cells, &name, &mounted).await;
+                    unmount_leftovers(&cells, &name, mounted.as_ref()).await;
                     let _ = cells.remove(&name).await;
                 }
             });
