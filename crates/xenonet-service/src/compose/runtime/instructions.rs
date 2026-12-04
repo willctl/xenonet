@@ -840,7 +840,7 @@ mod tests {
         std::fs::write(root.join("real.md"), "x").unwrap();
         std::os::unix::fs::symlink(root.join("real.md"), root.join("link.md")).unwrap();
         std::fs::write(root.join("CLAUDE.md"), "@link.md").unwrap();
-        let found = imports(&[root.clone()], &top.to_string_lossy());
+        let found = imports(std::slice::from_ref(&root), &top.to_string_lossy());
         assert!(found.contains(&root.join("extra.md")), "an import of a file above the root that lands in it: {found:?}");
         assert!(found.contains(&root.join("with space.md")), "a backslash-escaped space: {found:?}");
         assert!(!found.iter().any(|p| p.ends_with("not-here.md")), "one outside the roots is the ancestor's own business: {found:?}");

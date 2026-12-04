@@ -261,9 +261,10 @@ impl Dir {
 
     /// The names in this folder.
     pub fn names(&self) -> std::io::Result<Vec<String>> {
-        // SAFETY: the descriptor is open; the duplicate is owned by the stream from `fdopendir`
-        // on, and closed with it (or here when that fails).
+        // SAFETY: the descriptor is open, and a negative result is turned into the error.
         let fd = check(unsafe { libc::dup(self.raw()) })?;
+        // SAFETY: `fd` is a descriptor this call owns; on success the stream owns it from here
+        // and closes it with `closedir`, and on failure it is closed below.
         let stream = unsafe { libc::fdopendir(fd) };
         if stream.is_null() {
             let e = std::io::Error::last_os_error();
