@@ -208,9 +208,22 @@ export function remoteAgents(raw) {
       since: waits ? (need?.since ?? a.since ?? a.lastActive ?? null) : null,
       lastMessage: words(a.lastMessage, 280),
       stuck: stuck.length ? stuck : null,
+      // A session a guest network reached (the service marks it; its words are the guest's).
+      marked: a.marked === true,
     });
   }
   return out;
+}
+
+// What an agent driving the window is told of another machine's agent that waits or is stuck:
+// where it is and what kind, and for a session a guest network reached (marked, here or on the
+// map) nothing the guest wrote (its question, its stuck reasons).
+export function remoteBrief(it, markedId = () => false) {
+  const stale = it.stale ? { stale: true } : {};
+  const marked = it.marked === true || markedId(it.id);
+  const words = marked ? { marked: true } : { text: it.text };
+  if (it.kind === "remote-need") return { kind: "remote-need", agent: it.id, host: it.host, waits: it.sub, ...words, chime: !!it.chime, ...stale };
+  return { kind: "remote-stuck", agent: it.id, host: it.host, ...words, ...stale };
 }
 
 // How long you can be away from every console before what waits sounds on
@@ -250,7 +263,7 @@ export function remoteWaits(state, agents, now = Date.now()) {
   const out = [];
   for (const a of list(agents)) {
     const host = online.get(a.host);
-    const where = { host: a.host, app: a.app, name: a.title, stale: !!host && !host.online, asOf: host?.seen ?? null };
+    const where = { host: a.host, app: a.app, name: a.title, stale: !!host && !host.online, asOf: host?.seen ?? null, ...(a.marked ? { marked: true } : {}) };
     if (a.waits) {
       // A machine that shares titles only sends no question's text.
       const text = a.text || `The question shows in ${a.host}'s console.`;

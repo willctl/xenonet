@@ -95,6 +95,9 @@ export function networkPart(state, agents, now = Date.now()) {
         activity,
         stale,
         network: true,
+        // A session a guest network reached, as the service marked it: the map keeps the mark so
+        // what drives the window leaves its words out.
+        ...(a.marked ? { marked: true } : {}),
         // What its presence says, which the inspector and the map's glow
         // show: its state, what it's doing, what waits on you (with the
         // question's text, from a machine that shares more than titles),
