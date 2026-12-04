@@ -237,6 +237,11 @@ fn run_of_soon(w: &Runtime, me: &str) -> Option<String> {
     }
 }
 
+/// Whether a run XenoNet holds is the session `me`'s now.
+pub fn is_run(w: &Runtime, me: &str) -> bool {
+    run_of(w, me).is_some()
+}
+
 /// The machines that are window hosts of `network`, by its own roster: where
 /// an ask of a run started in it shows.
 fn window_hosts(w: &Runtime, network: &str) -> Vec<String> {
