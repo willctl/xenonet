@@ -113,13 +113,13 @@ fn found_is_entry_0_signed_by_the_root_alone() {
     // A salt of its own, kept; and the same root with another salt is
     // another person.
     assert_ne!(p.salt, [0; SALT_BYTES]);
-    assert_eq!(found_salted(&root, [3; SALT_BYTES], T).unwrap().op, Op::Found { root: root.public(), salt: [3; SALT_BYTES] });
+    assert_eq!(found_salted(&root, [3; SALT_BYTES], T).unwrap().op, Op::Found { root: root.public(), salt: [3; SALT_BYTES], throwaway: false });
     assert_ne!(person_id(&found(&root, T).unwrap()), p.id, "a new salt each founding");
     let mut unsalted = e.to_json();
     unsalted.as_object_mut().unwrap().remove("salt");
     assert!(Entry::parse(&unsalted).is_err(), "an entry 0 with no salt is refused");
     // Once.
-    let mut again = c.next(Body { op: Op::Found { root: other.public(), salt: [1; SALT_BYTES] }, at: T });
+    let mut again = c.next(Body { op: Op::Found { root: other.public(), salt: [1; SALT_BYTES], throwaway: false }, at: T });
     sign(&mut again, &root, None);
     assert!(c.offer(again).unwrap_err().message.contains("one root key"));
 }
@@ -566,4 +566,39 @@ fn a_delegation_names_only_devices_the_person_holds_and_reads_back() {
     let back = PersonChain::from_json(&c.to_json()).unwrap();
     assert_eq!(back.person(), c.person());
     assert_eq!(back.head(), c.head());
+}
+
+#[test]
+fn a_throwaway_chain_says_so_in_entry_0_and_has_an_id_of_its_own() {
+    let root = key(1);
+    let plain = found_salted(&root, [7; SALT_BYTES], T).unwrap();
+    let marked = found_marked(&root, [7; SALT_BYTES], T).unwrap();
+    assert!(plain.to_json().get("throwaway").is_none(), "a real chain's entry says nothing of it, so its id and golden files stay");
+    assert_eq!(marked.to_json()["throwaway"], true);
+    assert_ne!(person_id(&plain), person_id(&marked), "the mark is part of the id: it can't be added or taken off later");
+    let mut c = PersonChain::new();
+    c.offer(marked.clone()).unwrap();
+    assert!(c.person().unwrap().throwaway);
+    let mut c = PersonChain::new();
+    c.offer(plain).unwrap();
+    assert!(!c.person().unwrap().throwaway);
+    // It reads back from its JSON as it was.
+    assert_eq!(Entry::parse(&marked.to_json()).unwrap(), marked);
+}
+
+#[test]
+fn the_mark_is_true_or_absent_and_nothing_else() {
+    let root = key(1);
+    let marked = found_marked(&root, [7; SALT_BYTES], T).unwrap();
+    for bad in [json!(false), json!("true"), json!(1), Value::Null] {
+        let mut v = marked.to_json();
+        v["throwaway"] = bad.clone();
+        assert!(Entry::parse(&v).is_err(), "{bad} isn't a mark");
+    }
+    // A parser that dropped the mark would read another body than was
+    // signed: the root's signature fails.
+    let mut v = marked.to_json();
+    v.as_object_mut().unwrap().remove("throwaway");
+    let mut c = PersonChain::new();
+    assert!(Entry::parse(&v).is_ok_and(|e| c.offer(e).is_err()), "an entry with its mark taken off doesn't verify");
 }
