@@ -710,7 +710,7 @@ pub async fn two_networks_tweaked(
 }
 
 /// `two_networks_tweaked`, with the guest machine's sessions tweaked too.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "each flag shapes the fixture, and the two tweaks are closures")]
 pub async fn two_networks_both(
     root: &Path,
     guest_window: bool,
