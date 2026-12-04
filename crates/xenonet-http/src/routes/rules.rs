@@ -572,6 +572,21 @@ fn scope_words(scope: ReadScope) -> &'static str {
     }
 }
 
+/// The routes a throwaway test service (docs/design/test-identity.md) opens
+/// to the API credential alone, as if from the window: forming and leaving
+/// a network of test machines, which asks the person where there is one.
+/// Never another row; `PUT settings` with `start` set to `delegate`, which
+/// issues a person's delegation, is refused in its handler.
+pub const THROWAWAY_ROUTES: [(&str, &str); 7] = [
+    ("POST", "/api/net/create"),
+    ("POST", "/api/net/join"),
+    ("POST", "/api/net/invite"),
+    ("POST", "/api/net/approve"),
+    ("POST", "/api/net/leave"),
+    ("POST", "/api/net/remove"),
+    ("PUT", "/api/net/settings"),
+];
+
 /// Checks a request against its row before its handler runs, and fills
 /// in `req.by`: Ok to go on, or the refusal to answer.
 pub async fn admit(ctx: &Ctx, req: &mut Req) -> Result<(), Reply> {
@@ -602,6 +617,12 @@ pub async fn admit(ctx: &Ctx, req: &mut Req) -> Result<(), Reply> {
                 by.not_window = reason(&seen);
             }
         }
+    }
+    // A throwaway test service takes the API credential alone, from its own
+    // container, for the routes that form its network. Only `by.window` is
+    // set: nothing else about who is calling changes.
+    if ctx.config.throwaway && creds.file && !creds.token && !creds.wrong && THROWAWAY_ROUTES.iter().any(|(m, p)| *m == req.method && *p == req.path) {
+        by.window = true;
     }
     if row.elsewhere && !by.window && names_elsewhere(ctx, req) {
         return Err(crate::routes::hosts::window_only_reply());
@@ -717,6 +738,8 @@ async fn tray(ctx: &Ctx, req: &Req) -> Result<(), Reply> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::Config;
+    use std::sync::Arc;
 
     #[test]
     fn patterns_fit_segment_by_segment() {
@@ -788,5 +811,74 @@ mod tests {
         assert_eq!(cookie_key(&req, 47842), Some("k2"));
         assert_eq!(cookie_key(&req, 47840), Some("k1"));
         assert_eq!(cookie_key(&req, 1), None);
+    }
+
+    /// A service in the throwaway mode (or not), and a request with its
+    /// API credential, the one a program in the container holds.
+    fn throwaway_ctx(on: bool) -> Arc<Ctx> {
+        let mut config = Config::from(&["--demo".to_string()], &|k: &str| (k == "HOME" || k == "USERPROFILE").then(|| "/home/nova".to_string()));
+        config.throwaway = on;
+        Arc::new(Ctx::new(config, "0.0.0".into(), crate::cores::Cores::pending(true, true), xenonet_os::log::Log::new(None, "service", None, None, "/home/nova", 1 << 20)))
+    }
+
+    async fn admitted(ctx: &Ctx, method: &str, path: &str, extra: &[(&str, &str)]) -> Result<Req, Reply> {
+        let mut headers = vec![(CREDENTIAL, ctx.api_key.reveal())];
+        headers.extend_from_slice(extra);
+        let mut req = Req::fake(method, path, &headers, None);
+        admit(ctx, &mut req).await.map(|()| req)
+    }
+
+    #[tokio::test]
+    async fn in_the_throwaway_mode_the_api_credential_alone_reaches_the_listed_net_routes_as_the_window() {
+        let ctx = throwaway_ctx(true);
+        for (method, path) in THROWAWAY_ROUTES {
+            let req = admitted(&ctx, method, path, &[]).await.unwrap_or_else(|_| panic!("{method} {path} is open to the credential in the mode"));
+            assert!(req.by.window, "{method} {path} asks the person, so it takes the window's word");
+        }
+        // Without the mode the same call is refused as it is today.
+        let plain = throwaway_ctx(false);
+        for (method, path) in THROWAWAY_ROUTES {
+            assert!(admitted(&plain, method, path, &[]).await.is_err(), "{method} {path} stays the person's with no mode");
+        }
+    }
+
+    #[tokio::test]
+    async fn the_throwaway_mode_opens_nothing_else_and_nothing_to_another_credential() {
+        let ctx = throwaway_ctx(true);
+        for (method, path) in [
+            ("POST", "/api/runs/sign-in"),
+            ("GET", "/api/cells"),
+            ("POST", "/api/doctor"),
+            ("POST", "/api/net/rekey"),
+            ("POST", "/api/net/forwards/approve"),
+            ("POST", "/api/net/forwards/sign"),
+            ("POST", "/api/net/relays"),
+            ("POST", "/api/net/mailboxes"),
+            ("POST", "/api/net/replace"),
+            ("POST", "/api/net/svc/publish"),
+            ("PUT", "/api/net/sharing"),
+            ("POST", "/api/assistant/gr_0123456789abcdef01234567/tunnel/start"),
+        ] {
+            let by = admitted(&ctx, method, path, &[]).await.map(|r| r.by.window);
+            assert!(!matches!(by, Ok(true)), "{method} {path} isn't opened by the mode");
+        }
+        // A token with it, or a wrong credential, opens nothing.
+        let (method, path) = THROWAWAY_ROUTES[0];
+        let with_token = admitted(&ctx, method, path, &[("authorization", "Bearer x")]).await.map(|r| r.by.window);
+        assert!(!matches!(with_token, Ok(true)), "an actor's token never takes the window's word");
+        let mut req = Req::fake(method, path, &[(CREDENTIAL, "not-the-credential")], None);
+        assert!(admit(&ctx, &mut req).await.is_err());
+        let mut req = Req::fake(method, path, &[], None);
+        assert!(admit(&ctx, &mut req).await.is_err(), "no credential at all");
+    }
+
+    #[test]
+    fn the_throwaway_list_is_net_routes_the_person_alone_does() {
+        for (method, path) in THROWAWAY_ROUTES {
+            assert!(path.starts_with("/api/net/"), "{path}");
+            let row = rule(method, path).unwrap_or_else(|| panic!("{method} {path} has a row"));
+            assert!(row.who.iter().all(|w| matches!(w, You | Window)), "{method} {path} is the person's today");
+            assert_eq!(row.act, Doing::Nothing, "{method} {path} names no authz act of its own");
+        }
     }
 }
