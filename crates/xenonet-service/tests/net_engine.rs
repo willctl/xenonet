@@ -4503,8 +4503,8 @@ async fn nothing_a_guest_authored_reaches_a_read_or_the_event_stream_of_a_caller
     let _ = listed;
     t.desk.ctx.broadcast("agent-message", &json!({ "text": "SNTL7Q event" }));
     // What desk's marked session says of itself in the presence it sends to the guest machine is
-    // the fixed words alone, and the paired assistant's view of the map and live state holds none
-    // of the planted words either.
+    // the fixed words alone. (The paired assistant's view is not asked here: this harness has no
+    // assistant source, and a check that passes on none proves nothing; `Reads`' unit tests cover it.)
     until("contractor-vm lists desk's marked session", 20, || async {
         t.contractor.engine_state().await["agents"].as_array().unwrap().iter().any(|a| a["id"] == t.desk.agt(DESK_ATLAS) && a["title"] == "a session a guest network reached")
     })
@@ -4512,10 +4512,6 @@ async fn nothing_a_guest_authored_reaches_a_read_or_the_event_stream_of_a_caller
     let sent = t.contractor.engine_state().await["agents"].as_array().unwrap().iter().find(|a| a["id"] == t.desk.agt(DESK_ATLAS)).cloned().unwrap();
     assert!(!sent.to_string().contains(S), "the presence a marked session sends carries none of its words: {sent}");
     assert_eq!(sent["doing"], Value::Null);
-    if let Some(source) = &t.desk.ctx.cores.assistant_source {
-        let seen = source.sources_data().unwrap().to_string();
-        assert!(!seen.contains(S), "the paired assistant's view carries none of a guest's words: {seen}");
-    }
     // A marked actor's own status line and the event it makes.
     t.desk.world.store.0.db().set_setting(&format!("taint:{wren_id}"), Some(&json!({ "networks": ["guest"] }))).unwrap();
     // The registry's schema check is not in the Rust service here, so the heartbeat route refuses

@@ -226,6 +226,18 @@ export function remoteBrief(it, markedId = () => false) {
   return { kind: "remote-stuck", agent: it.id, host: it.host, ...words, ...stale };
 }
 
+// What the driver tells an agent of another machine's agent (`network read`): a session a guest
+// network reached is its app, state and the mark alone.
+export function driverRemote(a) {
+  if (a.marked) return { id: a.id, app: a.app, status: a.status, waits: a.waits, marked: true };
+  return { id: a.id, title: a.title, app: a.app, status: a.status, waits: a.waits, text: a.text, stuck: a.stuck, lastMessage: a.lastMessage, projectKey: a.projectKey };
+}
+
+// A wait or stuck row of the same, with the guest's words left out.
+export function driverWait(w, chime = false) {
+  return { agent: w.id, host: w.host, ...(w.marked ? { marked: true } : { text: w.text }), ...(chime ? { chime: w.chime } : {}) };
+}
+
 // How long you can be away from every console before what waits sounds on
 // all of them (docs/design/network.md, section 8).
 export const AWAY_MS = 5 * 60e3;

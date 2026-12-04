@@ -70,7 +70,7 @@ export function createDriver(app) {
     if (n.kind === "session") {
       const home = nodeOf(scene.homeOf(n.id) ?? "");
       const live = liveOf(n.id);
-      Object.assign(out, { app: n.app, project: home ? (home.name ?? home.title) : null, activity: n.activity, status: live?.status ?? "idle" });
+      Object.assign(out, { app: n.app, project: home ? (home.marked ? GUEST_TITLE : (home.name ?? home.title)) : null, activity: n.activity, status: live?.status ?? "idle" });
       if (n.archived) out.archived = true;
       // A run in a cell: where it ran, and how it stands.
       if (n.runsIn === "cell") Object.assign(out, { runsIn: "cell", cell: { state: n.cell?.state ?? null, applied: !!n.cell?.applied } });
@@ -282,7 +282,7 @@ export function createDriver(app) {
       const actors = !kind || kind === "actor" ? scene.actors().filter((a) => words.every((w) => `${a.id} ${a.snapshot.kind === "human" ? "you" : a.snapshot.name} ${a.snapshot.product?.id ?? ""}`.toLowerCase().includes(w))) : [];
       const all = kind === "actor" ? [] : (app.graph()?.nodes ?? []).filter((n) => {
         if (kind && n.kind !== kind) return false;
-        const hay = `${n.id} ${n.marked || markedId(n.id) ? "" : (n.title ?? "")} ${n.name ?? ""}`.toLowerCase();
+        const hay = `${n.id} ${n.marked || markedId(n.id) ? "" : `${n.title ?? ""} ${n.name ?? ""}`}`.toLowerCase();
         return words.every((w) => hay.includes(w));
       });
       all.sort((a, b) => !!scene.getNode(b.id) - !!scene.getNode(a.id) || when(b) - when(a));
