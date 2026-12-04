@@ -218,6 +218,14 @@ impl Ground for One<'_> {
     fn sees(&self, _: &NetworkId, _: Option<&xenonet_authz::ProjectId>) -> bool {
         false
     }
+    /// Never a network's, as with `sees`.
+    fn sees_actor(&self, _: &NetworkId, _: &xenonet_authz::ActorSlug) -> bool {
+        false
+    }
+    /// Xenolith starts no sessions.
+    fn session_confined(&self, _: &xenonet_authz::SessionId) -> bool {
+        false
+    }
     fn role(&self, _: &NetworkId, _: &MachineId) -> Option<Role> {
         None
     }
