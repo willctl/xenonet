@@ -89,11 +89,22 @@ pub fn confined_for(w: &Runtime, session: &str) -> Result<Option<String>, String
     Ok((!v.is_null()).then(|| v["for"].as_str().unwrap_or("someone else").to_string()))
 }
 
-/// Whether `session` runs confined at vendor level: it has a sandbox record
-/// (its own or its original's) or the store marks it so. A run in a cell,
-/// one that can't be read and one with no trace are not: this fails closed,
-/// since a network not shown everything reaches only confined sessions.
+/// Whether `session` runs confined at vendor level: a sandbox record (its
+/// own or its original's) or a vendor mark in the store, in an app whose
+/// sandbox keeps the rest of the disk out of what a run reads (Codex's
+/// doesn't, so its sandboxed runs are not confined in this sense). A run in
+/// a cell, one whose cell mark can't be read, one in an app with no sandbox
+/// and one with no trace are not: this fails closed, since a network not
+/// shown everything reaches only confined sessions.
 pub fn is_confined(w: &Runtime, session: &str) -> bool {
+    // A cell's mark first: such a session is never messaged here.
+    if refuse_cell(w, session).is_err() {
+        return false;
+    }
+    let keeps_disk_out = session.split_once(':').and_then(|(app, _)| apps::of(app)).and_then(|a| a.sandbox).is_some_and(|s| !s.reads_whole_disk);
+    if !keeps_disk_out {
+        return false;
+    }
     let root = crate::compose::runtime::starts::fork_root(w, session);
     if of(w, session).is_some() {
         return true;

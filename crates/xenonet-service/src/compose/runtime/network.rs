@@ -1002,7 +1002,7 @@ fn shown_with(w: &Runtime, host: &str, agent: &Value) -> bool {
     let networks = net(w).networks_with(host);
     match agent.get("projectKey").and_then(Value::as_str) {
         Some(k) if !held_here(w, k) => !networks.is_empty(),
-        _ => networks.iter().any(|n| g.sharing(n).shows(agent)),
+        _ => networks.iter().any(|n| g.sharing(n).shows_in_project(agent)),
     }
 }
 
@@ -1238,8 +1238,10 @@ fn route(w: &Runtime, host: &str, sender: &Sender, named: Option<&str>) -> std::
 fn receipt_network(w: &Runtime, host: &str, agent: &str, came: Option<&str>) -> Option<String> {
     let net = net(w);
     // An actor is in no project: it is shown by name (`actor:<slug>`).
-    let key = parse_actor_id(agent).map(xenonet_net::share::actor_key).or_else(|| project_of_session(w, agent).map(|p| p.as_str().to_string()));
-    let shown = net.networks_for(key.as_deref());
+    let shown = match parse_actor_id(agent) {
+        Some(slug) => net.networks_for_actor(slug),
+        None => net.networks_for(project_of_session(w, agent).as_ref().map(xenonet_authz::ProjectId::as_str)),
+    };
     let holding: Vec<String> = net.networks_with(host).into_iter().filter(|n| shown.contains(n)).collect();
     came.filter(|c| holding.iter().any(|n| n == c)).map(str::to_string).or_else(|| holding.into_iter().next())
 }

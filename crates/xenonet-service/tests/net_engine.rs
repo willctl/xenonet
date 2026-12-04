@@ -382,6 +382,12 @@ async fn a_partly_shared_network_reaches_an_actor_shared_into_it_by_name() {
     let got = heard.next("message-receipt", 20, |r| r["agent"] == json!(target) && r["state"] == "refused").await;
     assert_eq!((&got["state"], &got["reason"]), (&json!("refused"), &json!(refused)), "{got}");
     assert_eq!(texts(&t.desk.ctx.cores.engine.inbox(&heron, Duration::ZERO).await.unwrap()), Vec::<String>::new());
+    // Nor is a shared actor a project: a guest's claim in a "project" named
+    // actor:wren is refused, while the claim in atlas (a positive control) lands.
+    guest_sends(&t, xenonet_model::ops::Kind::Claims, guest_claim(&t, "actor:wren", "src/"));
+    guest_sends(&t, xenonet_model::ops::Kind::Claims, guest_claim(&t, &t.atlas, "src/"));
+    until("the claim in atlas is kept", 20, || async { desk_claims(&t, &t.atlas) == 1 }).await;
+    assert_eq!(desk_claims(&t, "actor:wren"), 0);
     // Sharing the actor opens no session: ledger's is still refused.
     let target = ask(t.desk.agt(DESK_LEDGER));
     let got = heard.next("message-receipt", 20, |r| r["agent"] == json!(target) && r["state"] == "refused").await;
@@ -928,6 +934,9 @@ impl xenonet_model::ops::Net for Recording {
     }
     fn networks_for(&self, project: Option<&str>) -> Vec<String> {
         self.inner.networks_for(project)
+    }
+    fn networks_for_actor(&self, slug: &str) -> Vec<String> {
+        self.inner.networks_for_actor(slug)
     }
     fn hosts(&self) -> Vec<xenonet_model::ops::Host> {
         self.inner.hosts()
@@ -3794,4 +3803,35 @@ async fn two_test_machines_still_join_and_so_do_two_real_ones() {
         join(&joiner, &inv).await;
     }
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// What counts as confined for a network not shown everything: a sandbox
+/// that keeps the rest of the disk out. Claude Code's does; Codex's lets its
+/// commands read the whole disk, so a sandboxed Codex session isn't confined
+/// in this sense; a run in a cell is never messaged here at all.
+#[tokio::test(flavor = "multi_thread", worker_threads = 6)]
+async fn only_a_sandbox_that_keeps_the_disk_out_counts_as_confined() {
+    use xenonet_service::compose::runtime::sandbox::{is_confined, keep, mark_cell, Record};
+    let root = std::env::temp_dir().join(format!("xenonet-confined-apps-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let t = two_networks(&root).await;
+    let w = &t.desk.world;
+    let record = Record { folder: root.join("desk/home/atlas").to_string_lossy().into_owned(), domains: Vec::new(), for_others: None };
+    // Positive control: a sandboxed Claude Code session.
+    assert!(is_confined(w, DESK_ATLAS));
+    // A sandboxed Codex session is not.
+    keep(w, "codex:0190d3e0-0000-7000-8000-0000000d0099", &record).unwrap();
+    assert!(!is_confined(w, "codex:0190d3e0-0000-7000-8000-0000000d0099"));
+    // A cell's mark wins over a record.
+    keep(w, "claude:0190d3e0-0000-7000-8000-0000000d0098", &record).unwrap();
+    assert!(is_confined(w, "claude:0190d3e0-0000-7000-8000-0000000d0098"));
+    mark_cell(w, "claude:0190d3e0-0000-7000-8000-0000000d0098").unwrap();
+    assert!(!is_confined(w, "claude:0190d3e0-0000-7000-8000-0000000d0098"));
+    // An app with no sandbox, and a session with no trace.
+    keep(w, "nope:0190d3e0-0000-7000-8000-0000000d0097", &record).unwrap();
+    assert!(!is_confined(w, "nope:0190d3e0-0000-7000-8000-0000000d0097") && !is_confined(w, DESK_LEDGER));
+    drop(t);
+    let _ = std::fs::remove_dir_all(root);
 }

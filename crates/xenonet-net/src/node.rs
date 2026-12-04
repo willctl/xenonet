@@ -1238,6 +1238,13 @@ impl Net for Shared {
         }
     }
 
+    fn networks_for_actor(&self, slug: &str) -> Vec<String> {
+        match self.network().filter(|_| !self.is_removed()) {
+            Some(n) if self.sharing(&n.id).shows_actor(slug) => vec![n.id],
+            _ => Vec::new(),
+        }
+    }
+
     fn roster_head(&self) -> Option<String> {
         self.network()?;
         self.roster().head()
