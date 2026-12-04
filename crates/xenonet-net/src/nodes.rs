@@ -697,6 +697,10 @@ impl Net for Nodes {
         self.common.shareds().iter().flat_map(|s| Net::networks_for(s.as_ref(), project)).collect()
     }
 
+    fn networks_for_actor(&self, slug: &str) -> Vec<String> {
+        self.common.shareds().iter().flat_map(|s| Net::networks_for_actor(s.as_ref(), slug)).collect()
+    }
+
     fn networks_with(&self, host: &str) -> Vec<String> {
         self.common.shareds().iter().flat_map(|s| Net::networks_with(s.as_ref(), host)).collect()
     }

@@ -49,15 +49,23 @@ impl Sharing {
         }
     }
 
-    /// Whether an agent of this machine's presence is shown: a session by
+    /// Whether an agent of this machine's own presence is shown: a session by
     /// the project it is in, an actor (which carries its slug) by name.
     pub fn shows(&self, agent: &Value) -> bool {
         match self {
             Sharing::All => true,
-            Sharing::Projects(p) => {
-                agent.get("projectKey").and_then(Value::as_str).is_some_and(|k| p.contains(k))
-                    || agent.get("actor").and_then(Value::as_str).is_some_and(|slug| p.contains(&actor_key(slug)))
-            }
+            Sharing::Projects(p) => self.shows_in_project(agent) || agent.get("actor").and_then(Value::as_str).is_some_and(|slug| p.contains(&actor_key(slug))),
+        }
+    }
+
+    /// Whether an agent another machine reports is shown by the project it
+    /// says it is in. Its actors are the other machine's, never named by this
+    /// machine's own sharing, so a slug that matches one shared here counts
+    /// for nothing.
+    pub fn shows_in_project(&self, agent: &Value) -> bool {
+        match self {
+            Sharing::All => true,
+            Sharing::Projects(p) => agent.get("projectKey").and_then(Value::as_str).is_some_and(|k| k.starts_with("prj_") && p.contains(k)),
         }
     }
 
@@ -74,7 +82,7 @@ impl Sharing {
     pub fn shows_project(&self, project: &str) -> bool {
         match self {
             Sharing::All => true,
-            Sharing::Projects(p) => p.contains(project),
+            Sharing::Projects(p) => project.starts_with("prj_") && p.contains(project),
         }
     }
 
@@ -206,13 +214,15 @@ mod tests {
         assert!(Sharing::All.shows_actor("heron") && !Sharing::Projects(BTreeSet::new()).shows_actor("wren"));
         // A project key is never an actor, nor an actor a project.
         assert!(!Sharing::Projects(["prj_web".to_string()].into()).shows_actor("prj_web"));
-        assert!(!named.shows_project("wren"));
+        assert!(!named.shows_project("wren") && !named.shows_project("actor:wren"), "an actor is never a project, whatever a guest calls its project");
         // Presence: an actor's entry (it carries its slug, in no project) is
         // listed where the actor is named, and a session in no project is
         // still not.
         let wren = json!({ "id": "agt_wren", "actor": "wren" });
         let loose = json!({ "id": "claude:cccccccc" });
         assert!(named.shows(&wren) && !named.shows(&loose));
+        // Another machine's actor of the same slug isn't named by this machine's sharing.
+        assert!(!named.shows_in_project(&wren) && named.shows_in_project(&json!({ "projectKey": "prj_web" })));
         assert!(!Sharing::Projects(["prj_web".to_string()].into()).shows(&wren));
     }
 }
