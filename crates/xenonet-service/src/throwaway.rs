@@ -135,6 +135,11 @@ pub fn check(s: &Start<'_>) -> Result<Run, String> {
     if !run_id_ok(s.run) {
         return refuse("XENONET_THROWAWAY must be a run id of lowercase letters, digits and dashes");
     }
+    // Read as written: `..` and a relative path would be resolved against
+    // wherever this runs, and a folder that isn't there yet can't be.
+    if !s.state_dir.is_absolute() || s.state_dir.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
+        return refuse("XENONET_STATE_DIR must be an absolute path with no `..` in it");
+    }
     // Before anything is made: a real XenoNet's folder is never made or
     // touched.
     if in_a_default(s.state_dir, s.defaults) {
@@ -326,6 +331,20 @@ mod tests {
         SeedSigner::load_or_create(&device).unwrap();
         assert!(check(&start(&d, &[])).unwrap_err().contains("device key"));
         let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn a_relative_folder_or_one_with_a_dot_dot_is_refused_before_it_is_resolved() {
+        let real = dir("dotdot-real");
+        std::fs::create_dir_all(real.join("state").join("XenoNet Dev")).unwrap();
+        let sneaky = std::env::temp_dir().join("xenonet-nx").join("..").join("..").join(real.strip_prefix("/").unwrap()).join("state").join("XenoNet Dev");
+        let defaults = [real.join("state")];
+        assert!(check(&start(&sneaky, &defaults)).unwrap_err().contains("absolute path"));
+        assert!(check(&start(Path::new("run-folder"), &[])).unwrap_err().contains("absolute path"));
+        assert!(!Path::new("run-folder").exists());
+        // The same folder, written plainly, is a default and refused as one.
+        assert!(check(&start(&real.join("state").join("XenoNet Dev"), &defaults)).unwrap_err().contains("real XenoNet"));
+        let _ = std::fs::remove_dir_all(real);
     }
 
     #[test]

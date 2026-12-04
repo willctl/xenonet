@@ -6,6 +6,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { components, componentsBin } from "./lib/components/run.js";
+import { holdsThrowaway } from "./lib/throwaway-marker.js";
 
 const found = (f, stat) => {
   try {
@@ -18,12 +19,12 @@ const found = (f, stat) => {
 
 // The xenonet binary to run: the one XENONET_SERVICE_BIN names, the
 // installed Service's bin/xenonet, or a checkout's own build, the newer of
-// release and debug, so a stale build of the other never wins. Null when
-// there's none.
-export function rustBinary({ env = process.env, root, serviceRoot = root, platform = process.platform, stat = (f) => fs.statSync(f) } = {}) {
+// release and debug, so a stale build of the other never wins, and never a
+// build that holds the throwaway mode (`holds`). Null when there's none.
+export function rustBinary({ env = process.env, root, serviceRoot = root, platform = process.platform, stat = (f) => fs.statSync(f), holds = holdsThrowaway } = {}) {
   const name = platform === "win32" ? "xenonet.exe" : "xenonet";
   for (const f of [env.XENONET_SERVICE_BIN, serviceRoot && path.join(serviceRoot, "bin", name)]) if (found(f, stat)) return f;
-  const builds = root ? ["release", "debug"].map((profile) => path.join(root, "target", profile, name)).map((f) => [f, found(f, stat)]).filter(([, s]) => s) : [];
+  const builds = root ? ["release", "debug"].map((profile) => path.join(root, "target", profile, name)).map((f) => [f, found(f, stat)]).filter(([f, s]) => s && !holds(f)) : [];
   builds.sort((a, b) => b[1].mtimeMs - a[1].mtimeMs);
   return builds[0]?.[0] ?? null;
 }
