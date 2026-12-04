@@ -292,7 +292,7 @@ pub fn sandbox_default(app: &str, windows: bool) -> Result<(), String> {
         return Err(format!("{name} has no sandbox XenoNet can drive, so this start runs unconfined"));
     };
     let none: Vec<String> = Vec::new();
-    let plan = xenonet_adapter::delivery::Plan { folder: "", home: "", domains: &none, port: "", bin: "", temp: None, reads: &[] };
+    let plan = xenonet_adapter::delivery::Plan { folder: "", home: "", domains: &none, port: "", bin: "", temp: None, reads: &[], guarded: false, imports: &[] };
     match (ways.unavailable)(&plan, windows) {
         Some(why) => Err(format!("{why}. This start runs unconfined")),
         None => Ok(()),
