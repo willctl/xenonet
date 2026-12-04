@@ -636,12 +636,14 @@ impl Engine {
                     put(v, "title", string("a session a guest network reached"));
                     put(v, "focus", Value::Null);
                     put(v, "branch", Value::Null);
-                    put(v, "edits", Value::Array(Vec::new()));
+                    put(v, "editing", Value::Array(Vec::new()));
                     let claims: Vec<Value> = items(get(v, "claims"))
                         .iter()
                         .map(|cl| {
                             let mut cl = cl.clone();
                             put(&mut cl, "note", Value::Null);
+                            // Which file it holds is what a guest led it to touch.
+                            put(&mut cl, "pattern", string("a file"));
                             cl
                         })
                         .collect();
@@ -1319,7 +1321,9 @@ impl Engine {
         }
         // Flagged for a session to read (an actor reads its inbox: it is
         // marked instead, by the policy's check).
-        let marked = marked && recipients.iter().any(|r| is_agent_id(&text(get(r, "id"))));
+        // The person's too: what a marked sender writes is what a guest
+        // led it to write, wherever it goes.
+        let marked = marked && recipients.iter().any(|r| is_agent_id(&text(get(r, "id"))) || crate::delivery::policy::is_you(&text(get(r, "id"))));
         let mut flagged = envelope.clone();
         if marked {
             if !flagged.is_object() {
