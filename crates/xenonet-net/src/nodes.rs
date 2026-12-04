@@ -87,6 +87,9 @@ pub struct Nodes {
     /// The look at every feed for a compaction due, every
     /// `compaction::EVERY_MS`, while the machine runs.
     compactor: Mutex<Option<JoinHandle<()>>>,
+    /// Held across a read-modify-write of what a network is shown, so a share
+    /// and an actor's removal never write over each other.
+    sharing_lock: Mutex<()>,
 }
 
 /// A store from before every network got a sharing row lacks one only for
@@ -119,7 +122,17 @@ impl Nodes {
             nets.push(Node::open_in(opts.clone(), sink.clone(), common.clone(), Some(net))?);
         }
         let empty = Node::open_in(opts.clone(), sink.clone(), common.clone(), None)?;
-        let nodes = Arc::new_cyclic(|this| Nodes { this: this.clone(), opts, sink, common, nets: RwLock::new(nets), empty, link2: Mutex::new(None), compactor: Mutex::new(None) });
+        let nodes = Arc::new_cyclic(|this| Nodes {
+            this: this.clone(),
+            opts,
+            sink,
+            common,
+            nets: RwLock::new(nets),
+            empty,
+            link2: Mutex::new(None),
+            compactor: Mutex::new(None),
+            sharing_lock: Mutex::new(()),
+        });
         nodes.listed();
         // What the person appends here, every network's other machines hear.
         let weak = Arc::downgrade(&nodes);
@@ -429,6 +442,7 @@ impl Nodes {
     /// what it may see now.
     pub fn share(&self, which: Option<&str>, sharing: &Value, at_window: bool) -> R<Value> {
         let to = crate::share::Sharing::parse(sharing).ok_or_else(|| NetError::bad("sharing is \"all\" or a list of project ids (prj_…) and actors (actor:<slug>)"))?;
+        let _held = self.sharing_lock.locked();
         let node = self.pick(which)?;
         let s = node.shared();
         let net = s.network().ok_or_else(|| NetError::new(409, "no-network", "this machine isn't in that network"))?;
@@ -661,15 +675,23 @@ impl Net for Nodes {
     /// removal does: a share is by name, so an actor made later under the
     /// same slug must not inherit it. Narrowing needs no presence. Each peer
     /// whose view changed is sent this machine's presence again.
-    fn unshare_actor(&self, slug: &str) {
+    fn unshare_actor(&self, slug: &str) -> Result<(), String> {
         let key = crate::share::actor_key(slug);
+        // The same lock `share` takes: one read-modify-write of a sharing at a time.
+        let _held = self.sharing_lock.locked();
         let mut changed = false;
-        for node in self.nodes() {
-            let s = node.shared();
-            let Some(net) = s.network() else { continue };
-            let crate::share::Sharing::Projects(mut kept) = s.sharing(&net.id) else { continue };
-            if kept.remove(&key) && self.opts.persist.put_sharing(&net.id, &crate::share::Sharing::Projects(kept)).is_ok() {
-                s.log("net.sharing", &format!("what {} sees of this machine changed: an actor was removed", net.name));
+        // Every network this machine has a record of, not only those loaded.
+        for file in self.opts.persist.networks().map_err(|e| e.message)? {
+            let crate::share::Sharing::Projects(mut kept) =
+                self.opts.persist.sharing(&file.id).map_err(|e| e.message)?.unwrap_or_else(|| crate::share::Sharing::default_for(false))
+            else {
+                continue;
+            };
+            if kept.remove(&key) {
+                self.opts
+                    .persist
+                    .put_sharing(&file.id, &crate::share::Sharing::Projects(kept))
+                    .map_err(|e| format!("{} still shows the actor {slug}: {}", file.name, e.message))?;
                 changed = true;
             }
         }
@@ -677,6 +699,7 @@ impl Net for Nodes {
             link2n::presence_again(&self.common);
             xenonet_model::ops::Sink::gap(self.sink.as_ref());
         }
+        Ok(())
     }
 
     fn networks(&self) -> Vec<Me> {

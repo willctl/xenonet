@@ -1205,6 +1205,10 @@ impl Shared {
 }
 
 impl Net for Shared {
+    /// A network's own node shares nothing by itself: `Nodes` takes an actor out of every network's sharing.
+    fn unshare_actor(&self, _slug: &str) -> Result<(), String> {
+        Ok(())
+    }
     // This node's one network: `Nodes` lists them all.
     fn networks(&self) -> Vec<Me> {
         self.network().map(|n| Me { network: n.id, name: n.name, host: n.host }).into_iter().collect()

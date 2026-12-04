@@ -333,11 +333,13 @@ impl ActorSide {
     /// revoked) first, then its record.
     pub fn remove(&self, w: &Runtime, id: &str) -> Result<()> {
         let slug = self.slug_of(id)?;
+        // Out of every network's sharing first: if that can't be done, nothing
+        // of the actor is undone and it stays.
+        crate::compose::runtime::network::net(w).unshare_actor(&slug).map_err(Thrown::new)?;
         let hooks = self.before_remove.locked().clone();
         for f in hooks {
             f(&slug);
         }
-        crate::compose::runtime::network::net(w).unshare_actor(&slug);
         self.with(w, |r, _| r.remove(id))
     }
 

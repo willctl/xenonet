@@ -368,6 +368,11 @@ async fn a_partly_shared_network_reaches_an_actor_shared_into_it_by_name() {
     assert_eq!(s, 403, "{v}");
     let (s, v) = t.desk.window("PUT", "/api/net/sharing", json!({ "network": "work", "sharing": [t.atlas, "actor:Wren"] })).await;
     assert_eq!(s, 400, "an actor is actor:<slug>: {v}");
+    // An actor this machine hasn't, and you, can't be shared.
+    for who in ["actor:nobody", "actor:you"] {
+        let (s, v) = t.desk.window("PUT", "/api/net/sharing", json!({ "network": "work", "sharing": [t.atlas, who] })).await;
+        assert_eq!(s, 400, "{who}: {v}");
+    }
     let (s, v) = t.desk.window("PUT", "/api/net/sharing", sharing).await;
     assert_eq!(s, 200, "{v}");
     assert_eq!(t.desk.state().await["networks"][1]["sharing"], json!(["actor:wren", t.atlas]));
@@ -410,6 +415,12 @@ async fn a_partly_shared_network_reaches_an_actor_shared_into_it_by_name() {
     let (s, v) = t.desk.window("DELETE", "/api/actors/wren", json!({})).await;
     assert_eq!(s, 200, "{v}");
     assert_eq!(t.desk.state().await["networks"][1]["sharing"], json!(["actor:heron", t.atlas]));
+    // One made again under the same slug is not shared: it is refused, in the words for an id nobody has.
+    let again = actor(&t.desk, "Wren");
+    assert_eq!(again, wren);
+    let target = ask(t.desk.agt(&again));
+    let got = heard.next("message-receipt", 20, |r| r["agent"] == json!(target) && r["state"] == "refused").await;
+    assert_eq!(got["reason"], json!(refused), "{got}");
     drop(t);
     let _ = std::fs::remove_dir_all(root);
 }
@@ -925,6 +936,9 @@ struct Recording {
 }
 
 impl xenonet_model::ops::Net for Recording {
+    fn unshare_actor(&self, slug: &str) -> Result<(), String> {
+        self.inner.unshare_actor(slug)
+    }
     fn networks(&self) -> Vec<xenonet_model::ops::Me> {
         self.inner.networks()
     }
