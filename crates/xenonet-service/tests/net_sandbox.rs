@@ -539,8 +539,9 @@ async fn a_sandboxed_start_whose_record_cannot_be_written_does_not_run() {
     let root = root("sandbox-unwritable");
     let t = two_networks(&root).await;
     let atlas = root.join("desk/home/atlas").to_string_lossy().into_owned();
-    // The folder the records go in is a file.
+    // The folder the records go in is a file (the fixture's own record goes).
     std::fs::create_dir_all(&t.desk.world.setup.state_dir).unwrap();
+    let _ = std::fs::remove_dir_all(std::path::Path::new(&t.desk.world.setup.state_dir).join("sandboxed"));
     std::fs::write(std::path::Path::new(&t.desk.world.setup.state_dir).join("sandboxed"), "in the way").unwrap();
     let (s, v) = t.desk.window("POST", "/api/start", json!({ "folder": atlas, "prompt": "tidy atlas", "sandbox": true })).await;
     assert_eq!(s, 409, "{v}");

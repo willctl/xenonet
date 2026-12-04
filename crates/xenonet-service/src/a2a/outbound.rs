@@ -176,6 +176,9 @@ impl Ground for Here {
     fn sees(&self, _: &NetworkId, _: Option<&ProjectId>) -> bool {
         false
     }
+    fn session_confined(&self, _: &SessionId) -> bool {
+        false
+    }
     fn role(&self, _: &NetworkId, _: &MachineId) -> Option<Role> {
         None
     }

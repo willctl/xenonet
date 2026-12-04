@@ -680,6 +680,9 @@ mod tests {
         fn sees(&self, _: &NetworkId, _: Option<&crate::ProjectId>) -> bool {
             false
         }
+        fn session_confined(&self, _: &crate::SessionId) -> bool {
+            false
+        }
         fn role(&self, _: &NetworkId, _: &MachineId) -> Option<crate::Role> {
             None
         }

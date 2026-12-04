@@ -87,11 +87,16 @@ pub struct World {
     pub shared: Option<Vec<ProjectId>>,
     /// The project each of this machine's sessions is in.
     pub session_projects: HashMap<SessionId, ProjectId>,
+    /// The sessions that run confined.
+    pub confined: HashSet<SessionId>,
 }
 
 impl Ground for World {
     fn sees(&self, network: &NetworkId, project: Option<&ProjectId>) -> bool {
         self.roles.keys().any(|(n, _)| n == network) && self.shared.as_ref().is_none_or(|shared| project.is_some_and(|p| shared.contains(p)))
+    }
+    fn session_confined(&self, session: &SessionId) -> bool {
+        self.confined.contains(session)
     }
     fn session_project(&self, session: &SessionId) -> Option<ProjectId> {
         self.session_projects.get(session).cloned()
@@ -211,6 +216,7 @@ pub fn fixture() -> Fixture {
         grant_intents: None,
         shared: None,
         session_projects: HashMap::new(),
+        confined: HashSet::new(),
     };
     Fixture { world, m1_root, m2_root }
 }

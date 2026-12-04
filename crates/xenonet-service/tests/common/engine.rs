@@ -726,7 +726,19 @@ pub async fn two_networks_in(root: &Path, guest_window: bool, atlas_ended: bool,
         online(&d["networks"][1]["hosts"]) && c["link"]["state"] == "live" && online(&c["hosts"])
     })
     .await;
+    // Desk's session in atlas runs confined, as a session a partly shared
+    // network can reach has to (`unconfine_atlas` takes that back).
+    let atlas_id = if atlas_ended || atlas_idle { DESK_ATLAS_ENDED } else { DESK_ATLAS };
+    let record = xenonet_service::compose::runtime::sandbox::Record { folder: desk_atlas.clone(), domains: Vec::new(), for_others: None };
+    xenonet_service::compose::runtime::sandbox::keep(&desk.world, atlas_id, &record).unwrap();
     TwoNetworks { desk, tower, contractor, n1, n2, atlas, ledger }
+}
+
+/// Takes back what `two_networks` did: desk's session in atlas runs
+/// unconfined, with nothing kept of a sandbox for it.
+pub fn unconfine_atlas(t: &TwoNetworks, session: &str) {
+    let file = Path::new(&t.desk.world.setup.state_dir).join("sandboxed").join(format!("{}.json", session.replace(':', "_")));
+    std::fs::remove_file(file).unwrap();
 }
 
 /// `h` founds a network named `name`; its id.

@@ -285,6 +285,46 @@ async fn a_session_a_network_isnt_shown_refuses_in_the_words_of_one_that_isnt_th
     let _ = std::fs::remove_dir_all(root);
 }
 
+/// N2 is shown atlas, and still reaches only a session that runs confined:
+/// desk's session in atlas, once it runs unconfined, is refused a message
+/// and a wake in the words of a session that isn't there, while N1 (shown
+/// everything) still reaches it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 6)]
+async fn a_partly_shared_network_reaches_only_a_confined_session() {
+    use xenonet_engine::delivery::router::Host;
+    use xenonet_service::compose::runtime::delivery::{RouterHost, Via};
+    let root = std::env::temp_dir().join(format!("xenonet-guest-confined-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let t = two_networks_with(&root, true).await;
+    let (s, v) = t.desk.window("PUT", "/api/net/settings", json!({ "network": "work", "host": "desk", "wake": "network" })).await;
+    assert_eq!(s, 200, "{v}");
+    until("desk knows contractor-vm's session", 20, || async { t.desk.peers(DESK_ATLAS).await.contains(&t.contractor.agt(VM_ATLAS)) }).await;
+    let guest = || RouterHost { w: &t.desk.world, listening: None, via: Some(Via { host: "contractor-vm".into(), network: t.n2.clone() }) };
+    assert!(guest().shown(DESK_ATLAS), "confined and in atlas: reached");
+    unconfine_atlas(&t, DESK_ATLAS);
+    assert!(!guest().shown(DESK_ATLAS), "unconfined: not reached, though atlas is shown");
+    let mut tower = RouterHost { w: &t.desk.world, listening: None, via: Some(Via { host: "tower".into(), network: t.n1.clone() }) };
+    assert!(tower.shown(DESK_ATLAS), "a network shown everything reaches it");
+    // The message itself, through the whole path, gets the words for an id
+    // nobody has.
+    let mut heard = Stream::of(&t.contractor);
+    let target = t.desk.agt(DESK_ATLAS);
+    let mut m = guest_message(&t, 120, &target, "Is the login branch yours?");
+    m["mid"] = json!("msg_00000000-0000-4000-8000-000000000120");
+    t.contractor.world.store.with(|s| {
+        let id = s.send(&json!({ "sender": VM_ATLAS, "target": target, "body": "Is the login branch yours?", "recipients": [target] }), now_ms()).unwrap();
+        s.set_message_net(id, None, "msg_00000000-0000-4000-8000-000000000120").unwrap();
+    });
+    guest_sends(&t, xenonet_model::ops::Kind::Message, m);
+    let got = heard.next("message-receipt", 20, |r| r["agent"] == json!(target)).await;
+    assert_eq!((&got["state"], &got["reason"]), (&json!("refused"), &json!("no session or actor here has that id")), "{got}");
+    assert!(texts(&t.desk.ctx.cores.engine.inbox(DESK_ATLAS, Duration::ZERO).await.unwrap()).is_empty(), "nothing reached the session");
+    drop(t);
+    let _ = std::fs::remove_dir_all(root);
+}
+
 /// A wake is decided in the network the message came in: `desk` lets N2
 /// wake its sessions, and N2 is shown atlas only, so a message from
 /// contractor-vm can wake atlas's session and not ledger's, wake setting

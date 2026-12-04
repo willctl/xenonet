@@ -280,6 +280,15 @@ pub trait Ground {
     /// so a ground can't forget it and see everything.
     fn sees(&self, network: &NetworkId, project: Option<&ProjectId>) -> bool;
 
+    /// Whether one of this machine's sessions runs confined: a run XenoNet
+    /// started at vendor level, held to its app's sandbox. A network not
+    /// shown everything reaches only such a session, since an unconfined one
+    /// can read the whole disk and a hostile message could lead it to leak
+    /// what the network isn't shown. A session whose confinement can't be
+    /// read is unconfined. Required, with no default, so a ground can't
+    /// forget it and let a message through.
+    fn session_confined(&self, session: &SessionId) -> bool;
+
     /// The project one of this machine's sessions is in, through a
     /// checkout the person confirmed, when it is in one.
     fn session_project(&self, session: &SessionId) -> Option<ProjectId> {
