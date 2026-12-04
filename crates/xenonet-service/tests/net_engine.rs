@@ -4665,3 +4665,26 @@ async fn the_presence_of_a_marked_session_carries_no_detail_and_says_it_is_marke
     drop(t);
     let _ = std::fs::remove_dir_all(root);
 }
+
+/// A turn for a session a guest network reached is run in its sandbox or
+/// not at all: one whose sandbox record is gone is refused, and the same
+/// session unmarked goes on.
+#[tokio::test(flavor = "multi_thread", worker_threads = 6)]
+async fn a_marked_session_with_no_sandbox_is_not_resumed_bare() {
+    use xenonet_service::compose::runtime::delivery;
+    let root = std::env::temp_dir().join(format!("xenonet-guest-bare-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let t = two_networks_all_ended(&root).await;
+    let w = &t.desk.world;
+    let cwd = root.join("desk/home/ledger").to_string_lossy().into_owned();
+    // The control: the session unmarked is resumed.
+    delivery::resume_turn(w, DESK_LEDGER_ENDED, Some(&cwd), "go on", false).unwrap();
+    until("the run ended", 20, || async { w.router.resume.as_ref().unwrap().runner.list().iter().all(|r| r.end.is_some()) }).await;
+    w.store.0.db().set_setting(&format!("taint:{DESK_LEDGER_ENDED}"), Some(&json!({ "networks": ["guest"] }))).unwrap();
+    let why = delivery::resume_turn(w, DESK_LEDGER_ENDED, Some(&cwd), "go on", false).unwrap_err();
+    assert!(why.contains("only in its sandbox"), "{why}");
+    drop(t);
+    let _ = std::fs::remove_dir_all(root);
+}

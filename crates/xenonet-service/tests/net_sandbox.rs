@@ -1474,3 +1474,91 @@ async fn a_run_a_partly_shared_network_started_is_marked_before_it_runs() {
     drop(t);
     let _ = std::fs::remove_dir_all(root);
 }
+
+/// A run on desk that a guest network reached since it began: its ask for
+/// laptop's window reaches laptop with `marked: true` and none of what it
+/// asked to run, and its end, told to the session that asked for the run,
+/// is its structure and not its last words. Desk's own window still sees
+/// both. The same run unmarked is the control: laptop sees what it asked
+/// and what it said.
+#[tokio::test(flavor = "multi_thread", worker_threads = 6)]
+async fn a_marked_runs_ask_and_end_reach_other_machines_without_its_words() {
+    const ASKER: &str = "claude:0190d3e0-0000-7000-8000-00000000b001";
+    const S: &str = "SNTL7Q";
+    let root = root("sandbox-marked-run");
+    for h in ["studio", "laptop", "desk"] {
+        std::fs::create_dir_all(root.join(h).join("home").join("work")).unwrap();
+    }
+    let home = root.join("desk/home");
+    let work = home.join("work");
+    std::fs::create_dir_all(home.join("other")).unwrap();
+    std::fs::write(home.join(format!("other/{S}-file")), "elsewhere").unwrap();
+    let at = |h: &str| root.join(h).join("home").join("work").to_string_lossy().into_owned();
+    let (a, b, c) = three(&root, [vec![], vec![sess(ASKER, "Fix the login form", &at("laptop"))], vec![sess(DESK_ATLAS, "Ledger fixtures", &at("desk"))]]).await;
+    until("desk takes starts, as studio sees it", 10, || async {
+        a.state().await["hosts"].as_array().unwrap().iter().any(|h| h["id"] == "desk" && h["can"].as_array().is_some_and(|c| c.contains(&json!("start"))))
+    })
+    .await;
+    let (s, v) = a.window("PUT", "/api/net/settings", json!({ "host": "desk", "start": "delegate" })).await;
+    assert_eq!(s, 200, "{v}");
+    until("desk is on delegate", 10, || async { c.state().await["start"] == "delegate" }).await;
+    let shown = |h: &Host| {
+        let ctx = h.ctx.clone();
+        async move {
+            let req = Req::fake("GET", "/api/runs/asks", &[("x-xenonet-window", ctx.window_key.reveal())], None);
+            api(&ctx, req).await.unwrap().body_json()["asks"].as_array().cloned().unwrap_or_default()
+        }
+    };
+    let ask = |ctx: std::sync::Arc<xenonet_service::ctx::Ctx>, run: String, input: Value| {
+        tokio::spawn(async move {
+            let req = Req::fake("POST", "/api/runs/permission", &[("x-xenonet-agent", run.as_str())], Some(&json!({ "tool_name": "Read", "input": input, "tool_use_id": "toolu_1" }).to_string()));
+            let r = api(&ctx, common::local(&ctx, req)).await.unwrap();
+            (r.status, r.body_json())
+        })
+    };
+    let file = home.join(format!("other/{S}-file")).to_string_lossy().into_owned();
+    let mut seen_on_laptop = Vec::new();
+    for marked in [false, true] {
+        let before = ran_count(&c);
+        let (st, v) = as_agent(&b, ASKER, "POST", "/api/start", json!({ "machine": "desk", "folder": at("desk"), "prompt": format!("say-late {S} marked={marked}"), "delegate": true })).await;
+        assert_eq!((st, v["state"].clone()), (200, json!("sent")), "{v}");
+        let (args, _) = ran(&c, before + 1).await;
+        let run = format!("claude:{}", args[2]);
+        if marked {
+            c.world.store.0.db().set_setting(&format!("taint:{run}"), Some(&json!({ "networks": ["guest"] }))).unwrap();
+        }
+        let held = ask(c.ctx.clone(), run.clone(), json!({ "file_path": file }));
+        let waiting = until_value("the ask at laptop", 10, || async { shown(&b).await.into_iter().find(|x| x["host"] == "desk" && x["session"] == json!(run)) }).await;
+        let here = until_value("the ask at desk", 10, || async { shown(&c).await.into_iter().find(|x| x["session"] == json!(run)) }).await;
+        assert!(here.to_string().contains(S), "desk's own window sees what it asked: {here}");
+        if marked {
+            assert_eq!(waiting["marked"], json!(true), "{waiting}");
+            assert!(!waiting.to_string().contains(S), "laptop is shown what a guest led it to ask: {waiting}");
+        } else {
+            assert!(waiting.to_string().contains(S) && waiting["marked"] != json!(true), "the control: {waiting}");
+        }
+        let (st, _) = b.window("POST", "/api/runs/answer", json!({ "ask": waiting["id"], "decision": "deny" })).await;
+        assert_eq!(st, 200);
+        let _ = tokio::time::timeout(Duration::from_secs(10), held).await.unwrap().unwrap();
+        // The end, told to the session that asked for the run.
+        let told = until_value("the run's end told to its asker", 30, || async {
+            let all = stored_for(&b, ASKER);
+            let n = all.len();
+            (n > seen_on_laptop.len() && all[seen_on_laptop.len()..].iter().any(|t| !t.contains("] Started "))).then(|| json!(all[seen_on_laptop.len()..]))
+        })
+        .await;
+        seen_on_laptop.extend(told.as_array().unwrap().iter().map(|t| t.to_string()));
+        let text = told.to_string();
+        if marked {
+            assert!(!text.contains(S) && !text.contains("last words"), "the asker is told what a guest led it to say: {text}");
+        } else {
+            assert!(text.contains(S), "the control: the asker is told the last words: {text}");
+        }
+    }
+    drop((a, b, c));
+    let _ = std::fs::remove_dir_all(root);
+}
+
+fn ran_count(h: &Host) -> usize {
+    (1..).take_while(|n| fake_runs(h).len() >= *n).count()
+}

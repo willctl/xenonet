@@ -215,9 +215,9 @@ case "$prompt" in *signed-out*) echo "Not logged in · Please run /login"; exit 
 case "$prompt" in
   *ask-first*) echo '{"type":"result","subtype":"success","is_error":false,"result":"Want me to go ahead with the update?","permission_denials":[]}' ;;
 esac
-case "$prompt" in *hold-on*) sleep 25 ;; esac
+case "$prompt" in *hold-on*) sleep 25 ;; *say-late*) sleep 6 ;; esac
 sleep 1
-case "$prompt" in *ask-first*|*hold-on*) ;; *) echo '{"type":"result","subtype":"success","is_error":false,"result":"Done: ledger checked.","permission_denials":[]}' ;; esac
+case "$prompt" in *say-late*) echo '{"type":"result","subtype":"success","is_error":false,"result":"Done: SNTL7Q last words.","permission_denials":[]}' ;; *ask-first*|*hold-on*) ;; *) echo '{"type":"result","subtype":"success","is_error":false,"result":"Done: ledger checked.","permission_denials":[]}' ;; esac
 exit 0
 "#;
     std::fs::write(&bin, script).unwrap();
