@@ -1511,7 +1511,12 @@ async fn a_marked_runs_ask_and_end_reach_other_machines_without_its_words() {
     };
     let ask = |ctx: std::sync::Arc<xenonet_service::ctx::Ctx>, run: String, input: Value| {
         tokio::spawn(async move {
-            let req = Req::fake("POST", "/api/runs/permission", &[("x-xenonet-agent", run.as_str())], Some(&json!({ "tool_name": "Read", "input": input, "tool_use_id": "toolu_1" }).to_string()));
+            let req = Req::fake(
+                "POST",
+                "/api/runs/permission",
+                &[("x-xenonet-agent", run.as_str())],
+                Some(&json!({ "tool_name": "Read", "input": input, "tool_use_id": "toolu_1" }).to_string()),
+            );
             let r = api(&ctx, common::local(&ctx, req)).await.unwrap();
             (r.status, r.body_json())
         })
@@ -1520,7 +1525,9 @@ async fn a_marked_runs_ask_and_end_reach_other_machines_without_its_words() {
     let mut seen_on_laptop = Vec::new();
     for marked in [false, true] {
         let before = ran_count(&c);
-        let (st, v) = as_agent(&b, ASKER, "POST", "/api/start", json!({ "machine": "desk", "folder": at("desk"), "prompt": format!("say-late {S} marked={marked}"), "delegate": true })).await;
+        let (st, v) =
+            as_agent(&b, ASKER, "POST", "/api/start", json!({ "machine": "desk", "folder": at("desk"), "prompt": format!("say-late {S} marked={marked}"), "delegate": true }))
+                .await;
         assert_eq!((st, v["state"].clone()), (200, json!("sent")), "{v}");
         let (args, _) = ran(&c, before + 1).await;
         let run = format!("claude:{}", args[2]);
