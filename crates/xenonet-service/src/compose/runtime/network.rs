@@ -756,6 +756,9 @@ fn agents_now(w: &Runtime, titles_only: bool) -> Result<BTreeMap<String, Value>>
                 // every tick.
                 "lastActive": ms((n(&a, "lastActive").unwrap_or(f64::NAN) / 30e3).floor() * 30e3),
                 "waitsOnYou": waits,
+                // Kept on this machine: a network not shown everything lists
+                // only confined sessions (`xenonet_net::share::shown`).
+                "confined": parse_actor_id(&id).is_none() && crate::compose::runtime::sandbox::is_confined(w, &id),
             }),
         );
         if let Some(o) = out.get_mut(&agent).and_then(Value::as_object_mut).filter(|o| o["actor"].is_null()) {

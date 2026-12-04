@@ -107,9 +107,17 @@ impl Sharing {
 }
 
 /// Whether any of `sharings` (the networks a peer shares with this
-/// machine) shows `agent`.
+/// machine) shows `agent`. A network not shown everything is shown only the
+/// sessions that run confined (the entry says so: `confined`, which the
+/// service sets and which never leaves this machine) and the actors named,
+/// so a guest can't tell an unconfined session by what its messages are
+/// refused with.
 pub fn shown(sharings: &[Sharing], agent: &Value) -> bool {
-    sharings.iter().any(|s| s.shows(agent))
+    let confined = agent.get("confined").and_then(Value::as_bool) == Some(true) || agent.get("actor").is_some_and(Value::is_string);
+    sharings.iter().any(|s| match s {
+        Sharing::All => true,
+        Sharing::Projects(_) => confined && s.shows(agent),
+    })
 }
 
 /// This machine's presence as a peer in `sharings` sees it, given `seen`,
@@ -121,7 +129,12 @@ pub fn presence_for(body: &Value, sharings: &[Sharing], seen: &mut BTreeSet<Stri
     let id = |a: &Value| a.get("id").and_then(Value::as_str).map(str::to_string);
     let full = body.get("full").and_then(Value::as_bool).unwrap_or(false);
     let agents = body.get("agents").and_then(Value::as_array).cloned().unwrap_or_default();
-    let (visible, hidden): (Vec<Value>, Vec<Value>) = agents.into_iter().partition(|a| shown(sharings, a));
+    let (mut visible, hidden): (Vec<Value>, Vec<Value>) = agents.into_iter().partition(|a| shown(sharings, a));
+    for a in &mut visible {
+        if let Some(o) = a.as_object_mut() {
+            o.remove("confined");
+        }
+    }
     let mut out = body.clone();
     if full {
         *seen = visible.iter().filter_map(id).collect();
@@ -155,12 +168,21 @@ mod tests {
             "counter": 7,
             "full": full,
             "agents": [
-                { "id": "claude:aaaaaaaa", "projectKey": "prj_web" },
-                { "id": "claude:bbbbbbbb", "projectKey": "prj_api" },
+                { "id": "claude:aaaaaaaa", "projectKey": "prj_web", "confined": true },
+                { "id": "claude:bbbbbbbb", "projectKey": "prj_api", "confined": true },
                 { "id": "claude:cccccccc" },
             ],
             "removed": ["claude:dddddddd"],
         })
+    }
+
+    /// `presence(full)` as a peer is sent it: the `confined` flag stays here.
+    fn sent(full: bool) -> Value {
+        let mut p = presence(full);
+        for a in p["agents"].as_array_mut().unwrap() {
+            a.as_object_mut().unwrap().remove("confined");
+        }
+        p
     }
 
     #[test]
@@ -168,7 +190,7 @@ mod tests {
         assert_eq!(Sharing::default_for(true), Sharing::All);
         assert_eq!(Sharing::default_for(false), Sharing::Projects(BTreeSet::new()));
         let mut shown = BTreeSet::from(["claude:dddddddd".to_string()]);
-        assert_eq!(presence_for(&presence(false), &[Sharing::All], &mut shown), presence(false));
+        assert_eq!(presence_for(&presence(false), &[Sharing::All], &mut shown), sent(false));
         let mut shown = BTreeSet::new();
         let none = presence_for(&presence(true), &[Sharing::default_for(false)], &mut shown);
         assert_eq!(none["agents"], json!([]));
@@ -224,5 +246,28 @@ mod tests {
         // Another machine's actor of the same slug isn't named by this machine's sharing.
         assert!(!named.shows_in_project(&wren) && named.shows_in_project(&json!({ "projectKey": "prj_web" })));
         assert!(!Sharing::Projects(["prj_web".to_string()].into()).shows(&wren));
+    }
+
+    #[test]
+    fn a_partly_shared_network_is_shown_only_confined_sessions_and_named_actors() {
+        let web = Sharing::Projects(["prj_web".to_string(), "actor:wren".to_string()].into());
+        let body = json!({
+            "full": true,
+            "agents": [
+                { "id": "claude:aaaaaaaa", "projectKey": "prj_web", "confined": true },
+                { "id": "claude:bbbbbbbb", "projectKey": "prj_web", "confined": false },
+                { "id": "claude:cccccccc", "projectKey": "prj_web" },
+                { "id": "agt_wren", "actor": "wren" },
+            ],
+        });
+        let mut seen = BTreeSet::new();
+        let out = presence_for(&body, std::slice::from_ref(&web), &mut seen);
+        let ids: Vec<&str> = out["agents"].as_array().unwrap().iter().filter_map(|a| a["id"].as_str()).collect();
+        assert_eq!(ids, ["claude:aaaaaaaa", "agt_wren"], "an unconfined session isn't listed, so refusing its messages tells nothing");
+        assert!(out["agents"][0].get("confined").is_none(), "the flag stays on this machine");
+        // Shown everything, all are, the flag still stripped.
+        let all = presence_for(&body, &[Sharing::All], &mut BTreeSet::new());
+        assert_eq!(all["agents"].as_array().map(Vec::len), Some(4));
+        assert!(all["agents"].as_array().unwrap().iter().all(|a| a.get("confined").is_none()));
     }
 }
