@@ -30,6 +30,7 @@ pub mod exec;
 pub mod fs;
 pub mod grants;
 pub mod ground;
+pub mod instructions;
 pub mod intents;
 pub mod map;
 pub mod network;

@@ -1364,6 +1364,12 @@ events.addEventListener("sign-in", (e) => {
   needsYou.refresh();
   if (fresh) hud.toast(String(s.words ?? `Claude Code on ${s.host} needs a sign-in for XenoNet's runs`), true);
 });
+// A run for others changed agent instruction files and XenoNet put them back
+// (or couldn't): the words are XenoNet's own, never the run's.
+events.addEventListener("instructions", (e) => {
+  const s = JSON.parse(e.data);
+  hud.toast(String(s.words ?? "A run for someone else changed agent instruction files."), true);
+});
 events.addEventListener("intents", () => intentsPanel.changed());
 events.addEventListener("fork", (e) => {
   const f = JSON.parse(e.data);

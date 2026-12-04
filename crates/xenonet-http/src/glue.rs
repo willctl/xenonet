@@ -82,6 +82,15 @@ pub fn event(ctx: &Ctx, from: From, name: &str, data: Value) {
                 ctx.notify_desktop(json!({ "type": "notify", "key": format!("sign-in:{}", js(&data["host"])), "title": js(&data["words"]), "body": js(&data["fix"]) }));
             }
         }
+        // A run for others changed agent instruction files in a folder, and
+        // XenoNet put them back (or couldn't): fixed words, a toast and a
+        // notification.
+        (From::Engine, "instructions") => {
+            ctx.broadcast("instructions", &data);
+            if !ctx.config.demo {
+                ctx.notify_desktop(json!({ "type": "notify", "key": "instructions", "title": "Agent instruction files were changed", "body": js(&data["words"]) }));
+            }
+        }
         (From::Delivery, "delivery") => ctx.broadcast("delivery", &data),
         (From::Delivery, "error") => eprintln!("[xenonet] delivery: {}", xenonet_text::text::display(&data["message"])),
         // A message for an actor nothing can wake: a notification for you.

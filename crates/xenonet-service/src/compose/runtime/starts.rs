@@ -786,8 +786,14 @@ pub fn run_here(w: &Runtime, by: &Value, from: Option<&str>, kind: Kind, id: &st
         }
     }
     let turn = Turn { key: &key, app: &app, args: &args, cwd: &cwd, env: &env, text: if prompt_file.is_some() { String::new() } else { text }, sign_in: sign_in.as_deref(), temp };
+    let instructions = crate::compose::runtime::instructions::before(record.as_ref().is_some_and(|r| r.for_others.is_some()), &cwd);
     let pid = match run_turn(w, &resumes.runner, turn) {
-        Ok(pid) => pid,
+        Ok(pid) => {
+            if let Some(snap) = instructions {
+                crate::compose::runtime::instructions::after(w, &resumes.runner, &key, pid, snap);
+            }
+            pid
+        }
         Err(why) => {
             if let Some(f) = &prompt_file {
                 let _ = std::fs::remove_file(f);
