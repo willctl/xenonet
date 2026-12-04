@@ -676,10 +676,8 @@ mod tests {
         db.set_setting("taint:claude:marked", Some(&json!({ "networks": ["n"] }))).unwrap();
         let store = Shared::new(Store::new(db, now_ms()).unwrap());
         let r = Reads::new(None, Arc::new(Pending), None, Arc::new(Pending), Some(store), "0.0.0", Emitter::new());
-        let mut nodes = vec![
-            json!({ "id": "claude:marked", "kind": "session", "title": "SNTL7Q title" }),
-            json!({ "id": "claude:plain", "kind": "session", "title": "Plain title" }),
-        ];
+        let mut nodes =
+            vec![json!({ "id": "claude:marked", "kind": "session", "title": "SNTL7Q title" }), json!({ "id": "claude:plain", "kind": "session", "title": "Plain title" })];
         let mut live = json!({ "sessions": [
             { "id": "claude:marked", "stuck": { "reasons": ["SNTL7Q reason"] } },
             { "id": "claude:plain", "stuck": { "reasons": ["plain reason"] } },

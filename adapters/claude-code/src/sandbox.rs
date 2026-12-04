@@ -246,6 +246,13 @@ fn files(p: &Plan<'_>, listen: Option<&Value>, server: &str) -> (Value, Value) {
             }
             deny_write.push(path);
         }
+        // What an instruction file imports can't be written either.
+        for path in p.imports {
+            for tool in ["Edit", "Write"] {
+                deny.push(json!(format!("{tool}(/{path})")));
+            }
+            deny_write.push(path.clone());
+        }
     }
     let mut settings = json!({
         "sandbox": {
@@ -296,7 +303,17 @@ mod tests {
     use super::*;
 
     fn plan(domains: &[String]) -> Plan<'_> {
-        Plan { folder: "/home/me/atlas", home: "/home/me", domains, port: "47840", bin: "/usr/bin/xenonet", temp: Some("/tmp/xenonet-run-r1"), reads: &[], guarded: false }
+        Plan {
+            folder: "/home/me/atlas",
+            home: "/home/me",
+            domains,
+            port: "47840",
+            bin: "/usr/bin/xenonet",
+            temp: Some("/tmp/xenonet-run-r1"),
+            reads: &[],
+            guarded: false,
+            imports: &[],
+        }
     }
 
     #[test]
@@ -411,10 +428,12 @@ mod tests {
 
     #[test]
     fn a_run_for_others_or_a_marked_sessions_turn_cannot_write_agent_instruction_files_and_a_persons_own_can() {
-        let guarded = Plan { guarded: true, ..plan(&[]) };
+        let imported = ["/home/me/atlas/docs/rules.md".to_string()];
+        let guarded = Plan { guarded: true, imports: &imported, ..plan(&[]) };
         let (s, _) = files(&guarded, None, "xenonet");
         let deny: Vec<&str> = s["sandbox"]["filesystem"]["denyWrite"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
         let rules: Vec<&str> = s["permissions"]["deny"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+        assert!(deny.contains(&"/home/me/atlas/docs/rules.md") && rules.contains(&"Edit(//home/me/atlas/docs/rules.md)"), "an imported file is held back: {deny:?}");
         for name in [
             "CLAUDE.md",
             "CLAUDE.local.md",

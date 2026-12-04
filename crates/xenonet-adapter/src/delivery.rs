@@ -54,6 +54,9 @@ pub struct Plan<'a> {
     /// a session of any app that opens the folder later reads them as
     /// the person's own instructions.
     pub guarded: bool,
+    /// What the folder's instruction files import with `@path`, which a
+    /// guarded run can't write either (they may not exist yet).
+    pub imports: &'a [String],
 }
 
 /// The files a sandboxed run is started with, for an app whose sandbox is

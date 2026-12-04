@@ -653,6 +653,7 @@ pub fn run_here(w: &Runtime, by: &Value, from: Option<&str>, kind: Kind, id: &st
     let sandbox_words = match &record {
         Some(rec) => {
             let (port, bin) = (w.setup.port.to_string(), crate::compose::connect::bin(&w.setup));
+            let imports = if rec.for_others.is_some() { crate::compose::runtime::instructions::import_paths(&rec.folder, &w.setup.home) } else { Vec::new() };
             let plan = xenonet_adapter::delivery::Plan {
                 folder: &rec.folder,
                 home: &w.setup.home,
@@ -662,6 +663,7 @@ pub fn run_here(w: &Runtime, by: &Value, from: Option<&str>, kind: Kind, id: &st
                 temp: None,
                 reads: &[],
                 guarded: rec.for_others.is_some(),
+                imports: &imports,
             };
             Some(starts::sandbox_plan(r, &plan, cfg!(windows)).map_err(escape)?)
         }
@@ -786,7 +788,8 @@ pub fn run_here(w: &Runtime, by: &Value, from: Option<&str>, kind: Kind, id: &st
         }
     }
     let turn = Turn { key: &key, app: &app, args: &args, cwd: &cwd, env: &env, text: if prompt_file.is_some() { String::new() } else { text }, sign_in: sign_in.as_deref(), temp };
-    let instructions = crate::compose::runtime::instructions::before(record.as_ref().is_some_and(|r| r.for_others.is_some()), &cwd);
+    let folder = record.as_ref().map_or("", |r| r.folder.as_str());
+    let instructions = crate::compose::runtime::instructions::before(record.as_ref().is_some_and(|r| r.for_others.is_some()), &[folder, &cwd], &w.setup.home);
     let pid = match run_turn(w, &resumes.runner, turn) {
         Ok(pid) => {
             if let Some(snap) = instructions {
