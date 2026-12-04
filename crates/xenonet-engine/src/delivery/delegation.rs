@@ -260,11 +260,24 @@ fn in_kernel_files(path: &str, folder: &str, home: &str, windows: bool) -> bool 
 /// editors', the hook managers' and the toolchains'. The list follows the
 /// folders Claude Code's own sandbox keeps write-protected, with the files
 /// that run a command when a project is opened or built.
-const RUNS_LATER_FOLDERS: [&str; 12] = [".git", ".githooks", ".husky", ".claude", ".vscode", ".idea", ".devcontainer", ".cargo", ".yarn", ".mvn", ".direnv", "node_modules"];
+const RUNS_LATER_FOLDERS: [&str; 13] =
+    [".cursor", ".git", ".githooks", ".husky", ".claude", ".vscode", ".idea", ".devcontainer", ".cargo", ".yarn", ".mvn", ".direnv", "node_modules"];
 /// Files that do the same, by name: Claude Code's own list of what it keeps
 /// write-protected (2.1.327's, shell startup files included), with the ones
 /// above that it doesn't list.
-const RUNS_LATER_FILES: [&str; 42] = [
+/// The agent instruction files of every app (`CLAUDE.md`, `AGENTS.md`, the
+/// editors' rules) are in it too: a session that opens the folder later
+/// reads them as the person's own words. Names are lowercase here.
+const RUNS_LATER_FILES: [&str; 51] = [
+    "claude.md",
+    "claude.local.md",
+    "agents.md",
+    "agents.override.md",
+    "gemini.md",
+    ".cursorrules",
+    ".windsurfrules",
+    ".clinerules",
+    "copilot-instructions.md",
     ".mcp.json",
     ".claude.json",
     ".envrc",
@@ -561,6 +574,11 @@ mod tests {
             "/Users/will/work/.githooks/pre-commit",
             "/Users/will/work/.GIT/hooks/x",
             "/Users/will/work/sub/.git/hooks/x",
+            "/Users/will/work/CLAUDE.md",
+            "/Users/will/work/sub/AGENTS.override.md",
+            "/Users/will/work/.github/copilot-instructions.md",
+            "/Users/will/work/.cursor/rules/style.mdc",
+            "/Users/will/work/.windsurfrules",
             "/Users/will/work/.gitattributes",
             "/Users/will/work/.gitmodules",
             "/Users/will/work/.npmrc",

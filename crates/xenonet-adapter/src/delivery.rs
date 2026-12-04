@@ -48,6 +48,12 @@ pub struct Plan<'a> {
     /// Files outside the folder the run may read all the same: the
     /// person's own git config, without which git doesn't run.
     pub reads: &'a [String],
+    /// The run isn't the person's own, or its session was reached by a
+    /// network not shown everything: the folder's agent instruction files
+    /// (`CLAUDE.md`, `AGENTS.md` and the like) can't be written by it, since
+    /// a session of any app that opens the folder later reads them as
+    /// the person's own instructions.
+    pub guarded: bool,
 }
 
 /// The files a sandboxed run is started with, for an app whose sandbox is

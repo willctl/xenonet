@@ -287,7 +287,7 @@ pub fn turn(w: &Runtime, app: &str, rec: &Record, run: &str, args: Vec<String>) 
     let port = w.setup.port.to_string();
     let bin = crate::compose::connect::bin(&w.setup);
     let reads = git_config_files(Path::new(&w.setup.home));
-    let given = Plan { folder: &rec.folder, home: &w.setup.home, domains: &rec.domains, port: &port, bin: &bin, temp: None, reads: &reads };
+    let given = Plan { folder: &rec.folder, home: &w.setup.home, domains: &rec.domains, port: &port, bin: &bin, temp: None, reads: &reads, guarded: rec.for_others.is_some() };
     if let Some(why) = (ways.unavailable)(&given, cfg!(windows)) {
         return Err(why);
     }

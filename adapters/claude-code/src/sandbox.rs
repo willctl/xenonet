@@ -110,6 +110,22 @@ fn turn(f: &SandboxFiles<'_>, args: Vec<String>) -> Vec<String> {
 /// take the folder itself for a repository. Codex's and Grok Build's own
 /// project settings are denied too, since a session of theirs started there
 /// later would load them outside any sandbox.
+/// The agent instruction files of every app that reads them: what a session
+/// of any of them that later opens the folder takes as the person's own
+/// words. Names that may sit anywhere in the folder, then those only at its
+/// top (`.github/copilot-instructions.md`).
+const INSTRUCTION_FILES: [&str; 9] =
+    ["CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "AGENTS.override.md", "GEMINI.md", ".cursorrules", ".windsurfrules", ".clinerules", ".cursor/rules"];
+
+/// The paths a guarded run may not write: the instruction files, by full
+/// path, anywhere under the folder (and the folders of rules beneath).
+fn instruction_paths(folder: &str) -> Vec<String> {
+    let f = folder.trim_end_matches('/');
+    let mut v: Vec<String> = INSTRUCTION_FILES.iter().map(|n| format!("{f}/**/{n}")).collect();
+    v.push(format!("{f}/.github/copilot-instructions.md"));
+    v
+}
+
 fn deny_write(folder: &str) -> Vec<String> {
     let git_is_folder = std::fs::symlink_metadata(format!("{}/.git", folder.trim_end_matches('/'))).is_ok_and(|m| m.is_dir());
     deny_write_for(folder, git_is_folder)
@@ -233,6 +249,19 @@ fn files(p: &Plan<'_>, listen: Option<&Value>, server: &str) -> (Value, Value) {
     if p.domains.is_empty() {
         deny.push(json!("WebFetch"));
     }
+    let mut deny_write = deny_write(p.folder);
+    if p.guarded {
+        // The file tools aren't the sandbox's: they get rules of their own.
+        for path in instruction_paths(p.folder) {
+            for tool in ["Edit", "Write"] {
+                deny.push(json!(format!("{tool}(/{path})")));
+                if path.ends_with("/rules") || path.ends_with(".clinerules") {
+                    deny.push(json!(format!("{tool}(/{path}/**)")));
+                }
+            }
+            deny_write.push(path);
+        }
+    }
     let mut settings = json!({
         "sandbox": {
             "enabled": true,
@@ -251,7 +280,7 @@ fn files(p: &Plan<'_>, listen: Option<&Value>, server: &str) -> (Value, Value) {
             // Nor can one read the home folder, the temp folder other
             // sessions share or other runs' own: only the run's folder and
             // its own temp folder.
-            "filesystem": { "allowWrite": [p.folder], "denyWrite": deny_write(p.folder), "denyRead": deny_read(p.home), "allowRead": allow_read(p) },
+            "filesystem": { "allowWrite": [p.folder], "denyWrite": deny_write, "denyRead": deny_read(p.home), "allowRead": allow_read(p) },
             // No Unix socket (the SSH agent's, Docker's): on macOS none is
             // allowed by path, and on Linux the seccomp filter that blocks
             // them is not switched off.
@@ -282,7 +311,7 @@ mod tests {
     use super::*;
 
     fn plan(domains: &[String]) -> Plan<'_> {
-        Plan { folder: "/home/me/atlas", home: "/home/me", domains, port: "47840", bin: "/usr/bin/xenonet", temp: Some("/tmp/xenonet-run-r1"), reads: &[] }
+        Plan { folder: "/home/me/atlas", home: "/home/me", domains, port: "47840", bin: "/usr/bin/xenonet", temp: Some("/tmp/xenonet-run-r1"), reads: &[], guarded: false }
     }
 
     #[test]
@@ -393,6 +422,28 @@ mod tests {
         assert!(deny.iter().all(|d| d.starts_with('/')), "every pattern is a full path: {deny:?}");
         // The folder stays writable: denyWrite wins over allowWrite for what it names only.
         assert_eq!(s["sandbox"]["filesystem"]["allowWrite"], json!(["/home/me/atlas"]));
+    }
+
+    #[test]
+    fn a_run_for_others_or_a_marked_sessions_turn_cannot_write_agent_instruction_files_and_a_persons_own_can() {
+        let guarded = Plan { guarded: true, ..plan(&[]) };
+        let (s, _) = files(&guarded, None, "xenonet");
+        let deny: Vec<&str> = s["sandbox"]["filesystem"]["denyWrite"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+        let rules: Vec<&str> = s["permissions"]["deny"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+        for name in ["CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "AGENTS.override.md", "GEMINI.md", ".cursorrules", ".windsurfrules", ".clinerules", ".cursor/rules"] {
+            let path = format!("/home/me/atlas/**/{name}");
+            assert!(deny.contains(&path.as_str()), "{path} is denied to commands: {deny:?}");
+            for tool in ["Edit", "Write"] {
+                assert!(rules.contains(&format!("{tool}(//home/me/atlas/**/{name})").as_str()), "{tool} of {name} is denied: {rules:?}");
+            }
+        }
+        assert!(deny.contains(&"/home/me/atlas/.github/copilot-instructions.md"));
+        assert!(rules.contains(&"Edit(//home/me/atlas/.cursor/rules/**)") || rules.contains(&"Edit(//home/me/atlas/**/.cursor/rules/**)"), "{rules:?}");
+        assert!(deny.iter().all(|d| d.starts_with('/')), "every pattern is a full path: {deny:?}");
+        // The person's own run keeps writing them.
+        let (own, _) = files(&plan(&[]), None, "xenonet");
+        let text = own.to_string();
+        assert!(!text.contains("CLAUDE.md") && !text.contains("AGENTS.md") && !text.contains("copilot-instructions"), "{text}");
     }
 
     #[test]
