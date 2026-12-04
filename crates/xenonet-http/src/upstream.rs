@@ -19,7 +19,7 @@ use tokio::sync::mpsc;
 
 // What the page's request says about itself, which the other XenoNet has no
 // use for and might take as a page of its own.
-const DROP: [&str; 9] = ["host", "origin", "referer", "cookie", "x-xenonet-window", "x-xenonet-credential", "x-xenonet-self", "authorization", "connection"];
+const DROP: [&str; 10] = ["x-xenonet-tray", "host", "origin", "referer", "cookie", "x-xenonet-window", "x-xenonet-credential", "x-xenonet-self", "authorization", "connection"];
 
 pub struct Upstream {
     /// The host to connect to, without brackets.

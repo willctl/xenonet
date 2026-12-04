@@ -14,12 +14,11 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 
 /// Keys whose strings are what a session is, not what it said: kept.
-const KEPT: [&str; 22] = [
+const KEPT: [&str; 21] = [
     "id",
     "kind",
     "app",
     "state",
-    "status",
     "host",
     "machine",
     "projectKey",
@@ -38,6 +37,12 @@ const KEPT: [&str; 22] = [
     "updatedAt",
     "pid",
 ];
+/// The words a `status` may hold and stay: what a session is doing, not
+/// what an actor wrote on its status line.
+const STATUSES: [&str; 18] =
+    ["idle", "running", "working", "waiting", "stuck", "active", "ended", "ok", "done", "error", "online", "offline", "away", "live", "failed", "started", "refused", "needs-you"];
+/// Keys that say whose a record is.
+const OWNER: [&str; 9] = ["id", "sessionId", "nodeId", "session", "agent", "actor", "sender", "target", "to"];
 /// Keys whose lists or counts are what a session touched: emptied.
 const TOUCHED: [&str; 6] = ["edits", "editing", "claims", "files", "paths", "turns"];
 
@@ -54,7 +59,7 @@ fn marked(ctx: &Ctx, memo: &mut HashMap<String, bool>, id: &str) -> bool {
 
 /// Whether the caller is XenoNet's own window or tray, who read it all.
 pub fn is_the_person(req: &Req) -> bool {
-    req.by.window || req.path.starts_with("/api/tray/") || req.header("x-xenonet-tray").is_some()
+    req.by.window || req.by.tray
 }
 
 /// Replaces, in a reply's JSON, what each marked session says about itself
@@ -69,12 +74,16 @@ pub fn scrub(ctx: &Ctx, v: &mut Value) {
                 }
             }
             Value::Object(o) => {
-                let owned = ["id", "sessionId", "nodeId", "session", "agent"].iter().filter_map(|k| o.get(*k).and_then(Value::as_str)).any(|s| marked(ctx, memo, s));
+                let owned = OWNER.iter().filter_map(|k| o.get(*k).and_then(Value::as_str)).any(|s| marked(ctx, memo, s));
                 let from = o.get("from").and_then(|f| f.as_str().map(str::to_string).or_else(|| f["id"].as_str().map(str::to_string)));
-                if owned || o.get("marked") == Some(&json!(true)) || from.as_deref().is_some_and(|f| marked(ctx, memo, f)) {
+                if owned || o.get("marked") == Some(&json!(true)) || o.get("guest") == Some(&json!(true)) || from.as_deref().is_some_and(|f| marked(ctx, memo, f)) {
                     for (k, val) in o.iter_mut() {
                         if TOUCHED.contains(&k.as_str()) {
                             *val = if val.is_number() { json!(0) } else { json!([]) };
+                        } else if k == "status" {
+                            if !val.as_str().is_some_and(|w| STATUSES.contains(&w)) && !val.is_null() {
+                                blank(val);
+                            }
                         } else if !KEPT.contains(&k.as_str()) {
                             blank(val);
                         }
@@ -116,6 +125,12 @@ pub fn reply_for(ctx: &Ctx, req: &Req, mut reply: Reply) -> Reply {
                 reply.headers[i].1 = data.len().to_string();
             }
             reply.body = ReplyBody::Full(data.into());
+        } else if !b.is_empty() && !reply.header("content-type").is_some_and(|c| c.starts_with("text/html")) {
+            // Not JSON, so not scrubbed: only XenoNet's own pages go.
+            reply.body = ReplyBody::Full(Vec::new().into());
+            if let Some(i) = reply.headers.iter().position(|(k, _)| k.eq_ignore_ascii_case("content-length")) {
+                reply.headers[i].1 = "0".into();
+            }
         }
     }
     reply

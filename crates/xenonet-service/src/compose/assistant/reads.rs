@@ -309,8 +309,9 @@ impl Reads {
                 return Ok(v);
             }
         }
-        let live = self.state.live_snapshot()?;
-        let nodes = self.state.nodes()?;
+        let mut live = self.state.live_snapshot()?;
+        let mut nodes = self.state.nodes()?;
+        self.without_guest_words(&mut nodes, &mut live);
         let list = match &self.actors {
             Some(a) => a.list()?.get("actors").and_then(Value::as_array).cloned().unwrap_or_default(),
             None => Vec::new(),
@@ -334,6 +335,30 @@ impl Reads {
         );
         *self.view.locked() = Some((t, v.clone()));
         Ok(v)
+    }
+
+    /// Whether the store marks `id`: a session a guest network reached. A
+    /// store that can't answer, or none, is a mark where there is one to ask.
+    fn marked(&self, id: &str) -> bool {
+        let Some(store) = &self.store else { return false };
+        store.with(|st| st.db().setting(&format!("taint:{id}"))).map_or(true, |v| !v.is_null())
+    }
+
+    /// A paired assistant is shown what an agent is: a marked session's
+    /// title is fixed words and its stuck reasons are left out, as for any
+    /// caller that isn't the window.
+    fn without_guest_words(&self, nodes: &mut [Value], live: &mut Value) {
+        for n in nodes.iter_mut().filter(|n| n["kind"] == "session") {
+            if n["id"].as_str().is_some_and(|id| self.marked(id)) {
+                n["title"] = json!("a session a guest network reached");
+            }
+        }
+        for l in live.get_mut("sessions").and_then(Value::as_array_mut).into_iter().flatten() {
+            if l["id"].as_str().is_some_and(|id| self.marked(id)) {
+                l["stuck"] = Value::Null;
+                l["title"] = json!("a session a guest network reached");
+            }
+        }
     }
 
     fn actor(&self, id: &Value) -> Value {
@@ -637,6 +662,33 @@ mod tests {
         assert!(input_ok("xenonet_session", &json!({ "session_id": "claude:0190fa00-0000-7000-8000-000000000001", "include_stats": true })));
         assert!(!input_ok("xenonet_projects", &json!({ "cursor": "nope" })));
         assert!(!input_ok("nope", &json!({})));
+    }
+
+    // A paired assistant is shown a marked session's title as fixed words
+    // and none of its stuck reasons; an unmarked one's stay.
+    #[test]
+    fn a_marked_sessions_words_are_not_shown_to_a_paired_assistant() {
+        use xenonet_store::engine::{EngineStore as Store, Shared};
+        let dir = std::env::temp_dir().join(format!("xenonet-reads-marked-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = Arc::new(xenonet_store::Db::open(&dir).unwrap());
+        db.set_setting("taint:claude:marked", Some(&json!({ "networks": ["n"] }))).unwrap();
+        let store = Shared::new(Store::new(db, now_ms()).unwrap());
+        let r = Reads::new(None, Arc::new(Pending), None, Arc::new(Pending), Some(store), "0.0.0", Emitter::new());
+        let mut nodes = vec![
+            json!({ "id": "claude:marked", "kind": "session", "title": "SNTL7Q title" }),
+            json!({ "id": "claude:plain", "kind": "session", "title": "Plain title" }),
+        ];
+        let mut live = json!({ "sessions": [
+            { "id": "claude:marked", "stuck": { "reasons": ["SNTL7Q reason"] } },
+            { "id": "claude:plain", "stuck": { "reasons": ["plain reason"] } },
+        ] });
+        r.without_guest_words(&mut nodes, &mut live);
+        let all = format!("{nodes:?}{live:?}");
+        assert!(!all.contains("SNTL7Q"), "{all}");
+        assert!(all.contains("Plain title") && all.contains("plain reason"), "{all}");
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     // The preview's made-up answers, read as a fixture grant reads them,

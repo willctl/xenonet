@@ -56,6 +56,8 @@ pub struct By {
     /// The window: its credential, and its process where XenoNet can see
     /// it, with no actor's token.
     pub window: bool,
+    /// The tray app: its key and your own process checked (rules::tray).
+    pub tray: bool,
     /// Why it isn't the window, for the handlers that refuse what isn't.
     pub not_window: String,
     /// The session named in x-xenonet-agent, once its process passed the
