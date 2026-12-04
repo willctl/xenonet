@@ -57,6 +57,15 @@ fn no_person() -> NetError {
     NetError::new(409, "no-person", "this machine has no identity of yours yet: make or join a network from XenoNet's window")
 }
 
+/// Refused because the chain is of the other kind than this machine: a
+/// test run's person on a machine with a real vault, or the reverse. An
+/// accident guard (docs/design/test-identity.md): it keeps the person from
+/// joining a test network by mistake.
+fn mixed_kind(own: bool) -> NetError {
+    let (this, other) = if own { ("a test run's", "a real person's") } else { ("a real person's", "a test run's") };
+    NetError::new(409, "mixed-kind", format!("this machine is {this}, and that identity is {other}"))
+}
+
 pub struct Identity {
     dir: PathBuf,
     persist: Arc<dyn Persist>,
@@ -102,15 +111,21 @@ impl Identity {
         let dir = dir.into();
         let mut own = PersonChain::new();
         let mut others = BTreeMap::new();
+        // The kind this machine's vault founds, when it has one to say.
+        let kind = vault.as_ref().map(|v| v.marks_chains());
+        let of_kind = |c: &PersonChain| kind.is_none_or(|k| c.person().is_none_or(|p| p.throwaway == k));
         for (id, is_own, entries) in persist.persons()? {
             if is_own {
                 own = chain_from(entries)?;
+                if !of_kind(&own) {
+                    return Err(mixed_kind(kind.unwrap_or_default()));
+                }
                 continue;
             }
             // A chain that doesn't read is dropped: it's sent again with the
-            // network's next roster.
+            // network's next roster. So is one of the other kind.
             if let Ok(c) = chain_from(entries) {
-                if c.id() == Some(id.as_str()) {
+                if c.id() == Some(id.as_str()) && of_kind(&c) {
                     others.insert(id, c);
                 }
             }
@@ -132,6 +147,35 @@ impl Identity {
 
     pub fn dir(&self) -> &Path {
         &self.dir
+    }
+
+    /// Whether the chain is of this machine's kind: a test run's chain for a
+    /// vault that marks, a real one for one that doesn't. With no vault there
+    /// is no kind to hold it to.
+    fn of_kind(&self, chain: &PersonChain) -> bool {
+        self.vault.as_ref().is_none_or(|v| chain.person().is_none_or(|p| p.throwaway == v.marks_chains()))
+    }
+
+    fn kind(&self) -> bool {
+        self.throwaway()
+    }
+
+    /// Whether this machine is a test run's: its vault founds marked
+    /// chains. A join request says so, so the inviter can refuse a machine
+    /// of the other kind before it pairs anything.
+    pub fn throwaway(&self) -> bool {
+        self.vault.as_ref().is_some_and(|v| v.marks_chains())
+    }
+
+    /// Refuses a join request from a machine of the other kind than this one,
+    /// before anything is paired or signed. An accident guard: `adopt` and
+    /// `offer` are the authoritative checks.
+    pub fn same_kind_as(&self, join: &Value) -> R<()> {
+        let theirs = join.get("throwaway").and_then(Value::as_bool).unwrap_or(false);
+        if self.vault.is_some() && theirs != self.throwaway() {
+            return Err(mixed_kind(self.throwaway()));
+        }
+        Ok(())
     }
 
     /// Calls `f` with each entry appended to this person's chain here.
@@ -305,7 +349,8 @@ impl Identity {
         let seed = random::<32>()?;
         let root = SeedSigner::from_seed(&seed, KeyHome::File)?;
         let mut chain = PersonChain::new();
-        chain.offer(person::found(&root, now)?)?;
+        let first = if self.kind() { person::found_throwaway(&root, now)? } else { person::found(&root, now)? };
+        chain.offer(first)?;
         let kind = if device.biometric { DeviceKind::Biometric } else { DeviceKind::Weaker };
         let mut add = chain.next(person::Body { op: person::Op::AddDevice(NewDevice { key: device.signer.public(), kind, label: clip(label) }), at: now });
         let block = self.prove(true, person::PAIR, &add.digest(), "set up your XenoNet identity on this machine", now)?;
@@ -446,7 +491,7 @@ impl Identity {
     /// no other device). True when it was taken.
     pub fn adopt(&self, chain: &PersonChain) -> bool {
         let Some(device) = self.device_id() else { return false };
-        if chain.person().is_none_or(|p| p.active_device(&device).is_none()) {
+        if chain.person().is_none_or(|p| p.active_device(&device).is_none()) || !self.of_kind(chain) {
             return false;
         }
         let mut own = self.own.writing();
@@ -492,6 +537,9 @@ impl Identity {
         }
         if chain.id() != Some(person) {
             return Err(NetError::bad("that isn't the chain of the person it names"));
+        }
+        if !self.of_kind(&chain) {
+            return Err(mixed_kind(self.kind()));
         }
         if appended {
             self.write_other(person, &chain)?;
@@ -676,5 +724,111 @@ mod tests {
         assert!(!laptop.can_act());
         let _ = std::fs::remove_dir_all(a.0);
         let _ = std::fs::remove_dir_all(b.0);
+    }
+
+    /// The same file keys, which say whether the chains they found are a
+    /// test run's.
+    struct Mark(bool);
+
+    impl Vault for Mark {
+        fn machine_signer(&self, dir: &Path) -> xenonet_id::R<Box<dyn Signer>> {
+            Fake.machine_signer(dir)
+        }
+        fn device(&self, dir: &Path) -> xenonet_id::R<Option<DeviceKey>> {
+            Fake.device(dir)
+        }
+        fn seal(&self, to: &VerifyingKey, secret: &[u8]) -> xenonet_id::R<Option<Vec<u8>>> {
+            Fake.seal(to, secret)
+        }
+        fn open(&self, dir: &Path, sealed: &[u8], reason: &str) -> xenonet_id::R<Vec<u8>> {
+            Fake.open(dir, sealed, reason)
+        }
+        fn asking(&self, reason: &str, f: &mut dyn FnMut()) {
+            Fake.asking(reason, f);
+        }
+        fn marks_chains(&self) -> bool {
+            self.0
+        }
+    }
+
+    fn open_as(m: &(PathBuf, Arc<dyn Persist>), marks: bool) -> R<Arc<Identity>> {
+        Identity::open(&m.0, m.1.clone(), Some(Arc::new(Mark(marks))))
+    }
+
+    #[test]
+    fn a_vault_that_marks_founds_a_test_runs_person_and_the_other_does_not() {
+        let (a, b) = (dir("mark-a"), dir("mark-b"));
+        let test = open_as(&a, true).unwrap();
+        test.found(true, "tower", 1).unwrap();
+        assert!(test.chain().person().unwrap().throwaway);
+        let real = open_as(&b, false).unwrap();
+        real.found(true, "desk", 1).unwrap();
+        assert!(!real.chain().person().unwrap().throwaway);
+        let _ = std::fs::remove_dir_all(a.0);
+        let _ = std::fs::remove_dir_all(b.0);
+    }
+
+    #[test]
+    fn a_machine_takes_no_chain_of_the_other_kind_and_writes_nothing_first() {
+        let (t, r) = (dir("kind-t"), dir("kind-r"));
+        let test = open_as(&t, true).unwrap();
+        test.found(true, "tower", 1).unwrap();
+        let real = open_as(&r, false).unwrap();
+        // adopt: this device is in the chain, and the kind still decides.
+        let key = real.device_key().unwrap().unwrap().signer.public();
+        test.pair(true, NewDevice { key, kind: DeviceKind::Weaker, label: "desk".into() }, 2).unwrap();
+        assert!(!real.adopt(&test.chain()), "a real machine doesn't adopt a test person");
+        assert_eq!(real.person_id(), None);
+        assert!(r.1.persons().unwrap().is_empty(), "nothing was written before it refused");
+        // offer: a held chain of the other kind.
+        let entries = test.since(&test.person_id().unwrap(), 0);
+        let err = real.offer(&test.person_id().unwrap(), &entries).unwrap_err();
+        assert_eq!(err.code, "mixed-kind");
+        assert!(r.1.persons().unwrap().is_empty(), "nothing was written before it refused");
+        assert!(real.chain_of(&test.person_id().unwrap()).is_none());
+        // And the other way.
+        let other = dir("kind-o");
+        let desk = open_as(&other, false).unwrap();
+        desk.found(true, "desk", 1).unwrap();
+        let entries = desk.since(&desk.person_id().unwrap(), 0);
+        assert_eq!(test.offer(&desk.person_id().unwrap(), &entries).unwrap_err().code, "mixed-kind");
+        for d in [t, r, other] {
+            let _ = std::fs::remove_dir_all(d.0);
+        }
+    }
+
+    #[test]
+    fn opening_drops_a_held_chain_of_the_other_kind_and_refuses_an_own_one() {
+        let (t, r) = (dir("open-t"), dir("open-r"));
+        let test = open_as(&t, true).unwrap();
+        test.found(true, "tower", 1).unwrap();
+        // A real machine's store that holds a test person's chain, however
+        // it got there.
+        r.1.put_person(&test.person_id().unwrap(), false, test.chain().entries()).unwrap();
+        let real = open_as(&r, false).unwrap();
+        assert!(real.chain_of(&test.person_id().unwrap()).is_none(), "dropped at open, as an unreadable one is");
+        // A machine whose own chain is of the other kind doesn't open.
+        let err = open_as(&t, false).unwrap_err();
+        assert_eq!(err.code, "mixed-kind");
+        assert!(open_as(&t, true).is_ok());
+        // No vault, no kind to hold it to (a test's node).
+        assert!(Identity::open(&t.0, t.1.clone(), None).is_ok());
+        for d in [t, r] {
+            let _ = std::fs::remove_dir_all(d.0);
+        }
+    }
+
+    #[test]
+    fn a_join_request_of_the_other_kind_is_refused_before_anything_is_paired() {
+        let (t, r) = (dir("req-t"), dir("req-r"));
+        let test = open_as(&t, true).unwrap();
+        let real = open_as(&r, false).unwrap();
+        assert!(test.same_kind_as(&json!({ "throwaway": true })).is_ok());
+        assert!(real.same_kind_as(&json!({})).is_ok());
+        assert_eq!(test.same_kind_as(&json!({})).unwrap_err().code, "mixed-kind");
+        assert_eq!(real.same_kind_as(&json!({ "throwaway": true })).unwrap_err().code, "mixed-kind");
+        for d in [t, r] {
+            let _ = std::fs::remove_dir_all(d.0);
+        }
     }
 }

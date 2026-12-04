@@ -39,4 +39,10 @@ pub trait Vault: Send + Sync {
     /// Runs `f` with `reason` as what a key that asks the person shows for
     /// the signatures `f` makes (it completes "xenonet is trying to …").
     fn asking(&self, reason: &str, f: &mut dyn FnMut());
+    /// Whether the person this vault founds is a test run's, which says so
+    /// in its chain (docs/design/test-identity.md). True only for a fake's
+    /// keys, which never prompt; the machine's own keys never do.
+    fn marks_chains(&self) -> bool {
+        false
+    }
 }
