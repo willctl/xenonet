@@ -444,7 +444,14 @@ fn resume_deliver(w: &Runtime, agent: &str, cwd: Option<&str>, input: &str, fork
     args.extend(placed.deny.iter().cloned());
     let (args, own_env, temp) = match &sandboxed {
         Some(rec) => {
-            let turn = crate::compose::runtime::sandbox::turn(w, &app, rec, &crate::compose::runtime::starts::uuid()?, args)?;
+            // A turn of a session a guest network reached is run as a run
+            // for others is: not in the permission mode its own transcript
+            // was left in.
+            let mut rec = rec.clone();
+            if rec.for_others.is_none() && matches!(crate::compose::runtime::taint::state(w, agent), crate::compose::runtime::taint::Taint::Marked(_)) {
+                rec.for_others = Some("a guest network".into());
+            }
+            let turn = crate::compose::runtime::sandbox::turn(w, &app, &rec, &crate::compose::runtime::starts::uuid()?, args)?;
             (turn.args, turn.env, turn.temp)
         }
         None => (args, Vec::new(), None),
