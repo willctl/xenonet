@@ -169,7 +169,8 @@ pub trait Network: Send + Sync {
     /// What the person shares into `network`: "all", or a list of project
     /// ids and actors (`actor:<slug>`). Sharing more publishes, so only from
     /// the window.
-    fn share(&self, network: Option<&str>, sharing: &Value, at_window: bool) -> NetResult;
+    /// `has_actor` says whether this machine has an actor by its `actor:<slug>`: asked under the network layer's sharing lock, so an actor removed meanwhile isn't shared.
+    fn share(&self, network: Option<&str>, sharing: &Value, at_window: bool, has_actor: &dyn Fn(&str) -> bool) -> NetResult;
     /// A relay (`url`, or n0 for n0's public ones) into `network`'s chain
     /// (`add`) or out of it; with `mine`, into or out of the relays this
     /// machine adds of its own, for its own dials, in no chain.

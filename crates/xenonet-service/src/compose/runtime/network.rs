@@ -1011,7 +1011,7 @@ fn shown_with(w: &Runtime, host: &str, agent: &Value) -> bool {
 
 /// The networks this machine shares with `host`.
 pub(crate) fn networks_with(w: &Runtime, host: &str) -> Vec<String> {
-    net(w).networks_with(host)
+    net(w).networks_of_machine(host)
 }
 
 /// Whether every network this machine shares with `host` is one it didn't
@@ -1050,7 +1050,9 @@ pub fn remote_views(w: &Runtime, detail: bool) -> Vec<Value> {
             for v in &mut views {
                 let id = v["id"].clone();
                 v["title"] = id;
-                v["focus"] = Value::Null;
+                for k in ["focus", "branch", "cwd", "project"] {
+                    v[k] = Value::Null;
+                }
             }
         }
         views.sort_by(|a, b| {
@@ -1866,7 +1868,13 @@ pub(crate) fn claim_hits(w: &Runtime, me: &str, files: &[String]) -> Result<Vec<
     let now = now_ms();
     let presences = store(w, EngineStore::net_presences)?;
     let mut out = Vec::new();
-    let _ = me;
+    // A marked session is shown only what the network that marked it holds;
+    // what a guest host wrote of its branch reaches no agent.
+    let marked = match crate::compose::runtime::taint::state(w, me) {
+        crate::compose::runtime::taint::Taint::Marked(n) => Some(n),
+        crate::compose::runtime::taint::Taint::Clear => None,
+    };
+    let sees = |host: &str| marked.as_ref().is_none_or(|n| net(w).networks_with(host).iter().all(|h| n.contains(h)) && !n.is_empty());
     for file in files {
         let Ok(Some(at)) = crate::compose::runtime::checkouts::place(&db, file) else { continue };
         if !at.confirmed {
@@ -1877,13 +1885,13 @@ pub(crate) fn claim_hits(w: &Runtime, me: &str, files: &[String]) -> Result<Vec<
             // Held to what is shared now: a claim kept from before the
             // project was unshared from every network shared with its host
             // means nothing, as its host's presence doesn't.
-            if !project_shown_with(w, host, &at.project) || !xenonet_engine::engine::matches(path, &at.rel) {
+            if !sees(host) || !project_shown_with(w, host, &at.project) || !xenonet_engine::engine::matches(path, &at.rel) {
                 continue;
             }
             out.push(obj(vec![
                 ("host", json!(host)),
                 ("agent", json!(r.text("agent"))),
-                ("branch", r.get("branch").to_json()),
+                ("branch", if host_guest(w, host) { Value::Null } else { r.get("branch").to_json() }),
                 ("kind", json!("claim")),
                 ("file", json!(file)),
                 ("path", json!(at.rel)),
@@ -1892,12 +1900,12 @@ pub(crate) fn claim_hits(w: &Runtime, me: &str, files: &[String]) -> Result<Vec<
         for p in &presences {
             let host = p.text("host").unwrap_or("");
             let agents: Vec<Value> = p.text("agents").and_then(|t| serde_json::from_str(t).ok()).unwrap_or_default();
-            for a in agents.iter().filter(|a| s(a, "projectKey").as_deref() == Some(at.project.as_str()) && shown_with(w, host, a)) {
+            for a in agents.iter().filter(|a| sees(host) && s(a, "projectKey").as_deref() == Some(at.project.as_str()) && shown_with(w, host, a)) {
                 if a.get("edits").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).any(|e| e == at.rel) {
                     out.push(obj(vec![
                         ("host", json!(host)),
                         ("agent", json!(s(a, "id").unwrap_or_default())),
-                        ("branch", a.get("branch").cloned().unwrap_or(Value::Null)),
+                        ("branch", if host_guest(w, host) { Value::Null } else { a.get("branch").cloned().unwrap_or(Value::Null) }),
                         ("kind", json!("edit")),
                         ("file", json!(file)),
                         ("path", json!(at.rel)),
@@ -1912,6 +1920,28 @@ pub(crate) fn claim_hits(w: &Runtime, me: &str, files: &[String]) -> Result<Vec<
 // ---------- handoffs ----------
 
 /// A handoff as a session reads it.
+/// A handoff another machine made in a network not shown everything, as a
+/// listing or a briefing says it: its id and words of XenoNet's own. What
+/// its maker wrote reaches the taker only when it accepts, as a message that
+/// a sandboxed turn reads.
+fn shown_guest(r: &Row) -> Value {
+    json!({
+        "id": r.text("id"),
+        "from": "another machine",
+        "host": r.text("host"),
+        "goal": "work another machine of a network that isn't shown everything offers: accept it to be handed it as a message",
+        "done": Value::Null,
+        "next": Value::Null,
+        "files": [],
+        "branch": Value::Null,
+        "commit": Value::Null,
+        "state": r.text("state"),
+        "takenBy": Value::Null,
+        "made": row_json(r)["created_at"],
+        "lapses": row_json(r)["expires_at"],
+    })
+}
+
 fn shown(r: &Row, me_host: Option<&str>) -> Value {
     let host = r.text("host");
     // Another machine's maker by its agt_, its machine beside it.
@@ -1996,7 +2026,7 @@ pub(crate) fn offers(w: &Runtime, me: &Value) -> Result<Vec<Value>> {
             if row_guest(w, r) && crate::compose::runtime::taint::mark(w, &id, r.text("to_scope")).is_err() {
                 continue;
             }
-            out.push(shown(r, me_host.as_deref()));
+            out.push(if row_guest(w, r) { shown_guest(r) } else { shown(r, me_host.as_deref()) });
         }
     }
     Ok(out)
@@ -2036,11 +2066,12 @@ pub fn handoff(w: &Runtime, me: &str, a: &Value, envelope: &Value) -> Result<Val
 }
 
 fn offer(w: &Runtime, me: &str, a: &Value, envelope: &Value) -> Result<Value> {
-    // A handoff to the repo reaches sessions this one can't name, so a
-    // marked session makes none (one to a named session is a message, held
-    // to the same rule).
-    if s(a, "to").is_none_or(|t| t.trim().is_empty() || t == "repo") && matches!(crate::compose::runtime::taint::state(w, me), crate::compose::runtime::taint::Taint::Marked(_)) {
-        return Err(Fail::Bad("what a network that isn't shown everything said reached this session, so it may only hand off to a named confined session in its own project: ask the person to pass on anything else".into()));
+    // A marked session makes no handoff: it is a message by another name,
+    // and one to the repo reaches sessions it can't name.
+    if matches!(crate::compose::runtime::taint::state(w, me), crate::compose::runtime::taint::Taint::Marked(_)) {
+        return Err(Fail::Bad(
+            "a network that isn't shown everything reached this session, so it may list and accept handoffs but not offer one: send a message, or ask the person".into(),
+        ));
     }
     let view = engine(w, |e, c| e.view(c, me))?;
     let commit = s(a, "commit").map(|x| x.trim().to_lowercase()).filter(|x| !x.is_empty());
@@ -2262,22 +2293,22 @@ fn body_of(r: &Row, op: &str, by: Option<&str>) -> Value {
 /// A note to a session here from XenoNet's network, as a message from
 /// `sender` (the handoff's maker, or the session that took it).
 pub(crate) fn note(w: &Runtime, sender: &str, target: &str, words: &str, host: Option<&str>) {
-    note_with(w, sender, target, words, host, Way::Plain);
+    note_with(w, sender, target, words, host, Way::Plain, false);
 }
 
 /// A note that waits for the session's next turn, and never wakes it: a
 /// start's started and ended, which a wake under `wake: network` would
 /// otherwise turn into a turn of their own.
-pub(crate) fn quiet_note(w: &Runtime, sender: &str, target: &str, words: &str) {
-    note_with(w, sender, target, words, None, Way::Quiet);
+pub(crate) fn quiet_note(w: &Runtime, sender: &str, target: &str, words: &str, guest: bool) {
+    note_with(w, sender, target, words, None, Way::Quiet, guest);
 }
 
 /// A start's end, told to the session that asked for it: delivered at
 /// once, waking the session if it's idle. The ask is its consent to this
 /// one wake, so the machine's wake setting doesn't stand in the way; the
 /// wake budgets, a paused XenoNet and a plan near its limit still do.
-pub(crate) fn start_end_note(w: &Runtime, sender: &str, target: &str, words: &str) {
-    note_with(w, sender, target, words, None, Way::StartEnd);
+pub(crate) fn start_end_note(w: &Runtime, sender: &str, target: &str, words: &str, guest: bool) {
+    note_with(w, sender, target, words, None, Way::StartEnd, guest);
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -2287,18 +2318,28 @@ enum Way {
     StartEnd,
 }
 
-fn note_with(w: &Runtime, sender: &str, target: &str, words: &str, host: Option<&str>, way: Way) {
+fn note_with(w: &Runtime, sender: &str, target: &str, words: &str, host: Option<&str>, way: Way, guest: bool) {
     let mut env = Value::Null;
     if let Some(h) = host {
         if let Ok(mid) = new_id("msg") {
             env = envelope(h, &mid, now_ms(), sender, "agent", None, 0.0);
         }
     }
+    // A guest machine's words in the note are read only by a sandboxed turn.
+    if guest {
+        if !env.is_object() {
+            env = json!({});
+        }
+        env["guest"] = Value::Bool(true);
+    }
     let stored = stored_message(sender, target, &Information::new(words.to_string()), None, &env);
     let now = now_ms();
     let Ok(id) = store(w, |s| s.send(&stored, now)) else { return };
     w.mail.wake(target);
     let mut event_body = obj(vec![("id", number(id)), ("from", json!(sender)), ("to", json!([target])), ("target", json!(target)), ("text", json!(words)), ("ts", number(now))]);
+    if guest {
+        push(&mut event_body, "guest", Value::Bool(true));
+    }
     if !env.is_null() {
         push(&mut event_body, "verified", env["line"].clone());
     }
@@ -2518,7 +2559,7 @@ fn handoff_in(w: &Runtime, from: &str, b: &Value) -> Result<()> {
                 } else {
                     format!("Handoff {id} was taken by {} before your accept.", by.as_deref().unwrap_or("another session"))
                 };
-                note(w, &maker, asker, &words, Some(from));
+                note_with(w, &maker, asker, &words, Some(from), Way::Plain, row_guest(w, &r));
             }
         }
         _ => return Err(fail(format!("a handoff op XenoNet doesn't know: {op}"))),

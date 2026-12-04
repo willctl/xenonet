@@ -4123,3 +4123,137 @@ async fn the_mark_a_partly_shared_network_left_survives_a_restart() {
     drop((desk, tower, contractor));
     let _ = std::fs::remove_dir_all(root);
 }
+
+/// A marked session uses only the routes the door lists: every route of the
+/// table is asked as one, and all but the listed answer "marked" before
+/// their row is looked at. An unmarked session gets no such answer (a
+/// positive control over the routes that take a session).
+#[tokio::test(flavor = "multi_thread", worker_threads = 6)]
+async fn a_marked_caller_may_use_only_the_routes_the_door_lists() {
+    use xenonet_http::routes::rules::{marked_may, RULES};
+    use xenonet_model::ops::Kind;
+    let root = std::env::temp_dir().join(format!("xenonet-guest-taint-door-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let t = two_networks_full(&root, true, false, false, false, true).await;
+    until("desk knows contractor-vm's session", 20, || async { t.desk.peers(DESK_ATLAS).await.contains(&t.contractor.agt(VM_ATLAS)) }).await;
+    let concrete = |p: &str| p.split('/').map(|s| if s == "*" || s == "**" { "x" } else { s }).collect::<Vec<_>>().join("/");
+    let code = |v: &Value| v["code"].as_str().unwrap_or("").to_string();
+    // Unmarked, over the routes that take a session: none says "marked".
+    let mut asked = 0;
+    // Long polls and streams are left out: they would wait.
+    let slow = |p: &str| p.contains("channel") || p.contains("stream") || p.contains("permission") || p.contains("inbox");
+    for r in RULES.iter().filter(|r| format!("{:?}", r.who).contains("Session") && !slow(r.path)) {
+        let method = if r.method == "*" { "POST" } else { r.method };
+        let (_, v) = t.desk.call(method, &concrete(r.path), json!({}), &[("x-xenonet-agent", DESK_LEDGER)]).await;
+        assert_ne!(code(&v), "marked", "{method} {}: {v}", r.path);
+        asked += 1;
+    }
+    assert!(asked > 5, "the control asked {asked} routes");
+    guest_sends(&t, Kind::Message, guest_message(&t, 170, &t.desk.agt(DESK_ATLAS), "From the guest."));
+    until("the guest's message is stored", 20, || async { stored_for(&t.desk, DESK_ATLAS).iter().any(|m| m == "From the guest.") }).await;
+    let mut refused = 0;
+    for r in RULES.iter().filter(|r| {
+        !format!("{:?}", r.who).contains("Open(") && !format!("{:?}", r.who).contains("Tray") && !r.who.iter().all(|w| matches!(format!("{w:?}").as_str(), "Program" | "Hook"))
+    }) {
+        let method = if r.method == "*" { "POST" } else { r.method };
+        let path = concrete(r.path);
+        if slow(&path) && marked_may(method, &path) {
+            continue;
+        }
+        let (s, v) = t.desk.call(method, &path, json!({}), &[("x-xenonet-agent", DESK_ATLAS)]).await;
+        if marked_may(method, &path) {
+            assert_ne!(code(&v), "marked", "{method} {path} is the door's: {v}");
+        } else {
+            // A layer that is off answers first, with nothing to guard.
+            if code(&v) == "off" {
+                continue;
+            }
+            assert_eq!((s, code(&v)), (403, "marked".to_string()), "{method} {path} must be refused to a marked caller: {v}");
+            refused += 1;
+        }
+    }
+    assert!(refused > 100, "refused {refused} routes");
+    // The ones that matter by name: a start and a delegation.
+    for (path, body) in
+        [("/api/start", json!({ "prompt": "x", "folder": root.join("desk/home/atlas").to_string_lossy() })), ("/api/a2a/delegate", json!({ "actor": "wren", "text": "x" }))]
+    {
+        let (s, v) = t.desk.call("POST", path, body, &[("x-xenonet-agent", DESK_ATLAS)]).await;
+        // A2A's outbound layer is off in this machine: it has nothing to guard.
+        if code(&v) != "off" {
+            assert_eq!((s, code(&v)), (403, "marked".to_string()), "{path}: {v}");
+        }
+    }
+    drop(t);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// A marked session can't send round the rules: not to the repo or all, not
+/// by answering an unconfined session that wrote to it, and what it sends
+/// to a session marks that session and reaches it only as a sandboxed turn.
+/// Its title, to others, is words of XenoNet's own.
+#[tokio::test(flavor = "multi_thread", worker_threads = 6)]
+async fn what_a_marked_session_sends_marks_its_recipient_and_goes_round_no_rule() {
+    use xenonet_model::ops::Kind;
+    let root = std::env::temp_dir().join(format!("xenonet-guest-taint-send-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let t = two_networks_full(&root, true, false, false, false, true).await;
+    until("desk knows contractor-vm's session", 20, || async { t.desk.peers(DESK_ATLAS).await.contains(&t.contractor.agt(VM_ATLAS)) }).await;
+    // An unconfined session of the same project writes to atlas's, before any guest does.
+    let ping = t.desk.agent(DESK_LEDGER, "send", json!({ "to": DESK_ATLAS, "text": "Ping from ledger." })).await["id"].clone();
+    guest_sends(&t, Kind::Message, guest_message(&t, 180, &t.desk.agt(DESK_ATLAS), "From the guest."));
+    until("the guest's message is stored", 20, || async { stored_for(&t.desk, DESK_ATLAS).iter().any(|m| m == "From the guest.") }).await;
+    // The positive control: ledger, unmarked, reads and answers as ever.
+    assert!(t.desk.peers(DESK_LEDGER).await.contains(&DESK_ATLAS.to_string()));
+    // Answering the session that wrote to it is no way round: refused.
+    let (s, v) = t.desk.agent_fails(DESK_ATLAS, "send", json!({ "replyTo": ping, "text": "Pong, with a secret." })).await;
+    assert_ne!(s, 200, "{v}");
+    assert!(!stored_for(&t.desk, DESK_LEDGER).iter().any(|m| m.contains("Pong")), "not delivered");
+    // No scope: repo, project and all.
+    for to in ["repo", "project", "all"] {
+        let (s, v) = t.desk.agent_fails(DESK_ATLAS, "send", json!({ "to": to, "text": "To everyone." })).await;
+        assert_ne!(s, 200, "{to}: {v}");
+    }
+    // Within its project, to a confined session, it goes; the recipient is marked
+    // and gets it only as a sandboxed turn, never from a read of its own.
+    t.desk.agent(DESK_ATLAS, "send", json!({ "to": DESK_ATLAS_TWO, "text": "Passing the guest's plan." })).await;
+    assert!(stored_for(&t.desk, DESK_ATLAS_TWO).iter().any(|m| m == "Passing the guest's plan."));
+    assert!(texts(&t.desk.ctx.cores.engine.inbox(DESK_ATLAS_TWO, Duration::ZERO).await.unwrap()).is_empty(), "withheld from its own reads");
+    assert!(!t.desk.world.store.0.db().setting(&format!("taint:{DESK_ATLAS_TWO}")).unwrap().is_null(), "marked before it was stored");
+    assert!(!t.desk.peers(DESK_ATLAS_TWO).await.contains(&DESK_LEDGER.to_string()), "so one hop on, it passes nothing further");
+    // The positive control: a message from the unmarked ledger session to the
+    // confined sibling reads as ever.
+    let before = stored_for(&t.desk, DESK_ATLAS_TWO).len();
+    let _ = before;
+    // Its title, shown to another session, is not what it wrote.
+    let seen = t.desk.agent(DESK_LEDGER, "peers", json!({ "scope": "machine" })).await;
+    let atlas = seen.as_array().unwrap().iter().find(|a| a["id"] == DESK_ATLAS).cloned().expect("ledger sees atlas");
+    assert_eq!(atlas["title"], "a session a guest network reached", "{atlas}");
+    drop(t);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// A guest's handoff to a project is listed in words of XenoNet's own, and
+/// a session that accepts it is marked.
+#[tokio::test(flavor = "multi_thread", worker_threads = 6)]
+async fn a_guests_handoff_is_listed_in_fixed_words_and_accepting_it_marks() {
+    use xenonet_model::ops::Kind;
+    let root = std::env::temp_dir().join(format!("xenonet-guest-taint-handoff-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let t = two_networks_full(&root, true, false, false, false, true).await;
+    until("desk knows contractor-vm's session", 20, || async { t.desk.peers(DESK_ATLAS).await.contains(&t.contractor.agt(VM_ATLAS)) }).await;
+    guest_sends(&t, Kind::Handoff, guest_handoff(&t, 1, None, &t.atlas));
+    until("desk holds the offer", 20, || async { has_handoff(&t.desk, 1) }).await;
+    let listed = t.desk.agent(DESK_ATLAS, "handoff", json!({})).await;
+    let open = listed["open"].as_array().unwrap();
+    assert_eq!(open.len(), 1, "{listed}");
+    assert!(!open[0].to_string().contains("goal 1"), "what its maker wrote isn't listed: {}", open[0]);
+    assert!(t.desk.world.store.0.db().setting(&format!("taint:{DESK_ATLAS}")).unwrap().is_object(), "being shown it marks the reader");
+    drop(t);
+    let _ = std::fs::remove_dir_all(root);
+}

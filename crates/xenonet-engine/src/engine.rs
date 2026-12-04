@@ -626,6 +626,32 @@ impl Engine {
 
     /// Everyone who worked in the last `within_ms`.
     pub fn agents(&self, c: &Collaborators<'_>, within_ms: f64) -> Result<Vec<Value>> {
+        let mut kept = self.agents_raw(c, within_ms)?;
+        // What a marked agent wrote about itself (its title, focus, claim
+        // notes) is what a guest's content led it to write: no other agent
+        // is shown it. The console, which asks `agents_raw`, is.
+        if let Some(policy) = c.policy {
+            for v in &mut kept {
+                if policy.marked(&text(get(v, "id"))) {
+                    put(v, "title", string("a session a guest network reached"));
+                    put(v, "focus", Value::Null);
+                    let claims: Vec<Value> = items(get(v, "claims"))
+                        .iter()
+                        .map(|cl| {
+                            let mut cl = cl.clone();
+                            put(&mut cl, "note", Value::Null);
+                            cl
+                        })
+                        .collect();
+                    put(v, "claims", Value::Array(claims));
+                }
+            }
+        }
+        Ok(kept)
+    }
+
+    /// `agents`, as they are: for the person's console.
+    pub fn agents_raw(&self, c: &Collaborators<'_>, within_ms: f64) -> Result<Vec<Value>> {
         let since = c.clock.now() - within_ms;
         let ids = self.index.candidates(c, since)?;
         let wanted: Vec<String> = ids.into_iter().filter(|id| is_agent_id(id) || is_actor_agent(id)).collect();
@@ -1188,6 +1214,12 @@ impl Engine {
         if !truthy(Some(&to)) {
             return err("say who it's for: a session's id, words from its title, \"repo\" or \"all\"");
         }
+        if matches!(as_str(Some(&to)), Some("repo" | "project" | "all")) && c.policy.is_some_and(|p| p.marked(me)) {
+            return err("a network that isn't shown everything reached this session, so it may message only sessions it can see by name, not a repo or everyone");
+        }
+        // What a marked sender says is what a network not shown everything
+        // reached it with: it goes on flagged, and is delivered as that is.
+        let marked = c.policy.is_some_and(|p| p.marked(me));
         let me_view = self.view(c, me)?;
         let mut active = Vec::new();
         for a in self.agents(c, ACTIVE_MS)? {
@@ -1283,6 +1315,17 @@ impl Engine {
                 policy.audit(obj(vec![("kind", string("redacted")), ("sender", string(me)), ("count", number(redacted as f64))]))?;
             }
         }
+        // Flagged for a session to read (an actor reads its inbox: it is
+        // marked instead, by the policy's check).
+        let marked = marked && recipients.iter().any(|r| is_agent_id(&text(get(r, "id"))));
+        let mut flagged = envelope.clone();
+        if marked {
+            if !flagged.is_object() {
+                flagged = obj(vec![]);
+            }
+            put(&mut flagged, "guest", Value::Bool(true));
+        }
+        let envelope = &flagged;
         let now = c.clock.now();
         let ids: Vec<Value> = recipients.iter().map(|r| or_null(get(r, "id"))).collect();
         let reply_to_num = if replying { number(num(Some(&reply_to))) } else { Value::Null };
@@ -1328,6 +1371,9 @@ impl Engine {
             ways.push(c.delivery.and_then(|d| d.way(me, r)).map_or_else(|| delivery_of(r).to_string(), str::to_string));
         }
         let mut event = obj(vec![("id", number(id)), ("from", string(me)), ("to", Value::Array(ids)), ("target", string(&target)), ("text", string(&body)), ("ts", number(now))]);
+        if marked {
+            put(&mut event, "guest", Value::Bool(true));
+        }
         if truthy(Some(envelope)) {
             put_some(&mut event, "verified", get(envelope, "line").cloned());
             put_some(&mut event, "strength", get(envelope, "auth").and_then(|a| get(a, "strength")).cloned());
@@ -1427,7 +1473,8 @@ impl Engine {
                 }
             }
             let one = self.view(c, &to_text)?;
-            if !same(Some(to), Some(answered)) && !self.visible_to(c, me, &one)? {
+            let answerable = same(Some(to), Some(answered)) && c.policy.is_none_or(|p| p.may_answer(me, &to_text));
+            if !answerable && !self.visible_to(c, me, &one)? {
                 return err(format!("no session or actor you can reach is {to_text}"));
             }
             if !Self::reads(c, &to_text)? {
@@ -2323,7 +2370,7 @@ impl Engine {
     pub fn snapshot(&self, c: &Collaborators<'_>) -> Result<Value> {
         let now = c.clock.now();
         let mut agents: Vec<Value> = self
-            .agents(c, ACTIVE_MS)?
+            .agents_raw(c, ACTIVE_MS)?
             .iter()
             .map(|a| {
                 let mut b = brief(a);

@@ -505,8 +505,8 @@ impl Router {
         // What a network not shown everything sent goes into no session's
         // own process, which may read the whole disk: not its Stop hook, a
         // channel, a server, its terminal or a read of its inbox. It is
-        // delivered only as a turn XenoNet runs itself, in the sandbox the
-        // session was started in (a resume or a copy below), and otherwise
+        // delivered only as a resume XenoNet runs itself, in the sandbox the
+        // session was started in (never a copy of it), and otherwise
         // stays stored, withheld from every read.
         let guest = truthy(m.get("guest"));
         // 0. Its Stop hook, listening after a turn: the hook hands the
@@ -605,7 +605,7 @@ impl Router {
                             Err(why) => tried.push(format!("resume: {why}")),
                         }
                     }
-                } else if Self::forkable_for(h, view.as_ref(), granted) {
+                } else if !guest && Self::forkable_for(h, view.as_ref(), granted) {
                     // 5. A copy of a Claude Code session a process holds, under
                     // wake network: it answers with the whole context, now.
                     if let Decision::Refuse(why) = Self::may_wake_for(h, &from, &agent, granted) {

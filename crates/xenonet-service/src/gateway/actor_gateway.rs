@@ -704,6 +704,11 @@ impl ActorGateway {
         let slug = auth["slug"].as_str().unwrap_or("");
         let t = (self.inner.now)();
         let msg = |e: crate::cores::CoreError| e.message;
+        // A marked actor (a network not shown everything reached it) uses
+        // only what the door allows it: looking around, messaging, its inbox.
+        if !matches!(tool, "whoami" | "peers" | "send" | "inbox" | "heartbeat") && c.engine.marked(id) {
+            return Err(xenonet_http::routes::rules::MARKED_WORDS.to_string());
+        }
         match tool {
             "whoami" => {
                 let mut out = c.engine.whoami(id).await.map_err(msg)?;

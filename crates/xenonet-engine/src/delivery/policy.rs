@@ -280,6 +280,18 @@ impl WakeAllowed {
 pub trait Guard {
     /// Whether `caller` may see or reach an agent with these facts.
     fn visible(&self, caller: &str, facts: &Value) -> Result<bool>;
+    /// Whether `me` is held to what a network not shown everything allows
+    /// (it may send to no scope, only to sessions it can see).
+    fn marked(&self, me: &str) -> bool {
+        let _ = me;
+        false
+    }
+    /// Whether `me` may answer `to`, who wrote to it: a reply is no way
+    /// round what a marked caller may reach.
+    fn may_answer(&self, me: &str, to: &str) -> bool {
+        let _ = (me, to);
+        true
+    }
     /// Checks a message before it's stored; Err(Refused) when it may not go.
     fn check_send(&self, sender: &str, recipients: &[Value], text: &str, depth: f64) -> Result<()>;
     /// The text as one recipient gets it, and how many secrets were taken

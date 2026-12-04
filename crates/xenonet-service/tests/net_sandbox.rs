@@ -559,7 +559,7 @@ async fn a_sandboxed_start_whose_record_cannot_be_written_does_not_run() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
-async fn a_copy_forked_from_a_sandboxed_session_stays_sandboxed_across_a_restart() {
+async fn a_guests_message_to_an_open_sandboxed_session_is_never_delivered_through_a_copy() {
     use xenonet_service::compose::runtime::{sandbox, starts};
     let root = root("sandbox-fork");
     let t = two_networks_in(&root, false, false, false, true).await;
@@ -576,19 +576,15 @@ async fn a_copy_forked_from_a_sandboxed_session_stays_sandboxed_across_a_restart
         "target": t.desk.agt(DESK_ATLAS_ENDED), "body": "The fixtures moved.", "replyTo": null, "scope": null, "kind": "message", "hops": 0, "at": now_ms() as i64,
     });
     t.contractor.svc.net().send(Outgoing { network: None, authority: None, to: To::Host("desk".into()), kind: Kind::Message, body: frame }).unwrap();
-    let (args, _) = ran(&t.desk, 1).await;
-    assert!(args.iter().any(|a| a == "--fork-session") && args.iter().any(|a| a == "--strict-mcp-config"), "a sandboxed copy: {args:?}");
-    // The copy's id is chosen before the run, and the copy is kept as sandboxed and marked in the
-    // store before it starts: the fake's stream never names it (a restart mid-turn), so nothing
-    // after the start could have.
-    let id = args.iter().position(|a| a == "--session-id").and_then(|i| args.get(i + 1)).expect("the copy's id is given to the run");
-    let child = &format!("claude:{id}");
-    assert_eq!(sandbox::of(w, child), Some(record.clone()), "the copy is sandboxed from the start");
-    assert_eq!(sandbox::confined_for(w, child), Ok(Some("a session on contractor-vm".to_string())), "and marked in the store");
-    // A restart forgets whose copy it is; it is still sandboxed, and a turn for it is too.
+    // What a network not shown everything sent is never delivered through a
+    // copy of an open session (only a resume XenoNet runs of an ended one):
+    // the message stays stored, and no run is made.
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!(fake_runs(&t.desk).len(), 0, "no copy of the open session ran for a guest's message");
+    assert!(stored_for(&t.desk, DESK_ATLAS_ENDED).iter().any(|m| m == "The fixtures moved."), "the message waits, withheld from its own reads");
+    // A restart forgets whose copy it is; the record is still there.
     starts::forget_forks(w);
-    assert_eq!(sandbox::of(w, child), Some(record.clone()));
-    assert_eq!(sandbox::for_turn(w, child), Ok(Some(record)));
+    assert!(sandbox::of(w, DESK_ATLAS_ENDED).is_some());
     drop(t);
     let _ = std::fs::remove_dir_all(root);
 }
@@ -1450,4 +1446,31 @@ fn an_app_with_no_sandbox_here_gets_words_for_a_default_start() {
     assert!(words.contains("WSL2") && words.contains("unconfined"), "{words}");
     assert!(sandbox_default("claude", false).is_ok());
     assert!(sandbox_default("codex", false).is_ok());
+}
+
+/// A run another machine starts through a network that isn't shown
+/// everything is marked before it runs: what it reads came from the guest,
+/// so it passes nothing on outside its project. A start through the person's
+/// own window (the control) is not marked.
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn a_run_a_partly_shared_network_started_is_marked_before_it_runs() {
+    let root = root("sandbox-guest-start");
+    let t = two_networks(&root).await;
+    desk_takes_starts(&t).await;
+    let atlas = root.join("desk/home/atlas").to_string_lossy().into_owned();
+    let (s, v) =
+        as_agent(&t.contractor, VM_ATLAS, "POST", "/api/start", json!({ "machine": "desk", "network": "work", "folder": atlas, "prompt": "tidy atlas", "domains": [] })).await;
+    assert_eq!((s, v["state"].clone()), (200, json!("sent")), "{v}");
+    let (args, _) = ran(&t.desk, 1).await;
+    let session = format!("claude:{}", args[2]);
+    let mark = t.desk.world.store.0.db().setting(&format!("taint:{session}")).unwrap();
+    assert!(mark.is_object() && mark["networks"].as_array().is_some_and(|n| n.len() == 1), "marked with the network it came in: {mark}");
+    // The control: a run started from desk's own window is not.
+    let (s, v) = t.desk.window("POST", "/api/start", json!({ "folder": atlas, "prompt": "tidy it", "sandbox": true })).await;
+    assert_eq!(s, 200, "{v}");
+    let (args, _) = ran(&t.desk, 2).await;
+    let own = format!("claude:{}", args[2]);
+    assert!(t.desk.world.store.0.db().setting(&format!("taint:{own}")).unwrap().is_null(), "the person's own run is not marked");
+    drop(t);
+    let _ = std::fs::remove_dir_all(root);
 }
