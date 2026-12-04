@@ -1736,9 +1736,8 @@ pub fn answer_in(w: &Runtime, from: &str, mid: &str, b: &Value) -> bool {
     // What a machine of a network not shown everything wrote (its run's last
     // words, why it refused) reaches only a session that is confined, or you:
     // an unconfined asker is told the outcome, in words of XenoNet's own.
-    let guest_text = crate::compose::runtime::network::guest_network(w)
-        && by.get("kind").and_then(Value::as_str) != Some("you")
-        && s(&by, "id").is_none_or(|id| !crate::compose::runtime::sandbox::is_confined(w, &id));
+    let guest_text =
+        crate::compose::runtime::network::guest_network(w) && by.get("kind").and_then(Value::as_str) != Some("you") && s(&by, "id").is_none_or(|id| !sandbox::is_confined(w, &id));
     let mut a = if guest_text { structured_only(state, b) } else { b.clone() };
     // An older XenoNet refuses the target as an id it doesn't have.
     if state == "refused" && b.get("reason").and_then(Value::as_str) == Some("no session or actor here has that id") {

@@ -191,6 +191,8 @@ XenoNet pins the card by its hash and checks it again before each call, so a cha
 
 A machine in a network can message this machine's actors only if the network is shown them. A network that sees everything reaches every actor. A network that sees some of your projects reaches no actor until you share one into it by name: tick it under **What this network sees** in Network settings, or run `xenonet net share` with `actor:<slug>` among the projects ([Sharing projects with a network](network.md#sharing-projects-with-a-network)). That network then reaches that actor and no other, and sees no more of your sessions than before. A machine that messages an actor you didn't share gets the same answer as for an id that doesn't exist.
 
+An actor that a network not shown everything has messaged is marked: it then reaches only confined sessions in the projects that network is shown (and you), and the mark stays until you remove the actor ([Network](network.md#sharing-projects-with-a-network)).
+
 Sharing an actor widens what the network reaches, so it asks for your window, as sharing a project does. Unsharing doesn't. Removing the actor takes it out of every network's list.
 
 ### Waking an actor when a message arrives
