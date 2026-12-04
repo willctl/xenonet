@@ -303,7 +303,12 @@ async fn a_partly_shared_network_reaches_only_a_confined_session() {
     until("desk knows contractor-vm's session", 20, || async { t.desk.peers(DESK_ATLAS).await.contains(&t.contractor.agt(VM_ATLAS)) }).await;
     let guest = || RouterHost { w: &t.desk.world, listening: None, via: Some(Via { host: "contractor-vm".into(), network: t.n2.clone() }) };
     assert!(guest().shown(DESK_ATLAS), "confined and in atlas: reached");
+    // N2's machines are shown it in presence while it is confined, and not
+    // once it isn't, so being refused tells them nothing.
+    let listed = || async { t.contractor.engine_state().await["agents"].as_array().unwrap().iter().any(|a| a["id"] == t.desk.agt(DESK_ATLAS)) };
+    until("contractor-vm is shown atlas's session", 20, listed).await;
     unconfine_atlas(&t, DESK_ATLAS);
+    until("contractor-vm is shown it no more", 20, || async { !listed().await }).await;
     assert!(!guest().shown(DESK_ATLAS), "unconfined: not reached, though atlas is shown");
     let mut tower = RouterHost { w: &t.desk.world, listening: None, via: Some(Via { host: "tower".into(), network: t.n1.clone() }) };
     assert!(tower.shown(DESK_ATLAS), "a network shown everything reaches it");
