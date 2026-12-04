@@ -283,6 +283,31 @@ pub fn sandbox_plan(r: &Request, plan: &xenonet_adapter::delivery::Plan<'_>, win
     Ok((ways.words)(plan))
 }
 
+/// Whether the person's own start of `app` that names no level can run in
+/// its app's sandbox on this machine (`windows`: native Windows). If not,
+/// the words that say so and that the start runs unconfined.
+pub fn sandbox_default(app: &str, windows: bool) -> Result<(), String> {
+    let name = apps().into_iter().find(|a| a.id == app).map_or(app.to_string(), |a| a.name.clone());
+    let Some(ways) = apps::of(app).and_then(|w| w.sandbox) else {
+        return Err(format!("{name} has no sandbox XenoNet can drive, so this start runs unconfined"));
+    };
+    let none: Vec<String> = Vec::new();
+    let plan = xenonet_adapter::delivery::Plan { folder: "", home: "", domains: &none, port: "", bin: "", temp: None, reads: &[] };
+    match (ways.unavailable)(&plan, windows) {
+        Some(why) => Err(format!("{why}. This start runs unconfined")),
+        None => Ok(()),
+    }
+}
+
+/// `why` a sandboxed start was refused, with the way past it for a start
+/// whose level was left to the default.
+pub fn with_escape(why: String) -> String {
+    format!(
+        "{}. This start named no level, so it runs sandboxed: to run it unconfined anyway, start with --confine off (the console's Start a session has an Off choice)",
+        why.trim_end_matches('.')
+    )
+}
+
 /// Whether `app`'s sandbox is enough for a run started by `by_person` (or
 /// not): an app whose sandbox lets its commands read the whole disk (Codex)
 /// is not enough for a run that isn't the person's own, since its last words

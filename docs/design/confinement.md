@@ -28,7 +28,7 @@ A start can be confined at one of three levels, which `xenonet_authz::Confine` n
 - `vendor`, the harness's own sandbox ([sandboxed starts](../guide/sandbox.md));
 - `cell`, a sealed Adytum cell behind the start's wall.
 
-A missing level is refused, never defaulted, and only a `cell` start has a wall. The engine's rules for a cell are in `crates/xenonet-engine/src/confine.rs`. Each refusal has its test.
+What is signed always names a level: a start that names none is given one before it is signed. The person's own start gets `vendor` with no domains where the app has a sandbox to drive on the machine, and `off` where it has none (the answer says so). Anyone else's start that names none is `vendor`, and `xenonet-authz` refuses a missing level, so an older sender that leaves the field out is never run bare. Only a `cell` start has a wall. The engine's rules for a cell are in `crates/xenonet-engine/src/confine.rs`. Each refusal has its test.
 - The wall is the starting identity's own: `wall_`, a slug of the identity id, `_`, then the first 16 hex digits of the id's SHA-256.
 - The cell gets `PATH` and `HOME` (guest values) plus `LANG`, `LC_ALL`, `LC_CTYPE`, `TERM`, `TZ` and `NO_COLOR`, and nothing else. A value or argument holding the host's home path is refused.
 - The project folder's path is resolved before any check:

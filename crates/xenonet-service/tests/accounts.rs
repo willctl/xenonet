@@ -137,7 +137,7 @@ async fn ends(h: &Host, key: &str) {
 
 /// A ruled start in the folder: its session, once it has run.
 async fn start(d: &Desk, folder: &str, n: usize) -> String {
-    let (s, v) = d.host.window("POST", "/api/start", json!({ "folder": folder, "prompt": format!("tidy {n}") })).await;
+    let (s, v) = d.host.window("POST", "/api/start", json!({ "folder": folder, "prompt": format!("tidy {n}"), "confine": "off" })).await;
     assert_eq!(s, 200, "{v}");
     let (args, _) = ran(&d.host, n).await;
     let session = format!("claude:{}", args[2]);
@@ -319,7 +319,7 @@ async fn a_rule_that_cannot_be_read_refuses_a_start_and_a_wake() {
     d.unreadable.store(true, std::sync::atomic::Ordering::SeqCst);
     let why = delivery::resume_turn(w, &session, Some(&d.atlas), "wake up", false).unwrap_err();
     assert!(why.contains("can't be read"), "{why}");
-    let (s, v) = d.host.window("POST", "/api/start", json!({ "folder": d.atlas, "prompt": "tidy 2" })).await;
+    let (s, v) = d.host.window("POST", "/api/start", json!({ "folder": d.atlas, "prompt": "tidy 2", "confine": "off" })).await;
     assert_ne!(s, 200, "{v}");
     assert_eq!(fake_runs(&d.host).len(), 1);
 }
@@ -329,7 +329,7 @@ async fn a_rule_that_cannot_be_read_refuses_a_start_and_a_wake() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
 async fn a_codex_placement_survives_once_codex_names_its_thread() {
     let d = desk("accounts-codex", json!({ "chatgpt": "nova@example.com" }), |_, _| Vec::new()).await;
-    let (s, v) = d.host.window("POST", "/api/start", json!({ "folder": d.atlas, "app": "codex", "prompt": "codex-names tidy" })).await;
+    let (s, v) = d.host.window("POST", "/api/start", json!({ "folder": d.atlas, "app": "codex", "prompt": "codex-names tidy", "confine": "off" })).await;
     assert_eq!(s, 200, "{v}");
     let w = &d.host.world;
     let thread = "codex:0190d3e0-0000-7000-8000-0000000d0d01";
@@ -344,4 +344,15 @@ async fn a_codex_placement_survives_once_codex_names_its_thread() {
     d.rules.lock().unwrap()[0].1 = json!({ "chatgpt": "someone-else@example.com" });
     let why = delivery::resume_turn(w, thread, Some(&d.atlas), "wake up", false).unwrap_err();
     assert!(why.contains("someone-else@example.com"), "{why}");
+}
+
+/// The person's own start that names no level is sandboxed, which a rule
+/// that names an account can't place: the refusal names the way past it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn a_default_start_under_an_account_rule_is_refused_naming_confine_off() {
+    let d = desk("accounts-default", json!({ "claude": "nova@example.com" }), |_, _| Vec::new()).await;
+    let (s, v) = d.host.window("POST", "/api/start", json!({ "folder": d.atlas, "prompt": "tidy default" })).await;
+    assert_eq!(s, 409, "{v}");
+    assert!(v["error"].as_str().is_some_and(|e| e.contains("--confine off")), "{v}");
+    assert_eq!(fake_runs(&d.host).len(), 0);
 }

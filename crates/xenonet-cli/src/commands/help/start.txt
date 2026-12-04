@@ -22,12 +22,15 @@ replies.
            and reaches no network beyond --allow's domains. off leaves the
            app's own settings. cell runs Claude Code once in a sealed
            cell and brings its changes back to look at (xenonet cells
-           prepare first); it is yours, on this machine. Left out, a start on
-           this machine is yours and off, and one on another machine is
-           vendor. An app with no sandbox to drive (Grok Build, Hermes
-           Agent) refuses vendor; Codex refuses it with domains, since its
-           sandbox can't name them. --sandbox means --confine vendor, and
-           --no-sandbox means --confine off
+           prepare first); it is yours, on this machine. Left out, a start
+           is vendor with no domains. Where the app has no sandbox to
+           drive on this machine (Grok Build, Hermes Agent, anything on
+           native Windows) it runs off, and the answer says so. A default
+           start in a folder the sandbox refuses (your home folder, a
+           hidden folder, a .claude with hooks) is refused in words that
+           name --confine off, the way past it. Codex refuses vendor with
+           domains, since its sandbox can't name them. --sandbox means
+           --confine vendor, and --no-sandbox means --confine off
   --allow  with vendor: the domains the run may reach, separated by
            commas (github.com,*.npmjs.org); none by default
   --mode   a permission mode; left out, the session runs under your own
