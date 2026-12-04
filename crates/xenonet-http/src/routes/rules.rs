@@ -577,6 +577,7 @@ fn scope_words(scope: ReadScope) -> &'static str {
 /// a network of test machines, which asks the person where there is one.
 /// Never another row; `PUT settings` with `start` set to `delegate`, which
 /// issues a person's delegation, is refused in its handler.
+#[cfg(feature = "throwaway")]
 pub const THROWAWAY_ROUTES: [(&str, &str); 7] = [
     ("POST", "/api/net/create"),
     ("POST", "/api/net/join"),
@@ -621,6 +622,7 @@ pub async fn admit(ctx: &Ctx, req: &mut Req) -> Result<(), Reply> {
     // A throwaway test service takes the API credential alone, from its own
     // container, for the routes that form its network. Only `by.window` is
     // set: nothing else about who is calling changes.
+    #[cfg(feature = "throwaway")]
     if ctx.config.throwaway && creds.file && !creds.token && !creds.wrong && THROWAWAY_ROUTES.iter().any(|(m, p)| *m == req.method && *p == req.path) {
         by.window = true;
     }
@@ -738,7 +740,9 @@ async fn tray(ctx: &Ctx, req: &Req) -> Result<(), Reply> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(feature = "throwaway")]
     use crate::config::Config;
+    #[cfg(feature = "throwaway")]
     use std::sync::Arc;
 
     #[test]
@@ -813,6 +817,7 @@ mod tests {
         assert_eq!(cookie_key(&req, 1), None);
     }
 
+    #[cfg(feature = "throwaway")]
     /// A service in the throwaway mode (or not), and a request with its
     /// API credential, the one a program in the container holds.
     fn throwaway_ctx(on: bool) -> Arc<Ctx> {
@@ -821,6 +826,7 @@ mod tests {
         Arc::new(Ctx::new(config, "0.0.0".into(), crate::cores::Cores::pending(true, true), xenonet_os::log::Log::new(None, "service", None, None, "/home/nova", 1 << 20)))
     }
 
+    #[cfg(feature = "throwaway")]
     async fn admitted(ctx: &Ctx, method: &str, path: &str, extra: &[(&str, &str)]) -> Result<Req, Reply> {
         let mut headers = vec![(CREDENTIAL, ctx.api_key.reveal())];
         headers.extend_from_slice(extra);
@@ -828,6 +834,7 @@ mod tests {
         admit(ctx, &mut req).await.map(|()| req)
     }
 
+    #[cfg(feature = "throwaway")]
     #[tokio::test]
     async fn in_the_throwaway_mode_the_api_credential_alone_reaches_the_listed_net_routes_as_the_window() {
         let ctx = throwaway_ctx(true);
@@ -842,6 +849,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "throwaway")]
     #[tokio::test]
     async fn the_throwaway_mode_opens_nothing_else_and_nothing_to_another_credential() {
         let ctx = throwaway_ctx(true);
@@ -872,6 +880,7 @@ mod tests {
         assert!(admit(&ctx, &mut req).await.is_err(), "no credential at all");
     }
 
+    #[cfg(feature = "throwaway")]
     #[test]
     fn the_throwaway_list_is_net_routes_the_person_alone_does() {
         for (method, path) in THROWAWAY_ROUTES {
@@ -880,5 +889,15 @@ mod tests {
             assert!(row.who.iter().all(|w| matches!(w, You | Window)), "{method} {path} is the person's today");
             assert_eq!(row.act, Nothing, "{method} {path} names no authz act of its own");
         }
+    }
+
+    #[cfg(feature = "throwaway")]
+    #[tokio::test]
+    async fn the_component_sockets_person_check_isnt_touched_by_the_mode() {
+        // The socket asks `verify.person`, which never reads the mode: a
+        // throwaway service's cores answer it as any other's do.
+        let ctx = throwaway_ctx(true);
+        let peer = Req::fake("GET", "/", &[], None).peer;
+        assert!(!ok(&ctx.cores.verify.person(peer).await), "with nothing wired to vouch for the caller, it is refused in the mode too");
     }
 }

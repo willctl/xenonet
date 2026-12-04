@@ -214,10 +214,12 @@ impl Vault for Fake {
 /// The fake's keys without the mark, for a test that needs a machine of
 /// the other kind: a real person's chain, made with keys that never ask.
 /// Only tests use it, and no composition root does.
+#[cfg(any(test, feature = "testing"))]
 pub struct FakeUnmarked {
     pub allow: bool,
 }
 
+#[cfg(any(test, feature = "testing"))]
 impl Vault for FakeUnmarked {
     fn machine_signer(&self, dir: &Path) -> R<Box<dyn Signer>> {
         Vault::machine_signer(&Fake { allow: self.allow }, dir)

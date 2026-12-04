@@ -57,6 +57,7 @@
 // base crates. No crate of XenoNet's depends on a crate of Xenolith's.
 import fs from "node:fs";
 import path from "node:path";
+import { throwawayBreaches } from "./throwaway-rule.mjs";
 
 const root = path.resolve(new URL("..", import.meta.url).pathname);
 const report = process.argv.includes("--report");
@@ -272,24 +273,11 @@ for (const c of crates("adapters")) {
   }
 }
 
-// The throwaway mode (docs/design/test-identity.md) is the `throwaway`
-// feature of xenonet-service and xenonet-cli, behind the xenonet-throwaway
-// program, and nothing turns it on from another crate's manifest or the
-// workspace's: a dependency entry that names the feature would put the
-// mode in a build that isn't that program.
+// The throwaway mode's feature and the keys' testing feature
+// (scripts/throwaway-rule.mjs): a whitelist over every manifest.
 {
-  const manifests = [path.join(root, "Cargo.toml"), ...[...crates("crates"), ...crates("adapters")].map((c) => path.join(c.dir, "Cargo.toml"))];
-  for (const file of manifests) {
-    let section = "";
-    for (const line of fs.readFileSync(file, "utf8").split("\n")) {
-      const t = line.trim();
-      const head = /^\[(.+)\]$/.exec(t);
-      if (head) section = head[1];
-      if (/(^|\.)dependencies(\.[\w-]+)?$/.test(section) && /["']throwaway["']/.test(t)) {
-        breaches.push(`${path.relative(root, file)} turns on a throwaway feature in a dependency entry (${t}): the mode is the xenonet-throwaway program's alone, built with --features throwaway`);
-      }
-    }
-  }
+  const manifests = [["workspace", path.join(root, "Cargo.toml")], ...[...crates("crates"), ...crates("adapters")].map((c) => [packageName(c.dir), path.join(c.dir, "Cargo.toml")])];
+  for (const [name, file] of manifests) breaches.push(...throwawayBreaches(name, fs.readFileSync(file, "utf8")));
 }
 
 // A crate's registry id literals outside its tests, as breaches.
