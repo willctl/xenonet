@@ -65,18 +65,24 @@ pub fn is_the_person(req: &Req) -> bool {
 /// Replaces, in a reply's JSON, what each marked session says about itself
 /// with fixed words, and drops what a guest's message said.
 pub fn scrub(ctx: &Ctx, v: &mut Value) {
-    fn walk(ctx: &Ctx, memo: &mut HashMap<String, bool>, v: &mut Value) {
+    let mut memo = HashMap::new();
+    scrub_with(&mut |id| marked(ctx, &mut memo, id), v);
+}
+
+/// `scrub`, for whatever says which ids are marked.
+pub fn scrub_with(is_marked: &mut dyn FnMut(&str) -> bool, v: &mut Value) {
+    fn walk(is_marked: &mut dyn FnMut(&str) -> bool, v: &mut Value) {
         match v {
             Value::Array(items) => {
                 items.retain(|i| i["guest"] != json!(true));
                 for i in items.iter_mut() {
-                    walk(ctx, memo, i);
+                    walk(is_marked, i);
                 }
             }
             Value::Object(o) => {
-                let owned = OWNER.iter().filter_map(|k| o.get(*k).and_then(Value::as_str)).any(|s| marked(ctx, memo, s));
+                let owned = OWNER.iter().filter_map(|k| o.get(*k).and_then(Value::as_str)).any(|s| is_marked(s));
                 let from = o.get("from").and_then(|f| f.as_str().map(str::to_string).or_else(|| f["id"].as_str().map(str::to_string)));
-                if owned || o.get("marked") == Some(&json!(true)) || o.get("guest") == Some(&json!(true)) || from.as_deref().is_some_and(|f| marked(ctx, memo, f)) {
+                if owned || o.get("marked") == Some(&json!(true)) || o.get("guest") == Some(&json!(true)) || from.as_deref().is_some_and(&mut *is_marked) {
                     for (k, val) in o.iter_mut() {
                         if TOUCHED.contains(&k.as_str()) {
                             *val = if val.is_number() { json!(0) } else { json!([]) };
@@ -92,7 +98,7 @@ pub fn scrub(ctx: &Ctx, v: &mut Value) {
                     return;
                 }
                 for val in o.values_mut() {
-                    walk(ctx, memo, val);
+                    walk(is_marked, val);
                 }
             }
             _ => {}
@@ -107,7 +113,7 @@ pub fn scrub(ctx: &Ctx, v: &mut Value) {
             _ => {}
         }
     }
-    walk(ctx, &mut HashMap::new(), v);
+    walk(is_marked, v);
 }
 
 /// The reply a caller that isn't the window gets: its JSON scrubbed. A
@@ -146,4 +152,32 @@ pub fn names_marked(ctx: &Ctx, req: &Req) -> bool {
     let segs = req.path.split('/').filter_map(super::decode_uri_component);
     let query = ["nodeId", "id", "session", "sessionId", "a", "b", "agent"].iter().filter_map(|k| req.param(k).map(str::to_string));
     segs.chain(query).any(|s| marked(ctx, &mut memo, &s))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_marked_actors_status_line_and_what_it_owns_are_blanked_and_a_guest_object_with_it() {
+        let mut v = json!({
+            "actors": [
+                { "id": "actor:wren", "status": "SNTL7Q status", "name": "SNTL7Q name" },
+                { "id": "actor:plain", "status": "reviewing the diff", "name": "Plain" }
+            ],
+            "events": [
+                { "actor": "actor:wren", "detail": "SNTL7Q detail", "kind": "status" },
+                { "sender": "claude:m", "text": "SNTL7Q text" },
+                { "target": "claude:m", "note": "SNTL7Q note" },
+                { "to": "claude:m", "body": "SNTL7Q body" }
+            ],
+            "box": { "guest": true, "text": "SNTL7Q guest object", "id": "x" },
+            "session": { "id": "claude:m", "status": "running", "lastMessage": "SNTL7Q last" }
+        });
+        scrub_with(&mut |id| matches!(id, "actor:wren" | "claude:m"), &mut v);
+        let out = v.to_string();
+        assert!(!out.contains("SNTL7Q"), "{out}");
+        assert!(out.contains("reviewing the diff") && out.contains("Plain"), "an unmarked actor's status stays: {out}");
+        assert_eq!(v["session"]["status"], "running", "an enum status of a marked session stays");
+    }
 }
