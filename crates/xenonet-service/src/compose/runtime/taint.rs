@@ -77,16 +77,30 @@ pub fn mark_with(w: &Runtime, id: &str, more: &[String]) -> Result<(), String> {
         .map_err(|e| format!("what reached {id} from a network couldn't be marked in the store ({}), and nothing is delivered that can't be followed", e.message))
 }
 
+/// A copy of `parent` carries its marks, in the store, so a restart that
+/// forgets whose copy it is leaves it marked all the same.
+pub fn inherit(w: &Runtime, child: &str, parent: &str) -> Result<(), String> {
+    match state(w, parent) {
+        Taint::Clear => Ok(()),
+        Taint::Marked(n) => mark_with(w, child, &n),
+    }
+}
+
 /// Whether `id` is a session or an actor on this machine, which a mark is
 /// kept for.
 pub fn markable(id: &str) -> bool {
-    xenonet_engine::engine::is_actor_agent(id) || xenonet_engine::engine::is_agent_id(id)
+    !xenonet_engine::delivery::policy::is_you(id)
+        && (xenonet_engine::engine::is_actor_agent(id) || xenonet_engine::engine::is_agent_id(id))
 }
 
 /// Why a marked `from` may not reach `to`, or None when it may (or `from`
 /// is not marked).
 pub fn refusal(w: &Runtime, from: &str, to: &str) -> Option<String> {
     let Taint::Marked(networks) = state(w, from) else { return None };
+    // The person is always reachable: they are who the rule sends the rest to.
+    if xenonet_engine::delivery::policy::is_you(to) {
+        return None;
+    }
     if replies_through(w, &networks, to) {
         return None;
     }

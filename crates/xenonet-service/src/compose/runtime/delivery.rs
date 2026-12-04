@@ -405,6 +405,11 @@ fn resume_deliver(w: &Runtime, agent: &str, cwd: Option<&str>, input: &str, fork
     // What happened in a cell is never taken up again here, whatever else
     // is known of the session.
     crate::compose::runtime::sandbox::refuse_cell(w, agent)?;
+    // A session a guest network reached is never copied: the copy would
+    // carry its context, and the mark is only as durable as the fork list.
+    if fork && matches!(crate::compose::runtime::taint::state(w, agent), crate::compose::runtime::taint::Taint::Marked(_)) {
+        return Err("a session a partly shared network reached is never copied".into());
+    }
     let settings = r.settings.as_deref();
     let mut plans = ResumePlan { r };
     // A copy of a Claude Code session a process holds, or a turn of one
@@ -429,6 +434,7 @@ fn resume_deliver(w: &Runtime, agent: &str, cwd: Option<&str>, input: &str, fork
                 crate::compose::runtime::sandbox::fork_named(w, &child, rec)?;
             }
             crate::compose::runtime::accounts::fork_named(w, &child, &placed)?;
+            crate::compose::runtime::taint::inherit(w, &child, agent)?;
             crate::compose::runtime::starts::note_fork(w, &child, agent);
             resume::with_session_id(args, &id)
         }
