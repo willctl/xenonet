@@ -549,6 +549,9 @@ fn or_null(v: Option<&Value>) -> Value {
 
 #[async_trait]
 impl Engine for EngineDriver {
+    fn resume(&self) {
+        crate::compose::runtime::instructions::resume_pending(&self.0);
+    }
     async fn hook(&self, app: &str, event: Option<&str>, body: &Value) -> R<Option<Value>> {
         let (app, event, input) = (app.to_string(), event.map(str::to_string), body.clone());
         let me = input.get("session_id").and_then(Value::as_str).map(|s| format!("{app}:{s}"));

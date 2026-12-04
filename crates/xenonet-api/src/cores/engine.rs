@@ -21,6 +21,9 @@ pub trait Engine: Send + Sync {
     async fn hook(&self, _app: &str, _event: Option<&str>, _body: &Value) -> R<Option<Value>> {
         pending(ENGINE)
     }
+    /// What the engine does once the service is up, whether or not the actors layer is on: the
+    /// checks of runs for others that a stopped service left are taken up again.
+    fn resume(&self) {}
     async fn snapshot(&self) -> R<Value> {
         pending(ENGINE)
     }

@@ -433,6 +433,8 @@ pub async fn serve_with(config: &mut Config, mut cores: Cores, built: &str, env:
     }
     // The background work, as the JS service starts it once it listens.
     ctx.cores.doctor.start();
+    // Before the network starts: a run that outlived a restart holds its folder again first.
+    ctx.cores.engine.resume();
     if let Some(a) = &ctx.cores.actors {
         a.start();
     }
