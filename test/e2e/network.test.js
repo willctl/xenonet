@@ -544,7 +544,7 @@ test("Start a session on a made-up machine: the box, Start once it's armed, and 
   assert.equal(opened.at.startSession.rack, undefined);
   const { network: n } = await s.driver("network", "start", { host: "laptop", prompt: "Tidy the billing tests", app: "grok" });
   assert.equal(n.view, "session");
-  assert.deepEqual([n.session.host, n.session.app, n.session.prompt, n.session.folder], ["laptop", "grok", "Tidy the billing tests", "~"]);
+  assert.deepEqual([n.session.host, n.session.app, n.session.prompt, n.session.folder], ["laptop", "grok", "Tidy the billing tests", "~/src/atlas-web"], "the box offers a project folder, not home");
   assert.deepEqual(n.session.hosts, ["studio", "laptop"], "this machine, and laptop: rack is offline");
   assert.ok(n.session.folders.includes("~"));
   // Start is armed a moment after the box shows.
