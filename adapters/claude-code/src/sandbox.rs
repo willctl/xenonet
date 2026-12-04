@@ -236,6 +236,17 @@ fn files(p: &Plan<'_>, listen: Option<&Value>, server: &str) -> (Value, Value) {
     let mut deny_write = deny_write(p.folder);
     if p.guarded {
         // The file tools aren't the sandbox's: they get rules of their own.
+        // What the sandbox holds back from commands is held from the file tools too (git's hooks,
+        // config, modules and worktrees, which a new folder there would otherwise get through).
+        for path in &deny_write {
+            let folder_like = path.rsplit('/').next().is_some_and(|last| matches!(last, ".claude" | ".codex" | ".grok" | ".git" | "hooks" | "modules" | "worktrees"));
+            for tool in ["Edit", "Write"] {
+                deny.push(json!(format!("{tool}(/{path})")));
+                if folder_like {
+                    deny.push(json!(format!("{tool}(/{path}/**)")));
+                }
+            }
+        }
         let github = std::fs::symlink_metadata(format!("{}/.github", p.folder.trim_end_matches('/'))).is_ok();
         for path in xenonet_adapter::instructions::deny_paths(p.folder, github) {
             for tool in ["Edit", "Write"] {
@@ -424,6 +435,23 @@ mod tests {
         assert!(deny.iter().all(|d| d.starts_with('/')), "every pattern is a full path: {deny:?}");
         // The folder stays writable: denyWrite wins over allowWrite for what it names only.
         assert_eq!(s["sandbox"]["filesystem"]["allowWrite"], json!(["/home/me/atlas"]));
+    }
+
+    #[test]
+    fn a_guarded_run_s_file_tools_cannot_write_git_s_hooks_config_modules_and_worktrees_either() {
+        let guarded = Plan { guarded: true, ..plan(&[]) };
+        let (s, _) = files(&guarded, None, "xenonet");
+        let rules: Vec<&str> = s["permissions"]["deny"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+        for name in ["hooks", "config", "modules", "worktrees", "commondir", "config.worktree"] {
+            for tool in ["Edit", "Write"] {
+                assert!(rules.contains(&format!("{tool}(//home/me/atlas/.git/{name})").as_str()), "{tool} of .git/{name} is denied: {rules:?}");
+            }
+        }
+        for name in ["hooks", "modules", "worktrees"] {
+            assert!(rules.contains(&format!("Write(//home/me/atlas/.git/{name}/**)").as_str()), "what is under .git/{name} too: {rules:?}");
+        }
+        let (plain, _) = files(&plan(&[]), None, "xenonet");
+        assert!(!plain["permissions"]["deny"].to_string().contains(".git/modules"), "a person's own run is not held");
     }
 
     #[test]
