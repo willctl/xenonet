@@ -247,6 +247,9 @@ impl Node {
             "version": n.opts.version,
             "desktop": n.opts.desktop,
         });
+        if identity.throwaway() {
+            add["throwaway"] = json!(true);
+        }
         // Its device for the inviter to pair into the person, unless it
         // holds a person of its own that other devices share.
         let local = identity.chain().person().is_none_or(|p| p.active_devices().all(|d| Some(&d.id) == identity.device_id().as_ref()));

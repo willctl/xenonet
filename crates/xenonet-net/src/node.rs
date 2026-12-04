@@ -754,6 +754,7 @@ impl Shared {
     /// device key).
     pub fn sign_in(&self, host: &str, keys: PublicKeys, window: bool, join: &Value) -> R<Entry> {
         let net = self.network().ok_or_else(not_in)?;
+        self.identity.same_kind_as(join)?;
         let now = self.now() as i64;
         let owner = self.roster().view_ref().and_then(|v| v.owner.clone());
         let machine = join.get("machine").and_then(xenonet_id::sign::VerifyingKey::parse).ok_or_else(|| NetError::bad("the join request names no machine key"))?;
