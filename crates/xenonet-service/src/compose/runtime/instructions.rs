@@ -485,6 +485,14 @@ fn pending() -> std::sync::MutexGuard<'static, Vec<PathBuf>> {
     PENDING.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+/// Frees a folder whose pending check will never end by itself: a test that kills a run whose
+/// process it can no longer reap (a restarted service's resumed check waits for the pid to go,
+/// and a child nobody waits for stays a zombie).
+#[doc(hidden)]
+pub fn forget_pending(folder: &Path) {
+    pending().retain(|p| !overlaps(p, folder));
+}
+
 /// The check of `snap` is done (or its turn never ran): its folders are free.
 pub fn release(snap: &Snapshot) {
     let mut p = pending();
@@ -514,13 +522,21 @@ pub fn before(guarded: bool, folders: &[&str], home: &str) -> Result<Option<Snap
     if roots.is_empty() {
         return Ok(None);
     }
-    // Held before the snapshot is taken, so two turns can't both pass.
-    {
+    // Held before the snapshot is taken, so two turns can't both pass. A turn that follows one
+    // that has just ended waits for its check a moment (the check runs when the process is gone);
+    // one that overlaps a turn still running is refused.
+    let end = std::time::Instant::now() + std::time::Duration::from_millis(if cfg!(test) { 100 } else { 3000 });
+    loop {
         let mut p = pending();
-        if p.iter().any(|held| roots.iter().any(|r| overlaps(held, r))) {
+        if !p.iter().any(|held| roots.iter().any(|r| overlaps(held, r))) {
+            p.extend(roots.iter().cloned());
+            break;
+        }
+        drop(p);
+        if std::time::Instant::now() >= end {
             return Err("another run for others or a guest-reached session's turn is still being checked in that folder: its instruction files are put back when it ends, so try again then".into());
         }
-        p.extend(roots.iter().cloned());
+        std::thread::sleep(std::time::Duration::from_millis(50));
     }
     let extras = imports(&roots, home);
     Ok(Some(take(&roots, &extras)))
@@ -629,7 +645,7 @@ pub fn after(w: &crate::compose::runtime::Runtime, runner: &std::sync::Arc<crate
     let (runner, key) = (runner.clone(), key.to_string());
     std::thread::spawn(move || {
         loop {
-            std::thread::sleep(std::time::Duration::from_millis(400));
+            std::thread::sleep(std::time::Duration::from_millis(100));
             let run = runner.list().into_iter().rev().find(|r| r.key == key && r.pid == Some(f64::from(pid)));
             if run.is_none_or(|r| r.end.is_some()) {
                 break;
