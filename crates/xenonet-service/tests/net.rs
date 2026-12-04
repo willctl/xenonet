@@ -316,14 +316,14 @@ async fn what_goes_names_its_network_and_presence_shows_only_what_is_shared_into
     // the one it is in.
     let other = Outgoing::new(To::Host("studio".into()), Kind::Message, json!({ "schema": "network/message/v1", "body": "x" })).within("net_ffffffffffffffffffffffffffffffff");
     assert!(b.svc.net().send(other).unwrap_err().contains("isn't in net_ffff"));
-    let agents = json!([{ "id": "claude:web", "projectKey": "prj_web" }, { "id": "claude:api", "projectKey": "prj_api" }, { "id": "claude:loose" }]);
+    let agents = json!([{ "id": "claude:web", "projectKey": "prj_web", "confined": true }, { "id": "claude:api", "projectKey": "prj_api", "confined": true }, { "id": "claude:loose" }]);
     let presence = |counter: u64| json!({ "schema": "network/presence/v1", "counter": counter, "full": true, "agents": agents, "removed": [], "you": false, "roster": "" });
     let heard = || a.sink.got.lock().unwrap().iter().rev().find(|g| g.0 == "laptop" && g.1 == "presence").map(|g| g.2["agents"].clone());
     // The first network shares everything, as the one network did.
     b.svc.net().send(Outgoing::new(To::All, Kind::Presence, presence(1)).within(id.clone())).unwrap();
     until("the first presence", 10, || heard().is_some_and(|a| a.as_array().map(Vec::len) == Some(3))).await;
     // Shared down to one project, at the window: laptop's presence goes
-    // again whole, carrying its sessions alone.
+    // again whole, carrying its confined sessions of that project alone.
     let (s, v) = b.call("PUT", "/api/net/sharing", json!({ "sharing": ["prj_web"] }), true).await;
     assert_eq!(s, 200, "{v}");
     until("the presence shared down", 10, || heard() == Some(json!([{ "id": "claude:web", "projectKey": "prj_web" }]))).await;
