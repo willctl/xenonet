@@ -57,7 +57,7 @@
 // base crates. No crate of XenoNet's depends on a crate of Xenolith's.
 import fs from "node:fs";
 import path from "node:path";
-import { throwawayBreaches } from "./throwaway-rule.mjs";
+import { workspaceBreaches } from "./throwaway-rule.mjs";
 
 const root = path.resolve(new URL("..", import.meta.url).pathname);
 const report = process.argv.includes("--report");
@@ -274,11 +274,8 @@ for (const c of crates("adapters")) {
 }
 
 // The throwaway mode's feature and the keys' testing feature
-// (scripts/throwaway-rule.mjs): a whitelist over every manifest.
-{
-  const manifests = [["workspace", path.join(root, "Cargo.toml")], ...[...crates("crates"), ...crates("adapters")].map((c) => [packageName(c.dir), path.join(c.dir, "Cargo.toml")])];
-  for (const [name, file] of manifests) breaches.push(...throwawayBreaches(name, fs.readFileSync(file, "utf8")));
-}
+// (scripts/throwaway-rule.mjs): a whitelist over what cargo metadata says.
+breaches.push(...workspaceBreaches(root));
 
 // A crate's registry id literals outside its tests, as breaches.
 function literalBreaches(dir) {
