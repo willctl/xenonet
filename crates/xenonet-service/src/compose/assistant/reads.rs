@@ -340,7 +340,8 @@ impl Reads {
     /// Whether the store marks `id`: a session a guest network reached. A
     /// store that can't answer, or none, is a mark where there is one to ask.
     fn marked(&self, id: &str) -> bool {
-        let Some(store) = &self.store else { return false };
+        // No store to ask is a mark: what can't be checked is held back.
+        let Some(store) = &self.store else { return true };
         store.with(|st| st.db().setting(&format!("taint:{id}"))).map_or(true, |v| !v.is_null())
     }
 
@@ -357,6 +358,12 @@ impl Reads {
             if l["id"].as_str().is_some_and(|id| self.marked(id)) {
                 l["stuck"] = Value::Null;
                 l["title"] = json!("a session a guest network reached");
+            }
+        }
+        // The files two sessions collide on are what a marked one touched.
+        for c in live.get_mut("collisions").and_then(Value::as_array_mut).into_iter().flatten() {
+            if ["a", "b"].iter().any(|k| c[*k].as_str().is_some_and(|id| self.marked(id))) {
+                c["files"] = json!([]);
             }
         }
     }
@@ -682,10 +689,14 @@ mod tests {
             { "id": "claude:marked", "stuck": { "reasons": ["SNTL7Q reason"] } },
             { "id": "claude:plain", "stuck": { "reasons": ["plain reason"] } },
         ] });
+        live["collisions"] = json!([{ "a": "claude:marked", "b": "claude:plain", "files": ["SNTL7Q.ts"] }, { "a": "claude:plain", "b": "claude:plain2", "files": ["plain.ts"] }]);
         r.without_guest_words(&mut nodes, &mut live);
         let all = format!("{nodes:?}{live:?}");
         assert!(!all.contains("SNTL7Q"), "{all}");
-        assert!(all.contains("Plain title") && all.contains("plain reason"), "{all}");
+        assert!(all.contains("Plain title") && all.contains("plain reason") && all.contains("plain.ts"), "{all}");
+        // With no store to ask, nothing is shown as unmarked.
+        let bare = Reads::new(None, Arc::new(Pending), None, Arc::new(Pending), None, "0.0.0", Emitter::new());
+        assert!(bare.marked("claude:plain"), "a view with no store fails closed");
         let _ = std::fs::remove_dir_all(dir);
     }
 
