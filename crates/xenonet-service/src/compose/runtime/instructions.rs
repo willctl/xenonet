@@ -93,7 +93,7 @@ fn hash_of(path: &Path, len: u64) -> Option<([u8; 32], Option<Vec<u8>>)> {
     let mut f = std::fs::File::open(path).ok()?;
     let mut h = Sha256::new();
     let mut keep = (len <= WHOLE).then(Vec::new);
-    let mut buf = [0u8; 64 * 1024];
+    let mut buf = [0u8; 8 * 1024];
     loop {
         let n = f.read(&mut buf).ok()?;
         if n == 0 {
@@ -365,7 +365,11 @@ pub fn undo(before: &Snapshot) -> Outcome {
     let mut now = take(&before.roots, &before.extras);
     for _ in 0..3 {
         let new: Vec<PathBuf> = now.unreadable.iter().filter(|p| !before.unreadable.contains(p)).cloned().collect();
-        if new.is_empty() || !new.iter().map(|p| ops::open_up(p)).any(|b| b) {
+        let mut opened = false;
+        for p in &new {
+            opened |= ops::open_up(p);
+        }
+        if !opened {
             break;
         }
         now = take(&before.roots, &before.extras);
