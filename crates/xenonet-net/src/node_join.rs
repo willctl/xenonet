@@ -290,16 +290,7 @@ impl Node {
         // The owner's chain first, which the chain's admits are checked
         // against.
         if let Some(p) = v.get("person").filter(|p| p.is_object()) {
-            let person = s(p, "person");
-            let entries = p.get("entries").and_then(Value::as_array).cloned().unwrap_or_default();
-            let chain = xenonet_log::person::PersonChain::from_json(&Value::Array(entries))
-                .map_err(|e| NetError::new(502, "bad-answer", format!("the inviter's person chain didn't check: {}", e.message)))?;
-            if chain.id() != Some(person.as_str()) {
-                return Err(NetError::new(502, "bad-answer", "the inviter's person chain isn't the person it names"));
-            }
-            if !identity.adopt(&chain) {
-                identity.offer(&person, &chain.to_json().as_array().cloned().unwrap_or_default())?;
-            }
+            take_person(&identity, p)?;
         }
         let host = s(&v, "host");
         let roster = join::verify(NetworkPolicy::with(identity.clone()), v.get("roster").unwrap_or(&Value::Null), &inv, &host, key.public(), &machine)?;
@@ -322,6 +313,58 @@ impl Node {
         self.start()?;
         n.log("net.join", &format!("this machine joined the network {name} with an invite, as {host}"));
         Ok(self.state())
+    }
+}
+
+/// The inviter's person chain, as a join's answer carries it, taken into
+/// `identity` before anything of the network is written: refused (`mixed-kind`)
+/// when it is of the other kind than this machine, even if the inviter
+/// didn't refuse the request first. The inviter's side keeps its entry.
+fn take_person(identity: &crate::identity::Identity, p: &Value) -> R<()> {
+    let s = |k: &str| p.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+    let person = s("person");
+    let entries = p.get("entries").and_then(Value::as_array).cloned().unwrap_or_default();
+    let chain = xenonet_log::person::PersonChain::from_json(&Value::Array(entries))
+        .map_err(|e| NetError::new(502, "bad-answer", format!("the inviter's person chain didn't check: {}", e.message)))?;
+    if chain.id() != Some(person.as_str()) {
+        return Err(NetError::new(502, "bad-answer", "the inviter's person chain isn't the person it names"));
+    }
+    if !identity.adopt(&chain) {
+        identity.offer(&person, &chain.to_json().as_array().cloned().unwrap_or_default())?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod person_tests {
+    use super::*;
+    use crate::persist::{Memory, Persist};
+
+    fn identity(name: &str, vault: impl xenonet_id::vault::Vault + 'static) -> (Arc<crate::identity::Identity>, Arc<dyn Persist>, std::path::PathBuf) {
+        let d = std::env::temp_dir().join(format!("xenonet-take-person-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let kept: Arc<dyn Persist> = Arc::new(Memory::default());
+        (crate::identity::Identity::open(&d, kept.clone(), Some(Arc::new(vault))).unwrap(), kept, d)
+    }
+
+    #[test]
+    fn a_joiner_takes_no_inviter_chain_of_the_other_kind_even_when_the_inviter_asked_nothing() {
+        let (inviter, _, a) = identity("inviter", xenonet_keys::Fake { allow: true });
+        inviter.found(true, "tower", 1).unwrap();
+        let person = inviter.person_id().unwrap();
+        let answer = json!({ "person": person, "entries": inviter.since(&person, 0) });
+        // A joiner of the same kind takes it.
+        let (same, _, b) = identity("same", xenonet_keys::Fake { allow: true });
+        assert!(take_person(&same, &answer).is_ok());
+        // One of the other kind, whose request carried no flag, doesn't, and
+        // keeps nothing: this runs before the network is written.
+        let (other, kept, c) = identity("other", xenonet_keys::FakeUnmarked { allow: true });
+        assert_eq!(take_person(&other, &answer).unwrap_err().code, "mixed-kind");
+        assert!(kept.persons().unwrap().is_empty());
+        assert_eq!(other.person_id(), None);
+        for d in [a, b, c] {
+            let _ = std::fs::remove_dir_all(d);
+        }
     }
 }
 

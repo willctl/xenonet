@@ -34,7 +34,7 @@ xenonet-text.workspace = true
 
 [dev-dependencies]
 # Fake keys for the tests' person and devices: never the machine's own.
-xenonet-keys.workspace = true
+xenonet-keys = { workspace = true, features = ["testing"] }
 # The transport's simulated network (src/sim.rs).
 turmoil.workspace = true
 # A real self-hosted relay, with a test CA (src/relay_tests.rs).

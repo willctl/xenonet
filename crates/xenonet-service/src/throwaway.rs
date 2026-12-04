@@ -22,6 +22,8 @@ pub const BINARY: &str = "xenonet-throwaway";
 pub const INSTANCE: &str = "throwaway";
 /// A run lasts this long unless `XENONET_THROWAWAY_HOURS` says otherwise.
 pub const DEFAULT_HOURS: i64 = 12;
+/// The longest a run may last, whatever is asked.
+pub const MAX_HOURS: i64 = 72;
 /// In the binary of this mode and no other: the release check looks for it.
 pub const MARKER: &str = "xenonet-throwaway-mode-marker";
 
@@ -82,12 +84,32 @@ fn make_key(name: &str, file: &Path) -> Result<(), String> {
     made.map_err(|e| format!("a key for the run couldn't be made: {}", e.message))
 }
 
+/// `path` with links followed as far as it exists: its nearest existing
+/// ancestor, resolved, and the rest as written. So a folder that isn't
+/// there yet is compared where it would be made.
+fn resolved(path: &Path) -> PathBuf {
+    let mut rest = Vec::new();
+    let mut at = path.to_path_buf();
+    loop {
+        if let Ok(real) = std::fs::canonicalize(&at) {
+            return rest.iter().rev().fold(real, |p, part| p.join(part));
+        }
+        match (at.file_name().map(std::ffi::OsStr::to_owned), at.parent().map(Path::to_path_buf)) {
+            (Some(name), Some(parent)) => {
+                rest.push(name);
+                at = parent;
+            }
+            _ => return path.to_path_buf(),
+        }
+    }
+}
+
 /// Whether `dir` is, is inside, or holds one of `defaults` (compared after
-/// links are followed).
+/// links are followed, for a folder not made yet too).
 fn in_a_default(dir: &Path, defaults: &[PathBuf]) -> bool {
-    let dir = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+    let dir = resolved(dir);
     defaults.iter().any(|d| {
-        let d = std::fs::canonicalize(d).unwrap_or_else(|_| d.clone());
+        let d = resolved(d);
         dir.starts_with(&d) || d.starts_with(&dir)
     })
 }
@@ -113,14 +135,16 @@ pub fn check(s: &Start<'_>) -> Result<Run, String> {
     if !run_id_ok(s.run) {
         return refuse("XENONET_THROWAWAY must be a run id of lowercase letters, digits and dashes");
     }
-    std::fs::create_dir_all(s.state_dir).map_err(|e| format!("the state folder couldn't be made: {e}"))?;
+    // Before anything is made: a real XenoNet's folder is never made or
+    // touched.
     if in_a_default(s.state_dir, s.defaults) {
         return refuse("that folder is one a real XenoNet uses");
     }
+    std::fs::create_dir_all(s.state_dir).map_err(|e| format!("the state folder couldn't be made: {e}"))?;
     let file = s.state_dir.join(FILE);
     let empty = std::fs::read_dir(s.state_dir).map_err(|e| e.to_string())?.next().is_none();
     if empty {
-        let until = s.now + s.hours.max(1) * 3_600_000;
+        let until = s.hours.clamp(1, MAX_HOURS).checked_mul(3_600_000).and_then(|ms| s.now.checked_add(ms)).ok_or("the run's end time doesn't fit")?;
         let mut keys = serde_json::Map::new();
         for (name, path) in key_files(s.state_dir) {
             make_key(name, &path)?;
@@ -142,16 +166,28 @@ pub fn check(s: &Start<'_>) -> Result<Run, String> {
         return refuse("the run's time is up");
     }
     for (name, path) in key_files(s.state_dir) {
-        if key_id(&path).as_deref() != v["keys"][name].as_str() {
-            return refuse(format!("the {name} key isn't the one made for this run"));
+        // Both must be there and the same: a missing record or a missing
+        // file is no match.
+        match (key_id(&path), v["keys"][name].as_str()) {
+            (Some(have), Some(recorded)) if have == recorded => {}
+            _ => return refuse(format!("the {name} key isn't the one made for this run")),
         }
     }
-    // A root key is made when the person is founded, and a real one has no
-    // place here: it must be the software key its own chain names, which
-    // `Identity::open` holds the chain to (a marked chain, as the vault says).
+    // The root key is made when the person is founded, so it's recorded the
+    // first time it's seen and every later start must find the same one. It
+    // must be a software key (a sealed or hardware one is no test run's).
     let root = s.state_dir.join("identity").join("root.json");
-    if root.exists() && !std::fs::read_to_string(&root).is_ok_and(|t| t.contains("\"kind\": \"file\"") || t.contains("\"kind\":\"file\"")) {
-        return refuse("root.json isn't a software key made for a test run");
+    if root.exists() {
+        let Some(id) = key_id(&root) else { return refuse("root.json isn't a software key made for a test run") };
+        match v["root"].as_str() {
+            Some(recorded) if recorded != id => return refuse("the root key isn't the one this run founded"),
+            Some(_) => {}
+            None => {
+                let mut kept = v.clone();
+                kept["root"] = json!(id);
+                std::fs::write(&file, format!("{}\n", serde_json::to_string_pretty(&kept).unwrap_or_default())).map_err(|e| format!("throwaway.json couldn't be updated: {e}"))?;
+            }
+        }
     }
     Ok(Run { run: s.run.into(), until })
 }
@@ -293,13 +329,56 @@ mod tests {
     }
 
     #[test]
+    fn a_missing_record_or_key_file_is_no_match_and_a_default_is_refused_before_it_is_made() {
+        let d = dir("gaps");
+        check(&start(&d, &[])).unwrap();
+        // No record of the key and no file for it: both missing used to pass.
+        let mut kept: Value = serde_json::from_str(&std::fs::read_to_string(d.join(FILE)).unwrap()).unwrap();
+        kept["keys"].as_object_mut().unwrap().remove("device");
+        std::fs::write(d.join(FILE), kept.to_string()).unwrap();
+        std::fs::remove_file(d.join("identity").join("device-sign.key")).unwrap();
+        assert!(check(&start(&d, &[])).unwrap_err().contains("device key"));
+        let _ = std::fs::remove_dir_all(&d);
+        // A folder inside a real one that isn't there yet is refused and not made.
+        let real = dir("gaps-real");
+        let inside = real.join("state").join("run");
+        assert!(check(&start(&inside, &[real.clone()])).is_err());
+        assert!(!real.exists(), "nothing of a real XenoNet's was made");
+    }
+
+    #[test]
+    fn a_run_lasts_at_most_three_days_however_it_is_asked_for() {
+        let d = dir("hours");
+        let long = Start { hours: i64::MAX, now: 1_000, ..start(&d, &[]) };
+        assert_eq!(check(&long).unwrap().until, 1_000 + MAX_HOURS * 3_600_000);
+        let _ = std::fs::remove_dir_all(&d);
+        let near_the_end = Start { hours: 5, now: i64::MAX - 10, ..start(&d, &[]) };
+        assert!(check(&near_the_end).is_err(), "an end that overflows is refused, not wrapped");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_first_root_key_seen_is_recorded_and_no_other_takes_its_place() {
+        let d = dir("rootid");
+        check(&start(&d, &[])).unwrap();
+        let root = d.join("identity").join("root.json");
+        let write = |seed: [u8; 32]| std::fs::write(&root, json!({ "v": 1, "kind": "file", "seed": xenonet_id::codec::b64(&seed) }).to_string()).unwrap();
+        write([1; 32]);
+        assert!(check(&start(&d, &[])).is_ok(), "founded: recorded");
+        let kept: Value = serde_json::from_str(&std::fs::read_to_string(d.join(FILE)).unwrap()).unwrap();
+        assert!(kept["root"].is_string());
+        assert!(check(&start(&d, &[])).is_ok(), "the same root again");
+        write([2; 32]);
+        assert!(check(&start(&d, &[])).unwrap_err().contains("root key"), "another root, a real one's say, is refused");
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
     fn a_root_key_that_isnt_a_software_key_is_refused() {
         let d = dir("root");
         check(&start(&d, &[])).unwrap();
         std::fs::write(d.join("identity").join("root.json"), r#"{"v":1,"kind":"sealed","to":"x","sealed":"x"}"#).unwrap();
         assert!(check(&start(&d, &[])).unwrap_err().contains("root.json"));
-        std::fs::write(d.join("identity").join("root.json"), "{\n  \"kind\": \"file\", \"seed\": \"x\"\n}").unwrap();
-        assert!(check(&start(&d, &[])).is_ok());
         let _ = std::fs::remove_dir_all(d);
     }
 
