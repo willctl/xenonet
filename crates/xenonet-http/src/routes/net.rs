@@ -155,6 +155,9 @@ async fn answer(ctx: &Arc<Ctx>, req: &mut Req, method: &str, rest: &str) -> Repl
             Err(e) => return Reply::error(e.status, e.message),
         }
     };
+    if let Some(why) = throwaway_refuses(ctx.config.throwaway, rest, &body) {
+        return Reply::coded(403, "throwaway", why);
+    }
     let text = |k: &str| body.get(k).and_then(Value::as_str).unwrap_or("").to_string();
     let on = |k: &str| body.get(k) == Some(&Value::Bool(true));
     let net = &*svc;
@@ -265,6 +268,14 @@ fn publish(ctx: &Ctx, svc: &dyn Network, network: Option<&str>, body: &Value, wi
     svc.svc_publish(network, &text("name"), &target, &list("paths")?, &list("hosts")?, window)
 }
 
+/// What a throwaway service refuses of the routes it opens (rules.rs's
+/// `THROWAWAY_ROUTES`): letting a machine take delegated work issues a
+/// delegation in the person's name, which a test identity doesn't need.
+fn throwaway_refuses(throwaway: bool, rest: &str, body: &Value) -> Option<&'static str> {
+    let delegates = rest == "settings" && body.get("start").and_then(Value::as_str) == Some("delegate");
+    (throwaway && delegates).then_some("a throwaway service doesn't delegate: it issues a delegation in the person's name")
+}
+
 async fn settings(svc: &dyn Network, network: Option<&str>, body: &Value, window: bool) -> NetResult {
     let text = |k: &str| body.get(k).and_then(Value::as_str).map(str::to_string);
     // An entry that waits for a second admin, approved by its id.
@@ -287,4 +298,18 @@ async fn settings(svc: &dyn Network, network: Option<&str>, body: &Value, window
     let load = body.get("shareLoad").and_then(Value::as_bool);
     let change = NetChange { titles_only: titles, share_load: load, start: text("start"), wake: text("wake") };
     svc.settings(network, change, window).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_throwaway_service_refuses_to_delegate_and_a_real_one_is_left_alone() {
+        let delegate = json!({ "host": "desk", "start": "delegate" });
+        assert!(throwaway_refuses(true, "settings", &delegate).is_some());
+        assert!(throwaway_refuses(false, "settings", &delegate).is_none(), "a real service decides as it did");
+        assert!(throwaway_refuses(true, "settings", &json!({ "start": "network" })).is_none());
+        assert!(throwaway_refuses(true, "invite", &delegate).is_none(), "only the settings route takes a start");
+    }
 }
