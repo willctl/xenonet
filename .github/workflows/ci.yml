@@ -81,6 +81,12 @@ jobs:
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       # Every crate's tests, so one run shows every failure.
       - run: cargo test --workspace --locked --no-fail-fast
+      # The throwaway mode's gate runs only here, on Linux, where the program
+      # does (docs/design/test-identity.md); --bin keeps target/debug/xenonet
+      # as it was.
+      - run: cargo test -p xenonet-http -p xenonet-service --features xenonet-service/throwaway --lib --locked
+      - run: cargo build -p xenonet-cli --features throwaway --bin xenonet-throwaway --locked
+      - run: node scripts/throwaway-binaries.mjs
   # What doesn't depend on the platform, once: formatting, docs, advisories,
   # licenses, bans, sources and unused dependencies (npm run lint:rust).
   rust-lint:

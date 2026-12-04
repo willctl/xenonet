@@ -9,12 +9,16 @@
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { cargo } from "./cargo.mjs";
+import { refuseThrowaway } from "./rust-release.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 export function buildBinary({ release = false, stdio = "inherit" } = {}) {
   cargo(["build", "-p", "xenonet-cli", ...(release ? ["--release"] : [])], { stdio, env: { ...process.env, CARGO_PROFILE_DEV_DEBUG: process.env.CARGO_PROFILE_DEV_DEBUG ?? "0" } });
-  return path.join(root, "target", release ? "release" : "debug", process.platform === "win32" ? "xenonet.exe" : "xenonet");
+  const file = path.join(root, "target", release ? "release" : "debug", process.platform === "win32" ? "xenonet.exe" : "xenonet");
+  // XenoNet Dev runs this file: it never holds the throwaway mode.
+  refuseThrowaway(file);
+  return file;
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
