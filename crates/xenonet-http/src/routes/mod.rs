@@ -59,6 +59,14 @@ fn num_or(req: &Req, k: &str, fallback: f64) -> f64 {
     req.param(k).map_or(fallback, |s| to_number(Some(&Value::String(s.to_string()))))
 }
 
+/// The request, moved to a handler that owns it; what stays behind says who
+/// asked and where, which the reply is shaped by (`guest::reply_for`).
+fn take_req(req: &mut Req) -> Req {
+    let mut left = Req::fake(&req.method, &req.path, &[], None);
+    left.by = req.by.clone();
+    std::mem::replace(req, left)
+}
+
 pub async fn api(ctx: &Arc<Ctx>, mut req: Req) -> Answer {
     let answer = api_inner(ctx, &mut req).await;
     // Whatever the route, a caller that isn't the window is shown nothing
@@ -150,11 +158,11 @@ async fn api_inner(ctx: &Arc<Ctx>, req: &mut Req) -> Answer {
         return Ok(if m == "GET" || m == "POST" { a2a::route(ctx, req).await } else { Reply::error(404, "not found") });
     }
     if route == "/api/actors" || route.starts_with("/api/actors/") {
-        let taken = std::mem::replace(req, Req::fake("GET", "/", &[], None));
+        let taken = take_req(req);
         return actors::ActorRoutes { ctx }.route(taken).await;
     }
     if route == "/api/assistant" || route.starts_with("/api/assistant/") {
-        let taken = std::mem::replace(req, Req::fake("GET", "/", &[], None));
+        let taken = take_req(req);
         return assistant::AssistantRoutes { ctx }.route(taken).await;
     }
     // The person's intents: Rust-only too.

@@ -253,6 +253,12 @@ fn window_hosts(w: &Runtime, network: &str) -> Vec<String> {
     net(w).hosts_in(network).into_iter().filter(|h| h.window).map(|h| h.id).collect()
 }
 
+/// Whether an answer carried by an actor's token is refused: the ask is a
+/// marked session's, which only you answer.
+fn actor_may_not_answer(by_person: bool, by_token: bool, marked: bool) -> bool {
+    !by_person && by_token && marked
+}
+
 /// An ask's body for another machine when its session is marked: what it
 /// asked to run is left out, and it says it is marked.
 fn leave_out_words(body: &mut Value) {
@@ -835,7 +841,7 @@ pub fn answer_in(w: &Runtime, from: &str, body: &Value) {
     let carried = crate::compose::runtime::ground::Carried::parse(body.get("authority").unwrap_or(&Value::Null));
     // What a session a guest network reached asks is answered by you, in
     // XenoNet's window, and by no actor, here or on another machine.
-    if carried.person.is_none() && carried.token.is_some() && matches!(crate::compose::runtime::taint::state(w, &session), crate::compose::runtime::taint::Taint::Marked(_)) {
+    if actor_may_not_answer(carried.person.is_some(), carried.token.is_some(), matches!(crate::compose::runtime::taint::state(w, &session), crate::compose::runtime::taint::Taint::Marked(_))) {
         return refused("only you answer what a session a guest network reached asks".into());
     }
     let machine = match crate::compose::runtime::ground::machine(from) {
@@ -885,6 +891,14 @@ pub fn list(w: &Runtime) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn no_actors_token_answers_a_marked_sessions_ask_and_a_person_does() {
+        assert!(actor_may_not_answer(false, true, true));
+        assert!(!actor_may_not_answer(true, false, true), "your device answers");
+        assert!(!actor_may_not_answer(false, true, false), "an unmarked session's ask goes on as before");
+        assert!(!actor_may_not_answer(false, false, true), "a machine relaying your window's answer is judged as before");
+    }
 
     // An ask of a marked session goes to another machine without what it
     // asked to run, saying it is marked, and the other machine keeps the
