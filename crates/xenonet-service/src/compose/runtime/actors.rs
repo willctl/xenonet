@@ -565,7 +565,6 @@ impl Actors for ActorsDriver {
             a.start(&self.0);
         }
         crate::compose::runtime::observers::start(&self.0);
-        crate::compose::runtime::instructions::resume_pending(&self.0);
     }
     fn stop(&self) {
         crate::compose::runtime::observers::stop(&self.0);
