@@ -196,7 +196,7 @@ async fn answer(ctx: &Arc<Ctx>, req: &mut Req, method: &str, rest: &str) -> Repl
                 .filter_map(|e| e.strip_prefix("actor:"))
                 .find(|slug| *slug == "you" || !ctx.cores.actors.as_ref().is_some_and(|a| a.has(&format!("actor:{slug}"))));
             if let Some(slug) = bad {
-                return Reply::error(400, &format!("this machine has no actor {slug} to share"));
+                return Reply::error(400, format!("this machine has no actor {slug} to share"));
             }
             let r = net.share(network, body.get("sharing").unwrap_or(&Value::Null), window);
             // Xenolith holds a project's space back from a network that
