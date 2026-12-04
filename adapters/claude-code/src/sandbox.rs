@@ -110,22 +110,6 @@ fn turn(f: &SandboxFiles<'_>, args: Vec<String>) -> Vec<String> {
 /// take the folder itself for a repository. Codex's and Grok Build's own
 /// project settings are denied too, since a session of theirs started there
 /// later would load them outside any sandbox.
-/// The agent instruction files of every app that reads them: what a session
-/// of any of them that later opens the folder takes as the person's own
-/// words. Names that may sit anywhere in the folder, then those only at its
-/// top (`.github/copilot-instructions.md`).
-const INSTRUCTION_FILES: [&str; 9] =
-    ["CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "AGENTS.override.md", "GEMINI.md", ".cursorrules", ".windsurfrules", ".clinerules", ".cursor/rules"];
-
-/// The paths a guarded run may not write: the instruction files, by full
-/// path, anywhere under the folder (and the folders of rules beneath).
-fn instruction_paths(folder: &str) -> Vec<String> {
-    let f = folder.trim_end_matches('/');
-    let mut v: Vec<String> = INSTRUCTION_FILES.iter().map(|n| format!("{f}/**/{n}")).collect();
-    v.push(format!("{f}/.github/copilot-instructions.md"));
-    v
-}
-
 fn deny_write(folder: &str) -> Vec<String> {
     let git_is_folder = std::fs::symlink_metadata(format!("{}/.git", folder.trim_end_matches('/'))).is_ok_and(|m| m.is_dir());
     deny_write_for(folder, git_is_folder)
@@ -252,10 +236,11 @@ fn files(p: &Plan<'_>, listen: Option<&Value>, server: &str) -> (Value, Value) {
     let mut deny_write = deny_write(p.folder);
     if p.guarded {
         // The file tools aren't the sandbox's: they get rules of their own.
-        for path in instruction_paths(p.folder) {
+        let github = std::fs::symlink_metadata(format!("{}/.github", p.folder.trim_end_matches('/'))).is_ok();
+        for path in xenonet_adapter::instructions::deny_paths(p.folder, github) {
             for tool in ["Edit", "Write"] {
                 deny.push(json!(format!("{tool}(/{path})")));
-                if path.ends_with("/rules") || path.ends_with(".clinerules") {
+                if xenonet_adapter::instructions::deny_is_folder(&path) {
                     deny.push(json!(format!("{tool}(/{path}/**)")));
                 }
             }
@@ -430,15 +415,30 @@ mod tests {
         let (s, _) = files(&guarded, None, "xenonet");
         let deny: Vec<&str> = s["sandbox"]["filesystem"]["denyWrite"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
         let rules: Vec<&str> = s["permissions"]["deny"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
-        for name in ["CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "AGENTS.override.md", "GEMINI.md", ".cursorrules", ".windsurfrules", ".clinerules", ".cursor/rules"] {
+        for name in [
+            "CLAUDE.md",
+            "CLAUDE.local.md",
+            "AGENTS.md",
+            "AGENTS.override.md",
+            "GEMINI.md",
+            ".cursorrules",
+            ".windsurfrules",
+            ".clinerules",
+            ".cursor",
+            ".agents",
+            ".gemini",
+            ".windsurf",
+            ".zed",
+        ] {
             let path = format!("/home/me/atlas/**/{name}");
             assert!(deny.contains(&path.as_str()), "{path} is denied to commands: {deny:?}");
             for tool in ["Edit", "Write"] {
                 assert!(rules.contains(&format!("{tool}(//home/me/atlas/**/{name})").as_str()), "{tool} of {name} is denied: {rules:?}");
             }
         }
-        assert!(deny.contains(&"/home/me/atlas/.github/copilot-instructions.md"));
-        assert!(rules.contains(&"Edit(//home/me/atlas/.cursor/rules/**)") || rules.contains(&"Edit(//home/me/atlas/**/.cursor/rules/**)"), "{rules:?}");
+        assert!(deny.contains(&"/home/me/atlas/.github/copilot-instructions.md") && deny.contains(&"/home/me/atlas/.github/prompts"));
+        assert!(deny.contains(&"/home/me/atlas/.github"), ".github is denied itself when it doesn't exist: {deny:?}");
+        assert!(rules.contains(&"Edit(//home/me/atlas/**/.cursor/**)"), "{rules:?}");
         assert!(deny.iter().all(|d| d.starts_with('/')), "every pattern is a full path: {deny:?}");
         // The person's own run keeps writing them.
         let (own, _) = files(&plan(&[]), None, "xenonet");
