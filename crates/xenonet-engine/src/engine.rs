@@ -1323,7 +1323,7 @@ impl Engine {
         // marked instead, by the policy's check).
         // The person's too: what a marked sender writes is what a guest
         // led it to write, wherever it goes.
-        let marked = marked && recipients.iter().any(|r| is_agent_id(&text(get(r, "id"))) || crate::delivery::policy::is_you(&text(get(r, "id"))));
+        let marked = marked && recipients.iter().any(|r| is_agent_id(&text(get(r, "id"))) || policy::is_you(&text(get(r, "id"))));
         let mut flagged = envelope.clone();
         if marked {
             if !flagged.is_object() {

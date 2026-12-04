@@ -53,7 +53,7 @@ fn marked(ctx: &Ctx, memo: &mut HashMap<String, bool>, id: &str) -> bool {
 }
 
 /// Whether the caller is XenoNet's own window or tray, who read it all.
-pub pub fn is_the_person(req: &Req) -> bool {
+pub fn is_the_person(req: &Req) -> bool {
     req.by.window || req.path.starts_with("/api/tray/") || req.header("x-xenonet-tray").is_some()
 }
 
@@ -70,7 +70,7 @@ pub fn scrub(ctx: &Ctx, v: &mut Value) {
             }
             Value::Object(o) => {
                 let owned = ["id", "sessionId", "nodeId", "session", "agent"].iter().filter_map(|k| o.get(*k).and_then(Value::as_str)).any(|s| marked(ctx, memo, s));
-                let from = o.get("from").map(|f| f.as_str().map(str::to_string).or_else(|| f["id"].as_str().map(str::to_string))).unwrap_or(None);
+                let from = o.get("from").and_then(|f| f.as_str().map(str::to_string).or_else(|| f["id"].as_str().map(str::to_string)));
                 if owned || o.get("marked") == Some(&json!(true)) || from.as_deref().is_some_and(|f| marked(ctx, memo, f)) {
                     for (k, val) in o.iter_mut() {
                         if TOUCHED.contains(&k.as_str()) {
