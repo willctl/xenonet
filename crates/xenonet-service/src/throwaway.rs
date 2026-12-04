@@ -342,7 +342,7 @@ mod tests {
         // A folder inside a real one that isn't there yet is refused and not made.
         let real = dir("gaps-real");
         let inside = real.join("state").join("run");
-        assert!(check(&start(&inside, &[real.clone()])).is_err());
+        assert!(check(&start(&inside, std::slice::from_ref(&real))).is_err());
         assert!(!real.exists(), "nothing of a real XenoNet's was made");
     }
 
