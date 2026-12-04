@@ -89,6 +89,18 @@ pub fn confined_for(w: &Runtime, session: &str) -> Result<Option<String>, String
     Ok((!v.is_null()).then(|| v["for"].as_str().unwrap_or("someone else").to_string()))
 }
 
+/// Whether `session` runs confined at vendor level: it has a sandbox record
+/// (its own or its original's) or the store marks it so. A run in a cell,
+/// one that can't be read and one with no trace are not: this fails closed,
+/// since a network not shown everything reaches only confined sessions.
+pub fn is_confined(w: &Runtime, session: &str) -> bool {
+    let root = crate::compose::runtime::starts::fork_root(w, session);
+    if of(w, session).is_some() {
+        return true;
+    }
+    std::iter::once(session).chain(root.as_deref()).any(|s| w.store.0.db().setting(&mark_key(s)).is_ok_and(|v| v["level"] == "vendor"))
+}
+
 fn dir(w: &Runtime) -> PathBuf {
     Path::new(&w.setup.state_dir).join("sandboxed")
 }

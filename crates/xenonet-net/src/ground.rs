@@ -115,6 +115,9 @@ impl Ground for Facts {
     fn sees(&self, _network: &NetworkId, _project: Option<&xenonet_authz::ProjectId>) -> bool {
         false
     }
+    fn session_confined(&self, _: &SessionId) -> bool {
+        false
+    }
 
     fn own_machine(&self) -> &MachineId {
         &self.machine

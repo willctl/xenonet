@@ -16,11 +16,14 @@ fn session(s: &str) -> SessionId {
 }
 
 /// m2, a plain member of n1, which is shown only atlas. This machine has a
-/// session in atlas, one in ledger and one in no project.
+/// session in atlas, one in ledger and one in no project, all confined (so
+/// what is tested is what is shown; `a_partly_shared_network_reaches_only_a_confined_session`
+/// is about confinement).
 fn world() -> World {
     let mut w = fixture().world;
     w.shared = Some(vec![atlas()]);
     w.session_projects = [(session("s-atlas"), atlas()), (session("s-ledger"), ledger())].into();
+    w.confined = [session("s-atlas"), session("s-ledger"), session("s-loose")].into();
     w
 }
 
@@ -230,4 +233,46 @@ fn an_actor_is_placed_nowhere_so_only_a_network_shown_everything_reaches_it() {
     let mut all = world();
     all.shared = None;
     assert!(to_actor(&all).is_allow());
+}
+
+/// A network not shown everything reaches only a session that runs confined:
+/// an unconfined one can read the whole disk, and a hostile message could
+/// lead it to leak a project the network isn't shown.
+#[test]
+fn a_partly_shared_network_reaches_only_a_confined_session() {
+    let mut w = world();
+    w.settings = Settings { start: StartSetting::You, wake: WakeSetting::Network };
+    // s-atlas is confined (world); s-open is in atlas too and is not.
+    w.session_projects.insert(session("s-open"), atlas());
+    let wake = |w: &World, s: &str| from_m2(w, "agent", Resource::Session(session(s)), Act::Wake, &[]);
+    for who in ["machine", "agent"] {
+        assert!(message(&w, who, "s-atlas").is_allow(), "{who}: confined, in atlas");
+        refused_as_unseen(&message(&w, who, "s-open"));
+    }
+    assert!(wake(&w, "s-atlas").is_allow());
+    refused_as_unseen(&wake(&w, "s-open"));
+    // A handoff that reaches a session is held to it too; one that reaches
+    // only the project names no session.
+    let handoff = |reaching: &[Reaching]| from_m2(&w, "agent", Resource::Machine(machine("m1")), Act::Handoff, reaching);
+    assert!(handoff(&[Reaching::Project(atlas()), Reaching::Session(session("s-atlas"))]).is_allow());
+    refused_as_unseen(&handoff(&[Reaching::Project(atlas()), Reaching::Session(session("s-open"))]));
+    assert!(handoff(&[Reaching::Project(atlas())]).is_allow());
+    // Confined doesn't widen what is shown: a confined session of a hidden
+    // project is still refused.
+    refused_as_unseen(&message(&w, "agent", "s-ledger"));
+    // A session of no record of confinement fails closed, and its words are
+    // those of a session that isn't there.
+    assert_eq!(message(&w, "agent", "s-open").reason().map(Reason::text), message(&w, "agent", "s-nowhere").reason().map(Reason::text));
+}
+
+#[test]
+fn a_network_shown_everything_reaches_a_session_confined_or_not() {
+    let mut w = world();
+    w.settings = Settings { start: StartSetting::You, wake: WakeSetting::Network };
+    w.shared = None;
+    w.session_projects.insert(session("s-open"), atlas());
+    for s in ["s-atlas", "s-open", "s-loose"] {
+        assert!(message(&w, "agent", s).is_allow(), "{s}");
+        assert!(from_m2(&w, "agent", Resource::Session(session(s)), Act::Wake, &[]).is_allow(), "wake {s}");
+    }
 }

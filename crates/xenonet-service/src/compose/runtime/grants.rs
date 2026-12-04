@@ -371,6 +371,9 @@ mod tests {
         fn sees(&self, _: &NetworkId, _: Option<&xenonet_authz::ProjectId>) -> bool {
             false
         }
+        fn session_confined(&self, _: &xenonet_authz::SessionId) -> bool {
+            false
+        }
         fn role(&self, _: &NetworkId, _: &MachineId) -> Option<xenonet_authz::Role> {
             None
         }

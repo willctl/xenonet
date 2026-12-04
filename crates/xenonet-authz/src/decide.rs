@@ -494,7 +494,18 @@ pub fn shown(ground: &dyn Ground, network: &NetworkId, action: Action, resource:
             Reaching::Nothing => continue,
         });
     }
-    if reached.iter().all(|p| ground.sees(network, p.as_ref())) {
+    // A network not shown everything reaches only a confined session: an
+    // unconfined one reads the whole disk, and a hostile message could lead
+    // it to leak what the network isn't shown. The refusal is the one for a
+    // session that isn't there, so the guest learns nothing from it that it
+    // doesn't from a hidden session (it can't tell an unconfined session
+    // from a missing one).
+    let mut sessions: Vec<&crate::SessionId> = reaching.iter().filter_map(|r| if let Reaching::Session(s) = r { Some(s) } else { None }).collect();
+    if let (Action::Message | Action::Wake, Resource::Session(s)) = (action, resource) {
+        sessions.push(s);
+    }
+    let confined = ground.sees(network, None) || sessions.iter().all(|s| ground.session_confined(s));
+    if confined && reached.iter().all(|p| ground.sees(network, p.as_ref())) {
         Ok(())
     } else {
         // A start has words of its own: a folder is not a session id.
