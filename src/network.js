@@ -34,7 +34,7 @@ import { isWindows } from "./platform.js";
 import { keepSecret, forgetSecrets, secretHtml, secretClick, hideOnBlur, secretValue } from "./secret.js";
 import { personOf, servicesOf, devicesHtml, servicesHtml, publishHtml, publishBody } from "./network-person.js";
 import { contextOf, contextHtml, approveBody, signBody } from "./network-context.js";
-import { stateOf, networksOf, networksWith, inNetwork, clock, linkWords, hostLine, hostTags, inviteWords, proposalWords, frozenWords, remoteAgents, remoteWaits, hostIdProblem, joinOf, joinFields, INVITE_MS, STARTS, WAKES, START_WORDS, WAKE_WORDS, reachOf, hostCan, widenWords, delegationWords } from "./network-model.js";
+import { stateOf, networksOf, networksWith, inNetwork, clock, linkWords, hostLine, hostTags, inviteWords, proposalWords, frozenWords, remoteAgents, remoteWaits, hostIdProblem, joinOf, joinFields, INVITE_MS, STARTS, WAKES, START_WORDS, WAKE_WORDS, reachOf, hostCan, widenWords, delegationWords, startConfine } from "./network-model.js";
 
 const EVERY_IN = 10e3;
 // What a session starts as, in the Start a session box.
@@ -466,15 +466,19 @@ export function createNetwork({ modals, calls, sfx = () => {}, toast = () => {},
 
   const choice = (attr, value, label, on) => `<button class="act${on ? " on" : ""}" ${attr}="${h(value)}" aria-pressed="${on}">${h(label)}</button>`;
 
-  // How confined the run is: off by default for a start on this machine,
-  // which is yours, and the app's own sandbox (vendor) for one on another
-  // machine. A start from here that isn't confined on another machine is
-  // yours to ask for. A cell is yours alone, for Claude Code or Codex, on this
+  // How confined the run is: the app's own sandbox (vendor, no domains) by
+  // default, here and on another machine. Where the app has no sandbox to
+  // drive on this machine (Grok Build, Hermes, anything on native Windows)
+  // the default is off, and the box says so. Off is yours to pick, here and
+  // on another machine. A cell is yours alone, for Claude Code or Codex, on this
   // machine, on macOS or Linux (Adytum's Lima cells): it runs once and its
   // change comes back to look at.
   const LEVELS = [["off", "Off"], ["vendor", "Its app's sandbox"]];
   const CELL = ["cell", "A cell"];
-  const confineOf = (host) => view.confine ?? (host && host !== state.self?.id ? "vendor" : "off");
+  const isHere = (host) => !host || host === state.self?.id;
+  const confineOf = (host, app = view.app) => startConfine({ touched: view.confine, remote: !isHere(host), app: app ?? "claude", windows: isWindows });
+  const unconfinedNote = (host, app) => isHere(host) && startConfine({ remote: false, app: app ?? "claude", windows: isWindows }) === "off" && confineOf(host, app) === "off";
+  const NO_SANDBOX_WORDS = "This app has no sandbox XenoNet can drive here, so the run is unconfined.";
   const CELL_APPS = ["claude", "codex"];
   const cellOk = (host, app) => !isWindows && (!host || host === state.self?.id) && CELL_APPS.includes(app ?? "claude");
   // What each app's cell run is and what it needs: Codex's sandbox is a different one, and its sign-in is ChatGPT's usage limits or an API key that bills.
@@ -490,7 +494,8 @@ export function createNetwork({ modals, calls, sfx = () => {}, toast = () => {},
     const ok = cellOk(host, view.app);
     return `<span class="net-seg-k">Confinement</span>${[...LEVELS, ...(isWindows ? [] : [CELL])].map(([id, label]) => choice("data-net-start-confine", id, label, id === level).replace("<button", id === "cell" && !ok ? "<button hidden" : "<button")).join("")}
       <div class="ac-form" data-net-start-domains-row${level === "vendor" ? "" : " hidden"}><label class="ac-field"><span class="ac-k">Domains it may reach</span><input class="ac-input" data-net-start-domains value="${h(view.domains ?? "")}" placeholder="none: github.com, *.npmjs.org" spellcheck="false" autocomplete="off"></label></div>
-      <p class="pj-note" data-net-start-cell-note${level === "cell" ? "" : " hidden"}>${h(cellWords(view.app))}</p>`;
+      <p class="pj-note" data-net-start-cell-note${level === "cell" ? "" : " hidden"}>${h(cellWords(view.app))}</p>
+      <p class="pj-note" data-net-start-unconfined-note${unconfinedNote(host, view.app) ? "" : " hidden"}>${h(NO_SANDBOX_WORDS)}</p>`;
   }
 
   function sessionHtml() {
@@ -550,18 +555,24 @@ export function createNetwork({ modals, calls, sfx = () => {}, toast = () => {},
       const note = body()?.querySelector("[data-net-start-cell-note]");
       if (note) note.textContent = cellWords(value);
     }
+    // The level follows the app until it's been touched: its sandbox, or off.
+    if (key === "app" && view.confine == null) pick("data-net-start-confine", confineOf(view.host, value), false);
+    if (key === "host" || key === "app" || key === "confine") {
+      const note = body()?.querySelector("[data-net-start-unconfined-note]");
+      if (note) note.hidden = !unconfinedNote(view.host, view.app);
+    }
     if (key === "host" || key === "app") {
       const ok = cellOk(key === "host" ? value : view.host, key === "app" ? value : view.app);
       const cell = body()?.querySelector('[data-net-start-confine="cell"]');
       if (cell) cell.hidden = !ok;
       if (!ok && view.confine === "cell") {
         view.confine = null;
-        pick("data-net-start-confine", confineOf(key === "host" ? value : view.host), false);
+        pick("data-net-start-confine", confineOf(key === "host" ? value : view.host, key === "app" ? value : view.app), false);
       }
     }
     if (key === "host") {
       // The level follows the machine until it's been touched.
-      if (view.confine == null) pick("data-net-start-confine", confineOf(value), false);
+      if (view.confine == null) pick("data-net-start-confine", confineOf(value, view.app), false);
       view.network = null;
       body().querySelector("[data-net-start-networks]").innerHTML = networkChoiceHtml(value);
     }
@@ -583,7 +594,7 @@ export function createNetwork({ modals, calls, sfx = () => {}, toast = () => {},
     const app = view.app ?? "claude";
     const mode = NO_MODE.has(app) ? "" : (view.mode ?? "");
     const remote = host && host !== state.self?.id;
-    const confine = view.confine ?? confineOf(host);
+    const confine = view.confine ?? confineOf(host, app);
     const domains = (b.querySelector("[data-net-start-domains]")?.value ?? "").split(/[\s,]+/).filter(Boolean);
     Object.assign(view, { folder, prompt, domains: domains.join(", ") });
     // On a machine that is in several of this machine's networks, the

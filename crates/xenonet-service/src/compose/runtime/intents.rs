@@ -933,6 +933,7 @@ fn work_now(w: &Runtime, id: &str) -> Result<(), Worked> {
         request,
         prompt: Information::new(i.goal.clone()),
         intent: Some(Intended { id: i.id.clone(), delegation: i.delegation.clone(), from: from.map(str::to_string) }),
+        defaulted: false,
     };
     let by = json!({ "kind": "you", "id": xenonet_model::ids::YOU, "title": "you" });
     let key = i.id.clone();

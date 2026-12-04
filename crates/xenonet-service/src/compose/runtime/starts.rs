@@ -487,11 +487,14 @@ pub struct Apart {
     /// For a run started for an intent: the intent, which frames its
     /// prompt and names the delegation that alone answers its prompts.
     pub intent: Option<crate::compose::runtime::intents::Intended>,
+    /// The person's own start left its level to the default, which made it
+    /// sandboxed: a refusal of the sandbox then names `--confine off`.
+    pub defaulted: bool,
 }
 
-fn apart(mut r: Request) -> Apart {
+fn apart(mut r: Request, defaulted: bool) -> Apart {
     let prompt = Information::new(std::mem::take(&mut r.prompt));
-    Apart { request: r, prompt, intent: None }
+    Apart { request: r, prompt, intent: None, defaulted }
 }
 
 /// The run a start makes, and the act, as a request names them: on
@@ -636,10 +639,13 @@ pub fn run_here(w: &Runtime, by: &Value, from: Option<&str>, kind: Kind, id: &st
     if let (Some(rec), false) = (&record, own) {
         starts::domains_within(&rec.domains, &sandbox_domains(w))?;
     }
+    // A start that left its level to the default is told how to run
+    // unconfined when the sandbox refuses it.
+    let escape = |why: String| if start.defaulted { starts::with_escape(why) } else { why };
     // A sandbox is a project folder: checked here, on the folder as it
     // resolved on the machine that runs the start, whoever asked.
     if record.is_some() {
-        starts::sandbox_folder(&cwd, &w.setup.home, cfg!(any(windows, target_os = "macos")))?;
+        starts::sandbox_folder(&cwd, &w.setup.home, cfg!(any(windows, target_os = "macos"))).map_err(escape)?;
         // The folder's hooks are looked for when the run's sandbox is made
         // (`sandbox::turn`), as for every later turn.
     }
@@ -648,7 +654,7 @@ pub fn run_here(w: &Runtime, by: &Value, from: Option<&str>, kind: Kind, id: &st
         Some(rec) => {
             let (port, bin) = (w.setup.port.to_string(), crate::compose::connect::bin(&w.setup));
             let plan = xenonet_adapter::delivery::Plan { folder: &rec.folder, home: &w.setup.home, domains: &rec.domains, port: &port, bin: &bin, temp: None, reads: &[] };
-            Some(starts::sandbox_plan(r, &plan, cfg!(windows))?)
+            Some(starts::sandbox_plan(r, &plan, cfg!(windows)).map_err(escape)?)
         }
         None => None,
     };
@@ -662,7 +668,7 @@ pub fn run_here(w: &Runtime, by: &Value, from: Option<&str>, kind: Kind, id: &st
     }
     // A rule that names the account this app is to run as places the start
     // in the folder that holds it, or refuses it.
-    let placed = crate::compose::runtime::accounts::place_start(w, &r.app, &cwd, record.is_some())?;
+    let placed = crate::compose::runtime::accounts::place_start(w, &r.app, &cwd, record.is_some()).map_err(|why| if why.contains("sandbox") { escape(why) } else { why })?;
     // ACP takes none of that (its agent picks its own folder and sign-in and
     // takes no switch to refuse commands), so a placed start is not made over it.
     let acp = if over_acp_allowed(&placed) { over_acp(w, r, by, from, kind, prompt, &cwd, &answer, start.intent.as_ref(), record.is_some()) } else { None };
@@ -717,7 +723,7 @@ pub fn run_here(w: &Runtime, by: &Value, from: Option<&str>, kind: Kind, id: &st
             if let Some(f) = &prompt_file {
                 let _ = std::fs::remove_file(f);
             }
-            return Err(why);
+            return Err(escape(why));
         }
     };
     // A sandboxed run gets the scrubbed environment an ACP agent gets, and
@@ -1424,12 +1430,26 @@ pub fn ask(w: &Runtime, by: Value, req: &Value, at_window: bool) -> Result<Value
     let mine = net(w).networks();
     let machine = s(req, "machine").filter(|m| !m.is_empty() && mine.iter().all(|me| me.host != *m));
     let kind = kind_of(by.get("kind").and_then(Value::as_str).unwrap_or(""));
-    // Vendor unless the person's own console start on this machine says
-    // otherwise (its level is off by default): a start for another machine,
-    // under a delegation, or by a session or an actor says nothing of it
-    // only when its asker never thought of it, and runs at vendor then.
+    // A start that says nothing of its level runs at vendor with no domains.
+    // The person's own start on this machine is the one place that has to
+    // look: where the app has no sandbox to drive here (Grok Build, Hermes
+    // Agent, anything on native Windows) it runs unconfined, and says so.
+    // Decided here, before the act is made, so the signature covers the level
+    // that runs.
+    let mut defaulted = false;
+    let mut unconfined = None;
     if r.confine == starts::ConfineAsk::Unset {
-        r.confine = if kind != Kind::You || machine.is_some() || r.delegate { starts::ConfineAsk::Vendor(Vec::new()) } else { starts::ConfineAsk::Off };
+        let own_here = kind == Kind::You && machine.is_none() && !r.delegate;
+        r.confine = match (own_here, starts::sandbox_default(&r.app, cfg!(windows))) {
+            (true, Err(words)) => {
+                unconfined = Some(words);
+                starts::ConfineAsk::Off
+            }
+            (own, _) => {
+                defaulted = own;
+                starts::ConfineAsk::Vendor(Vec::new())
+            }
+        };
     }
     // Only the person starts a run without the sandbox, or in a cell, and it
     // is refused here as well as at the door: a start sent to another
@@ -1461,7 +1481,7 @@ pub fn ask(w: &Runtime, by: Value, req: &Value, at_window: bool) -> Result<Value
     let Some(host) = machine else {
         // Decided at this machine's own door, on the request without its
         // prompt.
-        let start = apart(r);
+        let start = apart(r, defaulted);
         let r = &start.request;
         let id = s(&by, "id").unwrap_or_default();
         let (resource, act) = run_act(&g.facts.machine, r, signer.as_ref()).map_err(|why| (400, why))?;
@@ -1482,6 +1502,9 @@ pub fn ask(w: &Runtime, by: Value, req: &Value, at_window: bool) -> Result<Value
         let answer: Answer = Arc::new(move |w: &Runtime, state: &str, a: Value| tell(w, &who, "this machine", state, &a));
         let first = run_here(w, &by, None, kind, &id, &start, answer).map_err(|why| (409, why))?;
         let mut out = first;
+        if let Some(words) = unconfined {
+            out["unconfined"] = json!(words);
+        }
         out["state"] = json!("started");
         out["host"] = me.map_or(Value::Null, |m| json!(m.host));
         return Ok(out);
@@ -1641,7 +1664,7 @@ pub fn start_in(w: &Runtime, from: &str, mid: &str, kind: &str, sender: &str, ag
     let Ok(v) = serde_json::from_str::<Value>(body.read()) else { return refuse("that isn't a start request") };
     // Decided on the request without its prompt, which is information.
     let start = match starts::request(&v) {
-        Ok(r) => apart(r),
+        Ok(r) => apart(r, false),
         Err(why) => return refuse(&why),
     };
     let r = &start.request;

@@ -220,14 +220,14 @@ async fn a_runs_sign_in_comes_on_a_descriptor_and_is_in_no_environment() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
-async fn a_start_with_no_domains_allows_the_network_none_and_a_persons_own_run_stays_unsandboxed() {
+async fn a_start_with_no_domains_allows_the_network_none_and_a_persons_explicit_off_stays_unsandboxed() {
     let root = root("sandbox-local");
     let t = two_networks(&root).await;
     t.desk.world.starts.set_environment(service_env());
     desk_takes_starts(&t).await;
     let atlas = root.join("desk/home/atlas").to_string_lossy().into_owned();
-    // The person's own console start on this machine, which has the switch off.
-    let (s, v) = t.desk.window("POST", "/api/start", json!({ "folder": atlas, "prompt": "tidy atlas" })).await;
+    // The person's own start that asks for off runs unconfined.
+    let (s, v) = t.desk.window("POST", "/api/start", json!({ "folder": atlas, "prompt": "tidy atlas", "confine": "off" })).await;
     assert_eq!(s, 200, "{v}");
     let (_, prompt) = ran(&t.desk, 1).await;
     assert!(!prompt.to_lowercase().contains("sandbox"), "{prompt}");
@@ -284,8 +284,13 @@ async fn a_sandbox_is_never_the_home_folder_whoever_asks_and_wherever_it_is_chec
     assert!(told.contains("No session was started"), "{told}");
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(fake_runs(&t.desk).len(), 0, "nothing ran");
-    // The person's unsandboxed start in home is theirs to make, as before.
+    // The person's own start that names no level is sandboxed too, so it is refused in home,
+    // and the refusal names the way past it.
     let (s, v) = t.desk.window("POST", "/api/start", json!({ "folder": "~", "prompt": "tidy up" })).await;
+    assert!(s == 409 && refused(&v), "{s} {v}");
+    assert!(v["error"].as_str().is_some_and(|e| e.contains("--confine off")), "{v}");
+    // An explicit off in home is theirs to make.
+    let (s, v) = t.desk.window("POST", "/api/start", json!({ "folder": "~", "prompt": "tidy up for real", "confine": "off" })).await;
     assert_eq!(s, 200, "{v}");
     drop(t);
     let _ = std::fs::remove_dir_all(root);
@@ -320,7 +325,7 @@ async fn a_sandboxed_run_has_a_temp_folder_of_its_own_and_no_other_sessions() {
     env.push(("CLAUDE_CODE_TMPDIR".into(), "/tmp/shared-by-every-session".into()));
     t.desk.world.starts.set_environment(env);
     let atlas = root.join("desk/home/atlas").to_string_lossy().into_owned();
-    let (s, v) = t.desk.window("POST", "/api/start", json!({ "folder": atlas, "prompt": "tidy atlas" })).await;
+    let (s, v) = t.desk.window("POST", "/api/start", json!({ "folder": atlas, "prompt": "tidy atlas", "confine": "off" })).await;
     assert_eq!(s, 200, "{v}");
     let _ = files_ready(&t.desk, 1).await;
     let own = run_tmpdir(&t.desk, 1);
@@ -991,6 +996,7 @@ async fn a_cell_start_from_an_intent_or_another_machine_is_refused() {
         request: Request { folder: atlas.clone(), app: "claude".into(), mode: None, prompt: String::new(), delegate: false, confine: ConfineAsk::Cell },
         prompt: xenonet_authz::Information::new(text.to_string()),
         intent,
+        defaulted: false,
     };
     let intended = Intended { id: "int_nova".into(), delegation: "dlg_0123456789abcdef".into(), from: None };
     let why = run_here(&t.desk.world, &by, None, Kind::You, xenonet_model::ids::YOU, &start(Some(intended), "Tidy atlas"), answer.clone()).unwrap_err();
@@ -1224,6 +1230,7 @@ async fn an_intents_run_is_checked_as_a_run_that_is_not_the_persons() {
         request: Request { folder: atlas.clone(), app: app.into(), mode: None, prompt: String::new(), delegate: true, confine: ConfineAsk::Vendor(domains) },
         prompt: xenonet_authz::Information::new(format!("Tidy atlas {n}")),
         intent: Some(Intended { id: "int_nova".into(), delegation: "dlg_0123456789abcdef".into(), from: None }),
+        defaulted: false,
     };
     let run = |a: &Apart| run_here(&t.desk.world, &by, None, Kind::You, xenonet_model::ids::YOU, a, answer.clone());
     // Codex's sandbox reads the whole disk: not for a run that reports its last words.
@@ -1368,4 +1375,72 @@ async fn a_record_from_before_the_marks_is_marked_once_as_not_the_persons() {
     assert!(sandbox::for_turn(w, old).is_err());
     drop(t);
     let _ = std::fs::remove_dir_all(root);
+}
+
+/// A start of the person's own that names no level runs in its app's
+/// sandbox with no domains, where the app has one on this machine.
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn a_persons_own_start_with_no_level_runs_in_the_apps_sandbox_with_no_domains() {
+    let root = root("sandbox-default");
+    let t = two_networks(&root).await;
+    t.desk.world.starts.set_environment(service_env());
+    desk_takes_starts(&t).await;
+    let atlas = root.join("desk/home/atlas").to_string_lossy().into_owned();
+    let (s, v) = t.desk.window("POST", "/api/start", json!({ "folder": atlas, "prompt": "tidy atlas" })).await;
+    assert_eq!(s, 200, "{v}");
+    assert!(v["sandbox"]["words"].is_string(), "the answer says it is sandboxed: {v}");
+    let _ = ran(&t.desk, 1).await;
+    let (settings, _) = files_ready(&t.desk, 1).await;
+    let settings: Value = serde_json::from_str(&settings.unwrap()).unwrap();
+    assert_eq!(settings["sandbox"]["network"]["allowedDomains"], json!([]), "{settings}");
+    // Codex has a sandbox too.
+    let (s, v) = t.desk.window("POST", "/api/start", json!({ "folder": atlas, "app": "codex", "prompt": "tidy atlas again" })).await;
+    assert_eq!(s, 200, "{v}");
+    let (args, _) = ran(&t.desk, 2).await;
+    assert_eq!(args[..3], ["exec", "--sandbox", "workspace-write"], "{args:?}");
+    drop(t);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// A default start in a folder the sandbox refuses is refused in words
+/// that name the way past it, and that way works.
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn a_default_start_in_a_folder_with_hooks_is_refused_naming_confine_off() {
+    let root = root("sandbox-default-hooks");
+    let t = two_networks(&root).await;
+    desk_takes_starts(&t).await;
+    let atlas = root.join("desk/home/atlas");
+    let agent = atlas.join(".claude/agents/guard.md");
+    std::fs::create_dir_all(agent.parent().unwrap()).unwrap();
+    std::fs::write(&agent, "---\nname: guard\nhooks:\n  Stop: []\n---\nGuard.\n").unwrap();
+    let folder = atlas.to_string_lossy().into_owned();
+    let (s, v) = t.desk.window("POST", "/api/start", json!({ "folder": folder, "prompt": "tidy atlas" })).await;
+    assert_eq!(s, 409, "{v}");
+    let e = v["error"].as_str().unwrap_or_default();
+    assert!(e.contains("guard.md") && e.contains("--confine off"), "{v}");
+    // An explicit sandbox request is refused without the hint: nobody left it to a default.
+    let (s, v) = t.desk.window("POST", "/api/start", json!({ "folder": folder, "prompt": "tidy atlas", "confine": "vendor" })).await;
+    assert_eq!(s, 409, "{v}");
+    assert!(!v["error"].as_str().unwrap_or_default().contains("--confine off"), "{v}");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(fake_runs(&t.desk).len(), 0, "nothing ran");
+    let (s, v) = t.desk.window("POST", "/api/start", json!({ "folder": folder, "prompt": "tidy atlas unconfined", "confine": "off" })).await;
+    assert_eq!(s, 200, "{v}");
+    drop(t);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// Where an app has no sandbox to drive, the person's default start is
+/// unconfined and the words say why.
+#[test]
+fn an_app_with_no_sandbox_here_gets_words_for_a_default_start() {
+    use xenonet_engine::delivery::starts::sandbox_default;
+    let words = sandbox_default("grok", false).unwrap_err();
+    assert!(words.contains("Grok Build") && words.contains("unconfined"), "{words}");
+    let words = sandbox_default("hermes-agent", false).unwrap_err();
+    assert!(words.contains("unconfined"), "{words}");
+    let words = sandbox_default("claude", true).unwrap_err();
+    assert!(words.contains("WSL2") && words.contains("unconfined"), "{words}");
+    assert!(sandbox_default("claude", false).is_ok());
+    assert!(sandbox_default("codex", false).is_ok());
 }

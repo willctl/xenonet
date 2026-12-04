@@ -26,8 +26,9 @@ pub fn run(args: &[String], flags: &Flags) -> Done {
     }
     // How confined the run is: --confine off, vendor or cell, and --allow
     // for the domains vendor may reach (comma-separated; none by default).
-    // --sandbox says vendor and --no-sandbox says off. Left out, a start on
-    // this machine is yours and off, and any other is vendor.
+    // --sandbox says vendor and --no-sandbox says off. Left out, the service
+    // decides: vendor with no domains, or off with words where the app has
+    // no sandbox to drive on that machine.
     let older = if flags.is_true("sandbox") {
         Some("vendor")
     } else if flags.is_false("sandbox") {
@@ -64,7 +65,8 @@ pub fn run(args: &[String], flags: &Flags) -> Done {
         print(format!("{} sent to {}: XenoNet says here when it starts, or why it didn't, and again when it ends", c::green("✓"), t(&v, "host")));
         return Ok(0);
     }
-    let sandboxed = v.get("sandbox").and_then(|s| s.get("words")).and_then(Value::as_str).map(|w| format!(". {w}")).unwrap_or_default();
+    let sandboxed =
+        v.get("sandbox").and_then(|s| s.get("words")).and_then(Value::as_str).or_else(|| v.get("unconfined").and_then(Value::as_str)).map(|w| format!(". {w}")).unwrap_or_default();
     let session = str(&v, "session").map_or_else(|| "a Codex session (its id comes when Codex names it)".to_string(), str::to_string);
     print(format!("{} started {session} in {}, pid {}{sandboxed}", c::green("✓"), t(&v, "folder"), t(&v, "pid")));
     Ok(0)

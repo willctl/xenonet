@@ -297,3 +297,17 @@ export function delegationWords(d, now = Date.now()) {
   const who = d?.by ? `Delegated by ${d.by}${Number.isFinite(d.at) ? `, ${clock(d.at, now)}` : ""}.` : "Delegated.";
   return `${who} Sessions and actors that ask this machine for work run without asking about reading, editing files under the folder they start in, routine commands and XenoNet's own update and doctor. Anything else, and always what deletes, handles secrets, reaches the network or spends money, comes to your console as a question.`;
 }
+
+// The apps whose own sandbox XenoNet drives, on a machine that isn't native
+// Windows: a start of one of them that names no level runs in it.
+const SANDBOXED_APPS = ["claude", "codex"];
+
+// The level the Start a session box preselects. The app's own sandbox
+// (vendor) on another machine, which its own XenoNet checks, and here where
+// the app has one on this OS; off here where it has none. `touched` is the
+// level the person picked, if any.
+export function startConfine({ touched = null, remote = false, app = "claude", windows = false } = {}) {
+  if (touched) return touched;
+  if (remote) return "vendor";
+  return !windows && SANDBOXED_APPS.includes(app) ? "vendor" : "off";
+}

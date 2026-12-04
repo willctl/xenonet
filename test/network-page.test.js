@@ -5,7 +5,7 @@
 // sounds, and the join line's secret part.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { stateOf, inNetwork, linkWords, hostLine, hostTags, inviteWords, remoteAgents, remoteWaits, chimeHere, hostIdProblem, joinOf, joinFields, proposalWords, frozenWords, reachOf, hostCan, widenWords, delegationWords, STARTS, START_WORDS, networksWith, ALONE, INVITE_MS, AWAY_MS } from "../src/network-model.js";
+import { stateOf, inNetwork, linkWords, hostLine, hostTags, inviteWords, remoteAgents, remoteWaits, chimeHere, hostIdProblem, joinOf, joinFields, proposalWords, frozenWords, reachOf, hostCan, widenWords, delegationWords, startConfine, STARTS, START_WORDS, networksWith, ALONE, INVITE_MS, AWAY_MS } from "../src/network-model.js";
 import { parse } from "./harness/schema.js";
 
 const NOW = Date.UTC(2026, 9, 20, 14, 30);
@@ -222,4 +222,15 @@ test("a start must choose its network only on a machine that is in several of th
   const gone = { ...work, link: { state: "removed" } };
   assert.deepEqual(networksWith([home, gone], "laptop"), [{ id: home.id, name: "home" }], "a network this machine was removed from isn't one it is in");
   assert.deepEqual(networksWith([{ name: "no id", hosts: [host("laptop")] }, { id: "net_x", hosts: "nope" }], "laptop"), [], "a network with no id, or a host list that isn't one, has no machine");
+});
+
+test("the start box preselects the app's sandbox, and off only where the app has none", () => {
+  assert.equal(startConfine({ app: "claude" }), "vendor");
+  assert.equal(startConfine({ app: "codex" }), "vendor");
+  assert.equal(startConfine({ app: "grok" }), "off");
+  assert.equal(startConfine({ app: "hermes-agent" }), "off");
+  assert.equal(startConfine({ app: "claude", windows: true }), "off", "native Windows has no sandbox to drive");
+  assert.equal(startConfine({ app: "grok", remote: true }), "vendor", "another machine checks its own");
+  assert.equal(startConfine({ touched: "off", app: "claude" }), "off", "the person's pick holds");
+  assert.equal(startConfine({ touched: "vendor", app: "grok" }), "vendor");
 });
