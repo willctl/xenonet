@@ -636,6 +636,12 @@ pub fn answer_as_actor(w: &Runtime, token: &str, id: &str, decision: &str) -> Re
     if !matches!(decision, "allow" | "deny") {
         return Err("the answer is allow or deny".into());
     }
+    // What a session a guest network reached asks to do is yours alone to
+    // allow or deny, from the window.
+    let session = w.asks.here.locked().get(id).map(|h| h.ask.session.clone());
+    if session.is_some_and(|s| matches!(crate::compose::runtime::taint::state(w, &s), crate::compose::runtime::taint::Taint::Marked(_))) {
+        return Err("a network that isn't shown everything reached that session, so only you answer what it asks, in XenoNet's window".into());
+    }
     let g = crate::compose::runtime::ground::ground(w, None).ok_or("this machine's governance isn't plugged in, so it answers nothing")?;
     let token = xenonet_authz::Token::parse(token, xenonet_authz::ACTOR_PREFIX, &g, g.facts.now).map_err(|e| e.message)?;
     let bearer = token.bearer().clone();

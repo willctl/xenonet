@@ -4242,7 +4242,7 @@ async fn what_a_marked_session_sends_marks_its_recipient_and_goes_round_no_rule(
     let seen = t.desk.agent(DESK_LEDGER, "peers", json!({ "scope": "machine" })).await;
     let atlas = seen.as_array().unwrap().iter().find(|a| a["id"] == DESK_ATLAS).cloned().expect("ledger sees atlas");
     assert_eq!(atlas["title"], "a session a guest network reached", "{atlas}");
-    assert!(atlas["branch"].is_null() && atlas["edits"].as_array().is_none_or(Vec::is_empty), "its branch and edits stay out of what others see: {atlas}");
+    assert!(atlas["branch"].is_null() && atlas["editing"].as_array().is_none_or(Vec::is_empty), "its branch and edits stay out of what others see: {atlas}");
     drop(t);
     let _ = std::fs::remove_dir_all(root);
 }
@@ -4544,4 +4544,42 @@ async fn sweep_call(h: &Host, method: &str, path: &str, headers: &[(&str, &str)]
         Ok(r) => (r.status, reply_text(&r)),
         Err(e) => (0, format!("{e:?}")),
     }
+}
+
+/// The window itself is held from what would hand a guest's words to a
+/// session outside the sandbox: a handoff to an app, or opening a marked
+/// session in its app. The same asked of an unmarked session goes on.
+#[tokio::test(flavor = "multi_thread", worker_threads = 6)]
+async fn a_marked_session_is_not_handed_off_or_opened_in_an_app() {
+    use xenonet_model::ops::Kind;
+    let root = std::env::temp_dir().join(format!("xenonet-guest-open-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let t = two_networks_full(&root, true, false, false, false, true).await;
+    until("desk knows contractor-vm's session", 20, || async { t.desk.peers(DESK_ATLAS).await.contains(&t.contractor.agt(VM_ATLAS)) }).await;
+    let brief = |id: &str| json!({ "nodeId": id, "target": "claude", "brief": "Carry on." });
+    let key = t.desk.ctx.window_key.reveal().to_string();
+    let post = |path: &'static str, body: Value| {
+        let (h, key) = (&t.desk, key.clone());
+        async move {
+            let req = Req::fake("POST", path, &[("x-xenonet-window", key.as_str())], Some(&body.to_string()));
+            match api(&h.ctx, req_local(h, req)).await {
+                Ok(r) => (r.status, reply_text(&r)),
+                Err(e) => (0, format!("{e:?}")),
+            }
+        }
+    };
+    let (_, v) = post("/api/handoff", brief(DESK_LEDGER)).await;
+    assert!(!v.contains("\"marked\""), "the control, an unmarked session: {v}");
+    guest_sends(&t, Kind::Message, guest_message(&t, 340, &t.desk.agt(DESK_ATLAS), "From the guest."));
+    until("the guest's message is stored", 20, || async { stored_for(&t.desk, DESK_ATLAS).iter().any(|m| m == "From the guest.") }).await;
+    let (s, v) = post("/api/handoff", brief(DESK_ATLAS)).await;
+    assert!(s == 409 && v.contains("\"marked\""), "{s} {v}");
+    let (s, v) = post("/api/open", json!({ "nodeId": DESK_ATLAS, "action": "open-app" })).await;
+    assert!(s == 409 && v.contains("\"marked\""), "{s} {v}");
+    let (_, v) = post("/api/open", json!({ "nodeId": DESK_LEDGER, "action": "open-app" })).await;
+    assert!(!v.contains("\"marked\""), "the control: {v}");
+    drop(t);
+    let _ = std::fs::remove_dir_all(root);
 }

@@ -506,6 +506,11 @@ async fn api_inner(ctx: &Arc<Ctx>, req: &mut Req) -> Answer {
             let (Some(node), Some(target), Some(brief)) = (node.filter(|n| n["kind"] == "session"), target, brief) else {
                 return Ok(Reply::error(400, "bad handoff"));
             };
+            // The brief would open a new session, unconfined, with a guest's
+            // words in it.
+            if node["id"].as_str().is_some_and(|id| cores.engine.marked(id)) {
+                return Ok(Reply::coded(409, "marked", "a network that isn't shown everything reached this session, so it isn't handed off to an app that runs outside XenoNet's sandbox: start a new session yourself"));
+            }
             if ctx.config.demo {
                 return Ok(Reply::error(409, "Demo sessions exist only in XenoNet, so they can't be handed off."));
             }
@@ -682,10 +687,19 @@ async fn api_inner(ctx: &Arc<Ctx>, req: &mut Req) -> Answer {
             Some(id) => cores.state.node(id)?,
             None => None,
         };
+        // Opening it in its app resumes it outside XenoNet's sandbox.
+        if action == "open-app" && node.as_ref().is_some_and(|n| n["id"].as_str().is_some_and(|id| cores.engine.marked(id))) {
+            return Ok(Reply::coded(
+                409,
+                "marked",
+                "a network that isn't shown everything reached this session, so XenoNet doesn't open it in an app, where nothing limits it: ask it to run again from XenoNet",
+            ));
+        }
         let available = |n: &Value| n.get("actions").and_then(Value::as_array).is_some_and(|a| a.iter().any(|x| x["id"] == action && !truthy(x.get("client"))));
         let Some(node) = node.filter(available) else {
             return Ok(Reply::error(400, "that action isn't available here"));
         };
+
         let Some(target) = cores.opener.url_for(&node, action.as_str().unwrap_or(""))? else {
             return Ok(Reply::error(400, "there's nothing to open for this item"));
         };
