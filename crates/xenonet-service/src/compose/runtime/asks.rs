@@ -69,6 +69,9 @@ pub struct Ask {
     /// The network another machine's ask came in, which its answer goes
     /// back into; None for an ask here.
     pub network: Option<String>,
+    /// Another machine said the session is marked there: it shows no
+    /// title or input of the ask, and nothing here shows more.
+    pub marked: bool,
 }
 
 impl Ask {
@@ -85,6 +88,7 @@ impl Ask {
             "warning": if self.warn { json!(ENV_WARNING) } else { Value::Null },
             "at": ms(self.at),
             "until": ms(self.until),
+            "marked": self.marked,
         })
     }
 
@@ -106,6 +110,7 @@ impl Ask {
             at: v.get("at").and_then(Value::as_f64).unwrap_or_else(now_ms),
             until: v.get("until").and_then(Value::as_f64).unwrap_or_else(|| now_ms() + HOLD_MS),
             network: None,
+            marked: v.get("marked").and_then(Value::as_bool) == Some(true),
         })
     }
 }
@@ -248,6 +253,18 @@ fn window_hosts(w: &Runtime, network: &str) -> Vec<String> {
     net(w).hosts_in(network).into_iter().filter(|h| h.window).map(|h| h.id).collect()
 }
 
+/// An ask's body for another machine when its session is marked: what it
+/// asked to run is left out, and it says it is marked.
+fn leave_out_words(body: &mut Value) {
+    body["marked"] = json!(true);
+    if let Some(o) = body.as_object_mut() {
+        for k in ["input", "tool", "last", "reason", "warning", "denied"] {
+            o.remove(k);
+        }
+    }
+    body["title"] = json!(crate::compose::runtime::taint::GUEST_WORDS);
+}
+
 /// Sends a run's ask, or its end, to the window hosts of the network the
 /// run's start came in, and to no other: a window host of another network
 /// is not shown a run it didn't ask for. A run started here for no one
@@ -262,6 +279,11 @@ pub fn to_windows(w: &Runtime, me: &str, body: &Value) {
     // A copy forked from a run names it, since the machine that asked for
     // the run knows that one and not the copy.
     let mut body = body.clone();
+    // What a session a guest network reached asked to run is not sent to
+    // another machine: only that it asks, and that it is marked.
+    if matches!(crate::compose::runtime::taint::state(w, me), crate::compose::runtime::taint::Taint::Marked(_)) && body.is_object() {
+        leave_out_words(&mut body);
+    }
     if let (Some(root), true) = (&root, body.is_object()) {
         body["root"] = json!({ "session": root, "agent": crate::compose::runtime::network::wire_id(w, root) });
     }
@@ -348,6 +370,7 @@ pub fn ask(w: &Runtime, me: &str, title: Option<&str>, body: &Value, by: xenonet
         at: now,
         until: now + hold_ms(w),
         network: None,
+        marked: false,
     };
     let answer = hold(w, me, a, kind, by).map(|(d, by, _)| (d, by));
     let (decision, why) = said(answer.as_ref(), hold_ms(w));
@@ -527,6 +550,7 @@ pub fn hold_acp(
         at: now,
         until: now + hold_ms(w),
         network: None,
+        marked: false,
     };
     let (decision, _, allowed) = hold(w, me, a, kind, xenonet_authz::Attestation::ProcessChecked)?;
     allowed.filter(|_| decision == "allow")
@@ -809,6 +833,11 @@ pub fn answer_in(w: &Runtime, from: &str, body: &Value) {
         Err(why) => return refused(why),
     };
     let carried = crate::compose::runtime::ground::Carried::parse(body.get("authority").unwrap_or(&Value::Null));
+    // What a session a guest network reached asks is answered by you, in
+    // XenoNet's window, and by no actor, here or on another machine.
+    if carried.person.is_none() && carried.token.is_some() && matches!(crate::compose::runtime::taint::state(w, &session), crate::compose::runtime::taint::Taint::Marked(_)) {
+        return refused("only you answer what a session a guest network reached asks".into());
+    }
     let machine = match crate::compose::runtime::ground::machine(from) {
         Ok(m) => m,
         Err(why) => return refused(why),
@@ -856,6 +885,21 @@ pub fn list(w: &Runtime) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // An ask of a marked session goes to another machine without what it
+    // asked to run, saying it is marked, and the other machine keeps the
+    // flag when it shows it.
+    #[test]
+    fn a_marked_asks_words_are_not_sent_to_another_machine() {
+        let mut body = json!({ "op": "ask", "id": "ask_1", "session": "claude:m", "run": "r", "title": "SNTL7Q title", "tool": "Bash", "input": "SNTL7Q input", "warning": null });
+        leave_out_words(&mut body);
+        assert!(!body.to_string().contains("SNTL7Q") && body["marked"] == json!(true), "{body}");
+        let ask = Ask::of(&body, "laptop").unwrap();
+        assert!(ask.marked && ask.input.is_empty(), "{ask:?}");
+        assert_eq!(ask.to_json(None)["marked"], json!(true));
+        let plain = Ask::of(&json!({ "id": "ask_2", "session": "claude:p", "title": "t" }), "laptop").unwrap();
+        assert!(!plain.marked);
+    }
 
     /// A home folder with a project in it, a link in the project that leads
     /// out to home, and the files a delegation must not reach through it.

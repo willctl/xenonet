@@ -1320,6 +1320,13 @@ pub(crate) fn end_body(
     if let Some(f) = finish.filter(|f| !f.denied.is_empty()) {
         body["denied"] = json!(f.denied);
     }
+    // A session a guest network reached since the run began: its last words
+    // and what it was denied are what a guest led it to, so the asker is
+    // told the structure only, and that it is marked.
+    if session.is_some_and(|s| matches!(crate::compose::runtime::taint::state(w, s), crate::compose::runtime::taint::Taint::Marked(_))) {
+        body = structured_only("ended", &body);
+        body["marked"] = json!(true);
+    }
     body
 }
 
@@ -1779,7 +1786,14 @@ pub fn answer_in(w: &Runtime, from: &str, mid: &str, b: &Value) -> bool {
     // an unconfined asker is told the outcome, in words of XenoNet's own.
     let guest_text =
         crate::compose::runtime::network::guest_network(w) && by.get("kind").and_then(Value::as_str) != Some("you") && s(&by, "id").is_none_or(|id| !sandbox::is_confined(w, &id));
+    // A body that says it is of a marked session is the structure only,
+    // whoever asked and whatever this machine's networks are.
+    let marked_body = b.get("marked").and_then(Value::as_bool) == Some(true) && by.get("kind").and_then(Value::as_str) != Some("you");
+    let guest_text = guest_text || marked_body;
     let mut a = if guest_text { structured_only(state, b) } else { b.clone() };
+    if marked_body {
+        a["marked"] = json!(true);
+    }
     // A confined asker is told the guest's own words: the asker is marked,
     // and the note reaches it only as a sandboxed turn. A mark that can't be
     // kept leaves the words out.
@@ -1840,6 +1854,15 @@ pub fn sign_in_hint(w: &Runtime, host: &str) {
 #[cfg(test)]
 mod tests {
     use super::{acp_for_sandboxed, now_ms, Asked, StartSide, Tail, NAMED_FOR_MS, NAMED_MAX_MS};
+
+    // The answer of a run of a marked session is its structure alone.
+    #[test]
+    fn the_end_of_a_marked_run_is_its_structure_alone() {
+        let body = serde_json::json!({ "session": "claude:m", "outcome": "finished", "minutes": 2.0, "last": "SNTL7Q last", "denied": ["SNTL7Q tool"], "reason": "SNTL7Q" });
+        let out = super::structured_only("ended", &body);
+        assert!(!out.to_string().contains("SNTL7Q"), "{out}");
+        assert_eq!(out["outcome"], "finished");
+    }
     use serde_json::json;
     use std::sync::Arc;
     use xenonet_engine::delivery::starts;

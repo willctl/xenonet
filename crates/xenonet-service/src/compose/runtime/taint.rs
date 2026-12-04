@@ -14,6 +14,9 @@ use xenonet_net::share::Sharing;
 
 use super::Runtime;
 
+/// What a marked session is called to anyone but you.
+pub const GUEST_WORDS: &str = "a session a guest network reached";
+
 fn key(id: &str) -> String {
     format!("taint:{id}")
 }
