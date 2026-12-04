@@ -442,6 +442,7 @@ fn resume_deliver(w: &Runtime, agent: &str, cwd: Option<&str>, input: &str, fork
     };
     let mut args = args;
     args.extend(placed.deny.iter().cloned());
+    let mut guarded = false;
     let (args, own_env, temp) = match &sandboxed {
         Some(rec) => {
             // A turn of a session a guest network reached is run as a run
@@ -451,6 +452,7 @@ fn resume_deliver(w: &Runtime, agent: &str, cwd: Option<&str>, input: &str, fork
             if rec.for_others.is_none() && matches!(crate::compose::runtime::taint::state(w, agent), crate::compose::runtime::taint::Taint::Marked(_)) {
                 rec.for_others = Some("a guest network".into());
             }
+            guarded = rec.for_others.is_some();
             let turn = crate::compose::runtime::sandbox::turn(w, &app, &rec, &crate::compose::runtime::starts::uuid()?, args)?;
             (turn.args, turn.env, turn.temp)
         }
@@ -488,8 +490,12 @@ fn resume_deliver(w: &Runtime, agent: &str, cwd: Option<&str>, input: &str, fork
         None
     };
     let turn = Turn { key: &key, app: &app, args: &args, cwd, env: &env, text: input, sign_in: sign_in.as_deref(), temp };
+    let instructions = crate::compose::runtime::instructions::before(guarded, cwd);
     match crate::compose::runtime::starts::run_turn(w, &r.runner, turn) {
         Ok(pid) => {
+            if let Some(snap) = instructions {
+                crate::compose::runtime::instructions::after(w, &r.runner, &key, pid, snap);
+            }
             crate::compose::runtime::starts::after_resume(w, &r.runner, &app, &key, pid, fork.then_some(agent), prompt_file, sandboxed);
             Ok(if fork { format!("pid {pid}, a copy of the session") } else { format!("pid {pid}") })
         }
