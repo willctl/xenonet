@@ -77,6 +77,7 @@ export function needsYouQueue({ sessions = [], actors = [], requests = [], gatew
       since: num(s.since),
       ...(s.host ? { host: s.host } : {}),
       ...(s.stale ? { stale: true } : {}),
+      ...(s.marked === true ? { marked: true } : {}),
       // A question can be answered from here, by you alone: the window with
       // the key (canDecide) gets Reply, which sends the answer as yours, at
       // this console, to the session on any machine.

@@ -10,7 +10,8 @@ import { networkPart, withNetwork, partKey } from "../src/network-map.js";
 
 // A made-up agent of another machine, by an agt_ of its own.
 const agt = (s) => `agt_${[...s].map((c) => "abcdefghijklmnopqrstuvwxyz234567"[c.charCodeAt(0) % 32]).join("")}`.padEnd(36, "a").slice(0, 36);
-import { remoteAgents, ALONE } from "../src/network-model.js";
+import { remoteAgents, remoteWaits, remoteBrief, ALONE } from "../src/network-model.js";
+import { needsYouQueue } from "../src/shared/needs-you.js";
 import { capHosts, HOST_CAP, hostLayout } from "../src/hosts.js";
 
 const NOW = Date.UTC(2026, 9, 21, 9, 0);
@@ -107,4 +108,25 @@ test("what's drawn of machines you're not looking at is capped, waits first", ()
   const drawn = part.nodes.filter((n) => n.kind !== "host" && !hidden.has(n.id));
   assert.ok(drawn.length <= HOST_CAP + 2, `${drawn.length} drawn`);
   assert.ok(drawn.some((n) => n.id === agt("rack39")), "what waits on you is drawn");
+});
+
+test("a session a guest network reached keeps its mark through the map, the waits and the queue, and what drives the window is told none of its words", () => {
+  const raw = [
+    { id: "agt_2z5cmyhopzc7kun5l2cdipyru6bnl6wz", host: "laptop", app: "claude", title: "a session a guest network reached", status: "waiting", waitsOnYou: true, needsYou: "question", question: "GUESTWORDS", marked: true, cwd: "~/x", lastActive: NOW },
+    { id: "agt_3nu76ckavudykgow3yvoe6kpzsbf6rd3", host: "laptop", app: "codex", title: "Plain", status: "idle", cwd: "~/y", lastActive: NOW },
+  ];
+  const list = remoteAgents(raw);
+  const s = state([row("studio", { founder: true }), row("laptop")]);
+  const nodes = new Map(networkPart(s, list, NOW).nodes.map((n) => [n.id, n]));
+  assert.deepEqual([nodes.get(raw[0].id).marked, nodes.get(raw[1].id).marked], [true, undefined]);
+  const waits = remoteWaits(s, list, NOW);
+  assert.equal(waits[0].marked, true);
+  const told = remoteBrief(waits[0]);
+  assert.deepEqual([told.marked, "text" in told, JSON.stringify(told).includes("GUESTWORDS")], [true, false, false]);
+  // Marked on the map alone is enough, and an unmarked one is told as before.
+  assert.equal("text" in remoteBrief({ ...waits[0], marked: false }, (id) => id === raw[0].id), false);
+  assert.equal(remoteBrief({ ...waits[0], marked: false }).text, waits[0].text);
+  assert.equal("text" in remoteBrief({ kind: "remote-stuck", id: raw[0].id, host: "laptop", text: "GUESTWORDS", marked: true }), false);
+  const q = needsYouQueue({ sessions: [{ id: raw[0].id, kind: "question", text: "x", host: "laptop", marked: true }, { id: "b", kind: "question", text: "y" }] });
+  assert.deepEqual(q.map((i) => i.marked), [true, undefined]);
 });

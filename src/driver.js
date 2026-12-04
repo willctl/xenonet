@@ -14,6 +14,7 @@ import { formOf } from "./actors-model.js";
 import { tokenWords } from "./actor-requests.js";
 import { environmentState } from "./environment.js";
 import { hereId } from "./hosts.js";
+import { remoteBrief } from "./network-model.js";
 
 export const VERSION = 1;
 
@@ -113,8 +114,7 @@ export function createDriver(app) {
     if (it.kind === "actor-need") return { kind: "actor-need", actor: it.id, waits: it.sub, text: it.text, chime: it.chime !== false };
     // Another machine's agent waiting on you or stuck, in a network: which
     // machine, and for a wait whether it sounds here.
-    if (it.kind === "remote-need") return { kind: "remote-need", agent: it.id, host: it.host, waits: it.sub, text: it.text, chime: !!it.chime, ...(it.stale ? { stale: true } : {}) };
-    if (it.kind === "remote-stuck") return { kind: "remote-stuck", agent: it.id, host: it.host, text: it.text, ...(it.stale ? { stale: true } : {}) };
+    if (it.kind === "remote-need" || it.kind === "remote-stuck") return remoteBrief(it, markedId);
     if (it.kind === "need") return { kind: "need", session: it.id, text: it.text, chime: it.chime !== false };
     return { kind: it.kind, session: it.id, text: it.text };
   }
