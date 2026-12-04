@@ -20,7 +20,7 @@ test = false
 # The throwaway mode (docs/design/test-identity.md): only the
 # xenonet-throwaway binary turns it on, and no release build does.
 [features]
-throwaway = []
+throwaway = ["xenonet-http/throwaway"]
 
 [dependencies]
 # A2A 1.0's types, which the A2A door reads and answers in (a2a/).
@@ -122,6 +122,8 @@ xenonet-acp.workspace = true
 futures.workspace = true
 
 [dev-dependencies]
+# A vault that never marks its chains, for a test with a machine of each kind.
+xenonet-keys = { workspace = true, features = ["testing"] }
 # Adytum's fake driver, for the cell runner's tests (cells.rs).
 adytum = { workspace = true, features = ["testing"] }
 # The demo's world, which tests/runtime_actors.rs names its nodes from.

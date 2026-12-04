@@ -9,6 +9,10 @@ authors.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+# FakeUnmarked, for tests only: dev-dependencies enable it (scripts/throwaway-rule.mjs).
+[features]
+testing = []
+
 [dependencies]
 # The passphrase fallback's PBKDF2 and its constant-time comparison.
 ring.workspace = true

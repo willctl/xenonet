@@ -14,6 +14,11 @@ publish.workspace = true
 # A surface: xenonet-api and the base crates (text, os, model) only
 # (scripts/rust-layers.mjs). Whatever else a route needs comes through
 # xenonet-api's cores or the service's parts (parts.rs).
+# The throwaway mode (docs/design/test-identity.md): the route opening in
+# `admit` is compiled only into the xenonet-throwaway program.
+[features]
+throwaway = []
+
 [dependencies]
 # The cores' traits, the local door, the app registry as the routes ask
 # it, the envelopes, rates and the Needs you queue.

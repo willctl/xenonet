@@ -155,6 +155,7 @@ async fn answer(ctx: &Arc<Ctx>, req: &mut Req, method: &str, rest: &str) -> Repl
             Err(e) => return Reply::error(e.status, e.message),
         }
     };
+    #[cfg(feature = "throwaway")]
     if let Some(why) = throwaway_refuses(ctx.config.throwaway, rest, &body) {
         return Reply::coded(403, "throwaway", why);
     }
@@ -271,6 +272,7 @@ fn publish(ctx: &Ctx, svc: &dyn Network, network: Option<&str>, body: &Value, wi
 /// What a throwaway service refuses of the routes it opens (rules.rs's
 /// `THROWAWAY_ROUTES`): letting a machine take delegated work issues a
 /// delegation in the person's name, which a test identity doesn't need.
+#[cfg(feature = "throwaway")]
 fn throwaway_refuses(throwaway: bool, rest: &str, body: &Value) -> Option<&'static str> {
     let delegates = rest == "settings" && body.get("start").and_then(Value::as_str) == Some("delegate");
     (throwaway && delegates).then_some("a throwaway service doesn't delegate: it issues a delegation in the person's name")
@@ -300,7 +302,7 @@ async fn settings(svc: &dyn Network, network: Option<&str>, body: &Value, window
     svc.settings(network, change, window).await
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "throwaway"))]
 mod tests {
     use super::*;
 
