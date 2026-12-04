@@ -596,10 +596,12 @@ pub fn clean_rule(body: &Value) -> Result<Option<Value>, &'static str> {
             rule.insert(key.into(), Value::String(email));
         }
     }
-    // What to do about a mismatch XenoNet can stop: warn unless it says
+    // What to do about a mismatch XenoNet can stop: refuse unless it says
+    // warn. A rule that names no mode is stored without one and means
     // refuse. It means nothing without a part to hold to.
     let mode = match text(body.get("mode"))?.as_deref() {
-        None | Some("warn") => None,
+        None => None,
+        Some("warn") => Some("warn"),
         Some("refuse") => Some("refuse"),
         Some(_) => return Err("A rule's mode is warn or refuse"),
     };
@@ -607,6 +609,13 @@ pub fn clean_rule(body: &Value) -> Result<Option<Value>, &'static str> {
         rule.insert("mode".into(), Value::String(mode.into()));
     }
     Ok((!rule.is_empty()).then_some(Value::Object(rule)))
+}
+
+/// Whether a rule refuses what XenoNet can stop (the default), rather than
+/// only warns: a rule refuses unless its mode says `warn`, so a rule kept
+/// with no mode, from before refuse was the default, refuses too.
+pub fn refuses(rule: &Value) -> bool {
+    rule.get("mode").and_then(Value::as_str) != Some("warn")
 }
 
 /// A project's rule against what XenoNet read of it: who its commits carry
@@ -688,9 +697,7 @@ pub fn check_rule_with(rule: &Value, links: &[Value], list: &[Value], ran: &[Ran
         }
         out.insert("words".into(), words.into());
     }
-    if let Some(mode) = rule.get("mode").and_then(Value::as_str) {
-        out.insert("mode".into(), mode.into());
-    }
+    out.insert("mode".into(), if refuses(rule) { "refuse" } else { "warn" }.into());
     out.insert("mismatch".into(), Value::Bool(mismatch));
     out.insert("unknown".into(), Value::Bool(unknown));
     Value::Object(out)
@@ -1742,8 +1749,12 @@ mod tests {
     fn a_rule_names_the_claude_and_chatgpt_account_and_what_to_do_about_a_mismatch() {
         let rule = clean_rule(&json!({ "claude": " Nova-Work@Example.com ", "chatgpt": "nova@example.com", "mode": "refuse" })).unwrap().unwrap();
         assert_eq!(rule, json!({ "claude": "Nova-Work@Example.com", "chatgpt": "nova@example.com", "mode": "refuse" }));
-        // A mode is warn unless it says refuse, and says nothing alone.
-        assert_eq!(clean_rule(&json!({ "claude": "a@b.example", "mode": "warn" })).unwrap().unwrap(), json!({ "claude": "a@b.example" }));
+        // A mode is refuse unless it says warn: warn is kept, so it is explicit,
+        // and no mode is kept as none and means refuse. A mode says nothing alone.
+        assert_eq!(clean_rule(&json!({ "claude": "a@b.example", "mode": "warn" })).unwrap().unwrap(), json!({ "claude": "a@b.example", "mode": "warn" }));
+        let bare = clean_rule(&json!({ "claude": "a@b.example" })).unwrap().unwrap();
+        assert_eq!(bare, json!({ "claude": "a@b.example" }));
+        assert!(refuses(&bare) && refuses(&rule) && !refuses(&json!({ "claude": "a@b.example", "mode": "warn" })));
         assert_eq!(clean_rule(&json!({ "mode": "refuse" })).unwrap(), None);
         assert!(clean_rule(&json!({ "claude": "not an email" })).is_err());
         assert!(clean_rule(&json!({ "claude": "a@b.example", "mode": "stop" })).is_err());
@@ -1762,6 +1773,11 @@ mod tests {
         let unknown = check_rule_with(&rule, &[], &list, &[]);
         assert_eq!((unknown["claude"]["state"].as_str(), unknown["mismatch"].as_bool()), (Some("unknown"), Some(false)));
         assert_eq!(unknown["mode"], "refuse");
+        // No mode checks as refuse; warn checks as warn.
+        let bare = check_rule_with(&json!({ "claude": "nova@example.com" }), &[], &list, &[]);
+        assert_eq!(bare["mode"], "refuse");
+        let warns = check_rule_with(&json!({ "claude": "nova@example.com", "mode": "warn" }), &[], &list, &[]);
+        assert_eq!(warns["mode"], "warn");
     }
 
     #[test]

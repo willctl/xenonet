@@ -1,6 +1,7 @@
 Which git email and GitHub push account a project uses, and a guard that
 stops a commit or push under the wrong one. XenoNet reads both for every
-project; a rule says which they should be, and warns when they aren't.
+project; a rule says which they should be, and warns when they aren't,
+and by default also refuses what it can stop (--mode warn only says).
 
   xenonet identity rule [<folder>]       the rule for the project the folder
                                          is in (default: this one), and how it
@@ -13,11 +14,13 @@ project; a rule says which they should be, and warns when they aren't.
                                          the Claude Code and ChatGPT (Codex)
                                          account its sessions are to run as
   xenonet identity rule [<folder>] --mode warn|refuse
-                                         warn (the default) only says. refuse
-                                         also tells a Claude Code run XenoNet
-                                         starts here not to run commands that
-                                         start with git commit, git push or gh
-                                         (see below for what that misses)
+                                         refuse (the default) tells a Claude
+                                         Code run XenoNet starts here not to
+                                         run commands that start with git
+                                         commit, git push or gh (see below for
+                                         what that misses), and refuses a start
+                                         it can't place under the rule's
+                                         accounts. warn only says
   xenonet identity rule [<folder>] --clear
                                          take the rule away
   xenonet identity check [<folder>]      the check; exits 1 when the project
