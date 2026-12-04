@@ -3700,6 +3700,10 @@ async fn a_message_from_the_guest_wakes_an_ended_atlas_session_and_never_a_ledge
     // The turn is run as a run for others is, not in the permission mode the
     // session's own transcript was left in.
     assert!(args.windows(2).any(|p| p == ["--permission-mode", "default"]), "{args:?}");
+    // And it can't write the instruction files a later session would read.
+    let (settings, _) = fake_files(&t.desk.dir, 1).expect("the run's settings were kept");
+    let settings = settings.expect("the run was given settings");
+    assert!(settings.contains("/**/CLAUDE.md") && settings.contains("Edit(//") && settings.contains("AGENTS.md"), "{settings}");
     assert_eq!(fake_runs(&t.desk).len(), 1, "{:?}", fake_runs(&t.desk));
     drop(t);
     let _ = std::fs::remove_dir_all(root);
