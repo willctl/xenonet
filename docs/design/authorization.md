@@ -505,15 +505,20 @@ answer:
    held to the same: visibility decides every recipient (a reply included,
    `Guard::may_answer`), none goes to a scope, and what it sends carries
    `guest` and is delivered only by a sandboxed resume (never a hook,
-   channel, tmux, inbox read or fork). It sees, messages and wakes only
+   channel, tmux, inbox read or fork; a marked session is never forked, `resume_deliver` refuses it, and any copy inherits the mark in the store by `taint::inherit` before it runs). The turn runs in the default permission mode. It sees, messages and wakes only
    confined sessions of its own project (a marked actor, of the projects
    that network is shown), and sessions on machines of the network that
    marked it in those projects, when the machine is in no other network
    (`taint::replies_through`, by machine, not by host id). Views served to
    other agents show a marked agent's title as fixed words and no focus or
    claim notes; a guest host's titles, focus, folders and branches reach
-   no agent, and a guest handoff is listed by its id and fixed words
-   until accepted. A network with no sharing
+   no agent, and a guest handoff is listed, and its accept answered, by its
+   id and fixed words until accepted. A session's reads (`/api/engine/state`,
+   search, `/api/delivery`, a transcript) leave out guest messages and
+   marked sessions' transcripts, hits and deliveries (`rules::redact_state`,
+   `without_marked`); the window keeps everything. Actors marked this way
+   forward no socket and collect no forward grant. A SessionStart hook for a
+   marked session that is no run of XenoNet's warns in fixed words. A network with no sharing
    row is shown nothing. The signed act is for the
    machine, so what else a frame reaches is added by the receiver
    (`Request::reaching`, asked on its own as `shown`), outside the
