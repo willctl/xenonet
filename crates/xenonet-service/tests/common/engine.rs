@@ -524,6 +524,12 @@ pub fn ids(v: &Value) -> Vec<String> {
     v.as_array().into_iter().flatten().filter_map(|a| a["id"].as_str().map(str::to_string)).collect()
 }
 
+/// The texts stored for `agent` that it hasn't read, whether or not a read of
+/// its own would serve them (a guest network's are withheld from those).
+pub fn stored_for(h: &Host, agent: &str) -> Vec<String> {
+    h.world.store.with(|s| s.unseen(agent).unwrap().iter().filter_map(|r| r.text("body").map(str::to_string)).collect())
+}
+
 pub fn texts(v: &Value) -> Vec<String> {
     v.as_array().into_iter().flatten().filter_map(|m| m["text"].as_str().map(str::to_string)).collect()
 }

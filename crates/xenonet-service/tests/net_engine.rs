@@ -183,7 +183,7 @@ async fn a_guest_reaches_a_project_its_network_doesnt_see() {
     guest_sends(&t, Kind::Claims, guest_claim(&t, &t.atlas, "src/"));
     let heard = |who: &'static str| {
         let desk = &t.desk;
-        async move { texts(&desk.ctx.cores.engine.inbox(who, Duration::ZERO).await.unwrap()) }
+        async move { stored_for(desk, who) }
     };
     until("atlas is messaged", 20, || async { heard(DESK_ATLAS).await.iter().any(|m| m.contains("Is the login branch yours?")) }).await;
     until("atlas is handed work and claimed in", 20, || async { has_handoff(&t.desk, 3) && has_handoff(&t.desk, 4) && desk_claims(&t, &t.atlas) == 1 }).await;
@@ -269,7 +269,7 @@ async fn a_session_a_network_isnt_shown_refuses_in_the_words_of_one_that_isnt_th
     // The same into atlas, as an agent, is stored: the words aren't the
     // refusal of everything.
     guest_sends(&t, xenonet_model::ops::Kind::Message, guest_message(&t, 90, &t.desk.agt(DESK_ATLAS), "Is it there?"));
-    until("atlas is messaged", 20, || async { texts(&t.desk.ctx.cores.engine.inbox(DESK_ATLAS, Duration::ZERO).await.unwrap()).iter().any(|m| m == "Is it there?") }).await;
+    until("atlas is messaged", 20, || async { stored_for(&t.desk, DESK_ATLAS).iter().any(|m| m == "Is it there?") }).await;
     // And into the actor, from tower in N1, which is shown everything.
     const TOWER_SESSION: &str = "claude:ffffffff-0001";
     let mut from_tower = guest_message(&t, 91, &t.desk.agt(&wren), "Is the mix done?");
@@ -3863,6 +3863,41 @@ async fn a_handoff_from_a_partly_shared_network_is_served_only_to_confined_sessi
     assert_eq!(open().await, Vec::<String>::new(), "an unconfined one is not");
     let (s, v) = t.desk.agent_fails(DESK_ATLAS, "handoff", json!({ "accept": hof })).await;
     assert!(s >= 400 && v.to_string().contains("no handoff is"), "{s} {v}");
+    drop(t);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// What a partly shared network sends a session is stored and held back from
+/// every read the session's own process makes (its inbox, its Stop hook, a
+/// channel, its terminal): that process may read the whole disk. A network
+/// shown everything is read as always. (A turn XenoNet runs in the session's
+/// sandbox is what delivers a guest's message: see
+/// a_message_from_the_guest_wakes_an_ended_atlas_session_and_never_a_ledger_one.)
+#[tokio::test(flavor = "multi_thread", worker_threads = 6)]
+async fn a_partly_shared_networks_message_is_withheld_from_the_sessions_own_reads() {
+    use xenonet_model::ops::Kind;
+    let root = std::env::temp_dir().join(format!("xenonet-guest-withheld-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let t = two_networks(&root).await;
+    until("desk knows contractor-vm's session", 20, || async { t.desk.peers(DESK_ATLAS).await.contains(&t.contractor.agt(VM_ATLAS)) }).await;
+    guest_sends(&t, Kind::Message, guest_message(&t, 130, &t.desk.agt(DESK_ATLAS), "From the guest."));
+    until("the guest's message is stored", 20, || async { stored_for(&t.desk, DESK_ATLAS).iter().any(|m| m == "From the guest.") }).await;
+    // The positive control: N1, shown everything, is read.
+    const TOWER_SESSION: &str = "claude:ffffffff-0001";
+    let mut from_tower = guest_message(&t, 131, &t.desk.agt(DESK_ATLAS), "From the tower.");
+    from_tower["sender"] = json!(TOWER_SESSION);
+    from_tower["agent"] = json!(t.tower.agt(TOWER_SESSION));
+    {
+        use xenonet_model::ops::{Outgoing, To};
+        t.tower.svc.net().send(Outgoing { network: None, authority: None, to: To::Host("desk".into()), kind: Kind::Message, body: from_tower }).unwrap();
+    }
+    until("the tower's message is stored", 20, || async { stored_for(&t.desk, DESK_ATLAS).iter().any(|m| m == "From the tower.") }).await;
+    let read = texts(&t.desk.ctx.cores.engine.inbox(DESK_ATLAS, Duration::ZERO).await.unwrap());
+    assert_eq!(read.len(), 1, "{read:?}");
+    assert!(read[0].contains("From the tower."), "{read:?}");
+    assert!(stored_for(&t.desk, DESK_ATLAS).iter().any(|m| m == "From the guest."), "still stored, unread");
     drop(t);
     let _ = std::fs::remove_dir_all(root);
 }

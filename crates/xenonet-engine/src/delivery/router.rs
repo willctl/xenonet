@@ -502,9 +502,16 @@ impl Router {
             me.emit(h, key);
             Ok(true)
         };
+        // What a network not shown everything sent goes into no session's
+        // own process, which may read the whole disk: not its Stop hook, a
+        // channel, a server, its terminal or a read of its inbox. It is
+        // delivered only as a turn XenoNet runs itself, in the sandbox the
+        // session was started in (a resume or a copy below), and otherwise
+        // stays stored, withheld from every read.
+        let guest = truthy(m.get("guest"));
         // 0. Its Stop hook, listening after a turn: the hook hands the
         // message over itself, and checks the wake then.
-        if h.listening(&agent) {
+        if !guest && h.listening(&agent) {
             self.set_state(h, key, "live", Some("listen"), None);
             return Ok(true);
         }
@@ -517,7 +524,7 @@ impl Router {
                 // First, a session XenoNet holds open over ACP, between its
                 // turns: the message is its next turn, with your consent
                 // for that session.
-                if h.acp_holds(&agent) {
+                if !guest && h.acp_holds(&agent) {
                     if let Decision::Refuse(why) = Self::may_wake_for(h, &from, &agent, granted) {
                         tried.push(format!("acp: {why}"));
                     } else {
@@ -531,7 +538,7 @@ impl Router {
                     }
                 }
                 // 1. A Claude Code channel, only to wake an idle session.
-                if ways.is_some_and(|w| w.channel) && idle && h.channel_live(&agent) {
+                if !guest && ways.is_some_and(|w| w.channel) && idle && h.channel_live(&agent) {
                     let item = json!({ "id": message, "from": from_name, "text": text });
                     if h.channel_push(&agent, item) {
                         return success(self, h, "channel", None, None);
@@ -541,7 +548,7 @@ impl Router {
                 // 2. OpenCode's own server, with your consent for that session.
                 // The way is called by the app's id.
                 let served = super::apps::apps().into_iter().find(|(a, w)| w.server && a.id == app).map(|(a, _)| a.id.as_str());
-                if let Some(served) = served {
+                if let (Some(served), false) = (served, guest) {
                     if let Decision::Refuse(why) = Self::may_wake_for(h, &from, &agent, granted) {
                         tried.push(format!("{served}: {why}"));
                     } else {
@@ -557,7 +564,7 @@ impl Router {
                 // 3. Typing into its tmux pane: consent, a sender XenoNet
                 // verified with a token or you, and an idle session that isn't
                 // waiting on its user.
-                if idle && !ended && !view.as_ref().is_some_and(|v| truthy(v.get("needsYou"))) {
+                if !guest && idle && !ended && !view.as_ref().is_some_and(|v| truthy(v.get("needsYou"))) {
                     // Only you, or an actor this machine checked by its token.
                     let sender = is_you(&from) || actor_of(&from).is_some();
                     let pid = h.contact_pid(&agent).filter(|p| *p != 0.0 && !p.is_nan());
