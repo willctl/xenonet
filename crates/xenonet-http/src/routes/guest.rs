@@ -131,8 +131,10 @@ pub fn reply_for(ctx: &Ctx, req: &Req, mut reply: Reply) -> Reply {
                 reply.headers[i].1 = data.len().to_string();
             }
             reply.body = ReplyBody::Full(data.into());
-        } else if !b.is_empty() && !reply.header("content-type").is_some_and(|c| c.starts_with("text/html")) {
-            // Not JSON, so not scrubbed: only XenoNet's own pages go.
+        } else if !b.is_empty() && !req.path.starts_with("/api/svc/") && !reply.header("content-type").is_some_and(|c| c.starts_with("text/html")) {
+            // Not JSON, so not scrubbed: only XenoNet's own pages go, and a
+            // published service's answer (`/api/svc/`), which is that service's
+            // own and not XenoNet's state.
             reply.body = ReplyBody::Full(Vec::new().into());
             if let Some(i) = reply.headers.iter().position(|(k, _)| k.eq_ignore_ascii_case("content-length")) {
                 reply.headers[i].1 = "0".into();
