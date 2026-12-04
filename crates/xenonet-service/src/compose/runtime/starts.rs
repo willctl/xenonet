@@ -1221,6 +1221,12 @@ pub fn after_resume(w: &Runtime, runner: &Arc<Runner>, app: &str, key: &str, pid
             if !named {
                 if let (Some(child), Some(parent)) = (starts::session_of(&app, &new), parent.as_deref()) {
                     named = true;
+                    // The copy of a marked session is marked in the store
+                    // before anything else, or its run is stopped.
+                    if let Err(why) = crate::compose::runtime::taint::inherit(&world, &child, parent) {
+                        world.log("warn", "fork", &format!("{child}'s mark couldn't be kept, so its run is stopped: {why}"));
+                        runner.stop(&key);
+                    }
                     note_fork(&world, &child, parent);
                     // A copy of a sandboxed session is sandboxed in its own right.
                     if let Some(Err(why)) = sandboxed.as_ref().map(|rec| sandbox::fork_named(&world, &child, rec)) {

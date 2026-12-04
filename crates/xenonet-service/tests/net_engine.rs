@@ -4257,3 +4257,42 @@ async fn a_guests_handoff_is_listed_in_fixed_words_and_accepting_it_marks() {
     drop(t);
     let _ = std::fs::remove_dir_all(root);
 }
+
+/// A marked session is never copied, and a copy made of one anyway (by a
+/// path that forgot) is marked in the store before it runs, so a restart
+/// that forgets whose copy it is leaves it held.
+#[tokio::test(flavor = "multi_thread", worker_threads = 6)]
+async fn a_marked_session_is_never_forked_and_a_copy_of_one_is_marked_in_the_store() {
+    use xenonet_model::ops::Kind;
+    use xenonet_service::compose::runtime::{delivery, starts, taint};
+    let root = std::env::temp_dir().join(format!("xenonet-guest-taint-fork-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let t = two_networks_full(&root, true, false, false, false, true).await;
+    until("desk knows contractor-vm's session", 20, || async { t.desk.peers(DESK_ATLAS).await.contains(&t.contractor.agt(VM_ATLAS)) }).await;
+    let w = &t.desk.world;
+    // The positive control: an unmarked session is not refused for a mark.
+    let r = delivery::resume_turn(w, DESK_LEDGER, None, "hello", true);
+    assert!(!r.as_ref().err().is_some_and(|e| e.contains("never copied")), "{r:?}");
+    guest_sends(&t, Kind::Message, guest_message(&t, 300, &t.desk.agt(DESK_ATLAS), "From the guest."));
+    until("the guest's message is stored", 20, || async { stored_for(&t.desk, DESK_ATLAS).iter().any(|m| m == "From the guest.") }).await;
+    let r = delivery::resume_turn(w, DESK_ATLAS, None, "hello", true);
+    assert!(r.as_ref().err().is_some_and(|e| e.contains("never copied")), "no copy of a marked session: {r:?}");
+    // A copy made anyway inherits the mark, in the store.
+    let copy = "claude:eeeeeeee-0099";
+    taint::inherit(w, copy, DESK_ATLAS).unwrap();
+    starts::note_fork(w, copy, DESK_ATLAS);
+    starts::forget_forks(w);
+    assert!(t.desk.world.store.0.db().setting(&format!("taint:{copy}")).unwrap().is_object(), "kept in the store");
+    let (s, v) = t.desk.call("POST", "/api/start", json!({ "prompt": "x", "folder": root.join("desk/home/atlas").to_string_lossy() }), &[("x-xenonet-agent", copy)]).await;
+    assert_eq!((s, v["code"].as_str()), (403, Some("marked")), "{v}");
+    // The person is always reachable by a marked session, and is never marked.
+    assert!(!taint::markable("actor:you") && !taint::markable("you"), "the person is never marked");
+    assert!(taint::refusal(w, DESK_ATLAS, "actor:you").is_none() && taint::refusal(w, DESK_ATLAS, "you").is_none());
+    // A copy of an unmarked session is not marked.
+    taint::inherit(w, "claude:eeeeeeee-0098", DESK_LEDGER).unwrap();
+    assert!(t.desk.world.store.0.db().setting("taint:claude:eeeeeeee-0098").unwrap().is_null());
+    drop(t);
+    let _ = std::fs::remove_dir_all(root);
+}
