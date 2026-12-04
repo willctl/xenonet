@@ -66,6 +66,14 @@ impl DeliveryRoutes {
             let listening: Vec<Value> = self.engine.listening().unwrap_or_default().into_iter().map(|(agent, until)| json!({ "agent": agent, "until": until })).collect();
             let audit = to_number(req.param("audit").map(|s| Value::String(s.to_string())).as_ref());
             let audit = if audit.is_nan() || audit == 0.0 { 50.0 } else { audit };
+            let mut recent = self.router.list(50).unwrap_or_else(|_| json!([]));
+            let mut audit = self.policy.read_audit(audit)?;
+            // A session reads none of what was delivered to or from a marked one.
+            if crate::routes::rules::agent_caller(req) {
+                let marked = |id: &str| self.engine.marked(id);
+                crate::routes::rules::without_marked(&mut recent, &["agent", "from"], marked);
+                crate::routes::rules::without_marked(&mut audit, &["to", "from", "agent"], marked);
+            }
             return Ok(Reply::json(
                 200,
                 json!({
@@ -74,8 +82,8 @@ impl DeliveryRoutes {
                     "consent": self.policy.consent()?,
                     "usage": usage,
                     "listening": listening,
-                    "recent": self.router.list(50).unwrap_or_else(|_| json!([])),
-                    "audit": self.policy.read_audit(audit)?,
+                    "recent": recent,
+                    "audit": audit,
                 }),
             ));
         }

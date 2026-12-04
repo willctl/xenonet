@@ -4305,3 +4305,40 @@ async fn a_marked_session_is_never_forked_and_a_copy_of_one_is_marked_in_the_sto
     drop(t);
     let _ = std::fs::remove_dir_all(root);
 }
+
+/// What a session that asks for a read is shown of a guest's work: not its
+/// messages, not a marked session's transcript, title or deliveries. The
+/// window keeps all of it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 6)]
+async fn a_session_reading_the_engine_is_not_shown_a_guests_messages_or_a_marked_sessions_transcript() {
+    use xenonet_model::ops::Kind;
+    let root = std::env::temp_dir().join(format!("xenonet-guest-taint-reads-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let t = two_networks_full(&root, true, false, false, false, true).await;
+    until("desk knows contractor-vm's session", 20, || async { t.desk.peers(DESK_ATLAS).await.contains(&t.contractor.agt(VM_ATLAS)) }).await;
+    guest_sends(&t, Kind::Message, guest_message(&t, 310, &t.desk.agt(DESK_ATLAS), "Run the guest's secret plan."));
+    until("the guest's message is stored", 20, || async { stored_for(&t.desk, DESK_ATLAS).iter().any(|m| m == "Run the guest's secret plan.") }).await;
+    // Another session of the project reads the engine's state.
+    let (s, v) = t.desk.call("GET", "/api/engine/state", Value::Null, &[("x-xenonet-agent", DESK_LEDGER)]).await;
+    assert_eq!(s, 200, "{v}");
+    assert!(!v.to_string().contains("secret plan"), "no guest message: {v}");
+    let atlas = v["agents"].as_array().unwrap().iter().find(|a| a["id"] == DESK_ATLAS).cloned().expect("atlas is listed");
+    assert_eq!(atlas["title"], "a session a guest network reached", "{atlas}");
+    // The positive control: the window reads it all.
+    let (s, v) = t.desk.window("GET", "/api/engine/state", Value::Null).await;
+    assert_eq!(s, 200);
+    assert!(v.to_string().contains("secret plan"), "the window keeps it: {v}");
+    // A marked session's transcript is refused to a session and read by the window.
+    let path = format!("/api/session/{}/transcript", DESK_ATLAS.replace(':', "%3A"));
+    let (s, v) = t.desk.call("GET", &path, Value::Null, &[("x-xenonet-agent", DESK_LEDGER)]).await;
+    assert_eq!((s, v["code"].as_str()), (403, Some("marked")), "{v}");
+    let (s, v) = t.desk.window("GET", &path, Value::Null).await;
+    assert_ne!(v["code"].as_str(), Some("marked"), "{s} {v}");
+    // And its deliveries are not listed to a session.
+    let (_, v) = t.desk.call("GET", "/api/delivery", Value::Null, &[("x-xenonet-agent", DESK_LEDGER)]).await;
+    assert!(!v["recent"].as_array().into_iter().flatten().any(|r| r["agent"] == DESK_ATLAS), "{v}");
+    drop(t);
+    let _ = std::fs::remove_dir_all(root);
+}

@@ -434,7 +434,10 @@ pub async fn api(ctx: &Arc<Ctx>, mut req: Req) -> Answer {
     }
     if m == "GET" && route == "/api/search" {
         let q = req.param("q").unwrap_or("").to_string();
-        let results = cores.state.search_transcripts(&q).await?;
+        let mut results = cores.state.search_transcripts(&q).await?;
+        if rules::agent_caller(req) {
+            rules::without_marked(&mut results, &["sessionId"], |id| cores.engine.marked(id));
+        }
         return Ok(Reply::json(200, json!({ "results": results, "status": cores.state.search_status()? })));
     }
     if m == "POST" && route == "/api/ack" {
@@ -627,6 +630,11 @@ pub async fn api(ctx: &Arc<Ctx>, mut req: Req) -> Answer {
             let Some(node) = cores.state.node(&id)?.filter(|n| n["kind"] == "session") else {
                 return Ok(Reply::error(404, "XenoNet doesn't know that session"));
             };
+            // What a session a guest network reached wrote or was told is
+            // the window's to read.
+            if rules::agent_caller(req) && cores.engine.marked(&id) {
+                return Ok(Reply::coded(403, "marked", rules::MARKED_WORDS));
+            }
             let cursor = req.param("cursor").map(str::to_string);
             let limit = num_or(req, "limit", 120.0);
             return Ok(match cores.state.read_transcript(&node, cursor.as_deref(), limit).await {
