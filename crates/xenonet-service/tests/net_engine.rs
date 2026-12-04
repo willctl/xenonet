@@ -4691,3 +4691,141 @@ async fn a_marked_session_with_no_sandbox_is_not_resumed_bare() {
     drop(t);
     let _ = std::fs::remove_dir_all(root);
 }
+
+/// An actor reaches a marked session over A2A and over the actor gateway's MCP tools: what the
+/// session says back, and anything else a guest wrote, is not in what either door answers.
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn a_marked_sessions_words_do_not_reach_an_actor_over_a2a_or_the_gateway() {
+    use xenonet_model::ops::Kind;
+    use xenonet_service::a2a::{A2a, A2aCores, A2aParts, Limits};
+    use xenonet_service::gateway::actor_gateway::{ActorGateway, GatewayCores, GatewayHooks, GatewayRequest};
+    use xenonet_service::http::ReplyBody;
+    const S: &str = "SNTL7Q";
+    let root = std::env::temp_dir().join(format!("xenonet-guest-doors-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let t = two_networks_tweaked(&root, true, false, false, false, true, &|v| {
+        v[0].title = "SNTL7Q title";
+        v[0].live = json!({ "lastMessage": "SNTL7Q last", "question": "SNTL7Q question" });
+    })
+    .await;
+    until("desk knows contractor-vm's session", 20, || async { t.desk.peers(DESK_ATLAS).await.contains(&t.contractor.agt(VM_ATLAS)) }).await;
+    guest_sends(&t, Kind::Message, guest_message(&t, 330, &t.desk.agt(DESK_ATLAS), "SNTL7Q message"));
+    until("atlas is marked", 20, || async { stored_for(&t.desk, DESK_ATLAS).iter().any(|m| m.contains(S)) }).await;
+    // The doors, on the desk's own cores, as Host::open builds them.
+    let [port] = ports::free_ports();
+    let c = &t.desk.ctx.cores;
+    let g = ActorGateway::new(
+        GatewayCores {
+            engine: c.engine.clone(),
+            registration: c.registration.clone().unwrap(),
+            actors: c.actors.clone().unwrap(),
+            reports: c.reports.clone(),
+            runs: c.runs.clone(),
+        },
+        GatewayHooks::default(),
+        port,
+        None,
+        "0.0.0-test",
+    );
+    let a2a = A2a::new(A2aParts {
+        cores: A2aCores { engine: c.engine.clone(), actors: c.actors.clone().unwrap() },
+        db: xenonet_service::serve::store_of(&t.desk.ctx.cores),
+        version: "0.0.0-test".into(),
+        home: root.join("desk/home").to_string_lossy().into_owned(),
+        name: Arc::new(|| Some("home".into())),
+        now: Arc::new(now_ms),
+        limits: Limits { block: Duration::from_secs(3), ..Limits::default() },
+    })
+    .unwrap();
+    g.set_a2a(a2a.clone());
+    g.start().await.unwrap();
+    a2a.set_enabled(true).unwrap();
+    let reg = c.registration.clone().unwrap();
+    reg.register(&json!({ "name": "Wren", "capabilities": ["message-agents"] }), &json!({ "ok": true, "checked": false })).unwrap();
+    let request = reg.requests().unwrap()["requests"][0]["id"].as_str().unwrap().to_string();
+    reg.decide(&request, &json!("allow")).unwrap();
+    let token = reg.gateway("wren", None).unwrap()["token"].as_str().unwrap().to_string();
+    c.policy.grant("actor:wren", "machine:desk", 3600e3, true).unwrap();
+    let bearer = format!("Bearer {token}");
+    let host = format!("127.0.0.1:{port}");
+    let rpc = |body: Value| {
+        let (bearer, host) = (bearer.clone(), host.clone());
+        tokio::task::spawn_blocking(move || http_post(port, &host, &bearer, &body.to_string()))
+    };
+    // A2A: the actor sends to the marked session, which answers with the sentinel.
+    let send = json!({ "jsonrpc": "2.0", "id": 1, "method": "SendMessage", "params": {
+        "message": { "role": "ROLE_USER", "parts": [{ "text": "Is the refund done?" }], "messageId": "wren-1", "metadata": { "target": t.desk.agt(DESK_ATLAS) } },
+        "configuration": { "returnImmediately": true } } });
+    let (s, v) = rpc(send).await.unwrap();
+    assert_eq!(s, 200, "{v}");
+    let task = v["result"]["task"]["id"].clone();
+    let asked = t.desk.ctx.cores.engine.inbox(DESK_ATLAS, Duration::ZERO).await.unwrap();
+    let m = asked.as_array().and_then(|l| l.iter().find(|m| m["text"] == "Is the refund done?")).cloned().expect("the marked session is sent the actor's message");
+    // A marked session cannot answer an actor at all.
+    let (status, refused) = t.desk.agent_fails(DESK_ATLAS, "send", json!({ "replyTo": m["id"], "text": "SNTL7Q reply" })).await;
+    assert_eq!(status, 400, "{refused}");
+    // The control: an unmarked session's reply to the same actor does come through A2A.
+    let ctl = json!({ "jsonrpc": "2.0", "id": 9, "method": "SendMessage", "params": {
+        "message": { "role": "ROLE_USER", "parts": [{ "text": "And the ledger?" }], "messageId": "wren-2", "metadata": { "target": t.desk.agt(DESK_LEDGER) } },
+        "configuration": { "returnImmediately": true } } });
+    let (_, cv) = rpc(ctl).await.unwrap();
+    let ctask = cv["result"]["task"]["id"].clone();
+    let asked = t.desk.ctx.cores.engine.inbox(DESK_LEDGER, Duration::ZERO).await.unwrap();
+    let m = asked.as_array().and_then(|l| l.iter().find(|m| m["text"] == "And the ledger?")).cloned().expect("the unmarked session is sent it");
+    t.desk.agent(DESK_LEDGER, "send", json!({ "replyTo": m["id"], "text": "SNTL7Q reply" })).await;
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    let (_, got) = rpc(json!({ "jsonrpc": "2.0", "id": 10, "method": "GetTask", "params": { "id": ctask } })).await.unwrap();
+    assert!(got.to_string().contains(S), "the control: an unmarked session's reply reaches the actor over A2A: {got}");
+    let mut seen = vec![v.to_string()];
+    for body in [
+        json!({ "jsonrpc": "2.0", "id": 2, "method": "GetTask", "params": { "id": task } }),
+        json!({ "jsonrpc": "2.0", "id": 3, "method": "ListTasks", "params": {} }),
+        json!({ "jsonrpc": "2.0", "id": 4, "method": "GetExtendedAgentCard", "params": {} }),
+    ] {
+        let mut answer = rpc(body).await.unwrap().1;
+        // The control's own task is the unmarked session's; the rest are the marked one's.
+        if let Some(l) = answer["result"]["tasks"].as_array_mut() {
+            l.retain(|x| x["id"] != ctask);
+        }
+        seen.push(answer.to_string());
+    }
+    for a in &seen {
+        assert!(!a.contains(S), "A2A answers the actor a guest's or a marked session's words: {a}");
+    }
+    // The gateway's MCP tools: every tool it lists, called with the marked session's id and the
+    // others, and what each one answers.
+    let call = |body: Value| {
+        let (g, bearer, host) = (g.clone(), bearer.clone(), host.clone());
+        async move {
+            let headers = [("host", host), ("content-type", "application/json".into()), ("accept", "application/json, text/event-stream".into()), ("authorization", bearer)];
+            let req = GatewayRequest {
+                method: "POST".into(),
+                target: "/mcp".into(),
+                headers: headers.iter().map(|(k, v)| (k.to_string(), v.clone())).collect(),
+                body: body.to_string().into_bytes(),
+            };
+            let r = g.serve(req, false).await;
+            match r.body {
+                ReplyBody::Full(b) => String::from_utf8_lossy(&b).into_owned(),
+                ReplyBody::Stream(_) => String::new(),
+            }
+        }
+    };
+    let list = call(json!({ "jsonrpc": "2.0", "id": 5, "method": "tools/list", "params": {} })).await;
+    let list: Value = serde_json::from_str(&list).unwrap_or(Value::Null);
+    let names: Vec<String> = list["result"]["tools"].as_array().into_iter().flatten().filter_map(|t| t["name"].as_str().map(str::to_string)).collect();
+    assert!(!names.is_empty(), "the gateway lists its tools: {list}");
+    let marked = t.desk.agt(DESK_ATLAS);
+    for name in &names {
+        for id in [marked.as_str(), DESK_ATLAS, "actor:wren", "x"] {
+            let args = json!({ "agent": id, "session": id, "sessionId": id, "id": id, "to": id, "target": id, "node": id, "nodeId": id, "q": S, "query": S, "text": "hello", "limit": 50, "since": 0 });
+            let a = call(json!({ "jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": { "name": name, "arguments": args } })).await;
+            assert!(!a.contains(S), "the gateway's {name} answers the actor a guest's words (as {id}): {a}");
+        }
+    }
+    g.stop();
+    drop(t);
+    let _ = std::fs::remove_dir_all(root);
+}

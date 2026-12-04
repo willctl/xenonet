@@ -1390,6 +1390,11 @@ impl Engine {
             .zip(ways)
             .map(|(r, w)| {
                 let mut b = brief_of(r);
+                // A marked session's title and branch are what a guest's content led it to write.
+                if c.policy.is_some_and(|p| p.marked(&text(get(r, "id")))) {
+                    put(&mut b, "title", string("a session a guest network reached"));
+                    put(&mut b, "branch", Value::Null);
+                }
                 put(&mut b, "delivery", string(w));
                 b
             })
