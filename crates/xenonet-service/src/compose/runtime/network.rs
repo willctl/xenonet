@@ -1894,6 +1894,19 @@ fn scope_of(view: &Value) -> Value {
     }
 }
 
+/// Whether the handoff `row` may be served to the session `id`: one made
+/// here, always; one from another host when the network it came in is shown
+/// everything, or when the session is confined. A handoff carries a guest's
+/// text, which an unconfined session that can read the whole disk must not
+/// be handed. A row whose network isn't known is held to the narrower rule.
+fn served_to(w: &Runtime, row: &Row, id: &str) -> bool {
+    if row.text("host").is_none() {
+        return true;
+    }
+    let everything = row.text("to_scope").zip(crate::compose::runtime::ground::governance(w)).is_some_and(|(n, g)| g.sharing(n) == xenonet_net::share::Sharing::All);
+    everything || crate::compose::runtime::sandbox::is_confined(w, id)
+}
+
 /// The handoffs open to a session: to it, or to its repo (here, or across
 /// clones of the same remote), never its own.
 pub(crate) fn offers(w: &Runtime, me: &Value) -> Result<Vec<Value>> {
@@ -1924,7 +1937,7 @@ pub(crate) fn offers(w: &Runtime, me: &Value) -> Result<Vec<Value>> {
                 here && (by_key || by_scope)
             }
         };
-        if for_me {
+        if for_me && served_to(w, r, &id) {
             out.push(shown(r, me_host.as_deref()));
         }
     }
@@ -2253,6 +2266,11 @@ fn accept(w: &Runtime, me: &str, id: &str, envelope: &Value) -> Result<Value> {
     let Some(r) = store(w, |s| s.handoff(id))? else {
         return Err(Fail::Bad(format!("no handoff is {id}; the handoff tool with nothing else lists the ones open to you")));
     };
+    // One a guest network offered that this session may not be handed is,
+    // to it, one that isn't there.
+    if !served_to(w, &r, me) {
+        return Err(Fail::Bad(format!("no handoff is {id}; the handoff tool with nothing else lists the ones open to you")));
+    }
     let me_net = net(w).me();
     match r.text("state") {
         Some("taken") => return Err(fail(format!("{id} was taken by {}", r.text("taken_by").unwrap_or("another session")))),
@@ -2370,7 +2388,9 @@ fn handoff_in(w: &Runtime, from: &str, b: &Value) -> Result<()> {
                 ("maker", json!(maker)),
                 ("to_agent", json!(to_agent)),
                 ("to_repo", json!(s(&to, "projectKey").map(|k| clip(&k, 300)))),
-                ("to_scope", Value::Null),
+                // A row another host made keeps no scope of its own: the column
+                // holds the network the offer came in (`served_to`).
+                ("to_scope", json!(xenonet_net::ground::current())),
                 ("to_host", json!(s(&to, "host").filter(|h| xenonet_model::ids::is_host_id(h)))),
                 ("goal", json!(text(&goal))),
                 ("done", json!(text(&done))),

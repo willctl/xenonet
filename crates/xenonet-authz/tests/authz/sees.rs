@@ -251,8 +251,10 @@ fn a_partly_shared_network_reaches_only_a_confined_session() {
     }
     assert!(wake(&w, "s-atlas").is_allow());
     refused_as_unseen(&wake(&w, "s-open"));
-    // A handoff that reaches a session is held to it too; one that reaches
-    // only the project names no session.
+    // A handoff that reaches a session is held to it too. One that reaches
+    // only the project names no session, so decide lets it be stored; the
+    // service then serves it only to the project's confined sessions
+    // (net_engine: a_handoff_from_a_partly_shared_network_is_served_only_to_confined_sessions).
     let handoff = |reaching: &[Reaching]| from_m2(&w, "agent", Resource::Machine(machine("m1")), Act::Handoff, reaching);
     assert!(handoff(&[Reaching::Project(atlas()), Reaching::Session(session("s-atlas"))]).is_allow());
     refused_as_unseen(&handoff(&[Reaching::Project(atlas()), Reaching::Session(session("s-open"))]));
