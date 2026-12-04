@@ -635,6 +635,8 @@ impl Engine {
                 if policy.marked(&text(get(v, "id"))) {
                     put(v, "title", string("a session a guest network reached"));
                     put(v, "focus", Value::Null);
+                    put(v, "branch", Value::Null);
+                    put(v, "edits", Value::Array(Vec::new()));
                     let claims: Vec<Value> = items(get(v, "claims"))
                         .iter()
                         .map(|cl| {

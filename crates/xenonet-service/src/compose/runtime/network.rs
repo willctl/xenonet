@@ -720,7 +720,11 @@ fn agents_now(w: &Runtime, titles_only: bool) -> Result<BTreeMap<String, Value>>
         let key = project_key(w, a.get("cwd"));
         // What it's changing, inside its project, so another machine's
         // agent about to edit the same file in its checkout is warned.
+        // A marked session's branch and edits are not sent on: what a guest
+        // led it to do on a branch is the guest's.
+        let marked = matches!(crate::compose::runtime::taint::state(w, &id), crate::compose::runtime::taint::Taint::Marked(_));
         let edits: Vec<Value> = match (&key, &w.setup.db) {
+            _ if marked => Vec::new(),
             (Some(k), Some(db)) => items(&a, "editing")
                 .iter()
                 .filter(|e| n(e, "at").is_some_and(|at| now - at < EDIT_HOLD_MS))
@@ -750,7 +754,7 @@ fn agents_now(w: &Runtime, titles_only: bool) -> Result<BTreeMap<String, Value>>
                 "doing": opt(s(&a, "focus"), 280),
                 "projectKey": opt(key, 300),
                 "edits": edits,
-                "branch": opt(s(&a, "branch"), 200),
+                "branch": if marked { Value::Null } else { opt(s(&a, "branch"), 200) },
                 "cwd": opt(s(&a, "cwd").map(|p| tilde(w, &p)), 500),
                 // To the half minute, so an agent at work isn't a change
                 // every tick.
@@ -2432,7 +2436,9 @@ fn accept(w: &Runtime, me: &str, id: &str, envelope: &Value) -> Result<Value> {
                 } else {
                     format!("{h} made it and decides who takes it; the first to accept gets it. You'll get a message with its answer.")
                 },
-                "handoff": shown(&r, Some(m.host.as_str())),
+                // The session's own process reads this: a guest's offer is
+                // in words of XenoNet's own, as it is listed.
+                "handoff": if row_guest(w, &r) { shown_guest(&r) } else { shown(&r, Some(m.host.as_str())) },
             }))
         }
     }

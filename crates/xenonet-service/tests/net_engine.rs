@@ -4232,6 +4232,7 @@ async fn what_a_marked_session_sends_marks_its_recipient_and_goes_round_no_rule(
     let seen = t.desk.agent(DESK_LEDGER, "peers", json!({ "scope": "machine" })).await;
     let atlas = seen.as_array().unwrap().iter().find(|a| a["id"] == DESK_ATLAS).cloned().expect("ledger sees atlas");
     assert_eq!(atlas["title"], "a session a guest network reached", "{atlas}");
+    assert!(atlas["branch"].is_null() && atlas["edits"].as_array().is_none_or(Vec::is_empty), "its branch and edits stay out of what others see: {atlas}");
     drop(t);
     let _ = std::fs::remove_dir_all(root);
 }
@@ -4254,6 +4255,11 @@ async fn a_guests_handoff_is_listed_in_fixed_words_and_accepting_it_marks() {
     assert_eq!(open.len(), 1, "{listed}");
     assert!(!open[0].to_string().contains("goal 1"), "what its maker wrote isn't listed: {}", open[0]);
     assert!(t.desk.world.store.0.db().setting(&format!("taint:{DESK_ATLAS}")).unwrap().is_object(), "being shown it marks the reader");
+    // The accept's answer, which goes into the session's own process, is in the same words.
+    let id = open[0]["id"].as_str().unwrap().to_string();
+    let accepted = t.desk.agent(DESK_ATLAS, "handoff", json!({ "accept": id })).await;
+    assert!(!accepted.to_string().contains("goal 1"), "a guest's text isn't in the accept's answer: {accepted}");
+    assert!(accepted["handoff"].is_object(), "the control: the answer names the offer: {accepted}");
     drop(t);
     let _ = std::fs::remove_dir_all(root);
 }
