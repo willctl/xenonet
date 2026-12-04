@@ -78,6 +78,15 @@ pub type Builder = Box<dyn FnOnce(&mut Config, &WireEnv) -> Cores + Send>;
 
 /// `xenonet serve` with the cores `build` makes (the binary's drivers).
 pub fn run_with(args: &[String], built: &str, build: Builder) -> i32 {
+    run_prepared(args, built, build, None)
+}
+
+/// A step that sets the config up before anything is built from it, or
+/// refuses the start (the throwaway binary's gate).
+pub type Prepare = Box<dyn FnOnce(&mut Config) -> Result<(), String> + Send>;
+
+/// `run_with`, with `prepare` run on the config first.
+pub fn run_prepared(args: &[String], built: &str, build: Builder, prepare: Option<Prepare>) -> i32 {
     let rt = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
         Ok(rt) => rt,
         Err(e) => {
@@ -89,6 +98,12 @@ pub fn run_with(args: &[String], built: &str, build: Builder) -> i32 {
     let built = built.to_string();
     let code = rt.block_on(async move {
         let mut config = Config::from_env(&args);
+        if let Some(prepare) = prepare {
+            if let Err(why) = prepare(&mut config) {
+                eprintln!("[xenonet] {why}");
+                return 1;
+            }
+        }
         let env = WireEnv::new(&config.version(&built));
         // The drivers run on the runtime: some start tasks of their own.
         let cores = build(&mut config, &env);
@@ -107,7 +122,19 @@ pub async fn main(args: Vec<String>, built: String) -> i32 {
     serve_with(&mut config, cores, &built, WireEnv::default()).await
 }
 
+/// Why a service that isn't the throwaway mode must not start on
+/// `state_dir`: the folder is a test run's (it holds `throwaway.json`). It
+/// reads that file alone, never the chains held in the store, which any
+/// member of a network can push.
+pub fn refuses_normal_start(state_dir: &str, throwaway: bool) -> Option<String> {
+    (!throwaway && Path::new(state_dir).join("throwaway.json").exists()).then(|| "this folder is a test run's: it starts with xenonet-throwaway, not here".to_string())
+}
+
 pub async fn serve_with(config: &mut Config, mut cores: Cores, built: &str, env: WireEnv) -> i32 {
+    if let Some(why) = refuses_normal_start(&config.state_dir, config.throwaway) {
+        eprintln!("[xenonet] {why}");
+        return 1;
+    }
     wire_root(&mut cores);
     let mut parts = Parts::default();
     let emitter = env.emitter.clone();
@@ -570,4 +597,22 @@ pub fn store_of(cores: &Cores) -> Option<Arc<xenonet_store::Db>> {
 /// (`compose::net`), or None when the engine is pending.
 pub fn kept_network(cores: &Cores) -> Option<Arc<dyn xenonet_net::persist::Persist>> {
     Some(Arc::new(crate::compose::net::StorePersist(store_of(cores)?)))
+}
+
+#[cfg(test)]
+mod throwaway_tests {
+    use super::*;
+
+    #[test]
+    fn a_normal_start_of_a_test_runs_folder_is_refused_and_the_modes_own_is_not() {
+        let d = std::env::temp_dir().join(format!("xenonet-normal-start-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let dir = d.to_string_lossy().into_owned();
+        assert!(refuses_normal_start(&dir, false).is_none());
+        std::fs::write(d.join("throwaway.json"), "{}").unwrap();
+        assert!(refuses_normal_start(&dir, false).is_some());
+        assert!(refuses_normal_start(&dir, true).is_none());
+        let _ = std::fs::remove_dir_all(d);
+    }
 }

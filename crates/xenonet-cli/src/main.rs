@@ -142,7 +142,13 @@ fn log_error(fail: &Fail, argv: &[String]) {
 /// map, the engine and actors, then the app's parts and the console's,
 /// each given the settings it reads.
 fn serve(args: &[String]) -> i32 {
-    xenonet_service::serve::run_with(
+    serve_as(args, None)
+}
+
+/// `serve`, as the throwaway program when `prepare` is given: the gate that
+/// sets the mode up and may refuse the start.
+fn serve_as(args: &[String], prepare: Option<xenonet_service::serve::Prepare>) -> i32 {
+    xenonet_service::serve::run_prepared(
         args,
         VERSION,
         Box::new(|config, env| {
@@ -215,12 +221,28 @@ fn serve(args: &[String]) -> i32 {
             cores.terminals = std::sync::Arc::new(xenonet_service::terminals::Shells::new());
             cores
         }),
+        prepare,
     )
+}
+
+/// The throwaway program (docs/design/test-identity.md): the same service
+/// with the mode on, behind the `throwaway` feature, started by its own
+/// file name and by no flag or variable that `xenonet` reads.
+#[cfg(feature = "throwaway")]
+fn throwaway(args: &[String]) -> i32 {
+    let exe = std::env::current_exe().ok().and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())).unwrap_or_default();
+    eprintln!("[xenonet] {}", xenonet_service::throwaway::MARKER);
+    serve_as(args, Some(Box::new(move |config| xenonet_service::throwaway::prepare(config, &exe))))
 }
 
 fn main() {
     xenonet_platforms::install();
     let argv: Vec<String> = std::env::args().skip(1).collect();
+    #[cfg(feature = "throwaway")]
+    if std::env::current_exe().ok().and_then(|p| p.file_name().map(|n| n == "xenonet-throwaway")).unwrap_or(false) {
+        // This program only serves; there is no other command in it.
+        std::process::exit(throwaway(argv.strip_prefix(&["serve".to_string()]).unwrap_or(&argv)));
+    }
     if argv.first().map(String::as_str) == Some("serve") {
         std::process::exit(serve(&argv[1..]));
     }

@@ -21,6 +21,8 @@ pub mod parts;
 pub mod rpc;
 pub mod serve;
 pub mod terminals;
+#[cfg(feature = "throwaway")]
+pub mod throwaway;
 
 // The HTTP API is xenonet-http's, the cores' traits and what the drivers
 // are given xenonet-api's, fetch and output lines xenonet-os's; the

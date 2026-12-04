@@ -38,8 +38,14 @@ function personal(home = os.homedir()) {
   return [...new Set([home, home.replace(/\\/g, "/"), home.replace(/\\/g, "\\\\")])].filter((h) => h.length > 3);
 }
 
+// What xenonet-service's throwaway module (MARKER) is in a build that has it.
+export const THROWAWAY_MARKER = "xenonet-throwaway-mode-marker";
+
 export function checkBinary(file, { home = os.homedir() } = {}) {
   const bytes = fs.readFileSync(file);
+  // The throwaway mode's marker (docs/design/test-identity.md): the release
+  // binary is not that program, so it must not hold its mode.
+  if (bytes.includes(Buffer.from(THROWAWAY_MARKER))) throw new Error(`${path.basename(file)} holds the throwaway mode (built with the throwaway feature): a release is built without it`);
   const hit = personal(home).find((h) => bytes.includes(Buffer.from(h)));
   if (hit) throw new Error(`${path.basename(file)} contains your home folder's path; build it with scripts/rust-release.mjs, which remaps it`);
 }
