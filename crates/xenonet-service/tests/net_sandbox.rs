@@ -1121,7 +1121,6 @@ async fn a_delegated_confined_run_reads_in_its_folder_and_nowhere_else_without_a
         std::fs::create_dir_all(root.join(h).join("home").join("work")).unwrap();
     }
     let home = root.join("desk/home");
-    let work = home.join("work");
     std::fs::create_dir_all(home.join("other")).unwrap();
     std::fs::create_dir_all(home.join(".config/gh")).unwrap();
     std::fs::write(work.join("a.txt"), "in the folder").unwrap();
@@ -1485,14 +1484,15 @@ async fn a_run_a_partly_shared_network_started_is_marked_before_it_runs() {
 async fn a_marked_runs_ask_and_end_reach_other_machines_without_its_words() {
     const ASKER: &str = "claude:0190d3e0-0000-7000-8000-00000000b001";
     const S: &str = "SNTL7Q";
+    // What the ask itself carries (the file it asks to read), apart from what the run says.
+    const A: &str = "ASKT9Z";
     let root = root("sandbox-marked-run");
     for h in ["studio", "laptop", "desk"] {
         std::fs::create_dir_all(root.join(h).join("home").join("work")).unwrap();
     }
     let home = root.join("desk/home");
-    let work = home.join("work");
     std::fs::create_dir_all(home.join("other")).unwrap();
-    std::fs::write(home.join(format!("other/{S}-file")), "elsewhere").unwrap();
+    std::fs::write(home.join(format!("other/{A}-file")), "elsewhere").unwrap();
     let at = |h: &str| root.join(h).join("home").join("work").to_string_lossy().into_owned();
     let (a, b, c) = three(&root, [vec![], vec![sess(ASKER, "Fix the login form", &at("laptop"))], vec![sess(DESK_ATLAS, "Ledger fixtures", &at("desk"))]]).await;
     until("desk takes starts, as studio sees it", 10, || async {
@@ -1521,7 +1521,7 @@ async fn a_marked_runs_ask_and_end_reach_other_machines_without_its_words() {
             (r.status, r.body_json())
         })
     };
-    let file = home.join(format!("other/{S}-file")).to_string_lossy().into_owned();
+    let file = home.join(format!("other/{A}-file")).to_string_lossy().into_owned();
     let mut seen_on_laptop = Vec::new();
     for marked in [false, true] {
         let before = ran_count(&c);
@@ -1537,12 +1537,40 @@ async fn a_marked_runs_ask_and_end_reach_other_machines_without_its_words() {
         let held = ask(c.ctx.clone(), run.clone(), json!({ "file_path": file }));
         let waiting = until_value("the ask at laptop", 10, || async { shown(&b).await.into_iter().find(|x| x["host"] == "desk" && x["session"] == json!(run)) }).await;
         let here = until_value("the ask at desk", 10, || async { shown(&c).await.into_iter().find(|x| x["session"] == json!(run)) }).await;
-        assert!(here.to_string().contains(S), "desk's own window sees what it asked: {here}");
+        assert!(here.to_string().contains(A), "desk's own window sees what it asked: {here}");
         if marked {
+            // While the ask is held, no caller but the window reads its title or its input on
+            // either machine, whatever the route.
+            for (name, h) in [("desk", &c), ("laptop", &b), ("studio", &a)] {
+                let cred = h.ctx.api_key.reveal().to_string();
+                let callers: Vec<Vec<(&str, &str)>> = vec![
+                    vec![("x-xenonet-agent", ASKER)],
+                    vec![("x-xenonet-credential", cred.as_str())],
+                    vec![("x-xenonet-credential", cred.as_str()), ("x-xenonet-tray", "not-the-key")],
+                ];
+                for path in [
+                    "/api/runs/asks",
+                    "/api/sessions",
+                    "/api/engine/state",
+                    "/api/engine/agents",
+                    "/api/actors",
+                    "/api/needs-you",
+                    "/api/graph",
+                    "/api/net/state",
+                    "/api/feed",
+                    "/api/logs",
+                ] {
+                    for headers in &callers {
+                        let r = api(&h.ctx, common::local(&h.ctx, Req::fake("GET", path, headers, None))).await.unwrap();
+                        let (st, body) = (r.status, r.body_json().to_string());
+                        assert!(!body.contains(A), "a caller that is not the window reads a marked run's ask on {name} at {path} ({st}): {body}");
+                    }
+                }
+            }
             assert_eq!(waiting["marked"], json!(true), "{waiting}");
-            assert!(!waiting.to_string().contains(S), "laptop is shown what a guest led it to ask: {waiting}");
+            assert!(!waiting.to_string().contains(A), "laptop is shown what a guest led it to ask: {waiting}");
         } else {
-            assert!(waiting.to_string().contains(S) && waiting["marked"] != json!(true), "the control: {waiting}");
+            assert!(waiting.to_string().contains(A) && waiting["marked"] != json!(true), "the control: {waiting}");
         }
         let (st, _) = b.window("POST", "/api/runs/answer", json!({ "ask": waiting["id"], "decision": "deny" })).await;
         assert_eq!(st, 200);
