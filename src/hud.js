@@ -235,6 +235,7 @@ export function createHud({ onSelect, onBack, onStep, onFilters, onLayout, onPre
     const li = document.createElement("li");
     li.className = `ev ${ev.kind}`;
     li.dataset.id = n.id;
+    if (ev.guest) li.dataset.guest = "1";
     li.dataset.ts = ev.ts;
     li.style.setProperty("--c", color);
     li.innerHTML = `<span class="ev-glyph">${GLYPH[key] ?? "•"}</span>

@@ -432,6 +432,17 @@ async fn api_inner(ctx: &Arc<Ctx>, req: &mut Req) -> Answer {
             Some(g) => g,
             None => cores.state.refresh().await?,
         };
+        let mut graph = graph;
+        // The window is told which sessions a guest network reached, so
+        // what it hands to an agent driving it (the console's tools) can
+        // leave their words out.
+        if guest::is_the_person(req) {
+            for n in graph["nodes"].as_array_mut().into_iter().flatten() {
+                if n["kind"] == "session" && n["id"].as_str().is_some_and(|id| cores.engine.marked(id)) {
+                    n["marked"] = json!(true);
+                }
+            }
+        }
         return Ok(Reply::json(200, graph));
     }
     if m == "GET" && route == "/api/live" {
