@@ -53,7 +53,7 @@ fn marked(ctx: &Ctx, memo: &mut HashMap<String, bool>, id: &str) -> bool {
 }
 
 /// Whether the caller is XenoNet's own window or tray, who read it all.
-pub fn is_the_person(req: &Req) -> bool {
+pub pub fn is_the_person(req: &Req) -> bool {
     req.by.window || req.path.starts_with("/api/tray/") || req.header("x-xenonet-tray").is_some()
 }
 

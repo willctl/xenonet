@@ -516,7 +516,25 @@ answer:
    id and fixed words until accepted. A session's reads (`/api/engine/state`,
    search, `/api/delivery`, a transcript) leave out guest messages and
    marked sessions' transcripts, hits and deliveries (`rules::redact_state`,
-   `without_marked`); the window keeps everything. Actors marked this way
+   `without_marked`); the window keeps everything. This is also enforced at
+   one place, the reply: `routes::api` wraps every route and, for a caller
+   that is not the window or the tray, passes the JSON through
+   `routes/guest.rs::scrub`, which replaces the words a marked session or
+   actor wrote (titles, last message, question, stuck reason, edits, claims,
+   paths, turns) and drops `guest` items, so a route added later is covered
+   without a rule. `names_marked` refuses a GET that names a marked session
+   (403 `marked`), `/api/events` is window-only, `narrate` leaves marked
+   sessions out of its digest, a handoff of or an open-app of a marked
+   session is refused, and `answer_as_actor` refuses an ask whose session is
+   marked. A marked session's presence on another machine carries
+   `"marked": true` and no detail, and receivers honor it. The sweep test
+   `nothing_a_guest_authored_reaches_a_read_or_the_event_stream_of_a_caller_that_is_not_the_window`
+   plants a sentinel in every field a guest reaches and walks every GET route
+   and the event stream as a session, a credential and an actor. After a
+   guarded turn, `compose/runtime/instructions.rs` puts back or removes
+   any instruction file (the one list in `xenonet_adapter::instructions`)
+   the turn made or changed. `claude --resume <marked> --fork-session`
+   outside XenoNet makes an unmarked copy that XenoNet can't see. Actors marked this way
    forward no socket and collect no forward grant. A SessionStart hook for a
    marked session that is no run of XenoNet's warns in fixed words. A network with no sharing
    row is shown nothing. The signed act is for the

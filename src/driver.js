@@ -18,6 +18,9 @@ import { hereId } from "./hosts.js";
 export const VERSION = 1;
 
 // A frame, or a tenth of a second if frames have stopped (a hidden tab).
+// What a session a guest network reached is called to an agent driving the
+// window: the window shows its real title, the console's tools don't.
+const GUEST_TITLE = "a session a guest network reached";
 const frame = () => new Promise((resolve) => (requestAnimationFrame(() => resolve()), setTimeout(resolve, 100)));
 
 // An on-or-off argument, which a script step passes as text.
@@ -56,10 +59,13 @@ export function createDriver(app) {
     return { id: rec.id, kind: "actor", title: s.kind === "human" ? "You" : s.name, drawn: true, actorKind: s.kind, presence: s.presence, status: s.status ?? null, via: s.via ?? [], product: s.product?.id ?? null, form: formOf(s, THEME), color: `#${rec.color.getHexString()}`, beams: scene.actorLayer.targetsOf(rec.id) };
   }
 
+  const markedId = (id) => !!app.graph()?.nodes.find((x) => x.id === id)?.marked;
   function brief(n) {
     if (!n) return null;
+    n = n.marked || !markedId(n.id) ? n : { ...n, marked: true };
     if (n.kind === "actor") return actorBrief(n);
-    const out = { id: n.id, kind: n.kind, title: n.title ?? n.name ?? n.id, drawn: !!scene.getNode(n.id) };
+    const out = { id: n.id, kind: n.kind, title: n.marked ? GUEST_TITLE : (n.title ?? n.name ?? n.id), drawn: !!scene.getNode(n.id) };
+    if (n.marked) out.marked = true;
     if (n.kind === "session") {
       const home = nodeOf(scene.homeOf(n.id) ?? "");
       const live = liveOf(n.id);
@@ -276,7 +282,7 @@ export function createDriver(app) {
       const actors = !kind || kind === "actor" ? scene.actors().filter((a) => words.every((w) => `${a.id} ${a.snapshot.kind === "human" ? "you" : a.snapshot.name} ${a.snapshot.product?.id ?? ""}`.toLowerCase().includes(w))) : [];
       const all = kind === "actor" ? [] : (app.graph()?.nodes ?? []).filter((n) => {
         if (kind && n.kind !== kind) return false;
-        const hay = `${n.id} ${n.title ?? ""} ${n.name ?? ""}`.toLowerCase();
+        const hay = `${n.id} ${n.marked || markedId(n.id) ? "" : (n.title ?? "")} ${n.name ?? ""}`.toLowerCase();
         return words.every((w) => hay.includes(w));
       });
       all.sort((a, b) => !!scene.getNode(b.id) - !!scene.getNode(a.id) || when(b) - when(a));
@@ -498,12 +504,13 @@ export function createDriver(app) {
       };
       return {
         ...app.hud?.feedState(),
-        lines: lines.map((li) => ({
+        lines: lines.filter((li) => !li.dataset.guest).map((li) => ({
           kind: li.dataset.kind ?? [...li.classList].find((c) => c !== "ev" && c !== "fresh") ?? null,
           ...(li.dataset.actor ? { actor: li.dataset.actor } : li.dataset.id ? { session: li.dataset.id } : {}),
           ...machine(li.querySelector(".ev-title")),
-          title: title(li.querySelector(".ev-title")),
-          detail: li.querySelector(".ev-detail")?.textContent.trim() ?? "",
+          ...(markedId(li.dataset.id ?? "")
+            ? { title: GUEST_TITLE, detail: "", marked: true }
+            : { title: title(li.querySelector(".ev-title")), detail: li.querySelector(".ev-detail")?.textContent.trim() ?? "" }),
           at: Number(li.dataset.ts) || null,
         })),
       };
