@@ -270,6 +270,9 @@ pub enum Op {
         root: VerifyingKey,
         /// What their projects' ids are made under.
         salt: [u8; SALT_BYTES],
+        /// A test run's identity (docs/design/test-identity.md): in entry 0,
+        /// so it's part of the id and nobody can add or take it off.
+        throwaway: bool,
     },
     AddDevice(NewDevice),
     RemoveDevice {
@@ -347,6 +350,8 @@ pub struct Person {
     pub root: VerifyingKey,
     /// What their projects' ids are made under (the module's header).
     pub salt: [u8; SALT_BYTES],
+    /// Whether this is a test run's identity (entry 0 says so).
+    pub throwaway: bool,
     /// Every device ever paired, by key id, active or not.
     pub devices: BTreeMap<String, Device>,
     /// The revoked tokens' ids, with the entry that revoked each.
@@ -418,9 +423,12 @@ impl Policy for PersonPolicy {
     fn write_body(b: &Body, out: &mut Map<String, Value>) {
         out.insert("op".into(), Value::String(b.op.as_str().into()));
         match &b.op {
-            Op::Found { root, salt } => {
+            Op::Found { root, salt, throwaway } => {
                 out.insert("root".into(), root.to_json());
                 out.insert("salt".into(), Value::String(b64(salt)));
+                if *throwaway {
+                    out.insert("throwaway".into(), Value::Bool(true));
+                }
             }
             Op::AddDevice(d) => {
                 out.insert("device".into(), json!({ "key": d.key.to_json(), "id": d.key.id(), "kind": d.kind.as_str(), "label": d.label }));
@@ -452,6 +460,12 @@ impl Policy for PersonPolicy {
             Some("found") => Op::Found {
                 root: v.get("root").and_then(VerifyingKey::parse).ok_or_else(|| bad("root key"))?,
                 salt: v.get("salt").and_then(Value::as_str).and_then(unb64_n::<SALT_BYTES>).ok_or_else(|| bad("salt"))?,
+                // True or absent: `false` or anything else is another body.
+                throwaway: match v.get("throwaway") {
+                    None => false,
+                    Some(Value::Bool(true)) => true,
+                    Some(_) => return Err(bad("throwaway")),
+                },
             },
             Some("add-device") => {
                 let d = v.get("device").filter(|d| d.is_object()).ok_or_else(|| bad("device"))?;
@@ -632,8 +646,8 @@ impl Policy for PersonPolicy {
 
     fn apply(&self, person: Option<Person>, e: &Entry) -> Person {
         let Some(mut p) = person else {
-            let Op::Found { root, salt } = &e.op else { unreachable!("scope takes only `found` as a person's entry 0") };
-            return Person { id: person_id(e), root: root.clone(), salt: *salt, devices: BTreeMap::new(), revoked_tokens: BTreeMap::new(), delegations: BTreeMap::new() };
+            let Op::Found { root, salt, throwaway } = &e.op else { unreachable!("scope takes only `found` as a person's entry 0") };
+            return Person { id: person_id(e), root: root.clone(), salt: *salt, throwaway: *throwaway, devices: BTreeMap::new(), revoked_tokens: BTreeMap::new(), delegations: BTreeMap::new() };
         };
         match &e.op {
             Op::Found { .. } => {}
@@ -717,11 +731,25 @@ pub fn found(root: &dyn xenonet_id::sign::Signer, at: i64) -> xenonet_id::R<Entr
     found_salted(root, xenonet_id::codec::random::<SALT_BYTES>()?, at)
 }
 
+/// Entry 0 of a test run's person: the same, marked.
+pub fn found_throwaway(root: &dyn xenonet_id::sign::Signer, at: i64) -> xenonet_id::R<Entry> {
+    found_marked(root, xenonet_id::codec::random::<SALT_BYTES>()?, at)
+}
+
 /// Entry 0 with the salt given: for known answers and made-up worlds,
 /// whose ids are the same each run.
 pub fn found_salted(root: &dyn xenonet_id::sign::Signer, salt: [u8; SALT_BYTES], at: i64) -> xenonet_id::R<Entry> {
+    found_with(root, salt, false, at)
+}
+
+/// `found_salted`, marked as a test run's.
+pub fn found_marked(root: &dyn xenonet_id::sign::Signer, salt: [u8; SALT_BYTES], at: i64) -> xenonet_id::R<Entry> {
+    found_with(root, salt, true, at)
+}
+
+fn found_with(root: &dyn xenonet_id::sign::Signer, salt: [u8; SALT_BYTES], throwaway: bool, at: i64) -> xenonet_id::R<Entry> {
     let key = root.public();
-    let mut e = Entry::new(0, "", Body { op: Op::Found { root: key.clone(), salt }, at });
+    let mut e = Entry::new(0, "", Body { op: Op::Found { root: key.clone(), salt, throwaway }, at });
     e.sign(&key.id(), root, None)?;
     Ok(e)
 }
