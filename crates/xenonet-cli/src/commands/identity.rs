@@ -47,9 +47,7 @@ fn rule_words(rule: &Value) -> String {
     if let Some(a) = str(rule, "chatgpt") {
         parts.push(format!("Codex as {a}"));
     }
-    if str(rule, "mode") == Some("refuse") {
-        parts.push("refuses a start it can't place".into());
-    }
+    parts.push(if xenonet_state::identities::refuses(rule) { "refuses a start it can't place" } else { "only warns" }.into());
     parts.join(", ")
 }
 
@@ -121,7 +119,7 @@ fn wanted(current: Option<&Value>, flags: &Flags) -> Result<Map<String, Value>, 
     if flags.has("mode") {
         match flags.str("mode").filter(|m| matches!(*m, "warn" | "refuse")) {
             Some(m) => body.insert("mode".into(), json!(m)),
-            None => return Err(Fail::new("--mode is warn or refuse: warn only says, refuse stops a start XenoNet can't place under the rule's accounts", 2)),
+            None => return Err(Fail::new("--mode is warn or refuse: refuse (the default) stops a start XenoNet can't place under the rule's accounts, warn only says", 2)),
         };
     }
     if flags.has("git") {

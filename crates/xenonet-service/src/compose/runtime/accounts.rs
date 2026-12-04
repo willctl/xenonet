@@ -30,9 +30,9 @@ pub struct Placed {
 /// with the email it holds) and whether the run is confined. `refuse` is
 /// the arguments that keep the run from committing and pushing.
 pub fn place(app: &str, kind: Option<&str>, rule: &Value, roots: &[(Option<String>, Option<String>)], confined: bool, refuse: &[String]) -> Result<Placed, String> {
-    // A rule that refuses keeps the run from committing and pushing whether
-    // or not it names an account.
-    let deny = if rule.get("mode").and_then(Value::as_str) == Some("refuse") { refuse.to_vec() } else { Vec::new() };
+    // A rule that refuses (the default: only a mode of warn doesn't) keeps
+    // the run from committing and pushing whether or not it names an account.
+    let deny = if xenonet_state::identities::refuses(rule) { refuse.to_vec() } else { Vec::new() };
     let Some(wanted) = kind.and_then(|k| rule.get(k)).and_then(Value::as_str) else { return Ok(Placed { deny, ..Placed::default() }) };
     if confined {
         return Err(format!(
@@ -222,11 +222,12 @@ mod tests {
     #[test]
     fn a_start_runs_in_the_folder_that_holds_the_account() {
         xenonet_platforms::install();
-        let rule = json!({ "claude": "nova-work@example.com" });
+        // A warning rule, so only the placing is under test, not the commands it denies.
+        let rule = json!({ "claude": "nova-work@example.com", "mode": "warn" });
         let p = place("Claude Code", Some("claude"), &rule, &roots(), false, &deny()).unwrap();
         assert_eq!(p, Placed { root: Some("/h/.claude-work".into()), ruled: true, deny: Vec::new() });
         // The default folder when that holds it.
-        let p = place("Claude Code", Some("claude"), &json!({ "claude": "nova@example.com" }), &roots(), false, &deny()).unwrap();
+        let p = place("Claude Code", Some("claude"), &json!({ "claude": "nova@example.com", "mode": "warn" }), &roots(), false, &deny()).unwrap();
         assert_eq!((p.root, p.ruled), (None, true));
     }
 
@@ -241,7 +242,7 @@ mod tests {
 
     #[test]
     fn a_rule_without_the_account_places_nothing() {
-        let rule = json!({ "git": "nova@example.com", "claude": "x@y.example" });
+        let rule = json!({ "git": "nova@example.com", "claude": "x@y.example", "mode": "warn" });
         assert_eq!(place("Codex", Some("chatgpt"), &rule, &roots(), false, &deny()).unwrap(), Placed::default());
         assert_eq!(place("Hermes", None, &rule, &roots(), false, &deny()).unwrap(), Placed::default());
     }
@@ -250,6 +251,14 @@ mod tests {
     fn a_refuse_rule_keeps_the_run_from_committing_and_pushing() {
         let rule = json!({ "claude": "nova@example.com", "mode": "refuse" });
         assert_eq!(place("Claude Code", Some("claude"), &rule, &roots(), false, &deny()).unwrap().deny, deny());
+    }
+
+    #[test]
+    fn a_rule_with_no_mode_refuses_and_only_warn_keeps_nothing() {
+        let bare = json!({ "claude": "nova@example.com" });
+        assert_eq!(place("Claude Code", Some("claude"), &bare, &roots(), false, &deny()).unwrap().deny, deny());
+        let warn = json!({ "claude": "nova@example.com", "mode": "warn" });
+        assert_eq!(place("Claude Code", Some("claude"), &warn, &roots(), false, &deny()).unwrap().deny, Vec::<String>::new());
     }
 
     #[test]
