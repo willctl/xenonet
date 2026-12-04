@@ -311,3 +311,12 @@ export function startConfine({ touched = null, remote = false, app = "claude", w
   if (remote) return "vendor";
   return !windows && SANDBOXED_APPS.includes(app) ? "vendor" : "off";
 }
+
+// The folder the Start a session box offers first: the one the person
+// picked last, else the first project folder on offer for the host, and home
+// only when there is none (a sandboxed start refuses home). `folders` is the
+// box's list for that host, home first.
+export function startFolder({ last = null, folders = [] } = {}) {
+  if (last) return last;
+  return folders.find((f) => f.value !== "~")?.value ?? "~";
+}
