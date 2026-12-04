@@ -3901,3 +3901,79 @@ async fn a_partly_shared_networks_message_is_withheld_from_the_sessions_own_read
     drop(t);
     let _ = std::fs::remove_dir_all(root);
 }
+
+/// A session on desk that asks a machine of a partly shared network to start
+/// work hears of its end. An unconfined asker is told only the outcome,
+/// never the guest's own words (its last message, a reason), since those go
+/// into a session that may read the whole disk; a confined one is told all.
+#[tokio::test(flavor = "multi_thread", worker_threads = 6)]
+async fn a_start_asked_of_a_partly_shared_network_tells_an_unconfined_asker_no_free_text() {
+    let root = std::env::temp_dir().join(format!("xenonet-guest-start-words-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let t = two_networks(&root).await;
+    until("desk knows contractor-vm's session", 20, || async { t.desk.peers(DESK_ATLAS).await.contains(&t.contractor.agt(VM_ATLAS)) }).await;
+    let (s, v) = t.contractor.window("PUT", "/api/net/settings", json!({ "network": "work", "host": "contractor-vm", "start": "network" })).await;
+    assert_eq!(s, 200, "{v}");
+    // Widening needs the founder: desk approves it.
+    let pending = || async { row_of(&json!({ "hosts": t.desk.state().await["networks"][1]["hosts"] }), "contractor-vm")["reach"]["pending"][0]["id"].as_str().map(str::to_string) };
+    let mut id = None;
+    for _ in 0..200 {
+        id = pending().await;
+        if id.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let id = id.expect("desk sees the widening waiting");
+    let (s, v) = t.desk.window("PUT", "/api/net/settings", json!({ "network": "work", "host": "contractor-vm", "approve": id })).await;
+    assert_eq!(s, 200, "{v}");
+    until("desk knows contractor-vm takes starts from the network", 20, || async {
+        row_of(&json!({ "hosts": t.desk.state().await["networks"][1]["hosts"] }), "contractor-vm")["reach"]["start"] == "network"
+    })
+    .await;
+    let folder = root.join("contractor-vm/home/atlas").to_string_lossy().into_owned();
+    let by = json!({ "kind": "session", "id": DESK_ATLAS, "title": "Add partial refunds" });
+    let ask = |n: u32| {
+        let r = xenonet_service::compose::runtime::starts::ask(
+            &t.desk.world,
+            by.clone(),
+            &json!({ "machine": "contractor-vm", "prompt": format!("Look at the login form {n}."), "folder": folder }),
+            false,
+        );
+        assert!(r.is_ok(), "{r:?}");
+    };
+    let seen_texts = std::sync::Mutex::new(Vec::<String>::new());
+    let ended_note = |from: usize| {
+        let (desk, seen_texts) = (&t.desk, &seen_texts);
+        async move {
+            let all = stored_for(desk, DESK_ATLAS);
+            let got = all.iter().skip(from).find(|m| m.contains("finished") || m.contains("ended") || m.contains("failed")).cloned();
+            *seen_texts.lock().unwrap() = all;
+            got
+        }
+    };
+    async fn loop_note<F: std::future::Future<Output = Option<String>>>(f: &impl Fn(usize) -> F, from: usize) -> Option<String> {
+        for _ in 0..300 {
+            if let Some(n) = f(from).await {
+                return Some(n);
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        panic!("waited 30 s for the end of a start to be told");
+    }
+    // The positive control: a confined asker is told the guest's last words.
+    ask(1);
+    let note = tokio::time::timeout(Duration::from_secs(30), loop_note(&ended_note, 0)).await;
+    let note = note.unwrap_or_else(|_| panic!("no end told: {:?}", seen_texts.lock().unwrap()));
+    assert!(note.as_deref().is_some_and(|n| n.contains("Its last words")), "{note:?}");
+    let before = stored_for(&t.desk, DESK_ATLAS).len();
+    // Unconfined, it is told what happened and nothing the guest wrote.
+    unconfine_atlas(&t, DESK_ATLAS);
+    ask(2);
+    let note = loop_note(&ended_note, before).await.unwrap();
+    assert!(note.contains("finished") && !note.contains("Its last words") && !note.contains("Done:"), "{note}");
+    drop(t);
+    let _ = std::fs::remove_dir_all(root);
+}
