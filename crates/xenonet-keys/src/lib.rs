@@ -204,6 +204,36 @@ impl Vault for Fake {
     fn asking(&self, _reason: &str, f: &mut dyn FnMut()) {
         f();
     }
+    /// A fake's person is a test run's, and its chain says so: it answers
+    /// yes to the person's presence, so it must never pass for a real one.
+    fn marks_chains(&self) -> bool {
+        true
+    }
+}
+
+/// The fake's keys without the mark, for a test that needs a machine of
+/// the other kind: a real person's chain, made with keys that never ask.
+/// Only tests use it, and no composition root does.
+pub struct FakeUnmarked {
+    pub allow: bool,
+}
+
+impl Vault for FakeUnmarked {
+    fn machine_signer(&self, dir: &Path) -> R<Box<dyn Signer>> {
+        Vault::machine_signer(&Fake { allow: self.allow }, dir)
+    }
+    fn device(&self, dir: &Path) -> R<Option<DeviceKey>> {
+        Vault::device(&Fake { allow: self.allow }, dir)
+    }
+    fn seal(&self, to: &VerifyingKey, secret: &[u8]) -> R<Option<Vec<u8>>> {
+        Vault::seal(&Fake { allow: self.allow }, to, secret)
+    }
+    fn open(&self, dir: &Path, sealed: &[u8], reason: &str) -> R<Vec<u8>> {
+        Vault::open(&Fake { allow: self.allow }, dir, sealed, reason)
+    }
+    fn asking(&self, reason: &str, f: &mut dyn FnMut()) {
+        Vault::asking(&Fake { allow: self.allow }, reason, f);
+    }
 }
 
 impl Device {
@@ -476,6 +506,13 @@ mod tests {
         assert!(prove(no.signer.as_ref(), no.check.as_deref(), "admit", &act, "add laptop", 1_000).is_err());
         assert_eq!(keys.available(&d), Presence::Weaker);
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn only_a_fakes_chains_are_marked_as_a_test_runs() {
+        assert!(Vault::marks_chains(&Fake { allow: true }), "a key that never asks must not found what passes for a real person");
+        assert!(!Vault::marks_chains(&FakeUnmarked { allow: true }));
+        assert!(!Vault::marks_chains(&System), "the machine's own keys never mark");
     }
 
     #[test]
