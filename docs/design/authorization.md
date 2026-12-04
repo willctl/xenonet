@@ -534,7 +534,7 @@ answer:
    guarded turn, `compose/runtime/instructions.rs` puts back or removes
    any instruction file (the one list in `xenonet_adapter::instructions`)
    the turn made or changed. `claude --resume <marked> --fork-session`
-   outside XenoNet makes an unmarked copy that XenoNet can't see. Actors marked this way
+   outside XenoNet makes an unmarked copy that XenoNet can't see. The person is `req.by.window` or `req.by.tray`, the latter set only in `rules::tray` after the tray key and your own process are checked. `scrub` keeps a `status` only if it is one of a fixed list of words, owns a record by `id`, `sessionId`, `nodeId`, `session`, `agent`, `actor`, `sender`, `target` or `to`, blanks any object that says `guest: true`, and a reply that isn't JSON goes to a caller that isn't the window only if it is one of XenoNet's HTML pages. `/api/logs` is the window's. The sweep also asks as a caller with a tray header that isn't the key, fills every route's `*` with a marked, an unmarked, an actor's and a made-up id, gives every route the parameters routes read, and names the routes where the window sees the planted word. Actors marked this way
    forward no socket and collect no forward grant. A SessionStart hook for a
    marked session that is no run of XenoNet's warns in fixed words. A network with no sharing
    row is shown nothing. The signed act is for the

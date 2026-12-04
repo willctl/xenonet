@@ -80,7 +80,7 @@ pub fn scrub_with(is_marked: &mut dyn FnMut(&str) -> bool, v: &mut Value) {
                 }
             }
             Value::Object(o) => {
-                let owned = OWNER.iter().filter_map(|k| o.get(*k).and_then(Value::as_str)).any(|s| is_marked(s));
+                let owned = OWNER.iter().filter_map(|k| o.get(*k).and_then(Value::as_str)).any(&mut *is_marked);
                 let from = o.get("from").and_then(|f| f.as_str().map(str::to_string).or_else(|| f["id"].as_str().map(str::to_string)));
                 if owned || o.get("marked") == Some(&json!(true)) || o.get("guest") == Some(&json!(true)) || from.as_deref().is_some_and(&mut *is_marked) {
                     for (k, val) in o.iter_mut() {
