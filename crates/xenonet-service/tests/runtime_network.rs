@@ -87,6 +87,9 @@ impl FakeNet {
 }
 
 impl Net for FakeNet {
+    fn unshare_actor(&self, _slug: &str) -> Result<(), String> {
+        Ok(())
+    }
     fn networks(&self) -> Vec<Me> {
         vec![Me { network: "net_0123456789abcdef0123456789abcdef".into(), name: "home".into(), host: self.host.clone() }]
     }

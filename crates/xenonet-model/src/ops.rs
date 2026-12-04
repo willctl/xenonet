@@ -275,9 +275,11 @@ pub trait Net: Send + Sync {
     fn networks_for_actor(&self, _slug: &str) -> Vec<String> {
         Vec::new()
     }
-    /// An actor is gone: no network is shown it by name any more, so one
-    /// made later under its slug doesn't inherit the share.
-    fn unshare_actor(&self, _slug: &str) {}
+    /// An actor is going: no network is shown it by name any more (every
+    /// network this machine has a record of, loaded or not), so one made later
+    /// under its slug doesn't inherit the share. Required, with no default:
+    /// an Err keeps the actor from being removed.
+    fn unshare_actor(&self, slug: &str) -> Result<(), String>;
     /// The other hosts in the roster.
     fn hosts(&self) -> Vec<Host>;
     /// The other hosts of one network's roster, as that network lists them
@@ -347,6 +349,9 @@ pub trait Sink: Send + Sync {
 pub struct NoNet;
 
 impl Net for NoNet {
+    fn unshare_actor(&self, _slug: &str) -> Result<(), String> {
+        Ok(())
+    }
     fn networks(&self) -> Vec<Me> {
         Vec::new()
     }
