@@ -697,7 +697,6 @@ pub async fn two_networks_full(root: &Path, guest_window: bool, atlas_ended: boo
 
 /// `two_networks_full`, with `tweak` given desk's sessions before they are
 /// made (a test plants its own words in their titles and live state).
-#[allow(clippy::too_many_arguments)]
 pub async fn two_networks_tweaked(
     root: &Path,
     guest_window: bool,
@@ -792,7 +791,7 @@ async fn founded(h: &Host, name: &str) -> String {
 pub fn actor_with_token(h: &Host, name: &str) -> (String, String) {
     let reg = h.ctx.cores.registration.clone().expect("actors are on");
     let added = reg.add(&json!({ "name": name, "capabilities": ["message-agents"] })).unwrap();
-    let id = added["id"].as_str().unwrap_or_else(|| panic!("an id in {added}")).to_string();
-    let token = added["token"].as_str().unwrap_or_else(|| panic!("a token in {added}")).to_string();
+    let id = added["id"].as_str().expect("an id").to_string();
+    let token = added["token"].as_str().expect("a token").to_string();
     (id, token)
 }
