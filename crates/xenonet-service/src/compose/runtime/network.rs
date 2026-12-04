@@ -768,6 +768,15 @@ fn agents_now(w: &Runtime, titles_only: bool) -> Result<BTreeMap<String, Value>>
         if let Some(o) = out.get_mut(&agent).and_then(Value::as_object_mut).filter(|o| o["actor"].is_null()) {
             o.remove("actor");
         }
+        // What a marked session says of itself (its question, last message,
+        // why it is stuck) leaves this machine for no one: the other machine
+        // is told it is marked, so it shows no agent or actor more than that.
+        if marked {
+            if let Some(o) = out.get_mut(&agent).and_then(Value::as_object_mut) {
+                o.insert("marked".into(), json!(true));
+            }
+            continue;
+        }
         if let (Some(scrub), Some(v)) = (&scrub, out.get_mut(&agent)) {
             let live = match w.state().live_info(&id, now) {
                 Ok(Some(l)) => l,
@@ -821,6 +830,9 @@ fn declared(a: &Value) -> Option<Value> {
         if let Some(t) = s(a, k) {
             out[k] = json!(clip(&t, max));
         }
+    }
+    if a.get("marked").and_then(Value::as_bool) == Some(true) {
+        out["marked"] = json!(true);
     }
     let reasons: Vec<Value> =
         a.get("stuck").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).take(STUCK_MAX).map(|r| json!(clip(r, REASON_MAX))).collect();
@@ -979,6 +991,9 @@ fn view_of(host: &Host, a: &Value, detail: bool) -> Value {
         "projectKey": key,
         "waitsOnYou": a.get("waitsOnYou").and_then(Value::as_bool).unwrap_or(false),
     });
+    if a.get("marked").and_then(Value::as_bool) == Some(true) {
+        v["marked"] = json!(true);
+    }
     if detail {
         for k in ["question", "lastMessage", "stuck"] {
             v[k] = a.get(k).cloned().unwrap_or(Value::Null);
