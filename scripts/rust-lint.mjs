@@ -12,6 +12,13 @@ const fix = process.argv.includes("--fix");
 const checks = [
   ["format", ["fmt", "--all", fix ? "" : "--check"].filter(Boolean)],
   ["clippy", ["clippy", "--workspace", "--all-targets", "--locked", "--", "-D", "warnings"]],
+  // The throwaway mode is behind a feature no other check builds
+  // (docs/design/test-identity.md): its gate's tests and clippy, and the
+  // program itself, which --bin keeps from rewriting target/*/xenonet.
+  ["throwaway tests", ["test", "-p", "xenonet-http", "-p", "xenonet-service", "--features", "xenonet-service/throwaway", "--lib", "--locked"]],
+  ["throwaway clippy", ["clippy", "-p", "xenonet-http", "-p", "xenonet-service", "--features", "xenonet-service/throwaway", "--all-targets", "--locked", "--", "-D", "warnings"]],
+  ["throwaway program", ["clippy", "-p", "xenonet-cli", "--features", "throwaway", "--bin", "xenonet-throwaway", "--locked", "--", "-D", "warnings"]],
+  ["throwaway build", ["build", "-p", "xenonet-cli", "--features", "throwaway", "--bin", "xenonet-throwaway", "--locked"]],
   ["docs", ["doc", "--workspace", "--no-deps", "--locked"], { RUSTDOCFLAGS: "-D warnings" }],
   // Advisories, licenses, bans and sources, from deny.toml.
   ["dependencies", ["deny", "--locked", "check"], {}, "cargo install --locked cargo-deny"],
@@ -42,6 +49,13 @@ for (const [name, args, env = {}, install] of checks) {
   if (run.status === 0) continue;
   failed++;
   if (install && run.status === 101) process.stderr.write(`(if cargo ${args[0]} isn't installed: ${install})\n`);
+}
+// After the builds: which program holds the mode.
+for (const [name, file] of [["throwaway binaries", "throwaway-binaries.mjs"]]) {
+  process.stderr.write(`\n== ${name}: node scripts/${file}\n`);
+  const run = spawnSync(process.execPath, [new URL(`./${file}`, import.meta.url).pathname], { stdio: "inherit", windowsHide: true });
+  if (run.status !== 0) failed++;
+  scripts.push([name, file]);
 }
 const total = checks.length + scripts.length;
 process.stderr.write(failed ? `\n${failed} of ${total} checks failed.\n` : `\nAll ${total} checks pass.\n`);
