@@ -303,7 +303,7 @@ pub fn run(args: &[String], flags: &Flags) -> Done {
             Ok(0)
         }
         "share" => {
-            let given = arg(args, 1, "what the network sees: all, none, or project ids (prj_…), comma-separated")?;
+            let given = arg(args, 1, "what the network sees: all, none, or project ids (prj_…) and actors (actor:<slug>), comma-separated")?;
             let sharing = match given.as_str() {
                 "all" => json!("all"),
                 "none" => json!([]),
@@ -314,7 +314,7 @@ pub fn run(args: &[String], flags: &Flags) -> Done {
                 for v in views(st, network.as_deref()).unwrap_or_default() {
                     let words = match &v["sharing"] {
                         Value::String(a) if a == "all" => "every project's sessions".to_string(),
-                        Value::Array(p) if p.is_empty() => "no sessions".to_string(),
+                        Value::Array(p) if p.is_empty() => "no sessions or actors".to_string(),
                         Value::Array(p) => p.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", "),
                         _ => "?".to_string(),
                     };

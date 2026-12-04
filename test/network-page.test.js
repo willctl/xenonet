@@ -46,6 +46,13 @@ test("a machine in several networks: each listed, the first at the top, and the 
   parse("network/state/v1", picked);
 });
 
+test("what a network sees keeps the actors named beside the projects", () => {
+  const work = { id: `net_${"e".repeat(32)}`, name: "work", host: "studio-w", hosts: [host("studio-w")], sharing: ["prj_web", "actor:wren", 5] };
+  const s = stateOf({ ...founder(), networks: [work] });
+  assert.deepEqual(s.networks[0].sharing, ["prj_web", "actor:wren"]);
+  parse("network/state/v1", s);
+});
+
 test("how this machine stands in the network, in a word, with since when and why", () => {
   assert.equal(linkWords(null).state, "off");
   assert.deepEqual([linkWords({ state: "live", since: NOW }).state, linkWords({ state: "live" }).word], ["ok", "In the network"]);

@@ -167,7 +167,8 @@ pub trait Network: Send + Sync {
     async fn set_reach(&self, network: Option<&str>, host: &str, start: Option<&str>, wake: Option<&str>, at_window: bool) -> NetResult;
     async fn settings(&self, network: Option<&str>, change: NetChange, at_window: bool) -> NetResult;
     /// What the person shares into `network`: "all", or a list of project
-    /// ids. Sharing more publishes, so only from the window.
+    /// ids and actors (`actor:<slug>`). Sharing more publishes, so only from
+    /// the window.
     fn share(&self, network: Option<&str>, sharing: &Value, at_window: bool) -> NetResult;
     /// A relay (`url`, or n0 for n0's public ones) into `network`'s chain
     /// (`add`) or out of it; with `mine`, into or out of the relays this

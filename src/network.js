@@ -61,6 +61,14 @@ const SECRET = "net-join";
 let loadingStyles = null;
 const styles = () => (loadingStyles ??= Promise.all([import("./actors.css"), import("./network.css")]).catch(() => {}));
 
+// What a network is shown, in words: its projects and the actors named.
+function sharedWords(sharing) {
+  const actors = sharing.filter((x) => x.startsWith("actor:")).length;
+  const projects = sharing.length - actors;
+  const part = (n, what) => `${n} ${what}${n === 1 ? "" : "s"}`;
+  return [projects ? part(projects, "project") : "", actors ? part(actors, "actor") : ""].filter(Boolean).join(" and ");
+}
+
 // `calls` are the window's own (actor-requests.js); `message(id)` opens the
 // box that writes to a session as you; `onChange(view)` hears each new read.
 export function createNetwork({ modals, calls, sfx = () => {}, toast = () => {}, onChange = () => {}, message = () => {}, projects = () => [], request = (...a) => globalThis.fetch(...a) }) {
@@ -71,6 +79,9 @@ export function createNetwork({ modals, calls, sfx = () => {}, toast = () => {},
   // This machine's confirmed checkouts' projects, for what's shared into
   // each network.
   let shareable = [];
+  // This machine's actors (a program it let in), which a network is shown by
+  // name since an actor sits in no project: as `actor:<slug>`.
+  let shareableActors = [];
   let agents = [];
   // What this machine publishes to the network (GET /api/net/svc).
   let services = [];
@@ -140,6 +151,15 @@ export function createNetwork({ modals, calls, sfx = () => {}, toast = () => {},
     return [...seen.values()];
   }
 
+  async function actorsHere() {
+    const r = await getJson("/api/actors").catch(() => null);
+    const seen = new Map();
+    for (const a of Array.isArray(r?.actors) ? r.actors : []) {
+      if (a && typeof a.id === "string" && /^actor:[a-z0-9][a-z0-9-]{0,31}$/.test(a.id) && a.id !== "actor:you" && !seen.has(a.id)) seen.set(a.id, { id: a.id, name: typeof a.name === "string" && a.name ? a.name : a.id.slice(6) });
+    }
+    return [...seen.values()];
+  }
+
   // The state and other machines' agents, read again.
   async function refresh() {
     const n = ++seq;
@@ -150,6 +170,7 @@ export function createNetwork({ modals, calls, sfx = () => {}, toast = () => {},
     const svcPath = next.network?.id ? `/api/net/svc?network=${encodeURIComponent(next.network.id)}` : "/api/net/svc";
     const published = inNetwork(next) ? servicesOf(await getJson(svcPath).catch(() => null)) : [];
     const projects = next.networks.length ? await projectsHere() : [];
+    const actors = next.networks.length ? await actorsHere() : [];
     const forwards = next.networks.length ? contextOf(await getJson("/api/net/forwards").catch(() => null)) : contextOf(null);
     if (n !== seq) return state;
     state = next;
@@ -157,6 +178,7 @@ export function createNetwork({ modals, calls, sfx = () => {}, toast = () => {},
     services = published;
     context = forwards;
     shareable = projects;
+    shareableActors = actors;
     read = true;
     schedule();
     onChange(viewOf());
@@ -315,7 +337,7 @@ export function createNetwork({ modals, calls, sfx = () => {}, toast = () => {},
     const list = nets
       .map((n) => {
         const shown = n.id === state.network?.id;
-        const sees = n.sharing === "all" ? "all of this machine's projects" : n.sharing.length ? `${n.sharing.length} project${n.sharing.length === 1 ? "" : "s"}` : "none of this machine's projects";
+        const sees = n.sharing === "all" ? "all of this machine's projects" : n.sharing.length ? sharedWords(n.sharing) : "none of this machine's projects";
         const pick = shown ? `<span class="tick">shown</span>` : `<button class="act" data-net-pick="${h(n.id)}">Show</button>`;
         return `<li data-net-network="${h(n.id)}"><b>${h(n.name)}</b> · this machine is ${h(n.host ?? "?")} · ${(n.hosts ?? []).length} machine${(n.hosts ?? []).length === 1 ? "" : "s"} · sees ${h(sees)} ${pick}</li>`;
       })
@@ -323,6 +345,9 @@ export function createNetwork({ modals, calls, sfx = () => {}, toast = () => {},
     const sharing = state.sharing === "all" ? "all" : Array.isArray(state.sharing) ? state.sharing : [];
     const projects = shareable
       .map((p) => `<label class="net-check"><input type="checkbox" data-net-share="${h(p.id)}" data-yours ${sharing === "all" || sharing.includes(p.id) ? "checked" : ""} ${sharing === "all" ? "disabled" : ""}> ${h(tildePath(p.path))}</label>`)
+      .join("");
+    const actorBoxes = shareableActors
+      .map((a) => `<label class="net-check"><input type="checkbox" data-net-share-actor="${h(a.id)}" data-yours ${sharing === "all" || sharing.includes(a.id) ? "checked" : ""} ${sharing === "all" ? "disabled" : ""}> ${h(a.name)} <span class="dim">(actor)</span></label>`)
       .join("");
     const relays = (state.relays ?? []).map((u) => `<li data-net-relay="${h(u)}"><code>${h(u)}</code> <button class="act" data-net-relay-remove="${h(u)}" data-yours>Remove</button></li>`).join("");
     const own = (here.own ?? []).map((u) => `<li data-net-own-relay="${h(u)}"><code>${h(u)}</code> <button class="act" data-net-own-remove="${h(u)}" data-yours>Remove</button></li>`).join("");
@@ -333,7 +358,8 @@ export function createNetwork({ modals, calls, sfx = () => {}, toast = () => {},
       <div class="panel-title sub"><span>What ${h(state.network?.name ?? "this network")} sees</span></div>
       <label class="net-check"><input type="checkbox" data-net-share-all data-yours ${sharing === "all" ? "checked" : ""}> All of this machine's projects</label>
       ${projects || (sharing === "all" ? "" : `<p class="pj-note">No project here has a confirmed checkout yet.</p>`)}
-      <p class="pj-note" data-net-sharing>Its members see the sessions in these projects' checkouts on this machine, and nothing of the others. The first network this machine is in sees all of them; one after it starts with none.</p>
+      ${actorBoxes}
+      <p class="pj-note" data-net-sharing>Its members see the sessions in these projects' checkouts on this machine, and nothing of the others. An actor sits in no project, so it is shared by name: a ticked actor can be messaged from this network, and an unticked one can't. The first network this machine is in sees all of them; one after it starts with none.</p>
       <div class="panel-title sub"><span>Relays</span></div>
       <ul class="net-tickets" data-net-relays>${relays || `<li class="dim">None: ${h(state.network?.name ?? "the network")}'s machines reach each other on the LAN and by direct paths.</li>`}</ul>
       <div class="ac-form"><label class="ac-field"><span class="ac-k">Add a relay</span><input class="ac-input" data-net-relay-url placeholder="https://relay.example.net, or n0" spellcheck="false" autocomplete="off"></label></div>
@@ -903,7 +929,7 @@ export function createNetwork({ modals, calls, sfx = () => {}, toast = () => {},
   // ones ticked.
   async function share() {
     const all = body().querySelector("[data-net-share-all]")?.checked;
-    const ticked = [...body().querySelectorAll("[data-net-share]")].filter((b) => b.checked).map((b) => b.dataset.netShare);
+    const ticked = [...body().querySelectorAll("[data-net-share], [data-net-share-actor]")].filter((b) => b.checked).map((b) => b.dataset.netShare ?? b.dataset.netShareActor);
     const sharing = all ? "all" : ticked;
     const r = await netCall("PUT", "/api/net/sharing", { sharing });
     if (!r.ok) {
@@ -911,7 +937,7 @@ export function createNetwork({ modals, calls, sfx = () => {}, toast = () => {},
       return refresh();
     }
     sfx("toggle");
-    toast(all ? `${state.network?.name} sees all of this machine's projects.` : ticked.length ? `${state.network?.name} sees ${ticked.length} of this machine's projects.` : `${state.network?.name} sees none of this machine's projects.`);
+    toast(all ? `${state.network?.name} sees all of this machine's projects.` : ticked.length ? `${state.network?.name} sees ${sharedWords(ticked)} of this machine.` : `${state.network?.name} sees none of this machine's projects or actors.`);
     return refresh();
   }
 
@@ -1072,7 +1098,7 @@ export function createNetwork({ modals, calls, sfx = () => {}, toast = () => {},
         if (e.target.matches("[data-net-titles]")) void titlesOnly(e.target.checked);
         if (e.target.matches("[data-net-load]")) void shareLoad(e.target.checked);
         if (e.target.matches("[data-net-mdns]")) void lan(e.target.checked);
-        if (e.target.matches("[data-net-share], [data-net-share-all]")) void share();
+        if (e.target.matches("[data-net-share], [data-net-share-actor], [data-net-share-all]")) void share();
       });
       panel.addEventListener("keydown", (e) => {
         if (e.key !== "Enter" || !e.target.matches?.("input")) return;
@@ -1149,6 +1175,7 @@ export function createNetwork({ modals, calls, sfx = () => {}, toast = () => {},
       mailboxes: state.mailboxes ?? [],
       relaysHere: state.relaysHere ?? null,
       shareable,
+      shareableActors,
       link: l ? { state: l.state ?? "off", words: linkWords(l).word, since: l.since ?? null, reason: l.reason ?? null } : null,
       hosts: state.hosts.map((x) => ({
         id: x.id,
@@ -1211,7 +1238,7 @@ export function createNetwork({ modals, calls, sfx = () => {}, toast = () => {},
       error: isOpen() ? (view.error ?? null) : null,
       // What the panel says, with a join line shown masked all the same.
       text: isOpen() ? masked(body()?.innerText ?? "").replace(/\s+/g, " ").trim().slice(0, 8000) : null,
-      at: isOpen() ? { make: centre("[data-net-make]"), create: centre("[data-net-create]"), join: centre("[data-net-join]"), show: centre("[data-secret-show]"), titles: centre("[data-net-titles]"), load: centre("[data-net-load]"), mdns: centre("[data-net-mdns]"), mdnsKind: centre("[data-net-mdns-kind]"), add: centre('[data-net-go="add"]'), approve: centre("[data-net-approve]"), unfreeze: centres("data-net-unfreeze"), set: centres("data-net-set"), setOn: centres("data-net-set-on"), widen: centres("data-net-widen-approve"), startSession: centres("data-net-start-session"), revoke: centres("data-net-revoke"), revokeYes: centre("[data-net-revoke-yes]"), publish: centre("[data-net-publish]"), unpublish: centres("data-net-unpublish"), pick: centres("data-net-pick"), shareAll: centre("[data-net-share-all]"), share: centres("data-net-share"), relayAdd: centre("[data-net-relay-add]"), ownAdd: centre("[data-net-own-add]"), relayRemove: centres("data-net-relay-remove"), ownRemove: centres("data-net-own-remove"), relayUrl: centre("[data-net-relay-url]"), relayKind: centre("[data-net-relay-kind]"), rekey: centre("[data-net-rekey]"), rekeyYes: centre("[data-net-rekey-yes]"), mailboxAdd: centres("data-net-mailbox-add"), mailboxRemove: centres("data-net-mailbox-remove"), ctxAllow: centres("data-net-ctx-allow"), ctxDeny: centres("data-net-ctx-deny"), ctxRevoke: centres("data-net-ctx-revoke"), ctxSign: centres("data-net-ctx-sign"), ctxNet: centres("data-net-ctx-net") } : null,
+      at: isOpen() ? { make: centre("[data-net-make]"), create: centre("[data-net-create]"), join: centre("[data-net-join]"), show: centre("[data-secret-show]"), titles: centre("[data-net-titles]"), load: centre("[data-net-load]"), mdns: centre("[data-net-mdns]"), mdnsKind: centre("[data-net-mdns-kind]"), add: centre('[data-net-go="add"]'), approve: centre("[data-net-approve]"), unfreeze: centres("data-net-unfreeze"), set: centres("data-net-set"), setOn: centres("data-net-set-on"), widen: centres("data-net-widen-approve"), startSession: centres("data-net-start-session"), revoke: centres("data-net-revoke"), revokeYes: centre("[data-net-revoke-yes]"), publish: centre("[data-net-publish]"), unpublish: centres("data-net-unpublish"), pick: centres("data-net-pick"), shareAll: centre("[data-net-share-all]"), share: centres("data-net-share"), shareActor: centres("data-net-share-actor"), relayAdd: centre("[data-net-relay-add]"), ownAdd: centre("[data-net-own-add]"), relayRemove: centres("data-net-relay-remove"), ownRemove: centres("data-net-own-remove"), relayUrl: centre("[data-net-relay-url]"), relayKind: centre("[data-net-relay-kind]"), rekey: centre("[data-net-rekey]"), rekeyYes: centre("[data-net-rekey-yes]"), mailboxAdd: centres("data-net-mailbox-add"), mailboxRemove: centres("data-net-mailbox-remove"), ctxAllow: centres("data-net-ctx-allow"), ctxDeny: centres("data-net-ctx-deny"), ctxRevoke: centres("data-net-ctx-revoke"), ctxSign: centres("data-net-ctx-sign"), ctxNet: centres("data-net-ctx-net") } : null,
     };
   }
 

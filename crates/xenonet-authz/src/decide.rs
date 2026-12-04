@@ -491,7 +491,7 @@ pub fn shown(ground: &dyn Ground, network: &NetworkId, action: Action, resource:
             Reaching::Session(s) => by_session(s),
             Reaching::Project(p) => Some(p.clone()),
             Reaching::Unplaced => None,
-            Reaching::Nothing => continue,
+            Reaching::Nothing | Reaching::Actor(_) => continue,
         });
     }
     // A network not shown everything reaches only a confined session: an
@@ -505,7 +505,8 @@ pub fn shown(ground: &dyn Ground, network: &NetworkId, action: Action, resource:
         sessions.push(s);
     }
     let confined = ground.sees(network, None) || sessions.iter().all(|s| ground.session_confined(s));
-    if confined && reached.iter().all(|p| ground.sees(network, p.as_ref())) {
+    let actors_seen = reaching.iter().all(|r| !matches!(r, Reaching::Actor(a) if !ground.sees_actor(network, a)));
+    if confined && actors_seen && reached.iter().all(|p| ground.sees(network, p.as_ref())) {
         Ok(())
     } else {
         // A start has words of its own: a folder is not a session id.

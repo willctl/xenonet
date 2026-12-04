@@ -187,6 +187,12 @@ A session in that scope then calls the `delegate` tool with `actor` instead of `
 
 XenoNet pins the card by its hash and checks it again before each call, so a changed card is refused until you approve it again. It calls `https://` only, refuses private, loopback and link-local addresses unless you allowed that host and port, and sends the agent's own bearer, kept in your credential store, with nothing of XenoNet's authority.
 
+### Sharing an actor with a network
+
+A machine in a network can message this machine's actors only if the network is shown them. A network that sees everything reaches every actor. A network that sees some of your projects reaches no actor until you share one into it by name: tick it under **What this network sees** in Network settings, or run `xenonet net share` with `actor:<slug>` among the projects ([Sharing projects with a network](network.md#sharing-projects-with-a-network)). That network then reaches that actor and no other, and sees no more of your sessions than before. A machine that messages an actor you didn't share gets the same answer as for an id that doesn't exist.
+
+Sharing an actor widens what the network reaches, so it asks for your window, as sharing a project does. Unsharing doesn't. Removing the actor takes it out of every network's list.
+
 ### Waking an actor when a message arrives
 
 An actor doesn't need to keep checking its inbox. XenoNet can tell it as soon as a message arrives, in one of three ways:

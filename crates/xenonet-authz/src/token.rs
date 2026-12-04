@@ -680,6 +680,9 @@ mod tests {
         fn sees(&self, _: &NetworkId, _: Option<&crate::ProjectId>) -> bool {
             false
         }
+        fn sees_actor(&self, _: &NetworkId, _: &ActorSlug) -> bool {
+            false
+        }
         fn session_confined(&self, _: &crate::SessionId) -> bool {
             false
         }
