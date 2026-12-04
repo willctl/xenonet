@@ -495,7 +495,7 @@ answer:
    as marked): it sees (peers, who_has, briefings), messages, hands off to
    and wakes only confined sessions of its own project (a marked actor,
    of the projects that network is shown), through `Side`'s `Guard`, and
-   makes no handoff to the repo. A guest host's session titles and
+   makes no handoff to the repo. It may also see and message a session on a machine of a network that marked it, in a project that network is shown, when that machine is in no other network (`taint::replies_through`): answering the guest relays nothing the guest didn't hold. A guest host's session titles and
    focus text reach no agent. A network with no sharing
    row is shown nothing. The signed act is for the
    machine, so what else a frame reaches is added by the receiver

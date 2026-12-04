@@ -29,10 +29,16 @@ pub enum Taint {
 /// Whether `id` is marked: itself or the session it was forked from.
 pub fn state(w: &Runtime, id: &str) -> Taint {
     let root = crate::compose::runtime::starts::fork_root(w, id);
+    let ids: Vec<&str> = std::iter::once(id).chain(root.as_deref()).collect();
+    read_state(&ids, |s| w.store.0.db().setting(&key(s)).map_err(|e| e.message))
+}
+
+/// `state` over a reader of the marks: one that can't answer is a mark.
+fn read_state(ids: &[&str], read: impl Fn(&str) -> Result<Value, String>) -> Taint {
     let mut networks: Vec<String> = Vec::new();
     let mut marked = false;
-    for s in std::iter::once(id).chain(root.as_deref()) {
-        match w.store.0.db().setting(&key(s)) {
+    for s in ids {
+        match read(s) {
             Err(_) => return Taint::Marked(Vec::new()),
             Ok(v) if v.is_null() => {}
             Ok(v) => {
@@ -76,6 +82,9 @@ pub fn markable(id: &str) -> bool {
 /// is not marked).
 pub fn refusal(w: &Runtime, from: &str, to: &str) -> Option<String> {
     let Taint::Marked(networks) = state(w, from) else { return None };
+    if replies_through(w, &networks, to) {
+        return None;
+    }
     if crate::compose::runtime::sandbox::is_confined(w, to) {
         let theirs = crate::compose::runtime::network::project_of_session(w, to);
         let allowed = if let Some(slug) = from.strip_prefix("actor:") {
@@ -95,4 +104,36 @@ pub fn refusal(w: &Runtime, from: &str, to: &str) -> Option<String> {
         "what a network that isn't shown everything said reached this session, so it may only reach confined sessions in its own project: ask the person to pass on anything else"
             .into(),
     )
+}
+
+/// Whether `to` is a session on another machine that a network that marked
+/// the caller reaches it through: the machine is in no other network, and
+/// the session is in a project that network is shown. What the guest sent
+/// and saw is already the guest's, so answering it relays nothing.
+fn replies_through(w: &Runtime, networks: &[String], to: &str) -> bool {
+    if networks.is_empty() || !to.starts_with("agt_") {
+        return false;
+    }
+    let view = crate::compose::runtime::network::remote_view(w, to);
+    let (Some(host), Some(project)) = (view["host"].as_str(), view["projectKey"].as_str()) else { return false };
+    if view["app"].as_str() == Some("actor") || view["actor"].is_string() {
+        return false;
+    }
+    let holding = crate::compose::runtime::network::networks_with(w, host);
+    let Some(g) = crate::compose::runtime::ground::governance(w) else { return false };
+    !holding.is_empty() && holding.iter().all(|n| networks.contains(n)) && holding.iter().any(|n| g.sharing(n) != Sharing::All && g.sharing(n).shows_project(project))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_read_that_fails_counts_as_a_mark_and_no_mark_is_clear() {
+        assert!(matches!(read_state(&["claude:a"], |_| Err("disk".into())), Taint::Marked(n) if n.is_empty()));
+        assert!(matches!(read_state(&["claude:a"], |_| Ok(Value::Null)), Taint::Clear));
+        let marked = |s: &str| Ok(if s == "claude:root" { json!({ "networks": ["net_1"] }) } else { Value::Null });
+        assert!(matches!(read_state(&["claude:a", "claude:root"], marked), Taint::Marked(n) if n == ["net_1"]), "a fork of a marked session is marked");
+        assert!(matches!(read_state(&["claude:a", "claude:root"], |s| if s == "claude:root" { Err("x".into()) } else { Ok(Value::Null) }), Taint::Marked(_)));
+    }
 }

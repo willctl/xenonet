@@ -1009,6 +1009,11 @@ fn shown_with(w: &Runtime, host: &str, agent: &Value) -> bool {
     }
 }
 
+/// The networks this machine shares with `host`.
+pub(crate) fn networks_with(w: &Runtime, host: &str) -> Vec<String> {
+    net(w).networks_with(host)
+}
+
 /// Whether every network this machine shares with `host` is one it didn't
 /// share everything into. Unknown is a guest.
 fn host_guest(w: &Runtime, host: &str) -> bool {
