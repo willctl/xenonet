@@ -238,7 +238,7 @@ fn protected_in(project: &Path) -> Vec<nofollow::Ident> {
     if let Ok(entries) = std::fs::read_dir(project) {
         for e in entries.flatten() {
             let name = e.file_name().to_string_lossy().to_lowercase();
-            if CONFIG_FOLDERS.contains(&name.as_str()) {
+            if CONFIG_FOLDERS.contains(&name.as_str()) || xenonet_adapter::instructions::FOLDERS.contains(&name.as_str()) {
                 add(&e.path());
             }
             if name == ".github" {
@@ -305,6 +305,7 @@ const CONFIG_FILES: &[&str] = &[
 /// (`GITHUB_CONFIG` spelled out, since the walk takes names).
 fn config_guard() -> Vec<&'static str> {
     let mut g = CONFIG_FOLDERS.to_vec();
+    g.extend(xenonet_adapter::instructions::FOLDERS);
     g.extend([".github/workflows", ".github/instructions", ".github/prompts", ".github/agents", ".config/mise"]);
     g
 }
@@ -338,9 +339,10 @@ fn path_problem(rel: &str) -> Option<(String, bool)> {
         return Some(("is one staging leaves out (it can hold secrets, or what git runs on its own), so it isn't taken in".into(), true));
     }
     let low: Vec<&str> = lower.split('/').collect();
-    let files: Vec<String> = CONFIG_FILES.iter().map(|f| f.to_lowercase()).collect();
+    let files: Vec<String> = CONFIG_FILES.iter().map(|f| f.to_lowercase()).chain(xenonet_adapter::instructions::FILES.iter().map(|f| (*f).to_string())).collect();
     let config = low.iter().enumerate().any(|(i, c)| {
         CONFIG_FOLDERS.contains(c)
+            || xenonet_adapter::instructions::FOLDERS.contains(c)
             || (i + 1 == low.len() && files.iter().any(|f| f == c))
             || (*c == ".cargo" && low.get(i + 1).is_some_and(|n| n.starts_with("config")))
             || (*c == ".github" && low.get(i + 1).is_some_and(|n| GITHUB_CONFIG.contains(n)))
@@ -391,7 +393,7 @@ const CONFIG_ALIAS: &str = "is the same file as a config file of your project, w
 /// that folder holds, by device and inode: a name that a case-insensitive
 /// volume folds into `AGENTS.md`, or a hard link to it, is that file.
 fn is_config_file(dir: &nofollow::Dir, id: nofollow::Ident) -> bool {
-    CONFIG_FILES.iter().any(|f| matches!(dir.stat(f), Ok(Some(s)) if s.is == nofollow::Is::File && s.ident == id))
+    CONFIG_FILES.iter().chain(xenonet_adapter::instructions::CANONICAL.iter()).any(|f| matches!(dir.stat(f), Ok(Some(s)) if s.is == nofollow::Is::File && s.ident == id))
 }
 
 /// Why `name` in `dir` isn't what the manifest staged (None when it is):

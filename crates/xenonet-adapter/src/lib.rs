@@ -35,6 +35,7 @@ pub mod connect;
 pub mod delivery;
 pub mod dirs;
 pub mod formats;
+pub mod instructions;
 pub mod observe;
 pub mod open;
 pub mod platform;
