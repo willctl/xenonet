@@ -11,15 +11,16 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { holdsThrowaway } from "../electron/lib/throwaway-marker.js";
 import { buildBinary } from "./rust-bin.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 // The newer build, or null when there's none.
-export function builtBinary() {
-  const name = process.platform === "win32" ? "xenonet.exe" : "xenonet";
-  const built = ["release", "debug"].map((profile) => path.join(root, "target", profile, name)).filter((f) => fs.existsSync(f));
-  return built.sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)[0] ?? null;
+export function builtBinary({ dir = root, platform = process.platform, exists = fs.existsSync, mtime = (f) => fs.statSync(f).mtimeMs, holds = holdsThrowaway } = {}) {
+  const name = platform === "win32" ? "xenonet.exe" : "xenonet";
+  const built = ["release", "debug"].map((profile) => path.join(dir, "target", profile, name)).filter((f) => exists(f) && !holds(f));
+  return built.sort((a, b) => mtime(b) - mtime(a))[0] ?? null;
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {

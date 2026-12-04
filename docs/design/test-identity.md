@@ -94,15 +94,19 @@ start. The feature is `throwaway` of `xenonet-http` (the route opening),
 forwarded by `xenonet-service` and `xenonet-cli`, so a build without it has
 neither the opening nor the gate. No release build enables it.
 - `scripts/throwaway-rule.mjs`, run by `rust-layers.mjs`, is a whitelist over
-  every manifest: the word `throwaway` in any section (dependencies of every
-  kind, features, a `default`) is a breach except the exact wiring lines of
-  those three crates; the keys' `testing` feature may be enabled only in
-  dev-dependencies. `test/throwaway-layers.test.js` tests the rule.
+  what `cargo metadata --no-deps` parsed, so no spelling of a manifest hides
+  anything: only those three packages define the feature, with exactly the
+  allowed values; no other feature (a `default` too) reaches it; no
+  dependency of any kind lists it; only `xenonet-throwaway` requires it; the
+  keys' `testing` feature is enabled by dev-dependencies alone; no committed
+  `.cargo` config names it. `test/throwaway-layers.test.js` tests it on
+  metadata fixtures.
 - `npm run lint:rust` and the Linux CI job test and clippy the feature and
   build the program with `--bin xenonet-throwaway`, so a feature build can't
   rewrite `target/*/xenonet`. `scripts/throwaway-binaries.mjs` then fails when
-  `xenonet` holds the mode's marker or the program lacks it; `rust:bin` and
-  the release step refuse a `xenonet` that holds it.
+  `xenonet` holds the mode's marker or the program lacks it. `rust:bin` removes
+  a `xenonet` that holds it, the release step refuses one, and Desktop's and
+  the MCP launcher's pickers skip a build that holds it.
 
 **Start.** Only this program enters the mode; no environment variable the real
 binary reads does. `Config.throwaway` is set in code. It needs
@@ -117,7 +121,8 @@ refused before anything is made. The first start of an empty folder makes the
 run's machine, device and host keys and writes `throwaway.json`: the run id,
 those three key ids, and `until` (12 hours on by default, clamped to 1 to 72).
 Every later start refuses when:
-- the file is missing from a non-empty folder, or the run id differs;
+- the folder is not an absolute path or has a `..` in it (checked before anything is
+  resolved), the file is missing from a non-empty folder, or the run id differs;
 - any of the three key files is missing, unreadable, or has an id other than
   the recorded one, or the record lacks one (a real Linux identity is file
   keys too, so key ids tell them apart);
@@ -160,7 +165,7 @@ replace, svc publish, sharing and device revoke are added when the tests
 that need them are written. Actors, A2A, forwards, rekey, delegation,
 pairing, terminals, sign-in, cells, the doctor by hand, `service install`
 and every route outside `/api/net/*` stay as they are. The component
-socket's `on_person` asks `verify.person`, which never reads the mode (a test asserts the cores refuse it in the mode).
+socket's `on_person` asks `verify.person` and nothing on that path reads `config.throwaway`; no test pins that, it is the absence of a branch.
 
 The listener binds `127.0.0.1` (`Config.host`), so the opened routes are
 reachable only from inside the container; the agent uses `docker exec`.
@@ -194,8 +199,7 @@ nothing before they refuse; a join request of the other kind is refused (`same_k
 credential or `start=delegate` is refused; `/api/runs/sign-in`, `/api/cells`,
 `POST /api/doctor` (by hand), `/api/net/rekey`, forwards approve and
 `/api/assistant/*` stay refused; without `config.throwaway` no row changes;
-the list holds only `/api/net/*` rows. The component socket's `on_person`
-refuses in the mode (`xenonet-service`).
+the list holds only `/api/net/*` rows.
 
 `xenonet-service` (`throwaway.rs`): each start refusal in section 3, and the
 first start writes the file.

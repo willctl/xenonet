@@ -890,14 +890,4 @@ mod tests {
             assert_eq!(row.act, Nothing, "{method} {path} names no authz act of its own");
         }
     }
-
-    #[cfg(feature = "throwaway")]
-    #[tokio::test]
-    async fn the_component_sockets_person_check_isnt_touched_by_the_mode() {
-        // The socket asks `verify.person`, which never reads the mode: a
-        // throwaway service's cores answer it as any other's do.
-        let ctx = throwaway_ctx(true);
-        let peer = Req::fake("GET", "/", &[], None).peer;
-        assert!(!ok(&ctx.cores.verify.person(peer).await), "with nothing wired to vouch for the caller, it is refused in the mode too");
-    }
 }

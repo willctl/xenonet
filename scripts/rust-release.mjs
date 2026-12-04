@@ -14,6 +14,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { cargo } from "./cargo.mjs";
+import { THROWAWAY_MARKER } from "../electron/lib/throwaway-marker.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -39,7 +40,7 @@ function personal(home = os.homedir()) {
 }
 
 // What xenonet-service's throwaway module (MARKER) is in a build that has it.
-export const THROWAWAY_MARKER = "xenonet-throwaway-mode-marker";
+export { THROWAWAY_MARKER };
 
 // The throwaway mode's marker (docs/design/test-identity.md): any binary but
 // the xenonet-throwaway program must not hold its mode.
