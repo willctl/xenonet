@@ -632,7 +632,7 @@ impl Engine {
         // is shown it. The console, which asks `agents_raw`, is.
         if let Some(policy) = c.policy {
             for v in &mut kept {
-                if policy.marked(&text(get(v, "id"))) {
+                if policy.marked(&text(get(v, "id"))) || truthy(get(v, "marked")) {
                     put(v, "title", string("a session a guest network reached"));
                     put(v, "focus", Value::Null);
                     put(v, "branch", Value::Null);

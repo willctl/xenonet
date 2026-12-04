@@ -4583,3 +4583,37 @@ async fn a_marked_session_is_not_handed_off_or_opened_in_an_app() {
     drop(t);
     let _ = std::fs::remove_dir_all(root);
 }
+
+/// The presence a machine sends of a marked session carries no question,
+/// last message or reasons, and says it is marked, so the machine that
+/// receives it shows no agent or actor more than that.
+#[tokio::test(flavor = "multi_thread", worker_threads = 6)]
+async fn the_presence_of_a_marked_session_carries_no_detail_and_says_it_is_marked() {
+    use xenonet_model::ops::Kind;
+    let root = std::env::temp_dir().join(format!("xenonet-guest-presence-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let t = two_networks_tweaked(&root, true, false, false, false, true, &|v| {
+        for s in v.iter_mut().take(2) {
+            s.live = json!({ "lastMessage": "SNTL7Q last", "question": "SNTL7Q question", "needsYou": { "kind": "question", "text": "SNTL7Q needs" } });
+        }
+    })
+    .await;
+    until("desk knows contractor-vm's session", 20, || async { t.desk.peers(DESK_ATLAS).await.contains(&t.contractor.agt(VM_ATLAS)) }).await;
+    let entry = |who: &str| {
+        let body = xenonet_service::compose::runtime::network::presence(&t.desk.world, true).expect("a presence");
+        let who = t.desk.agt(who);
+        body["agents"].as_array().unwrap().iter().find(|a| a["id"] == who.as_str()).cloned()
+    };
+    // The control: unmarked, a session's detail is sent where the machine shows titles and more.
+    let before = entry(DESK_ATLAS).map(|a| a.to_string()).unwrap_or_default();
+    guest_sends(&t, Kind::Message, guest_message(&t, 350, &t.desk.agt(DESK_ATLAS), "From the guest."));
+    until("the guest's message is stored", 20, || async { stored_for(&t.desk, DESK_ATLAS).iter().any(|m| m == "From the guest.") }).await;
+    let after = entry(DESK_ATLAS).map(|a| a.to_string()).unwrap_or_default();
+    assert!(!after.contains("SNTL7Q"), "no detail of a marked session: {after}");
+    assert!(after.is_empty() || after.contains("\"marked\":true"), "it says it is marked: {after}");
+    assert!(before.contains("SNTL7Q"), "the control: an unmarked session's detail is in its presence: {before}");
+    drop(t);
+    let _ = std::fs::remove_dir_all(root);
+}

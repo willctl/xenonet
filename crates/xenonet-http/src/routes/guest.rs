@@ -71,7 +71,7 @@ pub fn scrub(ctx: &Ctx, v: &mut Value) {
             Value::Object(o) => {
                 let owned = ["id", "sessionId", "nodeId", "session", "agent"].iter().filter_map(|k| o.get(*k).and_then(Value::as_str)).any(|s| marked(ctx, memo, s));
                 let from = o.get("from").map(|f| f.as_str().map(str::to_string).or_else(|| f["id"].as_str().map(str::to_string))).unwrap_or(None);
-                if owned || from.as_deref().is_some_and(|f| marked(ctx, memo, f)) {
+                if owned || o.get("marked") == Some(&json!(true)) || from.as_deref().is_some_and(|f| marked(ctx, memo, f)) {
                     for (k, val) in o.iter_mut() {
                         if TOUCHED.contains(&k.as_str()) {
                             *val = if val.is_number() { json!(0) } else { json!([]) };
