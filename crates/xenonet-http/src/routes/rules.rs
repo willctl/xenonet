@@ -196,7 +196,7 @@ pub const RULES: &[Rule] = &[
     r("POST",   "/api/layout", LOCAL, Nothing),
     r("DELETE", "/api/layout", LOCAL, Nothing),
     r("POST",   "/api/logs/page", LOCAL, Nothing),
-    r("GET",    "/api/logs", LOCAL, Nothing),
+    r("GET",    "/api/logs", YOU, Nothing),
     r("GET",    "/api/themes", LOCAL, Nothing),
     r("POST",   "/api/themes/copy", LOCAL, Nothing),
     r("POST",   "/api/themes/reveal", LOCAL, Nothing),
@@ -636,7 +636,7 @@ pub async fn admit(ctx: &Ctx, req: &mut Req) -> Result<(), Reply> {
         return Ok(());
     }
     if has(Tray) {
-        return tray(ctx, req).await;
+        return tray(ctx, req).await.map(|()| req.by.tray = true);
     }
     let creds = Creds::of(ctx, req);
     let program_only = row.who.iter().all(|w| matches!(w, Program | Hook));
