@@ -98,6 +98,9 @@ test("a run's permission prompt, from this machine or another, with Allow and De
   const env = needsYouQueue({ asks: [{ ...ask, input: "printenv", warning: "This may read the run's environment" }], canDecide: true });
   assert.equal(env[0].warning, "This may read the run's environment");
   assert.deepEqual([q[0].title, q[0].text], ["Claude Code on tower", hint.fix]);
+  // An ask from a marked session says so, and the queue keeps it (the driver leaves such an ask's words out).
+  const guest = needsYouQueue({ asks: [{ ...ask, marked: true }], canDecide: true });
+  assert.deepEqual([guest[0].marked, q[1].marked], [true, false]);
   assert.equal(waitsWords(q[1]), "wants to run a tool");
   assert.equal(waitsWords(q[0]), "needs a sign-in for XenoNet's runs");
   // Without the window's key the hint shows, and no ask: only the window answers one.

@@ -354,7 +354,7 @@ export function createDriver(app) {
       // to an agent driving the window as its kind and fixed words alone.
       const safe = () => {
         const st = p.state();
-        return { ...st, items: st.items.map((it) => (markedId(String(it.id ?? it.session ?? it.nodeId ?? "")) ? { key: it.key, kind: it.kind, id: it.id, actions: it.actions, title: GUEST_TITLE, marked: true } : it)) };
+        return { ...st, items: st.items.map((it) => (it.marked === true || [it.session, it.id, it.nodeId].some((x) => x != null && markedId(String(x))) ? { key: it.key, kind: it.kind, id: it.id, actions: it.actions, title: GUEST_TITLE, marked: true } : it)) };
       };
       if (action === "read") return safe();
       const answers = { show: "show", "open-app": "open", dismiss: "dismiss" };
