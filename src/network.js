@@ -34,7 +34,7 @@ import { isWindows } from "./platform.js";
 import { keepSecret, forgetSecrets, secretHtml, secretClick, hideOnBlur, secretValue } from "./secret.js";
 import { personOf, servicesOf, devicesHtml, servicesHtml, publishHtml, publishBody } from "./network-person.js";
 import { contextOf, contextHtml, approveBody, signBody } from "./network-context.js";
-import { stateOf, networksOf, networksWith, inNetwork, clock, linkWords, hostLine, hostTags, inviteWords, proposalWords, frozenWords, remoteAgents, remoteWaits, hostIdProblem, joinOf, joinFields, INVITE_MS, STARTS, WAKES, START_WORDS, WAKE_WORDS, reachOf, hostCan, widenWords, delegationWords, startConfine, startFolder } from "./network-model.js";
+import { stateOf, networksOf, networksWith, inNetwork, clock, linkWords, hostLine, hostTags, inviteWords, proposalWords, frozenWords, remoteAgents, remoteWaits, driverRemote, driverWait, hostIdProblem, joinOf, joinFields, INVITE_MS, STARTS, WAKES, START_WORDS, WAKE_WORDS, reachOf, hostCan, widenWords, delegationWords, startConfine, startFolder } from "./network-model.js";
 
 const EVERY_IN = 10e3;
 // What a session starts as, in the Start a session box.
@@ -1193,7 +1193,7 @@ export function createNetwork({ modals, calls, sfx = () => {}, toast = () => {},
         can: Array.isArray(x.can) ? x.can : [],
         line: hostLine(x),
         row: isOpen() ? (panel.querySelector(`[data-net-host="${CSS.escape(x.id)}"] [data-net-host-line]`)?.textContent ?? null) : null,
-        remote: agents.filter((a) => a.host === x.id).map((a) => ({ id: a.id, title: a.title, app: a.app, status: a.status, waits: a.waits, text: a.text, stuck: a.stuck, lastMessage: a.lastMessage, projectKey: a.projectKey })),
+        remote: agents.filter((a) => a.host === x.id).map(driverRemote),
       })),
       invites: state.invites.open.map((t) => ({ host: t.host, window: !!t.window, expires: t.expires, wrong: t.wrong ?? 0 })),
       proposals: state.proposals.map((p) => ({ id: p.id, op: p.op, host: p.host, window: !!p.window, signers: p.signers ?? [], words: proposalWords(p) })),
@@ -1203,8 +1203,8 @@ export function createNetwork({ modals, calls, sfx = () => {}, toast = () => {},
       shareLoad: state.shareLoad !== false,
       start: state.start ?? "you",
       wake: state.wake ?? "consent",
-      waits: remoteWaits(state, agents).filter((w) => w.kind === "remote-need").map((w) => ({ agent: w.id, host: w.host, text: w.text, chime: w.chime })),
-      stuck: remoteWaits(state, agents).filter((w) => w.kind === "remote-stuck").map((w) => ({ agent: w.id, host: w.host, text: w.text })),
+      waits: remoteWaits(state, agents).filter((w) => w.kind === "remote-need").map((w) => driverWait(w, true)),
+      stuck: remoteWaits(state, agents).filter((w) => w.kind === "remote-stuck").map((w) => driverWait(w)),
       join: joinState(),
       // Your devices and how each asks, whether the root key is sealed
       // here; and what this machine publishes.

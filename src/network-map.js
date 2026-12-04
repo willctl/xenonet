@@ -110,11 +110,16 @@ export function networkPart(state, agents, now = Date.now()) {
       if (parent !== hostId) {
         const p = projects.get(parent);
         p.sessionCount++;
+        if (a.marked) p.markedCount = (p.markedCount ?? 0) + 1;
         if (activity === "active") p.activeCount++;
         if (Number.isFinite(at) && (p.lastSessionAt ?? -Infinity) < at) p.lastSessionAt = p.lastActivity = at;
       }
     }
     for (const p of projects.values()) {
+      // A project all of whose sessions a guest network reached is named from the guest's
+      // folders: marked, so what drives the window is told fixed words instead.
+      if (p.markedCount === p.sessionCount && p.sessionCount > 0) p.marked = true;
+      delete p.markedCount;
       p.active = online && Number.isFinite(p.lastSessionAt) && now - p.lastSessionAt <= PROJECT_ACTIVE_MS;
       part.links.push({ source: hostId, target: p.id, kind: "contains" });
     }

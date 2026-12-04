@@ -10,7 +10,7 @@ import { networkPart, withNetwork, partKey } from "../src/network-map.js";
 
 // A made-up agent of another machine, by an agt_ of its own.
 const agt = (s) => `agt_${[...s].map((c) => "abcdefghijklmnopqrstuvwxyz234567"[c.charCodeAt(0) % 32]).join("")}`.padEnd(36, "a").slice(0, 36);
-import { remoteAgents, remoteWaits, remoteBrief, ALONE } from "../src/network-model.js";
+import { remoteAgents, remoteWaits, remoteBrief, driverRemote, driverWait, ALONE } from "../src/network-model.js";
 import { needsYouQueue } from "../src/shared/needs-you.js";
 import { capHosts, HOST_CAP, hostLayout } from "../src/hosts.js";
 
@@ -129,4 +129,18 @@ test("a session a guest network reached keeps its mark through the map, the wait
   assert.equal("text" in remoteBrief({ kind: "remote-stuck", id: raw[0].id, host: "laptop", text: "GUESTWORDS", marked: true }), false);
   const q = needsYouQueue({ sessions: [{ id: raw[0].id, kind: "question", text: "x", host: "laptop", marked: true }, { id: "b", kind: "question", text: "y" }] });
   assert.deepEqual(q.map((i) => i.marked), [true, undefined]);
+});
+
+test("what drives the window is told none of a guest's words by `network read`, and a project only guests work in is marked", () => {
+  const raw = [
+    { id: "agt_2z5cmyhopzc7kun5l2cdipyru6bnl6wz", host: "laptop", app: "claude", title: "GUESTTITLE", status: "waiting", waitsOnYou: true, needsYou: "question", question: "GUESTWORDS", stuck: ["GUESTSTUCK"], lastMessage: "GUESTLAST", marked: true, cwd: "~/GUESTDIR", lastActive: NOW },
+    { id: "agt_3nu76ckavudykgow3yvoe6kpzsbf6rd3", host: "laptop", app: "codex", title: "Plain", status: "idle", cwd: "~/plain", lastActive: NOW },
+  ];
+  const list = remoteAgents(raw);
+  const told = JSON.stringify([driverRemote(list[0]), ...remoteWaits(state([row("studio", { founder: true }), row("laptop")]), list, NOW).map((w) => driverWait(w, true))]);
+  assert.ok(!/GUEST/.test(told), told);
+  assert.deepEqual(driverRemote(list[1]).title, "Plain");
+  const named = new Map(networkPart(state([row("studio", { founder: true }), row("laptop")]), list, NOW).nodes.filter((n) => n.kind === "project").map((n) => [n.path, n]));
+  assert.deepEqual([named.get("~/GUESTDIR").marked, named.get("~/plain").marked], [true, undefined]);
+  assert.ok(!("markedCount" in named.get("~/GUESTDIR")));
 });
