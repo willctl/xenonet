@@ -101,6 +101,12 @@ fn sandbox_unavailable(p: &delivery::Plan<'_>, windows: bool) -> Option<String> 
                 .to_string(),
         );
     }
+    // Codex's `-c` options name no file to deny, so a turn that must not write the agent instruction
+    // files (a run for others, a marked session's turn) has nothing to hold it: refused here, which
+    // every turn's plan passes through, rather than left to the check after the turn.
+    if p.guarded {
+        return Some("Codex's sandbox can't keep a run from writing the files a later session reads as the person's own, so no run for others and no turn of a session a guest network reached is made with it: use Claude Code".to_string());
+    }
     (!p.domains.is_empty()).then(|| "Codex's sandbox can't limit the network to named domains: start it with none (no network at all) or use Claude Code".to_string())
 }
 
@@ -377,5 +383,11 @@ mod tests {
         assert!(sandbox_unavailable(&plan(&[]), true).is_some_and(|w| w.contains("WSL2")));
         assert!(sandbox_unavailable(&plan(&some), false).is_some_and(|w| w.contains("named domains")));
         assert!(sandbox_unavailable(&plan(&[]), false).is_none());
+    }
+
+    #[test]
+    fn a_guarded_codex_turn_is_refused_because_its_sandbox_names_no_file_to_deny() {
+        let guarded = Plan { folder: "/w", home: "/h", domains: &[], port: "1", bin: "x", temp: None, reads: &[], guarded: true, imports: &[] };
+        assert!(sandbox_unavailable(&guarded, false).is_some_and(|w| w.contains("guest network")));
     }
 }
