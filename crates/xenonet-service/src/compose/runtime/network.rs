@@ -749,9 +749,11 @@ fn agents_now(w: &Runtime, titles_only: bool) -> Result<BTreeMap<String, Value>>
                 "id": agent,
                 "app": opt(s(&a, "app"), 32),
                 "actor": parse_actor_id(&id),
-                "title": opt(s(&a, "title"), 200),
+                // What a marked session wrote about itself leaves this machine for no one: the
+                // receiver is told it is marked, and doesn't have to be relied on to hide these.
+                "title": if marked { json!(crate::compose::runtime::taint::GUEST_WORDS) } else { opt(s(&a, "title"), 200) },
                 "state": clip(&state, 32),
-                "doing": opt(s(&a, "focus"), 280),
+                "doing": if marked { Value::Null } else { opt(s(&a, "focus"), 280) },
                 "projectKey": opt(key, 300),
                 "edits": edits,
                 "branch": if marked { Value::Null } else { opt(s(&a, "branch"), 200) },

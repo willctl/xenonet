@@ -42,7 +42,7 @@ const KEPT: [&str; 21] = [
 const STATUSES: [&str; 18] =
     ["idle", "running", "working", "waiting", "stuck", "active", "ended", "ok", "done", "error", "online", "offline", "away", "live", "failed", "started", "refused", "needs-you"];
 /// Keys that say whose a record is.
-const OWNER: [&str; 9] = ["id", "sessionId", "nodeId", "session", "agent", "actor", "sender", "target", "to"];
+const OWNER: [&str; 12] = ["id", "sessionId", "nodeId", "session", "agent", "actor", "sender", "target", "to", "a", "b", "by"];
 /// Keys whose lists or counts are what a session touched: emptied.
 const TOUCHED: [&str; 6] = ["edits", "editing", "claims", "files", "paths", "turns"];
 
@@ -171,7 +171,9 @@ mod tests {
                 { "actor": "actor:wren", "detail": "SNTL7Q detail", "kind": "status" },
                 { "sender": "claude:m", "text": "SNTL7Q text" },
                 { "target": "claude:m", "note": "SNTL7Q note" },
-                { "to": "claude:m", "body": "SNTL7Q body" }
+                { "to": "claude:m", "body": "SNTL7Q body" },
+                { "a": "claude:m", "b": "claude:p", "files": ["SNTL7Q.ts"], "note": "SNTL7Q collision" },
+                { "by": "claude:m", "note": "SNTL7Q by" }
             ],
             "box": { "guest": true, "text": "SNTL7Q guest object", "id": "x" },
             "session": { "id": "claude:m", "status": "running", "lastMessage": "SNTL7Q last" }
