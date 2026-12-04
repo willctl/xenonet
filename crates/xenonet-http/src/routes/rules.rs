@@ -162,7 +162,7 @@ pub const RULES: &[Rule] = &[
     // ---- the map, for any local surface ----
     r("GET",    "/api/graph", LOCAL, Read(Map)),
     r("GET",    "/api/live", LOCAL, Read(Map)),
-    r("GET",    "/api/events", LOCAL, Read(Map)),
+    r("GET",    "/api/events", WINDOW, Read(Map)),
     r("GET",    "/api/summary", LOCAL, Read(Map)),
     r("GET",    "/api/history", LOCAL, Read(Map)),
     r("GET",    "/api/digest", LOCAL, Read(Map)),

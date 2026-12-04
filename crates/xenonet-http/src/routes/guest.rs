@@ -1,0 +1,134 @@
+//! What a caller that isn't the window is never shown of a guest's reach.
+//!
+//! A session or an actor that a network not shown everything reached is
+//! marked. Whatever it wrote, was told or is doing may be what a guest
+//! led it to, so every answer to a caller that isn't XenoNet's window has
+//! it replaced, whatever the route (`scrub`), and a read that names a
+//! marked session is refused (`names_marked`). New routes are covered
+//! because this runs on every reply, not on a list of routes.
+
+use super::rules::GUEST_TITLE;
+use crate::ctx::Ctx;
+use crate::http::{Reply, ReplyBody, Req};
+use serde_json::{json, Value};
+use std::collections::HashMap;
+
+/// Keys whose strings are what a session is, not what it said: kept.
+const KEPT: [&str; 22] = [
+    "id",
+    "kind",
+    "app",
+    "state",
+    "status",
+    "host",
+    "machine",
+    "projectKey",
+    "projectId",
+    "node",
+    "sessionId",
+    "nodeId",
+    "session",
+    "agent",
+    "root",
+    "cwd",
+    "schema",
+    "at",
+    "ts",
+    "lastActive",
+    "updatedAt",
+    "pid",
+];
+/// Keys whose lists or counts are what a session touched: emptied.
+const TOUCHED: [&str; 6] = ["edits", "editing", "claims", "files", "paths", "turns"];
+
+/// Whether `id` is a marked session of this machine, asked once.
+fn marked(ctx: &Ctx, memo: &mut HashMap<String, bool>, id: &str) -> bool {
+    if !(ctx.cores.apps.is_session_id(id) || id.starts_with("actor:") || id.starts_with("agt_")) {
+        return false;
+    }
+    *memo.entry(id.to_string()).or_insert_with(|| {
+        let local = if id.starts_with("agt_") { ctx.cores.engine.session_of_agent(id).ok().flatten() } else { None };
+        ctx.cores.engine.marked(local.as_deref().unwrap_or(id))
+    })
+}
+
+/// Whether the caller is XenoNet's own window or tray, who read it all.
+pub fn is_the_person(req: &Req) -> bool {
+    req.by.window || req.path.starts_with("/api/tray/") || req.header("x-xenonet-tray").is_some()
+}
+
+/// Replaces, in a reply's JSON, what each marked session says about itself
+/// with fixed words, and drops what a guest's message said.
+pub fn scrub(ctx: &Ctx, v: &mut Value) {
+    fn walk(ctx: &Ctx, memo: &mut HashMap<String, bool>, v: &mut Value) {
+        match v {
+            Value::Array(items) => {
+                items.retain(|i| i["guest"] != json!(true));
+                for i in items.iter_mut() {
+                    walk(ctx, memo, i);
+                }
+            }
+            Value::Object(o) => {
+                let owned = ["id", "sessionId", "nodeId", "session", "agent"].iter().filter_map(|k| o.get(*k).and_then(Value::as_str)).any(|s| marked(ctx, memo, s));
+                let from = o.get("from").map(|f| f.as_str().map(str::to_string).or_else(|| f["id"].as_str().map(str::to_string))).unwrap_or(None);
+                if owned || from.as_deref().is_some_and(|f| marked(ctx, memo, f)) {
+                    for (k, val) in o.iter_mut() {
+                        if TOUCHED.contains(&k.as_str()) {
+                            *val = if val.is_number() { json!(0) } else { json!([]) };
+                        } else if !KEPT.contains(&k.as_str()) {
+                            blank(val);
+                        }
+                    }
+                    o.insert("branch".into(), Value::Null);
+                    return;
+                }
+                for val in o.values_mut() {
+                    walk(ctx, memo, val);
+                }
+            }
+            _ => {}
+        }
+    }
+    /// Every string below becomes the fixed words, and a count stays.
+    fn blank(v: &mut Value) {
+        match v {
+            Value::String(s) => *s = GUEST_TITLE.to_string(),
+            Value::Array(a) => a.iter_mut().for_each(blank),
+            Value::Object(o) => o.iter_mut().filter(|(k, _)| !KEPT.contains(&k.as_str())).for_each(|(_, x)| blank(x)),
+            _ => {}
+        }
+    }
+    walk(ctx, &mut HashMap::new(), v);
+}
+
+/// The reply a caller that isn't the window gets: its JSON scrubbed. A
+/// stream is never one of theirs (its row is the window's).
+pub fn reply_for(ctx: &Ctx, req: &Req, mut reply: Reply) -> Reply {
+    if is_the_person(req) {
+        return reply;
+    }
+    if let ReplyBody::Full(b) = &reply.body {
+        if let Ok(mut v) = xenonet_text::json::parse(&String::from_utf8_lossy(b)) {
+            scrub(ctx, &mut v);
+            let at = reply.headers.iter().position(|(k, _)| k.eq_ignore_ascii_case("content-length"));
+            let data = xenonet_text::json::stringify(&v, 0).into_bytes();
+            if let Some(i) = at {
+                reply.headers[i].1 = data.len().to_string();
+            }
+            reply.body = ReplyBody::Full(data.into());
+        }
+    }
+    reply
+}
+
+/// Whether a read names a marked session (in its path or its query): such
+/// a read is the window's.
+pub fn names_marked(ctx: &Ctx, req: &Req) -> bool {
+    if req.method != "GET" || is_the_person(req) {
+        return false;
+    }
+    let mut memo = HashMap::new();
+    let segs = req.path.split('/').filter_map(super::decode_uri_component);
+    let query = ["nodeId", "id", "session", "sessionId", "a", "b", "agent"].iter().filter_map(|k| req.param(k).map(str::to_string));
+    segs.chain(query).any(|s| marked(ctx, &mut memo, &s))
+}

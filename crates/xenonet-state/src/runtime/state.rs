@@ -1597,11 +1597,20 @@ impl State for MapState {
         let day = self.day();
         Ok(redact::labels_of(&self.all_nodes(), Some(&day), &self.salt(), self.now()))
     }
-    async fn narrate(&self, kind: &str, since: f64) -> R<Value> {
+    async fn narrate(&self, kind: &str, since: f64, leave_out: &[String]) -> R<Value> {
         if self.cfg.demo {
             return Ok(json!(crate::runtime::demo::narration()));
         }
-        let text = if kind == "day" { digest::summary_text(&self.day(), "Today so far") } else { digest::summary_text(&self.digest(since)?, "While the user was away") };
+        // What is read out to Codex, which can read the whole disk, has none
+        // of the sessions a guest network reached.
+        let without = |mut d: Value| {
+            if let Some(list) = d.get_mut("sessions").and_then(Value::as_array_mut) {
+                list.retain(|s| !s.get("id").and_then(Value::as_str).is_some_and(|id| leave_out.iter().any(|l| l == id)));
+            }
+            d
+        };
+        let text =
+            if kind == "day" { digest::summary_text(&without(self.day()), "Today so far") } else { digest::summary_text(&without(self.digest(since)?), "While the user was away") };
         crate::runtime::narrate::ask_codex(&self.cfg.sorter_program(), &digest::narrate_prompt(&text), None, &self.cfg.codex_home).await.map(Value::String).map_err(err)
     }
     async fn project_detection(&self) -> R<Value> {
