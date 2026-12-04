@@ -89,8 +89,7 @@ pub fn inherit(w: &Runtime, child: &str, parent: &str) -> Result<(), String> {
 /// Whether `id` is a session or an actor on this machine, which a mark is
 /// kept for.
 pub fn markable(id: &str) -> bool {
-    !xenonet_engine::delivery::policy::is_you(id)
-        && (xenonet_engine::engine::is_actor_agent(id) || xenonet_engine::engine::is_agent_id(id))
+    !xenonet_engine::delivery::policy::is_you(id) && (xenonet_engine::engine::is_actor_agent(id) || xenonet_engine::engine::is_agent_id(id))
 }
 
 /// Why a marked `from` may not reach `to`, or None when it may (or `from`
