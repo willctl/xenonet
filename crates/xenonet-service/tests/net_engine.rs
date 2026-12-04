@@ -4437,12 +4437,25 @@ async fn nothing_a_guest_authored_reaches_a_read_or_the_event_stream_of_a_caller
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
     let root = root.canonicalize().unwrap();
-    let t = two_networks_tweaked(&root, true, false, false, false, true, &|v| {
-        let cwd = v[0].cwd.clone();
-        v[0].title = "SNTL7Q title";
-        v[0].live = json!({ "lastMessage": "SNTL7Q last", "question": "SNTL7Q question", "needsYou": { "kind": "question", "text": "SNTL7Q needs" } });
-        v[0].edits = vec![format!("{cwd}/src/SNTL7Q.ts")];
-    })
+    let t = two_networks_both(
+        &root,
+        true,
+        false,
+        false,
+        false,
+        true,
+        &|v| {
+            let cwd = v[0].cwd.clone();
+            v[0].title = "SNTL7Q title";
+            v[0].live = json!({ "lastMessage": "SNTL7Q last", "question": "SNTL7Q question", "needsYou": { "kind": "question", "text": "SNTL7Q needs" } });
+            v[0].edits = vec![format!("{cwd}/src/SNTL7Q.ts")];
+        },
+        &|v| {
+            // The guest machine's own words about its sessions: title, what it is doing, what it says.
+            v[0].title = "SNTL7Q guest title";
+            v[0].live = json!({ "lastMessage": "SNTL7Q guest last", "question": "SNTL7Q guest question", "focus": "SNTL7Q guest focus" });
+        },
+    )
     .await;
     until("desk knows contractor-vm's session", 20, || async { t.desk.peers(DESK_ATLAS).await.contains(&t.contractor.agt(VM_ATLAS)) }).await;
     let (wren_id, token) = actor_with_token(&t.desk, "Wren");

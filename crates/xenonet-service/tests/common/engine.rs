@@ -706,6 +706,21 @@ pub async fn two_networks_tweaked(
     sibling: bool,
     tweak: &dyn Fn(&mut Vec<Sess>),
 ) -> TwoNetworks {
+    two_networks_both(root, guest_window, atlas_ended, ledger_ended, atlas_idle, sibling, tweak, &|_| {}).await
+}
+
+/// `two_networks_tweaked`, with the guest machine's sessions tweaked too.
+#[allow(clippy::too_many_arguments)]
+pub async fn two_networks_both(
+    root: &Path,
+    guest_window: bool,
+    atlas_ended: bool,
+    ledger_ended: bool,
+    atlas_idle: bool,
+    sibling: bool,
+    tweak: &dyn Fn(&mut Vec<Sess>),
+    vm_tweak: &dyn Fn(&mut Vec<Sess>),
+) -> TwoNetworks {
     let desk_atlas = clone(&root.join("desk/home/atlas"), "git@github.com:acme/atlas.git", "main");
     let desk_ledger = clone(&root.join("desk/home/ledger"), "git@github.com:acme/ledger.git", "main");
     let vm_atlas = clone(&root.join("contractor-vm/home/atlas"), "https://github.com/acme/atlas", "main");
@@ -740,11 +755,12 @@ pub async fn two_networks_tweaked(
     let vm_ledger = clone(&root.join("contractor-vm/home/ledger"), "git@github.com:acme/ledger.git", "main");
     let editing = |s: Sess, cwd: &str, file: &str| Sess { edits: vec![format!("{cwd}/{file}")], ..s };
     let vm_scratch = clone(&root.join("contractor-vm/home/scratch"), "https://github.com/acme/scratch", "main");
-    let vm_sessions = vec![
+    let mut vm_sessions = vec![
         editing(sess(VM_ATLAS, "Fix the login form", &vm_atlas), &vm_atlas, "src/login.ts"),
         editing(sess(VM_LEDGER, "Fix the March import", &vm_ledger), &vm_ledger, "src/import.ts"),
         sess(VM_SCRATCH, "Try an idea", &vm_scratch),
     ];
+    vm_tweak(&mut vm_sessions);
     let contractor = Host::open("contractor-vm", root.join("contractor-vm"), vm_sessions, None).await;
     join(&contractor, &invite_to(&desk, "contractor-vm", guest_window, Some("work")).await).await;
     // The projects are named once the person is known (their ids are keyed
