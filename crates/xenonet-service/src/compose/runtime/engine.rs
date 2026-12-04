@@ -560,7 +560,8 @@ impl Engine for EngineDriver {
         // here holds it.
         let outside = starting
             && me.as_deref().is_some_and(|me| {
-                matches!(crate::compose::runtime::taint::state(&self.0, me), crate::compose::runtime::taint::Taint::Marked(_)) && !crate::compose::runtime::asks::is_run(&self.0, me)
+                matches!(crate::compose::runtime::taint::state(&self.0, me), crate::compose::runtime::taint::Taint::Marked(_))
+                    && !crate::compose::runtime::asks::is_run(&self.0, me)
             });
         Ok(if outside { Some(with_context(out, MARKED_OUTSIDE)) } else { out })
     }
