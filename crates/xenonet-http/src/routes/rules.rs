@@ -878,7 +878,7 @@ mod tests {
             assert!(path.starts_with("/api/net/"), "{path}");
             let row = rule(method, path).unwrap_or_else(|| panic!("{method} {path} has a row"));
             assert!(row.who.iter().all(|w| matches!(w, You | Window)), "{method} {path} is the person's today");
-            assert_eq!(row.act, Doing::Nothing, "{method} {path} names no authz act of its own");
+            assert_eq!(row.act, Nothing, "{method} {path} names no authz act of its own");
         }
     }
 }

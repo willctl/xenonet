@@ -290,7 +290,7 @@ pub static REAL: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new(
 
 pub fn options(dir: &Path, who: &str, kept: Arc<dyn xenonet_net::persist::Persist>) -> Options {
     let who = who.to_string();
-    let real = REAL.lock().unwrap().iter().any(|r| *r == who);
+    let real = REAL.lock().unwrap().contains(&who);
     let mut o = Options::new(
         dir.join("state").join("network"),
         kept,
@@ -303,11 +303,7 @@ pub fn options(dir: &Path, who: &str, kept: Arc<dyn xenonet_net::persist::Persis
         }),
     );
     // Fake keys: a test never touches the machine's own, or prompts.
-    o.vault = if real {
-        Some(Arc::new(xenonet_keys::FakeUnmarked { allow: true }))
-    } else {
-        Some(Arc::new(xenonet_keys::Fake { allow: true }))
-    };
+    o.vault = if real { Some(Arc::new(xenonet_keys::FakeUnmarked { allow: true })) } else { Some(Arc::new(xenonet_keys::Fake { allow: true })) };
     // link/2's and join/2's endpoints on loopback alone.
     o.bind = Some("127.0.0.1:0".parse().unwrap());
     o

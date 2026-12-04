@@ -62,11 +62,7 @@ fn run_id_ok(id: &str) -> bool {
 /// machine key, the device key and the host key. Each is made for the run
 /// at its first start, and its id is recorded.
 fn key_files(state: &Path) -> [(&'static str, PathBuf); 3] {
-    [
-        ("machine", state.join("identity").join("machine-sign.key")),
-        ("device", state.join("identity").join("device-sign.key")),
-        ("host", state.join("network").join("host.key")),
-    ]
+    [("machine", state.join("identity").join("machine-sign.key")), ("device", state.join("identity").join("device-sign.key")), ("host", state.join("network").join("host.key"))]
 }
 
 /// The id of the key a file holds, read from its secret and not from what
@@ -215,18 +211,7 @@ mod tests {
     }
 
     fn start<'a>(state: &'a Path, defaults: &'a [PathBuf]) -> Start<'a> {
-        Start {
-            exe: BINARY,
-            linux: true,
-            run: "run-1",
-            instance: Some(INSTANCE),
-            demo: false,
-            state_dir_given: true,
-            state_dir: state,
-            defaults,
-            now: 1_000,
-            hours: 12,
-        }
+        Start { exe: BINARY, linux: true, run: "run-1", instance: Some(INSTANCE), demo: false, state_dir_given: true, state_dir: state, defaults, now: 1_000, hours: 12 }
     }
 
     #[test]

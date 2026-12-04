@@ -169,7 +169,7 @@ string is refused.
 
 `xenonet-net` (`identity.rs`): `found` marks as the vault says; `offer`,
 `adopt` and `open` refuse or drop the other mark, own and held, writing
-nothing before they refuse; a join request of the other kind is refused (`same_kind_as`), and in `xenonet-service/tests/net_throwaway.rs` a machine of each kind side by side refuse to join each other.
+nothing before they refuse; a join request of the other kind is refused (`same_kind_as`), and in `xenonet-service/tests/net_engine.rs` a machine of each kind side by side refuse to join each other.
 
 `xenonet-http` (`rules.rs`): in the mode the file credential reaches each
 `THROWAWAY_ROUTES` row as the window; the same call with a token, a wrong
