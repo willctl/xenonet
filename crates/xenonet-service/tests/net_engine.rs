@@ -3694,6 +3694,9 @@ async fn a_message_from_the_guest_wakes_an_ended_atlas_session_and_never_a_ledge
     let (args, prompt) = ran(&t.desk, 1).await;
     assert_eq!(&args[..3], ["-p", "--resume", DESK_ATLAS_ENDED.trim_start_matches("claude:")], "{args:?}");
     assert!(prompt.contains("The fixtures moved.") && !prompt.contains("Wake up, ledger."), "{prompt}");
+    // The turn is run as a run for others is, not in the permission mode the
+    // session's own transcript was left in.
+    assert!(args.windows(2).any(|p| p == ["--permission-mode", "default"]), "{args:?}");
     assert_eq!(fake_runs(&t.desk).len(), 1, "{:?}", fake_runs(&t.desk));
     drop(t);
     let _ = std::fs::remove_dir_all(root);
