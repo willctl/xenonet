@@ -350,7 +350,13 @@ export function createDriver(app) {
     async needsYou(action = "read", key, opts) {
       const p = app.needsYou;
       if (!p) throw new Error("This page has no Needs you panel.");
-      if (action === "read") return p.state();
+      // What waits on you for a session a guest network reached is shown
+      // to an agent driving the window as its kind and fixed words alone.
+      const safe = () => {
+        const st = p.state();
+        return { ...st, items: st.items.map((it) => (markedId(String(it.id ?? it.session ?? it.nodeId ?? "")) ? { key: it.key, kind: it.kind, id: it.id, actions: it.actions, title: GUEST_TITLE, marked: true } : it)) };
+      };
+      if (action === "read") return safe();
       const answers = { show: "show", "open-app": "open", dismiss: "dismiss" };
       let st;
       if (action === "open") st = await act(() => p.open(), opts);
@@ -361,7 +367,7 @@ export function createDriver(app) {
         st = await act(async () => (res = await p.act(key, answers[action])), opts);
         if (!res.ok) throw new Error(res.error ?? `${action} didn't work`);
       } else throw new Error("Use read, open, close, show, open-app or dismiss.");
-      return { ...st, needsYou: p.state() };
+      return { ...st, needsYou: safe() };
     },
 
     // How each registered actor's token stands, as the Actors panel says it

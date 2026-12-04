@@ -419,6 +419,10 @@ fn resume_deliver(w: &Runtime, agent: &str, cwd: Option<&str>, input: &str, fork
     // A session started sandboxed is resumed, or copied, sandboxed: if its
     // sandbox can't be made again, the turn isn't run bare.
     let sandboxed = crate::compose::runtime::sandbox::for_turn(w, agent)?;
+    // A session a guest network reached has no turn but a sandboxed one.
+    if sandboxed.is_none() && matches!(crate::compose::runtime::taint::state(w, agent), crate::compose::runtime::taint::Taint::Marked(_)) {
+        return Err("a session a guest network reached is run only in its sandbox, and this one has none: start a new session yourself".into());
+    }
     // How the session was placed by its start, the rule read again, and the
     // folder it was found in: a turn is run as the start was, or not at all.
     let placed = crate::compose::runtime::accounts::for_turn(w, &app, agent, cwd, sandboxed.is_some())?;
@@ -490,7 +494,8 @@ fn resume_deliver(w: &Runtime, agent: &str, cwd: Option<&str>, input: &str, fork
         None
     };
     let turn = Turn { key: &key, app: &app, args: &args, cwd, env: &env, text: input, sign_in: sign_in.as_deref(), temp };
-    let instructions = crate::compose::runtime::instructions::before(guarded, cwd);
+    let folder = sandboxed.as_ref().map_or("", |r| r.folder.as_str());
+    let instructions = crate::compose::runtime::instructions::before(guarded, &[folder, cwd], &w.setup.home);
     match crate::compose::runtime::starts::run_turn(w, &r.runner, turn) {
         Ok(pid) => {
             if let Some(snap) = instructions {
