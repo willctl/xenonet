@@ -4508,10 +4508,12 @@ async fn nothing_a_guest_authored_reaches_a_read_or_the_event_stream_of_a_caller
     // window the word, or be one that carries nothing a guest authored.
     let marked_enc = DESK_ATLAS.replace(':', "%3A");
     let ids = [marked_enc.clone(), DESK_LEDGER.replace(':', "%3A"), wren_id.replace(':', "%3A"), t.desk.agt(DESK_ATLAS), "x".to_string()];
-    let params = |id: &str| format!("q={S}&nodeId={id}&session={id}&sessionId={id}&id={id}&agent={id}&since=0&names=1&limit=50&wait=0&timeout=0");
+    let file = format!("{desk_atlas}/src/SNTL7Q.ts");
+    let project = t.atlas.clone();
+    let params = |id: &str| format!("q={S}&nodeId={id}&session={id}&sessionId={id}&id={id}&agent={id}&since=0&names=1&limit=50&wait=0&timeout=0&path={file}&project={project}");
     let concrete = |p: &str, id: &str| p.split('/').map(|s| if s == "*" || s == "**" { id } else { s }).collect::<Vec<_>>().join("/");
     // Routes that stream or hold a connection open: asked with a short wait.
-    let bare = |p: &str| p.contains("/events") || p.contains("stream") || p.contains("tray");
+    let bare = |p: &str| p == "/api/events" || p.contains("stream") || p.contains("tray");
     let reads: Vec<_> = RULES
         .iter()
         .filter(|r| !bare(r.path) && !r.path.contains("/svc/"))
@@ -4563,6 +4565,38 @@ async fn nothing_a_guest_authored_reaches_a_read_or_the_event_stream_of_a_caller
     for c in carriers {
         let seen = window_saw.contains(c) || !answered.contains(c);
         assert!(seen || std::env::var("SWEEP_LIST").is_ok(), "the window sees nothing planted on {c}, so the sweep proves nothing there");
+    }
+    // The routes that take a body: each is sent one that names the marked session, a made-up id and
+    // the planted file, as every caller, and what it answers must not carry a guest's words.
+    let plain = format!("{desk_atlas}/src/plain.ts");
+    let body_calls: Vec<(&str, String, Value)> = vec![
+        ("POST", "/api/engine/send".into(), json!({ "to": t.desk.agt(DESK_ATLAS), "text": "hello" })),
+        ("POST", "/api/engine/send".into(), json!({ "to": DESK_ATLAS, "text": "hello" })),
+        ("POST", "/api/engine/claim".into(), json!({ "paths": [plain.clone()], "note": "n" })),
+        ("POST", "/api/engine/focus".into(), json!({ "text": "n" })),
+        ("POST", "/api/engine/release".into(), json!({ "paths": [plain.clone()] })),
+        ("POST", "/api/engine/channel".into(), json!({ "session": DESK_ATLAS, "text": "n" })),
+        ("POST", "/api/runs/permission".into(), json!({ "tool_name": "Read", "input": { "file_path": plain.clone() }, "tool_use_id": "toolu_1" })),
+        ("POST", "/api/runs/answer".into(), json!({ "ask": "x", "decision": "deny" })),
+        (
+            "POST",
+            "/api/hook/claude".into(),
+            json!({ "session_id": DESK_ATLAS.trim_start_matches("claude:"), "hook_event_name": "UserPromptSubmit", "cwd": desk_atlas.clone(), "prompt": "hi" }),
+        ),
+        ("POST", "/api/hook/claude/listen".into(), json!({ "session_id": DESK_ATLAS.trim_start_matches("claude:"), "hook_event_name": "Stop", "cwd": desk_atlas.clone() })),
+        ("POST", "/api/hook/codex".into(), json!({ "session_id": "x", "hook_event_name": "UserPromptSubmit", "cwd": desk_atlas.clone(), "prompt": "hi" })),
+        ("POST", "/api/hook/grok".into(), json!({ "session_id": "x", "hook_event_name": "UserPromptSubmit", "cwd": desk_atlas.clone() })),
+    ];
+    for (method, path, body) in &body_calls {
+        for (name, headers) in &callers {
+            let h: Vec<(&str, &str)> = headers.iter().map(|(k, v)| (*k, v.as_str())).collect();
+            let req = Req::fake(method, path, &h, Some(&body.to_string()));
+            let got = tokio::time::timeout(Duration::from_millis(1500), api(&t.desk.ctx, req_local(&t.desk, req))).await;
+            if let Ok(Ok(r)) = got {
+                let text = reply_text(&r);
+                assert!(!text.contains(S), "{name} is answered a guest's words by {method} {path} ({}): {text}", r.status);
+            }
+        }
     }
     // The event stream.
     let drain = |reply: xenonet_service::http::Reply| async move {
