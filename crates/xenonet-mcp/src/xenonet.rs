@@ -382,13 +382,19 @@ impl Context {
     // What's wrong, if anything: the problems and notes, without the
     // checks that passed (core/doctor/checkup.js, asked of a running
     // XenoNet, which knows its own sources and connections).
-    async fn doctor(&self) -> Result<String, String> {
+    async fn doctor(&self, meta: &Value) -> Result<String, String> {
         let Some(s) = engine::find(&[self.port], Duration::from_millis(NAMED_HEALTH_MS)).await else {
             // None answers: the checks run on this machine.
             return Ok(doctor_text(&doctor_here(self.port).await?));
         };
         let name = s.health.get("name").filter(|n| !n.is_null()).map_or_else(|| "XenoNet".to_string(), |n| n.as_str().map_or_else(|| display(n), str::to_string));
-        let mut r = engine::request(f64::from(s.port), &name, "POST", "/api/doctor", Some(&json!({})), &[]).await.map_err(|e| e.message)?;
+        // As the session calling, so the door knows who asks (a marked
+        // session is held to what it may use, here as elsewhere).
+        let who: Vec<(String, String)> = match self.caller(meta) {
+            Some(Caller::Agent(id)) => vec![("x-xenonet-agent".into(), id)],
+            _ => Vec::new(),
+        };
+        let mut r = engine::request(f64::from(s.port), &name, "POST", "/api/doctor", Some(&json!({})), &who).await.map_err(|e| e.message)?;
         let results = match r.get("results") {
             Some(Value::Array(a)) => a.clone(),
             None => return Err("Cannot read properties of undefined (reading 'filter')".into()),
@@ -795,7 +801,7 @@ impl ServerHandler for Sessions {
                 let step = if def.name == "intent_note" { "note" } else { "done" };
                 ctx.call_route(&format!("/api/intents/{}/{step}", encode_uri_component(id)), &meta, body(&[("text", "text"), ("outcome", "outcome"), ("failed", "failed")])).await
             }
-            "doctor" => ctx.doctor().await,
+            "doctor" => ctx.doctor(&meta).await,
             "ask_gateway_token" => ctx.ask_gateway_token(&meta, a["actor"].as_str().unwrap_or_default()).await,
             "permission" => Ok(ctx.permission(&meta, &a).await),
             "actor_heartbeat" => {
