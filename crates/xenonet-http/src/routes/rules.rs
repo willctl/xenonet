@@ -958,10 +958,11 @@ pub fn redact_state(v: &mut Value, marked: impl Fn(&str) -> bool) {
         m.retain(|m| m["guest"] != json!(true));
     }
     for a in v["agents"].as_array_mut().into_iter().flatten() {
-        if a["id"].as_str().is_some_and(&marked) {
+        if a["id"].as_str().is_some_and(&marked) || a["marked"] == json!(true) {
             a["title"] = json!(GUEST_TITLE);
-            a["focus"] = Value::Null;
-            a["branch"] = Value::Null;
+            for k in ["focus", "branch", "cwd", "project", "question", "lastMessage", "stuck"] {
+                a[k] = Value::Null;
+            }
             a["claims"] = json!([]);
             a["editing"] = json!(0);
         }

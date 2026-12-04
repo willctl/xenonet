@@ -1063,14 +1063,19 @@ pub fn remote_views(w: &Runtime, detail: bool) -> Vec<Value> {
         let agents: Vec<Value> = r.text("agents").and_then(|t| serde_json::from_str(t).ok()).unwrap_or_default();
         let mut views: Vec<Value> = agents.iter().filter(|a| shown_with(w, &host.id, a)).map(|a| view_of(host, a, detail)).collect();
         // What a host in a guest network writes about itself (a title, what
-        // it's doing) is its words, not XenoNet's: an agent doesn't read it,
-        // only the person's console does.
-        if !detail && host_guest(w, &host.id) {
+        // it's doing, what it says) is its words, not XenoNet's: an agent
+        // doesn't read it, only the person's console does, so each view is
+        // marked, and the engine's state leaves the words out for a caller
+        // that isn't the window.
+        if host_guest(w, &host.id) {
             for v in &mut views {
-                let id = v["id"].clone();
-                v["title"] = id;
-                for k in ["focus", "branch", "cwd", "project"] {
-                    v[k] = Value::Null;
+                v["marked"] = json!(true);
+                if !detail {
+                    let id = v["id"].clone();
+                    v["title"] = id;
+                    for k in ["focus", "branch", "cwd", "project"] {
+                        v[k] = Value::Null;
+                    }
                 }
             }
         }
