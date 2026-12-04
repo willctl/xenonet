@@ -1733,13 +1733,50 @@ pub fn answer_in(w: &Runtime, from: &str, mid: &str, b: &Value) -> bool {
             w.starts.note_run(mid, from, &network, b.get("session").and_then(Value::as_str), b.get("agent").and_then(Value::as_str).filter(|a| a.starts_with("agt_")));
         }
     }
-    let mut a = b.clone();
+    // What a machine of a network not shown everything wrote (its run's last
+    // words, why it refused) reaches only a session that is confined, or you:
+    // an unconfined asker is told the outcome, in words of XenoNet's own.
+    let guest_text = crate::compose::runtime::network::guest_network(w)
+        && by.get("kind").and_then(Value::as_str) != Some("you")
+        && s(&by, "id").is_none_or(|id| !crate::compose::runtime::sandbox::is_confined(w, &id));
+    let mut a = if guest_text { structured_only(state, b) } else { b.clone() };
     // An older XenoNet refuses the target as an id it doesn't have.
     if state == "refused" && b.get("reason").and_then(Value::as_str) == Some("no session or actor here has that id") {
         a["reason"] = json!(format!("{host}'s XenoNet is too old to start sessions: update it there"));
     }
     tell(w, &by, &host, state, &a);
     true
+}
+
+/// An answer to a start with only what XenoNet can vouch for as structure:
+/// the outcome from a fixed list, numbers, flags and the run's id. What the
+/// other machine wrote (its last words, a reason, a folder, tool names) is
+/// left out, and a refusal says only that it was.
+fn structured_only(state: &str, b: &Value) -> Value {
+    let mut out = json!({});
+    for k in ["minutes", "exit"] {
+        if let Some(n) = b.get(k).filter(|n| n.is_number()) {
+            out[k] = n.clone();
+        }
+    }
+    for k in ["cell", "live", "closed", "signIn"] {
+        if let Some(f) = b.get(k).and_then(Value::as_bool) {
+            out[k] = json!(f);
+        }
+    }
+    if let Some(o) = b.get("outcome").and_then(Value::as_str).filter(|o| ["finished", "reported", "asked", "denied", "failed", "silent"].contains(o)) {
+        out["outcome"] = json!(o);
+    }
+    // The run's own id, only if it is one.
+    for k in ["session", "agent"] {
+        if let Some(id) = b.get(k).and_then(Value::as_str).filter(|i| i.len() <= 80 && i.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, ':' | '-' | '_'))) {
+            out[k] = json!(id);
+        }
+    }
+    if state == "refused" {
+        out["reason"] = json!("that machine refused it (what it said is for a session that is confined, or for you)");
+    }
+    out
 }
 
 /// Claude Code on `host` needs a sign-in for XenoNet's runs: a Needs-you

@@ -1625,7 +1625,7 @@ fn message_in(w: &Runtime, from: &str, b: &Value, authority: &Value, at: f64) ->
 
 /// Whether the network the frame being handled came in is one the person
 /// didn't share everything into. Unknown is a guest: fail closed.
-fn guest_network(w: &Runtime) -> bool {
+pub(crate) fn guest_network(w: &Runtime) -> bool {
     match (xenonet_net::ground::current(), crate::compose::runtime::ground::governance(w)) {
         (Some(n), Some(g)) => g.sharing(&n) != xenonet_net::share::Sharing::All,
         _ => true,
