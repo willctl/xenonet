@@ -265,6 +265,11 @@ pub trait Net: Send + Sync {
     /// The networks whose roster has `host`, by id. A send to a host that
     /// is in several of them has to name one (`Outgoing::network`).
     fn networks_with(&self, host: &str) -> Vec<String>;
+    /// The networks the machine behind `host` is in, whatever its host id
+    /// in each (a machine is the same by its signing key).
+    fn networks_of_machine(&self, host: &str) -> Vec<String> {
+        self.networks_with(host)
+    }
     /// The networks shown `project` (None: a body about no project, which
     /// only a network shown everything is): where a body about it may go.
     /// Required, not defaulted, since an answer that doesn't say what is

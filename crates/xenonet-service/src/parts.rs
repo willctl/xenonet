@@ -176,8 +176,8 @@ impl parts::Network for NetService {
         let NetChange { titles_only, share_load, start, wake } = change;
         answered(self.on(network)?.settings(Change { titles_only, share_load, start, wake }, at_window).await)
     }
-    fn share(&self, network: Option<&str>, sharing: &Value, at_window: bool) -> NetResult {
-        answered(self.nodes().share(network, sharing, at_window))
+    fn share(&self, network: Option<&str>, sharing: &Value, at_window: bool, has_actor: &dyn Fn(&str) -> bool) -> NetResult {
+        answered(self.nodes().share(network, sharing, at_window, has_actor))
     }
     async fn relay(&self, network: Option<&str>, url: &str, add: bool, mine: bool, at_window: bool) -> NetResult {
         answered(self.nodes().relay(network, url, add, mine, at_window).await)

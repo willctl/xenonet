@@ -246,7 +246,24 @@ impl xenonet_engine::delivery::policy::Guard for Side<'_> {
         let to = facts.get("id").and_then(Value::as_str).unwrap_or_default();
         Ok(to == caller || crate::compose::runtime::taint::refusal(self.w, caller, to).is_none())
     }
+    fn marked(&self, me: &str) -> bool {
+        matches!(crate::compose::runtime::taint::state(self.w, me), crate::compose::runtime::taint::Taint::Marked(_))
+    }
+    fn may_answer(&self, me: &str, to: &str) -> bool {
+        crate::compose::runtime::taint::refusal(self.w, me, to).is_none()
+    }
     fn check_send(&self, sender: &str, recipients: &[Value], text: &str, depth: f64) -> xenonet_engine::delivery::policy::Result<()> {
+        // Whoever a marked sender writes to is marked with its networks
+        // before the message is stored: what it says is what a guest's
+        // content led it to say. A mark that can't be kept stops the send.
+        if let crate::compose::runtime::taint::Taint::Marked(networks) = crate::compose::runtime::taint::state(self.w, sender) {
+            for r in recipients {
+                let id = r.get("id").and_then(Value::as_str).unwrap_or_default();
+                if crate::compose::runtime::taint::markable(id) {
+                    crate::compose::runtime::taint::mark_with(self.w, id, &networks).map_err(xenonet_engine::delivery::policy::Fail::Error)?;
+                }
+            }
+        }
         self.w.policy.check_send(sender, recipients, text, depth)
     }
     fn text_for(&self, text: &str, sender: &str, sender_facts: &Value, recipient_facts: &Value) -> (String, usize) {
@@ -597,6 +614,9 @@ impl Engine for EngineDriver {
     fn session_of_agent(&self, id: &str) -> R<Option<String>> {
         let Ok(id) = xenonet_model::ids::AgentId::parse(id) else { return Ok(None) };
         self.0.store.with(|s| s.db().session_of(&id)).map_err(|e| CoreError::new(e.message))
+    }
+    fn marked(&self, id: &str) -> bool {
+        matches!(crate::compose::runtime::taint::state(&self.0, id), crate::compose::runtime::taint::Taint::Marked(_))
     }
     fn host_of_agent(&self, id: &str) -> Option<String> {
         crate::compose::runtime::network::host_of_agent(&self.0, id)

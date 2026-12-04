@@ -57,11 +57,16 @@ fn read_state(ids: &[&str], read: impl Fn(&str) -> Result<Value, String>) -> Tai
 /// Marks `id` as reached by `network`, or says why it couldn't be: what
 /// can't be marked isn't reached.
 pub fn mark(w: &Runtime, id: &str, network: Option<&str>) -> Result<(), String> {
+    mark_with(w, id, &network.map(str::to_string).into_iter().collect::<Vec<_>>())
+}
+
+/// `mark`, by several networks (what a marked sender passes on).
+pub fn mark_with(w: &Runtime, id: &str, more: &[String]) -> Result<(), String> {
     let mut networks: Vec<String> = match state(w, id) {
         Taint::Marked(n) => n,
         Taint::Clear => Vec::new(),
     };
-    networks.extend(network.map(str::to_string));
+    networks.extend(more.iter().cloned());
     networks.sort();
     networks.dedup();
     let v = json!({ "networks": networks, "at": xenonet_net::node::now_ms() });

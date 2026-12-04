@@ -440,9 +440,17 @@ impl Nodes {
     /// network's members see, so it's the window's; less is done anywhere.
     /// Each peer is sent this machine's presence whole again at once, shown
     /// what it may see now.
-    pub fn share(&self, which: Option<&str>, sharing: &Value, at_window: bool) -> R<Value> {
+    pub fn share(&self, which: Option<&str>, sharing: &Value, at_window: bool, has_actor: &dyn Fn(&str) -> bool) -> R<Value> {
         let to = crate::share::Sharing::parse(sharing).ok_or_else(|| NetError::bad("sharing is \"all\" or a list of project ids (prj_…) and actors (actor:<slug>)"))?;
         let _held = self.sharing_lock.locked();
+        // Actors shared by name are ones this machine has, and never you: asked
+        // here, under the lock a removal's unsharing takes, so one removed
+        // meanwhile isn't shared after it.
+        if let crate::share::Sharing::Projects(p) = &to {
+            if let Some(slug) = p.iter().filter_map(|e| e.strip_prefix("actor:")).find(|slug| *slug == "you" || !has_actor(&format!("actor:{slug}"))) {
+                return Err(NetError::bad(format!("this machine has no actor {slug} to share")));
+            }
+        }
         let node = self.pick(which)?;
         let s = node.shared();
         let net = s.network().ok_or_else(|| NetError::new(409, "no-network", "this machine isn't in that network"))?;
@@ -726,6 +734,20 @@ impl Net for Nodes {
 
     fn networks_with(&self, host: &str) -> Vec<String> {
         self.common.shareds().iter().flat_map(|s| Net::networks_with(s.as_ref(), host)).collect()
+    }
+
+    fn networks_of_machine(&self, host: &str) -> Vec<String> {
+        let shareds = self.common.shareds();
+        let Some(machine) = shareds.iter().find_map(|s| s.roster().view_ref().and_then(|v| v.member(host).map(|m| m.machine.id()))) else { return Vec::new() };
+        shareds
+            .iter()
+            .filter(|s| !s.is_removed())
+            .filter_map(|s| {
+                let net = s.network()?;
+                s.roster().view_ref()?.by_machine(&machine)?;
+                Some(net.id.clone())
+            })
+            .collect()
     }
 
     fn hosts(&self) -> Vec<Host> {

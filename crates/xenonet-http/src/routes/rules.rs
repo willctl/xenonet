@@ -588,6 +588,45 @@ pub const THROWAWAY_ROUTES: [(&str, &str); 7] = [
     ("PUT", "/api/net/settings"),
 ];
 
+/// What a marked caller is told.
+pub const MARKED_WORDS: &str =
+    "a network that isn't shown everything reached this session, so it may only look around, message and answer within what that network is shown, accept a handoff and ask the person: ask the person to do anything else";
+
+/// The routes a marked session or actor may use: nothing else (a start, a
+/// delegation, an intent, a claim or a focus note, a handoff offer's other
+/// routes, reads of what sessions said) is open to it.
+pub const MARKED_MAY: &[(&str, &str)] = &[
+    ("POST", "/api/engine/whoami"),
+    ("POST", "/api/engine/peers"),
+    ("POST", "/api/engine/who-has"),
+    ("POST", "/api/engine/send"),
+    ("POST", "/api/engine/inbox"),
+    ("POST", "/api/engine/release"),
+    ("POST", "/api/engine/handoff"),
+    ("POST", "/api/engine/channel"),
+    ("POST", "/api/runs/permission"),
+    ("GET", "/api/actors/me"),
+    ("GET", "/api/actors/me/stream"),
+    ("POST", "/api/actors/heartbeat"),
+];
+
+pub fn marked_may(method: &str, path: &str) -> bool {
+    MARKED_MAY.iter().any(|(m, p)| *m == method && *p == path)
+}
+
+/// The session or actor a request says it is: x-xenonet-agent (an agt_ is
+/// mapped to its session) or an actor's token. Not yet checked: a request
+/// that names a marked caller is held to the marked rules either way.
+fn named_caller(ctx: &Ctx, req: &Req) -> Option<String> {
+    if let Some(n) = req.header("x-xenonet-agent") {
+        let n = if n.starts_with("agt_") { ctx.cores.engine.session_of_agent(n).ok().flatten()? } else { n.to_string() };
+        return Some(n);
+    }
+    let token = req.header("authorization").and_then(|raw| xenonet_api::bearer::bearer_of(raw).map(str::to_string))?;
+    let auth = ctx.cores.registration.as_ref()?.authenticate(&token);
+    (auth["ok"] == json!(true)).then(|| auth["id"].as_str().map(str::to_string)).flatten()
+}
+
 /// Checks a request against its row before its handler runs, and fills
 /// in `req.by`: Ok to go on, or the refusal to answer.
 pub async fn admit(ctx: &Ctx, req: &mut Req) -> Result<(), Reply> {
@@ -606,6 +645,16 @@ pub async fn admit(ctx: &Ctx, req: &mut Req) -> Result<(), Reply> {
     }
     if let Some(r) = off(ctx, &req.path) {
         return Err(r);
+    }
+    // A marked session or actor (a network not shown everything reached it)
+    // may use only the routes `MARKED_MAY` lists: everything else, new
+    // routes included, is refused to it before its row is looked at.
+    if !row.who.iter().all(|w| matches!(w, Program | Hook)) {
+        if let Some(id) = named_caller(ctx, req) {
+            if !marked_may(&req.method, &req.path) && ctx.cores.engine.marked(&id) {
+                return Err(refused(403, "marked", MARKED_WORDS));
+            }
+        }
     }
     let mut by = By { not_window: NOT_WINDOW.into(), ..By::default() };
     if creds.window {

@@ -757,6 +757,25 @@ pub fn run_here(w: &Runtime, by: &Value, from: Option<&str>, kind: Kind, id: &st
         }
         return Err(why);
     }
+    // A run another machine's network started, in a network not shown
+    // everything, is marked before it runs: what it reads came from the
+    // guest. An app that names its own session can't be marked in advance,
+    // so such a start is not made.
+    if from.is_some() && kind != Kind::You && crate::compose::runtime::network::guest_network(w) {
+        let marked = match &session {
+            Some(s) => crate::compose::runtime::taint::mark(w, s, xenonet_net::ground::current().as_deref()),
+            None => Err(format!(
+                "{} names its own sessions, which XenoNet can't mark as a guest network's before they run, so a network that isn't shown everything can't start one",
+                r.app
+            )),
+        };
+        if let Err(why) = marked {
+            if let Some(f) = &prompt_file {
+                let _ = std::fs::remove_file(f);
+            }
+            return Err(why);
+        }
+    }
     let turn = Turn { key: &key, app: &app, args: &args, cwd: &cwd, env: &env, text: if prompt_file.is_some() { String::new() } else { text }, sign_in: sign_in.as_deref(), temp };
     let pid = match run_turn(w, &resumes.runner, turn) {
         Ok(pid) => pid,
@@ -1410,10 +1429,11 @@ pub fn tell(w: &Runtime, by: &Value, host: &str, state: &str, a: &Value) {
     // turn. Its end is delivered at once, waking the session if it's idle,
     // unless the started session told it itself: the message did that.
     if let Some(id) = s(by, "id") {
+        let guest = a.get("guestWords").and_then(Value::as_bool) == Some(true);
         if state == "ended" && a.get("outcome").and_then(Value::as_str) != Some("reported") {
-            start_end_note(w, &id, &id, &words);
+            start_end_note(w, &id, &id, &words, guest);
         } else {
-            quiet_note(w, &id, &id, &words);
+            quiet_note(w, &id, &id, &words, guest);
         }
     }
 }
@@ -1739,6 +1759,15 @@ pub fn answer_in(w: &Runtime, from: &str, mid: &str, b: &Value) -> bool {
     let guest_text =
         crate::compose::runtime::network::guest_network(w) && by.get("kind").and_then(Value::as_str) != Some("you") && s(&by, "id").is_none_or(|id| !sandbox::is_confined(w, &id));
     let mut a = if guest_text { structured_only(state, b) } else { b.clone() };
+    // A confined asker is told the guest's own words: the asker is marked,
+    // and the note reaches it only as a sandboxed turn. A mark that can't be
+    // kept leaves the words out.
+    if !guest_text && crate::compose::runtime::network::guest_network(w) && by.get("kind").and_then(Value::as_str) != Some("you") {
+        match s(&by, "id") {
+            Some(id) if crate::compose::runtime::taint::mark(w, &id, xenonet_net::ground::current().as_deref()).is_ok() => a["guestWords"] = json!(true),
+            _ => a = structured_only(state, b),
+        }
+    }
     // An older XenoNet refuses the target as an id it doesn't have.
     if state == "refused" && b.get("reason").and_then(Value::as_str) == Some("no session or actor here has that id") {
         a["reason"] = json!(format!("{host}'s XenoNet is too old to start sessions: update it there"));

@@ -185,20 +185,9 @@ async fn answer(ctx: &Arc<Ctx>, req: &mut Req, method: &str, rest: &str) -> Repl
         "settings" => settings(net, network, &body, window).await,
         "sharing" => {
             // An actor shared by name has to be one this machine has, and never
-            // you (whose id is not an actor to reach): checked here, since
-            // the network layer knows no actors.
-            let bad = body
-                .get("sharing")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str)
-                .filter_map(|e| e.strip_prefix("actor:"))
-                .find(|slug| *slug == "you" || !ctx.cores.actors.as_ref().is_some_and(|a| a.has(&format!("actor:{slug}"))));
-            if let Some(slug) = bad {
-                return Reply::error(400, format!("this machine has no actor {slug} to share"));
-            }
-            let r = net.share(network, body.get("sharing").unwrap_or(&Value::Null), window);
+            // you: the network layer asks, under its sharing lock.
+            let has = |id: &str| ctx.cores.actors.as_ref().is_some_and(|a| a.has(id));
+            let r = net.share(network, body.get("sharing").unwrap_or(&Value::Null), window, &has);
             // Xenolith holds a project's space back from a network that
             // doesn't see the project any more.
             if r.is_ok() {

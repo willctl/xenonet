@@ -68,6 +68,12 @@ pub trait Engine: Send + Sync {
     fn session_of_agent(&self, _id: &str) -> R<Option<String>> {
         pending(ENGINE)
     }
+    /// Whether a session or actor of this machine is marked: a network not
+    /// shown everything reached it, so it may use only what the door allows
+    /// a marked caller. Unknown counts as marked.
+    fn marked(&self, _id: &str) -> bool {
+        false
+    }
     /// The machine (its host id) another machine's agent is on, by its
     /// `agt_`: as its presence lists it, else the machine whose feed first
     /// named it. None for this machine's own or an unknown one.

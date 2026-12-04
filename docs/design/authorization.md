@@ -492,11 +492,28 @@ answer:
    to it lists only confined sessions and actors shared by name. A
    session or actor that such a network reached is marked
    (`taint:<id>` in the store, never cleared by XenoNet, read errors count
-   as marked): it sees (peers, who_has, briefings), messages, hands off to
-   and wakes only confined sessions of its own project (a marked actor,
-   of the projects that network is shown), through `Side`'s `Guard`, and
-   makes no handoff to the repo. It may also see and message a session on a machine of a network that marked it, in a project that network is shown, when that machine is in no other network (`taint::replies_through`): answering the guest relays nothing the guest didn't hold. A guest host's session titles and
-   focus text reach no agent. A network with no sharing
+   as marked, a fork of a marked session is marked). It is marked when a
+   message, handoff row or start answer of the guest's words is delivered
+   to it, when a run is started from such a network (before it runs), and
+   when a marked sender writes to it (`Guard::check_send`, before the
+   message is stored). The door is default-deny for a marked caller: at
+   `admit`, a request that names a marked session or actor may use only
+   `MARKED_MAY` (whoami, peers, who-has, send, inbox, release, handoff,
+   channel, permission, and an actor's me, stream and heartbeat), and the
+   gateway offers it whoami, peers, send, inbox and heartbeat; the
+   handoff route offers it only a listing and an accept. Its sends are
+   held to the same: visibility decides every recipient (a reply included,
+   `Guard::may_answer`), none goes to a scope, and what it sends carries
+   `guest` and is delivered only by a sandboxed resume (never a hook,
+   channel, tmux, inbox read or fork). It sees, messages and wakes only
+   confined sessions of its own project (a marked actor, of the projects
+   that network is shown), and sessions on machines of the network that
+   marked it in those projects, when the machine is in no other network
+   (`taint::replies_through`, by machine, not by host id). Views served to
+   other agents show a marked agent's title as fixed words and no focus or
+   claim notes; a guest host's titles, focus, folders and branches reach
+   no agent, and a guest handoff is listed by its id and fixed words
+   until accepted. A network with no sharing
    row is shown nothing. The signed act is for the
    machine, so what else a frame reaches is added by the receiver
    (`Request::reaching`, asked on its own as `shown`), outside the
