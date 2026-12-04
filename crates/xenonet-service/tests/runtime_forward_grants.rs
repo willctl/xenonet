@@ -172,3 +172,17 @@ fn the_presence_for_a_forward_grant_names_its_key_alpn_and_networks() {
     assert_ne!(base, xenonet_service::compose::runtime::grants::forward_scopes(&key(1), "other/alpn/1", &[N1.to_string()]).unwrap());
     assert_ne!(base, xenonet_service::compose::runtime::grants::forward_scopes(&key(1), ALPN, &[N1.to_string(), "net_00000000000000000000000000000002".into()]).unwrap());
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_actor_a_guest_network_reached_forwards_and_collects_nothing() {
+    let (w, _identity, _dir) = world("marked", true);
+    let g = GrantsDriver(w.clone());
+    let lith = key(1);
+    g.approve_forward("xenolith", ALPN, &lith, &[N1.to_string()], &rights(), "test").expect("approved");
+    // The control: unmarked, it collects and forwards.
+    let first = g.collect_forward("xenolith", ALPN, &lith).expect("collected");
+    assert!(g.forward(&first, ALPN).is_ok());
+    xenonet_service::compose::runtime::taint::mark(&w, "actor:xenolith", Some("net_guest")).unwrap();
+    assert_eq!(g.forward(&first, ALPN).err(), Some("no-grant"), "a grant it already holds forwards nothing");
+    assert_eq!(g.collect_forward("xenolith", ALPN, &lith), Err("unapproved"), "and none is collected");
+}

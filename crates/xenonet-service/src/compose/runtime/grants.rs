@@ -86,6 +86,11 @@ impl Grants for GrantsDriver {
     fn forward(&self, text: &str, alpn: &str) -> Result<Forwarding, &'static str> {
         let g = ground(&self.0, None).ok_or("no-grant")?;
         let f = forward_grant(&g, g.facts.now, text, alpn)?;
+        // An actor a guest network reached forwards nothing: what it holds
+        // a socket open for is not what it could be led to move.
+        if actor_marked(&self.0, &f.slug) {
+            return Err("no-grant");
+        }
         // The grant minted under what the person approved for its actor
         // now, and none other: one minted before a renewal or a new
         // approval forwards nothing, and neither does one minted outside
@@ -214,6 +219,11 @@ pub fn approve_forward(w: &Runtime, at_window: bool, actor: &str, alpn: &str, ke
     Ok(g.to_json())
 }
 
+/// Whether the actor `slug` is marked (a read that fails counts as marked).
+fn actor_marked(w: &Runtime, slug: &str) -> bool {
+    matches!(crate::compose::runtime::taint::state(w, &format!("actor:{slug}")), crate::compose::runtime::taint::Taint::Marked(_))
+}
+
 /// A new grant for `actor` under what the person approved
 /// (`Grants::collect_forward`): for 30 days, naming the approval's key and
 /// ALPN, its rights, and no one network (the approval's networks are kept
@@ -221,6 +231,9 @@ pub fn approve_forward(w: &Runtime, at_window: bool, actor: &str, alpn: &str, ke
 /// so one stands at a time. Refused `unapproved` without an approval for
 /// that key and ALPN, `lapsed` when the last one ended unrenewed.
 pub fn collect_forward(w: &Runtime, actor: &str, alpn: &str, key: &str) -> Result<String, &'static str> {
+    if actor_marked(w, actor) {
+        return Err("unapproved");
+    }
     let db = w.store.with(|s| s.db().clone());
     let g = db.forward_grant(actor).ok().flatten().filter(|g| g.alpn == alpn && g.key == key).ok_or("unapproved")?;
     let gov = crate::compose::runtime::ground::governance(w).ok_or("unapproved")?;
