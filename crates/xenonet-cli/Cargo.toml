@@ -15,6 +15,16 @@ publish.workspace = true
 name = "xenonet"
 path = "src/main.rs"
 
+# The throwaway mode (docs/design/test-identity.md): a program of its own,
+# the same source with the mode on. No release build enables the feature.
+[[bin]]
+name = "xenonet-throwaway"
+path = "src/main.rs"
+required-features = ["throwaway"]
+
+[features]
+throwaway = ["xenonet-service/throwaway"]
+
 [dependencies]
 async-trait.workspace = true
 xenonet-console.workspace = true

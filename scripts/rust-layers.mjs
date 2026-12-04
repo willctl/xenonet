@@ -272,6 +272,26 @@ for (const c of crates("adapters")) {
   }
 }
 
+// The throwaway mode (docs/design/test-identity.md) is the `throwaway`
+// feature of xenonet-service and xenonet-cli, behind the xenonet-throwaway
+// program, and nothing turns it on from another crate's manifest or the
+// workspace's: a dependency entry that names the feature would put the
+// mode in a build that isn't that program.
+{
+  const manifests = [path.join(root, "Cargo.toml"), ...[...crates("crates"), ...crates("adapters")].map((c) => path.join(c.dir, "Cargo.toml"))];
+  for (const file of manifests) {
+    let section = "";
+    for (const line of fs.readFileSync(file, "utf8").split("\n")) {
+      const t = line.trim();
+      const head = /^\[(.+)\]$/.exec(t);
+      if (head) section = head[1];
+      if (/(^|\.)dependencies(\.[\w-]+)?$/.test(section) && /["']throwaway["']/.test(t)) {
+        breaches.push(`${path.relative(root, file)} turns on a throwaway feature in a dependency entry (${t}): the mode is the xenonet-throwaway program's alone, built with --features throwaway`);
+      }
+    }
+  }
+}
+
 // A crate's registry id literals outside its tests, as breaches.
 function literalBreaches(dir) {
   const src = path.join(dir, "src");

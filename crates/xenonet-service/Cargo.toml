@@ -17,6 +17,11 @@ name = "xenonet-service"
 path = "src/main.rs"
 test = false
 
+# The throwaway mode (docs/design/test-identity.md): only the
+# xenonet-throwaway binary turns it on, and no release build does.
+[features]
+throwaway = []
+
 [dependencies]
 # A2A 1.0's types, which the A2A door reads and answers in (a2a/).
 a2a-lf.workspace = true
