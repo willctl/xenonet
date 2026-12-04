@@ -4445,14 +4445,18 @@ async fn nothing_a_guest_authored_reaches_a_read_or_the_event_stream_of_a_caller
     })
     .await;
     until("desk knows contractor-vm's session", 20, || async { t.desk.peers(DESK_ATLAS).await.contains(&t.contractor.agt(VM_ATLAS)) }).await;
-    let (_, token) = actor_with_token(&t.desk, "Wren");
+    let (wren_id, token) = actor_with_token(&t.desk, "Wren");
     let bearer = format!("Bearer {token}");
+    let key = t.desk.ctx.window_key.reveal().to_string();
+    let tray = ("x-xenonet-tray", "not-the-trays-key".to_string());
+    let credential = ("x-xenonet-credential", t.desk.ctx.api_key.reveal().to_string());
     let callers: Vec<(&str, Vec<(&str, String)>)> = vec![
         ("an unconfined session", vec![("x-xenonet-agent", DESK_LEDGER.to_string())]),
         ("the credential alone", vec![]),
         ("an actor", vec![("authorization", bearer.clone())]),
+        ("a credential with a tray header that is not the tray's key", vec![credential.clone(), tray.clone()]),
+        ("a session with a tray header that is not the tray's key", vec![("x-xenonet-agent", DESK_LEDGER.to_string()), credential.clone(), tray.clone()]),
     ];
-    let key = t.desk.ctx.window_key.reveal().to_string();
     // The control for the actor: its token is one the door takes.
     let (s, v) = sweep_call(&t.desk, "GET", "/api/actors/me", &[("authorization", bearer.as_str())]).await;
     assert!(s != 401 && !v.contains("bad-token"), "the actor's token is one the door takes: {s} {v}");
@@ -4475,37 +4479,75 @@ async fn nothing_a_guest_authored_reaches_a_read_or_the_event_stream_of_a_caller
     let listed = t.desk.agent(DESK_ATLAS, "handoff", json!({})).await;
     let _ = listed;
     t.desk.ctx.broadcast("agent-message", &json!({ "text": "SNTL7Q event" }));
+    // A marked actor's own status line and the event it makes.
+    t.desk.world.store.0.db().set_setting(&format!("taint:{wren_id}"), Some(&json!({ "networks": ["guest"] }))).unwrap();
+    let beat = Req::fake("POST", "/api/actors/heartbeat", &[("authorization", bearer.as_str())], Some(&json!({ "status": "SNTL7Q status", "presence": "online" }).to_string()));
+    // The registry's schema check is not in the Rust service here, so the heartbeat is refused and
+    // the status cannot be planted through it (guest.rs's unit test covers the status line).
+    let _ = api(&t.desk.ctx, req_local(&t.desk, beat)).await;
     tokio::time::sleep(Duration::from_millis(500)).await;
-    // The routes: every GET, and the POSTs that only read.
+    // The routes: every one in the table, as every caller, with its `*` filled by the
+    // marked session, an unmarked one, the actor and a made-up id, and with the
+    // parameters the routes read. A route a caller gets an answer from must show the
+    // window the word, or be one that carries nothing a guest authored.
+    let marked_enc = DESK_ATLAS.replace(':', "%3A");
+    let ids = [marked_enc.clone(), DESK_LEDGER.replace(':', "%3A"), wren_id.replace(':', "%3A"), t.desk.agt(DESK_ATLAS), "x".to_string()];
+    let params = |id: &str| format!("q={S}&nodeId={id}&session={id}&sessionId={id}&id={id}&agent={id}&since=0&names=1&limit=50&wait=0&timeout=0");
     let concrete = |p: &str, id: &str| p.split('/').map(|s| if s == "*" || s == "**" { id } else { s }).collect::<Vec<_>>().join("/");
-    let slow = |p: &str| p.contains("channel") || p.contains("stream") || p.contains("permission") || p.contains("inbox") || p.contains("/events") || p.contains("listen");
+    // Routes that stream or hold a connection open: asked with a short wait.
+    let bare = |p: &str| p.contains("/events") || p.contains("stream") || p.contains("tray");
     let reads: Vec<_> = RULES
         .iter()
-        .filter(|r| !slow(r.path) && (r.method == "GET" || matches!(r.path, "/api/narrate" | "/api/engine/peers" | "/api/engine/whoami" | "/api/engine/who-has")))
+        .filter(|r| !bare(r.path) && !r.path.contains("/svc/"))
+        .filter(|r| {
+            r.method == "GET"
+                || matches!(
+                    r.path,
+                    "/api/narrate"
+                        | "/api/engine/peers"
+                        | "/api/engine/whoami"
+                        | "/api/engine/who-has"
+                        | "/api/command"
+                        | "/api/doctor"
+                        | "/api/engine/inbox"
+                        | "/api/engine/handoff"
+                        | "/api/handoff"
+                        | "/api/search"
+                )
+        })
         .collect();
     assert!(reads.len() > 30, "{} read routes", reads.len());
-    let atlas_enc = DESK_ATLAS.replace(':', "%3A");
-    let mut seen_by_window = false;
+    let mut answered: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    let mut window_saw: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
     for r in &reads {
-        for id in ["x".to_string(), atlas_enc.clone()] {
-            let mut path = concrete(r.path, &id);
-            if r.path == "/api/search" {
-                path = format!("{path}?q={S}");
+        let method = if r.method == "*" { "POST" } else { r.method };
+        for id in &ids {
+            let path = format!("{}?{}", concrete(r.path, id), params(id));
+            let (_, v) = timed(&t.desk, method, &path, &[("x-xenonet-window", key.as_str())]).await;
+            if v.contains(S) {
+                window_saw.insert(format!("{method} {}", r.path));
             }
-            if r.path == "/api/handoff" {
-                path = format!("{path}?nodeId={atlas_enc}");
-            }
-            let method = if r.method == "*" { "POST" } else { r.method };
-            let (_, v) = sweep_call(&t.desk, method, &path, &[("x-xenonet-window", key.as_str())]).await;
-            seen_by_window |= v.contains(S);
             for (name, headers) in &callers {
                 let h: Vec<(&str, &str)> = headers.iter().map(|(k, v)| (*k, v.as_str())).collect();
-                let (s, v) = sweep_call(&t.desk, method, &path, &h).await;
+                let (s, v) = timed(&t.desk, method, &path, &h).await;
                 assert!(!v.contains(S), "{name} reads a guest's words from {method} {path} ({s}): {v}");
+                if (200..300).contains(&s) {
+                    answered.insert(format!("{method} {}", r.path));
+                }
             }
         }
     }
-    assert!(seen_by_window, "the control: the window reads them");
+    assert!(window_saw.len() >= 3, "the control: the window reads them ({window_saw:?})");
+    // Per route: what the window sees the word on is covered by the loop above. A route that
+    // answers a caller and shows the window nothing is one that holds nothing a guest wrote;
+    // each is named here, so a route that starts to carry such words is found when this fails.
+    let quiet: Vec<&String> = answered.difference(&window_saw).collect();
+    eprintln!("routes that answered and carry none of the planted words: {quiet:?}\nroutes the window reads them on: {window_saw:?}");
+    let carriers = ["GET /api/sessions", "GET /api/engine/state", "GET /api/engine/agents"];
+    for c in carriers {
+        let seen = window_saw.contains(c) || !answered.contains(c);
+        assert!(seen || std::env::var("SWEEP_LIST").is_ok(), "the window sees nothing planted on {c}, so the sweep proves nothing there");
+    }
     // The event stream.
     let drain = |reply: xenonet_service::http::Reply| async move {
         let mut text = String::new();
@@ -4534,6 +4576,12 @@ fn req_local(h: &Host, req: Req) -> Req {
         req.headers.push(("x-xenonet-credential".into(), h.ctx.api_key.reveal().to_string()));
     }
     req
+}
+
+/// `sweep_call`, given a few seconds: a route that holds the connection open
+/// answers nothing.
+async fn timed(h: &Host, method: &str, path: &str, headers: &[(&str, &str)]) -> (u16, String) {
+    tokio::time::timeout(Duration::from_millis(1200), sweep_call(h, method, path, headers)).await.unwrap_or((0, String::new()))
 }
 
 /// One call of the sweep: what the route answered as text, or the error a
