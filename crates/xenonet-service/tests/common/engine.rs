@@ -692,6 +692,21 @@ pub const DESK_ATLAS_TWO: &str = "claude:dddddddd-0003";
 /// `two_networks_in`, with `sibling`: a second session in atlas
 /// (`DESK_ATLAS_TWO`), confined like the first.
 pub async fn two_networks_full(root: &Path, guest_window: bool, atlas_ended: bool, ledger_ended: bool, atlas_idle: bool, sibling: bool) -> TwoNetworks {
+    two_networks_tweaked(root, guest_window, atlas_ended, ledger_ended, atlas_idle, sibling, &|_| {}).await
+}
+
+/// `two_networks_full`, with `tweak` given desk's sessions before they are
+/// made (a test plants its own words in their titles and live state).
+#[allow(clippy::too_many_arguments)]
+pub async fn two_networks_tweaked(
+    root: &Path,
+    guest_window: bool,
+    atlas_ended: bool,
+    ledger_ended: bool,
+    atlas_idle: bool,
+    sibling: bool,
+    tweak: &dyn Fn(&mut Vec<Sess>),
+) -> TwoNetworks {
     let desk_atlas = clone(&root.join("desk/home/atlas"), "git@github.com:acme/atlas.git", "main");
     let desk_ledger = clone(&root.join("desk/home/ledger"), "git@github.com:acme/ledger.git", "main");
     let vm_atlas = clone(&root.join("contractor-vm/home/atlas"), "https://github.com/acme/atlas", "main");
@@ -715,6 +730,7 @@ pub async fn two_networks_full(root: &Path, guest_window: bool, atlas_ended: boo
     if sibling {
         desk_sessions.push(sess(DESK_ATLAS_TWO, "Refund emails", &desk_atlas));
     }
+    tweak(&mut desk_sessions);
     let desk = Host::open_with("desk", root.join("desk"), desk_sessions, None, true).await;
     let n1 = founded(&desk, "home").await;
     let tower = Host::open("tower", root.join("tower"), Vec::new(), None).await;
@@ -768,4 +784,15 @@ async fn founded(h: &Host, name: &str) -> String {
     let (s, v) = h.window("POST", "/api/net/create", json!({ "name": name, "host": h.name })).await;
     assert_eq!(s, 200, "{v}");
     v["networks"].as_array().and_then(|n| n.iter().find(|n| n["name"] == name)).expect("the new network in the state")["id"].as_str().unwrap().to_string()
+}
+
+/// An actor `name` on `h`, added by the person with the capabilities it
+/// asks for, and the token it calls the API with:
+/// `Authorization: Bearer <token>`.
+pub fn actor_with_token(h: &Host, name: &str) -> (String, String) {
+    let reg = h.ctx.cores.registration.clone().expect("actors are on");
+    let added = reg.add(&json!({ "name": name, "capabilities": ["message-agents"] })).unwrap();
+    let id = added["id"].as_str().unwrap_or_else(|| panic!("an id in {added}")).to_string();
+    let token = added["token"].as_str().unwrap_or_else(|| panic!("a token in {added}")).to_string();
+    (id, token)
 }

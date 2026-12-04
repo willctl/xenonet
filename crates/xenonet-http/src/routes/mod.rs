@@ -12,6 +12,7 @@ pub mod delivery;
 pub mod drift;
 pub mod engine;
 pub mod environments;
+pub mod guest;
 pub mod hosts;
 pub mod integrations;
 pub mod intents;
@@ -59,12 +60,22 @@ fn num_or(req: &Req, k: &str, fallback: f64) -> f64 {
 }
 
 pub async fn api(ctx: &Arc<Ctx>, mut req: Req) -> Answer {
+    let answer = api_inner(ctx, &mut req).await;
+    // Whatever the route, a caller that isn't the window is shown nothing
+    // of what a guest's reach wrote (routes/guest.rs).
+    answer.map(|r| guest::reply_for(ctx, &req, r))
+}
+
+async fn api_inner(ctx: &Arc<Ctx>, req: &mut Req) -> Answer {
     let route = req.path.clone();
-    let req = &mut req;
     let method = req.method.clone();
     let m = method.as_str();
     if let Err(refused) = rules::admit(ctx, req).await {
         return Ok(refused);
+    }
+    // A read that names a marked session is the window's.
+    if guest::names_marked(ctx, req) {
+        return Ok(Reply::coded(403, "marked", rules::MARKED_WORDS));
     }
     // Other hosts' services, for any program here (routes/svc.rs): what
     // they're sent and answer is theirs, so XenoNet's own API version
@@ -522,7 +533,9 @@ pub async fn api(ctx: &Arc<Ctx>, mut req: Req) -> Answer {
         let kind = if body.get("kind").and_then(Value::as_str) == Some("day") { "day" } else { "away" };
         let since = to_number(body.get("since"));
         let since = if since.is_nan() || since == 0.0 { ctx.now() - 2.0 * 3600e3 } else { since };
-        return Ok(match cores.state.narrate(kind, since).await {
+        let marked: Vec<String> =
+            cores.state.nodes()?.iter().filter(|n| n["kind"] == "session").filter_map(|n| n["id"].as_str()).filter(|id| cores.engine.marked(id)).map(str::to_string).collect();
+        return Ok(match cores.state.narrate(kind, since, &marked).await {
             Ok(text) => Reply::json(200, json!({ "text": text })),
             Err(e) if e.is_pending() => pending_reply(&e),
             Err(e) => Reply::error(502, e.message),

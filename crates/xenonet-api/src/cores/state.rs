@@ -74,8 +74,10 @@ pub trait State: Send + Sync {
     fn export_labels(&self) -> R<Value> {
         pending(M)
     }
-    /// The words for `kind` (day or away) since then.
-    async fn narrate(&self, _kind: &str, _since: f64) -> R<Value> {
+    /// The words for `kind` (day or away) since then, with the sessions in
+    /// `leave_out` (ones a guest network reached) not in what is sent to be
+    /// narrated.
+    async fn narrate(&self, _kind: &str, _since: f64, _leave_out: &[String]) -> R<Value> {
         pending(M)
     }
     async fn project_detection(&self) -> R<Value> {
