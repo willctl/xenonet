@@ -2406,7 +2406,7 @@ impl Engine {
                 }
                 put(&mut b, "editing", number(0.0));
                 put(&mut b, "claims", Value::Array(vec![]));
-                for k in ["reachable", "host", "seen", "online", "waitsOnYou", "projectKey", "cwd", "lastActive", "question", "lastMessage", "stuck"] {
+                for k in ["reachable", "host", "seen", "online", "waitsOnYou", "projectKey", "cwd", "lastActive", "question", "lastMessage", "stuck", "marked"] {
                     let v = get(&a, k);
                     if k == "lastActive" && nullish(v) {
                         continue;
