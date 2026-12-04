@@ -939,6 +939,9 @@ impl xenonet_model::ops::Net for Recording {
     fn unshare_actor(&self, slug: &str) -> Result<(), String> {
         self.inner.unshare_actor(slug)
     }
+    fn unshare_actor_then(&self, slug: &str, then: &mut dyn FnMut() -> Result<(), String>) -> Result<(), String> {
+        self.inner.unshare_actor_then(slug, then)
+    }
     fn networks(&self) -> Vec<xenonet_model::ops::Me> {
         self.inner.networks()
     }
@@ -4339,6 +4342,42 @@ async fn a_session_reading_the_engine_is_not_shown_a_guests_messages_or_a_marked
     // And its deliveries are not listed to a session.
     let (_, v) = t.desk.call("GET", "/api/delivery", Value::Null, &[("x-xenonet-agent", DESK_LEDGER)]).await;
     assert!(!v["recent"].as_array().into_iter().flatten().any(|r| r["agent"] == DESK_ATLAS), "{v}");
+    drop(t);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// An actor's removal holds the sharing lock from its unsharing to the
+/// record's going: a share that names the actor waits for it, so none is
+/// written after the actor is unshared and before its record is gone.
+#[tokio::test(flavor = "multi_thread", worker_threads = 6)]
+async fn a_share_naming_an_actor_waits_for_that_actors_removal_to_finish() {
+    use std::sync::atomic::{AtomicI64, Ordering};
+    let root = std::env::temp_dir().join(format!("xenonet-guest-actor-lock-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let t = two_networks_with(&root, true).await;
+    let wren = actor(&t.desk, "Wren");
+    let slug = wren.trim_start_matches("actor:").to_string();
+    let net = t.desk.svc.net();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let ended = Arc::new(AtomicI64::new(0));
+    let ended2 = ended.clone();
+    let removal = tokio::task::spawn_blocking(move || {
+        net.unshare_actor_then(&slug, &mut || {
+            tx.send(()).unwrap();
+            std::thread::sleep(Duration::from_millis(1500));
+            ended2.store(now_ms() as i64, Ordering::SeqCst);
+            Ok(())
+        })
+    });
+    tokio::task::spawn_blocking(move || rx.recv().unwrap()).await.unwrap();
+    // The removal is mid-way: a share naming the actor does not go through until it is done.
+    let (s, v) = t.desk.window("PUT", "/api/net/sharing", json!({ "network": "work", "sharing": [t.atlas, "actor:wren"] })).await;
+    let answered = now_ms() as i64;
+    removal.await.unwrap().unwrap();
+    assert!(answered >= ended.load(Ordering::SeqCst), "the share waited for the removal: answered {answered}, ended {}", ended.load(Ordering::SeqCst));
+    assert_eq!(s, 200, "the actor still exists in this harness, so the share then lands: {v}");
     drop(t);
     let _ = std::fs::remove_dir_all(root);
 }

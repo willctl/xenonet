@@ -335,12 +335,20 @@ impl ActorSide {
         let slug = self.slug_of(id)?;
         // Out of every network's sharing first: if that can't be done, nothing
         // of the actor is undone and it stays.
-        crate::compose::runtime::network::net(w).unshare_actor(&slug).map_err(Thrown::new)?;
+        // Both under the sharing lock, so no share names the actor between
+        // its unsharing and the record's going.
         let hooks = self.before_remove.locked().clone();
-        for f in hooks {
-            f(&slug);
-        }
-        self.with(w, |r, _| r.remove(id))
+        let mut removed = None;
+        crate::compose::runtime::network::net(w)
+            .unshare_actor_then(&slug, &mut || {
+                for f in &hooks {
+                    f(&slug);
+                }
+                removed = Some(self.with(w, |r, _| r.remove(id)));
+                Ok(())
+            })
+            .map_err(Thrown::new)?;
+        removed.unwrap_or(Ok(()))
     }
 
     /// A registered actor that no longer reports itself: its remote

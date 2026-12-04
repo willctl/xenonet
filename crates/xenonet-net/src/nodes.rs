@@ -678,15 +678,10 @@ fn holds_target(out: &Outgoing, s: &Shared) -> bool {
     }
 }
 
-impl Net for Nodes {
-    /// Takes the actor `slug` out of what every network is shown, as its
-    /// removal does: a share is by name, so an actor made later under the
-    /// same slug must not inherit it. Narrowing needs no presence. Each peer
-    /// whose view changed is sent this machine's presence again.
-    fn unshare_actor(&self, slug: &str) -> Result<(), String> {
+impl Nodes {
+    /// `unshare_actor`, with `sharing_lock` held by the caller.
+    fn unshare_actor_held(&self, slug: &str) -> Result<(), String> {
         let key = crate::share::actor_key(slug);
-        // The same lock `share` takes: one read-modify-write of a sharing at a time.
-        let _held = self.sharing_lock.locked();
         let mut changed = false;
         // Every network this machine has a record of, not only those loaded.
         for file in self.opts.persist.networks().map_err(|e| e.message)? {
@@ -709,7 +704,24 @@ impl Net for Nodes {
         }
         Ok(())
     }
+}
 
+impl Net for Nodes {
+    /// Takes the actor `slug` out of what every network is shown, as its
+    /// removal does: a share is by name, so an actor made later under the
+    /// same slug must not inherit it. Narrowing needs no presence. Each peer
+    /// whose view changed is sent this machine's presence again.
+    fn unshare_actor(&self, slug: &str) -> Result<(), String> {
+        // The same lock `share` takes: one read-modify-write of a sharing at a time.
+        let _held = self.sharing_lock.locked();
+        self.unshare_actor_held(slug)
+    }
+
+    fn unshare_actor_then(&self, slug: &str, then: &mut dyn FnMut() -> Result<(), String>) -> Result<(), String> {
+        let _held = self.sharing_lock.locked();
+        self.unshare_actor_held(slug)?;
+        then()
+    }
     fn networks(&self) -> Vec<Me> {
         self.common.shareds().iter().filter_map(|s| s.network()).map(|n| Me { network: n.id, name: n.name, host: n.host }).collect()
     }

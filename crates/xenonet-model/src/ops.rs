@@ -285,6 +285,13 @@ pub trait Net: Send + Sync {
     /// under its slug doesn't inherit the share. Required, with no default:
     /// an Err keeps the actor from being removed.
     fn unshare_actor(&self, slug: &str) -> Result<(), String>;
+    /// `unshare_actor`, then `then`, with no share able to run between them
+    /// (the default has nothing to lock): a share that came between would
+    /// show an actor whose record is about to go.
+    fn unshare_actor_then(&self, slug: &str, then: &mut dyn FnMut() -> Result<(), String>) -> Result<(), String> {
+        self.unshare_actor(slug)?;
+        then()
+    }
     /// The other hosts in the roster.
     fn hosts(&self) -> Vec<Host>;
     /// The other hosts of one network's roster, as that network lists them
