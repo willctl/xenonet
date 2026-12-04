@@ -2068,6 +2068,7 @@ async fn a_machine_on_delegate_allows_what_it_covers_and_asks_about_the_rest() {
     b.window("PUT", "/api/net/settings", json!({ "host": "desk", "start": "network" })).await;
     until("desk is back on network", 10, || async { c.state().await["start"] == "network" }).await;
     assert_eq!(c.state().await["delegated"], Value::Null);
+    end_runs(&c).await;
     as_agent(&b, ASKER, "POST", "/api/start", json!({ "machine": "desk", "folder": at("desk"), "prompt": "hold-on: once more" })).await;
     let (_, prompt) = ran(&c, 2).await;
     assert!(prompt.contains("It came from an agent, not from your user.") && !prompt.contains("Your user delegated it"), "{prompt}");
@@ -2433,6 +2434,7 @@ async fn an_intent_made_on_one_machine_is_worked_on_the_one_it_names_and_reports
     intent_is(&b, &id, "done").await;
     assert_eq!(intent(&b, &id).await["outcome"], "The build is green on main.");
     intent_is(&a, &id, "done").await;
+    end_runs(&c).await;
 
     // An intent for studio, which the delegation doesn't name: laptop
     // wouldn't make it, so it's written into laptop's feed as laptop would
@@ -2596,6 +2598,10 @@ async fn an_intents_run_survives_its_machine_restarting_and_a_cancel_stops_it_th
     let (s, v) = as_agent(&c, &run, "POST", &format!("/api/intents/{id}/done"), json!({ "outcome": "Tagged v1.2." })).await;
     assert_eq!(s, 200, "{v}");
     intent_is(&b, &id, "done").await;
+    // The first run's process was started before the restart, so this runner doesn't hold it:
+    // it is ended by its session id, and the check the restart resumed finishes once it is gone.
+    let _ = std::process::Command::new("pkill").args(["-f", &args[2]]).status();
+    xenonet_service::compose::runtime::instructions::forget_pending(&root.join("desk/home/atlas"));
 
     // A cancel at laptop's window stops desk's run; laptop compacts its
     // feed, which keeps the intent and its cancel live until it ends, and
@@ -4103,7 +4109,7 @@ async fn an_actor_a_partly_shared_network_reached_reaches_only_what_that_network
     let raw = t.desk.agent(DESK_LEDGER, "peers", json!({ "scope": "machine" })).await;
     let theirs = raw.as_array().unwrap().iter().find(|a| a["id"] == t.contractor.agt(VM_ATLAS)).cloned().expect("an unmarked session sees the guest's session");
     assert_ne!(theirs["title"], "Fix the login form", "{theirs}");
-    let console = t.desk.engine_state().await;
+    let console = t.desk.window("GET", "/api/engine/state", Value::Null).await.1;
     assert!(console["agents"].as_array().unwrap().iter().any(|a| a["id"] == t.contractor.agt(VM_ATLAS) && a["title"] == "Fix the login form"), "the console keeps it");
     drop(t);
     let _ = std::fs::remove_dir_all(root);

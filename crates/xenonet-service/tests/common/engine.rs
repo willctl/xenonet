@@ -811,3 +811,17 @@ pub fn actor_with_token(h: &Host, name: &str) -> (String, String) {
     let token = added["token"].as_str().expect("a token").to_string();
     (id, token)
 }
+
+/// Ends every run still going on `h` and waits until its check of the folder is done: a guarded
+/// run in a folder where another's check is pending is refused, so a test that starts a second
+/// one in the same folder ends the first (the fake holds its process until it is stopped).
+pub async fn end_runs(h: &Host) {
+    let runner = h.world.router.resume.as_ref().expect("resumes").runner.clone();
+    for r in runner.list() {
+        if r.end.is_none() {
+            runner.stop(&r.key);
+        }
+    }
+    until("the runs are over", 10, || async { runner.list().iter().all(|r| r.end.is_some()) }).await;
+    tokio::time::sleep(Duration::from_millis(400)).await;
+}
