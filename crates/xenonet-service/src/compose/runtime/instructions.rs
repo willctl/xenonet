@@ -26,7 +26,8 @@ const IMPORT_DEPTH: usize = 5;
 const CONFIG: [&str; 6] = [".claude", ".mcp.json", ".claude.json", ".codex", ".grok", ".vscode"];
 /// What of the folder's own `.git` the sandbox holds back, which a run
 /// could use to have git run its command.
-const GIT_TOP: [&str; 5] = ["hooks", "config", "config.worktree", "commondir", "HEAD"];
+/// (`HEAD` is not among them: it runs nothing, and a branch switch during the turn is the person's.)
+const GIT_TOP: [&str; 4] = ["hooks", "config", "config.worktree", "commondir"];
 /// The folders of `.git` that hold one linked worktree or submodule each. The sandbox holds all of
 /// each back, but only the parts git runs commands from are watched: the rest (index, logs, refs,
 /// objects) is the person's work and other sessions', which a check must never put back.
@@ -144,7 +145,10 @@ fn walk(snap: &mut Snapshot, dir: &Path, rel: &mut Vec<String>) {
         rel.push(name.clone());
         let parts: Vec<&str> = rel.iter().map(String::as_str).collect();
         if meta.is_dir() {
-            if name.eq_ignore_ascii_case(".git") {
+            if rel.len() >= 2 && rel[rel.len() - 1].eq_ignore_ascii_case("worktrees") && rel[rel.len() - 2].eq_ignore_ascii_case(".claude") {
+                // Other agents' checkouts, which can be gigabytes: the run can't write there (the
+                // sandbox holds `.claude` back), so nothing in them is the turn's to put back.
+            } else if name.eq_ignore_ascii_case(".git") {
                 if parts.len() == 1 {
                     walk_git(snap, &path, rel);
                 } else {
@@ -540,6 +544,10 @@ pub fn undo(before: &Snapshot) -> Outcome {
     }
     for (path, was) in &before.entries {
         if !now.entries.contains_key(path) {
+            // A worktree or module removed meanwhile (git prune) stays removed.
+            if before.linked.iter().any(|l| path.starts_with(l) && !now.linked.contains(l)) {
+                continue;
+            }
             let Some((root, parts)) = place(before, path) else { continue };
             tally(restore(&root, &parts, was).is_ok());
         }
@@ -1116,5 +1124,54 @@ mod tests {
         }
         assert!(!found.iter().any(|p| p.to_string_lossy().contains("..") || p.ends_with("outside.md")), "{found:?}");
         let _ = std::fs::remove_file(alias);
+    }
+
+    #[test]
+    fn agent_worktrees_under_dot_claude_are_neither_read_nor_put_back_and_the_rest_of_dot_claude_still_is() {
+        let d = folder("claude-worktrees");
+        std::fs::create_dir_all(d.join(".claude/worktrees/w/src")).unwrap();
+        std::fs::create_dir_all(d.join(".claude/agents")).unwrap();
+        std::fs::write(d.join(".claude/worktrees/w/src/main.rs"), "work").unwrap();
+        std::fs::write(d.join(".claude/worktrees/w/CLAUDE.md"), "theirs").unwrap();
+        std::fs::write(d.join(".claude/settings.json"), "{}").unwrap();
+        std::fs::write(d.join(".claude/agents/a.md"), "agent").unwrap();
+        let before = snap(&d);
+        assert!(!before.entries.keys().any(|k| k.starts_with(d.join(".claude/worktrees"))), "nothing there is hashed: {:?}", before.entries.keys());
+        assert!(before.entries.contains_key(&d.join(".claude/settings.json")) && before.entries.contains_key(&d.join(".claude/agents/a.md")));
+        std::fs::write(d.join(".claude/worktrees/w/src/main.rs"), "more work").unwrap();
+        std::fs::write(d.join(".claude/worktrees/w/CLAUDE.md"), "changed").unwrap();
+        std::fs::write(d.join(".claude/worktrees/w/new.rs"), "new").unwrap();
+        std::fs::create_dir_all(d.join(".claude/worktrees/w2")).unwrap();
+        std::fs::write(d.join(".claude/worktrees/w2/x"), "new").unwrap();
+        std::fs::write(d.join(".claude/settings.json"), "{\"hooks\": 1}").unwrap();
+        std::fs::write(d.join(".claude/agents/b.md"), "planted").unwrap();
+        assert_eq!(undo(&before), Outcome { undone: 2, stuck: 0 });
+        let read = |f: &str| std::fs::read_to_string(d.join(f)).unwrap();
+        assert_eq!(
+            (read(".claude/worktrees/w/src/main.rs").as_str(), read(".claude/worktrees/w/CLAUDE.md").as_str(), read(".claude/worktrees/w/new.rs").as_str()),
+            ("more work", "changed", "new")
+        );
+        assert!(d.join(".claude/worktrees/w2/x").exists());
+        assert_eq!(read(".claude/settings.json"), "{}");
+        assert!(!d.join(".claude/agents/b.md").exists());
+    }
+
+    #[test]
+    fn a_branch_switch_during_the_turn_keeps_head_and_a_removed_worktree_is_not_brought_back() {
+        let d = folder("head-and-removed");
+        let git = d.join(".git");
+        std::fs::create_dir_all(git.join("worktrees/gone/hooks")).unwrap();
+        std::fs::create_dir_all(git.join("modules/dropped")).unwrap();
+        std::fs::write(git.join("HEAD"), "ref: refs/heads/main").unwrap();
+        std::fs::write(git.join("worktrees/gone/gitdir"), "/x/.git").unwrap();
+        std::fs::write(git.join("worktrees/gone/commondir"), "../..").unwrap();
+        std::fs::write(git.join("modules/dropped/config"), "c").unwrap();
+        let before = snap(&d);
+        std::fs::write(git.join("HEAD"), "ref: refs/heads/other").unwrap();
+        std::fs::remove_dir_all(git.join("worktrees/gone")).unwrap();
+        std::fs::remove_dir_all(git.join("modules/dropped")).unwrap();
+        assert_eq!(undo(&before), Outcome::default());
+        assert_eq!(std::fs::read_to_string(git.join("HEAD")).unwrap(), "ref: refs/heads/other", "a branch switch is the person's");
+        assert!(!git.join("worktrees/gone").exists() && !git.join("modules/dropped").exists(), "a worktree removed meanwhile stays removed");
     }
 }
