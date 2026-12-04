@@ -4468,7 +4468,11 @@ async fn nothing_a_guest_authored_reaches_a_read_or_the_event_stream_of_a_caller
         streams.push((*name, api(&t.desk.ctx, req_local(&t.desk, req)).await.unwrap()));
     }
     let window_stream = api(&t.desk.ctx, req_local(&t.desk, Req::fake("GET", "/api/events", &[("x-xenonet-window", key.as_str())], None))).await.unwrap();
-    // Plant it.
+    // Plant it: first what the session wrote about itself while it was unmarked (its claim's note
+    // and its focus), which the mark must then keep from every caller but the window.
+    let desk_atlas = root.join("desk/home/atlas").to_string_lossy().into_owned();
+    t.desk.agent(DESK_ATLAS, "claim", json!({ "paths": [format!("{desk_atlas}/src/SNTL7Q.ts")], "note": "SNTL7Q claim note" })).await;
+    t.desk.agent(DESK_ATLAS, "focus", json!({ "text": "SNTL7Q focus", "focus": "SNTL7Q focus" })).await;
     let mut h = guest_handoff(&t, 1, None, &t.atlas);
     h["goal"] = json!("SNTL7Q goal");
     h["next"] = json!("SNTL7Q next");
@@ -4481,10 +4485,9 @@ async fn nothing_a_guest_authored_reaches_a_read_or_the_event_stream_of_a_caller
     t.desk.ctx.broadcast("agent-message", &json!({ "text": "SNTL7Q event" }));
     // A marked actor's own status line and the event it makes.
     t.desk.world.store.0.db().set_setting(&format!("taint:{wren_id}"), Some(&json!({ "networks": ["guest"] }))).unwrap();
-    let beat = Req::fake("POST", "/api/actors/heartbeat", &[("authorization", bearer.as_str())], Some(&json!({ "status": "SNTL7Q status", "presence": "online" }).to_string()));
-    // The registry's schema check is not in the Rust service here, so the heartbeat is refused and
-    // the status cannot be planted through it (guest.rs's unit test covers the status line).
-    let _ = api(&t.desk.ctx, req_local(&t.desk, beat)).await;
+    // The registry's schema check is not in the Rust service here, so the heartbeat route refuses
+    // the body; the report goes straight into the registry, as the route would after its check.
+    t.desk.ctx.cores.actors.as_ref().unwrap().report(&wren_id, &json!({ "status": "SNTL7Q status", "presence": "online" })).unwrap();
     tokio::time::sleep(Duration::from_millis(500)).await;
     // The routes: every one in the table, as every caller, with its `*` filled by the
     // marked session, an unmarked one, the actor and a made-up id, and with the
@@ -4543,7 +4546,7 @@ async fn nothing_a_guest_authored_reaches_a_read_or_the_event_stream_of_a_caller
     // each is named here, so a route that starts to carry such words is found when this fails.
     let quiet: Vec<&String> = answered.difference(&window_saw).collect();
     eprintln!("routes that answered and carry none of the planted words: {quiet:?}\nroutes the window reads them on: {window_saw:?}");
-    let carriers = ["GET /api/sessions", "GET /api/engine/state", "GET /api/engine/agents"];
+    let carriers = ["GET /api/sessions", "GET /api/engine/state", "GET /api/engine/agents", "GET /api/actors", "GET /api/actors/*"];
     for c in carriers {
         let seen = window_saw.contains(c) || !answered.contains(c);
         assert!(seen || std::env::var("SWEEP_LIST").is_ok(), "the window sees nothing planted on {c}, so the sweep proves nothing there");

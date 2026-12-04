@@ -841,7 +841,11 @@ pub fn answer_in(w: &Runtime, from: &str, body: &Value) {
     let carried = crate::compose::runtime::ground::Carried::parse(body.get("authority").unwrap_or(&Value::Null));
     // What a session a guest network reached asks is answered by you, in
     // XenoNet's window, and by no actor, here or on another machine.
-    if actor_may_not_answer(carried.person.is_some(), carried.token.is_some(), matches!(crate::compose::runtime::taint::state(w, &session), crate::compose::runtime::taint::Taint::Marked(_))) {
+    if actor_may_not_answer(
+        carried.person.is_some(),
+        carried.token.is_some(),
+        matches!(crate::compose::runtime::taint::state(w, &session), crate::compose::runtime::taint::Taint::Marked(_)),
+    ) {
         return refused("only you answer what a session a guest network reached asks".into());
     }
     let machine = match crate::compose::runtime::ground::machine(from) {
