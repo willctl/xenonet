@@ -2434,6 +2434,8 @@ impl Engine {
                 ("at", get(&m, "created_at").cloned()),
                 ("how", Some(envelope_method(get(&m, "envelope")))),
                 ("to", Some(Value::Array(to))),
+                // Only a guest's carries it: agents are not shown those.
+                ("guest", Self::guest(&m).then_some(Value::Bool(true))),
             ]));
         }
         Ok(obj(vec![("agents", Value::Array(agents)), ("messages", Value::Array(messages))]))

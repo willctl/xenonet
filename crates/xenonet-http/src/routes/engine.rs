@@ -243,7 +243,11 @@ impl EngineRoutes<'_> {
             });
         }
         if req.method == "GET" && route == "/api/engine/state" {
-            return Ok(Reply::json(200, self.engine.snapshot().await?));
+            let mut state = self.engine.snapshot().await?;
+            if crate::routes::rules::agent_caller(req) {
+                crate::routes::rules::redact_state(&mut state, |id| self.engine.marked(id));
+            }
+            return Ok(Reply::json(200, state));
         }
         if req.method == "GET" && route == "/api/engine/agents" {
             return Ok(Reply::json(200, self.engine.agents().await?));

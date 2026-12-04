@@ -940,3 +940,60 @@ mod tests {
         }
     }
 }
+
+/// What a session that asks for a read is not shown of what a partly
+/// shared network reached: whether the caller is a session (the window
+/// keeps everything), and the redactions themselves.
+pub fn agent_caller(req: &Req) -> bool {
+    req.by.session.is_some() && !req.by.window
+}
+
+/// The words a marked session's title and the reads of it give instead.
+pub const GUEST_TITLE: &str = "a session a guest network reached";
+
+/// The engine's state for an agent: a guest's messages are left out, and a
+/// marked session is shown without what it wrote about itself.
+pub fn redact_state(v: &mut Value, marked: impl Fn(&str) -> bool) {
+    if let Some(m) = v["messages"].as_array_mut() {
+        m.retain(|m| m["guest"] != json!(true));
+    }
+    for a in v["agents"].as_array_mut().into_iter().flatten() {
+        if a["id"].as_str().is_some_and(&marked) {
+            a["title"] = json!(GUEST_TITLE);
+            a["focus"] = Value::Null;
+            a["branch"] = Value::Null;
+            a["claims"] = json!([]);
+            a["editing"] = json!(0);
+        }
+    }
+}
+
+/// Search hits and delivery records of marked sessions are left out of an
+/// agent's reads: `fields` name where a record says which session it is of.
+pub fn without_marked(list: &mut Value, fields: &[&str], marked: impl Fn(&str) -> bool) {
+    if let Some(a) = list.as_array_mut() {
+        a.retain(|r| !fields.iter().any(|f| r[*f].as_str().is_some_and(&marked)));
+    }
+}
+
+#[cfg(test)]
+mod guest_reads {
+    use super::*;
+
+    #[test]
+    fn an_agents_reads_leave_out_a_guests_messages_and_marked_sessions() {
+        let marked = |id: &str| id == "claude:m";
+        let mut v = json!({
+            "agents": [{ "id": "claude:m", "title": "do the guest's thing", "focus": "x", "branch": "b", "claims": [{}], "editing": 2 }, { "id": "claude:p", "title": "tidy", "branch": "main" }],
+            "messages": [{ "id": 1, "text": "from a guest", "guest": true }, { "id": 2, "text": "hello" }],
+        });
+        redact_state(&mut v, marked);
+        assert!(!v.to_string().contains("guest's thing") && !v.to_string().contains("from a guest"), "{v}");
+        assert_eq!((v["agents"][0]["title"].as_str(), v["agents"][0]["branch"].clone()), (Some(GUEST_TITLE), Value::Null));
+        assert_eq!((v["agents"][1]["title"].as_str(), v["messages"][0]["text"].as_str()), (Some("tidy"), Some("hello")), "the control");
+        let mut hits = json!([{ "sessionId": "claude:m", "snippet": "secret" }, { "sessionId": "claude:p", "snippet": "fine" }]);
+        without_marked(&mut hits, &["sessionId"], marked);
+        assert_eq!(hits.as_array().map(Vec::len), Some(1));
+        assert_eq!(hits[0]["snippet"], "fine");
+    }
+}
