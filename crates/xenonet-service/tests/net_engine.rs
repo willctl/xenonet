@@ -4381,3 +4381,31 @@ async fn a_share_naming_an_actor_waits_for_that_actors_removal_to_finish() {
     drop(t);
     let _ = std::fs::remove_dir_all(root);
 }
+
+/// A marked session opened outside the sandboxed turn XenoNet runs for it
+/// (a plain `claude --resume`) is told so at its start, in fixed words.
+#[tokio::test(flavor = "multi_thread", worker_threads = 6)]
+async fn a_marked_session_opened_outside_a_xenonet_run_is_warned_at_its_start() {
+    use xenonet_model::ops::Kind;
+    let root = std::env::temp_dir().join(format!("xenonet-guest-taint-start-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let t = two_networks_full(&root, true, false, false, false, true).await;
+    until("desk knows contractor-vm's session", 20, || async { t.desk.peers(DESK_ATLAS).await.contains(&t.contractor.agt(VM_ATLAS)) }).await;
+    let start = |id: &str, cwd: std::path::PathBuf| {
+        let body = json!({ "session_id": id.trim_start_matches("claude:"), "hook_event_name": "SessionStart", "cwd": cwd.to_string_lossy(), "source": "resume" });
+        let engine = t.desk.ctx.cores.engine.clone();
+        async move { engine.hook("claude", Some("SessionStart"), &body).await.unwrap().map(|v| v.to_string()).unwrap_or_default() }
+    };
+    // The control: before a guest reaches it, nothing is said.
+    let before = start(DESK_ATLAS, root.join("desk/home/atlas")).await;
+    assert!(!before.contains("isn't shown everything"), "{before}");
+    guest_sends(&t, Kind::Message, guest_message(&t, 320, &t.desk.agt(DESK_ATLAS), "From the guest."));
+    until("the guest's message is stored", 20, || async { stored_for(&t.desk, DESK_ATLAS).iter().any(|m| m == "From the guest.") }).await;
+    let after = start(DESK_ATLAS, root.join("desk/home/atlas")).await;
+    assert!(after.contains("isn't shown everything") && after.contains("outside the sandboxed turn"), "{after}");
+    assert!(!start(DESK_LEDGER, root.join("desk/home/ledger")).await.contains("isn't shown everything"), "an unmarked session is not warned");
+    drop(t);
+    let _ = std::fs::remove_dir_all(root);
+}
