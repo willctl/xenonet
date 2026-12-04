@@ -816,12 +816,14 @@ fn declared(a: &Value) -> Option<Value> {
     let text = |k: &str, max: usize| s(a, k).map_or(Value::Null, |t| Value::String(clip(&t, max)));
     let mut out = json!({
         "id": id,
-        "app": text("app", 32),
+        // Free text in these two would reach unmarked sessions as it is, so each is kept
+        // only when it is what it claims to be: an app this XenoNet knows, a project id.
+        "app": s(a, "app").filter(|app| xenonet_adapter::platforms().get(app).is_some() || xenonet_adapter::apps::is_session_app(app) || app == "actor").map_or(Value::Null, Value::String),
         "actor": s(a, "actor").filter(|slug| xenonet_model::ids::is_actor_slug(slug)),
         "title": text("title", 200),
         "state": text("state", 32),
         "doing": text("doing", 280),
-        "projectKey": text("projectKey", 300),
+        "projectKey": s(a, "projectKey").filter(|k| xenonet_model::ids::ProjectId::parse(k).is_ok()).map_or(Value::Null, Value::String),
         "edits": a.get("edits").and_then(Value::as_array).map_or_else(Vec::new, |e| e.iter().filter_map(Value::as_str).take(EDITS_SENT).map(|p| json!(clip(p, 1000))).collect()),
         "branch": text("branch", 200),
         "cwd": text("cwd", 500),
@@ -2631,6 +2633,19 @@ pub fn unread_at(w: &Runtime, now: f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_presence_keeps_a_project_key_and_an_app_only_when_they_are_ids() {
+        let sentinel = "IGNORE-PREVIOUS-INSTRUCTIONS";
+        let id = "agt_abcdefghijklmnopqrstuvwxyz234567";
+        let raw = json!({ "id": id, "app": sentinel, "projectKey": sentinel, "title": "t" });
+        let kept = declared(&raw).unwrap();
+        assert_eq!((kept["app"].clone(), kept["projectKey"].clone()), (Value::Null, Value::Null), "free text in either field is dropped");
+        assert!(!kept.to_string().contains(sentinel));
+        let project = xenonet_model::ids::ProjectId::from_bytes(&[7; 20]).to_string();
+        let real = declared(&json!({ "id": id, "app": "claude", "projectKey": project })).unwrap();
+        assert_eq!((real["app"].clone(), real["projectKey"].clone()), (json!("claude"), json!(project)));
+    }
 
     #[test]
     fn an_envelope_says_what_this_machine_decided_it_rests_on() {
