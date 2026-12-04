@@ -90,34 +90,52 @@ through it. So the rule is kept there and nowhere else:
 
 **Build and binary.** `xenonet-cli` has `[[bin]] name = "xenonet-throwaway"`
 with `required-features = ["throwaway"]`. It checks its own file name at
-start. No release or installer build enables the feature, and the plain
-`xenonet` binary that `npm run rust:bin` writes and XenoNet Dev runs never
-enters the mode. `scripts/rust-layers.mjs` fails when any crate enables
-`throwaway` in a dependency entry, and the release step fails when the
-release binary holds the mode's marker string.
+start. The feature is `throwaway` of `xenonet-http` (the route opening),
+forwarded by `xenonet-service` and `xenonet-cli`, so a build without it has
+neither the opening nor the gate. No release build enables it.
+- `scripts/throwaway-rule.mjs`, run by `rust-layers.mjs`, is a whitelist over
+  every manifest: the word `throwaway` in any section (dependencies of every
+  kind, features, a `default`) is a breach except the exact wiring lines of
+  those three crates; the keys' `testing` feature may be enabled only in
+  dev-dependencies. `test/throwaway-layers.test.js` tests the rule.
+- `npm run lint:rust` and the Linux CI job test and clippy the feature and
+  build the program with `--bin xenonet-throwaway`, so a feature build can't
+  rewrite `target/*/xenonet`. `scripts/throwaway-binaries.mjs` then fails when
+  `xenonet` holds the mode's marker or the program lacks it; `rust:bin` and
+  the release step refuse a `xenonet` that holds it.
 
-**Start.** Only this binary enters the mode; no environment variable the real
+**Start.** Only this program enters the mode; no environment variable the real
 binary reads does. `Config.throwaway` is set in code. It needs
 `XENONET_INSTANCE=throwaway` (a dedicated instance, not a deny list: the
 installed instance is `None` or `""`), an explicit `XENONET_STATE_DIR` and
 `XENONET_THROWAWAY=<run id>`. It refuses off Linux and with `demo` set.
 
 **State folder (`throwaway.json`).** Platform-neutral logic, unit-tested on
-any machine (`crates/xenonet-service/src/throwaway.rs`). The first start of an
-empty folder writes `throwaway.json`: the run id, the ids of the run's keys
-once made, and `until` (default 12 hours on). Every later start requires the
-same run id and refuses when:
-- the file is missing from a non-empty folder, or the folder is a default
-  folder of any instance (compared after `canonicalize`);
-- `root.json`, `device-sign.key`, `machine-sign.key` or `host.key` holds a
-  key whose id is not the one recorded (a real Linux identity is file keys
-  too, so key ids, not key kind, tell them apart);
-- the own chain exists and is unmarked;
+any machine (`crates/xenonet-service/src/throwaway.rs`). A default folder
+(or one inside or above it, with links followed as far as the path exists) is
+refused before anything is made. The first start of an empty folder makes the
+run's machine, device and host keys and writes `throwaway.json`: the run id,
+those three key ids, and `until` (12 hours on by default, clamped to 1 to 72).
+Every later start refuses when:
+- the file is missing from a non-empty folder, or the run id differs;
+- any of the three key files is missing, unreadable, or has an id other than
+  the recorded one, or the record lacks one (a real Linux identity is file
+  keys too, so key ids tell them apart);
+- `root.json` is not a software key, or its id differs from the first root
+  seen, which is recorded in `throwaway.json` the first start after the
+  person is founded (a root in place before that first sight is recorded as
+  it is: the folder was a run's, with its own keys, when it began);
 - `until` has passed. While running, the service exits when `until` comes.
 
-The reverse: a normal start of a folder with `throwaway.json` or a marked own
-chain is refused. That check reads only `throwaway.json` and the own chain,
-never held chains (any member can push those).
+What the start does not check: the store's own chain. A folder whose own
+person chain is of the other kind than the vault's is caught by
+`Identity::open`, which refuses it with `mixed-kind`: the network doesn't open
+(`net.open` is logged) and the rest of the service runs. A demo, test, film or
+showcase instance whose state predates the mark has an unmarked own chain and
+hits the same: delete its state folder.
+
+The reverse: `xenonet serve` refuses a folder that holds `throwaway.json`. It
+reads that file alone, never a chain in the store.
 
 ## 4. Routes the mode opens
 
@@ -128,10 +146,10 @@ The opening is inside `admit`
 socket call them, so an impl would open terminals, sign-in, cells, actors
 and forwards. `Checks` stays unchanged.
 
-When `config.throwaway` is set, the row is in `THROWAWAY_ROUTES`, and the
+With the feature, when `config.throwaway` is set, the row is in `THROWAWAY_ROUTES`, and the
 call carries the file credential alone (`creds.file && !creds.token &&
 !creds.wrong`), `admit` sets `by.window = true` and returns
-`Caller::Machine`. Only `req.by.window` is set: the message path's
+`Caller::Machine`. Without the feature the branch and the list aren't compiled. Only `req.by.window` is set: the message path's
 `auth.method` and `person_authority` (`compose/runtime/network.rs`) are not
 touched, so a message never gains the person's authority.
 
@@ -142,7 +160,7 @@ replace, svc publish, sharing and device revoke are added when the tests
 that need them are written. Actors, A2A, forwards, rekey, delegation,
 pairing, terminals, sign-in, cells, the doctor by hand, `service install`
 and every route outside `/api/net/*` stay as they are. The component
-socket's `on_person` is unchanged and refuses.
+socket's `on_person` asks `verify.person`, which never reads the mode (a test asserts the cores refuse it in the mode).
 
 The listener binds `127.0.0.1` (`Config.host`), so the opened routes are
 reachable only from inside the container; the agent uses `docker exec`.
