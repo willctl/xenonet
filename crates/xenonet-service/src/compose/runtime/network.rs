@@ -1569,7 +1569,16 @@ fn message_in(w: &Runtime, from: &str, b: &Value, authority: &Value, at: f64) ->
         return Ok(());
     }
     let name = remote_views(w, false).into_iter().find(|v| v["id"] == sender_id).and_then(|v| s(&v, "title"));
-    let env = envelope(from, &mid, now_ms(), &sender_id, &kind, name.as_deref(), hops);
+    let mut env = envelope(from, &mid, now_ms(), &sender_id, &kind, name.as_deref(), hops);
+    // Content from a network not shown everything is held back from every
+    // read a session's own process makes (the engine's `guest`), and only a
+    // turn XenoNet runs itself in the sandbox delivers it.
+    // An actor is a program the person let in, which reads its inbox; what
+    // it may reach is the actor rule's (`Reaching::Actor`), not the sandbox's.
+    let guest = is_agent_id(&local) && guest_network(w);
+    if guest {
+        env["guest"] = Value::Bool(true);
+    }
     let now = now_ms();
     let id = match &had {
         Some(m) => {
@@ -1602,6 +1611,7 @@ fn message_in(w: &Runtime, from: &str, b: &Value, authority: &Value, at: f64) ->
         ("host", json!(from)),
         ("network", json!(xenonet_net::ground::current())),
         ("mid", json!(mid)),
+        ("guest", Value::Bool(guest)),
     ]);
     if let Some(name) = name {
         push(&mut event_body, "fromName", json!(format!("{name} on {from}")));
@@ -1611,6 +1621,15 @@ fn message_in(w: &Runtime, from: &str, b: &Value, authority: &Value, at: f64) ->
     }
     event(w, "message", &event_body);
     Ok(())
+}
+
+/// Whether the network the frame being handled came in is one the person
+/// didn't share everything into. Unknown is a guest: fail closed.
+fn guest_network(w: &Runtime) -> bool {
+    match (xenonet_net::ground::current(), crate::compose::runtime::ground::governance(w)) {
+        (Some(n), Some(g)) => g.sharing(&n) != xenonet_net::share::Sharing::All,
+        _ => true,
+    }
 }
 
 /// The messages a reply chains back through in this host's store, the one

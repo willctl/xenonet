@@ -1512,7 +1512,7 @@ impl Engine {
     /// that long for one to arrive first.
     pub fn inbox(&self, c: &Collaborators<'_>, me: &str, wait_ms: f64) -> Result<Vec<Value>> {
         self.catch_up(c, me)?;
-        if c.store.unseen(me)?.is_empty() && wait_ms > 0.0 {
+        if c.store.unseen(me)?.iter().all(Self::guest) && wait_ms > 0.0 {
             c.waits.wait(me, wait_ms.min(120e3));
         }
         self.take(c, me, true)
@@ -1522,6 +1522,13 @@ impl Engine {
     /// another machine, to a session that bypasses its permission checks.
     fn held(&self, me: &str, m: &Value) -> bool {
         self.bypassed(me) && network_host(&envelope_of(m)).is_some()
+    }
+
+    /// Whether a message came in a network not shown everything: it is
+    /// delivered only as a turn XenoNet runs itself in the session's sandbox,
+    /// so no read of the session's own (a hook, a channel, its inbox) serves it.
+    fn guest(m: &Value) -> bool {
+        envelope_of(m).get("guest").is_some_and(|g| g.as_bool() == Some(true))
     }
 
     /// A session's listening Stop hook: after a turn it waits up to `ms`
@@ -1544,7 +1551,7 @@ impl Engine {
                 return Ok(None);
             }
             self.catch_up(c, me)?;
-            let waiting: Vec<Value> = c.store.unseen(me)?.into_iter().filter(|m| !self.held(me, m)).collect();
+            let waiting: Vec<Value> = c.store.unseen(me)?.into_iter().filter(|m| !Self::guest(m) && !self.held(me, m)).collect();
             if let Some(first) = waiting.first() {
                 let ok = c.delivery.is_none_or(|d| d.wake(&text(get(first, "sender")), me).ok());
                 if !ok {
@@ -1571,7 +1578,7 @@ impl Engine {
     /// the session asked (its inbox), so what it holds comes too.
     fn take(&self, c: &Collaborators<'_>, me: &str, asked: bool) -> Result<Vec<Value>> {
         self.catch_up(c, me)?;
-        let waiting: Vec<Value> = c.store.unseen(me)?.into_iter().filter(|m| asked || !self.held(me, m)).collect();
+        let waiting: Vec<Value> = c.store.unseen(me)?.into_iter().filter(|m| !Self::guest(m) && (asked || !self.held(me, m))).collect();
         let ids: Vec<Value> = waiting.iter().map(|m| or_null(get(m, "id"))).collect();
         let now = c.clock.now();
         let seen: Vec<f64> = ids.iter().map(|id| num(Some(id))).collect();
