@@ -446,7 +446,13 @@ fn long_ago(file: &std::path::Path) {
 async fn wake_atlas(t: &TwoNetworks, n: u32) {
     let (s, v) = t.desk.window("PUT", "/api/net/settings", json!({ "network": "work", "host": "desk", "wake": "network" })).await;
     assert_eq!(s, 200, "{v}");
-    until("desk knows contractor-vm's session", 20, || async { t.desk.peers(DESK_ATLAS_ENDED).await.contains(&t.contractor.agt(VM_ATLAS)) }).await;
+    // By the console's view: a session a guest reached is marked, and a
+    // marked one no longer sees another machine's, so its own peers can't say.
+    until("desk knows contractor-vm's session", 20, || async {
+        let vm = t.contractor.agt(VM_ATLAS);
+        t.desk.engine_state().await["agents"].as_array().is_some_and(|a| a.iter().any(|x| x["id"] == vm))
+    })
+    .await;
     let frame = json!({
         "schema": "network/send/v1", "mid": format!("msg_00000000-0000-4000-8000-{:012}", 80 + n), "sender": VM_ATLAS, "senderKind": "agent", "agent": t.contractor.agt(VM_ATLAS),
         "target": t.desk.agt(DESK_ATLAS_ENDED), "body": "The fixtures moved.", "replyTo": null, "scope": null, "kind": "message", "hops": 0, "at": now_ms() as i64,

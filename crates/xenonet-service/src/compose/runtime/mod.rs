@@ -43,6 +43,7 @@ pub mod scrub;
 pub mod spend;
 pub mod starts;
 pub mod store;
+pub mod taint;
 pub mod tokens;
 pub mod verify;
 pub mod wakes;

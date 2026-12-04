@@ -480,7 +480,23 @@ answer:
    shown projects only the actors named. A network not shown everything
    also reaches only a confined session (`Ground::session_confined`): a
    message, wake or handoff to an unconfined one is refused as an unknown
-   id is, since it could read the whole disk. A network with no sharing
+   id is, since it could read the whole disk. Confined means the session's
+   app has a sandbox that keeps the disk out (not Codex's), and the store
+   holds a sandbox record or vendor mark for it, and it never ran in a
+   cell; the cell mark is read first. What such a network sends reaches a
+   session only as a sandboxed turn (`resume_deliver`): its messages carry
+   `guest` and are withheld from the hook, channel, tmux and inbox reads;
+   a handoff row from another host keeps the network it arrived in and is
+   served only to confined sessions; a start's answer to an unconfined
+   asker carries the outcome and the run id only; the machine's presence
+   to it lists only confined sessions and actors shared by name. A
+   session or actor that such a network reached is marked
+   (`taint:<id>` in the store, never cleared by XenoNet, read errors count
+   as marked): it sees (peers, who_has, briefings), messages, hands off to
+   and wakes only confined sessions of its own project (a marked actor,
+   of the projects that network is shown), through `Side`'s `Guard`, and
+   makes no handoff to the repo. A guest host's session titles and
+   focus text reach no agent. A network with no sharing
    row is shown nothing. The signed act is for the
    machine, so what else a frame reaches is added by the receiver
    (`Request::reaching`, asked on its own as `shown`), outside the

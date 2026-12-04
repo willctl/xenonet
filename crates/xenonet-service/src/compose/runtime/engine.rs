@@ -198,7 +198,7 @@ impl<'a> Side<'a> {
             map: self,
             actors: self.w.actors.as_ref().map(|_| self as &dyn host::ActorsView),
             delivery: self.router.as_ref().map(|r| r as &dyn xenonet_engine::delivery::router::Delivery),
-            policy: Some(&self.w.policy),
+            policy: Some(self),
             repos: self,
             listening: self,
             waits: self,
@@ -233,6 +233,27 @@ impl<'a> Side<'a> {
     ) -> xenonet_engine::engine::Result<T> {
         let Some(a) = &self.w.actors else { return Err(Fail::Error("actors is not an object".into())) };
         a.with(self.w, f).map_err(Fail::from)
+    }
+}
+
+/// The policy, and the mark a guest network leaves: a marked session or
+/// actor sees and reaches only what `taint::refusal` lets it.
+impl xenonet_engine::delivery::policy::Guard for Side<'_> {
+    fn visible(&self, caller: &str, facts: &Value) -> xenonet_engine::delivery::policy::Result<bool> {
+        if !self.w.policy.visible(caller, facts)? {
+            return Ok(false);
+        }
+        let to = facts.get("id").and_then(Value::as_str).unwrap_or_default();
+        Ok(to == caller || crate::compose::runtime::taint::refusal(self.w, caller, to).is_none())
+    }
+    fn check_send(&self, sender: &str, recipients: &[Value], text: &str, depth: f64) -> xenonet_engine::delivery::policy::Result<()> {
+        self.w.policy.check_send(sender, recipients, text, depth)
+    }
+    fn text_for(&self, text: &str, sender: &str, sender_facts: &Value, recipient_facts: &Value) -> (String, usize) {
+        self.w.policy.text_for(text, sender, sender_facts, recipient_facts)
+    }
+    fn audit(&self, entry: Value) -> xenonet_engine::delivery::policy::Result<Value> {
+        self.w.policy.audit(entry)
     }
 }
 

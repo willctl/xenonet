@@ -1009,6 +1009,13 @@ fn shown_with(w: &Runtime, host: &str, agent: &Value) -> bool {
     }
 }
 
+/// Whether every network this machine shares with `host` is one it didn't
+/// share everything into. Unknown is a guest.
+fn host_guest(w: &Runtime, host: &str) -> bool {
+    let Some(g) = crate::compose::runtime::ground::governance(w) else { return true };
+    !net(w).networks_with(host).iter().any(|n| g.sharing(n) == xenonet_net::share::Sharing::All)
+}
+
 /// Whether `project` is shown a network this machine shares with `host`.
 pub(crate) fn project_shown_with(w: &Runtime, host: &str, project: &str) -> bool {
     let Some(g) = crate::compose::runtime::ground::governance(w) else { return false };
@@ -1031,6 +1038,16 @@ pub fn remote_views(w: &Runtime, detail: bool) -> Vec<Value> {
         let Some(host) = r.text("host").and_then(|h| hosts.iter().find(|x| x.id == h)) else { continue };
         let agents: Vec<Value> = r.text("agents").and_then(|t| serde_json::from_str(t).ok()).unwrap_or_default();
         let mut views: Vec<Value> = agents.iter().filter(|a| shown_with(w, &host.id, a)).map(|a| view_of(host, a, detail)).collect();
+        // What a host in a guest network writes about itself (a title, what
+        // it's doing) is its words, not XenoNet's: an agent doesn't read it,
+        // only the person's console does.
+        if !detail && host_guest(w, &host.id) {
+            for v in &mut views {
+                let id = v["id"].clone();
+                v["title"] = id;
+                v["focus"] = Value::Null;
+            }
+        }
         views.sort_by(|a, b| {
             let w = |x: &Value| u8::from(x["status"] == "working");
             w(b).cmp(&w(a)).then_with(|| n(b, "lastActive").unwrap_or(0.0).partial_cmp(&n(a, "lastActive").unwrap_or(0.0)).unwrap_or(std::cmp::Ordering::Equal))
@@ -1579,6 +1596,14 @@ fn message_in(w: &Runtime, from: &str, b: &Value, authority: &Value, at: f64) ->
     if guest {
         env["guest"] = Value::Bool(true);
     }
+    // What a network not shown everything says marks who it reaches (a
+    // session or an actor), before anything is delivered.
+    if guest_network(w) {
+        if let Err(why) = crate::compose::runtime::taint::mark(w, &local, xenonet_net::ground::current().as_deref()) {
+            receipt(w, from, &mid, &target, "refused", Some(&why));
+            return Ok(());
+        }
+    }
     let now = now_ms();
     let id = match &had {
         Some(m) => {
@@ -1918,6 +1943,11 @@ fn scope_of(view: &Value) -> Value {
 /// everything, or when the session is confined. A handoff carries a guest's
 /// text, which an unconfined session that can read the whole disk must not
 /// be handed. A row whose network isn't known is held to the narrower rule.
+/// Whether a handoff from another host came in a network not shown everything.
+fn row_guest(w: &Runtime, row: &Row) -> bool {
+    row.text("host").is_some() && !row.text("to_scope").zip(crate::compose::runtime::ground::governance(w)).is_some_and(|(n, g)| g.sharing(n) == xenonet_net::share::Sharing::All)
+}
+
 fn served_to(w: &Runtime, row: &Row, id: &str) -> bool {
     if row.text("host").is_none() {
         return true;
@@ -1957,6 +1987,10 @@ pub(crate) fn offers(w: &Runtime, me: &Value) -> Result<Vec<Value>> {
             }
         };
         if for_me && served_to(w, r, &id) {
+            // A guest's handoff read marks the reader, as its message does.
+            if row_guest(w, r) && crate::compose::runtime::taint::mark(w, &id, r.text("to_scope")).is_err() {
+                continue;
+            }
             out.push(shown(r, me_host.as_deref()));
         }
     }
@@ -1997,6 +2031,12 @@ pub fn handoff(w: &Runtime, me: &str, a: &Value, envelope: &Value) -> Result<Val
 }
 
 fn offer(w: &Runtime, me: &str, a: &Value, envelope: &Value) -> Result<Value> {
+    // A handoff to the repo reaches sessions this one can't name, so a
+    // marked session makes none (one to a named session is a message, held
+    // to the same rule).
+    if s(a, "to").is_none_or(|t| t.trim().is_empty() || t == "repo") && matches!(crate::compose::runtime::taint::state(w, me), crate::compose::runtime::taint::Taint::Marked(_)) {
+        return Err(Fail::Bad("what a network that isn't shown everything said reached this session, so it may only hand off to a named confined session in its own project: ask the person to pass on anything else".into()));
+    }
     let view = engine(w, |e, c| e.view(c, me))?;
     let commit = s(a, "commit").map(|x| x.trim().to_lowercase()).filter(|x| !x.is_empty());
     if let Some(sha) = &commit {
@@ -2289,6 +2329,9 @@ fn accept(w: &Runtime, me: &str, id: &str, envelope: &Value) -> Result<Value> {
     // to it, one that isn't there.
     if !served_to(w, &r, me) {
         return Err(Fail::Bad(format!("no handoff is {id}; the handoff tool with nothing else lists the ones open to you")));
+    }
+    if row_guest(w, &r) {
+        crate::compose::runtime::taint::mark(w, me, r.text("to_scope")).map_err(fail)?;
     }
     let me_net = net(w).me();
     match r.text("state") {

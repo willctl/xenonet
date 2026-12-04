@@ -3026,6 +3026,10 @@ async fn a_handoffs_accept_and_answer_go_only_where_the_offer_went_and_carry_non
     let t = two_networks(&root).await;
     until("desk knows contractor-vm's session", 20, || async { t.desk.peers(DESK_ATLAS).await.contains(&t.contractor.agt(VM_ATLAS)) }).await;
 
+    // desk's own offer on atlas is made first: a session a guest network's
+    // handoff reached is marked, and a marked one makes none to the repo.
+    let mine = t.desk.agent(DESK_ATLAS, "handoff", json!({ "goal": "Finish refunds", "done": "The form", "next": "The rest" })).await["id"].as_str().unwrap().to_string();
+
     // contractor-vm (N2) offers work on atlas; desk's atlas session takes it.
     guest_sends(&t, Kind::Handoff, guest_handoff(&t, 1, None, &t.atlas));
     until("desk holds contractor-vm's offer", 20, || async { has_handoff(&t.desk, 1) }).await;
@@ -3039,8 +3043,7 @@ async fn a_handoffs_accept_and_answer_go_only_where_the_offer_went_and_carry_non
     assert!(accepts(&t.n1).is_empty(), "contractor-vm's handoff was answered into N1: {:?}", accepts(&t.n1));
     assert_eq!(accepts(&t.n2)[0]["goal"], Value::Null, "an accept says which handoff and who accepts, not what it was: {:?}", accepts(&t.n2));
 
-    // desk's own offer on atlas goes into both networks; contractor-vm takes it.
-    let mine = t.desk.agent(DESK_ATLAS, "handoff", json!({ "goal": "Finish refunds", "done": "The form", "next": "The rest" })).await["id"].as_str().unwrap().to_string();
+    // desk's own offer goes into both networks; contractor-vm takes it.
     let mut accept = guest_handoff(&t, 0, None, &t.atlas);
     accept["id"] = json!(mine);
     accept["op"] = json!("accept");
@@ -3988,6 +3991,100 @@ async fn a_start_asked_of_a_partly_shared_network_tells_an_unconfined_asker_no_f
     ask(2);
     let note = loop_note(&ended_note, before).await.unwrap();
     assert!(note.contains("finished") && !note.contains("Its last words") && !note.contains("Done:"), "{note}");
+    drop(t);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// Confines a session of desk's in `folder`, as a sandboxed start does.
+fn confine(t: &TwoNetworks, session: &str, folder: &Path) {
+    let record = xenonet_service::compose::runtime::sandbox::Record { folder: folder.to_string_lossy().into_owned(), domains: Vec::new(), for_others: None };
+    xenonet_service::compose::runtime::sandbox::keep(&t.desk.world, session, &record).unwrap();
+}
+
+/// A session that a partly shared network's message reached is marked, and
+/// a marked session sees, messages and hands off to only the confined
+/// sessions of its own project: what a guest said can't be passed on
+/// through XenoNet's own tools to a session in another project, to an
+/// unconfined one or to another machine. The mark is in the store, so it
+/// outlasts the process, and the same session unmarked reaches all.
+#[tokio::test(flavor = "multi_thread", worker_threads = 6)]
+async fn a_session_a_partly_shared_network_reached_passes_nothing_on_outside_its_project() {
+    use xenonet_model::ops::Kind;
+    let root = std::env::temp_dir().join(format!("xenonet-guest-taint-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let t = two_networks_full(&root, true, false, false, false, true).await;
+    confine(&t, DESK_LEDGER, &root.join("desk/home/ledger"));
+    until("desk knows contractor-vm's session", 20, || async { t.desk.peers(DESK_ATLAS).await.contains(&t.contractor.agt(VM_ATLAS)) }).await;
+    let (atlas_two, ledger, vm) = (DESK_ATLAS_TWO.to_string(), DESK_LEDGER.to_string(), t.contractor.agt(VM_ATLAS));
+    // The positive control: before a guest reaches it, atlas's session sees
+    // the other session in its project, ledger's, and the other machine's.
+    let before = t.desk.peers(DESK_ATLAS).await;
+    for who in [&atlas_two, &ledger, &vm] {
+        assert!(before.contains(who), "unmarked sees {who}: {before:?}");
+    }
+    t.desk.agent(DESK_ATLAS, "send", json!({ "to": ledger, "text": "Before the guest." })).await;
+    assert!(stored_for(&t.desk, DESK_LEDGER).iter().any(|m| m == "Before the guest."));
+    // The guest's message reaches atlas's session (confined, in a shared project).
+    guest_sends(&t, Kind::Message, guest_message(&t, 140, &t.desk.agt(DESK_ATLAS), "From the guest."));
+    until("the guest's message is stored", 20, || async { stored_for(&t.desk, DESK_ATLAS).iter().any(|m| m == "From the guest.") }).await;
+    let mark = t.desk.world.store.0.db().setting(&format!("taint:{DESK_ATLAS}")).unwrap();
+    assert!(!mark.is_null(), "the store keeps the mark");
+    let after = t.desk.peers(DESK_ATLAS).await;
+    assert!(after.contains(&atlas_two), "its own project's confined session: {after:?}");
+    assert!(!after.contains(&ledger) && !after.contains(&vm), "no other project's, no other machine's: {after:?}");
+    // Messaging is held to the same: ledger's session, though confined, is in another project.
+    let (s, v) = t.desk.agent_fails(DESK_ATLAS, "send", json!({ "to": ledger, "text": "Passing it on." })).await;
+    assert!(s != 200 || !stored_for(&t.desk, DESK_LEDGER).iter().any(|m| m == "Passing it on."), "{s} {v}");
+    assert!(!stored_for(&t.desk, DESK_LEDGER).iter().any(|m| m == "Passing it on."), "not delivered");
+    t.desk.agent(DESK_ATLAS, "send", json!({ "to": atlas_two, "text": "Within the project." })).await;
+    assert!(stored_for(&t.desk, DESK_ATLAS_TWO).iter().any(|m| m == "Within the project."), "its own project's session is reached");
+    // A handoff to the repo reaches sessions it can't name: refused for the marked, made by an unmarked one.
+    let (s, v) = t.desk.agent_fails(DESK_ATLAS, "handoff", json!({ "goal": "Finish it", "done": "x", "next": "y" })).await;
+    assert_ne!(s, 200, "{v}");
+    let ok = t.desk.agent(DESK_LEDGER, "handoff", json!({ "goal": "Reconcile April", "done": "March", "next": "April" })).await;
+    assert!(ok["id"].is_string(), "{ok}");
+    // The unmarked session still sees everything.
+    assert!(t.desk.peers(DESK_LEDGER).await.contains(&DESK_ATLAS.to_string()));
+    drop(t);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// An actor shared into a partly shared network and reached by it is
+/// marked too: it reaches only confined sessions in the projects that
+/// network is shown, not another confined session, and the title and doing
+/// a guest host writes about itself reach no agent at all, only the
+/// console.
+#[tokio::test(flavor = "multi_thread", worker_threads = 6)]
+async fn an_actor_a_partly_shared_network_reached_reaches_only_what_that_network_is_shown() {
+    use xenonet_model::ops::Kind;
+    let root = std::env::temp_dir().join(format!("xenonet-guest-taint-actor-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let t = two_networks_with(&root, true).await;
+    confine(&t, DESK_LEDGER, &root.join("desk/home/ledger"));
+    until("desk knows contractor-vm's session", 20, || async { t.desk.peers(DESK_ATLAS).await.contains(&t.contractor.agt(VM_ATLAS)) }).await;
+    let wren = actor(&t.desk, "Wren");
+    t.desk.ctx.cores.policy.grant(&wren, "machine:desk", 3600e3, true).unwrap();
+    let (s, v) = t.desk.window("PUT", "/api/net/sharing", json!({ "network": "work", "sharing": [t.atlas, "actor:wren"] })).await;
+    assert_eq!(s, 200, "{v}");
+    let (atlas, ledger) = (DESK_ATLAS.to_string(), DESK_LEDGER.to_string());
+    let before = ids(&t.desk.ctx.cores.engine.peers(&wren, "machine").await.unwrap());
+    assert!(before.contains(&atlas) && before.contains(&ledger), "the positive control, unmarked: {before:?}");
+    guest_sends(&t, Kind::Message, guest_message(&t, 150, &t.desk.agt(&wren), "From the guest."));
+    until("the guest's message reaches wren", 20, || async { texts(&t.desk.ctx.cores.engine.inbox(&wren, Duration::ZERO).await.unwrap()).iter().any(|m| m == "From the guest.") })
+        .await;
+    let after = ids(&t.desk.ctx.cores.engine.peers(&wren, "machine").await.unwrap());
+    assert!(after.contains(&atlas), "atlas is shown to the network that reached it: {after:?}");
+    assert!(!after.contains(&ledger), "ledger, confined but not shown to it, is not: {after:?}");
+    // What a guest host says of itself reaches no agent; the console has it.
+    let raw = t.desk.agent(DESK_LEDGER, "peers", json!({ "scope": "machine" })).await;
+    let theirs = raw.as_array().unwrap().iter().find(|a| a["id"] == t.contractor.agt(VM_ATLAS)).cloned().expect("an unmarked session sees the guest's session");
+    assert_ne!(theirs["title"], "Fix the login form", "{theirs}");
+    let console = t.desk.engine_state().await;
+    assert!(console["agents"].as_array().unwrap().iter().any(|a| a["id"] == t.contractor.agt(VM_ATLAS) && a["title"] == "Fix the login form"), "the console keeps it");
     drop(t);
     let _ = std::fs::remove_dir_all(root);
 }

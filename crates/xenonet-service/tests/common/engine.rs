@@ -683,6 +683,15 @@ pub async fn two_networks_all_ended(root: &Path) -> TwoNetworks {
 /// (its app holds it) with `DESK_ATLAS_ENDED`'s id, a UUID a resume takes, so a
 /// wake runs a copy of it, not the session.
 pub async fn two_networks_in(root: &Path, guest_window: bool, atlas_ended: bool, ledger_ended: bool, atlas_idle: bool) -> TwoNetworks {
+    two_networks_full(root, guest_window, atlas_ended, ledger_ended, atlas_idle, false).await
+}
+
+/// A second session of desk's in atlas, confined as the first is.
+pub const DESK_ATLAS_TWO: &str = "claude:dddddddd-0003";
+
+/// `two_networks_in`, with `sibling`: a second session in atlas
+/// (`DESK_ATLAS_TWO`), confined like the first.
+pub async fn two_networks_full(root: &Path, guest_window: bool, atlas_ended: bool, ledger_ended: bool, atlas_idle: bool, sibling: bool) -> TwoNetworks {
     let desk_atlas = clone(&root.join("desk/home/atlas"), "git@github.com:acme/atlas.git", "main");
     let desk_ledger = clone(&root.join("desk/home/ledger"), "git@github.com:acme/ledger.git", "main");
     let vm_atlas = clone(&root.join("contractor-vm/home/atlas"), "https://github.com/acme/atlas", "main");
@@ -702,7 +711,11 @@ pub async fn two_networks_in(root: &Path, guest_window: bool, atlas_ended: bool,
         ledger_session.id = DESK_LEDGER_ENDED;
         ledger_session.live = json!({ "lastEventAt": t - 200e3, "endedAt": t - 100e3 });
     }
-    let desk = Host::open_with("desk", root.join("desk"), vec![atlas_session, ledger_session], None, true).await;
+    let mut desk_sessions = vec![atlas_session, ledger_session];
+    if sibling {
+        desk_sessions.push(sess(DESK_ATLAS_TWO, "Refund emails", &desk_atlas));
+    }
+    let desk = Host::open_with("desk", root.join("desk"), desk_sessions, None, true).await;
     let n1 = founded(&desk, "home").await;
     let tower = Host::open("tower", root.join("tower"), Vec::new(), None).await;
     join(&tower, &invite_to(&desk, "tower", true, Some("home")).await).await;
@@ -737,6 +750,9 @@ pub async fn two_networks_in(root: &Path, guest_window: bool, atlas_ended: bool,
     let atlas_id = if atlas_ended || atlas_idle { DESK_ATLAS_ENDED } else { DESK_ATLAS };
     let record = xenonet_service::compose::runtime::sandbox::Record { folder: desk_atlas.clone(), domains: Vec::new(), for_others: None };
     xenonet_service::compose::runtime::sandbox::keep(&desk.world, atlas_id, &record).unwrap();
+    if sibling {
+        xenonet_service::compose::runtime::sandbox::keep(&desk.world, DESK_ATLAS_TWO, &record).unwrap();
+    }
     TwoNetworks { desk, tower, contractor, n1, n2, atlas, ledger }
 }
 
