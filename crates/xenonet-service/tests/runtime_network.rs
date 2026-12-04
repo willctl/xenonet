@@ -327,7 +327,7 @@ impl Net3 {
                 let Some(w) = self.worlds.get(&t).cloned() else { continue };
                 if out.kind.fed() {
                     let a = self.arrived(&from, &out.body["entry"], out.authority.clone());
-                    tokio::task::spawn_blocking(move || network::entry_in(&w, a)).await.unwrap();
+                    tokio::task::spawn_blocking(move || xenonet_net::ground::within("net_00000000", || network::entry_in(&w, a))).await.unwrap();
                     continue;
                 }
                 let inc = Incoming { network: String::new(), from: from.clone(), kind: out.kind, body: out.body.clone(), at: now(), from_window_host: true };
@@ -350,7 +350,7 @@ impl Net3 {
         let e = self.nets[from].entry(kind, body);
         let a = self.arrived(from, &e.to_json(), authority);
         let w = self.w(to).clone();
-        tokio::task::spawn_blocking(move || network::entry_in(&w, a)).await.unwrap();
+        tokio::task::spawn_blocking(move || xenonet_net::ground::within("net_00000000", || network::entry_in(&w, a))).await.unwrap();
     }
 
     async fn on(&self, host: &str, f: impl FnOnce(&Runtime) + Send + 'static) {

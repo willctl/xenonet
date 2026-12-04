@@ -189,7 +189,7 @@ fn presence(counter: u64) -> Value {
         "full": true,
         // Each a change, so each goes: presence on link/2 goes only when
         // something changed.
-        "agents": [{ "id": "claude:web", "projectKey": "prj_web", "status": format!("v{counter}") }, { "id": "claude:api", "projectKey": "prj_api", "status": format!("v{counter}") }],
+        "agents": [{ "id": "claude:web", "projectKey": "prj_web", "status": format!("v{counter}"), "confined": true }, { "id": "claude:api", "projectKey": "prj_api", "status": format!("v{counter}"), "confined": true }],
         "removed": [],
         "you": false,
         "roster": "",
