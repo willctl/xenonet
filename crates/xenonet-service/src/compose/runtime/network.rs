@@ -1233,11 +1233,13 @@ fn route(w: &Runtime, host: &str, sender: &Sender, named: Option<&str>) -> std::
 
 /// The network a receipt for a message from `host` to this machine's
 /// `agent` goes through: one `host` is in that is shown the project the
-/// agent is in, which the message came through, else the first that is.
+/// agent is in (or, for an actor, that is shown it), which the message came
+/// through, else the first that is.
 fn receipt_network(w: &Runtime, host: &str, agent: &str, came: Option<&str>) -> Option<String> {
     let net = net(w);
-    let project = project_of_session(w, agent);
-    let shown = net.networks_for(project.as_ref().map(xenonet_authz::ProjectId::as_str));
+    // An actor is in no project: it is shown by name (`actor:<slug>`).
+    let key = parse_actor_id(agent).map(xenonet_net::share::actor_key).or_else(|| project_of_session(w, agent).map(|p| p.as_str().to_string()));
+    let shown = net.networks_for(key.as_deref());
     let holding: Vec<String> = net.networks_with(host).into_iter().filter(|n| shown.contains(n)).collect();
     came.filter(|c| holding.iter().any(|n| n == c)).map(str::to_string).or_else(|| holding.into_iter().next())
 }
@@ -1515,9 +1517,10 @@ fn message_in(w: &Runtime, from: &str, b: &Value, authority: &Value, at: f64) ->
         g.place(w, &local);
         reaching.push(Reaching::Session(session));
     } else {
-        // An actor is in no project: only a network shown everything
-        // reaches one, and a hidden one is refused as an unknown one is.
-        reaching.push(Reaching::Unplaced);
+        // An actor is in no project: a network reaches it only if the
+        // person shared it into that network by name (or shared everything),
+        // and a hidden one is refused as an unknown one is.
+        reaching.push(parse_actor_id(&local).and_then(|slug| xenonet_authz::ActorSlug::new(slug).ok()).map_or(Reaching::Unplaced, Reaching::Actor));
     }
     let decided = judge_remote_reaching(w, &mut g, &SentBy { host: from, kind: &kind, sender: &sender, authority: &authority }, resource, xenonet_authz::Act::Message, reaching);
     if let Err(why) = decided {

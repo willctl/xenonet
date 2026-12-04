@@ -72,6 +72,9 @@ impl Ground for Facts {
     fn sees(&self, _: &NetworkId, _: Option<&xenonet_authz::ProjectId>) -> bool {
         false
     }
+    fn sees_actor(&self, _: &NetworkId, _: &ActorSlug) -> bool {
+        false
+    }
     fn session_confined(&self, _: &xenonet_authz::SessionId) -> bool {
         false
     }

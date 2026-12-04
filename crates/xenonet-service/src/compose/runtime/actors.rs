@@ -337,6 +337,7 @@ impl ActorSide {
         for f in hooks {
             f(&slug);
         }
+        crate::compose::runtime::network::net(w).unshare_actor(&slug);
         self.with(w, |r, _| r.remove(id))
     }
 

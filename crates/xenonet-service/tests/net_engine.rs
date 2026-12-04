@@ -325,6 +325,84 @@ async fn a_partly_shared_network_reaches_only_a_confined_session() {
     let _ = std::fs::remove_dir_all(root);
 }
 
+/// An actor sits in no project, so N2, shown atlas only, reaches none: until
+/// the person shares one into it by name. Then N2 reaches that actor (and is
+/// shown it in presence), no other and nothing more; sharing it is the
+/// window's, unsharing is anyone's, and removing the actor takes its share
+/// with it, so one made again under its slug doesn't inherit it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 6)]
+async fn a_partly_shared_network_reaches_an_actor_shared_into_it_by_name() {
+    let root = std::env::temp_dir().join(format!("xenonet-guest-actor-share-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let t = two_networks_with(&root, true).await;
+    until("desk knows contractor-vm's session", 20, || async { t.desk.peers(DESK_ATLAS).await.contains(&t.contractor.agt(VM_ATLAS)) }).await;
+    let (wren, heron) = (actor(&t.desk, "Wren"), actor(&t.desk, "Heron"));
+    let mut heard = Stream::of(&t.contractor);
+    let mut n = 200;
+    // One message from contractor-vm to `target`, and what desk's receipt says.
+    let mut ask = |target: String| {
+        n += 1;
+        let mut m = guest_message(&t, n, &target, "Is the mix done?");
+        m["mid"] = json!(format!("msg_00000000-0000-4000-8000-{n:012}"));
+        t.contractor.world.store.with(|s| {
+            let id = s.send(&json!({ "sender": VM_ATLAS, "target": target, "body": "Is the mix done?", "recipients": [target] }), now_ms()).unwrap();
+            s.set_message_net(id, None, m["mid"].as_str().unwrap()).unwrap();
+        });
+        guest_sends(&t, xenonet_model::ops::Kind::Message, m);
+        target
+    };
+    let refused = "no session or actor here has that id";
+    let target = ask(t.desk.agt(&wren));
+    let got = heard.next("message-receipt", 20, |r| r["agent"] == json!(target) && r["state"] == "refused").await;
+    assert_eq!((&got["state"], &got["reason"]), (&json!("refused"), &json!(refused)), "not shared yet: {got}");
+    // Sharing more is the window's, and so is sharing an actor.
+    let sharing = json!({ "network": "work", "sharing": [t.atlas, "actor:wren"] });
+    let (s, v) = t.desk.call("PUT", "/api/net/sharing", sharing.clone(), &[]).await;
+    assert_eq!(s, 403, "{v}");
+    let (s, v) = t.desk.window("PUT", "/api/net/sharing", json!({ "network": "work", "sharing": [t.atlas, "actor:Wren"] })).await;
+    assert_eq!(s, 400, "an actor is actor:<slug>: {v}");
+    let (s, v) = t.desk.window("PUT", "/api/net/sharing", sharing).await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(t.desk.state().await["networks"][1]["sharing"], json!(["actor:wren", t.atlas]));
+    // N2 is shown Wren in presence now, and not Heron.
+    let seen = |who: String| {
+        let c = &t.contractor;
+        async move { c.engine_state().await["agents"].as_array().unwrap().iter().any(|a| a["id"] == who) }
+    };
+    until("contractor-vm is shown wren", 20, || seen(t.desk.agt(&wren))).await;
+    assert!(!seen(t.desk.agt(&heron)).await);
+    // Wren is reached, and Heron, not shared, still is not.
+    let target = ask(t.desk.agt(&wren));
+    until("wren is messaged", 20, || async { texts(&t.desk.ctx.cores.engine.inbox(&wren, Duration::ZERO).await.unwrap()).iter().any(|m| m == "Is the mix done?") }).await;
+    let got = heard.next("message-receipt", 20, |r| r["agent"] == json!(target)).await;
+    assert_eq!(got["state"], json!("stored"), "{got}");
+    let target = ask(t.desk.agt(&heron));
+    let got = heard.next("message-receipt", 20, |r| r["agent"] == json!(target) && r["state"] == "refused").await;
+    assert_eq!((&got["state"], &got["reason"]), (&json!("refused"), &json!(refused)), "{got}");
+    assert_eq!(texts(&t.desk.ctx.cores.engine.inbox(&heron, Duration::ZERO).await.unwrap()), Vec::<String>::new());
+    // Sharing the actor opens no session: ledger's is still refused.
+    let target = ask(t.desk.agt(DESK_LEDGER));
+    let got = heard.next("message-receipt", 20, |r| r["agent"] == json!(target) && r["state"] == "refused").await;
+    assert_eq!((&got["state"], &got["reason"]), (&json!("refused"), &json!(refused)), "{got}");
+    // Unsharing narrows and needs no window; Wren is refused again.
+    let (s, v) = t.desk.call("PUT", "/api/net/sharing", json!({ "network": "work", "sharing": [t.atlas] }), &[]).await;
+    assert_eq!(s, 200, "{v}");
+    let target = ask(t.desk.agt(&wren));
+    let got = heard.next("message-receipt", 20, |r| r["agent"] == json!(target) && r["state"] == "refused").await;
+    assert_eq!((&got["state"], &got["reason"]), (&json!("refused"), &json!(refused)), "{got}");
+    until("contractor-vm is shown wren no more", 20, || async { !seen(t.desk.agt(&wren)).await }).await;
+    // Removing an actor takes its share with it.
+    let (s, v) = t.desk.window("PUT", "/api/net/sharing", json!({ "network": "work", "sharing": [t.atlas, "actor:wren", "actor:heron"] })).await;
+    assert_eq!(s, 200, "{v}");
+    let (s, v) = t.desk.window("DELETE", "/api/actors/wren", json!({})).await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(t.desk.state().await["networks"][1]["sharing"], json!(["actor:heron", t.atlas]));
+    drop(t);
+    let _ = std::fs::remove_dir_all(root);
+}
+
 /// A wake is decided in the network the message came in: `desk` lets N2
 /// wake its sessions, and N2 is shown atlas only, so a message from
 /// contractor-vm can wake atlas's session and not ledger's, wake setting

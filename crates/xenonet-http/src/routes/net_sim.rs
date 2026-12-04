@@ -1172,9 +1172,12 @@ fn apply(sim: &mut Sim, path: &str, body: &Value, now: f64) -> Reply {
             }
             if path == "/api/net/sharing" {
                 let sharing = body.get("sharing").cloned().unwrap_or(Value::Null);
-                let ok = sharing == "all" || sharing.as_array().is_some_and(|a| a.iter().all(|p| p.as_str().is_some_and(|p| p.starts_with("prj_"))));
+                let ok = sharing == "all"
+                    || sharing.as_array().is_some_and(|a| {
+                        a.iter().all(|p| p.as_str().is_some_and(|p| p.starts_with("prj_") || p.strip_prefix("actor:").is_some_and(xenonet_model::ids::is_actor_slug)))
+                    });
                 if !ok {
-                    return fail(400, "bad-request", "sharing is \"all\" or a list of project ids (prj_…)");
+                    return fail(400, "bad-request", "sharing is \"all\" or a list of project ids (prj_…) and actors (actor:<slug>)");
                 }
                 match at.filter(|_| !first) {
                     Some(i) => sim.others[i]["sharing"] = sharing,

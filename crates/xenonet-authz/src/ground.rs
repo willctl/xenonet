@@ -280,6 +280,13 @@ pub trait Ground {
     /// so a ground can't forget it and see everything.
     fn sees(&self, network: &NetworkId, project: Option<&ProjectId>) -> bool;
 
+    /// Whether `network` is shown the actor `actor`, which sits in no
+    /// project, so the person shares it by name: a network shown everything
+    /// sees every actor, one shown projects only the actors named, and one
+    /// that has no say here or none kept sees none. Required, with no
+    /// default, for the reason `sees` is.
+    fn sees_actor(&self, network: &NetworkId, actor: &ActorSlug) -> bool;
+
     /// Whether one of this machine's sessions runs confined: a run XenoNet
     /// started at vendor level, held to its app's sandbox. A network not
     /// shown everything reaches only such a session, since an unconfined one

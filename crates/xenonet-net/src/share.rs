@@ -21,12 +21,20 @@
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 
+/// How a sharing names an actor: `actor:<slug>`, the actor's own id. A
+/// project is `prj_…`, so the two never meet.
+pub fn actor_key(slug: &str) -> String {
+    format!("actor:{slug}")
+}
+
 /// What one network is shown of this machine.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Sharing {
     /// Everything: the first network.
     All,
-    /// The sessions in confirmed checkouts of these projects (`prj_…`).
+    /// The sessions in confirmed checkouts of these projects (`prj_…`), and
+    /// the actors named (`actor:<slug>`, see [`actor_key`]): an actor sits in
+    /// no project, so it is shared by name.
     Projects(BTreeSet<String>),
 }
 
@@ -41,11 +49,23 @@ impl Sharing {
         }
     }
 
-    /// Whether an agent of this machine's presence is shown.
+    /// Whether an agent of this machine's presence is shown: a session by
+    /// the project it is in, an actor (which carries its slug) by name.
     pub fn shows(&self, agent: &Value) -> bool {
         match self {
             Sharing::All => true,
-            Sharing::Projects(p) => agent.get("projectKey").and_then(Value::as_str).is_some_and(|k| p.contains(k)),
+            Sharing::Projects(p) => {
+                agent.get("projectKey").and_then(Value::as_str).is_some_and(|k| p.contains(k))
+                    || agent.get("actor").and_then(Value::as_str).is_some_and(|slug| p.contains(&actor_key(slug)))
+            }
+        }
+    }
+
+    /// Whether the actor `slug` is shown: named, or everything is.
+    pub fn shows_actor(&self, slug: &str) -> bool {
+        match self {
+            Sharing::All => true,
+            Sharing::Projects(p) => p.contains(&actor_key(slug)),
         }
     }
 
@@ -68,7 +88,11 @@ impl Sharing {
     pub fn parse(v: &Value) -> Option<Sharing> {
         match v {
             Value::String(s) if s == "all" => Some(Sharing::All),
-            Value::Array(a) => a.iter().map(|p| p.as_str().filter(|p| p.starts_with("prj_")).map(str::to_string)).collect::<Option<BTreeSet<_>>>().map(Sharing::Projects),
+            Value::Array(a) => a
+                .iter()
+                .map(|p| p.as_str().filter(|p| p.starts_with("prj_") || p.strip_prefix("actor:").is_some_and(xenonet_model::ids::is_actor_slug)).map(str::to_string))
+                .collect::<Option<BTreeSet<_>>>()
+                .map(Sharing::Projects),
             _ => None,
         }
     }
@@ -169,7 +193,26 @@ mod tests {
             assert_eq!(Sharing::parse(&s.to_json()), Some(s));
         }
         assert_eq!(Sharing::parse(&json!(["web"])), None, "a project is a prj_ id");
+        assert_eq!(Sharing::parse(&json!(["actor:Wren"])), None, "an actor is actor:<slug>");
+        assert_eq!(Sharing::parse(&json!(["prj_a", "actor:wren"])), Some(Sharing::Projects(["prj_a".to_string(), "actor:wren".to_string()].into())));
         assert_eq!(Sharing::parse(&json!("some")), None);
         assert!(Sharing::All.shows_project("prj_x") && !Sharing::Projects(BTreeSet::new()).shows_project("prj_x"));
+    }
+
+    #[test]
+    fn an_actor_is_shown_when_named_and_never_by_a_project() {
+        let named = Sharing::Projects(["prj_web".to_string(), "actor:wren".to_string()].into());
+        assert!(named.shows_actor("wren") && !named.shows_actor("heron"));
+        assert!(Sharing::All.shows_actor("heron") && !Sharing::Projects(BTreeSet::new()).shows_actor("wren"));
+        // A project key is never an actor, nor an actor a project.
+        assert!(!Sharing::Projects(["prj_web".to_string()].into()).shows_actor("prj_web"));
+        assert!(!named.shows_project("wren"));
+        // Presence: an actor's entry (it carries its slug, in no project) is
+        // listed where the actor is named, and a session in no project is
+        // still not.
+        let wren = json!({ "id": "agt_wren", "actor": "wren" });
+        let loose = json!({ "id": "claude:cccccccc" });
+        assert!(named.shows(&wren) && !named.shows(&loose));
+        assert!(!Sharing::Projects(["prj_web".to_string()].into()).shows(&wren));
     }
 }

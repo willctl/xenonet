@@ -276,3 +276,36 @@ fn a_network_shown_everything_reaches_a_session_confined_or_not() {
         assert!(from_m2(&w, "agent", Resource::Session(session(s)), Act::Wake, &[]).is_allow(), "wake {s}");
     }
 }
+
+fn slug(s: &str) -> ActorSlug {
+    ActorSlug::new(s).unwrap()
+}
+
+/// An actor sits in no project, so a partly shared network reaches it only
+/// when the person shared that actor into it by name, and then reaches that
+/// actor and no other.
+#[test]
+fn a_partly_shared_network_reaches_an_actor_shared_into_it_by_name() {
+    let mut w = world();
+    w.shared_actors = [slug("wren")].into();
+    let to_actor = |w: &World, who: &str, name: &str| from_m2(w, who, Resource::Machine(machine("m1")), Act::Message, &[Reaching::Actor(slug(name))]);
+    for who in ["machine", "agent"] {
+        assert!(to_actor(&w, who, "wren").is_allow(), "{who}: shared");
+        refused_as_unseen(&to_actor(&w, who, "heron"));
+    }
+    // Sharing the actor opens no session: a loose one is still placed nowhere.
+    refused_as_unseen(&message(&w, "agent", "s-ledger"));
+    refused_as_unseen(&from_m2(&w, "agent", Resource::Machine(machine("m1")), Act::Message, &[Reaching::Unplaced]));
+    // Nothing shared by name: refused, and in the words for an actor that isn't there.
+    w.shared_actors.clear();
+    refused_as_unseen(&to_actor(&w, "agent", "wren"));
+    // A network shown everything reaches every actor.
+    let mut all = world();
+    all.shared = None;
+    assert!(to_actor(&all, "agent", "wren").is_allow() && to_actor(&all, "agent", "heron").is_allow());
+    // A network this machine isn't in sees no actor.
+    let mut other = world();
+    other.shared_actors = [slug("wren")].into();
+    other.roles.clear();
+    assert!(!other.sees_actor(&network(), &slug("wren")));
+}

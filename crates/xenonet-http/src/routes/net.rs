@@ -41,7 +41,8 @@
 //!   reaches, so it's the window's, with the person's presence; taking a
 //!   service off is yours from your terminal too (`xenonet svc`).
 //! - `PUT sharing`: what the person shares into a network, `sharing`
-//!   "all" or a list of project ids. Sharing more is the window's.
+//!   "all" or a list of project ids and actors (`actor:<slug>`). Sharing
+//!   more is the window's.
 //! - `POST relays`: a relay (`url`, or n0) put into a network's chain
 //!   (`add`, which widens: the window's, with presence) or taken out; with
 //!   `mine`, into or out of the relays this machine adds of its own, for

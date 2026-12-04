@@ -681,6 +681,9 @@ pub enum Reaching {
     Session(SessionId),
     /// A project, as a handoff names the one it is for.
     Project(ProjectId),
+    /// One of this machine's actors, which sits in no project: shown to a
+    /// network the person shared it into by name, and to one shown everything.
+    Actor(ActorSlug),
     /// Whatever takes it, no project named: shown only where everything is.
     Unplaced,
     /// Nothing that sharing governs: a membership check, a frame passed by

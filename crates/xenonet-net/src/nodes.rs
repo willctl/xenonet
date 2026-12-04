@@ -423,12 +423,12 @@ impl Nodes {
     }
 
     /// What the person shares into the network `which` names: `sharing` is
-    /// "all" or a list of project ids. Sharing more publishes what another
+    /// "all" or a list of project ids and actors (`actor:<slug>`). Sharing more publishes what another
     /// network's members see, so it's the window's; less is done anywhere.
     /// Each peer is sent this machine's presence whole again at once, shown
     /// what it may see now.
     pub fn share(&self, which: Option<&str>, sharing: &Value, at_window: bool) -> R<Value> {
-        let to = crate::share::Sharing::parse(sharing).ok_or_else(|| NetError::bad("sharing is \"all\" or a list of project ids (prj_…)"))?;
+        let to = crate::share::Sharing::parse(sharing).ok_or_else(|| NetError::bad("sharing is \"all\" or a list of project ids (prj_…) and actors (actor:<slug>)"))?;
         let node = self.pick(which)?;
         let s = node.shared();
         let net = s.network().ok_or_else(|| NetError::new(409, "no-network", "this machine isn't in that network"))?;
@@ -657,6 +657,28 @@ fn holds_target(out: &Outgoing, s: &Shared) -> bool {
 }
 
 impl Net for Nodes {
+    /// Takes the actor `slug` out of what every network is shown, as its
+    /// removal does: a share is by name, so an actor made later under the
+    /// same slug must not inherit it. Narrowing needs no presence. Each peer
+    /// whose view changed is sent this machine's presence again.
+    fn unshare_actor(&self, slug: &str) {
+        let key = crate::share::actor_key(slug);
+        let mut changed = false;
+        for node in self.nodes() {
+            let s = node.shared();
+            let Some(net) = s.network() else { continue };
+            let crate::share::Sharing::Projects(mut kept) = s.sharing(&net.id) else { continue };
+            if kept.remove(&key) && self.opts.persist.put_sharing(&net.id, &crate::share::Sharing::Projects(kept)).is_ok() {
+                s.log("net.sharing", &format!("what {} sees of this machine changed: an actor was removed", net.name));
+                changed = true;
+            }
+        }
+        if changed {
+            link2n::presence_again(&self.common);
+            xenonet_model::ops::Sink::gap(self.sink.as_ref());
+        }
+    }
+
     fn networks(&self) -> Vec<Me> {
         self.common.shareds().iter().filter_map(|s| s.network()).map(|n| Me { network: n.id, name: n.name, host: n.host }).collect()
     }

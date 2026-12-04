@@ -23,6 +23,9 @@ impl Ground for Here {
     fn sees(&self, _: &NetworkId, _: Option<&xenonet_authz::ProjectId>) -> bool {
         false
     }
+    fn sees_actor(&self, _: &NetworkId, _: &xenonet_authz::ActorSlug) -> bool {
+        false
+    }
     fn session_confined(&self, _: &SessionId) -> bool {
         false
     }

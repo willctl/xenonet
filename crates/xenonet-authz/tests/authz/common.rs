@@ -89,11 +89,16 @@ pub struct World {
     pub session_projects: HashMap<SessionId, ProjectId>,
     /// The sessions that run confined.
     pub confined: HashSet<SessionId>,
+    /// The actors every partly shared network here is shown by name.
+    pub shared_actors: HashSet<ActorSlug>,
 }
 
 impl Ground for World {
     fn sees(&self, network: &NetworkId, project: Option<&ProjectId>) -> bool {
         self.roles.keys().any(|(n, _)| n == network) && self.shared.as_ref().is_none_or(|shared| project.is_some_and(|p| shared.contains(p)))
+    }
+    fn sees_actor(&self, network: &NetworkId, actor: &ActorSlug) -> bool {
+        self.roles.keys().any(|(n, _)| n == network) && (self.shared.is_none() || self.shared_actors.contains(actor))
     }
     fn session_confined(&self, session: &SessionId) -> bool {
         self.confined.contains(session)
@@ -217,6 +222,7 @@ pub fn fixture() -> Fixture {
         shared: None,
         session_projects: HashMap::new(),
         confined: HashSet::new(),
+        shared_actors: HashSet::new(),
     };
     Fixture { world, m1_root, m2_root }
 }

@@ -89,6 +89,12 @@ impl Ground for EngineGround {
                 None => self.sharing == xenonet_net::share::Sharing::All,
             }
     }
+    /// An actor is shown when the person shared it into this network by
+    /// name, or shared everything; as for `sees`, the sharing is this
+    /// network's alone.
+    fn sees_actor(&self, network: &NetworkId, actor: &ActorSlug) -> bool {
+        self.facts.network().as_ref() == Some(network) && self.sharing.shows_actor(actor.as_str())
+    }
     /// Confined as `place` found it; a session never named to `place` is
     /// not.
     fn session_confined(&self, session: &SessionId) -> bool {

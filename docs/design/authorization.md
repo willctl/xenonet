@@ -473,10 +473,15 @@ answer:
    the session it is handed to, and a start the project its folder is in
    through a checkout the person confirmed. Whatever is in no confirmed
    project is placed nowhere, and only a network shown everything reaches
-   it: a session in none, an actor (an actor is in no project, so one
-   is reached only from a network shown everything), a handoff that names
-   no project, a folder in no project, and a folder that isn't there. A
-   network with no sharing row is shown nothing. The signed act is for the
+   it: a session in none, a handoff that names no project, a folder in no
+   project, and a folder that isn't there. An actor is in no project, so
+   it is shared by name (`Ground::sees_actor(network, actor)`,
+   `Reaching::Actor`): a network shown everything reaches every actor, one
+   shown projects only the actors named. A network not shown everything
+   also reaches only a confined session (`Ground::session_confined`): a
+   message, wake or handoff to an unconfined one is refused as an unknown
+   id is, since it could read the whole disk. A network with no sharing
+   row is shown nothing. The signed act is for the
    machine, so what else a frame reaches is added by the receiver
    (`Request::reaching`, asked on its own as `shown`), outside the
    signature. A frame that carries content (a message, wake, start, claim,

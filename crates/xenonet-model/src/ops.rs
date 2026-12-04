@@ -267,9 +267,13 @@ pub trait Net: Send + Sync {
     fn networks_with(&self, host: &str) -> Vec<String>;
     /// The networks shown `project` (None: a body about no project, which
     /// only a network shown everything is): where a body about it may go.
+    /// An actor is named as `actor:<slug>` in place of a project.
     /// Required, not defaulted, since an answer that doesn't say what is
     /// shown would send a body everywhere.
     fn networks_for(&self, project: Option<&str>) -> Vec<String>;
+    /// An actor is gone: no network is shown it by name any more, so one
+    /// made later under its slug doesn't inherit the share.
+    fn unshare_actor(&self, _slug: &str) {}
     /// The other hosts in the roster.
     fn hosts(&self) -> Vec<Host>;
     /// The other hosts of one network's roster, as that network lists them
