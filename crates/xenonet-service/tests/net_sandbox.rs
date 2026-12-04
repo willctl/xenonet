@@ -1121,6 +1121,7 @@ async fn a_delegated_confined_run_reads_in_its_folder_and_nowhere_else_without_a
         std::fs::create_dir_all(root.join(h).join("home").join("work")).unwrap();
     }
     let home = root.join("desk/home");
+    let work = home.join("work");
     std::fs::create_dir_all(home.join("other")).unwrap();
     std::fs::create_dir_all(home.join(".config/gh")).unwrap();
     std::fs::write(work.join("a.txt"), "in the folder").unwrap();
@@ -1582,7 +1583,7 @@ async fn a_marked_runs_ask_and_end_reach_other_machines_without_its_words() {
             (n > seen_on_laptop.len() && all[seen_on_laptop.len()..].iter().any(|t| !t.contains("] Started "))).then(|| json!(all[seen_on_laptop.len()..]))
         })
         .await;
-        seen_on_laptop.extend(told.as_array().unwrap().iter().map(|t| t.to_string()));
+        seen_on_laptop.extend(told.as_array().unwrap().iter().map(ToString::to_string));
         let text = told.to_string();
         if marked {
             assert!(!text.contains(S) && !text.contains("last words"), "the asker is told what a guest led it to say: {text}");
@@ -1595,5 +1596,5 @@ async fn a_marked_runs_ask_and_end_reach_other_machines_without_its_words() {
 }
 
 fn ran_count(h: &Host) -> usize {
-    (1..).take_while(|n| fake_runs(h).len() >= *n).count()
+    fake_runs(h).len()
 }
