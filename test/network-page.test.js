@@ -5,7 +5,7 @@
 // sounds, and the join line's secret part.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { stateOf, inNetwork, linkWords, hostLine, hostTags, inviteWords, remoteAgents, remoteWaits, chimeHere, hostIdProblem, joinOf, joinFields, proposalWords, frozenWords, reachOf, hostCan, widenWords, delegationWords, startConfine, STARTS, START_WORDS, networksWith, ALONE, INVITE_MS, AWAY_MS } from "../src/network-model.js";
+import { stateOf, inNetwork, linkWords, hostLine, hostTags, inviteWords, remoteAgents, remoteWaits, chimeHere, hostIdProblem, joinOf, joinFields, proposalWords, frozenWords, reachOf, hostCan, widenWords, delegationWords, startConfine, startFolder, STARTS, START_WORDS, networksWith, ALONE, INVITE_MS, AWAY_MS } from "../src/network-model.js";
 import { parse } from "./harness/schema.js";
 
 const NOW = Date.UTC(2026, 9, 20, 14, 30);
@@ -233,4 +233,12 @@ test("the start box preselects the app's sandbox, and off only where the app has
   assert.equal(startConfine({ app: "grok", remote: true }), "vendor", "another machine checks its own");
   assert.equal(startConfine({ touched: "off", app: "claude" }), "off", "the person's pick holds");
   assert.equal(startConfine({ touched: "vendor", app: "grok" }), "vendor");
+});
+
+test("the start box offers the last folder, else the first project, and home only with none", () => {
+  const folders = [{ value: "~", label: "home" }, { value: "proj_atlas", label: "/a/atlas" }, { value: "proj_ledger", label: "/a/ledger" }];
+  assert.equal(startFolder({ last: "/a/other", folders }), "/a/other");
+  assert.equal(startFolder({ folders }), "proj_atlas");
+  assert.equal(startFolder({ folders: [folders[0]] }), "~");
+  assert.equal(startFolder(), "~");
 });

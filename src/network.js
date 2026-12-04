@@ -34,7 +34,7 @@ import { isWindows } from "./platform.js";
 import { keepSecret, forgetSecrets, secretHtml, secretClick, hideOnBlur, secretValue } from "./secret.js";
 import { personOf, servicesOf, devicesHtml, servicesHtml, publishHtml, publishBody } from "./network-person.js";
 import { contextOf, contextHtml, approveBody, signBody } from "./network-context.js";
-import { stateOf, networksOf, networksWith, inNetwork, clock, linkWords, hostLine, hostTags, inviteWords, proposalWords, frozenWords, remoteAgents, remoteWaits, hostIdProblem, joinOf, joinFields, INVITE_MS, STARTS, WAKES, START_WORDS, WAKE_WORDS, reachOf, hostCan, widenWords, delegationWords, startConfine } from "./network-model.js";
+import { stateOf, networksOf, networksWith, inNetwork, clock, linkWords, hostLine, hostTags, inviteWords, proposalWords, frozenWords, remoteAgents, remoteWaits, hostIdProblem, joinOf, joinFields, INVITE_MS, STARTS, WAKES, START_WORDS, WAKE_WORDS, reachOf, hostCan, widenWords, delegationWords, startConfine, startFolder } from "./network-model.js";
 
 const EVERY_IN = 10e3;
 // What a session starts as, in the Start a session box.
@@ -512,7 +512,7 @@ export function createNetwork({ modals, calls, sfx = () => {}, toast = () => {},
       <div class="net-seg" data-net-start-modes><span class="net-seg-k">Permissions</span>${START_MODES.map(([id, label]) => choice("data-net-start-mode", id, label, id === mode)).join("")}</div>
       ${confineHtml(host)}
       <div class="ac-form">
-        <label class="ac-field"><span class="ac-k">Folder</span><input class="ac-input" data-net-start-folder list="net-start-folders" value="${h(view.folder ?? "~")}" spellcheck="false" autocomplete="off"></label>
+        <label class="ac-field"><span class="ac-k">Folder</span><input class="ac-input" data-net-start-folder list="net-start-folders" value="${h(startFolder({ last: view.folder, folders }))}" spellcheck="false" autocomplete="off"></label>
         <datalist id="net-start-folders" data-net-start-folders>${folders.map((f) => `<option value="${h(f.value)}">${h(f.label)}</option>`).join("")}</datalist>
         <label class="ac-field"><span class="ac-k">Prompt</span><textarea class="ac-input net-start-prompt" data-net-start-prompt rows="5" placeholder="What the new session should do" spellcheck="true">${h(view.prompt ?? "")}</textarea></label>
       </div>
@@ -576,7 +576,13 @@ export function createNetwork({ modals, calls, sfx = () => {}, toast = () => {},
       view.network = null;
       body().querySelector("[data-net-start-networks]").innerHTML = networkChoiceHtml(value);
     }
-    if (key === "host") body().querySelector("[data-net-start-folders]").innerHTML = foldersOf(value).map((f) => `<option value="${h(f.value)}">${h(f.label)}</option>`).join("");
+    if (key === "host") {
+      const list = foldersOf(value);
+      body().querySelector("[data-net-start-folders]").innerHTML = list.map((f) => `<option value="${h(f.value)}">${h(f.label)}</option>`).join("");
+      // A folder the person hasn't set follows the machine; one they typed stays.
+      const input = body().querySelector("[data-net-start-folder]");
+      if (input && !view.folder) input.value = startFolder({ folders: list });
+    }
     // Codex takes its own config's, and Hermes its own settings: no mode.
     if (key === "app") {
       for (const b of body()?.querySelectorAll("[data-net-start-mode]") ?? []) b.disabled = NO_MODE.has(value) && b.dataset.netStartMode !== "";
