@@ -250,6 +250,62 @@ impl Dir {
         check(unsafe { libc::renameat(self.raw(), a.as_ptr(), self.raw(), b.as_ptr()) }).map(|_| ())
     }
 
+    /// Makes the link `name` in this folder, pointing at `target`.
+    pub fn symlink(&self, target: &Path, name: &str) -> std::io::Result<()> {
+        use std::os::unix::ffi::OsStrExt;
+        let n = one_name(name)?;
+        let t = CString::new(target.as_os_str().as_bytes()).map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "a path has a NUL"))?;
+        // SAFETY: as in `open_at`, for both strings.
+        check(unsafe { libc::symlinkat(t.as_ptr(), self.raw(), n.as_ptr()) }).map(|_| ())
+    }
+
+    /// The names in this folder.
+    pub fn names(&self) -> std::io::Result<Vec<String>> {
+        // SAFETY: the descriptor is open; the duplicate is owned by the stream from `fdopendir`
+        // on, and closed with it (or here when that fails).
+        let fd = check(unsafe { libc::dup(self.raw()) })?;
+        let stream = unsafe { libc::fdopendir(fd) };
+        if stream.is_null() {
+            let e = std::io::Error::last_os_error();
+            // SAFETY: `fd` is the duplicate made above, not taken by a stream.
+            unsafe { libc::close(fd) };
+            return Err(e);
+        }
+        let mut out = Vec::new();
+        // SAFETY: `stream` is open until `closedir`; each entry is read before the next call.
+        unsafe {
+            libc::rewinddir(stream);
+            loop {
+                let entry = libc::readdir(stream);
+                if entry.is_null() {
+                    break;
+                }
+                let name = std::ffi::CStr::from_ptr((*entry).d_name.as_ptr()).to_string_lossy().into_owned();
+                if name != "." && name != ".." {
+                    out.push(name);
+                }
+            }
+            libc::closedir(stream);
+        }
+        Ok(out)
+    }
+
+    /// Removes `name` and everything under it, never following a link
+    /// (a link is removed, not what it names).
+    pub fn remove_all(&self, name: &str) -> std::io::Result<()> {
+        match self.stat(name)? {
+            None => Ok(()),
+            Some(s) if s.is == Is::Folder => {
+                let sub = self.sub(name)?;
+                for n in sub.names()? {
+                    sub.remove_all(&n)?;
+                }
+                self.rmdir(name)
+            }
+            Some(_) => self.unlink(name),
+        }
+    }
+
     /// Removes the file `name` (not a folder; a link is removed, not followed).
     pub fn unlink(&self, name: &str) -> std::io::Result<()> {
         let c = one_name(name)?;
