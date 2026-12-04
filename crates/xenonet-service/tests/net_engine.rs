@@ -3840,3 +3840,29 @@ async fn only_a_sandbox_that_keeps_the_disk_out_counts_as_confined() {
     drop(t);
     let _ = std::fs::remove_dir_all(root);
 }
+
+/// A handoff a partly shared network offers to a project is served only to
+/// that project's confined sessions: an unconfined session in it is neither
+/// listed it, briefed with it, nor allowed to accept it, in the words for
+/// one that isn't there. A network shown everything is not held to this.
+#[tokio::test(flavor = "multi_thread", worker_threads = 6)]
+async fn a_handoff_from_a_partly_shared_network_is_served_only_to_confined_sessions() {
+    use xenonet_model::ops::Kind;
+    let root = std::env::temp_dir().join(format!("xenonet-guest-offers-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let t = two_networks(&root).await;
+    until("desk knows contractor-vm's session", 20, || async { t.desk.peers(DESK_ATLAS).await.contains(&t.contractor.agt(VM_ATLAS)) }).await;
+    guest_sends(&t, Kind::Handoff, guest_handoff(&t, 7, None, &t.atlas));
+    until("the offer is stored", 20, || async { has_handoff(&t.desk, 7) }).await;
+    let hof = "hof_00000000-0000-4000-8000-000000000007";
+    let open = || async { ids(&t.desk.agent(DESK_ATLAS, "handoff", json!({})).await["open"]) };
+    assert_eq!(open().await, [hof], "a confined session in atlas is offered it");
+    unconfine_atlas(&t, DESK_ATLAS);
+    assert_eq!(open().await, Vec::<String>::new(), "an unconfined one is not");
+    let (s, v) = t.desk.agent_fails(DESK_ATLAS, "handoff", json!({ "accept": hof })).await;
+    assert!(s >= 400 && v.to_string().contains("no handoff is"), "{s} {v}");
+    drop(t);
+    let _ = std::fs::remove_dir_all(root);
+}
