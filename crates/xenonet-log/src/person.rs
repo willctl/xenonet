@@ -647,7 +647,15 @@ impl Policy for PersonPolicy {
     fn apply(&self, person: Option<Person>, e: &Entry) -> Person {
         let Some(mut p) = person else {
             let Op::Found { root, salt, throwaway } = &e.op else { unreachable!("scope takes only `found` as a person's entry 0") };
-            return Person { id: person_id(e), root: root.clone(), salt: *salt, throwaway: *throwaway, devices: BTreeMap::new(), revoked_tokens: BTreeMap::new(), delegations: BTreeMap::new() };
+            return Person {
+                id: person_id(e),
+                root: root.clone(),
+                salt: *salt,
+                throwaway: *throwaway,
+                devices: BTreeMap::new(),
+                revoked_tokens: BTreeMap::new(),
+                delegations: BTreeMap::new(),
+            };
         };
         match &e.op {
             Op::Found { .. } => {}
