@@ -521,7 +521,9 @@ export const CHECKS = [
         // The other machine's home moves too, or the message has no way across.
         const homeOfA = async () => bare((await ctx.state(A))?.relaysHere?.url);
         if (!(await poll(ctx, 120000, async () => (await homeOfA()) === left))) return fail(`${A}'s home didn't move to ${left} in 120 s`);
-        if (!(await poll(ctx, 60000, async () => hostOf(networksOf(await ctx.state(B)).find((n) => n.id === net.id), A)?.path === "relay"))) return fail(`${B}'s path to ${A} isn't through a relay after the move`);
+        // Both directions: a message goes by the sender's own view of the link.
+        const viaRelay = async (from, to) => hostOf(networksOf(await ctx.state(from)).find((n) => n.id === net.id), to)?.path === "relay";
+        if (!(await poll(ctx, 60000, async () => (await viaRelay(B, A)) && (await viaRelay(A, B))))) return fail(`the path between ${A} and ${B} isn't through a relay in both directions after the move (${A} sees ${await viaRelay(A, B)}, ${B} sees ${await viaRelay(B, A)})`);
         // The links through the relay that stopped end, and the message waits
         // for the ones through the other: it's given time.
         const m = await message(ctx, A, B, { ...s, within: 120 });

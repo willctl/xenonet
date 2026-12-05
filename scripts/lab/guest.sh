@@ -583,6 +583,8 @@ peerstart() {
   local state="$HOME/peer-state" i
   peerstop
   mkdir -p "$state"
+  # The lab build only: iroh's logs in serve.log, when the lab asked for them.
+  [ -f "$HOME/rust-log" ] && export RUST_LOG="$(cat "$HOME/rust-log")"
   XENONET_INSTANCE=throwaway XENONET_STATE_DIR="$state" XENONET_RUNTIME_DIR="$state/runtime" \
     XENONET_THROWAWAY="$(cat "$HOME/run-id")" XENONET_THROWAWAY_HOURS="$HOURS" XENONET_PORT=47840 XENONET_CLAUDE_USAGE=off \
     setsid nohup "$HOME/bin/xenonet-throwaway" serve >>"$HOME/serve.log" 2>&1 </dev/null &
