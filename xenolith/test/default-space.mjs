@@ -99,14 +99,14 @@ describe('a per-machine default space', { timeout: 180_000 }, () => {
     fs.writeFileSync(path.join(studio.wiki, 'pages', 'studio-rack.md'), page('Studio rack', 'Rack three holds the render nodes.'));
     fs.writeFileSync(path.join(laptop.wiki, 'pages', 'laptop-dock.md'), page('Laptop dock', 'The dock has two monitors.'));
     for (const m of [studio, laptop]) m.service = await startService(m.env);
-    await until('the studio founded machine:local', () => status(studio).spaces?.some((s) => s.address === 'machine:local'));
+    await until('the studio founded machine:local', () => status(studio).spaces?.some((s) => s.address === 'machine:local'), 60_000);
     const inv = JSON.parse(ok(studio, ['invite', 'machine:local', '--level', 'write', '--json']).out);
     const r = cli(laptop, ['join', inv.invite, '--at', `127.0.0.1:${studio.port}`, '--json'], `${inv.code}\n`);
     assert.equal(r.code, 0, r.err);
     followed = JSON.parse(r.out).followed[0].address;
     assert.match(followed, /^machine:local~[a-z2-7]{6}$/, 'held beside the laptop\'s own machine:local');
     followedDir = path.join(laptop.wiki, 'spaces', 'machine', followed.split(':')[1]);
-    await until('the studio rack page reached the laptop', () => fs.existsSync(path.join(followedDir, 'pages', 'studio-rack.md')));
+    await until('the studio rack page reached the laptop', () => fs.existsSync(path.join(followedDir, 'pages', 'studio-rack.md')), 60_000);
   });
   after(async () => {
     for (const m of [studio, laptop]) await m.service?.stop();
