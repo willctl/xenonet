@@ -5759,6 +5759,7 @@ dependencies = [
  "libc",
  "serde_json",
  "tokio",
+ "tracing-subscriber",
  "url",
  "windows-sys 0.61.2",
  "xenonet-actors",
