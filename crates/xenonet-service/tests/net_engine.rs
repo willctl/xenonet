@@ -3328,6 +3328,8 @@ async fn work_on_a_project_unshared_since_is_still_cancelled_and_stops_by_itself
     assert_eq!((s, v["state"].clone()), (200, json!("cancelled")), "{v}");
     intent_is(&c, &id, "cancelled").await;
     until("desk's run stopped by the cancel", 10, || async { !runner.running(&run) }).await;
+    // The next run is in the same folder, which stays held until the first run's check is done.
+    end_runs(&c).await;
 
     // No cancel at all: desk stops working what it no longer shares.
     let (s, v) = c.window("PUT", "/api/net/sharing", json!({ "sharing": "all" })).await;
@@ -4002,10 +4004,14 @@ async fn a_start_asked_of_a_partly_shared_network_tells_an_unconfined_asker_no_f
     let note = note.unwrap_or_else(|_| panic!("no end told: {:?}", seen_texts.lock().unwrap()));
     assert!(note.as_deref().is_some_and(|n| n.contains("Its last words")), "{note:?}");
     let before = stored_for(&t.desk, DESK_ATLAS).len();
+    // The fake keeps the first run's process until it is stopped, and a start in a folder where
+    // a run is still going is refused, so the first is ended before the second is asked.
+    end_runs(&t.contractor).await;
     // Unconfined, it is told what happened and nothing the guest wrote.
     unconfine_atlas(&t, DESK_ATLAS);
     ask(2);
-    let note = loop_note(&ended_note, before).await.unwrap();
+    let note = tokio::time::timeout(Duration::from_secs(30), loop_note(&ended_note, before)).await;
+    let note = note.unwrap_or_else(|_| panic!("no end told: {:?}", seen_texts.lock().unwrap())).unwrap();
     assert!(note.contains("finished") && !note.contains("Its last words") && !note.contains("Done:"), "{note}");
     drop(t);
     let _ = std::fs::remove_dir_all(root);
