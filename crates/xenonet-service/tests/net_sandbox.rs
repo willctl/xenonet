@@ -1590,6 +1590,9 @@ async fn a_marked_runs_ask_and_end_reach_other_machines_without_its_words() {
         } else {
             assert!(text.contains(S), "the control: the asker is told the last words: {text}");
         }
+        // The next run starts in the same folder, which a guarded run refuses while the check
+        // of this one is pending.
+        end_runs(&c).await;
     }
     drop((a, b, c));
     let _ = std::fs::remove_dir_all(root);
