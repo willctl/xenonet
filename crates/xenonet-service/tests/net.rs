@@ -99,10 +99,6 @@ struct Host {
     shift: f64,
 }
 
-fn options(dir: &std::path::Path, shift: f64) -> Options {
-    options_kept(dir, shift, common::kept(&dir.join("state")))
-}
-
 fn options_kept(dir: &std::path::Path, shift: f64, kept: Arc<dyn xenonet_net::persist::Persist>) -> Options {
     let who = dir.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
     let mut o = Options::new(
