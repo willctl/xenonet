@@ -398,6 +398,7 @@ struct Door {
     alpn: Alpn,
     admission: Arc<Admission>,
     to: mpsc::Sender<Arc<dyn Wire>>,
+    live: Live,
 }
 
 impl ProtocolHandler for Door {
@@ -407,11 +408,45 @@ impl ProtocolHandler for Door {
             conn.close(VarInt::from_u32(Close::Refused.code()), Close::Refused.reason());
             return Ok(());
         }
+        self.live.add(&conn);
         let wire: Arc<dyn Wire> = Arc::new(IrohWire::new(conn, peer, self.alpn));
         // The mesh holds the connection from here; once it has stopped
         // taking any, the connection goes with this one.
         let _ = self.to.send(wire).await;
         Ok(())
+    }
+}
+
+/// The connections this endpoint has open, so the ones through a relay
+/// that went down can be let go.
+//
+// iroh 1.4 keeps the path it selected until the last connection to a
+// remote closes. A connection through a stopped relay still looks healthy
+// to it (nothing is lost on a path nothing is sent on), so when the peer
+// dials again over another relay and the old connection is let go after
+// it, the path iroh keeps selected is the dead one and nothing is sent.
+// Closing the connections that went through the relay the endpoint lost as
+// its home empties the remote, and the next dial selects afresh.
+#[derive(Clone, Default, Debug)]
+struct Live(Arc<Mutex<Vec<Connection>>>);
+
+impl Live {
+    fn add(&self, conn: &Connection) {
+        let mut all = self.0.locked();
+        all.retain(|c| c.close_reason().is_none());
+        all.push(conn.clone());
+    }
+
+    // Closes the connections whose selected path is through `relay`.
+    fn drop_through(&self, relay: &RelayUrl) {
+        let mut all = self.0.locked();
+        all.retain(|c| c.close_reason().is_none());
+        for c in all.iter() {
+            let through = c.paths().iter().any(|p| p.is_selected() && matches!(p.remote_addr(), iroh::TransportAddr::Relay(u) if u == relay));
+            if through {
+                c.close(VarInt::from_u32(Close::Done.code()), Close::Done.reason());
+            }
+        }
     }
 }
 
@@ -559,6 +594,7 @@ pub struct IrohDial {
     incoming: tokio::sync::Mutex<mpsc::Receiver<Arc<dyn Wire>>>,
     addresses: Addresses,
     relays: Arc<tokio::sync::Mutex<Relays>>,
+    live: Live,
 }
 
 /// How long the home relay may be gone before the endpoint is told to
@@ -571,7 +607,7 @@ const HOME_AGAIN: Duration = Duration::from_secs(30);
 // has gone and another is listed, the home's own entry goes in again:
 // that counts as a change, and the report that follows moves the home to
 // a relay that answers. Ends with the endpoint.
-async fn keep_home(endpoint: Endpoint, relays: Arc<tokio::sync::Mutex<Relays>>) {
+async fn keep_home(endpoint: Endpoint, relays: Arc<tokio::sync::Mutex<Relays>>, live: Live) {
     let mut status = endpoint.home_relay_status();
     let gone = |s: &[iroh::endpoint::RelayStatus]| (!s.is_empty() && !s.iter().any(iroh::endpoint::RelayStatus::is_connected)).then(|| s[0].url().clone());
     let wait = |d: Duration| {
@@ -597,6 +633,7 @@ async fn keep_home(endpoint: Endpoint, relays: Arc<tokio::sync::Mutex<Relays>>) 
         if gone(&status.get()).as_ref() != Some(&home) {
             continue;
         }
+        live.drop_through(&home);
         let list = relays.lock().await.clone();
         if urls_of(&list).len() > 1 {
             if let Ok(RelayMode::Custom(map)) = relay_mode(&list) {
@@ -654,9 +691,10 @@ impl IrohDial {
         }
         let endpoint = b.bind().await.map_err(|e| NetError::internal(format!("the network's endpoint didn't start: {e}")))?;
         let (to, from) = mpsc::channel(64);
+        let live = Live::default();
         let mut router = Router::builder(endpoint.clone());
         for alpn in admission.protocols() {
-            router = router.accept(alpn.bytes(), Door { alpn, admission: admission.clone(), to: to.clone() });
+            router = router.accept(alpn.bytes(), Door { alpn, admission: admission.clone(), to: to.clone(), live: live.clone() });
         }
         let router = router.spawn();
         // The router offers every protocol it has a door for; join/2 is
@@ -665,9 +703,9 @@ impl IrohDial {
         endpoint.set_alpns(offered);
         let relays = Arc::new(tokio::sync::Mutex::new(settings.relays.clone()));
         if !settings.relays.is_none() {
-            tokio::spawn(keep_home(endpoint.clone(), relays.clone()));
+            tokio::spawn(keep_home(endpoint.clone(), relays.clone(), live.clone()));
         }
-        Ok(IrohDial { me: PeerId(*endpoint.id().as_bytes()), router, incoming: tokio::sync::Mutex::new(from), addresses, relays })
+        Ok(IrohDial { me: PeerId(*endpoint.id().as_bytes()), router, incoming: tokio::sync::Mutex::new(from), addresses, relays, live })
     }
 
     pub fn endpoint(&self) -> &Endpoint {
@@ -755,6 +793,7 @@ impl Dial for IrohDial {
                 .await
                 .map_err(|_| NetError::new(504, "unreachable", format!("{peer} didn't answer")))?
                 .map_err(|e| NetError::new(502, "unreachable", format!("couldn't reach {peer}: {e}")))?;
+            self.live.add(&conn);
             Ok(Arc::new(IrohWire::new(conn, peer, alpn)) as Arc<dyn Wire>)
         })
     }

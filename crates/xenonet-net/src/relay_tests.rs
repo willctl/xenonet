@@ -206,6 +206,11 @@ async fn round_trip(link: &Link, theirs: &Link, what: &[u8]) -> Vec<u8> {
     within(async { tokio::join!(ask, echo) }).await.0
 }
 
+// `what` from `theirs` to `link` and back, `link` echoing it.
+async fn round_trip_back(link: &Link, theirs: &Link, what: &[u8]) -> Vec<u8> {
+    round_trip(theirs, link, what).await
+}
+
 async fn close(all: &[&Machine]) {
     for m in all {
         m.mesh.close().await;
@@ -440,6 +445,69 @@ async fn a_relay_going_down_moves_relay_only_machines_to_another_listed_one() {
 // relay) names the one that's gone. The network lists both relays, so a
 // dial through them finds it without waiting for a new record, which two
 // machines that have lost each other can't send.
+// iroh 1.4 keeps the path it selected until the last connection to a remote
+// closes. A connection through a relay that has stopped still looks
+// healthy to it, so when the peer dials again over the other relay and the
+// old connection is let go, the path it keeps selected is the dead one and
+// nothing is sent. A link through the relay a machine lost as its home
+// is closed with it, and the next dial starts clean.
+#[tokio::test]
+async fn a_link_through_the_relay_a_machine_lost_as_its_home_is_closed_with_it() {
+    let ca = Ca::new();
+    let (r1, r2) = (own_relay(Some(ca.server())).await, own_relay(Some(ca.server())).await);
+    let (u1, u2) = (r1.url.clone(), r2.url.clone());
+    let both = [u1.as_str(), u2.as_str()];
+    // The link crosses the relay both are homed at, so both lose it; iroh
+    // homes each at the one that answers first, so machines are made
+    // until two agree.
+    let (a, b) = {
+        let mut pair = None;
+        for _ in 0..10 {
+            let (a, b) = (machine(&both, &[ca.der()], false).await, machine(&both, &[ca.der()], false).await);
+            within(a.dial.online()).await;
+            within(b.dial.online()).await;
+            if home(&a) == home(&b) {
+                pair = Some((a, b));
+                break;
+            }
+            close(&[&a, &b]).await;
+        }
+        pair.expect("two machines homed at one relay")
+    };
+    members(&[&a, &b]);
+    let was = home(&b).unwrap();
+    a.dial.addresses().put(b.id, &[], Some(was.as_str()), TTL).unwrap();
+    let mut at_b = accepting(&b);
+    let (link, theirs) = linked(&a, &b, &mut at_b).await;
+    assert_eq!(round_trip(&link, &theirs, MARKER).await, MARKER);
+    assert_eq!(link.path(), Some("relay"));
+
+    let (gone, left) = if was == url(&r1.url) { (r1, r2) } else { (r2, r1) };
+    gone.server.shutdown().await.unwrap();
+    tokio::time::timeout(Duration::from_secs(20), async {
+        while home(&a).as_ref() != Some(&url(&left.url)) || home(&b).as_ref() != Some(&url(&left.url)) {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    })
+    .await
+    .expect("both moved to the relay that's left");
+    // Well inside the connection's own idle timeout.
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !link.is_closed() || !theirs.is_closed() {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .expect("the links through the relay that went down closed");
+
+    // The next dial goes through the relay that's left.
+    a.dial.addresses().put(b.id, &[], Some(&left.url), TTL).unwrap();
+    let (fresh, theirs) = linked(&a, &b, &mut at_b).await;
+    assert_eq!(round_trip(&fresh, &theirs, MARKER).await, MARKER);
+    assert_eq!(round_trip_back(&fresh, &theirs, MARKER).await, MARKER);
+    close(&[&a, &b]).await;
+}
+
 #[tokio::test]
 async fn a_member_whose_home_relay_moved_is_found_through_the_other_listed_relays() {
     let ca = Ca::new();
