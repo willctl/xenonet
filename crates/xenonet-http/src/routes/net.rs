@@ -290,7 +290,8 @@ fn throwaway_refuses(throwaway: bool, rest: &str, body: &Value) -> Option<&'stat
     if rest == "settings" && field("start") == Some("delegate") {
         return Some("a throwaway service doesn't delegate: it issues a delegation in the person's name");
     }
-    // `create` takes a list as `relay_urls` splits it, `relays` one URL.
+    // `relay_urls` takes one URL, but a list is split here anyway: that only
+    // ever refuses more.
     let named = match rest {
         "relays" => field("url"),
         "create" => field("relay"),
@@ -309,9 +310,13 @@ fn is_n0_relay(given: &str) -> bool {
         return true;
     }
     let rest = given.split_once("://").map_or(given.as_str(), |(_, r)| r);
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let authority = rest.split(['/', '\\', '?', '#']).next().unwrap_or("");
     let host = authority.rsplit('@').next().unwrap_or("");
     let host = if host.starts_with('[') { host } else { host.split(':').next().unwrap_or("") };
+    // The host is percent-decoded downstream, so an escape could spell n0's.
+    if host.contains('%') {
+        return true;
+    }
     let host = host.trim_end_matches('.');
     host == "n0" || host == "n0.iroh.link" || host.ends_with(".n0.iroh.link")
 }
@@ -365,6 +370,9 @@ mod tests {
             "https://user@aps1-1.relay.n0.iroh.link:8443",
             "relay.n0.iroh.link",
             "https://n0.iroh.link",
+            "https://use1-1.relay.n0.iroh.link\\x",
+            "https://use1-1.relay.n0.iroh%2Elink",
+            "https://use1-1.relay.n0.iroh.link%2f",
         ] {
             let body = json!({ "url": url });
             assert!(throwaway_refuses(true, "relays", &body).is_some(), "{url:?}: n0's relays are the internet's");
