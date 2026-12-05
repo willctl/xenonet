@@ -165,25 +165,22 @@ fn held_dir(root: &Path, space: Option<&str>) -> Result<std::path::PathBuf, Repl
     }
 }
 
-/// The folder a read of notes works in: the space it names; for the owner, this machine's default
-/// space when it names none; else machine:local.
-fn inbox_dir(caller: Caller, root: &Path, space: Option<&str>) -> Result<std::path::PathBuf, Reply> {
-    if matches!(caller, Caller::Owner(_)) { note_dir(root, space).map(|(_, d)| d) } else { held_dir(root, space) }
-}
-
-/// The space a note, or a read of notes, from you works in, with its folder: the space it names,
-/// else this machine's default space (config.json's `defaultSpace`, when it is usable), else
-/// machine:local. Never starts a space.
-fn note_dir(root: &Path, space: Option<&str>) -> Result<(xenolith_core::spaces::SpaceId, std::path::PathBuf), Reply> {
+/// The space a note from you goes to, with its folder, and whether this machine's default chose it:
+/// the space it names; else, for `xenolith note` (`use_default`: the window stays on machine:local),
+/// this machine's default space (config.json's `defaultSpace`, when it is usable); else
+/// machine:local.
+fn note_dir(root: &Path, space: Option<&str>, use_default: bool) -> Result<(xenolith_core::spaces::SpaceId, std::path::PathBuf, bool), Reply> {
     use xenolith_core::spaces::{self, SpaceId};
     if space.is_some_and(|s| !s.trim().is_empty()) {
         let dir = held_dir(root, space)?;
         let id = space.and_then(|s| SpaceId::parse(s).ok()).unwrap_or_else(SpaceId::local);
-        return Ok((id, dir));
+        return Ok((id, dir, false));
     }
-    let id = spaces::default_here(root).space().filter(|id| spaces::exists(root, id)).cloned().unwrap_or_else(SpaceId::local);
+    let chosen = if use_default { spaces::default_here(root).space().filter(|id| spaces::exists(root, id)).cloned() } else { None };
+    let by_default = chosen.is_some();
+    let id = chosen.unwrap_or_else(SpaceId::local);
     let dir = spaces::space_dir(root, &id);
-    Ok((id, dir))
+    Ok((id, dir, by_default))
 }
 
 fn cleanup_status(st: &State, wiki_dir: &Path) -> Value {
@@ -722,7 +719,7 @@ pub fn handle(app: &App, st: &State, req: &Request, method: &str, path: &str, qu
         let Some(body) = read_body(req).ok().and_then(|b| serde_json::from_str::<Value>(&b).ok()) else {
             return json_reply(400, &json!({ "error": "Send JSON: {\"title\": \"...\", \"body\": \"...\"?, \"pages\": [\"<slug>\"]?, \"space\": \"<id>\"?}" }));
         };
-        let (space, dir) = match note_dir(wiki_dir, body["space"].as_str()) {
+        let (mut space, mut dir, by_default) = match note_dir(wiki_dir, body["space"].as_str(), by == "cli") {
             Ok(d) => d,
             Err(r) => return r,
         };
@@ -735,7 +732,17 @@ pub fn handle(app: &App, st: &State, req: &Request, method: &str, path: &str, qu
             pages: body.get("pages").cloned().unwrap_or(Value::Null),
             ..Default::default()
         };
-        return match inbox::submit_note(&dir, &note, if by == "cli" { "cli" } else { "ui" }, "", &inbox::By::Owner(by)) {
+        let transport = if by == "cli" { "cli" } else { "ui" };
+        let mut submitted =
+            if by_default { inbox::submit_note_in_held_space(&dir, &note, transport, "", &inbox::By::Owner(by)) } else { inbox::submit_note(&dir, &note, transport, "", &inbox::By::Owner(by)) };
+        if by_default && matches!(&submitted, Err(wiki::Error::Io(e)) if e.kind() == std::io::ErrorKind::NotFound) {
+            // The default's folder went away since it was chosen: the note goes to machine:local,
+            // and the default is never started.
+            space = xenolith_core::spaces::SpaceId::local();
+            dir = wiki_dir.to_path_buf();
+            submitted = inbox::submit_note(&dir, &note, transport, "", &inbox::By::Owner(by));
+        }
+        return match submitted {
             Ok(r) => {
                 entry.result = Some("note queued".into());
                 audit::best_effort(
@@ -893,7 +900,7 @@ pub fn handle(app: &App, st: &State, req: &Request, method: &str, path: &str, qu
             if !inbox::is_note_id(&id) {
                 return json_reply(400, &json!({ "error": "id: a note id" }));
             }
-            let wiki_dir = &match inbox_dir(caller, wiki_dir, param(query, "space").as_deref()) {
+            let wiki_dir = &match held_dir(wiki_dir, param(query, "space").as_deref()) {
                 Ok(d) => d,
                 Err(r) => return r,
             };
@@ -915,7 +922,7 @@ pub fn handle(app: &App, st: &State, req: &Request, method: &str, path: &str, qu
             }
         }
         "/api/inbox" => {
-            let wiki_dir = &match inbox_dir(caller, wiki_dir, param(query, "space").as_deref()) {
+            let wiki_dir = &match held_dir(wiki_dir, param(query, "space").as_deref()) {
                 Ok(d) => d,
                 Err(r) => return r,
             };

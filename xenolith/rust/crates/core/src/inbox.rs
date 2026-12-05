@@ -178,6 +178,17 @@ pub struct Submitted {
 /// Validates, refuses secrets, deduplicates and durably queues a note, stamped with who submitted it
 /// (`by`) and a source only the owner may make "user".
 pub fn submit_note(wiki_dir: &Path, input: &NoteInput, transport: &str, client: &str, by: &By) -> Result<Submitted> {
+    submit_inner(wiki_dir, input, transport, client, by, true)
+}
+
+/// `submit_note` for a space that must already be there: it makes the note's own folders but never
+/// the space's, so a space chosen by default whose folder went away is not started again by the
+/// note. The error then is `Error::Io` with kind NotFound.
+pub fn submit_note_in_held_space(wiki_dir: &Path, input: &NoteInput, transport: &str, client: &str, by: &By) -> Result<Submitted> {
+    submit_inner(wiki_dir, input, transport, client, by, false)
+}
+
+fn submit_inner(wiki_dir: &Path, input: &NoteInput, transport: &str, client: &str, by: &By, make_space: bool) -> Result<Submitted> {
     let kind = if input.kind == "page" { "page" } else { "log" };
     let app = normalize_app(&input.app);
     let title = one_line(&input.title);
@@ -223,7 +234,19 @@ pub fn submit_note(wiki_dir: &Path, input: &NoteInput, transport: &str, client: 
     let key_hash = hash_text(&if key.is_empty() { format!("c:{}:{canonical}", local_date(&now)) } else { format!("k:{app}:{key}") }, 32);
     let p = curator_paths(wiki_dir);
     let keys = crate::wiki::confined_path(wiki_dir, &p.keys)?;
-    fs::create_dir_all(&keys)?;
+    if make_space {
+        fs::create_dir_all(&keys)?;
+    } else {
+        // One level at a time from the space's folder, which must be there.
+        let mut below: Vec<&Path> = p.keys.ancestors().take_while(|a| *a != wiki_dir).collect();
+        below.reverse();
+        for d in below {
+            match fs::create_dir(d) {
+                Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => return Err(e.into()),
+                _ => {}
+            }
+        }
+    }
     let key_file = crate::wiki::confined_path(wiki_dir, &p.keys.join(format!("{key_hash}.json")))?;
 
     let mut id: Option<String> = None;
@@ -756,5 +779,20 @@ mod tests {
         assert_eq!(filed_notes[0].rel, format!(".curator/done/2026/09/{filed}.md"));
         assert_eq!(filed_notes[0].app, "claude-code");
         let _ = fs::remove_dir_all(&wiki);
+    }
+
+    #[test]
+    fn a_note_for_a_held_space_never_makes_the_space() {
+        let root = std::env::temp_dir().join(format!("xenolith-held-note-{}", random_hex(8)));
+        let gone = root.join("spaces").join("project").join("gone");
+        let input = NoteInput { title: "x".into(), body: "y".into(), ..Default::default() };
+        let by = By::Owner("cli");
+        let Err(err) = submit_note_in_held_space(&gone, &input, "cli", "", &by) else { panic!("made a note in a missing space") };
+        assert!(matches!(&err, Error::Io(e) if e.kind() == std::io::ErrorKind::NotFound), "{err}");
+        assert!(!root.exists(), "nothing was made");
+        std::fs::create_dir_all(&gone).unwrap();
+        submit_note_in_held_space(&gone, &input, "cli", "", &by).unwrap();
+        assert_eq!(list_notes(&gone).unwrap().len(), 1, "a folder that is there takes the note");
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }

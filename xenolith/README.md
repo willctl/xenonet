@@ -369,11 +369,12 @@ space's chain. The command refuses a space this machine neither curates nor
 follows, and a running service picks the change up at once: the setting is read
 on each call. It applies to every tool over stdio and HTTP, `context_start` and
 the start prompt, the session hook, and `xenolith note` (the reply names the
-space it went to). `xenolith spaces` marks the default. A default starts
+space it went to; the window stays on `machine:local`). `xenolith spaces` marks the default. A default starts
 `context_start` with this machine's own rules, not the followed space's copy.
 
-A default is held only while its address still names the chain it was set for,
-so a folder planted at a stale address is never the default. A `defaultSpace`
+Set it with the command: a `defaultSpace` written by hand, without that id, is
+refused. A default is held only while its address still names the chain it was
+set for, so a folder planted at a stale address is never the default. A `defaultSpace`
 that doesn't parse, or names a space this machine doesn't hold, counts as unset:
 calls go to `machine:local`, a note never starts the misnamed space, and
 `xenolith doctor` and `context_start` name the problem. If the default's folder
