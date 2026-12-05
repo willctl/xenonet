@@ -709,7 +709,7 @@ async fn keep_home(endpoint: Endpoint, relays: Arc<tokio::sync::Mutex<Relays>>) 
 // it is: a machine whose own home stayed put has links through the relay
 // its peer lost.
 #[derive(Debug, Default)]
-struct Downs(std::collections::BTreeMap<RelayUrl, Instant>);
+struct Downs(BTreeMap<RelayUrl, Instant>);
 
 impl Downs {
     // Notes whether `url` answered at `now`: true when it hasn't for the
