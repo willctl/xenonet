@@ -276,21 +276,44 @@ fn publish(ctx: &Ctx, svc: &dyn Network, network: Option<&str>, body: &Value, wi
 /// What a throwaway service refuses of the routes it opens (rules.rs's
 /// `THROWAWAY_ROUTES`): letting a machine take delegated work issues a
 /// delegation in the person's name, which a test identity doesn't need; and
-/// `n0` as a relay, which is n0's public infrastructure, not the test
-/// network (a test run names a relay of its own). What else those routes
-/// ask the person for (a relay, a mailbox or more sharing widens) is the
-/// run's test person, as for the other routes.
+/// n0's public relays, named as `n0` or by their address, on `relays` or as
+/// a new network's `relay`: they're the internet's, not the test network
+/// (a test run names a relay of its own). What else those routes ask the
+/// person for (a relay, a mailbox or more sharing widens) is the run's test
+/// person, as for the other routes.
 #[cfg(feature = "throwaway")]
 fn throwaway_refuses(throwaway: bool, rest: &str, body: &Value) -> Option<&'static str> {
-    let delegates = rest == "settings" && body.get("start").and_then(Value::as_str) == Some("delegate");
-    let public = rest == "relays" && body.get("url").and_then(Value::as_str).is_some_and(|u| u.trim().eq_ignore_ascii_case("n0"));
     if !throwaway {
         return None;
     }
-    if delegates {
+    let field = |k: &str| body.get(k).and_then(Value::as_str);
+    if rest == "settings" && field("start") == Some("delegate") {
         return Some("a throwaway service doesn't delegate: it issues a delegation in the person's name");
     }
-    public.then_some("a throwaway service uses relays of its own, not n0's public ones")
+    // `create` takes a list as `relay_urls` splits it, `relays` one URL.
+    let named = match rest {
+        "relays" => field("url"),
+        "create" => field("relay"),
+        _ => None,
+    };
+    named.is_some_and(|n| n.split(|c: char| c == ',' || c.is_whitespace()).any(is_n0_relay)).then_some("a throwaway service uses relays of its own, not n0's public ones")
+}
+
+/// Whether a relay as given is n0's: the word `n0`, or a URL whose host is
+/// n0's domain (`*.n0.iroh.link`, where iroh's relays are), whatever the
+/// case, scheme, userinfo, port, path or trailing dot.
+#[cfg(feature = "throwaway")]
+fn is_n0_relay(given: &str) -> bool {
+    let given = given.trim().to_ascii_lowercase();
+    if given == "n0" {
+        return true;
+    }
+    let rest = given.split_once("://").map_or(given.as_str(), |(_, r)| r);
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host = authority.rsplit('@').next().unwrap_or("");
+    let host = if host.starts_with('[') { host } else { host.split(':').next().unwrap_or("") };
+    let host = host.trim_end_matches('.');
+    host == "n0" || host == "n0.iroh.link" || host.ends_with(".n0.iroh.link")
 }
 
 async fn settings(svc: &dyn Network, network: Option<&str>, body: &Value, window: bool) -> NetResult {
@@ -332,15 +355,145 @@ mod tests {
 
     #[test]
     fn a_throwaway_service_keeps_to_its_own_relays_not_n0s_public_ones() {
-        for url in ["n0", " N0 ", "n0\n"] {
+        for url in [
+            "n0",
+            " N0 ",
+            "n0\n",
+            "https://use1-1.relay.n0.iroh.link",
+            "https://USE1-1.relay.n0.iroh.link/",
+            "https://euc1-1.relay.n0.iroh.link.:443/path",
+            "https://user@aps1-1.relay.n0.iroh.link:8443",
+            "relay.n0.iroh.link",
+            "https://n0.iroh.link",
+        ] {
             let body = json!({ "url": url });
             assert!(throwaway_refuses(true, "relays", &body).is_some(), "{url:?}: n0's relays are the internet's");
             assert!(throwaway_refuses(true, "relays", &json!({ "url": url, "mine": true })).is_some(), "{url:?}: nor as the machine's own");
+            assert!(throwaway_refuses(true, "create", &json!({ "relay": url })).is_some(), "{url:?}: nor as a new network's relay");
             assert!(throwaway_refuses(false, "relays", &body).is_none(), "a real service decides as it did");
         }
-        let own = json!({ "url": "https://relay-a.lab.test" });
-        assert!(throwaway_refuses(true, "relays", &own).is_none(), "the lab's own relay is the point");
+        assert!(throwaway_refuses(true, "create", &json!({ "relay": "https://10.4.1.1:4443, n0" })).is_some(), "a list with n0 in it");
+        assert!(throwaway_refuses(true, "create", &json!({ "relay": "https://10.4.1.1:4443 N0" })).is_some());
+        for own in ["https://relay-a.lab.test", "https://10.4.1.1:4443", "https://notn0.iroh.link", "https://n0.iroh.link.example.com"] {
+            assert!(throwaway_refuses(true, "relays", &json!({ "url": own })).is_none(), "{own}: the lab's own relay is the point");
+            assert!(throwaway_refuses(true, "create", &json!({ "relay": own })).is_none(), "{own}");
+        }
+        assert!(throwaway_refuses(true, "create", &json!({ "name": "lab" })).is_none(), "no relay named");
         assert!(throwaway_refuses(true, "mailboxes", &json!({ "host": "n0" })).is_none(), "a mailbox is a member's name");
         assert!(throwaway_refuses(true, "sharing", &json!({ "sharing": "all" })).is_none());
+    }
+
+    /// A network that fails the test when anything reaches it.
+    struct Untouchable;
+    #[async_trait::async_trait]
+    impl Network for Untouchable {
+        fn state(&self) -> Value {
+            unreachable!("state")
+        }
+        fn network_name(&self) -> Option<String> {
+            unreachable!("network_name")
+        }
+        fn host(&self, _: Option<&str>) -> Option<String> {
+            unreachable!("host")
+        }
+        async fn create(&self, _: &str, _: &str, _: Option<&str>, _: Option<bool>, _: bool) -> NetResult {
+            unreachable!("create")
+        }
+        fn set_lan(&self, _: bool) -> NetResult {
+            unreachable!("set_lan")
+        }
+        async fn join_invite(&self, _: &str, _: &str, _: Option<&str>, _: bool) -> NetResult {
+            unreachable!("join_invite")
+        }
+        async fn leave(&self, _: Option<&str>, _: bool) -> NetResult {
+            unreachable!("leave")
+        }
+        async fn invite(&self, _: Option<&str>, _: &str, _: bool, _: bool, _: bool) -> NetResult {
+            unreachable!("invite")
+        }
+        async fn remove(&self, _: Option<&str>, _: &str) -> NetResult {
+            unreachable!("remove")
+        }
+        async fn replace(&self, _: Option<&str>, _: &str, _: bool) -> NetResult {
+            unreachable!("replace")
+        }
+        async fn approve(&self, _: Option<&str>, _: &str, _: bool) -> NetResult {
+            unreachable!("approve")
+        }
+        async fn set_reach(&self, _: Option<&str>, _: &str, _: Option<&str>, _: Option<&str>, _: bool) -> NetResult {
+            unreachable!("set_reach")
+        }
+        async fn settings(&self, _: Option<&str>, _: NetChange, _: bool) -> NetResult {
+            unreachable!("settings")
+        }
+        fn share(&self, _: Option<&str>, _: &Value, _: bool, _: &dyn Fn(&str) -> bool) -> NetResult {
+            unreachable!("share")
+        }
+        async fn relay(&self, _: Option<&str>, _: &str, _: bool, _: bool, _: bool) -> NetResult {
+            unreachable!("relay")
+        }
+        async fn mailbox(&self, _: Option<&str>, _: &str, _: bool, _: bool) -> NetResult {
+            unreachable!("mailbox")
+        }
+        async fn rekey(&self, _: bool) -> NetResult {
+            unreachable!("rekey")
+        }
+        fn svc_list(&self, _: Option<&str>) -> NetResult {
+            unreachable!("svc_list")
+        }
+        fn svc_publish(&self, _: Option<&str>, _: &str, _: &str, _: &[String], _: &[String], _: bool) -> NetResult {
+            unreachable!("svc_publish")
+        }
+        fn revoke_device(&self, _: &str, _: bool) -> NetResult {
+            unreachable!("revoke_device")
+        }
+        fn unfreeze(&self, _: Option<&str>, _: &str, _: bool) -> NetResult {
+            unreachable!("unfreeze")
+        }
+        fn svc_unpublish(&self, _: Option<&str>, _: &str) -> NetResult {
+            unreachable!("svc_unpublish")
+        }
+        fn svc_port(&self, _: &str) -> Option<u16> {
+            unreachable!("svc_port")
+        }
+        async fn svc_call(&self, _: &str, _: &str, _: crate::parts::SvcCall) -> crate::parts::SvcAnswer {
+            unreachable!("svc_call")
+        }
+    }
+
+    fn throwaway_ctx(on: bool) -> Arc<Ctx> {
+        let mut config = crate::config::Config::from(&["--demo".to_string()], &|k: &str| (k == "HOME" || k == "USERPROFILE").then(|| "/home/nova".to_string()));
+        config.throwaway = on;
+        let ctx =
+            Arc::new(Ctx::new(config, "0.0.0".into(), crate::cores::Cores::pending(true, true), xenonet_os::log::Log::new(None, "service", None, None, "/home/nova", 1 << 20)));
+        let net: Arc<dyn Network> = Arc::new(Untouchable);
+        assert!(ctx.net.set(net).is_ok());
+        ctx
+    }
+
+    #[tokio::test]
+    async fn n0_never_reaches_the_network_through_a_throwaway_services_routes() {
+        let ctx = throwaway_ctx(true);
+        for (rest, body) in [
+            ("relays", json!({ "url": "n0" })),
+            ("relays", json!({ "url": "https://USE1-1.relay.n0.iroh.link/" })),
+            ("create", json!({ "name": "lab", "relay": "n0" })),
+            ("create", json!({ "name": "lab", "relay": "https://10.4.1.1:4443,https://use1-1.relay.n0.iroh.link" })),
+        ] {
+            let mut req = Req::fake("POST", &format!("/api/net/{rest}"), &[], Some(&body.to_string()));
+            let reply = answer(&ctx, &mut req, "POST", rest).await;
+            assert_eq!(reply.status, 403, "{rest} {body}");
+            assert_eq!(reply.body_json()["code"], "throwaway", "{rest} {body}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_labs_own_relay_passes_the_throwaway_check() {
+        // The fake network panics when it's reached, which is the pass: the
+        // refusal didn't stop the request.
+        let ctx = throwaway_ctx(true);
+        let mut req = Req::fake("POST", "/api/net/relays", &[], Some(&json!({ "url": "https://10.4.1.1:4443" }).to_string()));
+        let reached = tokio::spawn(async move { answer(&ctx, &mut req, "POST", "relays").await.status }).await;
+        assert!(reached.is_err(), "the lab's relay went on to the network");
     }
 }
