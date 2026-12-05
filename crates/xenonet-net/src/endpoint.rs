@@ -279,10 +279,17 @@ impl Addresses {
         for a in direct {
             addr = addr.with_ip_addr(*a);
         }
+        // A member's home relay moves when its relay stops, and the relay
+        // an old address record names is all the others have until a link
+        // brings a new one, which two machines that have lost each other
+        // can't send. So a listed relay in a record stands for the network's
+        // others too: they're where the member can have moved to.
+        let listed = self.listed.locked().clone();
         if let Some(r) = relay {
-            let url = relay_url(r)?;
-            if self.listed.locked().contains(&url) {
-                addr = addr.with_relay_url(url);
+            if listed.contains(&relay_url(r)?) {
+                for url in listed {
+                    addr = addr.with_relay_url(url);
+                }
             }
         }
         self.memory.set_endpoint_info(addr);

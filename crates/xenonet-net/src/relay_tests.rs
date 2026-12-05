@@ -434,3 +434,45 @@ async fn a_relay_going_down_moves_relay_only_machines_to_another_listed_one() {
     assert_eq!(RelayProbe::new(&left.url, vec!["home".into()], vec![ca.der()]).check().await["status"], "ok");
     close(&[&a, &b, &c]).await;
 }
+
+// A machine whose home relay stopped is homed at another by the time the
+// others look for it, and what they last heard of it (an address record's
+// relay) names the one that's gone. The network lists both relays, so a
+// dial through them finds it without waiting for a new record, which two
+// machines that have lost each other can't send.
+#[tokio::test]
+async fn a_member_whose_home_relay_moved_is_found_through_the_other_listed_relays() {
+    let ca = Ca::new();
+    let (r1, r2) = (own_relay(Some(ca.server())).await, own_relay(Some(ca.server())).await);
+    let (u1, u2) = (r1.url.clone(), r2.url.clone());
+    let both = [u1.as_str(), u2.as_str()];
+    let (a, b) = (machine(&both, &[ca.der()], false).await, machine(&both, &[ca.der()], false).await);
+    within(a.dial.online()).await;
+    within(b.dial.online()).await;
+    members(&[&a, &b]);
+    let was = home(&b).unwrap();
+    a.dial.addresses().put(b.id, &[], Some(was.as_str()), TTL).unwrap();
+    let mut at_b = accepting(&b);
+    let (link, theirs) = linked(&a, &b, &mut at_b).await;
+    assert_eq!(round_trip(&link, &theirs, MARKER).await, MARKER);
+
+    let (gone, left) = if was == url(&r1.url) { (r1, r2) } else { (r2, r1) };
+    gone.server.shutdown().await.unwrap();
+    for m in [&a, &b] {
+        tokio::time::timeout(Duration::from_secs(20), async {
+            while home(m).as_ref() != Some(&url(&left.url)) {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+        })
+        .await
+        .expect("it moved to the relay that's left");
+    }
+    // a still has b's old address, which names the relay that's gone, and a
+    // new record hasn't come.
+    link.close(Close::Done);
+    a.dial.addresses().put(b.id, &[], Some(was.as_str()), TTL).unwrap();
+    let (fresh, theirs) = linked(&a, &b, &mut at_b).await;
+    assert_eq!(round_trip(&fresh, &theirs, MARKER).await, MARKER);
+    assert_eq!(fresh.path(), Some("relay"));
+    close(&[&a, &b]).await;
+}
