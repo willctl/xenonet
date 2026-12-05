@@ -390,7 +390,7 @@ function transportCtx(both, pair, third) {
   const lines = (s) => String(s ?? "").split("\n").map(json).filter(Boolean);
   // A peer's XenoNet keeps its credential under its run's state folder.
   const env = (id) => (isPeer(id) ? { XENONET_RUNTIME_DIR: PEER_RUNTIME } : {});
-  const g = (id, name, vars = {}, opts = {}) => guest(cellOf(id), name, { ...env(id), ...(isPeer(id) ? { HOURS: String(PEERS.hours) } : {}), ...vars }, { capture: true, allowFail: true, ...opts });
+  const g = (id, name, vars = {}, opts = {}) => guest(cellOf(id), name, { ...env(id), ...(isPeer(id) ? { HOURS: String(PEERS.hours), ...(process.env.LAB_RUST_LOG ? { RUST_LOG: process.env.LAB_RUST_LOG } : {}) } : {}), ...vars }, { capture: true, allowFail: true, ...opts });
   const vars = ({ session, project, calls = [], register = true, end = false }) => ({ SESSION: session, PROJECT: project, CALLS: JSON.stringify(calls), REGISTER: register ? "1" : "0", END: end ? "1" : "0" });
   const lan = (id) => addrsOf(g(id, "lanaddrs").stdout ?? "");
   const answering = (id) => g(id, "answering", {}, { timeout: 90000 });
