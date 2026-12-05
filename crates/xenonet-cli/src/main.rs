@@ -232,6 +232,11 @@ fn serve_as(args: &[String], prepare: Option<xenonet_service::serve::Prepare>) -
 fn throwaway(args: &[String]) -> i32 {
     let exe = std::env::current_exe().ok().and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())).unwrap_or_default();
     eprintln!("[xenonet] {}", xenonet_service::throwaway::MARKER);
+    // iroh's own logs for the lab, to the program's stderr (its log file),
+    // only when RUST_LOG is set. No shipped program has this.
+    if std::env::var_os("RUST_LOG").is_some() {
+        let _ = tracing_subscriber::fmt().with_env_filter(tracing_subscriber::EnvFilter::from_default_env()).with_ansi(false).with_writer(std::io::stderr).try_init();
+    }
     serve_as(args, Some(Box::new(move |config| xenonet_service::throwaway::prepare(config, &exe))))
 }
 

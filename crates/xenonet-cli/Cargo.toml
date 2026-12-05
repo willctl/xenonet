@@ -23,9 +23,11 @@ path = "src/main.rs"
 required-features = ["throwaway"]
 
 [features]
-throwaway = ["xenonet-service/throwaway"]
+throwaway = ["xenonet-service/throwaway", "dep:tracing-subscriber"]
 
 [dependencies]
+# The throwaway program only: iroh's own logs, when RUST_LOG is set (the lab).
+tracing-subscriber = { version = "0.3", optional = true, default-features = false, features = ["env-filter", "fmt", "std", "ansi"] }
 async-trait.workspace = true
 xenonet-console.workspace = true
 xenonet-demo.workspace = true
