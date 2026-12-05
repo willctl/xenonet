@@ -9,8 +9,8 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { BASES, VMS, LAB_CELLS, HOST_ID, LAN_DEV, LAB_USER, WALL, NETWORK, SIZE, adytumPin, labPaths, shellLine, envFileText, guestScript, shq } from "../scripts/lab/config.mjs";
-import { CHECKS, LANDS, OWNER, RELAY_CHECKS, metric, missing, relayRow, runCheck, rules, addrsOf, networksOf, sharedNetwork } from "../scripts/lab/transport.mjs";
+import { PEERS, PEER_CELLS, PEER_RUNTIME, isPeer, peerCell, peerIds, BASES, VMS, LAB_CELLS, HOST_ID, LAN_DEV, LAB_USER, WALL, NETWORK, SIZE, adytumPin, labPaths, shellLine, envFileText, guestScript, shq } from "../scripts/lab/config.mjs";
+import { BRIDGE_HEAL, PEER_CHECKS, PEER_OWNER, bridgeRules, CHECKS, LANDS, OWNER, RELAY_CHECKS, metric, missing, relayRow, runCheck, rules, addrsOf, networksOf, sharedNetwork } from "../scripts/lab/transport.mjs";
 import { REPOS, reposFor, reposScript } from "../scripts/lab/fixtures.mjs";
 import { XCHECKS, XLANDS, XOWNER, NAMES, OLD_TAG, REHEARSAL, SPACE, folderPath, rehearsalVerdict, runXCheck, xenolithOps, xmissing } from "../scripts/lab/xenolith.mjs";
 
@@ -200,6 +200,7 @@ function fakeLab({ subjects = [...BEFORE, ...PLANNED], network = true, relays = 
     standinLater: (vm, o) => ({ ready: Promise.resolve(), done: new Promise((r) => setImmediate(() => r(standin(vm, o)))) }),
     lanAddrs: async (vm) => (vm === "vm1" ? ["192.168.64.2", "fe80::1"] : ["192.168.64.3"]),
     nft: async (vm, text) => (lab.nft[vm] = text),
+    cut: async (vm, allow) => (lab.nft[vm] = allow ? `cut but for ${allow.join(",")}` : null),
     clock: async (vm, offset) => (lab.clock = offset ?? 0),
     down: async () => {},
     up: async () => {},
@@ -342,8 +343,8 @@ test("guest.sh parses, and so does each Node script it runs in a VM", { skip: !b
   });
   // The steps lab.mjs runs, as it names them, are all there.
   const src = fs.readFileSync(lab("lab.mjs"), "utf8");
-  const steps = new Set([...src.matchAll(/\b(?:guest|rootStep|later|g|lines)\((?:[^,()]|\([^()]*\))+, "([a-z]+)"/g)].map((m) => m[1]));
-  for (const step of ["vm", "facts", "receive", "have", "rootsetup", "zone", "rootseal", "standin", "udplisten", "startreal"]) assert.ok(steps.has(step), `lab.mjs runs ${step}`);
+  const steps = new Set([...src.matchAll(/\b(?:guest|rootStep|later|g|lines|mustStep|peerStep)\((?:[^,()]|\([^()]*\))+, "([a-z]+)"/g)].map((m) => m[1]));
+  for (const step of ["vm", "facts", "receive", "have", "rootsetup", "zone", "rootseal", "standin", "udplisten", "startreal", "peerinit", "peerstart", "peernew", "peerfacts", "peersha"]) assert.ok(steps.has(step), `lab.mjs runs ${step}`);
   for (const step of steps) assert.match(text, new RegExp(`^${step}\\(\\) \\{`, "m"), step);
   assert.ok(!/authorized_keys\.new|hosts self|relay --port/.test(text), "nothing of the retired SSH hosts");
   assert.ok(!/iroh-relay"? --dev/.test(text), "the lab's relays are real ones, with TLS, never --dev");
@@ -597,4 +598,118 @@ test("xenolith.sh parses, so does each Node script it runs, and it has every ste
   // A join's code never goes into an argument, and nothing here installs Xenolith or uses port 47850.
   assert.doesNotMatch(text, /pair join[^\n]*\$code|join[^\n]*"\$INPUT"/);
   assert.doesNotMatch(text, /xenolith"? install\b|47850/);
+});
+
+// ---------- the peers ----------
+
+test("the peers: names Adytum takes, ids that are host ids, and a removal list that is names, never a pattern", () => {
+  assert.deepEqual(peerIds(3), ["p1", "p2", "p3"]);
+  assert.throws(() => peerIds(1), /2 to 8/);
+  assert.throws(() => peerIds(9), /2 to 8/);
+  for (const id of peerIds(PEERS.max)) {
+    assert.match(id, HOST_ID);
+    assert.ok(isPeer(id));
+    assert.match(peerCell(id), /^adytum-lab-peers-p[1-8]$/);
+  }
+  assert.equal(isPeer("vm1"), false);
+  assert.throws(() => peerCell("vm1"), /isn't a peer/);
+  assert.equal(PEER_CELLS.length, PEERS.max + 1);
+  assert.ok(PEER_CELLS.every((n) => n.startsWith("adytum-lab-peers")), "only the peers' names");
+  assert.ok(PEER_CELLS.indexOf(PEERS.cell) === PEER_CELLS.length - 1, "its containers go before it");
+  assert.ok(!LAB_CELLS.some((n) => PEER_CELLS.includes(n)), "teardown leaves the peers to `peers rm`");
+  assert.match(PEERS.network, /^net-[a-z0-9-]+$/);
+  // Images are pinned by digest, as Adytum requires.
+  for (const ref of [PEERS.image, PEERS.build]) assert.match(ref, /^docker\.io\/library\/[a-z]+:[\w.-]+@sha256:[0-9a-f]{64}$/);
+  // A run lasts at least the hour the throwaway gate clamps to.
+  assert.ok(PEERS.hours >= 1);
+  assert.ok(PEER_RUNTIME.startsWith(PEERS.stateDir));
+  assert.equal(reposFor("p2").map((r) => r.path).join(), "atlas-api");
+});
+
+test("lab.mjs removes the peers' cells by their names and builds them only through Adytum, open, behind the lab's wall", () => {
+  const src = fs.readFileSync(lab("lab.mjs"), "utf8");
+  assert.match(src, /"create", PEERS\.cell, "--containers", "--wall", WALL/);
+  assert.match(src, /"--kind", "container", "--image", PEERS\.image, "--parent", PEERS\.cell, "--runtime", PEERS\.runtime, "--network", PEERS\.network/);
+  assert.match(src, /const present = PEER_CELLS\.filter\(\(n\) => all\[n\]\);/);
+  assert.ok(!/--sealed/.test(src), "the peers reach the internet");
+  assert.equal(PEERS.runtime, "runc", "gVisor leaves a container on a named network no loopback, which XenoNet's API listens on");
+});
+
+test("the peers run the checks that need only a network, and the rest wait on the throwaway routes or root", () => {
+  assert.deepEqual(PEER_CHECKS, ["mdns", "lan-message", "gap", "restore"]);
+  const ids = CHECKS.map((c) => c.id);
+  for (const id of PEER_CHECKS) assert.ok(ids.includes(id), id);
+  // Every other check has a reason, except the LAN's two, which are a VM's.
+  for (const id of ids.filter((i) => !PEER_CHECKS.includes(i) && !/^lan-/.test(i))) assert.ok(PEER_OWNER[id], `${id} says what it waits on`);
+  assert.match(PEER_OWNER.relay, /throwaway mode's routes for relays/);
+  assert.match(PEER_OWNER.mailbox, /mailboxes/);
+});
+
+test("the checks run across any pair: a made-up lab of peers passes mdns, lan-message, gap and restore, and says p1 and p2", async () => {
+  for (const id of PEER_CHECKS) {
+    const ctx = { ...fakeLab(), pair: ["p1", "p2"], joinHint: OWNER.peersJoin };
+    const host = (h) => ({ id: h, online: true, found: ["mdns"], path: "direct" });
+    ctx.state = async () => ({ networks: [{ id: "n", name: "peers", hosts: [host("p1"), host("p2"), host("p3")], frozen: [] }], self: { id: "p1" } });
+    const cuts = [];
+    ctx.cut = async (vm, allow) => cuts.push([vm, allow]);
+    const r = await runCheck(CHECKS.find((c) => c.id === id), ctx);
+    assert.equal(r.status, "ok", `${id}: ${r.detail}`);
+    if (id === "gap") assert.deepEqual(cuts, [["p2", []], ["p2", ["p1"]], ["p2", null]], "p2 is cut, p1 alone let back, then everything put back");
+  }
+  // Not formed yet: what forms it, not the owner's join.
+  const bare = { ...fakeLab({ network: false }), pair: ["p1", "p2"], joinHint: OWNER.peersJoin };
+  assert.deepEqual(await runCheck(CHECKS.find((c) => c.id === "mdns"), bare), { status: "owner", detail: OWNER.peersJoin });
+  const down = await runCheck(CHECKS.find((c) => c.id === "mdns"), { ...bare, both: false });
+  assert.match(down.detail, /^needs p1 and p2 running/);
+});
+
+test("the bridge's rules cut one peer by MAC address, keep ARP, and let named peers through", () => {
+  const cut = bridgeRules({ mac: "06:64:AB:41:B1:9C" });
+  assert.match(cut, /^table bridge xenonet_lab_peers\ndelete table bridge xenonet_lab_peers\n/);
+  assert.match(cut, /hook forward priority -10; policy accept;\n {4}ether type arp accept\n {4}meta pkttype \{ multicast, broadcast \} accept\n {4}ether saddr 06:64:AB:41:B1:9C drop\n {4}ether daddr 06:64:AB:41:B1:9C drop/);
+  const one = bridgeRules({ mac: "06:64:ab:41:b1:9c", allow: ["06:aa:00:00:00:01", "06:aa:00:00:00:02"] });
+  assert.match(one, /ether saddr 06:64:ab:41:b1:9c ether daddr != \{ 06:aa:00:00:00:01, 06:aa:00:00:00:02 \} drop/);
+  assert.match(one, /ether daddr 06:64:ab:41:b1:9c ether saddr != \{ 06:aa:00:00:00:01, 06:aa:00:00:00:02 \} drop/);
+  assert.throws(() => bridgeRules({ mac: "06:64:ab:41:b1:9c; drop" }), /not a MAC/);
+  assert.throws(() => bridgeRules({ mac: "06:64:ab:41:b1:9c", allow: ["x"] }), /not a MAC/);
+  assert.match(BRIDGE_HEAL, /nft delete table bridge xenonet_lab_peers/);
+});
+
+test("mdns, where this build doesn't say an address was found by mDNS, is shown by two peers finding each other with only each other in reach", async () => {
+  const host = (h, mdns) => ({ id: h, online: true, found: mdns ? ["mdns"] : ["record"], path: "direct" });
+  const lab = { steps: [], restarted: false };
+  const ctx = { ...fakeLab(), pair: ["p1", "p2"], joinHint: OWNER.peersJoin };
+  ctx.state = async () => ({ networks: [{ id: "n", name: "peers", hosts: [host("p1"), host("p2")], frozen: [] }] });
+  ctx.cut = async (vm, allow) => lab.steps.push(`cut ${vm} ${allow ? allow.join("+") : "off"}`);
+  ctx.service = async (vm, verb) => lab.steps.push(`${verb} ${vm}`);
+  const r = await runCheck(CHECKS.find((c) => c.id === "mdns"), ctx);
+  assert.equal(r.status, "ok");
+  assert.match(r.detail, /after both started again with only p1 and p2 in reach/);
+  assert.deepEqual(lab.steps, ["cut p2 p1", "stop p1", "stop p2", "start p1", "start p2", "cut p2 off"], "the cut is lifted at the end");
+  // If they don't find each other, it fails and still lifts the cut.
+  let after = false;
+  const stuck = { ...ctx, steps: [] };
+  stuck.service = async (vm, verb) => {
+    after ||= verb === "start";
+  };
+  stuck.state = async () => ({ networks: [{ id: "n", hosts: [after ? { id: "p1", online: false, path: null } : host("p1"), after ? { id: "p2", online: false, path: null } : host("p2")] }] });
+  stuck.cut = async (vm, allow) => lab.steps.push(`stuck cut ${allow ? "on" : "off"}`);
+  const f = await runCheck(CHECKS.find((c) => c.id === "mdns"), stuck);
+  assert.equal(f.status, "FAIL");
+  assert.equal(lab.steps.at(-1), "stuck cut off");
+});
+
+test("a message to a session on another machine goes to the agent id that machine lists it by", async () => {
+  const sent = [];
+  const ctx = { ...fakeLab(), pair: ["p1", "p2"], joinHint: OWNER.peersJoin };
+  const base = ctx.standin;
+  ctx.state = async () => ({ networks: [{ id: "n", hosts: [{ id: "p1", online: true, path: "direct" }, { id: "p2", online: true, path: "direct" }] }] });
+  ctx.standin = async (vm, o) => {
+    if (o.calls?.some((c) => c.name === "peers")) return [{ name: "peers", at: 1, done: 2, found: true, text: JSON.stringify([{ id: "agt_remote", host: "p2" }]) }];
+    for (const c of o.calls ?? []) if (c.name === "send") sent.push(c.arguments.to);
+    return base(vm, o);
+  };
+  ctx.standinLater = (vm, o) => ({ ready: Promise.resolve(), done: Promise.resolve([{ name: "inbox", at: 1, done: 3, text: [...sent].length ? "x" : "" }]) });
+  await runCheck(CHECKS.find((c) => c.id === "lan-message"), ctx);
+  assert.deepEqual(sent, ["agt_remote"], "not the session's own id, which the other machine never lists");
 });

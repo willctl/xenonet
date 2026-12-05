@@ -14,11 +14,14 @@ const NOVA = { name: "Nova", email: "nova@example.com" };
 const ATLAS = { name: "Nova", email: "nova@atlas.example" };
 const ORBIT = { name: "Orbit", email: "hello@orbitworks.example" };
 const LINUX = ["vm1", "vm2", "vm3"];
+// The peers (config.mjs) hold atlas-api only: their stand-in sessions need a
+// project, and the peers' containers have git for it.
+const PEER_HOSTS = ["p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8"];
 
 export const REPOS = [
   {
     path: "atlas-api",
-    hosts: [...LINUX, "mac1"],
+    hosts: [...LINUX, "mac1", ...PEER_HOSTS],
     who: ATLAS,
     remote: "https://github.com/atlas-co/atlas-api.git",
     commits: [

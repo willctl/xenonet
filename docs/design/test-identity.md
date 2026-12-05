@@ -206,8 +206,24 @@ first start writes the file.
 
 `scripts/`: the layering rule fails on a crate enabling `throwaway`.
 
-Only Linux can check: that `xenonet-throwaway` builds and starts there, and
-that three real services form a network under it.
+Only Linux can check that `xenonet-throwaway` builds and starts there and
+that real services form a network under it. The lab's peers do
+(`scripts/lab/README.md`, "The peers"): `npm run lab -- peers form` builds the
+program for Linux in a Rust container, runs three of them in containers, and has
+p1 create a network and invite p2 and p3 with the CLI (`net create`, `invite`,
+`join`) over the file credential. Nothing in the program needed a change for
+Linux. What the run showed about the setup:
+
+- The `xenonet` command is a second program of the same build: the throwaway
+  program only serves, so the lab runs the real command inside each container.
+  Nothing of the real `xenonet`'s refusals is touched. It reaches its peer's
+  service through `XENONET_RUNTIME_DIR`, where the service writes its credential.
+- A joiner answers mDNS with `net set --mdns on` (`PUT /api/net/settings`, a
+  `THROWAWAY_ROUTES` row) before it joins: the answer is kept before its endpoint
+  starts, and a join's `--mdns` only dials the invite.
+- A joiner's first join right after the founder made the network can be refused
+  ("peer doesn't support any known protocol"); a new invite a few seconds later
+  works.
 
 ## 7. Decided
 

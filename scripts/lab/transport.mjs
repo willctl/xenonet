@@ -1,6 +1,8 @@
 // The transport lab: the checks of phase 5's plan (section 4b) across the
-// lab's cells, which `npm run lab -- check` runs after each cell's own checks.
-// Each check needs vm1 and vm2 running. A check that waits on phase 5 code
+// lab's cells, which `npm run lab -- check` runs after each cell's own checks,
+// and across the peers (containers in one cell, `npm run lab -- peers check`),
+// for the ones that need only a network. Each check needs its pair of
+// machines running: vm1 and vm2, or the peers' p1 and p2 (`ctx.pair`). A check that waits on phase 5 code
 // says "not in this build yet" when the cells' XenoNet was built without it,
 // and one that needs a network says what the owner runs, since joining
 // machines is the owner's (XenoNet refuses it from under an agent). Neither
@@ -34,6 +36,8 @@ export const waitsOn = (pieces) => `waits on ${pieces.map((p) => `${p} (phase 5 
 // an agent. An agent looks at the same states in XenoNet Dev with the
 // `simulate` kinds each check names.
 export const OWNER = {
+  // What the peers say instead: they form their own network.
+  peersJoin: "form the peers' network: npm run lab -- peers form",
   join: `join vm1 and vm2 to one network with this Mac, as host ids vm1 and vm2: Add a machine in the Mac's XenoNet window, then run the line it shows inside the cell (${shellLine(VMS.vm1.cell)}), and the same for vm2. Say yes to finding machines on the LAN (mDNS) when it asks`,
   relays: (urls) =>
     `add ${urls.join(" and ")} (the lab's own iroh-relays in vm1, with TLS from the lab's CA, which the checks start) as relays of the lab's network in the Mac's XenoNet window, Network settings, then run npm run lab -- check --only ${RELAY_CHECKS.join(",")} again`,
@@ -48,6 +52,22 @@ export const RELAY_CHECKS = ["relay", "relay-sealed", "relay-unlisted", "relay-d
 // lists, and one it doesn't.
 export const RELAYS = { listed: ["a", "b"], unlisted: "elsewhere" };
 const RELAY_URLS = ["https://<vm1's LAN address>:3443", "https://<vm1's LAN address>:4443"];
+
+// The checks `peers check` runs: the ones that need only the peers' network.
+// The rest stay the owner's, each for what it waits on: the throwaway mode
+// opens no route for relays, mailboxes or sharing yet (docs/design/test-identity.md,
+// section 4), and the peers' containers hold no root, so no clock to set.
+export const PEER_CHECKS = ["mdns", "lan-message", "gap", "restore"];
+const THROWAWAY_WAIT = "the throwaway mode's routes for";
+export const PEER_OWNER = {
+  relay: `${THROWAWAY_WAIT} relays`,
+  "relay-sealed": `${THROWAWAY_WAIT} relays`,
+  "relay-unlisted": `${THROWAWAY_WAIT} relays`,
+  "relay-down": `${THROWAWAY_WAIT} relays`,
+  mailbox: `${THROWAWAY_WAIT} mailboxes`,
+  networks: `${THROWAWAY_WAIT} sharing (what a second network is shown is set there)`,
+  skew: "root in the cell: a peer's container has no capabilities, so no clock to set",
+};
 
 export const UDP_PORT = 47850;
 export const GROUP = "239.255.47.85";
@@ -69,10 +89,10 @@ export function networksOf(state) {
   return [];
 }
 
-// The network both VMs are in, with both of them as members.
-export function sharedNetwork(a, b) {
+// The network both machines are in, with both of them as members.
+export function sharedNetwork(a, b, hosts = ["vm1", "vm2"]) {
   const ids = new Set(networksOf(b).map((n) => n.id));
-  return networksOf(a).find((n) => ids.has(n.id) && ["vm1", "vm2"].every((h) => hostOf(n, h))) ?? null;
+  return networksOf(a).find((n) => ids.has(n.id) && hosts.every((h) => hostOf(n, h))) ?? null;
 }
 
 export const hostOf = (net, id) => (net?.hosts ?? []).find((h) => h?.id === id) ?? null;
@@ -153,9 +173,28 @@ export function rules({ udpTo, isolate, allow = [] }) {
 
 export const HEAL = "nft delete table inet xenonet_lab_check 2>/dev/null || true";
 
+// The peers' containers have no capabilities, so the cut is made in the
+// cell that holds them: on its bridge, in a table of its own, by the
+// containers' MAC addresses (so IPv6 goes too). Frames to and from `mac`
+// are dropped unless the other end is one of `allow`; ARP, multicast and
+// broadcast are left alone, so the allowed peers can still find each other
+// (and mDNS can: nothing unicast gets to or from the others).
+export function bridgeRules({ mac, allow = [] }) {
+  const ok = (m) => /^[0-9a-f]{2}(:[0-9a-f]{2}){5}$/i.test(m);
+  for (const m of [mac, ...allow]) if (!ok(m)) throw new Error(`not a MAC address: ${m}`);
+  const set = `{ ${allow.join(", ")} }`;
+  const out = allow.length ? `ether saddr ${mac} ether daddr != ${set} drop` : `ether saddr ${mac} drop`;
+  const inn = allow.length ? `ether daddr ${mac} ether saddr != ${set} drop` : `ether daddr ${mac} drop`;
+  return ["table bridge xenonet_lab_peers", "delete table bridge xenonet_lab_peers", "table bridge xenonet_lab_peers {", "  chain forward {", "    type filter hook forward priority -10; policy accept;", "    ether type arp accept", "    meta pkttype { multicast, broadcast } accept", `    ${out}`, `    ${inn}`, "  }", "}", ""].join("\n");
+}
+
+export const BRIDGE_HEAL = "nft delete table bridge xenonet_lab_peers 2>/dev/null || true";
+
 // ---------- the checks ----------
 
-const other = (vm) => (vm === "vm1" ? "vm2" : "vm1");
+// The two machines a check runs across: vm1 and vm2, or the peers' p1 and p2.
+const pairOf = (ctx) => ctx.pair ?? ["vm1", "vm2"];
+const other = (ctx, vm) => pairOf(ctx).find((x) => x !== vm);
 const ok = (detail) => ({ status: "ok", detail });
 const fail = (detail) => ({ status: "FAIL", detail });
 const owner = (detail) => ({ status: "owner", detail });
@@ -170,34 +209,46 @@ async function poll(ctx, ms, fn) {
   }
 }
 
-// Both VMs in one network, or what the owner runs.
+// Both machines in one network, or what the owner runs (what forms it, for
+// the peers).
 async function pair(ctx) {
-  const a = await ctx.state("vm1");
-  const b = await ctx.state("vm2");
-  const net = sharedNetwork(a, b);
-  return net ? { a, b, net } : { why: OWNER.join };
+  const [A, B] = pairOf(ctx);
+  const a = await ctx.state(A);
+  const b = await ctx.state(B);
+  const net = sharedNetwork(a, b, [A, B]);
+  return net ? { a, b, net } : { why: ctx.joinHint ?? OWNER.join };
 }
 
 // A stand-in session on `to` that `from`'s stand-in can see, to message.
 async function partners(ctx, from, to, project = "atlas-api") {
   const a = ctx.session();
   const b = ctx.session();
-  await ctx.standin(to, { session: b, project, calls: [{ name: "whoami" }] });
-  const seen = answer(await ctx.standin(from, { session: a, project, calls: [{ name: "peers", until: b, within: 30000 }] }), "peers");
-  return { a, b, project, seen: Boolean(seen?.found) };
+  // `to`'s session is only registered (SessionStart, no tool process): other
+  // machines hear of a session while it's registered, and not of one whose
+  // tool process has come and gone.
+  await ctx.standin(to, { session: b, project, calls: [] });
+  // Another machine's sessions are listed by an agent id (agt_…) and the
+  // machine they're on ("host"), never by the session's own id, so `to`'s
+  // stand-in is found by its machine, and that id is what a message names.
+  const seen = answer(await ctx.standin(from, { session: a, project, calls: [{ name: "peers", until: `"host": "${to}"`, within: 30000 }] }), "peers");
+  let remote;
+  try {
+    remote = JSON.parse(seen?.text).find((r) => r?.host === to)?.id;
+  } catch {}
+  return { a, b, project, seen: Boolean(seen?.found), remote };
 }
 
 async function end(ctx, ...sessions) {
-  for (const [vm, session, project = "atlas-api"] of sessions) await ctx.standin(vm, { session, project, register: false, end: true }).catch(() => {});
+  for (const [vm, session, project = "atlas-api"] of sessions) await Promise.resolve().then(() => ctx.standin(vm, { session, project, register: false, end: true })).catch(() => {});
 }
 
 // A loose message from a stand-in on `from` to one on `to`: whether it
 // came, and how long it took by the two VMs' clocks.
-async function message(ctx, from, to, { a, b, project, within = 10 }) {
+async function message(ctx, from, to, { a, b, project, remote, within = 10 }) {
   const text = nonce("message");
   const inbox = ctx.standinLater(to, { session: b, project, register: false, calls: [{ name: "inbox", arguments: { wait_seconds: within } }] });
   await inbox.ready;
-  const sent = answer(await ctx.standin(from, { session: a, project, register: false, calls: [{ name: "send", arguments: { to: b, text } }] }), "send");
+  const sent = answer(await ctx.standin(from, { session: a, project, register: false, calls: [{ name: "send", arguments: { to: remote ?? b, text } }] }), "send");
   const got = answer(await inbox.done, "inbox");
   return { got: Boolean(got?.text?.includes(text)), ms: got && sent ? got.done - sent.at : null, sent: sent?.text ?? "", text };
 }
@@ -258,7 +309,7 @@ export const CHECKS = [
     changes: "nothing",
     run: async (ctx) => {
       const bad = [];
-      for (const vm of ["vm1", "vm2"]) if (!(await ctx.udp(vm, other(vm)))) bad.push(`${vm} to ${other(vm)}`);
+      for (const vm of pairOf(ctx)) if (!(await ctx.udp(vm, other(ctx, vm)))) bad.push(`${vm} to ${other(ctx, vm)}`);
       return bad.length ? fail(`no datagram from ${bad.join(", ")}`) : ok("both ways");
     },
   },
@@ -267,7 +318,10 @@ export const CHECKS = [
     what: "multicast on the lab's LAN reaches the other VM, as mDNS needs",
     needs: [],
     changes: "nothing",
-    run: async (ctx) => ((await ctx.udp("vm1", "vm2", { group: GROUP })) ? ok(`${GROUP} from vm1 to vm2`) : owner(NO_MULTICAST)),
+    run: async (ctx) => {
+      const [A, B] = pairOf(ctx);
+      return (await ctx.udp(A, B, { group: GROUP })) ? ok(`${GROUP} from ${A} to ${B}`) : owner(NO_MULTICAST);
+    },
   },
   {
     id: "mdns",
@@ -280,17 +334,34 @@ export const CHECKS = [
     run: async (ctx) => {
       const p = await pair(ctx);
       if (p.why) return owner(p.why);
-      if (!(await ctx.udp("vm1", "vm2", { group: GROUP }))) return owner(NO_MULTICAST);
+      const [A, B] = pairOf(ctx);
+      if (!(await ctx.udp(A, B, { group: GROUP }))) return owner(NO_MULTICAST);
       const seen = {};
-      const good = await poll(ctx, 30000, async () => {
-        for (const vm of ["vm1", "vm2"]) {
-          const h = hostOf(networksOf(await ctx.state(vm)).find((n) => n.id === p.net.id), other(vm));
-          seen[vm] = `${vm} sees ${other(vm)} by ${[].concat(h?.found ?? "nothing").join("+")}, path ${h?.path ?? "none"}`;
-          if (![].concat(h?.found ?? []).includes("mdns") || h?.path !== "direct") return false;
+      const links = async () => {
+        for (const vm of [A, B]) {
+          const h = hostOf(networksOf(await ctx.state(vm)).find((n) => n.id === p.net.id), other(ctx, vm));
+          seen[vm] = { text: `${vm} sees ${other(ctx, vm)} by ${[].concat(h?.found ?? "nothing").join("+")}, path ${h?.path ?? "none"}`, direct: h?.path === "direct", mdns: [].concat(h?.found ?? []).includes("mdns") };
         }
-        return true;
-      });
-      return good ? ok(Object.values(seen).join("; ")) : fail(Object.values(seen).join("; "));
+        return [A, B].every((vm) => seen[vm].direct);
+      };
+      const said = () => Object.values(seen).map((x) => x.text).join("; ");
+      if (!(await poll(ctx, 30000, links))) return fail(said());
+      if ([A, B].every((vm) => seen[vm].mdns)) return ok(said());
+      // This build's `found` doesn't say when mDNS found an address (it
+      // lists records, invites and kept feeds), so mDNS is shown by what
+      // only it can do: B is let reach A alone, both start again (each
+      // takes a new address, and each holds the other's old one), and they
+      // find each other with no relay and no third machine to tell them.
+      if (!ctx.cut) return fail(`${said()}; and nothing here can cut the others off`);
+      try {
+        await ctx.cut(B, [A]);
+        for (const vm of [A, B]) await ctx.service(vm, "stop");
+        for (const vm of [A, B]) await ctx.service(vm, "start");
+        if (!(await poll(ctx, 60000, links))) return fail(`after both started again with only ${A} and ${B} in reach, ${said()}`);
+        return ok(`${said()}; after both started again with only ${A} and ${B} in reach, each found the other with no relay`);
+      } finally {
+        await ctx.cut(B, null);
+      }
     },
   },
   {
@@ -304,14 +375,15 @@ export const CHECKS = [
     run: async (ctx) => {
       const p = await pair(ctx);
       if (p.why) return owner(p.why);
-      const s = await partners(ctx, "vm1", "vm2");
+      const [A, B] = pairOf(ctx);
+      const s = await partners(ctx, A, B);
       try {
-        if (!s.seen) return fail("vm1's stand-in never saw vm2's in peers");
-        const m = await message(ctx, "vm1", "vm2", s);
-        if (!m.got) return fail(`vm2's stand-in didn't get it in 10 s (send said: ${m.sent.split("\n")[0]})`);
-        return m.ms < 1000 ? ok(`${m.ms} ms, by the VMs' clocks`) : fail(`${m.ms} ms, by the VMs' clocks`);
+        if (!s.seen) return fail(`${A}'s stand-in never saw ${B}'s in peers`);
+        const m = await message(ctx, A, B, s);
+        if (!m.got) return fail(`${B}'s stand-in didn't get it in 10 s (send said: ${m.sent.split("\n")[0]})`);
+        return m.ms < 1000 ? ok(`${m.ms} ms, by the machines' clocks`) : fail(`${m.ms} ms, by the machines' clocks`);
       } finally {
-        await end(ctx, ["vm1", s.a], ["vm2", s.b]);
+        await end(ctx, [A, s.a], [B, s.b]);
       }
     },
   },
@@ -446,34 +518,33 @@ export const CHECKS = [
   },
   {
     id: "gap",
-    what: "after a partition, vm2 fills its gap from vm1",
+    what: "after a partition, the second machine fills its gap from the first",
     needs: ["link/2", "holders"],
     owner: OWNER.join,
     standIn: "none: the turmoil tests (crates/xenonet-net/src/sim_tests.rs)",
-    changes: "cuts vm2 off the lab's LAN and the Mac's, then lets vm1 alone back in, then puts it back",
+    changes: "cuts vm2 off the lab's LAN and the Mac's (a peer: off its bridge, by its MAC address), then lets vm1 alone back in, then puts it back",
     reads: "the engine's handoff tool, through stand-in sessions",
     run: async (ctx) => {
       const p = await pair(ctx);
       if (p.why) return owner(p.why);
+      const [A, B] = pairOf(ctx);
       const b = ctx.session();
       const goal = nonce("gap");
       try {
-        await ctx.standin("vm2", { session: b, project: "atlas-api", calls: [{ name: "whoami" }] });
-        // The LAN goes, all but the user-v2 gateway (DNS); adytum exec comes
-        // in over vsock, not the LAN.
-        const cut = { isolate: [ctx.lanDev] };
-        const gateway = await ctx.hostAddr("vm2");
-        await ctx.nft("vm2", rules({ ...cut, allow: gateway }));
-        for (const i of [1, 2, 3]) await handoff(ctx, "vm1", `${goal} ${i}`);
-        // Back on the LAN with vm1 only, so the gap can fill from nowhere
-        // else.
-        await ctx.nft("vm2", rules({ ...cut, allow: [...gateway, ...(await ctx.lanAddrs("vm1"))] }));
-        const all = await offered(ctx, "vm2", b, `${goal} 3`, 60000);
-        const first = all && (await offered(ctx, "vm2", b, `${goal} 1`, 0)) && (await offered(ctx, "vm2", b, `${goal} 2`, 0));
-        return first ? ok("all three handoffs came from vm1") : fail(all ? "the last came, an earlier one didn't" : "the handoffs didn't come in 60 s");
+        await ctx.standin(B, { session: b, project: "atlas-api", calls: [{ name: "whoami" }] });
+        // B is cut off the LAN (the VMs keep the user-v2 gateway for DNS;
+        // adytum exec comes in over vsock, not the LAN), A writes three
+        // handoffs, then A alone is let back in, so the gap can fill from
+        // nowhere else.
+        await ctx.cut(B, []);
+        for (const i of [1, 2, 3]) await handoff(ctx, A, `${goal} ${i}`);
+        await ctx.cut(B, [A]);
+        const all = await offered(ctx, B, b, `${goal} 3`, 60000);
+        const first = all && (await offered(ctx, B, b, `${goal} 1`, 0)) && (await offered(ctx, B, b, `${goal} 2`, 0));
+        return first ? ok(`all three handoffs came from ${A}`) : fail(all ? "the last came, an earlier one didn't" : "the handoffs didn't come in 60 s");
       } finally {
-        await ctx.nft("vm2", null);
-        await end(ctx, ["vm2", b]);
+        await ctx.cut(B, null);
+        await end(ctx, [B, b]);
       }
     },
   },
@@ -557,32 +628,33 @@ export const CHECKS = [
     run: async (ctx) => {
       const p = await pair(ctx);
       if (p.why) return owner(p.why);
+      const [A, B] = pairOf(ctx);
       const b = ctx.session();
       const first = nonce("before");
       const second = nonce("after");
-      const linked = () => poll(ctx, 60000, async () => online(await ctx.state("vm2"), "vm1") || online(await ctx.state("vm1"), "vm2"));
+      const linked = () => poll(ctx, 60000, async () => online(await ctx.state(B), A) || online(await ctx.state(A), B));
       try {
-        await ctx.standin("vm1", { session: b, project: "atlas-api", calls: [{ name: "whoami" }] });
-        await ctx.service("vm2", "stop");
-        await ctx.snapshot("vm2", "save");
-        await ctx.service("vm2", "start");
+        await ctx.standin(A, { session: b, project: "atlas-api", calls: [{ name: "whoami" }] });
+        await ctx.service(B, "stop");
+        await ctx.snapshot(B, "save");
+        await ctx.service(B, "start");
         await linked();
-        await handoff(ctx, "vm2", first);
-        if (!(await offered(ctx, "vm1", b, first, 60000))) return fail("a handoff from vm2 didn't come before the restore");
-        await ctx.service("vm2", "stop");
-        await ctx.snapshot("vm2", "restore");
-        await ctx.service("vm2", "start");
+        await handoff(ctx, B, first);
+        if (!(await offered(ctx, A, b, first, 60000))) return fail(`a handoff from ${B} didn't come before the restore`);
+        await ctx.service(B, "stop");
+        await ctx.snapshot(B, "restore");
+        await ctx.service(B, "start");
         await linked();
-        await handoff(ctx, "vm2", second);
-        const came = await offered(ctx, "vm1", b, second, 60000);
-        const frozen = networksOf(await ctx.state("vm1")).flatMap((n) => n.frozen ?? []).filter((f) => f?.host === "vm2");
-        const said = /new incarnation/.test(await ctx.logs("vm2")) ? "; vm2's log says it wrote from a new incarnation" : "";
-        if (frozen.length) return fail("vm1 froze vm2's feed after the restore");
-        return came ? ok(`vm2's next handoff came, nothing frozen${said}`) : fail(`vm2's handoff after the restore didn't come in 60 s${said}`);
+        await handoff(ctx, B, second);
+        const came = await offered(ctx, A, b, second, 60000);
+        const frozen = networksOf(await ctx.state(A)).flatMap((n) => n.frozen ?? []).filter((f) => f?.host === B);
+        const said = /new incarnation/.test(await ctx.logs(B)) ? `; ${B}'s log says it wrote from a new incarnation` : "";
+        if (frozen.length) return fail(`${A} froze ${B}'s feed after the restore`);
+        return came ? ok(`${B}'s next handoff came, nothing frozen${said}`) : fail(`${B}'s handoff after the restore didn't come in 60 s${said}`);
       } finally {
-        await ctx.snapshot("vm2", "drop");
-        await ctx.service("vm2", "start");
-        await end(ctx, ["vm1", b]);
+        await ctx.snapshot(B, "drop");
+        await ctx.service(B, "start");
+        await end(ctx, [A, b]);
       }
     },
   },
@@ -593,12 +665,13 @@ export const CHECKS = [
 // piece, then the check's own answer ("owner" when the owner's setup is
 // missing). A check that throws fails with the error.
 export async function runCheck(check, ctx) {
+  const [A, B] = pairOf(ctx);
   if (!ctx.both) {
     const here = missing(check.needs, await ctx.subjects("here"));
-    return { status: "skip", detail: `needs vm1 and vm2 running${here.length ? `; this checkout ${waitsOn(here)}` : ""}` };
+    return { status: "skip", detail: `needs ${A} and ${B} running${here.length ? `; this checkout ${waitsOn(here)}` : ""}` };
   }
   const lacking = new Set();
-  for (const vm of ["vm1", "vm2"]) for (const piece of missing(check.needs, await ctx.subjects(vm))) lacking.add(piece);
+  for (const vm of [A, B]) for (const piece of missing(check.needs, await ctx.subjects(vm))) lacking.add(piece);
   if (lacking.size) return { status: "wait", detail: `not in this build yet: ${waitsOn([...lacking])}` };
   try {
     return await check.run(ctx);
