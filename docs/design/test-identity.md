@@ -162,8 +162,10 @@ touched, so a message never gains the person's authority.
 `/approve`, `/remove`, `/relays`, `/mailboxes`, and `PUT /api/net/settings`
 and `/sharing`. Two parts are refused in the mode, in the handler
 (`throwaway_refuses`, `routes/net.rs`): `start=delegate` on settings, which
-issues a person delegation, and a relay named `n0` on `/relays` (for the
-network's chain and for the machine's own), which is n0's public
+issues a person delegation, and n0's relays, named as `n0` or by an
+address on `*.n0.iroh.link` (compared by host, so case, scheme, port, path
+and a trailing dot don't matter), on `/relays` (for the network's chain and
+for the machine's own) and as `relay` on `/create`. They are n0's public
 infrastructure, so a run names a relay of its own. The rest of the three
 reaches nothing past the run: a relay or mailbox added, or more sharing,
 widens what the network reaches and asks for presence, which the run's
@@ -203,11 +205,14 @@ string is refused.
 nothing before they refuse; a join request of the other kind is refused (`same_kind_as`), and in `xenonet-service/tests/net_engine.rs` a machine of each kind side by side refuse to join each other.
 
 `xenonet-http` (`rules.rs`): in the mode the file credential reaches each
-`THROWAWAY_ROUTES` row as the window; the same call with a token, a wrong
-credential, `start=delegate` or a relay named `n0` is refused; `/api/runs/sign-in`, `/api/cells`,
+`THROWAWAY_ROUTES` row as the window; the same call with a token or a wrong
+credential is refused; `/api/runs/sign-in`, `/api/cells`,
 `POST /api/doctor` (by hand), `/api/net/rekey`, forwards approve and
 `/api/assistant/*` stay refused; without `config.throwaway` no row changes;
-the list holds only `/api/net/*` rows.
+the list holds only `/api/net/*` rows. `routes/net.rs` tests the handler's
+refusals: `start=delegate`, and n0's relays on `/relays` and `/create` (as
+`n0` and by host), each answered 403 `throwaway` through `answer` with a
+network that fails the test if it is reached, while a lab relay's URL passes.
 
 `xenonet-service` (`throwaway.rs`): each start refusal in section 3, and the
 first start writes the file.
@@ -237,7 +242,7 @@ Linux. What the run showed about the setup:
   `POST /api/net/mailboxes` (the command refuses to ask), makes N1 of two
   peers with `net create`, `invite` and `join`, and sets `net share`, each
   from inside a container over the file credential, and takes them out again.
-  A relay named `n0` is the one thing refused (section 4).
+  Only `start=delegate` and n0's relays are refused (section 4).
 
 ## 7. Decided
 
