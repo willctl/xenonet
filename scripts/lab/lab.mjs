@@ -732,6 +732,8 @@ function peersUp([count], flags) {
       if (!isRunning(cells()[name])) adytum(["start", name]);
       const has = inCell(name, ["bash", "-c", "cat ~/bin/built-from 2>/dev/null"], { capture: true, allowFail: true }).stdout?.trim();
       if (has !== sha) {
+        // A program that is running can't be written over.
+        if (has) guest(name, "peerstop");
         inCell(name, ["mkdir", "-p", `${PEERS.home}/bin`]);
         for (const file of ["xenonet", "xenonet-throwaway", "built-from"]) adytum(["cp", path.join(out, file), `${name}:${PEERS.home}/bin/${file}`]);
       }

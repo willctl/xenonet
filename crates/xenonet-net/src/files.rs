@@ -94,6 +94,11 @@ impl Dir {
         self.persist.put_roster(network, r.entries())
     }
 
+    /// A roster's entries, copied out of it.
+    pub fn write_entries(&self, network: &str, entries: &[crate::roster::Entry]) -> R<()> {
+        self.persist.put_roster(network, entries)
+    }
+
     pub fn write_link(&self, network: &str, v: &Value) -> R<()> {
         self.persist.put_link(network, v)
     }
