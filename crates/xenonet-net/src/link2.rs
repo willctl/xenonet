@@ -882,30 +882,67 @@ fn slot(c: Class) -> usize {
     }
 }
 
-// Writes what goes to the peer, in order: control records on the control
-// stream, envelopes each on its class's uni stream, opened with its first.
-// What a connection that ended didn't deliver, of what was sent on it: the
-// envelope it was writing, the queued ones, and the loose ones written in
-// the last `RECENT_FOR` (written isn't received: the connection may have
-// been dead a while). Loose ones only (a kept one goes again from the
-// hello, a live one is stale by then). A peer that gets one twice drops the
-// second by its hash. Nothing more is queued once this has looked.
+/// How long a connection that hears nothing stays open before QUIC ends it:
+/// set on every endpoint (iroh's default is the same), because what a dead
+/// connection was sent in the meantime is kept for as long.
+pub const LINK_IDLE: Duration = Duration::from_secs(30);
+
+/// Loose envelopes remembered as written, at most (and their bodies' bytes),
+/// and for how long: the idle timeout, which is how long a dead connection
+/// can go unnoticed, and a keep-alive interval's margin.
+const RECENT: usize = 32;
+const RECENT_BYTES: usize = 4 << 20;
+const RECENT_FOR: Duration = Duration::from_secs(LINK_IDLE.as_secs() + 15);
+
+/// What a connection wrote, for what it didn't deliver when it ends: the
+/// envelope it is writing, and the loose ones written in the last
+/// `RECENT_FOR` (written isn't received: the connection may have been dead
+/// a while). Loose ones only (a kept one goes again from the hello, a live
+/// one is stale by then). A peer that gets one twice drops the second by
+/// its hash.
 #[derive(Default)]
 struct Written {
     flight: Option<Envelope>,
     recent: VecDeque<(tokio::time::Instant, Envelope)>,
+    bytes: usize,
 }
 
-/// Loose envelopes remembered as written, at most, and for how long.
-const RECENT: usize = 32;
-const RECENT_FOR: Duration = Duration::from_secs(10);
+fn weight(e: &Envelope) -> usize {
+    e.body.len() + e.attach.as_ref().map_or(0, Vec::len)
+}
 
+impl Written {
+    /// About to write `e`.
+    fn start(&mut self, e: &Envelope) {
+        self.flight = Some(e.clone());
+    }
+
+    /// The envelope being written is on the wire: a loose one is
+    /// remembered, within the caps, oldest out first.
+    fn done(&mut self) {
+        let Some(e) = self.flight.take().filter(|e| e.class == Class::Loose) else { return };
+        self.bytes += weight(&e);
+        self.recent.push_back((tokio::time::Instant::now(), e));
+        while self.recent.len() > RECENT || self.bytes > RECENT_BYTES {
+            let Some((_, old)) = self.recent.pop_front() else { break };
+            self.bytes -= weight(&old);
+        }
+    }
+
+    /// What goes again: the recent ones still in their window, then the
+    /// one that was being written.
+    fn take(&mut self) -> Vec<Envelope> {
+        self.bytes = 0;
+        let recent = std::mem::take(&mut self.recent).into_iter().filter(|(at, _)| at.elapsed() < RECENT_FOR).map(|(_, e)| e);
+        recent.chain(self.flight.take()).collect()
+    }
+}
+
+// What a connection that ended didn't deliver (`Written`), and the queued
+// ones after them, loose ones only. Nothing more is queued once this has
+// looked.
 async fn unsent_of(rx: &tokio::sync::Mutex<mpsc::UnboundedReceiver<Out>>, written: &Mutex<Written>) -> Vec<Envelope> {
-    let mut left: Vec<Envelope> = {
-        let mut w = written.locked();
-        let recent = std::mem::take(&mut w.recent).into_iter().filter(|(at, _)| at.elapsed() < RECENT_FOR).map(|(_, e)| e);
-        recent.chain(w.flight.take()).collect()
-    };
+    let mut left = written.locked().take();
     let mut rx = rx.lock().await;
     rx.close();
     while let Ok(out) = rx.try_recv() {
@@ -917,6 +954,8 @@ async fn unsent_of(rx: &tokio::sync::Mutex<mpsc::UnboundedReceiver<Out>>, writte
     left
 }
 
+// Writes what goes to the peer, in order: control records on the control
+// stream, envelopes each on its class's uni stream, opened with its first.
 async fn write_loop(link: Arc<Link>, mut control: Writer, rx: Arc<tokio::sync::Mutex<mpsc::UnboundedReceiver<Out>>>, written: Arc<Mutex<Written>>) -> R<()> {
     let mut unis: [Option<Writer>; 3] = [None, None, None];
     let mut rx = rx.lock().await;
@@ -929,7 +968,7 @@ async fn write_loop(link: Arc<Link>, mut control: Writer, rx: Arc<tokio::sync::M
         match out {
             Out::Control(c) => write_record(&mut control, &c.encode()).await?,
             Out::Envelope(e) => {
-                written.locked().flight = Some(e.clone());
+                written.locked().start(&e);
                 let i = slot(e.class);
                 let w = match &mut unis[i] {
                     Some(w) => w,
@@ -940,13 +979,7 @@ async fn write_loop(link: Arc<Link>, mut control: Writer, rx: Arc<tokio::sync::M
                     }
                 };
                 write_record(w, &e.encode()).await?;
-                let mut w = written.locked();
-                if let Some(e) = w.flight.take().filter(|e| e.class == Class::Loose) {
-                    w.recent.push_back((tokio::time::Instant::now(), e));
-                    while w.recent.len() > RECENT {
-                        w.recent.pop_front();
-                    }
-                }
+                written.locked().done();
             }
         }
     }
