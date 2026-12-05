@@ -159,6 +159,8 @@ pub struct Shared {
     key: RwLock<Option<Arc<HostKey>>>,
     net: RwLock<Option<NetFile>>,
     roster: RwLock<Roster>,
+    /// Keeping the roster, one at a time: see `keep_roster`.
+    kept_order: Mutex<()>,
     /// This machine's feed in its network, as its author.
     writer: Mutex<Option<Writer>>,
     sink: Arc<SinkSlot>,
@@ -644,16 +646,10 @@ impl Shared {
         if e.op == Op::Remove {
             self.chain_to_removed(&e);
         }
-        let offered = {
-            let mut r = self.roster.writing();
-            let o = r.offer(e.clone())?;
-            if o == Offered::Appended {
-                if let Some(net) = self.network() {
-                    self.dir.write_roster(&net.id, &r)?;
-                }
-            }
-            o
-        };
+        let offered = self.roster.writing().offer(e.clone())?;
+        if offered == Offered::Appended {
+            self.keep_roster()?;
+        }
         if offered == Offered::Duplicate {
             return Ok(offered);
         }
@@ -670,6 +666,19 @@ impl Shared {
         self.members_changed();
         self.chain_out(std::slice::from_ref(&e), &[], from);
         Ok(offered)
+    }
+
+    // The roster as it is now, kept. It's never kept with the roster locked:
+    // the store takes its turn, and the engine's thread holds the store's
+    // turn while it reads the roster (it grounds a message in the chain), so
+    // a writer waiting for the store with the lock would wait for the engine,
+    // and the engine for it, for good. Entries are kept one at a time, each
+    // from the roster as it is by then, so the last kept is the latest.
+    fn keep_roster(&self) -> R<()> {
+        let _one_at_a_time = self.kept_order.locked();
+        let Some(net) = self.network() else { return Ok(()) };
+        let entries = self.roster().entries().to_vec();
+        self.dir.write_entries(&net.id, &entries)
     }
 
     /// Entries waiting for approval, made here or as another member passed
@@ -1379,6 +1388,7 @@ impl Node {
             key: RwLock::new(key),
             net: RwLock::new(net),
             roster: RwLock::new(roster),
+            kept_order: Mutex::new(()),
             writer: Mutex::new(None),
             sink,
             status: Mutex::new(Status::default()),

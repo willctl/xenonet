@@ -100,10 +100,14 @@ struct Host {
 }
 
 fn options(dir: &std::path::Path, shift: f64) -> Options {
+    options_kept(dir, shift, common::kept(&dir.join("state")))
+}
+
+fn options_kept(dir: &std::path::Path, shift: f64, kept: Arc<dyn xenonet_net::persist::Persist>) -> Options {
     let who = dir.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
     let mut o = Options::new(
         dir.join("state").join("network"),
-        common::kept(&dir.join("state")),
+        kept,
         "0.0.0-test",
         "linux",
         Arc::new(move |code: &str, words: &str| {
@@ -129,6 +133,11 @@ impl Host {
     }
 
     async fn open(dir: PathBuf, shift: f64) -> Host {
+        let kept = common::kept(&dir.join("state"));
+        Host::open_kept(dir, shift, kept).await
+    }
+
+    async fn open_kept(dir: PathBuf, shift: f64, kept: Arc<dyn xenonet_net::persist::Persist>) -> Host {
         let home = dir.join("home").to_string_lossy().into_owned();
         let state = dir.join("state").to_string_lossy().into_owned();
         let env = move |k: &str| match k {
@@ -141,7 +150,7 @@ impl Host {
         xenonet_service::serve::wire_root(&mut cores);
         cores.verify = Arc::new(You { person: json!({ "ok": true }) });
         let ctx = Arc::new(Ctx::new(config, "0.0.0-test".into(), cores, Log::new(None, "service", None, None, "/home/nova", 1 << 20)));
-        let svc = NetService::open(options(&dir, shift)).unwrap();
+        let svc = NetService::open(options_kept(&dir, shift, kept)).unwrap();
         let sink = Arc::new(TestSink::default());
         svc.sinks().set(sink.clone());
         let _ = ctx.net.set(svc.clone());
@@ -596,4 +605,50 @@ async fn a_machine_joins_with_an_invite_over_join2() {
     assert_eq!((s, v["code"].clone()), (404, json!("no-ticket")), "the right code after it's retired: {v}");
     let burned = a.state().await["invites"]["burned"].clone();
     assert_eq!((burned[0]["host"].clone(), burned[0]["retired"].clone()), (json!("desk"), json!(true)), "{burned}");
+}
+
+// The roster is locked for writing while an entry is appended, and the
+// engine's thread reads it from inside a store transaction (it grounds a
+// message in the chain's facts). If the append kept the roster locked while
+// it waited for the store, the two would wait on each other for good: a
+// machine in the lab stopped answering with its process alive.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_chain_entry_is_kept_with_the_roster_unlocked_so_a_transaction_that_reads_it_never_waits_for_it() {
+    let dir = std::env::temp_dir().join(format!("xenonet-net-it-roster-lock-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let db = Arc::new(xenonet_store::Db::open(&dir.join("state")).unwrap());
+    let kept = Arc::new(xenonet_service::compose::net::StorePersist(db.clone()));
+    let a = Arc::new(Host::open_kept(dir, 0.0, kept).await);
+    let (s, v) = a.call("POST", "/api/net/create", json!({ "name": "home", "host": "studio" }), true).await;
+    assert_eq!(s, 200, "{v}");
+
+    let (entered, inside) = std::sync::mpsc::channel();
+    let (done, finished) = std::sync::mpsc::channel();
+    let svc = a.svc.clone();
+    std::thread::spawn(move || {
+        let r: Result<(), xenonet_store::sql::SqlError> = db.transaction(|| {
+            entered.send(()).unwrap();
+            // The append below has the roster's write lock by now and wants
+            // the store, which this transaction has.
+            std::thread::sleep(Duration::from_millis(600));
+            let _ = svc.state();
+            Ok(())
+        });
+        done.send(r.is_ok()).unwrap();
+    });
+    inside.recv().unwrap();
+    let adding = {
+        let a = a.clone();
+        tokio::spawn(async move { a.call("POST", "/api/net/relays", json!({ "url": "https://relay.example.net", "add": true }), true).await })
+    };
+    let read = tokio::task::spawn_blocking(move || finished.recv_timeout(Duration::from_secs(15))).await.unwrap();
+    if read != Ok(true) {
+        // The runtime's threads are stuck on the lock too, so the test can't
+        // unwind: it ends here.
+        eprintln!("the transaction waited 15 s for the roster the append was keeping locked: a deadlock");
+        std::process::exit(101);
+    }
+    let (s, v) = tokio::time::timeout(Duration::from_secs(15), adding).await.expect("the append finished").unwrap();
+    assert!(s == 200 || s == 202, "{s} {v}");
 }
