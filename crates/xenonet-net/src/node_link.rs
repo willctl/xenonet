@@ -1241,11 +1241,11 @@ mod requeue_tests {
         let all = vec![loose("a"), loose("b"), loose("c")];
         // Another connection takes everything: nothing waits.
         let mut sent = Vec::new();
-        assert!(not_sent(all.clone(), |e| {
+        let left = not_sent(all.clone(), |e| {
             sent.push(e.id.clone());
             true
-        })
-        .is_empty());
+        });
+        assert_eq!(left.len(), 0);
         assert_eq!(sent, vec!["a", "b", "c"]);
         // No connection takes any: all wait, in order.
         let waiting: Vec<String> = not_sent(all.clone(), |_| false).into_iter().map(|e| e.id).collect();
