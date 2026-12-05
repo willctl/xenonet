@@ -335,8 +335,8 @@ export function createTelemetry({ onSelect, onDecisionKey = null }) {
             <i class="sw ${h(s.app)}"></i>
             <div class="a-main">
               <div class="a-title">${hostTag(n)}${h(n.title)}</div>
-              <div class="a-meta">${need}${stuck}${tool}${subs ? `<span class="a-subs">◈ ${subs}</span>` : ""}${fc}<span class="a-tpm">${compact(s.tpm)}/m</span></div>
-              <div class="ctx-bar" title="context ${compact(s.context.used)} / ${compact(s.context.window)}"><b style="width:${pct.toFixed(1)}%" class="${pct > 90 ? "crit" : pct > 70 ? "warn" : ""}"></b></div>
+              <div class="a-meta">${need}${stuck}${tool}${subs ? `<span class="a-subs">◈ ${subs}</span>` : ""}${fc}${s.remote ? "" : `<span class="a-tpm">${compact(s.tpm)}/m</span>`}</div>
+              ${s.remote ? "" : `<div class="ctx-bar" title="context ${compact(s.context.used)} / ${compact(s.context.window)}"><b style="width:${pct.toFixed(1)}%" class="${pct > 90 ? "crit" : pct > 70 ? "warn" : ""}"></b></div>`}
             </div>
           </li>`;
         })

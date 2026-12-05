@@ -144,3 +144,22 @@ test("what drives the window is told none of a guest's words by `network read`, 
   assert.deepEqual([named.get("~/GUESTDIR").marked, named.get("~/plain").marked], [true, undefined]);
   assert.ok(!("markedCount" in named.get("~/GUESTDIR")));
 });
+
+test("another machine's working or recent sessions are live sessions for the Active panel", async () => {
+  const { remoteLive } = await import("../src/network-map.js");
+  const s = state([row("studio", { founder: true }), row("laptop"), row("rack", { window: false, online: false, seen: NOW - 7200e3 })]);
+  const part = networkPart(s, agents(), NOW);
+  const live = remoteLive(part, NOW);
+  assert.equal(live.length, 3);
+  const working = live.find((x) => x.app === "codex");
+  assert.equal(working.status, "thinking");
+  assert.equal(working.host, "laptop");
+  assert.equal(working.lastEventAt, NOW - 40e3);
+  assert.deepEqual(working.stuck, { reasons: ["ran cargo test 3 times in a row"] });
+  const waiting = live.find((x) => x.needsYou);
+  assert.equal(waiting.status, "idle");
+  assert.equal(waiting.lastEventAt, NOW - 20e3);
+  // An away machine's sessions aren't running as far as anyone knows.
+  assert.ok(live.every((x) => x.host !== "rack"));
+  assert.deepEqual(remoteLive(networkPart({ ...ALONE }, agents(), NOW), NOW), []);
+});

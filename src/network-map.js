@@ -196,3 +196,31 @@ export function withNetwork(graph, part) {
     stats,
   };
 }
+
+// Another machine's sessions in the shape of the live state's, for the
+// Active sessions panel: the live state is this machine's alone, so what
+// those sessions are doing comes from their presence. A machine that's away
+// has nothing running as far as anyone knows.
+export function remoteLive(part, now = Date.now()) {
+  const out = [];
+  for (const n of list(part?.nodes)) {
+    if (n.kind !== "session" || n.stale || !n.presence) continue;
+    const p = n.presence;
+    const working = p.state === "working";
+    out.push({
+      id: n.id,
+      app: n.app,
+      host: n.host,
+      status: working ? "thinking" : "idle",
+      lastEventAt: Number.isFinite(n.updatedAt) ? n.updatedAt : 0,
+      tpm: 0,
+      context: { used: 0, window: 0 },
+      subagents: [],
+      lastTool: null,
+      needsYou: p.waits ? { kind: p.kind ?? "question" } : null,
+      stuck: Array.isArray(p.stuck) && p.stuck.length ? { reasons: p.stuck } : null,
+      remote: true,
+    });
+  }
+  return out;
+}
