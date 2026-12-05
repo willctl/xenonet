@@ -23,7 +23,9 @@ path = "src/main.rs"
 required-features = ["throwaway"]
 
 [features]
-throwaway = ["xenonet-service/throwaway", "dep:tracing-subscriber"]
+throwaway = ["xenonet-service/throwaway"]
+# The lab builds its throwaway program with this, for iroh's logs.
+lab-log = ["dep:tracing-subscriber"]
 
 [dependencies]
 # The throwaway program only: iroh's own logs, when RUST_LOG is set (the lab).
