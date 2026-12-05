@@ -275,11 +275,22 @@ fn publish(ctx: &Ctx, svc: &dyn Network, network: Option<&str>, body: &Value, wi
 
 /// What a throwaway service refuses of the routes it opens (rules.rs's
 /// `THROWAWAY_ROUTES`): letting a machine take delegated work issues a
-/// delegation in the person's name, which a test identity doesn't need.
+/// delegation in the person's name, which a test identity doesn't need; and
+/// `n0` as a relay, which is n0's public infrastructure, not the test
+/// network (a test run names a relay of its own). What else those routes
+/// ask the person for (a relay, a mailbox or more sharing widens) is the
+/// run's test person, as for the other routes.
 #[cfg(feature = "throwaway")]
 fn throwaway_refuses(throwaway: bool, rest: &str, body: &Value) -> Option<&'static str> {
     let delegates = rest == "settings" && body.get("start").and_then(Value::as_str) == Some("delegate");
-    (throwaway && delegates).then_some("a throwaway service doesn't delegate: it issues a delegation in the person's name")
+    let public = rest == "relays" && body.get("url").and_then(Value::as_str).is_some_and(|u| u.trim().eq_ignore_ascii_case("n0"));
+    if !throwaway {
+        return None;
+    }
+    if delegates {
+        return Some("a throwaway service doesn't delegate: it issues a delegation in the person's name");
+    }
+    public.then_some("a throwaway service uses relays of its own, not n0's public ones")
 }
 
 async fn settings(svc: &dyn Network, network: Option<&str>, body: &Value, window: bool) -> NetResult {
@@ -317,5 +328,19 @@ mod tests {
         assert!(throwaway_refuses(false, "settings", &delegate).is_none(), "a real service decides as it did");
         assert!(throwaway_refuses(true, "settings", &json!({ "start": "network" })).is_none());
         assert!(throwaway_refuses(true, "invite", &delegate).is_none(), "only the settings route takes a start");
+    }
+
+    #[test]
+    fn a_throwaway_service_keeps_to_its_own_relays_not_n0s_public_ones() {
+        for url in ["n0", " N0 ", "n0\n"] {
+            let body = json!({ "url": url });
+            assert!(throwaway_refuses(true, "relays", &body).is_some(), "{url:?}: n0's relays are the internet's");
+            assert!(throwaway_refuses(true, "relays", &json!({ "url": url, "mine": true })).is_some(), "{url:?}: nor as the machine's own");
+            assert!(throwaway_refuses(false, "relays", &body).is_none(), "a real service decides as it did");
+        }
+        let own = json!({ "url": "https://relay-a.lab.test" });
+        assert!(throwaway_refuses(true, "relays", &own).is_none(), "the lab's own relay is the point");
+        assert!(throwaway_refuses(true, "mailboxes", &json!({ "host": "n0" })).is_none(), "a mailbox is a member's name");
+        assert!(throwaway_refuses(true, "sharing", &json!({ "sharing": "all" })).is_none());
     }
 }

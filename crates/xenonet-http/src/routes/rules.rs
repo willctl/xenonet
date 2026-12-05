@@ -575,10 +575,13 @@ fn scope_words(scope: ReadScope) -> &'static str {
 /// The routes a throwaway test service (docs/design/test-identity.md) opens
 /// to the API credential alone, as if from the window: forming and leaving
 /// a network of test machines, which asks the person where there is one.
-/// Never another row; `PUT settings` with `start` set to `delegate`, which
-/// issues a person's delegation, is refused in its handler.
+/// Then relays, mailboxes and sharing, which widen what the network
+/// reaches and so ask the test person too. Never another row; `PUT
+/// settings` with `start` set to `delegate`, which issues a person's
+/// delegation, and a relay named `n0`, which is n0's public relays, are
+/// refused in the handler.
 #[cfg(feature = "throwaway")]
-pub const THROWAWAY_ROUTES: [(&str, &str); 7] = [
+pub const THROWAWAY_ROUTES: [(&str, &str); 10] = [
     ("POST", "/api/net/create"),
     ("POST", "/api/net/join"),
     ("POST", "/api/net/invite"),
@@ -586,6 +589,9 @@ pub const THROWAWAY_ROUTES: [(&str, &str); 7] = [
     ("POST", "/api/net/leave"),
     ("POST", "/api/net/remove"),
     ("PUT", "/api/net/settings"),
+    ("POST", "/api/net/relays"),
+    ("POST", "/api/net/mailboxes"),
+    ("PUT", "/api/net/sharing"),
 ];
 
 /// What a marked caller is told.
@@ -909,11 +915,8 @@ mod tests {
             ("POST", "/api/net/rekey"),
             ("POST", "/api/net/forwards/approve"),
             ("POST", "/api/net/forwards/sign"),
-            ("POST", "/api/net/relays"),
-            ("POST", "/api/net/mailboxes"),
             ("POST", "/api/net/replace"),
             ("POST", "/api/net/svc/publish"),
-            ("PUT", "/api/net/sharing"),
             ("POST", "/api/assistant/gr_0123456789abcdef01234567/tunnel/start"),
         ] {
             let by = admitted(&ctx, method, path, &[]).await.map(|r| r.by.window);
@@ -927,6 +930,22 @@ mod tests {
         assert!(admit(&ctx, &mut req).await.is_err());
         let mut req = Req::fake(method, path, &[], None);
         assert!(admit(&ctx, &mut req).await.is_err(), "no credential at all");
+    }
+
+    #[cfg(feature = "throwaway")]
+    #[tokio::test]
+    async fn the_throwaway_mode_opens_relays_mailboxes_and_sharing_to_the_credential_alone() {
+        let ctx = throwaway_ctx(true);
+        for (method, path) in [("POST", "/api/net/relays"), ("POST", "/api/net/mailboxes"), ("PUT", "/api/net/sharing")] {
+            assert!(THROWAWAY_ROUTES.contains(&(method, path)), "{method} {path} is listed");
+            let req = admitted(&ctx, method, path, &[]).await.unwrap_or_else(|_| panic!("{method} {path} is open to the credential in the mode"));
+            assert!(req.by.window, "{method} {path} takes the window's word");
+            let with_token = admitted(&ctx, method, path, &[("authorization", "Bearer x")]).await.map(|r| r.by.window);
+            assert!(!matches!(with_token, Ok(true)), "{method} {path}: a token never takes the window's word");
+            let mut wrong = Req::fake(method, path, &[(CREDENTIAL, "not-the-credential")], None);
+            assert!(admit(&ctx, &mut wrong).await.is_err(), "{method} {path}: a wrong credential");
+            assert!(admitted(&throwaway_ctx(false), method, path, &[]).await.is_err(), "{method} {path}: no mode, no change");
+        }
     }
 
     #[cfg(feature = "throwaway")]

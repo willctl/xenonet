@@ -159,10 +159,18 @@ call carries the file credential alone (`creds.file && !creds.token &&
 touched, so a message never gains the person's authority.
 
 `THROWAWAY_ROUTES`: `POST /api/net/create`, `/join`, `/leave`, `/invite`,
-`/approve`, `/remove`, and `PUT /api/net/settings` without `start=delegate`
-(that issues a person delegation; refused in the mode). Relays, mailboxes,
-replace, svc publish, sharing and device revoke are added when the tests
-that need them are written. Actors, A2A, forwards, rekey, delegation,
+`/approve`, `/remove`, `/relays`, `/mailboxes`, and `PUT /api/net/settings`
+and `/sharing`. Two parts are refused in the mode, in the handler
+(`throwaway_refuses`, `routes/net.rs`): `start=delegate` on settings, which
+issues a person delegation, and a relay named `n0` on `/relays` (for the
+network's chain and for the machine's own), which is n0's public
+infrastructure, so a run names a relay of its own. The rest of the three
+reaches nothing past the run: a relay or mailbox added, or more sharing,
+widens what the network reaches and asks for presence, which the run's
+test person gives as it does for `/create` and `/invite`; the entries go
+in the run's own chain and state directory, and the mailbox is a member of
+that network. Replace, svc publish and device revoke are added when the
+tests that need them are written. Actors, A2A, forwards, rekey, delegation,
 pairing, terminals, sign-in, cells, the doctor by hand, `service install`
 and every route outside `/api/net/*` stay as they are. The component
 socket's `on_person` asks `verify.person` and nothing on that path reads `config.throwaway`; no test pins that, it is the absence of a branch.
@@ -196,7 +204,7 @@ nothing before they refuse; a join request of the other kind is refused (`same_k
 
 `xenonet-http` (`rules.rs`): in the mode the file credential reaches each
 `THROWAWAY_ROUTES` row as the window; the same call with a token, a wrong
-credential or `start=delegate` is refused; `/api/runs/sign-in`, `/api/cells`,
+credential, `start=delegate` or a relay named `n0` is refused; `/api/runs/sign-in`, `/api/cells`,
 `POST /api/doctor` (by hand), `/api/net/rekey`, forwards approve and
 `/api/assistant/*` stay refused; without `config.throwaway` no row changes;
 the list holds only `/api/net/*` rows.
