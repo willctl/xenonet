@@ -3,7 +3,7 @@ import { createUpdatesPanel } from "./updates.js";
 import { createBackground } from "./background.js";
 import { createNetwork } from "./network.js";
 import { chimeHere } from "./network-model.js";
-import { networkPart, withNetwork, partKey } from "./network-map.js";
+import { networkPart, withNetwork, partKey, remoteLive } from "./network-map.js";
 import "@fontsource/chakra-petch/400.css";
 import "@fontsource/chakra-petch/500.css";
 import "@fontsource/chakra-petch/600.css";
@@ -1048,6 +1048,8 @@ function keepIds() {
   // Another machine's sessions that wait on you or seem stuck, as their
   // presence says.
   for (const n of netPart?.nodes ?? []) if (n.presence?.waits || n.presence?.stuck) keep.add(n.id);
+  // And those working or active lately, which the Active sessions panel lists.
+  for (const s of remoteLive(netPart)) if (s.status !== "idle" || Date.now() - s.lastEventAt < 3 * 60e3) keep.add(s.id);
   return keep;
 }
 
@@ -1101,7 +1103,7 @@ function mapNetwork(view) {
   netKey = key;
   netPart = part;
   if (serverGraph) applyGraph();
-  if (relabel && lastLive) applyLive(lastLive);
+  if (lastLive) applyLive(lastLive);
 }
 
 function reveal(id) {
@@ -1246,7 +1248,9 @@ function applyLive(snap) {
   if (snap.sessions.some((s) => (s.status !== "idle" || s.needsYou || s.stuck) && fullIndex.has(s.id) && !scene.getNode(s.id))) applyGraph();
   scene.setLive(snap);
   hud.setLive(snap);
-  telemetry.update(snap, hud.index);
+  // The live state is this machine's: the others' sessions join the Active
+  // sessions panel from their presence.
+  telemetry.update({ ...snap, sessions: [...snap.sessions, ...remoteLive(netPart)] }, hud.index);
   alerts.update(snap, hud.index);
   needsYou.refresh();
   const working = snap.sessions.filter((s) => s.status !== "idle").length;

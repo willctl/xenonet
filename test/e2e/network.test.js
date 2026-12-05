@@ -269,6 +269,14 @@ test("net-founder: the other machines on the map from their presence, one dimmed
   const far = found.nodes.find((n) => n.host === "laptop");
   assert.ok(far, JSON.stringify(found));
   assert.deepEqual([far.host, far.network, far.waits], ["laptop", true, true]);
+  // Active sessions lists it with its machine's tag, and the count counts it.
+  const active = await until(async () => {
+    const r = await s.eval(`return { rows: [...document.querySelectorAll("#agents li[data-goto]")].map((li) => ({ id: li.dataset.goto, text: li.innerText.replace(/\\s+/g, " ") })), count: document.querySelector("#agents-count").textContent }`);
+    return r.rows.some((x) => x.id === far.id) ? r : null;
+  });
+  assert.ok(active, "another machine's session is in Active sessions");
+  assert.match(active.rows.find((x) => x.id === far.id).text, /laptop.*Fix the login redirect/);
+  assert.ok(Number(active.count) >= 1, active.count);
   // Selected, it shows what its presence says, escaped, with Message.
   await s.driver("select", far.id);
   const panel = await until(async () => {
