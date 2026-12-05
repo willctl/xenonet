@@ -37,7 +37,8 @@ use crate::keys::{HostKey, PublicKeys};
 use crate::{NetError, R};
 use iroh::address_lookup::{AddressLookup, AddressLookupBuilder, AddressLookupBuilderError, EndpointData, EndpointInfo, Item, MemoryLookup};
 use iroh::endpoint::{
-    AfterHandshakeOutcome, BeforeConnectOutcome, Builder, Connection, ConnectionError, EndpointHooks, PortmapperConfig, RecvStream, SendStream, Side as QuicSide, VarInt,
+    AfterHandshakeOutcome, BeforeConnectOutcome, Builder, Connection, ConnectionError, EndpointHooks, IdleTimeout, PortmapperConfig, QuicTransportConfig, RecvStream, SendStream,
+    Side as QuicSide, VarInt,
 };
 use iroh::protocol::{AcceptError, ProtocolHandler, Router};
 use iroh::tls::CaTlsConfig;
@@ -282,8 +283,10 @@ impl Addresses {
         // A member's home relay moves when its relay stops, and the relay
         // an old address record names is all the others have until a link
         // brings a new one, which two machines that have lost each other
-        // can't send. So a listed relay in a record stands for the other relays
-        // this endpoint lists too: they're where the member can have moved to.
+        // can't send. So a record that names one of the relays this endpoint
+        // lists (the relays the networks it's in have in common, plus this
+        // machine's own) gets all of them: they're where the member can
+        // have moved to.
         let listed = self.listed.locked().clone();
         if let Some(r) = relay {
             if listed.contains(&relay_url(r)?) {
@@ -636,6 +639,10 @@ impl IrohDial {
             .alpns(offered.clone())
             .relay_mode(relay_mode(&settings.relays)?)
             .ca_tls_config(relay_tls(&settings.roots))
+            // The idle timeout is set, not left to iroh's default, since
+            // what a dead connection was sent is kept for as long
+            // (`link2::LINK_IDLE`).
+            .transport_config(QuicTransportConfig::builder().max_idle_timeout(IdleTimeout::try_from(crate::link2::LINK_IDLE).ok()).build())
             .portmapper_config(PortmapperConfig::Disabled)
             // No session tickets, so no 0-RTT: every connection does the
             // whole handshake.

@@ -118,6 +118,9 @@ struct Party {
     /// The networks each hello it took spoke of.
     hellos: Mutex<Vec<String>>,
     duplicates: AtomicU64,
+    /// What a connection that ended handed back (`unsent`): the peer, the
+    /// envelopes, and whether the peer was connected still when it did.
+    unsent: Mutex<Vec<(PeerId, Vec<Envelope>, bool)>>,
     wants: AtomicU64,
     refused: AtomicU64,
     holds: Mutex<Holds>,
@@ -180,6 +183,7 @@ impl Party {
             live: Mutex::new(Vec::new()),
             hellos: Mutex::new(Vec::new()),
             duplicates: AtomicU64::new(0),
+            unsent: Mutex::new(Vec::new()),
             wants: AtomicU64::new(0),
             refused: AtomicU64::new(0),
             holds: Mutex::new(Holds::Honest),
@@ -623,6 +627,11 @@ impl Machine for Party {
         let out = crate::holder::serve(&view, at, peer, (network, author, from), held, &mut self.fetching.locked().limits, now);
         self.served.fetch_add(out.iter().filter(|o| matches!(o, Out::Envelope(_))).count() as u64, Ordering::SeqCst);
         out
+    }
+
+    fn unsent(&self, peer: PeerId, loose: Vec<Envelope>) {
+        let connected = self.links().is_connected(peer);
+        self.unsent.locked().push((peer, loose, connected));
     }
 
     fn up(&self, peer: PeerId, up: bool) {
@@ -1302,4 +1311,112 @@ async fn a_connection_that_ends_also_hands_back_the_loose_envelopes_it_wrote_a_m
     written.locked().recent.push_back((tokio::time::Instant::now(), loose_or_kept(Class::Loose, "recent")));
     let ids: Vec<String> = unsent_of(&rx, &written).await.into_iter().map(|e| e.id).collect();
     assert_eq!(ids, vec!["recent"]);
+}
+
+fn weighty(id: &str, bytes: usize) -> Envelope {
+    Envelope { body: vec![0; bytes], ..loose_or_kept(Class::Loose, id) }
+}
+
+#[test]
+fn the_envelope_written_moves_from_flight_to_recent_and_only_a_loose_one_does() {
+    let mut w = Written::default();
+    w.start(&loose_or_kept(Class::Loose, "a"));
+    assert_eq!(w.flight.as_ref().map(|e| e.id.as_str()), Some("a"));
+    assert!(w.recent.is_empty());
+    w.done();
+    assert!(w.flight.is_none());
+    assert_eq!(w.recent.iter().map(|(_, e)| e.id.as_str()).collect::<Vec<_>>(), vec!["a"]);
+    // Kept and live ones never enter it.
+    for class in [Class::Kept, Class::Live] {
+        w.start(&loose_or_kept(class, "x"));
+        w.done();
+    }
+    assert_eq!(w.recent.len(), 1);
+}
+
+#[test]
+fn recent_holds_at_most_32_envelopes_and_4_mib_of_bodies_the_oldest_going_first() {
+    let mut w = Written::default();
+    for i in 0..40 {
+        w.start(&loose_or_kept(Class::Loose, &i.to_string()));
+        w.done();
+    }
+    let ids: Vec<String> = w.recent.iter().map(|(_, e)| e.id.clone()).collect();
+    assert_eq!(ids.len(), RECENT);
+    assert_eq!((ids.first().unwrap().as_str(), ids.last().unwrap().as_str()), ("8", "39"));
+    // Five of 1 MiB leave the last four.
+    let mut w = Written::default();
+    for i in 0..5 {
+        w.start(&weighty(&i.to_string(), 1 << 20));
+        w.done();
+    }
+    let ids: Vec<String> = w.recent.iter().map(|(_, e)| e.id.clone()).collect();
+    assert_eq!(ids, vec!["1", "2", "3", "4"]);
+    assert_eq!(w.bytes, 4 << 20);
+    assert!(w.take().len() == 4 && w.bytes == 0 && w.recent.is_empty());
+}
+
+#[tokio::test]
+async fn what_goes_again_is_the_recent_ones_then_the_one_in_flight_then_the_queued() {
+    let (tx, rx) = mpsc::unbounded_channel();
+    let rx = tokio::sync::Mutex::new(rx);
+    let written = Mutex::new(Written::default());
+    for id in ["r1", "r2"] {
+        written.locked().start(&loose_or_kept(Class::Loose, id));
+        written.locked().done();
+    }
+    written.locked().start(&loose_or_kept(Class::Loose, "flight"));
+    for id in ["q1", "q2"] {
+        tx.send(Out::Envelope(loose_or_kept(Class::Loose, id))).unwrap();
+    }
+    let ids: Vec<String> = unsent_of(&rx, &written).await.into_iter().map(|e| e.id).collect();
+    assert_eq!(ids, vec!["r1", "r2", "flight", "q1", "q2"]);
+}
+
+#[test]
+fn a_connection_ended_by_the_network_hands_back_what_it_wrote_after_it_is_gone_and_a_repeat_is_dropped_by_the_receiver() {
+    let mut s = sim(31);
+    let a = Party::new(A, &[(N1, &[A, B])]);
+    let b = Party::new(B, &[(N1, &[A, B])]);
+    serve(&mut s, &b);
+    let (a2, b2) = (a.clone(), b.clone());
+    s.client("a", async move {
+        a2.start().await?;
+        settled(&a2, &b2).await?;
+        // Loose messages and a kept claim between them.
+        let mut sent = Vec::new();
+        for i in 0..3 {
+            let e = a2.write(N1, Kind::Message, json!({ "to": "b", "text": format!("m{i}") }));
+            assert!(a2.send(&e, B));
+            sent.push(Party::seal(&e, B).id);
+            let c = a2.claim(N1, i);
+            assert!(a2.send(&c, B));
+        }
+        until("the messages came", || b2.applied.locked().iter().filter(|e| e.class() == xenonet_log::feed::Class::Loose).count() == 3).await?;
+        turmoil::partition("a", "b");
+        a2.drop_links();
+        until("it handed them back", || !a2.unsent.locked().is_empty()).await?;
+        {
+            let handed = a2.unsent.locked();
+            let (who, back, connected) = &handed[0];
+            assert_eq!(*who, peer(B));
+            // In the order written, the kept ones left out, and after the
+            // connection was out of the way.
+            assert_eq!(back.iter().map(|e| e.id.clone()).collect::<Vec<_>>(), sent);
+            assert!(!connected, "it was handed back while the ended connection still stood");
+        }
+        // A machine that keeps them sends them again when it can: the
+        // receiver drops each as a repeat and applies none twice.
+        turmoil::repair("a", "b");
+        until("connected again", || a2.links().is_connected(peer(B))).await?;
+        settled(&a2, &b2).await?;
+        let before = b2.duplicates.load(Ordering::SeqCst);
+        for env in a2.unsent.locked()[0].1.clone() {
+            a2.links().send(peer(B), Out::Envelope(env)).unwrap();
+        }
+        until("the repeats came", || b2.duplicates.load(Ordering::SeqCst) >= before + 3).await?;
+        assert_eq!(b2.applied.locked().iter().filter(|e| e.class() == xenonet_log::feed::Class::Loose).count(), 3);
+        Ok(())
+    });
+    s.run().unwrap();
 }
