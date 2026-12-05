@@ -1282,11 +1282,24 @@ async fn a_connection_that_ends_hands_back_the_loose_envelopes_it_didnt_write_an
     let (tx, rx) = mpsc::unbounded_channel();
     let rx = tokio::sync::Mutex::new(rx);
     // The one being written when it ended, and what was queued behind it.
-    let flight = Mutex::new(Some(loose_or_kept(Class::Loose, "in-flight")));
+    let written = Mutex::new(Written { flight: Some(loose_or_kept(Class::Loose, "in-flight")), ..Written::default() });
     tx.send(Out::Envelope(loose_or_kept(Class::Kept, "kept"))).unwrap();
     tx.send(Out::Envelope(loose_or_kept(Class::Loose, "queued"))).unwrap();
     tx.send(Out::Envelope(loose_or_kept(Class::Live, "live"))).unwrap();
-    let ids: Vec<String> = unsent_of(&rx, &flight).await.into_iter().map(|e| e.id).collect();
+    let ids: Vec<String> = unsent_of(&rx, &written).await.into_iter().map(|e| e.id).collect();
     assert_eq!(ids, vec!["in-flight", "queued"]);
     assert!(tx.send(Out::Envelope(loose_or_kept(Class::Loose, "late"))).is_err(), "nothing is queued for it after");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_connection_that_ends_also_hands_back_the_loose_envelopes_it_wrote_a_moment_ago_and_not_older_ones() {
+    let (_tx, rx) = mpsc::unbounded_channel::<Out>();
+    let rx = tokio::sync::Mutex::new(rx);
+    let written = Mutex::new(Written::default());
+    let now = tokio::time::Instant::now();
+    written.locked().recent.push_back((now, loose_or_kept(Class::Loose, "old")));
+    tokio::time::advance(RECENT_FOR + Duration::from_secs(1)).await;
+    written.locked().recent.push_back((tokio::time::Instant::now(), loose_or_kept(Class::Loose, "recent")));
+    let ids: Vec<String> = unsent_of(&rx, &written).await.into_iter().map(|e| e.id).collect();
+    assert_eq!(ids, vec!["recent"]);
 }
