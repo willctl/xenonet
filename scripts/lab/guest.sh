@@ -4,7 +4,7 @@
 # text, so nothing from the Mac's environment comes along.
 set -euo pipefail
 umask 022
-export PATH="$HOME/.local/bin:$HOME/.local/node/bin:$HOME/.cargo/bin:/usr/local/bin:/usr/bin:/usr/sbin:/bin:/sbin"
+export PATH="$HOME/bin:$HOME/.local/bin:$HOME/.local/node/bin:$HOME/.cargo/bin:/usr/local/bin:/usr/bin:/usr/sbin:/bin:/sbin"
 export DISABLE_AUTOUPDATER=1
 # `adytum exec` starts no login session, so systemctl --user needs to be told
 # where the user's manager is (it runs without a login: linger, below).
@@ -226,7 +226,13 @@ subjects() {
 
 # The cell's addresses on the lab's LAN (LAN_DEV), as `ip -j` gives them.
 lanaddrs() {
-  ip -j addr show dev "$LAN_DEV"
+  if command -v ip >/dev/null; then
+    ip -j addr show dev "$LAN_DEV"
+  else
+    # A peer's container has no `ip`: Node gives the same addresses, in the
+    # shape `ip -j` has.
+    node -e 'const a = require("os").networkInterfaces()[process.env.LAN_DEV] ?? []; console.log(JSON.stringify([{ addr_info: a.map((x) => ({ local: x.address, mac: x.mac })) }]));'
+  fi
 }
 
 # Lima's name for the Mac, host.lima.internal: on user-v2, the gateway that
@@ -476,6 +482,115 @@ s.bind(Number(PORT), GROUP ? undefined : mine, () => {
   setTimeout(() => done("none"), 5000);
 });
 EOF
+}
+
+# ---------- the peers (README.md, "The peers") ----------
+#
+# The peers' Lima cell compiles XenoNet in a Rust container (so its libc is
+# the peers' Node image's), and each peer is a container that runs
+# xenonet-throwaway. These steps run in the Lima cell, or inside a peer.
+
+# In the peers' cell, as the lab user: the checkout lab.mjs pushes XenoNet
+# to, with the demo world's made-up git identity.
+peerinit() {
+  git config --global user.name Nova
+  git config --global user.email nova@example.com
+  git config --global init.defaultBranch main
+  if [ ! -d "$HOME/xenonet/.git" ]; then
+    git init -q -b lab "$HOME/xenonet"
+  fi
+}
+
+# As root in the peers' cell: the two programs, built in BUILD_IMAGE from the
+# checkout's lab branch, into ~/peers-bin, stripped. `xenonet` is built
+# before the feature build, which only adds xenonet-throwaway (docs/design/
+# test-identity.md, section 3); the commit built is in built-from, so a
+# build of the same commit is skipped. Cargo's downloads stay in the cell.
+peerbuild() {
+  local home="/home/$LAB_USER" sha
+  # nerdctl takes its runtime folder from this, and root has no /run/user.
+  unset XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS
+  sha="$(git -c safe.directory='*' -C "$home/xenonet" rev-parse HEAD)"
+  if [ "$(cat "$home/peers-bin/built-from" 2>/dev/null || true)" = "$sha" ]; then
+    echo "built=already"
+    return 0
+  fi
+  mkdir -p "$home/.cache/peers-cargo/registry" "$home/.cache/peers-cargo/git" "$home/peers-bin"
+  nerdctl run --rm \
+    -v "$home/xenonet:/src" -v "$home/peers-bin:/out" \
+    -v "$home/.cache/peers-cargo/registry:/usr/local/cargo/registry" -v "$home/.cache/peers-cargo/git:/usr/local/cargo/git" \
+    -w /src -e CARGO_PROFILE_DEV_DEBUG=0 -e CARGO_TERM_COLOR=never -e CARGO_INCREMENTAL=0 \
+    "$BUILD_IMAGE" bash -ec '
+      git config --global --add safe.directory "*"
+      rustup toolchain install >/dev/null 2>&1
+      cargo build -q -p xenonet-cli
+      strip -o /out/xenonet target/debug/xenonet
+      cargo build -q -p xenonet-cli --features throwaway --bin xenonet-throwaway
+      strip -o /out/xenonet-throwaway target/debug/xenonet-throwaway
+    '
+  chown -R "$LAB_USER:" "$home/peers-bin" "$home/.cache/peers-cargo"
+  printf '%s\n' "$sha" >"$home/peers-bin/built-from"
+  echo "built=$sha"
+}
+
+# The commit the peers' programs were built from.
+peersha() {
+  cat "$HOME/peers-bin/built-from"
+}
+
+# Inside a peer. The run's id is in ~/run-id, its state under ~/peer-state.
+peer_pid() {
+  cat "$HOME/serve.pid" 2>/dev/null || true
+}
+
+peerstop() {
+  local pid i
+  pid="$(peer_pid)"
+  [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null || return 0
+  kill "$pid" 2>/dev/null || true
+  for i in $(seq 1 50); do
+    kill -0 "$pid" 2>/dev/null || return 0
+    sleep 0.2
+  done
+  kill -9 "$pid" 2>/dev/null || true
+}
+
+# xenonet-throwaway serve, as the run in ~/run-id (docs/design/test-identity.md,
+# section 3): its own instance and state folder, an hour at most, and no
+# request to Anthropic for a plan's usage. It comes up when its API answers.
+peerstart() {
+  local state="$HOME/peer-state" i
+  peerstop
+  mkdir -p "$state"
+  XENONET_INSTANCE=throwaway XENONET_STATE_DIR="$state" XENONET_RUNTIME_DIR="$state/runtime" \
+    XENONET_THROWAWAY="$(cat "$HOME/run-id")" XENONET_THROWAWAY_HOURS="$HOURS" XENONET_PORT=47840 XENONET_CLAUDE_USAGE=off \
+    setsid nohup "$HOME/bin/xenonet-throwaway" serve >>"$HOME/serve.log" 2>&1 </dev/null &
+  echo $! >"$HOME/serve.pid"
+  for i in $(seq 1 60); do
+    if health 47840 >/dev/null 2>&1; then return 0; fi
+    kill -0 "$(peer_pid)" 2>/dev/null || { echo "xenonet-throwaway stopped: $(tail -n 3 "$HOME/serve.log" | tr '\n' ' ')" >&2; exit 1; }
+    sleep 1
+  done
+  echo "xenonet-throwaway didn't answer in a minute" >&2
+  exit 1
+}
+
+# A new run: the service stopped, its state folder and logs gone, the run's
+# id set.
+peernew() {
+  peerstop
+  rm -rf "$HOME/peer-state" "$HOME/serve.log" "$HOME/serve.pid"
+  printf '%s\n' "$RUN" >"$HOME/run-id"
+}
+
+# One fact a line: the interface's MAC and address, and what the process
+# uses.
+peerfacts() {
+  node -e 'const a = (require("os").networkInterfaces()[process.env.LAN_DEV] ?? []).filter((x) => x.family === "IPv4")[0]; console.log("mac=" + a?.mac); console.log("ip=" + a?.address);'
+  local pid
+  pid="$(peer_pid)"
+  if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then echo "serving=$pid"; echo "rss_kb=$(awk '/VmRSS/ {print $2}' "/proc/$pid/status" 2>/dev/null || echo 0)"; else echo "serving="; fi
+  echo "run=$(cat "$HOME/run-id" 2>/dev/null || true)"
 }
 
 # ---------- as root (adytum exec --root) ----------

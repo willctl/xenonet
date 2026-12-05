@@ -34,6 +34,49 @@ export const VMS = {
 // first, so the golden copy goes last.
 export const LAB_CELLS = [...Object.values(VMS).map((v) => v.cell), ...Object.values(BASES).map((b) => b.cell)];
 
+// The peers: one more Lima cell, with containers on, that holds a container
+// for each XenoNet peer. The peers join one network of their own through the
+// throwaway identity (docs/design/test-identity.md), so no person is needed.
+// The containers share a bridge on one named network, which carries mDNS;
+// the cell sits behind the lab's wall like the others. Images are pinned by
+// digest. The peers run Debian 12's Node image (git and curl are in it), so
+// XenoNet is built in Debian 12's Rust image: the same libc.
+export const PEERS = {
+  cell: "adytum-lab-peers",
+  network: "net-peers",
+  size: { cpus: 4, memoryMib: 6144, diskGib: 20 },
+  count: 3,
+  max: 8,
+  image: "docker.io/library/node:22-bookworm@sha256:452a97b71465cc1dfb61eddf8e5f3b6f156bab7de21f37d25d8a61eaccc24844",
+  build: "docker.io/library/rust:1-bookworm@sha256:49b7b30d7c9511319995d1d5f6ad7a1859588064d6d8cb67dac487c548d71d86",
+  // runc, not Adytum's default gVisor: a gVisor container on a named network
+  // has no loopback (no `lo`, bind 127.0.0.1 fails), and XenoNet's API
+  // listens on 127.0.0.1. The cell is still a VM behind the wall, and an open
+  // runc container keeps Adytum's other rules (user 1000, no capabilities,
+  // no new privileges, a pids limit).
+  runtime: "runc",
+  // The image's user and home, and where a peer keeps its run's state.
+  home: "/home/node",
+  stateDir: "/home/node/peer-state",
+  // How long a run lasts (XENONET_THROWAWAY_HOURS, 1 at the least).
+  hours: 1,
+};
+export const peerIds = (n = PEERS.count) => {
+  if (!Number.isInteger(n) || n < 2 || n > PEERS.max) throw new Error(`the peers are 2 to ${PEERS.max}, not ${n}`);
+  return Array.from({ length: n }, (_, i) => `p${i + 1}`);
+};
+export const isPeer = (id) => /^p[1-9]$/.test(id);
+export const peerCell = (id) => {
+  if (!isPeer(id)) throw new Error(`"${id}" isn't a peer (p1, p2, …)`);
+  return `${PEERS.cell}-${id}`;
+};
+// Every cell the peers may own, which `peers rm` removes by name: never by
+// a pattern against what Adytum lists.
+export const PEER_CELLS = [...peerIds(PEERS.max).map(peerCell), PEERS.cell];
+// What a peer's XenoNet reads, and what the lab's commands in its container
+// need (the command and the credential it reads are under the state folder).
+export const PEER_RUNTIME = `${PEERS.stateDir}/runtime`;
+
 export const HOST_ID = /^[a-z][a-z0-9-]{1,31}$/;
 export const DEMO_PORT = 47841;
 export const REAL_PORT = 47840;

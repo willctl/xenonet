@@ -8,7 +8,8 @@ which joins a network with the Mac's
 LAN of their own, so the checks can test XenoNet's transport between
 machines: direct paths, your own relays, mailboxes and catch-up, which phase
 5 of the rewrite builds ([direction.md](../../docs/design/direction.md)).
-mDNS can't cross the cells' LAN (below). The lab has two Linux cells.
+mDNS can't cross the cells' LAN (below). The lab has two Linux cells, and
+a third that holds many peers in containers (below).
 
 ```sh
 npm run lab -- build --ref main   # the golden copy, once
@@ -60,7 +61,11 @@ ChatGPT plans, as on the Mac.
 | `up [vm…]` / `down [vm…]` | Starts or stops working cells |
 | `push [vm…] [--ref R]` | Sends XenoNet at git ref R into running cells, rebuilds it, and restarts its services |
 | `check [vm…] [--only C,…]` | Each cell's checks, then the transport checks across vm1 and vm2, then Xenolith's (below). `--only` runs just the transport or Xenolith checks named |
-| `teardown [--yes]` | Removes the lab's cells, by name |
+| `teardown [--yes]` | Removes the lab's cells, by name (not the peers') |
+| `peers up [N]` | The peers (below): creates their cell and N containers (3 by default, 2 to 8), builds XenoNet in the cell, and starts a run again that was going |
+| `peers form` | Starts a new run and forms the peers into one network, then shows each peer sees the others and sends a message |
+| `peers check [--only C,…]` | The transport checks that need only a network, across p1 and p2 |
+| `peers status` / `down` / `rm` | The peers' state and memory; stops the cell (and so the peers); removes the peers' cells by name |
 
 ## What's in each cell
 
@@ -175,7 +180,8 @@ ChatGPT plans, as on the Mac.
 ## The transport checks
 
 Then it runs the transport checks (`transport.mjs`) across vm1 and vm2.
-Each prints one line:
+The ones that need only a network also run across the peers with no owner
+(`peers check`, below). Each prints one line:
 
 - `ok` or `FAIL`;
 - `wait`: not in this build yet. The check needs phase 5 code that the
@@ -264,6 +270,74 @@ there.
 
 macOS may ask once, in a window, whether XenoNet may reach the local
 network, when its endpoint first uses the LAN. That's yours to allow.
+
+## The peers
+
+Many XenoNets in one cell, with no person to join them. `adytum-lab-peers` is
+one more Lima cell, behind the lab's wall, made with containers on. Each peer
+`p1`, `p2`, … is a runc container in it (gVisor, Adytum's default, gives a
+container on a named network no loopback, and XenoNet's API listens on
+127.0.0.1) (`adytum-lab-peers-p1`, …), all on
+the Adytum named network `net-peers`: one bridge, which carries multicast, so
+mDNS finds the others (the two VMs' `user-v2` switch can't). They are the
+peers' host ids.
+
+```sh
+npm run lab -- peers up 3     # the cell, XenoNet built in it, three containers
+npm run lab -- peers form     # a new run, one network of the three, shown working
+npm run lab -- peers check    # mdns, lan-message, gap, restore
+npm run lab -- peers down     # stops the cell and with it the peers
+npm run lab -- peers rm       # removes adytum-lab-peers and its containers, by name
+```
+
+- **The build.** `peers up` sends XenoNet as the lab does (a git bundle on
+  `adytum exec`'s stdin, into `~/xenonet` in the peers' cell) and compiles it in
+  `rust:1-bookworm` in that cell: `xenonet`, then `xenonet-throwaway` with
+  `--features throwaway --bin xenonet-throwaway`, stripped, into `~/peers-bin`.
+  The peers run `node:22-bookworm` (git, curl and Node are in it), the same
+  libc as the build. Both images are pinned by digest in `config.mjs`. A build
+  of a commit already built is skipped, and a container whose programs are
+  from that commit isn't copied to again.
+- **The run.** Each peer runs `xenonet-throwaway serve` with
+  `XENONET_INSTANCE=throwaway`, its own state folder (`~/peer-state`),
+  `XENONET_THROWAWAY=<run id>` (`peers form` makes a new one, and each peer's
+  state with it) and `XENONET_THROWAWAY_HOURS=1`: a run ends after an hour,
+  and `peers form` starts the next. The service reads nothing of the cell's
+  and asks Anthropic for no plan usage.
+- **No person.** `peers form` runs `xenonet net create`, `invite` and `join`
+  inside the containers. The throwaway program opens those routes to the
+  API's file credential (`THROWAWAY_ROUTES`,
+  [test-identity.md](../../docs/design/test-identity.md)), and its keys and
+  presence are the throwaway identity's, so nothing is asked of a person and
+  nothing is weakened in the real `xenonet`, which refuses a throwaway
+  network and which no peer runs as its service. mDNS is on.
+- **The checks.** `peers check` runs `mdns`, `lan-message`, `gap` and
+  `restore` across p1 and p2 with the same code the VMs' checks use (a check
+  names its pair of machines, `ctx.pair`). The gap's cut is made in the
+  peers' cell, on the bridge, by the container's MAC address, since a
+  container holds no capabilities. The others say what they wait on: relays,
+  mailboxes and a second network's sharing wait on throwaway routes that
+  aren't there yet; `skew` needs root to set a clock.
+- **`claude` is a stub.** XenoNet follows Claude Code's sessions only where
+  `claude` is on the PATH, and the stand-in sessions are made up, so each
+  container has a `~/bin/claude` that answers `--version` and runs nothing.
+  A stand-in session on another machine is listed by an agent id and its
+  machine, never by its own session id, and only while it's registered with no
+  tool process running.
+- **How mDNS is shown.** This build's `hosts[].found` never says `mdns` (it lists
+  records, invites and kept feeds), so `mdns` shows it by what only mDNS can do:
+  p2 is cut off the bridge but for p1 (multicast and ARP stay), both start
+  again so each holds the other's old address, and they find each other with no
+  relay and no third machine to tell them. With mDNS off on p2 it doesn't.
+- **What it costs** (an M3 Max, 4 CPUs and 6 GiB for the cell): making and
+  starting the cell about 1 minute; the build about 2 minutes (the Rust
+  toolchain, the dependencies and both programs, once; a later build of
+  another commit is incremental); the cell and three containers 30 seconds;
+  `peers form` about 25 seconds. The cell holds about 9 GiB of its 19 GiB disk
+  (the build's target folder among it), and a peer's XenoNet takes 70 to 80 MB.
+- **Open ends.** The checks that need relays, mailboxes or a second network's
+  sharing say `owner` and what they wait on: the throwaway mode has no route for
+  them yet. `skew` needs root to set a clock, which a container lacks.
 
 ## Xenolith in the lab
 
