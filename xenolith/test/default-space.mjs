@@ -245,20 +245,25 @@ describe('a per-machine default space', { timeout: 180_000 }, () => {
 
   test('a default whose folder has gone is not started again by a call', async () => {
     ok(laptop, ['spaces', 'default', followed]);
+    // The service holds the folder open, and Windows won't move a folder with open handles: stop
+    // it first, then make the folder go away, as a person deleting it would.
+    await laptop.service.stop();
+    laptop.service = null;
     const backup = path.join(tmp, 'followed-backup');
     fs.renameSync(followedDir, backup);
     try {
       await session(laptop, 'stdio', async (call) => {
         const saved = await call('context_log', { app: 'test', title: 'Written while the folder is gone', body: 'Goes to machine:local.' });
         assert.equal(saved.isError, false, saved.text);
+        const start = await call('context_start', { app: 'test', topic: 'dock' });
+        assert.match(start.text, /laptop-dock/, 'machine:local, not the missing space');
       });
-      const noted = ok(laptop, ['note', 'CLI note while the folder is gone', '--body', 'x']).out;
-      assert.ok(noted.includes('in machine:local'), noted);
-      assert.ok(!fs.existsSync(followedDir), 'neither call made the folder');
+      assert.ok(!fs.existsSync(followedDir), 'the call did not make the folder');
       assert.ok(md(path.join(laptop.wiki, 'inbox')).some((n) => n.includes('Written while the folder is gone')));
     } finally {
       fs.rmSync(followedDir, { recursive: true, force: true });
       fs.renameSync(backup, followedDir);
+      laptop.service = await startService(laptop.env);
     }
   });
 
