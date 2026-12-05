@@ -336,29 +336,53 @@ fn relay(n: u16) -> RelayUrl {
 }
 
 #[test]
-fn a_home_relay_that_blips_and_is_back_within_the_grace_is_not_lost() {
-    let mut h = Homes { connected: vec![relay(1)], lost: Vec::new() };
-    assert!(h.changed(Vec::new()), "no home: look again after the grace");
-    assert_eq!(h.settled(&[relay(1)]), Vec::<RelayUrl>::new());
-    assert_eq!(h.lost, Vec::<RelayUrl>::new());
+fn a_relay_that_blips_and_answers_again_within_the_grace_is_not_lost() {
+    let mut d = Downs::default();
+    let t0 = Instant::now();
+    assert!(!d.seen(&relay(1), false, t0));
+    assert!(!d.seen(&relay(1), false, t0 + HOME_GRACE / 2));
+    assert!(!d.seen(&relay(1), true, t0 + HOME_GRACE - Duration::from_millis(1)));
+    // The count starts over.
+    assert!(!d.seen(&relay(1), false, t0 + HOME_GRACE));
+    assert!(!d.seen(&relay(1), false, t0 + HOME_GRACE + HOME_GRACE / 2));
 }
 
 #[test]
-fn a_home_iroh_moves_to_a_relay_that_answers_is_not_a_loss() {
-    let mut h = Homes { connected: vec![relay(1)], lost: Vec::new() };
-    assert!(!h.changed(vec![relay(2)]), "never a moment with none");
-    assert_eq!(h.lost, Vec::<RelayUrl>::new());
-    assert_eq!(h.connected, vec![relay(2)]);
+fn a_relay_that_answers_is_never_lost_whatever_iroh_does_with_the_home() {
+    let mut d = Downs::default();
+    let t0 = Instant::now();
+    for i in 0..20 {
+        assert!(!d.seen(&relay(2), true, t0 + Duration::from_secs(i)));
+    }
 }
 
 #[test]
-fn a_home_that_is_still_none_after_the_grace_is_lost_once() {
-    let mut h = Homes { connected: vec![relay(1)], lost: Vec::new() };
-    assert!(h.changed(Vec::new()));
-    // More updates with none in the grace change nothing.
-    assert!(!h.changed(Vec::new()));
-    assert_eq!(h.settled(&[]), vec![relay(1)]);
-    assert_eq!(h.settled(&[]), Vec::<RelayUrl>::new(), "told once");
+fn a_relay_that_stays_down_for_the_grace_is_lost_once_then_counted_afresh() {
+    let mut d = Downs::default();
+    let t0 = Instant::now();
+    assert!(!d.seen(&relay(1), false, t0));
+    assert!(d.seen(&relay(1), false, t0 + HOME_GRACE));
+    assert!(!d.seen(&relay(1), false, t0 + HOME_GRACE + Duration::from_secs(1)), "told once");
+    // Another relay's count is its own.
+    assert!(!d.seen(&relay(2), false, t0 + HOME_GRACE));
+}
+
+#[test]
+fn a_relay_nothing_goes_through_any_more_is_forgotten() {
+    let mut d = Downs::default();
+    let t0 = Instant::now();
+    assert!(!d.seen(&relay(1), false, t0));
+    d.only(&std::collections::BTreeSet::new());
+    assert!(!d.seen(&relay(1), false, t0 + HOME_GRACE), "counting started afresh");
+}
+
+#[tokio::test]
+async fn a_relay_answers_when_something_listens_and_not_when_nothing_does() {
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let up: RelayUrl = format!("https://127.0.0.1:{}", l.local_addr().unwrap().port()).parse().unwrap();
+    assert!(answers(&up).await);
+    drop(l);
+    assert!(!answers(&up).await);
 }
 
 #[test]
