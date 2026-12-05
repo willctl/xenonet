@@ -437,12 +437,16 @@ impl Live {
         all.push(conn.clone());
     }
 
-    // Closes the connections whose selected path is through `relay`.
+    // Closes the connections that have a path through `relay` and none
+    // that isn't through a relay (a direct path keeps one going).
     fn drop_through(&self, relay: &RelayUrl) {
         let mut all = self.0.locked();
         all.retain(|c| c.close_reason().is_none());
         for c in all.iter() {
-            let through = c.paths().iter().any(|p| p.is_selected() && matches!(p.remote_addr(), iroh::TransportAddr::Relay(u) if u == relay));
+            // Not only the selected path: the one iroh keeps selected for the
+            // remote may be a stale one, which is how this goes wrong.
+            let paths = c.paths();
+            let through = paths.iter().any(|p| matches!(p.remote_addr(), iroh::TransportAddr::Relay(u) if u == relay)) && paths.iter().all(|p| p.is_relay());
             if through {
                 c.close(VarInt::from_u32(Close::Done.code()), Close::Done.reason());
             }
