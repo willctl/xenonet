@@ -124,6 +124,19 @@ const WAITING: usize = 1000;
 const WAITING_FOR: Duration = Duration::from_hours(7 * 24);
 
 impl Transport2 {
+    /// Loose envelopes for `peer` that no connection carried: they go when
+    /// it connects, after the ones already waiting.
+    fn keep_waiting(&self, peer: PeerId, loose: Vec<Envelope>) {
+        let mut w = self.waiting.locked();
+        let q = w.entry(peer).or_default();
+        for env in loose {
+            q.push_back((Instant::now(), env));
+        }
+        while q.len() > WAITING {
+            q.pop_front();
+        }
+    }
+
     /// The loose entries that waited for `peer` in `network`, still in
     /// their week: they go now it's connected.
     fn waited(&self, peer: PeerId, network: &str) -> Vec<Out> {
@@ -267,12 +280,7 @@ impl Shared {
                         t.post.locked().handed.handed(&net.id, &m.machine.id(), &e.id(), e.pos());
                     }
                     if sent == 0 && e.class() == xenonet_log::feed::Class::Loose {
-                        let mut w = t.waiting.locked();
-                        let q = w.entry(peer).or_default();
-                        q.push_back((Instant::now(), env));
-                        while q.len() > WAITING {
-                            q.pop_front();
-                        }
+                        t.keep_waiting(peer, vec![env]);
                     }
                 }
                 Err(why) => self.log("net.link2", &why.message),
@@ -880,6 +888,12 @@ impl Machine for NodeMachine {
         }
         let who = self.0.upgrade().and_then(|c| c.shareds().into_iter().find_map(|s| s.member_at(peer))).map_or_else(|| peer.to_string(), |m| m.id);
         n.log("net.link2", &format!("link/2 with {who} is {}", if up { "up" } else { "down" }));
+    }
+
+    fn unsent(&self, peer: PeerId, loose: Vec<Envelope>) {
+        if let Some(t) = self.any().and_then(|n| n.link2()) {
+            t.keep_waiting(peer, loose);
+        }
     }
 
     fn log(&self, words: &str) {

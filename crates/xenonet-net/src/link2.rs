@@ -403,6 +403,10 @@ pub trait Machine: Send + Sync {
     fn other_in(&self, _peer: PeerId, _record: Control) {}
     /// A connection to the peer came up, or went.
     fn up(&self, _peer: PeerId, _up: bool) {}
+    /// The loose envelopes a connection to the peer ended without writing,
+    /// whatever ended it: they wait for the next one (a kept one goes again
+    /// from the hello).
+    fn unsent(&self, _peer: PeerId, _loose: Vec<Envelope>) {}
     /// Something the log should say.
     fn log(&self, _words: &str) {}
     /// What this machine's hello adds on `link` beyond its groups: another
@@ -697,11 +701,15 @@ impl Links {
         let link = conn.link.clone();
         let peer = link.peer();
         self.machine.up(peer, true);
+        // What is queued, and the envelope being written, when the
+        // connection ends are kept (`unsent`).
+        let rx = Arc::new(tokio::sync::Mutex::new(rx));
+        let flight: Arc<Mutex<Option<Envelope>>> = Arc::default();
         let control = if link.dialled_by() == self.mesh.me() { link.open_bi().await } else { link.accept_bi().await };
         match control {
             Ok((w, r)) => {
                 let mut tasks = JoinSet::new();
-                tasks.spawn(write_loop(link.clone(), w, rx));
+                tasks.spawn(write_loop(link.clone(), w, rx.clone(), flight.clone()));
                 tasks.spawn(self.clone().read_control(conn.clone(), r));
                 tasks.spawn(self.clone().accept_unis(conn.clone()));
                 // Any of them ending ends the connection: the next dial
@@ -723,6 +731,10 @@ impl Links {
                 self.machine.log(&format!("{} with {peer} had no control stream: {}", self.protocol.name, e.message));
                 link.close(Close::Done);
             }
+        }
+        let unsent = unsent_of(&rx, &flight).await;
+        if !unsent.is_empty() {
+            self.machine.unsent(peer, unsent);
         }
         // Down only when no other connection to the peer took this one's
         // place: two that dialled at once both come up, and the one let go
@@ -867,8 +879,26 @@ fn slot(c: Class) -> usize {
 
 // Writes what goes to the peer, in order: control records on the control
 // stream, envelopes each on its class's uni stream, opened with its first.
-async fn write_loop(link: Arc<Link>, mut control: Writer, mut rx: mpsc::UnboundedReceiver<Out>) -> R<()> {
+// What a connection that ended didn't write, of what was queued for it: the
+// envelope it was writing, and the queued ones, the loose ones only (a kept
+// one goes again from the hello, a live one is stale by then). Nothing
+// more is queued once this has looked.
+async fn unsent_of(rx: &tokio::sync::Mutex<mpsc::UnboundedReceiver<Out>>, flight: &Mutex<Option<Envelope>>) -> Vec<Envelope> {
+    let mut left: Vec<Envelope> = flight.locked().take().into_iter().collect();
+    let mut rx = rx.lock().await;
+    rx.close();
+    while let Ok(out) = rx.try_recv() {
+        if let Out::Envelope(e) = out {
+            left.push(e);
+        }
+    }
+    left.retain(|e| e.class == Class::Loose);
+    left
+}
+
+async fn write_loop(link: Arc<Link>, mut control: Writer, rx: Arc<tokio::sync::Mutex<mpsc::UnboundedReceiver<Out>>>, flight: Arc<Mutex<Option<Envelope>>>) -> R<()> {
     let mut unis: [Option<Writer>; 3] = [None, None, None];
+    let mut rx = rx.lock().await;
     while let Some(out) = rx.recv().await {
         // The last check before the wire: the peer may have left a network
         // since this was queued.
@@ -878,6 +908,7 @@ async fn write_loop(link: Arc<Link>, mut control: Writer, mut rx: mpsc::Unbounde
         match out {
             Out::Control(c) => write_record(&mut control, &c.encode()).await?,
             Out::Envelope(e) => {
+                *flight.locked() = Some(e.clone());
                 let i = slot(e.class);
                 let w = match &mut unis[i] {
                     Some(w) => w,
@@ -888,6 +919,7 @@ async fn write_loop(link: Arc<Link>, mut control: Writer, mut rx: mpsc::Unbounde
                     }
                 };
                 write_record(w, &e.encode()).await?;
+                flight.locked().take();
             }
         }
     }
