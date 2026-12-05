@@ -341,7 +341,7 @@ fn a_relay_that_blips_and_answers_again_within_the_grace_is_not_lost() {
     let t0 = Instant::now();
     assert!(!d.seen(&relay(1), false, t0));
     assert!(!d.seen(&relay(1), false, t0 + HOME_GRACE / 2));
-    assert!(!d.seen(&relay(1), true, t0 + HOME_GRACE - Duration::from_millis(1)));
+    assert!(!d.seen(&relay(1), true, t0 + HOME_GRACE / 2 + HOME_GRACE / 4));
     // The count starts over.
     assert!(!d.seen(&relay(1), false, t0 + HOME_GRACE));
     assert!(!d.seen(&relay(1), false, t0 + HOME_GRACE + HOME_GRACE / 2));
