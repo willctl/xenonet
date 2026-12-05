@@ -546,7 +546,7 @@ peerbuild() {
       rustup toolchain install >/dev/null 2>&1
       cargo build -q -p xenonet-cli
       strip -o /out/xenonet target/debug/xenonet
-      cargo build -q -p xenonet-cli --features throwaway --bin xenonet-throwaway
+      cargo build -q -p xenonet-cli --features throwaway,lab-log --bin xenonet-throwaway
       strip -o /out/xenonet-throwaway target/debug/xenonet-throwaway
     '
   chown -R "$LAB_USER:" "$home/peers-bin" "$home/.cache/peers-cargo"
