@@ -607,7 +607,7 @@ const HOME_AGAIN: Duration = Duration::from_secs(30);
 // has gone and another is listed, the home's own entry goes in again:
 // that counts as a change, and the report that follows moves the home to
 // a relay that answers. Ends with the endpoint.
-async fn keep_home(endpoint: Endpoint, relays: Arc<tokio::sync::Mutex<Relays>>, live: Live) {
+async fn keep_home(endpoint: Endpoint, relays: Arc<tokio::sync::Mutex<Relays>>) {
     let mut status = endpoint.home_relay_status();
     let gone = |s: &[iroh::endpoint::RelayStatus]| (!s.is_empty() && !s.iter().any(iroh::endpoint::RelayStatus::is_connected)).then(|| s[0].url().clone());
     let wait = |d: Duration| {
@@ -633,7 +633,6 @@ async fn keep_home(endpoint: Endpoint, relays: Arc<tokio::sync::Mutex<Relays>>, 
         if gone(&status.get()).as_ref() != Some(&home) {
             continue;
         }
-        live.drop_through(&home);
         let list = relays.lock().await.clone();
         if urls_of(&list).len() > 1 {
             if let Ok(RelayMode::Custom(map)) = relay_mode(&list) {
@@ -645,6 +644,26 @@ async fn keep_home(endpoint: Endpoint, relays: Arc<tokio::sync::Mutex<Relays>>, 
         if !wait(HOME_AGAIN).await {
             return;
         }
+    }
+}
+
+// Lets go of the links through a relay the endpoint was homed at and no
+// longer is: iroh moves the home on its own when a relay stops answering, or
+// `keep_home` has it look again. Ends with the endpoint.
+async fn drop_lost(endpoint: Endpoint, live: Live) {
+    let mut status = endpoint.home_relay_status();
+    let connected = |s: &[iroh::endpoint::RelayStatus]| s.iter().filter(|r| r.is_connected()).map(|r| r.url().clone()).collect::<Vec<_>>();
+    let mut was = connected(&status.get());
+    loop {
+        tokio::select! {
+            () = endpoint.closed() => return,
+            r = status.updated() => if r.is_err() { return },
+        }
+        let now = connected(&status.get());
+        for url in was.iter().filter(|u| !now.contains(u)) {
+            live.drop_through(url);
+        }
+        was = now;
     }
 }
 
@@ -703,7 +722,8 @@ impl IrohDial {
         endpoint.set_alpns(offered);
         let relays = Arc::new(tokio::sync::Mutex::new(settings.relays.clone()));
         if !settings.relays.is_none() {
-            tokio::spawn(keep_home(endpoint.clone(), relays.clone(), live.clone()));
+            tokio::spawn(keep_home(endpoint.clone(), relays.clone()));
+            tokio::spawn(drop_lost(endpoint.clone(), live.clone()));
         }
         Ok(IrohDial { me: PeerId(*endpoint.id().as_bytes()), router, incoming: tokio::sync::Mutex::new(from), addresses, relays, live })
     }
