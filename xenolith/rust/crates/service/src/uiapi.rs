@@ -165,6 +165,16 @@ fn held_dir(root: &Path, space: Option<&str>) -> Result<std::path::PathBuf, Repl
     }
 }
 
+/// Where a note from you goes: the space it names, else this machine's default space (config.json's
+/// `defaultSpace`, when it is usable), else machine:local. Never starts a space.
+fn note_dir(root: &Path, space: Option<&str>) -> Result<std::path::PathBuf, Reply> {
+    use xenolith_core::spaces;
+    if space.is_some_and(|s| !s.trim().is_empty()) {
+        return held_dir(root, space);
+    }
+    Ok(spaces::default_here(root).space().map(|id| spaces::space_dir(root, id)).unwrap_or_else(|| root.to_path_buf()))
+}
+
 fn cleanup_status(st: &State, wiki_dir: &Path) -> Value {
     xenolith_core::lint::schedule_status(wiki_dir, xenolith_core::curator::cleanups_off(&st.config))
 }
@@ -701,7 +711,7 @@ pub fn handle(app: &App, st: &State, req: &Request, method: &str, path: &str, qu
         let Some(body) = read_body(req).ok().and_then(|b| serde_json::from_str::<Value>(&b).ok()) else {
             return json_reply(400, &json!({ "error": "Send JSON: {\"title\": \"...\", \"body\": \"...\"?, \"pages\": [\"<slug>\"]?, \"space\": \"<id>\"?}" }));
         };
-        let dir = match held_dir(wiki_dir, body["space"].as_str()) {
+        let dir = match note_dir(wiki_dir, body["space"].as_str()) {
             Ok(d) => d,
             Err(r) => return r,
         };

@@ -9,16 +9,20 @@ use std::io::{Read, Write};
 use std::sync::mpsc;
 use std::time::Duration;
 use xenolith_core::paths::process_env;
+use xenolith_core::spaces;
 use xenolith_core::wiki;
 
 const RULES: &str = "Xenolith is the user's shared long-term memory for every app and agent they use, reached through the xenolith tools. Call context_start once before your first substantive reply and follow the protocol it returns; search the shared context before asking for context the user may have given before, and tell it what happened (decisions, outcomes, preferences, facts, follow-ups) with context_log; plain notes are fine, a curator files them into pages (never secrets).";
 const FALLBACK: &str = "Xenolith (the user's shared memory) is installed but could not be read just now; call context_start if the tools are available.";
 
 fn collect() -> Option<String> {
-    let (dir, _) = wiki::resolve_wiki_dir(&process_env()).ok()?;
-    if !std::fs::metadata(&dir).ok()?.is_dir() {
+    let (root, _) = wiki::resolve_wiki_dir(&process_env()).ok()?;
+    if !std::fs::metadata(&root).ok()?.is_dir() {
         return None;
     }
+    // The machine's default space (config.json's defaultSpace), when it is usable.
+    let default = spaces::default_here(&root);
+    let dir = default.space().map(|id| spaces::space_dir(&root, id)).unwrap_or_else(|| root.clone());
     let pages = wiki::list_pages(&dir).ok()?;
     let headlines = wiki::recent_headlines(&dir, 3, 15);
     let slugs: Vec<&str> = pages.iter().map(|p| p.slug.as_str()).collect();
@@ -32,6 +36,12 @@ fn collect() -> Option<String> {
         if headlines.is_empty() { "Recent activity (last 3 days): none.".to_string() } else { "Recent activity (last 3 days, newest first):".to_string() },
     ];
     lines.extend(headlines.iter().map(|h| format!("- {} {} · {}", h.date, h.time, h.text)));
+    if let Some(id) = default.space() {
+        lines.insert(1, format!("Space: {id} (this machine's default space)."));
+    }
+    if let Some(problem) = default.problem() {
+        lines.insert(1, format!("Problem: {problem}."));
+    }
     Some(lines.join("\n"))
 }
 

@@ -16,7 +16,7 @@
      "type": "string"
     },
     "space": {
-     "description": "Which space to start in: machine:local (this machine's, the default), project:<name>, identity:<name> or actor:<slug>. The result lists the other spaces you can use.",
+     "description": "Which space to start in: project:<name>, identity:<name>, actor:<slug> or machine:local (this machine's own). Leave it out for this machine's default space (machine:local unless one is set). The result lists the other spaces you can use.",
      "type": "string"
     }
    },
@@ -84,7 +84,7 @@
      "maximum": 50
     },
     "space": {
-     "description": "Which space to search: machine:local (the default), project:<name>, identity:<name> or actor:<slug>. context_start lists the spaces you can use.",
+     "description": "Which space to search: project:<name>, identity:<name>, actor:<slug> or machine:local. Leave it out for this machine's default space (machine:local unless one is set). context_start lists the spaces you can use.",
      "type": "string"
     }
    },
@@ -119,7 +119,7 @@
      "type": "string"
     },
     "space": {
-     "description": "Which space to read from: machine:local (the default), project:<name>, identity:<name> or actor:<slug>.",
+     "description": "Which space to read from: project:<name>, identity:<name>, actor:<slug> or machine:local. Leave it out for this machine's default space (machine:local unless one is set).",
      "type": "string"
     }
    },
@@ -186,7 +186,7 @@
      "type": "string"
     },
     "space": {
-     "description": "Which space the note belongs to: machine:local (the default), project:<name> for one project's context, identity:<name>, or actor:<slug>.",
+     "description": "Which space the note belongs to: project:<name> for one project's context, identity:<name>, actor:<slug> or machine:local. Leave it out for this machine's default space (machine:local unless one is set).",
      "type": "string"
     }
    },
@@ -276,7 +276,7 @@
      "type": "string"
     },
     "space": {
-     "description": "Which space the page is in: machine:local (the default), project:<name>, identity:<name> or actor:<slug>.",
+     "description": "Which space the page is in: project:<name>, identity:<name>, actor:<slug> or machine:local. Leave it out for this machine's default space (machine:local unless one is set).",
      "type": "string"
     }
    },

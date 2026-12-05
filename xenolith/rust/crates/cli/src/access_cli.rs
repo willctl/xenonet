@@ -2,6 +2,11 @@
 //!
 //!   xenolith spaces [--json]                          the spaces, each one's pages and its chain
 //!                                                      (id, what it's about, owner, curator)
+//!   xenolith spaces default [<space> | --clear] [--json]
+//!                                                      this machine's default space, the one a call
+//!                                                      that names no space works in (config.json's
+//!                                                      defaultSpace): show it, set it to a space held
+//!                                                      here, or clear it
 //!   xenolith spaces add <space> [--identity <name>]   start a space; a project's identities let
 //!                                                      identity:<name> grants reach it
 //!   xenolith spaces bind <space> [--project prj_…] [--repo <remote>] [--run] [--json]
@@ -44,9 +49,18 @@ fn fail(msg: &str) -> ! {
     std::process::exit(1)
 }
 
+/// The default space as JSON: what is set, and what is wrong with it.
+pub fn default_json(d: &spaces::DefaultSpace) -> Value {
+    match d {
+        spaces::DefaultSpace::Unset => json!({ "set": false }),
+        spaces::DefaultSpace::Held(id) => json!({ "set": true, "space": id.to_string() }),
+        spaces::DefaultSpace::Unusable { text, why } => json!({ "set": true, "space": text, "problem": why }),
+    }
+}
+
 fn usage() -> ! {
     eprintln!(
-        "usage: xenolith spaces [add <space> [--identity <name>]] [--json] | xenolith spaces bind <space> [--project prj_…] [--repo <remote>] [--run] | xenolith grant <subject> <scope> [--days N] | xenolith revoke <subject> [<scope>] | xenolith access [--json] | xenolith access local <read|append|write|admin|none> | xenolith token create <subject> [--scope \"<scopes>\"] [--label <text>] [--days N] | xenolith token revoke <tok_…|subject> | xenolith audit [verify | tail [N]] [--json]"
+        "usage: xenolith spaces [add <space> [--identity <name>]] [--json] | xenolith spaces default [<space> | --clear] | xenolith spaces bind <space> [--project prj_…] [--repo <remote>] [--run] | xenolith grant <subject> <scope> [--days N] | xenolith revoke <subject> [<scope>] | xenolith access [--json] | xenolith access local <read|append|write|admin|none> | xenolith token create <subject> [--scope \"<scopes>\"] [--label <text>] [--days N] | xenolith token revoke <tok_…|subject> | xenolith audit [verify | tail [N]] [--json]"
     );
     std::process::exit(2)
 }
@@ -109,6 +123,7 @@ pub fn run(cmd: &str, args: &[String]) -> ! {
         ("spaces", []) => {
             let root = root();
             let policy = access::load(&paths);
+            let default = spaces::default_here(&root);
             let list: Vec<Value> = spaces::list(&root)
                 .into_iter()
                 .map(|id| {
@@ -118,11 +133,11 @@ pub fn run(cmd: &str, args: &[String]) -> ! {
                     // run and the service founds it, and none for a copy of a space another
                     // machine curates.
                     let chain = chains::of_address(&paths, &id).map(|(_, s)| chains::describe(&s)).unwrap_or(Value::Null);
-                    json!({ "space": id.to_string(), "pages": pages, "identities": policy.facts(&id).identities, "chain": chain })
+                    json!({ "space": id.to_string(), "pages": pages, "identities": policy.facts(&id).identities, "chain": chain, "default": default.space() == Some(&id) })
                 })
                 .collect();
             if json_out {
-                println!("{}", json!({ "spaces": list }));
+                println!("{}", json!({ "spaces": list, "defaultSpace": default_json(&default) }));
             } else {
                 for s in &list {
                     let ids =
@@ -132,8 +147,43 @@ pub fn run(cmd: &str, args: &[String]) -> ! {
                         None if !xenolith_core::upgrade::stage(&paths).is_ok_and(|s| s.upgraded()) => "  (no chain yet: the upgrade from 1.x is waiting, see `xenolith upgrade`)".into(),
                         None => "  (no chain yet)".into(),
                     };
-                    println!("{:<32} {:>4} page(s){ids}{chain}", s["space"].as_str().unwrap_or(""), s["pages"]);
+                    let mark = if s["default"] == true { "  (this machine's default)" } else { "" };
+                    println!("{:<32} {:>4} page(s){ids}{chain}{mark}", s["space"].as_str().unwrap_or(""), s["pages"]);
                 }
+                if let Some(problem) = default.problem() {
+                    println!("! {problem}");
+                }
+            }
+            std::process::exit(0)
+        }
+        ("spaces", ["default", rest @ ..]) if rest.len() <= 1 => {
+            let root = root();
+            let env = crate::mcp::env();
+            let clear = args.iter().any(|a| a == "--clear");
+            if clear && !rest.is_empty() {
+                usage()
+            }
+            if clear || !rest.is_empty() {
+                let id = rest.first().map(|s| SpaceId::parse(s).unwrap_or_else(|e| fail(&e.to_string())));
+                let file = spaces::set_default(&env, &root, id.as_ref()).unwrap_or_else(|e| fail(&e.to_string()));
+                audit::best_effort(&paths, "space", "you", vec![("event", json!("default")), ("space", id.as_ref().map(|i| json!(i.to_string())).unwrap_or(Value::Null))]);
+                if !json_out {
+                    match &id {
+                        Some(id) => println!("{id} is now this machine's default space ({}). A running service uses it at once.", wiki::disp(&file)),
+                        None => println!("Cleared: calls that name no space go to machine:local again."),
+                    }
+                }
+            }
+            let default = spaces::default_here(&root);
+            if json_out {
+                println!("{}", default_json(&default));
+            } else if clear || !rest.is_empty() {
+            } else if let Some(id) = default.space() {
+                println!("{id}");
+            } else if let Some(problem) = default.problem() {
+                println!("{problem}");
+            } else {
+                println!("No default space is set: calls that name no space go to machine:local. `xenolith spaces default <space>` sets one.");
             }
             std::process::exit(0)
         }

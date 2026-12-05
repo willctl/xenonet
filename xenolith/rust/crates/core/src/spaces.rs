@@ -142,6 +142,83 @@ pub fn is_spaces_path(rel: &str) -> bool {
     rel.replace('\\', "/").trim_start_matches("./").split('/').next().is_some_and(|first| first.eq_ignore_ascii_case(SPACES_DIR))
 }
 
+// ---------------------------------------------------------------- this machine's default space
+
+/// config.json's key for the space a call works in when it names none.
+pub const DEFAULT_KEY: &str = "defaultSpace";
+
+/// config.json's `defaultSpace`, checked against what this machine holds. A machine that follows
+/// another's `machine:local` holds it under a suffixed address (`machine:local~l5goue`), and sets
+/// that address here so a call that names no space reads and writes there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DefaultSpace {
+    /// No `defaultSpace`: calls with no space go to machine:local.
+    Unset,
+    /// A space this machine holds (curates or follows, with its folder here).
+    Held(SpaceId),
+    /// A value that isn't a space, or names one this machine doesn't hold: calls fall back to
+    /// machine:local, and `why` says what is wrong, for doctor and context_start.
+    Unusable { text: String, why: String },
+}
+
+impl DefaultSpace {
+    /// Reads the key out of config.json's JSON. A default is never started: a space with no
+    /// folder here counts as one this machine doesn't hold.
+    pub fn from_config(root: &Path, config: &serde_json::Value) -> DefaultSpace {
+        let text = match &config[DEFAULT_KEY] {
+            serde_json::Value::Null => return DefaultSpace::Unset,
+            serde_json::Value::String(s) if s.trim().is_empty() => return DefaultSpace::Unset,
+            serde_json::Value::String(s) => s.trim().to_string(),
+            other => return DefaultSpace::Unusable { text: other.to_string(), why: "it must be a space address in text".into() },
+        };
+        match SpaceId::parse(&text) {
+            Err(e) => DefaultSpace::Unusable { text, why: e.to_string() },
+            Ok(id) if exists(root, &id) => DefaultSpace::Held(id),
+            Ok(_) => DefaultSpace::Unusable { text, why: "this machine neither curates nor follows a space at that address".into() },
+        }
+    }
+
+    /// The usable default, if there is one.
+    pub fn space(&self) -> Option<&SpaceId> {
+        match self {
+            DefaultSpace::Held(id) => Some(id),
+            _ => None,
+        }
+    }
+
+    /// What is wrong with the setting, in a sentence.
+    pub fn problem(&self) -> Option<String> {
+        match self {
+            DefaultSpace::Unusable { text, why } => Some(format!("config.json's {DEFAULT_KEY} \"{text}\" is not usable ({why}); calls that name no space use machine:local")),
+            _ => None,
+        }
+    }
+}
+
+/// This machine's default space, read from config.json now (never cached, so a change takes
+/// effect in a running service at once).
+pub fn default_here(root: &Path) -> DefaultSpace {
+    DefaultSpace::from_config(root, &wiki::read_config(&crate::paths::process_env()).unwrap_or_default())
+}
+
+/// Sets (or, with None, clears) `defaultSpace` in config.json, keeping every other key. Refuses a
+/// space this machine doesn't hold. Returns the file written.
+pub fn set_default(env: &crate::paths::Env, root: &Path, space: Option<&SpaceId>) -> Result<PathBuf> {
+    if let Some(id) = space.filter(|id| !exists(root, id)) {
+        return wiki_err(format!("{id} isn't held here: this machine neither curates nor follows it (`xenolith spaces` lists what it holds)."));
+    }
+    let file = wiki::config_path(env);
+    let mut config = wiki::read_config(env)?;
+    match space {
+        Some(id) => config[DEFAULT_KEY] = serde_json::Value::String(id.to_string()),
+        None => {
+            config.as_object_mut().map(|o| o.remove(DEFAULT_KEY));
+        }
+    }
+    wiki::atomic_write(&file, &format!("{}\n", serde_json::to_string_pretty(&config).unwrap_or_default()), None, None)?;
+    Ok(file)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -218,5 +295,51 @@ mod tests {
         for p in ["pages/spaces.md", "log/2026", "spacesuit.md"] {
             assert!(!is_spaces_path(p), "{p}");
         }
+    }
+
+    fn with_followed(root: &Path) -> SpaceId {
+        let followed = SpaceId::parse("machine:local~l5goue").unwrap();
+        create(root, &followed).unwrap();
+        followed
+    }
+
+    #[test]
+    fn the_default_is_a_held_space_and_anything_else_says_why() {
+        use serde_json::json;
+        let root = std::env::temp_dir().join(format!("xenolith-default-{}", random_hex(8)));
+        fs::create_dir_all(&root).unwrap();
+        let followed = with_followed(&root);
+        let of = |v: serde_json::Value| DefaultSpace::from_config(&root, &v);
+        assert_eq!(of(json!({})), DefaultSpace::Unset);
+        assert_eq!(of(json!({ "defaultSpace": "  " })), DefaultSpace::Unset, "empty is unset");
+        assert_eq!(of(json!({ "defaultSpace": "Machine:Local~L5GOUE" })).space(), Some(&followed), "any case, as a space id reads");
+        assert_eq!(of(json!({ "defaultSpace": "machine:local" })).space(), Some(&SpaceId::local()));
+        for bad in [json!("project:missing"), json!("machine:local~abc234"), json!("not a space"), json!("project:../x"), json!(7), json!(["machine:local"])] {
+            let d = of(json!({ "defaultSpace": bad }));
+            assert_eq!(d.space(), None, "{bad}");
+            assert!(d.problem().is_some_and(|p| p.contains("defaultSpace") && p.contains("machine:local")), "{bad}: {:?}", d.problem());
+        }
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn setting_the_default_keeps_the_other_keys_and_refuses_a_space_not_held() {
+        let base = std::env::temp_dir().join(format!("xenolith-default-set-{}", random_hex(8)));
+        let (root, home) = (base.join("wiki"), base.join("home"));
+        fs::create_dir_all(&root).unwrap();
+        fs::create_dir_all(&home).unwrap();
+        fs::write(home.join("config.json"), r#"{"writeMode":"curated","sync":{"mdns":true}}"#).unwrap();
+        let env: crate::paths::Env = [("XENOLITH_HOME".to_string(), home.to_string_lossy().into_owned())].into();
+        let followed = with_followed(&root);
+        let missing = SpaceId::parse("project:missing").unwrap();
+        assert!(set_default(&env, &root, Some(&missing)).is_err());
+        assert!(wiki::read_config(&env).unwrap().get(DEFAULT_KEY).is_none(), "a refusal writes nothing");
+        set_default(&env, &root, Some(&followed)).unwrap();
+        let c = wiki::read_config(&env).unwrap();
+        assert_eq!((c["defaultSpace"].as_str(), c["writeMode"].as_str(), c["sync"]["mdns"].as_bool()), (Some("machine:local~l5goue"), Some("curated"), Some(true)));
+        set_default(&env, &root, None).unwrap();
+        let c = wiki::read_config(&env).unwrap();
+        assert!(c.get(DEFAULT_KEY).is_none() && c["writeMode"] == "curated");
+        fs::remove_dir_all(&base).unwrap();
     }
 }

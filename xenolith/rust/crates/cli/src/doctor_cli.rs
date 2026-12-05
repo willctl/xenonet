@@ -14,10 +14,11 @@ pub fn run(args: &[String]) -> ! {
     let paths = AppPaths::current();
     let up = upgrade::status_json(&paths);
     let left = upgrade::leftovers(&paths, &root());
+    let default = xenolith_core::spaces::default_here(&root());
     let ok = matches!(up["stage"].as_str(), Some("waiting" | "fresh" | "done"));
     if json_out {
         let left: Vec<Value> = left.iter().map(|l| json!({ "what": l.what, "path": wiki::disp(&l.path) })).collect();
-        println!("{}", json!({ "ok": ok, "upgrade": up, "leftovers": left }));
+        println!("{}", json!({ "ok": ok, "upgrade": up, "leftovers": left, "defaultSpace": crate::access_cli::default_json(&default) }));
         std::process::exit(if ok { 0 } else { 1 })
     }
     let mark = if ok { " " } else { "!" };
@@ -25,6 +26,11 @@ pub fn run(args: &[String]) -> ! {
         "fresh" => println!("{mark} upgrade: this folder was made by 2.0, so it counted as upgraded from the start"),
         "done" => println!("{mark} upgrade: ran; {} change(s) recorded, `xenolith upgrade --undo` takes them back", up["changes"]),
         _ => println!("{mark} upgrade: {}", up["next"].as_str().or(up["error"].as_str()).unwrap_or("unknown")),
+    }
+    match (default.space(), default.problem()) {
+        (Some(id), _) => println!("  default space: {id}"),
+        (None, Some(problem)) => println!("! default space: {problem}"),
+        (None, None) => println!("  default space: none set (machine:local)"),
     }
     if left.is_empty() {
         println!("  1.x leftovers: none");
