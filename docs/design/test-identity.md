@@ -232,6 +232,12 @@ Linux. What the run showed about the setup:
 - A joiner's first join right after the founder made the network can be refused
   ("peer doesn't support any known protocol"); a new invite a few seconds later
   works.
+- The relay, mailbox and second-network checks run on the same peers: the lab
+  lists its relays in the chain with `net relay add`, names a mailbox with
+  `POST /api/net/mailboxes` (the command refuses to ask), makes N1 of two
+  peers with `net create`, `invite` and `join`, and sets `net share`, each
+  from inside a container over the file credential, and takes them out again.
+  A relay named `n0` is the one thing refused (section 4).
 
 ## 7. Decided
 
