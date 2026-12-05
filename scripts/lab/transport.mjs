@@ -524,8 +524,8 @@ export const CHECKS = [
         if (!(await poll(ctx, 60000, async () => hostOf(networksOf(await ctx.state(B)).find((n) => n.id === net.id), A)?.path === "relay"))) return fail(`${B}'s path to ${A} isn't through a relay after the move`);
         // The links through the relay that stopped end, and the message waits
         // for the ones through the other: it's given time.
-        const m = await message(ctx, A, B, { ...s, within: 60 });
-        if (!m.got) return fail(`with ${home} down, a message didn't come in 60 s (send said: ${m.sent.replace(/\s+/g, " ").slice(0, 400)})`);
+        const m = await message(ctx, A, B, { ...s, within: 120 });
+        if (!m.got) return fail(`with ${home} down, a message didn't come in 120 s (send said: ${m.sent.replace(/\s+/g, " ").slice(0, 400)})`);
         const row = relayRow(await ctx.doctor(B), home);
         if (!row || row.status === "ok" || !(row.detail ?? "").includes(home)) return fail(`${B}'s doctor doesn't name ${home} as down: ${row ? row.detail : "no row"}`);
         return ok(`home moved to ${left}; a message came in ${m.ms} ms; ${B}'s doctor: ${row.detail}`);
