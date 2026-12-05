@@ -629,8 +629,9 @@ pub fn before(guarded: bool, folders: &[&str], home: &str) -> Result<Option<Snap
     if roots.is_empty() {
         return Ok(None);
     }
-    // Held before the snapshot is taken, so two turns can't both pass.
-    let end = std::time::Instant::now() + std::time::Duration::from_millis(if cfg!(test) { 100 } else { 3000 });
+    // Held before the snapshot is taken, so two turns can't both pass. Unit tests wait a second,
+    // which a busy CI runner still meets when the check ends 40 ms later on another thread.
+    let end = std::time::Instant::now() + std::time::Duration::from_millis(if cfg!(test) { 1000 } else { 3000 });
     loop {
         let mut p = pending();
         let mut holders = p.iter().filter(|(held, _)| roots.iter().any(|r| overlaps(held, r))).peekable();
@@ -966,6 +967,7 @@ mod tests {
         release(&again);
     }
 
+    #[cfg(unix)]
     #[test]
     fn imports_come_from_the_files_above_a_root_and_through_links_and_escaped_spaces() {
         let top = folder("above");
@@ -999,6 +1001,7 @@ mod tests {
         assert_eq!(std::fs::read_to_string(d.join(".vscode/tasks.json")).unwrap(), "{}");
     }
 
+    #[cfg(unix)]
     #[test]
     fn removing_a_made_folder_and_restoring_a_link_go_through_the_open_folder() {
         let d = folder("nofollow");
