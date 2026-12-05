@@ -282,8 +282,9 @@ impl Addresses {
         // A member's home relay moves when its relay stops, and the relay
         // an old address record names is all the others have until a link
         // brings a new one, which two machines that have lost each other
-        // can't send. So a listed relay in a record stands for the network's
-        // others too: they're where the member can have moved to.
+        // can't send. So a listed relay in a record stands for the other
+        // relays this endpoint lists too (the network's, and this machine's
+        // own): they're where the member can have moved to.
         let listed = self.listed.locked().clone();
         if let Some(r) = relay {
             if listed.contains(&relay_url(r)?) {
@@ -408,8 +409,9 @@ impl ProtocolHandler for Door {
             conn.close(VarInt::from_u32(Close::Refused.code()), Close::Refused.reason());
             return Ok(());
         }
-        self.live.add(&conn);
-        let wire: Arc<dyn Wire> = Arc::new(IrohWire::new(conn, peer, self.alpn));
+        let wire = Arc::new(IrohWire::new(conn, peer, self.alpn));
+        self.live.add(&wire);
+        let wire: Arc<dyn Wire> = wire;
         // The mesh holds the connection from here; once it has stopped
         // taking any, the connection goes with this one.
         let _ = self.to.send(wire).await;
@@ -428,27 +430,43 @@ impl ProtocolHandler for Door {
 // Closing the connections that went through the relay the endpoint lost as
 // its home empties the remote, and the next dial selects afresh.
 #[derive(Clone, Default, Debug)]
-struct Live(Arc<Mutex<Vec<Connection>>>);
+struct Live(Arc<Mutex<Vec<std::sync::Weak<IrohWire>>>>);
+
+/// Where one path of a connection goes, for `through_only`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Way {
+    Direct,
+    Relay(RelayUrl),
+}
+
+// Whether a connection whose paths are `ways` goes through `relay` and
+// nowhere else: a direct path keeps one going, and so does a path through
+// another relay (iroh never closes relay paths, so a link that has used two
+// relays has both).
+fn through_only(ways: &[Way], relay: &RelayUrl) -> bool {
+    !ways.is_empty() && ways.iter().all(|w| matches!(w, Way::Relay(u) if u == relay))
+}
 
 impl Live {
-    fn add(&self, conn: &Connection) {
+    // Weak: the connection's life is the link's, not this list's (a
+    // connection closes when the last handle to it drops).
+    fn add(&self, wire: &Arc<IrohWire>) {
         let mut all = self.0.locked();
-        all.retain(|c| c.close_reason().is_none());
-        all.push(conn.clone());
+        all.retain(|w| w.upgrade().is_some_and(|w| !w.is_closed()));
+        all.push(Arc::downgrade(wire));
     }
 
-    // Closes the connections that have a path through `relay` and none
-    // that isn't through a relay (a direct path keeps one going).
+    // Closes (as done with, through the wire) the connections that go
+    // through `relay` and nowhere else.
     fn drop_through(&self, relay: &RelayUrl) {
-        let mut all = self.0.locked();
-        all.retain(|c| c.close_reason().is_none());
-        for c in all.iter() {
-            // Not only the selected path: the one iroh keeps selected for the
-            // remote may be a stale one, which is how this goes wrong.
-            let paths = c.paths();
-            let through = paths.iter().any(|p| matches!(p.remote_addr(), iroh::TransportAddr::Relay(u) if u == relay)) && paths.iter().all(|p| p.is_relay());
-            if through {
-                c.close(VarInt::from_u32(Close::Done.code()), Close::Done.reason());
+        let wires: Vec<Arc<IrohWire>> = {
+            let mut all = self.0.locked();
+            all.retain(|w| w.upgrade().is_some_and(|w| !w.is_closed()));
+            all.iter().filter_map(std::sync::Weak::upgrade).collect()
+        };
+        for w in wires {
+            if through_only(&w.ways(), relay) {
+                w.close(Close::Done);
             }
         }
     }
@@ -467,6 +485,19 @@ pub struct IrohWire {
 impl IrohWire {
     fn new(conn: Connection, peer: PeerId, alpn: Alpn) -> IrohWire {
         IrohWire { conn, peer, alpn, ours: Mutex::new(None) }
+    }
+
+    // Every path the connection has, not only the selected one: iroh's
+    // selected path for the remote can be another connection's.
+    fn ways(&self) -> Vec<Way> {
+        self.conn
+            .paths()
+            .iter()
+            .map(|p| match p.remote_addr() {
+                iroh::TransportAddr::Relay(u) => Way::Relay(u.clone()),
+                _ => Way::Direct,
+            })
+            .collect()
     }
 }
 
@@ -651,23 +682,68 @@ async fn keep_home(endpoint: Endpoint, relays: Arc<tokio::sync::Mutex<Relays>>) 
     }
 }
 
-// Lets go of the links through a relay the endpoint was homed at and no
-// longer is: iroh moves the home on its own when a relay stops answering, or
-// `keep_home` has it look again. Ends with the endpoint.
+// What a change in the home relays means for the links through them.
+//
+// A relay is lost when the endpoint had a connected home and has none, and
+// it is still none once `HOME_GRACE` has passed: a blip that comes back
+// keeps its links, and so does a home that iroh moves to a relay that
+// answers (there is never a moment with none).
+#[derive(Debug, Default)]
+struct Homes {
+    connected: Vec<RelayUrl>,
+    // The homes the endpoint had when it last had none.
+    lost: Vec<RelayUrl>,
+}
+
+impl Homes {
+    // A new status: whether to look again after the grace.
+    fn changed(&mut self, now: Vec<RelayUrl>) -> bool {
+        let none = now.is_empty() && !self.connected.is_empty();
+        if none {
+            self.lost = std::mem::take(&mut self.connected);
+        }
+        if !now.is_empty() {
+            self.lost.clear();
+        }
+        self.connected = now;
+        none
+    }
+
+    // The relays lost, once the grace has passed with `now` the status.
+    fn settled(&mut self, now: &[RelayUrl]) -> Vec<RelayUrl> {
+        if now.is_empty() {
+            std::mem::take(&mut self.lost)
+        } else {
+            self.lost.clear();
+            Vec::new()
+        }
+    }
+}
+
+// Lets go of the links through a relay the endpoint was homed at and has
+// lost (`Homes`): iroh moves the home on its own when a relay stops
+// answering, or `keep_home` has it look again. Ends with the endpoint.
 async fn drop_lost(endpoint: Endpoint, live: Live) {
     let mut status = endpoint.home_relay_status();
     let connected = |s: &[iroh::endpoint::RelayStatus]| s.iter().filter(|r| r.is_connected()).map(|r| r.url().clone()).collect::<Vec<_>>();
-    let mut was = connected(&status.get());
+    let mut homes = Homes { connected: connected(&status.get()), lost: Vec::new() };
     loop {
         tokio::select! {
             () = endpoint.closed() => return,
             r = status.updated() => if r.is_err() { return },
         }
-        let now = connected(&status.get());
-        for url in was.iter().filter(|u| !now.contains(u)) {
-            live.drop_through(url);
+        if !homes.changed(connected(&status.get())) {
+            continue;
         }
-        was = now;
+        tokio::select! {
+            () = endpoint.closed() => return,
+            () = tokio::time::sleep(HOME_GRACE) => {}
+        }
+        let now = connected(&status.get());
+        for url in homes.settled(&now) {
+            live.drop_through(&url);
+        }
+        homes.connected = now;
     }
 }
 
@@ -817,8 +893,9 @@ impl Dial for IrohDial {
                 .await
                 .map_err(|_| NetError::new(504, "unreachable", format!("{peer} didn't answer")))?
                 .map_err(|e| NetError::new(502, "unreachable", format!("couldn't reach {peer}: {e}")))?;
-            self.live.add(&conn);
-            Ok(Arc::new(IrohWire::new(conn, peer, alpn)) as Arc<dyn Wire>)
+            let wire = Arc::new(IrohWire::new(conn, peer, alpn));
+            self.live.add(&wire);
+            Ok(wire as Arc<dyn Wire>)
         })
     }
 

@@ -500,8 +500,8 @@ async fn a_link_through_the_relay_a_machine_lost_as_its_home_is_closed_with_it()
     .await
     .expect("the links through the relay that went down closed");
 
-    // The next dial goes through the relay that's left.
-    a.dial.addresses().put(b.id, &[], Some(&left.url), TTL).unwrap();
+    // The next dial goes through the relay that's left, though what a knows
+    // of b still names the one that's gone: the address lists the others.
     let (fresh, theirs) = linked(&a, &b, &mut at_b).await;
     assert_eq!(round_trip(&fresh, &theirs, MARKER).await, MARKER);
     assert_eq!(round_trip_back(&fresh, &theirs, MARKER).await, MARKER);

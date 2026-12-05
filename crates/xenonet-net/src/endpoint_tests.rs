@@ -328,3 +328,46 @@ fn addresses_outlive_their_time_to_live_nowhere() {
     a.forget(&peer);
     assert!(a.get(&peer).is_none());
 }
+
+// ---------- letting go of links through a relay that was lost ----------
+
+fn relay(n: u16) -> RelayUrl {
+    format!("https://127.0.0.1:{n}").parse().unwrap()
+}
+
+#[test]
+fn a_home_relay_that_blips_and_is_back_within_the_grace_is_not_lost() {
+    let mut h = Homes { connected: vec![relay(1)], lost: Vec::new() };
+    assert!(h.changed(Vec::new()), "no home: look again after the grace");
+    assert_eq!(h.settled(&[relay(1)]), Vec::<RelayUrl>::new());
+    assert_eq!(h.lost, Vec::<RelayUrl>::new());
+}
+
+#[test]
+fn a_home_iroh_moves_to_a_relay_that_answers_is_not_a_loss() {
+    let mut h = Homes { connected: vec![relay(1)], lost: Vec::new() };
+    assert!(!h.changed(vec![relay(2)]), "never a moment with none");
+    assert_eq!(h.lost, Vec::<RelayUrl>::new());
+    assert_eq!(h.connected, vec![relay(2)]);
+}
+
+#[test]
+fn a_home_that_is_still_none_after_the_grace_is_lost_once() {
+    let mut h = Homes { connected: vec![relay(1)], lost: Vec::new() };
+    assert!(h.changed(Vec::new()));
+    // More updates with none in the grace change nothing.
+    assert!(!h.changed(Vec::new()));
+    assert_eq!(h.settled(&[]), vec![relay(1)]);
+    assert_eq!(h.settled(&[]), Vec::<RelayUrl>::new(), "told once");
+}
+
+#[test]
+fn only_a_link_whose_every_path_is_through_the_lost_relay_is_let_go() {
+    let (r1, r2) = (relay(1), relay(2));
+    assert!(through_only(&[Way::Relay(r1.clone())], &r1));
+    assert!(through_only(&[Way::Relay(r1.clone()), Way::Relay(r1.clone())], &r1));
+    assert!(!through_only(&[Way::Relay(r1.clone()), Way::Direct], &r1), "a direct path keeps it going");
+    assert!(!through_only(&[Way::Direct], &r1));
+    assert!(!through_only(&[Way::Relay(r1.clone()), Way::Relay(r2)], &r1), "so does a path through another relay");
+    assert!(!through_only(&[], &r1));
+}
