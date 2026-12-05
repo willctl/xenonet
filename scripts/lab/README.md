@@ -311,13 +311,30 @@ npm run lab -- peers rm       # removes adytum-lab-peers and its containers, by 
   presence are the throwaway identity's, so nothing is asked of a person and
   nothing is weakened in the real `xenonet`, which refuses a throwaway
   network and which no peer runs as its service. mDNS is on.
-- **The checks.** `peers check` runs `mdns`, `lan-message`, `gap` and
-  `restore` across p1 and p2 with the same code the VMs' checks use (a check
-  names its pair of machines, `ctx.pair`). The gap's cut is made in the
-  peers' cell, on the bridge, by the container's MAC address, since a
-  container holds no capabilities. The others say what they wait on: relays,
-  mailboxes and a second network's sharing wait on throwaway routes that
-  aren't there yet; `skew` needs root to set a clock.
+- **The checks.** `peers check` runs `mdns`, `lan-message`, `relay`,
+  `relay-sealed`, `relay-unlisted`, `relay-down`, `mailbox`, `gap`, `networks`
+  and `restore` across p1 and p2 (p3 is the mailbox and N1's second member)
+  with the same code the VMs' checks use (a check names its pair of
+  machines, `ctx.pair`). The gap's cut and the relay checks' UDP drop are made
+  in the peers' cell, on the bridge, by the containers' MAC addresses, since
+  a container holds no capabilities. `skew` needs root to set a clock and
+  says so.
+- **What the lab adds, and takes out again.** Where the owner would use the
+  Mac's window, the lab uses the throwaway mode's routes
+  ([test-identity.md](../../docs/design/test-identity.md), section 4), from
+  inside the containers, with the API's file credential: the relays go into
+  the network's chain (`xenonet net relay add`), the mailbox is named with
+  `POST /api/net/mailboxes` (the command refuses to ask), and N1, a second
+  network of p1 and p3, is made with `net create`, `invite` and `join`, with
+  `net share` giving p1's atlas-web to N1 and its atlas-api to the peers'
+  network only. Each check removes what it added.
+- **The relays run in the cell,** as processes of the lab user (the cell has
+  no user manager), `iroh-relay` built once in the build image at the version
+  `versions.json` pins. Their TLS is the lab's CA, on a certificate for the
+  cell's address on the peers' bridge (the address the peers reach it at);
+  each peer gets the CA in `~/peer-state/network/relay-ca.pem` and starts its
+  XenoNet again. A relay named `n0` is refused in the mode (n0's relays are
+  the internet's, not the test network's).
 - **`claude` is a stub.** XenoNet follows Claude Code's sessions only where
   `claude` is on the PATH, and the stand-in sessions are made up, so each
   container has a `~/bin/claude` that answers `--version` and runs nothing.
@@ -335,9 +352,7 @@ npm run lab -- peers rm       # removes adytum-lab-peers and its containers, by 
   another commit is incremental); the cell and three containers 30 seconds;
   `peers form` about 25 seconds. The cell holds about 9 GiB of its 19 GiB disk
   (the build's target folder among it), and a peer's XenoNet takes 70 to 80 MB.
-- **Open ends.** The checks that need relays, mailboxes or a second network's
-  sharing say `owner` and what they wait on: the throwaway mode has no route for
-  them yet. `skew` needs root to set a clock, which a container lacks.
+- **Open ends.** `skew` needs root to set a clock, which a container lacks.
 
 ## Xenolith in the lab
 

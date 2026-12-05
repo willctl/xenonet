@@ -14,7 +14,8 @@ const NOVA = { name: "Nova", email: "nova@example.com" };
 const ATLAS = { name: "Nova", email: "nova@atlas.example" };
 const ORBIT = { name: "Orbit", email: "hello@orbitworks.example" };
 const LINUX = ["vm1", "vm2", "vm3"];
-// The peers (config.mjs) hold atlas-api only: their stand-in sessions need a
+// The peers (config.mjs) hold atlas-api, and p1 and p3 atlas-web too (the
+// networks check's second network): their stand-in sessions need a
 // project, and the peers' containers have git for it.
 const PEER_HOSTS = ["p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8"];
 
@@ -45,7 +46,7 @@ export const REPOS = [
   },
   {
     path: "atlas-web",
-    hosts: ["vm1"],
+    hosts: ["vm1", "p1", "p3"],
     who: ATLAS,
     remote: "https://github.com/atlas-co/atlas-web.git",
     commits: [

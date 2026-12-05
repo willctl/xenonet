@@ -54,18 +54,12 @@ export const RELAYS = { listed: ["a", "b"], unlisted: "elsewhere" };
 const RELAY_URLS = ["https://<vm1's LAN address>:3443", "https://<vm1's LAN address>:4443"];
 
 // The checks `peers check` runs: the ones that need only the peers' network.
-// The rest stay the owner's, each for what it waits on: the throwaway mode
-// opens no route for relays, mailboxes or sharing yet (docs/design/test-identity.md,
-// section 4), and the peers' containers hold no root, so no clock to set.
-export const PEER_CHECKS = ["mdns", "lan-message", "gap", "restore"];
-const THROWAWAY_WAIT = "the throwaway mode's routes for";
+// The lab adds the relays, the mailbox and the second network through the
+// throwaway mode's routes (docs/design/test-identity.md, section 4), and
+// takes them out again. One stays the owner's: the peers' containers hold
+// no root, so there's no clock to set.
+export const PEER_CHECKS = ["mdns", "lan-message", "relay", "relay-sealed", "relay-unlisted", "relay-down", "mailbox", "gap", "networks", "restore"];
 export const PEER_OWNER = {
-  relay: `${THROWAWAY_WAIT} relays`,
-  "relay-sealed": `${THROWAWAY_WAIT} relays`,
-  "relay-unlisted": `${THROWAWAY_WAIT} relays`,
-  "relay-down": `${THROWAWAY_WAIT} relays`,
-  mailbox: `${THROWAWAY_WAIT} mailboxes`,
-  networks: `${THROWAWAY_WAIT} sharing (what a second network is shown is set there)`,
   skew: "root in the cell: a peer's container has no capabilities, so no clock to set",
 };
 
@@ -190,6 +184,16 @@ export function bridgeRules({ mac, allow = [] }) {
 
 export const BRIDGE_HEAL = "nft delete table bridge xenonet_lab_peers 2>/dev/null || true";
 
+// UDP between two peers dropped on the cell's bridge (the relay checks: QUIC's
+// direct path goes, TCP to the relay in the cell stays), by their MAC
+// addresses and in a table of its own.
+export function bridgeUdpRules({ a, b }) {
+  for (const m of [a, b]) if (!/^[0-9a-f]{2}(:[0-9a-f]{2}){5}$/i.test(m)) throw new Error(`not a MAC address: ${m}`);
+  return ["table bridge xenonet_lab_peers_udp", "delete table bridge xenonet_lab_peers_udp", "table bridge xenonet_lab_peers_udp {", "  chain forward {", "    type filter hook forward priority -10; policy accept;", `    ether saddr ${a} ether daddr ${b} meta l4proto udp drop`, `    ether saddr ${b} ether daddr ${a} meta l4proto udp drop`, "  }", "}", ""].join("\n");
+}
+
+export const BRIDGE_UDP_HEAL = "nft delete table bridge xenonet_lab_peers_udp 2>/dev/null || true";
+
 // ---------- the checks ----------
 
 // The two machines a check runs across: vm1 and vm2, or the peers' p1 and p2.
@@ -261,40 +265,68 @@ async function handoff(ctx, vm, goal, project = "atlas-api") {
 }
 const offered = async (ctx, vm, session, goal, within) => Boolean(answer(await ctx.standin(vm, { session, project: "atlas-api", register: false, calls: [{ name: "handoff", until: goal, within }] }), "handoff")?.found);
 
-// The lab's listed relays running in vm1, trusted through the lab's CA in
-// each VM, the network listing both, and UDP between the VMs dropped, for
-// `body`; or what the owner adds. Everything is put back afterwards.
+// UDP between the pair dropped (or let through again): a VM's own firewall
+// each, or what the context does (the peers': the cell's bridge).
+async function cutUdp(ctx, on) {
+  const [A, B] = pairOf(ctx);
+  if (ctx.udpCut) return ctx.udpCut(A, B, on);
+  await ctx.nft(A, on ? rules({ udpTo: await ctx.lanAddrs(B) }) : null);
+  await ctx.nft(B, on ? rules({ udpTo: await ctx.lanAddrs(A) }) : null);
+}
+
+// The relay checks' setting: the lab's listed relays running where the
+// context says (the first VM, or the peers' cell), trusted through the lab's
+// CA by both machines, the network listing them (put there when the context
+// can, through the throwaway mode's routes, and taken out again), and UDP
+// between the two dropped, for `body`; or what the owner adds. Everything is
+// put back afterwards.
 async function withRelays(ctx, body) {
   const p = await pair(ctx);
   if (p.why) return owner(p.why);
+  const [A, B] = pairOf(ctx);
+  const host = ctx.relayHost ?? A;
+  const netOf = async (vm) => networksOf(await ctx.state(vm)).find((n) => n.id === p.net.id);
   let s;
+  let added = [];
   try {
     const urls = [];
-    for (const name of RELAYS.listed) urls.push(bare(await ctx.relay("vm1", name)));
-    await ctx.trustCa(["vm1", "vm2"]);
-    const net = sharedNetwork(await ctx.state("vm1"), await ctx.state("vm2")) ?? p.net;
-    const have = listed(net, "relays").map(bare);
-    const absent = urls.filter((u) => !have.includes(u));
-    if (absent.length) return owner(OWNER.relays(absent));
-    await ctx.nft("vm1", rules({ udpTo: await ctx.lanAddrs("vm2") }));
-    await ctx.nft("vm2", rules({ udpTo: await ctx.lanAddrs("vm1") }));
-    const path = await poll(ctx, 60000, async () => hostOf(networksOf(await ctx.state("vm2")).find((n) => n.id === net.id), "vm1")?.path === "relay");
-    if (!path) return fail("vm2's path to vm1 didn't move to a relay in 60 s");
-    s = await partners(ctx, "vm1", "vm2");
-    if (!s.seen) return fail("vm1's stand-in never saw vm2's in peers");
-    return await body({ net, urls, s });
+    for (const name of RELAYS.listed) urls.push(bare(await ctx.relay(host, name)));
+    await ctx.trustCa([A, B]);
+    const net = (await netOf(A)) ?? p.net;
+    const absent = urls.filter((u) => !listed(net, "relays").map(bare).includes(u));
+    if (absent.length) {
+      if (!ctx.provide) return owner(OWNER.relays(absent));
+      await ctx.provide.relays(A, absent, true);
+      added = absent;
+      const both = async () => {
+        for (const vm of [A, B]) {
+          const have = listed(await netOf(vm), "relays").map(bare);
+          if (!urls.every((u) => have.includes(u))) return false;
+        }
+        return true;
+      };
+      if (!(await poll(ctx, 60000, both))) return fail(`the network didn't list ${absent.join(", ")} on both ${A} and ${B} in 60 s`);
+    }
+    await cutUdp(ctx, true);
+    // The direct connection the cut leaves is ended by its idle timeout, then
+    // the relay takes over.
+    const path = await poll(ctx, 120000, async () => hostOf(await netOf(B), A)?.path === "relay");
+    if (!path) return fail(`${B}'s path to ${A} didn't move to a relay in 120 s`);
+    s = await partners(ctx, A, B);
+    if (!s.seen) return fail(`${A}'s stand-in never saw ${B}'s in peers`);
+    return await body({ net, urls, s, netOf });
   } finally {
-    await ctx.nft("vm1", null);
-    await ctx.nft("vm2", null);
-    await ctx.relayOff("vm1");
-    if (s) await end(ctx, ["vm1", s.a], ["vm2", s.b]);
+    await cutUdp(ctx, false);
+    await ctx.relayOff(host);
+    if (added.length) await ctx.provide.relays(A, added, false);
+    if (s) await end(ctx, [A, s.a], [B, s.b]);
   }
 }
 
 // What went into the lab's listed relays, in bytes, by their metrics.
 async function relayBytes(ctx) {
   let n = 0;
-  for (const name of RELAYS.listed) n += metric(await ctx.relayMetrics("vm1", name), "bytes_recv") ?? 0;
+  for (const name of RELAYS.listed) n += metric(await ctx.relayMetrics(ctx.relayHost ?? pairOf(ctx)[0], name), "bytes_recv") ?? 0;
   return n;
 }
 
@@ -397,15 +429,16 @@ export const CHECKS = [
     reads: "the network's relays (URLs), hosts[].path, and the relays' rows in xenonet doctor --json",
     run: (ctx) =>
       withRelays(ctx, async ({ urls, s }) => {
-        const doctor = await ctx.doctor("vm2");
+        const [A, B] = pairOf(ctx);
+        const doctor = await ctx.doctor(B);
         const rows = [];
         for (const url of urls) {
           const row = relayRow(doctor, url);
-          if (row?.status !== "ok" || !/a CA you added/.test(row.detail ?? "")) return fail(`vm2's doctor on ${url}: ${row ? `${row.status}, ${row.detail}` : "no row"}`);
+          if (row?.status !== "ok" || !/a CA you added/.test(row.detail ?? "")) return fail(`${B}'s doctor on ${url}: ${row ? `${row.status}, ${row.detail}` : "no row"}`);
           rows.push(`${url} ${(row.detail ?? "").split("; ").find((w) => /ms away/.test(w)) ?? "ok"}`);
         }
-        const m = await message(ctx, "vm1", "vm2", s);
-        return m.got ? ok(`path relay; a message came in ${m.ms} ms; vm2's doctor: ${rows.join(", ")}`) : fail("the path is the relay, but a message didn't come in 10 s");
+        const m = await message(ctx, A, B, s);
+        return m.got ? ok(`path relay; a message came in ${m.ms} ms; ${B}'s doctor: ${rows.join(", ")}`) : fail("the path is the relay, but a message didn't come in 10 s");
       }),
   },
   {
@@ -418,21 +451,23 @@ export const CHECKS = [
     reads: "a capture of vm1's LAN (tcpdump, as root), and the relays' byte counters (their metrics, on 127.0.0.1 in vm1)",
     run: (ctx) =>
       withRelays(ctx, async ({ s }) => {
+        const [A, B] = pairOf(ctx);
+        const at = ctx.relayHost ?? A;
         const before = await relayBytes(ctx);
-        if (!(await ctx.capture("vm1", "start"))) return owner(OWNER.tcpdump);
+        if (!(await ctx.capture(at, "start"))) return owner(OWNER.tcpdump);
         let m = null;
         let seen = null;
         try {
-          m = await message(ctx, "vm1", "vm2", s);
+          m = await message(ctx, A, B, s);
         } finally {
-          seen = await ctx.capture("vm1", "stop", m?.text ?? "");
+          seen = await ctx.capture(at, "stop", m?.text ?? "");
         }
         if (!m.got) return fail("a message through the relay didn't come in 10 s");
         const through = (await relayBytes(ctx)) - before;
         if (!(through > 0)) return fail("the relays' counters didn't move: the message didn't go through them");
-        if (!(seen?.bytes > 0)) return fail("the capture on vm1's LAN caught nothing");
-        if (seen.found) return fail(`the message's text crossed vm1's LAN in the clear (${seen.bytes} bytes caught)`);
-        return ok(`${through} bytes through the relays, ${seen.bytes} caught on vm1's LAN, the message's text in none`);
+        if (!(seen?.bytes > 0)) return fail("the capture on the LAN caught nothing");
+        if (seen.found) return fail(`the message's text crossed the LAN in the clear (${seen.bytes} bytes caught)`);
+        return ok(`${through} bytes through the relays, ${seen.bytes} caught on the LAN, the message's text in none`);
       }),
   },
   {
@@ -445,20 +480,22 @@ export const CHECKS = [
     reads: "the unlisted relay's unique_client_keys (its metrics), and messages through stand-ins",
     run: (ctx) =>
       withRelays(ctx, async ({ s }) => {
-        const url = await ctx.relay("vm1", RELAYS.unlisted);
+        const [A, B] = pairOf(ctx);
+        const at = ctx.relayHost ?? A;
+        const url = await ctx.relay(at, RELAYS.unlisted);
         try {
-          await ctx.ownRelay("vm2", url, true);
-          // vm2's endpoint takes the relay in, then a message goes.
+          await ctx.ownRelay(B, url, true);
+          // B's endpoint takes the relay in, then a message goes.
           await ctx.sleep(10000);
-          const m = await message(ctx, "vm1", "vm2", s);
-          if (!m.got) return fail("with vm2's own relay added, a message didn't come in 10 s");
-          const keys = metric(await ctx.relayMetrics("vm1", RELAYS.unlisted), "unique_client_keys");
+          const m = await message(ctx, A, B, s);
+          if (!m.got) return fail(`with ${B}'s own relay added, a message didn't come in 10 s`);
+          const keys = metric(await ctx.relayMetrics(at, RELAYS.unlisted), "unique_client_keys");
           if (keys == null) return fail(`couldn't read ${url}'s metrics`);
-          if (keys > 1) return fail(`${url} saw ${keys} machines: vm1 contacted a relay its network doesn't list`);
-          return ok(`${url} saw ${keys === 1 ? "vm2 alone, whose own it is" : "no machine"}; the message went through the listed relays`);
+          if (keys > 1) return fail(`${url} saw ${keys} machines: ${A} contacted a relay its network doesn't list`);
+          return ok(`${url} saw ${keys === 1 ? `${B} alone, whose own it is` : "no machine"}; the message went through the listed relays`);
         } finally {
-          await ctx.ownRelay("vm2", url, false);
-          await ctx.relayOff("vm1", RELAYS.unlisted);
+          await ctx.ownRelay(B, url, false);
+          await ctx.relayOff(at, RELAYS.unlisted);
         }
       }),
   },
@@ -472,19 +509,26 @@ export const CHECKS = [
     reads: "relaysHere.url (vm2's home relay), hosts[].path, and the relays' rows in xenonet doctor --json",
     run: (ctx) =>
       withRelays(ctx, async ({ net, urls, s }) => {
-        const homeOf = async () => bare((await ctx.state("vm2"))?.relaysHere?.url);
+        const [A, B] = pairOf(ctx);
+        const at = ctx.relayHost ?? A;
+        const homeOf = async () => bare((await ctx.state(B))?.relaysHere?.url);
         const home = await homeOf();
         const name = RELAYS.listed[urls.indexOf(home)];
-        if (!name) return fail(`vm2's home relay is ${home ?? "none"}, not one of the lab's (${urls.join(", ")})`);
+        if (!name) return fail(`${B}'s home relay is ${home ?? "none"}, not one of the lab's (${urls.join(", ")})`);
         const left = urls.find((u) => u !== home);
-        await ctx.relayOff("vm1", name);
-        if (!(await poll(ctx, 60000, async () => (await homeOf()) === left))) return fail(`vm2's home didn't move from ${home} to ${left} in 60 s`);
-        if (!(await poll(ctx, 60000, async () => hostOf(networksOf(await ctx.state("vm2")).find((n) => n.id === net.id), "vm1")?.path === "relay"))) return fail("vm2's path to vm1 isn't through a relay after the move");
-        const m = await message(ctx, "vm1", "vm2", s);
-        if (!m.got) return fail(`with ${home} down, a message didn't come in 10 s`);
-        const row = relayRow(await ctx.doctor("vm2"), home);
-        if (!row || row.status === "ok" || !(row.detail ?? "").includes(home)) return fail(`vm2's doctor doesn't name ${home} as down: ${row ? row.detail : "no row"}`);
-        return ok(`home moved to ${left}; a message came in ${m.ms} ms; vm2's doctor: ${row.detail}`);
+        await ctx.relayOff(at, name);
+        if (!(await poll(ctx, 120000, async () => (await homeOf()) === left))) return fail(`${B}'s home didn't move from ${home} to ${left} in 120 s`);
+        // The other machine's home moves too, or the message has no way across.
+        const homeOfA = async () => bare((await ctx.state(A))?.relaysHere?.url);
+        if (!(await poll(ctx, 120000, async () => (await homeOfA()) === left))) return fail(`${A}'s home didn't move to ${left} in 120 s`);
+        if (!(await poll(ctx, 60000, async () => hostOf(networksOf(await ctx.state(B)).find((n) => n.id === net.id), A)?.path === "relay"))) return fail(`${B}'s path to ${A} isn't through a relay after the move`);
+        // The links through the relay that stopped end, and the message waits
+        // for the ones through the other: it's given time.
+        const m = await message(ctx, A, B, { ...s, within: 60 });
+        if (!m.got) return fail(`with ${home} down, a message didn't come in 60 s (send said: ${m.sent.replace(/\s+/g, " ").slice(0, 400)})`);
+        const row = relayRow(await ctx.doctor(B), home);
+        if (!row || row.status === "ok" || !(row.detail ?? "").includes(home)) return fail(`${B}'s doctor doesn't name ${home} as down: ${row ? row.detail : "no row"}`);
+        return ok(`home moved to ${left}; a message came in ${m.ms} ms; ${B}'s doctor: ${row.detail}`);
       }),
   },
   {
@@ -498,21 +542,46 @@ export const CHECKS = [
     run: async (ctx) => {
       const p = await pair(ctx);
       if (p.why) return owner(p.why);
-      if (!listed(p.net, "mailboxes").some((h) => h !== "vm1" && h !== "vm2")) return owner(OWNER.mailbox);
-      const s = await partners(ctx, "vm1", "vm2");
+      const [A, B] = pairOf(ctx);
+      const box = () => listed(p.net, "mailboxes").find((h) => h !== A && h !== B);
+      let named = null;
+      if (!box()) {
+        // The peers name one of themselves, through the throwaway mode's
+        // route, and take it off again; a VM's is the owner's to name.
+        if (!ctx.provide || !ctx.third) return owner(OWNER.mailbox);
+        await ctx.provide.mailbox(A, ctx.third, true);
+        named = ctx.third;
+        const there = async () => listed(networksOf(await ctx.state(A)).find((n) => n.id === p.net.id), "mailboxes").includes(named);
+        if (!(await poll(ctx, 60000, there))) {
+          await ctx.provide.mailbox(A, named, false);
+          return fail(`${named} didn't show as a mailbox in 60 s`);
+        }
+      }
+      const s = await partners(ctx, A, B);
       const text = nonce("mailbox");
       try {
-        if (!s.seen) return fail("vm1's stand-in never saw vm2's in peers");
-        await ctx.down("vm2");
-        await ctx.standin("vm1", { session: s.a, project: s.project, register: false, calls: [{ name: "send", arguments: { to: s.b, text } }] });
-        await ctx.service("vm1", "stop");
-        await ctx.up("vm2");
-        const got = answer(await ctx.standin("vm2", { session: s.b, project: s.project, calls: [{ name: "inbox", arguments: { wait_seconds: 60 } }] }), "inbox");
-        return got?.text?.includes(text) ? ok("vm2 got it with vm1 offline") : fail("vm2 didn't get it in 60 s with vm1 offline");
+        if (!s.seen) return fail(`${A}'s stand-in never saw ${B}'s in peers`);
+        await ctx.down(B);
+        // A knows B is away, or the message goes to B's closed connection
+        // and not to the mailbox.
+        const away = async () => hostOf(networksOf(await ctx.state(A)).find((n) => n.id === p.net.id), B)?.online === false;
+        if (!(await poll(ctx, 60000, away))) return fail(`${A} still shows ${B} online 60 s after it stopped`);
+        const sentAt = answer(await ctx.standin(A, { session: s.a, project: s.project, register: false, calls: [{ name: "send", arguments: { to: s.remote ?? s.b, text } }] }), "send");
+        // The mailbox takes it from A before A goes. A loose message shows in
+        // no count (a mailbox receipts what it keeps of a kept feed), so it's
+        // given a moment.
+        await ctx.sleep(5000);
+        await ctx.service(A, "stop");
+        await ctx.up(B);
+        // Not registered again: the session's start hook would hand it what
+        // came while B was away, and the lab's stand-in drops what a hook says.
+        const got = answer(await ctx.standin(B, { session: s.b, project: s.project, register: false, calls: [{ name: "inbox", arguments: { wait_seconds: 60 } }] }), "inbox");
+        return got?.text?.includes(text) ? ok(`${B} got it with ${A} offline`) : fail(`${B} didn't get it in 60 s with ${A} offline; the send said: ${String(sentAt?.text ?? "nothing").replace(/\s+/g, " ").slice(0, 300)}`);
       } finally {
-        await ctx.service("vm1", "start");
-        await ctx.up("vm2");
-        await end(ctx, ["vm1", s.a], ["vm2", s.b]);
+        await ctx.service(A, "start");
+        await ctx.up(B);
+        await end(ctx, [A, s.a], [B, s.b]);
+        if (named) await ctx.provide.mailbox(A, named, false);
       }
     },
   },
@@ -593,27 +662,54 @@ export const CHECKS = [
     changes: "a stand-in session in each VM, ended afterwards",
     reads: "networks[] (id, hosts) from xenonet net status --json, and the engine's tools through stand-ins",
     run: async (ctx) => {
-      const a = await ctx.state("vm1");
-      const b = await ctx.state("vm2");
-      const n2 = sharedNetwork(a, b);
-      const theirs = new Set(networksOf(b).map((n) => n.id));
-      const n1 = networksOf(a).find((n) => !theirs.has(n.id));
-      if (!n2) return owner(OWNER.join);
-      if (!n1) return owner(OWNER.networks);
-      const s1 = ctx.session();
-      const s2 = ctx.session();
-      const text = nonce("n1");
+      const [A, B] = pairOf(ctx);
+      // The peers make N1 themselves (through the throwaway mode's routes)
+      // and drop it again.
+      const made = ctx.provide?.networks ? await ctx.provide.networks(A, B) : null;
       try {
-        await ctx.standin("vm2", { session: s2, project: "atlas-api", calls: [{ name: "whoami" }] });
-        const inbox = ctx.standinLater("vm2", { session: s2, project: "atlas-api", register: false, calls: [{ name: "inbox", arguments: { wait_seconds: 10 } }] });
-        await inbox.ready;
-        await ctx.standin("vm1", { session: s1, project: "atlas-web", calls: [{ name: "claim", arguments: { paths: ["src/"], note: text } }, { name: "send", arguments: { to: "all", text } }] });
-        const got = answer(await inbox.done, "inbox")?.text ?? "";
-        const seen = JSON.stringify(await ctx.state("vm2")) + (answer(await ctx.standin("vm2", { session: s2, project: "atlas-api", register: false, calls: [{ name: "peers" }] }), "peers")?.text ?? "");
-        const leaks = [[text, "N1's message or claim"], [s1, "N1's session"], [n1.id, "N1's id"]].filter(([k]) => got.includes(k) || seen.includes(k)).map(([, what]) => what);
-        return leaks.length ? fail(`vm2 sees ${leaks.join(", ")}`) : ok(`nothing of N1 (${n1.name ?? n1.id}) on vm2 after 10 s`);
+        const a = await ctx.state(A);
+        const b = await ctx.state(B);
+        const n2 = sharedNetwork(a, b, [A, B]);
+        const theirs = new Set(networksOf(b).map((n) => n.id));
+        const n1 = networksOf(a).find((n) => !theirs.has(n.id));
+        if (!n2) return owner(ctx.joinHint ?? OWNER.join);
+        if (!n1) return owner(OWNER.networks);
+        const s1 = ctx.session();
+        const s2 = ctx.session();
+        const s3 = ctx.session();
+        const text = nonce("n1");
+        try {
+          await ctx.standin(B, { session: s2, project: "atlas-api", calls: [{ name: "whoami" }] });
+          // The other member of N1, when the lab made it, must get what B
+          // doesn't: else nothing shows that the message went anywhere.
+          const C = made ? ctx.third : null;
+          // Registered with no tool process, so it's listed to the others.
+          if (C) await ctx.standin(C, { session: s3, project: "atlas-web", calls: [] });
+          // The control is named by the agent id A lists it by.
+          let target = null;
+          if (C) {
+            const seen = answer(await ctx.standin(A, { session: s1, project: "atlas-web", calls: [{ name: "peers", until: `"host": "${C}"`, within: 30000 }] }), "peers");
+            try {
+              target = JSON.parse(seen?.text).find((r) => r?.host === C)?.id ?? null;
+            } catch {}
+            if (!target) return fail(`${A}'s stand-in never saw ${C}'s in peers`);
+          }
+          const inbox = ctx.standinLater(B, { session: s2, project: "atlas-api", register: false, calls: [{ name: "inbox", arguments: { wait_seconds: 10 } }] });
+          await inbox.ready;
+          const control = C ? ctx.standinLater(C, { session: s3, project: "atlas-web", register: false, calls: [{ name: "inbox", arguments: { wait_seconds: 10 } }] }) : null;
+          await control?.ready;
+          await ctx.standin(A, { session: s1, project: "atlas-web", register: !C, calls: [{ name: "claim", arguments: { paths: ["src/"], note: text } }, { name: "send", arguments: { to: "all", text } }, ...(target ? [{ name: "send", arguments: { to: target, text } }] : [])] });
+          const got = answer(await inbox.done, "inbox")?.text ?? "";
+          const seen = JSON.stringify(await ctx.state(B)) + (answer(await ctx.standin(B, { session: s2, project: "atlas-api", register: false, calls: [{ name: "peers" }] }), "peers")?.text ?? "");
+          const reached = control ? answer(await control.done, "inbox")?.text?.includes(text) : true;
+          if (!reached) return fail(`${C}, in N1, didn't get it either: nothing shows the message went into N1`);
+          const leaks = [[text, "N1's message or claim"], [s1, "N1's session"], [n1.id, "N1's id"]].filter(([k]) => got.includes(k) || seen.includes(k)).map(([, what]) => what);
+          return leaks.length ? fail(`${B} sees ${leaks.join(", ")}`) : ok(`nothing of N1 (${n1.name ?? n1.id}) on ${B} after 10 s`);
+        } finally {
+          await end(ctx, [A, s1, "atlas-web"], [B, s2], ...(made ? [[ctx.third, s3, "atlas-web"]] : []));
+        }
       } finally {
-        await end(ctx, ["vm1", s1, "atlas-web"], ["vm2", s2]);
+        if (made) await ctx.provide.dropNetworks(A, B);
       }
     },
   },
