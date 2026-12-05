@@ -40,7 +40,7 @@ checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 [[package]]
 name = "adytum"
 version = "0.2.0"
-source = "git+https://github.com/willctl/adytum?rev=8aa6cb0b667fe9d69c5c9c7c21cae11e3e1b2229#8aa6cb0b667fe9d69c5c9c7c21cae11e3e1b2229"
+source = "git+https://github.com/willctl/adytum?rev=0ff5a515eac4b99fe1e5ffb50d2c91e81dea2569#0ff5a515eac4b99fe1e5ffb50d2c91e81dea2569"
 dependencies = [
  "async-trait",
  "getrandom 0.3.4",
