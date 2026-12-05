@@ -214,6 +214,17 @@ Only `FAIL` makes `check` fail.
 | `networks` | vm1 in N1 and N2, vm2 in N2 only: vm2 sees nothing of N1 | link/2, networks | the network (N2), and N1 | the several-networks tests | two stand-in sessions |
 | `restore` | a restored state dir starts a new incarnation and doesn't freeze | | the network | `simulate net-frozen` | copies vm2's `~/.local/state/xenonet` aside, writes past it, restores it, drops the copy |
 
+**`relay-down` is a known failure.** When a relay stops, iroh (1.4.1, and
+the same code in 1.4.2, 1.5.0 and 1.6.0) can keep the dead relay's path
+selected on a machine that has two connections to a peer: the selector keeps
+its old path, with the RTT it had before, over a new one through the other
+relay that isn't meaningfully faster. Links then stay open and carry nothing
+until QUIC's idle timeout, and the check fails with "didn't move" or "no
+message". XenoNet doesn't work around it: a probe of the relay can't tell a
+stopped relay from a live one behind a proxy, and costs a handshake a second
+per relay. It goes when iroh's selector drops a path whose relay is
+disconnected.
+
 **How they test it.** A check messages and hands off between *stand-in
 sessions*: a made-up Claude Code session in a cell's `~/Projects/atlas-api`
 (or `atlas-web`), which XenoNet hears of through `xenonet hook claude` and
