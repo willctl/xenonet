@@ -446,59 +446,51 @@ async fn a_relay_going_down_moves_relay_only_machines_to_another_listed_one() {
 // dial through them finds it without waiting for a new record, which two
 // machines that have lost each other can't send.
 // iroh 1.4 keeps the path it selected until the last connection to a remote
-// closes. A connection through a relay that has stopped still looks
-// healthy to it, so when the peer dials again over the other relay and the
-// old connection is let go, the path it keeps selected is the dead one and
-// nothing is sent. A link through the relay a machine lost as its home
-// is closed with it, and the next dial starts clean.
+// closes. A connection through a stopped relay still looks healthy to it, so
+// when the peer dials again over the other relay and the old connection is
+// let go, the path it keeps selected is the dead one and nothing is sent. A
+// link that goes through a relay and nowhere else is closed once the relay
+// has stopped answering, and the next dial starts clean. The machines may
+// be homed at either relay: the one whose own home stayed has links through
+// the other's.
 #[tokio::test]
-async fn a_link_through_the_relay_a_machine_lost_as_its_home_is_closed_with_it() {
+async fn a_link_through_a_relay_that_stopped_answering_is_closed_and_the_next_dial_takes_the_other() {
     let ca = Ca::new();
     let (r1, r2) = (own_relay(Some(ca.server())).await, own_relay(Some(ca.server())).await);
     let (u1, u2) = (r1.url.clone(), r2.url.clone());
     let both = [u1.as_str(), u2.as_str()];
-    // The link crosses the relay both are homed at, so both lose it; iroh
-    // homes each at the one that answers first, so machines are made
-    // until two agree.
-    let (a, b) = {
-        let mut pair = None;
-        for _ in 0..10 {
-            let (a, b) = (machine(&both, &[ca.der()], false).await, machine(&both, &[ca.der()], false).await);
-            within(a.dial.online()).await;
-            within(b.dial.online()).await;
-            if home(&a) == home(&b) {
-                pair = Some((a, b));
-                break;
-            }
-            close(&[&a, &b]).await;
-        }
-        pair.expect("two machines homed at one relay")
-    };
+    let (a, b) = (machine(&both, &[ca.der()], false).await, machine(&both, &[ca.der()], false).await);
+    within(a.dial.online()).await;
+    within(b.dial.online()).await;
     members(&[&a, &b]);
+    // The link goes through b's home, which a reaches by b's record.
     let was = home(&b).unwrap();
     a.dial.addresses().put(b.id, &[], Some(was.as_str()), TTL).unwrap();
     let mut at_b = accepting(&b);
     let (link, theirs) = linked(&a, &b, &mut at_b).await;
     assert_eq!(round_trip(&link, &theirs, MARKER).await, MARKER);
     assert_eq!(link.path(), Some("relay"));
+    let through = a.dial.live.relay_only();
+    assert!(through.contains(&was), "the link goes through {was}: {through:?}");
 
     let (gone, left) = if was == url(&r1.url) { (r1, r2) } else { (r2, r1) };
     gone.server.shutdown().await.unwrap();
+    // Not at once: the relay has to be gone for the grace.
+    assert!(!link.is_closed());
     tokio::time::timeout(Duration::from_secs(20), async {
-        while home(&a).as_ref() != Some(&url(&left.url)) || home(&b).as_ref() != Some(&url(&left.url)) {
-            tokio::time::sleep(Duration::from_millis(200)).await;
-        }
-    })
-    .await
-    .expect("both moved to the relay that's left");
-    // Well inside the connection's own idle timeout.
-    tokio::time::timeout(Duration::from_secs(5), async {
         while !link.is_closed() || !theirs.is_closed() {
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
     })
     .await
     .expect("the links through the relay that went down closed");
+    tokio::time::timeout(Duration::from_secs(20), async {
+        while home(&b).as_ref() != Some(&url(&left.url)) {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    })
+    .await
+    .expect("b moved to the relay that's left");
 
     // The next dial goes through the relay that's left, though what a knows
     // of b still names the one that's gone: the address lists the others.

@@ -456,6 +456,25 @@ impl Live {
         all.push(Arc::downgrade(wire));
     }
 
+    // The relays that connections go through and nowhere else.
+    fn relay_only(&self) -> std::collections::BTreeSet<RelayUrl> {
+        let wires: Vec<Arc<IrohWire>> = {
+            let mut all = self.0.locked();
+            all.retain(|w| w.upgrade().is_some_and(|w| !w.is_closed()));
+            all.iter().filter_map(std::sync::Weak::upgrade).collect()
+        };
+        wires
+            .iter()
+            .filter_map(|w| match w.ways().as_slice() {
+                [first, rest @ ..] if rest.iter().all(|r| r == first) => match first {
+                    Way::Relay(u) => Some(u.clone()),
+                    Way::Direct => None,
+                },
+                _ => None,
+            })
+            .collect()
+    }
+
     // Closes (as done with, through the wire) the connections that go
     // through `relay` and nowhere else.
     fn drop_through(&self, relay: &RelayUrl) {
@@ -682,68 +701,67 @@ async fn keep_home(endpoint: Endpoint, relays: Arc<tokio::sync::Mutex<Relays>>) 
     }
 }
 
-// What a change in the home relays means for the links through them.
+// How long each relay that links go through has been seen unreachable.
 //
-// A relay is lost when the endpoint had a connected home and has none, and
-// it is still none once `HOME_GRACE` has passed: a blip that comes back
-// keeps its links, and so does a home that iroh moves to a relay that
-// answers (there is never a moment with none).
+// A relay counts as lost when it hasn't answered for `HOME_GRACE` running:
+// a blip that comes back keeps its links, and a relay that answers keeps
+// them whatever iroh does with the home relay. It doesn't matter whose home
+// it is: a machine whose own home stayed put has links through the relay
+// its peer lost.
 #[derive(Debug, Default)]
-struct Homes {
-    connected: Vec<RelayUrl>,
-    // The homes the endpoint had when it last had none.
-    lost: Vec<RelayUrl>,
-}
+struct Downs(std::collections::BTreeMap<RelayUrl, Instant>);
 
-impl Homes {
-    // A new status: whether to look again after the grace.
-    fn changed(&mut self, now: Vec<RelayUrl>) -> bool {
-        let none = now.is_empty() && !self.connected.is_empty();
-        if none {
-            self.lost = std::mem::take(&mut self.connected);
+impl Downs {
+    // Notes whether `url` answered at `now`: true when it hasn't for the
+    // grace (and starts counting again).
+    fn seen(&mut self, url: &RelayUrl, up: bool, now: Instant) -> bool {
+        if up {
+            self.0.remove(url);
+            return false;
         }
-        if !now.is_empty() {
-            self.lost.clear();
+        let since = *self.0.entry(url.clone()).or_insert(now);
+        if now.duration_since(since) < HOME_GRACE {
+            return false;
         }
-        self.connected = now;
-        none
+        self.0.remove(url);
+        true
     }
 
-    // The relays lost, once the grace has passed with `now` the status.
-    fn settled(&mut self, now: &[RelayUrl]) -> Vec<RelayUrl> {
-        if now.is_empty() {
-            std::mem::take(&mut self.lost)
-        } else {
-            self.lost.clear();
-            Vec::new()
-        }
+    // Forgets the relays nothing goes through any more.
+    fn only(&mut self, urls: &std::collections::BTreeSet<RelayUrl>) {
+        self.0.retain(|u, _| urls.contains(u));
     }
 }
 
-// Lets go of the links through a relay the endpoint was homed at and has
-// lost (`Homes`): iroh moves the home on its own when a relay stops
-// answering, or `keep_home` has it look again. Ends with the endpoint.
+/// How often the relays that links go through are looked at, and how long
+/// one may take to answer.
+const PROBE_EVERY: Duration = Duration::from_secs(1);
+const PROBE_FOR: Duration = Duration::from_secs(2);
+
+// Whether something listens where the relay is (a relay that isn't there
+// refuses, a network that's gone times out).
+async fn answers(relay: &RelayUrl) -> bool {
+    let (Some(host), Some(port)) = (relay.host_str(), relay.port_or_known_default()) else { return true };
+    tokio::time::timeout(PROBE_FOR, tokio::net::TcpStream::connect((host, port))).await.is_ok_and(|r| r.is_ok())
+}
+
+// Lets go of the links that go through a relay and nowhere else once it has
+// stopped answering for the grace, so the next dial finds the way afresh
+// (see `Live`). Looks only while such links exist. Ends with the endpoint.
 async fn drop_lost(endpoint: Endpoint, live: Live) {
-    let mut status = endpoint.home_relay_status();
-    let connected = |s: &[iroh::endpoint::RelayStatus]| s.iter().filter(|r| r.is_connected()).map(|r| r.url().clone()).collect::<Vec<_>>();
-    let mut homes = Homes { connected: connected(&status.get()), lost: Vec::new() };
+    let mut downs = Downs::default();
     loop {
         tokio::select! {
             () = endpoint.closed() => return,
-            r = status.updated() => if r.is_err() { return },
+            () = tokio::time::sleep(PROBE_EVERY) => {}
         }
-        if !homes.changed(connected(&status.get())) {
-            continue;
+        let urls = live.relay_only();
+        downs.only(&urls);
+        for url in urls {
+            if downs.seen(&url, answers(&url).await, Instant::now()) {
+                live.drop_through(&url);
+            }
         }
-        tokio::select! {
-            () = endpoint.closed() => return,
-            () = tokio::time::sleep(HOME_GRACE) => {}
-        }
-        let now = connected(&status.get());
-        for url in homes.settled(&now) {
-            live.drop_through(&url);
-        }
-        homes.connected = now;
     }
 }
 
