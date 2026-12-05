@@ -20,7 +20,7 @@ publish = false
 # one crate. Here with no features, its types and process runner alone; the
 # service and the doctor add lima, openshell and doctor themselves
 # (scripts/rust-layers.mjs).
-adytum = { git = "https://github.com/willctl/adytum", rev = "73f8af34d311142416efb1731c072aac77cdb267", default-features = false }
+adytum = { git = "https://github.com/willctl/adytum", rev = "8aa6cb0b667fe9d69c5c9c7c21cae11e3e1b2229", default-features = false }
 xenonet-actors = { path = "crates/xenonet-actors" }
 # The formats XenoNet writes: JSON, text, times, units, orderings.
 xenonet-text = { path = "crates/xenonet-text" }
