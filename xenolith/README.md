@@ -364,18 +364,24 @@ xenolith spaces default            # shows it
 xenolith spaces default --clear    # back to machine:local
 ```
 
-This writes `defaultSpace` in `config.json`. The command refuses a space this
-machine neither curates nor follows, and a running service picks the change up
-at once: the setting is read on each call. It applies to every tool over stdio
-and HTTP, `context_start` and the start prompt, the session hook, `xenolith
-note` and the window's notes. `xenolith spaces` marks the default.
+This writes `defaultSpace` in `config.json`, with `defaultSpaceId`, the id of the
+space's chain. The command refuses a space this machine neither curates nor
+follows, and a running service picks the change up at once: the setting is read
+on each call. It applies to every tool over stdio and HTTP, `context_start` and
+the start prompt, the session hook, and `xenolith note` (the reply names the
+space it went to). `xenolith spaces` marks the default. A default starts
+`context_start` with this machine's own rules, not the followed space's copy.
 
-It changes what a call reaches, never who may reach it. A token's holder gets
-the default only when its grant and scopes cover that space, and otherwise keeps
-the first space it may use. A `defaultSpace` that doesn't parse, or names a
-space held here with no folder yet (a follow still waiting for its chain, say),
-counts as unset: calls go to `machine:local`, a note never starts the misnamed
-space, and `xenolith doctor` and `context_start` name the problem.
+A default is held only while its address still names the chain it was set for,
+so a folder planted at a stale address is never the default. A `defaultSpace`
+that doesn't parse, or names a space this machine doesn't hold, counts as unset:
+calls go to `machine:local`, a note never starts the misnamed space, and
+`xenolith doctor` and `context_start` name the problem. If the default's folder
+disappears, calls go to `machine:local` and never make it again.
+
+It changes what a call reaches, never who may reach it. A token's holder gets the
+default only when one of its scopes names that space exactly, and otherwise
+keeps the first space it may use.
 
 Access comes in four levels, each including the ones before it:
 
@@ -409,7 +415,9 @@ at once, and a grant that names one space exactly starts it. A token reaches
 this machine's own space, `machine:local`, only when its grant and its scopes
 both name it exactly (`ctx:read:machine:local`): `all` and `machine:*` don't
 reach it, since it holds your own notes and the questions you ask in the
-window. The policy is `access.json` in Xenolith's config folder, never in the
+window. The same holds for another machine's `machine:local` that this machine
+follows (`machine:local~abc234`): it is that machine's owner space, so a token
+reaches it only when its grant and its scopes name that address exactly. The policy is `access.json` in Xenolith's config folder, never in the
 shared context folder.
 
 Reads return content only: pages, the log, notes not yet filed, and the

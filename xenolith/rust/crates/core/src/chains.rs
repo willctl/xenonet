@@ -1006,4 +1006,42 @@ mod tests {
         let name = EntityRef::parse("name:project:atlas").unwrap();
         assert!(narrowed_of(&name, nets(), &sharing).is_empty(), "a space about no project");
     }
+
+    #[test]
+    fn a_default_space_is_held_only_through_its_chain_and_a_planted_folder_is_not() {
+        use crate::spaces::{DEFAULT_ID_KEY, DEFAULT_KEY, DefaultSpace, default_here_in, set_default};
+        let (a, b) = (home(6), home(7));
+        let env: crate::paths::Env = [("XENOLITH_HOME".to_string(), b.base.join("home").to_string_lossy().to_string())].into_iter().collect();
+        // B follows A's project:x: a chain in its state folder, a folder beside its own space.
+        spaces::create(&a.root, &sp("project:x")).unwrap();
+        a.reconcile();
+        let at = receive(&b.paths, &b.root, &load_space(&a.paths, &a.id("project:x")).unwrap().to_json(), &b.context).unwrap();
+        let held = |cfg: Value| default_here_in(&b.paths, &b.root, &cfg);
+        set_default(&env, &b.root, Some(&at)).unwrap();
+        let cfg = wiki::read_config(&env).unwrap();
+        assert_eq!((cfg[DEFAULT_KEY].as_str(), cfg[DEFAULT_ID_KEY].as_str()), (Some(at.to_string().as_str()), Some(a.id("project:x").as_str())));
+        assert_eq!(held(cfg.clone()), DefaultSpace::Held(at.clone()));
+        // machine:local needs no chain, and a clear takes both keys away.
+        set_default(&env, &b.root, Some(&SpaceId::local())).unwrap();
+        assert_eq!(held(wiki::read_config(&env).unwrap()), DefaultSpace::Held(SpaceId::local()));
+        assert!(wiki::read_config(&env).unwrap().get(DEFAULT_ID_KEY).is_none());
+        set_default(&env, &b.root, None).unwrap();
+        assert_eq!(held(wiki::read_config(&env).unwrap()), DefaultSpace::Unset);
+        // A folder planted at an address nobody here holds: no chain, so it is refused as a default.
+        let planted = sp("project:planted");
+        spaces::create(&b.root, &planted).unwrap();
+        assert!(set_default(&env, &b.root, Some(&planted)).is_err(), "not held, whatever the folder says");
+        let by_hand = json!({ DEFAULT_KEY: "project:planted", DEFAULT_ID_KEY: a.id("project:x") });
+        assert!(held(by_hand).problem().is_some_and(|p| p.contains("no chain")));
+        // The next start founds that folder as a new space; the id the default was set for still
+        // isn't its, and a default without one isn't trusted at all.
+        b.reconcile();
+        assert_ne!(b.id("project:planted"), a.id("project:x"));
+        assert!(held(json!({ DEFAULT_KEY: "project:planted", DEFAULT_ID_KEY: a.id("project:x") })).problem().is_some_and(|p| p.contains("not the one")));
+        assert!(held(json!({ DEFAULT_KEY: "project:planted" })).problem().is_some_and(|p| p.contains("names no chain")));
+        assert!(held(json!({ DEFAULT_KEY: "project:planted", DEFAULT_ID_KEY: b.id("project:planted") })).space().is_some(), "set for that chain, it is held");
+        // Followed, but its folder gone: not held.
+        std::fs::remove_dir_all(spaces::space_dir(&b.root, &at)).unwrap();
+        assert!(held(json!({ DEFAULT_KEY: at.to_string(), DEFAULT_ID_KEY: a.id("project:x") })).space().is_none());
+    }
 }

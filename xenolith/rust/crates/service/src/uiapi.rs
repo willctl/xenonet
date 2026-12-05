@@ -165,14 +165,25 @@ fn held_dir(root: &Path, space: Option<&str>) -> Result<std::path::PathBuf, Repl
     }
 }
 
-/// Where a note from you goes: the space it names, else this machine's default space (config.json's
-/// `defaultSpace`, when it is usable), else machine:local. Never starts a space.
-fn note_dir(root: &Path, space: Option<&str>) -> Result<std::path::PathBuf, Reply> {
-    use xenolith_core::spaces;
+/// The folder a read of notes works in: the space it names; for the owner, this machine's default
+/// space when it names none; else machine:local.
+fn inbox_dir(caller: Caller, root: &Path, space: Option<&str>) -> Result<std::path::PathBuf, Reply> {
+    if matches!(caller, Caller::Owner(_)) { note_dir(root, space).map(|(_, d)| d) } else { held_dir(root, space) }
+}
+
+/// The space a note, or a read of notes, from you works in, with its folder: the space it names,
+/// else this machine's default space (config.json's `defaultSpace`, when it is usable), else
+/// machine:local. Never starts a space.
+fn note_dir(root: &Path, space: Option<&str>) -> Result<(xenolith_core::spaces::SpaceId, std::path::PathBuf), Reply> {
+    use xenolith_core::spaces::{self, SpaceId};
     if space.is_some_and(|s| !s.trim().is_empty()) {
-        return held_dir(root, space);
+        let dir = held_dir(root, space)?;
+        let id = space.and_then(|s| SpaceId::parse(s).ok()).unwrap_or_else(SpaceId::local);
+        return Ok((id, dir));
     }
-    Ok(spaces::default_here(root).space().map(|id| spaces::space_dir(root, id)).unwrap_or_else(|| root.to_path_buf()))
+    let id = spaces::default_here(root).space().filter(|id| spaces::exists(root, id)).cloned().unwrap_or_else(SpaceId::local);
+    let dir = spaces::space_dir(root, &id);
+    Ok((id, dir))
 }
 
 fn cleanup_status(st: &State, wiki_dir: &Path) -> Value {
@@ -711,7 +722,7 @@ pub fn handle(app: &App, st: &State, req: &Request, method: &str, path: &str, qu
         let Some(body) = read_body(req).ok().and_then(|b| serde_json::from_str::<Value>(&b).ok()) else {
             return json_reply(400, &json!({ "error": "Send JSON: {\"title\": \"...\", \"body\": \"...\"?, \"pages\": [\"<slug>\"]?, \"space\": \"<id>\"?}" }));
         };
-        let dir = match note_dir(wiki_dir, body["space"].as_str()) {
+        let (space, dir) = match note_dir(wiki_dir, body["space"].as_str()) {
             Ok(d) => d,
             Err(r) => return r,
         };
@@ -732,14 +743,14 @@ pub fn handle(app: &App, st: &State, req: &Request, method: &str, path: &str, qu
                     "write",
                     by,
                     vec![
-                        ("space", body["space"].as_str().filter(|s| !s.trim().is_empty()).map(|s| json!(take_chars(s, 80))).unwrap_or(Value::Null)),
+                        ("space", json!(space.to_string())),
                         ("note", json!(r.id)),
                         ("duplicate", if r.duplicate { json!(true) } else { Value::Null }),
                         ("content", json!(audit::content_hash(&format!("{}\n{}", note.title, note.body)))),
                         ("transport", json!("window")),
                     ],
                 );
-                json_reply(201, &json!({ "note": r.id, "duplicate": r.duplicate }))
+                json_reply(201, &json!({ "note": r.id, "duplicate": r.duplicate, "space": space.to_string() }))
             }
             Err(wiki::Error::Wiki(m)) => json_reply(400, &json!({ "error": m })),
             Err(e) => json_reply(500, &json!({ "error": e.to_string() })),
@@ -882,6 +893,10 @@ pub fn handle(app: &App, st: &State, req: &Request, method: &str, path: &str, qu
             if !inbox::is_note_id(&id) {
                 return json_reply(400, &json!({ "error": "id: a note id" }));
             }
+            let wiki_dir = &match inbox_dir(caller, wiki_dir, param(query, "space").as_deref()) {
+                Ok(d) => d,
+                Err(r) => return r,
+            };
             match inbox::read_note(wiki_dir, &id) {
                 Ok((rel, text)) => {
                     let (status, file) = text.split_once("\n\n").unwrap_or(("", &text));
@@ -900,6 +915,10 @@ pub fn handle(app: &App, st: &State, req: &Request, method: &str, path: &str, qu
             }
         }
         "/api/inbox" => {
+            let wiki_dir = &match inbox_dir(caller, wiki_dir, param(query, "space").as_deref()) {
+                Ok(d) => d,
+                Err(r) => return r,
+            };
             let notes: Vec<Value> = inbox::list_notes(wiki_dir)
                 .unwrap_or_default()
                 .iter()

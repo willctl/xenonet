@@ -186,7 +186,9 @@ fn default_space(root: &Path, policy: &Policy, who: &Principal, need: Level, now
 
 /// The space a call works in, after the access check (deny by default): its id and folder. You
 /// start a space by writing to it; a token needs admin there to do the same.
-pub fn open_space(st: &State, ctx: &Ctx, root: &Path, args: &Value, need: Level) -> Result<(SpaceId, PathBuf), Error> {
+/// The third value is whether the call named no space, so this machine's default (or machine:local)
+/// chose it.
+pub fn open_space(st: &State, ctx: &Ctx, root: &Path, args: &Value, need: Level) -> Result<(SpaceId, PathBuf, bool), Error> {
     let paths = AppPaths::current();
     let policy = access::load(&paths);
     let now = now_ms();
@@ -208,7 +210,9 @@ pub fn open_space(st: &State, ctx: &Ctx, root: &Path, args: &Value, need: Level)
         *ctx.scope_needed.lock().unwrap() = Some(format!("ctx:{}", need.as_str()));
         return Err(refuse(None, "scope", Error::Wiki(format!("Refused: this token's scopes don't include ctx:{}. Ask the user for a token that does.", need.as_str()))));
     }
-    let id = match opt_s(args, "space").filter(|s| !s.trim().is_empty()) {
+    let named = opt_s(args, "space").filter(|s| !s.trim().is_empty());
+    let unnamed = named.is_none();
+    let id = match named {
         Some(s) => SpaceId::parse(&s)?,
         None => default_space(root, &policy, who, need, now).ok_or_else(|| {
             refuse(
@@ -225,12 +229,21 @@ pub fn open_space(st: &State, ctx: &Ctx, root: &Path, args: &Value, need: Level)
         return Err(refuse(Some(&id), "not granted", no_space(&id, need)));
     }
     if spaces::exists(root, &id) {
-        return Ok((id.clone(), spaces::space_dir(root, &id)));
+        return Ok((id.clone(), spaces::space_dir(root, &id), unnamed));
+    }
+    if unnamed {
+        // The folder of a space chosen by default went away since it was chosen: never start it
+        // from the default. The call goes to machine:local, which is always there.
+        let local = SpaceId::local();
+        if policy.allows(who, &local, need, now) {
+            return Ok((local, root.to_path_buf(), true));
+        }
+        return Err(refuse(Some(&id), "no space", no_space(&id, need)));
     }
     if need >= Level::Append && !st.read_only && policy.allows(who, &id, Level::Admin, now) {
         let dir = spaces::create(root, &id)?;
         audit::best_effort(&paths, "space", &who.name(), vec![("space", json!(id.to_string())), ("event", json!("created"))]);
-        return Ok((id, dir));
+        return Ok((id, dir, false));
     }
     Err(match who {
         Principal::Local => Error::Wiki(format!("No space \"{id}\" yet. Logging a note to it starts it.")),
@@ -244,7 +257,7 @@ pub fn open_space(st: &State, ctx: &Ctx, root: &Path, args: &Value, need: Level)
 fn start_spaces_line(root: &Path, who: &Principal, current: &SpaceId) -> Option<String> {
     let line = spaces_line(root, who, current);
     let default = spaces::default_here(root);
-    let line = if default.space() == Some(current) {
+    let line = if default.space() == Some(current) && *who == Principal::Local {
         let here = format!("Space: {current}");
         let tag = format!("{here} (this machine's default space)");
         Some(match line {
@@ -413,13 +426,16 @@ pub fn call_tool(st: &State, ctx: &Ctx, called: &str, args: &Value) -> Value {
         let Some(root) = st.wiki_dir.as_ref().filter(|_| st.setup_error.is_none()) else {
             return Err(Error::Wiki(st.setup_error.clone().unwrap_or_else(|| "The shared context folder could not be found.".into())));
         };
-        let (space, dir) = open_space(st, ctx, root, args, needed_level(name, args))?;
+        let (space, dir, by_default) = open_space(st, ctx, root, args, needed_level(name, args))?;
         used_space = Some(space.to_string());
         let dir = &dir;
         match name {
             // Read results never carry a remote image an app would fetch on its own (M2).
             "context_start" => {
-                let mut text = wiki::start_context(dir, &s(args, "app"), &s(args, "topic"))?;
+                // A space chosen by default shows the rules this machine's own folder carries (the
+                // install keeps them current), not a copy made when the space was first held.
+                let rules = if by_default && ctx.principal == Principal::Local { root } else { dir };
+                let mut text = wiki::start_context_with(dir, rules, &s(args, "app"), &s(args, "topic"))?;
                 if let Principal::Token { .. } = ctx.principal {
                     // No folder of this machine's for a token's holder, who may be elsewhere.
                     text = text.replacen(&format!(" Folder: {}.", wiki::disp(dir)), "", 1);

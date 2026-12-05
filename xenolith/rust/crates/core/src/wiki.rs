@@ -1109,8 +1109,13 @@ fn read_whole(wiki_dir: &Path, target: &str) -> Result<(String, String)> {
 // ---------------------------------------------------------------- context_start
 
 pub fn start_context(wiki_dir: &Path, app: &str, topic: &str) -> Result<String> {
+    start_context_with(wiki_dir, wiki_dir, app, topic)
+}
+
+/// `start_context` with the protocol read from `protocol_dir` instead of the space's own folder.
+pub fn start_context_with(wiki_dir: &Path, protocol_dir: &Path, app: &str, topic: &str) -> Result<String> {
     let now = now();
-    let protocol = read_protocol(wiki_dir);
+    let protocol = read_protocol(protocol_dir);
     let pages = list_pages(wiki_dir)?;
     let recent = recent_log(wiki_dir, 7, 5000);
     let notes = inbox::list_notes(wiki_dir).unwrap_or_default();
