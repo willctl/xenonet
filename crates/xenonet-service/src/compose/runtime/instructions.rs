@@ -966,6 +966,7 @@ mod tests {
         release(&again);
     }
 
+    #[cfg(unix)]
     #[test]
     fn imports_come_from_the_files_above_a_root_and_through_links_and_escaped_spaces() {
         let top = folder("above");
@@ -999,6 +1000,7 @@ mod tests {
         assert_eq!(std::fs::read_to_string(d.join(".vscode/tasks.json")).unwrap(), "{}");
     }
 
+    #[cfg(unix)]
     #[test]
     fn removing_a_made_folder_and_restoring_a_link_go_through_the_open_folder() {
         let d = folder("nofollow");
