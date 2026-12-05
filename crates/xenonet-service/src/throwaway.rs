@@ -333,6 +333,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(d);
     }
 
+    // The path is built from a Unix root; the mode runs on Linux only.
+    #[cfg(unix)]
     #[test]
     fn a_relative_folder_or_one_with_a_dot_dot_is_refused_before_it_is_resolved() {
         let real = dir("dotdot-real");
