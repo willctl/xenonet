@@ -10,7 +10,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { PEERS, PEER_CELLS, PEER_RUNTIME, isPeer, peerCell, peerIds, BASES, VMS, LAB_CELLS, HOST_ID, LAN_DEV, LAB_USER, WALL, NETWORK, SIZE, adytumPin, labPaths, shellLine, envFileText, guestScript, shq } from "../scripts/lab/config.mjs";
-import { BRIDGE_HEAL, PEER_CHECKS, PEER_OWNER, bridgeRules, CHECKS, LANDS, OWNER, RELAY_CHECKS, metric, missing, relayRow, runCheck, rules, addrsOf, networksOf, sharedNetwork } from "../scripts/lab/transport.mjs";
+import { BRIDGE_HEAL, BRIDGE_UDP_HEAL, bridgeUdpRules, PEER_CHECKS, PEER_OWNER, bridgeRules, CHECKS, LANDS, OWNER, RELAY_CHECKS, metric, missing, relayRow, runCheck, rules, addrsOf, networksOf, sharedNetwork } from "../scripts/lab/transport.mjs";
 import { REPOS, reposFor, reposScript } from "../scripts/lab/fixtures.mjs";
 import { XCHECKS, XLANDS, XOWNER, NAMES, OLD_TAG, REHEARSAL, SPACE, folderPath, rehearsalVerdict, runXCheck, xenolithOps, xmissing } from "../scripts/lab/xenolith.mjs";
 
@@ -118,12 +118,15 @@ test("the made-up repos: atlas-api on every host with one remote, the rest on on
   assert.deepEqual(paths("vm2"), ["atlas-api", "ledger", "docs", "Café Zones", "atlas-kit"]);
   assert.deepEqual(paths("mac1"), ["atlas-api", "pathfinder"]);
   assert.throws(() => reposScript("vm9"), /no repos/);
-  // The demo world's remotes, and only atlas-api's on more than one host.
+  // The demo world's remotes, and only atlas-api's and atlas-web's (on p1 and p3 too, for the peers' networks check) on more than one host.
   const remotes = Object.fromEntries(REPOS.filter((r) => r.remote).map((r) => [r.path, r.remote]));
   assert.equal(remotes["atlas-api"], "https://github.com/atlas-co/atlas-api.git");
   assert.equal(remotes.ledger, "https://github.com/nova-dev/ledger.git");
   assert.equal(remotes["labs/geofence"], "https://github.com/orbitworks/geofence.git");
-  assert.deepEqual(REPOS.filter((r) => r.remote && r.hosts.length > 1).map((r) => r.path), ["atlas-api"]);
+  assert.deepEqual(REPOS.filter((r) => r.remote && r.hosts.length > 1).map((r) => r.path), ["atlas-api", "atlas-web"]);
+  assert.deepEqual(paths("p1"), ["atlas-api", "atlas-web"]);
+  assert.deepEqual(paths("p3"), ["atlas-api", "atlas-web"]);
+  assert.deepEqual(paths("p2"), ["atlas-api"]);
   for (const r of REPOS) for (const c of r.commits ?? []) assert.match(c[0], /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/, `${r.path}'s dates are fixed`);
   assert.equal(runBash( ["-n"], { input: reposScript("vm1") }).status, 0);
 });
@@ -170,10 +173,10 @@ test("the transport checks: the plan's eight, the LAN's two and the own relay's 
 function fakeLab({ subjects = [...BEFORE, ...PLANNED], network = true, relays = true } = {}) {
   const sent = new Map();
   const goals = new Set();
-  const lab = { nft: {}, clock: 0, off: new Set(), bytes: 0, own: [], ca: [] };
+  const lab = { nft: {}, clock: 0, off: new Set(), bytes: 0, own: [], ca: [], away: new Set() };
   const urls = { a: "https://192.168.64.2:3443", b: "https://192.168.64.2:4443", elsewhere: "https://192.168.64.2:5443" };
   const home = () => [urls.a, urls.b].find((u) => !lab.off.has(u)) ?? null;
-  const host = (id, me) => ({ id, online: true, found: ["mdns"], path: lab.nft[me] ? "relay" : "direct", skewMs: id === "vm2" ? lab.clock : 0 });
+  const host = (id, me) => ({ id, online: !lab.away.has(id), found: ["mdns"], path: lab.nft[me] ? "relay" : "direct", skewMs: id === "vm2" ? lab.clock : 0 });
   const n2 = (me) => ({ id: "net-2", name: "lab", hosts: [host("mac", me), host("vm1", me), host("vm2", me)], relays: relays ? [`${urls.a}/`, urls.b] : [], mailboxes: ["mac"], frozen: [] });
   const n1 = (me) => ({ id: "net-1", name: "N1", hosts: [host("mac", me), host("vm1", me)], relays: [], mailboxes: [], frozen: [] });
   const standin = async (vm, o) =>
@@ -182,9 +185,10 @@ function fakeLab({ subjects = [...BEFORE, ...PLANNED], network = true, relays = 
       let text = "";
       if (c.name === "send") sent.set(c.arguments.to, c.arguments.text);
       if (c.name === "handoff" && c.arguments?.goal) goals.add(c.arguments.goal);
-      if (c.name === "inbox") text = sent.get(o.session) ?? "";
+      // Another machine's session is listed by an agent id and its machine.
+      if (c.name === "inbox") text = sent.get(o.session) ?? sent.get(`agt_${vm}`) ?? "";
       if (c.name === "handoff" && c.until) text = goals.has(c.until) ? c.until : "";
-      if (c.name === "peers") text = c.until ?? "";
+      if (c.name === "peers") text = c.until ? JSON.stringify([{ id: `agt_${c.until.match(/"host": "(\w+)"/)?.[1]}`, host: c.until.match(/"host": "(\w+)"/)?.[1] }], null, 2) : "";
       return { name: c.name, at, done: at + 5, error: false, found: c.until ? text.includes(c.until) : undefined, text };
     });
   return {
@@ -202,8 +206,8 @@ function fakeLab({ subjects = [...BEFORE, ...PLANNED], network = true, relays = 
     nft: async (vm, text) => (lab.nft[vm] = text),
     cut: async (vm, allow) => (lab.nft[vm] = allow ? `cut but for ${allow.join(",")}` : null),
     clock: async (vm, offset) => (lab.clock = offset ?? 0),
-    down: async () => {},
-    up: async () => {},
+    down: async (vm) => lab.away.add(vm),
+    up: async (vm) => lab.away.delete(vm),
     service: async () => {},
     snapshot: async () => {},
     relay: async (vm, name) => (lab.off.delete(urls[name]), urls[name]),
@@ -635,18 +639,18 @@ test("lab.mjs removes the peers' cells by their names and builds them only throu
   assert.equal(PEERS.runtime, "runc", "gVisor leaves a container on a named network no loopback, which XenoNet's API listens on");
 });
 
-test("the peers run the checks that need only a network, and the rest wait on the throwaway routes or root", () => {
-  assert.deepEqual(PEER_CHECKS, ["mdns", "lan-message", "gap", "restore"]);
+test("the peers run every check that needs only a network, and the one that needs root stays the owner's", () => {
+  assert.deepEqual(PEER_CHECKS, ["mdns", "lan-message", "relay", "relay-sealed", "relay-unlisted", "relay-down", "mailbox", "gap", "networks", "restore"]);
+  assert.deepEqual(Object.keys(PEER_OWNER), ["skew"]);
   const ids = CHECKS.map((c) => c.id);
   for (const id of PEER_CHECKS) assert.ok(ids.includes(id), id);
   // Every other check has a reason, except the LAN's two, which are a VM's.
   for (const id of ids.filter((i) => !PEER_CHECKS.includes(i) && !/^lan-/.test(i))) assert.ok(PEER_OWNER[id], `${id} says what it waits on`);
-  assert.match(PEER_OWNER.relay, /throwaway mode's routes for relays/);
-  assert.match(PEER_OWNER.mailbox, /mailboxes/);
+  assert.match(PEER_OWNER.skew, /no capabilities, so no clock to set/);
 });
 
 test("the checks run across any pair: a made-up lab of peers passes mdns, lan-message, gap and restore, and says p1 and p2", async () => {
-  for (const id of PEER_CHECKS) {
+  for (const id of ["mdns", "lan-message", "gap", "restore"]) {
     const ctx = { ...fakeLab(), pair: ["p1", "p2"], joinHint: OWNER.peersJoin };
     const host = (h) => ({ id: h, online: true, found: ["mdns"], path: "direct" });
     ctx.state = async () => ({ networks: [{ id: "n", name: "peers", hosts: [host("p1"), host("p2"), host("p3")], frozen: [] }], self: { id: "p1" } });
@@ -661,6 +665,83 @@ test("the checks run across any pair: a made-up lab of peers passes mdns, lan-me
   assert.deepEqual(await runCheck(CHECKS.find((c) => c.id === "mdns"), bare), { status: "owner", detail: OWNER.peersJoin });
   const down = await runCheck(CHECKS.find((c) => c.id === "mdns"), { ...bare, both: false });
   assert.match(down.detail, /^needs p1 and p2 running/);
+});
+
+// The peers' lab with relays in the cell, which adds what the relay,
+// mailbox and networks checks need through `provide` and takes it out again.
+function fakePeers() {
+  const ctx = { ...fakeLab(), pair: ["p1", "p2"], third: "p3", relayHost: "cell", joinHint: OWNER.peersJoin };
+  const world = { relays: [], mailboxes: [], n1: false, did: [] };
+  const urls = ["https://10.4.1.1:3443", "https://10.4.1.1:4443", "https://10.4.1.1:5443"];
+  const host = (id, me) => ({ id, online: !ctx.lab.away.has(id), found: ["mdns"], path: ctx.lab.nft[me] ? "relay" : "direct", skewMs: 0 });
+  const hosts = (me) => ["p1", "p2", "p3"].map((h) => host(h, me));
+  ctx.state = async (vm) => ({
+    networks: [
+      { id: "n2", name: "peers", hosts: hosts(vm), relays: world.relays, mailboxes: world.mailboxes, frozen: [] },
+      ...(vm === "p1" && world.n1 ? [{ id: "n1", name: "N1", hosts: [host("p1", vm), host("p3", vm)], relays: [], mailboxes: [], frozen: [] }] : []),
+    ],
+    self: { id: vm, hlcAheadMs: 0 },
+    relaysHere: { url: `${urls.find((u) => !ctx.lab.off.has(u)) ?? urls[0]}/` },
+  });
+  ctx.relay = async (at, name) => (ctx.lab.off.delete(urls[{ a: 0, b: 1, elsewhere: 2 }[name]]), urls[{ a: 0, b: 1, elsewhere: 2 }[name]]);
+  ctx.relayOff = async (at, name) => {
+    for (const u of name ? [urls[{ a: 0, b: 1, elsewhere: 2 }[name]]] : urls) ctx.lab.off.add(u);
+  };
+  ctx.doctor = async () => JSON.stringify({ results: urls.slice(0, 2).map((u) => ({ id: `network.relay.${u.slice(8)}`, title: `The relay ${u} answers`, ...(ctx.lab.off.has(u) ? { status: "warn", detail: `${u} doesn't answer` } : { status: "ok", detail: "listed by lab; 2 ms away; a certificate from a CA you added (relay-ca.pem)" }) })) });
+  ctx.udpCut = async (a, b, on) => {
+    world.did.push(`udp ${on ? "cut" : "back"} ${a} ${b}`);
+    ctx.lab.nft[a] = ctx.lab.nft[b] = on ? "cut" : null;
+  };
+  ctx.provide = {
+    relays: async (id, list, add) => {
+      world.did.push(`relays ${add ? "add" : "remove"} on ${id}`);
+      world.relays = add ? [...world.relays, ...list] : world.relays.filter((u) => !list.includes(u));
+    },
+    mailbox: async (id, host, add) => {
+      world.did.push(`mailbox ${add ? "add" : "remove"} ${host} on ${id}`);
+      world.mailboxes = add ? [host] : [];
+    },
+    networks: async () => ((world.n1 = true), true),
+    dropNetworks: async () => (world.n1 = false),
+  };
+  return { ctx, world };
+}
+
+test("the relay, mailbox and networks checks run across the peers: the lab adds what they need through the routes and takes it out again", async () => {
+  for (const id of ["relay", "relay-sealed", "relay-unlisted", "relay-down", "mailbox", "networks"]) {
+    const { ctx, world } = fakePeers();
+    const r = await runCheck(CHECKS.find((c) => c.id === id), ctx);
+    assert.equal(r.status, "ok", `${id}: ${r.detail}`);
+    assert.deepEqual([world.relays, world.mailboxes, world.n1], [[], [], false], `${id} leaves the network as it found it`);
+    assert.deepEqual(Object.values(ctx.lab.nft).filter(Boolean), [], `${id} puts UDP back`);
+    if (id.startsWith("relay")) {
+      assert.equal(ctx.lab.off.size, 3, `${id} stops the relays it started`);
+      assert.equal(world.did[0], "relays add on p1", `${id}: p1 lists the relays`);
+      assert.ok(world.did.includes("udp cut p1 p2"), `${id} cuts UDP between the pair, not a VM's firewall`);
+      if (id === "relay") assert.match(r.detail, /p2/, "relay says p2");
+    }
+    if (id === "mailbox") assert.deepEqual(world.did, ["mailbox add p3 on p1", "mailbox remove p3 on p1"], "p3 is named a mailbox, then taken off");
+  }
+  // Without a third peer there is nobody to name or to share with.
+  const { ctx } = fakePeers();
+  delete ctx.third;
+  assert.deepEqual(await runCheck(CHECKS.find((c) => c.id === "mailbox"), ctx), { status: "owner", detail: OWNER.mailbox });
+  // The relays' relay-sealed capture is on the cell, where they run.
+  const seen = [];
+  const sealed = fakePeers().ctx;
+  sealed.capture = async (at, verb) => (seen.push(at), verb === "start" ? true : { bytes: 4096, found: false });
+  assert.equal((await runCheck(CHECKS.find((c) => c.id === "relay-sealed"), sealed)).status, "ok");
+  assert.deepEqual([...new Set(seen)], ["cell"]);
+});
+
+test("the bridge's UDP rules drop UDP between two peers, both ways, in a table of their own", () => {
+  const r = bridgeUdpRules({ a: "06:aa:00:00:00:01", b: "06:AA:00:00:00:02" });
+  assert.match(r, /^table bridge xenonet_lab_peers_udp\ndelete table bridge xenonet_lab_peers_udp\n/);
+  assert.match(r, /ether saddr 06:aa:00:00:00:01 ether daddr 06:AA:00:00:00:02 meta l4proto udp drop/);
+  assert.match(r, /ether saddr 06:AA:00:00:00:02 ether daddr 06:aa:00:00:00:01 meta l4proto udp drop/);
+  assert.ok(!/xenonet_lab_peers\b(?!_udp)/.test(r), "the gap's table is left alone");
+  assert.throws(() => bridgeUdpRules({ a: "x", b: "06:aa:00:00:00:02" }), /not a MAC address/);
+  assert.match(BRIDGE_UDP_HEAL, /nft delete table bridge xenonet_lab_peers_udp/);
 });
 
 test("the bridge's rules cut one peer by MAC address, keep ARP, and let named peers through", () => {

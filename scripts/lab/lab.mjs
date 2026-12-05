@@ -26,7 +26,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { BASES, VMS, LAB_CELLS, PEERS, PEER_CELLS, PEER_RUNTIME, WALL, NETWORK, SIZE, DEMO_PORT, REAL_PORT, LAN_DEV, LAB_USER, adytumPin, isPeer, labPaths, envFileText, guestScript, peerCell, peerIds, shq } from "./config.mjs";
 import { reposScript } from "./fixtures.mjs";
-import { BRIDGE_HEAL, CHECKS, HEAL, PEER_CHECKS, PEER_OWNER, OWNER, UDP_PORT, addrsOf, bridgeRules, hostOf, networksOf, nonce, online, rules, runCheck } from "./transport.mjs";
+import { BRIDGE_HEAL, BRIDGE_UDP_HEAL, CHECKS, HEAL, PEER_CHECKS, PEER_OWNER, OWNER, UDP_PORT, addrsOf, bridgeRules, bridgeUdpRules, hostOf, networksOf, nonce, online, rules, runCheck } from "./transport.mjs";
 import { XCHECKS, runXCheck, xenolithOps } from "./xenolith.mjs";
 import { cargoCommand } from "../cargo.mjs";
 
@@ -372,8 +372,14 @@ function vmChecks(id, cell, target, mine, record) {
 // (vm1, vm2) or, with `pair` naming two peers, in the peers' containers.
 // A machine is told by its id: p1, p2… are containers in the peers' cell,
 // and the rest are VMs.
-function transportCtx(both, pair) {
-  const cellOf = (id) => (isPeer(id) ? peerCell(id) : VMS[id].cell);
+// The peers' relays and the cell that holds them are named "cell" here: the
+// relays run in the cell, which the peers reach at its address on their bridge.
+const PEER_RELAY_HOST = "cell";
+
+const sleepSync = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+
+function transportCtx(both, pair, third) {
+  const cellOf = (id) => (id === PEER_RELAY_HOST ? PEERS.cell : isPeer(id) ? peerCell(id) : VMS[id].cell);
   const json = (s) => {
     try {
       return JSON.parse(s);
@@ -384,7 +390,7 @@ function transportCtx(both, pair) {
   const lines = (s) => String(s ?? "").split("\n").map(json).filter(Boolean);
   // A peer's XenoNet keeps its credential under its run's state folder.
   const env = (id) => (isPeer(id) ? { XENONET_RUNTIME_DIR: PEER_RUNTIME } : {});
-  const g = (id, name, vars = {}, opts = {}) => guest(cellOf(id), name, { ...env(id), ...vars }, { capture: true, allowFail: true, ...opts });
+  const g = (id, name, vars = {}, opts = {}) => guest(cellOf(id), name, { ...env(id), ...(isPeer(id) ? { HOURS: String(PEERS.hours) } : {}), ...vars }, { capture: true, allowFail: true, ...opts });
   const vars = ({ session, project, calls = [], register = true, end = false }) => ({ SESSION: session, PROJECT: project, CALLS: JSON.stringify(calls), REGISTER: register ? "1" : "0", END: end ? "1" : "0" });
   const lan = (id) => addrsOf(g(id, "lanaddrs").stdout ?? "");
   const answering = (id) => g(id, "answering", {}, { timeout: 90000 });
@@ -397,9 +403,49 @@ function transportCtx(both, pair) {
   };
   const nftAs = (cell, text) => asRoot(cell, text ? `printf %s ${shq(Buffer.from(text).toString("base64"))} | base64 -d | nft -f -` : HEAL);
   const subjects = {};
+  // The peers' bridge in the cell: its address, which the peers reach the
+  // cell at (the relays' TLS names it), and its interface, for a capture.
+  let bridge = null;
+  const bridgeOf = () => {
+    if (bridge) return bridge;
+    const ip = (g(pair[0], "peerfacts").stdout ?? "").match(/^ip=(\d+\.\d+\.\d+)\.\d+$/m)?.[1];
+    if (!ip) fail(`${pair[0]}: no address on ${LAN_DEV}`);
+    const addr = `${ip}.1`;
+    const dev = asRoot(PEERS.cell, `ip -o -4 addr show | awk -v a=${addr} '$4 ~ "^" a "/" {print $2}'`).stdout?.trim();
+    if (!dev) fail(`${PEERS.cell}: no interface holds ${addr}`);
+    return (bridge = { addr, dev });
+  };
+  // `xenonet net …` inside a peer, which a throwaway service takes from its
+  // credential as the window's; an HTTP request when the command won't ask.
+  const cli = (id, args) => {
+    const r = peerSh(id, `xenonet ${args}`);
+    if (r.status !== 0) fail(`${id}: xenonet ${args.split(" ").slice(0, 3).join(" ")}: ${(r.stderr || r.stdout || "").trim().split("\n").pop()}`);
+    return r.stdout ?? "";
+  };
+  const api = (id, method, apiPath, body = {}) => {
+    const r = g(id, "peerapi", { METHOD: method, API_PATH: apiPath, BODY: JSON.stringify(body) });
+    const status = Number((r.stdout ?? "").match(/^status=(\d+)$/m)?.[1] ?? 0);
+    const text = (r.stdout ?? "").replace(/^status=\d+\n/, "");
+    if (status !== 200) fail(`${id}: ${method} ${apiPath}: ${status} ${text.slice(0, 200)}`);
+    return json(text);
+  };
+  // A peer's XenoNet stopping and starting, as `down` and `up` for a peer.
+  const service = (id, verb) => {
+    if (isPeer(id)) {
+      const r = g(id, verb === "start" ? "peerstart" : "peerstop", { HOURS: String(PEERS.hours) });
+      if (r.status !== 0) fail(`${id}: ${verb}: ${(r.stderr ?? "").trim().split("\n").pop()}`);
+      return;
+    }
+    if (verb !== "start") return g(id, "stopreal");
+    g(id, "startreal");
+    answering(id);
+  };
+  let relayBuilt = false;
   return {
     both,
     pair,
+    third,
+    relayHost: pair ? PEER_RELAY_HOST : undefined,
     // What the owner would do for a check's network; the peers form their own.
     joinHint: pair ? OWNER.peersJoin : undefined,
     lanDev: LAN_DEV,
@@ -440,21 +486,15 @@ function transportCtx(both, pair) {
     // The Mac's clock plus the offset, with NTP off; null puts the Mac's
     // time back and NTP on.
     clock: (id, offset) => asRoot(cellOf(id), offset == null ? `date -s @${Math.round(Date.now() / 1000)} >/dev/null; timedatectl set-ntp true` : `timedatectl set-ntp false && date -s @${Math.round((Date.now() + offset) / 1000)} >/dev/null`),
-    down: (id) => adytum(["stop", cellOf(id)], { capture: true }),
+    // A VM's cell stopped and started; a peer's XenoNet only (its container
+    // stays, as the cell holds it).
+    down: (id) => (isPeer(id) ? service(id, "stop") : adytum(["stop", cellOf(id)], { capture: true })),
     up: (id) => {
+      if (isPeer(id)) return service(id, "start");
       if (!isRunning(cells()[cellOf(id)])) adytum(["start", cellOf(id)], { capture: true });
       answering(id);
     },
-    service: (id, verb) => {
-      if (isPeer(id)) {
-        const r = g(id, verb === "start" ? "peerstart" : "peerstop", { HOURS: String(PEERS.hours) });
-        if (r.status !== 0) fail(`${id}: ${verb}: ${(r.stderr ?? "").trim().split("\n").pop()}`);
-        return;
-      }
-      if (verb !== "start") return g(id, "stopreal");
-      g(id, "startreal");
-      answering(id);
-    },
+    service,
     // XenoNet's state dir, copied aside, put back from the copy, or the
     // copy dropped.
     snapshot: (id, what) => {
@@ -464,7 +504,16 @@ function transportCtx(both, pair) {
     },
     // One of the lab's relays (guest.sh's relay step), started in a cell: its URL.
     relay: (id, name) => {
-      const r = g(id, "relay", { RELAY_VERSION: VERSIONS["iroh-relay"], RELAY: name }, { timeout: 30 * 60000 });
+      const peers = id === PEER_RELAY_HOST;
+      // The peers' cell builds iroh-relay once, in the build image, and the
+      // relays' certificate names the cell's address on the peers' bridge.
+      if (peers && !relayBuilt) {
+        const b = adytum(["exec", "--root", PEERS.cell, "--", "bash", "-s"], { input: guestScript("peerrelaybuild", guestVars({ BUILD_IMAGE: PEERS.build, RELAY_VERSION: VERSIONS["iroh-relay"] }), GUEST), capture: true, allowFail: true, timeout: 30 * 60000 });
+        if (b.status !== 0) fail(`iroh-relay didn't build in ${PEERS.cell}: ${(b.stderr ?? "").trim().split("\n").pop()}`);
+        relayBuilt = true;
+      }
+      const where = peers ? { RELAY_IP: bridgeOf().addr, RELAY_BIN: `/home/${LAB_USER}/peers-bin/iroh-relay` } : {};
+      const r = g(id, "relay", { RELAY_VERSION: VERSIONS["iroh-relay"], RELAY: name, ...where }, { timeout: 30 * 60000 });
       const url = (r.stdout ?? "").match(/^relay=(\S+)$/m)?.[1];
       if (!url) fail(`${id}: iroh-relay ${name} didn't start: ${(r.stderr ?? "").trim().split("\n").pop()}`);
       return url;
@@ -475,9 +524,10 @@ function transportCtx(both, pair) {
     // relay-ca.pem; a cell whose XenoNet started again for it answers before
     // this returns.
     trustCa: (ids) => {
-      const ca = (g("vm1", "relayca").stdout ?? "").match(/^ca=(\S+)$/m)?.[1];
-      if (!ca) fail("vm1: the lab's relay CA isn't there");
-      for (const id of ids) if (/^changed$/m.test(g(id, "trustca", { CA_PEM: ca }).stdout ?? "")) answering(id);
+      const at = pair ? PEER_RELAY_HOST : "vm1";
+      const ca = (g(at, "relayca").stdout ?? "").match(/^ca=(\S+)$/m)?.[1];
+      if (!ca) fail(`${at}: the lab's relay CA isn't there`);
+      for (const id of ids) if (/^changed$/m.test(g(id, "trustca", { CA_PEM: ca, ...(isPeer(id) ? { PEER: "1" } : {}) }).stdout ?? "")) if (!isPeer(id)) answering(id);
     },
     ownRelay: (id, url, add) => g(id, "ownrelay", { URL: url, ADD: add ? "1" : "0" }),
     // A packet capture of the lab's LAN in a cell, as root: "start" says
@@ -485,10 +535,62 @@ function transportCtx(both, pair) {
     // many bytes it caught and whether `text` was among them, then deletes it.
     capture: (id, verb, text = "") => {
       const file = "/tmp/xenonet-lab-check.pcap";
-      if (verb === "start") return asRoot(cellOf(id), `command -v tcpdump >/dev/null || exit 3; rm -f ${file}; setsid nohup tcpdump -i ${LAN_DEV} -U -s 0 -w ${file} >/dev/null 2>&1 < /dev/null & sleep 1; pgrep -f 'tcpdump -i ${LAN_DEV}' >/dev/null`).status === 0;
-      const out = asRoot(cellOf(id), `pkill -f 'tcpdump -i ${LAN_DEV}' || true; sleep 1; echo "bytes=$(stat -c %s ${file} 2>/dev/null || echo 0)"; echo "found=$(grep -a -F -c -- ${shq(text || "-")} ${file} 2>/dev/null || echo 0)"; rm -f ${file}`).stdout ?? "";
+      // The peers' LAN is their bridge in the cell.
+      const dev = id === PEER_RELAY_HOST ? bridgeOf().dev : LAN_DEV;
+      // Its pid is kept: a pattern for pkill or pgrep -f would match the shell
+      // that runs it.
+      if (verb === "start") return asRoot(cellOf(id), `command -v tcpdump >/dev/null || exit 3; rm -f ${file}; setsid nohup tcpdump -i ${dev} -U -s 0 -w ${file} >/dev/null 2>&1 < /dev/null & echo $! > ${file}.pid; sleep 1; kill -0 $(cat ${file}.pid)`).status === 0;
+      const out = asRoot(cellOf(id), `kill $(cat ${file}.pid) 2>/dev/null || true; rm -f ${file}.pid; sleep 1; echo "bytes=$(stat -c %s ${file} 2>/dev/null || echo 0)"; echo "found=$(grep -a -F -c -- ${shq(text || "-")} ${file} 2>/dev/null || echo 0)"; rm -f ${file}`).stdout ?? "";
       return { bytes: Number(out.match(/^bytes=(\d+)$/m)?.[1] ?? 0), found: text !== "" && Number(out.match(/^found=(\d+)$/m)?.[1] ?? 0) > 0 };
     },
+    // UDP between two peers dropped on the cell's bridge, or let through.
+    udpCut: pair
+      ? async (a, b, on) => {
+          if (!on) return asRoot(PEERS.cell, BRIDGE_UDP_HEAL);
+          const r = nftAs(PEERS.cell, bridgeUdpRules({ a: macOf(a), b: macOf(b) }));
+          if (r.status !== 0) fail(`the bridge's UDP rules didn't load: ${(r.stderr ?? "").trim().split("\n").pop()}`);
+        }
+      : undefined,
+    // What the peers add themselves, through the throwaway mode's routes
+    // (docs/design/test-identity.md, section 4), where a VM's owner does it
+    // in the window.
+    provide: pair
+      ? {
+          relays: async (id, urls, add) => {
+            for (const url of urls) cli(id, `net relay ${add ? "add" : "remove"} ${shq(url)} --json`);
+          },
+          // The CLI won't ask to name a mailbox; the route takes the
+          // credential as the window's.
+          mailbox: async (id, host, add) => {
+            api(id, "POST", "/api/net/mailboxes", { host, add });
+          },
+          // N1 of the first peer and the third. The first peer shares all into
+          // N1 and no project into the peers' network (a project is shared by
+          // its key, which a checkout the person confirmed gives; a made-up
+          // session is in none), and takes it all back afterwards.
+          networks: async (a) => {
+            if (!third) fail("the networks check needs a third peer: npm run lab -- peers up 3");
+            cli(a, "net set --mdns on --json");
+            cli(a, `net create --name N1 --host ${a} --mdns on --json`);
+            for (let attempt = 1, joined = false; !joined; attempt++) {
+              const invite = json(cli(a, `net invite ${third} --network N1 --mdns on --json`));
+              const r = peerSh(third, `xenonet net join ${shq(invite.invite)} ${shq(invite.code)} --mdns on --json`, { timeout: 180000 });
+              joined = r.status === 0;
+              if (!joined && attempt >= 8) fail(`${third} couldn't join N1: ${(r.stderr || r.stdout || "").trim().split("\n").pop()}`);
+              if (!joined) sleepSync(4000);
+            }
+            cli(a, "net share all --network N1 --json");
+            cli(third, "net share all --network N1 --json");
+            cli(a, "net share none --network peers --json");
+            return true;
+          },
+          dropNetworks: async (a) => {
+            peerSh(third, "xenonet net leave --network N1 --force --json");
+            peerSh(a, "xenonet net leave --network N1 --force --json");
+            peerSh(a, "xenonet net share all --network peers --json");
+          },
+        }
+      : undefined,
     doctor: (id) => vmSh(cellOf(id), `${xenonet(id)} doctor --json`).stdout ?? "",
     logs: (id) => vmSh(cellOf(id), `${xenonet(id)} logs --json`).stdout ?? "",
     // A datagram from one cell to another on the lab's LAN, or to a
@@ -632,8 +734,9 @@ function peersUp([count], flags) {
       if (has !== sha) {
         inCell(name, ["mkdir", "-p", `${PEERS.home}/bin`]);
         for (const file of ["xenonet", "xenonet-throwaway", "built-from"]) adytum(["cp", path.join(out, file), `${name}:${PEERS.home}/bin/${file}`]);
-        inCell(name, ["bash", "-s"], { input: reposScript(id) });
       }
+      // The made-up repos, which a fixture change reaches on a peer already built.
+      inCell(name, ["bash", "-s"], { input: reposScript(id) });
       // XenoNet follows Claude Code's sessions only where `claude` is
       // installed, and the stand-in sessions are made up, so a stub that
       // answers --version stands in for it (nothing here runs a session).
@@ -738,23 +841,27 @@ async function peersCheck(_args, flags) {
   const known = [...PEER_CHECKS, ...Object.keys(PEER_OWNER)];
   for (const id of only ?? []) if (!known.includes(id)) fail(`no peers check "${id}": ${known.join(", ")}`);
   const ids = livePeers();
-  const ctx = transportCtx(ids.length >= 2, ids.length >= 2 ? ids.slice(0, 2) : ["p1", "p2"]);
+  const ctx = transportCtx(ids.length >= 2, ids.length >= 2 ? ids.slice(0, 2) : ["p1", "p2"], ids[2]);
   const tally = { ok: 0, FAIL: 0, wait: 0, owner: 0, skip: 0 };
   const line = (status, what, detail = "") => {
     tally[status]++;
     console.log(`  ${WORDS[status].padEnd(5)} ${what}${detail ? ` (${detail})` : ""}`);
   };
   step(`Across the peers ${ids.join(", ") || "(none running)"}: the transport checks that need only a network`);
-  if (ctx.both) await ctx.cut(ids[1], null);
+  if (ctx.both) {
+    await ctx.cut(ids[1], null);
+    await ctx.udpCut(ids[0], ids[1], false);
+  }
   for (const c of CHECKS.filter((c) => (!only || only.includes(c.id)) && (PEER_CHECKS.includes(c.id) || PEER_OWNER[c.id]))) {
+    const what = c.what.replace(/\bvm1\b/g, ids[0] ?? "p1").replace(/\bvm2\b/g, ids[1] ?? "p2");
     if (PEER_OWNER[c.id]) {
-      line("owner", c.what, `waits on ${PEER_OWNER[c.id]}`);
+      line("owner", what, `waits on ${PEER_OWNER[c.id]}`);
       continue;
     }
     const r = await runCheck(c, ctx);
-    line(r.status, c.what, r.detail);
+    line(r.status, what, r.detail);
   }
-  const parts = [`${tally.ok} ok`, tally.FAIL && `${tally.FAIL} failed`, tally.wait && `${tally.wait} not in this build yet`, tally.owner && `${tally.owner} wait on the throwaway routes`, tally.skip && `${tally.skip} skipped`].filter(Boolean);
+  const parts = [`${tally.ok} ok`, tally.FAIL && `${tally.FAIL} failed`, tally.wait && `${tally.wait} not in this build yet`, tally.owner && `${tally.owner} stay the owner's`, tally.skip && `${tally.skip} skipped`].filter(Boolean);
   step(parts.join(", "));
   if (tally.FAIL) process.exitCode = 1;
 }

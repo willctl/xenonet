@@ -374,12 +374,16 @@ relay_certs() {
   fi
 }
 
+# In the peers' cell, RELAY_IP is the address the peers reach it at (their
+# bridge's) and RELAY_BIN the iroh-relay `peerrelaybuild` built; in a VM,
+# the VM's own LAN address and the one it builds itself.
 relay() {
-  if [ "$("$HOME/.local/bin/iroh-relay" --version 2>/dev/null | awk '{print $2}')" != "$RELAY_VERSION" ]; then
+  local bin="${RELAY_BIN:-$HOME/.local/bin/iroh-relay}"
+  if [ -z "${RELAY_BIN:-}" ] && [ "$("$bin" --version 2>/dev/null | awk '{print $2}')" != "$RELAY_VERSION" ]; then
     (cd "$HOME/xenonet" && rustup toolchain install >/dev/null && cargo install -q --locked --features server --root "$HOME/.local" iroh-relay --version "$RELAY_VERSION")
   fi
   local ip http https metrics qad
-  ip="$(ip -o -4 addr show dev "$LAN_DEV" | awk '{print $4}' | cut -d/ -f1 | head -1)"
+  ip="${RELAY_IP:-$(ip -o -4 addr show dev "$LAN_DEV" | awk '{print $4}' | cut -d/ -f1 | head -1)}"
   read -r http https metrics qad <<<"$(relay_ports "$RELAY")"
   relay_certs "$ip"
   cat >"$RELAY_DIR/$RELAY.toml" <<EOF
@@ -397,8 +401,15 @@ cert_mode = "Manual"
 manual_cert_path = "$RELAY_DIR/relay.pem"
 manual_key_path = "$RELAY_DIR/relay.key"
 EOF
-  systemctl --user stop "xenonet-lab-relay-$RELAY.service" 2>/dev/null || true
-  systemd-run --user -q --collect --unit="xenonet-lab-relay-$RELAY" "$HOME/.local/bin/iroh-relay" --config-path "$RELAY_DIR/$RELAY.toml"
+  relayoff
+  if [ -n "${RELAY_BIN:-}" ]; then
+    # The peers' cell has no user manager for the lab user: a process of its
+    # own, which `relayoff` stops by its pid file.
+    setsid nohup "$bin" --config-path "$RELAY_DIR/$RELAY.toml" >"$RELAY_DIR/$RELAY.log" 2>&1 </dev/null &
+    echo $! >"$RELAY_DIR/$RELAY.pid"
+  else
+    systemd-run --user -q --collect --unit="xenonet-lab-relay-$RELAY" "$bin" --config-path "$RELAY_DIR/$RELAY.toml"
+  fi
   local i
   for i in $(seq 1 30); do
     if curl -fs -o /dev/null -m 2 --cacert "$RELAY_DIR/ca.pem" "https://$ip:$https/healthz"; then echo "relay=https://$ip:$https"; return 0; fi
@@ -410,7 +421,14 @@ EOF
 
 # Stops the relay RELAY names, or every one of the lab's.
 relayoff() {
+  local f pid
   systemctl --user stop "xenonet-lab-relay-${RELAY:-*}.service" 2>/dev/null || true
+  for f in "$RELAY_DIR"/${RELAY:-*}.pid; do
+    [ -f "$f" ] || continue
+    pid="$(cat "$f")"
+    kill "$pid" 2>/dev/null || true
+    rm -f "$f"
+  done
 }
 
 # The lab's CA, base64 on one line, for the other VMs to trust.
@@ -423,11 +441,14 @@ relayca() {
 # changed, since the endpoint reads it when it starts.
 trustca() {
   local dir="$HOME/.local/state/xenonet/network" pem
+  # A peer's XenoNet keeps its state under ~/peer-state and has no service
+  # unit: it starts again as `peerstart` starts it.
+  [ -n "${PEER:-}" ] && dir="$HOME/peer-state/network"
   pem="$(printf %s "$CA_PEM" | base64 -d)"
   mkdir -p "$dir"
   if [ "$(cat "$dir/relay-ca.pem" 2>/dev/null)" != "$pem" ]; then
     printf '%s\n' "$pem" >"$dir/relay-ca.pem"
-    systemctl --user restart xenonet.service
+    if [ -n "${PEER:-}" ]; then peerstart; else systemctl --user restart xenonet.service; fi
     echo changed
   fi
 }
@@ -591,6 +612,45 @@ peerfacts() {
   pid="$(peer_pid)"
   if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then echo "serving=$pid"; echo "rss_kb=$(awk '/VmRSS/ {print $2}' "/proc/$pid/status" 2>/dev/null || echo 0)"; else echo "serving="; fi
   echo "run=$(cat "$HOME/run-id" 2>/dev/null || true)"
+}
+
+# As root in the peers' cell: iroh-relay at the version RELAY_VERSION, built
+# in BUILD_IMAGE the way the VMs build it, into ~/peers-bin (the cell's libc
+# is newer than the image's, so it runs there). Skipped when it's there.
+peerrelaybuild() {
+  local home="/home/$LAB_USER"
+  unset XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS
+  if [ "$("$home/peers-bin/iroh-relay" --version 2>/dev/null | awk '{print $2}')" = "$RELAY_VERSION" ]; then
+    echo "relay=already"
+    return 0
+  fi
+  mkdir -p "$home/peers-bin" "$home/.cache/peers-cargo/registry" "$home/.cache/peers-cargo/git" "$home/.cache/peers-relay"
+  nerdctl run --rm \
+    -v "$home/xenonet:/src" -v "$home/peers-bin:/out" -v "$home/.cache/peers-relay:/root/.cargo-relay" \
+    -v "$home/.cache/peers-cargo/registry:/usr/local/cargo/registry" -v "$home/.cache/peers-cargo/git:/usr/local/cargo/git" \
+    -w /src -e CARGO_TERM_COLOR=never \
+    "$BUILD_IMAGE" bash -ec '
+      git config --global --add safe.directory "*"
+      rustup toolchain install >/dev/null 2>&1
+      cargo install -q --locked --features server --root /root/.cargo-relay iroh-relay --version "'"$RELAY_VERSION"'"
+      strip -o /out/iroh-relay /root/.cargo-relay/bin/iroh-relay
+    '
+  chown -R "$LAB_USER:" "$home/peers-bin" "$home/.cache/peers-cargo" "$home/.cache/peers-relay"
+  echo "relay=built"
+}
+
+# Inside a peer: a request to its own API with its credential alone, which a
+# throwaway service takes as the window's. METHOD, API_PATH and BODY name it;
+# the answer's status and body are printed. What `xenonet net` refuses to
+# ask for itself (naming a mailbox, which the person does) goes this way.
+peerapi() {
+  METHOD="${METHOD:-POST}" node -e '
+    const cred = require("fs").readFileSync(process.env.HOME + "/peer-state/runtime/api-47840.cred", "utf8").trim();
+    const m = process.env.METHOD;
+    fetch("http://127.0.0.1:47840" + process.env.API_PATH, { method: m, headers: { "x-xenonet-credential": cred, "content-type": "application/json" }, body: m === "GET" ? undefined : process.env.BODY || "{}" })
+      .then(async (r) => { console.log(`status=${r.status}`); console.log(await r.text()); })
+      .catch((e) => { console.log("status=0"); console.log(String(e)); });
+  '
 }
 
 # ---------- as root (adytum exec --root) ----------
