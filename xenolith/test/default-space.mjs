@@ -186,18 +186,17 @@ describe('a per-machine default space', { timeout: 180_000 }, () => {
     assert.ok(ctx.includes(`Space: ${followed} (this machine's default space)`), ctx);
   });
 
-  test("the owner's inbox reads take an optional space, and the default when none", async () => {
-    // GET /api/inbox from the owner (the key the CLI shows) reads the default space's inbox.
+  test('the window stays on machine:local: only `xenolith note` takes the default', async () => {
     const key = JSON.parse(fs.readFileSync(path.join(laptop.home, 'runtime', 'owner.key'), 'utf8')).key;
-    const get = async (q, headers) => (await fetch(`http://127.0.0.1:${laptop.service.port}/api/inbox${q}`, { headers })).json();
-    const owner = { 'X-Xenolith': 'ui', 'X-Xenolith-Owner': key };
-    const titles = (j) => j.notes.map((n) => n.title).join('|');
-    const own = await get('?space=machine:local', owner);
-    assert.match(titles(own), /Dock needs a cable/);
-    assert.doesNotMatch(titles(own), /Rack four is cold/);
-    const dflt = await get('', owner);
-    assert.ok(Array.isArray(dflt.notes) && !/Dock needs a cable/.test(titles(dflt)), 'the owner with no space reads the default space\'s inbox');
-    assert.match(titles(await get('', { 'X-Xenolith': 'ui' })), /Dock needs a cable/, 'a caller without the key reads machine:local');
+    const owner = { 'X-Xenolith': 'ui', 'X-Xenolith-Owner': key, 'Content-Type': 'application/json' };
+    const base = `http://127.0.0.1:${laptop.service.port}`;
+    const posted = await fetch(`${base}/api/note`, { method: 'POST', headers: owner, body: JSON.stringify({ title: 'From the window', body: 'x' }) });
+    assert.equal(posted.status, 201);
+    assert.equal((await posted.json()).space, 'machine:local', 'the reply names the space');
+    const inbox = async (q) => (await (await fetch(`${base}/api/inbox${q}`, { headers: owner })).json()).notes.map((n) => n.title).join('|');
+    assert.match(await inbox(''), /From the window/, 'the window reads machine:local with no space');
+    assert.match(await inbox(''), /Dock needs a cable/);
+    assert.doesNotMatch(await inbox(`?space=${followed}`), /From the window/);
   });
 
   test('a default that names a space this machine does not hold falls back to machine:local, says so, and starts nothing', async () => {
@@ -253,7 +252,9 @@ describe('a per-machine default space', { timeout: 180_000 }, () => {
         const saved = await call('context_log', { app: 'test', title: 'Written while the folder is gone', body: 'Goes to machine:local.' });
         assert.equal(saved.isError, false, saved.text);
       });
-      assert.ok(!fs.existsSync(followedDir), 'the call did not make the folder');
+      const noted = ok(laptop, ['note', 'CLI note while the folder is gone', '--body', 'x']).out;
+      assert.ok(noted.includes('in machine:local'), noted);
+      assert.ok(!fs.existsSync(followedDir), 'neither call made the folder');
       assert.ok(md(path.join(laptop.wiki, 'inbox')).some((n) => n.includes('Written while the folder is gone')));
     } finally {
       fs.rmSync(followedDir, { recursive: true, force: true });
