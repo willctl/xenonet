@@ -123,6 +123,11 @@ const WAITING: usize = 1000;
 /// How long one is kept: the week a feed's messages are kept.
 const WAITING_FOR: Duration = Duration::from_hours(7 * 24);
 
+/// The envelopes `send` didn't take, in order.
+fn not_sent(envelopes: Vec<Envelope>, mut send: impl FnMut(&Envelope) -> bool) -> Vec<Envelope> {
+    envelopes.into_iter().filter(|e| !send(e)).collect()
+}
+
 impl Transport2 {
     /// Loose envelopes for `peer` that no connection carried: they go when
     /// it connects, after the ones already waiting.
@@ -891,8 +896,12 @@ impl Machine for NodeMachine {
     }
 
     fn unsent(&self, peer: PeerId, loose: Vec<Envelope>) {
-        if let Some(t) = self.any().and_then(|n| n.link2()) {
-            t.keep_waiting(peer, loose);
+        let Some(t) = self.any().and_then(|n| n.link2()) else { return };
+        // A connection the peer has now (a crossed one that took the ended
+        // one's place) takes them at once; else they wait for the hello.
+        let left = not_sent(loose, |e| t.links.send(peer, Out::Envelope(e.clone())).is_ok());
+        if !left.is_empty() {
+            t.keep_waiting(peer, left);
         }
     }
 
@@ -1203,5 +1212,46 @@ pub fn stop(c: &Common) {
     }
     if let Ok(rt) = tokio::runtime::Handle::try_current() {
         rt.spawn(async move { t.mesh.close().await });
+    }
+}
+
+#[cfg(test)]
+mod requeue_tests {
+    use super::*;
+
+    fn loose(id: &str) -> Envelope {
+        Envelope {
+            network: "n1".into(),
+            id: id.into(),
+            kind: "message".into(),
+            author: "usr_x".into(),
+            to: crate::envelope::To::All,
+            pos: None,
+            at: 0,
+            class: EnvClass::Loose,
+            sealed: false,
+            body: Vec::new(),
+            attach: None,
+            authority: None,
+        }
+    }
+
+    #[test]
+    fn what_a_live_connection_takes_goes_on_it_at_once_and_only_the_rest_waits() {
+        let all = vec![loose("a"), loose("b"), loose("c")];
+        // Another connection takes everything: nothing waits.
+        let mut sent = Vec::new();
+        assert!(not_sent(all.clone(), |e| {
+            sent.push(e.id.clone());
+            true
+        })
+        .is_empty());
+        assert_eq!(sent, vec!["a", "b", "c"]);
+        // No connection takes any: all wait, in order.
+        let waiting: Vec<String> = not_sent(all.clone(), |_| false).into_iter().map(|e| e.id).collect();
+        assert_eq!(waiting, vec!["a", "b", "c"]);
+        // One that refuses an envelope (a network it doesn't carry) keeps only that one waiting.
+        let waiting: Vec<String> = not_sent(all, |e| e.id != "b").into_iter().map(|e| e.id).collect();
+        assert_eq!(waiting, vec!["b"]);
     }
 }
