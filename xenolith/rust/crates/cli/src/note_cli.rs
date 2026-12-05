@@ -37,9 +37,9 @@ pub fn run(args: &[String]) -> ! {
             if json_out {
                 println!("{v}");
             } else if v["duplicate"] == true {
-                println!("Already saved as note {}.", v["note"].as_str().unwrap_or(""));
+                println!("Already saved as note {}, in {}.", v["note"].as_str().unwrap_or(""), v["space"].as_str().unwrap_or("this machine's space"));
             } else {
-                println!("Saved note {} for the curator.", v["note"].as_str().unwrap_or(""));
+                println!("Saved note {} for the curator, in {}.", v["note"].as_str().unwrap_or(""), v["space"].as_str().unwrap_or("this machine's space"));
             }
             std::process::exit(0)
         }

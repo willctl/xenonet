@@ -154,18 +154,22 @@ pub struct Scope {
 impl Scope {
     /// Whether the scope reaches a space. This machine's own space (machine:local) holds the
     /// owner's notes and the questions asked in the window: only a selector that names it exactly
-    /// reaches it, never "all", a wildcard or a selector about something else.
+    /// reaches it, never "all", a wildcard or a selector about something else. So does another
+    /// machine's machine:local that this one follows (`machine:local~abc234`): it is that
+    /// machine's owner space.
     pub fn covers(&self, space: &SpaceId, facts: &Facts) -> bool {
-        if space.is_local() && !names_local(&self.selector) {
+        if space.is_machine_local() && !self.names(space) {
             return false;
         }
         matches(&self.selector, space, facts)
     }
-}
 
-/// Whether a selector names this machine's own space exactly: machine:local, no wildcard.
-fn names_local(sel: &Selector) -> bool {
-    sel.terms.iter().any(|(k, v)| k == "machine" && v == "local")
+    /// Whether the selector names this space exactly, by its address and nothing else (no
+    /// wildcard, no other term): `machine:local`, `project:atlas`, `by:hermes`.
+    pub fn names(&self, space: &SpaceId) -> bool {
+        let key = if space.kind == "actor" { "by" } else { space.kind.as_str() };
+        matches!(self.selector.terms.as_slice(), [(k, v)] if k == key && *v == space.name)
+    }
 }
 
 /// `ctx:<level>` or `ctx:<level>:<selector>` ("+" or spaces between terms). None when it isn't one.
@@ -505,10 +509,16 @@ impl Policy {
 
     /// The space a call works in when it names none: this machine's default space when the caller
     /// may use it, else machine:local when it may, else the first space it may (a token holder's
-    /// own actor space, say). A default changes nothing about who may reach what: a caller the
-    /// default's space doesn't cover gets what it got before.
+    /// own actor space, say). A default changes nothing about who may reach what, and a token's
+    /// holder gets it only when one of its scopes names that space exactly, so a broad scope
+    /// (`all`, `machine:*`) is never sent somewhere it didn't pick. Otherwise it gets what it got
+    /// before. A default whose folder is gone is not used, so a call never starts it.
     pub fn space_for_unnamed(&self, who: &Principal, need: Level, now: i64, root: &Path, default: &crate::spaces::DefaultSpace) -> Option<SpaceId> {
-        if let Some(d) = default.space().filter(|d| self.allows(who, d, need, now)) {
+        let named = |d: &SpaceId| match who {
+            Principal::Local => true,
+            Principal::Token { scopes, .. } => scopes.iter().any(|s| s.names(d)),
+        };
+        if let Some(d) = default.space().filter(|d| named(d) && crate::spaces::exists(root, d) && self.allows(who, d, need, now)) {
             return Some(d.clone());
         }
         let local = SpaceId::local();
@@ -883,6 +893,60 @@ mod tests {
         // Local access turned off: the default doesn't bring it back.
         p.local = None;
         assert_eq!(pick(&p, &Principal::Local, &held), None);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_followed_machine_local_is_an_owner_space_only_a_scope_naming_it_reaches() {
+        use crate::spaces::{self, DefaultSpace};
+        let now = 1_800_000_000_000;
+        let root = std::env::temp_dir().join(format!("xenolith-followed-local-{}", random_hex(8)));
+        std::fs::create_dir_all(&root).unwrap();
+        let followed = sp("machine:local~l5goue");
+        spaces::create(&root, &followed).unwrap();
+        spaces::create(&root, &sp("project:atlas")).unwrap();
+        let held = DefaultSpace::Held(followed.clone());
+        for broad in ["ctx:read", "ctx:read:all", "ctx:read:machine:*", "ctx:read:machine:loc*", "ctx:read:machine:local~l5*"] {
+            let (r, mut p) = world(now);
+            p.grant("client:phone", sc(broad), GRANT_MS, "you", now).unwrap();
+            let (_, who) = issue(&r, &mut p, "client:phone", &[broad], now + GRANT_MS, now);
+            assert_eq!(p.level(&who, &followed, now), None, "{broad} doesn't reach the followed machine:local");
+            for d in [&held, &DefaultSpace::Unset] {
+                let got = p.space_for_unnamed(&who, Level::Read, now, &root, d);
+                assert_ne!(got, Some(followed.clone()), "{broad} with {d:?}");
+                assert_ne!(got, Some(SpaceId::local()), "{broad} is not sent to machine:local either");
+            }
+        }
+        // A grant that names it, with a token whose scopes are broad: still no.
+        let (r, mut p) = world(now);
+        p.grant("client:phone", sc("ctx:read:machine:local~l5goue"), GRANT_MS, "you", now).unwrap();
+        let (_, broad) = issue(&r, &mut p, "client:phone", &["ctx:read"], now + GRANT_MS, now);
+        assert_eq!(p.level(&broad, &followed, now), None, "the token's own scopes must name it too");
+        assert_eq!(p.space_for_unnamed(&broad, Level::Read, now, &root, &held), None, "and a broad token isn't given it by default");
+        // Both name it exactly: reachable, and the default for that token.
+        let (_, exact) = issue(&r, &mut p, "client:phone", &["ctx:read:machine:local~l5goue"], now + GRANT_MS, now);
+        assert_eq!(p.level(&exact, &followed, now), Some(Level::Read));
+        assert_eq!(p.space_for_unnamed(&exact, Level::Read, now, &root, &held), Some(followed.clone()));
+        assert_ne!(p.space_for_unnamed(&exact, Level::Read, now, &root, &DefaultSpace::Unset), Some(SpaceId::local()), "without a default it is not machine:local");
+        // A token that reaches an ordinary space only through `all` doesn't take a default there.
+        p.grant("client:tab", sc("ctx:read"), GRANT_MS, "you", now).unwrap();
+        let (_, all) = issue(&r, &mut p, "client:tab", &["ctx:read"], now + GRANT_MS, now);
+        let atlas = DefaultSpace::Held(sp("project:atlas"));
+        assert_eq!(p.space_for_unnamed(&all, Level::Read, now, &root, &atlas), Some(sp("project:atlas")), "the first space it may use, here the same one");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_default_whose_folder_is_gone_is_not_used() {
+        use crate::spaces::{self, DefaultSpace};
+        let now = 1_800_000_000_000;
+        let root = std::env::temp_dir().join(format!("xenolith-gone-{}", random_hex(8)));
+        std::fs::create_dir_all(&root).unwrap();
+        let gone = sp("project:gone");
+        let (_, p) = world(now);
+        let held = DefaultSpace::Held(gone.clone());
+        assert_eq!(p.space_for_unnamed(&Principal::Local, Level::Append, now, &root, &held), Some(SpaceId::local()));
+        assert!(!spaces::exists(&root, &gone), "and nothing made it");
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

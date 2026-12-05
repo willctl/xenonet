@@ -134,6 +134,9 @@ describe('a per-machine default space', { timeout: 180_000 }, () => {
     const r = ok(laptop, ['spaces', 'default', followed]);
     assert.match(r.out, /now this machine's default space/);
     assert.equal(config(laptop).defaultSpace, followed);
+    assert.match(config(laptop).defaultSpaceId, /^spc_/, 'and the chain it was set for');
+    // The followed space's own PROTOCOL.md may be a stale copy: a default serves this machine's.
+    fs.writeFileSync(path.join(followedDir, 'PROTOCOL.md'), '# STALE RULES from a copy\n');
     assert.equal(config(laptop).writeMode, 'curated', 'the other keys are kept');
     assert.equal(ok(laptop, ['spaces', 'default']).out.trim(), followed);
     const list = JSON.parse(ok(laptop, ['spaces', '--json']).out);
@@ -145,6 +148,7 @@ describe('a per-machine default space', { timeout: 180_000 }, () => {
         assert.equal(start.isError, false, start.text);
         assert.match(start.text, /studio-rack/, `${transport}: the followed space's pages`);
         assert.doesNotMatch(start.text, /laptop-dock/);
+        assert.doesNotMatch(start.text, /STALE RULES/, `${transport}: the rules are this machine's`);
         assert.ok(start.text.includes(`Space: ${followed} (this machine's default space)`), `${transport}: says where it is\n${start.text}`);
         const search = await call('context_search', { query: 'render nodes' });
         assert.match(search.text, /Studio rack/);
@@ -171,7 +175,8 @@ describe('a per-machine default space', { timeout: 180_000 }, () => {
   });
 
   test('`xenolith note` and the session hook use the default too', async () => {
-    ok(laptop, ['note', 'Rack four is cold', '--body', 'From the laptop shell.']);
+    const noted = ok(laptop, ['note', 'Rack four is cold', '--body', 'From the laptop shell.']).out;
+    assert.ok(noted.includes(`in ${followed}`), noted);
     await until("the note reached the studio's inbox", () => md(path.join(studio.wiki, 'inbox')).some((n) => n.includes('Rack four is cold')));
     assert.ok(!md(path.join(laptop.wiki, 'inbox')).some((n) => n.includes('Rack four is cold')), "not to the laptop's own inbox");
     const h = spawnSync(...hookCmd(), { env: laptop.env, encoding: 'utf8', input: '' });
@@ -179,6 +184,20 @@ describe('a per-machine default space', { timeout: 180_000 }, () => {
     assert.match(ctx, /studio-rack/);
     assert.doesNotMatch(ctx, /laptop-dock/);
     assert.ok(ctx.includes(`Space: ${followed} (this machine's default space)`), ctx);
+  });
+
+  test("the owner's inbox reads take an optional space, and the default when none", async () => {
+    // GET /api/inbox from the owner (the key the CLI shows) reads the default space's inbox.
+    const key = JSON.parse(fs.readFileSync(path.join(laptop.home, 'runtime', 'owner.key'), 'utf8')).key;
+    const get = async (q, headers) => (await fetch(`http://127.0.0.1:${laptop.service.port}/api/inbox${q}`, { headers })).json();
+    const owner = { 'X-Xenolith': 'ui', 'X-Xenolith-Owner': key };
+    const titles = (j) => j.notes.map((n) => n.title).join('|');
+    const own = await get('?space=machine:local', owner);
+    assert.match(titles(own), /Dock needs a cable/);
+    assert.doesNotMatch(titles(own), /Rack four is cold/);
+    const dflt = await get('', owner);
+    assert.ok(Array.isArray(dflt.notes) && !/Dock needs a cable/.test(titles(dflt)), 'the owner with no space reads the default space\'s inbox');
+    assert.match(titles(await get('', { 'X-Xenolith': 'ui' })), /Dock needs a cable/, 'a caller without the key reads machine:local');
   });
 
   test('a default that names a space this machine does not hold falls back to machine:local, says so, and starts nothing', async () => {
@@ -203,6 +222,43 @@ describe('a per-machine default space', { timeout: 180_000 }, () => {
       assert.equal(JSON.parse(ok(laptop, ['doctor', '--json']).out).defaultSpace.set, true);
     }
     assert.ok(md(path.join(laptop.wiki, 'inbox')).some((n) => n.includes('Under project atlas')), 'the note went to machine:local');
+  });
+
+  test('a folder planted at an address this machine holds no chain for is never the default', async () => {
+    const planted = path.join(laptop.wiki, 'spaces', 'project', 'planted');
+    fs.mkdirSync(path.join(planted, 'pages'), { recursive: true });
+    fs.mkdirSync(path.join(planted, 'inbox'), { recursive: true });
+    assert.notEqual(cli(laptop, ['spaces', 'default', 'project:planted']).code, 0, 'the command refuses it');
+    const c = config(laptop);
+    c.defaultSpace = 'project:planted';
+    c.defaultSpaceId = c.defaultSpaceId ?? 'spc_none';
+    fs.writeFileSync(path.join(laptop.home, 'config.json'), JSON.stringify(c));
+    await session(laptop, 'stdio', async (call) => {
+      const start = await call('context_start', { app: 'test', topic: 'dock' });
+      assert.match(start.text, /laptop-dock/);
+      assert.match(start.text, /Problem: .*project:planted/);
+      await call('context_log', { app: 'test', title: 'Not for the planted folder', body: 'x' });
+    });
+    assert.deepEqual(md(path.join(planted, 'inbox')), [], 'nothing went to the planted folder');
+    assert.ok(md(path.join(laptop.wiki, 'inbox')).some((n) => n.includes('Not for the planted folder')));
+    fs.rmSync(planted, { recursive: true, force: true });
+  });
+
+  test('a default whose folder has gone is not started again by a call', async () => {
+    ok(laptop, ['spaces', 'default', followed]);
+    const backup = path.join(tmp, 'followed-backup');
+    fs.renameSync(followedDir, backup);
+    try {
+      await session(laptop, 'stdio', async (call) => {
+        const saved = await call('context_log', { app: 'test', title: 'Written while the folder is gone', body: 'Goes to machine:local.' });
+        assert.equal(saved.isError, false, saved.text);
+      });
+      assert.ok(!fs.existsSync(followedDir), 'the call did not make the folder');
+      assert.ok(md(path.join(laptop.wiki, 'inbox')).some((n) => n.includes('Written while the folder is gone')));
+    } finally {
+      fs.rmSync(followedDir, { recursive: true, force: true });
+      fs.renameSync(backup, followedDir);
+    }
   });
 
   test('--clear puts machine:local back', async () => {
