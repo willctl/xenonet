@@ -342,12 +342,40 @@ Shared context is kept in spaces. The folder itself is this machine's space,
 | `actor:<slug>` | an actor's own notes, such as an always-on agent's |
 | `machine:<name>` | one machine's context; `machine:local` is this one |
 
-Every tool takes `space`. Without it, a call works in `machine:local`, or, for
-a token's holder, in the first space it may use. `context_start` names the
-space and lists the others the caller can use. A note logged to a space that
-doesn't exist yet starts it; a read never does. Each space has its own inbox,
-pages, log, history and curator, and reads in `machine:local` never reach into
-`spaces/`.
+Every tool takes `space`, and a space you name always wins. Without it, a call
+works in this machine's default space: `machine:local` unless `defaultSpace` in
+`config.json` names another ([the default space](#the-default-space)), or, for a
+token's holder, the first space it may use. `context_start` names the space,
+says when it is the machine's default, and lists the others the caller can use.
+A note logged to a space that doesn't exist yet starts it; a read never does.
+Each space has its own inbox, pages, log, history and curator, and reads in
+`machine:local` never reach into `spaces/`.
+
+### The default space
+
+A machine that follows another machine's spaces holds the curator's
+`machine:local` under a suffixed address, such as `machine:local~l5goue`, so its
+own `machine:local` stays its own. To make calls that name no space work in the
+followed one, set it as this machine's default:
+
+```bash
+xenolith spaces default machine:local~l5goue
+xenolith spaces default            # shows it
+xenolith spaces default --clear    # back to machine:local
+```
+
+This writes `defaultSpace` in `config.json`. The command refuses a space this
+machine neither curates nor follows, and a running service picks the change up
+at once: the setting is read on each call. It applies to every tool over stdio
+and HTTP, `context_start` and the start prompt, the session hook, `xenolith
+note` and the window's notes. `xenolith spaces` marks the default.
+
+It changes what a call reaches, never who may reach it. A token's holder gets
+the default only when its grant and scopes cover that space, and otherwise keeps
+the first space it may use. A `defaultSpace` that doesn't parse, or names a
+space held here with no folder yet (a follow still waiting for its chain, say),
+counts as unset: calls go to `machine:local`, a note never starts the misnamed
+space, and `xenolith doctor` and `context_start` name the problem.
 
 Access comes in four levels, each including the ones before it:
 
@@ -628,6 +656,12 @@ curates. `xenolith sync status` shows this Xenolith's key and endpoint, each
 space's members and who's connected, and shared mode.
 [docs/sync-design.md](docs/sync-design.md) says how sync/2, join/1 and
 shared mode work, and what isn't built yet.
+
+A machine that follows another's `machine:local` (the `xenolith join` result
+shows its suffixed address, such as `machine:local~l5goue`) can make it the
+default for calls that name no space: `xenolith spaces default
+machine:local~l5goue`. Without that, such a call goes to the follower's own
+`machine:local`. [The default space](#the-default-space) has the rest.
 
 1.x's sync (`/sync/v1`, peer tokens, pairing) is gone, and 1.x and 2.x don't
 sync with each other. `xenolith doctor` names the files 1.x left; 2.0 never
@@ -1017,7 +1051,7 @@ folder in your home. On Windows:
 
 | Path | What |
 | --- | --- |
-| `%APPDATA%\Xenolith\config.json` | `wikiDir`, `version`, `httpPort`, `writeMode`, `curator`, `logs`, `publicUrl` |
+| `%APPDATA%\Xenolith\config.json` | `wikiDir`, `version`, `httpPort`, `writeMode`, `curator`, `logs`, `publicUrl`, `defaultSpace` |
 | `%APPDATA%\Xenolith\access.json` | who may use which space, and the tokens' revocation ids and rows (yours alone) |
 | `%LOCALAPPDATA%\Xenolith\runtime\` | `xenolith.exe`, `xenolith-service.exe` and `ui/` (the Xenolith window) |
 | `%LOCALAPPDATA%\Xenolith\service\` | the service's ini |
