@@ -503,6 +503,21 @@ impl Policy {
         }
     }
 
+    /// The space a call works in when it names none: this machine's default space when the caller
+    /// may use it, else machine:local when it may, else the first space it may (a token holder's
+    /// own actor space, say). A default changes nothing about who may reach what: a caller the
+    /// default's space doesn't cover gets what it got before.
+    pub fn space_for_unnamed(&self, who: &Principal, need: Level, now: i64, root: &Path, default: &crate::spaces::DefaultSpace) -> Option<SpaceId> {
+        if let Some(d) = default.space().filter(|d| self.allows(who, d, need, now)) {
+            return Some(d.clone());
+        }
+        let local = SpaceId::local();
+        if self.allows(who, &local, need, now) {
+            return Some(local);
+        }
+        crate::spaces::list(root).into_iter().find(|s| self.allows(who, s, need, now))
+    }
+
     /// The highest level a token's own scopes reach in any space: below what a call needs, the
     /// answer is OAuth's insufficient_scope (ask for more), not "no such space".
     pub fn scope_ceiling(who: &Principal) -> Option<Level> {
@@ -836,5 +851,38 @@ mod tests {
         p.revoke_token(id);
         assert_eq!(p.current(&who, now), None, "revoked since the connection opened");
         assert_eq!(p.current(&Principal::Local, now), Some(Principal::Local));
+    }
+
+    #[test]
+    fn a_default_space_never_widens_who_may_reach_what() {
+        use crate::spaces::{self, DefaultSpace};
+        let now = 1_800_000_000_000;
+        let root = std::env::temp_dir().join(format!("xenolith-default-access-{}", random_hex(8)));
+        std::fs::create_dir_all(&root).unwrap();
+        let followed = sp("machine:local~l5goue");
+        spaces::create(&root, &followed).unwrap();
+        spaces::create(&root, &sp("actor:hermes")).unwrap();
+        let held = DefaultSpace::Held(followed.clone());
+        let bad = DefaultSpace::Unusable { text: "project:nope".into(), why: "x".into() };
+        let (r, mut p) = world(now);
+        let pick = |p: &Policy, who: &Principal, d: &DefaultSpace| p.space_for_unnamed(who, Level::Read, now, &root, d);
+        assert_eq!(pick(&p, &Principal::Local, &DefaultSpace::Unset), Some(SpaceId::local()));
+        assert_eq!(pick(&p, &Principal::Local, &held), Some(followed.clone()), "you get the default");
+        assert_eq!(pick(&p, &Principal::Local, &bad), Some(SpaceId::local()), "a bad default is machine:local");
+        // A token holder whose grant doesn't cover the default keeps what it had: its first space.
+        p.grant("actor:hermes", sc("ctx:admin:by:hermes"), GRANT_MS, "you", now).unwrap();
+        let (_, hermes) = issue(&r, &mut p, "actor:hermes", &["ctx:append:by:hermes"], now + GRANT_MS, now);
+        assert_eq!(pick(&p, &hermes, &held), Some(sp("actor:hermes")), "the default isn't granted, so it isn't used");
+        assert_eq!(pick(&p, &hermes, &DefaultSpace::Unset), Some(sp("actor:hermes")));
+        // One whose grant names the default gets it, at the level the grant gives.
+        p.grant("client:phone", sc("ctx:read:machine:local~l5goue"), GRANT_MS, "you", now).unwrap();
+        p.grant("client:phone", sc("ctx:read:by:hermes"), GRANT_MS, "you", now).unwrap();
+        let (_, phone) = issue(&r, &mut p, "client:phone", &["ctx:read:machine:local~l5goue", "ctx:read:by:hermes"], now + GRANT_MS, now);
+        assert_eq!(pick(&p, &phone, &held), Some(followed.clone()));
+        assert_eq!(p.space_for_unnamed(&phone, Level::Append, now, &root, &held), None, "read-only: still nothing to append to");
+        // Local access turned off: the default doesn't bring it back.
+        p.local = None;
+        assert_eq!(pick(&p, &Principal::Local, &held), None);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }

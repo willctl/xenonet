@@ -177,14 +177,11 @@ fn no_space(id: &SpaceId, need: Level) -> Error {
     Error::Wiki(format!("Refused: no space \"{id}\" that you can {}.", need.as_str()))
 }
 
-/// A call's space when it names none: this machine's own, when the caller may use it; otherwise
-/// the first one it may (a token holder's own actor space, say).
+/// A call's space when it names none: this machine's default space (config.json's `defaultSpace`,
+/// read now, so a change needs no restart) when the caller may use it; see
+/// `Policy::space_for_unnamed` for the rest.
 fn default_space(root: &Path, policy: &Policy, who: &Principal, need: Level, now: i64) -> Option<SpaceId> {
-    let local = SpaceId::local();
-    if policy.allows(who, &local, need, now) {
-        return Some(local);
-    }
-    spaces::list(root).into_iter().find(|s| policy.allows(who, s, need, now))
+    policy.space_for_unnamed(who, need, now, root, &spaces::default_here(root))
 }
 
 /// The space a call works in, after the access check (deny by default): its id and folder. You
@@ -239,6 +236,30 @@ pub fn open_space(st: &State, ctx: &Ctx, root: &Path, args: &Value, need: Level)
         Principal::Local => Error::Wiki(format!("No space \"{id}\" yet. Logging a note to it starts it.")),
         Principal::Token { .. } => no_space(&id, need),
     })
+}
+
+/// context_start's lines about spaces: `spaces_line`, saying when this is the machine's default
+/// space, and, to you (a token's holder isn't told how this machine is set up), what is wrong
+/// with a default that isn't usable.
+fn start_spaces_line(root: &Path, who: &Principal, current: &SpaceId) -> Option<String> {
+    let line = spaces_line(root, who, current);
+    let default = spaces::default_here(root);
+    let line = if default.space() == Some(current) {
+        let here = format!("Space: {current}");
+        let tag = format!("{here} (this machine's default space)");
+        Some(match line {
+            Some(l) if l.starts_with(&here) => l.replacen(&here, &tag, 1),
+            Some(l) => format!("{tag}.\n{l}"),
+            None => format!("{tag}."),
+        })
+    } else {
+        line
+    };
+    let problem = default.problem().filter(|_| *who == Principal::Local).map(|p| format!("Problem: {p}."));
+    match (line, problem) {
+        (Some(l), Some(p)) => Some(format!("{l}\n{p}")),
+        (l, p) => l.or(p),
+    }
 }
 
 /// context_start's line about spaces, when there is more than one or the caller holds a token:
@@ -403,7 +424,7 @@ pub fn call_tool(st: &State, ctx: &Ctx, called: &str, args: &Value) -> Value {
                     // No folder of this machine's for a token's holder, who may be elsewhere.
                     text = text.replacen(&format!(" Folder: {}.", wiki::disp(dir)), "", 1);
                 }
-                if let (Some(line), Some(i)) = (spaces_line(root, &ctx.principal, &space), text.find("\n\n---")) {
+                if let (Some(line), Some(i)) = (start_spaces_line(root, &ctx.principal, &space), text.find("\n\n---")) {
                     text.insert_str(i, &format!("\n{line}"));
                 }
                 Ok(defang_remote_images(&text).into_owned())

@@ -133,7 +133,7 @@ pub fn prompts_list() -> Value {
         "arguments": [
             { "name": "app", "description": "Which app or agent you are, e.g. claude-code or codex.", "required": false },
             { "name": "topic", "description": "A few words about the conversation, to find related pages.", "required": false },
-            { "name": "space", "description": "Which space: machine:local (the default), project:<name>, identity:<name> or actor:<slug>.", "required": false },
+            { "name": "space", "description": "Which space: project:<name>, identity:<name>, actor:<slug> or machine:local. Leave it out for this machine's default space (machine:local unless one is set).", "required": false },
         ],
     }] })
 }
