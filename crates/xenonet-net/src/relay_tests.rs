@@ -144,6 +144,7 @@ async fn machine(relays: &[&str], roots: &[CertificateDer<'static>], direct: boo
         relays: Relays::Listed(relays.iter().map(|u| Relay { url: (*u).to_string(), auth_token: None }).collect()),
         lan: LanLookup::Off,
         bind: Some("127.0.0.1:0".parse().unwrap()),
+        port: None,
         roots: roots.to_vec(),
     };
     let dial = Arc::new(IrohDial::bind_with(&key, &settings, admission.clone(), Knobs { direct, ..Knobs::default() }).await.unwrap());

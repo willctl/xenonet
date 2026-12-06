@@ -123,9 +123,27 @@ pub struct Settings {
     pub lan: LanLookup,
     /// The address to bind, or None for every interface, IPv4 and IPv6.
     pub bind: Option<SocketAddr>,
+    /// The port to take again when it's free, else any: at `bind`'s address
+    /// when that leaves the port open, on every interface with no `bind`.
+    pub port: Option<u16>,
     /// The CAs the person added for relays with certificates of their own
     /// (`added_roots`), trusted beside the public ones.
     pub roots: Vec<CertificateDer<'static>>,
+}
+
+// `port` at `ip`, or with none on every interface, IPv4 and, where there
+// is one, IPv6.
+fn same_port(b: Builder, ip: Option<std::net::IpAddr>, port: u16) -> R<Builder> {
+    let bad = |e: iroh::endpoint::InvalidSocketAddr| NetError::bad(format!("can't bind port {port}: {e}"));
+    let b = b.clear_ip_transports();
+    match ip {
+        Some(ip) => b.bind_addr(SocketAddr::new(ip, port)).map_err(bad),
+        None => b
+            .bind_addr(SocketAddr::from((std::net::Ipv4Addr::UNSPECIFIED, port)))
+            .map_err(bad)?
+            .bind_addr_with_opts(SocketAddr::from((std::net::Ipv6Addr::UNSPECIFIED, port)), iroh::endpoint::BindOpts::default().set_is_required(false))
+            .map_err(bad),
+    }
 }
 
 /// The file in the network folder that holds, as PEM, the CAs the person
@@ -633,33 +651,51 @@ impl IrohDial {
         let addresses = Addresses::default();
         addresses.list(&settings.relays);
         let offered: Vec<Vec<u8>> = admission.offered().iter().map(|a| a.bytes().to_vec()).collect();
-        let mut b = Builder::empty()
-            .crypto_provider(Arc::new(rustls::crypto::ring::default_provider()))
-            .secret_key(secret_key(key))
-            .alpns(offered.clone())
-            .relay_mode(relay_mode(&settings.relays)?)
-            .ca_tls_config(relay_tls(&settings.roots))
-            // The idle timeout is set, not left to iroh's default, since
-            // what a dead connection was sent is kept for as long
-            // (`link2::LINK_IDLE`).
-            .transport_config(QuicTransportConfig::builder().max_idle_timeout(IdleTimeout::try_from(crate::link2::LINK_IDLE).ok()).build())
-            .portmapper_config(PortmapperConfig::Disabled)
-            // No session tickets, so no 0-RTT: every connection does the
-            // whole handshake.
-            .max_tls_tickets(0)
-            .address_lookup(addresses.memory.clone());
-        if settings.lan == LanLookup::On {
-            b = b.address_lookup(ListedOnly { inner: MdnsAddressLookup::builder().service_name(MDNS_SERVICE), listed: addresses.listed.clone() });
-        }
-        if !knobs.direct {
-            b = b.clear_ip_transports();
-        } else if let Some(at) = settings.bind {
-            b = b.clear_ip_transports().bind_addr(at).map_err(|e| NetError::bad(format!("can't bind {at}: {e}")))?;
-        }
-        if knobs.early_cut {
-            b = b.hooks(EarlyCut { admission: admission.clone() });
-        }
-        let endpoint = b.bind().await.map_err(|e| NetError::internal(format!("the network's endpoint didn't start: {e}")))?;
+        let make = |take: Option<u16>| -> R<Builder> {
+            let mut b = Builder::empty()
+                .crypto_provider(Arc::new(rustls::crypto::ring::default_provider()))
+                .secret_key(secret_key(key))
+                .alpns(offered.clone())
+                .relay_mode(relay_mode(&settings.relays)?)
+                .ca_tls_config(relay_tls(&settings.roots))
+                // The idle timeout is set, not left to iroh's default, since
+                // what a dead connection was sent is kept for as long
+                // (`link2::LINK_IDLE`).
+                .transport_config(QuicTransportConfig::builder().max_idle_timeout(IdleTimeout::try_from(crate::link2::LINK_IDLE).ok()).build())
+                .portmapper_config(PortmapperConfig::Disabled)
+                // No session tickets, so no 0-RTT: every connection does the
+                // whole handshake.
+                .max_tls_tickets(0)
+                .address_lookup(addresses.memory.clone());
+            if settings.lan == LanLookup::On {
+                b = b.address_lookup(ListedOnly { inner: MdnsAddressLookup::builder().service_name(MDNS_SERVICE), listed: addresses.listed.clone() });
+            }
+            if !knobs.direct {
+                b = b.clear_ip_transports();
+            } else {
+                b = match (settings.bind, take) {
+                    (at, Some(port)) => same_port(b, at.map(|a| a.ip()), port)?,
+                    (Some(at), None) => b.clear_ip_transports().bind_addr(at).map_err(|e| NetError::bad(format!("can't bind {at}: {e}")))?,
+                    (None, None) => b,
+                };
+            }
+            if knobs.early_cut {
+                b = b.hooks(EarlyCut { admission: admission.clone() });
+            }
+            Ok(b)
+        };
+        let started = |e: iroh::endpoint::BindError| NetError::internal(format!("the network's endpoint didn't start: {e}"));
+        // The port it had before, when it's free: the other machines keep
+        // where this one was last (`addresses.json`), so after both restart,
+        // with no relay or LAN lookup between them, that's how they meet.
+        let again = settings.port.filter(|p| *p != 0 && knobs.direct && settings.bind.is_none_or(|a| a.port() == 0));
+        let endpoint = match again {
+            Some(port) => match make(Some(port))?.bind().await {
+                Ok(e) => e,
+                Err(_) => make(None)?.bind().await.map_err(started)?,
+            },
+            None => make(None)?.bind().await.map_err(started)?,
+        };
         let (to, from) = mpsc::channel(64);
         let mut router = Router::builder(endpoint.clone());
         for alpn in admission.protocols() {
@@ -683,6 +719,12 @@ impl IrohDial {
 
     pub fn addresses(&self) -> &Addresses {
         &self.addresses
+    }
+
+    /// The UDP port the endpoint bound on IPv4, which `Settings::port` asks
+    /// for again after a restart.
+    pub fn port(&self) -> Option<u16> {
+        self.endpoint().bound_sockets().iter().find(|a| a.is_ipv4()).map(SocketAddr::port).filter(|p| *p != 0)
     }
 
     /// The addresses this endpoint is reachable at directly.

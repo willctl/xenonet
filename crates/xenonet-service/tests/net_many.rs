@@ -423,7 +423,7 @@ async fn a_rekeyed_machine_stays_in_its_network_and_its_old_key_is_refused() {
     let t = n.link2().unwrap();
     let at = peer_id(n.key().unwrap().public());
     let admission = Arc::new(Admission::new());
-    let settings = Settings { relays: Relays::None, lan: LanLookup::Off, bind: Some("127.0.0.1:0".parse().unwrap()), roots: Vec::new() };
+    let settings = Settings { relays: Relays::None, lan: LanLookup::Off, bind: Some("127.0.0.1:0".parse().unwrap()), port: None, roots: Vec::new() };
     let dial = Arc::new(IrohDial::bind(&old, &settings, admission.clone()).await.unwrap());
     let mesh = Mesh::new(dial.clone(), admission);
     mesh.set_members(&id, [at]);

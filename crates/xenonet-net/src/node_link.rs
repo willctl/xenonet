@@ -83,6 +83,9 @@ use xenonet_log::feed::{FeedEntry, Pos, Verified};
 const ADDRESS_TTL_S: u64 = 600;
 /// Where the members' address records are kept, in the network's folder.
 const ADDRESSES: &str = "addresses.json";
+/// The UDP port this machine's endpoint took, kept in the networks' folder
+/// so it takes it again after a restart and is where the others last saw it.
+const PORT: &str = "port";
 
 /// How this machine stands on link/2: its endpoint, mesh and connections,
 /// and what it learned of where members are.
@@ -1115,7 +1118,9 @@ pub async fn run(c: Weak<Common>, relays: Vec<String>, lan: crate::endpoint::Lan
     let Some(common) = c.upgrade() else { return };
     let Some(s) = common.shareds().into_iter().next() else { return };
     let Some(key) = s.key() else { return };
-    let settings = Settings { relays: relays_of(&relays), lan, bind: s.opts.bind, roots: added_roots(&s.opts.dir).unwrap_or_default() };
+    let port = s.opts.dir.join(PORT);
+    let again = std::fs::read_to_string(&port).ok().and_then(|t| t.trim().parse::<u16>().ok());
+    let settings = Settings { relays: relays_of(&relays), lan, bind: s.opts.bind, port: again, roots: added_roots(&s.opts.dir).unwrap_or_default() };
     // The members of its networks on the ALPNs it forwards for actors too.
     let forwards = s.opts.forwards.clone();
     let doors = forwards.as_ref().map_or_else(crate::admission::Doors::xenonet, |f| crate::admission::Doors::xenonet_forwarding(f.forwardable().alpns()));
@@ -1127,6 +1132,13 @@ pub async fn run(c: Weak<Common>, relays: Vec<String>, lan: crate::endpoint::Lan
             return;
         }
     };
+    if s.opts.bind.is_none() && dial.port() != again {
+        if let Some(p) = dial.port() {
+            if let Err(e) = std::fs::write(&port, p.to_string()) {
+                s.log("net.link2", &format!("the port this machine took wasn't kept: {e}"));
+            }
+        }
+    }
     let mesh = Arc::new(Mesh::new(dial.clone(), admission));
     let links = Links::new(mesh.clone(), Arc::new(NodeMachine(c.clone())));
     if let Some(f) = &forwards {

@@ -115,7 +115,7 @@ fn studio_kept(tag: &str) -> StudioKept {
 const OTHER: &str = "net_ffeeddccbbaa99887766554433221100";
 
 fn loopback() -> Settings {
-    Settings { relays: Relays::None, lan: LanLookup::Off, bind: Some("127.0.0.1:0".parse().unwrap()), roots: Vec::new() }
+    Settings { relays: Relays::None, lan: LanLookup::Off, bind: Some("127.0.0.1:0".parse().unwrap()), port: None, roots: Vec::new() }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
