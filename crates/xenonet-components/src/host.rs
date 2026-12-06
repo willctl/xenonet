@@ -72,6 +72,13 @@ pub trait Lifecycle: Service {
     /// Whether a process is there: an error coded ESRCH when it isn't.
     async fn alive(&self, pid: f64) -> Result<(), Failure>;
     async fn now(&self) -> f64;
+    /// Holds off the supervisor that starts the service at login while the
+    /// service is switched (supervisor::hold), so it doesn't start the old
+    /// version again; `start` then starts the service through it. Whether
+    /// there was one to hold.
+    async fn hold(&self) -> Result<bool, Failure> {
+        Ok(false)
+    }
 }
 
 /// What the console of an installed XenoNet waits on: the service, Desktop

@@ -694,6 +694,7 @@ async fn switch_service(host: &dyn Lifecycle, env: &Env, ctx: &Ctx, life: &Life,
     }
     write_journal(env, m, old, staged)?;
     let switched: Result<(), Failure> = async {
+        host.hold().await?;
         if truthy(Some(&state)) {
             stop_service(host, env, life).await?;
         }
@@ -953,6 +954,8 @@ mod from_earlier {
         state: Option<Value>,
         stops: usize,
         starts: Vec<Value>,
+        /// hold, stop and start, in the order they came.
+        order: Vec<&'static str>,
     }
 
     /// The service as the install sees it, and what starts it.
@@ -978,6 +981,7 @@ mod from_earlier {
                 return Ok(s.state.clone().unwrap_or(Value::Null));
             }
             s.stops += 1;
+            s.order.push("stop");
             s.state = None;
             Ok(json!({ "stopping": true }))
         }
@@ -990,6 +994,7 @@ mod from_earlier {
         async fn start(&self, runtime: &Value) -> Result<Value, Failure> {
             let mut s = self.svc.borrow_mut();
             s.starts.push(runtime.clone());
+            s.order.push("start");
             let version = current_component("service", &self.env, &self.m).unwrap().unwrap()["version"].clone();
             if version == self.failing.as_str() {
                 return Err(Failure::msg("XenoNet Service exited (1). See its service log."));
@@ -1005,6 +1010,10 @@ mod from_earlier {
         }
         async fn now(&self) -> f64 {
             0.0
+        }
+        async fn hold(&self) -> Result<bool, Failure> {
+            self.svc.borrow_mut().order.push("hold");
+            Ok(true)
         }
     }
 
@@ -1103,8 +1112,17 @@ mod from_earlier {
             let (file, item) = p.package("service", version);
             activate_one(&p, &svc, failing, &file, &item)
         };
+        {
+            let mut s = svc.borrow_mut();
+            s.order.clear();
+            s.state = Some(json!({ "version": "0.4.0", "terminals": [] }));
+        }
         update("0.5.0", "").unwrap();
         assert!(mark().starts_with("0.5.0-"));
+        // The supervisor is held off before the old service stops, so it
+        // can't start that one again mid-switch; the new one is started
+        // after (through it, by the host).
+        assert_eq!(svc.borrow().order, ["hold", "stop", "start"]);
         update("0.6.0", "0.6.0").unwrap_err();
         assert!(mark().starts_with("0.5.0-"), "the rollback's copy");
         // What a switch cut short left goes at the next.
