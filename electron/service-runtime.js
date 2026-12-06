@@ -81,6 +81,16 @@ export function updateComponent(component, { env = process.env, bundle = null } 
   return components(componentsBin({ env, bundle }), ["update", component], { env });
 }
 
+// After a service update on a Mac: macOS's firewall knows the service by
+// its build, so when it let the last one in, this asks macOS (its own
+// administrator prompt) to let the new one in too
+// (crates/xenonet-components/src/firewall.rs). It waits as long as the
+// prompt does; elsewhere it does nothing.
+export function refreshFirewall({ env = process.env, bundle = null, platform = process.platform, run = components } = {}) {
+  if (platform !== "darwin") return Promise.resolve({ firewall: "skipped" });
+  return run(componentsBin({ env, bundle }), ["firewall"], { env, timeout: 6 * 60e3 });
+}
+
 // What Desktop tells you when a Service or Tools from before 0.4.0 is
 // still in use (readyComponents): null when nothing is.
 export function earlierNotice({ earlier, waiting, problems }) {

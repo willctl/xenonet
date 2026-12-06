@@ -291,7 +291,8 @@ pub fn check_runtime(staged: &Value, platform: &str) -> Result<(), Failure> {
 /// file says which version it's a copy of, as the launcher's does.
 pub const ACTIVE: &str = "active";
 
-fn service_dir(env: &Env, m: &Machine) -> String {
+/// The service's folder, `<runtime>/components/service`.
+pub fn service_dir(env: &Env, m: &Machine) -> String {
     NATIVE.join(&[&crate::packages::components_dir(env, m), "service"])
 }
 
@@ -362,6 +363,10 @@ pub async fn activate_service(host: &dyn Lifecycle, env: &Env, m: &Machine) -> R
     crate::tray::copy_tree(std::path::Path::new(&from), std::path::Path::new(&next)).map_err(|e| FsError::of(e, "copy", &from))?;
     files::write_file(&NATIVE.join(&[&next, ".from"]), active_mark(&selected).as_bytes(), None)?;
     if files::exists(&active) {
+        // The firewall knows a Mac's service by its build (firewall.rs).
+        if m.platform == "darwin" {
+            crate::firewall::keep_previous(&dir, &mut crate::supervisor::Disk);
+        }
         rename_dir(host, &active, &prev).await?;
     }
     files::rename(&next, &active)?;

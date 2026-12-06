@@ -5872,7 +5872,6 @@ dependencies = [
  "adytum",
  "async-trait",
  "libc",
- "regex",
  "serde_json",
  "tokio",
  "xenonet-adapter",

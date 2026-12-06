@@ -14,6 +14,7 @@ pub mod command;
 pub mod config;
 pub mod console;
 pub mod console_policy;
+pub mod firewall;
 pub mod host;
 pub mod install;
 pub mod packages;

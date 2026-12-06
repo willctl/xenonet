@@ -132,6 +132,7 @@ pub fn run(args: &[String], flags: &Flags) -> Done {
             None => Value::Null,
         },
         Some("launcher") => cores::install_launcher()?.unwrap_or(Value::Null),
+        Some("firewall") => cores::refresh_firewall(),
         _ => return Err(Fail::error(HELP)),
     };
     print(stringify(&answer, 0));

@@ -29,6 +29,8 @@ pub struct Fake {
     pub drift: Option<Value>,
     /// Commands `which` doesn't find.
     pub missing: Vec<&'static str>,
+    /// Files' texts; with none, every file says "hi".
+    pub texts: Option<Vec<(String, String)>>,
 }
 
 impl Default for Fake {
@@ -39,6 +41,7 @@ impl Default for Fake {
             network: None,
             drift: None,
             missing: Vec::new(),
+            texts: None,
         }
     }
 }
@@ -60,8 +63,11 @@ impl DoctorHost for Fake {
     async fn run(&self, file: &str, args: &[&str], _ms: f64) -> Value {
         (self.run)(file, args)
     }
-    async fn read_text(&self, _path: &str) -> Option<String> {
-        Some("hi".into())
+    async fn read_text(&self, path: &str) -> Option<String> {
+        match &self.texts {
+            None => Some("hi".into()),
+            Some(t) => t.iter().find(|(p, _)| p == path).map(|(_, v)| v.clone()),
+        }
     }
     async fn readdir(&self, path: &str) -> Result<Vec<String>, Failure> {
         if path == "/x/dir" {

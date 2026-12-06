@@ -47,8 +47,8 @@ pub mod supervisor;
 mod tar;
 
 pub use components::{
-    activate_package, component_updates, current_component, ensure_service, install_bundle, install_launcher, installed_runtime, machine, recover_service_update, service_request,
-    stop_file, update_component,
+    activate_package, component_updates, current_component, ensure_service, install_bundle, install_launcher, installed_runtime, machine, recover_service_update, refresh_firewall,
+    service_request, stop_file, update_component,
 };
 pub use control::{control_driver, control_launch, control_quit, control_record, run_module, run_script, ConsoleControl};
 
