@@ -228,7 +228,7 @@ impl Rogue {
         let side = Arc::new(RogueSide { keys: x.keys.clone(), me: key.public().sign, claims, seen: seen.clone() });
         let port = free_port();
         let (links, dial) = rt.block_on(async {
-            let settings = xenonet_net::endpoint::Settings { relays: Relays::None, lan: LanLookup::Off, bind: Some(format!("127.0.0.1:{port}").parse().unwrap()), roots: vec![] };
+            let settings = xenonet_net::endpoint::Settings { relays: Relays::None, lan: LanLookup::Off, bind: Some(format!("127.0.0.1:{port}").parse().unwrap()), port: None, roots: vec![] };
             let admission = Arc::new(Admission::with(Doors { members: vec![xenolith_net::protocol().alpn], join: None }));
             let dial = Arc::new(IrohDial::bind(&key, &settings, admission.clone()).await.unwrap());
             let mesh = Arc::new(Mesh::new(dial.clone(), admission));
