@@ -178,6 +178,9 @@ pub fn refresh(dir: &str, platform: &str, files: &mut dyn Files, run: &mut dyn R
     }
     let script = allow_script(&exe);
     let r = run.run("/usr/bin/osascript", &prompt_args(&script, PROMPT));
+    if r.code.is_none() && r.err.is_empty() {
+        return Outcome::Declined("no answer within 5 minutes".into());
+    }
     if !r.ok() {
         return Outcome::Declined(r.said());
     }
