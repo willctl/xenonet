@@ -1170,6 +1170,9 @@ pub fn start(place: &Place, files: &dyn Files, run: &mut dyn Runner) -> Result<(
 /// Windows restarts its own child). It unloads the job (launchd), stops the
 /// unit (systemd), or ends the task and its `service run` (Task
 /// Scheduler); `start` brings it back. Whether there was one to hold.
+/// How many times, 100 ms apart, `hold` looks for launchd to let the job go.
+const HOLD_TRIES: u32 = 100;
+
 pub fn hold(place: &Place, files: &dyn Files, run: &mut dyn Runner) -> Result<bool, String> {
     let before = seen(place, files, run);
     match place.kind {
@@ -1180,6 +1183,20 @@ pub fn hold(place: &Place, files: &dyn Files, run: &mut dyn Runner) -> Result<bo
             let r = run.run(&place.supervisor, &["bootout", &place.target()]);
             if !r.ok() && r.code != Some(3) && r.code != Some(113) {
                 return Err(failed("launchctl bootout", &r));
+            }
+            // bootout answers while launchd still takes the job down, and
+            // a start then kickstarts the job on its way out, which starts
+            // nothing: it's held once launchd no longer has it.
+            let mut gone = false;
+            for _ in 0..HOLD_TRIES {
+                if !seen(place, files, run).loaded {
+                    gone = true;
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            if !gone {
+                return Err(format!("launchd still had {LABEL} 10 s after launchctl bootout."));
             }
         }
         Kind::Systemd => {
@@ -1278,6 +1295,9 @@ mod tests {
         display: bool,
         /// /end leaves `service run` running, as the real one does.
         orphans: bool,
+        /// How many prints after a bootout still find the job, as launchd
+        /// takes it down.
+        linger: u32,
     }
 
     impl Runner for Fake {
@@ -1290,6 +1310,12 @@ mod tests {
                 }
             }
             let ok = |out: &str| Ran { code: Some(0), out: out.into(), err: String::new() };
+            if matches!(args, ["print", _]) && self.linger > 0 && self.calls.iter().any(|c| c.contains("bootout")) {
+                self.linger -= 1;
+                if self.linger == 0 {
+                    self.loaded = false;
+                }
+            }
             match args {
                 ["print", _] if self.loaded => ok(&format!("gui/501/dev.xenonet.service = {{\n\tactive count = 1\n\tstate = {}\n\tpid = {}\n\tlast exit code = (never exited)\n\tendpoints = {{\n\t\tstate = active\n\t}}\n}}\n", if self.pid.is_some() { "running" } else { "waiting" }, self.pid.map_or(String::new(), |p| p.to_string()))),
                 ["print", _] => Ran { code: Some(113), out: String::new(), err: "Could not find service \"dev.xenonet.service\" in domain for user gui: 501".into() },
@@ -1299,7 +1325,7 @@ mod tests {
                 }
                 ["bootout", _] => {
                     let was = self.loaded;
-                    self.loaded = false;
+                    self.loaded = self.linger > 0;
                     if was {
                         ok("")
                     } else {
@@ -1790,8 +1816,16 @@ mod tests {
     fn hold_unloads_launchd_stops_systemd_and_ends_the_task_with_its_runner() {
         let (place, files, mut run) = (mac(), Mem::default(), Fake { loaded: true, pid: Some(42), ..Fake::default() });
         assert_eq!(hold(&place, &files, &mut run), Ok(true));
-        assert!(!run.loaded && run.calls.last().unwrap().ends_with("bootout gui/501/dev.xenonet.service"), "{:?}", run.calls);
+        assert!(!run.loaded && run.calls.iter().any(|c| c.ends_with("bootout gui/501/dev.xenonet.service")), "{:?}", run.calls);
         assert_eq!(hold(&place, &files, &mut run), Ok(false), "nothing loaded to hold");
+        // bootout answers before launchd lets the job go: hold waits for it.
+        let mut run = Fake { loaded: true, pid: Some(42), linger: 3, ..Fake::default() };
+        assert_eq!(hold(&place, &files, &mut run), Ok(true));
+        assert!(!run.loaded && run.calls.iter().filter(|c| c.contains(" print ")).count() == 4, "{:?}", run.calls);
+        let mut plist = Mem::default();
+        plist.write(&place.file, "<plist/>").unwrap();
+        assert_eq!(start(&place, &plist, &mut run), Ok(()));
+        assert!(run.calls.iter().any(|c| c.contains(" bootstrap ")), "a start after the hold loads it again: {:?}", run.calls);
 
         let (place, mut run) = (linux(), Fake { loaded: true, pid: Some(42), ..Fake::default() });
         assert_eq!(hold(&place, &files, &mut run), Ok(true));
