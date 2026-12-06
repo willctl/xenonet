@@ -2523,9 +2523,9 @@ async fn an_intent_for_any_machine_goes_to_one_taker_by_its_arbiter_alone() {
     assert_eq!((intent(&c, &row.id).await["workedOn"].clone(), fake_runs(&c).len()), (json!("laptop"), runs), "never given again");
 
     // Two takers, one assign: laptop and desk both confirmed, desk the
-    // arbiter. Each takes it, and desk gives it to the first take it
-    // holds (its own, or laptop's when that came first over link/2); every
-    // machine agrees, and one run in all.
+    // arbiter. Each takes it while it is not given out, and desk gives it
+    // to the first take it holds (its own, or laptop's when that came first
+    // over link/2); every machine agrees, and one run in all.
     confirm(&b, &project);
     confirm(&c, &project);
     let (b_runs, c_runs) = (fake_runs(&b).len(), fake_runs(&c).len());
@@ -2542,9 +2542,11 @@ async fn an_intent_for_any_machine_goes_to_one_taker_by_its_arbiter_alone() {
     for h in [&a, &b] {
         until(&format!("{} sees it given to {given}", h.name), 20, || async { intent(h, &id).await["workedOn"] == given }).await;
     }
-    until("laptop and desk both took it, at desk, the first given it", 10, || async {
+    // desk holds first the take it gave it to. laptop sends the intent before it takes it, so
+    // when desk's assign comes back first laptop never takes it, and desk holds its own alone.
+    until("desk holds first the take it gave it to", 10, || async {
         let t = intent(&c, &id).await["takes"].clone();
-        t.as_array().is_some_and(|l| l.len() == 2 && l[0] == given)
+        t.as_array().is_some_and(|l| (1..=2).contains(&l.len()) && l[0] == given)
     })
     .await;
     let (worker, had) = if given == "desk" { (&c, c_runs) } else { (&b, b_runs) };
@@ -3139,8 +3141,14 @@ async fn a_message_goes_through_a_network_shown_both_projects_and_never_the_firs
     // Atlas's, to ledger's: both networks are shown the sender's project, and
     // the first, N1, takes it.
     t.desk.agent(DESK_ATLAS, "send", json!({ "to": contractor.agt(VM_LEDGER), "text": "From atlas, to ledger." })).await;
+    // Reading an inbox takes what it holds, so what each read finds is kept: the three can come
+    // in different reads.
+    let (a, l) = (std::sync::Mutex::new(Vec::new()), std::sync::Mutex::new(Vec::new()));
     until("contractor-vm hears all three", 20, || async {
-        let (a, l) = (heard(&contractor, VM_ATLAS).await, heard(&contractor, VM_LEDGER).await);
+        let (new_a, new_l) = (heard(&contractor, VM_ATLAS).await, heard(&contractor, VM_LEDGER).await);
+        a.lock().unwrap().extend(new_a);
+        l.lock().unwrap().extend(new_l);
+        let (a, l) = (a.lock().unwrap(), l.lock().unwrap());
         l.iter().any(|m| m == "From ledger, to ledger.") && a.iter().any(|m| m == "From ledger, to atlas.") && l.iter().any(|m| m == "From atlas, to ledger.")
     })
     .await;
