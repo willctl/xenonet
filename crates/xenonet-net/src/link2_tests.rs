@@ -117,6 +117,8 @@ struct Party {
     live: Mutex<Vec<(String, Value)>>,
     /// The networks each hello it took spoke of.
     hellos: Mutex<Vec<String>>,
+    /// The chain records it took: their network and body.
+    chains: Mutex<Vec<(String, Value)>>,
     duplicates: AtomicU64,
     /// What a connection that ended handed back (`unsent`): the peer, the
     /// envelopes, and whether the peer was connected still when it did.
@@ -182,6 +184,7 @@ impl Party {
             ended: Mutex::new(Vec::new()),
             live: Mutex::new(Vec::new()),
             hellos: Mutex::new(Vec::new()),
+            chains: Mutex::new(Vec::new()),
             duplicates: AtomicU64::new(0),
             unsent: Mutex::new(Vec::new()),
             wants: AtomicU64::new(0),
@@ -377,13 +380,22 @@ impl Party {
 
     /// This machine's chain now has `n` out of `network`.
     fn remove(&self, network: &'static str, n: u8) {
+        self.remove_with(network, n, |_| {});
+    }
+
+    /// `remove`, with `first` done on this machine's host just before, in the same step: what it
+    /// queues is queued before the network leaves the connection, and not yet written.
+    fn remove_with(&self, network: &'static str, n: u8, first: impl FnOnce(&Arc<Links>) + Send + 'static) {
         let members: Vec<PeerId> = {
             let mut views = self.views.locked();
             let v = views.get_mut(network).unwrap();
             v.members.remove(host_of(n));
             v.members.values().map(|m| PeerId(m.keys.sign)).collect()
         };
-        self.on_own(move |l| l.mesh().set_members(network, members));
+        self.on_own(move |l| {
+            first(l);
+            l.mesh().set_members(network, members);
+        });
     }
 
     /// Runs `f` on this machine's own simulated host.
@@ -654,6 +666,7 @@ impl Machine for Party {
 
     fn other_in(&self, peer: PeerId, record: Control) {
         match record {
+            Control::Chain { network, body } => self.chains.locked().push((network, body)),
             Control::DontHave { network, author, .. } => self.lacks(&network, &author, peer),
             Control::Held { network, body } => {
                 let Some(view) = self.views.locked().get(&network).cloned() else { return };
@@ -1118,6 +1131,38 @@ fn a_member_removed_from_n1_while_in_n2_gets_nothing_of_n1_and_n2_flows() {
     s.run().unwrap();
     assert_eq!(b.kept_from(A, N1).len(), 1, "nothing of N1 after the removal");
     assert!(a.kept_from(B, N1).is_empty(), "nothing of N1 from b taken at a");
+}
+
+/// The chain entry that removes a machine goes to it even when taking the
+/// removal takes the network off their connection before the entry is
+/// written, or the removed machine never learns; another record of that
+/// network queued with it doesn't go. Out of one network of two, then out
+/// of the last.
+#[test]
+fn the_removal_queued_for_the_removed_machine_goes_though_its_network_left_the_connection() {
+    let mut s = sim(15);
+    let a = Party::new(A, &[(N1, &[A, B]), (N2, &[A, B])]);
+    let b = Party::new(B, &[(N1, &[A, B]), (N2, &[A, B])]);
+    serve(&mut s, &b);
+    let (a2, b2) = (a.clone(), b.clone());
+    s.client("a", async move {
+        a2.start().await?;
+        settled(&a2, &b2).await?;
+        let record = |network: &str, what: &str| Control::Chain { network: network.into(), body: json!({ "what": what }) };
+        for network in [N1, N2] {
+            let (removal, other) = (record(network, "removal"), record(network, "other"));
+            a2.remove_with(network, B, move |l| {
+                l.send(peer(B), Out::Removal(removal)).unwrap();
+                l.send(peer(B), Out::Control(other)).unwrap();
+            });
+            until("the removal at b", || b2.chains.locked().iter().any(|(n, v)| n == network && v["what"] == "removal")).await?;
+            // The other was queued after it, on the same stream: had it gone, it would be there now.
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            assert!(!b2.chains.locked().iter().any(|(n, v)| n == network && v["what"] == "other"), "nothing else of {network}");
+        }
+        Ok(())
+    });
+    s.run().unwrap();
 }
 
 #[test]
