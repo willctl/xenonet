@@ -369,12 +369,17 @@ fn read_header(bytes: &[u8]) -> R<Class> {
 pub enum Out {
     Control(Control),
     Envelope(Envelope),
+    /// The chain entry that removes the peer, sent it while it was still a
+    /// member there. Taking the removal then takes the network off the
+    /// link, so this one record is written even when the link no longer
+    /// carries its network: without it the removed machine never learns.
+    Removal(Control),
 }
 
 impl Out {
     pub fn network(&self) -> Option<&str> {
         match self {
-            Out::Control(c) => c.network(),
+            Out::Control(c) | Out::Removal(c) => c.network(),
             Out::Envelope(e) => Some(&e.network),
         }
     }
@@ -961,12 +966,12 @@ async fn write_loop(link: Arc<Link>, mut control: Writer, rx: Arc<tokio::sync::M
     let mut rx = rx.lock().await;
     while let Some(out) = rx.recv().await {
         // The last check before the wire: the peer may have left a network
-        // since this was queued.
-        if out.network().is_some_and(|n| !link.carries(n)) {
+        // since this was queued. Its own removal still goes.
+        if !matches!(out, Out::Removal(_)) && out.network().is_some_and(|n| !link.carries(n)) {
             continue;
         }
         match out {
-            Out::Control(c) => write_record(&mut control, &c.encode()).await?,
+            Out::Control(c) | Out::Removal(c) => write_record(&mut control, &c.encode()).await?,
             Out::Envelope(e) => {
                 written.locked().start(&e);
                 let i = slot(e.class);

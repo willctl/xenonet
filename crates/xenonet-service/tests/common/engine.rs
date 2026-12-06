@@ -182,7 +182,8 @@ impl State for Map {
 /// read its sign-in from a descriptor it does, and keeps only the token's
 /// length and its cksum, as `fdtoken-N` (`fake_fd_token` reads it). The
 /// temp folder Claude Code is told to use is kept as `tmpdir-N`, with its
-/// mode as `ls -l` shows it while the run runs.
+/// mode as `ls -l` shows it while the run runs. `args-N` is written last, so
+/// a run that shows in `fake_runs` has kept everything else.
 pub fn fake_cli(dir: &Path) -> String {
     let bin = dir.join("bin").join("fake-cli");
     std::fs::create_dir_all(bin.parent().unwrap()).unwrap();
@@ -198,8 +199,9 @@ for a in "$@"; do
   prev="$a"
 done
 [ -n "$file" ] && prompt=$(cat "$file")
-n=$(ls "$here" | grep -c '^args-')
-printf '%s\n' "$@" > "$here/args-$n"
+# Runs started together each take their own number: mkdir claims one or fails.
+n=0
+while ! mkdir "$here/run-$n" 2>/dev/null; do n=$((n+1)); done
 printf '%s' "$prompt" > "$here/prompt-$n"
 printf '%s' "$MCP_TOOL_TIMEOUT" > "$here/timeout-$n"
 printf '%s\n%s' "$CLAUDE_CODE_TMPDIR" "$([ -n "$CLAUDE_CODE_TMPDIR" ] && ls -ld "$CLAUDE_CODE_TMPDIR" | cut -c1-10)" > "$here/tmpdir-$n"
@@ -209,6 +211,8 @@ if [ -n "$CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR" ]; then
   printf '%s %s\n' "${#tok}" "$(printf '%s' "$tok" | cksum | cut -d' ' -f1)" > "$here/fdtoken-$n"
 fi
 env | sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' | grep -v -x -e PWD -e OLDPWD -e SHLVL -e _ | sort > "$here/env-$n"
+# The arguments go last, by a rename: a run is seen once all it keeps is there.
+printf '%s\n' "$@" > "$here/run-$n/args" && mv "$here/run-$n/args" "$here/args-$n"
 case "$*" in *--fork-session*) case "$*" in *--session-id*) ;; *) echo '{"type":"system","subtype":"init","session_id":"0190d3e0-0000-7000-8000-0000000f0f01"}' ;; esac ;; esac
 case "$prompt" in *codex-names*) echo '{"type":"thread.started","thread_id":"0190d3e0-0000-7000-8000-0000000d0d01"}' ;; esac
 case "$prompt" in *signed-out*) echo "Not logged in · Please run /login"; exit 1 ;; esac
@@ -257,6 +261,7 @@ pub fn fake_runs(h: &Host) -> Vec<(Vec<String>, String)> {
 /// None until the run has written them.
 pub fn fake_files(dir: &Path, n: usize) -> Option<(Option<String>, Vec<String>)> {
     let bin = dir.join("bin");
+    std::fs::metadata(bin.join(format!("args-{}", n - 1))).ok()?;
     let env = std::fs::read_to_string(bin.join(format!("env-{}", n - 1))).ok()?;
     let settings = std::fs::read_to_string(bin.join(format!("settings-{}", n - 1))).ok();
     Some((settings, env.lines().map(str::to_string).collect()))
@@ -823,5 +828,7 @@ pub async fn end_runs(h: &Host) {
         }
     }
     until("the runs are over", 10, || async { runner.list().iter().all(|r| r.end.is_some()) }).await;
-    tokio::time::sleep(Duration::from_millis(400)).await;
+    // A run's folder stays held until the check after it is done, and a start there is refused
+    // until then.
+    until("the checks after them are done", 10, || async { !xenonet_service::compose::runtime::instructions::holds(&h.dir) }).await;
 }
