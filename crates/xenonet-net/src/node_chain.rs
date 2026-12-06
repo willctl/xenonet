@@ -74,8 +74,8 @@ impl Shared {
     pub(super) fn chain_to_removed(&self, e: &Entry) {
         let Some(t) = self.link2() else { return };
         let Some(peer) = self.roster().view_ref().and_then(|v| v.member(&e.host.id).map(|m| peer_id(&m.keys))) else { return };
-        if let Some(out) = self.chain_record(std::slice::from_ref(e), &[]) {
-            let _ = t.links.send(peer, out);
+        if let Some(Out::Control(c)) = self.chain_record(std::slice::from_ref(e), &[]) {
+            let _ = t.links.send(peer, Out::Removal(c));
         }
     }
 
