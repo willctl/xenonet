@@ -588,6 +588,14 @@ pub fn forget_pending(folder: &Path) {
     pending().retain(|(p, _)| !overlaps(p, folder));
 }
 
+/// Whether a check is still pending in `folder` or a folder inside it: a test waits for this before
+/// it starts the next run there, which would be refused until then.
+#[doc(hidden)]
+pub fn holds(folder: &Path) -> bool {
+    let folder = std::fs::canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf());
+    pending().iter().any(|(p, _)| p.starts_with(&folder))
+}
+
 /// The turn's run is over: its check is about to run, so a turn that follows may wait for it.
 fn checking(snap: &Snapshot) {
     for (p, state) in pending().iter_mut() {
@@ -629,9 +637,8 @@ pub fn before(guarded: bool, folders: &[&str], home: &str) -> Result<Option<Snap
     if roots.is_empty() {
         return Ok(None);
     }
-    // Held before the snapshot is taken, so two turns can't both pass. Unit tests wait a second,
-    // which a busy CI runner still meets when the check ends 40 ms later on another thread.
-    let end = std::time::Instant::now() + std::time::Duration::from_millis(if cfg!(test) { 1000 } else { 3000 });
+    // Held before the snapshot is taken, so two turns can't both pass.
+    let end = std::time::Instant::now() + std::time::Duration::from_millis(3000);
     loop {
         let mut p = pending();
         let mut holders = p.iter().filter(|(held, _)| roots.iter().any(|r| overlaps(held, r))).peekable();
