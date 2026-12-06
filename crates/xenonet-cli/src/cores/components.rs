@@ -19,7 +19,7 @@ use std::time::Duration;
 use xenonet_components::host::{self, Connected, Got, Spawn};
 use xenonet_components::install::{self, Ctx, Life};
 use xenonet_components::runtime::{self, Env, Machine};
-use xenonet_components::{protocol, updates};
+use xenonet_components::{protocol, supervisor, updates};
 use xenonet_os::error::Failure;
 use xenonet_service::rpc::{Handler, Rpc, MAX_LINE};
 
@@ -186,7 +186,7 @@ impl host::Starter for Ensure {
         // supervisor, never beside the copy the supervisor keeps.
         let port = spawn.env.get("XENONET_PORT").map(xenonet_text::text::display).filter(|p| !p.is_empty()).unwrap_or_else(|| "47840".into());
         if let Some(place) = super::supervisor::registered_for(&port) {
-            xenonet_components::supervisor::start(&place, &xenonet_components::supervisor::Disk, &mut xenonet_components::supervisor::System).map_err(Failure::msg)?;
+            supervisor::start(&place, &supervisor::Disk, &mut supervisor::System).map_err(Failure::msg)?;
             return Ok(());
         }
         *self.child.borrow_mut() = Some(spawn_detached(spawn)?);
@@ -254,11 +254,14 @@ impl Drop for Clients {
 struct Updater {
     env: Env,
     clients: Clients,
+    /// The supervisor held off while the service is switched, which starts
+    /// it again.
+    held: RefCell<Option<supervisor::Place>>,
 }
 
 impl Updater {
     fn new(env: Env) -> Self {
-        Updater { env, clients: Clients::default() }
+        Updater { env, clients: Clients::default(), held: RefCell::default() }
     }
 }
 
@@ -281,7 +284,22 @@ impl host::Service for Updater {
 #[async_trait(?Send)]
 impl host::Lifecycle for Updater {
     async fn start(&self, runtime: &Value) -> Result<Value, Failure> {
+        // A service that starts at login is started by its supervisor, so
+        // it's the one the supervisor keeps, not a copy beside it.
+        let held = self.held.borrow().clone();
+        if let Some(place) = held {
+            super::supervisor::start(&Value::Object(self.env.clone()), &place).map_err(|f| Failure::msg(f.message))?;
+            return Ok(json!("started"));
+        }
         ensure(runtime).await
+    }
+    async fn hold(&self) -> Result<bool, Failure> {
+        let Some(place) = super::supervisor::registered_for(&runtime::port_of(&self.env)) else { return Ok(false) };
+        let held = supervisor::hold(&place, &supervisor::Disk, &mut supervisor::System).map_err(Failure::msg)?;
+        if held {
+            *self.held.borrow_mut() = Some(place);
+        }
+        Ok(held)
     }
     async fn check(&self, staged: &Value) -> Result<(), Failure> {
         install::check_runtime(staged, sys::platform())

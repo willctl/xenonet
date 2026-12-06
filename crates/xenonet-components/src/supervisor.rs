@@ -1047,7 +1047,7 @@ pub fn install(place: &Place, job: &Job, files: &mut dyn Files, run: &mut dyn Ru
             // for, so the new one starts now: a task runs one copy at a
             // time.
             if before.pid.is_some() {
-                run.run(&place.supervisor, &["/end", "/tn", TASK]);
+                end_task(place, files, run);
                 for _ in 0..40 {
                     if seen(place, files, run).pid.is_none() {
                         break;
@@ -1095,7 +1095,7 @@ pub fn uninstall(place: &Place, files: &mut dyn Files, run: &mut dyn Runner) -> 
         Kind::TaskScheduler => {
             if task_exists(&before) {
                 present = true;
-                run.run(&place.supervisor, &["/end", "/tn", TASK]);
+                end_task(place, files, run);
                 let r = run.run(&place.supervisor, &["/delete", "/tn", TASK, "/f"]);
                 if !r.ok() {
                     return Err(failed("schtasks /delete", &r));
@@ -1164,6 +1164,63 @@ pub fn start(place: &Place, files: &dyn Files, run: &mut dyn Runner) -> Result<(
     }
 }
 
+/// Holds the supervisor off while an update switches the service, so it
+/// doesn't start the old version again when the update stops it (launchd
+/// and systemd restart a service that ends badly; `service run` on
+/// Windows restarts its own child). It unloads the job (launchd), stops the
+/// unit (systemd), or ends the task and its `service run` (Task
+/// Scheduler); `start` brings it back. Whether there was one to hold.
+pub fn hold(place: &Place, files: &dyn Files, run: &mut dyn Runner) -> Result<bool, String> {
+    let before = seen(place, files, run);
+    match place.kind {
+        Kind::Launchd => {
+            if !before.loaded {
+                return Ok(false);
+            }
+            let r = run.run(&place.supervisor, &["bootout", &place.target()]);
+            if !r.ok() && r.code != Some(3) && r.code != Some(113) {
+                return Err(failed("launchctl bootout", &r));
+            }
+        }
+        Kind::Systemd => {
+            if !before.loaded || before.state.as_deref() != Some("active") {
+                return Ok(false);
+            }
+            let r = run.run(&place.supervisor, &["--user", "stop", UNIT]);
+            if !r.ok() {
+                return Err(failed("systemctl --user stop", &r));
+            }
+        }
+        Kind::TaskScheduler => {
+            if before.pid.is_none() {
+                return Ok(false);
+            }
+            end_task(place, files, run);
+        }
+    }
+    Ok(true)
+}
+
+// Ends the task, and the `service run` it started: /end ends the task's
+// own process (conhost), which leaves `service run` behind to start the
+// service again, beside the next copy the task runs. The service itself
+// is left to stop as it's asked.
+fn end_task(place: &Place, files: &dyn Files, run: &mut dyn Runner) {
+    run.run(&place.supervisor, &["/end", "/tn", TASK]);
+    // Only a runner the pids file names that's still a xenonet process: a
+    // pid from an old file may be another program's by now.
+    let (runner, _, _) = read_pids(files.read(&place.pids()));
+    let tasklist = place.system_program("tasklist.exe");
+    if let Some(pid) = runner.filter(|p| xenonet_listed(&run.run(&tasklist, &["/fi", &format!("PID eq {p}"), "/fo", "csv", "/nh"]), *p)) {
+        run.run(&place.system_program("taskkill.exe"), &["/pid", &pid.to_string(), "/f"]);
+    }
+}
+
+// Whether tasklist lists this process as xenonet.exe.
+fn xenonet_listed(ran: &Ran, pid: u32) -> bool {
+    listed(ran, pid) && ran.out.lines().any(|l| l.to_ascii_lowercase().starts_with("\"xenonet.exe\""))
+}
+
 /// `service run`'s restarts on Windows, as systemd's unit has them: again
 /// after a failure, unless BURST starts came within BURST_S seconds.
 #[derive(Debug, Default)]
@@ -1219,6 +1276,8 @@ mod tests {
         alive: Vec<u32>,
         disabled: bool,
         display: bool,
+        /// /end leaves `service run` running, as the real one does.
+        orphans: bool,
     }
 
     impl Runner for Fake {
@@ -1275,7 +1334,13 @@ mod tests {
                     ok("SUCCESS")
                 }
                 ["/end", ..] => {
-                    self.alive.clear();
+                    if !self.orphans {
+                        self.alive.clear();
+                    }
+                    ok("SUCCESS")
+                }
+                ["/pid", pid, "/f"] => {
+                    self.alive.retain(|a| a.to_string() != *pid);
                     ok("SUCCESS")
                 }
                 ["/fi", pid, ..] => {
@@ -1703,10 +1768,11 @@ mod tests {
 
         run.calls.clear();
         assert_eq!(uninstall(&place, &mut files, &mut run).unwrap()["status"], json!("removed"));
+        let tasks: Vec<&String> = run.calls.iter().filter(|c| c.contains("schtasks")).collect();
         assert!(
-            run.calls.ends_with(&[
-                "C:\\Windows\\System32\\schtasks.exe /end /tn XenoNet Service".to_string(),
-                "C:\\Windows\\System32\\schtasks.exe /delete /tn XenoNet Service /f".to_string()
+            tasks.ends_with(&[
+                &"C:\\Windows\\System32\\schtasks.exe /end /tn XenoNet Service".to_string(),
+                &"C:\\Windows\\System32\\schtasks.exe /delete /tn XenoNet Service /f".to_string()
             ]),
             "{:?}",
             run.calls
@@ -1716,6 +1782,38 @@ mod tests {
         assert_eq!(uninstall(&place, &mut files, &mut run).unwrap()["status"], json!("absent"));
         assert_eq!(run.calls, vec![query], "only asked");
         assert!(start(&place, &files, &mut run).is_err(), "nothing to start");
+    }
+
+    // An update holds the supervisor off, so it doesn't start the old
+    // service again while the update switches it; start brings it back.
+    #[test]
+    fn hold_unloads_launchd_stops_systemd_and_ends_the_task_with_its_runner() {
+        let (place, files, mut run) = (mac(), Mem::default(), Fake { loaded: true, pid: Some(42), ..Fake::default() });
+        assert_eq!(hold(&place, &files, &mut run), Ok(true));
+        assert!(!run.loaded && run.calls.last().unwrap().ends_with("bootout gui/501/dev.xenonet.service"), "{:?}", run.calls);
+        assert_eq!(hold(&place, &files, &mut run), Ok(false), "nothing loaded to hold");
+
+        let (place, mut run) = (linux(), Fake { loaded: true, pid: Some(42), ..Fake::default() });
+        assert_eq!(hold(&place, &files, &mut run), Ok(true));
+        assert_eq!(run.calls.last().unwrap(), "systemctl --user stop xenonet.service");
+        let mut idle = Fake::default();
+        assert_eq!(hold(&place, &files, &mut idle), Ok(false));
+
+        // /end leaves service run behind, which would start the old service
+        // again: it's ended too, and only it, by the pid its file names.
+        let (place, mut files) = (windows(), Mem::default());
+        let mut run = Fake { loaded: true, alive: vec![300, 301], orphans: true, ..Fake::default() };
+        files.write(&place.pids(), &pids_text(300, Some(301), None)).unwrap();
+        assert_eq!(hold(&place, &files, &mut run), Ok(true));
+        assert!(run.calls.contains(&"C:\\Windows\\System32\\schtasks.exe /end /tn XenoNet Service".to_string()), "{:?}", run.calls);
+        assert_eq!(run.calls.last().unwrap(), "C:\\Windows\\System32\\taskkill.exe /pid 300 /f");
+        assert_eq!(run.alive, vec![301], "the service is left to stop as it's asked");
+        // With its runner gone, the task holds nothing, and nothing is
+        // ended by a pid another program may have now.
+        let mut run = Fake { loaded: true, alive: vec![301], orphans: true, ..Fake::default() };
+        files.write(&place.pids(), &pids_text(300, Some(301), None)).unwrap();
+        assert_eq!(hold(&place, &files, &mut run), Ok(false));
+        assert!(!run.calls.iter().any(|c| c.contains("taskkill")), "{:?}", run.calls);
     }
 
     #[test]
