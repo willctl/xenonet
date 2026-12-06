@@ -283,7 +283,7 @@ fn spawn_endpoint(
                 let s = &cfg.settings;
                 let relays = if s.relays.is_empty() { Relays::None } else { Relays::Listed(s.relays.iter().map(|u| Relay { url: u.clone(), auth_token: None }).collect()) };
                 let bind = s.bind.as_deref().and_then(|b| b.parse().ok()).unwrap_or_else(|| std::net::SocketAddr::from(([0, 0, 0, 0], xenolith_core::sync::DEFAULT_PORT)));
-                let settings = xenonet_net::endpoint::Settings { relays, lan: if s.mdns { LanLookup::On } else { LanLookup::Off }, bind: Some(bind), roots: vec![] };
+                let settings = xenonet_net::endpoint::Settings { relays, lan: if s.mdns { LanLookup::On } else { LanLookup::Off }, bind: Some(bind), port: None, roots: vec![] };
                 // join/1 is answered only while an invite is open (the door's tickets).
                 let admission = Arc::new(Admission::with(Doors { members: vec![protocol().alpn], join: Some(join::TARGET.alpn) }));
                 let dial = match IrohDial::bind(&key, &settings, admission.clone()).await {

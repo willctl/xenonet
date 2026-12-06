@@ -123,7 +123,7 @@ impl Raw {
         let seed: [u8; 32] = xenonet_id::codec::random().unwrap();
         let key = xenonet_net::keys::HostKey::from_secrets(&seed, [7; 32]).unwrap();
         let (mesh, dial) = rt.block_on(async {
-            let settings = xenonet_net::endpoint::Settings { relays: Relays::None, lan: LanLookup::Off, bind: Some("127.0.0.1:0".parse().unwrap()), roots: vec![] };
+            let settings = xenonet_net::endpoint::Settings { relays: Relays::None, lan: LanLookup::Off, bind: Some("127.0.0.1:0".parse().unwrap()), port: None, roots: vec![] };
             let admission = Arc::new(Admission::with(Doors { members: vec![], join: Some(TARGET.alpn) }));
             let dial = Arc::new(IrohDial::bind(&key, &settings, admission.clone()).await.unwrap());
             (Arc::new(Mesh::new(dial.clone(), admission)), dial)
