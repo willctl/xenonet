@@ -13,7 +13,11 @@
 use crate::supervisor::{Files, Ran, Runner};
 use regex::Regex;
 use std::sync::OnceLock;
-use xenonet_os::nodepath::NATIVE;
+use xenonet_os::nodepath::Style;
+
+// A Mac's paths, whatever machine reads them (the doctor's tests run on
+// Windows too).
+const MAC: Style = Style::Posix;
 
 /// macOS's application firewall's command.
 pub const SOCKETFILTERFW: &str = "/usr/libexec/ApplicationFirewall/socketfilterfw";
@@ -71,15 +75,15 @@ pub fn listed(text: &str) -> Option<Vec<(String, bool)>> {
 /// The service's folder (`<runtime>/components/service`) of the program
 /// at `<it>/active/bin/xenonet`.
 pub fn service_dir_of(exe: &str) -> String {
-    NATIVE.dirname(&NATIVE.dirname(&NATIVE.dirname(exe)))
+    MAC.dirname(&MAC.dirname(&MAC.dirname(exe)))
 }
 
 fn mark_of(files: &dyn Files, dir: &str) -> Option<String> {
-    files.read(&NATIVE.join(&[dir, crate::install::ACTIVE, ".from"])).map(|t| t.trim().to_string()).filter(|t| !t.is_empty())
+    files.read(&MAC.join(&[dir, crate::install::ACTIVE, ".from"])).map(|t| t.trim().to_string()).filter(|t| !t.is_empty())
 }
 
 fn record_of(files: &dyn Files, dir: &str) -> Option<String> {
-    files.read(&NATIVE.join(&[dir, RECORD])).map(|t| t.trim().to_string())
+    files.read(&MAC.join(&[dir, RECORD])).map(|t| t.trim().to_string())
 }
 
 /// Before a switch replaces `active` in `dir`: with no record yet, the
@@ -89,7 +93,7 @@ pub fn keep_previous(dir: &str, files: &mut dyn Files) {
         return;
     }
     if let Some(mark) = mark_of(files, dir) {
-        let _ = files.write(&NATIVE.join(&[dir, RECORD]), &format!("{mark}\n"));
+        let _ = files.write(&MAC.join(&[dir, RECORD]), &format!("{mark}\n"));
     }
 }
 
@@ -108,7 +112,7 @@ pub fn stale_of(record: Option<&str>, mark: Option<&str>) -> Option<bool> {
 /// The files `stale_of` reads, for the service in `dir`: the record and
 /// active/.from.
 pub fn files_of(dir: &str) -> (String, String) {
-    (NATIVE.join(&[dir, RECORD]), NATIVE.join(&[dir, crate::install::ACTIVE, ".from"]))
+    (MAC.join(&[dir, RECORD]), MAC.join(&[dir, crate::install::ACTIVE, ".from"]))
 }
 
 /// What `refresh` came to.
@@ -158,12 +162,12 @@ pub fn refresh(dir: &str, platform: &str, files: &mut dyn Files, run: &mut dyn R
     if said(run, &["--getglobalstate"]).as_deref().and_then(global_state) != Some(1.0) {
         return Outcome::Skipped;
     }
-    let exe = NATIVE.join(&[dir, crate::install::ACTIVE, "bin", "xenonet"]);
+    let exe = MAC.join(&[dir, crate::install::ACTIVE, "bin", "xenonet"]);
     let apps = said(run, &["--listapps"]).as_deref().and_then(listed).unwrap_or_default();
     if !apps.iter().any(|(p, allow)| *p == exe && *allow) {
         return Outcome::Skipped;
     }
-    let record = NATIVE.join(&[dir, RECORD]);
+    let record = MAC.join(&[dir, RECORD]);
     match record_of(files, dir) {
         Some(r) if r != mark => {}
         Some(_) => return Outcome::Current,
