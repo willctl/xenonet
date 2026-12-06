@@ -16,7 +16,7 @@ struct Machine {
 }
 
 fn loopback() -> Settings {
-    Settings { relays: Relays::None, lan: LanLookup::Off, bind: Some("127.0.0.1:0".parse().unwrap()), roots: Vec::new() }
+    Settings { relays: Relays::None, lan: LanLookup::Off, bind: Some("127.0.0.1:0".parse().unwrap()), port: None, roots: Vec::new() }
 }
 
 async fn machine_with(early_cut: bool) -> Machine {
@@ -327,4 +327,22 @@ fn addresses_outlive_their_time_to_live_nowhere() {
     assert_eq!(a.get(&peer).unwrap().ip_addrs().count(), 1);
     a.forget(&peer);
     assert!(a.get(&peer).is_none());
+}
+
+// After a restart the endpoint takes the port it had, where the others
+// last saw it, and any other while something else holds it.
+#[tokio::test]
+async fn a_restarted_endpoint_takes_its_port_again_when_it_is_free() {
+    let bind = |port: Option<u16>| async move {
+        let settings = Settings { port, ..loopback() };
+        IrohDial::bind_with(&HostKey::generate().unwrap(), &settings, Arc::new(Admission::new()), Knobs::default()).await.unwrap()
+    };
+    let first = bind(None).await;
+    let port = first.port().expect("a port");
+    first.router.shutdown().await.unwrap();
+    drop(first);
+    let again = bind(Some(port)).await;
+    assert_eq!(again.port(), Some(port));
+    let other = bind(Some(port)).await;
+    assert!(other.port().is_some_and(|p| p != port), "{:?}", other.port());
 }

@@ -191,6 +191,7 @@ impl Node {
             relays: relays_of(relays),
             lan: if lan { LanLookup::On } else { LanLookup::Off },
             bind: self.shared.opts.bind,
+            port: None,
             roots: added_roots(&self.shared.opts.dir).unwrap_or_default(),
         };
         let admission = Arc::new(Admission::new());
@@ -261,6 +262,7 @@ impl Node {
             relays: relays_of(inv.relay.as_slice()),
             lan: if lan { LanLookup::On } else { LanLookup::Off },
             bind: n.opts.bind,
+            port: None,
             roots: added_roots(&n.opts.dir).unwrap_or_default(),
         };
         let admission = Arc::new(Admission::new());
