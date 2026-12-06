@@ -13,7 +13,6 @@ publish.workspace = true
 [dependencies]
 xenonet-components.workspace = true
 async-trait.workspace = true
-regex.workspace = true
 serde_json.workspace = true
 xenonet-adapter.workspace = true
 xenonet-os.workspace = true

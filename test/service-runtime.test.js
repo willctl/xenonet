@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { rustBinary, missingBinary, serviceCommand, readyComponents, installedRuntime, earlierNotice } from "../electron/service-runtime.js";
+import { rustBinary, missingBinary, serviceCommand, readyComponents, installedRuntime, earlierNotice, refreshFirewall } from "../electron/service-runtime.js";
 import { componentsBin, components } from "../electron/lib/components/run.js";
 import { posixOnly, pack, bundle } from "./harness/components.js";
 import { currentComponent } from "./harness/component-fixture.js";
@@ -134,4 +134,13 @@ test("what Desktop says while a Service or Tools from before 0.4.0 still runs", 
   assert.match(earlierNotice({ earlier: ["service"], waiting: true, problems: [] }).title, /Close your terminals/);
   const failed = earlierNotice({ earlier: ["service", "tools"], waiting: false, problems: ["The download failed"] });
   assert.match(failed.body, /^The download failed\. The Service and Tools you had keep running/);
+});
+
+test("only a Mac asks its firewall about a new service build, and waits for the prompt", async () => {
+  const calls = [];
+  const run = async (bin, args, opts) => (calls.push([args, opts.timeout]), { firewall: "allowed" });
+  assert.deepEqual(await refreshFirewall({ platform: "win32", run }), { firewall: "skipped" });
+  assert.deepEqual(calls, []);
+  assert.deepEqual(await refreshFirewall({ platform: "darwin", run }), { firewall: "allowed" });
+  assert.deepEqual(calls, [[["firewall"], 6 * 60e3]]);
 });

@@ -19,6 +19,8 @@ Mac's tray), for XenoNet Desktop. Each prints JSON.
   xenonet components current <component>
                                 the installed one, and whether it has the binary
   xenonet components launcher   write the launcher hooks and MCP entries run
+  xenonet components firewall   on a Mac, ask macOS to let a new Service build
+                                through its firewall, when it let the last one in
 
 A <bundle> is a folder with components.json and the packages it lists.
 --test (ready) installs no xenonet command on PATH and fetches nothing.

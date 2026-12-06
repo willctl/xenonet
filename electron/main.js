@@ -19,7 +19,7 @@ import { launchedAtLogin } from "./login.js";
 import { createBackground } from "./background.js";
 import { loadShellEnv } from "./shellenv.js";
 import { prefs } from "./prefs.js";
-import { serviceCommand, missingBinary, readyComponents, earlierNotice, installedRuntime, componentUpdates, updateComponent } from "./service-runtime.js";
+import { serviceCommand, missingBinary, readyComponents, earlierNotice, installedRuntime, componentUpdates, updateComponent, refreshFirewall } from "./service-runtime.js";
 import { installMenu, offerMove, askAboutLogin, uninstall } from "./mac.js";
 import { themeMenuOf } from "./theme-menu.js";
 import { instanceFrom } from "./lib/instances.js";
@@ -287,6 +287,17 @@ function tellEarlier(ready) {
   note.show();
 }
 
+// On a Mac, once the service runs: asks macOS to let a new build of it
+// through the firewall when it let the last one in (refreshFirewall). It
+// doesn't hold anything up, and a prompt declined is asked again at the
+// next start.
+function firewallAfterUpdate() {
+  refreshFirewall({ env: serviceEnv ?? process.env, bundle: bundleDir() }).then((r) => {
+    if (r?.firewall === "allowed") desktopLog.info("desktop.firewall", "macOS's firewall lets the new XenoNet Service in");
+    if (r?.firewall === "declined") desktopLog.warn("desktop.firewall", `macOS's firewall still knows the earlier XenoNet Service: ${r.message}`, { fix: "Quit and reopen XenoNet to be asked again." });
+  }, (err) => desktopLog.warn("desktop.firewall", `XenoNet couldn't check macOS's firewall: ${err.message}`));
+}
+
 // The components a packaged Desktop carries (the Mac's disk image,
 // Windows' XenoNet Setup), with the binary that installs them, or null for
 // a Desktop-only update, which has none.
@@ -333,6 +344,7 @@ async function startServer() {
     return control.handle(body);
   } });
   windowKey = serviceClient.info.windowKey;
+  if (app.isPackaged && !packagedTest) firewallAfterUpdate();
   // A --prod run stands in for an installed XenoNet, whose service outlives it.
   if (dev && how === "started") ownService = serviceClient.info.pid;
   serviceClient.on("notification", notify);
@@ -636,7 +648,9 @@ function wireIpc() {
     if (action === "components") return app.isPackaged && !packagedTest ? componentUpdates({ env: serviceEnv ?? process.env, bundle: bundleDir() }) : [];
     if (action === "component-update") {
       if (!app.isPackaged || packagedTest || !["service", "tools"].includes(value)) return null;
-      return updateComponent(value, { env: serviceEnv ?? process.env, bundle: bundleDir() });
+      const done = await updateComponent(value, { env: serviceEnv ?? process.env, bundle: bundleDir() });
+      if (value === "service") firewallAfterUpdate();
+      return done;
     }
     return updates?.act(action, value);
   });

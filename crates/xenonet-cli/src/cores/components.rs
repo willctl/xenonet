@@ -19,7 +19,7 @@ use std::time::Duration;
 use xenonet_components::host::{self, Connected, Got, Spawn};
 use xenonet_components::install::{self, Ctx, Life};
 use xenonet_components::runtime::{self, Env, Machine};
-use xenonet_components::{protocol, supervisor, updates};
+use xenonet_components::{firewall, protocol, supervisor, updates};
 use xenonet_os::error::Failure;
 use xenonet_service::rpc::{Handler, Rpc, MAX_LINE};
 
@@ -437,4 +437,19 @@ pub fn update_component(item: &Value) -> Result<Value, Fail> {
     }
     let file = download(item)?;
     activate_package(&file, item)
+}
+
+/// What macOS's firewall needs after the service was switched
+/// (xenonet_components::firewall): `{ firewall: "skipped" | "current" |
+/// "allowed" | "declined", message? }`. "allowed" and "declined" follow
+/// the system's administrator prompt.
+pub fn refresh_firewall() -> Value {
+    let (env, m) = (super::env_map(), machine());
+    let dir = install::service_dir(&env, &m);
+    match firewall::refresh(&dir, &m.platform, &mut supervisor::Disk, &mut firewall::Mac) {
+        firewall::Outcome::Skipped => json!({ "firewall": "skipped" }),
+        firewall::Outcome::Current => json!({ "firewall": "current" }),
+        firewall::Outcome::Allowed => json!({ "firewall": "allowed" }),
+        firewall::Outcome::Declined(why) => json!({ "firewall": "declined", "message": why }),
+    }
 }

@@ -89,6 +89,20 @@ pub fn run(args: &[String], flags: &Flags) -> Done {
         let out = if flags.on("check") { item.clone() } else { cores::update_component(item)? };
         print(stringify(&out, 0));
     }
+    // A Mac's firewall knows the service by its build, so a new one asks
+    // macOS to let it in, as the earlier one was (xenonet_components::firewall).
+    let switched = items.iter().any(|i| str(i, "component") == Some("service") && i.get("available").and_then(Value::as_bool) == Some(true));
+    if switched && !flags.on("check") {
+        let fw = cores::refresh_firewall();
+        match str(&fw, "firewall") {
+            Some("allowed") => eprintln!("{}", c::dim("macOS's firewall lets the new XenoNet Service in.")),
+            Some("declined") => eprintln!(
+                "macOS's firewall still knows the earlier XenoNet Service, so your other machines can't reach this one. Quit and reopen XenoNet to be asked again ({}).",
+                str(&fw, "message").unwrap_or("no answer")
+            ),
+            _ => {}
+        }
+    }
     Ok(0)
 }
 

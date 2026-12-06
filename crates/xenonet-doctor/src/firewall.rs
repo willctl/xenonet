@@ -4,7 +4,8 @@
 //! Windows let a program accept them by its path. On a Mac it asks socketfilterfw
 //! whether the firewall is on, blocks everything, or lets the service's
 //! program in; `--getappblocked` says "permitted" of any path, even one
-//! that isn't there, so the list of programs decides. On Windows,
+//! that isn't there, so the list of programs decides, and an allow from
+//! before the last update (xenonet_components::firewall) doesn't count. On Windows,
 //! PowerShell says which of Windows Defender Firewall's profiles are on,
 //! which this computer's networks use, and the inbound rules for the
 //! service's program (`windows_verdict`); XenoNet only reads them. It reads
@@ -13,9 +14,7 @@
 //! which only the service's machine answers, and `ctx.realpath()`.
 
 use crate::checks::{info, ok, skip, unreadable, warn, Ctx};
-use regex::Regex;
 use serde_json::Value;
-use std::sync::OnceLock;
 use xenonet_os::error::Failure;
 use xenonet_text::text::display;
 use xenonet_text::text::truthy;
@@ -23,55 +22,11 @@ use xenonet_text::text::truthy;
 /// The checks, in order: id, group and title.
 pub const CHECKS: [(&str, &str, &str); 1] = [("network.firewall", "Network", "Other machines can reach this one")];
 
-/// macOS's application firewall's command.
-pub const SOCKETFILTERFW: &str = "/usr/libexec/ApplicationFirewall/socketfilterfw";
-
-fn re(cell: &'static OnceLock<Regex>, pattern: &str) -> &'static Regex {
-    cell.get_or_init(|| Regex::new(pattern).expect("a fixed pattern"))
-}
-
-/// What `--getglobalstate` says: its State, 0 off, 1 on, 2 on and blocking
-/// every incoming connection. None when it doesn't say.
-pub fn global_state(text: &str) -> Option<f64> {
-    static R: OnceLock<Regex> = OnceLock::new();
-    re(&R, r"State\s*=\s*([0-9]+)").captures(text).and_then(|c| c[1].parse().ok())
-}
+pub use xenonet_components::firewall::{global_state, listed, SOCKETFILTERFW};
 
 /// Whether `--getblockall` says every incoming connection is blocked.
 pub fn blocks_all(text: &str) -> bool {
     text.to_ascii_lowercase().contains("enabled")
-}
-
-/// The programs `--listapps` lists, each with whether it may accept
-/// incoming connections: after `Total number of apps = N`, each is
-/// `N : <path>`, and `(Allow incoming connections)` or `(Block incoming
-/// connections)` after it. None when it isn't that.
-pub fn listed(text: &str) -> Option<Vec<(String, bool)>> {
-    static TOTAL: OnceLock<Regex> = OnceLock::new();
-    static ENTRY: OnceLock<Regex> = OnceLock::new();
-    static SAYS: OnceLock<Regex> = OnceLock::new();
-    if !re(&TOTAL, r"Total number of apps\s*=\s*[0-9]+").is_match(text) {
-        return None;
-    }
-    let says = re(&SAYS, r"\(\s*(Allow|Block) incoming connections\s*\)");
-    let mut out = Vec::new();
-    let mut name: Option<String> = None;
-    for line in text.lines() {
-        let rest = re(&ENTRY, r"^\s*[0-9]+\s*:\s(.*)$").captures(line).map(|c| c[1].to_string());
-        let (line, entry) = match rest {
-            Some(rest) => (rest, true),
-            None => (line.to_string(), false),
-        };
-        let verdict = says.captures(&line).map(|c| (c.get(0).map_or(0, |m| m.start()), &c[1] == "Allow"));
-        if entry {
-            name = Some(line[..verdict.map_or(line.len(), |(at, _)| at)].trim_end().to_string());
-        }
-        if let (Some(n), Some((_, allow))) = (&name, verdict) {
-            out.push((n.clone(), allow));
-            name = None;
-        }
-    }
-    Some(out)
 }
 
 /// A path for Terminal: under the home folder as "$HOME/…", which keeps
@@ -305,6 +260,20 @@ pub(crate) async fn run(c: &Ctx<'_>, id: &str) -> Result<Value, Failure> {
         None => now,
     };
     let (shown, after) = (c.tilde(&exe), next.as_deref().map(|n| c.tilde(n)));
+    // The firewall knows the service by its build too, which an update
+    // changes at the same path (xenonet_components::firewall).
+    if now == Some(true) && exe.ends_with("/active/bin/xenonet") {
+        let (record, mark) = xenonet_components::firewall::files_of(&xenonet_components::firewall::service_dir_of(&exe));
+        if xenonet_components::firewall::stale_of(c.host.read_text(&record).await.as_deref(), c.host.read_text(&mark).await.as_deref()) == Some(true) {
+            return Ok(warn(
+                format!("the firewall lets {shown} in by name, but it still knows the build from before the last update, so other machines can't reach this gateway"),
+                Some(&{
+                    let q = shell_path(&exe, &home);
+                    format!("Quit and reopen XenoNet: it asks macOS to let the new build in. Or in Terminal: sudo {SOCKETFILTERFW} --remove {q}, then sudo {SOCKETFILTERFW} --add {q}, then sudo {SOCKETFILTERFW} --unblockapp {q}.")
+                }),
+            ));
+        }
+    }
     if now == Some(true) && later == Some(true) {
         let also = after.map_or(String::new(), |a| format!(", and {a}, which the service runs from after a restart"));
         return Ok(ok(format!("the firewall is on and lets {shown} in{also}")));
@@ -340,6 +309,10 @@ mod tests {
     // The check's verdict on a Mac, with `network` as the host's network
     // answers and `apps` as --listapps lists them.
     fn verdict(network: Value, apps: &str) -> Value {
+        verdict_with(network, apps, None)
+    }
+
+    fn verdict_with(network: Value, apps: &str, texts: Option<Vec<(String, String)>>) -> Value {
         let facts = Facts { data: json!({ "platform": "darwin", "home": "/Users/ada", "self": { "port": 47840, "exe": EXE } }) };
         let apps = apps.to_string();
         let run = Box::new(move |_: &str, args: &[&str]| match args[0] {
@@ -347,7 +320,7 @@ mod tests {
             "--getblockall" => json!({ "code": 0, "stdout": "Firewall has block all state set to disabled.\n" }),
             _ => json!({ "code": 0, "stdout": apps }),
         });
-        let host = Fake { run, network: Some(network), ..Fake::default() };
+        let host = Fake { run, network: Some(network), texts, ..Fake::default() };
         ready(checks::run(&host, "network.firewall".into(), facts)).unwrap_or_else(|f| panic!("{}", f.message()))
     }
 
@@ -361,6 +334,20 @@ mod tests {
         let q = "\"$HOME/Library/Application Support/XenoNet/runtime/components/service/active/bin/xenonet\"";
         assert!(unlisted["fix"].as_str().unwrap().contains(&format!("sudo {SOCKETFILTERFW} --add {q} then sudo {SOCKETFILTERFW} --unblockapp {q}.")), "{unlisted}");
         assert_eq!(verdict(json!({ "inNetwork": false }), "")["status"], json!("skip"));
+    }
+
+    #[test]
+    fn an_allow_from_before_the_last_update_is_no_allow() {
+        let dir = EXE.trim_end_matches("/active/bin/xenonet");
+        let apps = format!("Total number of apps = 1 \n1 : {EXE} \n             (Allow incoming connections)\n");
+        let texts = |record: &str| Some(vec![(format!("{dir}/firewall"), format!("{record}\n")), (format!("{dir}/active/.from"), "0.8.4-bbb".into())]);
+        let stale = verdict_with(json!({ "inNetwork": true }), &apps, texts("0.8.3-aaa"));
+        assert_eq!(stale["status"], json!("warn"), "{stale}");
+        assert!(stale["fix"].as_str().unwrap().starts_with("Quit and reopen XenoNet"), "{stale}");
+        assert!(stale["fix"].as_str().unwrap().contains("--remove"), "{stale}");
+        assert_eq!(verdict_with(json!({ "inNetwork": true }), &apps, texts("0.8.4-bbb"))["status"], json!("ok"));
+        // No record yet: the listing decides, as before.
+        assert_eq!(verdict_with(json!({ "inNetwork": true }), &apps, Some(vec![]))["status"], json!("ok"));
     }
 
     #[test]
