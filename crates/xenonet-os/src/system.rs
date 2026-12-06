@@ -433,10 +433,18 @@ impl Gpu {
         let mut cmd = tokio::process::Command::new(file);
         crate::process::Background::no_window(cmd.as_std_mut());
         cmd.args(args).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).kill_on_drop(true);
+        // Not the service's own folder: on Windows a folder a process runs
+        // in can't be renamed, and the service runs in `active`, which a
+        // service update replaces.
+        cmd.current_dir(std::env::temp_dir());
         let Ok(mut child) = cmd.spawn() else {
             st.locked().proc.spawn_failed(now_ms());
             return;
         };
+        #[cfg(windows)]
+        if let Some(h) = child.raw_handle() {
+            crate::process::end_with_this_process(h);
+        }
         let (stop_tx, mut stop_rx) = tokio::sync::oneshot::channel();
         st.locked().child = Some(stop_tx);
         let st = st.clone();

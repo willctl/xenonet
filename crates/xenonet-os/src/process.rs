@@ -427,6 +427,21 @@ impl Drop for Job {
     }
 }
 
+/// Ties a child to this process on Windows, where a child outlives its
+/// parent: it ends when this process does, however it ends, through a job
+/// this process holds open until it exits. Readers the service keeps
+/// running (system.rs) would otherwise pile up, one more each restart.
+/// True when it was tied.
+#[cfg(windows)]
+#[expect(unsafe_code, reason = "AssignProcessToJobObject, which std doesn't wrap")]
+pub fn end_with_this_process(child: std::os::windows::io::RawHandle) -> bool {
+    static JOB: std::sync::OnceLock<Option<Job>> = std::sync::OnceLock::new();
+    let Some(job) = JOB.get_or_init(Job::new) else { return false };
+    // SAFETY: the job's handle is open for as long as this process runs,
+    // and the child's is its owner's, open while the child is held.
+    unsafe { windows_sys::Win32::System::JobObjects::AssignProcessToJobObject(job.handle(), child.cast()) != 0 }
+}
+
 /// Whether `pid` is a running process. On unix that's kill(pid, 0), which
 /// sends nothing; on Windows, a process it can open that hasn't exited, as
 /// libuv's uv_kill(pid, 0) checks. A process that's there but another
