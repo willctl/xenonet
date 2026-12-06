@@ -339,7 +339,9 @@ mod tests {
     fn a_relative_folder_or_one_with_a_dot_dot_is_refused_before_it_is_resolved() {
         let real = dir("dotdot-real");
         std::fs::create_dir_all(real.join("state").join("XenoNet Dev")).unwrap();
-        let sneaky = std::env::temp_dir().join("xenonet-nx").join("..").join("..").join(real.strip_prefix("/").unwrap()).join("state").join("XenoNet Dev");
+        // Its own components, without `/` or a drive, so this also builds on Windows.
+        let inside: PathBuf = real.components().filter(|c| matches!(c, std::path::Component::Normal(_))).collect();
+        let sneaky = std::env::temp_dir().join("xenonet-nx").join("..").join("..").join(inside).join("state").join("XenoNet Dev");
         let defaults = [real.join("state")];
         assert!(check(&start(&sneaky, &defaults)).unwrap_err().contains("absolute path"));
         assert!(check(&start(Path::new("run-folder"), &[])).unwrap_err().contains("absolute path"));
