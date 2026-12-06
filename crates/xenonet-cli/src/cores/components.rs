@@ -286,10 +286,22 @@ impl host::Lifecycle for Updater {
     async fn start(&self, runtime: &Value) -> Result<Value, Failure> {
         // A service that starts at login is started by its supervisor, so
         // it's the one the supervisor keeps, not a copy beside it.
+        // This runs inside the update's own runtime, so it waits here,
+        // not through the command's blocking start.
         let held = self.held.borrow().clone();
         if let Some(place) = held {
-            super::supervisor::start(&Value::Object(self.env.clone()), &place).map_err(|f| Failure::msg(f.message))?;
-            return Ok(json!("started"));
+            supervisor::start(&place, &supervisor::Disk, &mut supervisor::System).map_err(Failure::msg)?;
+            let until = super::native::now() + START_MS;
+            loop {
+                match connect_service(&self.env, "tools").await {
+                    Ok(c) => {
+                        c.close();
+                        return Ok(json!("started"));
+                    }
+                    Err(_) if super::native::now() < until => pause(200.0).await,
+                    Err(_) => return Err(Failure::msg("XenoNet Service did not start. See its service log.")),
+                }
+            }
         }
         ensure(runtime).await
     }
