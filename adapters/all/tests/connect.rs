@@ -2,7 +2,7 @@
 //! connect, each through the format its adapter brings.
 
 use serde_json::json;
-use xenonet_adapter::connect::{Connect, FakeMachine, Instance, Options};
+use xenonet_adapter::connect::{join, Connect, FakeMachine, Instance, Options};
 
 fn options(port: f64) -> Options {
     Options {
@@ -43,7 +43,8 @@ fn one_apps_broken_settings_dont_stop_the_others() {
     let all = c.ids();
     c.apply(&mut m, &all).unwrap();
     m.files.insert("/h/.claude/settings.json".into(), "{ not json".into());
-    let why = "~/.claude/settings.json isn't valid JSON (line 1, column 3), so XenoNet leaves it alone";
+    let file = join(&join("~", ".claude"), "settings.json"); // with \ on Windows
+    let why = format!("{file} isn't valid JSON (line 1, column 3), so XenoNet leaves it alone");
     // The preview says so of that app, and still shows the others.
     let preview = c.preview(&mut m);
     assert_eq!((&preview["apps"][0]["changes"], &preview["apps"][0]["broken"]), (&json!([]), &json!([why])));

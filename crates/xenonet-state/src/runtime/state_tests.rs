@@ -732,7 +732,9 @@ async fn one_session_id_in_two_named_folders_is_refused_a_turn_as_the_listers_fi
 #[tokio::test(flavor = "multi_thread")]
 async fn the_folders_named_are_told_as_saved_before_the_service_starts_again() {
     let (home, home_s, cfg) = two_folders_world("named", &[".claude-work", ".claude-play"], "0190d3e0-0000-7000-8000-00000000cccc");
-    let at = |f: &str| std::path::Path::new(&home_s).join(f).to_string_lossy().into_owned();
+    // As they're saved: without the \\?\ that canonicalize puts in front on Windows.
+    let plain = home_s.strip_prefix(r"\\?\").unwrap_or(&home_s);
+    let at = |f: &str| std::path::Path::new(plain).join(f).to_string_lossy().into_owned();
     let (work, play) = (at(".claude-work"), at(".claude-play"));
     let store = crate::runtime::saved::in_memory();
     store.set_app_roots(&std::collections::BTreeMap::from([("claude".to_string(), vec![work.clone(), play.clone()])])).expect("saved");
