@@ -5962,6 +5962,7 @@ version = "0.2.0"
 dependencies = [
  "async-trait",
  "regex",
+ "rusqlite",
  "serde_json",
  "xenonet-actors",
  "xenonet-adapter",

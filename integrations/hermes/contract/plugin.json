@@ -1,0 +1,104 @@
+{
+  "hooks": {
+    "on_session_start": [
+      "model",
+      "platform",
+      "session_id"
+    ],
+    "on_session_end": [
+      "completed",
+      "failed",
+      "interrupted",
+      "model",
+      "platform",
+      "session_id",
+      "task_id",
+      "turn_exit_reason",
+      "turn_id"
+    ],
+    "on_session_finalize": "registered",
+    "pre_llm_call": [
+      "conversation_history",
+      "is_first_turn",
+      "model",
+      "parent_session_id",
+      "platform",
+      "sender_id",
+      "session_id",
+      "task_id",
+      "turn_id",
+      "user_message"
+    ],
+    "post_llm_call": [
+      "assistant_response",
+      "conversation_history",
+      "model",
+      "platform",
+      "review_signals",
+      "session_id",
+      "side_question_token",
+      "task_id",
+      "turn_id",
+      "user_message"
+    ],
+    "post_gateway_admission": "registered",
+    "pre_tool_call": "registered",
+    "post_tool_call": [
+      "args",
+      "duration_ms",
+      "error_message",
+      "error_type",
+      "middleware_trace",
+      "result",
+      "status",
+      "tool_name"
+    ],
+    "subagent_start": "registered",
+    "subagent_stop": [
+      "child_role",
+      "child_session_id",
+      "child_status",
+      "child_summary",
+      "duration_ms",
+      "parent_session_id",
+      "parent_turn_id",
+      "tool_call_history"
+    ]
+  },
+  "context": {
+    "inject_message": [
+      "content",
+      "role",
+      "session_key",
+      "origin"
+    ],
+    "register_hook": [
+      "hook_name",
+      "callback",
+      "hold_stream"
+    ],
+    "register_tool": [
+      "name",
+      "toolset",
+      "schema",
+      "handler",
+      "check_fn",
+      "requires_env",
+      "is_async",
+      "description",
+      "emoji",
+      "override",
+      "default_platforms"
+    ],
+    "session_cwd": []
+  },
+  "session_key_helper": true,
+  "injection_setting": true,
+  "tool_statuses": [
+    "blocked",
+    "cancelled",
+    "error",
+    "ok",
+    "timeout"
+  ]
+}

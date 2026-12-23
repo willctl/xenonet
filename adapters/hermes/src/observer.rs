@@ -65,7 +65,8 @@ fn host_purpose(p: &Value) -> bool {
 
 // What Hermes's tools are, as XenoNet counts them.
 fn tool_kind(t: &str) -> Option<&'static str> {
-    matches!(t, "terminal" | "process_manage" | "execute_code").then_some("ran")
+    // `process` is what process_manage was called in 0.21.0 and before.
+    matches!(t, "terminal" | "process_manage" | "process" | "execute_code").then_some("ran")
 }
 
 // Messaging sources of Hermes's sessions, as the platforms an event names.
@@ -74,7 +75,7 @@ fn platform(source: &str) -> Option<&'static str> {
         "telegram" => "telegram",
         "discord" => "discord",
         "slack" => "slack",
-        "whatsapp" => "whatsapp",
+        "whatsapp" | "whatsapp_cloud" => "whatsapp",
         "signal" => "signal",
         "matrix" => "matrix",
         "mattermost" => "mattermost",
@@ -96,7 +97,7 @@ pub fn tool_words(tool: &str) -> Option<&'static str> {
         "read_file" | "search_files" => "Reading files",
         t if t.starts_with("browser_") || t.starts_with("web_") => "Browsing the web",
         "delegate_task" => "Working with a subagent",
-        "cronjob_manage" => "Scheduling a job",
+        "cronjob_manage" | "cronjob" => "Scheduling a job",
         "computer_use" => "Using the computer",
         _ => return None,
     })
@@ -113,7 +114,9 @@ pub fn doing_of(d: &str) -> Option<&'static str> {
     if let Some(t) = tool {
         return tool_words(&t);
     }
-    if re!(r"(?i)^(waiting for (stream|provider|non-streaming)|receiving stream|local model loading|stream retry|stale stream)").is_match(d) {
+    if re!(r"(?i)^(waiting for (stream|provider|non-streaming)|receiving stream|local model loading|model reading the prompt|starting api call|stream retry|stale stream)")
+        .is_match(d)
+    {
         return Some("Thinking");
     }
     if re!(r"(?i)^(context )?compress|compaction").is_match(d) {
@@ -123,9 +126,10 @@ pub fn doing_of(d: &str) -> Option<&'static str> {
 }
 
 /// How a session ended, as an event's kind: failed when its reason says
-/// so, nothing for one that went on in another (compaction), else finished.
+/// so, nothing for one that went on in another (compaction, or a resume in a
+/// new process), else finished.
 pub fn ending_of(r: &str) -> Option<&'static str> {
-    if re!(r"(?i)compress|compact").is_match(r) {
+    if re!(r"(?i)compress|compact|superseded").is_match(r) {
         return None;
     }
     if re!(r"(?i)error|fail|crash|unreachable|overflow|timed?_?out|out_of_credits|filter").is_match(r) {
@@ -271,7 +275,7 @@ struct State {
     table: Option<Census>,
 }
 
-/// Where Hermes keeps its files: HERMES_HOME when given, else ~/.hermes.
+/// Where Hermes keeps its files (`plugin::root`), and the home folder.
 struct Roots {
     root: String,
     home: String,
@@ -325,10 +329,8 @@ impl Hermes {
     fn roots(&self, h: &dyn ObserverHost) -> &Roots {
         self.roots.get_or_init(|| {
             let home = h.home().to_string();
-            let root = match std::env::var("HERMES_HOME").ok().filter(|r| !r.is_empty()) {
-                Some(r) => xenonet_os::paths::resolve(&r),
-                None => xenonet_os::paths::join(&home, ".hermes"),
-            };
+            let given = std::env::var("HERMES_HOME").ok().filter(|r| !r.is_empty()).map(|r| xenonet_os::paths::resolve(&r));
+            let root = crate::plugin::root(&home, given.as_deref()).display().to_string();
             Roots { root, home }
         })
     }
@@ -422,7 +424,7 @@ impl Hermes {
         let s = self.s();
         let Some(pid) = pid.and_then(Value::as_f64).filter(|p| *p != 0.0) else { return false };
         let Some(row) = s.table.as_ref().and_then(|t| t.get(pid)) else { return false };
-        start.filter(|s| !s.is_null()).is_none_or(|s| same_start(s, row.start, 2000.0))
+        start.filter(|s| !s.is_null()).is_none_or(|s| same_start(s, row.start, 2000.0, hf::boot_ms()))
     }
 
     // Where a session works, as a place on the map: its repo's root, else
@@ -717,7 +719,8 @@ impl Hermes {
                 continue;
             }
             let kind = match j["status"].as_str() {
-                Some("ok") => Some("finished"),
+                // Queued: the run went well, and its report is on its way.
+                Some("ok" | "delivery_queued") => Some("finished"),
                 Some("error" | "delivery_failed" | "blocked_config") => Some("failed"),
                 _ => None,
             };
@@ -988,7 +991,7 @@ impl Observer for Hermes {
             .into_iter()
             .filter(|e| {
                 let Some(row) = n(e.get("pid")).and_then(|p| census.get(p)) else { return false };
-                e.get("createTime").is_none_or(Value::is_null) || same_start(&e["createTime"], row.start, 2000.0)
+                e.get("createTime").is_none_or(Value::is_null) || same_start(&e["createTime"], row.start, 2000.0, None)
             })
             .collect();
         // The process check's self-test: every live host the ledger lists

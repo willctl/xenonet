@@ -56,7 +56,7 @@
   },
   "additionalProperties": {},
   "x-xenonet": {
-    "vendorVersions": "<1.0.0",
+    "vendorVersions": "<2.0.0",
     "lenient": true
   }
 }

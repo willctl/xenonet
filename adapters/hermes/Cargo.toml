@@ -24,5 +24,9 @@ xenonet-text.workspace = true
 # Hermes's versions as the drift report cleans them.
 xenonet-schema.workspace = true
 
+[dev-dependencies]
+# A session database with the columns Hermes makes (tests/contract.rs).
+rusqlite.workspace = true
+
 [lints]
 workspace = true
