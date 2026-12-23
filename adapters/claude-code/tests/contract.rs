@@ -120,6 +120,7 @@ fn a_copy_of_a_session_counts_only_what_it_asked_for() {
     assert_eq!(lines("fork.jsonl").iter().filter(|l| l["type"] == "assistant").count(), 10, "nine of them its original's");
     let snap = snapshot(&mut t, at);
     assert_eq!((&snap["tokens"]["processed"], &snap["context"]["used"]), (&json!(26), &json!(26)));
+    assert_eq!(contract("transcript.json")["copied"], json!(true), "a copied reply still names the session that asked for it");
 }
 
 #[test]
@@ -140,6 +141,7 @@ fn a_background_task_that_ends_puts_the_session_to_work() {
     let i = t.find(SESSION).unwrap();
     assert_eq!(working, [("sdk".into(), "thinking"), ("task_notification".into(), "thinking"), ("task_notification".into(), "thinking")]);
     assert_eq!(t.at_mut(i).snapshot(1.0)["turnStartedAt"], Value::Null, "the last of them is over");
+    assert!(strings(&contract("transcript.json")["fields"]["user"]).contains("turnOrigin"));
 }
 
 #[test]

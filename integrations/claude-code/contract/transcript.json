@@ -10,6 +10,8 @@
       "message.stop_reason",
       "message.usage.cache_creation",
       "message.usage.input_tokens",
+      "requestSessionId",
+      "sessionId",
       "timestamp",
       "uuid",
       "version"
@@ -19,11 +21,14 @@
       "isMeta",
       "isSidechain",
       "message.content",
+      "sessionId",
       "timestamp",
+      "turnOrigin",
       "uuid",
       "version"
     ]
   },
+  "copied": true,
   "apiError": {
     "model": "<synthetic>",
     "stop_reason": "stop_sequence"
