@@ -353,7 +353,9 @@ header. Entries are 64 KiB at most.
   and loses what announces it, so the next tick looks for that and sends
   it: an intent taken or given out here with no entry in this machine's
   feed (`intents::tick`), and a handoff taken or lapsed whose networks
-  weren't all told (`settle_left`).
+  weren't all told (`settle_left`). A send that fails is looked for in the
+  same way: the handoff keeps the networks still to be told, without those
+  this machine is no longer in.
 
 ## Holders
 
