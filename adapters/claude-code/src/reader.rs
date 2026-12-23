@@ -16,6 +16,7 @@ pub mod session;
 pub mod transcript;
 
 use serde_json::{Map, Value};
+use std::io::Read;
 use xenonet_adapter::reader::{Call, Classified, Emit, LineFormat, Run, Tail, Tailed, ToolCall, TypeError, VendorCheck, Where};
 use xenonet_sources::line_events::{self, broken_at, usage_of, End, Field, Kind, LineEvent, LineFile};
 use xenonet_sources::lines::{claude_kind_of, opt_prop, prop, ClaudeLine};
@@ -29,6 +30,8 @@ pub const SOURCE: &str = "anthropic/claude-code/transcript-line";
 // Claude plan usage is asked of Anthropic every 5 minutes; a reading this
 // old says nothing about the windows now.
 const LIMITS_FRESH_MS: f64 = 45.0 * 60e3;
+// The most read of a subagent's meta.json, which is a few hundred bytes.
+const META_MOST: u64 = 64 << 10;
 
 /// The reader: Claude's plan limits as last settled, the samples both
 /// sources gave, and why there's no reading when there's none.
@@ -61,22 +64,34 @@ impl Reader {
     }
 }
 
-/// A Claude Code subagent's transcript
-/// (/\/([0-9a-f-]{36})\/subagents\/agent-([^/]+)\.jsonl$/i): its session
-/// and its agent.
+/// A Claude Code subagent's transcript: its session and its agent. It's
+/// `agent-<id>.jsonl` in the session's `subagents` folder, or in a folder
+/// below it, where a workflow's agents are (`subagents/workflows/<run>/`).
 fn subagent_file(norm: &str) -> Option<(String, String)> {
     let rest = norm.strip_suffix(".jsonl")?;
     let slash = rest.rfind('/')?;
     let name = &rest[slash + 1..];
     let agent = name.strip_prefix("agent-").filter(|a| !a.is_empty())?;
-    let dir = rest[..slash].strip_suffix("/subagents")?;
-    let at = dir.rfind('/')?;
-    let session = &dir[at + 1..];
-    (session.len() == 36 && session.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')).then(|| (session.to_string(), agent.to_string()))
+    let session = rest[..=slash].rmatch_indices("/subagents/").find_map(|(at, _)| {
+        let session = &rest[rest[..at].rfind('/')? + 1..at];
+        (session.len() == 36 && session.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')).then_some(session)
+    })?;
+    Some((session.to_string(), agent.to_string()))
+}
+
+/// What a subagent is for, in a few words: the description its session
+/// gave it, which Claude Code writes in `agent-<id>.meta.json` beside its
+/// transcript, before the transcript's first line. None without that file.
+pub fn description_of(file: &str) -> Option<String> {
+    let f = std::fs::File::open(format!("{}.meta.json", file.strip_suffix(".jsonl")?)).ok()?;
+    let mut text = String::new();
+    f.take(META_MOST).read_to_string(&mut text).ok()?;
+    let meta = xenonet_text::json::parse(&text).ok()?;
+    meta.get("description").and_then(Value::as_str).filter(|d| !trim(d).is_empty()).map(str::to_string)
 }
 
 /// What a transcript is, by its path (with / for \): a session's own
-/// (`<session>.jsonl`) or a subagent's (`<session>/subagents/agent-<id>.jsonl`).
+/// (`<session>.jsonl`) or a subagent's (`<session>/subagents/**/agent-<id>.jsonl`).
 pub fn classify(norm: &str) -> Option<Classified> {
     if let Some((session, agent)) = subagent_file(norm) {
         return Some(Classified { id: session, agent: Some(agent) });
@@ -222,9 +237,10 @@ pub fn claude_line(
     let has_agent = truthy(Some(&agent));
     if has_agent {
         if t.subagent(i, Some(&agent)).is_none() {
+            let label = at.file.as_str().and_then(description_of).map_or_else(|| "subagent".into(), |d| clip(&d, 40));
             let m: Map<String, Value> = [
                 ("id", agent.clone()),
-                ("label", "subagent".into()),
+                ("label", label.into()),
                 ("startedAt", number(ts)),
                 ("lastAt", number(ts)),
                 ("tools", number(0.0)),
@@ -427,8 +443,7 @@ fn claude_tool_use(t: &mut dyn Tail, i: usize, agent: &Value, b: &Value, ts: f64
     }
     let description = opt_prop(input.as_ref(), "description");
     if categorize(&name_s) == "agent" && truthy(description) {
-        let id = t.session_id(i).to_string();
-        t.set_pending_label(id, Value::String(clip_value(description, 40)), ts);
+        t.add_pending_label(i, string_of(opt_prop(input.as_ref(), "prompt")), Value::String(clip_value(description, 40)), ts);
     }
     let asks = name.as_ref().and_then(Value::as_str).filter(|n| *n == "AskUserQuestion" || *n == "ExitPlanMode");
     if !has_agent && asks.is_some() {
@@ -511,15 +526,10 @@ fn claude_user(t: &mut dyn Tail, i: usize, agent: &Value, events: &[LineEvent<'_
     }
     if has_agent {
         // A subagent's first prompt is its task; the Agent tool's
-        // description is a better label.
-        let id = t.session_id(i).to_string();
-        let pending = t.pending_label().cloned();
-        let a = t.subagent(i, Some(agent)).expect("a subagent is added when the first line that names it is read");
-        if is_str(a.get("label"), "subagent") {
-            let label = match pending {
-                Some((session, label, at)) if session == id && (ts - at).abs() < 60000.0 => label,
-                _ => Value::String(clip(text, 40)),
-            };
+        // description is a better label, for one without a meta.json.
+        if is_str(t.subagent(i, Some(agent)).and_then(|a| a.get("label")), "subagent") {
+            let label = t.take_pending_label(i, text, ts).unwrap_or_else(|| Value::String(clip(text, 40)));
+            let a = t.subagent(i, Some(agent)).expect("a subagent is added when the first line that names it is read");
             a.insert("label".into(), label);
         }
         return Ok(());
@@ -541,6 +551,10 @@ mod tests {
         let id = "11111111-2222-3333-4444-555555555555";
         assert_eq!(r.classify(&format!("/h/.claude/projects/p/{id}.jsonl"), None), Some(Classified { id: id.into(), agent: None }));
         assert_eq!(r.classify(&format!("/h/.claude/projects/p/{id}/subagents/agent-abc.jsonl"), None), Some(Classified { id: id.into(), agent: Some("abc".into()) }));
+        let run = format!("/h/.claude/projects/p/{id}/subagents/workflows/wf_1");
+        assert_eq!(r.classify(&format!("{run}/agent-abc.jsonl"), None), Some(Classified { id: id.into(), agent: Some("abc".into()) }), "a workflow's agent");
+        assert_eq!(r.classify(&format!("{run}/journal.jsonl"), None), None, "a workflow's journal isn't a transcript");
+        assert_eq!(r.classify("/h/.claude/projects/p/notes/subagents/agent-abc.jsonl", None), None);
         assert_eq!(r.classify("/h/notes.jsonl", None), None);
     }
 

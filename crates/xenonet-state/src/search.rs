@@ -279,7 +279,7 @@ pub fn fts_query(q: &str) -> String {
 }
 
 // Matched on the path in ASCII lowercase, as JS's /i matches it.
-static SUBAGENT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"/([0-9a-f-]{36})/subagents/[^/]+\.jsonl\z").expect("a fixed pattern"));
+static SUBAGENT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"/([0-9a-f-]{36})/subagents/(?:[^/]+/)*agent-[^/]+\.jsonl\z").expect("a fixed pattern"));
 static UUID_FILE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl(\.zst)?\z").expect("a fixed pattern"));
 
 /// The session a transcript is of: a Claude Code subagent's file is its
@@ -947,6 +947,9 @@ mod tests {
         assert_eq!(fts_query("¿Qué? ñandú_2 ✓"), "\"Qué\"* AND \"ñandú_2\"*");
         assert_eq!(fts_query("  "), "");
         assert_eq!(session_of("/c/p/11111111-1111-1111-1111-111111111111/subagents/agent-a.jsonl", "claude").as_deref(), Some("claude:11111111-1111-1111-1111-111111111111"));
+        let run = "/c/p/11111111-1111-1111-1111-111111111111/subagents/workflows/wf_1";
+        assert_eq!(session_of(&format!("{run}/agent-a.jsonl"), "claude").as_deref(), Some("claude:11111111-1111-1111-1111-111111111111"), "a workflow's agent");
+        assert_eq!(session_of(&format!("{run}/journal.jsonl"), "claude"), None);
         assert_eq!(session_of(r"C:\c\p\AAAAAAAA-1111-1111-1111-111111111111.JSONL", "claude").as_deref(), Some("claude:AAAAAAAA-1111-1111-1111-111111111111"));
         assert_eq!(session_of("/x/rollout-2026-22222222-2222-2222-2222-222222222222.jsonl.zst", "codex").as_deref(), Some("codex:22222222-2222-2222-2222-222222222222"));
         assert_eq!(session_of("/x/22222222-2222-2222-2222-222222222222.jsonl", "codex"), None);

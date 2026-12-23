@@ -120,6 +120,14 @@ struct ToolRec {
     rec: Map<String, Value>,
 }
 
+// A label for a subagent, with the prompt it was given and when.
+#[derive(Clone, Debug)]
+struct PendingLabel {
+    prompt: String,
+    label: Value,
+    ts: f64,
+}
+
 /// One session's state, as the tailer has seen it.
 #[derive(Clone, Debug)]
 pub struct Session {
@@ -141,6 +149,9 @@ pub struct Session {
     tool_counts: Map<String, Value>,
     last_tool: Option<Value>,
     subagents: KMap<Map<String, Value>>,
+    // The labels of subagents it started, until each one's transcript
+    // takes its own.
+    pending_labels: Vec<PendingLabel>,
     files: KMap<Value>,
     edits: KMap<Vec<Value>>,
     mcp: KMap<Value>,
@@ -196,6 +207,7 @@ impl Session {
             tool_counts: Map::new(),
             last_tool: None,
             subagents: KMap::new(),
+            pending_labels: Vec::new(),
             files: KMap::new(),
             edits: KMap::new(),
             mcp: KMap::new(),
@@ -645,7 +657,6 @@ pub struct Telemetry {
     sessions: Vec<Session>,
     index: HashMap<String, usize>,
     history: Vec<Event>,
-    pending_label: Option<(String, Value, f64)>,
     // What each uuid-named MCP server says it is (names.rs).
     server_names: ServerNames,
     // The tailed apps' readers, from the adapters in place, in the
@@ -666,18 +677,7 @@ impl Telemetry {
     pub fn new(home: Option<String>, roots: Vec<(String, String)>) -> Self {
         let apps: Vec<Option<Box<dyn Tailed>>> = xenonet_adapter::platforms().tailed().into_iter().map(Some).collect();
         let untailed = apps.iter().flatten().find(|a| a.reads_untailed()).map(|a| a.id());
-        Telemetry {
-            home,
-            context_server: None,
-            roots,
-            sessions: Vec::new(),
-            index: HashMap::new(),
-            history: Vec::new(),
-            pending_label: None,
-            server_names: ServerNames::new(),
-            apps,
-            untailed,
-        }
+        Telemetry { home, context_server: None, roots, sessions: Vec::new(), index: HashMap::new(), history: Vec::new(), server_names: ServerNames::new(), apps, untailed }
     }
 
     // ----- the apps -----
@@ -1549,11 +1549,18 @@ impl Tail for Telemetry {
             drop_first(&mut s.seen_messages);
         }
     }
-    fn pending_label(&self) -> Option<&(String, Value, f64)> {
-        self.pending_label.as_ref()
+    fn add_pending_label(&mut self, i: usize, prompt: String, label: Value, ts: f64) {
+        let waiting = &mut self.sessions[i].pending_labels;
+        waiting.push(PendingLabel { prompt, label, ts });
+        // One whose subagent never asks for it doesn't stay for good.
+        if waiting.len() > 40 {
+            waiting.remove(0);
+        }
     }
-    fn set_pending_label(&mut self, session: String, label: Value, ts: f64) {
-        self.pending_label = Some((session, label, ts));
+    fn take_pending_label(&mut self, i: usize, prompt: &str, ts: f64) -> Option<Value> {
+        let waiting = &mut self.sessions[i].pending_labels;
+        let at = waiting.iter().position(|p| trim(&p.prompt) == trim(prompt)).or_else(|| waiting.iter().position(|p| (ts - p.ts).abs() < 60e3))?;
+        Some(waiting.remove(at).label)
     }
 }
 
@@ -1917,6 +1924,72 @@ mod tests {
         assert_eq!(t.history_since(0.0).len(), 6);
         // A line JS would throw on: its text is a number.
         assert!(read(&mut t, "claude", json!({ "type": "assistant", "message": { "content": [{ "type": "text", "text": 5 }] } })).is_err());
+    }
+
+    // A line of a subagent's transcript, `file`.
+    fn sub(t: &mut Telemetry, agent: &str, file: &str, raw: Value) -> Vec<Emit> {
+        let mut out = Vec::new();
+        t.line("claude", &Unchecked, &Where { session_id: "claude:a".into(), agent_id: agent.into(), file: file.into() }, raw, true, NOW, &mut out).unwrap();
+        out
+    }
+
+    fn labels(t: &mut Telemetry) -> Vec<(String, String)> {
+        let i = t.find("claude:a").unwrap();
+        let snap = t.at_mut(i).snapshot(NOW);
+        let mut all: Vec<(String, String)> = list_of(snap.get("subagents")).iter().map(|s| (display(&s["id"]), display(&s["label"]))).collect();
+        all.sort();
+        all
+    }
+
+    #[test]
+    fn subagents_started_at_once_keep_their_own_labels() {
+        let mut t = telemetry(Vec::new());
+        let call = |id: &str, what: &str| json!({ "type": "tool_use", "id": id, "name": "Agent", "input": { "description": what, "prompt": format!("Please {what}") } });
+        let calls = json!([call("t1", "one"), call("t2", "two"), call("t3", "three")]);
+        claude(&mut t, json!({ "type": "assistant", "timestamp": at(NOW - 9000.0), "message": { "id": "m1", "content": calls } }));
+        for (agent, what) in [("c", "three"), ("a", "one"), ("b", "two")] {
+            sub(
+                &mut t,
+                agent,
+                "/nowhere/agent.jsonl",
+                json!({ "type": "user", "timestamp": at(NOW - 8000.0), "isSidechain": true, "message": { "content": format!("Please {what}") } }),
+            );
+        }
+        let said = |v: &[(&str, &str)]| v.iter().map(|(a, b)| ((*a).to_string(), (*b).to_string())).collect::<Vec<_>>();
+        assert_eq!(labels(&mut t), said(&[("a", "one"), ("b", "two"), ("c", "three")]));
+        // None is left for one the session didn't start with an Agent call.
+        sub(&mut t, "d", "/nowhere/agent.jsonl", json!({ "type": "user", "timestamp": at(NOW - 7000.0), "isSidechain": true, "message": { "content": "Another" } }));
+        assert_eq!(labels(&mut t)[3].1, "Another");
+    }
+
+    #[test]
+    fn a_workflows_agents_are_named_by_the_file_beside_their_transcript() {
+        let dir = std::env::temp_dir().join(format!("xenonet-telemetry-workflow-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut t = telemetry(Vec::new());
+        for (agent, what) in [("a", "scout:engine"), ("b", "scout:map")] {
+            std::fs::write(dir.join(format!("agent-{agent}.meta.json")), json!({ "agentType": "workflow-subagent", "description": what }).to_string()).unwrap();
+            let file = dir.join(format!("agent-{agent}.jsonl")).to_string_lossy().into_owned();
+            sub(
+                &mut t,
+                agent,
+                &file,
+                json!({ "type": "user", "timestamp": at(NOW - 9000.0), "isSidechain": true, "message": { "content": "[Workflow harness] the same words for each" } }),
+            );
+            let edit = json!([{ "type": "tool_use", "id": "e", "name": "Edit", "input": { "file_path": "/w/app.js", "old_string": "a", "new_string": "b" } }]);
+            let usage = json!({ "input_tokens": 10, "output_tokens": 5 });
+            sub(
+                &mut t,
+                agent,
+                &file,
+                json!({ "type": "assistant", "timestamp": at(NOW - 8000.0), "isSidechain": true, "message": { "id": format!("m-{agent}"), "model": "claude-x", "usage": usage, "content": edit } }),
+            );
+        }
+        assert_eq!(labels(&mut t).into_iter().map(|l| l.1).collect::<Vec<_>>(), ["scout:engine", "scout:map"]);
+        let i = t.find("claude:a").unwrap();
+        let snap = t.at_mut(i).snapshot(NOW);
+        assert_eq!((snap["tokens"]["processed"].as_f64(), snap["files"][0]["path"].as_str()), (Some(30.0), Some("/w/app.js")));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
