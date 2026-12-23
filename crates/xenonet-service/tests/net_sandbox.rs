@@ -424,6 +424,29 @@ async fn a_run_for_others_is_refused_where_gits_config_holds_a_sign_in_and_the_p
     let _ = std::fs::remove_dir_all(root);
 }
 
+/// A session kept with a domain no run is let reach now (its record is older
+/// than the rule) goes on without it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn a_kept_sessions_turn_loses_the_domains_no_run_is_let_reach_now() {
+    use xenonet_service::compose::runtime::sandbox;
+    let root = root("sandbox-old-domains");
+    let t = two_networks(&root).await;
+    let w = &t.desk.world;
+    let atlas = root.join("desk/home/atlas");
+    std::fs::create_dir_all(&atlas).unwrap();
+    let record =
+        sandbox::Record { folder: atlas.to_string_lossy().into_owned(), domains: ["127.0.0.1", "169.254.169.254", "github.com"].map(String::from).to_vec(), for_others: None };
+    let run = format!("run-old-domains-{}", std::process::id());
+    let turn = sandbox::turn(w, "claude", &record, &[], &run, Vec::new()).unwrap();
+    let settings = turn.args.iter().skip_while(|a| *a != "--settings").nth(1).expect("a settings file");
+    let settings: Value = serde_json::from_str(&std::fs::read_to_string(settings).unwrap()).unwrap();
+    assert_eq!(settings["sandbox"]["network"]["allowedDomains"], json!(["github.com"]));
+    assert!(!settings.to_string().contains("169.254") && !turn.words.contains("169.254"), "{settings}");
+    drop(turn);
+    drop(t);
+    let _ = std::fs::remove_dir_all(root);
+}
+
 /// A session that was started sandboxed is resumed sandboxed: the turn a
 /// message wakes it for loads the run's settings and none of the repo's, and
 /// has the scrubbed environment, never the bare turn a session without a
