@@ -1,0 +1,25 @@
+{
+  "info": {
+    "id": "0190d3e0-0000-7000-8000-000000000001",
+    "cwd": "/home/ada/atlas"
+  },
+  "agent_id": "ag1.00000000000000000000000000000000",
+  "attempt_id": "at1.00000000000000000000000000000000",
+  "session_summary": "All done.",
+  "created_at": "2026-12-23T17:22:12.154456938Z",
+  "updated_at": "2026-12-23T17:22:15.007580942Z",
+  "num_messages": 38,
+  "num_chat_messages": 16,
+  "current_model_id": "mock",
+  "next_trace_turn": 2,
+  "chat_format_version": 1,
+  "session_kind": "headless",
+  "request_id": "0190d3e0-0000-7000-8000-000000000011",
+  "grok_home": "/home/ada/.grok",
+  "last_active_at": "2026-12-23T17:22:15.007580942Z",
+  "generated_title": "All done.",
+  "agent_name": "grok-build-plan",
+  "sandbox_profile": "off",
+  "last_turn_summary": "All done.",
+  "last_turn_summary_prompt_id": "0190d3e0-0000-7000-8000-000000000011"
+}
