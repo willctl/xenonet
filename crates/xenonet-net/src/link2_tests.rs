@@ -662,7 +662,7 @@ impl Machine for Party {
         self.up.locked().insert(peer, up);
         let mut p = self.presence.locked();
         if up {
-            p.theirs.up(peer);
+            p.up(peer);
         } else {
             p.disconnected(peer, self.now_ms());
         }

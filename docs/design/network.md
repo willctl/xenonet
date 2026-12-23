@@ -408,7 +408,8 @@ A mailbox is a member the chain's `mailboxes` op names (`mailbox.rs`).
 - **Deltas on change.** The engine says what this machine's presence is;
   a change goes as a delta at a new version, and nothing goes while
   nothing changes. A peer that has the version before gets the delta; any
-  other gets the snapshot. Versions only go up, across restarts too, and a
+  other gets the snapshot, and one with a new connection counts as having
+  nothing. Each peer's go in the order of their versions. Versions only go up, across restarts too, and a
   receiver takes only a version past the one it holds.
 - **Valid while connected.** A peer's presence holds while its connection
   is up (QUIC's keep-alives), and goes 30 s after the connection does,

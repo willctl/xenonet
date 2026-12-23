@@ -736,8 +736,8 @@ impl Machine for NodeMachine {
         // This machine's presence, whole, on every new connection: once,
         // in the first network the connection carries.
         let presence_here = presence_node(&n.common, peer).is_some_and(|p| Arc::ptr_eq(&p, &n));
-        if let Some(snap) = n.link2().filter(|_| presence_here).and_then(|t| t.presence.locked().connected(peer)) {
-            out.extend(n.live_for(&net, peer, &snap).map(Out::Envelope));
+        if let Some(t) = n.link2().filter(|_| presence_here) {
+            presence_out(&n.common, &t, |live, _| live.connected(peer).map(|snap| (peer, snap)).into_iter().collect());
         }
         out.extend(n.resend_sealed(&net, &m, at));
         if let Some(t) = n.link2() {
@@ -934,7 +934,7 @@ impl Machine for NodeMachine {
         }
         if let Some(t) = n.link2() {
             if up {
-                t.presence.locked().theirs.up(peer);
+                t.presence.locked().up(peer);
             } else {
                 t.presence.locked().disconnected(peer, n.now().max(0.0) as u64);
                 t.parts.locked().ended(peer);
@@ -1007,21 +1007,39 @@ pub(crate) fn presence_node(c: &Common, peer: PeerId) -> Option<Arc<Shared>> {
     c.shareds().into_iter().find(|s| !s.is_removed() && s.network().is_some_and(|n| carried.contains(&n.id)) && s.member_at(peer).is_some())
 }
 
+/// What `f` says of this machine's presence goes to the peers it names, of
+/// those connected now: each in the network `presence_node` picks, shared
+/// down to what this machine shares with it. Live: never kept or forwarded.
+///
+/// It's queued before the lock goes, so each peer gets the versions in
+/// order: a peer that got a change before the snapshot under it would drop
+/// the snapshot as older. What is shared is read from the store, whose turn
+/// comes before the lock.
+fn presence_out(c: &Common, t: &Transport2, f: impl FnOnce(&mut Live, &[PeerId]) -> Vec<(PeerId, Value)>) {
+    let Some(any) = c.shareds().into_iter().next() else { return };
+    let sent = on_turn(any.opts.persist.as_ref(), || {
+        let mut live = t.presence.locked();
+        let peers: Vec<PeerId> = t.links.peers().into_keys().collect();
+        for (peer, body) in f(&mut live, &peers) {
+            let Some(n) = presence_node(c, peer) else { continue };
+            let Some(net) = n.network() else { continue };
+            if let Some(env) = n.live_for(&net, peer, &body) {
+                let _ = t.links.send(peer, Out::Envelope(env));
+            }
+        }
+        Ok(())
+    });
+    if let Err(e) = sent {
+        any.log("net.link2", &format!("this machine's presence didn't go on link/2: {}", e.message));
+    }
+}
+
 /// This machine's presence on link/2, as the engine just said it: what
-/// changed goes once to each peer connected now, in the network
-/// `presence_node` picks, shared down to what this machine shares with it;
-/// nothing goes when nothing changed. Live: never kept or forwarded.
+/// changed goes once to each peer connected now, and nothing when nothing
+/// changed.
 pub(crate) fn link2_presence(c: &Common, body: &Value) {
     let Some(t) = c.link2.reading().clone() else { return };
-    let peers: Vec<PeerId> = t.links.peers().into_keys().collect();
-    let out = t.presence.locked().changed(body, &peers);
-    for (peer, b) in out {
-        let Some(n) = presence_node(c, peer) else { continue };
-        let Some(net) = n.network() else { continue };
-        if let Some(env) = n.live_for(&net, peer, &b) {
-            let _ = t.links.send(peer, Out::Envelope(env));
-        }
-    }
+    presence_out(c, &t, |live, peers| live.changed(body, peers));
 }
 
 /// The connected peers that take this machine's load: window hosts of the
@@ -1084,15 +1102,7 @@ pub(crate) fn loads(c: &Common) -> Vec<Value> {
 /// sent its presence whole again, shown what it may see now.
 pub(crate) fn presence_again(c: &Common) {
     let Some(t) = c.link2.reading().clone() else { return };
-    let peers: Vec<PeerId> = t.links.peers().into_keys().collect();
-    let again = t.presence.locked().again(&peers);
-    for (peer, snap) in again {
-        let Some(n) = presence_node(c, peer) else { continue };
-        let Some(net) = n.network() else { continue };
-        if let Some(env) = n.live_for(&net, peer, &snap) {
-            let _ = t.links.send(peer, Out::Envelope(env));
-        }
-    }
+    presence_out(c, &t, Live::again);
 }
 
 /// Every network's members kept connected: all of them up to fifty
