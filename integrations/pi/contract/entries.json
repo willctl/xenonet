@@ -1,0 +1,84 @@
+{
+  "entries": {
+    "*": [
+      "id",
+      "parentId",
+      "timestamp",
+      "type"
+    ],
+    "branch_summary": [
+      "details",
+      "fromHook",
+      "fromId",
+      "summary",
+      "type",
+      "usage"
+    ],
+    "compaction": [
+      "details",
+      "firstKeptEntryId",
+      "fromHook",
+      "summary",
+      "systemMessage",
+      "tokensBefore",
+      "type",
+      "usage"
+    ],
+    "context_edit": [
+      "replacement",
+      "targetId",
+      "type"
+    ],
+    "custom": [
+      "customType",
+      "data",
+      "type"
+    ],
+    "custom_message": [
+      "content",
+      "customType",
+      "details",
+      "display",
+      "type"
+    ],
+    "label": [
+      "label",
+      "targetId",
+      "type"
+    ],
+    "message": [
+      "message",
+      "type"
+    ],
+    "model_change": [
+      "modelId",
+      "provider",
+      "type"
+    ],
+    "session": [
+      "cwd",
+      "id",
+      "parentSession",
+      "timestamp",
+      "type",
+      "version"
+    ],
+    "session_info": [
+      "name",
+      "type"
+    ],
+    "thinking_level_change": [
+      "thinkingLevel",
+      "type"
+    ],
+    "usage": [
+      "kind",
+      "model",
+      "note",
+      "provider",
+      "type",
+      "usage"
+    ]
+  },
+  "version": 3
+}
