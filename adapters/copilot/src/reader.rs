@@ -131,6 +131,8 @@ pub fn read_events(text: &str, check: &mut dyn FnMut(&Value) -> Result<Checked, 
     // Where the edits of each call that hasn't finished begin and end.
     let mut open: HashMap<String, Range<usize>> = HashMap::new();
     let mut failed: HashSet<usize> = HashSet::new();
+    // The files changed as of the last shutdown.
+    let mut known: HashSet<String> = HashSet::new();
     let mut checked = 0;
     for line in text.split('\n') {
         if is_blank(line) {
@@ -177,19 +179,20 @@ pub fn read_events(text: &str, check: &mut dyn FnMut(&Value) -> Result<Checked, 
                 branch = text_of("branch").or(if truthy(get("pendingGitContext")) { branch } else { None });
             }
             "session.model_change" => model = text_of("newModel").or(model),
+            // The files are those changed since the session began, however
+            // many times it was resumed: one the log has an edit of keeps
+            // that edit's time, and one a copied shutdown has was changed
+            // before the log began, no one knows when.
             "session.shutdown" => {
-                if !truthy(field(&e, "checkpoint")) {
+                let copied = truthy(field(&e, "checkpoint"));
+                if !copied {
                     ended_at = at;
                 }
-                // The files changed since the session began, however many
-                // times it was resumed: one the log has an edit of keeps
-                // that edit's time.
-                if let Some(Value::Array(files)) = get("codeChanges").and_then(|c| field(c, "filesModified")) {
-                    let known: HashSet<String> = edits.iter().enumerate().filter(|(i, _)| !failed.contains(i)).filter_map(|(_, x)| edit_file(x.cwd.as_deref(), &x.path)).collect();
-                    for f in files.iter().filter_map(Value::as_str) {
-                        if !edit_file(cwd.as_deref(), f).is_some_and(|f| known.contains(&f)) {
-                            edits.push(LogEdit { path: f.to_string(), at, cwd: cwd.clone() });
-                        }
+                let files = get("codeChanges").and_then(|c| field(c, "filesModified")).and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+                known.extend(edits.iter().enumerate().filter(|(i, _)| !failed.contains(i)).filter_map(|(_, x)| edit_file(x.cwd.as_deref(), &x.path)));
+                for f in files.iter().filter_map(Value::as_str) {
+                    if edit_file(cwd.as_deref(), f).is_none_or(|f| known.insert(f)) && !copied {
+                        edits.push(LogEdit { path: f.to_string(), at, cwd: cwd.clone() });
                     }
                 }
             }
@@ -560,6 +563,9 @@ mod tests {
         let head: Vec<&str> = text.lines().filter(|l| l.contains(r#""checkpoint":true"#)).collect();
         assert!(head.last().unwrap().contains("session.shutdown"));
         assert_eq!(read_log(&head.join("\n")).ended_at, None);
+        // A file only it has was changed before the log began.
+        let bare: Vec<&str> = text.lines().filter(|l| !l.contains("tool.execution")).collect();
+        assert_eq!(read_log(&bare.join("\n")).edits, []);
     }
 
     #[test]
