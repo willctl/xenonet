@@ -116,7 +116,8 @@ test('an app that says no, or never answers, does not keep the others from being
   const from = path.join(sb, 'payload');
   const bin = path.join(sb, 'bin');
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(XENOLITH_|XDG_|CODEX_HOME)/.test(k)));
-  env.HOME = sb;
+  // The folders a --sandbox install uses, on every system (install::environment).
+  Object.assign(env, { HOME: sb, XDG_CONFIG_HOME: path.join(sb, '.config'), XDG_DATA_HOME: path.join(sb, '.local', 'share'), XDG_STATE_HOME: path.join(sb, '.local', 'state'), XDG_CACHE_HOME: path.join(sb, '.cache') });
   try {
     for (const d of [from, bin, path.join(sb, '.claude'), path.join(sb, '.codex')]) await fsp.mkdir(d);
     for (const name of ['xenolith', 'xenolith-service', 'xenolith-tray']) await fsp.copyFile(path.join(path.dirname(rustBin()), name), path.join(from, name));
@@ -124,8 +125,7 @@ test('an app that says no, or never answers, does not keep the others from being
     await fsp.cp(path.join(repo, 'dist', 'icons'), path.join(from, 'icons'), { recursive: true });
     const stub = (name, script) => fsp.writeFile(path.join(bin, name), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
     const install = () => spawnSync(path.join(from, 'xenolith'), ['install', '--sandbox', sb], { encoding: 'utf8', timeout: 100_000, env });
-    const market = path.join(sb, '.local', 'share', 'xenolith', 'marketplace', 'plugins', 'xenolith');
-    const rendered = process.platform === 'darwin' ? path.join(sb, 'Library', 'Application Support', 'Xenolith', 'marketplace', 'plugins', 'xenolith') : market;
+    const rendered = path.join(sb, '.local', 'share', 'xenolith', 'marketplace', 'plugins', 'xenolith');
     const program = path.join(rendered, '..', '..', '..', 'runtime', 'xenolith');
     const version = JSON.parse(fs.readFileSync(path.join(repo, 'package.json'), 'utf8')).version;
 
