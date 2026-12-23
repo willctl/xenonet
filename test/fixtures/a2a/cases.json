@@ -32,9 +32,7 @@
       "securityRequirements": [
         {
           "schemes": {
-            "gateway": {
-              "list": []
-            }
+            "gateway": {}
           }
         }
       ],
