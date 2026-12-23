@@ -756,6 +756,46 @@ async fn every_machine_names_the_same_claim_as_the_one_that_stands() {
     assert_eq!(first("laptop", B, "lib/").await, a);
 }
 
+/// laptop is out of studio's reach past the 30 s its presence holds. Its
+/// session may well be at work, so its claim goes on counting, until laptop
+/// is back and doesn't list it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_claim_stands_while_its_machine_is_out_of_reach() {
+    let n = net3("claims-away");
+    n.link_up().await;
+    let studio = n.e("studio");
+    n.e("laptop").claim(B, json!({ "paths": ["src/"] })).await.unwrap();
+    n.pump().await;
+    let b = n.agt("laptop", B);
+    let taken = |body: Value| {
+        n.on("studio", move |w| network::receive(w, Incoming { network: String::new(), from: "laptop".into(), kind: Kind::Presence, body, at: now(), from_window_host: true }))
+    };
+    let gone = json!({ "schema": "network/presence/v1", "counter": 9e15, "full": true, "agents": [], "removed": [], "you": false, "gone": true });
+    let atlas = n.dir.join("studio/atlas").to_string_lossy().into_owned();
+    let edit = async |file: &str| {
+        let file =
+            json!({ "session_id": "aaaaaaaa-0001", "hook_event_name": "PreToolUse", "cwd": atlas, "tool_name": "Edit", "tool_input": { "file_path": format!("{atlas}/{file}") } });
+        said(studio.hook("claude", Some("PreToolUse"), &file).await.unwrap())
+    };
+    let listed = async || studio.snapshot().await.unwrap()["agents"].as_array().unwrap().iter().any(|a| a["id"] == b);
+    assert!(listed().await);
+    taken(gone.clone()).await;
+    assert!(!listed().await, "its sessions leave the map");
+    assert!(edit("src/one.ts").await.contains("claimed this file"));
+    assert_eq!(studio.claim(A, json!({ "paths": ["src/refunds.ts"] })).await.unwrap()["first"], b);
+    // Back with the presence it had, and the session at work.
+    let mut full = n.sent("laptop", Kind::Presence).into_iter().rfind(|p| p["full"] == true).unwrap();
+    taken(full.clone()).await;
+    assert!(listed().await);
+    assert_eq!(studio.claim(A, json!({ "paths": ["src/refunds.ts"] })).await.unwrap()["first"], b);
+    // Out of reach again, and back without it: it ended there meanwhile.
+    taken(gone).await;
+    full["agents"].as_array_mut().unwrap().retain(|a| a["id"] != b);
+    taken(full).await;
+    assert_eq!(edit("src/two.ts").await, "");
+    assert_eq!(studio.claim(A, json!({ "paths": ["src/refunds.ts"] })).await.unwrap()["first"], A);
+}
+
 // A claim is a project's: a candidate checkout (a second clone of a repo
 // on one machine, not yet confirmed by the person) gives no rights in it,
 // and another host's claim entry names one of its own agents.

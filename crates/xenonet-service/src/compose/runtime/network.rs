@@ -1000,6 +1000,11 @@ fn machine_of(w: &Runtime, host: &str) -> Option<String> {
 }
 
 fn presence_in(w: &Runtime, from: &str, body: &Value) -> Result<()> {
+    // The network's own word that the machine has been out of reach 30 s: it
+    // lists nothing, and says nothing of whether its agents are at work.
+    if body.get("gone").and_then(Value::as_bool) == Some(true) {
+        return store(w, |s| s.end_net_presence(from, now_ms()));
+    }
     let counter = n(body, "counter").ok_or_else(|| fail("a presence without a counter"))?;
     let had = store(w, |s| s.net_presence(from))?;
     if let Some(h) = &had {
