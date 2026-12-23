@@ -1,21 +1,24 @@
 // link/2 on the simulated network (`sim`): seeded runs, the same every
 // time, where machines write their feeds, seal entries for each other and
 // take them into real feeds (xenonet-log's), while the network delays,
-// reorders, partitions and drops connections.
+// reorders and drops connections. A machine here is a stand-in for a node
+// (`Party`), so it can do what a node wouldn't: sign two entries at one
+// place, tamper, or speak another protocol shaped like link/2 (Xenolith's).
+// The nodes themselves run in `node_sim_tests`.
 //
-// One test per property of formal/delivery.qnt, as the transport carries
-// it:
+// The properties of formal/delivery.qnt that a member has to break, or that
+// need a count of what came, are here, one test each:
 //
 // 1. atMostOnce: `every_entry_is_applied_at_most_once_however_often_it_comes`
-// 2. perAuthorOrder: `kept_entries_apply_in_their_authors_order_over_a_reordering_network`
 // 3. gapDetected: `a_gap_is_held_asked_for_and_filled_never_skipped`
 // 4. forkDetected: `two_entries_at_one_place_freeze_the_authors_feed`
-// 5. compactEnds: `a_compact_entry_ends_what_it_leaves_out`
 // 6. revokedRefused: `a_removed_members_entries_are_refused_even_signed_before`
-// 7. storedAfterReconnect: `after_a_partition_the_receiver_stands_where_the_author_does`
 //
-// And the transport's own gates: a reconnect storm, a restored author, a
-// machine removed from one network while in another, and clocks.
+// The others (2. perAuthorOrder, 5. compactEnds, 7. storedAfterReconnect) are
+// `node_sim_tests`', and so is a restored author.
+//
+// And the transport's own gates: a reconnect storm, a machine removed from
+// one network while in another, and clocks.
 
 use super::*;
 use crate::admission::Admission;
@@ -812,43 +815,6 @@ fn every_entry_is_applied_at_most_once_however_often_it_comes() {
 }
 
 #[test]
-fn kept_entries_apply_in_their_authors_order_over_a_reordering_network() {
-    for seed in [4, 5, 6] {
-        let mut s = sim(seed);
-        let a = Party::new(A, &[(N1, &[A, B, C])]);
-        let b = Party::new(B, &[(N1, &[A, B, C])]);
-        let c = Party::new(C, &[(N1, &[A, B, C])]);
-        serve(&mut s, &b);
-        serve(&mut s, &c);
-        let (a2, b2, c2) = (a.clone(), b.clone(), c.clone());
-        s.client("a", async move {
-            a2.start().await?;
-            for i in 0..60 {
-                let e = a2.claim(N1, i);
-                a2.send(&e, B);
-                a2.send(&e, C);
-                // Connections drop now and then, so entries come both on
-                // the stream and in a later hello's resend.
-                if i % 17 == 16 {
-                    if let Some(l) = a2.links().mesh().link(peer(B), Alpn::Link) {
-                        l.close(Close::Done);
-                    }
-                }
-                tokio::time::sleep(Duration::from_millis(5)).await;
-            }
-            until("b and c hold all 60", || b2.kept_from(A, N1).len() == 60 && c2.kept_from(A, N1).len() == 60).await?;
-            Ok(())
-        });
-        s.run().unwrap_or_else(|e| panic!("seed {seed}: {e}"));
-        for m in [&b, &c] {
-            let got = m.kept_from(A, N1);
-            assert!(in_order(&got), "seed {seed}: {got:?}");
-            assert_eq!(got.first().map(|p| p.seq), Some(1));
-        }
-    }
-}
-
-#[test]
 fn a_gap_is_held_asked_for_and_filled_never_skipped() {
     let mut s = sim(7);
     let a = Party::new(A, &[(N1, &[A, B])]);
@@ -902,35 +868,6 @@ fn two_entries_at_one_place_freeze_the_authors_feed() {
 }
 
 #[test]
-fn a_compact_entry_ends_what_it_leaves_out() {
-    let mut s = sim(9);
-    let a = Party::new(A, &[(N1, &[A, B])]);
-    let b = Party::new(B, &[(N1, &[A, B])]);
-    serve(&mut s, &b);
-    let (a2, b2) = (a.clone(), b.clone());
-    s.client("a", async move {
-        a2.start().await?;
-        settled(&a2, &b2).await?;
-        let one = a2.claim(N1, 1);
-        let two = a2.claim(N1, 2);
-        a2.send(&one, B);
-        a2.send(&two, B);
-        until("both open at b", || b2.kept_from(A, N1).len() == 2).await?;
-        // The first claim was released: the compact entry keeps the second.
-        let compact = {
-            let mut ws = a2.writers.locked();
-            ws.get_mut(N1).unwrap().compact(&a2.signer, a2.now_ms(), &[two.seq]).unwrap()
-        };
-        a2.kept.locked().get_mut(N1).unwrap().push(compact.clone());
-        a2.send(&compact, B);
-        until("the compact entry applied", || b2.kept_from(A, N1).len() == 3).await?;
-        Ok(())
-    });
-    s.run().unwrap();
-    assert_eq!(*b.ended.locked(), [Pos::new(b.kept_from(A, N1)[0].inc, 1)], "what the compact entry left out is ended");
-}
-
-#[test]
 fn a_removed_members_entries_are_refused_even_signed_before() {
     let mut s = sim(10);
     let a = Party::new(A, &[(N1, &[A, B])]);
@@ -959,42 +896,6 @@ fn a_removed_members_entries_are_refused_even_signed_before() {
     s.run().unwrap();
     assert_eq!(a.kept_from(B, N1).len(), 1);
     assert!(!a.links().is_connected(peer(B)));
-}
-
-#[test]
-fn after_a_partition_the_receiver_stands_where_the_author_does() {
-    let mut s = sim(11);
-    let a = Party::new(A, &[(N1, &[A, B])]);
-    let b = Party::new(B, &[(N1, &[A, B])]);
-    serve(&mut s, &b);
-    let (a2, b2) = (a.clone(), b.clone());
-    s.client("a", async move {
-        a2.start().await?;
-        settled(&a2, &b2).await?;
-        for i in 0..5 {
-            let e = a2.claim(N1, i);
-            a2.send(&e, B);
-        }
-        until("five at b", || b2.kept_from(A, N1).len() == 5).await?;
-        turmoil::partition("a", "b");
-        // QUIC's idle timeout ends both ends of a connection that hears
-        // nothing; the simulated network leaves that to the test.
-        for m in [&a2, &b2] {
-            m.drop_links();
-        }
-        until("both ends closed", || !a2.links().is_connected(peer(B)) && !b2.links().is_connected(peer(A))).await?;
-        for i in 5..12 {
-            let e = a2.claim(N1, i);
-            assert!(!a2.send(&e, B), "nothing goes while apart");
-            tokio::time::sleep(Duration::from_millis(200)).await;
-        }
-        turmoil::repair("a", "b");
-        until("b stands where a does", || b2.kept_from(A, N1).len() == 12).await?;
-        Ok(())
-    });
-    s.run().unwrap();
-    let got = b.kept_from(A, N1);
-    assert!(in_order(&got) && got.len() == 12, "{got:?}");
 }
 
 #[test]
@@ -1078,47 +979,6 @@ fn a_connection_that_ended_before_it_is_served_never_takes_the_place_of_the_live
         Ok(())
     });
     s.run().unwrap();
-}
-
-#[test]
-fn a_restored_author_writes_from_a_new_incarnation_and_nothing_freezes() {
-    let mut s = sim(14);
-    let a = Party::new(A, &[(N1, &[A, B])]);
-    let b = Party::new(B, &[(N1, &[A, B])]);
-    serve(&mut s, &b);
-    let (a2, b2) = (a.clone(), b.clone());
-    s.client("a", async move {
-        a2.start().await?;
-        settled(&a2, &b2).await?;
-        let mut at_six = None;
-        for i in 0..10 {
-            let e = a2.claim(N1, i);
-            a2.send(&e, B);
-            if i == 5 {
-                at_six = a2.writers.locked().get(N1).cloned();
-            }
-        }
-        until("ten at b", || b2.kept_from(A, N1).len() == 10).await?;
-        // a's store comes back from a backup taken at six: it lost 7 to 10,
-        // which b holds, and writes on from a new incarnation.
-        let six = at_six.unwrap();
-        let restored = FeedWriter::restore(a2.me(), N1, six.head(), six.inc(), a2.now_ms());
-        a2.writers.locked().insert(N1.into(), restored);
-        a2.kept.locked().get_mut(N1).unwrap().truncate(6);
-        for l in a2.links().mesh().links() {
-            l.close(Close::Done);
-        }
-        for i in 10..13 {
-            a2.claim(N1, i);
-        }
-        until("the new incarnation at b", || b2.kept_from(A, N1).len() == 13).await?;
-        Ok(())
-    });
-    s.run().unwrap();
-    let got = b.kept_from(A, N1);
-    assert!(in_order(&got), "{got:?}");
-    assert!(got[10].inc > got[9].inc, "a new incarnation");
-    assert!(b.feed.locked().frozen(&author(A), N1).unwrap().is_none(), "a restore is no fork");
 }
 
 #[test]

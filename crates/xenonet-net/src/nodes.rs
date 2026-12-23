@@ -994,6 +994,10 @@ impl Drop for Nodes {
 }
 
 #[cfg(test)]
+#[path = "node_sim_tests.rs"]
+mod sim_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

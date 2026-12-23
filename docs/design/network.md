@@ -1183,8 +1183,15 @@ in several.
   (iroh's relay server on loopback with a test CA); `link2_tests.rs`,
   `holder_tests.rs`, `mailbox_tests.rs`, `presence_tests.rs`,
   `join_tests.rs`, `svc2_tests.rs` and `forward_tests.rs`; `sim.rs`, a
-  turmoil `Dial` behind `cfg(test)`, with a seed per `delivery.qnt`
-  property; `tests/known_answers.rs` and `tests/svc_replay.rs`.
+  turmoil `Dial` behind `cfg(test)`; `tests/known_answers.rs` and
+  `tests/svc_replay.rs`.
+- `node_sim_tests.rs`, in the same crate: three to five of the nodes
+  themselves on that `Dial`, through random schedules of claims,
+  compactions, partitions, restarts, restores from an older copy of the
+  store and a mailbox that loses its mail. Once it's quiet each has every
+  other's feed to its end, with the same entries open. A seed runs the same
+  every time, and one that fails is cut down to the steps that matter.
+  `XENONET_SIM_CASES` runs more, from `XENONET_SIM_SEED` on.
 - `crates/xenonet-service/tests/runtime_network.rs`: three engines joined
   by a stand-in for the link. Its `coordination.rs` drives them on random
   schedules (clocks apart, compactions, entries late, twice or out of

@@ -677,6 +677,7 @@ impl Links {
             match next {
                 Some(at) => {
                     tokio::select! {
+                        biased;
                         () = changed => {}
                         () = tokio::time::sleep_until(at) => {}
                     }
@@ -736,8 +737,10 @@ impl Links {
                 tasks.spawn(self.clone().read_control(conn.clone(), r));
                 tasks.spawn(self.clone().accept_unis(conn.clone()));
                 // Any of them ending ends the connection: the next dial
-                // starts it over, with a hello.
+                // starts it over, with a hello. The close first, when both
+                // are there: it says why the streams ended.
                 tokio::select! {
+                    biased;
                     _ = link.closed() => {}
                     done = tasks.join_next() => {
                         if let Some(Ok(Err(e))) = done {
