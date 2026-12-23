@@ -464,9 +464,10 @@ pub struct Search {
     pub generation: u64,
 }
 
-// The folders that are there.
-fn there(roots: &[(String, String)]) -> Vec<Root> {
-    roots.iter().filter(|(dir, _)| !dir.is_empty() && Path::new(dir).exists()).map(|(dir, app)| Root { dir: dir.clone(), app: app.clone() }).collect()
+// One that isn't there yet is kept, and has no transcripts until it is: an
+// app makes its folder with its first session.
+fn folders(roots: &[(String, String)]) -> Vec<Root> {
+    roots.iter().filter(|(dir, _)| !dir.is_empty()).map(|(dir, app)| Root { dir: dir.clone(), app: app.clone() }).collect()
 }
 
 // How the paths under a folder start.
@@ -482,17 +483,17 @@ fn under(dir: &str) -> String {
 const NOT_OPEN: &str = "database is not open";
 
 impl Search {
-    /// The index in `db_file`, of the transcripts under the folders that
-    /// are there (`roots`: each folder, with its app).
+    /// The index in `db_file`, of the transcripts under `roots`: each
+    /// folder, with its app.
     pub fn new(db_file: Option<&str>, roots: &[(String, String)]) -> Search {
-        Search { db_file: db_file.map(String::from), roots: there(roots), db: None, prepared: false, generation: 0 }
+        Search { db_file: db_file.map(String::from), roots: folders(roots), db: None, prepared: false, generation: 0 }
     }
 
     /// Indexes the transcripts under these folders from now on, in place of
     /// those before. What the index holds of the others stays until
     /// `drop_under`.
     pub fn read_from(&mut self, roots: &[(String, String)]) {
-        self.roots = there(roots);
+        self.roots = folders(roots);
     }
 
     /// Takes out what the index holds of the transcripts under a folder.

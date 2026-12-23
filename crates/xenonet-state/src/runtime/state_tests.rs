@@ -951,6 +951,34 @@ async fn a_folder_is_read_once_its_named_and_no_more_once_its_taken_away() {
     std::fs::remove_dir_all(&home).expect("cleaned up");
 }
 
+// An app makes its transcripts' folder with its first session, which may be
+// after she signs in there and names the folder.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_folder_named_before_its_first_session_is_read_once_it_has_one() {
+    let raw = "0190d3e0-0000-7000-8000-00000000dddd";
+    let id = format!("claude:{raw}");
+    let (home, home_s, cfg) = two_folders_world("early", &[".claude-work"], raw);
+    cfg.name_roots(&std::collections::BTreeMap::new());
+    let work = std::path::Path::new(&home_s).join(".claude-work");
+    let aside = home.join("aside");
+    std::fs::rename(work.join("projects"), &aside).expect("no session yet");
+    std::fs::write(work.join(".claude.json"), "{}").expect("signed in");
+    // Not begun, so no watch brings its lines: what the reconcile and the
+    // index read is what is told apart here.
+    let s = real_state(cfg, crate::runtime::saved::in_memory());
+    s.set_app_roots(json!("claude"), json!([work.to_string_lossy()])).await.expect("named");
+    assert!(!s.has(&id));
+    std::fs::rename(&aside, work.join("projects")).expect("its first session");
+    s.live.reconcile("a test").await;
+    assert!(items(s.live.snapshot().get("sessions")).iter().any(|x| s_of(x, "id") == Some(&id)));
+    s.search.index().await;
+    assert_eq!(s.search.search("health check", 30.0).await.expect("a search").len(), 1);
+    s.refresh_after().await.expect("a map");
+    assert!(s.has(&id));
+    s.end();
+    std::fs::remove_dir_all(&home).expect("cleaned up");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_named_folder_thats_gone_from_the_disk_can_be_taken_away() {
     let (home, home_s, cfg) = two_folders_world("deleted", &[".claude-work", ".claude-play"], "0190d3e0-0000-7000-8000-00000000abab");
