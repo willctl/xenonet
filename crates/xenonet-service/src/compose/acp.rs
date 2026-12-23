@@ -337,9 +337,29 @@ impl AcpSide {
         held.busy.store(true, Ordering::SeqCst);
         let n = held.turns.fetch_add(1, Ordering::SeqCst) + 1;
         held.host.turn_begins();
+        // Whoever started or messaged it saw that these could be read.
+        let limits = crate::compose::runtime::bounds::limits(&w).unwrap_or_default();
         w.rt.clone().spawn(async move {
             let at = Instant::now();
-            let ended = held.session.prompt(turn).await;
+            let time = Duration::from_secs_f64(limits.ms() / 1000.0);
+            let Ok(ended) = tokio::time::timeout(time, held.session.prompt(turn)).await else {
+                // Its time is up: the session ends with its agent, and isn't
+                // among the ones a message opens again.
+                let Known { app, agent, told, w, .. } = &held.known;
+                sessions.open.locked().remove(agent);
+                if let Some(client) = held.client.lock().await.take() {
+                    client.close().await;
+                }
+                if let Some(w) = w.upgrade() {
+                    let why = xenonet_engine::delivery::limits::Ended::Time;
+                    crate::compose::runtime::bounds::for_good(&w, agent, why);
+                    let mut body = json!({ "session": agent, "minutes": limits.minutes, "app": app, "live": false });
+                    crate::compose::runtime::bounds::tell(&mut body, why, limits);
+                    w.log("warn", "acp", &format!("{agent}: {}", why.words(limits)));
+                    told(&w, "ended", body);
+                }
+                return;
+            };
             let said = held.host.said.locked().clone();
             let denied = std::mem::take(&mut *held.host.denied.locked());
             let f = finish(&ended, &said, denied);
@@ -397,6 +417,7 @@ impl Sessions {
 
 impl Acp for AcpSide {
     fn start(&self, w: &Arc<Runtime>, s: Start) -> Result<Started, Failed> {
+        crate::compose::runtime::bounds::limits(w).map_err(Failed::Unproven)?;
         let env = xenonet_engine::delivery::resume::resume_env(std::env::vars().collect());
         let launch = Launch::new(&s.program, s.args.clone(), &s.cwd, env, &marks(&s.app));
         let host = Hears::new(w, &s.app);
@@ -441,9 +462,31 @@ impl Acp for AcpSide {
         } else {
             self.reopen(agent)?
         };
+        if let Some(Err(why)) = held.known.w.upgrade().map(|w| crate::compose::runtime::bounds::limits(&w)) {
+            held.busy.store(false, Ordering::SeqCst);
+            return Err(why);
+        }
         let turn = Turn::message(m.id, m.from, m.verified, &Information::new(m.text.to_string()), m.user);
         self.run(held, turn);
         Ok(format!("its next turn, over ACP ({agent})"))
+    }
+
+    fn open(&self) -> Vec<String> {
+        self.sessions.open.locked().keys().cloned().collect()
+    }
+
+    fn stop(&self, agent: &str) -> bool {
+        // Out of the open ones first, and not among the rested, so no message
+        // reaches it or opens it again.
+        let Some(held) = self.sessions.open.locked().remove(agent) else { return false };
+        if let Some(w) = held.known.w.upgrade() {
+            w.rt.clone().spawn(async move {
+                if let Some(client) = held.client.lock().await.take() {
+                    client.close().await;
+                }
+            });
+        }
+        true
     }
 }
 

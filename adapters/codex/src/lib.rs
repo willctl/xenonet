@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use xenonet_adapter::apps::{app, App};
 use xenonet_adapter::connect::{Format, Shared};
-use xenonet_adapter::delivery::{self, Finish, Start, Ways};
+use xenonet_adapter::delivery::{self, Finish, Start, StepWays, Ways};
 use xenonet_adapter::open::Opener;
 use xenonet_adapter::processes::Rules;
 use xenonet_adapter::reader::{Lister, ListerEnv, Tailed};
@@ -138,6 +138,15 @@ fn finish(log: &str) -> Option<Finish> {
     out
 }
 
+// Codex takes no limit on its answers (`codex exec --help`, no such switch) and
+// doesn't say which answer an item came from, so each thing it did or said
+// counts as a step. Its reasoning and its to-do list are not things it did.
+fn step(line: &str) -> Option<String> {
+    let v: Value = serde_json::from_str(line.trim()).ok()?;
+    let kind = v["item"]["type"].as_str()?;
+    (v["type"] == "item.completed" && !matches!(kind, "reasoning" | "todo_list" | "error")).then(|| v["item"]["id"].as_str().map(str::to_string))?
+}
+
 // A call of a xenonet MCP server's send tool.
 fn reported(log: &str) -> bool {
     log.lines().any(|line| {
@@ -213,6 +222,7 @@ impl Platform for Adapter {
             finish: Some(finish),
             reported: Some(reported),
             plan_used: Some(plan_used),
+            steps: Some(StepWays { args: None, step, reached: |_| false }),
             sandbox: Some(delivery::SandboxWays {
                 unavailable: sandbox_unavailable,
                 files: None,
@@ -389,5 +399,16 @@ mod tests {
     fn a_guarded_codex_turn_is_refused_because_its_sandbox_names_no_file_to_deny() {
         let guarded = Plan { folder: "/w", home: "/h", domains: &[], port: "1", bin: "x", temp: None, reads: &[], guarded: true, imports: &[] };
         assert!(sandbox_unavailable(&guarded, false).is_some_and(|w| w.contains("guest network")));
+    }
+
+    #[test]
+    fn a_step_is_a_thing_codex_did_or_said_once_it_is_done() {
+        let item = |event: &str, kind: &str| step(&format!(r#"{{"type":"{event}","item":{{"id":"item_3","type":"{kind}"}}}}"#));
+        for done in ["command_execution", "file_change", "mcp_tool_call", "web_search", "agent_message"] {
+            assert_eq!(item("item.completed", done).as_deref(), Some("item_3"), "{done}");
+            assert_eq!(item("item.started", done), None);
+        }
+        assert_eq!((item("item.completed", "reasoning"), item("item.completed", "todo_list")), (None, None));
+        assert_eq!((step("not json"), step(r#"{"type":"turn.completed"}"#)), (None, None));
     }
 }

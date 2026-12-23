@@ -33,6 +33,9 @@ const TAKES_VALUE: &[&str] = &[
     "provider",
     // xenonet live
     "hours",
+    // xenonet runs limits
+    "minutes",
+    "steps",
     // xenonet actor
     "name",
     "slug",

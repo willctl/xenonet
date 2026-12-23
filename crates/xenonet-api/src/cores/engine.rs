@@ -119,6 +119,12 @@ pub trait Engine: Send + Sync {
     async fn runs_sandbox_domains(&self, _action: &str, _domains: Vec<String>) -> R<Value> {
         pending(ENGINE)
     }
+    /// What runs here unattended, its limits and its off-switch (`xenonet runs
+    /// list|limits|stop`): `action` is list, limits, set-limits (`minutes`,
+    /// `steps`), clear-limits, stop (`run`) or stop-all.
+    async fn runs_bounds(&self, _action: &str, _body: Value) -> R<Value> {
+        pending(ENGINE)
+    }
     /// The person's wall, and the cell prepared behind it if there is one
     /// (`xenonet cells`): `{ wall, supported, prepared }`.
     async fn cells(&self) -> R<Value> {

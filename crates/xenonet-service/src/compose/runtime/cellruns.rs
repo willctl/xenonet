@@ -23,6 +23,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 use xenonet_engine::confine::{plan, wall_for_identity, CellRequest, ConfineError};
+use xenonet_engine::delivery::limits::{self, Ended};
 use xenonet_engine::delivery::starts;
 use xenonet_text::time::now_ms;
 
@@ -30,8 +31,11 @@ use xenonet_text::time::now_ms;
 /// line, with the record saying so.
 pub const OUTPUT_CAP: usize = 1 << 20;
 
-/// A turn in a cell ends after this long, like any other turn.
-const DEADLINE: Duration = Duration::from_mins(30);
+/// The variable that has Claude Code end its turn after so many answers
+/// (2.1.357 reads it, and doesn't start with one that isn't a number). The
+/// cell's wrapper starts Claude Code with fixed arguments, made when the cell
+/// was prepared, so the limit comes this way and not as `--max-turns`.
+const CLAUDE_STEPS: &str = "CLAUDE_CODE_MAX_TURNS";
 
 /// Why a start in a cell is only the person's own, at their own console, on
 /// this machine.
@@ -111,6 +115,8 @@ pub fn start(w: &Runtime, by: &Value, cwd: &str, prompt: &str, app: &str, answer
     if !matches!(app, "claude" | "codex") {
         return Err(format!("only Claude Code and Codex run in a cell yet, and {app} was asked for"));
     }
+    // What it is held to from its start, or no start.
+    let limits = crate::compose::runtime::bounds::limits(w)?;
     let runner = runner(w)?;
     sweep(w);
     let Some(g) = crate::compose::runtime::ground::ground(w, None) else { return Err("this machine's governance isn't plugged in, so it starts nothing".into()) };
@@ -150,7 +156,7 @@ pub fn start(w: &Runtime, by: &Value, cwd: &str, prompt: &str, app: &str, answer
         return Err(no_sign_in());
     }
     let protected = [adytum::home().unwrap_or_default(), PathBuf::from(&w.setup.state_dir)];
-    let planned = plan(
+    let mut planned = plan(
         &*runner,
         &CellRequest {
             wall: wall.as_str(),
@@ -164,10 +170,13 @@ pub fn start(w: &Runtime, by: &Value, cwd: &str, prompt: &str, app: &str, answer
             host_home: &w.setup.home,
             copy_out: true,
             keep: false,
-            deadline: Some(DEADLINE),
+            deadline: Some(Duration::from_secs_f64(limits.ms() / 1000.0)),
         },
     )
     .map_err(|e| e.to_string())?;
+    if app == "claude" {
+        planned.env.push((CLAUDE_STEPS.to_owned(), limits.steps.to_string()));
+    }
     let world = w.arc().ok_or("this XenoNet can't run a start in the background")?;
     let id = format!("cell_{}", crate::compose::runtime::starts::uuid()?);
     let cell = runner.new_name().map_err(|e| e.to_string())?;
@@ -183,12 +192,18 @@ pub fn start(w: &Runtime, by: &Value, cwd: &str, prompt: &str, app: &str, answer
     let record = json!({
         "id": id, "app": app, "confined": "cell", "folder": cwd, "prompt": prompt, "state": "running", "at": now, "by": by,
         "project": planned.project.to_string_lossy(), "projectId": planned.project_id.map(|(dev, ino)| json!([dev, ino])),
-        "cell": cell.as_str(), "chatgpt": handed.is_some(),
+        "cell": cell.as_str(), "chatgpt": handed.is_some(), "limits": limits.json(),
     });
     let file = dir(w).join(&id);
     // Held before there is a record to find, and until the record has its end.
     let owned = own(&file).ok_or("the run's folder couldn't be locked, and a cell run that nobody would clean up after isn't started")?;
     save(&file, "record.json", &record).map_err(|e| format!("the run's record couldn't be kept ({e}), and a cell run that can't be recorded isn't started"))?;
+    // Everything was stopped while this was being made ready: stopping pauses
+    // XenoNet first and then looks for the records, so it saw this one, or
+    // this sees the pause.
+    if w.policy.with(|p, _| p.paused()) {
+        runner.stop(cell.as_str(), Ended::StoppedAll);
+    }
     let (run_id, run_folder, run_app) = (id.clone(), folder.clone(), app.to_owned());
     nudge(w);
     let chatgpt_mode = handed.is_some();
@@ -217,9 +232,26 @@ pub fn start(w: &Runtime, by: &Value, cwd: &str, prompt: &str, app: &str, answer
             };
             world.log("info", "cells.chatgpt", &said);
         }
-        end(&world, &file, record, &run_id, &run_folder, &run_app, chatgpt_mode, ran, &answer);
+        let ended = runner.settle_stop(cell.as_str());
+        end(&world, &file, record, ended, &run_id, &run_folder, &run_app, chatgpt_mode, ran, &answer);
     });
     Ok(json!({ "session": id, "agent": null, "pid": null, "folder": folder, "app": app, "cell": true, "sandbox": { "domains": [], "words": words(app, chatgpt_mode) } }))
+}
+
+/// The runs in a cell under way, by their records.
+pub fn running(w: &Runtime) -> Vec<Value> {
+    let read = |run: PathBuf| std::fs::read_to_string(run.join("record.json")).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok());
+    let all = std::fs::read_dir(dir(w)).into_iter().flatten().flatten().filter_map(|e| read(e.path()));
+    all.filter(|r| r["state"] == "running" && r["id"].is_string()).collect()
+}
+
+/// Asks the run `id` to stop: false when none by that id is under way. What it
+/// had changed is still brought back for the person to look at.
+pub fn stop(w: &Runtime, id: &str, why: Ended) -> Result<bool, String> {
+    let Some(run) = running(w).into_iter().find(|r| r["id"] == id) else { return Ok(false) };
+    let cell = run["cell"].as_str().ok_or_else(|| format!("{id}'s record doesn't name its cell"))?;
+    runner(w)?.stop(cell, why);
+    Ok(true)
 }
 
 /// The lock on a run's folder that the XenoNet running it holds, or None
@@ -418,10 +450,12 @@ fn save(dir: &Path, name: &str, value: &Value) -> std::io::Result<()> {
 
 /// The end of a run of `app`: its record and files kept, then told.
 #[expect(clippy::too_many_arguments, reason = "the end's parts")]
-fn end(w: &Runtime, dir: &Path, mut record: Value, id: &str, folder: &str, app: &str, chatgpt: bool, ran: Result<Outcome, ConfineError>, answer: &Answer) {
+fn end(w: &Runtime, dir: &Path, mut record: Value, stopped: Option<Ended>, id: &str, folder: &str, app: &str, chatgpt: bool, ran: Result<Outcome, ConfineError>, answer: &Answer) {
     let minutes = ((now_ms() - record["at"].as_f64().unwrap_or(0.0)) / 60e3).round();
     let mut body = json!({ "session": id, "minutes": minutes, "app": app, "live": false, "cell": true, "folder": folder });
     record["ended"] = json!(now_ms());
+    let limits = limits::read(&record["limits"]).unwrap_or_default();
+    let mut limit = stopped;
     match ran {
         Ok(out) => {
             // Read whole, since how it ended comes last; only what is kept
@@ -460,13 +494,15 @@ fn end(w: &Runtime, dir: &Path, mut record: Value, id: &str, folder: &str, app: 
                 Ok(Some(why)) => record["unmarked"] = json!(why),
                 Ok(None) => {}
             }
-            if marked.is_ok() && finish.is_none() && !signed_out && (out.timed_out || out.status != Some(0)) {
+            // What ended it, from this side of the wall for time and a stop, and
+            // by the app's own word for its steps.
+            let steps = || out.status != Some(0) && starts::reached_steps(app, &printed);
+            limit = limit.or(out.timed_out.then_some(Ended::Time)).or_else(|| steps().then_some(Ended::Steps));
+            if let (Some(why), true) = (limit, marked.is_ok()) {
+                crate::compose::runtime::bounds::tell(&mut said, why, limits);
+            } else if marked.is_ok() && finish.is_none() && !signed_out && out.status != Some(0) {
                 said["outcome"] = json!("failed");
-                said["reason"] = json!(if out.timed_out {
-                    "it ran half an hour, the most a turn runs".to_string()
-                } else {
-                    format!("{} exited with {:?} in the cell", if app == "codex" { "Codex" } else { "Claude Code" }, out.status)
-                });
+                said["reason"] = json!(format!("{} exited with {:?} in the cell", if app == "codex" { "Codex" } else { "Claude Code" }, out.status));
             }
             let _ = save(dir, "manifest.json", &json!(out.manifest));
             let _ = crate::compose::runtime::sandbox::write_private(&dir.join("output.jsonl"), &text);
@@ -498,6 +534,7 @@ fn end(w: &Runtime, dir: &Path, mut record: Value, id: &str, folder: &str, app: 
             body["reason"] = json!(why);
         }
     }
+    record["limit"] = json!(limit.map(Ended::as_str));
     if let Err(e) = save(dir, "record.json", &record) {
         w.log("warn", "start.cell", &format!("{id}'s record couldn't be kept: {e}"));
     }

@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use xenonet_adapter::apps::{app, App};
 use xenonet_adapter::connect::{Format, Shared};
-use xenonet_adapter::delivery::{self, Finish, SignIn, Start, Ways};
+use xenonet_adapter::delivery::{self, Finish, SignIn, Start, StepWays, Ways};
 use xenonet_adapter::open::Opener;
 use xenonet_adapter::processes::Rules;
 use xenonet_adapter::reader::{Lister, ListerEnv, Tailed};
@@ -116,6 +116,21 @@ fn signed_out(log: &str) -> bool {
     })
 }
 
+// claude --max-turns <n>, which --help doesn't list (2.1.357 takes it): Claude
+// Code ends its turn after so many answers of its model, with a result
+// `error_max_turns`, or in text "Error: Reached max turns (n)". It counts its
+// own answers; a subagent's are counted by XenoNet alone (`step`).
+fn max_steps(n: u32) -> Vec<String> {
+    vec!["--max-turns".into(), n.to_string()]
+}
+
+// An answer of the model, by its message's id: the stream has a line for each
+// block of one, all with the same id.
+fn step(line: &str) -> Option<String> {
+    let v: Value = serde_json::from_str(line.trim()).ok()?;
+    (v["type"] == "assistant").then(|| v["message"]["id"].as_str().map(str::to_string))?
+}
+
 // Its session_id: the stream's first event, or its result.
 fn session_of(log: &str) -> Option<String> {
     delivery::id_under("session_id", log)
@@ -216,6 +231,7 @@ impl Platform for Adapter {
             channel_command: Some(channel_command),
             listen_command: Some(listen_command),
             sandbox: Some(sandbox::ways()),
+            steps: Some(StepWays { args: Some(max_steps), step, reached: delivery::reached_max_turns }),
             ..Ways::default()
         })
     }
@@ -305,7 +321,7 @@ impl Platform for Adapter {
 
 #[cfg(test)]
 mod tests {
-    use super::signed_out;
+    use super::{delivery, max_steps, signed_out, step};
 
     #[test]
     fn a_run_is_signed_out_by_what_claude_code_says_and_never_by_what_its_session_reads_or_says() {
@@ -328,5 +344,28 @@ mod tests {
         ] {
             assert!(signed_out(&format!("{read}\n{refused}\n")), "{refused}");
         }
+    }
+
+    #[test]
+    fn a_runs_steps_are_the_answers_of_its_model_and_its_end_at_the_limit_is_its_own_word() {
+        // Claude Code 2.1.357's stream with --max-turns 2, cut to what is read.
+        let run = r#"{"type":"system","subtype":"init","session_id":"0190d3e0-0000-7000-8000-00000000ab01"}
+{"type":"assistant","message":{"id":"msg_1","content":[{"type":"text","text":"Reading."}]},"parent_tool_use_id":null}
+{"type":"assistant","message":{"id":"msg_1","content":[{"type":"tool_use","name":"Read"}]},"parent_tool_use_id":null}
+{"type":"user","message":{"content":[{"type":"tool_result"}]},"parent_tool_use_id":null}
+{"type":"assistant","message":{"id":"msg_2","content":[{"type":"tool_use","name":"Read"}]},"parent_tool_use_id":"toolu_1"}
+{"type":"result","subtype":"error_max_turns","is_error":true,"num_turns":3,"errors":["Reached maximum number of turns (2)"]}"#;
+        assert_eq!(run.lines().filter_map(step).collect::<Vec<_>>(), ["msg_1", "msg_1", "msg_2"], "one answer in two lines has one id, and a subagent's counts");
+        assert!(delivery::reached_max_turns(run) && delivery::finish_claude_style(run, false).unwrap().error);
+        assert!(delivery::reached_max_turns("Error: Reached max turns (2)"), "in text, as a resumed turn answers");
+        for other in [
+            "It said: Error: Reached max turns (2)",
+            "Error: Reached max turns (many)",
+            r#"{"type":"result","subtype":"success","result":"error_max_turns"}"#,
+            r#"{"type":"user","subtype":"error_max_turns"}"#,
+        ] {
+            assert!(!delivery::reached_max_turns(other), "{other}");
+        }
+        assert_eq!(max_steps(40), ["--max-turns", "40"]);
     }
 }

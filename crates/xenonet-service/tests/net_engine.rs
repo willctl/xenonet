@@ -3151,7 +3151,17 @@ async fn an_intent_waits_for_room_on_its_machine_and_is_started_then() {
 
     let runner = c.world.router.resume.as_ref().unwrap().runner.clone();
     for key in ["claude:a", "claude:b", "claude:c", "claude:d"] {
-        let turn = xenonet_service::compose::runtime::runs::Turn { key, app: "claude", args: &["60".into()], cwd: "/", env: &[], text: String::new(), sign_in: None, temp: None };
+        let turn = xenonet_service::compose::runtime::runs::Turn {
+            key,
+            app: "claude",
+            args: &["60".into()],
+            cwd: "/",
+            env: &[],
+            text: String::new(),
+            sign_in: None,
+            temp: None,
+            limits: xenonet_engine::delivery::limits::Limits::default(),
+        };
         runner.run_program(turn, "/bin/sleep").unwrap();
     }
     let first = made(b.window("POST", "/api/intents", make("hold-on: tag the release")).await);
