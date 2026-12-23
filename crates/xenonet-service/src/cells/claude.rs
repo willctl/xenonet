@@ -624,14 +624,14 @@ mod tests {
         async fn start(&self, name: &CellName) -> adytum::Result<()> {
             self.0.start(name).await
         }
-        async fn exec(&self, name: &CellName, argv: &[String], opts: adytum::ExecOpts) -> adytum::Result<adytum::exec::Output> {
+        async fn exec(&self, name: &CellName, argv: &[String], opts: ExecOpts) -> adytum::Result<adytum::exec::Output> {
             let out = self.0.exec(name, argv, opts).await?;
             if argv.iter().take(2).eq(["env", "-i"]) {
                 std::future::pending::<()>().await;
             }
             Ok(out)
         }
-        async fn stream(&self, name: &CellName, argv: &[String], opts: adytum::ExecOpts) -> adytum::Result<adytum::exec::Duplex> {
+        async fn stream(&self, name: &CellName, argv: &[String], opts: ExecOpts) -> adytum::Result<adytum::exec::Duplex> {
             self.0.stream(name, argv, opts).await
         }
         async fn copy_in(&self, name: &CellName, host: &Path, guest: &str, owner: Option<&adytum::GuestUser>) -> adytum::Result<()> {

@@ -183,7 +183,7 @@ fn a_stopped_session_ends_mid_turn_and_is_not_opened_again() {
     let (session, heard) = started(&side, &w, &dir, "ask");
     let waiting = || asks::list(&w)["asks"].as_array().unwrap().len();
     soon("the ask waits", || waiting() == 1);
-    assert_eq!(side.open(), [session.clone()]);
+    assert_eq!(side.open(), std::slice::from_ref(&session));
     assert!(!side.stop("hermes-agent:not-there") && side.stop(&session) && !side.stop(&session));
     soon("the ask is withdrawn", || waiting() == 0);
     soon("whoever asked hears it was stopped", || heard.lock().unwrap().iter().any(|b| b["limit"] == json!("stopped") && b["live"] == json!(false)));
@@ -218,7 +218,7 @@ fn nothing_goes_over_acp_when_the_limits_cannot_be_read() {
 fn nothing_goes_over_acp_while_xenonet_is_paused() {
     let (w, dir) = world("paused");
     std::fs::write(dir.join("keeps"), "").unwrap();
-    let pause = |on: bool| w.policy.with(|p, h| p.set_paused(h, on, "you")).map(|_| ()).unwrap_or_else(|_| panic!("the pause is kept"));
+    let pause = |on: bool| assert!(w.policy.with(|p, h| p.set_paused(h, on, "you")).is_ok(), "the pause is kept");
     let side = AcpSide::new(Duration::from_millis(50));
     let (session, heard) = started(&side, &w, &dir, "hello");
     soon("it closes when idle", || heard.lock().unwrap().iter().any(|b| b["closed"] == json!(true)) && side.holds(&session));
