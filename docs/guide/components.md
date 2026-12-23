@@ -62,7 +62,7 @@ xenonet update service
 
 The tray isn't in the Updates panel or `xenonet update` yet. A newer disk image replaces it, and `xenonet service install` copies the new one to `~/Applications`.
 
-Downloads are checked against the release manifest's size and SHA-256 hash. Each component is installed into a new version directory. The selected version changes only after validation. Old versions are retained so running MCP processes can finish and a failed service startup can return to the previous version.
+Downloads are checked against the release manifest's size and SHA-256 hash. Each component is installed into a new version directory. The selected version changes only after validation. The version before it stays, so a failed service startup can return to it. Once a new version is in use, XenoNet deletes the versions before those two, along with the downloads it has installed.
 
 The service runs from `runtime/components/service/active`, a copy of the selected version's directory, not from the version directory itself. A first install, a Service update and a rollback each copy the version there while the service is stopped, and `active/.from` names the version it is. So the running `xenonet` keeps one path from version to version. A firewall that lets it accept connections, as a machine in a [network](network.md#the-firewall) needs, keeps letting it in after an update. macOS's firewall also checks the build, so on a Mac XenoNet asks macOS to let each new build in ([network](network.md#the-firewall)); `runtime/components/service/firewall` names the build it last let in. When `active` isn't a copy of the selected version, because no update has made it yet or the copy failed, the service runs from the version's own directory.
 

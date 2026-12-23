@@ -200,35 +200,47 @@ pub async fn stage_package(host: &dyn Lifecycle, file: &str, expected: &Value, e
         let manifest = package_info(Some(&read_json(&NATIVE.join(&[&dest, "component.json"]))?), &m.platform, &m.arch).map_err(Failure::msg)?;
         return Ok(with_root(manifest, &dest, &expected["sha256"]));
     }
-    let staging = files::mkdtemp(&NATIVE.join(&[&parent, ".stage-"]))?;
-    match unpack(&bytes, std::path::Path::new(&staging)) {
+    let staging = files::mkdtemp(&NATIVE.join(&[&parent, STAGE]))?;
+    let staged = unpack_to(host, &bytes, &staging, &dest, component, &version, m).await;
+    // Still there only when it wasn't renamed into place.
+    let _ = files::rm_rf(&staging);
+    Ok(with_root(staged?, &dest, &expected["sha256"]))
+}
+
+/// How the folder a package is unpacked in starts, until it's in place.
+const STAGE: &str = ".stage-";
+
+// Unpacks a package in `staging`, checks it's what its release says and
+// renames it to `dest`; its component.json.
+async fn unpack_to(host: &dyn Lifecycle, bytes: &[u8], staging: &str, dest: &str, component: &str, version: &str, m: &Machine) -> Result<Value, Failure> {
+    match unpack(bytes, std::path::Path::new(staging)) {
         Ok(()) => {}
         Err(Unpack::Refused) => return Err(Failure::msg("Unsafe or oversized component archive.")),
         Err(Unpack::Bad(why)) => return Err(Failure::msg(why)),
         Err(Unpack::Write(e)) => return Err(e.into()),
     }
-    let manifest = package_info(Some(&read_json(&NATIVE.join(&[&staging, "component.json"]))?), &m.platform, &m.arch).map_err(Failure::msg)?;
-    if manifest.get("component").and_then(Value::as_str) != Some(component) || manifest.get("version").map(display).as_deref() != Some(version.as_str()) {
+    let manifest = package_info(Some(&read_json(&NATIVE.join(&[staging, "component.json"]))?), &m.platform, &m.arch).map_err(Failure::msg)?;
+    if manifest.get("component").and_then(Value::as_str) != Some(component) || manifest.get("version").map(display).as_deref() != Some(version) {
         return Err(Failure::msg("Component archive differs from its release manifest."));
     }
     // Service and Tools are each the xenonet binary, in bin/; the tray is
     // its app bundle.
     let bin: Vec<&str> = if component == TRAY { TRAY_EXE.to_vec() } else { vec!["bin", bin_name(&m.platform)] };
-    let mut at: Vec<&str> = vec![staging.as_str()];
+    let mut at: Vec<&str> = vec![staging];
     at.extend(&bin);
     if !std::fs::metadata(NATIVE.join(&at)).is_ok_and(|meta| meta.is_file()) {
         return Err(Failure::msg(format!("Component is missing {}.", bin.join("/"))));
     }
     let until = now_ms() + 30000.0;
     loop {
-        match std::fs::rename(&staging, &dest) {
+        match std::fs::rename(staging, dest) {
             Ok(()) => break,
             Err(e) => {
-                if files::exists(&dest) {
+                if files::exists(dest) {
                     break;
                 }
                 let code = xenonet_os::fs::code_of(&e);
-                let mut err = FsError::of(e, "rename", &staging);
+                let mut err = FsError::of(e, "rename", staging);
                 if err.code.is_some() {
                     err.message = format!("{} -> '{dest}'", err.message);
                 }
@@ -239,7 +251,41 @@ pub async fn stage_package(host: &dyn Lifecycle, file: &str, expected: &Value, e
             }
         }
     }
-    Ok(with_root(manifest, &dest, &expected["sha256"]))
+    Ok(manifest)
+}
+
+/// How long a download nothing installed stays, since one another process
+/// is still making, or about to install, is in the same folder.
+const DOWNLOAD_KEPT: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
+
+/// Takes away what a switch to a component's selected version left behind,
+/// with the install lock held: the versions before `previous`, which is
+/// kept to go back to, folders an unpacking cut short left, and downloads,
+/// `file`'s and any over a day old. A newer version than the selected one
+/// stays: it's an update waiting for terminals to close. What can't go now
+/// (a program still running, on Windows) goes after the next switch.
+pub fn tidy(component: &str, previous: Option<&Value>, file: Option<&str>, env: &Env, m: &Machine) {
+    let Ok(Some(selected)) = current_component(component, env, m) else { return };
+    let dir = NATIVE.join(&[&components_dir(env, m), component]);
+    let folder = |v: &Value| Some(format!("{}-{}", v.get("version")?.as_str()?, v.get("sha256")?.as_str()?.get(..16)?));
+    let kept = [folder(&selected), previous.and_then(folder)];
+    for name in files::read_dir_names(&dir).unwrap_or_default() {
+        let older = || {
+            let version = name.rsplit_once('-').map(|(v, _)| json!(v));
+            newer(version.as_ref(), selected.get("version")) == Ok(false) && !kept.iter().flatten().any(|k| *k == name)
+        };
+        if name.starts_with(STAGE) || older() {
+            let _ = files::rm_rf(&NATIVE.join(&[&dir, &name]));
+        }
+    }
+    let downloads = NATIVE.join(&[&runtime_dir(env, m), "downloads"]);
+    for name in files::read_dir_names(&downloads).unwrap_or_default() {
+        let at = NATIVE.join(&[&downloads, &name]);
+        let old = || std::fs::metadata(&at).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age > DOWNLOAD_KEPT);
+        if file == Some(at.as_str()) || old() {
+            let _ = files::rm_rf(&at);
+        }
+    }
 }
 
 /// The install lock: one updater at a time, shared by Desktop, the CLI
@@ -453,9 +499,10 @@ mod tests {
         ]);
         assert_eq!(refused(earlier, "1.2.3"), "Component is missing bin/xenonet.");
         assert!(refused(b"not a package at all".repeat(40), "1.2.3").starts_with("TAR_ENTRY_INVALID"));
-        // None of them went in beside the versions that are.
+        // None of them went in beside the versions that are, or left what it
+        // unpacked.
         let left: Vec<String> = std::fs::read_dir(tools_dir(&p)).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
-        assert!(left.iter().all(|n| n.starts_with(".stage-")), "{left:?}");
+        assert!(left.is_empty(), "{left:?}");
         std::fs::remove_dir_all(&p.dir).unwrap();
     }
 

@@ -30,7 +30,10 @@ pub fn run(_args: &[String], flags: &Flags) -> Done {
     let mut item = manifest.as_object().cloned().unwrap_or_default();
     item.insert("size".into(), Value::from(bytes.len()));
     item.insert("sha256".into(), Value::String(cores::digest(&bytes)?));
-    let mut result = cores::activate_package(&package, &Value::Object(item))?;
+    let activated = cores::activate_package(&package, &Value::Object(item));
+    // Made here for this run alone, whatever came of it.
+    let _ = std::fs::remove_file(&package);
+    let mut result = activated?;
     let launcher = cores::install_launcher()?.unwrap_or_default();
     // The command runs the Tools, so it waits for them.
     let dir = cores::command_dir()?;
