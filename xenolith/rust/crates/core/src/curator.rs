@@ -913,7 +913,8 @@ fn log_entries(plan: &Value, notes: &[Note], writes: &[PageWrite], held: &[HeldO
             text.push_str(&format!("\n\n{}", meta_lines.join("  \n")));
         }
         // A body can't begin an entry of its own.
-        let body = to_lf(e["body"].as_str().unwrap_or("")).trim().lines().map(|l| if l.starts_with("## ") { format!("#{l}") } else { l.to_string() }).collect::<Vec<_>>().join("\n");
+        let body =
+            to_lf(e["body"].as_str().unwrap_or("")).trim().lines().map(|l| if l.starts_with("# ") || l.starts_with("## ") { format!("##{l}") } else { l.to_string() }).collect::<Vec<_>>().join("\n");
         if !body.is_empty() {
             text.push_str(&format!("\n\n{body}"));
         }
@@ -1671,13 +1672,16 @@ impl Curator {
         }
         // Content from outside is filed on its own: it never shares a prompt with the person's notes,
         // where text planted in it could steer how they are filed.
-        // The person's own words, and what an app on this machine passes on of them, may change
-        // preferences, so other notes don't share a prompt with them either.
-        let kind_of = |n: &Note| (n.source == "external", n.source == "user" || n.relayed);
+        let outside = |n: &Note| n.source == "external";
+        // Nor do the person's own notes, what an app here passes on of their words, and the rest share
+        // one, since each may do something the next may not (hold_reasons). Those go in the order they
+        // came, so that the newer of two values is filed last.
+        let kind_of = |n: &Note| (outside(n), n.source == "user", n.relayed);
         let kind = notes.first().map(kind_of);
+        let from_outside = notes.first().is_some_and(outside);
         let mut batch: Vec<Note> = vec![];
         let mut chars = 0;
-        for n in notes.iter().filter(|n| Some(kind_of(n)) == kind) {
+        for n in notes.iter().filter(|n| outside(n) == from_outside).take_while(|n| Some(kind_of(n)) == kind) {
             if batch.len() >= self.cfg.batch_max {
                 break;
             }

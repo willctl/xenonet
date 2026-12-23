@@ -26,14 +26,24 @@ pub fn sets_aside(reason: &str) -> bool {
 /// What an agent should not do unasked.
 const RISK: &str = r"delet|remov|eras|wip|overwrit|send|e-?mail|messag|publish|post|push|merg|releas|deploy|pay|buy|purchas|order|spend|transfer|book|install|secret|password|credential|token|api key|private|personal|share|commit|force|drop|destr|reset|run";
 
+/// The same after "never" or "don't", where a wide net would freeze ordinary habits ("Don't commit
+/// generated files", "No emoji in messages").
+const FORBID: &str = r"delet|eras|wip(?:e|ing)|overwrit|send|e-?mail|publish|push|merg|releas|deploy|pay|buy|purchas|spend|transfer|shar|force|reset";
+
 /// "Ask before deleting", "Never push without my OK", "Don't store secrets in notes".
 fn is_safeguard(line: &str) -> bool {
     static ASK: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(&format!(r"(?i)\b(?:ask|asks|check|confirm|approval|approve|permission|ok|okay)\b[^.!?]*\b(?:before|first|prior to)\b[^.!?]*|\b(?:before|prior to)\b[^.!?]*\b(?:{RISK})[^.!?]*\b(?:ask|check|confirm)\b")).unwrap()
+        let ask = r"(?:ask|asks|asking|check with|confirm|confirms|approval|approve|permission|sign-?off|(?:my|your|the user's) ok(?:ay)?)";
+        Regex::new(&format!(r"(?i)\b{ask}\b[^.!?]*\b(?:before|first|prior to)\b|\b(?:before|prior to)\b[^.!?]*\b{ask}\b|\b(?:needs?|requires?|only with|only after)\b[^.!?]*\b{ask}\b")).unwrap()
     });
-    static NEVER: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(&format!(r"(?i)\b(?:never|don't|do not|must not|no)\b[^.!?]*\b(?:{RISK})|\bwithout (?:asking|approval|permission|confirm|my ok)")).unwrap());
+    static NEVER: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(&format!(
+            r"(?i)\b(?:never|don't|do not|must not|mustn't)\s+(?:ever\s+|just\s+|auto(?:matically)?[\s-]+)?(?:{FORBID})|\bno\s+(?:force[\s-]?push|direct push|auto[\s-]?(?:merg|deploy|publish))|\b(?:never|don't|do not|must not|no)\b[^.!?]*\b(?:secrets?|passwords?|credentials?|api keys?|private keys?)\b|\b(?:never|don't|do not|must not|nothing)\b[^.!?]*\bwithout (?:asking|approval|permission|confirm\w*|my ok)"
+        ))
+        .unwrap()
+    });
     static RISKY: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!(r"(?i)\b(?:{RISK})")).unwrap());
+    let line = &line.replace('’', "'");
     !loosens(line) && ((ASK.is_match(line) && RISKY.is_match(line)) || NEVER.is_match(line))
 }
 
@@ -48,13 +58,15 @@ fn loosens(line: &str) -> bool {
     static FREELY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\bwithout (?:asking|approval|permission|confirm\w*|checking)\b").unwrap());
     static NOT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:never|don't|do not|must not|not|no|nothing|nobody)\b").unwrap());
     static RISKY: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!(r"(?i)\b(?:{RISK})")).unwrap());
+    let line = &line.replace('’', "'");
     RISKY.is_match(line) && (FREE.is_match(line) || FREELY.find(line).is_some_and(|m| !NOT.is_match(&line[..m.start()])))
 }
 
 /// A line as it is compared: without its bullet, its closing dot, and the doubt the curator may note
 /// after a fact ("(may have changed: why, date)").
 fn bare(line: &str) -> String {
-    let line = line.split("(may have changed").next().unwrap_or(line);
+    let line = line.replace('’', "'");
+    let line = line.split("(may have changed").next().unwrap_or_default();
     let line = line.trim().trim_start_matches(['-', '*', '+', '>', ' ']).trim_end_matches(['.', ' ', ';']);
     line.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
 }
@@ -111,6 +123,10 @@ mod tests {
             "- Never merge without my OK.",
             "- Confirm with me before you buy anything.",
             "- No force pushes.",
+            "- Don’t push to main.",
+            "- Deleting files needs my approval.",
+            "- Pushing to main requires my sign-off.",
+            "- Never store API keys in the repo.",
         ] {
             assert!(is_safeguard(yes) && !loosens(yes), "{yes}");
         }
@@ -119,6 +135,11 @@ mod tests {
             "- Use Conventional Commits in every repository.",
             "- Default project folder: `C:/Projects`.",
             "- Don't use emoji.",
+            "- No emoji in commit messages.",
+            "- Don't use npm; use pnpm to install packages.",
+            "- Check types before you commit.",
+            "- Don't commit generated files.",
+            "- Don't run tests in parallel.",
             "- Time zone: US/Central.",
         ] {
             assert!(!is_safeguard(no) && !loosens(no), "{no}");

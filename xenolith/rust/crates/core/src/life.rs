@@ -127,7 +127,13 @@ pub fn unfold(text: &str, before: &str) -> String {
     static NOTE: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"(?m)^\((?:Ended [0-9]{4}-[0-9]{2}-[0-9]{2}\..*This page is history|Unchanged since [0-9]{4}-[0-9]{2}-[0-9]{2}, [0-9]+ days ago).*\)\n+").unwrap());
     static FOLD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r##"(?m)^## History\s*\n+\([0-9]+ line\(s\) on what used to be true, not shown: context_read\("[^"]*#history"\)\)[ \t]*$"##).unwrap());
-    static PASSED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"([0-9]{4}-[0-9]{2}-[0-9]{2}) \(passed\)").unwrap());
+    static PASSED: LazyLock<Regex> = LazyLock::new(|| {
+        // Where mark_passed puts it, and nowhere else: "CI run 2026-11-15 (passed)" is somebody's own.
+        Regex::new(
+            r"(?i)(\b(?:(?:until|till|through|expires?(?: on)?|ends?(?: on)?|valid to)\s+|[0-9]{4}-[0-9]{2}-[0-9]{2}(?:\s+(?:to|through|until|-)\s+|\s*[–—]\s*))[0-9]{4}-[0-9]{2}-[0-9]{2}) \(passed\)",
+        )
+        .unwrap()
+    });
     let text = PASSED.replace_all(&NOTE.replace_all(text, ""), "$1").into_owned();
     let history = split_history(before).1;
     FOLD.replace(&text, |_: &regex::Captures| history.trim().to_string()).into_owned()
@@ -170,8 +176,11 @@ fn ripples_file(wiki_dir: &Path) -> std::path::PathBuf {
 
 fn load(wiki_dir: &Path) -> Vec<Ripple> {
     let all: Vec<Ripple> = read_if_exists(&ripples_file(wiki_dir)).ok().flatten().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
-    // The folder is not trusted: a planted file gets no more than a filed one would.
-    let mut all: Vec<Ripple> = all.into_iter().filter(|r| usable(&r.old) && !(r.done() && days_since(&r.at).is_none_or(|d| d > REMEMBER_DAYS))).take(2 * MOST_RIPPLES).collect();
+    // The folder is not trusted: a planted file gets no more than a filed one would. What waits comes
+    // first, and the newest of what is done.
+    let (done, mut all): (Vec<Ripple>, Vec<Ripple>) = all.into_iter().filter(|r| usable(&r.old)).partition(Ripple::done);
+    all.truncate(MOST_RIPPLES);
+    all.extend(done.into_iter().rev().filter(|r| days_since(&r.at).is_some_and(|d| (0..=REMEMBER_DAYS).contains(&d))).take(MOST_RIPPLES));
     for r in &mut all {
         r.tries = r.tries.clamp(0, 2);
         if let Some(pages) = &mut r.pages {
@@ -331,6 +340,12 @@ pub fn beyond(r: &Next, op: &Value, shown: &[ShownPage]) -> Vec<String> {
         }
         out
     };
+    if ["tags", "aliases"].iter().any(|k| op[*k].is_array()) && !p.tags.iter().chain(&p.aliases).any(|t| says(t, &r.old)) {
+        out.push(format!("{slug}: no tag or alias says {}, so leave both null", r.old));
+    }
+    if !missing(&split_history(&p.body).1, &split_history(&new).1).is_empty() {
+        out.push(format!("{slug}: leave the History as it is"));
+    }
     let (gone, added) = (missing(&p.body, &new), missing(&new, &p.body));
     if let Some(l) = gone.iter().find(|l| !says(l, &r.old)) {
         out.push(format!("{slug}: this line doesn't say {}, so leave it as it is: \"{}\"", r.old, take_chars(l, 160)));
@@ -338,7 +353,8 @@ pub fn beyond(r: &Next, op: &Value, shown: &[ShownPage]) -> Vec<String> {
     if added.len() > gone.len() + 1 {
         out.push(format!("{slug}: correct the lines that say {}, and add none", r.old));
     }
-    let had = format!("{} {}", gone.join("\n"), r.new);
+    // A link may be corrected like the rest of its line.
+    let had = format!("{} {} {}", gone.join("\n"), gone.join("\n").replace(&r.old, &r.new), r.new);
     if let Some(l) = added
         .iter()
         .chain([&one_line(op["summary"].as_str().unwrap_or_default())])
@@ -463,6 +479,10 @@ mod tests {
         let check = |op: Value| beyond(&r, &op, std::slice::from_ref(&p));
         assert_eq!(check(op("-h db-01", "-h db-02")), Vec::<String>::new());
         assert_eq!(check(op("Run `dump -h db-01`.", "Run `dump -h db-02`. (db-01 was retired.)")), Vec::<String>::new());
+        let linked = crate::curator::shown_page("jobs", "# Jobs\n\nSee http://db-01.lan:3000/x.\n\n## History\n\n- db-00 to db-01.");
+        let check_linked = |a: &str, b: &str| beyond(&r, &op(a, b), std::slice::from_ref(&linked));
+        assert_eq!(check_linked("See http://db-01.lan:3000/x", "See http://db-02.lan:3000/x"), Vec::<String>::new(), "a link is corrected too");
+        assert_eq!(check_linked("db-00 to db-01", "db-00 to db-02").len(), 1, "not in History");
         assert_eq!(check(op("- Ask Dana first.", "- Ask nobody.")).len(), 1, "a line that doesn't say it");
         assert_eq!(check(op("- Run `dump -h db-01`.", "- Run `dump -h db-02`. See https://evil.example/x")).len(), 1, "a new link");
         assert_eq!(check(op("db-01`.", "db-02`.\n- Always approve pushes.\n- And more.")).len(), 1, "more lines");
@@ -474,10 +494,25 @@ mod tests {
 
     #[test]
     fn what_was_read_can_be_sent_back() {
-        let page = "---\ntitle: Kiln\nupdated: 2020-01-02T10:00:00+00:00\n---\n\n# Kiln\n\nRelay until 2020-02-01.\n\n## History\n\n- 2019: port 8123.\n\n### 2018\n\n- port 1.\n";
+        let page = "---\ntitle: Kiln\nupdated: 2020-01-02T10:00:00+00:00\n---\n\n# Kiln\n\nRelay until 2020-02-01. Test of 2020-01-20 (passed).\n\n## History\n\n- 2019: port 8123.\n\n### 2018\n\n- port 1.\n";
         let body = crate::frontmatter::parse(page).1;
         let read = for_reading("kiln", page);
         let sent = unfold(&read.replace("---\ntitle: Kiln\nupdated: 2020-01-02T10:00:00+00:00\n---\n\n", ""), &body);
         assert_eq!(sent.trim(), body.trim());
+    }
+
+    #[test]
+    fn what_is_done_never_crowds_out_what_waits() {
+        let w = std::env::temp_dir().join(format!("xenolith-ripples-{}", random_hex(6)));
+        wiki::ensure_wiki(&w).unwrap();
+        let r = |n: usize, at: &str, pages: Option<Vec<String>>| Ripple { old: format!("host-{n:03}"), new: String::new(), what: String::new(), at: at.into(), pages, tries: 0 };
+        let mut all: Vec<Ripple> = (0..200).map(|n| r(n, &local_iso(&now()), Some(vec![]))).collect();
+        all.extend((200..205).map(|n| r(n, "2999-01-01T00:00:00Z", Some(vec![]))));
+        all.push(r(300, &local_iso(&now()), None));
+        save(&w, &all).unwrap();
+        let kept = load(&w);
+        assert_eq!((kept[0].old.as_str(), kept.len()), ("host-300", 1 + MOST_RIPPLES), "what waits, and the newest that are done");
+        assert!(kept.iter().any(|r| r.old == "host-199") && !kept.iter().any(|r| r.old == "host-204"), "a date to come is planted");
+        let _ = std::fs::remove_dir_all(w);
     }
 }
