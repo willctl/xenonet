@@ -150,6 +150,21 @@ async fn streams_that_say_something_dont_use_up_the_tries() {
 }
 
 #[tokio::test]
+async fn a_card_that_changes_ends_the_following() {
+    let f = fake();
+    let agent = f.agent().await;
+    let (tx, mut rx) = mpsc::channel(64);
+    let following = tokio::spawn(async move { agent.delegate("drop", None, None, &tx).await });
+    // It took the text and its stream dropped; the card changes before the
+    // stream is picked up.
+    assert!(matches!(rx.recv().await, Some(Update::Working { .. })));
+    f.seen.lock().unwrap().version = "2.0.0".into();
+    let r = following.await.unwrap().unwrap();
+    assert!(!r.stopped && r.why.as_deref().unwrap().contains("card changed"), "{r:?}");
+    assert_eq!(f.seen.lock().unwrap().methods, vec!["SendStreamingMessage"], "the bearer doesn't go out again");
+}
+
+#[tokio::test]
 async fn a_task_is_resumed_from_its_id() {
     let f = fake();
     let agent = f.agent().await;

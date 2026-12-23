@@ -48,6 +48,10 @@ fn outbound() -> (Arc<Outbound>, Asked, Arc<Memory>) {
 }
 
 fn outbound_on(db: Option<Arc<Db>>) -> (Arc<Outbound>, Asked, Arc<Memory>) {
+    outbound_at(db, Arc::new(|| NOW))
+}
+
+fn outbound_at(db: Option<Arc<Db>>, now: Arc<dyn Fn() -> f64 + Send + Sync>) -> (Arc<Outbound>, Asked, Arc<Memory>) {
     let asked: Asked = Arc::default();
     let a = asked.clone();
     let keep = Arc::new(Memory::default());
@@ -58,7 +62,7 @@ fn outbound_on(db: Option<Arc<Db>>) -> (Arc<Outbound>, Asked, Arc<Memory>) {
             a.lock().unwrap().push((slug.to_string(), scopes.clone()));
             Ok(())
         }),
-        now: Arc::new(|| NOW),
+        now,
         // Well past what any of these takes: an answer comes as soon as
         // its task stops.
         block: Duration::from_secs(30),
@@ -73,6 +77,10 @@ fn session(id: &str, project: Option<&str>) -> Caller {
 }
 
 async fn register(o: &Outbound, f: &Fake, approve_host: Option<String>) -> Result<Value, String> {
+    register_for(o, f, approve_host, 30.0).await
+}
+
+async fn register_for(o: &Outbound, f: &Fake, approve_host: Option<String>, days: f64) -> Result<Value, String> {
     let private = format!("localhost:{}", f.port);
     let shown = o.preview(&f.url("/"), Some(&private)).await?;
     o.register(Register {
@@ -83,7 +91,7 @@ async fn register(o: &Outbound, f: &Fake, approve_host: Option<String>) -> Resul
         private_host: Some(private),
         agents: json!(["claude:fix"]),
         projects: json!(["atlas"]),
-        days: 30.0,
+        days,
         token: Some(TOKEN.into()),
     })
     .await
@@ -286,6 +294,49 @@ async fn a_task_the_person_signed_in_for_is_heard_of() {
     let asked = f.seen.lock().unwrap().methods.len();
     assert_eq!(o.delegate(&me, "actor:scout", None, Some(id)).await.unwrap()["state"], "done");
     assert_eq!(f.seen.lock().unwrap().methods.len(), asked);
+}
+
+/// An agent whose task goes on, each of its streams ending with it
+/// working.
+fn never_done(f: &Fake) {
+    f.seen.lock().unwrap().subscribe.extend((0..50).map(|_| Some(vec![task("TASK_STATE_WORKING", None)])));
+}
+
+fn resubscribed(f: &Fake) -> usize {
+    f.seen.lock().unwrap().methods.iter().filter(|m| *m == "SubscribeToTask").count()
+}
+
+#[tokio::test]
+async fn removing_one_ends_the_following_of_its_tasks() {
+    let f = fake();
+    let (o, _, _) = outbound();
+    register(&o, &f, None).await.unwrap();
+    never_done(&f);
+    let handed = tokio::spawn({
+        let o = o.clone();
+        async move { o.delegate(&session("claude:fix", None), "actor:scout", Some("drop"), None).await }
+    });
+    while resubscribed(&f) == 0 {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert!(o.remove("actor:scout").await.unwrap());
+    let e = tokio::time::timeout(Duration::from_secs(5), handed).await.unwrap().unwrap().unwrap_err();
+    assert!(e.contains("gone"), "{e}");
+    // The next would have been a second after the first.
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert_eq!(resubscribed(&f), 1, "nothing more goes out with its bearer");
+}
+
+#[tokio::test]
+async fn a_registration_that_runs_out_ends_the_following_of_its_tasks() {
+    let f = fake();
+    let began = std::time::Instant::now();
+    let (o, _, _) = outbound_at(None, Arc::new(move || NOW + began.elapsed().as_secs_f64() * 1000.0));
+    register_for(&o, &f, None, 3.0 / 86400.0).await.unwrap();
+    never_done(&f);
+    let a = o.delegate(&session("claude:fix", None), "actor:scout", Some("drop"), None).await.unwrap();
+    assert_eq!(a["state"], "lost", "{a}");
+    assert!(a["text"].as_str().unwrap().contains("ran out"), "{a}");
 }
 
 #[tokio::test]
