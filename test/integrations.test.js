@@ -11,12 +11,12 @@ import path from "node:path";
 import { load } from "js-yaml";
 import { APPS } from "../src/shared/apps.js";
 import { withVersions } from "../scripts/apps.mjs";
-import { fitter, ROOT, survey } from "../scripts/integrations.mjs";
+import { fitter, ROOT, survey, versionsFor } from "../scripts/integrations.mjs";
 import { keep, render } from "../scripts/integrations/issue.mjs";
 import { checkRecords, readPins, readRecords } from "../scripts/integrations/records.mjs";
 import { diff } from "../scripts/integrations/diff.mjs";
 import { probe, runner, verify, withoutSecrets, write } from "../scripts/integrations/probe.mjs";
-import { compare, latestOf, newest, standing } from "../scripts/integrations/versions.mjs";
+import { compare, latestOf, newest, publishedOf, standing } from "../scripts/integrations/versions.mjs";
 
 const fits = await fitter();
 
@@ -157,29 +157,89 @@ test("versions compare by their numbers, and a prerelease comes before its relea
   );
 });
 
-test("the newest version comes from the registry's channel, and what can't be asked says so", async (t) => {
+const LONG_AGO = "2026-01-01T00:00:00.000Z";
+
+// The registries, answering what's given and nothing else.
+function registries(t, answers) {
   const real = globalThis.fetch;
   t.after(() => (globalThis.fetch = real));
-  const answers = {
-    "https://registry.npmjs.org/@nova%2fcli": { "dist-tags": { latest: "1.3.0", next: "2.0.0-rc.1" }, versions: { "1.2.9": {}, "1.3.0": {} } },
-    "https://pypi.org/pypi/nova/json": { info: { version: "0.9.0rc1" }, releases: { "0.8.0": [{ yanked: false }], "0.8.1": [{ yanked: true }], "0.9.0rc1": [{ yanked: false }] } },
-    "https://crates.io/api/v1/crates/nova": { crate: { max_stable_version: "4.0.0" }, versions: [{ num: "3.1.0" }, { num: "3.2.0", yanked: true }, { num: "4.0.0" }] },
-    "https://registry.npmjs.org/odd": { "dist-tags": { latest: "1.0.0; rm -rf ~" } },
-  };
   globalThis.fetch = async (url) => {
     if (!answers[url]) throw Object.assign(new TypeError("fetch failed"), { cause: { code: "ENOTFOUND" } });
     return { ok: true, json: async () => answers[url] };
   };
-  assert.deepEqual(await latestOf({ name: "@nova/cli", registry: "npm" }), { latest: "1.3.0" });
-  assert.deepEqual(await latestOf({ name: "@nova/cli", registry: "npm", channel: "next" }), { latest: "2.0.0-rc.1" });
-  assert.deepEqual(await latestOf({ name: "@nova/cli", registry: "npm", channel: "1.2.x" }), { latest: "1.2.9" });
-  assert.deepEqual(await latestOf({ name: "nova", registry: "pypi" }), { latest: "0.8.0" });
-  assert.deepEqual(await latestOf({ name: "nova", registry: "crates", channel: "3" }), { latest: "3.1.0" });
+}
+
+test("the newest version comes from the registry's channel, and what can't be asked says so", async (t) => {
+  const answers = {
+    "https://registry.npmjs.org/@nova%2fcli": { "dist-tags": { latest: "1.3.0", next: "2.0.0-rc.1" }, versions: { "1.2.9": {}, "1.3.0": {}, "2.0.0-rc.1": {} }, time: { "1.2.9": LONG_AGO, "1.3.0": LONG_AGO, "2.0.0-rc.1": LONG_AGO } },
+    "https://pypi.org/pypi/nova/json": { info: { version: "0.9.0rc1" }, releases: { "0.8.0": [{ yanked: false, upload_time_iso_8601: LONG_AGO }], "0.8.1": [{ yanked: true }], "0.9.0rc1": [{ yanked: false }] } },
+    "https://crates.io/api/v1/crates/nova": { crate: { max_stable_version: "4.0.0" }, versions: [{ num: "3.1.0", created_at: LONG_AGO }, { num: "3.2.0", yanked: true }, { num: "4.0.0" }] },
+    "https://registry.npmjs.org/odd": { "dist-tags": { latest: "1.0.0; rm -rf ~" } },
+  };
+  registries(t, answers);
+  assert.deepEqual(await latestOf({ name: "@nova/cli", registry: "npm" }), { latest: "1.3.0", published: LONG_AGO });
+  assert.deepEqual(await latestOf({ name: "@nova/cli", registry: "npm", channel: "next" }), { latest: "2.0.0-rc.1", published: LONG_AGO });
+  assert.deepEqual(await latestOf({ name: "@nova/cli", registry: "npm", channel: "1.2.x" }), { latest: "1.2.9", published: LONG_AGO });
+  assert.deepEqual(await latestOf({ name: "nova", registry: "pypi" }), { latest: "0.8.0", published: LONG_AGO });
+  assert.deepEqual(await latestOf({ name: "nova", registry: "crates", channel: "3" }), { latest: "3.1.0", published: LONG_AGO });
   assert.deepEqual(await latestOf({ name: "odd", registry: "npm" }), { error: "its newest version isn't one" }, "a registry's answer is never taken for more than a version");
   assert.deepEqual(await latestOf({ name: "gone", registry: "npm" }), { error: "couldn't reach registry.npmjs.org (ENOTFOUND)" });
   assert.deepEqual(await latestOf({ name: "ext::sh -c id", registry: "git" }), { error: "only an https:// git address is read" });
   const [row] = await survey([{ id: "nova", record: { ...RECORD, upstream: [{ ...RECORD.upstream[0], held: "1.3 drops the event we read" }] } }]);
   assert.deepEqual([row.verified, row.latest, row.state], ["1.2.0", "1.3.0", "held"]);
+});
+
+// Someone who takes over a package publishes a version that is mostly found
+// and pulled within days: none is taken before it has been out that long.
+test("a version that came out hours ago isn't taken unless a person says so", async (t) => {
+  const now = Date.parse("2026-02-10T12:00:00Z");
+  const [hours, days] = ["2026-02-10T07:00:00.000Z", "2026-02-05T00:00:00.000Z"];
+  registries(t, {
+    "https://registry.npmjs.org/@nova%2fcli": { "dist-tags": { latest: "1.4.0" }, versions: { "1.2.0": {}, "1.3.0": {}, "1.3.1": { deprecated: "broken" }, "1.4.0": {}, "1.5.0": {} }, time: { "1.2.0": LONG_AGO, "1.3.0": days, "1.3.1": days, "1.4.0": hours, "1.5.0": days } },
+    "https://pypi.org/pypi/nova/json": { info: { version: "2.0.0" }, releases: { "1.9.0": [{ yanked: false, upload_time_iso_8601: days }], "1.9.1": [{ yanked: true, upload_time_iso_8601: days }], "2.0.0": [{ yanked: false, upload_time_iso_8601: days }, { yanked: false, upload_time_iso_8601: hours }] } },
+    "https://crates.io/api/v1/crates/nova": { crate: { max_stable_version: "4.0.0" }, versions: [{ num: "3.9.0", created_at: days }, { num: "3.9.1", yanked: true, created_at: days }, { num: "4.0.0", created_at: hours }] },
+    "https://crates.io/api/v1/crates/only": { crate: { max_stable_version: "1.0.0" }, versions: [{ num: "1.0.0", created_at: hours }] },
+    "https://crates.io/api/v1/crates/undated": { crate: { max_stable_version: "1.3.0" }, versions: [{ num: "1.3.0" }] },
+    "https://api.github.com/repos/acme/nova/releases/latest": { tag_name: "v7.1.0", published_at: hours },
+    "https://api.github.com/repos/acme/nova/releases?per_page=50": [{ tag_name: "v7.1.0", published_at: hours }, { tag_name: "v7.0.9", published_at: days, prerelease: true }, { tag_name: "v7.0.1", published_at: days }],
+  });
+  const npm = { name: "@nova/cli", registry: "npm" };
+  const young = (version) => ({ version, published: hours });
+  assert.deepEqual(await latestOf(npm, { now }), { latest: "1.3.0", published: days, young: young("1.4.0") }, "the newest old enough, not one withdrawn, nor one past the channel's own");
+  assert.deepEqual(await latestOf(npm, { now, minAge: 0 }), { latest: "1.4.0", published: hours });
+  assert.deepEqual(await latestOf(npm, { now, minAge: 30 }), { latest: "1.2.0", published: LONG_AGO, young: young("1.4.0") });
+  assert.deepEqual(await latestOf({ name: "nova", registry: "pypi" }, { now }), { latest: "1.9.0", published: days, young: young("2.0.0") }, "a version is as new as the last file put in it");
+  assert.deepEqual(await latestOf({ name: "nova", registry: "crates" }, { now }), { latest: "3.9.0", published: days, young: young("4.0.0") });
+  assert.deepEqual(await latestOf({ name: "only", registry: "crates" }, { now }), { latest: null, young: young("1.0.0") });
+  assert.deepEqual(await latestOf({ name: "undated", registry: "crates" }, { now }), { latest: "1.3.0", undated: true });
+  assert.deepEqual(await latestOf({ name: "acme/nova", registry: "github" }, { now }), { latest: "7.0.1", published: days, young: young("7.1.0") });
+  assert.equal(await publishedOf(npm, "1.4.0"), hours);
+  assert.equal(await publishedOf(npm, "9.9.9"), null);
+
+  const record = (name, registry, verified, more) => ({ id: "nova", record: { ...RECORD, upstream: [{ name, registry, verified, ...more }] } });
+  const stand = async (verified, options, more) => {
+    const [row] = await survey([record("@nova/cli", "npm", verified, more)], { now, ...options });
+    return [row.state, row.latest];
+  };
+  assert.deepEqual(await stand("1.2.0"), ["behind", "1.3.0"]);
+  assert.deepEqual(await stand("1.3.0"), ["young", "1.4.0"], "not behind until it's old enough");
+  assert.deepEqual(await stand("1.4.0"), ["current", "1.4.0"], "one already taken is current, not ahead");
+  assert.deepEqual(await stand("1.3.0", { minAge: 0 }), ["behind", "1.4.0"]);
+  assert.deepEqual(await stand("1.3.0", {}, { held: "breaks" }), ["held", "1.4.0"]);
+
+  const careful = { now, careful: true };
+  const at = (r, version, options = careful) => versionsFor(r, version, options);
+  const nova = record("@nova/cli", "npm", "1.2.0");
+  assert.deepEqual((await at(nova, "latest")).versions, { "@nova/cli": "1.3.0" });
+  assert.deepEqual(await at(record("@nova/cli", "npm", "1.3.0"), "latest"), { versions: { "@nova/cli": "1.3.0" }, waiting: ["@nova/cli 1.4.0 came out 2026-02-10, under 3 days ago"], notes: [] });
+  assert.deepEqual((await at(record("@nova/cli", "npm", "1.4.0"), "latest")).versions, { "@nova/cli": "1.4.0" }, "never back to an older one");
+  assert.deepEqual((await at(nova, "latest", { ...careful, minAge: 0 })).versions, { "@nova/cli": "1.4.0" });
+  await assert.rejects(at(nova, "1.4.0"), /1\.4\.0 came out 2026-02-10, under 3 days ago.*--min-age 0/, "nor when it's named");
+  assert.deepEqual((await at(nova, "1.4.0", { ...careful, minAge: 0 })).versions, { "@nova/cli": "1.4.0" });
+  await assert.rejects(at(record("only", "crates", null), "latest"), /only 1\.0\.0 came out 2026-02-10.*--min-age 0/);
+  const undated = record("undated", "crates", "1.2.0");
+  await assert.rejects(at(undated, "latest"), /the day undated 1\.3\.0 came out isn't known/);
+  assert.deepEqual(await at(undated, "1.3.0"), { versions: { undated: "1.3.0" }, waiting: [], notes: ["the day undated 1.3.0 came out isn't known, so its age wasn't checked"] });
 });
 
 test("a contract's diff names what came and went, whatever order it's written in", () => {
@@ -295,6 +355,9 @@ test("the weekly issue says what moved and the code it touches, and what was dow
   const fenced = /\n(`{4,})text\n([\s\S]*?)\n\1\n/.exec(body);
   assert.ok(fenced[2].includes("@someone ``` <b>"), "a fence longer than any it holds");
   assert.equal(render({ upstreams: [REPORT.upstreams[1]], probes: [] }, "2026-02-01").moved, false);
+  const young = render({ upstreams: [{ ...REPORT.upstreams[0], state: "young", published: "2026-01-31T09:00:00.000Z" }], probes: [] }, "2026-02-01");
+  assert.equal(young.moved, false, "a version too new to take is no one's work yet");
+  assert.match(young.body, /nova \(@nova\/cli\) at 1\.2\.0: 1\.3\.0 came out 2026-01-31/);
   const many = { upstreams: [], probes: Array.from({ length: 400 }, (_, i) => ({ id: `p${i}`, files: [{ file: "contract/a.txt", changes: Array(40).fill("+ x".padEnd(200, "y")), surfaces: [] }] })) };
   const long = render(many, "2026-02-01").body;
   assert.ok(long.length < 65_536, "GitHub's limit for an issue");

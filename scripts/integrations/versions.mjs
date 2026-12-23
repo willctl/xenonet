@@ -107,52 +107,106 @@ async function fromGit(url, channel, verified) {
   return tag;
 }
 
+// How long a version has been out before it's taken, in days. One published by
+// somebody who took over a package is mostly found and pulled within the
+// first days, so the ones who wait never run it.
+export const MIN_AGE_DAYS = 3;
+const DAY_MS = 86_400_000;
+
+// Each gives { newest, out, gone }: the newest version in the channel, the
+// day each version came out where the registry says ({} where it doesn't),
+// and the versions withdrawn since. `young(day)` is whether a day is too
+// recent, for the registry that says only the newest one's until asked again.
 const SOURCES = {
   async npm({ name, channel = "latest" }) {
-    const info = await getJson(`https://registry.npmjs.org/${name.replace("/", "%2f")}`, { accept: "application/vnd.npm.install-v1+json" });
-    const v = info["dist-tags"]?.[channel] ?? (lineOf(channel) ? newest(Object.keys(info.versions ?? {}), channel) : null);
+    // The short form of this has no days.
+    const info = await getJson(`https://registry.npmjs.org/${name.replace("/", "%2f")}`);
+    const versions = info.versions ?? {};
+    const v = info["dist-tags"]?.[channel] ?? (lineOf(channel) ? newest(Object.keys(versions), channel) : null);
     if (!v) throw new Error(`npm has no "${channel}" of it`);
-    return v;
+    return { newest: v, out: Object.fromEntries(Object.keys(versions).map((n) => [n, info.time?.[n]])), gone: Object.keys(versions).filter((n) => versions[n].deprecated) };
   },
   async pypi({ name, channel = "latest" }) {
     const info = await getJson(`https://pypi.org/pypi/${encodeURIComponent(name)}/json`);
-    const kept = Object.entries(info.releases ?? {}).filter(([, files]) => files.some((f) => !f.yanked)).map(([v]) => v);
-    return (lineOf(channel) ? newest(kept, channel) : newest(kept)) ?? info.info.version;
+    const kept = Object.entries(info.releases ?? {}).filter(([, files]) => files.some((f) => !f.yanked));
+    const names = kept.map(([v]) => v);
+    return { newest: (lineOf(channel) ? newest(names, channel) : newest(names)) ?? info.info.version, out: Object.fromEntries(kept.map(([v, files]) => [v, files.map((f) => f.upload_time_iso_8601).filter(Boolean).sort().at(-1)])) };
   },
   async crates({ name, channel = "latest" }) {
     const info = await getJson(`https://crates.io/api/v1/crates/${encodeURIComponent(name)}`);
-    if (lineOf(channel)) return newest(info.versions.filter((v) => !v.yanked).map((v) => v.num), channel);
-    return info.crate.max_stable_version ?? info.crate.max_version;
+    const kept = (info.versions ?? []).filter((v) => !v.yanked);
+    const top = lineOf(channel) ? newest(kept.map((v) => v.num), channel) : (info.crate.max_stable_version ?? info.crate.max_version);
+    return { newest: top, out: Object.fromEntries(kept.map((v) => [v.num, v.created_at])) };
   },
-  async github({ name, repo: at = name, channel = "latest", verified }) {
+  async github({ name, repo: at = name, channel = "latest", verified }, young) {
     const repo = at.replace(/^https:\/\/github\.com\//, "").replace(/\.git$/, "");
     if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) throw new Error("a GitHub upstream is named owner/repo, or says its repo");
     if (channel === "latest" && !isRevision(verified)) {
+      const token = process.env.GITHUB_TOKEN;
+      const ask = (rest) => getJson(`https://api.github.com/repos/${repo}/releases${rest}`, token ? { authorization: `Bearer ${token}` } : {});
+      let release = null;
       try {
-        const token = process.env.GITHUB_TOKEN;
-        const release = await getJson(`https://api.github.com/repos/${repo}/releases/latest`, token ? { authorization: `Bearer ${token}` } : {});
-        if (parse(release.tag_name)) return release.tag_name;
+        release = await ask("/latest");
       } catch {
         // No release, no more questions this hour, or no way there: its tags say.
       }
+      if (release && parse(release.tag_name)) {
+        const out = { [release.tag_name]: release.published_at };
+        if (young(release.published_at)) {
+          // Without the others, the newest is only too new to take.
+          const others = await ask("?per_page=50").catch(() => []);
+          for (const r of others) if (!r.draft && !r.prerelease && parse(r.tag_name)) out[r.tag_name] = r.published_at;
+        }
+        return { newest: release.tag_name, out };
+      }
     }
-    return fromGit(`https://github.com/${repo}`, channel, verified);
+    return { newest: await fromGit(`https://github.com/${repo}`, channel, verified), out: {} };
   },
-  git: ({ name, channel, verified }) => fromGit(name, channel, verified),
+  git: async ({ name, channel, verified }) => ({ newest: await fromGit(name, channel, verified), out: {} }),
 };
 
-// The newest version of an upstream: { latest } or { error }, never thrown.
-// A manual one has neither, since only a person can say.
-export async function latestOf(upstream) {
+const plain = (v) => (/^v\d/.test(v) ? v.slice(1) : v);
+const dayOf = (at) => (Number.isNaN(Date.parse(at ?? "")) ? null : new Date(at).toISOString());
+
+function ask(upstream, young) {
+  return SOURCES[upstream.registry](Object.fromEntries(Object.entries(upstream).filter(([, v]) => v !== null)), young);
+}
+
+// The newest version of an upstream that has been out `minAge` days, never
+// thrown: { latest, published }, or { error }. A newer one that hasn't is
+// `young` ({ version, published }), and `latest` is then null where the
+// registry has no older one to take. `undated` says the registry has no day
+// for it: a git tag has only the one its author wrote. A manual upstream has
+// none of these, since only a person can say.
+export async function latestOf(upstream, { minAge = MIN_AGE_DAYS, now = Date.now() } = {}) {
   if (upstream.registry === "manual") return {};
+  const young = (at) => dayOf(at) !== null && now - Date.parse(at) < minAge * DAY_MS;
   try {
-    const given = Object.fromEntries(Object.entries(upstream).filter(([, v]) => v !== null));
-    const latest = await SOURCES[upstream.registry](given);
+    const { newest: top, out, gone = [] } = await ask(upstream, young);
     // What comes from outside is a version or nothing: it's printed, passed
     // to package managers and put in an issue.
-    if (!/^[0-9A-Za-z][0-9A-Za-z.+_-]{0,63}$/.test(latest)) throw new Error("its newest version isn't one");
-    return { latest: /^v\d/.test(latest) ? latest.slice(1) : latest };
+    const safe = (v) => /^[0-9A-Za-z][0-9A-Za-z.+_-]{0,63}$/.test(v);
+    if (!safe(top)) throw new Error("its newest version isn't one");
+    const published = dayOf(out[top]);
+    if (!published) return { latest: plain(top), undated: true };
+    if (!young(published)) return { latest: plain(top), published };
+    const old = Object.keys(out).filter((v) => safe(v) && dayOf(out[v]) && !young(out[v]) && !gone.includes(v) && compare(v, top) < 0);
+    const settled = newest(old, upstream.channel);
+    return { latest: settled && plain(settled), ...(settled && { published: dayOf(out[settled]) }), young: { version: plain(top), published } };
   } catch (e) {
     return { error: e.message };
+  }
+}
+
+// The day one version of an upstream came out, or null when its registry
+// doesn't say.
+export async function publishedOf(upstream, version) {
+  if (upstream.registry === "manual") return null;
+  try {
+    const { out } = await ask(upstream, () => true);
+    const at = Object.keys(out).find((v) => plain(v) === plain(version));
+    return at ? dayOf(out[at]) : null;
+  } catch {
+    return null;
   }
 }
