@@ -234,10 +234,17 @@ impl Live {
         peers.iter().map(|p| (*p, self.sent.connected(*p, &self.own))).collect()
     }
 
-    /// A connection to `peer` came up: the snapshot it gets, once the
-    /// engine has said anything.
-    pub fn connected(&mut self, peer: PeerId) -> Option<Value> {
+    /// A connection to `peer` came up, maybe in the place of another: what
+    /// went on that one may not have come, so the peer counts as having
+    /// nothing until it's sent the snapshot.
+    pub fn up(&mut self, peer: PeerId) {
+        self.sent.gone(peer);
         self.theirs.up(peer);
+    }
+
+    /// `peer` said hello: the snapshot it gets, once the engine has said
+    /// anything.
+    pub fn connected(&mut self, peer: PeerId) -> Option<Value> {
         (!self.own.is_empty()).then(|| self.sent.connected(peer, &self.own))
     }
 

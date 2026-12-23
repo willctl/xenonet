@@ -186,6 +186,13 @@ async fn network(founder: &Host, joiner: &Host, name: &str, me: &str, host: &str
     id
 }
 
+/// `h`'s link/2, once it runs and has a member connected.
+async fn linked(h: &Host) -> Arc<xenonet_net::node::link2n::Transport2> {
+    let link = || h.svc.node().shared().link2().filter(|t| !t.links.peers().is_empty());
+    until("link/2 with a member", 20, || link().is_some()).await;
+    link().unwrap()
+}
+
 fn presence(counter: u64) -> Value {
     json!({
         "schema": "network/presence/v1",
@@ -525,6 +532,61 @@ async fn a_send_made_while_an_entry_is_applied_and_one_beside_it_both_go() {
     let mut got: Vec<u64> = (0..2).map(|_| both.recv_timeout(Duration::from_secs(10)).expect("neither waits for the other")).collect();
     got.sort_unstable();
     assert_eq!(got, [1, 2]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_change_while_a_connection_says_hello_comes_after_the_whole_presence() {
+    // laptop's presence changes all the time, and its store is busy, so a
+    // hello takes a while to answer. Whichever moment a change is made at,
+    // the first studio hears on a connection is the whole of it: a change
+    // that came first would have the snapshot under it dropped as older.
+    let studio = Host::new("hello", "studio").await;
+    let laptop = Host::new("hello", "laptop").await;
+    network(&studio, &laptop, "home", "studio", "laptop").await;
+    use xenonet_net::dial::Dial as _;
+    let (s, l) = (linked(&studio).await, linked(&laptop).await);
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (svc, stopped) = (laptop.svc.clone(), stop.clone());
+    let changes = std::thread::spawn(move || {
+        let mut n = 1;
+        svc.net().send(Outgoing::new(To::All, Kind::Presence, presence(n))).unwrap();
+        while !stopped.load(std::sync::atomic::Ordering::SeqCst) {
+            n += 1;
+            let mut change = presence(n);
+            change["full"] = json!(false);
+            change["agents"].as_array_mut().unwrap().truncate(1);
+            svc.net().send(Outgoing::new(To::All, Kind::Presence, change)).unwrap();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    });
+    let (kept, stopped) = (laptop.kept.clone(), stop.clone());
+    let busy = std::thread::spawn(move || {
+        while !stopped.load(std::sync::atomic::Ordering::SeqCst) {
+            kept.in_turn(&mut || {
+                std::thread::sleep(Duration::from_millis(5));
+                Ok(())
+            })
+            .unwrap();
+            std::thread::sleep(Duration::from_micros(200));
+        }
+    });
+    for round in 0..15 {
+        // Only studio dials, so one connection comes up a round.
+        s.links.keep([]);
+        l.links.keep([]);
+        for c in l.mesh.links() {
+            c.close(xenonet_net::dial::Close::Done);
+        }
+        until("the connection goes", 20, || !s.links.is_connected(l.dial.me()) && !l.links.is_connected(s.dial.me())).await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let had = studio.heard.agents_from("laptop").len();
+        s.links.keep([l.dial.me()]);
+        until("its presence again", 20, || studio.heard.agents_from("laptop").len() > had).await;
+        assert_eq!(studio.heard.agents_from("laptop")[had], ["claude:api", "claude:web"], "round {round}: the whole of it first");
+    }
+    stop.store(true, std::sync::atomic::Ordering::SeqCst);
+    changes.join().unwrap();
+    busy.join().unwrap();
 }
 
 /// `joiner` joins `founder`'s network `name`, which is there already.
