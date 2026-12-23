@@ -17,8 +17,6 @@ pub struct Config {
     /// What the tray announced (status::Announced), next to the ini unless the ini says statefile=.
     pub state_file: PathBuf,
     pub port: u16,
-    pub codex: Option<String>,
-    pub codex_home: Option<PathBuf>,
     /// Windows service name; on macOS the launchd label; on Linux the systemd user unit.
     pub service: String,
     /// Names the single-instance lock (tests use their own).
@@ -89,8 +87,6 @@ impl Config {
             webview_dir: d.get("webviewdir").map(PathBuf::from).unwrap_or_else(|| paths.data_dir.join("tray").join("webview")),
             state_file: d.get("statefile").map(PathBuf::from).unwrap_or_else(|| dir.join("tray-state.json")),
             port: d["port"].parse().map_err(|_| format!("port: not a port number: {}", d["port"]))?,
-            codex: d.get("codex").cloned().filter(|s| !s.is_empty()),
-            codex_home: d.get("codexhome").map(PathBuf::from),
             service: d.get("service").cloned().unwrap_or_else(|| default_service().into()),
             instance: d.get("instance").cloned().unwrap_or_else(|| "XenolithTray".into()),
             host_curator: on("curator", cfg!(windows)),

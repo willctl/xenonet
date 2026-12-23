@@ -27,7 +27,7 @@ export function makeEnv({ access, config = {} } = {}) {
   const wikiDir = path.join(dir, 'wiki');
   const home = path.join(dir, 'home');
   fs.mkdirSync(home, { recursive: true });
-  fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ writeMode: 'curated', curator: { codexPath: fakeCodex, lint: 'off', debounceSeconds: 0.2, maxWaitSeconds: 1, maxAttempts: 2, timeoutSeconds: 30 }, ...config }));
+  fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ writeMode: 'curated', curator: { claudePath: 'off', codexPath: fakeCodex, lint: 'off', debounceSeconds: 0.2, maxWaitSeconds: 1, maxAttempts: 2, timeoutSeconds: 30 }, ...config }));
   if (access) fs.writeFileSync(path.join(home, 'access.json'), JSON.stringify(access));
   const env = { ...process.env, XENOLITH_DIR: wikiDir, XENOLITH_HOME: home, FAKE_CODEX_LOG: path.join(dir, 'fake-codex.jsonl') };
   delete env.XENOLITH_WRITE_MODE;

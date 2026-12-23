@@ -15,6 +15,8 @@
 //!   xenolith held [...]                 the changes waiting for your OK, in any space; deciding one
 //!                                       uses the running service and its owner key (see held_cli.rs)
 //!   xenolith status [--port N] [--json]  the service's health and whether the audit chain is written
+//!   xenolith models [...]               which models the curator and Ask use, and the agents behind them
+//!   xenolith sign-in claude|codex       sign in the program the curator uses
 //!   xenolith upgrade [--run | --undo]   the upgrade from 1.x: a dry run, doing it, taking it back
 //!                                       (see upgrade_cli.rs)
 //!   xenolith doctor [--json]            where the upgrade stands, and what 1.x left
@@ -52,7 +54,7 @@ fn set_if_unset(k: &str, v: &str) {
 
 fn usage() -> ! {
     eprintln!(
-        "usage: xenolith serve [--read-only | --init] | xenolith hook | xenolith forget \"<text>\" [--ignore-case] [--yes] | xenolith embeddings status|sync | xenolith models [set curator|ask <model> [--effort <level>] | reset curator|ask] | xenolith spaces [add <space> | bind <space> [--project prj_…] [--run]] | xenolith grant <subject> <scope> | xenolith revoke <subject> [<scope>] | xenolith access | xenolith token create|revoke ... | xenolith audit [verify | tail] | xenolith held [...] | xenolith note \"<title>\" [--body <text>] | xenolith migrate agent-wiki [--dry-run | --run | --resume | --rollback | --finish [--move-wiki] | --update-protocol] [--json] | xenolith status [--port N] [--json] | xenolith upgrade [--run | --undo] [--json] | xenolith doctor [--json] | xenolith sync [status | grant] | xenolith invite <space>... [--level read|append|write] | xenolith join <invite> [--at <ip:port>]... | xenolith --version\n(the HTTP service, the curator and the Windows service: xenolith-service)"
+        "usage: xenolith serve [--read-only | --init] | xenolith hook | xenolith forget \"<text>\" [--ignore-case] [--yes] | xenolith embeddings status|sync | xenolith models [set curator|ask <model> [--effort <level>] | reset curator|ask | check] | xenolith sign-in claude|codex | xenolith spaces [add <space> | bind <space> [--project prj_…] [--run]] | xenolith grant <subject> <scope> | xenolith revoke <subject> [<scope>] | xenolith access | xenolith token create|revoke ... | xenolith audit [verify | tail] | xenolith held [...] | xenolith note \"<title>\" [--body <text>] | xenolith migrate agent-wiki [--dry-run | --run | --resume | --rollback | --finish [--move-wiki] | --update-protocol] [--json] | xenolith status [--port N] [--json] | xenolith upgrade [--run | --undo] [--json] | xenolith doctor [--json] | xenolith sync [status | grant] | xenolith invite <space>... [--level read|append|write] | xenolith join <invite> [--at <ip:port>]... | xenolith --version\n(the HTTP service, the curator and the Windows service: xenolith-service)"
     );
     std::process::exit(2)
 }
@@ -110,6 +112,7 @@ fn main() {
         Some(cmd @ ("spaces" | "grant" | "revoke" | "access" | "token" | "audit")) => access_cli::run(cmd, &args[1..]),
         Some("embeddings") => embeddings::run(&args[1..]),
         Some("models") => models::run(&args[1..]),
+        Some("sign-in") => models::sign_in(&args[1..]),
         Some("serve") => {}
         _ => usage(),
     }

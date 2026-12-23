@@ -4,6 +4,7 @@
 use crate::autostart::State as Autostart;
 use crate::config::Config;
 use crate::status::{Status, uptime};
+use xenolith_core::agents::HARNESSES;
 
 pub struct Item {
     /// "" = top level.
@@ -37,8 +38,11 @@ pub fn items(cfg: &Config, s: &Status, a: Option<&Autostart>) -> Vec<Item> {
         if let Some(lw) = s.str(&["lastWrite", "at"]) {
             m.push(item("", format!("Last write {} · {}", clip(&lw.replace('T', " "), 16), clip(&s.str(&["lastWrite", "text"]).unwrap_or_default(), 60)), ""));
         }
-        for r in s.reasons() {
-            m.push(item("", format!("! {}", clip(&r, 80)), ""));
+        for (text, fix) in s.attention() {
+            m.push(item("", format!("! {}", clip(&text, 80)), "open-ui"));
+            if let Some((label, action)) = fix {
+                m.push(item("", format!("    {}", clip(&label, 60)), action));
+            }
         }
     }
     if let Some(a) = a {
@@ -83,7 +87,10 @@ pub fn items(cfg: &Config, s: &Status, a: Option<&Autostart>) -> Vec<Item> {
         m.push(item("Curator", format!("Models: curator {model} ({}), Ask {ask} ({})", effort("curator"), effort("ask")), ""));
         m.push(item("Curator", "Change models in the window (Status > Models)...", "open-ui"));
     }
-    m.push(item("Curator", "Sign in to ChatGPT for the curator...", "sign-in"));
+    for h in HARNESSES {
+        m.push(item("Curator", format!("Sign in to {}...", h.account()), format!("sign-in:{}", h.as_str())));
+    }
+    m.push(item("Curator", "Look at the agents again", "look"));
     let dead = s.int(&["queue", "dead"]);
     m.push(item("Curator", format!("Retry failed notes ({dead})"), if dead > 0 { "retry-dead" } else { "" }));
     m.push(item("Curator", format!("File failed notes as sent, without the model ({dead})"), if dead > 0 { "file-raw" } else { "" }));
