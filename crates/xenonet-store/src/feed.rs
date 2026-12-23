@@ -368,6 +368,24 @@ impl Db {
         rows.into_iter().map_while(|(e, open)| e.map(|e| (e, open))).map(|(e, open)| Ok((entry_of(&e)?, open == 1))).collect()
     }
 
+    /// The kept entries of `kind` applied here in `network` whose body names
+    /// `intent`, in the order this machine took them: those on an intent it
+    /// may not have had yet.
+    pub fn feed_in_on_intent(&self, network: &str, kind: Kind, intent: &str) -> R<Vec<FeedEntry>> {
+        let rows: Vec<String> = self.read(|c| {
+            let mut q =
+                c.prepare("SELECT entry FROM feed_in WHERE network = ?1 AND kind = ?2 AND entry IS NOT NULL AND json_extract(entry, '$.body.intent') = ?3 ORDER BY stored")?;
+            let rows = q.query_map(params![network, kind.as_str(), intent], |r| r.get(0))?.collect::<Result<Vec<_>, _>>()?;
+            Ok(rows)
+        })?;
+        rows.iter().map(|e| entry_of(e)).collect()
+    }
+
+    /// How many kept entries are held behind a gap in `network`.
+    pub fn feed_held_count(&self, network: &str) -> R<u64> {
+        self.read(|c| Ok(num(c.query_row("SELECT count(*) FROM feed_held WHERE network = ?1", params![network], |r| r.get(0))?)))
+    }
+
     /// The entries of `kind` this machine applied of `author`'s feed in
     /// `network` after `after` that are still open, in order.
     pub fn feed_in_open(&self, author: &str, network: &str, kind: Kind, after: Pos) -> R<Vec<FeedEntry>> {
@@ -379,11 +397,6 @@ impl Db {
             Ok(rows)
         })?;
         rows.iter().map(|e| entry_of(e)).collect()
-    }
-
-    /// How many kept entries are held behind a gap in `network`.
-    pub fn feed_held_count(&self, network: &str) -> R<u64> {
-        self.read(|c| Ok(num(c.query_row("SELECT count(*) FROM feed_held WHERE network = ?1", params![network], |r| r.get(0))?)))
     }
 
     /// The receiver's side of the feeds, for a `Feed` to offer entries
