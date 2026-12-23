@@ -170,6 +170,7 @@ async fn a_sandboxed_start_from_another_machine_runs_in_the_folder_and_nowhere_e
     assert!(first.to_lowercase().contains("sandbox") && first.contains("github.com"), "the answer says the run is sandboxed and what it reaches: {first}");
     let (args, prompt) = ran(&t.desk, 1).await;
     assert!(prompt.to_lowercase().contains("sandbox") && prompt.contains("github.com"), "the first prompt says so too: {prompt}");
+    assert!(prompt.contains("the scope of this work"), "and says it as the scope the run is to keep to: {prompt}");
     assert!(args.iter().any(|a| a == "--strict-mcp-config") && args.iter().any(|a| a == "--setting-sources="), "the repo's own settings and servers aren't loaded: {args:?}");
     let (settings, names) = files_ready(&t.desk, 1).await;
     let settings: Value = serde_json::from_str(&settings.expect("a settings file")).unwrap();
@@ -181,10 +182,10 @@ async fn a_sandboxed_start_from_another_machine_runs_in_the_folder_and_nowhere_e
     assert_eq!(sandbox["filesystem"]["allowWrite"], json!([atlas]), "it writes only in the folder");
     assert_eq!(sandbox["filesystem"]["denyRead"][0], json!(desk_home.to_string_lossy()), "it reads none of the home folder");
     assert!(sandbox["filesystem"]["allowRead"].as_array().unwrap().contains(&json!(atlas)), "but the folder");
-    assert_eq!(sandbox["network"]["allowedDomains"], json!(["github.com"]));
     let secret = format!("{atlas}/**/.env");
     assert!(sandbox["filesystem"]["denyRead"].as_array().unwrap().contains(&json!(secret)), "less the files of it that hold secrets: {sandbox}");
     assert!(settings["permissions"]["deny"].as_array().unwrap().contains(&json!(format!("Read(/{secret})"))), "{settings}");
+    assert_eq!(sandbox["network"]["allowedDomains"], json!(["github.com"]));
     assert_eq!(settings["permissions"]["blockReadsOutsideWorkingDirectories"], true);
     assert_eq!(settings["permissions"]["blockWritesOutsideWorkingDirectories"], true);
     assert!(settings["permissions"]["allow"].as_array().unwrap().contains(&json!("WebFetch(domain:github.com)")), "{settings}");
@@ -400,7 +401,6 @@ async fn a_sandboxed_runs_rules_name_its_folders_real_path_and_a_pattern_in_it_i
     let _ = std::fs::remove_dir_all(root);
 }
 
-/// A session that was started sandboxed is resumed sandboxed: the turn a
 /// git needs its config, so a run can read it: with a remote's token in it,
 /// a run for someone else isn't made, and the person's own still is.
 #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
@@ -424,6 +424,7 @@ async fn a_run_for_others_is_refused_where_gits_config_holds_a_sign_in_and_the_p
     let _ = std::fs::remove_dir_all(root);
 }
 
+/// A session that was started sandboxed is resumed sandboxed: the turn a
 /// message wakes it for loads the run's settings and none of the repo's, and
 /// has the scrubbed environment, never the bare turn a session without a
 /// sandbox gets.
@@ -1154,6 +1155,17 @@ async fn a_cell_run_is_kept_as_a_record_marked_confined_and_never_resumed_forked
     assert_eq!(record["last"], "Tidied atlas.", "{record}");
     assert_eq!(record["changes"], json!({ "added": ["notes.md"], "changed": [], "removed": [] }), "{record}");
     assert_eq!(record["confined"], "cell", "{record}");
+    // The run is told its scope before the person's words, which the record keeps as they were.
+    assert_eq!(record["prompt"], "tidy atlas", "{record}");
+    let told = driver
+        .calls()
+        .into_iter()
+        .find_map(|c| match c {
+            adytum::testing::DriverCall::Exec(e) => Some(String::from_utf8_lossy(&e.stdin).into_owned()).filter(|text| text.contains("tidy atlas")),
+            _ => None,
+        })
+        .expect("the run");
+    assert!(told.contains("the scope of this work") && told.ends_with("\n\ntidy atlas"), "the run is told its scope");
     assert!(std::fs::read_to_string(record_file.with_file_name("output.jsonl")).unwrap().contains("Tidied atlas."), "the text of the run is its stream-json");
     assert!(!std::fs::read_to_string(&record_file).unwrap().contains("made-up-token"), "the token is in no record");
     assert!(driver.cells().iter().all(|(n, _)| n.as_str().contains("ready")), "the run's cell is gone");
