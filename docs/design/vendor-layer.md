@@ -82,11 +82,38 @@ one loops over the platforms that have it:
 | `caller` | `decode_hook` | Find the calling session in a hook or MCP request |
 | `open` | `opener` | The URLs that open a session or project in its app |
 | (identity) | `signin` | The account it's signed in to |
+| (its desktop app) | `connectors` | What its desktop app calls the connectors its sessions' tools come from |
+| (`limits`) | `plan_usage` | How much of the account's plan is used: what to ask its vendor, with which sign-in, and what the answer means. The map keeps when to ask and which reading wins |
+| (`sorts`) | `own_turn` | How XenoNet runs a turn of its own with it (the narration, a pass over the projects folder), sharing the sign-in and nothing else |
+| (a command) | `command` | Where its own command is on this machine and how it says its version, for the doctor |
 | (actor product) | `observer` | What its product does, for an actor XenoNet observes |
 | (ACP) | `acp`, `program` | How XenoNet starts it as an ACP agent here |
 
 Every adapter also brings its doctor rows (`checks`, with the facts they
 read in `doctor_facts`).
+
+### Where a vendor's detail goes
+
+An app's or a provider's names, folders, addresses, headers, versions and
+formats are its adapter's. A core crate that needs one asks through the
+trait, so what changes with a vendor changes in one place.
+`npm run lint:rust` holds three things of that: a core crate names no app
+by its id, depends on no adapter, and holds no address of a vendor's (the
+few that still do are listed in `scripts/rust-layers.mjs`, each with why,
+and one that has moved must leave the list).
+
+What several adapters need is shared rather than copied:
+
+- **A version** is `xenonet_text::version::Version`: found in what a
+  program prints (`find`), read whole (`parse`), and ordered as semver
+  orders it. The schemas' ranges, the doctor and the adapters use the one.
+- **An installed app's version** is `check::installed`, asked of the
+  adapter's `command`; `check::Release` is the doctor row that holds it
+  against the registry's `checked`. An adapter with a command on the PATH
+  gives `OnPath("its-name")` for both.
+- **An app's folder** for connect is `Options::folder`, from the registry's
+  `roots`: where the app's variable moves it, a folder the person named, or
+  its default. A new app needs a registry entry and no change to connect.
 
 ## Watching
 
