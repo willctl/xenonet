@@ -35,10 +35,11 @@ fn each_commands_help_says_what_it_does_now() {
     let disconnect = help(&["disconnect", "--help"]);
     assert!(disconnect.contains("out of Claude Code's, Codex's and\nGrok Build's settings"), "{disconnect}");
     let doctor = help(&["doctor", "--help"]);
-    assert!(doctor.contains("Claude Code, Codex and Grok Build installed,\nsigned in and connected"), "{doctor}");
-    let only: String = doctor.lines().skip_while(|l| !l.contains("--only")).take(3).collect::<Vec<_>>().join(" ");
+    // The apps whose adapters bring checks: more of them than connect takes.
+    assert!(doctor.contains("Claude Code, Codex, Grok Build,\nGitHub Copilot CLI and OpenCode installed, signed in and connected"), "{doctor}");
+    let only: String = doctor.lines().skip_while(|l| !l.contains("--only")).take(4).collect::<Vec<_>>().join(" ");
     let only = only.split_whitespace().collect::<Vec<_>>().join(" ");
-    assert!(only.contains("xenonet, contracts, claude, codex, grok, system, agents, actors, cells, service, network, or one check's id"), "{only}");
+    assert!(only.contains("xenonet, contracts, claude, codex, grok, copilot, opencode, system, agents, actors, cells, service, network, or one check's id"), "{only}");
     assert!(help(&["hook", "--help"]).starts_with("xenonet hook <claude|codex|grok>\n\nPasses a Claude Code, Codex or Grok Build hook event"));
     let install = help(&["install", "--help"]);
     assert!(install.contains("Installs a small script that runs this xenonet binary."), "{install}");
