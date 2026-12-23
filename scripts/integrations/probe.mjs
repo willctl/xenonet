@@ -22,17 +22,23 @@ export const withoutSecrets = (env) => Object.fromEntries(Object.entries(env).fi
 // Windows starts nearly nothing without these.
 const SYSTEM = ["PATH", "Path", "SystemRoot", "SYSTEMROOT", "ComSpec", "PATHEXT", "WINDIR"];
 
+// Keys no provider ever gave out. A harness that has one uses it before it
+// looks for a sign-in on this computer, so what it sends the probe's
+// made-up API is this and not a person's.
+const MADE_UP = { ANTHROPIC_API_KEY: "sk-ant-made-up", OPENAI_API_KEY: "sk-made-up" };
+
 function cleanEnv(home) {
-  const env = { HOME: home, USERPROFILE: home, USER: "nova", LOGNAME: "nova", SHELL: "/bin/bash", TERM: "xterm-256color", LANG: "C.UTF-8", TMPDIR: os.tmpdir(), TEMP: os.tmpdir(), TMP: os.tmpdir() };
+  const env = { ...MADE_UP, HOME: home, USERPROFILE: home, USER: "nova", LOGNAME: "nova", SHELL: "/bin/bash", TERM: "xterm-256color", LANG: "C.UTF-8", TMPDIR: os.tmpdir(), TEMP: os.tmpdir(), TMP: os.tmpdir() };
   for (const k of SYSTEM) if (process.env[k]) env[k] = process.env[k];
   return env;
 }
 
 // The `run` a probe is given: a program and its arguments, never a shell
 // line. `clean` runs it with a home of its own, nothing of this
-// environment, and a network with only this computer in it (closed.mjs),
-// where the ports the probe listens on answer. Answers { code, stdout, stderr }, and `timedOut` when it was
-// stopped for taking too long; only a program that can't start throws.
+// environment but made-up keys, and a network with only this computer in it
+// (closed.mjs), where the ports the probe listens on answer. Answers
+// { code, stdout, stderr }, and `timedOut` when it was stopped for taking
+// too long; only a program that can't start throws.
 export function runner(dir) {
   return async function run(cmd, args = [], { env = {}, cwd = dir, home = path.join(dir, "home"), timeout = RUN_MS, clean = false, input } = {}) {
     if (clean) {
