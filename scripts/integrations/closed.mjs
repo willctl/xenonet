@@ -19,7 +19,9 @@ import { fileURLToPath } from "node:url";
 
 const SELF = fileURLToPath(import.meta.url);
 
-const SEATBELT = '(version 1)(allow default)(deny network*)(allow network* (local ip "localhost:*"))(allow network* (remote ip "localhost:*"))(allow network* (local unix-socket))(allow network* (remote unix-socket))';
+// Listening is by the local address and connecting by the remote one: a
+// connection out is never allowed for where it comes from.
+const SEATBELT = '(version 1)(allow default)(deny network*)(allow network-bind (local ip "localhost:*"))(allow network-inbound (local ip "localhost:*"))(allow network-outbound (remote ip "localhost:*"))(allow network* (local unix-socket))(allow network* (remote unix-socket))';
 
 // The loopback ports this process and those it started listen on.
 export function listening() {

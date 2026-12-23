@@ -64,7 +64,7 @@ export async function probe({ dir, versions, run }) {
 
 - `dir` is an empty folder that is deleted afterwards. `versions` has a version for each upstream, by name.
 - `run(cmd, args, { env, cwd, home, timeout, clean, input })` runs a program and gives `{ code, stdout, stderr }`. Nothing it runs gets this environment's tokens or keys.
-- Run a harness with `clean: true`. It gets a home of its own (`home`, or one inside `dir`), none of this environment, and a network with only this computer in it. A home alone isn't enough: Claude Code can find your sign-in outside it. Where a turn needs a model, start a made-up API on `127.0.0.1` in the probe, with a made-up key.
+- Run a harness with `clean: true`. It gets a home of its own (`home`, or one inside `dir`), none of this environment but made-up Anthropic and OpenAI keys, and a network with only this computer in it. A home alone isn't enough: Claude Code can find your sign-in outside it. Where a turn needs a model, start a made-up API on `127.0.0.1` in the probe, and never keep the keys it's sent.
 - Give the same answer every time: sort lists, and leave out times, ids and paths.
 - A clean run needs Linux, WSL or a Mac. Windows can't close the network, so it refuses to run there. On Ubuntu 23.10 and later, as a regular user, set `kernel.apparmor_restrict_unprivileged_userns` to 0 first.
 

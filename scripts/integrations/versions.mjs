@@ -13,7 +13,9 @@ export function parse(text) {
   // A protocol whose versions are days ("2026-07-28").
   const day = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(text ?? "").trim());
   if (day) return { n: day.slice(1).map(Number), pre: "" };
-  const m = /^(?:[a-z][a-z0-9_]*[-_/@])*v?(\d+(?:\.\d+)*)(?:[-.+]?([0-9a-z][0-9a-z.+-]*))?$/i.exec(String(text ?? "").trim());
+  // Each separator is read one way only: a tag comes from outside, and a
+  // choice for every "_" would take twice as long for each one more.
+  const m = /^(?:[a-z][a-z0-9]*[-_/@]+)*v?(\d+(?:\.\d+)*)(?:[-.+]?([0-9a-z][0-9a-z.+-]*))?$/i.exec(String(text ?? "").trim());
   if (!m) return null;
   // Build metadata ("+abc") doesn't order a version.
   const pre = m[2] && !text.includes(`${m[1]}+`) && !/^post/i.test(m[2]) ? m[2] : "";
