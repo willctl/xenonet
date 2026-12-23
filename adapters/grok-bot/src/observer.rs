@@ -471,3 +471,21 @@ impl Observer for GrokBot {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use serde_json::Value;
+    use xenonet_adapter::products::{app_of_bundle, bundle_of, vouched_id};
+
+    /// The app's name and bundle id as Homebrew has them
+    /// (integrations/grok-bot/probe.mjs) are the ones XenoNet goes by.
+    #[test]
+    fn the_app_is_the_one_homebrew_installs() {
+        let app: Value = serde_json::from_str(include_str!("../../../integrations/grok-bot/contract/app.json")).unwrap();
+        assert_eq!(app["apps"], serde_json::json!(["Grok Bot.app"]));
+        assert_eq!(app_of_bundle("Grok Bot"), Some("grok-bot"));
+        assert!(bundle_of("grok-bot", "/Applications/Grok Bot.app/Contents/MacOS/Grok Bot").is_some());
+        let ids = app["bundleIds"].as_array().unwrap();
+        assert!(!ids.is_empty() && ids.iter().all(|id| vouched_id("grok-bot", id.as_str().unwrap())), "{ids:?}");
+    }
+}
