@@ -35,7 +35,7 @@ const ONLY_XENOLITH = [
   { name: "windows-sys", features: /^(Win32|Wdk)(_[A-Za-z0-9]+)*$/, why: "Windows API declarations only; the tray and the service call more of them" },
   { name: "windows", features: /^(Win32|Wdk)(_[A-Za-z0-9]+)*$/, why: "Windows API declarations only, for the tray's window (wry, tao)" },
   { name: "winapi", features: /^[a-z0-9]+$/, why: "Windows API declarations only (one module per feature)" },
-  { name: "objc2", features: /^(disable-encoding-assertions|exception)$/, why: "the tray's macOS menu (tao, muda): how Objective-C exceptions and type checks surface, in calls the libraries never make" },
+  { name: "objc2", features: /^(default|disable-encoding-assertions|exception)$/, why: "the tray's macOS menu (tao, muda): how Objective-C exceptions and type checks surface, in calls the libraries never make; its default is std alone, which the root turns on by name" },
   { name: "regex-automata", features: /^(nfa|perf)$/, why: "Xenolith's regex asks for perf and its engines: the same matches, found faster" },
   { name: "time", features: /^macros$/, why: "the tray's webview (wry, through cookie): the macros only, re-exported" },
   { name: "time-macros", features: /^(formatting|parsing)$/, why: "a proc macro, run at build time: what the macros may expand to, not what time does" },
