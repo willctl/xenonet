@@ -811,14 +811,18 @@ session.
 The session key comes from the key a hook passes, else from Hermes's own
 `plugin_session.session_key()` helper (which answers only inside a tool
 call), else from the session id of a local session
-(`agent:main:local:dm:<id>`); Hermes refuses a wrong key. Before 0.20.4 it
+(`agent:main:local:dm:<id>`); Hermes refuses a wrong key. Before 0.20.1 it
 takes no key, and the message goes to the running CLI.
 
-Reading the inbox takes the messages out of it, so the plugin keeps one that
-Hermes refuses (the owner hasn't allowed it, or the session is gone) and
-tries again at each heartbeat, and reads no more until it goes through. They
-are kept in memory: if Hermes stops first, those are lost. `state.json`
-counts them, and the doctor says what to allow.
+Reading the inbox takes the messages out of it, so while the owner lets none
+in, the plugin leaves them unread in XenoNet: Hermes's gateway stops when
+idle, and what a plugin holds goes with it. Hermes has no public way to ask,
+so this reads its own check (`_gateway_injection_allowed`) and, where that is
+gone, just tries. It also leaves them there once a local session closes,
+until another starts. One that Hermes refuses all the same is kept in memory
+and tried again at each heartbeat, and no more are read until it goes
+through; if Hermes stops first, those are lost. `state.json` counts what
+waits, and the doctor says what to allow.
 
 **Answering.** The plugin registers one tool, `xenonet_reply(text, reply_to,
 to)`, in the `xenonet` toolset. It posts to `/api/engine/send` with the
