@@ -90,8 +90,8 @@ pub struct Run {
 
 impl Run {
     /// Whether it counts as under way: not ended, within its turn, and its
-    /// process alive (one a XenoNet before a restart started is watched by
-    /// no one, but still runs).
+    /// process alive (one a XenoNet before a restart started may still run,
+    /// before the runner takes it up again).
     pub fn live(&self, now: f64, alive: &mut dyn FnMut(f64) -> bool) -> bool {
         self.end.is_none() && now - self.at < TURN_MS && self.pid.is_some_and(&mut *alive)
     }
