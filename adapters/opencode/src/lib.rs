@@ -13,6 +13,7 @@ use xenonet_adapter::watch::{self, Cursor, SessionEvent, WatchSpec};
 use xenonet_adapter::{Check, CheckRow, Platform, Slot};
 
 pub mod reader;
+pub mod server;
 
 // OpenCode: its one binary, however it was installed. Every OpenCode reads
 // the same database and can open any session.
@@ -54,6 +55,10 @@ impl Platform for Adapter {
 
     fn delivery(&self) -> Option<Ways> {
         Some(Ways { server: true, server_alias: Some("alias opencode='opencode --hostname 127.0.0.1'"), ..Ways::default() })
+    }
+
+    fn server(&self) -> Option<Box<dyn xenonet_adapter::server::Server>> {
+        Some(Box::new(server::OpenCode::new()))
     }
 
     fn native(&self) -> Option<Box<dyn Native>> {

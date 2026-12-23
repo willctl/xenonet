@@ -92,6 +92,13 @@ pub trait Platform: Send + Sync {
         None
     }
 
+    /// The app's own server that takes messages for its sessions, for an app
+    /// whose ways in say it has one (`Ways::server`). Each keeps what it
+    /// found, so the caller holds on to it.
+    fn server(&self) -> Option<Box<dyn crate::server::Server>> {
+        None
+    }
+
     /// The app's connect, through its config format (the registry's
     /// `connect`).
     fn connect(&self, _app: &App, _shared: &Shared) -> Option<Box<dyn Format>> {

@@ -4,17 +4,16 @@
 //! session listening after its turns, tmux for typing, and the OpenCode
 //! servers XenoNet can find.
 
-use super::opencode::Server;
 use super::{number_text, Files, Result};
 use serde_json::{json, Map, Value};
 
-/// Commands and the OpenCode servers, as the doctor's live check reads
+/// Commands and the apps' own servers, as the doctor's live check reads
 /// them.
 pub trait Host {
     /// A command's output, trimmed, or None when it isn't there or failed.
     fn exec(&mut self, cmd: &str, args: &[&str]) -> Option<String>;
-    /// The OpenCode servers running now.
-    fn servers(&mut self) -> Vec<Server>;
+    /// Where an app's own servers running now answer, by the app's id.
+    fn servers(&mut self, app: &str) -> Vec<String>;
 }
 
 /// The first Claude Code with channels: its changelog adds --channels in
@@ -114,14 +113,14 @@ pub fn live_setup(h: &mut dyn Host, port: f64, listen_file: Option<&str>, home: 
         }
         out.insert("listen".into(), listen);
     }
-    let servers = h.servers();
+    let servers = served.map(|(app, _)| h.servers(&app.id)).unwrap_or_default();
     if let Some((app, w)) = served {
         out.insert(format!("{}Alias", app.id), json!(w.server_alias));
     }
     let tmux = tmux.map_or(Value::Null, |t| Value::String(crate::re!(r"^tmux[\s\x{FEFF}--\x{85}]+").replace(&t, "").into_owned()));
     out.insert("tmux".into(), tmux);
     if let Some((app, _)) = served {
-        out.insert(app.id.clone(), json!(servers.iter().map(|s| s.base.clone()).collect::<Vec<_>>()));
+        out.insert(app.id.clone(), json!(servers));
     }
     Value::Object(out)
 }
@@ -152,8 +151,9 @@ mod tests {
                 _ => None,
             }
         }
-        fn servers(&mut self) -> Vec<Server> {
-            vec![Server { pid: 10.0, base: "http://127.0.0.1:4096".into(), dir: None }]
+        fn servers(&mut self, app: &str) -> Vec<String> {
+            assert_eq!(app, "opencode");
+            vec!["http://127.0.0.1:4096".into()]
         }
     }
 
