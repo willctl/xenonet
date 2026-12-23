@@ -19,6 +19,8 @@
 //!   Serialize and no Clone, its Debug is masked, its header is marked
 //!   sensitive, and every word the remote agent sends back has it taken
 //!   out before XenoNet passes it on.
+//! - **An agent's JSON is read as ProtoJSON** (`wire`): what's empty may be
+//!   left out, and what's new is passed over.
 //! - **States arrive by streaming** (`client`): SendStreamingMessage, and
 //!   SubscribeToTask after a dropped connection. When that's refused, one
 //!   GetTask reads how the task ended, never in a loop. Push notifications
@@ -34,8 +36,11 @@
 pub mod bearer;
 pub mod card;
 pub mod client;
+#[cfg(test)]
+mod contract;
 pub mod guard;
 pub mod outcome;
+mod wire;
 
 pub use bearer::Bearer;
 pub use card::{Card, Interface, Pinned};

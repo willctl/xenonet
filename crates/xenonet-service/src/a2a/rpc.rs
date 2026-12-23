@@ -184,15 +184,6 @@ pub fn sse_headers() -> Vec<(String, String)> {
     ]
 }
 
-/// An error, as one event of a stream that then ends: a client that asked
-/// for a stream reads its answer as one.
-pub fn sse_error(id: &Value, e: &RpcError) -> Reply {
-    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
-    let _ = tx.send(sse_frame(&e.to_json(id)));
-    drop(tx);
-    Reply { status: 200, headers: sse_headers(), body: ReplyBody::Stream(rx) }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
