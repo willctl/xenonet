@@ -1436,15 +1436,21 @@ impl Engine {
     }
 
     /// An agent new to a repo gets what was said to everyone there in the
-    /// last half hour.
+    /// last half hour, by the senders who may reach it: an actor whose grant
+    /// doesn't cover it couldn't have sent it anything there. One it isn't
+    /// given is judged again at each hook until it's half an hour old, which
+    /// costs a read of its facts.
     fn catch_up(&self, c: &Collaborators<'_>, me: &str) -> Result<()> {
-        let key = repo_key(&self.view(c, me)?);
+        let me_view = self.view(c, me)?;
+        let key = repo_key(&me_view);
         if !truthy(Some(&key)) {
             return Ok(());
         }
         let since = c.clock.now() - RECENT_MS;
         for m in c.store.missed(&text(Some(&key)), me, since)? {
-            c.store.deliver(num(Some(&m["id"])), me)?;
+            if self.visible_to(c, &text(get(&m, "sender")), &me_view)? {
+                c.store.deliver(num(Some(&m["id"])), me)?;
+            }
         }
         Ok(())
     }
@@ -1665,15 +1671,27 @@ impl Engine {
             c.events.emit("seen", obj(vec![("agent", string(me)), ("ids", Value::Array(ids))]));
         }
         let mut out = Vec::new();
+        let mut mine = None;
         for m in &waiting {
             let sender = text(get(m, "sender"));
             let from = if network::is_remote(&sender) && self.networked() { Self::remote_view(c, &sender)? } else { self.view(c, &sender)? };
             let target = get(m, "target");
+            // A message to a repo is kept as its first recipients could read
+            // it. Whoever came later may have another identity, so its
+            // secrets are taken out for each reader. A sender gone from the
+            // map has no identity, which is another than a reader's.
+            let mut body = or_null(get(m, "body"));
+            if let Some(policy) = c.policy.filter(|_| truthy(get(m, "scope"))) {
+                if mine.is_none() {
+                    mine = Some(self.facts(c, &self.view(c, me)?)?);
+                }
+                body = string(policy.text_for(&text(Some(&body)), &sender, &self.facts(c, &from)?, mine.as_ref().unwrap_or(&Value::Null)).0);
+            }
             out.push(obj_some(vec![
                 ("id", get(m, "id").cloned()),
                 ("from", Some(brief(&from))),
                 ("to", Some(if as_str(target) == Some(me) { string("you") } else { or_null(target) })),
-                ("text", get(m, "body").cloned()),
+                ("text", Some(body)),
                 ("at", get(m, "created_at").cloned()),
                 ("replyTo", get(m, "reply_to").cloned()),
                 ("envelope", Some(envelope_of(m))),
