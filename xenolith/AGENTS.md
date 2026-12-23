@@ -133,6 +133,7 @@ Installing and updating ask nothing and build nothing, so an agent can do them: 
 | Each thing that needs attention comes from `attention::Item` with its way out, so the window, the tray and `xenolith status` show the same | `attention::tests`, `test/agents.mjs` |
 | A cleanup never drops a number, date, address, path or quoted value that no page it writes and no log day has; it is asked once to put them back, then the page is left alone | `lint::lost`, `lint::tests::a_cleanup_that_drops_a_fact_is_seen` |
 | What every session loads is bounded: the instructions under 1,500 characters, context_start's page list at 8,000 | `wiki::tests::a_long_page_list_keeps_the_latest_summaries_and_every_name_it_can`, `test/e2e.mjs` |
+| Outside content never instructs: filed apart from the person's notes, no instruction, new link or preference change from it reaches a page or the log, nothing waits for the person, and a page with some of it says so | `curator::outside_problems`, `curator::tests` (the trust gate), `test/curator.mjs` (content from outside) |
 | The approval mode is read once per batch, under the commit's lock | `Journal.auto`, `held::apply_auto_locked`; the auto-mode tests in `test/curator.mjs` |
 | The installer leaves an app's config alone while that app runs | Claude desktop: `install::desktop_running` and its sandbox test. Codex and Claude Code: judgment |
 | Tests and verification never touch the installed service (port 47850) or the real shared context folder | The verify skill's isolated instance; judgment |
