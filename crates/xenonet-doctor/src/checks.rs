@@ -820,12 +820,12 @@ async fn gateway(c: &Ctx<'_>) -> Result<Value, Failure> {
     if let Some(p) = st.get("problem").filter(|v| truthy(Some(v))) {
         return Ok(warn(display(p), Some(fix)));
     }
-    // Funnel publishes /mcp alone: any other path it puts on the internet
-    // is a warning.
+    // A tunnel that publishes paths (Funnel) is given /mcp alone: any other
+    // path it puts on the internet is a warning.
     let tunnel = st.get("tunnel").cloned().unwrap_or(Value::Null);
-    let funnel = tunnel.get("kind").and_then(Value::as_str) == Some("tailscale");
+    let exposes = tunnel.get("exposes").and_then(Value::as_str);
     let public: Vec<String> = list(tunnel.get("public")).iter().map(display).collect();
-    if funnel && public.iter().any(|p| p != "/mcp") {
+    if exposes == Some("paths") && public.iter().any(|p| p != "/mcp") {
         return Ok(warn(
             format!("Tailscale Funnel puts more than the gateway's /mcp on the internet: {}", public.join(", ")),
             Some("In XenoNet's Actors panel, Repair sets Funnel back to /mcp alone. A path another program serves on port 443 has to move first."),
@@ -865,10 +865,10 @@ async fn gateway(c: &Ctx<'_>) -> Result<Value, Failure> {
     }
     let through = st.get("tunnel").and_then(|t| t.get("through")).filter(|v| truthy(Some(v))).map_or(String::new(), |t| format!(" through {}", display(t)));
     let local = if truthy(st["reach"].get("local")) { ", checked on this computer alone" } else { "" };
-    // What's public: Funnel's /mcp alone, or a port tunnel's everything.
-    let public = match tunnel.get("kind").and_then(Value::as_str) {
-        Some("tailscale") if tunnel.get("public").is_some_and(Value::is_array) => ", with /mcp alone public",
-        Some("cloudflare" | "cloudflare-quick" | "ngrok") => ", with the gateway's whole port public",
+    // What's public: /mcp alone, or a port tunnel's everything.
+    let public = match exposes {
+        Some("paths") if tunnel.get("public").is_some_and(Value::is_array) => ", with /mcp alone public",
+        Some("port") => ", with the gateway's whole port public",
         _ => "",
     };
     Ok(ok(format!("reachable at {}{through}{public}{local}", s(st.get("url")))))
