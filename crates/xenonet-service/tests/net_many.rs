@@ -535,6 +535,41 @@ async fn a_send_made_while_an_entry_is_applied_and_one_beside_it_both_go() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn settings_changed_while_presence_has_the_store_wait_for_it() {
+    // This machine's presence reads the network while it has the store's
+    // turn; settings changed beside it wait for the store before the
+    // network's lock.
+    let studio = Host::new("settings", "studio").await;
+    let (s, v) = studio.call("POST", "/api/net/create", json!({ "name": "home", "host": "studio" })).await;
+    assert_eq!(s, 200, "{v}");
+    let (done, both) = std::sync::mpsc::channel();
+    let (began, begun) = std::sync::mpsc::channel();
+    let (n, kept, d) = (studio.svc.node().shared().clone(), studio.kept.clone(), done.clone());
+    std::thread::spawn(move || {
+        kept.in_turn(&mut || {
+            began.send(()).unwrap();
+            std::thread::sleep(Duration::from_millis(300));
+            assert!(!n.network().unwrap().titles_only, "not changed on another's turn");
+            Ok(())
+        })
+        .unwrap();
+        d.send("presence").unwrap();
+    });
+    begun.recv().unwrap();
+    let (node, rt) = (studio.svc.node(), tokio::runtime::Handle::current());
+    std::thread::spawn(move || {
+        let change = xenonet_net::node::Change { titles_only: Some(true), ..Default::default() };
+        rt.block_on(node.settings(change, true)).unwrap();
+        done.send("settings").unwrap();
+    });
+    for _ in 0..2 {
+        both.recv_timeout(Duration::from_secs(10)).expect("neither waits for the other");
+    }
+    assert!(studio.svc.node().shared().network().unwrap().titles_only);
+    assert!(studio.kept.network().unwrap().unwrap().titles_only, "and kept");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_change_while_a_connection_says_hello_comes_after_the_whole_presence() {
     // laptop's presence changes all the time, and its store is busy, so a
     // hello takes a while to answer. Whichever moment a change is made at,
