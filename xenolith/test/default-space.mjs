@@ -9,7 +9,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import dgram from 'node:dgram';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
@@ -17,7 +17,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { hookCmd, rustBin, srvT, startService } from './impl.mjs';
+import { curatorCmd, hookCmd, rustBin, srvT, startService } from './impl.mjs';
 
 const repo = fileURLToPath(new URL('..', import.meta.url));
 const fakeCodex = path.join(repo, 'test', 'fixtures', 'fake-codex.mjs');
@@ -155,6 +155,25 @@ describe('a per-machine default space', { timeout: 180_000 }, () => {
         const read = await call('context_read', { target: 'studio-rack' });
         assert.match(read.text, /Rack three/);
       });
+    }
+  });
+
+  test('a machine that follows its memory needs no agent; `xenolith root` says whose it uses', async () => {
+    const proc = spawn(...curatorCmd('--parent-stdin'), { env: { ...laptop.env, FAKE_CODEX_MODE: 'signed-out' }, stdio: ['pipe', 'ignore', 'ignore'] });
+    const ended = new Promise((r) => proc.on('exit', r));
+    try {
+      const report = async () => (await fetch(`http://127.0.0.1:${laptop.service.port}/api/status`)).json();
+      await until("the laptop's curator found no agent", async () => (await report()).curator?.signedIn === false);
+      assert.deepEqual((await report()).attention, [], 'its notes go to the studio');
+      assert.deepEqual([JSON.parse(ok(laptop, ['root', '--json']).out).root, JSON.parse(ok(studio, ['root', '--json']).out).root], [false, true]);
+      assert.notEqual(cli(laptop, ['root', 'follow', 'machine:local']).code, 0, 'its own memory is not followed');
+      ok(laptop, ['root', 'here']);
+      assert.deepEqual((await report()).attention.map((a) => a.id), ['agent'], 'its own memory does need one');
+      ok(laptop, ['root', 'follow']);
+      assert.equal(JSON.parse(ok(laptop, ['root', '--json']).out).space, followed);
+    } finally {
+      proc.stdin.end();
+      await ended;
     }
   });
 
