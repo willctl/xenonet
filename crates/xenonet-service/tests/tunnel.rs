@@ -174,7 +174,7 @@ fn tailscales_status_and_funnels_settings_as_the_gateway_needs_them() {
     assert_eq!(tailscale_self(&status("NeedsLogin", "1.104.1-t7f4", true)), json!({ "up": false, "version": "1.104.1", "why": "Tailscale isn't signed in on this computer" }));
     assert_eq!(tailscale_self(&status("Stopped", "1.104.1", true))["why"], json!("Tailscale is turned off on this computer"));
     assert_eq!(tailscale_self(&status("NeedsMachineAuth", "1.104.1", true))["why"], json!("this computer waits for your approval in Tailscale's admin console"));
-    assert_eq!(tailscale_self(&status("Starting", "1.104.1", true))["why"], json!("Tailscale is starting"));
+    assert_eq!(tailscale_self(&status("Starting", "1.104.1", true))["why"], json!("Tailscale is still starting"));
     assert_eq!(tailscale_self("not json")["up"], json!(false));
     let p = |t: String| serde_json::from_str::<Value>(&t).unwrap();
     assert_eq!(funnel_of(&json!({}), HOST, PORT), json!({ "state": "none", "public": [] }));
