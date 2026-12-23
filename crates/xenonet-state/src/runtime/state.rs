@@ -1913,21 +1913,27 @@ impl State for MapState {
             .collect()
     }
     fn app_roots(&self) -> R<Value> {
-        let saved = self.store.app_roots();
+        // The saved folders, not the ones this service started with: a
+        // change is made to the list this gives. One saved since is not read
+        // yet, and one taken away since is read until the next start.
+        let saved = self.cfg.laid_out(&self.store.app_roots());
         let apps: Vec<Value> = xenonet_adapter::platforms()
             .iter()
             .filter(|p| p.root_paths("/").is_some())
             .map(|p| {
-                let roots: Vec<Value> =
-                    self.cfg.roots(p.id()).into_iter().map(|r| json!({ "root": r.root, "folder": r.folder, "signin": r.signin, "named": r.root.is_some() })).collect();
-                json!({ "app": p.id(), "name": p.app().name, "roots": roots, "candidates": self.cfg.root_candidates(p.id()) })
+                let read = self.cfg.roots(p.id());
+                let named: Vec<_> = saved.iter().filter(|r| r.app == p.id()).collect();
+                let roots: Vec<Value> = read
+                    .iter()
+                    .chain(named.iter().copied().filter(|r| !read.contains(r)))
+                    .map(|r| json!({ "root": r.root, "folder": r.folder, "signin": r.signin, "named": named.contains(&r), "read": read.contains(r) }))
+                    .collect();
+                let mut candidates = self.cfg.root_candidates(p.id());
+                candidates.retain(|c| !named.iter().any(|r| r.root.as_ref() == Some(c)));
+                json!({ "app": p.id(), "name": p.app().name, "roots": roots, "candidates": candidates })
             })
             .collect();
-        let running: std::collections::BTreeMap<String, Vec<String>> = self.cfg.named_roots.iter().fold(std::collections::BTreeMap::default(), |mut m, r| {
-            m.entry(r.app.clone()).or_default().extend(r.root.clone());
-            m
-        });
-        Ok(json!({ "apps": apps, "restart": running != saved }))
+        Ok(json!({ "apps": apps, "restart": self.cfg.named_roots != saved }))
     }
     async fn set_app_roots(&self, app: Value, roots: Value) -> R<Value> {
         let app = app.as_str().unwrap_or_default().to_string();
