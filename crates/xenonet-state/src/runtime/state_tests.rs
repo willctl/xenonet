@@ -883,3 +883,34 @@ async fn a_session_folder_below_a_ruled_project_is_placed_by_the_projects_rule()
     fails.store(true, Ordering::SeqCst);
     assert!(s.identity_project(&format!("{sub_s}/deep")).is_err());
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn folders_named_and_taken_away_before_a_restart_are_in_the_answer() {
+    let (home, home_s, mut cfg) = two_folders_world("named", &[".claude-work", ".claude-play"], "0190d3e0-0000-7000-8000-00000000cccc");
+    let at = |f: &str| std::path::Path::new(&home_s).join(f).to_string_lossy().into_owned();
+    let (work, play) = (at(".claude-work"), at(".claude-play"));
+    // The service started with the first one named.
+    let store = crate::runtime::saved::in_memory();
+    let started = std::collections::BTreeMap::from([("claude".to_string(), vec![work.clone()])]);
+    store.set_app_roots(&started).expect("saved");
+    cfg.name_roots(&started);
+    let s = real_state(cfg, store);
+    let of = |v: &Value| {
+        let claude = items(v.get("apps")).iter().find(|a| a["app"] == "claude").cloned().expect("claude");
+        let roots: Vec<(Option<String>, bool, bool)> =
+            items(claude.get("roots")).iter().map(|r| (r["root"].as_str().map(str::to_string), r["named"] == true, r["read"] == true)).collect();
+        (roots, claude["candidates"].clone(), v["restart"] == true)
+    };
+    let own = (None, false, true);
+    assert_eq!(of(&s.app_roots().expect("the folders")), (vec![own.clone(), (Some(work.clone()), true, true)], json!([play]), false));
+    // One more named: it's in the list the next change is made to.
+    let more = s.set_app_roots(json!("claude"), json!([work, play])).await.expect("named");
+    assert_eq!(of(&more), (vec![own.clone(), (Some(work.clone()), true, true), (Some(play.clone()), true, false)], json!([]), true));
+    assert_eq!(s.app_roots().expect("the folders"), more);
+    // The first taken away: no longer named, though it's read until the
+    // service starts again.
+    let less = s.set_app_roots(json!("claude"), json!([play])).await.expect("taken away");
+    assert_eq!(of(&less), (vec![own, (Some(work), false, true), (Some(play), true, false)], json!([]), true));
+    s.end();
+    std::fs::remove_dir_all(&home).expect("cleaned up");
+}
