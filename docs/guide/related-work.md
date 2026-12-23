@@ -56,7 +56,7 @@ XenoNet can read some other harnesses' sessions from their own records, without 
 
 **GitHub Copilot CLI** (`XENONET_READERS=copilot`). Each Copilot CLI session is a session, `copilot:<session id>`. XenoNet reads its event log, `~/.copilot/session-state/<id>/events.jsonl` (or `<id>.jsonl`, the layout before 1.0.11): the session's id, working folder, branch, title and times, the file each edit tool names, and the files its shutdown says it changed. It never reads prompts, replies, commands or tool results. A session ends at its shutdown. This is tested with made-up events in the shape of the Copilot SDK's published event schema, not yet against a real session.
 
-**Cursor** (`XENONET_READERS=cursor`). Cursor's agent sessions are read through Cursor's [hooks](https://cursor.com/docs/agent/hooks), since Cursor documents no session format. Each conversation is a session, `cursor:<conversation id>`, in its first workspace folder. Add XenoNet's hook to `~/.cursor/hooks.json` for `sessionStart`, `afterFileEdit` and `sessionEnd`, telling it the file to write. The hook is a script in a checkout of XenoNet's source, `scripts/cursor/hook.mjs`; the installed app doesn't include it yet.
+**Cursor** (`XENONET_READERS=cursor`), the desktop app renamed Grok Build on 30 November 2026. It keeps `~/.cursor` and its hooks, and XenoNet still calls it Cursor, to tell it from Grok Build in the terminal. Cursor's agent sessions are read through Cursor's [hooks](https://cursor.com/docs/hooks), since Cursor documents no session format. Each conversation is a session, `cursor:<conversation id>`, in its first workspace folder, and a subagent that edited files is a session under the one that ran it, once it stops. Add XenoNet's hook to `~/.cursor/hooks.json` for `sessionStart`, `afterFileEdit`, `subagentStop` and `sessionEnd`, telling it the file to write. The hook is a script in a checkout of XenoNet's source, `scripts/cursor/hook.mjs`; the installed app doesn't include it yet.
 
 ```json
 {
@@ -64,12 +64,13 @@ XenoNet can read some other harnesses' sessions from their own records, without 
   "hooks": {
     "sessionStart": [{ "command": "node /path/to/xenonet/scripts/cursor/hook.mjs /path/to/cursor-hooks.ndjson" }],
     "afterFileEdit": [{ "command": "node /path/to/xenonet/scripts/cursor/hook.mjs /path/to/cursor-hooks.ndjson" }],
+    "subagentStop": [{ "command": "node /path/to/xenonet/scripts/cursor/hook.mjs /path/to/cursor-hooks.ndjson" }],
     "sessionEnd": [{ "command": "node /path/to/xenonet/scripts/cursor/hook.mjs /path/to/cursor-hooks.ndjson" }]
   }
 }
 ```
 
-Then start XenoNet with `XENONET_CURSOR_EVENTS` set to that file (by default it reads `cursor-hooks.ndjson` in XenoNet's state folder). From each hook's input the hook keeps the conversation id, the Cursor version, the workspace folders, the edited file's path and how the session ended. It never keeps the prompt, an edit's text, a file's content, the model or your email. It always answers `{}` and never blocks the agent. A session ends at `sessionEnd`. Cursor also runs Claude Code's hooks, its "third-party configs", so XenoNet's own Claude Code hooks fire from Cursor's sessions too. XenoNet passes over an event that names Cursor's `cursor_version`, and on macOS it also refuses a Claude Code hook that doesn't come from a Claude Code process. This is tested with made-up hook input in the shape of Cursor's hooks reference, not yet in Cursor itself.
+Then start XenoNet with `XENONET_CURSOR_EVENTS` set to that file (by default it reads `cursor-hooks.ndjson` in XenoNet's state folder). From each hook's input the hook keeps the conversation id, a subagent's and its parent's, the Cursor version, the workspace folders, the edited file's path and how the session ended. It never keeps the prompt, an edit's text, a file's content, the model or your email. It always answers `{}` and never blocks the agent. A session ends at `sessionEnd`. Cursor also runs Claude Code's hooks, its "third-party configs", so XenoNet's own Claude Code hooks fire from Cursor's sessions too. XenoNet passes over an event that names Cursor's `cursor_version`, and on macOS it also refuses a Claude Code hook that doesn't come from a Claude Code process. This is tested with what Cursor's own agent (`@cursor/sdk` 1.7.0) hands its hooks, run against a stand-in for Cursor's service, not yet in the desktop app. [What was checked](../../integrations/cursor/integration.json) lists the rest.
 
 ## What XenoNet detects today
 
