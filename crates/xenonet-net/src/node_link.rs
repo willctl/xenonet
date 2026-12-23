@@ -64,7 +64,8 @@
 //! every network lists, and the ones it adds of its own.
 
 use super::{json, Arc, Common, Locked, NetFile, ReadWrite, Shared, Value, Weak, R, RESEND};
-use crate::dial::{Close, Dial, Link, Mesh, PeerId};
+use crate::admission::Admission;
+use crate::dial::{Close, Dial, Fut, Link, Mesh, PeerId};
 use crate::endpoint::{added_roots, peer_id, IrohDial, Relay, Relays, Settings};
 use crate::envelope::{Class as EnvClass, Envelope, Me as Recipient};
 use crate::holder::{self, Ask, Fetching};
@@ -88,10 +89,48 @@ const ADDRESSES: &str = "addresses.json";
 /// so it takes it again after a restart and is where the others last saw it.
 const PORT: &str = "port";
 
+/// What a node needs of its endpoint besides the connections (`Dial`):
+/// where it is, for its address record, and where the members are. iroh's
+/// is `IrohDial`; the tests run nodes on a simulated network
+/// (`sim::SimDial`).
+pub trait NodeDial: Dial {
+    /// Its home relay, as `listed` spells it, if it's one of those.
+    fn home_relay(&self, listed: &[String]) -> Option<String>;
+    fn direct_addrs(&self) -> Vec<std::net::SocketAddr>;
+    fn port(&self) -> Option<u16>;
+    /// Where `peer` can be dialled, for `ttl`.
+    fn put_address(&self, peer: PeerId, direct: &[std::net::SocketAddr], relay: Option<&str>, ttl: Duration) -> R<()>;
+    /// Changes its relays; fails with `restart-needed` when only a new
+    /// endpoint can.
+    fn set_relays(&self, relays: Relays) -> Fut<'_, R<()>>;
+}
+
+impl NodeDial for IrohDial {
+    fn home_relay(&self, listed: &[String]) -> Option<String> {
+        self.endpoint().addr().relay_urls().find_map(|u| crate::endpoint::as_listed(u, listed))
+    }
+
+    fn direct_addrs(&self) -> Vec<std::net::SocketAddr> {
+        IrohDial::direct_addrs(self)
+    }
+
+    fn port(&self) -> Option<u16> {
+        IrohDial::port(self)
+    }
+
+    fn put_address(&self, peer: PeerId, direct: &[std::net::SocketAddr], relay: Option<&str>, ttl: Duration) -> R<()> {
+        self.addresses().put(peer, direct, relay, ttl)
+    }
+
+    fn set_relays(&self, relays: Relays) -> Fut<'_, R<()>> {
+        Box::pin(IrohDial::set_relays(self, relays))
+    }
+}
+
 /// How this machine stands on link/2: its endpoint, mesh and connections,
 /// and what it learned of where members are.
 pub struct Transport2 {
-    pub dial: Arc<IrohDial>,
+    pub dial: Arc<dyn NodeDial>,
     pub mesh: Arc<Mesh>,
     pub links: Arc<Links>,
     /// The ways each member's address was found, by network and host id:
@@ -422,7 +461,7 @@ impl Shared {
         let net = self.network()?;
         let relays = self.roster().view_ref().map(|v| v.relays.clone()).unwrap_or_default();
         // The home relay only when the network lists it (revision 9).
-        let relay = t.dial.endpoint().addr().relay_urls().find_map(|u| crate::endpoint::as_listed(u, &relays));
+        let relay = t.dial.home_relay(&relays);
         {
             let had = t.record.locked();
             if let Some((v, at)) = had.get(&net.id) {
@@ -512,7 +551,7 @@ impl Shared {
         let direct: Vec<std::net::SocketAddr> = r.addrs.iter().filter_map(|a| a.parse().ok()).collect();
         let ttl = if left > 0 { Duration::from_millis(left) } else { Duration::from_secs(ADDRESS_TTL_S) };
         let peer = PeerId(r.endpoint);
-        if t.dial.addresses().put(peer, &direct, r.relay.as_deref(), ttl).is_ok() {
+        if t.dial.put_address(peer, &direct, r.relay.as_deref(), ttl).is_ok() {
             t.found.locked().entry(key).or_default().insert(how);
             t.links.nudge(peer);
         }
@@ -544,7 +583,7 @@ impl Shared {
             }
             let direct: Vec<std::net::SocketAddr> = r.addrs.iter().filter_map(|a| a.parse().ok()).collect();
             let peer = PeerId(r.endpoint);
-            if t.dial.addresses().put(peer, &direct, r.relay.as_deref(), Duration::from_secs(ADDRESS_TTL_S)).is_ok() {
+            if t.dial.put_address(peer, &direct, r.relay.as_deref(), Duration::from_secs(ADDRESS_TTL_S)).is_ok() {
                 t.found.locked().entry((net.id.clone(), r.host.clone())).or_default().insert("kept");
                 t.records.locked().entry((net.id.clone(), r.host.clone())).or_insert((r.at, v.clone()));
                 t.links.nudge(peer);
@@ -1187,9 +1226,8 @@ pub async fn run(c: Weak<Common>, relays: Vec<String>, lan: crate::endpoint::Lan
     let again = std::fs::read_to_string(&port).ok().and_then(|t| t.trim().parse::<u16>().ok());
     let settings = Settings { relays: relays_of(&relays), lan, bind: s.opts.bind, port: again, roots: added_roots(&s.opts.dir).unwrap_or_default() };
     // The members of its networks on the ALPNs it forwards for actors too.
-    let forwards = s.opts.forwards.clone();
-    let doors = forwards.as_ref().map_or_else(crate::admission::Doors::xenonet, |f| crate::admission::Doors::xenonet_forwarding(f.forwardable().alpns()));
-    let admission = Arc::new(crate::admission::Admission::with(doors));
+    let doors = s.opts.forwards.as_ref().map_or_else(crate::admission::Doors::xenonet, |f| crate::admission::Doors::xenonet_forwarding(f.forwardable().alpns()));
+    let admission = Arc::new(Admission::with(doors));
     let dial = match IrohDial::bind(&key, &settings, admission.clone()).await {
         Ok(d) => Arc::new(d),
         Err(e) => {
@@ -1204,6 +1242,15 @@ pub async fn run(c: Weak<Common>, relays: Vec<String>, lan: crate::endpoint::Lan
             }
         }
     }
+    drop((s, common));
+    run_on(c, dial, admission).await;
+}
+
+/// `run` on an endpoint that's bound, whose doors are `admission`'s.
+pub(crate) async fn run_on(c: Weak<Common>, dial: Arc<dyn NodeDial>, admission: Arc<Admission>) {
+    let Some(common) = c.upgrade() else { return };
+    let Some(s) = common.shareds().into_iter().next() else { return };
+    let forwards = s.opts.forwards.clone();
     let mesh = Arc::new(Mesh::new(dial.clone(), admission));
     let links = Links::new(mesh.clone(), Arc::new(NodeMachine(c.clone())));
     if let Some(f) = &forwards {
