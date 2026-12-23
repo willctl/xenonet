@@ -104,6 +104,26 @@ A `cell` start of Claude Code or Codex is one turn, run once in a cell, whose ch
 
 **Not in it yet:** The machine's apply lock is per XenoNet instance (each has its own state folder), so an installed XenoNet and a dev one applying at once do not exclude each other. Prepared cells are not compared with the registry's checked Claude Code. `cells_live.rs` has run against a real Lima VM (a made-up agent: no sudo, `.env` left out, no write outside the folder, the Mac's files, loopback and `host.lima.internal` unreachable, only `HOME LANG PATH PWD` in the environment, the cell removed after). A real Claude Code turn in a cell, which checks the token unreadable from inside Claude Code's sandbox, has not run yet, nor has a real Codex turn, which waits on the person's sign-in.
 
+## How long a run may go on
+
+A wall holds what a run can reach. This holds how long it goes on, for everything that runs with nobody watching: a start, an intent's run, a delegated one, one another machine or an actor asked for, a turn XenoNet resumes or forks for a message, and a run in a cell. The rules are `xenonet-engine`'s `delivery/limits.rs`; the runner (`compose/runtime/runs.rs`), the cell runner (`cells/shared.rs`) and the API (`compose/runtime/bounds.rs`) hold them.
+
+- **From the start.** A run has a time limit and a step limit before its process exists, read from the setting the person keeps (`xenonet runs limits`; 30 minutes and 200 steps until they set one). A setting that can't be read, or isn't two whole numbers in range, starts nothing: there is no fallback to the defaults and none to no limit.
+- **What a step is.** One answer of the model. Claude Code and Grok Build are told the number (`--max-turns`; in a cell, Claude Code's `CLAUDE_CODE_MAX_TURNS`, since the wrapper's arguments are fixed when the cell is prepared) and end their own turn at it. XenoNet also counts what a run prints and ends one that passes it, so a run started here doesn't rest on the app's word; that count includes a subagent's answers, which Claude Code's own doesn't.
+- **At a limit** the run ends where it is, mid-command too. Its process group is not enough: Claude Code 2.1.357 starts each command in a session of its own, so the runner ends everything below the run's process as well (`xenonet-os`'s `tree.rs`; on Windows a job object). In a cell the program's wait is dropped, every process of the cell's user is killed by root, what had changed is brought back to look at, and the cell is removed.
+- **For good.** A session whose run a limit ended, or that was stopped, is resumed or copied for no session, actor or machine, whatever they may otherwise wake, and not for the end of a start it asked for. The person's own message starts another turn of it, with its own limits. If whether it was ended can't be read, it counts as ended.
+- **Raising one** is the person's: the routes are `Who::You`, refused from under an agent. A change holds for runs that start after it; a run under way keeps what it started with, across a restart of XenoNet too.
+- **The record says which.** `ended` beside the run's limits in the store (`time`, `steps`, `stopped`, `stopped-all`; the setting `run-ends`, since the tables' schema stays as it is), `limit` in a cell run's `record.json`, and the receipt whoever asked for the run gets: a failure, with the reason in XenoNet's words. An intent worked by it fails with that reason.
+- **The off-switch.** `xenonet runs list` shows what runs, `xenonet runs stop <run>` ends one and leaves the others be, and `xenonet runs stop --all` (in the window, "Stop everything running unattended") ends all of them, in cells and over ACP too. It pauses XenoNet before it looks at what runs, and a start under way looks at the pause after it can be seen, so none slips between. Only `xenonet live resume` lets anything start again.
+
+**What it doesn't hold.**
+- Codex takes no step limit. A Codex run started here is counted from its `--json` output (each thing it did or said is a step); a Codex turn that is resumed prints text, and one in a cell is only read when it ends, so both have their time limit alone. The same is so of Grok Build's and a resumed Claude Code turn's count: the app's own limit is the one that holds.
+- A command that cuts itself off from the run (it forks twice, so its parent is gone) is no longer below it, and can outlive a run on this machine. A cell goes whole.
+- After a restart XenoNet can't see what an earlier one's run prints, so it holds that run to its time and the app's own limit.
+- In a cell, a subagent's answers aren't counted: Claude Code's own limit leaves them out (seen with 2.1.357), and the output is read when the run ends.
+- A session over ACP has its time limit for each turn and no step limit.
+- An actor's own program, and a session the person runs, aren't XenoNet's to end. While XenoNet is paused they can start nothing through it.
+
 Today every cell shares one Adytum home and one Lima SSH key, so a wall separates cells by name, ledger and network, not by key. Separate homes or keys per wall come before guests use the `cell` level.
 
 Lima named networks join cells behind one wall over Lima's `user-v2` switch. UDP crosses within a wall's network, and nothing crosses between walls. Multicast doesn't cross, so the lab's mDNS checks still need `socket_vmnet`.
