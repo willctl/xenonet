@@ -11,7 +11,7 @@
       "name": "grok-bot",
       "registry": "manual",
       "verified": "0.68.1",
-      "checked": "2026-12-23",
+      "checked": "2026-10-08",
       "page": "https://github.com/Homebrew/homebrew-cask/blob/HEAD/Casks/g/grok-bot.rb"
     }
   ],
