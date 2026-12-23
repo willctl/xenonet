@@ -10,7 +10,7 @@ Claude desktop keeps each session in a folder named for its account and organiza
 
 ## ChatGPT accounts, for Codex
 
-XenoNet reads the claims in the ID token in `~/.codex/auth.json`. The claims are your email, workspace and plan, and when you signed in. XenoNet never keeps the tokens.
+XenoNet reads the claims in the ID token in `~/.codex/auth.json`. The claims are your email, workspace and plan, and when you signed in. XenoNet never keeps the tokens. If you have Codex keep its sign-in in the system's credential store (`cli_auth_credentials_store = "keyring"` in its `config.toml`), there is no file to read, and XenoNet shows no ChatGPT account.
 
 Codex doesn't record the account on a thread, so a thread gets the account that was signed in when it last ran. A thread run on another provider gets none.
 
