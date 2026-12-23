@@ -337,7 +337,8 @@ mod tests {
     #[test]
     fn the_settings_hold_the_run_to_its_folder_and_its_domains() {
         let domains = vec!["github.com".to_string()];
-        let (s, mcp) = files(&plan(&domains), Some(&json!({ "hooks": { "Stop": [{ "hooks": [{ "type": "http", "url": "http://x/listen" }] }] } })), "xenonet");
+        let (s, mcp) =
+            files(&plan(&domains), Some(&json!({ "env": { "CAP": "100" }, "hooks": { "Stop": [{ "hooks": [{ "type": "http", "url": "http://x/listen" }] }] } })), "xenonet");
         assert_eq!((&s["sandbox"]["enabled"], &s["sandbox"]["failIfUnavailable"], &s["sandbox"]["allowUnsandboxedCommands"]), (&json!(true), &json!(true), &json!(false)));
         assert_eq!(s["sandbox"]["filesystem"]["allowWrite"], json!(["/home/me/atlas"]));
         assert_eq!(
@@ -351,9 +352,11 @@ mod tests {
         assert_eq!(s["permissions"]["allow"], json!(["WebFetch(domain:github.com)"]));
         assert_eq!(s["permissions"]["deny"], json!(["WebSearch"]));
         assert!(s["hooks"]["Stop"].as_array().unwrap().len() >= 2, "its own hook for Stop and the listening one");
+        assert_eq!(s["env"], json!({ "CAP": "100" }), "and what the listening one needs");
         assert!(s["hooks"]["PreToolUse"].is_array(), "the hooks that put the run on the map: {s}");
         assert_eq!(mcp["mcpServers"]["xenonet"]["env"], json!({ "XENONET_PORT": "47840" }));
         let (none, _) = files(&plan(&[]), None, "xenonet");
+        assert_eq!(none.get("env"), None);
         assert_eq!(none["permissions"]["deny"], json!(["WebSearch", "WebFetch"]));
         assert_eq!(none["sandbox"]["network"]["allowedDomains"], json!([]));
     }

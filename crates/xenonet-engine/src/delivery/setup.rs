@@ -174,6 +174,9 @@ mod tests {
         if !cfg!(windows) {
             assert_eq!(v["listen"], "claude --settings \"$HOME/.xenonet/listen-47842.json\"");
         }
-        assert_eq!(listen_settings(47840.0, 300.0)["hooks"]["Stop"][0]["hooks"][0]["timeout"], json!(330));
+        let listen = listen_settings(47840.0, 300.0);
+        assert_eq!(listen["hooks"]["Stop"][0]["hooks"][0]["timeout"], json!(330));
+        // Without it, Claude Code drops the ninth message in a row.
+        assert_eq!(listen["env"], json!({ "CLAUDE_CODE_STOP_HOOK_BLOCK_CAP": "100" }));
     }
 }
