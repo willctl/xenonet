@@ -331,8 +331,9 @@ header. Entries are 64 KiB at most.
   to a member that has none of either. The compact entry goes to the
   members connected already, whose hellos came before it learned. Nothing
   it wrote meanwhile goes to a member that holds the place already, since
-  no kept entry goes before the member's hello. A member that held nothing
-  there takes it, and that is a fork to whoever has the first entry. A
+  no kept entry goes before the member's hello, and none of the old
+  incarnation once the feed began again. A member that held nothing there
+  takes it, and that is a fork to whoever has the first entry. A
   backup with no kept entry of this machine's leaves nothing to compact, so
   what the peers hold ends at its first compaction after that.
 - **Delivery.** A loose entry goes to its recipient, a kept one to every
