@@ -65,8 +65,6 @@ export const APPS = [
     identity: "claude",
     limits: "claude",
     team: "Q6L2SF6YDW",
-    // integrations/claude-code/integration.json says what was checked.
-    checked: "2.1.357",
     // Its notifications also say that it's been idle a minute, that it
     // signed in, that a form was answered: only those that wait on you are
     // asked for.
@@ -90,8 +88,6 @@ export const APPS = [
     identity: "chatgpt",
     limits: "codex",
     team: "2DC432GLL2",
-    // As integrations/codex records it.
-    checked: "0.180.0",
     connect: {
       format: "codex-hooks",
       events: [["SessionStart"], ["UserPromptSubmit"], ["PreToolUse", "apply_patch|Edit|Write"], ["PostToolUse"], ["Stop"], ["SessionEnd"]],
@@ -113,8 +109,6 @@ export const APPS = [
     roots: { env: "GROK_HOME", default: "~/.grok" },
     context: 256000,
     team: "5Y6N3AJ54S",
-    // Its real files and output, in adapters/grok-build/tests/fixtures.
-    checked: "1.0.116",
     // Its matchers name tools exactly: Claude Code's edit tools stand for
     // its own too, which it names as well. It passes over what
     // SessionStart and UserPromptSubmit answer.
