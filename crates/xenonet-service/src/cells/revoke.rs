@@ -114,7 +114,7 @@ mod tests {
         assert!(!request.to_lowercase().contains("authorization"), "{request}");
         // Codex's own form (originator, version, the machine, a terminal word), so OpenAI sees what it sees of Codex.
         let agent = request.lines().find_map(|l| l.to_lowercase().strip_prefix("user-agent:").map(|v| v.trim().to_owned())).expect("a user agent");
-        assert!(agent.starts_with("codex_cli_rs/0.171.0 (") && agent.contains("; ") && agent.contains(") "), "{agent}");
+        assert!(agent.starts_with(&format!("codex_cli_rs/{} (", super::super::codex::PIN.version)) && agent.contains("; ") && agent.contains(") "), "{agent}");
     }
 
     #[test]

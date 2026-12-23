@@ -11,8 +11,8 @@
 //!   (`xenonet_model::ids::normalize_remote`), so the ids stay what they
 //!   are wherever the key is read.
 //! - `Repo::watch`: what to watch for a checkout's head and refs to move:
-//!   HEAD, the refs, packed-refs and the config, never the index, which
-//!   git rewrites on every status.
+//!   HEAD, the refs, packed-refs and the config (a reftable repo's list
+//!   of tables), never the index, which git rewrites on every status.
 //! - `Git`: the core's `xenonet_adapter::repo::Checkouts`, which the binary
 //!   installs (`install`).
 
@@ -280,8 +280,19 @@ impl Repo {
 
     /// What to watch for its head and refs to move: HEAD in its own git
     /// folder, the refs, packed-refs and config in the shared one. Never
-    /// the index, which every `git status` rewrites.
+    /// the index, which every `git status` rewrites. In a reftable repo
+    /// HEAD and `refs` are files that never change: every ref, HEAD among
+    /// them, is in the tables, and each write of one rewrites the list of
+    /// them, so the list is what's watched (a linked worktree has tables of
+    /// its own for its HEAD).
     pub fn watch(&self) -> Vec<WatchSpec> {
+        if self.reftable() {
+            let mut out = vec![WatchSpec::flat(COMMON_TAG, &self.common_dir, &["config"]), WatchSpec::flat(REFS_TAG, self.common_dir.join("reftable"), &["tables.list"])];
+            if self.git_dir != self.common_dir {
+                out.push(WatchSpec::flat(HEAD_TAG, self.git_dir.join("reftable"), &["tables.list"]));
+            }
+            return out;
+        }
         let mut out = Vec::new();
         if self.git_dir == self.common_dir {
             out.push(WatchSpec::flat(HEAD_TAG, &self.git_dir, &["HEAD", "packed-refs", "config"]));

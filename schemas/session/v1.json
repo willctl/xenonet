@@ -9,7 +9,7 @@
     "id": {
       "type": "string",
       "description": "<app>:<the app's own id>, the id the rest of XenoNet uses on this machine",
-      "pattern": "^(antigravity|gemini-cli|devin-cli|kimi-code|qwen-code|openhands|opencode|openclaw|windsurf|copilot|factory|claude|cursor|vscode|auggie|cowork|codex|cline|goose|crush|junie|grok|kiro|kilo|amp|pi):."
+      "pattern": "^(antigravity|gemini-cli|devin-cli|kimi-code|qwen-code|openhands|muse-code|opencode|openclaw|windsurf|copilot|factory|claude|cursor|vscode|auggie|cowork|codex|cline|goose|crush|junie|grok|kiro|kilo|amp|pi):."
     },
     "app": {
       "type": "string",
@@ -38,6 +38,7 @@
         "openhands",
         "crush",
         "junie",
+        "muse-code",
         "windsurf",
         "cowork"
       ]

@@ -1,0 +1,56 @@
+{
+  "logs": {
+    "options": {
+      "--since": "--since <SINCE>",
+      "--source": "--source <SOURCE>"
+    },
+    "usage": "openshell logs [OPTIONS] [NAME]"
+  },
+  "policy get": {
+    "options": {
+      "--full": "--full"
+    },
+    "usage": "openshell policy get [OPTIONS] [NAME]"
+  },
+  "sandbox create": {
+    "options": {
+      "--detach": "--detach",
+      "--from": "--from <FROM>",
+      "--label": "--label <LABELS>",
+      "--name": "--name <NAME>",
+      "--policy": "--policy <POLICY>",
+      "--provider": "--provider <PROVIDERS>"
+    },
+    "usage": "openshell sandbox create [OPTIONS] [-- <COMMAND>...]"
+  },
+  "sandbox delete": {
+    "options": {},
+    "usage": "openshell sandbox delete [OPTIONS] [NAME]..."
+  },
+  "sandbox exec": {
+    "options": {
+      "--no-login-shell": "--no-login-shell",
+      "--timeout": "--timeout <TIMEOUT>"
+    },
+    "usage": "openshell sandbox exec [OPTIONS] [SANDBOX] -- <COMMAND>..."
+  },
+  "sandbox get": {
+    "options": {
+      "--output": "-o, --output <OUTPUT>"
+    },
+    "usage": "openshell sandbox get [OPTIONS] [NAME]"
+  },
+  "sandbox list": {
+    "options": {
+      "--output": "-o, --output <OUTPUT>",
+      "--selector": "--selector <SELECTOR>"
+    },
+    "usage": "openshell sandbox list [OPTIONS]"
+  },
+  "sandbox upload": {
+    "options": {
+      "--no-git-ignore": "--no-git-ignore"
+    },
+    "usage": "openshell sandbox upload [OPTIONS] <NAME> <LOCAL_PATH> [DEST]"
+  }
+}

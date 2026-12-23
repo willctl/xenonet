@@ -1,0 +1,14 @@
+{
+  "atAfterSeparator": "a file",
+  "dashWithoutSeparator": "an option",
+  "file": "0000-00-00T00-00-00-000Z_<id>.jsonl",
+  "options": [
+    "--print",
+    "--"
+  ],
+  "sessions": ".pi/agent/sessions",
+  "variables": [
+    "PI_CODING_AGENT_DIR",
+    "PI_CODING_AGENT_SESSION_DIR"
+  ]
+}

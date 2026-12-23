@@ -382,7 +382,7 @@ mod tests {
     #[test]
     fn the_registry_reads_whole() {
         let ids: Vec<&str> = apps().iter().map(|a| a.id.as_str()).collect();
-        assert_eq!(ids.len(), 26, "every entry reads");
+        assert_eq!(ids.len(), 27, "every entry reads");
         assert_eq!(&ids[..4], ["claude", "codex", "grok", "gemini-cli"]);
         assert_eq!(team("grok"), Some("5Y6N3AJ54S"));
         assert_eq!(app("grok").and_then(|a| a.connect.as_ref()).map(|c| (c.format.as_str(), c.unheard.len())), Some(("grok-hooks", 2)));
