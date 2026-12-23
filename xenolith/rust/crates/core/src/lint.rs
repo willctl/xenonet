@@ -354,7 +354,7 @@ pub fn propose(wiki_dir: &Path, plan: &Value, ctx: &Ctx, page: Option<&ShownPage
         // A page that changed while the model was thinking is not written from its old text, which may
         // have in it what the person asked to forget. A cleanup is whole or nothing.
         let same = |h: &HeldOp| h.write.base_hash.is_none() || crate::curator::read_page(wiki_dir, &h.write.slug).map(|p| p.hash) == h.write.base_hash;
-        if page.is_some() && !held.iter().all(same) {
+        if page.is_some_and(|p| crate::curator::read_page(wiki_dir, &p.slug).is_none_or(|c| c.hash != p.hash)) || (page.is_some() && !held.iter().all(same)) {
             held.clear();
         }
         held.retain(same);
