@@ -123,7 +123,7 @@
     ],
     "compactions": [],
     "pricing": {
-      "checked": "2026-10-03",
+      "checked": "<prices checked>",
       "unpriced": []
     },
     "title": "Reconciliation is off by a cent on some months. Find out why and fix it.",

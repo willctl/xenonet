@@ -89,7 +89,7 @@
     ],
     "compactions": [],
     "pricing": {
-      "checked": "2026-10-03",
+      "checked": "<prices checked>",
       "unpriced": [
         "grok-build"
       ]

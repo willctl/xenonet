@@ -1463,6 +1463,14 @@ impl Tail for Telemetry {
         self.sessions[i].model.clone()
     }
     fn set_model(&mut self, i: usize, model: Value) {
+        // A model whose sessions start with a larger window than the app's
+        // usual one, by the model table, has it from its first reply. It
+        // only grows here: a line that says the window sets it.
+        if let Some(w) = pricing::default_window(&string_of(Some(&model))) {
+            if to_number(Some(&self.sessions[i].context_window)) < w {
+                self.sessions[i].context_window = number(w);
+            }
+        }
         self.sessions[i].model = model;
     }
     fn set_context_used(&mut self, i: usize, used: Value) {
