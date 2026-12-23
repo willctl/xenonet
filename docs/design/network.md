@@ -705,8 +705,8 @@ in chains, kept forever.
 
 **When** (`compaction.rs`, `Shared::compact_if_due`). Each machine
 compacts its own feed in each network on its own: after 256 kept entries
-since its last compact entry (`compaction::AFTER`, checked as it writes
-one), and on a look every six hours (`compaction::EVERY_MS`) for entries
+since its last compact entry, or since a look that found nothing to drop
+(`compaction::AFTER`, checked as it writes one), and on a look every six hours (`compaction::EVERY_MS`) for entries
 whose retention ran out while nothing was written. It writes a compact
 entry only when one would drop something besides an earlier compact
 entry. Which claims and handoffs are still open is read from the feed

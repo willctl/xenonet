@@ -32,26 +32,21 @@ fn text<'a>(b: &'a Value, k: &str) -> &'a str {
 ///   handoff (taken or lapsed).
 pub fn open_set(held: &[FeedEntry], now: u64) -> HashSet<u64> {
     let mut open = HashSet::new();
-    for (i, e) in held.iter().enumerate() {
-        let later = &held[i + 1..];
+    // What the entries after the one looked at end: read from the last back.
+    let (mut paths, mut let_go, mut handoffs) = (HashSet::new(), HashSet::new(), HashSet::new());
+    for e in held.iter().rev() {
         let b = &e.body;
         let still = match e.kind {
-            Kind::Claim if text(b, "op") == "claim" => {
-                let (agent, project, path) = (text(b, "agent"), text(b, "project"), text(b, "path"));
+            Kind::Claim => {
+                let (op, agent, project, path) = (text(b, "op"), text(b, "agent"), text(b, "project"), text(b, "path"));
                 let expired = b.get("expiresAt").and_then(Value::as_u64).is_some_and(|t| t <= now);
-                let ended = later.iter().any(|l| {
-                    let lb = &l.body;
-                    l.kind == Kind::Claim
-                        && text(lb, "agent") == agent
-                        && text(lb, "project") == project
-                        && (text(lb, "path") == path || (text(lb, "op") == "release" && text(lb, "path").is_empty()))
-                });
-                !expired && !ended
+                let ended = !paths.insert((agent, project, path)) || let_go.contains(&(agent, project));
+                if op == "release" && path.is_empty() {
+                    let_go.insert((agent, project));
+                }
+                op == "claim" && !expired && !ended
             }
-            Kind::Handoff if text(b, "op") == "offer" => {
-                let id = text(b, "id");
-                !later.iter().any(|l| l.kind == Kind::Handoff && text(&l.body, "id") == id)
-            }
+            Kind::Handoff => handoffs.insert(text(b, "id")) && text(b, "op") == "offer",
             _ => false,
         };
         if still {
