@@ -436,7 +436,11 @@ mod tests {
             with_server("", "xenonet-dev", "/x", &["mcp".into(), "console".into()], &[]).unwrap(),
             "[mcp_servers.xenonet-dev]\ncommand = \"/x\"\nargs = [\"mcp\", \"console\"]\n\n[mcp_servers.xenonet-dev.env]\n"
         );
-        assert_eq!(read_server("[mcp_servers.xenonet]\ncommand = 'literal'\nenv = { A = \"b\" }", "xenonet"), Some(json!({ "args": null })));
+        assert_eq!(
+            read_server("[mcp_servers.xenonet]\ncommand = \"\"\"long\"\"\"\nenv = { A = \"b\" }", "xenonet"),
+            Some(json!({ "args": null })),
+            "a form it doesn't read is left out"
+        );
     }
 
     #[test]
