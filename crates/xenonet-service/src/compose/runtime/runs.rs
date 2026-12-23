@@ -175,6 +175,17 @@ impl Steps {
         }
     }
 
+    /// A line too long to read. Where nothing but this count holds the run it
+    /// counts as a step, or a run whose every command prints that much would
+    /// take none. An app with a limit of its own is held by that.
+    fn unread(&self) {
+        if self.ways.is_some_and(|w| w.args.is_none()) {
+            let mut seen = self.seen.locked();
+            let n = seen.len();
+            seen.insert(format!("a line too long to read, after {n}"));
+        }
+    }
+
     /// Whether it took more than it may: the one past the last has begun.
     fn over(&self, limits: Limits) -> bool {
         self.seen.locked().len() > limits.steps as usize
@@ -203,6 +214,7 @@ fn drain(mut from: impl Read + Send + 'static, log: Option<Arc<Mutex<Log>>>, ste
                     line.extend_from_slice(part);
                     long = line.len() > runs::LOG_MAX;
                     if long {
+                        steps.unread();
                         if let Some(log) = &log {
                             log.locked().fill();
                         }
@@ -519,7 +531,10 @@ impl Runner {
             r.ended = ended;
         }
         self.save();
-        self.release(key);
+        // Named after its end was written above and before it was let go.
+        if let (Some(session), Some(why)) = (self.release(key), ended) {
+            self.keep_for_good(session, why, end);
+        }
     }
 
     /// Why the run under way for `key` was asked to stop, if it was.
@@ -527,11 +542,21 @@ impl Runner {
         self.state.locked().stopping.iter().find(|(k, _)| k == key).map(|(_, why)| *why)
     }
 
-    /// The run under way for `key` turned out to be `session`'s.
+    /// The run for `key` turned out to be `session`'s. Its output is read a
+    /// moment behind it, so it can be over by then: one that was ended leaves
+    /// the session ended for good all the same.
     pub fn names(&self, key: &str, session: &str) {
-        let mut s = self.state.locked();
-        if s.watching.iter().any(|k| k == key) {
-            s.named.insert(key.to_string(), session.to_string());
+        let over = {
+            let mut s = self.state.locked();
+            if s.watching.iter().any(|k| k == key) {
+                s.named.insert(key.to_string(), session.to_string());
+                None
+            } else {
+                s.runs.iter().rev().find(|r| r.key == key).and_then(|r| r.ended.map(|why| (why, r.end.unwrap_or(r.at))))
+            }
+        };
+        if let Some((why, at)) = over {
+            self.keep_for_good(session.to_string(), why, at);
         }
     }
 
@@ -539,7 +564,12 @@ impl Runner {
     /// named, else the key itself where that is a session's id (a start whose
     /// app names its sessions, and a copy, have keys that aren't).
     pub(crate) fn end_for_good(&self, key: &str, why: Ended, at: f64) {
-        let Some(session) = self.session_of(key) else { return };
+        if let Some(session) = self.session_of(key) {
+            self.keep_for_good(session, why, at);
+        }
+    }
+
+    fn keep_for_good(&self, session: String, why: Ended, at: f64) {
         let kept = json!({ "ended": why.as_str(), "at": xenonet_text::json::number(at) });
         let stored = self.db.as_ref().is_some_and(|db| db.set_setting(&format!("{}{session}", limits::FOR_GOOD), Some(&kept)).is_ok());
         if !stored {
@@ -604,11 +634,11 @@ impl Runner {
     }
 
     /// Lets go of a run admitted for `key`.
-    fn release(&self, key: &str) {
+    fn release(&self, key: &str) -> Option<String> {
         let mut s = self.state.locked();
         s.watching.retain(|k| k != key);
         s.stopping.retain(|(k, _)| k != key);
-        s.named.remove(key);
+        s.named.remove(key)
     }
 
     /// Stops the run under way for `key`, and everything it started, when
@@ -940,6 +970,25 @@ mod tests {
     }
 
     #[test]
+    fn a_line_too_long_to_read_is_a_step_where_only_xenonets_count_holds_the_run() {
+        xenonet_platforms::install();
+        let count = |app: &str| {
+            let mut out = Vec::new();
+            for _ in 0..3 {
+                out.extend(std::iter::repeat_n(b'x', runs::LOG_MAX + 1));
+                out.push(b'\n');
+            }
+            let steps = Arc::new(Steps::of(app));
+            let (done, read) = channel();
+            drain(std::io::Cursor::new(out), None, steps.clone(), done);
+            let _ = read.recv_timeout(Duration::from_secs(20));
+            let n = steps.seen.locked().len();
+            n
+        };
+        assert_eq!((count("codex"), count("claude")), (3, 0));
+    }
+
+    #[test]
     fn a_run_a_restart_left_is_watched_if_it_still_runs_and_ended_if_it_doesnt() {
         use std::os::unix::process::CommandExt as _;
         let dir = std::env::temp_dir().join(format!("xenonet-runner-left-{}", std::process::id()));
@@ -1144,6 +1193,10 @@ mod tests {
         assert!(!there(commands[1]) && !there(commands[2]));
         assert!(r.for_good("codex:named").is_some() && r.for_good("start:c").is_none(), "by the session it turned out to be");
         assert_eq!((r.stop_all(), r.under_way().len()), (0, 0));
+        // What it is is read from its output a moment behind it, so it can be
+        // named once it is over.
+        r.names("start:c", "codex:late");
+        assert!(r.for_good("codex:late").is_some_and(|w| w.contains("was stopped")));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
