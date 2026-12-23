@@ -189,6 +189,10 @@ fn serve(port: u16, seen: &Arc<Mutex<Seen>>, mut s: Stream) {
                 "SendStreamingMessage" if req["params"]["message"]["taskId"] == "task-1" && text == "hm" => {
                     stream(&mut s, &id, &[task("TASK_STATE_INPUT_REQUIRED", Some("Which branch?"))]);
                 }
+                // The answer taken, then something that isn't an event.
+                "SendStreamingMessage" if req["params"]["message"]["taskId"] == "task-1" && text == "main, then nothing" => {
+                    stream(&mut s, &id, &[task("TASK_STATE_INPUT_REQUIRED", Some("Which branch?")), json!({ "statusUpdate": "?" })]);
+                }
                 // More for a task that asked for it: it completes.
                 "SendStreamingMessage" if req["params"]["message"]["taskId"] == "task-1" => {
                     stream(&mut s, &id, &[status("TASK_STATE_WORKING", None), status("TASK_STATE_COMPLETED", Some(&format!("went on with {text}")))]);
