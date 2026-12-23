@@ -141,7 +141,7 @@ mod tests {
         assert_eq!(l[0].text, "the curator and Ask are signed out of Claude: its sign-in was refused (3 note(s) waiting)");
         assert_eq!(dos(&l[0]), ["model", "copy", "go", "look"]);
         assert_eq!((l[0].fixes[0]["role"].as_str(), l[0].fixes[0]["model"].as_str()), (Some("curator"), Some("gpt-6.1-sol")));
-        assert_eq!(l[0].command.as_deref(), Some("xenolith sign-in claude"));
+        assert_eq!(l[0].command, Some(format!("{} sign-in claude", agents::xenolith())));
         assert!(agents(&states, &models("codex", "codex"), 3).is_empty());
         let l = agents(&states, &models("codex", "claude"), 3);
         assert_eq!((l.len(), l[0].id, l[0].fixes[0]["role"].as_str()), (1, "ask-agent", Some("ask")));
@@ -153,6 +153,6 @@ mod tests {
         assert!(l[0].text.contains("Claude Code is not installed"), "{}", l[0].text);
         assert!(l[0].command.as_deref().unwrap().contains("claude-code"));
         let l = agents(&[st(Some(Trouble::Off)), st(Some(Trouble::SignedOut))], &models("claude", "claude"), 0);
-        assert_eq!(l[0].command.as_deref(), Some("xenolith sign-in codex"));
+        assert_eq!(l[0].command, Some(format!("{} sign-in codex", agents::xenolith())));
     }
 }
