@@ -37,7 +37,7 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, watch};
 use xenonet_a2a::card::{self, Pinned};
-use xenonet_a2a::{Agent, Bearer, Private, Update};
+use xenonet_a2a::{A2aError, Agent, Bearer, Private, Update};
 use xenonet_authz::{
     decide, Act, ActorSlug, AgentId, AllowScope, AskId, Asked, Attestation, Consent, Decision, Device, DeviceId, Door, Ground, MachineId, NetworkId, OutboundScope, PersonId,
     Principal, ProjectId, Request, Resource, Role, RootCertificate, SessionId, Set, Settings, StandingGrant,
@@ -65,6 +65,11 @@ const UPDATES: usize = 64;
 const LOOK_EVERY: Duration = Duration::from_secs(60);
 /// The longest text handed to an agent.
 const TEXT_MAX: usize = 32 << 10;
+/// How many of an agent's latest delegations the window lists.
+const LISTED: usize = 10;
+/// The most of a question for the person the window gets, in characters:
+/// where to sign in, not a page of it.
+const QUESTION_MAX: usize = 1200;
 
 /// Where the bearers are kept: the person's credential store (the
 /// service's), or memory (the demo, tests).
@@ -280,6 +285,22 @@ fn adrift(d: &DelegationRow, following: &HashSet<String>) -> bool {
     matches!(d.state.as_str(), "working" | "lost" | "asks-person") && !following.contains(&d.id)
 }
 
+/// The agent's question as the window shows it: cut to `QUESTION_MAX`, and
+/// with no control character, or one that writes the text around it
+/// backwards or can't be seen, since it says where to sign in.
+fn question(text: &str) -> String {
+    let hidden = |c: char| {
+        (c.is_control() && c != '\n' && c != '\t')
+            || matches!(c, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}' | '\u{e0000}'..='\u{e007f}')
+    };
+    let mut shown: String = text.chars().filter(|c| !hidden(*c)).take(QUESTION_MAX + 1).collect();
+    if shown.chars().count() > QUESTION_MAX {
+        shown.pop();
+        shown.push('…');
+    }
+    shown
+}
+
 /// An update's state and words, for the row.
 fn row_of(u: &Update) -> (Option<String>, &'static str, Option<String>) {
     match u {
@@ -327,9 +348,9 @@ impl Outbound {
     /// The card at `card`, for the window to show before the person
     /// approves it: its name, what it says it does, the host it's called
     /// at and whether that's the card's own, and its pin.
-    pub async fn preview(&self, card: &str, private_host: Option<&str>) -> Result<Value, String> {
+    pub async fn preview(&self, card: &str, private_host: Option<&str>) -> Result<Value, A2aError> {
         let private = Private { host: private_host.map(str::to_ascii_lowercase) };
-        let c = card::fetch(card, &private, self.roots.as_deref()).await.map_err(|e| e.message)?;
+        let c = card::fetch(card, &private, self.roots.as_deref()).await?;
         let skills: Vec<&str> = c.card.skills.iter().map(|s| s.name.as_str()).collect();
         Ok(json!({
             "card": c.url.as_str(),
@@ -414,7 +435,8 @@ impl Outbound {
     }
 
     /// For the window: each outbound actor, what the person approved for
-    /// it, and its latest delegations. Never its bearer.
+    /// it, and its latest delegations, with every one that waits for the
+    /// person to sign in and what the agent asks there. Never its bearer.
     pub fn status(&self) -> Value {
         let s = self.store.locked();
         let list: Vec<Value> = s
@@ -422,8 +444,20 @@ impl Outbound {
             .unwrap_or_default()
             .into_iter()
             .map(|o| {
-                let recent: Vec<Value> =
-                    s.delegations(&o.slug).unwrap_or_default().iter().take(10).map(|d| json!({ "id": d.id, "agent": d.agent, "state": d.state, "at": d.updated_at })).collect();
+                let recent: Vec<Value> = s
+                    .delegations(&o.slug)
+                    .unwrap_or_default()
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, d)| *i < LISTED || d.state == "asks-person")
+                    .map(|(_, d)| {
+                        let mut v = json!({ "id": d.id, "agent": d.agent, "state": d.state, "at": d.updated_at });
+                        if d.state == "asks-person" {
+                            v["question"] = json!(question(d.text.as_deref().unwrap_or_default()));
+                        }
+                        v
+                    })
+                    .collect();
                 json!({
                     "id": format!("actor:{}", o.slug),
                     "name": o.name,
@@ -439,6 +473,95 @@ impl Outbound {
             })
             .collect();
         json!({ "outbound": list })
+    }
+
+    /// Calls `tell` each time what `status` says changes, other than when:
+    /// a working task's words, which it leaves out, come every second.
+    /// Ends with this, or once `tell` answers false.
+    pub fn watch(self: &Arc<Self>, tell: impl Fn() -> bool + Send + 'static) {
+        let stands = |o: &Outbound| {
+            let mut v = o.status();
+            for d in v["outbound"].as_array_mut().into_iter().flatten().filter_map(|a| a["delegations"].as_array_mut()).flatten() {
+                d["at"] = Value::Null;
+            }
+            v
+        };
+        let mut changes = self.changed.subscribe();
+        let (me, mut said) = (self.me.clone(), stands(self));
+        tokio::spawn(async move {
+            while changes.changed().await.is_ok() {
+                let Some(now) = me.upgrade().map(|o| stands(&o)) else { return };
+                if now != said {
+                    said = now;
+                    if !tell() {
+                        return;
+                    }
+                }
+            }
+        });
+    }
+
+    /// Rows made up for the demo, whose store is in memory: an agent that
+    /// finished one task of `session`'s and works on another
+    /// (`a2a-agent`), or that waits for the person to sign in
+    /// (`a2a-sign-in`), until `clear`. None for another kind.
+    pub fn simulate(&self, kind: &str, session: &str) -> Option<Value> {
+        const SLUG: &str = "scout";
+        let waits = match kind {
+            "a2a-agent" => false,
+            "a2a-sign-in" => true,
+            "clear" => {
+                let _ = self.store.locked().remove_outbound(SLUG);
+                self.changed.send_modify(|n| *n += 1);
+                return Some(json!({ "ok": true, "kind": kind }));
+            }
+            _ => return None,
+        };
+        let now = self.now();
+        let row = OutboundRow {
+            slug: SLUG.into(),
+            name: "Scout".into(),
+            card_url: "https://scout.example.com/.well-known/agent-card.json".into(),
+            hash: "0".repeat(64),
+            interface_url: "https://scout.example.com/a2a".into(),
+            approved_host: None,
+            private_host: None,
+            agents: json!([session]),
+            projects: json!(["atlas-api"]),
+            until: now + 30.0 * DAY_MS,
+            created_at: now,
+        };
+        let task = |id: &str, state: &str, text: &str, ago: f64| DelegationRow {
+            id: id.into(),
+            slug: SLUG.into(),
+            agent: session.into(),
+            task: Some(format!("task-{id}")),
+            context: None,
+            state: state.into(),
+            text: Some(text.into()),
+            created_at: now - ago,
+            updated_at: now - ago,
+        };
+        let mut tasks =
+            vec![task("dlg_simulated_done", "done", "Two suppliers have it in stock.", 9.0 * 60e3), task("dlg_simulated_working", "working", "Reading the price lists", 60e3)];
+        if waits {
+            tasks.push(task(
+                "dlg_simulated_sign_in",
+                "asks-person",
+                "To read the supplier's price list I need you to sign in at https://scout.example.com/device and enter the code WXYZ-1234.",
+                0.0,
+            ));
+        }
+        {
+            let s = self.store.locked();
+            s.remove_outbound(SLUG).ok()?;
+            s.put_outbound(&row).ok()?;
+            for t in &tasks {
+                s.insert_delegation(t).ok()?;
+            }
+        }
+        self.changed.send_modify(|n| *n += 1);
+        Some(json!({ "ok": true, "kind": kind, "a": session, "actor": format!("actor:{SLUG}"), "delegation": tasks.last().map(|t| &t.id) }))
     }
 
     /// Decides whether `caller` may hand work to `slug`: xenonet-authz's
@@ -614,6 +737,8 @@ impl Outbound {
     /// `row` is the registration it does that under, and no longer than
     /// that one holds.
     async fn run(self: Arc<Self>, agent: Agent, row: OutboundRow, d: DelegationRow, text: Option<String>) {
+        // It's working now, for whoever watches.
+        self.changed.send_modify(|n| *n += 1);
         let DelegationRow { id, task, context, text: said, .. } = d;
         let (tx, rx) = mpsc::channel(UPDATES);
         let keeping = tokio::spawn(self.clone().keep_up(id.clone(), said, rx));

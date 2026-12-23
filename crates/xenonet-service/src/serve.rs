@@ -271,6 +271,10 @@ pub async fn serve_with(config: &mut Config, mut cores: Cores, built: &str, env:
         };
         match crate::a2a::outbound::Outbound::new(out_parts) {
             Ok(o) => {
+                // The page hears that they changed, and reads them with
+                // its key.
+                let c = Arc::downgrade(&ctx);
+                o.watch(move || c.upgrade().map(|c| c.broadcast("a2a-out", &json!({}))).is_some());
                 let _ = ctx.a2a_out.set(o);
             }
             Err(e) => ctx.log("warn", "a2a.error", &e, None, None),
