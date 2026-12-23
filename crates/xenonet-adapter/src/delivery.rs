@@ -244,7 +244,7 @@ pub struct Ways {
     /// into it.
     pub channel: bool,
     /// The app's own server takes a message for a session, which the
-    /// router reaches through the app's server adapter.
+    /// router reaches through its adapter's `Platform::server`.
     pub server: bool,
     /// The command for one turn of a copy of a session that a process
     /// holds (its whole context under a new id, which the run's output
