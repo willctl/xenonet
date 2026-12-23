@@ -63,6 +63,8 @@ struct Hub {
     second: Mutex<Vec<String>>,
     /// The hosts that share nothing into the network now.
     unshared: Mutex<Vec<String>>,
+    /// Whether a machine deciding on the next message panics, once.
+    breaks: std::sync::atomic::AtomicBool,
 }
 
 impl Hub {
@@ -286,6 +288,7 @@ impl Governance for Gov {
     /// Every machine shares everything into the one network here, until a
     /// test says one shares nothing.
     fn sharing(&self, _network: &str) -> xenonet_net::share::Sharing {
+        assert!(!self.hub.breaks.swap(false, std::sync::atomic::Ordering::SeqCst), "deciding broke, as the test asked");
         xenonet_net::share::Sharing::default_for(!self.hub.unshared.lock().unwrap().contains(&self.machine))
     }
     fn host_of_machine(&self, machine: &str) -> Option<String> {
@@ -1098,6 +1101,33 @@ async fn an_entry_that_comes_twice_gets_its_receipt_again() {
         assert!(got.iter().all(|r| r.1.is_some()) && got.iter().any(|r| r.1.as_deref() == Some(state)), "{got:?}");
     }
     assert_eq!(n.e("laptop").inbox(B, Duration::ZERO).await.unwrap().as_array().unwrap().len(), 2, "each once");
+}
+
+/// A panic while an entry is applied leaves nothing of it and holds up
+/// nothing: the same entry is taken when it comes again, and answered, on the
+/// thread it broke on.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_entry_whose_applying_panics_is_taken_when_it_comes_again() {
+    use xenonet_net::sink::Feeds as _;
+    let n = net3("panics");
+    n.link_up().await;
+    n.e("studio").send(A, json!({ "to": n.agt("laptop", B), "text": "Refunds are in." }), None).await.unwrap();
+    let (_, out) = n.hub.queue.lock().unwrap().pop_back().unwrap();
+    let sink = network::EngineSink::new(n.w("laptop"));
+    n.hub.breaks.store(true, std::sync::atomic::Ordering::SeqCst);
+    for _ in 0..2 {
+        sink.entry(n.arrived("studio", &out.body["entry"], out.authority.clone()));
+    }
+    for _ in 0..1000 {
+        if !n.sent("laptop", Kind::Receipt).is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(!n.hub.breaks.load(std::sync::atomic::Ordering::SeqCst), "the first broke");
+    n.pump().await;
+    assert_eq!(receipts(&n, "studio"), vec![(n.agt("laptop", B), Some("stored".into()))]);
+    assert_eq!(n.e("laptop").inbox(B, Duration::ZERO).await.unwrap().as_array().unwrap().len(), 1, "once");
 }
 
 /// A message laptop took, whose receipt was lost, sent again after laptop
