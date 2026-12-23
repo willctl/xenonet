@@ -41,6 +41,7 @@ const onlyNamed = (app) => Object.keys(app).every((k) => ["id", "name", "numbat"
 
 // What the repository builds with, from the manifests and lockfiles:
 // pin(upstream) gives { versions, where } for one XenoNet pins, or null.
+// `every` says all of them must be the one verified, not one of them.
 export function readPins(root) {
   const text = (file) => (fs.existsSync(path.join(root, file)) ? fs.readFileSync(path.join(root, file), "utf8") : "");
   const deps = /\[workspace\.dependencies\]\n([\s\S]*?)(?=\n\[|$)/.exec(text("Cargo.toml"))?.[1] ?? "";
@@ -60,6 +61,13 @@ export function readPins(root) {
   const lock = text("package-lock.json") ? JSON.parse(text("package-lock.json")).packages : {};
   const toolchain = /^channel\s*=\s*"([^"]+)"/m.exec(text("rust-toolchain.toml"))?.[1];
 
+  // The workflows' actions, each pinned by commit with its version beside it.
+  const flows = path.join(root, ".github/workflows");
+  const actions = new Map();
+  for (const file of fs.existsSync(flows) ? fs.readdirSync(flows).filter((f) => /\.ya?ml$/.test(f)) : []) {
+    for (const [, name, version] of text(`.github/workflows/${file}`).matchAll(/\buses: ([\w.-]+\/[\w.-]+)[\w./-]*@[0-9a-f]{40} # v?(\S+)/g)) actions.set(name, new Set([...(actions.get(name) ?? []), version]));
+  }
+
   return function pin({ name: called, repo: at, registry }) {
     const name = registry === "github" ? (at ?? called) : called;
     if (registry === "crates" && cargo.get(name)?.req) {
@@ -72,6 +80,7 @@ export function readPins(root) {
       return v ? { versions: [v], where: "package-lock.json" } : { versions: [npm[name].replace(/^[~^=]/, "")], where: "package.json" };
     }
     if ((registry === "github" || registry === "git") && toolchain && /(^|\/)rust-lang\/rust(\.git)?$/.test(name)) return { versions: [toolchain], where: "rust-toolchain.toml" };
+    if (registry === "github" && actions.has(name)) return { versions: [...actions.get(name)], where: ".github/workflows", every: true };
     if (registry === "manual" && /^rust$/i.test(name) && toolchain) return { versions: [toolchain], where: "rust-toolchain.toml" };
     if (registry === "github" || registry === "git") {
       const repo = (s) => s.replace(/^https:\/\/github\.com\//, "").replace(/\.git$/, "").toLowerCase();
@@ -150,7 +159,7 @@ export function checkRecords({ root, records, apps, fits, today = new Date().toI
       if (u.registry === "manual" && !u.page) say(`${what}: a manual upstream needs the page a person reads`);
       if (!u.verified && !record.unverified.length) say(`${what}: no version is verified, so "unverified" must say what couldn't be checked and how to`);
       const pinned = pin(u);
-      if (pinned && u.verified && !pinned.versions.some((v) => sameVersion(v, u.verified))) say(`${what}: verified with ${u.verified}, but ${pinned.where} has ${pinned.versions.join(" and ")}`);
+      if (pinned && u.verified && !pinned.versions[pinned.every ? "every" : "some"]((v) => sameVersion(v, u.verified))) say(`${what}: verified with ${u.verified}, but ${pinned.where} has ${pinned.versions.join(" and ")}`);
     }
   }
   // An unreadable or ill-fitting record still counts as there: its own
