@@ -310,6 +310,16 @@ test("identity chips filter the map to one identity's work, and hiding identitie
   assert.equal(ids.shownSessions, orbit.sessions);
   st = await s.driver("filterIdentities", []);
   assert.deepEqual(st.identities.filter, []);
+  // What the filter had hidden is made again, and drawn where the layout
+  // left it, though the layout may have stopped long before.
+  const astray = await s.eval(`
+    const { nodes, links } = window.__xenonet.scene.graph.graphData();
+    const off = (p, n) => Math.hypot(p.x - n.x, p.y - n.y, p.z - n.z) > 0.01;
+    return { drawn: nodes.filter((n) => n.__threeObj).length,
+      nodes: nodes.filter((n) => n.__threeObj && off(n.__threeObj.position, n)).map((n) => n.id),
+      lines: links.filter((l) => l.__lineObj?.userData.points && off(l.__lineObj.userData.points[0], l.source)).map((l) => [l.source.id, l.target.id]) };`);
+  assert.ok(astray.drawn > orbit.sessions, `drawn: ${astray.drawn}`);
+  assert.deepEqual([astray.nodes, astray.lines], [[], []]);
 
   // A Claude desktop session names its account; masked, it's a letter.
   const solver = await findOne("route solver", "session");
