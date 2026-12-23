@@ -17,7 +17,8 @@
 //! **Who** (`Who`), checked here unless it says the handler does:
 //!
 //! - `Open`: no credential; the route has a check of its own (the row says
-//!   which).
+//!   which). A hook whose process can't be seen is refused, since nothing
+//!   else says who sent it.
 //! - `Tray`: the tray app's key, from your own process.
 //! - `Local`: any credential. A token alone is authenticated here.
 //! - `Program`: the file's or the window's credential; `Authorization` is

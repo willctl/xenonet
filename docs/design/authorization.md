@@ -777,8 +777,13 @@ check that the window called, so no prompt starts from anywhere else.
   revocation comes with feeds in phase 4.
 - **An actor's Allow stays on its machine.** Allow scopes are rows on the
   actor's own machine, so from another machine an actor can only Deny.
-- **The process check.** Where XenoNet can't see the calling process, a
-  `You` row passes on the credential alone and a session is unchecked.
+- **The process check.** XenoNet sees the calling process on macOS, Linux
+  and Windows. A process it can't see there (one in a container that shares
+  the machine's network, or another account's) leaves a session unchecked,
+  refuses a `You` row and refuses Claude Code's own hooks. On any other
+  system a `You` row passes on the credential alone. Only macOS says who
+  signed a program: on Linux and Windows one that calls itself `claude`
+  passes for Claude Code.
   Only a run XenoNet started asks a permission prompt, and the ask keeps
   what the process check found of its caller: one it couldn't see is
   unchecked, so only the person may Allow it.

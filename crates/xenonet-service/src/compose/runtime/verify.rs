@@ -206,6 +206,10 @@ mod tests {
         let you = c.person(peer).await;
         if c.sys.procs.chains {
             assert_eq!((you["ok"].clone(), you["unseen"].clone()), (json!(false), json!(true)), "{you}");
+            // Claude Code's own hook brings no credential, so with no
+            // process to see it's refused.
+            let hook = c.check(peer, "claude:0190d3e0-0000-7000-8000-000000000001", true).await;
+            assert_eq!((hook["ok"].clone(), hook["unseen"].clone()), (json!(false), json!(true)), "{hook}");
         }
         assert_eq!(c.peer(peer).await, "?");
         assert_eq!(c.state()["unchecked"], json!(if c.sys.procs.chains { 1 } else { 2 }));
