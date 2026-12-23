@@ -12,5 +12,6 @@ carries no metadata.
   --size <WxH>      the frame (default 1080x1920, a story; wide is 1920x1080)
   --out <file>      where to save it
   --instance demo   the demo's made-up day instead of yours
+  --keep            leave the hidden window open afterwards
 
 It needs ffmpeg (brew install ffmpeg), and runs from a checkout of XenoNet.

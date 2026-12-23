@@ -67,7 +67,7 @@ pub fn takes(command: &str) -> Takes {
         "diagnose" => (&[], &["ask", "app", "model", "out"]),
         "doctor" => (&[], &["only", "live"]),
         "drift" => (&[], &["all", "exit-code"]),
-        "film" => (&[], &["instance", "names", "out", "seconds", "size", "theme", "tokens"]),
+        "film" => (&[], &["instance", "keep", "names", "out", "seconds", "size", "theme", "tokens"]),
         "folders" => (&["list", "add", "remove"], &[]),
         "gateway" => (&["tunnels", "on", "off", "check", "repair", "address", "token", "revoke"], &["tunnel", "host", "name"]),
         "identity" => (&["rule", "check", "hook"], &["git", "push", "claude", "chatgpt", "mode", "clear"]),
@@ -212,6 +212,27 @@ mod tests {
                 assert!(named.iter().any(|n| bare(n) == *f) || UNSAID.contains(&(c.name, f)), "xenonet {} --help doesn't name --{f}", c.name);
             }
         }
+    }
+
+    // A flag the code looks up and the list lacks would be refused before
+    // the code could read it.
+    #[test]
+    fn each_flag_a_commands_code_reads_is_one_it_takes() {
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/commands");
+        let mut read = 0;
+        for c in COMMANDS.iter().filter(|c| !LENIENT.contains(&c.name)) {
+            let code = std::fs::read_to_string(src.join(format!("{}.rs", c.name))).unwrap();
+            let code = code.split("#[cfg(test)]").next().unwrap_or_default();
+            for get in ["on", "is_true", "is_false", "has", "get", "str", "text", "number", "list"] {
+                for rest in code.split(&format!("flags.{get}(\"")).skip(1) {
+                    let key = rest.split('"').next().unwrap_or_default();
+                    let known = takes(c.name).flags.iter().chain(&GLOBAL).any(|f| camel(f) == key);
+                    assert!(known, "xenonet {} reads --{}, which it would refuse", c.name, kebab(key));
+                    read += 1;
+                }
+            }
+        }
+        assert!(read > 100, "the lookups were found: {read}");
     }
 
     // Each word is one the command's code knows, and the ones its usage
