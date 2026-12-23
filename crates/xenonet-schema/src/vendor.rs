@@ -478,10 +478,6 @@ impl VendorReader {
         schema
     }
 
-    pub fn careful_about(&self, kind: &Option<String>) -> bool {
-        self.careful.contains_key(kind)
-    }
-
     /// Whether it has found a type change in any kind of record.
     pub fn any_careful(&self) -> bool {
         !self.careful.is_empty()

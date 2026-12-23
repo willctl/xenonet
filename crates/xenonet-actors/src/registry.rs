@@ -736,17 +736,6 @@ impl Actors {
         Ok(())
     }
 
-    pub fn drop_via(&mut self, id: &str, v: &str) -> Result<()> {
-        let i = self.need_index(id)?;
-        if !self.all[i].has_via(v) {
-            return Ok(());
-        }
-        self.all[i].via.retain(|x| x != v);
-        self.save(i)?;
-        self.mark_changed();
-        Ok(())
-    }
-
     /// What an actor's remote connections come to; null takes it away.
     pub fn set_remote(&mut self, id: &str, remote: &Value) -> Result<()> {
         let Some(a) = self.get_mut(id) else { return Ok(()) };

@@ -441,11 +441,6 @@ impl Session {
         }
     }
 
-    /// A tool's result with no record of its call (as Codex's are).
-    pub fn note_result(&mut self, ok: bool, ts: f64) {
-        self.note_tool_result(ok, ts, None);
-    }
-
     pub fn tokens_per_minute(&self, now: f64) -> f64 {
         let cutoff = (now / 1000.0).floor() - 60.0;
         self.rate.iter().fold(0.0, |sum, (sec, n)| if *sec >= cutoff { sum + n } else { sum })
