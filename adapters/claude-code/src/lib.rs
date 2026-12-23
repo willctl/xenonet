@@ -91,9 +91,29 @@ fn permission_tool(server: &str) -> Vec<String> {
     vec!["--permission-prompt-tool".into(), format!("mcp__{server}__permission")]
 }
 
-// Whether a run's output says Claude Code isn't signed in.
+// Whether a run's output says Claude Code isn't signed in, in Claude Code's
+// own words alone: a plain line, a result that is an error, or the error an
+// event carries. A session can say or read the same words (a file that
+// holds them, say), and that is not a refusal. A call tried again (a system
+// event) isn't one yet, and a line cut short of its JSON is nobody's word.
 fn signed_out(log: &str) -> bool {
-    re!(r"(?i)not logged in|oauth (session|token) (has )?expired|please run /login|invalid api key|authentication_error|token has expired|login required").is_match(log)
+    let refused = |s: &str| {
+        re!(r"(?i)not logged in|oauth (session|token) (has )?expired|please run /login|invalid api key|authentication_(error|failed)|token has expired|login required").is_match(s)
+    };
+    log.lines().map(str::trim).any(|line| {
+        if !line.starts_with('{') {
+            return refused(line);
+        }
+        let Ok(v) = serde_json::from_str::<Value>(line) else { return false };
+        let kind = v.get("type").and_then(Value::as_str);
+        let error = v.get("is_error").and_then(Value::as_bool) == Some(true) || v.get("subtype").and_then(Value::as_str).is_some_and(|s| s.starts_with("error"));
+        let said: &[&str] = match kind {
+            Some("result") if error => &["error", "errors", "result"],
+            Some("system") => &[],
+            _ => &["error"],
+        };
+        said.iter().filter_map(|k| v.get(k)).any(|w| refused(&w.to_string()))
+    })
 }
 
 // Its session_id: the stream's first event, or its result.
@@ -280,5 +300,33 @@ impl Platform for Adapter {
 
     fn signin(&self) -> Option<xenonet_adapter::platform::Signin> {
         Some(map::signin())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::signed_out;
+
+    #[test]
+    fn a_run_is_signed_out_by_what_claude_code_says_and_never_by_what_its_session_reads_or_says() {
+        let read = r#"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","content":"Not logged in. Please run /login: invalid api key, authentication_error"}]},"tool_use_result":{"stdout":"OAuth token expired"}}"#;
+        let said = r#"{"type":"assistant","message":{"content":[{"type":"text","text":"It prints Not logged in when the token has expired."}]}}"#;
+        let done = r#"{"type":"result","subtype":"success","is_error":false,"result":"The words are: Not logged in"}"#;
+        assert!(!signed_out(&[read, said, done].join("\n")));
+        // A line cut at the log's limit is still the session's, not Claude Code's.
+        assert!(!signed_out(&read[..read.len() - 60]));
+        let retry = r#"{"type":"system","subtype":"api_retry","attempt":1,"error":"authentication_failed"}"#;
+        assert!(!signed_out(retry), "it is tried again");
+
+        for refused in [
+            "Not logged in \u{b7} Please run /login",
+            "Error: OAuth session expired. Please run /login",
+            r#"{"type":"result","subtype":"success","is_error":true,"result":"Not logged in \u00b7 Please run /login"}"#,
+            r#"{"type":"result","subtype":"error_during_execution","errors":["Invalid API key"]}"#,
+            r#"{"type":"assistant","message":{"content":[{"type":"text","text":"Please sign in"}]},"error":"authentication_failed"}"#,
+            r#"{"type":"error","error":{"type":"authentication_error","message":"no"}}"#,
+        ] {
+            assert!(signed_out(&format!("{read}\n{refused}\n")), "{refused}");
+        }
     }
 }
