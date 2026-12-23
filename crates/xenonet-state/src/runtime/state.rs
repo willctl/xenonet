@@ -19,6 +19,7 @@ use crate::runtime::git::RepoWatch;
 use crate::runtime::identities::IdentityWatch;
 use crate::runtime::live::{Event, Live};
 use crate::runtime::projects::Projects;
+use crate::runtime::refreshes::{Phases, Refreshes};
 use crate::runtime::saved::Saved;
 use crate::runtime::search::TranscriptSearch;
 use crate::runtime::stats::Stats;
@@ -137,6 +138,8 @@ pub struct MapState {
     observed: Vec<Arc<crate::runtime::observed::Observed>>,
     inner: Mutex<Inner>,
     refreshing: Mutex<Option<watch::Receiver<Done>>>,
+    /// How the refreshes went and where their time went.
+    refreshes: Arc<Refreshes>,
     repo_pass: tokio::sync::Mutex<()>,
     version: AtomicU64,
     listening: AtomicBool,
@@ -389,6 +392,7 @@ impl MapState {
             observed: crate::runtime::observed::Observed::all(&cfg, &vendor),
             inner: Mutex::new(Inner { map: Map_ { sources: json!([]), ..Default::default() }, memory: Memory::new(), projects_dir, demo_titles: Vec::new(), repo_pass_for: None }),
             refreshing: Mutex::new(None),
+            refreshes: Arc::new(Refreshes::new(cfg.clock.clone())),
             repo_pass: tokio::sync::Mutex::new(()),
             version: AtomicU64::new(0),
             listening: AtomicBool::new(false),
@@ -435,6 +439,7 @@ impl MapState {
         }
         let _ = b.add(state.repos.clone(), None);
         let _ = b.add(state.projects_scan.clone(), Some("projects"));
+        let _ = b.add(state.refreshes.clone(), None);
         state
     }
 
@@ -549,6 +554,9 @@ impl MapState {
                     *g = Some(rx.clone());
                     tokio::spawn(async move {
                         let r = me.refresh_now().await;
+                        if let Err(e) = &r {
+                            me.refreshes.failed(e);
+                        }
                         *lock(&me.refreshing) = None;
                         let _ = tx.send(Some(r));
                     });
@@ -623,6 +631,7 @@ impl MapState {
     }
 
     async fn refresh_now(&self) -> Result<Value, String> {
+        let mut phases = Phases::start();
         // The projects folder as this refresh found it, for all of it.
         let root = self.projects_dir();
         // The apps that keep projects of their own come first, each with its
@@ -653,6 +662,7 @@ impl MapState {
             }
         }
         let native = Value::Array(native);
+        phases.end("sessions");
         // Keep the previous sessions for a source that failed this round, so
         // a transient error doesn't make half the graph vanish.
         let prev: Vec<Value> = self.all_nodes().into_iter().filter(|n| s(n, "kind") == Some("session")).collect();
@@ -665,6 +675,7 @@ impl MapState {
         let lists: Vec<(&str, bool, &[Value])> = lists_found.iter().map(|(app, list, st)| (*app, ok(st), items(Some(list)))).collect();
         let clashes = clashes_in(&lists);
         let mut sessions = decide::merge_sessions(&prev, &lists, &observed, &titles);
+        phases.end("observed");
         // Where sessions ran is evidence of where the projects are, so the
         // scan comes after the session lists.
         let session_dirs = decide::session_dirs(&sessions);
@@ -679,6 +690,7 @@ impl MapState {
             }
             Err(e) => (Vec::new(), None, decide::source_status("projects", false, Some(&num(self.now() - t0)), None, Some(&json!(e)))),
         };
+        phases.end("projects");
         // The other roots you named, each scanned on a walk of its own; a
         // folder two of them hold is listed once.
         let roots = self.store.roots();
@@ -698,7 +710,9 @@ impl MapState {
                 m.insert("rule".into(), rules.get(&key).cloned().unwrap_or(Value::Null));
             }
         }
+        phases.end("roots");
         self.checkouts(&mut projects, &session_dirs);
+        phases.end("checkouts");
         // Each of this machine's sessions is an agent, its id made the
         // first time the map lists it; a run in a cell is not one, since
         // nothing is ever sent to it.
@@ -715,6 +729,7 @@ impl MapState {
                 }
             }
         }
+        phases.end("agents");
         if let Some(sc) = scan.as_ref().filter(|sc| truthy(sc.get("ok"))) {
             projects_st["count"] = sc.get("projects").cloned().unwrap_or(Value::Null);
             projects_st["note"] = json!(decide::projects_note(sc));
@@ -731,11 +746,13 @@ impl MapState {
             now
         };
         self.sync_watches(&projects);
+        phases.end("watches");
         // Just after the projects folder changed, its repos' status and git
         // identities are read first, so the new map goes out whole.
         if repo_pass {
             self.repo_pass().await;
         }
+        phases.end("repos");
         let wiki = match &self.cfg.wiki_dir {
             Some(dir) => {
                 let (dir, list, rootv, server, now) = (dir.clone(), Value::Array(projects.clone()), json!(root), self.cfg.wiki_server.clone(), self.now());
@@ -753,6 +770,7 @@ impl MapState {
             }
             None => None,
         };
+        phases.end("wiki");
         let hidden = self.cfg.hidden();
         let mut resources: Vec<Value> = items(self.live.snapshot().get("resources")).to_vec();
         if self.cfg.demo {
@@ -783,6 +801,7 @@ impl MapState {
                 }
             }
         }
+        phases.end("graph");
         // Who each session ran as, and whose each project is.
         let identities_st = match &self.identities {
             None => None,
@@ -808,6 +827,7 @@ impl MapState {
                 })
             }
         };
+        phases.end("identities");
         if let Some(g) = graph.as_object_mut() {
             g.entry("identities").or_insert_with(|| json!([]));
             g.insert("hideIdentities".into(), Value::Bool(self.cfg.hide_identities));
@@ -851,10 +871,11 @@ impl MapState {
                 .filter(|l| s(l, "kind") != Some("lineage-cross"))
                 .map(|l| (l.get("target").map(display).unwrap_or_default(), l.get("source").map(display).unwrap_or_default()))
                 .collect();
-            g.map.sources = sources;
+            g.map.sources.clone_from(&sources);
             g.map.graph = Some(graph.clone());
             (pulses, changed)
         };
+        phases.end("index");
         self.version.fetch_add(1, Ordering::SeqCst);
         // Made again when the clock alone would change it.
         let now = self.now();
@@ -867,6 +888,8 @@ impl MapState {
         for id in pulses {
             self.emit("pulse", json!({ "nodeId": id, "reason": "updated" }));
         }
+        phases.end("events");
+        self.refreshes.done(&phases, &sources);
         Ok(graph)
     }
 
