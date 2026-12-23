@@ -370,9 +370,9 @@ class Reporter:
 
     def deliver(self, unread=1):
         """Hands Hermes the waiting messages. Reading XenoNet's inbox takes
-        them out of it, so one Hermes refuses all the same (the session
-        just closed) is held and tried again at the next heartbeat, and no more are
-        read until it goes through."""
+        them out of it, so one Hermes refuses all the same (its session
+        just closed) is held and tried again at the next heartbeat, and no
+        more are read until it goes through."""
         if self.hand_over() and unread:
             got = self.call("POST", "/api/engine/inbox", {}) or []
             # The inbox answers a list of messages (a dict with `messages` too).
