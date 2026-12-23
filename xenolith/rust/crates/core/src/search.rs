@@ -31,6 +31,9 @@ const FILED_NOTE: f64 = 0.7;
 const OTHER_SECTIONS: f64 = 0.15;
 /// Coordination: a section's score is scaled by (query words it has / all query words) to this power.
 const COORD: f64 = 1.0;
+/// A page's "## History" says what used to be true. It counts for less than the page's current text,
+/// unless the query asks about the past, so a search for how things are doesn't open on how they were.
+const HISTORY: f64 = 0.5;
 /// Added to the score of a log entry or note from a date the query names.
 const DATE_BONUS: f64 = 6.0;
 
@@ -52,7 +55,21 @@ fn tune(name: &str, default: f64) -> f64 {
     default
 }
 
-/// The dates a query names, as YYYY-MM-DD: "2026-10-01", "October 1", "Oct 1st, 2026", "1 October".
+/// Whether a section is a page's list of superseded facts.
+pub fn is_history(kind: &str, heading: &str) -> bool {
+    kind == "page" && heading.eq_ignore_ascii_case("history")
+}
+
+/// Whether a query asks how things were.
+fn asks_about_the_past(query: &str) -> bool {
+    static PAST: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)\b(was|were|did|had|before|previous(ly)?|former(ly)?|earlier|originally|used to|history|old|until|when|changed?|moved|since|first|ago|last|decided)\b").unwrap()
+    });
+    PAST.is_match(query)
+}
+
+/// The dates a query names, as YYYY-MM-DD: "2026-10-01", "October 1", "Oct 1st, 2026", "1 October",
+/// "today", "yesterday", "3 days ago".
 /// Without a year: this year, or last year when that date is more than a month ahead.
 pub fn query_dates(query: &str) -> Vec<String> {
     static ISO: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b([0-9]{4})-([0-9]{2})-([0-9]{2})\b").unwrap());
@@ -82,6 +99,11 @@ pub fn query_dates(query: &str) -> Vec<String> {
     }
     for c in DM.captures_iter(query) {
         add(&c[2], &c[1], c.get(3).map(|x| x.as_str()));
+    }
+    static AGO: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:(today)|(yesterday)|([0-9]{1,3}) days? ago)\b").unwrap());
+    for c in AGO.captures_iter(query) {
+        let days = if c.get(1).is_some() { 0 } else { c.get(3).map_or(1, |n| n.as_str().parse().unwrap_or(0)) };
+        out.push((today - chrono::Duration::days(days)).format("%Y-%m-%d").to_string());
     }
     out.sort();
     out.dedup();
@@ -629,6 +651,7 @@ fn search_in(wiki_dir: &Path, files: &[Docs], query: &str, limit: i64, filters: 
         .collect();
     drop(ids);
     let dates = query_dates(query);
+    let (past, history) = (asks_about_the_past(query), tune("history", HISTORY));
     static WS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s+").unwrap());
     let phrase = WS.replace_all(&to_lf(query).to_lowercase(), " ").trim().to_string();
     let now = now_ms();
@@ -654,6 +677,9 @@ fn search_in(wiki_dir: &Path, files: &[Docs], query: &str, limit: i64, filters: 
         }
         if score <= 0.0 {
             continue;
+        }
+        if !past && is_history(u.kind, &u.heading) {
+            score *= history;
         }
         // A section that has more of the question's words beats one with a single rare word.
         score *= (matched as f64 / (terms.len() + dates.len()).max(1) as f64).powf(coord);
@@ -740,6 +766,22 @@ mod tests {
         assert_eq!(query_dates("What changed for Lighthouse on October 1, 2026?"), ["2026-10-01"]);
         assert_eq!(query_dates("the 3rd of Sept 2025 and Oct 14th 2026"), ["2025-09-03", "2026-10-14"]);
         assert!(query_dates("May I ask about Harbor?").is_empty(), "\"May\" needs a day");
+        let day = |n: i64| (now() - chrono::Duration::days(n)).format("%Y-%m-%d").to_string();
+        assert_eq!(query_dates("what did I do yesterday"), [day(1)]);
+        assert_eq!(query_dates("the call 3 days ago, and today"), [day(3), day(0)]);
+    }
+
+    #[test]
+    fn a_superseded_fact_ranks_below_the_current_one_unless_the_past_is_asked_about() {
+        let w = std::env::temp_dir().join(format!("xenolith-search-history-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&w);
+        std::fs::create_dir_all(w.join("pages")).unwrap();
+        let page = "---\ntitle: Kiln\ntype: project\n---\n\n# Kiln\n\n## Network\n\n- The controller listens on port 9000, behind the garage switch, with the fan relay beside it.\n\n## History\n\n- 2026-10-02: controller port 8123 to 9000.\n";
+        std::fs::write(w.join("pages").join("kiln.md"), page).unwrap();
+        let top = |q: &str| search(&w, q, "all", 3, &Filters::default()).unwrap().remove(0).section;
+        assert_eq!(top("kiln controller port"), "network");
+        assert_eq!(top("which controller port did the kiln have before"), "history");
+        let _ = std::fs::remove_dir_all(w);
     }
 
     #[test]

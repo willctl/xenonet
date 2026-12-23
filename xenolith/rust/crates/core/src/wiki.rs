@@ -948,7 +948,8 @@ pub fn format_search_results(results: &[Hit]) -> String {
         .iter()
         .enumerate()
         .map(|(i, r)| {
-            let heading = if r.heading.is_empty() { String::new() } else { format!(" › {}", r.heading) };
+            let old = if crate::search::is_history(r.kind, &r.heading) { " (what used to be true: read the page for what is)" } else { "" };
+            let heading = if r.heading.is_empty() { String::new() } else { format!(" › {}{old}", r.heading) };
             let mut s = format!("{}. {} - {}{heading} (read: \"{}\", score {})", i + 1, r.rel, r.label, r.read_target(), js_number(r.score));
             for sn in &r.snippets {
                 s.push_str(&format!("\n   > {sn}"));
@@ -1130,7 +1131,7 @@ pub fn start_context_with(wiki_dir: &Path, protocol_dir: &Path, app: &str, topic
     let now = now();
     let protocol = read_protocol(protocol_dir);
     let pages = list_pages(wiki_dir)?;
-    let recent = recent_log(wiki_dir, 7, 5000);
+    let recent = recent_log(wiki_dir, 7, 4000);
     let notes = inbox::list_notes(wiki_dir).unwrap_or_default();
     let mut out = vec![
         "# Xenolith: session start".to_string(),
@@ -1149,10 +1150,7 @@ pub fn start_context_with(wiki_dir: &Path, protocol_dir: &Path, app: &str, topic
     if pages.is_empty() {
         out.push("(no pages yet)".into());
     }
-    for p in &pages {
-        let summary = if p.summary.is_empty() { String::new() } else { format!(" - {}", p.summary) };
-        out.push(format!("- {} [{}] {}{summary}", p.slug, p.kind, p.title));
-    }
+    out.extend(render_page_list(&pages, INDEX_CHARS));
     let t = one_line(topic);
     if !t.is_empty() {
         out.push(String::new());
@@ -1172,6 +1170,64 @@ pub fn start_context_with(wiki_dir: &Path, protocol_dir: &Path, app: &str, topic
     out.push(String::new());
     out.push("Read a page with context_read(\"<slug>\") or a day with context_read(\"YYYY-MM-DD\").".into());
     Ok(out.join("\n"))
+}
+
+/// How much of context_start the page list may take. Every session pays for it, and most never open a
+/// page: on a real folder of 172 pages the whole list was 32,800 characters, two thirds of the start.
+const INDEX_CHARS: usize = 8000;
+
+/// The page list: each page with its summary while they fit in `cap` characters. When they don't, the
+/// pages changed last keep theirs (half of `cap`) and the others are named by type, so that a session
+/// still sees what there is to open or search for.
+fn render_page_list(pages: &[Page], cap: usize) -> Vec<String> {
+    let line = |p: &Page| {
+        let summary = if p.summary.is_empty() { String::new() } else { format!(" - {}", p.summary) };
+        format!("- {} [{}] {}{summary}", p.slug, p.kind, p.title)
+    };
+    let chars = |l: &str| l.chars().count() + 1;
+    let all: Vec<String> = pages.iter().map(line).collect();
+    if all.iter().map(|l| chars(l)).sum::<usize>() <= cap {
+        return all;
+    }
+    let mut latest: Vec<&Page> = pages.iter().collect();
+    latest.sort_by(|a, b| b.updated.cmp(&a.updated).then_with(|| b.time.cmp(&a.time)).then_with(|| a.slug.cmp(&b.slug)));
+    let mut out = vec!["Changed last:".to_string()];
+    let mut used = 0;
+    let mut shown = HashSet::new();
+    for p in latest {
+        let l = line(p);
+        if used + chars(&l) > cap / 2 {
+            break;
+        }
+        used += chars(&l);
+        shown.insert(p.slug.as_str());
+        out.push(l);
+    }
+    let mut kinds: Vec<&str> = PAGE_TYPES.to_vec();
+    kinds.extend(pages.iter().map(|p| p.kind.as_str()).filter(|k| !PAGE_TYPES.contains(k)).collect::<std::collections::BTreeSet<_>>());
+    out.push(String::new());
+    out.push("The others, by name (context_search finds them by what they say):".into());
+    let mut left = 0;
+    for kind in kinds {
+        let (mut names, mut n) = (String::new(), 0);
+        for p in pages.iter().filter(|p| p.kind == kind && !shown.contains(p.slug.as_str())) {
+            if used + p.slug.chars().count() + 2 > cap {
+                left += 1;
+                continue;
+            }
+            used += p.slug.chars().count() + 2;
+            names.push_str(if n == 0 { "" } else { ", " });
+            names.push_str(&p.slug);
+            n += 1;
+        }
+        if n > 0 {
+            out.push(format!("- {kind}: {names}"));
+        }
+    }
+    if left > 0 {
+        out.push(format!("- ...and {left} more, in index.md"));
+    }
+    out
 }
 
 /// context_start section: notes the curator has not organized yet.
@@ -1205,6 +1261,34 @@ pub fn render_pending_notes(notes: &[inbox::Note], max: usize, cap: usize) -> Ve
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_long_page_list_keeps_the_latest_summaries_and_every_name_it_can() {
+        let page = |i: usize| {
+            page_from_text(
+                &format!("page-{i:03}"),
+                &format!(
+                    "---\ntitle: Page {i}\ntype: {}\nsummary: \"{}\"\nupdated: 2026-12-{:02}T10:00:00+00:00\n---\n\n# P\n",
+                    if i.is_multiple_of(2) { "project" } else { "recipe" },
+                    "s".repeat(150),
+                    1 + i % 28
+                ),
+                0,
+            )
+        };
+        let few: Vec<Page> = (0..10).map(page).collect();
+        assert_eq!(render_page_list(&few, 8000).len(), 10, "a short list is whole, in order");
+        let many: Vec<Page> = (0..200).map(page).collect();
+        let list = render_page_list(&many, 8000);
+        let text = list.join("\n");
+        assert!(text.chars().count() < 8600, "{}", text.chars().count());
+        assert!(list[1].starts_with("- page-027 [recipe]"), "the one changed last: {}", list[1]);
+        assert!(many.iter().all(|p| text.contains(&p.slug)), "every page is named once");
+        assert!(text.contains("\n- recipe: "), "a type of the person's own too");
+        let huge: Vec<Page> = (0..2000).map(page).collect();
+        let text = render_page_list(&huge, 8000).join("\n");
+        assert!(text.chars().count() < 8600 && text.contains(" more, in index.md"));
+    }
 
     #[test]
     fn confined_paths_reject_escape_and_allow_new_children() {
