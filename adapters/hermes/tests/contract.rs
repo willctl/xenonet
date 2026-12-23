@@ -207,7 +207,7 @@ fn the_session_database_reads_with_no_drift() {
              (3, 'local-1', 'tool', 'write_file', NULL, 1003.0, 1);
            INSERT INTO session_model_usage (session_id, model, billing_provider, billing_mode, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, reasoning_tokens, estimated_cost_usd, actual_cost_usd, cost_status)
              VALUES ('local-1', 'mock-1', 'custom', '', 300, 50, 200, 0, 0, 0.0, 0.0, 'unknown'), ('local-1', 'mock-1', 'auto', '', 60, 10, 40, 0, 0, 0.0, 0.0, NULL);
-           INSERT INTO gateway_heartbeats VALUES (42, 900.0, 1000.0, 'default');"#,
+           INSERT INTO gateway_heartbeats (pid, started_at, last_heartbeat, profile) VALUES (42, 900.0, 1000.0, 'default');"#,
     )
     .unwrap();
     let got = files::read_state_db(&h, &file, &Value::Null, 0.0, &[]);
