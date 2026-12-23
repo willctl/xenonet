@@ -133,8 +133,8 @@ const WRAPPERS: &[&str] =
 const SHELLS: &[&str] = &["sh", "bash", "zsh", "dash", "ksh"];
 const TEMPS: &[&str] = &["/tmp", "/private/tmp", "/var/tmp", "/private/var/tmp", "/var/folders", "/private/var/folders", "/dev"];
 
-/// Calls remembered until their result comes. Past this many the oldest
-/// half's results are no longer matched, which can only leave `stopped` low.
+/// Calls remembered for their results. Past this many they are let go: a
+/// result that comes after its call was is not counted in `stopped`.
 const MAX_CALLS: usize = 4000;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -184,8 +184,10 @@ impl Signs {
                 self.events(&line_events::codex(&o, &LineFile::default()));
             }
             Some("result") => {
-                for d in raw["permission_denials"].as_array().into_iter().flatten() {
-                    let id = d["tool_use_id"].as_str().unwrap_or("");
+                for (n, d) in raw["permission_denials"].as_array().into_iter().flatten().enumerate() {
+                    // One without an id is a call of its own.
+                    let unnamed = format!("denied {n}");
+                    let id = d["tool_use_id"].as_str().filter(|id| !id.is_empty()).unwrap_or(&unnamed);
                     if !self.calls.contains_key(id) {
                         self.call(id, d["tool_name"].as_str().unwrap_or(""), &d["tool_input"]);
                     }

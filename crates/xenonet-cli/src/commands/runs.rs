@@ -176,6 +176,69 @@ fn domains(args: &[String], flags: &Flags) -> Done {
     Ok(0)
 }
 
+/// What XenoNet saw a confined run reach for, a line each: its own fixed
+/// words, how often, and how many of those calls failed or were refused.
+fn sign_lines(run: &Value) -> Vec<String> {
+    let n = |s: &Value, k: &str| s[k].as_u64().unwrap_or(0);
+    let mut out: Vec<String> = run["signs"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|s| {
+            let (count, stopped) = (n(s, "count"), n(s, "stopped"));
+            let times = if count == 1 { "once".to_owned() } else { format!("{count} times") };
+            let failed = match stopped {
+                0 => String::new(),
+                1 if count == 1 => ", which failed or was refused".to_owned(),
+                s if s >= count => ", all failed or refused".to_owned(),
+                s => format!(", {s} of them failed or refused"),
+            };
+            format!("It {}: {times}{failed}.", crate::commands::cells::plain(&t(s, "words")))
+        })
+        .collect();
+    match n(run, "unread") {
+        0 => {}
+        1 => out.push("It printed a line too long to read, which was not looked at.".into()),
+        many => out.push(format!("It printed {many} lines too long to read, which were not looked at.")),
+    }
+    match t(run, "kept").as_str() {
+        "changed" => out.push("Its kept output is not what XenoNet wrote: something changed it since.".into()),
+        "longer" => out.push("Its kept output has more in it than XenoNet noted.".into()),
+        _ => {}
+    }
+    out
+}
+
+pub fn print_signs(run: &Value) {
+    for l in sign_lines(run) {
+        print(format!("    {} {l}", c::yellow("!")));
+    }
+}
+
+/// `xenonet runs signs`: the runs in an app's sandbox and what each reached
+/// for. The runs in a cell are in `xenonet cells runs`.
+fn signs(flags: &Flags) -> Done {
+    let v = need(flags)?.request("GET", "/api/runs/evidence", None, &[]).map_err(|r| Fail::new(r.message, 1))?;
+    if flags.on("json") {
+        json(&v);
+        return Ok(0);
+    }
+    let runs = v["runs"].as_array().cloned().unwrap_or_default();
+    let (seen, quiet): (Vec<&Value>, Vec<&Value>) = runs.iter().partition(|r| !sign_lines(r).is_empty());
+    for r in &seen {
+        let going = if r["ended"].is_null() { "  (not ended)" } else { "" };
+        print(format!("{}  {}{going}", crate::commands::cells::plain(&t(r, "session")), crate::commands::cells::plain(&t(r, "folder"))));
+        print_signs(r);
+    }
+    if runs.is_empty() {
+        print("No run in an app's sandbox is kept from the last 30 days. The runs in a cell are in xenonet cells runs.");
+    } else {
+        let of = if runs.len() == 1 { "1 run".to_owned() } else { format!("{} runs", runs.len()) };
+        print(format!("{of} in an app's sandbox, {} with nothing to look at. That is what their calls show, not proof that they tried nothing.", quiet.len()));
+    }
+    Ok(0)
+}
+
 /// Whether a sign-in is by a code entered at OpenAI's page: Codex's, unless
 /// `--api-key` gives a key instead.
 fn by_device(app: &str, flags: &Flags) -> bool {
@@ -185,6 +248,9 @@ fn by_device(app: &str, flags: &Flags) -> bool {
 pub fn run(args: &[String], flags: &Flags) -> Done {
     if args.first().map(String::as_str) == Some("domains") {
         return domains(&args[1..], flags);
+    }
+    if args.first().map(String::as_str) == Some("signs") {
+        return signs(flags);
     }
     let s = need(flags)?;
     // The app whose runs this is for: Claude Code's unless --app codex.
@@ -239,6 +305,26 @@ mod tests {
         assert!(by_device("codex", &flags("runs sign-in --app codex")));
         assert!(!by_device("codex", &flags("runs sign-in --app codex --api-key")), "the key is read instead");
         assert!(!by_device("claude", &flags("runs sign-in")));
+    }
+
+    #[test]
+    fn a_runs_signs_say_what_was_seen_how_often_and_what_came_of_it() {
+        let sign = |count: u64, stopped: u64| json!({ "code": "outside-write", "words": "wrote outside", "count": count, "stopped": stopped });
+        let run = json!({ "signs": [sign(1, 0), sign(1, 1), sign(3, 3), sign(3, 1)], "unread": 2, "kept": "changed" });
+        assert_eq!(
+            sign_lines(&run),
+            [
+                "It wrote outside: once.",
+                "It wrote outside: once, which failed or was refused.",
+                "It wrote outside: 3 times, all failed or refused.",
+                "It wrote outside: 3 times, 1 of them failed or refused.",
+                "It printed 2 lines too long to read, which were not looked at.",
+                "Its kept output is not what XenoNet wrote: something changed it since.",
+            ]
+        );
+        // A log that went by its age is no news.
+        assert!(sign_lines(&json!({ "signs": [], "unread": 0, "kept": "gone" })).is_empty());
+        assert!(sign_lines(&json!({})).is_empty());
     }
 
     #[test]

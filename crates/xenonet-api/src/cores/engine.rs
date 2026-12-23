@@ -119,6 +119,11 @@ pub trait Engine: Send + Sync {
     async fn runs_sandbox_domains(&self, _action: &str, _domains: Vec<String>) -> R<Value> {
         pending(ENGINE)
     }
+    /// What XenoNet noted of the runs in an app's sandbox as they printed
+    /// (`xenonet runs signs`): `{ runs: [{ run, session, signs, kept }] }`.
+    async fn run_evidence(&self) -> R<Value> {
+        pending(ENGINE)
+    }
     /// The person's wall, and the cell prepared behind it if there is one
     /// (`xenonet cells`): `{ wall, supported, prepared }`.
     async fn cells(&self) -> R<Value> {

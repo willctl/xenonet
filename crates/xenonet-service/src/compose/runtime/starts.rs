@@ -829,7 +829,18 @@ pub fn run_here(w: &Runtime, by: &Value, from: Option<&str>, kind: Kind, id: &st
             return Err(why);
         }
     }
-    let turn = Turn { key: &key, app: &app, args: &args, cwd: &cwd, env: &env, text: if prompt_file.is_some() { String::new() } else { text }, sign_in: sign_in.as_deref(), temp };
+    let watched = record.as_ref().map(|r| sandbox::watch(w, r, temp.as_ref()));
+    let turn = Turn {
+        key: &key,
+        app: &app,
+        args: &args,
+        cwd: &cwd,
+        env: &env,
+        text: if prompt_file.is_some() { String::new() } else { text },
+        sign_in: sign_in.as_deref(),
+        temp,
+        watch: watched,
+    };
     let folder = record.as_ref().map_or("", |r| r.folder.as_str());
     let instructions = crate::compose::runtime::instructions::before(record.as_ref().is_some_and(|r| r.for_others.is_some()), &[folder, &cwd], &w.setup.home)?;
     // The network it was asked for in, the session's agent and the delegation

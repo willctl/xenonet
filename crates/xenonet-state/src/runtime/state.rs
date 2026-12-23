@@ -768,6 +768,8 @@ impl MapState {
         let lists: Vec<(&str, bool, &[Value])> = lists_found.iter().map(|(app, list, st)| (*app, ok(st), items(Some(list)))).collect();
         let clashes = clashes_in(&lists);
         let mut sessions = decide::merge_sessions(&prev, &lists, &observed, &titles);
+        // What XenoNet saw the confined ones reach for, from its own records.
+        crate::runtime::evidence::mark(&self.cfg.state_dir, &mut sessions);
         phases.end("observed");
         // Where sessions ran is evidence of where the projects are, so the
         // scan comes after the session lists.

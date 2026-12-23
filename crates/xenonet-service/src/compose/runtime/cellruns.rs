@@ -346,7 +346,15 @@ pub fn api(w: &Runtime, action: &str, id: &str, body: &Value) -> Result<Value, S
         match action {
             "list" => {
                 sweep(w);
-                Ok(json!({ "runs": review::list(&runs) }))
+                let mut list = review::list(&runs);
+                for r in &mut list {
+                    // Whether the output is still what was written, by the hash its record has.
+                    if let Some(id) = r["id"].as_str().filter(|_| r["output"].is_object()) {
+                        r["kept"] = json!(crate::evidence::check(&runs.join(id).join("output.jsonl"), &r["output"]));
+                    }
+                    r["signs"] = Value::Array(xenonet_sources::refusals::signs::shown(&r["signs"]));
+                }
+                Ok(json!({ "runs": list }))
             }
             "diff" => {
                 let run = review::open(&runs, id)?;
@@ -431,6 +439,12 @@ fn end(w: &Runtime, dir: &Path, mut record: Value, id: &str, folder: &str, app: 
             let signed_out = starts::cell_signed_out(app, &printed);
             let named = starts::session_of(app, &printed);
             let (text, capped) = capped(&out.stdout);
+            // Read from all of it, so a run can't push what it did past
+            // what is kept; the hash is of what is kept, to tell later that
+            // it is still what was written.
+            let project = record["project"].as_str().unwrap_or(folder).to_owned();
+            record["signs"] = signs_of(&project, &printed);
+            record["output"] = crate::evidence::note_of(text.as_bytes());
             // The session Claude Code named in the cell is marked too, so
             // it is not taken up by its own id either. The mark is made here,
             // at the end, because the id is the guest's to name: a run that
@@ -503,6 +517,14 @@ fn end(w: &Runtime, dir: &Path, mut record: Value, id: &str, folder: &str, app: 
     }
     nudge(w);
     answer(w, "ended", body);
+}
+
+/// The signs in all that a run in a cell printed (evidence.rs), by the
+/// paths of the cell: the copy of `project` and the cell's own home.
+fn signs_of(project: &str, printed: &str) -> Value {
+    let name = Path::new(project).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let guest = format!("{}/{name}", crate::cells::GUEST_IN);
+    xenonet_sources::refusals::signs::Signs::read(crate::evidence::bounds(vec![guest], xenonet_engine::confine::CELL_HOME), printed).kept()
 }
 
 /// Whether `text` is a UUID: 8-4-4-4-12 hex digits.
