@@ -23,9 +23,14 @@ export function a2aHtml(a2a, { canDecide }) {
     );
   else if (a2a.on) lines.push(`<div class="ac-gw-sub">The card's address comes with the gateway's: set the gateway up to give agents one.</div>`);
   if (a2a.on)
-    for (const g of a2a.agents ?? [])
+    for (const g of a2a.agents ?? []) {
       lines.push(
         `<div class="ac-gw-sub ac-a2a-agent" data-ac-a2a-agent="${h(g.id)}"><span>${h(g.name ?? g.id)}</span> <span class="dim">· last call <span data-since="${h(g.lastAt)}">${timeAgo(g.lastAt)}</span> · its default target</span> <input class="ac-input" data-ac-a2a-target="${h(g.id)}" value="${h(g.target ?? "")}" placeholder="${h(TARGET_HINT)}" spellcheck="false" autocomplete="off" ${yours}> <button class="ac-link" data-ac-a2a-save="${h(g.id)}" data-yours ${yours}>Save</button></div>`,
       );
+      if (g.aside)
+        lines.push(
+          `<div class="ac-gw-sub dim" data-ac-a2a-aside="${h(g.id)}">${g.aside === 1 ? "1 message for it answers" : `${h(g.aside)} messages for it answer`} none of its tasks. A2A can't give it those; the gateway's MCP inbox does.</div>`,
+        );
+    }
   return `<div class="ac-gw" data-ac-a2a data-state="${a2a.on ? "on" : "off"}"><div class="ac-gw-line"><span class="ac-gw-word">Let A2A agents reach XenoNet</span><span class="grow"></span>${toggle}</div>${lines.join("")}</div>`;
 }
