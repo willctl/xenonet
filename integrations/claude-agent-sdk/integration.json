@@ -38,7 +38,7 @@
         "schemas/vendor/anthropic/agent-sdk/session-listing/v1.json",
         "schemas/vendor/anthropic/agent-sdk/session-message/v1.json",
         "schemas/vendor/anthropic/oauth/usage/v1.json",
-        "crates/xenonet-sources/src/claude_usage.rs"
+        "adapters/claude-code/src/usage.rs"
       ],
       "snapshot": "contract/fields.json",
       "source": "sdk.d.ts",

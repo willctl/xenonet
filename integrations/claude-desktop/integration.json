@@ -33,7 +33,7 @@
       "used": [
         "adapters/claude-code/src/reader/desktop.rs",
         "adapters/claude-code/src/reader/listing.rs",
-        "crates/xenonet-sources/src/desktop_connectors.rs",
+        "adapters/claude-code/src/connectors.rs",
         "schemas/vendor/anthropic/claude-desktop/session/v1.json"
       ],
       "snapshot": "contract/session.json",

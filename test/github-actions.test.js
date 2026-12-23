@@ -10,7 +10,8 @@ const flows = new URL("../.github/workflows/", import.meta.url);
 const known = JSON.parse(fs.readFileSync(new URL("../integrations/github-actions/contract/actions.json", import.meta.url), "utf8"));
 const nameOf = (uses) => /^[\w.-]+\/[\w.-]+/.exec(uses)[0];
 
-for (const file of fs.readdirSync(flows).filter((f) => f.endsWith(".yml"))) {
+// Xenolith's workflows are its own, moved with Xenolith.
+for (const file of fs.readdirSync(flows).filter((f) => f.endsWith(".yml") && !f.startsWith("xenolith"))) {
   test(`${file} pins each action to its release's commit and gives it inputs it takes`, () => {
     const text = fs.readFileSync(new URL(file, flows), "utf8");
     for (const [, uses, commit, version] of text.matchAll(/uses: ([\w.-]+\/[^\s@]+)@(\S+)(?: # v(\S+))?/g)) {
