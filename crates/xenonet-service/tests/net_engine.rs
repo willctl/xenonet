@@ -2415,10 +2415,6 @@ async fn an_intent_made_on_one_machine_is_worked_on_the_one_it_names_and_reports
     assert!(prompt.starts_with(&format!("[XenoNet] This is an intent your user made at laptop's console ({id}), which runs here on their standing delegation {DLG}")), "{prompt}");
     assert!(prompt.contains("\n\nhold-on: make the build green\n\n"), "{prompt}");
     let run = format!("claude:{}", args[2]);
-    // Its session may report from its first moment: its agent is the
-    // intent's before its process is there.
-    let (s, v) = as_agent(&c, &run, "POST", &format!("/api/intents/{id}/note"), json!({ "text": "reading" })).await;
-    assert_eq!(s, 200, "{v}");
     intent_is(&b, &id, "running").await;
     intent_is(&a, &id, "running").await;
     assert!(intent(&b, &id).await["agent"].as_str().is_some_and(|a| a.starts_with("agt_")));
@@ -2439,6 +2435,21 @@ async fn an_intent_made_on_one_machine_is_worked_on_the_one_it_names_and_reports
     assert_eq!(intent(&b, &id).await["outcome"], "The build is green on main.");
     intent_is(&a, &id, "done").await;
     end_runs(&c).await;
+
+    // A session may report on its intent, or ask a permission, from its first
+    // moment, so its agent and its delegation are kept before its process is
+    // there: one whose program can't be started has them all the same.
+    let (cli, away) = (c.dir.join("bin/fake-cli"), c.dir.join("bin/fake-cli-away"));
+    std::fs::rename(&cli, &away).unwrap();
+    let (s, v) = b.window("POST", "/api/intents", json!({ "goal": "sort the tests", "target": "desk", "project": project, "delegation": DLG, "hours": 1 })).await;
+    assert_eq!(s, 200, "{v}");
+    let id = v["id"].as_str().unwrap();
+    intent_is(&c, id, "failed").await;
+    let i = intent(&c, id).await;
+    assert!(i["outcome"].as_str().is_some_and(|o| o.contains("isn't installed here")), "{i}");
+    assert!(i["agent"].as_str().is_some_and(|a| a.starts_with("agt_")), "{i}");
+    assert!(c.world.store.0.db().intent_run(id).unwrap().is_some_and(|s| s.starts_with("claude:")), "its session is kept with its delegation");
+    std::fs::rename(&away, &cli).unwrap();
 
     // An intent for studio, which the delegation doesn't name: laptop
     // wouldn't make it, so it's written into laptop's feed as laptop would
