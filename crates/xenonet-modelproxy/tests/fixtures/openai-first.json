@@ -1,0 +1,398 @@
+{
+ "model": "gpt-6.3-astra",
+ "stream": true,
+ "input": [
+  {
+   "type": "additional_tools",
+   "id": "id-1",
+   "role": "developer",
+   "tools": [
+    {
+     "type": "namespace",
+     "name": "functions",
+     "description": "made up",
+     "tools": [
+      {
+       "type": "custom",
+       "name": "exec",
+       "description": "made up",
+       "format": {
+        "type": "grammar",
+        "syntax": "lark",
+        "definition": "made up"
+       }
+      },
+      {
+       "type": "function",
+       "name": "wait",
+       "description": "made up",
+       "strict": false,
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "url": {
+          "type": "string"
+         }
+        }
+       }
+      },
+      {
+       "type": "function",
+       "name": "request_user_input_async",
+       "description": "made up",
+       "strict": false,
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "url": {
+          "type": "string"
+         }
+        }
+       }
+      },
+      {
+       "type": "function",
+       "name": "send_message_to_user_async",
+       "description": "made up",
+       "strict": false,
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "url": {
+          "type": "string"
+         }
+        }
+       }
+      },
+      {
+       "type": "function",
+       "name": "list_agent_models",
+       "description": "made up",
+       "strict": false,
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "url": {
+          "type": "string"
+         }
+        }
+       }
+      }
+     ]
+    },
+    {
+     "type": "namespace",
+     "name": "clock",
+     "description": "made up",
+     "tools": [
+      {
+       "type": "function",
+       "name": "sleep",
+       "description": "made up",
+       "strict": false,
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "url": {
+          "type": "string"
+         }
+        }
+       }
+      }
+     ]
+    },
+    {
+     "type": "namespace",
+     "name": "collaboration",
+     "description": "made up",
+     "tools": [
+      {
+       "type": "function",
+       "name": "followup_task",
+       "description": "made up",
+       "strict": false,
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "url": {
+          "type": "string"
+         }
+        }
+       }
+      },
+      {
+       "type": "function",
+       "name": "interrupt_agent",
+       "description": "made up",
+       "strict": false,
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "url": {
+          "type": "string"
+         }
+        }
+       }
+      },
+      {
+       "type": "function",
+       "name": "list_agents",
+       "description": "made up",
+       "strict": false,
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "url": {
+          "type": "string"
+         }
+        }
+       }
+      },
+      {
+       "type": "function",
+       "name": "send_message",
+       "description": "made up",
+       "strict": false,
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "url": {
+          "type": "string"
+         }
+        }
+       }
+      },
+      {
+       "type": "function",
+       "name": "spawn_agent",
+       "description": "made up",
+       "strict": false,
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "url": {
+          "type": "string"
+         }
+        }
+       }
+      },
+      {
+       "type": "function",
+       "name": "wait_agent",
+       "description": "made up",
+       "strict": false,
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "url": {
+          "type": "string"
+         }
+        }
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "message",
+   "id": "id-1",
+   "role": "developer",
+   "content": [
+    {
+     "type": "input_text",
+     "text": "made up"
+    }
+   ],
+   "internal_chat_message_metadata_passthrough": {
+    "turn_id": "id-1",
+    "create_time": 1.5,
+    "content_item_kinds": [
+     "model.base_instructions"
+    ],
+    "content_item_metadata": [
+     {
+      "provenance": {
+       "type": "harness",
+       "hook": false
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "message",
+   "id": "id-1",
+   "role": "developer",
+   "content": [
+    {
+     "type": "input_text",
+     "text": "made up"
+    },
+    {
+     "type": "input_text",
+     "text": "made up"
+    },
+    {
+     "type": "input_text",
+     "text": "made up"
+    }
+   ],
+   "internal_chat_message_metadata_passthrough": {
+    "turn_id": "id-1",
+    "create_time": 1.5,
+    "content_item_kinds": [
+     "host_skills.instructions",
+     "permissions.instructions",
+     "tools.deferred_namespaces"
+    ],
+    "content_item_metadata": [
+     {
+      "provenance": {
+       "type": "skills"
+      }
+     },
+     {
+      "provenance": {
+       "type": "harness",
+       "hook": false
+      }
+     },
+     {
+      "provenance": {
+       "type": "tool",
+       "namespace": "tool_search"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "message",
+   "id": "id-1",
+   "role": "developer",
+   "content": [
+    {
+     "type": "input_text",
+     "text": "made up"
+    }
+   ],
+   "internal_chat_message_metadata_passthrough": {
+    "turn_id": "id-1",
+    "create_time": 1.5,
+    "content_item_kinds": [
+     "multi_agent.role_instructions"
+    ],
+    "content_item_metadata": [
+     {
+      "provenance": {
+       "type": "tool",
+       "namespace": "collaboration"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "message",
+   "id": "id-1",
+   "role": "developer",
+   "content": [
+    {
+     "type": "input_text",
+     "text": "made up"
+    }
+   ],
+   "internal_chat_message_metadata_passthrough": {
+    "turn_id": "id-1",
+    "create_time": 1.5,
+    "content_item_kinds": [
+     "multi_agent.mode_instructions"
+    ],
+    "content_item_metadata": [
+     {
+      "provenance": {
+       "type": "tool",
+       "namespace": "collaboration"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "message",
+   "id": "id-1",
+   "role": "user",
+   "content": [
+    {
+     "type": "input_text",
+     "text": "made up"
+    }
+   ],
+   "internal_chat_message_metadata_passthrough": {
+    "turn_id": "id-1",
+    "create_time": 1.5,
+    "content_item_kinds": [
+     "environments.environment_context"
+    ],
+    "content_item_metadata": [
+     {
+      "provenance": {
+       "type": "harness",
+       "hook": false
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "message",
+   "id": "id-1",
+   "role": "user",
+   "content": [
+    {
+     "type": "input_text",
+     "text": "say hi"
+    }
+   ],
+   "internal_chat_message_metadata_passthrough": {
+    "turn_id": "id-1",
+    "create_time": 1.5,
+    "content_item_kinds": [
+     "user.text"
+    ],
+    "content_item_metadata": [
+     {
+      "provenance": {
+       "type": "user"
+      }
+     }
+    ]
+   }
+  }
+ ],
+ "tool_choice": "auto",
+ "parallel_tool_calls": false,
+ "reasoning": {
+  "effort": "low",
+  "context": "all_turns"
+ },
+ "store": false,
+ "include": [
+  "reasoning.encrypted_content"
+ ],
+ "prompt_cache_key": "id-1",
+ "text": {
+  "verbosity": "low"
+ },
+ "client_metadata": {
+  "originator": "codex_exec",
+  "x-codex-window-id": "id-1",
+  "root_turn_id": "id-1",
+  "session_id": "id-1",
+  "thread_id": "id-1",
+  "turn_id": "id-1",
+  "x-codex-installation-id": "id-1",
+  "x-codex-turn-metadata": "id-1"
+ }
+}
