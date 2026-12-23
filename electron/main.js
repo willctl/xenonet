@@ -325,7 +325,9 @@ async function startServer() {
   if (!command) throw new Error(missingBinary({ fromSource }));
   serviceBin = command.exec;
   serviceEnv = env;
-  serviceStart = { ...command, env };
+  // A runner that draws in software can be several times slower to start it
+  // too, so there it gets longer.
+  serviceStart = { ...command, env, own: dev, ...(process.env.XENONET_SOFTWARE_RENDERING === "1" ? { timeout: 180000 } : {}) };
   // One registered to start at login is started by launchd or systemd, not
   // beside it; if that fails, Desktop starts its own, as before.
   let how = null;

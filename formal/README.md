@@ -11,6 +11,13 @@ npm run formal -- --model delivery --seed 0x6c7445f854ee425f  # reproduce one ru
 
 `scripts/formal.mjs` runs Quint through `npx` at a pinned version (`@informalsystems/quint@0.33.1`), so it isn't a package dependency. The first run fetches Quint and its Rust evaluator (into `~/.quint`). The `formal` job in `.github/workflows/ci.yml` runs the same command.
 
+The hybrid clock that orders what machines write isn't a Quint model but Kani proofs beside its code ([crates/xenonet-id/src/hlc.rs](../crates/xenonet-id/src/hlc.rs)): for every value, packing round-trips, a full counter carries into the milliseconds and never wraps, the clock only moves forward, and a remote time too far ahead is clamped. The `kani` job runs them, and so does this on Linux or a Mac, in seconds once Kani is installed:
+
+```bash
+cargo install --locked kani-verifier@0.69.0 && cargo kani setup
+cargo kani -p xenonet-id
+```
+
 ## What `delivery.qnt` models
 
 The receiver is `Feed::offer` and `Feed::offer_compacted` ([crates/xenonet-log/src/feed.rs](../crates/xenonet-log/src/feed.rs)): every kept entry names the id of the entry before it, a compact entry stands for the range before it, and a revoked proof is refused by store order. The first two are in the code (revisions 11d, 12d and 15 of the phase 5 plan, its commit 17); refusing by store order is ahead of it, and the model is the spec the code will follow there.
