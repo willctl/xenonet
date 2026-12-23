@@ -2196,7 +2196,8 @@ fn close_links(h: &Host) {
 }
 
 /// An entry is applied in a store transaction that reads the roster, the
-/// connections, the people, the policy and the runs named. Threads that
+/// connections, the people, the policy and the runs named, and an actor is
+/// removed in one that takes it out of what's shared. Threads that
 /// keep one of those in the store meanwhile wait for the store before they
 /// lock it, so the transaction never waits for them.
 #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
@@ -2212,7 +2213,7 @@ async fn nothing_waits_for_the_store_while_it_holds_what_a_transaction_reads() {
     let (done, finished) = std::sync::mpsc::channel();
     let (entered, inside) = std::sync::mpsc::channel();
     {
-        let (world, done, network) = (c.world.clone(), done.clone(), network.clone());
+        let (world, net, done, network) = (c.world.clone(), c.svc.net(), done.clone(), network.clone());
         std::thread::spawn(move || {
             let db = world.setup.db.clone().unwrap();
             let r: Result<(), xenonet_store::sql::SqlError> = db.transaction(|| {
@@ -2227,6 +2228,7 @@ async fn nothing_waits_for_the_store_while_it_holds_what_a_transaction_reads() {
                 world.policy.visible("claude:none", &json!({})).unwrap();
                 assert!(!world.starts.names_run("laptop", &network, "claude:none", None));
                 let _ = world.starts.network_of("claude:none", None);
+                net.unshare_actor("wren").unwrap();
                 Ok(())
             });
             r.unwrap();
@@ -2250,7 +2252,9 @@ async fn nothing_waits_for_the_store_while_it_holds_what_a_transaction_reads() {
     run("an audit", Box::new(move || drop(w.policy.audit(json!({ "what": "test" })).unwrap())));
     let w = world.clone();
     run("a run's network", Box::new(move || w.starts.note_network("claude:run", Some("net_x".into()))));
-    all_done(finished, 5, 15).await;
+    let nodes = c.svc.nodes().clone();
+    run("a share", Box::new(move || drop(nodes.share(None, &json!([]), true, &|_| true).unwrap())));
+    all_done(finished, 6, 15).await;
     for h in [&a, &b, &c] {
         live(h, 3).await;
     }

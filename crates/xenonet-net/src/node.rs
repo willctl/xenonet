@@ -157,7 +157,9 @@ pub struct Peer {
 // in a store transaction, and what applies it reads the roster, the
 // people's chains, the presence taken and the connections, so none of
 // those is held while something waits for the store: read or write it
-// first, or hold its turn around the lock (`Persist::in_turn`).
+// first, or hold its turn around the lock (`Persist::in_turn`). The same
+// goes for `Nodes::sharing_lock`, which an actor's removal takes inside
+// its transaction.
 //
 // The writer and the mailbox's post are held across the store (a place in
 // the feed is written with its entry), so nothing inside a store
