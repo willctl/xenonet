@@ -17,5 +17,9 @@ xenonet-os.workspace = true
 xenonet-text.workspace = true
 xenonet-sources.workspace = true
 
+[dev-dependencies]
+# The vendor schema, held against a real log.
+xenonet-schema.workspace = true
+
 [lints]
 workspace = true

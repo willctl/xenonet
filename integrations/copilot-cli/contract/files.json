@@ -1,0 +1,7 @@
+{
+  "session-state/<id>": [
+    "events.<n>.jsonl",
+    "events.jsonl",
+    "workspace.yaml"
+  ]
+}
