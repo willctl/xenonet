@@ -5256,11 +5256,8 @@ dependencies = [
  "xenonet-adapter",
  "xenonet-api",
  "xenonet-components",
- "xenonet-engine",
- "xenonet-net",
  "xenonet-os",
  "xenonet-schema",
- "xenonet-sources",
  "xenonet-text",
 ]
 
