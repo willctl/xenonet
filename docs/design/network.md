@@ -328,15 +328,21 @@ header. Entries are 64 KiB at most.
   (`Link::ORIGIN`). It writes everything it still holds again there, with
   the times it was signed at, and compacts at once: that ends what the
   peers hold of the old incarnation and isn't open here, and is the answer
-  to a member that has none of either. A backup with no kept entry of this
-  machine's leaves nothing to compact, so what the peers hold ends at its
-  first compaction after that.
+  to a member that has none of either. The compact entry goes to the
+  members connected already, whose hellos came before it learned. Nothing
+  it wrote meanwhile goes to a member that holds the place already, since
+  no kept entry goes before the member's hello, and none of the old
+  incarnation once the feed began again. A member that held nothing there
+  takes it, and that is a fork to whoever has the first entry. A
+  backup with no kept entry of this machine's leaves nothing to compact, so
+  what the peers hold ends at its first compaction after that.
 - **Delivery.** A loose entry goes to its recipient, a kept one to every
   member, each sealed for it. To a member that's connected it goes at
-  once. To one that's away it goes to the network's mailboxes that are
-  connected; a loose entry no mailbox took waits in memory here, 1,000 a
-  member and a week at most, and goes when the member connects. A kept
-  entry goes again from the next hello in any case. What was
+  once, a kept one from the member's hello on. To one that's away it goes
+  to the network's mailboxes that are connected; a loose entry no mailbox
+  took waits in memory here, 1,000 a member and a week at most, and goes
+  when the member connects. A kept entry goes again from the next hello in
+  any case. What was
   written to a connection in its last 45 s goes again when it ends (1,000
   entries and 4 MiB at most), since it may have been dead a while. Past
   that the engine sends a message again until its `stored` receipt comes
@@ -373,8 +379,9 @@ stale incarnation, or serve a subset that hides a fork. So:
   member of it by its own chain, sealed again for that member, 256 an
   answer at most. Once those are applied, the receiver asks the same
   holder for the next ones, until it holds as much as the furthest hello
-  said (`Fetches::rest`). Entries signed before the requester was admitted go only
-  inside the author's own compaction (the live set), never as history the
+  said and the entry it holds behind the gap has applied
+  (`Fetches::rest`). Entries signed before the requester was admitted go
+  only inside the author's own compaction (the live set), never as history the
   new member wasn't there for: the holder reads on until the compact entry
   that covers them (`holder::gather`). Without one, or with some of the
   range itself held only as headers, it says it lacks them and the
@@ -1184,8 +1191,15 @@ in several.
   (iroh's relay server on loopback with a test CA); `link2_tests.rs`,
   `holder_tests.rs`, `mailbox_tests.rs`, `presence_tests.rs`,
   `join_tests.rs`, `svc2_tests.rs` and `forward_tests.rs`; `sim.rs`, a
-  turmoil `Dial` behind `cfg(test)`, with a seed per `delivery.qnt`
-  property; `tests/known_answers.rs` and `tests/svc_replay.rs`.
+  turmoil `Dial` behind `cfg(test)`; `tests/known_answers.rs` and
+  `tests/svc_replay.rs`.
+- `node_sim_tests.rs`, in the same crate: three to five of the nodes
+  themselves on that `Dial`, through random schedules of claims,
+  compactions, partitions, restarts, restores from an older copy of the
+  store and a mailbox that loses its mail. Once it's quiet each has every
+  other's feed to its end, with the same entries open. A seed runs the same
+  every time, and one that fails is cut down to the steps that matter.
+  `XENONET_SIM_CASES` runs more, from `XENONET_SIM_SEED` on.
 - `crates/xenonet-service/tests/runtime_network.rs`: three engines joined
   by a stand-in for the link. Its `coordination.rs` drives them on random
   schedules (clocks apart, compactions, entries late, twice or out of
