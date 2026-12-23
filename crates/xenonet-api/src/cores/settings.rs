@@ -205,6 +205,11 @@ pub trait Opener: Send + Sync {
     fn handoff_url(&self, _target: &str, _folder: &Value, _brief: &str) -> R<String> {
         pending(OPEN)
     }
+    /// The page that lists the sessions waiting on the person, in the app
+    /// that has one.
+    fn needs_input_url(&self) -> R<Option<String>> {
+        pending(OPEN)
+    }
     /// `launch(target)`: the service opens it itself.
     fn launch(&self, _target: &str) -> R<()> {
         pending(OPEN)
@@ -215,9 +220,8 @@ pub trait Opener: Send + Sync {
     }
 }
 
-/// The open.js constants the routes check against.
+/// The longest handoff brief, which the routes check against.
 pub const MAX_BRIEF: usize = 6000;
-pub const NEEDS_INPUT_URL: &str = "claude://code/needs-input";
 
 pub trait Schemas: Send + Sync {
     /// `check(schema, value)`: Ok, or the first issue as `<path> <message>`.

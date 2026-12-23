@@ -2,7 +2,7 @@
 //! opener in place.
 
 use serde_json::{json, Value};
-use xenonet_adapter::open::{actions_for, handoff_url, url_for};
+use xenonet_adapter::open::{actions_for, handoff_url, needs_input_url, url_for};
 
 #[test]
 fn deep_links_only_for_ids_that_look_like_ids() {
@@ -27,4 +27,10 @@ fn folders_become_editor_and_session_links() {
     assert_eq!(url_for(&w, "new-claude"), Some(json!("claude://code/new?folder=C%3A%5CUsers%5Cme%5CProjects%5Ca%20b")));
     assert_eq!(handoff_url("codex", Some("C:\\p"), "go").as_deref(), Some("codex://threads/new?prompt=go&path=C%3A%5Cp"));
     assert_eq!(handoff_url("grok", None, "go"), None);
+}
+
+#[test]
+fn the_sessions_waiting_on_you_open_in_claude_desktop() {
+    xenonet_platforms::install();
+    assert_eq!(needs_input_url(), Some("claude://code/needs-input"));
 }

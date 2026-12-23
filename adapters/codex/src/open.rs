@@ -20,7 +20,7 @@ fn handoff(folder: Option<&str>, text: &str) -> String {
 }
 
 pub fn opener() -> Opener {
-    Opener { action, url, new_session: None, handoff }
+    Opener { action, url, new_session: None, handoff, needs_input: None }
 }
 
 #[cfg(test)]

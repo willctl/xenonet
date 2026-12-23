@@ -22,6 +22,9 @@ pub struct Opener {
     /// A new session, filled in with a handoff brief: the folder, if any,
     /// and the brief.
     pub handoff: fn(Option<&str>, &str) -> String,
+    /// The URL that shows the app's sessions that wait on the person, for
+    /// an app with such a page.
+    pub needs_input: Option<&'static str>,
 }
 
 /// An action that starts a session in a project's folder: its id, its
@@ -89,6 +92,12 @@ fn act(id: &str, label: &str, client: bool) -> Value {
     } else {
         json!({ "id": id, "label": label })
     }
+}
+
+/// The URL of the page that lists the sessions waiting on the person, of
+/// the first app that has one.
+pub fn needs_input_url() -> Option<&'static str> {
+    openers().into_iter().find_map(|o| o.needs_input)
 }
 
 /// The actions a node offers, which the page shows as buttons.
