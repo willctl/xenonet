@@ -51,7 +51,8 @@
   "unverified": [
     "The app itself: it can't run on Linux and its downloads (persistent.oaistatic.com) couldn't be reached from here. On a Mac, compare `plutil -p /Applications/ChatGPT.app/Contents/Info.plist` (CFBundleIdentifier, CFBundleURLTypes) and `codesign -dv` with contract/desktop.json, then use Open in ChatGPT and a handoff.",
     "Where the app keeps its own codex: `ChatGPT.app/Contents/Resources/codex` was seen in 26.915.31945 on macOS; the Windows folder (`%LOCALAPPDATA%\\OpenAI\\Codex\\bin\\<hash>\\codex.exe`) is from an earlier reading and isn't in Codex's source. Look on a Windows machine with the Store app installed.",
+    "That ChatGPT Classic holds no Contents/Resources/codex, which is what keeps XenoNet from taking it for this app: look inside one on a Mac that has it.",
     "The documentation of the links was read through a web search's summary, since developers.openai.com couldn't be reached from here."
   ],
-  "notes": "The Codex app became the ChatGPT app and kept its bundle id (com.openai.codex), its Windows package (OpenAI.Codex) and its links (codex://). ChatGPT Classic, the older chat app, is another program (com.openai.chat in Codex's tests), which OpenAI says it retires on 2027-01-30: it ships no codex, so it is never taken for this one. `codex app` tries ChatGPT.app before Codex.app and /Applications before ~/Applications, as XenoNet does."
+  "notes": "The Codex app became the ChatGPT app and kept its bundle id (com.openai.codex), its Windows package (OpenAI.Codex) and its links (codex://). ChatGPT Classic, the older chat app, is another program (com.openai.chat in Codex's tests, where it too is named ChatGPT.app); press reports of a notice in it say it goes on 2027-01-30. `codex app` tells the two apart by bundle id, and XenoNet by whether the bundle holds a codex. `codex app` tries ChatGPT.app before Codex.app and /Applications before ~/Applications, as XenoNet does."
 }
