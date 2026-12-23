@@ -46,7 +46,8 @@
     "logged": true,
     "data": {
       "toolCallId": "string",
-      "success": "boolean"
+      "success": "boolean",
+      "fileEdits": "{path:string}[]?"
     }
   },
   "tool.execution_start": {

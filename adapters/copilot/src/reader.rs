@@ -206,10 +206,15 @@ pub fn read_events(text: &str, check: &mut dyn FnMut(&Value) -> Result<Checked, 
                     open.insert(call, from..edits.len());
                 }
             }
-            // An edit that was denied or didn't apply changed nothing.
+            // An edit that was denied or didn't apply changed nothing, but a
+            // patch that failed partway leaves what it had done, and says
+            // which files those are.
             "tool.execution_complete" => {
                 if let Some(range) = str_of(get("toolCallId")).and_then(|call| open.remove(call)) {
                     if get("success").and_then(Value::as_bool) == Some(false) {
+                        let of = edits[range.start].clone();
+                        let done = get("fileEdits").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+                        edits.extend(done.iter().filter_map(|f| str_of(field(f, "path"))).map(|path| LogEdit { path: path.to_string(), ..of.clone() }));
                         failed.extend(range);
                     }
                 }
@@ -531,9 +536,10 @@ mod tests {
         assert_eq!(l.id, "0f3c2b1a-0000-4000-8000-000000000001");
         assert_eq!(l.version, Some(serde_json::json!(1)));
         assert_eq!((l.cwd.as_deref(), l.branch.as_deref(), l.model.as_deref()), (Some("/Users/ada/atlas"), Some("main"), Some("gpt-5.2-codex")));
-        assert_eq!((l.started_at, l.ended_at), (at("00.000"), at("19.000")));
-        // Not missed.txt, whose edit didn't apply. A subagent's edit is as
-        // old as when it was made, and a shutdown brings nothing back as new.
+        assert_eq!((l.started_at, l.ended_at), (at("00.000"), at("21.000")));
+        // Not missed.txt, whose edit didn't apply, and partly.txt alone of a
+        // patch that failed at its second file. A subagent's edit is as old
+        // as when it was made, and a shutdown brings nothing back as new.
         let edits: Vec<_> = l.edits.iter().map(|e| (e.path.as_str(), e.at)).collect();
         assert_eq!(
             edits,
@@ -544,6 +550,7 @@ mod tests {
                 ("notes.txt", at("17.000")),
                 ("moved.txt", at("17.000")),
                 ("added.txt", at("17.000")),
+                ("/Users/ada/atlas/partly.txt", at("19.000")),
             ]
         );
         // Resumed, it hasn't ended.
