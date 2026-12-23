@@ -1,0 +1,94 @@
+{
+  "home": "GEMINI_CLI_HOME, else the home folder",
+  "files": {
+    "session": ".gemini/tmp/<project>/chats/session-<minute>-<first 8 of the id>.jsonl",
+    "subagent": ".gemini/tmp/<project>/chats/<session id>/<session id>.jsonl",
+    "project": ".gemini/tmp/<project>/.project_root"
+  },
+  "keys": {
+    "$patch": [
+      "removeIds",
+      "updates"
+    ],
+    "$set": [
+      "lastUpdated",
+      "memoryScratchpad",
+      "sessionId",
+      "summary"
+    ],
+    "message gemini": [
+      "content",
+      "id",
+      "model",
+      "thoughts",
+      "timestamp",
+      "tokens",
+      "toolCalls",
+      "type"
+    ],
+    "message user": [
+      "content",
+      "id",
+      "timestamp",
+      "type"
+    ],
+    "metadata": [
+      "directories",
+      "kind",
+      "lastUpdated",
+      "projectHash",
+      "sessionId",
+      "startTime"
+    ],
+    "toolCalls[]": [
+      "agentId",
+      "args",
+      "description",
+      "displayName",
+      "id",
+      "name",
+      "renderOutputAsMarkdown",
+      "result",
+      "resultDisplay",
+      "status",
+      "timestamp"
+    ]
+  },
+  "statuses": [
+    "error",
+    "scheduled",
+    "success"
+  ],
+  "editTools": {
+    "replace": [
+      "allow_multiple",
+      "file_path",
+      "instruction",
+      "new_string",
+      "old_string"
+    ],
+    "write_file": [
+      "content",
+      "file_path"
+    ]
+  },
+  "tools": [
+    "activate_skill",
+    "complete_task",
+    "enter_plan_mode",
+    "glob",
+    "google_web_search",
+    "grep_search",
+    "invoke_agent",
+    "list_background_processes",
+    "list_directory",
+    "read_background_output",
+    "read_file",
+    "replace",
+    "run_shell_command",
+    "update_topic",
+    "web_fetch",
+    "write_file",
+    "write_todos"
+  ]
+}
