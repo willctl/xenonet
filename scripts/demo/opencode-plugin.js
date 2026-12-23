@@ -1,13 +1,13 @@
 // XenoNet's plugin for OpenCode (https://opencode.ai/docs/plugins/): it tells
 // the XenoNet on this machine, as it happens, whether a session is working or
-// idle, whether it waits on a permission, which files it edited, and what
+// idle, whether it waits on a permission or an answer, which files it edited, and what
 // each finished assistant message used (cost, tokens, model). Copy it to
 // .opencode/plugins/xenonet.js in a project, or to
 // ~/.config/opencode/plugins/xenonet.js for every project.
 //
 // Metadata only. It never sends a prompt, a reply, a tool's output or a
 // file's content: for a permission, only its id and the name of the tool it
-// is for; for an edit, only the file's path. It fails open and fast: when
+// is for; for a question, only its id; for an edit, only the file's path. It fails open and fast: when
 // XenoNet isn't running, a call is dropped after 800 ms and the plugin stays
 // quiet for 30 s before it tries again, and nothing it does can fail a
 // session. A XenoNet that doesn't know these events ignores them.
@@ -79,6 +79,16 @@ function fromBus(event) {
     case "permission.replied": {
       const id = str(p.requestID) ?? str(p.permissionID) ?? str(p.id);
       return str(p.sessionID) && id ? [[p.sessionID, { type: "permission", state: "replied", id }]] : [];
+    }
+    case "question.asked": {
+      const id = str(p.id);
+      return str(p.sessionID) && id ? [[p.sessionID, { type: "question", state: "asked", id }]] : [];
+    }
+    // Turned down in the TUI is answered too: nothing waits on you.
+    case "question.replied":
+    case "question.rejected": {
+      const id = str(p.requestID);
+      return str(p.sessionID) && id ? [[p.sessionID, { type: "question", state: "replied", id }]] : [];
     }
     case "message.updated": {
       const m = p.info;

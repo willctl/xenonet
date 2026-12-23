@@ -214,7 +214,9 @@ OpenCode's TUI runs an HTTP server only when it's told where to listen
 `opencode --hostname 127.0.0.1`. XenoNet finds the running OpenCode
 processes and their ports, and posts the message to the session's
 `prompt_async`, which starts a turn. Messages go in only to sessions you
-allow, and each allowance expires (8 hours by default). `xenonet live allow`
+allow, and each allowance expires (8 hours by default). A server started
+with `OPENCODE_SERVER_PASSWORD` set, and OpenCode 2, can't be reached.
+`xenonet live allow`
 takes the `ses_…` id OpenCode shows. The sessions you allow are among the
 agents, with the titles OpenCode gives them, so other sessions can message
 them by title words or by a selector such as `app:opencode`.
@@ -222,8 +224,8 @@ them by title words or by a selector such as `app:opencode`.
 of it, and the tools that let an OpenCode session send.
 
 XenoNet's OpenCode plugin also tells XenoNet what a session is doing, as it
-happens: working or idle, a permission it waits on, the files it edits, and
-what each finished message cost. The map and the needs-you strip go by it
+happens: working or idle, a permission or an answer it waits on, the files
+it edits, and what each finished message cost. The map and the needs-you strip go by it
 while it speaks, so a waiting OpenCode shows as a needs-you card and its
 edits count toward collision warnings at once. It sends no prompt, reply,
 tool output or file content. When the plugin goes quiet or isn't installed,
