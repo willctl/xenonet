@@ -12,8 +12,10 @@
 //! options), the calls a host program made through a tool of its own
 //! (`hostHiddenToolUseIds`, which the SDK shows in place of that tool), the
 //! fields of a message XenoNet doesn't show, and the skip over what
-//! precedes the last compaction in files over 5 MiB, which the branch stops
-//! at anyway.
+//! precedes the last compaction in files over 5 MiB. The branch stops at
+//! the compaction anyway, but for one that goes back to before it (a
+//! rewind, a late result): there XenoNet shows the earlier messages too,
+//! which the SDK has skipped.
 
 mod messages;
 
