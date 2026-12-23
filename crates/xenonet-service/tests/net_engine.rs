@@ -385,9 +385,10 @@ async fn a_partly_shared_network_reaches_an_actor_shared_into_it_by_name() {
     assert!(!seen(t.desk.agt(&heron)).await);
     // Wren is reached, and Heron, not shared, still is not.
     let target = ask(t.desk.agt(&wren));
-    until("wren is messaged", 20, || async { texts(&t.desk.ctx.cores.engine.inbox(&wren, Duration::ZERO).await.unwrap()).iter().any(|m| m == "Is the mix done?") }).await;
+    // Its receipt first: once Wren's inbox is read, the receipt says "seen".
     let got = heard.next("message-receipt", 20, |r| r["agent"] == json!(target)).await;
     assert_eq!(got["state"], json!("stored"), "{got}");
+    until("wren is messaged", 20, || async { texts(&t.desk.ctx.cores.engine.inbox(&wren, Duration::ZERO).await.unwrap()).iter().any(|m| m == "Is the mix done?") }).await;
     let target = ask(t.desk.agt(&heron));
     let got = heard.next("message-receipt", 20, |r| r["agent"] == json!(target) && r["state"] == "refused").await;
     assert_eq!((&got["state"], &got["reason"]), (&json!("refused"), &json!(refused)), "{got}");
@@ -3705,6 +3706,8 @@ async fn a_handoffs_accept_and_answer_go_only_where_the_offer_went_and_carry_non
     guest_sends(&t, Kind::Handoff, accept);
     until("desk's offer is taken", 20, || async { handoff_by(&t.desk, &mine).as_deref() == Some("taken") }).await;
     let settled = |network: &str| ops_of(&t.desk, network, &mine).into_iter().filter(|b| b["op"] == "taken").collect::<Vec<_>>();
+    // Each network is told a moment after the store says so.
+    until("both networks are told", 20, || async { !settled(&t.n2).is_empty() && !settled(&t.n1).is_empty() }).await;
     assert_eq!(settled(&t.n2).len(), 1, "N2: {:?}", ops_of(&t.desk, &t.n2, &mine));
     assert_eq!(settled(&t.n2)[0]["by"], json!(t.contractor.agt(VM_ATLAS)), "N2 knows who took it");
     // N1 had the offer, so N1 hears it was taken, or its sessions are
