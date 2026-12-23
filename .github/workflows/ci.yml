@@ -101,7 +101,7 @@ jobs:
           path: |
             ~/.cargo/bin/cargo-deny
             ~/.cargo/bin/cargo-shear
-          key: rust-lint-tools-deny-0.20.2-shear-1.14.0
+          key: rust-lint-tools-deny-0.22.3-shear-1.14.1
       # The registry and the debug build the rust job saves on Linux, so the
       # dependencies come built. Only read here; a cache is found by its
       # paths as well as its key, so they are the rust job's to the letter.
@@ -117,7 +117,7 @@ jobs:
           restore-keys: rust-${{ runner.os }}-
       - run: rustup toolchain install
       - if: steps.tools.outputs.cache-hit != 'true'
-        run: cargo install --locked cargo-deny@0.20.2 cargo-shear@1.14.0
+        run: cargo install --locked cargo-deny@0.22.3 cargo-shear@1.14.1
       - run: npm run lint:rust
   # The formal models of feed delivery and of a space's chain
   # (formal/README.md): their scenarios, random runs of each design against
