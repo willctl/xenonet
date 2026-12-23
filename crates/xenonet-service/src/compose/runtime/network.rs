@@ -187,7 +187,9 @@ impl EngineSink {
         let spawned = std::thread::Builder::new().name("xenonet-net-sink".into()).spawn(move || {
             while let Ok(job) = rx.recv() {
                 if let Some(w) = worker.upgrade() {
-                    job(&w);
+                    // One that panics is noted by the panic hook and ends
+                    // there: with this thread, what waits behind it would go.
+                    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job(&w)));
                 }
             }
         });
@@ -317,6 +319,15 @@ fn applying<T>(
     db: &xenonet_store::Db,
     f: impl FnOnce() -> std::result::Result<T, xenonet_store::sql::SqlError>,
 ) -> std::result::Result<T, xenonet_store::sql::SqlError> {
+    // What a panic in `f` put off goes with what it wrote: left there, all
+    // this thread sends after would wait behind it.
+    struct Forget;
+    impl Drop for Forget {
+        fn drop(&mut self) {
+            LATER.set(None);
+        }
+    }
+    let _forget = Forget;
     LATER.set(Some(Vec::new()));
     let out = db.transaction(f);
     let later = LATER.take().unwrap_or_default();
