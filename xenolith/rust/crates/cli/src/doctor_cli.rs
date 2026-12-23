@@ -41,6 +41,7 @@ pub fn run(args: &[String]) -> ! {
     for a in &apps {
         match &a.problem {
             None => println!("  {}: connected", a.name),
+            Some(problem) if problem.contains("approve") => println!("! {}: {problem}", a.name),
             Some(problem) => println!("! {}: {problem}. `{} update --reinstall` connects it again", a.name, xenolith_core::agents::xenolith()),
         }
     }

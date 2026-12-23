@@ -38,13 +38,35 @@ fn claude_code(p: &Places, version: &str) -> Option<String> {
     plugin(p, Path::new(at), version)
 }
 
+/// Whether the person has approved Xenolith's session hook: Codex keeps that in config.toml, under the
+/// hook's file, event and place. Only read here: the approval is theirs to give.
+pub fn codex_trusts_hooks(p: &Places) -> bool {
+    let hook = super::hook_command(p);
+    let groups = json(&p.codex_hooks)["hooks"]["SessionStart"].as_array().cloned().unwrap_or_default();
+    let Some(at) = groups.iter().position(|g| g["hooks"][0]["command"] == hook.as_str()) else { return false };
+    let config = std::fs::read_to_string(&p.codex_config).unwrap_or_default();
+    let key = format!("hooks.json:session_start:{at}:0");
+    config.split("\n[").any(|table| table.lines().next().is_some_and(|l| l.contains(&key)) && table.contains("trusted_hash"))
+}
+
 fn codex(p: &Places, version: &str) -> Option<String> {
     let market = json(&p.personal_market)["name"].as_str().unwrap_or("personal").to_string();
     let cache = p.codex_config.parent()?.join("plugins").join("cache").join(market).join(PLUGIN);
     let mut kept: Vec<String> = std::fs::read_dir(&cache).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
     kept.sort();
     if kept.iter().any(|v| v == version) {
-        return plugin(p, &cache.join(version), version);
+        let at = json(&cache.join(version).join(".codex-plugin").join("plugin.json"))["version"].as_str().unwrap_or("none").to_string();
+        let hook = super::hook_command(p);
+        let command = |g: &Value| g["hooks"][0]["command"] == hook.as_str();
+        return if at != version {
+            Some(format!("its plugin is at {at}, not {version}"))
+        } else if !json(&p.codex_hooks)["hooks"]["SessionStart"].as_array().is_some_and(|l| l.iter().any(command)) {
+            Some("its hooks.json has no Xenolith hook".into())
+        } else if !codex_trusts_hooks(p) {
+            Some("its Xenolith hook waits for you to approve it (type /hooks in Codex)".into())
+        } else {
+            None
+        };
     }
     Some(kept.last().map_or_else(|| format!("it has no {PLUGIN} plugin"), |v| format!("its plugin is at {v}, not {version}")))
 }

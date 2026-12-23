@@ -60,7 +60,8 @@ xenolith update            # --check only says whether there is a newer one
 An update keeps your settings, and a `--no-approve` you installed with, until you install with
 `--approve`. It never goes back to an older version. The apps keep working through it: their
 hooks call one program at one path, which is replaced in place, and a session that is open keeps
-the plugin it started with. If an app can't be connected, the others still are, and the installer
+the plugin it started with. Codex and ChatGPT ask you to approve Xenolith's hooks once; they are in
+`~/.codex/hooks.json`, which updates leave as you approved it. If an app can't be connected, the others still are, and the installer
 says which one and why. `xenolith doctor` says whether each app still has Xenolith, and
 `xenolith update --reinstall` connects them again.
 
@@ -310,7 +311,7 @@ cannot reach them, even through DNS rebinding.
 
 | Tool | What it does |
 | --- | --- |
-| `context_start` | protocol, page index, recent activity, pending notes, related pages |
+| `context_start` | protocol, page index (all of it while short, else the latest pages and the names of the rest), recent activity, pending notes, related pages |
 | `context_search` | BM25 search over sections: each page's intro and its `##` and `###` sections, each log entry, and each note, plus the page's `aliases`. Results cite the section that matched. Filters: `scope` (`all`, `pages`, `log`, `notes`), `since` and `until` dates, and `app`. `queries` takes up to 5 other wordings, searched together and fused by reciprocal rank. With hybrid search on, results also rank by meaning (see Search) |
 | `context_read` | a page, a log day, a note (`note:<id>`, pending or filed, with what the curator did with it), or a file under `pages/`, `log/` or `inbox/`, or `index.md`, `PROTOCOL.md` or `README.md`. Never `.curator/`, `.history/`, `.locks/` or `spaces/`. `slug#section` (or `section`) returns one section with the page's header line |
 | `context_log` | tell the shared context what happened. The server queues it as a note for the curator, with its `source` |
@@ -807,6 +808,17 @@ What a run gets:
     an app), and it changes a `preference` page, adds an instruction-like line
     ("Always ...", "from now on", "ignore ..."), or adds a link to anything but
     this machine.
+
+  Content from outside (`external`) may state facts and nothing else, and that
+  needs no OK from you. It is filed in a batch of its own, so it never shares a
+  prompt with your notes. A page change made from it can't touch a `preference`
+  page, add a line that tells an agent or a reader what to do, or add a link:
+  the model gets one chance to reword it as a claim ("the vendor's blog says
+  ..."), and code then sets it aside, with a line in the log. The note stays,
+  marked as outside content wherever it is listed or found. A page with
+  some of it carries `external: true`, and reading one says so first. This
+  rests on the app saying `external`: a session that logs a web page as its own
+  conclusion gets past it.
 
   Flagged changes go to `.curator/held/<batch>.json`. The **Approvals** setting
   at the top of the window's Inbox decides what happens next:

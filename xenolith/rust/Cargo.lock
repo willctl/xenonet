@@ -4741,9 +4741,9 @@ dependencies = [
 
 [[package]]
 name = "tao"
-version = "0.37.1"
+version = "0.37.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f37f381f4e048e6cdf038b5705f8cf14ad108279d46eb968140a7b291aba9400"
+checksum = "02ca9c0ce2a2fd70dc4ef4449ca5e8d30e6fa0db111cd8008594602a06a68371"
 dependencies = [
  "bitflags 2.13.2",
  "block2",
@@ -6059,7 +6059,7 @@ dependencies = [
 
 [[package]]
 name = "xenolith-cli"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "embed-resource",
  "libc",
@@ -6074,7 +6074,7 @@ dependencies = [
 
 [[package]]
 name = "xenolith-core"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "chrono",
  "fancy-regex",
@@ -6095,7 +6095,7 @@ dependencies = [
 
 [[package]]
 name = "xenolith-mcp"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "chrono",
  "regex",
@@ -6105,7 +6105,7 @@ dependencies = [
 
 [[package]]
 name = "xenolith-net"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "notify",
  "serde_json",
@@ -6120,7 +6120,7 @@ dependencies = [
 
 [[package]]
 name = "xenolith-service"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "chrono",
  "embed-resource",
@@ -6135,7 +6135,7 @@ dependencies = [
 
 [[package]]
 name = "xenolith-tray"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "embed-resource",
  "libc",

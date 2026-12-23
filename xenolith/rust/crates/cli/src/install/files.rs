@@ -6,7 +6,7 @@
 use super::places::fwd;
 use super::{InstallError, info};
 use regex::Regex;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
@@ -244,6 +244,69 @@ pub fn claude_allow_remove(text: Option<&str>) -> Result<Option<String>> {
     Ok(Some(to_json(&s)))
 }
 
+// ---------------------------------------------------------------- Codex's hooks
+
+/// Whether a hook command is Xenolith's (`hook`: the one this install uses), at any path.
+fn is_ours(command: &str, hook: &str) -> bool {
+    let program = command.trim_end_matches(" stop").trim_end_matches(" hook").trim_matches(['\'', '"']);
+    command.starts_with(hook) || (command != program && (program.ends_with("/xenolith") || program.ends_with("/xenolith.exe")))
+}
+
+/// ~/.codex/hooks.json with Xenolith's hooks, everything else as it was. They are not in the Codex
+/// plugin because Codex trusts a plugin's hooks by a hash of all its files: every release changed it,
+/// and turned the hooks off until the person approved them again. A hook here is trusted by what it
+/// is, so one approval lasts. Ones that are right are left in place: their position is part of what
+/// was approved.
+pub fn codex_hooks_set(text: Option<&str>, hook: &str) -> Result<Option<String>> {
+    let ours: Value = serde_json::from_str(PLUGIN_FILES.iter().find(|(f, _)| *f == "hooks/hooks.json").map_or("{}", |f| f.1)).unwrap_or_default();
+    let mut ours = ours["hooks"].clone();
+    deep_replace(&mut ours, &[("__HOOK_COMMAND__", hook.to_string())]);
+    let right: Vec<Value> = ours.as_object().into_iter().flat_map(|o| o.values()).filter_map(Value::as_array).flatten().cloned().collect();
+    let mut c = codex_hooks_without(text, hook, &right)?;
+    for (event, groups) in ours.as_object().into_iter().flatten() {
+        if !c["hooks"][event].is_array() {
+            c["hooks"][event] = json!([]);
+        }
+        let list = c["hooks"][event].as_array_mut().unwrap();
+        for g in groups.as_array().into_iter().flatten() {
+            if !list.contains(g) {
+                list.push(g.clone());
+            }
+        }
+    }
+    Ok(Some(to_json(&c)))
+}
+
+/// The file without Xenolith's hooks, or None when nothing else is in it.
+pub fn codex_hooks_remove(text: &str, hook: &str) -> Result<Option<String>> {
+    let c = codex_hooks_without(Some(text), hook, &[])?;
+    let empty = c.as_object().is_none_or(|o| o.iter().all(|(k, v)| k == "hooks" && v.as_object().is_some_and(Map::is_empty)));
+    Ok((!empty).then(|| to_json(&c)))
+}
+
+/// `keep`: the hooks of Xenolith's to leave in place.
+fn codex_hooks_without(text: Option<&str>, hook: &str, keep: &[Value]) -> Result<Value> {
+    let mut c: Value = match text.filter(|t| !t.trim().is_empty()) {
+        Some(t) => serde_json::from_str(t).map_err(|e| InstallError(format!("Codex's hooks.json is not valid JSON ({e})")))?,
+        None => json!({}),
+    };
+    if !c.is_object() || !(c["hooks"].is_null() || c["hooks"].is_object()) {
+        return Err(InstallError("Codex's hooks.json is not in the form Codex reads".into()));
+    }
+    if c["hooks"].is_null() {
+        c["hooks"] = json!({});
+    }
+    let events = c["hooks"].as_object_mut().unwrap();
+    for groups in events.values_mut().filter_map(Value::as_array_mut) {
+        groups.retain(|g| {
+            let mut commands = g["hooks"].as_array().into_iter().flatten().filter_map(|h| h["command"].as_str()).peekable();
+            keep.contains(g) || commands.peek().is_none() || !commands.all(|cmd| is_ours(cmd, hook))
+        });
+    }
+    events.retain(|_, g| g.as_array().is_none_or(|g| !g.is_empty()));
+    Ok(c)
+}
+
 // ---------------------------------------------------------------- the plugin
 
 /// plugin/ in the repository, embedded: (path, text).
@@ -349,6 +412,29 @@ pub fn tree_hash(dir: &Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn codex_hooks_go_beside_the_persons_and_stay_where_they_were_approved() {
+        let hook = "'/home/w/My Apps/runtime/xenolith' hook";
+        let mine = r#"{ "note": "mine", "hooks": { "SessionStart": [{ "hooks": [{ "type": "command", "command": "~/bin/hello" }] }] } }"#;
+        let set = codex_hooks_set(Some(mine), hook).unwrap().unwrap();
+        let v: Value = serde_json::from_str(&set).unwrap();
+        assert_eq!((v["note"].as_str(), v["hooks"]["SessionStart"][0]["hooks"][0]["command"].as_str()), (Some("mine"), Some("~/bin/hello")), "the person's own, first");
+        assert_eq!(v["hooks"]["SessionStart"][1]["hooks"][0]["command"], hook);
+        assert_eq!(v["hooks"]["Stop"][0]["hooks"][0]["command"], format!("{hook} stop"));
+        assert_eq!(codex_hooks_set(Some(&set), hook).unwrap().unwrap(), set, "an update changes nothing");
+        // Installed elsewhere before: replaced, not doubled.
+        let moved = codex_hooks_set(Some(&set), "/opt/x/xenolith hook").unwrap().unwrap();
+        assert_eq!(moved.matches("xenolith hook").count(), 2, "{moved}");
+        assert!(!moved.contains("My Apps"));
+        // An earlier version's form of ours is replaced as well.
+        let old = set.replace("\"timeout\": 15", "\"timeout\": 5");
+        assert_ne!(old, set);
+        assert_eq!(codex_hooks_set(Some(&old), hook).unwrap().unwrap(), set);
+        assert_eq!(serde_json::from_str::<Value>(&codex_hooks_remove(&set, hook).unwrap().unwrap()).unwrap(), serde_json::from_str::<Value>(mine).unwrap());
+        assert_eq!(codex_hooks_remove(&codex_hooks_set(None, hook).unwrap().unwrap(), hook).unwrap(), None, "a file that was only ours goes");
+        assert!(codex_hooks_set(Some("[1]"), hook).is_err() && codex_hooks_set(Some("{"), hook).is_err(), "not understood: not touched");
+    }
 
     #[test]
     fn the_hooks_are_the_commands_older_plugins_run() {
