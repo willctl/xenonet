@@ -1083,7 +1083,7 @@ mod tests {
         assert_eq!((rec.ended, rec.timed_out, rec.exit), (Some(Ended::Time), true, None));
         assert!(r.for_good("claude:slow").is_some_and(|w| w.contains("time limit") && w.contains("only your own message")));
         let again = Runner::new(Some(dir.clone()), Some(db));
-        assert_eq!(again.list(), r.list(), "with what it was held to and what ended it");
+        assert_eq!(again.list().first().map(|x| (x.ended, x.end)), Some((Some(Ended::Time), rec.end)), "what ended it is read back");
         assert!(again.for_good("claude:slow").is_some() && again.for_good("claude:other").is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1092,9 +1092,10 @@ mod tests {
     fn a_run_past_its_steps_is_ended_counting_each_answer_once_and_one_within_them_is_left_be() {
         // Three answers, the first in two lines; then it goes on.
         let say = r#"for id in a a b c; do echo "{\"type\":\"assistant\",\"message\":{\"id\":\"$id\"}}"; done; "#;
-        let (dir, _, r, bin) = runner("steps", &format!("{say} sleep 300"));
+        let (dir, db, r, bin) = runner("steps", &format!("{say} sleep 300"));
         begin(&r, &bin, "claude:busy", "claude", Limits { minutes: 5, steps: 2 });
         assert_eq!(over(&r, "claude:busy").ended, Some(Ended::Steps));
+        assert_eq!(Runner::new(Some(dir.clone()), Some(db)).list(), r.list(), "with what it was held to");
         assert!(r.for_good("claude:busy").is_some_and(|w| w.contains("step limit")));
         begin(&r, &bin, "claude:fine", "claude", Limits { minutes: 5, steps: 3 });
         std::thread::sleep(Duration::from_millis(1200));

@@ -31,6 +31,8 @@ fn main() {
         ("a_session_whose_agent_has_gone_is_let_go", a_session_whose_agent_has_gone_is_let_go),
         ("a_message_opens_a_closed_session_again", a_message_opens_a_closed_session_again),
         ("an_ask_whose_agent_has_gone_is_withdrawn", an_ask_whose_agent_has_gone_is_withdrawn),
+        ("a_stopped_session_ends_mid_turn_and_is_not_opened_again", a_stopped_session_ends_mid_turn_and_is_not_opened_again),
+        ("nothing_goes_over_acp_when_the_limits_cannot_be_read", nothing_goes_over_acp_when_the_limits_cannot_be_read),
     ];
     let mut failed = 0;
     for (name, test) in tests.iter().filter(|(n, _)| filter.is_empty() || filter.iter().any(|f| n.contains(f.as_str()))) {
@@ -163,6 +165,44 @@ fn an_ask_whose_agent_has_gone_is_withdrawn() {
         heard.first().is_some_and(|b| b["outcome"] == json!("failed") && b["live"] == json!(false)) && heard.last().unwrap()["closed"] == json!(true)
     });
     assert!(!side.holds(&session));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A session you stop in the middle of a turn: its agent goes, what it asked
+/// of you with it, and no message opens it again, though its agent keeps
+/// sessions. Another session goes on.
+fn a_stopped_session_ends_mid_turn_and_is_not_opened_again() {
+    let (w, dir) = world("stopped");
+    std::fs::write(dir.join("keeps"), "").unwrap();
+    let side = AcpSide::new(Duration::from_mins(30));
+    let (session, heard) = started(&side, &w, &dir, "ask");
+    let waiting = || asks::list(&w)["asks"].as_array().unwrap().len();
+    soon("the ask waits", || waiting() == 1);
+    assert_eq!(side.open(), [session.clone()]);
+    assert!(!side.stop("hermes-agent:not-there") && side.stop(&session) && !side.stop(&session));
+    soon("the ask is withdrawn", || waiting() == 0);
+    soon("whoever asked hears it was stopped", || heard.lock().unwrap().iter().any(|b| b["limit"] == json!("stopped") && b["live"] == json!(false)));
+    assert!(side.open().is_empty() && !side.holds(&session));
+    assert!(side.deliver(&session, message("go on")).is_err());
+    let asked = std::fs::read_to_string(dir.join("asked")).unwrap();
+    assert!(!asked.contains("session/load"), "{asked}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// With limits that can't be read, a session is neither started nor given
+/// another turn.
+fn nothing_goes_over_acp_when_the_limits_cannot_be_read() {
+    let (w, dir) = world("unread");
+    let side = AcpSide::new(Duration::from_mins(30));
+    let (session, _) = started(&side, &w, &dir, "hello");
+    soon("its first turn ends", || side.holds(&session));
+    let db = w.setup.db.clone().unwrap();
+    db.set_setting(xenonet_engine::delivery::limits::SETTING, Some(&json!({ "minutes": 0 }))).unwrap();
+    let why = side.deliver(&session, message("go on")).unwrap_err();
+    assert!(why.contains("can't be read"), "{why}");
+    assert!(side.holds(&session), "it waits for limits that can");
+    db.set_setting(xenonet_engine::delivery::limits::SETTING, None).unwrap();
+    side.deliver(&session, message("go on now")).unwrap();
     let _ = std::fs::remove_dir_all(&dir);
 }
 

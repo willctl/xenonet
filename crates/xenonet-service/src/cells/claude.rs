@@ -671,7 +671,7 @@ mod tests {
             .expect("prefix");
         let (name, other) = (w.runner.new_name().expect("a name"), w.runner.new_name().expect("a name"));
         let (token, plan) = (RunSecret::new(TOKEN.into()), make_plan(&w, "claude", "tidy atlas"));
-        let run = |cell| w.runner.run_claude(&ClaudeRun { plan: &plan, token: &token, domains: &[] }, cell);
+        let run = |cell: &CellName| w.runner.run_claude(&ClaudeRun { plan: &plan, token: &token, domains: &[] }, cell);
         let out = std::thread::scope(|s| {
             let ran = s.spawn(|| run(&name));
             let end = std::time::Instant::now() + std::time::Duration::from_secs(20);

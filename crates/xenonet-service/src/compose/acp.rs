@@ -484,6 +484,10 @@ impl Acp for AcpSide {
                 if let Some(client) = held.client.lock().await.take() {
                     client.close().await;
                 }
+                let Known { app, agent, told, .. } = &held.known;
+                let mut body = json!({ "session": agent, "minutes": 0, "app": app, "live": false, "closed": true });
+                crate::compose::runtime::bounds::tell(&mut body, xenonet_engine::delivery::limits::Ended::Stopped, xenonet_engine::delivery::limits::Limits::default());
+                told(&w, "ended", body);
             });
         }
         true
