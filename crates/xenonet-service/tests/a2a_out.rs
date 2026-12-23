@@ -24,19 +24,25 @@ use xenonet_store::Db;
 const NOW: f64 = 1_800_000_000_000.0;
 
 #[derive(Default)]
-struct Memory(Mutex<HashMap<String, String>>);
+struct Memory {
+    kept: Mutex<HashMap<String, String>>,
+    /// Says it deletes, and doesn't, as a locked keyring may.
+    stuck: std::sync::atomic::AtomicBool,
+}
 
 #[async_trait]
 impl Keep for Memory {
     async fn get(&self, target: &str) -> Result<Option<String>, String> {
-        Ok(self.0.lock().unwrap().get(target).cloned())
+        Ok(self.kept.lock().unwrap().get(target).cloned())
     }
     async fn set(&self, target: &str, secret: &str) -> Result<(), String> {
-        self.0.lock().unwrap().insert(target.into(), secret.into());
+        self.kept.lock().unwrap().insert(target.into(), secret.into());
         Ok(())
     }
     async fn remove(&self, target: &str) -> Result<(), String> {
-        self.0.lock().unwrap().remove(target);
+        if !self.stuck.load(std::sync::atomic::Ordering::Relaxed) {
+            self.kept.lock().unwrap().remove(target);
+        }
         Ok(())
     }
 }
@@ -111,7 +117,8 @@ async fn the_person_registers_one_with_presence_over_what_they_saw() {
     assert_eq!(asked[0].1["agents"], json!(["claude:fix"]));
     assert_eq!(status["outbound"][0]["id"], "actor:scout");
     assert!(!status.to_string().contains(TOKEN), "the page never gets the bearer");
-    assert_eq!(keep.0.lock().unwrap().get("XenoNet/A2A agent/scout").map(String::as_str), Some(TOKEN), "it's in the credential store");
+    let kept: Vec<(String, String)> = keep.kept.lock().unwrap().clone().into_iter().collect();
+    assert!(matches!(&kept[..], [(at, token)] if at.starts_with("XenoNet/A2A agent/scout/") && token == TOKEN), "it's in the credential store");
     // A card that changed since the window showed it isn't registered.
     f.seen.lock().unwrap().version = "2.0.0".into();
     let e = o
@@ -345,7 +352,7 @@ async fn removing_one_takes_its_bearer() {
     let (o, _, keep) = outbound();
     register(&o, &f, None).await.unwrap();
     assert!(o.remove("actor:scout").await.unwrap());
-    assert!(keep.0.lock().unwrap().is_empty());
+    assert!(keep.kept.lock().unwrap().is_empty());
     assert!(o.delegate(&session("claude:fix", None), "actor:scout", Some("hello"), None).await.is_err());
 }
 
@@ -368,12 +375,38 @@ async fn registered_again_with_no_token_it_keeps_the_one_it_has_only_at_the_same
     f.seen.lock().unwrap().version = "2.0.0".into();
     let shown = o.preview(&f.url("/"), Some(&private)).await.unwrap();
     o.register(again(&shown["hash"], None)).await.unwrap();
-    assert_eq!(keep.0.lock().unwrap().len(), 1, "the same agent, its card looked at again");
+    assert_eq!(keep.kept.lock().unwrap().len(), 1, "the same agent, its card looked at again");
     let elsewhere = format!("127.0.0.1:{}", f.port);
     f.seen.lock().unwrap().interface = Some(elsewhere.clone());
     let shown = o.preview(&f.url("/"), Some(&private)).await.unwrap();
     o.register(again(&shown["hash"], Some(elsewhere))).await.unwrap();
-    assert!(keep.0.lock().unwrap().is_empty(), "another address never gets the bearer given for the first");
+    assert!(keep.kept.lock().unwrap().is_empty(), "another address never gets the bearer given for the first");
+}
+
+#[tokio::test]
+async fn a_bearer_the_store_didnt_forget_goes_to_no_other_address() {
+    let f = fake();
+    let (o, _, keep) = outbound();
+    let elsewhere = format!("127.0.0.1:{}", f.port);
+    f.seen.lock().unwrap().interface = Some(elsewhere.clone());
+    register(&o, &f, Some(elsewhere)).await.unwrap();
+    keep.stuck.store(true, std::sync::atomic::Ordering::Relaxed);
+    f.seen.lock().unwrap().interface = None;
+    let private = Some(format!("localhost:{}", f.port));
+    let shown = o.preview(&f.url("/"), private.as_deref()).await.unwrap();
+    let again = Register {
+        slug: "scout".into(),
+        card: f.url("/"),
+        hash: shown["hash"].as_str().unwrap().into(),
+        private_host: private,
+        agents: json!("all"),
+        days: 30.0,
+        ..Register::default()
+    };
+    o.register(again).await.unwrap();
+    assert_eq!(keep.kept.lock().unwrap().len(), 1, "the store has it still");
+    o.delegate(&session("claude:fix", None), "actor:scout", Some("hello"), None).await.unwrap();
+    assert_eq!(f.seen.lock().unwrap().auth, [""], "it's called, with no bearer");
 }
 
 #[tokio::test]
