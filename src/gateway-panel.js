@@ -35,9 +35,8 @@ export const waitWords = (done, name) => (done ? `${name} is connected` : `Waiti
 // forwards the gateway's whole port, the network's routes with it. Of a
 // tunnel of your own, XenoNet knows only that it reaches /mcp.
 export function publicHtml(t) {
-  if (["cloudflare", "cloudflare-quick", "ngrok"].includes(t.kind)) return `<span data-ac-gateway-public="all">public: its whole port</span>`;
-  if (t.kind !== "tailscale") return "";
-  if (!Array.isArray(t.public)) return "";
+  if (t.exposes === "port") return `<span data-ac-gateway-public="all">public: its whole port</span>`;
+  if (t.exposes !== "paths" || !Array.isArray(t.public)) return "";
   const more = t.public.filter((p) => p !== "/mcp");
   return more.length ? `<span class="warn" data-ac-gateway-public="more">public: ${h(t.public.join(", "))}</span>` : `<span data-ac-gateway-public="mcp">public: /mcp alone</span>`;
 }
