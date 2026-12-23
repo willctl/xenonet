@@ -421,7 +421,8 @@ impl<'a> Tree<'a> {
         for (i, r) in self.rows.iter().enumerate() {
             let before = r.parent.and_then(|p| self.place[p]).map_or("", |p| self.row(p).ts.as_str());
             let own = self.place[r.uuid].is_some_and(|p| self.at[p] == i && !self.moved[p]);
-            let old = r.is_result && r.parent.is_some() && before < newest && own;
+            let answers = r.is_result && r.parent.is_some();
+            let old = answers && before < newest && own;
             if old || (r.bookkeeping && r.parent.is_some_and(|p| aside[p])) {
                 aside[r.uuid] = true;
                 late[r.uuid] = r.parent.map_or(-1, |p| late[p]);
@@ -430,7 +431,7 @@ impl<'a> Tree<'a> {
             late[r.uuid] = i64::try_from(i).unwrap_or(i64::MAX);
             let speaks = match r.kind {
                 Kind::Assistant => r.by_model && r.reply != reply,
-                Kind::User => !(r.is_result && r.parent.is_some()) && !r.bookkeeping && (!r.meta || r.wakes),
+                Kind::User => !(answers || r.bookkeeping) && (!r.meta || r.wakes),
                 _ => false,
             };
             if speaks && !r.sidechain && !r.team && !r.ts.is_empty() && r.ts.as_str() > newest {
@@ -509,23 +510,22 @@ impl<'a> Tree<'a> {
     // line than a short one.
     fn beside(&self, out: Vec<usize>, mut on: Vec<bool>) -> Vec<usize> {
         let mut clears = 0u32;
-        let since: Vec<u32> = (0..self.len())
-            .map(|p| {
-                clears += u32::from(self.row(p).clears);
-                clears
-            })
-            .collect();
+        let mut since: Vec<u32> = Vec::with_capacity(self.len());
+        for p in 0..self.len() {
+            clears += u32::from(self.row(p).clears);
+            since.push(clears);
+        }
         let reply = |p: usize| self.row(p).reply.as_deref().map(|m| (since[p], m));
         // Each reply's parts, who made each call (none when two replies say
         // they did), and the results.
         let mut parts: HashMap<(u32, &str), Vec<usize>> = HashMap::new();
         let mut made: HashMap<(u32, &str), Option<usize>> = HashMap::new();
         let mut results = Vec::new();
-        for p in 0..self.len() {
+        for (p, &after) in since.iter().enumerate() {
             if let Some(m) = reply(p) {
                 parts.entry(m).or_default().push(p);
                 for call in &self.row(p).calls {
-                    let by = made.entry((since[p], call)).or_insert(Some(p));
+                    let by = made.entry((after, call)).or_insert(Some(p));
                     *by = by.filter(|b| reply(*b) == Some(m)).map(|_| p);
                 }
             } else if self.row(p).is_result && self.parent[p].is_some() {

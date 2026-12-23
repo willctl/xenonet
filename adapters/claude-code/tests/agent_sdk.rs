@@ -18,8 +18,8 @@ fn contract(name: &str) -> Value {
 }
 
 fn read(file: &Path) -> Value {
-    let text = std::fs::read_to_string(file).unwrap_or_else(|e| panic!("{}: {e}", file.display()));
-    xenonet_text::json::parse(&text).unwrap_or_else(|_| panic!("{} isn't JSON", file.display()))
+    let text = std::fs::read_to_string(file).expect("a file to read");
+    xenonet_text::json::parse(&text).expect("JSON")
 }
 
 fn list<'a>(v: &'a Value, key: &str) -> &'a [Value] {
@@ -27,7 +27,7 @@ fn list<'a>(v: &'a Value, key: &str) -> &'a [Value] {
 }
 
 fn text<'a>(v: &'a Value, key: &str) -> &'a str {
-    v[key].as_str().unwrap_or_else(|| panic!("no {key} in {v}"))
+    v[key].as_str().expect("a text")
 }
 
 fn line(l: &Value) -> String {
