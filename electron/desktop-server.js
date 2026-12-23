@@ -10,6 +10,7 @@ import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
+import { pipeline } from "node:stream";
 import { staticFile } from "./lib/static.js";
 
 export const PAGE_HEADER = "x-xenonet-desktop";
@@ -37,9 +38,18 @@ export async function desktopServer({ root, port, service, secret, dev = null })
       const { [PAGE_HEADER]: _, ...rest } = req.headers;
       const headers = { ...rest, host: target.host, ...(req.headers.origin ? { origin: target.origin } : {}) };
       const upstream = http.request(target, { method: req.method, headers }, (reply) => {
-        res.writeHead(reply.statusCode, reply.headers); reply.pipe(res);
+        res.writeHead(reply.statusCode, reply.headers);
+        // An answer cut off part way (the service died) is cut off here
+        // too: left open, the page's event stream would look alive for good.
+        pipeline(reply, res, () => {});
       });
-      upstream.on("error", () => { if (!res.headersSent) res.writeHead(503, { "content-type": "application/json" }); res.end(JSON.stringify({ error: "XenoNet Service is restarting." })); });
+      // The code tells the page this from the service's own 503s, which say
+      // a part of it is off (src/actor-requests.js).
+      upstream.on("error", () => {
+        if (res.headersSent) return res.destroy();
+        res.writeHead(503, { "content-type": "application/json" });
+        res.end(JSON.stringify({ error: "XenoNet Service is restarting.", code: "service-restarting" }));
+      });
       res.on("close", () => upstream.destroy());
       req.pipe(upstream);
       return;
