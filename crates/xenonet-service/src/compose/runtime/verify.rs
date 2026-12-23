@@ -34,7 +34,7 @@ impl Host for Lookups<'_> {
         self.sys.procs.chains
     }
     fn peer(&mut self) -> Option<f64> {
-        self.peer.and_then(|p| procs::peer_of(self.sys, p.conn, p.local.port(), p.remote.port()).as_f64())
+        self.peer.and_then(|p| procs::peer_of(self.sys, p).as_f64())
     }
     fn chain(&mut self, pid: f64, again: bool, exe: bool) -> Vec<Link> {
         // A table that couldn't be read is a process that can't be seen.
@@ -252,6 +252,33 @@ mod tests {
                 _ => Err(xenonet_engine::procs::Failure { message: format!("Command failed: {}", c.file), stdout: None }),
             }),
         )
+    }
+
+    // On the real system: this process, however it connects.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn on_linux_a_connections_process_is_found_whatever_address_it_comes_from() {
+        let sys = System::new();
+        let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let to = server.local_addr().unwrap();
+        for bind in [Some("127.0.0.1:0"), Some("127.0.0.2:0"), None] {
+            let client = match bind {
+                Some(address) => {
+                    let s = tokio::net::TcpSocket::new_v4().unwrap();
+                    s.bind(address.parse().unwrap()).unwrap();
+                    s.connect(to).await.unwrap()
+                }
+                // An IPv6 socket, to the same IPv4 address, where the kernel
+                // has IPv6.
+                None => match tokio::net::TcpStream::connect(format!("[::ffff:127.0.0.1]:{}", to.port())).await {
+                    Err(e) if e.raw_os_error() == Some(97) => continue, // EAFNOSUPPORT
+                    s => s.unwrap(),
+                },
+            };
+            let (theirs, remote) = server.accept().await.unwrap();
+            assert_eq!(procs::peer_of(&sys, Peer::new(remote, theirs.local_addr().unwrap())), json!(std::process::id()), "{bind:?}");
+            drop(client);
+        }
     }
 
     fn from(port: u16) -> Peer {
