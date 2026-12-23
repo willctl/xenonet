@@ -663,13 +663,11 @@ impl router::Host for RouterHost<'_> {
     fn contact_pid(&mut self, agent: &str) -> Option<f64> {
         self.w.store.with(|s| s.contact(agent)).ok().flatten().and_then(|r| r.num("pid"))
     }
-    fn mark_seen(&mut self, agent: &str, ids: &[Value], now: f64) -> xenonet_engine::delivery::Result<()> {
-        let ids: Vec<f64> = ids.iter().map(|id| to_number(Some(id))).collect();
-        self.w.store.with(|s| s.mark_seen(agent, &ids, now)).map_err(store_error)
+    fn take(&mut self, agent: &str, id: &Value, now: f64) -> xenonet_engine::delivery::Result<bool> {
+        self.w.store.with(|s| s.mark_seen(agent, &[to_number(Some(id))], now)).map(|taken| !taken.is_empty()).map_err(store_error)
     }
-    fn mark_unseen(&mut self, agent: &str, ids: &[Value]) -> xenonet_engine::delivery::Result<()> {
-        let ids: Vec<f64> = ids.iter().map(|id| to_number(Some(id))).collect();
-        self.w.store.with(|s| s.mark_unseen(agent, &ids)).map_err(store_error)
+    fn put_back(&mut self, agent: &str, id: &Value) -> xenonet_engine::delivery::Result<()> {
+        crate::compose::runtime::engine::put_back(self.w, agent, std::slice::from_ref(id)).map_err(store_error)
     }
 
     fn consented(&mut self, session: &str, remote: bool) -> bool {

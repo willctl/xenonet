@@ -89,6 +89,10 @@ impl State for Fake {
 /// The area's parts on the made-up map, with its files in a folder of the
 /// test's own and actors off.
 fn world(name: &str) -> (Arc<Runtime>, std::path::PathBuf) {
+    world_of(name, Arc::new(Fake { at: now() }))
+}
+
+fn world_of(name: &str, map: Arc<dyn State>) -> (Arc<Runtime>, std::path::PathBuf) {
     let dir = std::env::temp_dir().join(format!("xenonet-runtime-engine-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("a temp folder");
@@ -110,7 +114,7 @@ fn world(name: &str) -> (Arc<Runtime>, std::path::PathBuf) {
         db: Some(Arc::new(xenonet_store::Db::open(std::path::Path::new(&state)).expect("the test machine's store"))),
     };
     let mut cores = Cores::pending(false, false);
-    cores.state = Arc::new(Fake { at: now() });
+    cores.state = map;
     let env = WireEnv::new("0.0.0");
     // The real adapters, as the binary installs them at start.
     xenonet_platforms::install();
@@ -169,34 +173,120 @@ async fn a_listening_stop_hook_hands_mail_over_and_stops_when_the_hook_goes() {
     let (w, dir) = world("listen");
     let e = engine(&w);
     // The hook goes away: the wait ends at once, with nothing taken.
-    let (gone_tx, gone_rx) = tokio::sync::watch::channel(false);
     let listening = {
         let e = engine(&w);
-        tokio::spawn(async move { e.listen(C, Duration::from_secs(30), gone_rx).await })
+        tokio::spawn(async move { e.listen(C, Duration::from_secs(30)).await })
     };
     tokio::time::sleep(Duration::from_millis(150)).await;
     assert_eq!(e.listening().unwrap().iter().map(|(a, _)| a.as_str()).collect::<Vec<_>>(), vec![C]);
     let started = Instant::now();
-    drop(gone_tx);
-    assert_eq!(listening.await.unwrap().unwrap(), None);
-    assert!(started.elapsed() < Duration::from_secs(2));
-    assert_eq!(e.listening().unwrap(), [] as [(String, Value); 0]);
+    listening.abort();
+    while !e.listening().unwrap().is_empty() {
+        assert!(started.elapsed() < Duration::from_secs(2), "the wait ends with its request");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
     // A message while it listens: handed over as a block, the session's
     // turn going on.
-    let (_keep, gone_rx) = tokio::sync::watch::channel(false);
     let listening = {
         let e = engine(&w);
-        tokio::spawn(async move { e.listen(C, Duration::from_secs(10), gone_rx).await })
+        tokio::spawn(async move { e.listen(C, Duration::from_secs(10)).await })
     };
     tokio::time::sleep(Duration::from_millis(150)).await;
     e.send(A, json!({ "to": C, "text": "the fixture moved" }), None).await.unwrap();
     let out = listening.await.unwrap().unwrap().expect("the message");
     assert_eq!(out["decision"], "block");
     assert!(out["reason"].as_str().unwrap().contains("the fixture moved"));
-    assert_eq!(out["ids"].as_array().unwrap().len(), 1);
-    // A hook that went before the answer leaves the message unread.
-    e.mark_unseen(C, &out["ids"]).unwrap();
-    assert_eq!(e.inbox(C, Duration::ZERO).await.unwrap().as_array().unwrap().len(), 1);
+    assert_eq!(e.inbox(C, Duration::ZERO).await.unwrap(), json!([]), "read");
+    let _ = std::fs::remove_dir_all(dir); // Windows keeps a folder whose files are still open.
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn hooks_that_come_together_hand_a_message_over_once() {
+    let (w, dir) = world("together");
+    let e = Arc::new(engine(&w));
+    let heard = |out: R<Option<Value>>, text: &str| usize::from(out.unwrap().is_some_and(|v| v.to_string().contains(text)));
+    // Tools run in parallel, whose hooks end at the same moment.
+    for round in 0..15 {
+        let text = format!("round {round} moved");
+        e.send(A, json!({ "to": C, "text": text }), None).await.unwrap();
+        let hooks: Vec<_> = (0..4)
+            .map(|_| {
+                let e = e.clone();
+                tokio::spawn(async move { e.hook("claude", Some("PostToolUse"), &json!({ "session_id": "cccccccc-0003", "tool_name": "Read" })).await })
+            })
+            .collect();
+        let mut times = 0;
+        for h in hooks {
+            times += heard(h.await.unwrap(), &text);
+        }
+        assert_eq!(times, 1, "{text}");
+    }
+    // A turn's end fires both Stop hooks: the main one and the one that
+    // listens.
+    e.send(A, json!({ "to": C, "text": "the last one" }), None).await.unwrap();
+    let stop = json!({ "session_id": "cccccccc-0003", "hook_event_name": "Stop" });
+    let (main, listening) = tokio::join!(e.hook("claude", Some("Stop"), &stop), e.listen(C, Duration::from_secs(2)));
+    assert_eq!(heard(main, "the last one") + heard(listening, "the last one"), 1);
+    let _ = std::fs::remove_dir_all(dir); // Windows keeps a folder whose files are still open.
+}
+
+/// When the router heard that its newest message was seen, null until then.
+fn acked(w: &Arc<Runtime>) -> Value {
+    use xenonet_api::cores::Router;
+    let recent = xenonet_service::compose::runtime::delivery::RouterDriver(w.clone()).list(1).expect("the router's records");
+    recent[0]["ackedAt"].clone()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reader_that_went_before_its_answer_takes_no_mail() {
+    let (w, dir) = world("went");
+    let e = Arc::new(engine(&w));
+    // An inbox that waits, stopped, then a message: the wait takes nothing.
+    let waiting = {
+        let e = e.clone();
+        tokio::spawn(async move { e.inbox(C, Duration::from_secs(60)).await })
+    };
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    waiting.abort();
+    assert!(waiting.await.unwrap_err().is_cancelled());
+    e.send(A, json!({ "to": C, "text": "the fixture moved" }), None).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(w.store.with(|s| s.unseen(C)).unwrap().len(), 1, "still unread");
+    // A hook that timed out while its answer was made: the message it took
+    // goes back, and wakes whoever waits for it now.
+    let prompt = json!({ "session_id": "cccccccc-0003", "hook_event_name": "UserPromptSubmit" });
+    // The store is held meanwhile, so the hook is at work when it's dropped.
+    w.store.with(xenonet_store::engine::EngineStore::begin).expect("the store held");
+    tokio::select! {
+        biased;
+        out = e.hook("claude", Some("UserPromptSubmit"), &prompt) => panic!("answered without the store: {out:?}"),
+        () = std::future::ready(()) => {}
+    }
+    w.store.with(xenonet_store::engine::EngineStore::commit).expect("the store let go");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(acked(&w), Value::Null, "its sender isn't told it was seen");
+    let got = e.inbox(C, Duration::from_secs(5)).await.unwrap();
+    assert_eq!(got[0]["text"], "the fixture moved");
+    assert!(acked(&w).is_number(), "seen, once it was handed over");
+    let _ = std::fs::remove_dir_all(dir); // Windows keeps a folder whose files are still open.
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_that_comes_as_a_wait_begins_ends_it() {
+    use xenonet_engine::host::Waits;
+    let (w, dir) = world("begins");
+    let side = xenonet_service::compose::runtime::engine::Side::new(&w, None);
+    let started = Instant::now();
+    // Between the look for mail and the wait, where its wake-up was lost.
+    let comes = || {
+        w.mail.wake(C);
+        false
+    };
+    Waits::wait(&side, C, 10e3, &comes);
+    Waits::listen_wait(&side, C, 10e3, &comes);
+    // One that came before the wait was in place.
+    Waits::wait(&side, C, 10e3, &|| true);
+    assert!(started.elapsed() < Duration::from_secs(5));
     let _ = std::fs::remove_dir_all(dir); // Windows keeps a folder whose files are still open.
 }
 
@@ -206,10 +296,9 @@ async fn delivery_records_a_message_handed_to_a_listening_hook_and_the_pause_swi
     let e = engine(&w);
     let router = xenonet_service::compose::runtime::delivery::RouterDriver(w.clone());
     let policy = xenonet_service::compose::runtime::delivery::PolicyDriver(w.clone());
-    let (_keep, gone_rx) = tokio::sync::watch::channel(false);
     let listening = {
         let e = engine(&w);
-        tokio::spawn(async move { e.listen(C, Duration::from_secs(10), gone_rx).await })
+        tokio::spawn(async move { e.listen(C, Duration::from_secs(10)).await })
     };
     tokio::time::sleep(Duration::from_millis(150)).await;
     let sent = e.send(A, json!({ "to": C, "text": "ping" }), None).await.unwrap();
@@ -296,4 +385,90 @@ async fn a_channel_poll_waits_for_its_session_and_ends_empty_at_its_time() {
     assert_eq!(channels.poll(A, Duration::from_millis(200)).await.unwrap(), json!([]));
     assert!(started.elapsed() >= Duration::from_millis(150));
     let _ = std::fs::remove_dir_all(dir); // Windows keeps a folder whose files are still open.
+}
+
+/// Many sessions at work, in 20 projects.
+struct Many {
+    at: f64,
+    nodes: Vec<Value>,
+}
+
+impl Many {
+    fn new(n: usize) -> Many {
+        let at = now();
+        let mut nodes: Vec<Value> = (0..20).map(|p| json!({ "id": format!("project:p{p}"), "kind": "project", "name": format!("p{p}"), "path": format!("/w/p{p}") })).collect();
+        nodes.extend((0..n).map(|i| json!({ "id": Many::id(i), "kind": "session", "title": format!("Session {i}"), "cwd": format!("/w/p{}", i % 20), "updatedAt": at })));
+        Many { at, nodes }
+    }
+
+    fn id(i: usize) -> String {
+        format!("claude:{i:08x}-0001")
+    }
+}
+
+impl State for Many {
+    fn graph(&self) -> R<Option<Value>> {
+        Ok(Some(json!({})))
+    }
+    fn graph_version(&self) -> u64 {
+        1
+    }
+    fn nodes(&self) -> R<Vec<Value>> {
+        Ok(self.nodes.clone())
+    }
+    fn node(&self, id: &str) -> R<Option<Value>> {
+        Ok(self.nodes.iter().find(|n| n["id"] == id).cloned())
+    }
+    fn home_of(&self, id: &str) -> R<Value> {
+        Ok(self.nodes.iter().find(|n| n["id"] == id).and_then(|n| n["cwd"].as_str()).map_or(Value::Null, |cwd| json!(cwd.replace("/w/", "project:"))))
+    }
+    fn live_ids(&self) -> R<Vec<(String, Value)>> {
+        Ok(self.nodes[20..].iter().map(|n| (n["id"].as_str().unwrap_or_default().to_string(), json!(self.at))).collect())
+    }
+    fn live_info(&self, id: &str, _now: f64) -> R<Option<Value>> {
+        Ok(self.nodes.iter().any(|n| n["id"] == id).then(|| json!({ "lastEventAt": self.at, "endedAt": null, "status": "tool", "needsYou": null, "edits": [] })))
+    }
+    fn observed_live(&self, _id: &str) -> R<bool> {
+        Ok(false)
+    }
+    fn identities(&self) -> R<Vec<Value>> {
+        Ok(Vec::new())
+    }
+}
+
+/// What the hooks of a crowded machine cost, with 200 sessions at work,
+/// 1,000 claims and a week's 100,000 messages:
+/// `cargo test -p xenonet-service --test runtime_engine crowded -- --ignored --nocapture`.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "a measurement: prints its times"]
+async fn measure_a_crowded_machines_hooks() {
+    let (w, dir) = world_of("crowded", Arc::new(Many::new(200)));
+    let e = engine(&w);
+    let t = now();
+    w.store
+        .transaction(|| -> xenonet_store::sql::Result<()> {
+            for i in 0..100_000 {
+                let scope = (i % 2 == 0).then(|| format!("project:p{}", i % 20));
+                let m = json!({ "sender": Many::id(1), "target": "repo:x", "scope": scope, "body": "hi", "recipients": [Many::id(i % 200)] });
+                w.store.with(|s| s.send(&m, t - f64::from(i as u32) * 6048.0))?;
+            }
+            for i in 0..1000 {
+                let c = json!({ "project": "prj_x", "path": format!("src/{i}.rs"), "agent": Many::id(i % 200), "author": "xns1_me", "pattern": format!("/w/p1/src/{i}.rs"), "created_at": t, "expires_at": t + 3600e3 });
+                w.store.with(|s| s.claim(&c))?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    for (event, tool) in [("PostToolUse", json!({ "file_path": "/w/p2/src/a.rs" })), ("PreToolUse", json!({ "file_path": "/w/p2/src/a.rs" }))] {
+        let ask = json!({ "session_id": "00000002-0001", "cwd": "/w/p2", "tool_name": "Edit", "tool_input": tool });
+        // The first takes the session's mail and fills the caches.
+        e.hook("claude", Some(event), &ask).await.unwrap();
+        let runs = 20;
+        let from = Instant::now();
+        for _ in 0..runs {
+            e.hook("claude", Some(event), &ask).await.unwrap();
+        }
+        println!("{event}: {:?}", from.elapsed() / runs);
+    }
+    let _ = std::fs::remove_dir_all(dir);
 }

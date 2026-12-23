@@ -19,6 +19,18 @@ const FIXTURE: &str = include_str!("fixtures/gateway.json");
 /// agents.
 struct Stand {
     message: bool,
+    /// An inbox that waits: what it's told when it starts and when its
+    /// caller goes.
+    waiting: Option<tokio::sync::mpsc::UnboundedSender<&'static str>>,
+}
+
+/// An inbox call's end, answered or not.
+struct Ended(tokio::sync::mpsc::UnboundedSender<&'static str>);
+
+impl Drop for Ended {
+    fn drop(&mut self) {
+        let _ = self.0.send("ended");
+    }
 }
 
 #[async_trait]
@@ -38,6 +50,11 @@ impl cores::Engine for Stand {
         Ok(out)
     }
     async fn inbox(&self, _me: &str, wait: Duration) -> R<Value> {
+        if let Some(tx) = &self.waiting {
+            let _ended = Ended(tx.clone());
+            tx.send("waiting").unwrap();
+            tokio::time::sleep(Duration::from_secs(60)).await;
+        }
         Ok(json!({ "messages": [], "waitMs": wait.as_millis() as u64 }))
     }
 }
@@ -74,7 +91,11 @@ impl cores::Runs for Stand {
 }
 
 fn cores(message: bool) -> GatewayCores {
-    let s = Arc::new(Stand { message });
+    stand(Stand { message, waiting: None })
+}
+
+fn stand(s: Stand) -> GatewayCores {
+    let s = Arc::new(s);
     GatewayCores { engine: s.clone(), registration: s.clone(), actors: s.clone(), reports: s.clone(), runs: Some(s) }
 }
 
@@ -234,4 +255,26 @@ async fn turning_the_gateway_off_closes_the_connections_it_kept_alive() {
     let read = tokio::time::timeout(Duration::from_secs(10), c.read_to_end(&mut after)).await;
     assert!(read.is_ok(), "the connection is closed, not left open");
     assert!(!String::from_utf8_lossy(&after).contains("HTTP/1.1 "), "not answered once off");
+}
+
+#[tokio::test]
+async fn a_client_that_goes_ends_its_inbox_wait() {
+    use tokio::io::AsyncWriteExt;
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let (tx, mut heard) = tokio::sync::mpsc::unbounded_channel();
+    let g = ActorGateway::new(stand(Stand { message: true, waiting: Some(tx) }), GatewayHooks::default(), port, None, "test");
+    g.start().await.unwrap();
+    let mut c = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    let body = json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": { "name": "inbox", "arguments": { "wait_seconds": 25 } } }).to_string();
+    let ask = format!(
+        "POST /mcp HTTP/1.1\r\nhost: 127.0.0.1:{port}\r\ncontent-type: application/json\r\naccept: application/json, text/event-stream\r\nauthorization: Bearer xenonet_gateway_{}\r\ncontent-length: {}\r\n\r\n{body}",
+        "a".repeat(64),
+        body.len()
+    );
+    c.write_all(ask.as_bytes()).await.unwrap();
+    let mut next = async || tokio::time::timeout(Duration::from_secs(10), heard.recv()).await.unwrap();
+    assert_eq!(next().await, Some("waiting"));
+    drop(c);
+    assert_eq!(next().await, Some("ended"), "the engine sees its caller go, and takes no message for it");
+    g.stop();
 }

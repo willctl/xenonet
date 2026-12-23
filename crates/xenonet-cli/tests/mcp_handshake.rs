@@ -269,6 +269,28 @@ fn a_2026_client_that_names_the_extension_gets_the_channel_on_a_listen_stream() 
     assert_eq!(end["result"]["_meta"]["io.modelcontextprotocol/subscriptionId"], json!(5));
 }
 
+// Esc during an inbox that waits: its call to XenoNet is dropped, so
+// XenoNet sees it go and leaves the next message unread.
+#[test]
+fn a_cancelled_inbox_drops_its_call() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut s = Server::start(listener.local_addr().unwrap().port(), false);
+    init(&mut s);
+    s.send(json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": { "name": "inbox", "arguments": { "wait_seconds": 120 } } }));
+    let mut asked = listener.accept().unwrap().0;
+    asked.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    let (mut got, mut buf) = (String::new(), [0u8; 4096]);
+    while !got.contains("waitSeconds") {
+        let n = asked.read(&mut buf).unwrap();
+        got.push_str(&String::from_utf8_lossy(&buf[..n]));
+    }
+    assert!(got.starts_with("POST /api/engine/inbox "), "{got}");
+    s.send(json!({ "jsonrpc": "2.0", "method": "notifications/cancelled", "params": { "requestId": 2, "reason": "the user pressed Esc" } }));
+    // Read to its end: closed, not waiting out its two minutes.
+    asked.read_to_end(&mut Vec::new()).expect("the connection closes");
+    assert_eq!(s.ask(3, "ping", json!({}))["result"], json!({}), "the server goes on");
+}
+
 // A session that isn't a channel has nothing to listen for.
 #[test]
 fn another_session_has_no_stream() {

@@ -1020,24 +1020,32 @@ fn presence_in(w: &Runtime, from: &str, body: &Value) -> Result<()> {
     // An agt_ is its machine's alone: one the store has as another
     // machine's (this one's included) is left out.
     let machine = machine_of(w, from);
-    for a in body.get("agents").and_then(Value::as_array).into_iter().flatten() {
-        let Some(kept) = declared(a) else { continue };
-        let id = s(&kept, "id").unwrap_or_default();
-        let session = s(&kept, "actor").map(|slug| format!("actor:{slug}"));
-        let theirs = match (&machine, AgentId::parse(&id)) {
-            (Some(m), Ok(agt)) => w.store.with(|st| st.db().remote_agent(&agt, m, session.as_deref(), now_ms() as i64)).unwrap_or(false),
-            _ => false,
-        };
-        if !theirs {
-            continue;
-        }
-        agents.retain(|x| s(x, "id").as_deref() != Some(&id));
-        agents.push(kept);
+    let (mut said, mut named) = (Vec::new(), Vec::new());
+    for kept in body.get("agents").and_then(Value::as_array).into_iter().flatten().filter_map(declared) {
+        let Some(id) = s(&kept, "id").and_then(|id| AgentId::parse(&id).ok()) else { continue };
+        named.push((id, s(&kept, "actor").map(|slug| format!("actor:{slug}"))));
+        said.push(kept);
     }
-    agents.truncate(1000);
     let you = body.get("you").and_then(Value::as_bool).unwrap_or(false);
     let roster = s(body, "roster").unwrap_or_default();
-    store(w, |s| s.set_net_presence(from, counter, now_ms(), you, &roster, &Value::Array(agents).to_string()))
+    // Its agents and the presence that lists them are one write.
+    store(w, |st| {
+        st.transaction(|| {
+            let theirs = match &machine {
+                Some(m) => st.db().remote_agents(&named, m, now_ms() as i64).map_err(kept_error)?,
+                None => vec![false; named.len()],
+            };
+            for ((kept, (id, _)), theirs) in said.into_iter().zip(&named).zip(theirs) {
+                if !theirs {
+                    continue;
+                }
+                agents.retain(|x| s(x, "id").as_deref() != Some(id.as_str()));
+                agents.push(kept);
+            }
+            agents.truncate(1000);
+            st.set_net_presence(from, counter, now_ms(), you, &roster, &Value::Array(agents).to_string())
+        })
+    })
 }
 
 /// Another host's agent as the engine sees it; with `detail`, as the

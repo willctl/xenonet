@@ -28,6 +28,12 @@ gets it. `xenonet live` shows each delivery's state: `live`, `next-turn` or
 says which way each message is going: "right away, through its channel",
 or when the session next starts a turn.
 
+A session gets each message once, whichever of its hooks, its inbox and
+these ways comes first. It counts as seen, and its sender's machine is told
+so, only when the answer that carries it was still wanted: a message found
+by an inbox wait you stopped with Esc, or by a hook that had timed out,
+stays unread for the session's next turn.
+
 ### Claude Code
 
 ```
@@ -272,7 +278,8 @@ xenonet live revoke hermes
 
 - A scope is a selector, such as `project:atlas identity:adal`, kept beside the actor's grant on this machine. The actor's `peers`, its `send` to an id or words,
   and its broadcasts (`all`, `repo`, a selector) only reach what the grant
-  covers. So do the counts `whoami` gives it, and the sessions `who_has`
+  covers, whether a session is there when it's sent or joins the repo later.
+  So do the counts `whoami` gives it, and the sessions `who_has`
   and a claim's "also held by" name.
 - A scope expires (30 days by default). `revoke` takes effect at once.
 - A scope for one identity never shows another identity's sessions, so
@@ -310,7 +317,7 @@ machine's start setting (see [Starting sessions](network.md#starting-sessions)).
 | Wake budget | 12 wakes an hour per sender, 30 per session. A provider at 90% of its plan limit takes no wakes, from XenoNet's live readings of Claude Code's and Codex's limits; `xenonet live` shows them. The counts are kept in XenoNet's store, so restarting XenoNet doesn't reset them. |
 | Consent | waking an OpenCode session or one XenoNet holds open over ACP, typing into any session, or resuming one that ended needs your allowance for that session, which expires, unless the machine's wake setting is the network. When an actor sends, on this machine or another, the allowance has to cover actors (`xenonet live allow <session> --remote`). You need only the allowance itself, whether you write here or from another machine's console. |
 | Headless turns | at most 4 at once on a machine, one per session, 30 minutes each, each one logged; 20 started sessions an hour on a machine, 10 for any one machine that asks |
-| Secrets | key- and token-like strings are redacted when a message crosses identities, or goes to or from an actor |
+| Secrets | key- and token-like strings are redacted when a message crosses identities, or goes to or from an actor. A session that joins a repo later gets what was said there in the last half hour by the same rule. |
 | Framing | every delivered message names its sender and says it's another agent's message, not your user's instruction |
 | Audit | `xenonet live audit`: a log of grants, consents, pauses, refusals, deliveries and typing, with message hashes, never text. The store keeps its latest 10,000 lines. |
 
