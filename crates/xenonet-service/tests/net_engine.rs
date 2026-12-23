@@ -4906,3 +4906,88 @@ async fn a_marked_sessions_words_do_not_reach_an_actor_over_a2a_or_the_gateway()
     drop(t);
     let _ = std::fs::remove_dir_all(root);
 }
+
+fn copy_dir(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for e in std::fs::read_dir(from).unwrap().map(Result::unwrap) {
+        let (kind, into) = (e.file_type().unwrap(), to.join(e.file_name()));
+        if kind.is_dir() {
+            copy_dir(&e.path(), &into);
+        } else if kind.is_file() {
+            std::fs::copy(e.path(), into).unwrap();
+        }
+    }
+}
+
+/// The next entry of the feed `state` holds, written with `key` while no
+/// service runs on it.
+fn write_offline(state: &Path, key: &dyn xenonet_id::sign::Signer, network: &str, n: u32) {
+    use xenonet_net::feed::Writer;
+    use xenonet_net::persist::{Persist, WriterAt};
+    let kept = xenonet_service::compose::net::StorePersist(Arc::new(xenonet_store::Db::open(state).unwrap()));
+    let (author, at) = (key.public().id(), kept.feed_writer(network).unwrap().unwrap());
+    let mut w = Writer::resume(author.clone(), network, at.inc, at.kept, at.loose, at.link, at.head);
+    let e = w.write(key, xenonet_net::feed::Kind::Handoff, now_ms() as u64, offer(n)).unwrap();
+    let at = WriterAt { inc: w.inc(), kept: w.kept(), loose: w.loose(), link: w.link(), head: w.head() };
+    kept.put_feed_writer(network, &author, at, Some(&e)).unwrap();
+}
+
+/// laptop's store comes back from a backup, without what it wrote since,
+/// and it writes before it meets anyone: other entries at places desk
+/// holds, fewer than it lost, as many, or more. The others take its feed
+/// from a new incarnation, and nothing freezes.
+#[tokio::test(flavor = "multi_thread", worker_threads = 6)]
+async fn a_machine_restored_from_a_backup_that_wrote_before_it_met_anyone_is_taken_again() {
+    use xenonet_net::feed::Kind as EntryKind;
+    let root = std::env::temp_dir().join(format!("xenonet-net-restored-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let (a, mut b, c) = three(&root, [vec![], vec![], vec![]]).await;
+    let (net, key) = (b.svc.node().shared().network().unwrap().id, b.svc.node().shared().identity().machine_key().unwrap());
+    let write = |b: &Host, n: u32| b.svc.node().shared().write_entry(EntryKind::Handoff, offer(n)).unwrap();
+    let (state, backup) = (root.join("laptop/state"), root.join("backup"));
+    let mut n = 0;
+    let mut next = || {
+        n += 1;
+        n
+    };
+    for (lost, wrote) in [(2, 1), (1, 1), (1, 2)] {
+        let what = format!("{lost} lost, {wrote} written");
+        let shared = next();
+        let e = write(&b, shared);
+        hand(&b, &a, &e, None);
+        hand(&b, &c, &e, None);
+        until("both have what the backup has", 20, || async { has_handoff(&a, shared) && has_handoff(&c, shared) }).await;
+        drop(b);
+        let _ = std::fs::remove_dir_all(&backup);
+        copy_dir(&state, &backup);
+        b = Host::open("laptop", root.join("laptop"), Vec::new(), None).await;
+        let gone: Vec<u32> = (0..lost).map(|_| next()).collect();
+        for g in &gone {
+            hand(&b, &c, &write(&b, *g), None);
+        }
+        until("desk has what the backup lacks", 20, || async { gone.iter().all(|g| has_handoff(&c, *g)) }).await;
+        drop(b);
+        std::fs::remove_dir_all(&state).unwrap();
+        copy_dir(&backup, &state);
+        let since: Vec<u32> = (0..wrote).map(|_| next()).collect();
+        for s in &since {
+            write_offline(&state, key.as_ref(), &net, *s);
+        }
+        b = Host::open("laptop", root.join("laptop"), Vec::new(), None).await;
+        until(&format!("desk and studio have what it wrote since ({what})"), 30, || async { since.iter().all(|s| has_handoff(&a, *s) && has_handoff(&c, *s)) }).await;
+        for h in [&a, &c] {
+            assert_eq!(h.state().await["frozen"], json!([]), "{} ({what})", h.name);
+        }
+        // What only desk still held of the old feed ends with it.
+        until(&format!("what laptop lost ended at desk ({what})"), 20, || async { gone.iter().all(|g| handoff_state(&c, *g).as_deref() == Some("lapsed")) }).await;
+        // And its feed goes on.
+        let on = next();
+        let e = write(&b, on);
+        hand(&b, &c, &e, None);
+        until("the next one", 20, || async { has_handoff(&c, on) }).await;
+    }
+    drop((a, b, c));
+    let _ = std::fs::remove_dir_all(root);
+}

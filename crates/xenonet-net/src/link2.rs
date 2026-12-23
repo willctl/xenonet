@@ -192,7 +192,7 @@ impl NetHello {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Control {
     /// The sender's clock (ms), each network it shares with the peer, and
-    /// what its `Machine` adds (`Machine::hello_ext`; none on link/2).
+    /// what its `Machine` adds (`Machine::hello_ext`).
     Hello { at: u64, networks: Vec<NetHello>, ext: Option<Value> },
     /// Every kept entry of `author`'s feed in `network` from (`inc`,
     /// `from`) on.
@@ -418,7 +418,8 @@ pub trait Machine: Send + Sync {
     fn log(&self, _words: &str) {}
     /// What this machine's hello adds on `link` beyond its groups: another
     /// program's own part (Xenolith's signed Hello, bound to the connection
-    /// by `Link::exporter`). None on link/2.
+    /// by `Link::exporter`), or on link/2 the ids of the entries it holds
+    /// last of the peer's own feeds.
     fn hello_ext(&self, _link: &Link) -> Option<Value> {
         None
     }

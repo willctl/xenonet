@@ -237,7 +237,10 @@ there (how far it applied each author's kept entries), with its clock. The
 receiver reads only the networks the peer is in by *its* chains, so a
 hello never tells a machine of a network it doesn't share. An author that
 reads its own feed's head in a hello sends what comes after, so kept
-entries a peer hasn't acked go again on every connect.
+entries a peer hasn't acked go again on every connect. Its `ext` lists the
+id of the entry this machine applied last of the peer's own feed in each
+network, by which a peer restored from a backup learns that it was
+(Incarnations, below).
 
 **Dials.** A machine keeps a connection to every member of its networks,
 up to 50 machines. A dial waits 15 s; one that fails waits 250 ms,
@@ -315,9 +318,17 @@ header. Entries are 64 KiB at most.
   the 7-day retention and the 8-day per-act token), and one older than 7
   days by its signed time is refused.
 - **Incarnations.** A restored store, or XenoNet set up again with the same
-  machine key, writes from a new incarnation, `max(now, last + 1)`, whose
-  first entry links to the last kept entry its author still holds. A
-  receiver takes that as a restore, never a fork.
+  machine key, writes from a new incarnation, `max(now, last + 1)`, which
+  a receiver takes as a restore, never a fork. A machine learns its store
+  was restored from the next peer's hello (`Shared::restored_by`): the peer
+  holds a place in this machine's feed that it never wrote, or another
+  entry than the one it wrote there since, which the hello's `ext` tells by
+  the entry's id. What it wrote before that hello may clash with what any
+  peer holds, so the new incarnation's first entry names none
+  (`Link::ORIGIN`). It writes everything it still holds again there, with
+  the times it was signed at, and compacts at once: that ends what the
+  peers hold of the old incarnation and isn't open here, and is the answer
+  to a member that has none of either.
 - **Delivery.** A loose entry goes to its recipient, a kept one to every
   member, each sealed for it. To a member that's connected it goes at
   once. To one that's away it goes to the network's mailboxes that are
@@ -1139,12 +1150,14 @@ in several.
   its own iroh endpoint on loopback, joined by invites: `net.rs` (the
   routes), `net_engine.rs` (the real engine: presence, messages and
   receipts, gaps, a fork, broadcasts, claims, handoffs, the person's acts,
-  A2A, removal, a cancel that stops a run through a compaction, and a
-  compaction that ends a handoff its live set no longer holds), `net_map.rs` (cards from presence, window reads, load),
+  A2A, removal, a cancel that stops a run through a compaction, a
+  compaction that ends a handoff its live set no longer holds, and a
+  machine restored from a backup that wrote before it met anyone), `net_map.rs` (cards from presence, window reads, load),
   `net_svc.rs` (services), `net_many.rs` (nothing of N1 reaches an
   N2-only member, removal from one network leaves the other flowing, a
   mailbox named at the window and taken off by itself, a rekeyed
-  machine that stays a member while its old key is refused, and a machine
+  machine that stays a member while its old key is refused, a machine that
+  joins a member with 4,000 kept entries, and a machine
   a week behind that takes the live set from a compaction made on its own,
   never the claim it held behind a gap that the compaction dropped)
   and `xenolith.rs` (sync/2 over the forward).
