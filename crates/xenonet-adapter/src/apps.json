@@ -99,7 +99,7 @@
   "identity": "chatgpt",
   "limits": "codex",
   "team": "2DC432GLL2",
-  "checked": "0.171.0",
+  "checked": "0.180.0",
   "connect": {
    "format": "codex-hooks",
    "events": [

@@ -101,6 +101,13 @@ goes when the turn ends. A resumed Claude Code turn listens afterwards, as
 above, so it can take an answer. Sessions that ended and can be resumed
 stay among the ones you can message by name.
 
+The interactive Codex runs its threads in a background server of its own,
+which outlives the terminal. A Codex session counts as ended when that
+server lets it go, about a minute after you quit. Until then a message
+waits for its next turn, and `codex exec resume` would be refused. A
+session you start with `codex --no-daemon` stays in its own terminal and
+ends with it.
+
 XenoNet looks for the program in this order:
 
 - Claude Code: `claude` on your `PATH`, then where Claude Code's installer
@@ -252,6 +259,10 @@ The text goes in as one line, starting with `[XenoNet from …]`, with control
 characters and escape sequences removed. It's sent literally, then Enter.
 Every attempt goes in the audit log. On macOS, tmux needs no extra
 permissions.
+
+A Codex session takes this only when you started it with
+`codex --no-daemon`: otherwise its hooks come from Codex's background
+server, which has no pane.
 
 ## Choosing who gets a message: selectors
 

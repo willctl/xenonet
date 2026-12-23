@@ -1,0 +1,77 @@
+{
+  "commands": {
+    "codex": {
+      "--add-dir": true,
+      "--ask-for-approval": true,
+      "--cd": true,
+      "--model": true,
+      "--no-daemon": true,
+      "--sandbox": true
+    },
+    "codex exec": {
+      "--cd": true,
+      "--color": true,
+      "--config": true,
+      "--ephemeral": true,
+      "--ignore-rules": true,
+      "--ignore-user-config": true,
+      "--json": true,
+      "--sandbox": true,
+      "--skip-git-repo-check": true,
+      "--strict-config": true
+    },
+    "codex exec resume": {
+      "--config": true,
+      "--ignore-rules": true,
+      "--ignore-user-config": true,
+      "--sandbox": false,
+      "--skip-git-repo-check": true
+    },
+    "codex mcp add": {
+      "--env": true
+    },
+    "codex mcp get": {
+      "--json": true
+    },
+    "codex mcp remove": {},
+    "codex login status": {},
+    "codex app-server": {
+      "--listen": true
+    }
+  },
+  "features": {
+    "apps": "stable, true",
+    "browser_use": "stable, true",
+    "code_mode_host": "stable, true",
+    "computer_use": "stable, true",
+    "daemon_auto_start": "stable, true",
+    "hooks": "stable, true",
+    "image_generation": "stable, true",
+    "multi_agent": "deprecated, true",
+    "multi_agent_v2": "stable, false",
+    "plugins": "stable, true",
+    "shell_snapshot": "stable, true",
+    "skill_mcp_dependency_install": "stable, true"
+  },
+  "mcpGet": {
+    "fields": [
+      "disabled_reason",
+      "disabled_tools",
+      "enabled",
+      "enabled_tools",
+      "name",
+      "startup_timeout_sec",
+      "tool_timeout_sec",
+      "transport"
+    ],
+    "transport": [
+      "args",
+      "command",
+      "cwd",
+      "env",
+      "env_vars",
+      "type"
+    ]
+  },
+  "signedOut": "Not logged in"
+}

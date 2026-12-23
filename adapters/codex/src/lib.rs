@@ -32,15 +32,22 @@ fn script(args: &str) -> bool {
     args.contains("@openai/codex/")
 }
 
-// codex exec resume <id> -
+// `codex exec` refuses a folder that isn't in a git repository, even one
+// config.toml trusts, where the interactive Codex works: a turn there would
+// end before it began. The person picked the folder, or allowed the session
+// that ran in it, so XenoNet says so. It trusts nothing: a folder Codex
+// doesn't trust keeps its own .codex/config.toml, hooks and servers off.
+const ANY_FOLDER: &str = "--skip-git-repo-check";
+
+// codex exec resume --skip-git-repo-check <id> -
 fn resume(id: &str, _: Option<&str>) -> (String, Vec<String>) {
-    ("codex".into(), vec!["exec".into(), "resume".into(), id.to_string(), "-".into()])
+    ("codex".into(), ["exec", "resume", ANY_FOLDER, id, "-"].into_iter().map(str::to_string).collect())
 }
 
-// codex exec --json -C <folder> -: the prompt goes on standard input, and
-// Codex names the new thread in its first event.
+// codex exec --json --skip-git-repo-check -C <folder> -: the prompt goes on
+// standard input, and Codex names the new thread in its first event.
 fn start(s: &Start<'_>) -> (String, Vec<String>) {
-    ("codex".into(), ["exec", "--json", "-C", s.cwd, "-"].into_iter().map(str::to_string).collect())
+    ("codex".into(), ["exec", "--json", ANY_FOLDER, "-C", s.cwd, "-"].into_iter().map(str::to_string).collect())
 }
 
 // Sandboxed, a turn (a start or a resume) is
@@ -128,6 +135,10 @@ fn finish(log: &str) -> Option<Finish> {
         match v.get("type").and_then(Value::as_str).unwrap_or("") {
             "item.completed" if v["item"]["type"] == "agent_message" => last_message = delivery::clean(&v["item"]["text"]),
             "turn.completed" => out = Some(Finish { text: std::mem::take(&mut last_message), error: false, denied: Vec::new() }),
+            // A dropped connection Codex tries again ("Reconnecting... 2/5
+            // (…)") is written as an error too, and the turn goes on: only the
+            // last one, without that word, comes with the turn's end.
+            "error" if v["message"].as_str().is_some_and(|m| m.starts_with("Reconnecting...")) => {}
             "turn.failed" | "error" => {
                 let why = v.pointer("/error/message").or_else(|| v.get("message")).map(delivery::clean).unwrap_or_default();
                 out = Some(Finish { text: if why.is_empty() { std::mem::take(&mut last_message) } else { why }, error: true, denied: Vec::new() });
@@ -370,6 +381,41 @@ mod tests {
         // No override widens what it was given, and `-c` always has a value.
         assert!(!args.iter().any(|a| a.contains("danger") || a.contains("full-access")), "{args:?}");
         assert!(args.iter().enumerate().all(|(i, a)| a != "-c" || args.get(i + 1).is_some_and(|v| !v.starts_with('-'))));
+    }
+
+    #[test]
+    fn a_turn_runs_in_a_folder_outside_git() {
+        // Codex 0.180.0 without the flag: "Not inside a trusted directory
+        // and --skip-git-repo-check was not specified."
+        let id = "0190d3e0-0000-7000-8000-0000000d0001";
+        assert_eq!(resume(id, None).1, ["exec", "resume", "--skip-git-repo-check", id, "-"]);
+        let sandboxed = sandbox_turn(&files(&[]), resume(id, None).1);
+        assert_eq!(sandboxed[sandboxed.len() - 3..], ["--skip-git-repo-check", id, "-"]);
+    }
+
+    #[test]
+    fn a_turn_ends_at_its_end_and_not_when_codex_reconnects() {
+        // As Codex 0.180.0 wrote them.
+        let again = r#"{"type":"turn.started"}
+{"type":"error","message":"Reconnecting... 1/5 (unexpected status 503 Service Unavailable, url: http://127.0.0.1:1/v1/responses)"}
+"#;
+        assert_eq!(finish(again), None, "still at it");
+        // A warning is an item, and ends nothing.
+        let done = format!(
+            "{again}{}",
+            r#"{"type":"item.completed","item":{"id":"item_0","type":"error","message":"Falling back from WebSockets to HTTPS transport.","severity":"warning"}}
+{"type":"item.completed","item":{"id":"item_1","type":"agent_message","text":"Done.","phase":"final_answer"}}
+{"type":"turn.completed","usage":{"input_tokens":1}}
+"#
+        );
+        assert_eq!(finish(&done), Some(Finish { text: "Done.".into(), error: false, denied: Vec::new() }));
+        let failed = format!(
+            "{again}{}",
+            r#"{"type":"error","message":"unexpected status 503"}
+{"type":"turn.failed","error":{"message":"unexpected status 503"}}
+"#
+        );
+        assert_eq!(finish(&failed), Some(Finish { text: "unexpected status 503".into(), error: true, denied: Vec::new() }));
     }
 
     #[test]
