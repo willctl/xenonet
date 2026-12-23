@@ -1,0 +1,236 @@
+{
+  "App": {
+    "@activate": "on(event: 'activate', listener: (event: Event, hasVisibleWindows: boolean) => void): this",
+    "@before-quit": "on(event: 'before-quit', listener: (event: Event) => void): this",
+    "@second-instance": "on(event: 'second-instance', listener: (event: Event, argv: string[], workingDirectory: string, additionalData: unknown) => void): this",
+    "@window-all-closed": "on(event: 'window-all-closed', listener: () => void): this",
+    "commandLine": "readonly commandLine: CommandLine",
+    "dock": "readonly dock: (Dock) | (undefined)",
+    "exit": "exit(exitCode?: number): void",
+    "focus": "focus(options?: FocusOptions): void",
+    "getAppPath": "getAppPath(): string",
+    "getLoginItemSettings": "getLoginItemSettings(options?: LoginItemSettingsOptions): LoginItemSettings",
+    "getName": "getName(): string",
+    "getPath": "getPath(name: 'home' | 'appData' | 'assets' | 'userData' | 'sessionData' | 'temp' | 'exe' | 'module' | 'desktop' | 'documents' | 'downloads' | 'music' | 'pictures' | 'videos' | 'recent' | 'logs' | 'crashDumps'): string",
+    "getSystemLocale": "getSystemLocale(): string",
+    "getVersion": "getVersion(): string",
+    "isInApplicationsFolder": "isInApplicationsFolder(): boolean",
+    "isPackaged": "readonly isPackaged: boolean",
+    "moveToApplicationsFolder": "moveToApplicationsFolder(options?: MoveToApplicationsFolderOptions): boolean",
+    "name": "name: string",
+    "quit": "quit(): void",
+    "relaunch": "relaunch(options?: RelaunchOptions): void",
+    "requestSingleInstanceLock": "requestSingleInstanceLock(additionalData?: Record<any, any>): boolean",
+    "setAppUserModelId": "setAppUserModelId(id: string): void",
+    "setLoginItemSettings": "setLoginItemSettings(settings: Settings): void",
+    "setName": "setName(name: string): void",
+    "setPath": "setPath(name: string, path: string): void",
+    "setToastActivatorCLSID": "setToastActivatorCLSID(id: string): void",
+    "whenReady": "whenReady(): Promise<void>"
+  },
+  "BaseWindow": {
+    "@close": "on(event: 'close', listener: (event: Event) => void): this",
+    "@focus": "on(event: 'focus', listener: (event: Event) => void): this",
+    "@hide": "on(event: 'hide', listener: () => void): this",
+    "@leave-full-screen": "on(event: 'leave-full-screen', listener: () => void): this",
+    "@minimize": "on(event: 'minimize', listener: () => void): this",
+    "@restore": "on(event: 'restore', listener: () => void): this",
+    "@show": "on(event: 'show', listener: () => void): this",
+    "center": "center(): void",
+    "close": "close(): void",
+    "destroy": "destroy(): void",
+    "flashFrame": "flashFrame(flag: boolean): void",
+    "focus": "focus(): void",
+    "getBounds": "getBounds(): Rectangle",
+    "getContentBounds": "getContentBounds(): Rectangle",
+    "getContentSize": "getContentSize(): number[]",
+    "getMinimumSize": "getMinimumSize(): number[]",
+    "hide": "hide(): void",
+    "isDestroyed": "isDestroyed(): boolean",
+    "isFocused": "isFocused(): boolean",
+    "isFullScreen": "isFullScreen(): boolean",
+    "isMinimized": "isMinimized(): boolean",
+    "isVisible": "isVisible(): boolean",
+    "minimize": "minimize(): void",
+    "moveTop": "moveTop(): void",
+    "restore": "restore(): void",
+    "setBackgroundColor": "setBackgroundColor(backgroundColor: string): void",
+    "setContentSize": "setContentSize(width: number, height: number, animate?: boolean): void",
+    "setFullScreen": "setFullScreen(flag: boolean): void",
+    "setMinimumSize": "setMinimumSize(width: number, height: number): void",
+    "setSkipTaskbar": "setSkipTaskbar(skip: boolean): void",
+    "setTitleBarOverlay": "setTitleBarOverlay(options: TitleBarOverlayOptions): void",
+    "show": "show(): void",
+    "showInactive": "showInactive(): void"
+  },
+  "BaseWindowConstructorOptions": {
+    "backgroundColor": "backgroundColor?: string",
+    "height": "height?: number",
+    "icon": "icon?: (NativeImage) | (string)",
+    "minHeight": "minHeight?: number",
+    "minWidth": "minWidth?: number",
+    "show": "show?: boolean",
+    "skipTaskbar": "skipTaskbar?: boolean",
+    "title": "title?: string",
+    "titleBarOverlay": "titleBarOverlay?: (TitleBarOverlay) | (boolean)",
+    "titleBarStyle": "titleBarStyle?: ('default' | 'hidden' | 'hiddenInset' | 'customButtonsOnHover')",
+    "trafficLightPosition": "trafficLightPosition?: Point",
+    "width": "width?: number",
+    "x": "x?: number",
+    "y": "y?: number"
+  },
+  "BrowserWindow": {
+    "@ready-to-show": "on(event: 'ready-to-show', listener: () => void): this",
+    "loadURL": "loadURL(url: string, options?: LoadURLOptions): Promise<void>",
+    "webContents": "readonly webContents: WebContents"
+  },
+  "BrowserWindowConstructorOptions": {
+    "webPreferences": "webPreferences?: WebPreferences"
+  },
+  "CommandLine": {
+    "appendSwitch": "appendSwitch(the_switch: string, value?: string): void"
+  },
+  "ContextBridge": {
+    "exposeInMainWorld": "exposeInMainWorld(apiKey: string, api: any): void"
+  },
+  "Cookies": {
+    "remove": "remove(url: string, name: string): Promise<void>",
+    "set": "set(details: CookiesSetDetails): Promise<void>"
+  },
+  "Debugger": {
+    "attach": "attach(protocolVersion?: string): void",
+    "isAttached": "isAttached(): boolean",
+    "sendCommand": "sendCommand(method: string, commandParams?: any, sessionId?: string): Promise<any>"
+  },
+  "Dialog": {
+    "showErrorBox": "showErrorBox(title: string, content: string): void",
+    "showMessageBox": "showMessageBox(window: BaseWindow, options: MessageBoxOptions): Promise<Electron.MessageBoxReturnValue> | showMessageBox(options: MessageBoxOptions): Promise<Electron.MessageBoxReturnValue>",
+    "showOpenDialog": "showOpenDialog(window: BaseWindow, options: OpenDialogOptions): Promise<Electron.OpenDialogReturnValue> | showOpenDialog(options: OpenDialogOptions): Promise<Electron.OpenDialogReturnValue>",
+    "showSaveDialog": "showSaveDialog(window: BaseWindow, options: SaveDialogOptions): Promise<Electron.SaveDialogReturnValue> | showSaveDialog(options: SaveDialogOptions): Promise<Electron.SaveDialogReturnValue>"
+  },
+  "Dock": {
+    "bounce": "bounce(type?: 'critical' | 'informational'): number",
+    "hide": "hide(): void",
+    "setBadge": "setBadge(text: string): void",
+    "setIcon": "setIcon(image: (NativeImage) | (string)): void",
+    "show": "show(): Promise<void>"
+  },
+  "DownloadItem": {
+    "@done": "on(event: 'done', listener: (event: Event, state: ('completed' | 'cancelled' | 'interrupted')) => void): this",
+    "getFilename": "getFilename(): string",
+    "setSavePath": "setSavePath(path: string): void"
+  },
+  "IpcMain": {
+    "handle": "handle(channel: string, listener: (event: IpcMainInvokeEvent, ...args: any[]) => (Promise<any>) | (any)): void",
+    "on": "on(channel: string, listener: (event: IpcMainEvent, ...args: any[]) => void): this"
+  },
+  "IpcRenderer": {
+    "invoke": "invoke(channel: string, ...args: any[]): Promise<any>",
+    "on": "on(channel: string, listener: (event: IpcRendererEvent, ...args: any[]) => void): this",
+    "removeListener": "removeListener(channel: string, listener: (event: IpcRendererEvent, ...args: any[]) => void): this",
+    "send": "send(channel: string, ...args: any[]): void"
+  },
+  "LoginItemSettings": {
+    "openAtLogin": "openAtLogin: boolean",
+    "status": "status: ('not-registered' | 'enabled' | 'requires-approval' | 'not-found')",
+    "wasOpenedAtLogin": "wasOpenedAtLogin: boolean"
+  },
+  "Menu": {
+    "buildFromTemplate": "static buildFromTemplate(template: Array<(MenuItemConstructorOptions) | (MenuItem)>): Menu",
+    "setApplicationMenu": "static setApplicationMenu(menu: (Menu) | (null)): void"
+  },
+  "MenuItemConstructorOptions": {
+    "accelerator": "accelerator?: string",
+    "checked": "checked?: boolean",
+    "click": "click?: (menuItem: MenuItem, window: (BaseWindow) | (undefined), event: KeyboardEvent) => void",
+    "enabled": "enabled?: boolean",
+    "label": "label?: string",
+    "registerAccelerator": "registerAccelerator?: boolean",
+    "role": "role?: ('undo' | 'redo' | 'cut' | 'copy' | 'paste' | 'pasteAndMatchStyle' | 'delete' | 'selectAll' | 'reload' | 'forceReload' | 'toggleDevTools' | 'resetZoom' | 'zoomIn' | 'zoomOut' | 'toggleSpellChecker' | 'togglefullscreen' | 'window' | 'minimize' | 'close' | 'help' | 'about' | 'services' | 'hide' | 'hideOthers' | 'unhide' | 'quit' | 'showSubstitutions' | 'toggleSmartQuotes' | 'toggleSmartDashes' | 'toggleTextReplacement' | 'startSpeaking' | 'stopSpeaking' | 'zoom' | 'front' | 'appMenu' | 'fileMenu' | 'editMenu' | 'viewMenu' | 'shareMenu' | 'recentDocuments' | 'toggleTabBar' | 'selectNextTab' | 'selectPreviousTab' | 'showAllTabs' | 'mergeAllWindows' | 'clearRecentDocuments' | 'moveTabToNewWindow' | 'windowMenu')",
+    "submenu": "submenu?: (MenuItemConstructorOptions[]) | (Menu)",
+    "type": "type?: ('normal' | 'separator' | 'submenu' | 'checkbox' | 'radio' | 'header' | 'palette')"
+  },
+  "NativeImage": {
+    "addRepresentation": "addRepresentation(options: AddRepresentationOptions): void",
+    "createEmpty": "static createEmpty(): NativeImage",
+    "createFromBuffer": "static createFromBuffer(buffer: Buffer, options?: CreateFromBufferOptions): NativeImage",
+    "createFromDataURL": "static createFromDataURL(dataURL: string): NativeImage",
+    "getSize": "getSize(scaleFactor?: number): Size",
+    "isEmpty": "isEmpty(): boolean",
+    "resize": "resize(options: ResizeOptions): NativeImage",
+    "setTemplateImage": "setTemplateImage(option: boolean): void",
+    "toBitmap": "toBitmap(options?: ToBitmapOptions): Buffer",
+    "toJPEG": "toJPEG(quality: number): Buffer",
+    "toPNG": "toPNG(options?: ToPNGOptions): Buffer"
+  },
+  "Notification": {
+    "@click": "on(event: 'click', listener: (event: Event) => void): this",
+    "@close": "on(event: 'close', listener: (details: Event<NotificationCloseEventParams>) => void): this",
+    "@failed": "on(event: 'failed', listener: (event: Event, error: string) => void): this",
+    "close": "close(): void",
+    "show": "show(): void"
+  },
+  "PowerMonitor": {
+    "@lock-screen": "on(event: 'lock-screen', listener: () => void): this",
+    "@resume": "on(event: 'resume', listener: () => void): this",
+    "@suspend": "on(event: 'suspend', listener: () => void): this",
+    "@unlock-screen": "on(event: 'unlock-screen', listener: () => void): this",
+    "getSystemIdleState": "getSystemIdleState(idleThreshold: number): ('active' | 'idle' | 'locked' | 'unknown')"
+  },
+  "Screen": {
+    "getDisplayMatching": "getDisplayMatching(rect: Rectangle): Display",
+    "getPrimaryDisplay": "getPrimaryDisplay(): Display"
+  },
+  "Session": {
+    "@will-download": "on(event: 'will-download', listener: (event: Event, item: DownloadItem, webContents: WebContents, frame: (WebFrameMain) | (null)) => void): this",
+    "cookies": "readonly cookies: Cookies",
+    "setSpellCheckerLanguages": "setSpellCheckerLanguages(languages: string[]): void",
+    "webRequest": "readonly webRequest: WebRequest"
+  },
+  "Shell": {
+    "openExternal": "openExternal(url: string, options?: OpenExternalOptions): Promise<void>",
+    "openPath": "openPath(path: string): Promise<string>",
+    "readShortcutLink": "readShortcutLink(shortcutPath: string): ShortcutDetails",
+    "showItemInFolder": "showItemInFolder(fullPath: string): void",
+    "trashItem": "trashItem(path: string): Promise<void>",
+    "writeShortcutLink": "writeShortcutLink(shortcutPath: string, operation: 'create' | 'update' | 'replace', options: ShortcutDetails): boolean | writeShortcutLink(shortcutPath: string, options: ShortcutDetails): boolean"
+  },
+  "Tray": {
+    "@click": "on(event: 'click', listener: (event: KeyboardEvent, bounds: Rectangle, position: Point) => void): this",
+    "destroy": "destroy(): void",
+    "setContextMenu": "setContextMenu(menu: (Menu) | (null)): void",
+    "setImage": "setImage(image: (NativeImage) | (string)): void",
+    "setTitle": "setTitle(title: string, options?: TitleOptions): void",
+    "setToolTip": "setToolTip(toolTip: string): void"
+  },
+  "WebContents": {
+    "@did-fail-load": "on(event: 'did-fail-load', listener: (event: Event, errorCode: number, errorDescription: string, validatedURL: string, isMainFrame: boolean, frameProcessId: number, frameRoutingId: number) => void): this",
+    "@did-finish-load": "on(event: 'did-finish-load', listener: () => void): this",
+    "@render-process-gone": "on(event: 'render-process-gone', listener: (event: Event, details: RenderProcessGoneDetails) => void): this",
+    "@unresponsive": "on(event: 'unresponsive', listener: () => void): this",
+    "@will-navigate": "on(event: 'will-navigate', listener: (details: Event<WebContentsWillNavigateEventParams>, url: string, isInPlace: boolean, isMainFrame: boolean, frameProcessId: number, frameRoutingId: number) => void): this",
+    "beginFrameSubscription": "beginFrameSubscription(onlyDirty: boolean, callback: (image: NativeImage, dirtyRect: Rectangle) => void): void | beginFrameSubscription(callback: (image: NativeImage, dirtyRect: Rectangle) => void): void",
+    "capturePage": "capturePage(rect?: Rectangle, opts?: Opts): Promise<Electron.NativeImage>",
+    "debugger": "readonly debugger: Debugger",
+    "endFrameSubscription": "endFrameSubscription(): void",
+    "executeJavaScript": "executeJavaScript(code: string, userGesture?: boolean): Promise<any>",
+    "getURL": "getURL(): string",
+    "invalidate": "invalidate(): void",
+    "isLoading": "isLoading(): boolean",
+    "reloadIgnoringCache": "reloadIgnoringCache(): void",
+    "send": "send(channel: string, ...args: any[]): void",
+    "setAudioMuted": "setAudioMuted(muted: boolean): void",
+    "setBackgroundThrottling": "setBackgroundThrottling(allowed: boolean): void",
+    "setWindowOpenHandler": "setWindowOpenHandler(handler: (details: HandlerDetails) => WindowOpenHandlerResponse): void"
+  },
+  "WebPreferences": {
+    "backgroundThrottling": "backgroundThrottling?: boolean",
+    "contextIsolation": "contextIsolation?: boolean",
+    "preload": "preload?: string",
+    "sandbox": "sandbox?: boolean",
+    "spellcheck": "spellcheck?: boolean"
+  },
+  "WebRequest": {
+    "onBeforeSendHeaders": "onBeforeSendHeaders(filter: WebRequestFilter, listener: ((details: OnBeforeSendHeadersListenerDetails, callback: (beforeSendResponse: BeforeSendResponse) => void) => void) | (null)): void | onBeforeSendHeaders(listener: ((details: OnBeforeSendHeadersListenerDetails, callback: (beforeSendResponse: BeforeSendResponse) => void) => void) | (null)): void"
+  }
+}

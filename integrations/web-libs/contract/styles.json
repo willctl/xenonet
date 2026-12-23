@@ -1,0 +1,8 @@
+{
+  "@fontsource/chakra-petch/400.css": "Chakra Petch 400",
+  "@fontsource/chakra-petch/500.css": "Chakra Petch 500",
+  "@fontsource/chakra-petch/600.css": "Chakra Petch 600",
+  "@fontsource/jetbrains-mono/400.css": "JetBrains Mono 400",
+  "@fontsource/jetbrains-mono/500.css": "JetBrains Mono 500",
+  "@xterm/xterm/css/xterm.css": "present"
+}
