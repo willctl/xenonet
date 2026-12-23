@@ -220,9 +220,11 @@ impl cores::State for Fake {
         let roots: Vec<Value> = std::iter::once(json!({ "root": null, "folder": "/h/.claude", "named": false }))
             .chain(named.iter().map(|r| json!({ "root": r, "folder": r, "named": true })))
             .collect();
-        Ok(json!({ "apps": [{ "app": "claude", "name": "Claude Code", "roots": roots, "candidates": [] }], "restart": false }))
+        Ok(json!({ "apps": [{ "app": "claude", "name": "Claude Code", "roots": roots, "candidates": [] }] }))
     }
     async fn set_app_roots(&self, _app: Value, roots: Value) -> R<Value> {
+        // Reading the folders takes a moment, in which the caller may go.
+        tokio::task::yield_now().await;
         *self.named_roots.lock().unwrap() = roots.as_array().into_iter().flatten().filter_map(|r| r.as_str().map(str::to_string)).collect();
         self.app_roots()
     }
@@ -937,6 +939,24 @@ async fn a_folder_taken_away_loses_xenonet_and_the_answer_says_so() {
     let r = go(&ctx, "PUT", "/api/workspace/app-roots", &[], put(json!([]))).await;
     assert_eq!(f.was("removeRoot").len(), 3);
     assert_eq!(r.body_json()["hooks"].as_array().map(Vec::len), Some(2));
+}
+
+#[tokio::test]
+async fn a_folder_taken_away_loses_xenonet_though_the_caller_hung_up() {
+    let (ctx, f) = service();
+    *f.named_roots.lock().unwrap() = vec!["/h/.claude-work".into()];
+    let mut asked = Box::pin(go(&ctx, "PUT", "/api/workspace/app-roots", &[], Some(json!({ "app": "claude", "roots": [] }))));
+    // Asked once, then dropped as hyper drops a request whose caller is gone.
+    std::future::poll_fn(|cx| {
+        assert!(std::future::Future::poll(asked.as_mut(), cx).is_pending());
+        std::task::Poll::Ready(())
+    })
+    .await;
+    drop(asked);
+    for _ in 0..100 {
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(f.was("removeRoot"), vec![json!(["claude", "/h/.claude-work"])]);
 }
 
 // ---------- reads of another machine ----------

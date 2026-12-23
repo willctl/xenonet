@@ -448,6 +448,13 @@ fn defs(installed: bool) -> Vec<Def> {
             idempotent(),
         ),
         def(
+            "app_folders",
+            "App folders",
+            "The folders each app (Claude Code, Codex) is read from: its own, those the person named beside it, each with whether XenoNet is still to be connected there (toConnect), and others that look like one, which nothing reads (candidates). `open` opens App folders, as the palette does, and gives where its buttons are (at). Adding and removing a folder are the person's: clicks in the window, or xenonet folders in their own terminal. Only the demo and test instances let this console make those clicks.",
+            object(vec![("action", enumeration(&["read", "open"]).optional().describe("read (the default) opens nothing.")), ("instance", inst())]),
+            write(),
+        ),
+        def(
             "simulate",
             "Simulate a session state, an actor acting, or another machine",
             "Puts sessions into states that are otherwise rare, so you can check how they look. The kinds are needs-you (a question waiting), collision (two sessions editing the same file, which needs a and b), stuck (a failing loop), wiki-write (a session writing to the shared context), turn-end, doctor (the doctor finding a problem), and clear, which undoes them all. Without session ids it picks the most recently active sessions. The actor-… kinds have an actor act instead, as an event it reports would. They are actor-spawn (it starts a session), actor-edit (it edits files in a project), actor-message (it messages a session), actor-online and actor-offline. The actor reacts, and a beam runs to what it touched. actor-request makes up a program asking to be an actor (named a, Heron by default), which waits for an Allow in the window. Its card shows in the attention strip, and actors lists it under requests. actor-needs-you has an actor (a, the first by default) wait on you with a made-up question. Its card shows in the attention strip, and its glow beats in the attention color until clear. actor-tunnel gives an actor (a) a made-up remote connection through a tunnel with an adapter connected, so the map draws its gate open between it and what it reads. actor-tunnel-down does the same with no adapter connected, so the gate is shut. actor-read sends a read through it, of node b or what it acts on, with light down the conduit and out to what it read. clear takes the tunnel away. Only the demo and test instances, whose data is made up, answer actor-request, actor-needs-you and the tunnel kinds, and actor-request's token stays out of this answer. The net-… kinds make up a network across machines, with other machines' agents, for the Network panel (network), the attention strip and the message box: net-none (this machine on its own), net-founder (this machine started it; two more machines, one offline; on laptop a session waits on you with a question and another seems stuck), net-member (this machine joined; the founder is another), net-away (this machine joined, and studio, the founder, has been away for 25 minutes, with what's for it held), net-invite (an invite is open), net-mismatch (a machine sees another list of the network's machines), net-remote-waiting (an agent on another machine waits on you), net-approval (a window host that isn't the founder signed another in as a window host, which waits for an approval here) and net-frozen (laptop signed two different entries at one place in its feed, so its feed is frozen here until you unfreeze it). For net-founder and net-remote-waiting, a is the machine you're at, this one by default: what waits sounds only there, here or on another machine; and b titles-only has the other machines share titles only, so no question's text, last message or stuck reason comes from them; for net-founder, b ask has a run on laptop wait in Needs you for your Allow or Deny on a permission prompt, and b ask-env one whose command may read the run's environment, with the warning its Allow card shows. Any net-… kind but net-none takes b networks, which puts this machine in a second network, work, too, with nothing shared into it yet, or b networks-shared, which does the same and puts laptop in work too, so a start on laptop has to choose its network, or b xenolith, which has Xenolith on this machine ask for a grant to sync over the network (network context). clear ends it. Everything stays in memory, apart from actor-request. Returns what was used and the page's state after the update arrives.",
@@ -892,6 +899,7 @@ impl Console {
                 }
                 one(self.driver(&s, "root", vec![]).await?)
             }
+            "app_folders" => one(self.driver(&s, "appFolders", vec![a.get("action").cloned().unwrap_or_else(|| json!("read"))]).await?),
             "simulate" => {
                 let mut result = self.call(&s, "simulate", Value::Object(tools::pick(a, &[("kind", "kind"), ("a", "a"), ("b", "b")]))).await?;
                 // A made-up registration's token is still a token: it stays here.
@@ -1127,6 +1135,7 @@ mod tests {
                 "network",
                 "machines",
                 "root",
+                "app_folders",
                 "simulate",
                 "actors",
                 "feed",
@@ -1142,6 +1151,6 @@ mod tests {
             ]
         );
         let installed: Vec<&str> = defs(true).iter().map(|d| d.name).collect();
-        assert!(!installed.contains(&"eval") && !installed.contains(&"simulate") && installed.len() == 36);
+        assert!(!installed.contains(&"eval") && !installed.contains(&"simulate") && installed.len() == 37);
     }
 }

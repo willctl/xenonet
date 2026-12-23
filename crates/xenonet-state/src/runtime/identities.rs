@@ -70,7 +70,7 @@ struct Inner {
 }
 
 pub struct IdentityWatch {
-    at: Files,
+    at: Mutex<Arc<Files>>,
     vendor: Arc<Vendor>,
     /// The environment git config runs in: away from your own home folder
     /// (the demo, tests), it reads that folder's config, not yours.
@@ -103,7 +103,7 @@ impl IdentityWatch {
         let git_env = ids::git_env(env, &at.home, &yours);
         let owners = TranscriptOwners::over(at.owners.as_ref().map_or(&[][..], |(_, d)| d.as_slice()));
         Arc::new(IdentityWatch {
-            at,
+            at: Mutex::new(Arc::new(at)),
             vendor,
             git_env,
             inner: Mutex::new(Inner { life: Lifecycle::new(clock.now()), files: Vec::new(), repos: Vec::new(), owners }),
@@ -113,12 +113,28 @@ impl IdentityWatch {
         })
     }
 
+    fn at(&self) -> Arc<Files> {
+        lock(&self.at).clone()
+    }
+
+    /// Reads these sign-ins and the transcripts in these folders from now
+    /// on, in place of those before; what it holds of the rest stays.
+    pub fn read_from(&self, signins: Vec<SigninFile>, owners: Option<(String, Vec<String>)>) {
+        let mut g = lock(&self.inner);
+        let before = self.at();
+        let still = |f: &str| signins.iter().any(|s| s.file == f);
+        // A file it couldn't read is no problem once it isn't read.
+        g.files.retain(|(f, _)| still(f) || !before.signins.iter().any(|s| s.file == *f));
+        g.owners = TranscriptOwners::over(owners.as_ref().map_or(&[][..], |(_, d)| d.as_slice()));
+        *lock(&self.at) = Arc::new(Files { signins, owners, ..(*before).clone() });
+    }
+
     /// "Detect identities again": nothing kept.
     pub fn forget(&self) {
         let mut g = lock(&self.inner);
         g.files.clear();
         g.repos.clear();
-        g.owners = TranscriptOwners::over(self.at.owners.as_ref().map_or(&[][..], |(_, d)| d.as_slice()));
+        g.owners = TranscriptOwners::over(self.at().owners.as_ref().map_or(&[][..], |(_, d)| d.as_slice()));
     }
 
     // What a file says, parsed again only when its mtime changes. A file
@@ -152,9 +168,13 @@ impl IdentityWatch {
     /// (`claudeFile`, `chatgptFile`), with ssh's aliases as [[alias,
     /// host]…].
     pub fn accounts(&self) -> Value {
+        self.accounts_of(&self.at())
+    }
+
+    fn accounts_of(&self, at: &Files) -> Value {
         let v = &self.vendor;
         let mut out = Map::new();
-        for f in &self.at.signins {
+        for f in &at.signins {
             let read = f.read;
             let account = self.file(&f.file, |t| {
                 let data = parse_json(t)?;
@@ -162,14 +182,14 @@ impl IdentityWatch {
             });
             out.insert(f.key(), account);
         }
-        let gh = self.file(&Path::new(&self.at.gh_config_dir).join("hosts.yml").to_string_lossy(), |t| {
+        let gh = self.file(&Path::new(&at.gh_config_dir).join("hosts.yml").to_string_lossy(), |t| {
             v.check("github/gh/hosts", ids::gh_hosts_shape(t), None, None);
             Ok(Value::Array(ids::parse_gh_hosts(t)))
         });
-        let ssh = self.file(&Path::new(&self.at.home).join(".ssh").join("config").to_string_lossy(), |t| Ok(json!(ids::parse_ssh_aliases(t))));
+        let ssh = self.file(&Path::new(&at.home).join(".ssh").join("config").to_string_lossy(), |t| Ok(json!(ids::parse_ssh_aliases(t))));
         out.insert("gh".into(), if gh.is_null() { json!([]) } else { gh });
         out.insert("ssh".into(), if ssh.is_null() { json!([]) } else { ssh });
-        for f in &self.at.signins {
+        for f in &at.signins {
             out.insert(format!("{}File", f.key()), json!(f.file));
         }
         Value::Object(out)
@@ -177,7 +197,7 @@ impl IdentityWatch {
 
     fn global_stamp(&self) -> String {
         let xdg = self.git_env.as_ref().and_then(|e| e.get("XDG_CONFIG_HOME")).and_then(Value::as_str).map(str::to_string).or_else(|| std::env::var("XDG_CONFIG_HOME").ok());
-        ids::global_stamp(&self.at.home, xdg.as_deref())
+        ids::global_stamp(&self.at().home, xdg.as_deref())
     }
 
     async fn git_config(&self, dir: &str) -> Option<Value> {
@@ -229,7 +249,7 @@ impl IdentityWatch {
             // tail, as the guard was, it would last the whole statement.
             let good = lock(&source.state).good();
             let before = good.then(|| source.value());
-            let home = self.at.home.clone();
+            let home = self.at().home.clone();
             let p2 = path.clone();
             let ssh2 = ssh.clone();
             let origin2 = origin.clone();
@@ -257,7 +277,7 @@ impl IdentityWatch {
         let repo = g.repos.iter().find_map(|(_, r)| r.source.last().filter(|l| !l.ok).map(|l| l.error.unwrap_or_default()));
         let state = g.life.state.as_str().to_string();
         let last = g.life.last_error.as_ref().map(|e| e.message.clone());
-        let (say, problem) = ids::report(file.as_ref().map(|(f, e)| (f.as_str(), e.as_str())), repo.as_deref(), &self.at.home, &state, last.as_deref());
+        let (say, problem) = ids::report(file.as_ref().map(|(f, e)| (f.as_str(), e.as_str())), repo.as_deref(), &self.at().home, &state, last.as_deref());
         let now = self.clock.now();
         match say {
             "ok" => g.life.ok(now),
@@ -271,6 +291,8 @@ impl IdentityWatch {
     /// the saved state changed.
     pub fn link(&self, graph: &mut Value, store: &Saved) -> Result<Vec<Value>, String> {
         let now = self.clock.now();
+        // One set of files for the whole of it.
+        let at = self.at();
         let saved = store.identities();
         let nodes = crate::runtime::util::items(graph.get("nodes")).to_vec();
         let mut owners: Vec<(Value, Value)> = Vec::new();
@@ -279,7 +301,7 @@ impl IdentityWatch {
             for n in &nodes {
                 let id = s(n, "id").unwrap_or_default();
                 let pinned = saved.get("pins").and_then(|p| p.get(id)).is_some_and(|p| xenonet_text::text::truthy(Some(p)));
-                let owned = self.at.owners.as_ref().is_some_and(|(app, _)| s(n, "app") == Some(app.as_str()));
+                let owned = at.owners.as_ref().is_some_and(|(app, _)| s(n, "app") == Some(app.as_str()));
                 if s(n, "kind") == Some("session") && owned && !xenonet_text::text::truthy(n.get("claudeAccount")) && !pinned {
                     owners.push((json!(id), g.owners.owner(id, now).unwrap_or(Value::Null)));
                 }
@@ -289,7 +311,7 @@ impl IdentityWatch {
             let g = lock(&self.inner);
             g.repos.iter().filter(|(_, r)| lock(&r.source.state).good()).map(|(k, r)| (json!(k), r.source.value())).collect()
         };
-        let accounts = self.accounts();
+        let accounts = self.accounts_of(&at);
         let ssh: Vec<(String, String)> =
             crate::runtime::util::items(accounts.get("ssh")).iter().filter_map(|p| Some((p.get(0)?.as_str()?.to_string(), p.get(1)?.as_str()?.to_string()))).collect();
         let node_input: Vec<Value> = nodes
@@ -317,17 +339,17 @@ impl IdentityWatch {
             .map(|l| (l.get("source").cloned().unwrap_or(Value::Null), l.get("target").cloned().unwrap_or(Value::Null), l.get("kind").cloned().unwrap_or(Value::Null)))
             .collect();
         let mut account_input = Map::new();
-        for f in &self.at.signins {
+        for f in &at.signins {
             account_input.insert(f.key(), accounts[f.key().as_str()].clone());
         }
         account_input.insert("gh".into(), accounts["gh"].clone());
-        for f in &self.at.signins {
+        for f in &at.signins {
             let k = format!("{}File", f.key());
             account_input.insert(k.clone(), accounts[k.as_str()].clone());
         }
         let account_input = Value::Object(account_input);
-        let rooted: Vec<ids::RootedSignin> = self.at.signins.iter().filter_map(|f| Some(ids::RootedSignin::new(f.kind, f.root.as_deref()?))).collect();
-        let home = Some(self.at.home.as_str()).filter(|h| !h.is_empty());
+        let rooted: Vec<ids::RootedSignin> = at.signins.iter().filter_map(|f| Some(ids::RootedSignin::new(f.kind, f.root.as_deref()?))).collect();
+        let home = Some(at.home.as_str()).filter(|h| !h.is_empty());
         let out = ids::link_identities(LinkInput {
             rooted: &rooted,
             nodes: &node_input,

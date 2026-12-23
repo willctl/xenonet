@@ -158,6 +158,58 @@ test("your rules and Codex's picks stay with their folder", { timeout: limit(120
   assert.ok(end.includes("docs") && !end.includes("labs/snippets:codex"), end.join(", "));
 }));
 
+test("App folders shows what each app is read from, and adds and removes a folder", { timeout: limit(120000) }, shoot("app-folders", async () => {
+  const home = path.dirname((await s.driver("root")).path);
+  const [found, typed, work] = [".claude-side", ".claude-typed", ".claude-work"].map((d) => path.join(home, d));
+  for (const d of [found, typed]) fs.mkdirSync(path.join(d, "projects"), { recursive: true });
+  const claude = (st) => st.apps.find((a) => a.app === "claude");
+  const named = (st) => claude(st).folders.filter((f) => f.named).map((f) => f.path);
+  // Presses a button the panel says it has, and waits for what `want` says.
+  const press = async (at, want) => {
+    assert.ok(at, "the button is there");
+    await s.input({ click: at });
+    return until(() => s.driver("appFolders"), (st) => !st.busy && want(st), 30000);
+  };
+
+  let st = await s.driver("appFolders");
+  assert.equal(st.open, false, "reading opens nothing");
+  await s.driver("command", "identities");
+  await until(() => s.eval('!!document.querySelector("[data-id-folders]")'), (v) => v);
+  await s.eval('document.querySelector("[data-id-folders]").click()');
+  st = await until(() => s.driver("appFolders"), (x) => x.open);
+  assert.equal(st.open, true, "the identities window opens it");
+
+  st = await s.driver("appFolders", "open");
+  assert.deepEqual(st.apps.map((a) => a.app), ["claude", "codex"]);
+  assert.deepEqual(claude(st).folders.map((f) => [f.path, f.named]), [[path.join(home, ".claude", "projects"), false], [work, true]]);
+  assert.ok(claude(st).candidates.includes(found), "one that looks like Claude Code's is offered");
+  assert.equal(st.at.remove[path.join(home, ".claude", "projects")], undefined, "its own is always read");
+
+  st = await press(st.at.found[found], (x) => named(x).includes(found));
+  assert.deepEqual(named(st), [work, found]);
+  assert.equal(claude(st).folders.at(-1).toConnect, true, "XenoNet isn't in its settings yet");
+  assert.ok(st.at.connect[found], "so it offers Connect");
+
+  // One typed, and one that isn't there, which says why.
+  await s.input({ click: st.at.field.claude });
+  await s.input({ text: "~/.claude-nowhere" });
+  st = await press(st.at.add.claude, (x) => /doesn't exist/.test(x.said));
+  assert.match(st.said, /doesn't exist/);
+  await s.eval('document.querySelector("[data-af-field]").value = ""');
+  await s.input({ click: st.at.field.claude });
+  await s.input({ text: "~/.claude-typed" });
+  await s.input({ keys: "Enter" });
+  st = await until(() => s.driver("appFolders"), (x) => !x.busy && named(x).includes(typed), 30000);
+  assert.deepEqual(named(st), [work, found, typed]);
+
+  st = await press(st.at.remove[typed], (x) => !named(x).includes(typed));
+  assert.match(st.said, /hooks and MCP server are out of ~\/\.claude-typed/);
+  st = await press(st.at.remove[found], (x) => !named(x).includes(found));
+  assert.deepEqual(named(st), [work]);
+  assert.deepEqual((await api("/api/workspace/app-roots")).apps[0].roots.map((r) => r.root), [null, work]);
+  await s.input({ keys: "Escape" });
+}));
+
 test("the script step and no page errors", { timeout: limit(60000) }, async () => {
   const { runStep } = await import("../harness/script.js");
   const said = [];

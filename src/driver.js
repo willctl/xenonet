@@ -24,6 +24,14 @@ export const VERSION = 1;
 const GUEST_TITLE = "a session a guest network reached";
 const frame = () => new Promise((resolve) => (requestAnimationFrame(() => resolve()), setTimeout(resolve, 100)));
 
+// Until the modal panel's opening transition is done: its controls are where
+// they'll stay then.
+const panelStill = async () => {
+  await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  const el = document.querySelector("#modal .m-panel");
+  await Promise.all((el?.getAnimations({ subtree: true }) ?? []).map((a) => a.finished.catch(() => {})));
+};
+
 // An on-or-off argument, which a script step passes as text.
 const yes = (v) => v !== false && !["false", "off", "no", "0"].includes(String(v).toLowerCase());
 
@@ -544,21 +552,14 @@ export function createDriver(app) {
     // yours, so the driver doesn't, as it doesn't press Allow.
     async background(action = "status") {
       const b = app.background;
-      // The panel opens with a transition: its controls are where they'll
-      // stay once it's done.
-      const still = async () => {
-        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-        const el = document.querySelector("#modal .m-panel");
-        await Promise.all((el?.getAnimations({ subtree: true }) ?? []).map((a) => a.finished.catch(() => {})));
-      };
       if (action === "status") {
         await b.open();
-        await still();
+        await panelStill();
         return b.state;
       }
       if (action === "offer") {
         const shown = await b.offer();
-        if (shown) await still();
+        if (shown) await panelStill();
         return { shown, ...b.state };
       }
       if (action === "dismiss") {
@@ -792,6 +793,21 @@ export function createDriver(app) {
         for (const end = performance.now() + 15000; !shows(); await frame()) if (performance.now() > end) throw new Error(`the map didn't show ${root.path} within 15 s`);
       }, opts);
       return { ...st, root };
+    },
+    // The folders each app is read from (app-folders.js): its own, the ones
+    // you named and others that look like one. "read" says them without
+    // opening anything; "open" opens App folders, and the answer then has
+    // where its buttons are (`at`). Adding and removing a folder are yours,
+    // as `xenonet folders add` is refused from a session, so there's no
+    // action for either: the demo and test instances' control channel
+    // clicks them.
+    async appFolders(action = "read") {
+      if (!["read", "open"].includes(action)) throw new Error(`appFolders takes read or open, not ${action}`);
+      if (action === "open") {
+        await app.appFolders.open();
+        await panelStill();
+      }
+      return app.appFolders.state();
     },
 
     // How often the map draws (render-budget.js), as state() says, with
