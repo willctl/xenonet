@@ -368,8 +368,8 @@ impl<'a> Tree<'a> {
         if after.is_empty() {
             return;
         }
-        for p in 0..self.len() {
-            if let Some(list) = self.parent[p].and_then(|a| after.get_mut(&a)) {
+        for (p, parent) in self.parent.iter().enumerate() {
+            if let Some(list) = parent.and_then(|a| after.get_mut(&a)) {
                 list.push(p);
             }
         }
