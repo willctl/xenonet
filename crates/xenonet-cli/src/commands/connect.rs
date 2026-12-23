@@ -68,9 +68,9 @@ fn and_list(names: &[String]) -> String {
 
 /// The apps to connect: the ones named, or every one that's here, as the
 /// preview says.
-fn chosen<'a>(words: &'a [String], preview: &Value) -> Vec<&'a str> {
-    if !words.is_empty() {
-        return words.iter().map(|n| if n == "claude-code" { "claude" } else { n.as_str() }).collect();
+fn chosen<'a>(named: &[&'a str], preview: &Value) -> Vec<&'a str> {
+    if !named.is_empty() {
+        return named.to_vec();
     }
     connected().into_iter().filter(|id| list(preview, "apps").iter().find(|a| str(a, "app") == Some(id)).is_none_or(|a| a.get("installed") != Some(&Value::Bool(false)))).collect()
 }
@@ -123,7 +123,7 @@ pub fn local_options(port: f64) -> Value {
 // computer's settings: they're written here, as disconnect writes them
 // with no XenoNet running, with this computer's launcher and that
 // XenoNet's port.
-fn here(words: &[String], flags: &Flags) -> Done {
+fn here(named: &[&str], flags: &Flags) -> Done {
     if !flags.on("port") {
         return Err(Fail::new("--here needs --port: the port the other XenoNet answers on here", 2));
     }
@@ -134,7 +134,7 @@ fn here(words: &[String], flags: &Flags) -> Done {
         json(&preview);
         return Ok(0);
     }
-    let apps = &chosen(words, &preview);
+    let apps = &chosen(named, &preview);
     if apps.is_empty() {
         return Ok(none_here());
     }
@@ -163,6 +163,24 @@ pub fn connected() -> Vec<&'static str> {
     xenonet_adapter::apps::with("connect").map(|a| a.id.as_str()).collect()
 }
 
+/// The plugin's state in Hermes Agent, as --json has it.
+pub fn hermes_state(st: &xenonet_hermes::plugin::State, home: &str) -> Value {
+    json!({ "dir": xenonet_os::paths::tilde(&st.dir.display().to_string(), home), "installed": st.installed, "current": st.current, "enabled": st.enabled, "token": st.token })
+}
+
+/// The apps the words name, by their ids, or why `command` can't take them:
+/// one misspelt never stands for every app.
+pub fn asked<'a>(command: &str, words: &'a [String]) -> Result<Vec<&'a str>, Fail> {
+    let all = connected();
+    let named: Vec<&str> = words.iter().map(|n| if n == "claude-code" { "claude" } else { n.as_str() }).collect();
+    let bad: Vec<&str> = named.iter().copied().filter(|a| !all.contains(a)).collect();
+    if bad.is_empty() {
+        return Ok(named);
+    }
+    let all: Vec<String> = all.iter().map(|a| (*a).to_string()).collect();
+    Err(Fail::new(format!("{command} works with {}, not {}", and_list(&all), bad.join(", ")), 2))
+}
+
 /// XenoNet's plugin for Hermes Agent: copied into Hermes's plugins folder,
 /// and off until the owner turns it on and gives it a token
 /// (xenonet_hermes::plugin).
@@ -173,7 +191,7 @@ fn hermes(flags: &Flags) -> Done {
     let before = hp::inspect(&home, hh.as_deref(), crate::out::now());
     let shown = |p: &std::path::Path| xenonet_os::paths::tilde(&p.display().to_string(), &home);
     if flags.on("json") {
-        json(&json!({ "dir": shown(&before.dir), "installed": before.installed, "current": before.current, "enabled": before.enabled, "token": before.token }));
+        json(&hermes_state(&before, &home));
         return Ok(0);
     }
     print(c::bold("Hermes Agent"));
@@ -217,15 +235,9 @@ pub fn run(words: &[String], flags: &Flags) -> Done {
         }
         return run(&rest, flags);
     }
-    let all = connected();
-    let named: Vec<&str> = words.iter().map(|n| if n == "claude-code" { "claude" } else { n.as_str() }).collect();
-    let bad: Vec<&str> = named.iter().copied().filter(|a| !all.contains(a)).collect();
-    if !bad.is_empty() {
-        let all: Vec<String> = all.iter().map(|a| (*a).to_string()).collect();
-        return Err(Fail::new(format!("connect works with {}, not {}", and_list(&all), bad.join(", ")), 2));
-    }
+    let named = asked("connect", words)?;
     if flags.on("here") {
-        return here(words, flags);
+        return here(&named, flags);
     }
     let s = need(flags)?;
     let preview = s.get("/api/engine/connect")?;
@@ -233,7 +245,7 @@ pub fn run(words: &[String], flags: &Flags) -> Done {
         json(&preview);
         return Ok(0);
     }
-    let apps = chosen(words, &preview);
+    let apps = chosen(&named, &preview);
     let name = name_of(&s);
     if crate::js::on(&preview, "demo") {
         let apps = super::words::listed(&super::words::names("connect"), "and");
@@ -284,7 +296,7 @@ mod tests {
         let todo_there = todo(&missing, &["claude"]);
         assert_eq!((names(&todo_there), apps_of(&todo_there)), ("Claude Code in ~/.claude-work".to_string(), vec!["claude".to_string()]));
         assert_eq!(left(&missing, &["claude"]), ["Claude Code in ~/.claude-work: The server"]);
-        assert!(todo(&preview("present"), &["claude"]).is_empty());
+        assert_eq!(names(&todo(&preview("present"), &["claude"])), "");
         assert_eq!(apps_of(&parts(&missing, &["claude", "codex"])), ["claude", "codex"]);
     }
 }

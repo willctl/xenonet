@@ -788,6 +788,9 @@ pub type Maker = fn(&App, &Shared) -> Box<dyn Format>;
 /// An app's format, or None for an app that connects through none.
 pub type Formats<'a> = dyn Fn(&App, &Shared) -> Option<Box<dyn Format>> + 'a;
 
+/// What connecting or disconnecting does to one app, through its format.
+type Step<'a> = dyn Fn(&dyn Format, &Shared, &mut dyn Machine) -> Result<()> + 'a;
+
 /// Names as a sentence lists them: "A, B and C".
 fn and_list(names: &[&str]) -> String {
     match names.split_last() {
@@ -813,7 +816,7 @@ pub struct Connect {
 /// calls the app by its name and the folder.
 struct Root {
     app: String,
-    root: String,
+    folder: String,
     connect: Connect,
 }
 
@@ -841,7 +844,7 @@ impl Connect {
     /// Connect over a registry and formats of a test's own.
     pub fn with(o: Options, registry: &[App], formats: &Formats<'_>) -> Self {
         let roots =
-            o.roots.iter().filter_map(|(app, root)| Some(Root { app: app.clone(), root: root.clone(), connect: Self::with_root(&o, app, root, registry, formats)? })).collect();
+            o.roots.iter().filter_map(|(app, root)| Some(Root { app: app.clone(), folder: root.clone(), connect: Self::with_root(&o, app, root, registry, formats)? })).collect();
         let k = Shared::new(o);
         let apps = registry.iter().filter(|a| a.has("connect") && a.connect.is_some()).filter_map(|a| Some((a.clone(), formats(a, &k)?))).collect();
         Connect { k, apps, roots }
@@ -868,7 +871,7 @@ impl Connect {
     pub fn preview(&self, c: &mut dyn Machine) -> Value {
         let mut out = json!({ "port": number(self.k.o.port), "demo": self.k.o.demo, "apps": self.entries(c) });
         if !self.roots.is_empty() {
-            let roots = self.roots.iter().flat_map(|r| r.connect.entries(c).into_iter().map(move |entry| json!({ "app": r.app, "root": r.root, "entry": entry })));
+            let roots = self.roots.iter().flat_map(|r| r.connect.entries(c).into_iter().map(move |entry| json!({ "app": r.app, "root": r.folder, "entry": entry })));
             out["roots"] = roots.collect();
         }
         out
@@ -907,7 +910,7 @@ impl Connect {
     /// named for it, and goes on when one fails, so one settings file that
     /// can't be read doesn't stop the others. What went wrong comes back
     /// together, each under its app's name.
-    fn each(&self, c: &mut dyn Machine, apps: &[String], step: &dyn Fn(&dyn Format, &Shared, &mut dyn Machine) -> Result<()>) -> Result<()> {
+    fn each(&self, c: &mut dyn Machine, apps: &[String], step: &Step<'_>) -> Result<()> {
         let (mut done, mut wrong, mut code) = (0, Vec::new(), None);
         let here = std::iter::once(self).chain(self.roots.iter().map(|r| &r.connect));
         for (k, app, f) in here.flat_map(|n| n.apps.iter().map(move |(app, f)| (&n.k, app, f))).filter(|(_, a, _)| apps.contains(&a.id)) {
@@ -936,11 +939,11 @@ impl Connect {
         Ok(self.preview(c))
     }
 
-    /// Each app's hooks, then its server, then its console's. The servers
-    /// come out even when the hooks can't.
-    pub fn remove(&self, c: &mut dyn Machine) -> Result<Value> {
+    /// XenoNet out of each app named: its hooks, then its server, then its
+    /// console's. The servers come out even when the hooks can't.
+    pub fn remove(&self, c: &mut dyn Machine, apps: &[String]) -> Result<Value> {
         let (xenonet, console) = self.k.names();
-        self.each(c, &self.ids(), &|f, k, c| {
+        self.each(c, apps, &|f, k, c| {
             let hooks = f.remove_hooks(k, c);
             let cli = c.cli(f.cli());
             f.remove_server(k, c, cli.as_deref(), xenonet);
@@ -1055,8 +1058,8 @@ impl Machine for FakeMachine {
         self.clis.iter().any(|c| c == name).then(|| format!("/bin/{name}"))
     }
     fn run(&mut self, bin: &str, args: &[String], env: &[(String, String)]) -> Result<String> {
-        let with: String = env.iter().map(|(k, v)| format!("{k}={v} ")).collect();
-        self.asked.push(format!("{with}{bin} {}", args.join(" ")));
+        let with = env.iter().map(|(k, v)| format!("{k}={v}"));
+        self.asked.push(with.chain([bin.to_string()]).chain(args.iter().cloned()).collect::<Vec<_>>().join(" "));
         Ok(String::new())
     }
 }
@@ -1297,7 +1300,7 @@ mod tests {
         mixed["hooks"]["Start"][0]["hooks"].as_array_mut().unwrap().push(json!({ "type": "command", "command": "my-own" }));
         m.files.insert("/h/.wren/hooks.json".into(), mixed.to_string());
         m.asked.clear();
-        let removed = c.remove(&mut m).unwrap();
+        let removed = c.remove(&mut m, &c.ids()).unwrap();
         assert_eq!(removed["apps"][0]["changes"][0]["state"], json!("missing"));
         assert_eq!(
             serde_json::from_str::<Value>(&m.files["/h/.wren/hooks.json"]).unwrap(),

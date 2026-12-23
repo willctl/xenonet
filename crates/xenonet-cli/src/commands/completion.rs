@@ -17,6 +17,7 @@ fn args() -> Vec<(&'static str, String)> {
     let apps = xenonet_adapter::apps::with("connect").map(|a| a.id.as_str()).collect::<Vec<_>>().join(" ");
     vec![
         ("connect", apps.clone()),
+        ("disconnect", apps.clone()),
         ("hook", apps),
         ("completion", "zsh bash".into()),
         ("doctor", "--only".into()),

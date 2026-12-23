@@ -126,6 +126,16 @@ impl ConnectDriver {
 /// What the store keeps the folders she named for each app under.
 const NAMED: &str = "apps.roots";
 
+/// The folders she named, from a state folder whose service isn't running:
+/// `{ app: [folder] }`, null without a store there, or why it can't be read.
+pub fn named_in(state_dir: &str) -> Result<Value, String> {
+    let dir = std::path::Path::new(state_dir);
+    if !dir.join(xenonet_store::FILE).exists() {
+        return Ok(Value::Null);
+    }
+    Db::open(dir).and_then(|db| db.setting(NAMED)).map_err(|e| e.message)
+}
+
 async fn run_on<T: Send + 'static>(f: impl FnOnce() -> Result<T, Problem> + Send + 'static) -> R<T> {
     tokio::task::spawn_blocking(f).await.map_err(|e| CoreError::new(e.to_string()))?.map_err(|p| CoreError { code: p.code, ..CoreError::new(p.message) })
 }
@@ -152,15 +162,15 @@ impl Connect for ConnectDriver {
         })
         .await
     }
-    async fn remove(&self) -> R<Value> {
-        self.run(|c, k| c.remove(k)).await
+    async fn remove(&self, apps: Value) -> R<Value> {
+        self.run(move |c, k| c.remove(k, &asked(&apps).unwrap_or_else(|| c.ids()))).await
     }
     async fn remove_root(&self, app: &str, root: &str) -> R<Value> {
         let Some(core) = Core::in_root(&self.options, app, root) else {
             return Err(CoreError::new(format!("{app} keeps its settings in one folder, so there is none to take XenoNet out of")));
         };
         let done = serde_json::json!({ "app": app, "root": root, "hooks": "removed" });
-        run_on(move || core.remove(&mut Here)).await.map(|_| done)
+        run_on(move || core.remove(&mut Here, &core.ids())).await.map(|_| done)
     }
     async fn hook_connected(&self, event: &str) -> R<bool> {
         let (options, event) = (self.options.clone(), event.to_string());

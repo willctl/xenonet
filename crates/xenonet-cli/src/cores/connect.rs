@@ -75,6 +75,7 @@ fn core(opts: &Value) -> Connect {
         console_mcp: sys::var("XENONET_LAUNCHER_BIN").or_else(|| sys::var("XENONET_LAUNCHER_EXEC")).is_some(),
         platform: sys::platform().into(),
         instances: xenonet_api::instances::INSTANCES.iter().map(|i| Instance { id: i.id.into(), name: i.name.into(), port: f64::from(i.port) }).collect(),
+        roots: xenonet_adapter::connect::named_roots(opts.get("roots").unwrap_or(&Value::Null)),
         ..Options::default()
     })
 }
@@ -91,6 +92,6 @@ pub fn apply(opts: &Value, apps: &[String]) -> Result<Value, Fail> {
     core(opts).apply(&mut Here, apps).map_err(fail)
 }
 
-pub fn remove(opts: &Value) -> Result<Value, Fail> {
-    core(opts).remove(&mut Here).map_err(fail)
+pub fn remove(opts: &Value, apps: &[String]) -> Result<Value, Fail> {
+    core(opts).remove(&mut Here, apps).map_err(fail)
 }

@@ -54,7 +54,7 @@ fn one_apps_broken_settings_dont_stop_the_others() {
     assert!(m.files["/h/.codex/hooks.json"].contains("hook codex"));
     // So does disconnecting, which takes that app's server out too.
     m.asked.clear();
-    assert_eq!(c.remove(&mut m).unwrap_err().message, format!("Claude Code: {why}. The rest is done"));
+    assert_eq!(c.remove(&mut m, &c.ids()).unwrap_err().message, format!("Claude Code: {why}. The rest is done"));
     assert!(!m.files["/h/.codex/hooks.json"].contains("hook codex"));
     assert!(!m.files.contains_key("/h/.grok/hooks/xenonet.json"));
     assert!(m.asked.iter().any(|a| a == "/bin/claude mcp remove xenonet --scope user"), "{:?}", m.asked);
@@ -91,14 +91,33 @@ fn a_named_folder_connects_through_the_apps_command_with_its_folder_set() {
     // of the app's own folder.
     m.asked.clear();
     let one = Connect::in_root(&options(47840.0), "claude", "/h/.claude-work").unwrap();
-    one.remove(&mut m).unwrap();
+    one.remove(&mut m, &one.ids()).unwrap();
     assert!(!m.files["/h/.claude-work/settings.json"].contains("SessionStart"));
     assert!(m.files["/h/.claude/settings.json"].contains("SessionStart"));
     let removed: Vec<&String> = m.asked.iter().filter(|a| a.contains("mcp remove")).collect();
     assert_eq!(removed, ["CLAUDE_CONFIG_DIR=/h/.claude-work /bin/claude mcp remove xenonet --scope user"]);
     // And disconnecting takes the rest out, in every folder.
-    c.remove(&mut m).unwrap();
+    c.remove(&mut m, &c.ids()).unwrap();
     assert!(!m.files["/h/.codex-work/hooks.json"].contains("SessionStart"));
     assert!(m.asked.contains(&"CODEX_HOME=/h/.codex-work /bin/codex mcp remove xenonet".to_string()));
     assert!(Connect::in_root(&options(47840.0), "hermes", "/x").is_none(), "connect doesn't go through it");
+}
+
+#[test]
+fn disconnecting_one_app_leaves_the_others_as_they_are() {
+    xenonet_platforms::install();
+    let roots = vec![("codex".to_string(), "/h/.codex-work".to_string())];
+    let c = Connect::new(Options { roots, ..options(47840.0) });
+    let mut m = FakeMachine { clis: vec!["claude".into(), "codex".into()], ..FakeMachine::default() };
+    c.apply(&mut m, &c.ids()).unwrap();
+    let claude = m.files["/h/.claude/settings.json"].clone();
+    m.asked.clear();
+    c.remove(&mut m, &["codex".to_string()]).unwrap();
+    assert_eq!(m.files["/h/.claude/settings.json"], claude);
+    assert!(m.files.contains_key("/h/.grok/hooks/xenonet.json"));
+    assert!(m.asked.iter().all(|a| !a.contains("claude mcp remove")), "{:?}", m.asked);
+    // Codex's own folder, and the one named for it.
+    for file in ["/h/.codex/hooks.json", "/h/.codex-work/hooks.json"] {
+        assert!(!m.files[file].contains("hook codex"), "{file}");
+    }
 }

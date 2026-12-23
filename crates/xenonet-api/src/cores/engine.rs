@@ -188,7 +188,8 @@ pub trait Connect: Send + Sync {
     async fn apply(&self, _apps: Value) -> R<Value> {
         pending(CONNECT)
     }
-    async fn remove(&self) -> R<Value> {
+    /// XenoNet out of the apps named, or of every one (null).
+    async fn remove(&self, _apps: Value) -> R<Value> {
         pending(CONNECT)
     }
     /// XenoNet's hooks and its MCP server out of the folder `root`, which
