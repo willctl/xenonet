@@ -95,12 +95,29 @@ fn domain(d: &str) -> Result<String, String> {
         && host.len() <= 253
         && host.contains('.')
         && host.split('.').all(|l| !l.is_empty() && l.len() <= 63 && !l.starts_with('-') && !l.ends_with('-') && l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'));
-    if ok {
-        Ok(d)
-    } else {
-        Err(format!("{d} isn't a domain a sandboxed run can be let reach: a host name like github.com, or *.example.org"))
+    if !ok {
+        return Err(format!("{d} isn't a domain a sandboxed run can be let reach: a host name like github.com, or *.example.org"));
     }
+    // A last label that starts with a digit is an address, or read as one
+    // (no top-level domain does): this machine's own, its network's or a
+    // cloud's metadata service, which hands out the machine's credentials.
+    if host.rsplit('.').next().is_some_and(|l| l.starts_with(|c: char| c.is_ascii_digit())) {
+        return Err(format!("{d} is an address, and a sandboxed run is only let reach names: an address may be this machine's, its network's or a cloud's metadata service"));
+    }
+    let covers = |name: &str| host == name || d.starts_with("*.") && name.strip_suffix(host).is_some_and(|rest| rest.ends_with('.'));
+    if NEVER_REACHED.iter().any(|name| covers(name)) {
+        return Err(format!(
+            "{d} is, or holds, the name of this machine or of a cloud's metadata service, which hands out the machine's credentials, so no sandboxed run is let reach it"
+        ));
+    }
+    Ok(d)
 }
+
+/// The names no sandboxed run is let reach, whoever asks: the clouds'
+/// metadata services, and what VMs and containers call the machine they run
+/// on. A name that only resolves to such an address isn't known here.
+const NEVER_REACHED: [&str; 6] =
+    ["metadata.google.internal", "metadata.goog", "instance-data.ec2.internal", "host.lima.internal", "host.docker.internal", "host.containers.internal"];
 
 /// The domains the person lets runs they didn't start themselves reach, as
 /// they gave them: each a host name or `*.` and one, in lower case.
@@ -795,6 +812,21 @@ mod tests {
         assert!(domains_within(&[], &[]).is_ok(), "no domain asked, none to allow");
         for bad in ["evil.com", "api.github.com", "npmjs.org", "*.npmjs.org.evil.com", "xnpmjs.org"] {
             assert!(domains_within(&ask(&[bad]), &allowed).is_err(), "{bad}");
+    #[test]
+    fn no_run_is_let_reach_an_address_the_metadata_service_or_this_machine_by_name() {
+        for d in ["169.254.169.254", "127.0.0.1", "10.0.0.5", "0x7f.0x1", "127.1", "*.0.0.1"] {
+            let why = allowed_domains(&[d.to_string()]).unwrap_err();
+            assert!(why.contains("is an address"), "{d}: {why}");
+        }
+        for d in ["metadata.google.internal", "Metadata.Google.Internal", "*.google.internal", "metadata.goog", "*.ec2.internal", "host.lima.internal", "host.docker.internal"] {
+            let why = allowed_domains(&[d.to_string()]).unwrap_err();
+            assert!(why.contains("metadata service"), "{d}: {why}");
+        }
+        for d in ["github.com", "*.npmjs.org", "1password.com", "3.example.org", "npm.atlas.internal", "xmetadata.goog"] {
+            assert_eq!(allowed_domains(&[d.to_string()]), Ok(vec![d.to_string()]));
+        }
+    }
+
         }
         assert!(domains_within(&ask(&["*.npmjs.org"]), &allowed).is_ok(), "the entry itself");
         assert!(domains_within(&ask(&["*.github.com"]), &allowed).is_err(), "a wildcard is not within a name");
