@@ -988,7 +988,8 @@ async fn a_root_on_a_drive_thats_out_holds_up_no_other_root() {
     let (home, home_s, cfg) = two_folders_world("drive", &[".claude"], id);
     let home_at = std::path::PathBuf::from(&home_s);
     let git = |dir: &std::path::Path, args: &[&str]| {
-        let ran = std::process::Command::new("git").args(xenonet_demo::GIT).args(args).current_dir(dir).output().expect("git");
+        use xenonet_os::process::Background as _;
+        let ran = std::process::Command::new("git").no_window().args(xenonet_demo::GIT).args(args).current_dir(dir).output().expect("git");
         assert!(ran.status.success(), "{ran:?}");
     };
     let repo = |dir: std::path::PathBuf, origin: &str| {
