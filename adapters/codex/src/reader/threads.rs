@@ -274,9 +274,12 @@ pub fn normalize_item(entry: Js<'_>) -> Result<Obj, TypeError> {
             with(b, vec![("role", F::s("tool")), ("title", F::s(format!("edit {count} file(s)"))), ("status", F::of(get("status")?)), ("text", F::s(lines.join("\n")))])
         }
         Some("webSearch") => {
-            let q = nn(get("query")?).map_or_else(String::new, display);
+            // An empty query is no query: the action's says what was searched.
+            let q = get("query")?.filter(|q| truthy(Some(q))).or_else(|| opt_prop(prop(it, "action").ok().flatten(), "query").filter(|q| truthy(Some(q))));
+            let q = q.map_or_else(String::new, display);
             with(b, vec![("role", F::s("tool")), ("title", F::s(format!("search: {q}"))), ("text", F::s(""))])
         }
+        Some("hookPrompt") => with(b, vec![("role", F::s("system")), ("title", F::s("hook")), ("text", F::s(text_of(get("fragments")?)))]),
         Some("contextCompaction") => with(b, vec![("role", F::s("system")), ("text", F::s("context compacted"))]),
         _ => with(b, vec![("role", F::s("system")), ("title", F::of(ty)), ("text", excerpt_json(it, 1500))]),
     })

@@ -71,6 +71,9 @@ fn rollout_item(it: &Value, ts: F, n: usize) -> Result<Obj, TypeError> {
         // image made, a pause) show as any other item.
         Some("WebSearch") => web_search(b, it)?,
         Some("Extension") if get("kind")?.and_then(Value::as_str) == Some("web.search") => web_search(b, it)?,
+        // What a Stop hook told it instead of letting it end (a message
+        // XenoNet delivers then, say).
+        Some("HookPrompt") => with(b, vec![("role", F::s("system")), ("title", F::s("hook")), ("text", F::s(text_of(get("fragments")?)))]),
         Some("ContextCompaction") => with(b, vec![("role", F::s("system")), ("text", F::s("context compacted"))]),
         // The plan, as the app-server's plan item shows it.
         Some("Plan") => with(b, vec![("role", F::s("assistant")), ("title", F::s("plan")), ("text", F::V(nn(get("text")?).cloned().unwrap_or(Value::String(String::new()))))]),
@@ -326,6 +329,8 @@ mod tests {
         assert_eq!([get(&plan, "role"), get(&plan, "title"), get(&plan, "text")], [&F::s("assistant"), &F::s("plan"), &F::s("1. Read the Makefile")]);
         let search = item(json!({ "type": "Extension", "id": "x1", "kind": "web.search", "query": "", "action": { "type": "search", "query": "gnu make jobserver" } }));
         assert_eq!([get(&search, "role"), get(&search, "title")], [&F::s("tool"), &F::s("search: gnu make jobserver")]);
+        let hook = item(json!({ "type": "HookPrompt", "id": "h1", "fragments": [{ "text": "A message", "hookRunId": "stop:4:/h/.codex/hooks.json" }] }));
+        assert_eq!([get(&hook, "role"), get(&hook, "title"), get(&hook, "text")], [&F::s("system"), &F::s("hook"), &F::s("A message")]);
         let image = item(json!({ "type": "Extension", "id": "x2", "kind": "image_gen.generation", "status": "completed" }));
         assert_eq!([get(&image, "role"), get(&image, "title")], [&F::s("system"), &F::s("Extension")]);
     }
