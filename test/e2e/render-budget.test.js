@@ -169,24 +169,26 @@ test("a window nobody can see draws nothing, and draws again once it can", { tim
   // As the page would hear it from the desktop app (the window hidden, and
   // no script working it), counted in the page so no request to the window
   // lands in the middle; then put back as the desktop app says.
+  // This request has the app say the window is being worked, and that can
+  // come after the script began (seen in CI with Electron 45): the page would
+  // rightly draw. What it's told is held back while frames are counted.
   const r = await s.eval(`return await (async () => {
     const scene = window.__xenonet.scene;
-    // What the page is told meanwhile: a word from the desktop app, or the
-    // window gaining focus, would have it draw, and the failure says so.
     const told = [], setDrawing = scene.setDrawing;
-    scene.setDrawing = (patch) => (told.push(patch), setDrawing(patch));
-    scene.setDrawing({ seen: false, driven: false });
+    setDrawing({ seen: false, driven: false });
+    scene.setDrawing = (patch) => void told.push(patch);
     const from = scene.drawingState().frames;
-    await new Promise((go) => setTimeout(go, 1200));
+    // Long enough for a frame to come, had one been asked for.
+    await new Promise((go) => setTimeout(go, ${software ? 3000 : 1200}));
     const unseen = scene.drawingState().frames - from;
-    const meanwhile = told.slice(1);
     scene.setDrawing = setDrawing;
-    scene.setDrawing({ seen: true, driven: true });
+    for (const patch of told) setDrawing(patch);
+    setDrawing({ seen: true, driven: true });
     const back = scene.drawingState().frames;
     await new Promise((go) => setTimeout(go, ${software ? 3000 : 600}));
-    return { unseen, meanwhile, seen: scene.drawingState().frames - back };
+    return { unseen, seen: scene.drawingState().frames - back };
   })()`);
-  assert.equal(r.unseen, 0, `no frames while unseen; the page was told meanwhile: ${JSON.stringify(r.meanwhile)}`);
+  assert.equal(r.unseen, 0, "no frames while unseen");
   assert.ok(r.seen >= (software ? 1 : 8), `frames again once seen: ${r.seen}`);
   await s.driver("settled", { timeout: 30000 });
 }));
