@@ -40,10 +40,11 @@
 use crate::vocab::{Act, Action, ActorSlug, MachineId, NetworkId, ReadScope, Request};
 use crate::{AuthzError, Door, Ground, R};
 use biscuit_auth::builder::{date, fact, int, string, Algorithm, Term};
-use biscuit_auth::error::{FailedCheck, Logic, Token as BiscuitError};
-use biscuit_auth::{AuthorizerBuilder, AuthorizerLimits, Biscuit, BlockBuilder, PrivateKey, PublicKey, UnverifiedBiscuit};
+use biscuit_auth::error::{FailedCheck, Format, Logic, Token as BiscuitError};
+use biscuit_auth::limits::BinaryOpKind;
+use biscuit_auth::{AuthorizerBuilder, AuthorizerLimits, Biscuit, BlockBuilder, DeserializationLimits, PrivateKey, PublicKey, UnverifiedBiscuit};
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use xenonet_id::codec::{b64, hex, sha256, unb64};
@@ -67,13 +68,48 @@ const FACTS: [&str; 7] = ["actor", "machine", "network", "right", "expires", "ke
 const EXPIRY: &str = "check if time($time), expires($until), $time <= $until";
 
 // Datalog that a token can't make slow: a decision is on a hot path. The
-// step cap bounds the work whatever a holder appends (each fact tried against
-// a rule is a step), and the same on every machine: a grant with every right,
-// narrowed as often as its text can hold, stays far below it. The time cap is
-// wall-clock, so on a loaded machine a small one refused tokens it should
-// allow; it stays as a backstop well above what a real decision takes.
+// step cap bounds the work, the same on every machine (each fact tried
+// against a rule is a step, and each operation of an expression): a grant
+// with every right, narrowed as often as its text can hold, stays far below
+// it. It counts steps, not what one costs, so `takes` leaves out the ones
+// that cost much. The time cap is wall-clock, so on a loaded machine a small
+// one refused tokens it should allow; it stays as a backstop well above what
+// a real decision takes.
 fn limits() -> AuthorizerLimits {
     AuthorizerLimits { max_facts: 1000, max_iterations: 100, max_time: Duration::from_secs(2), max_steps: 50_000 }
+}
+
+// What a block a holder appends may compute: comparisons, sums and what a
+// text holds, more than any narrowing of XenoNet's asks for. No regular
+// expression: one is compiled again at each step that tries it, so a short
+// block could hold a decision for many seconds under every cap (the clock is
+// looked at only between passes). Nor closures, which nothing here needs.
+fn takes() -> DeserializationLimits {
+    use BinaryOpKind::{
+        Add, And, Contains, Div, Equal, GreaterOrEqual, GreaterThan, HeterogeneousEqual, HeterogeneousNotEqual, LessOrEqual, LessThan, Mul, NotEqual, Or, Prefix, Sub, Suffix,
+    };
+    let mut l = DeserializationLimits::allow_everything();
+    l.attenuations.allow_closures = false;
+    l.attenuations.allowed_binary_ops = Some(HashSet::from([
+        LessThan,
+        LessOrEqual,
+        GreaterThan,
+        GreaterOrEqual,
+        Equal,
+        NotEqual,
+        HeterogeneousEqual,
+        HeterogeneousNotEqual,
+        And,
+        Or,
+        Add,
+        Sub,
+        Mul,
+        Div,
+        Contains,
+        Prefix,
+        Suffix,
+    ]));
+    l
 }
 
 fn refused(message: impl Into<String>) -> AuthzError {
@@ -540,8 +576,9 @@ impl Token {
                 why = e;
                 continue;
             }
-            match Biscuit::from(&bytes, cert.biscuit_key()?) {
+            match Biscuit::from_with_limits(&bytes, cert.biscuit_key()?, &takes()) {
                 Ok(biscuit) => return Token::read(biscuit, cert, schema, ground, now),
+                Err(BiscuitError::Format(Format::BlockLimit { .. })) => return Err(refused("that token is narrowed by more than a comparison")),
                 Err(_) => why = AuthzError::new("root", "that token isn't signed by its root"),
             }
         }
@@ -806,6 +843,23 @@ mod tests {
         assert!(parsed.authorize(&r).is_err());
         let r = Request::new(actor, crate::Resource::Machine(MachineId::new("m1").unwrap()), Act::Message, Door::Gateway, NOW, None);
         assert!(parsed.authorize(&r).is_err(), "no gateway right from a holder's block");
+    }
+
+    // One step can cost much: a regular expression is compiled at each, so
+    // a holder's block with one is refused before any Datalog runs, and so
+    // is one with a closure.
+    #[test]
+    fn a_holders_block_brings_no_regular_expression_or_closure() {
+        let (root, one) = world();
+        let token = root.mint_actor(&ActorGrant { actor: ActorSlug::new("muse").unwrap(), network: None, rights: vec![Action::Read], until: NOW + 1000 }).unwrap();
+        let with = |code: &str| {
+            let text = format!("{ACTOR_PREFIX}{}", b64(&token.biscuit.append(BlockBuilder::new().code(code).unwrap()).unwrap().to_vec().unwrap()));
+            Token::parse(&text, ACTOR_PREFIX, &one, NOW).map(|_| ())
+        };
+        for code in [r#"check if "aaaa".matches("(a{100}){50}");"#, "check if [1, 2].any($a -> $a > 1);"] {
+            assert_eq!(with(code).unwrap_err().code, "token", "{code}");
+        }
+        assert_eq!(with(r#"check if action($a), $a != "message";"#), Ok(()));
     }
 
     // The step cap: what bounds a decision, the same on every machine.
