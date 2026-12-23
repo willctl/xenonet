@@ -21,7 +21,7 @@ pub fn read_lines(vendor: &Vendor, file: &str, app: &str) -> std::io::Result<Vec
 
 pub struct Stats {
     /// Each app's transcript folders, by app.
-    dirs: Vec<(String, Vec<String>)>,
+    dirs: Mutex<Vec<(String, Vec<String>)>>,
     vendor: Arc<Vendor>,
     transcripts: Mutex<Transcripts>,
     kept: Mutex<(Kept, HashMap<String, Value>)>,
@@ -29,13 +29,21 @@ pub struct Stats {
 
 impl Stats {
     pub fn new(dirs: Vec<(String, Vec<String>)>, vendor: Arc<Vendor>) -> Arc<Stats> {
-        Arc::new(Stats { dirs, vendor, transcripts: Mutex::default(), kept: Mutex::default() })
+        Arc::new(Stats { dirs: Mutex::new(dirs), vendor, transcripts: Mutex::default(), kept: Mutex::default() })
+    }
+
+    /// Reads these folders from now on, in place of those before.
+    pub fn read_from(&self, dirs: Vec<(String, Vec<String>)>) {
+        let mut t = lock(&self.transcripts);
+        *lock(&self.dirs) = dirs;
+        // Where it found a session's files, it found in the folders before.
+        *t = Transcripts::default();
     }
 
     /// A session's files (its own, then its subagents'), each with the
     /// subagent it's from.
     pub fn files(&self, session_id: &str) -> Vec<(String, Option<String>)> {
-        lock(&self.transcripts).files(session_id, &self.dirs, now_ms())
+        lock(&self.transcripts).files(session_id, &lock(&self.dirs), now_ms())
     }
 
     fn stats_now(&self, session_id: &str) -> Result<Option<Value>, String> {

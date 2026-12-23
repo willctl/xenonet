@@ -464,15 +464,54 @@ pub struct Search {
     pub generation: u64,
 }
 
+// One that isn't there yet is kept, and has no transcripts until it is: an
+// app makes its folder with its first session.
+fn folders(roots: &[(String, String)]) -> Vec<Root> {
+    roots.iter().filter(|(dir, _)| !dir.is_empty()).map(|(dir, app)| Root { dir: dir.clone(), app: app.clone() }).collect()
+}
+
+// How the paths under a folder start.
+fn under(dir: &str) -> String {
+    let sep = std::path::MAIN_SEPARATOR;
+    if dir.ends_with(sep) {
+        dir.to_string()
+    } else {
+        format!("{dir}{sep}")
+    }
+}
+
 const NOT_OPEN: &str = "database is not open";
 
 impl Search {
-    /// The index in `db_file`, of the transcripts under the folders that
-    /// are there (`roots`: each folder, with its app).
+    /// The index in `db_file`, of the transcripts under `roots`: each
+    /// folder, with its app.
     pub fn new(db_file: Option<&str>, roots: &[(String, String)]) -> Search {
-        let mut roots: Vec<Root> = roots.iter().map(|(dir, app)| Root { dir: dir.clone(), app: app.clone() }).collect();
-        roots.retain(|r| !r.dir.is_empty() && Path::new(&r.dir).exists());
-        Search { db_file: db_file.map(String::from), roots, db: None, prepared: false, generation: 0 }
+        Search { db_file: db_file.map(String::from), roots: folders(roots), db: None, prepared: false, generation: 0 }
+    }
+
+    /// Indexes the transcripts under these folders from now on, in place of
+    /// those before. What the index holds of the others stays until
+    /// `drop_under`.
+    pub fn read_from(&mut self, roots: &[(String, String)]) {
+        self.roots = folders(roots);
+    }
+
+    /// Takes out what the index holds of the transcripts under a folder.
+    pub fn drop_under(&self, dir: &str) -> Result<(), Error> {
+        let db = self.ready("exec")?;
+        let prefix = under(dir);
+        let n = utf16::len(&prefix) as f64;
+        db.execute_batch("begin")?;
+        let step = || -> rusqlite::Result<()> {
+            db.execute("delete from docs where substr(file, 1, ?) = ?", (n, &prefix))?;
+            db.execute("delete from files where substr(path, 1, ?) = ?", (n, &prefix))?;
+            db.execute_batch("commit")
+        };
+        if let Err(e) = step() {
+            self.rollback()?;
+            return Err(e.into());
+        }
+        Ok(())
     }
 
     pub fn is_open(&self) -> bool {
@@ -568,11 +607,10 @@ impl Search {
         for f in found {
             drop.execute([f])?;
         }
-        let mut under = db.prepare("delete from files where substr(path, 1, ?) = ?")?;
+        let mut in_it = db.prepare("delete from files where substr(path, 1, ?) = ?")?;
         for r in self.roots.iter().filter(|r| r.app == app) {
-            let sep = std::path::MAIN_SEPARATOR;
-            let prefix = if r.dir.ends_with(sep) { r.dir.clone() } else { format!("{}{sep}", r.dir) };
-            under.execute((utf16::len(&prefix) as f64, prefix))?;
+            let prefix = under(&r.dir);
+            in_it.execute((utf16::len(&prefix) as f64, prefix))?;
         }
         Ok(())
     }

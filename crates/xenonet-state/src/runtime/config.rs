@@ -4,8 +4,10 @@
 //! folders. With them, what the map's runtime reads from outside: the
 //! clock and git, the system's unless a test gives its own.
 
+use crate::runtime::util::lock;
 use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex};
 use xenonet_components::config::{config, Field, Finds};
 use xenonet_text::text::display;
 
@@ -49,8 +51,9 @@ pub struct MapConfig {
     /// file), by name.
     pub named: HashMap<String, String>,
     /// The folders the person named for an app, beside its default one
-    /// (`name_roots`); nothing else is read.
-    pub named_roots: Vec<AppRoot>,
+    /// (`name_roots`); nothing else is read. The one setting that changes
+    /// while the service runs, so it's shared by the config's copies.
+    named_roots: Arc<Mutex<Vec<AppRoot>>>,
     /// The clock the map's runtime reads (the system's).
     pub clock: crate::runtime::util::Clock,
     /// Where it runs git (this machine's).
@@ -210,7 +213,7 @@ impl MapConfig {
             env_projects_dir,
             env,
             named,
-            named_roots: Vec::new(),
+            named_roots: Arc::default(),
             clock: crate::runtime::util::Clock::system(),
             git: crate::runtime::git::Git::default(),
         }
@@ -232,14 +235,14 @@ impl MapConfig {
     }
 
     /// Reads the folders the person named (`laid_out`) from now on.
-    pub fn name_roots(&mut self, named: &std::collections::BTreeMap<String, Vec<String>>) {
-        self.named_roots = self.laid_out(named);
+    pub fn name_roots(&self, named: &std::collections::BTreeMap<String, Vec<String>>) {
+        *lock(&self.named_roots) = self.laid_out(named);
     }
 
     /// The folders the person named (app to paths): each a root its adapter
     /// lays out, except one that is the app's default folder, a repeat, or
     /// for an app with one folder only.
-    pub fn laid_out(&self, named: &std::collections::BTreeMap<String, Vec<String>>) -> Vec<AppRoot> {
+    fn laid_out(&self, named: &std::collections::BTreeMap<String, Vec<String>>) -> Vec<AppRoot> {
         let mut out: Vec<AppRoot> = Vec::new();
         for (app, paths) in named {
             let Some(p) = xenonet_adapter::platforms().get(app) else { continue };
@@ -264,7 +267,7 @@ impl MapConfig {
             s.file.map_or_else(|| at.to_string(), |f| std::path::Path::new(at).join(f).to_string_lossy().into_owned())
         });
         let mut out = vec![AppRoot { app: app.to_string(), root: None, folder: self.setting(Some(setting)).to_string(), signin }];
-        out.extend(self.named_roots.iter().filter(|r| r.app == app).cloned());
+        out.extend(lock(&self.named_roots).iter().filter(|r| r.app == app).cloned());
         out
     }
 
@@ -324,7 +327,7 @@ mod tests {
         let h = home.to_string_lossy().into_owned();
         let mut env = Map::new();
         env.insert("HOME".into(), json!(h));
-        let mut c = MapConfig::new(false, false, env, &h, None);
+        let c = MapConfig::new(false, false, env, &h, None);
         let work = home.join(".claude-work").to_string_lossy().into_owned();
         // Nothing is named yet: the default folder only, and the others are proposed.
         assert_eq!(c.roots("claude").len(), 1);

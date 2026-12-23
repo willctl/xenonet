@@ -10,7 +10,7 @@ const root = () => document.getElementById("modal");
 
 // read: GETs another machine's diffs with the window's key, as
 // windowCalls.read does.
-export function createModals({ sfx, toast, select, onPoster, identities = null, onChangeRoot = null, onHandoff = null, read = (url) => fetch(url) }) {
+export function createModals({ sfx, toast, select, onPoster, identities = null, onChangeRoot = null, onAppFolders = null, onHandoff = null, read = (url) => fetch(url) }) {
   let onClose = null;
   // A close hides and empties the modal once it has faded out. A panel
   // opened before then cancels that, or it would be emptied too.
@@ -457,6 +457,7 @@ export function createModals({ sfx, toast, select, onPoster, identities = null, 
           <button class="act" data-id-mask>${m ? "Show identities" : "Hide identities"}</button>
           <span class="grow"></span>
           <span class="pj-foot">Names and pins stay with XenoNet on this computer</span>
+          ${onAppFolders ? `<button class="act" data-id-folders title="The folders Claude Code and Codex are read from, one for each account you keep apart">App folders…</button>` : ""}
           <button class="act" data-id-rescan>Detect identities again</button>
         </div>`;
     }
@@ -492,7 +493,8 @@ export function createModals({ sfx, toast, select, onPoster, identities = null, 
       else if (t.matches("[data-id-rescan]")) {
         t.disabled = true;
         await act(() => api("/api/identities/rescan", "POST"), "Read every identity again");
-      } else if (t.matches("[data-id-mask]")) ids.toggleMask();
+      } else if (t.matches("[data-id-folders]")) onAppFolders();
+      else if (t.matches("[data-id-mask]")) ids.toggleMask();
     });
 
     renderIdentities = render;

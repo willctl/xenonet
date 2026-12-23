@@ -67,8 +67,8 @@ Scenario 1 needs no new code, only both machines on a current release.
   its sandbox reads the whole disk. Left: Claude Code's sandbox wraps shell
   commands only, so a fetch of another domain, with domains given, asks.
 - **Several accounts per app.** An app is read from its own folder and from
-  those she names (`xenonet folders`, yours to change, read when the service
-  starts); an adapter proposes candidates and nothing is read from one she
+  those she names (App folders in the window or `xenonet folders`, yours to
+  change, read from the moment she does); an adapter proposes candidates and nothing is read from one she
   hasn't named. Each folder has its own lister, watcher, transcripts,
   sign-in file and timeline, so a session in a named folder is linked to its
   account by its folder, and hooks, plan usage, resume, copy and wake take
@@ -94,9 +94,9 @@ Scenario 1 needs no new code, only both machines on a current release.
   `curl` with a token; the pre-push hook (`xenonet identity hook install`) is
   what stops a push from the repo. A folder's keychain entry is not read for
   plan usage; a session id found in two named folders has no folder and is
-  refused; taking a folder away takes XenoNet's hooks out of it. Left: the page has
-  no place to name folders yet, and the saved folders take effect only after
-  the service starts again.
+  refused; taking a folder away takes XenoNet's hooks out of it, its
+  sessions off the map and out of search, and refuses their later turns, all
+  at once.
 - **Release watch.** The app registry records, per app, the version its
   readers were last checked against (`checked`: Claude Code 2.1.327 and
   Codex 0.150.0, which the repo's own code and golden world pin, and Grok
