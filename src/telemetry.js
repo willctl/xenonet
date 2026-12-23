@@ -6,6 +6,7 @@ import { stoppedWords } from "./live-words.js";
 import { openRouterView } from "./openrouter-view.js";
 import { actorSpendView, TOP } from "./actor-spend-view.js";
 import { colorOf } from "./actors-model.js";
+import { patch, unlessPressed } from "./reconcile.js";
 
 const $ = (sel) => document.querySelector(sel);
 
@@ -214,18 +215,23 @@ export function createTelemetry({ onSelect, onDecisionKey = null }) {
   }
 
   function renderGauges() {
+    unlessPressed($("#gauges"), drawGauges);
+    renderCosts();
+  }
+  function drawGauges() {
     const L = snap.limits ?? {};
     const F = snap.limitForecast ?? {};
     const cx = L.codex;
     const resets = (w) => (w?.resetsAt ? `resets ${new Date(w.resetsAt).toLocaleString()}` : "");
-    $("#gauges").innerHTML =
+    patch(
+      $("#gauges"),
       gauge(`codex · ${windowLabel(cx?.primary?.windowMinutes) || "limit"}`, cx?.primary?.pct ?? null, "Codex usage, current window", forecastText(F.codex)) +
       (cx?.secondary ? gauge(`codex · ${windowLabel(cx.secondary.windowMinutes)}`, cx.secondary.pct, resets(cx.secondary)) : "") +
       claudeGauge("claude · 5h", "fiveHour", "five-hour", F.claudeFiveHour) +
       claudeGauge("claude · 7d", "sevenDay", "seven-day", F.claudeSevenDay) +
       (L.others ?? []).map(otherGauges).join("") +
-      openrouterGauge();
-    renderCosts();
+      openrouterGauge(),
+    );
   }
 
   // OpenRouter's key: how much of its limit is spent, or with no limit,
@@ -318,7 +324,8 @@ export function createTelemetry({ onSelect, onDecisionKey = null }) {
       .sort((a, b) => (a.status === "idle") - (b.status === "idle") || b.lastEventAt - a.lastEventAt)
       .slice(0, 8);
     $("#agents-count").textContent = String(snap.sessions.filter((s) => s.status !== "idle").length).padStart(2, "0");
-    $("#agents").innerHTML =
+    patch(
+      $("#agents"),
       rows
         .map((s) => {
           const n = index.get(s.id);
@@ -336,11 +343,12 @@ export function createTelemetry({ onSelect, onDecisionKey = null }) {
             <div class="a-main">
               <div class="a-title">${hostTag(n)}${h(n.title)}</div>
               <div class="a-meta">${need}${stuck}${tool}${subs ? `<span class="a-subs">◈ ${subs}</span>` : ""}${fc}${s.remote ? "" : `<span class="a-tpm">${compact(s.tpm)}/m</span>`}</div>
-              ${s.remote ? "" : `<div class="ctx-bar" title="context ${compact(s.context.used)} / ${compact(s.context.window)}"><b style="width:${pct.toFixed(1)}%" class="${pct > 90 ? "crit" : pct > 70 ? "warn" : ""}"></b></div>`}
+              ${s.remote ? "" : `<div class="ctx-bar" data-live title="context ${compact(s.context.used)} / ${compact(s.context.window)}"><b style="width:${pct.toFixed(1)}%" class="${pct > 90 ? "crit" : pct > 70 ? "warn" : ""}"></b></div>`}
             </div>
           </li>`;
         })
-        .join("") || `<li class="empty">Nothing running · last activity ${timeAgo(Math.max(0, ...snap.sessions.map((s) => s.lastEventAt)))}</li>`;
+        .join("") || `<li class="empty">Nothing running · last activity ${timeAgo(Math.max(0, ...snap.sessions.map((s) => s.lastEventAt)))}</li>`,
+    );
   }
 
   return {
@@ -353,7 +361,7 @@ export function createTelemetry({ onSelect, onDecisionKey = null }) {
       setTpm(snap.tpm);
       setTotal(snap.total24h);
       renderGauges();
-      renderAgents();
+      unlessPressed($("#agents"), renderAgents);
     },
     get snapshot() {
       return snap;

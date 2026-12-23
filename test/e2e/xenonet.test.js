@@ -136,6 +136,60 @@ test("a real click on a gathered session selects it", { timeout: limit(120000) }
   assert.equal(state.gathered?.root, project.id);
 }));
 
+// Waits for `n` live events to reach the page.
+const liveEvents = (n) =>
+  s.eval(`return new Promise((done) => {
+    let left = ${n}, was = window.__xenonet.live;
+    const timer = setInterval(() => {
+      if (window.__xenonet.live === was) return;
+      was = window.__xenonet.live;
+      if (!--left) clearInterval(timer), done(true);
+    }, 10);
+  })`);
+
+test("a click, the focus and selected text outlast the live events that land meanwhile", { timeout: limit(90000) }, shoot("redraw", async () => {
+  await home();
+  // Pressed on a working session's name, which live events redraw, and let
+  // go two events later.
+  let at = null;
+  for (const end = Date.now() + 20000; !at && Date.now() < end; ) {
+    at = await s.eval(`return (() => {
+      const r = document.querySelector("#agents li.tool .a-title, #agents li.thinking .a-title")?.getBoundingClientRect();
+      return r ? { x: Math.round(r.left + 24), y: Math.round(r.top + r.height / 2) } : null;
+    })()`);
+    if (!at) await sleep(200);
+  }
+  assert.ok(at, "the demo has a session at work");
+  const mouse = (type) => s.call({ op: "cdp", method: "Input.dispatchMouseEvent", params: { type, ...at, button: "left", clickCount: 1 } });
+  await mouse("mousePressed");
+  const id = await s.eval(`return document.elementFromPoint(${at.x}, ${at.y}).closest("[data-goto]")?.dataset.goto ?? null`);
+  assert.ok(id, "a row is under the pointer");
+  await liveEvents(2);
+  await mouse("mouseReleased");
+  let st;
+  for (const end = Date.now() + 10000; (st = await s.driver("state")).selection?.id !== id && Date.now() < end; ) await sleep(150);
+  assert.equal(st.selection?.id, id, "the row pressed is what's selected");
+
+  // The inspector and the list, as live events change what they say.
+  await s.driver("settled");
+  await s.eval(`const el = document.querySelector("#inspector");
+    window.__held = { action: el.querySelector("[data-action]"), live: el.querySelector("#insp-live .live-head"), row: document.querySelector("#agents li") };
+    window.__held.action.focus();
+    getSelection().selectAllChildren(el.querySelector(".insp-title"));
+    return true`);
+  const title = await s.eval(`return getSelection().toString()`);
+  assert.ok(title, "its title is selected");
+  await liveEvents(3);
+  const after = await s.eval(`return (() => {
+    const { action, live, row } = window.__held;
+    delete window.__held;
+    return { action: action.isConnected, focused: document.activeElement === action, live: live.isConnected, row: row.isConnected, text: getSelection().toString() };
+  })()`);
+  assert.deepEqual(after, { action: true, focused: true, live: true, row: true, text: title });
+  await s.eval(`return (getSelection().removeAllRanges(), true)`);
+  await home();
+}));
+
 test("something selected, the right column is its inspector alone; nothing selected, the rest come back", { timeout: limit(60000) }, shoot("context", async () => {
   await home();
   try {
