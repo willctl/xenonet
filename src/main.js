@@ -1350,6 +1350,7 @@ function resync() {
   you.again();
   void network.refresh();
   void readAsks();
+  void a2aOut.refresh();
   void readForks();
   readSettings();
   void spotifyChip.refresh();

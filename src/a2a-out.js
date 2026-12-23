@@ -22,12 +22,23 @@ export function createA2aOut({ calls, onChange = () => {}, storage = globalThis.
     dismissed = JSON.parse(storage.getItem(DISMISSED) ?? "{}") ?? {};
   } catch {}
 
-  function take(r) {
-    agents = r?.ok && Array.isArray(r.data?.outbound) ? r.data.outbound : r?.code === "unreachable" ? agents : null;
+  // Answers can come out of order: one that was asked for before what's here
+  // is older than it.
+  let calledFor = 0;
+  let shown = 0;
+
+  async function read(...call) {
+    const mine = ++calledFor;
+    const r = await calls.call(...call);
+    // A service that's restarting takes nothing away, and one that refused
+    // a change changed nothing.
+    if (mine < shown || r.code === "unreachable" || (!r.ok && call[0] !== "GET")) return r;
+    shown = mine;
+    agents = r.ok && Array.isArray(r.data?.outbound) ? r.data.outbound : null;
     onChange();
     return r;
   }
-  const refresh = async () => (take(await calls.call("GET", "/api/a2a/outbound")), agents);
+  const refresh = async () => (await read("GET", "/api/a2a/outbound"), agents);
 
   // The delegations that wait for you to sign in. One whose agent's time
   // ran out isn't: nothing here could read on once you had.
@@ -37,9 +48,9 @@ export function createA2aOut({ calls, onChange = () => {}, storage = globalThis.
       .flatMap((a) => a.delegations.filter((d) => d.state === "asks-person" && dismissed[d.id] !== d.question).map((d) => ({ id: d.id, actor: a.id, name: a.name, session: d.agent, text: d.question ?? "", since: d.at })));
 
   function dismiss(id) {
-    const asked = (agents ?? []).flatMap((a) => a.delegations).filter((d) => d.state === "asks-person");
+    const waiting = (agents ?? []).flatMap((a) => a.delegations).filter((d) => d.state === "asks-person");
     // Only what still waits is worth remembering.
-    dismissed = Object.fromEntries(asked.filter((d) => d.id === id || dismissed[d.id] !== undefined).map((d) => [d.id, d.id === id ? d.question : dismissed[d.id]]));
+    dismissed = Object.fromEntries(waiting.filter((d) => d.id === id || dismissed[d.id] !== undefined).map((d) => [d.id, d.id === id ? d.question : dismissed[d.id]]));
     try {
       storage.setItem(DISMISSED, JSON.stringify(dismissed));
     } catch {}
@@ -55,14 +66,8 @@ export function createA2aOut({ calls, onChange = () => {}, storage = globalThis.
     },
     of: (id) => agents?.find((a) => a.id === id) ?? null,
     card: (card, privateHost) => calls.call("POST", "/api/a2a/outbound/card", { card, ...(privateHost ? { privateHost } : {}) }),
-    register: async (body) => {
-      const r = await calls.call("POST", "/api/a2a/outbound", body);
-      return r.ok ? take(r) : r;
-    },
-    remove: async (id) => {
-      const r = await calls.call("DELETE", `/api/a2a/outbound/${encodeURIComponent(id.replace(/^actor:/, ""))}`);
-      return r.ok ? take(r) : r;
-    },
+    register: (body) => read("POST", "/api/a2a/outbound", body),
+    remove: (id) => read("DELETE", `/api/a2a/outbound/${encodeURIComponent(id.replace(/^actor:/, ""))}`),
   };
 }
 

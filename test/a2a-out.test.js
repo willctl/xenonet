@@ -62,6 +62,26 @@ test("work that waits for you to sign in is listed until its agent's time runs o
   assert.equal(out.agents, null, "a window without the key has none");
 });
 
+test("an answer older than the one that's shown changes nothing", async () => {
+  const answers = [];
+  const out = createA2aOut({ calls: { call: () => new Promise((resolve) => answers.push(resolve)) }, storage: { getItem: () => null, setItem() {} }, now: () => NOW });
+  const ok = (state) => ({ ok: true, status: 200, code: null, data: { outbound: [scout({ delegations: [{ ...scout().delegations[1], state }] })] } });
+  const refused = { ok: false, status: 403, code: "presence", data: {} };
+  const [first, second] = [out.refresh(), out.refresh()];
+  answers[1](ok("asks-person"));
+  await second;
+  answers[0](ok("working"));
+  await first;
+  assert.equal(out.waits().length, 1);
+  // A change you called off takes nothing from a read before it.
+  const [read, change] = [out.refresh(), out.register({})];
+  answers[3](refused);
+  assert.equal((await change).code, "presence");
+  answers[2](ok("done"));
+  await read;
+  assert.equal(out.waits().length, 0);
+});
+
 test("one you dismissed stays away, after a reload too, until its agent asks something else", async () => {
   const w = world([scout()]);
   const out = w.open();
