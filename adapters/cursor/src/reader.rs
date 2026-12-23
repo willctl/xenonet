@@ -233,7 +233,9 @@ impl Cursor {
         for (child, parent, at) in stopped {
             if let Some(run) = runs.get_mut(&child) {
                 // One that went on editing well after was resumed.
-                run.ended_at = (run.updated_at - at < SETTLE_MS).then(|| js_max(run.updated_at, at));
+                if run.updated_at - at < SETTLE_MS {
+                    run.ended_at = Some(js_max(run.updated_at, at));
+                }
                 run.parent_id = Some(parent);
             }
         }
@@ -471,6 +473,10 @@ mod tests {
         // Resumed, it's running until it stops again.
         let c = read_lines("resumed", &(edit(1, "bbbbbbb2") + &stop(2) + &edit(30, "bbbbbbb2")));
         assert_eq!(c.runs.get("cursor:bbbbbbb2").unwrap().ended_at, None);
+        // An end of its own, long after the stop, still ends it.
+        let c = read_lines("own-end", &(edit(1, "bbbbbbb2") + &stop(2) + &line(30, "sessionEnd", "bbbbbbb2", "")));
+        let child = c.runs.get("cursor:bbbbbbb2").unwrap();
+        assert_eq!(child.ended_at, Some(child.updated_at));
         // One that changed no file adds no session.
         assert_eq!(read_lines("quiet", &(edit(1, "aaaaaaa1") + &stop(2))).runs.keys().collect::<Vec<_>>(), ["cursor:aaaaaaa1"]);
     }
