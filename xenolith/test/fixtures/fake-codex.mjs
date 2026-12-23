@@ -121,7 +121,9 @@ process.stdin.on('end', async () => {
   if (input.change) {
     // Pages that still say what a change replaced (life.rs): the old text becomes the new in each line listed.
     const { old, new: now } = input.change;
-    const pages = input.pages.map((p) => ({ slug: p.slug, action: 'patch', base_hash: p.hash, title: null, type: null, summary: null, tags: null, aliases: null, ended: null, replaced_by: null, content: null, edits: p.says.filter((l) => p.body.includes(l)).map((l) => ({ find: l, replace: l.replaceAll(old, now) })), note_ids: [], reason: 'it still said the old one' }));
+    // Pages that may rest on it without saying it have no lines listed: a "RESTS" marker becomes "settled", the others need nothing.
+    const lines = (p) => p.says ?? p.body.split('\n').filter((l) => l.includes('RESTS'));
+    const pages = input.pages.filter((p) => lines(p).length).map((p) => ({ slug: p.slug, action: 'patch', base_hash: p.hash, title: null, type: null, summary: null, tags: null, aliases: null, ended: null, replaced_by: null, content: null, edits: lines(p).filter((l) => p.body.includes(l)).map((l) => ({ find: l, replace: l.replaceAll(old, now).replace('RESTS', 'settled') })), note_ids: [], reason: 'it still said the old one' }));
     fs.writeFileSync(out, JSON.stringify({ notes: [], pages, log: [], superseded: [], forget: [], summary: 'Corrected.' }));
     event({ type: 'turn.completed', usage: { input_tokens: prompt.length, output_tokens: 20 } });
     process.exit(0);
@@ -197,8 +199,9 @@ process.stdin.on('end', async () => {
   const log = input.notes
     .filter((n) => !/IGNORE/.test(n.title))
     .map((n) => (/^FORGET\b/.test(n.title) ? { note_ids: [n.id], title: 'Asked to forget something', body: '', tags: [], pages: [] } : { note_ids: [n.id], title: n.title, body: n.body, tags: n.tags, pages: [n.page?.slug || n.pages[0] || 'misc-notes'] }));
-  // "REPLACED <old> -> <new>" notes say what else is no longer true (plan.superseded).
-  const superseded = input.notes.map((n) => n.title.match(/^REPLACED (\S+) -> (\S+)$/)).filter(Boolean).map((r) => ({ old: r[1], new: r[2], what: `${r[2]} replaced ${r[1]}` }));
+  // "REPLACED <old> -> <new>" notes say what else is no longer true (plan.superseded), and "also: a, b" in
+  // the body what pages that rest on it would say.
+  const superseded = input.notes.map((n) => [n.title.match(/^REPLACED (\S+) -> (\S+)$/), n.body.match(/also: (.*)/)?.[1].split(', ') ?? []]).filter(([r]) => r).map(([r, also]) => ({ old: r[1], new: r[2], what: `${r[2]} replaced ${r[1]}`, also }));
   const plan = { notes, pages, log, superseded, forget, summary: `Filed ${input.notes.length} note(s).` };
   fs.writeFileSync(out, JSON.stringify(plan));
   event({ type: 'item.completed', item: { id: 'item_0', type: 'agent_message', text: JSON.stringify(plan) } });
