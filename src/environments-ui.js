@@ -6,7 +6,6 @@ import "./environments.css";
 export function createEnvironments({ modals, post, toast, sfx, note, onCommands }) {
   let panel = null;
   let kept = false;
-  let returnFocus = null;
   const commands = () => [
     { id: "environment-picker", label: "Environment…", keywords: "sky skybox background appearance aurora trench vault preview", run: open },
     ...ENVIRONMENTS.map((e) => ({ id: `environment-${e.id}`, label: `Environment: ${e.name}`, keywords: e.about, logs: true, run: () => set(e.id).catch((err) => toast(err.message, true)) })),
@@ -60,8 +59,7 @@ export function createEnvironments({ modals, post, toast, sfx, note, onCommands 
   function open() {
     if (panel) return;
     kept = false;
-    returnFocus = document.activeElement;
-    panel = modals.open("", { cls: "environment-panel", onClose: () => { if (!kept) revertEnvironment(); panel = null; returnFocus?.focus?.(); } });
+    panel = modals.open("", { cls: "environment-panel", label: "Choose your surroundings", onClose: () => { if (!kept) revertEnvironment(); panel = null; } });
     render();
     panel.querySelector(`[data-env="${environmentState().id}"]`).focus();
   }

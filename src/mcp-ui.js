@@ -1,5 +1,6 @@
 import { escapeHtml as h, timeAgo } from "./format.js";
 import { colorVar } from "./theme.js";
+import { patch } from "./reconcile.js";
 import "./mcp.css";
 
 const STATUS = { unknown: "Not reported", notStarted: "Not started", starting: "Connecting", connected: "Connected", authenticationRequired: "Authentication required", failed: "Connection failed", cancelled: "Cancelled", disabled: "Disabled" };
@@ -38,15 +39,17 @@ export function createMcpUi({ modals, toast, read = (url) => fetch(url) }) {
   async function inspect(node) {
     const slot = document.getElementById("insp-mcp");
     if (!slot) return;
-    slot.innerHTML = `<p class="dim" role="status">Reading MCP metadata…</p>`;
+    // The map's updates ask again: what it shows stays until there's more.
+    if (!slot.firstChild) patch(slot, `<p class="dim" role="status">Reading MCP metadata…</p>`);
     try {
       const info = await load(node);
       if (!slot.isConnected) return;
-      slot.innerHTML = summary(info);
+      patch(slot, summary(info));
       slot.querySelector("[data-mcp-open]").onclick = () => open(node);
     } catch (err) {
-      if (slot.isConnected) slot.innerHTML = `<p class="dim">${h(err.message)}</p><button class="act" data-mcp-retry>Try again</button>`;
-      slot.querySelector("[data-mcp-retry]")?.addEventListener("click", () => inspect(node));
+      if (!slot.isConnected) return;
+      patch(slot, `<p class="dim">${h(err.message)}</p><button class="act" data-mcp-retry>Try again</button>`);
+      slot.querySelector("[data-mcp-retry]").onclick = () => inspect(node);
     }
   }
   async function open(node) {

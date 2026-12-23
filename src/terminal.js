@@ -98,14 +98,47 @@ export function createTerminalDrawer({ api, sfx, toast, folderOf }) {
     if (meta?.replay) t.replaying = true;
     t.term.write(data, () => { if (meta?.replay) t.replaying = false; });
   });
-  api.onExit((id, code) => {
-    const t = tabs.find((x) => x.id === id);
-    if (!t) return;
+  function ended(t, how) {
     t.exited = true;
     const muted = [1, 3, 5].map((i) => parseInt(THEME.colors.muted.slice(i, i + 2), 16)).join(";");
-    t.term.write(`\r\n\x1b[38;2;${muted}m[the shell exited with code ${code}; press any key to close the tab]\x1b[0m`);
+    t.term.write(`\r\n\x1b[38;2;${muted}m[${how}; press any key to close the tab]\x1b[0m`);
     renderTabs();
+  }
+  api.onExit((id, code) => {
+    const t = tabs.find((x) => x.id === id);
+    if (t) ended(t, `the shell exited with code ${code}`);
   });
+
+  // The service answers again. The shells live in it: with the same service
+  // they're still there, and are shown from the start, since what they
+  // printed meanwhile went unread. A new one has none of them, and numbers
+  // its own from 1, so a tab whose shell went gives up its number.
+  let gone = 0;
+  let restored = false;
+  async function again() {
+    const list = (await api.list().catch(() => null)) ?? null;
+    if (!list) return;
+    if (!restored) return restore(list);
+    for (const t of tabs) {
+      if (t.id < 0) continue;
+      if (list.some((x) => x.id === t.id && x.pid === t.pid)) {
+        if (t.exited) continue;
+        t.term.reset();
+        await api.watch(t.id, true);
+        continue;
+      }
+      t.id = --gone;
+      if (!t.exited) ended(t, "the shell ended as XenoNet's service restarted");
+    }
+    renderTabs();
+  }
+
+  // The shells the service has, shown as tabs: once, when the drawer is made,
+  // or when the service first answers after that.
+  async function restore(list) {
+    restored = true;
+    for (const shell of list) if (!tabs.some((t) => t.id === shell.id)) await newTab({ profile: shell.profile, cwd: shell.cwd, restored: shell });
+  }
 
   function renderTabs() {
     tabsEl.innerHTML = tabs
@@ -187,7 +220,7 @@ export function createTerminalDrawer({ api, sfx, toast, folderOf }) {
     }
     fit.fit();
     const created = restored ?? await api.create({ profile: prof.id, cwd, cols: term.cols, rows: term.rows });
-    const t = { id: created.id, term, fit, search, el, title: prof.label, cwd: created.cwd, profile: prof.id, renderer: webgl ? "webgl" : "dom", exited: false };
+    const t = { id: created.id, pid: created.pid, term, fit, search, el, title: prof.label, cwd: created.cwd, profile: prof.id, renderer: webgl ? "webgl" : "dom", exited: false };
     tabs.push(t);
     await api.watch?.(t.id, !!restored);
 
@@ -267,7 +300,8 @@ export function createTerminalDrawer({ api, sfx, toast, folderOf }) {
   function closeTab(t) {
     const i = tabs.indexOf(t);
     if (i < 0) return;
-    api.kill(t.id);
+    // One whose shell went with the last service has no number of its own.
+    if (t.id > 0) api.kill(t.id);
     t.term.dispose();
     t.el.remove();
     tabs.splice(i, 1);
@@ -374,14 +408,13 @@ export function createTerminalDrawer({ api, sfx, toast, folderOf }) {
     true,
   );
 
-  api.list?.().then(async (list) => {
-    for (const restored of list || []) await newTab({ profile: restored.profile, cwd: restored.cwd, restored });
-  }).catch((err) => toast(`Could not restore terminals: ${err.message}`));
+  api.list?.().then((list) => restored || restore(list || [])).catch((err) => toast(`Could not restore terminals: ${err.message}`));
 
   return {
     show,
     hide,
     toggle,
+    again,
     newTab,
     write(id, text) {
       const t = tabs.find((t) => t.id === id) ?? (id == null ? active : null);

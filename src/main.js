@@ -1,4 +1,4 @@
-import { linkWatcher } from "./link-resync.js";
+import { eventStream, mapReader } from "./link-resync.js";
 import { createUpdatesPanel } from "./updates.js";
 import { createBackground } from "./background.js";
 import { createNetwork } from "./network.js";
@@ -49,7 +49,7 @@ import { createSheets } from "./sheets.js";
 import { createYou } from "./you.js";
 import { isActorId } from "./actors.js";
 import { youHere, createTargetWatch, createSaidEcho } from "./actors-model.js";
-import { createWindowCalls, createActorRequests, createActorTokens } from "./actor-requests.js";
+import { createWindowCalls, createActorRequests, createActorTokens, RESTARTING } from "./actor-requests.js";
 import { createRemoteConnections } from "./remote-panel.js";
 import { createHostFilters, decorate as decorateHosts, hostOfId, setHere } from "./hosts.js";
 import { inNetwork } from "./network-model.js";
@@ -59,6 +59,16 @@ import "./hosts.css";
 
 const params = new URLSearchParams(location.search);
 const desktop = window.xenonetDesktop ?? null;
+
+// Desktop says once that the service is back. The page may still be loading
+// then, with what it read so far failed: the stream, made once it has the
+// map, is told so.
+let events = null;
+let cameBack = false;
+desktop?.onServiceBack?.(() => {
+  if (events) events.restart();
+  else cameBack = true;
+});
 
 // Dev builds keep the page's uncaught errors for scripts and tests (see
 // driver.js), from the start, so ones raised while booting count too.
@@ -232,7 +242,9 @@ async function renameSession(id, title) {
 }
 
 async function ack(ids) {
-  for (const id of ids) await post("/api/ack", { sessionId: id });
+  let kept = 0;
+  for (const id of ids) if (!(await post("/api/ack", { sessionId: id }).catch(() => null))?.ok) kept++;
+  if (kept) return hud.toast(ids.length > 1 ? `Couldn't dismiss ${kept} of ${ids.length} alerts` : "Couldn't dismiss it", true);
   hud.toast(ids.length > 1 ? `Dismissed ${ids.length} alerts` : "Dismissed");
 }
 
@@ -1065,12 +1077,14 @@ function linkForks(graph) {
     if (parent && !n.parentId) Object.assign(n, { parentId: parent, parentKind: "fork" });
   }
 }
-fetch("/api/runs/forks")
-  .then((r) => (r.ok ? r.json() : { forks: [] }))
-  .then((r) => {
-    for (const f of r.forks ?? []) forks.set(f.child, f.parent);
-    if (forks.size && serverGraph) applyGraph();
-  }, () => {});
+const readForks = () =>
+  fetch("/api/runs/forks")
+    .then((r) => (r.ok ? r.json() : { forks: [] }))
+    .then((r) => {
+      for (const f of r.forks ?? []) forks.set(f.child, f.parent);
+      if (forks.size && serverGraph) applyGraph();
+    }, () => {});
+void readForks();
 
 function applyGraph(graph = serverGraph) {
   serverGraph = graph;
@@ -1269,39 +1283,64 @@ function applyLive(snap) {
   }
 }
 
-// The server may be restarting (in XenoNet Dev, an edit under server/ does
-// that as the page reloads), so the first fetch tries again until it answers.
-async function boot() {
-  for (let wait = 500; ; wait = Math.min(wait * 2, 4000)) {
-    try {
-      return await Promise.all([fetch("/api/graph").then((r) => r.json()), fetch("/api/live").then((r) => r.json())]);
-    } catch {
-      await new Promise((r) => setTimeout(r, wait));
-    }
+// The actors' list. The service answers 503 when it keeps none; Desktop's
+// own, while the service starts again, says nothing of them.
+async function readActors() {
+  const r = await fetch("/api/actors").catch(() => null);
+  const body = await r?.json().catch(() => null);
+  if (!body) return;
+  if (r.status === 503 && body.code !== RESTARTING) return actorsAreOff();
+  if (!r.ok) return;
+  if (actorsOff) {
+    actorsOff = false;
+    scene.actorLayer.setEnabled(true);
   }
+  applyActors(body);
 }
-const [graph, live] = await boot();
+
+// What the page reads once and then hears of changes to.
+function readSettings() {
+  fetch("/api/theme").then((r) => r.json()).then(syncTheme, () => {});
+  themesUi.load();
+  environmentsUi.load().catch(() => {});
+  // The doctor's latest results (the server runs it a minute after it starts).
+  fetch("/api/doctor").then((r) => (r.ok ? r.json() : null)).then((r) => r && alerts.setDoctor(r), () => {});
+}
+
+const readMap = mapReader();
+const [graph, live] = await readMap();
 applyGraph(graph);
 applyLive(live);
-fetch("/api/actors").then(async (r) => (r.status === 503 ? actorsAreOff() : applyActors(await r.json())), () => {});
+void readActors();
 actorRequests.refresh();
-network.refresh().catch(() => {});
+void network.refresh();
 document.getElementById("boot").classList.add("done");
 if (params.has("wallpaper")) setWallpaper(true);
 
-const events = new EventSource("/api/events");
-const link = linkWatcher({
-  state: (s) => hud.setLink(s),
-  resync() {
-    boot().then(([g, l]) => (applyGraph(g), applyLive(l)));
-    fetch("/api/actors").then(async (r) => (r.status === 503 ? actorsAreOff() : applyActors(await r.json())), () => {});
-    actorRequests.refresh();
-    network.refresh().catch(() => {});
-    void readAsks();
-  },
-});
-events.addEventListener("open", () => link.open());
-events.addEventListener("error", () => link.error());
+// The stream is back after an outage, or Desktop says the service is: it may
+// be another one, so everything the page reads once is read again, and what
+// it holds of its own (panels, the selection, what's typed) stays.
+function resync() {
+  readMap().then((read) => {
+    if (!read) return;
+    applyGraph(read[0]);
+    applyLive(read[1]);
+  });
+  void readActors();
+  actorTokens.again();
+  void actorRequests.again();
+  you.again();
+  void network.refresh();
+  void readAsks();
+  void readForks();
+  readSettings();
+  void spotifyChip.refresh();
+  void telemetry.refreshSpend();
+  intentsPanel.changed();
+  void actorsPanel?.tunnelsChanged();
+  void terminal?.again();
+}
+events = eventStream("/api/events", { state: (s) => hud.setLink(s), resync, behind: cameBack });
 events.addEventListener("graph", (e) => applyGraph(JSON.parse(e.data)));
 events.addEventListener("live", (e) => applyLive(JSON.parse(e.data)));
 events.addEventListener("activity", (e) => {
@@ -1405,12 +1444,8 @@ events.addEventListener("theme", (e) => {
   themesUi.load();
 });
 events.addEventListener("themes", () => themesUi.load());
-fetch("/api/theme").then((r) => r.json()).then(syncTheme, () => {});
-themesUi.load();
-environmentsUi.load().catch(() => {});
+readSettings();
 events.addEventListener("environment", (e) => syncEnvironment(JSON.parse(e.data).id));
-// The doctor's latest results (the server runs it a minute after it starts).
-fetch("/api/doctor").then((r) => r.json()).then((r) => alerts.setDoctor(r), () => {});
 // One agent messaging others through XenoNet's engine: a beam to each, and a
 // line in the activity feed. An actor's message (from actor:<slug>) is
 // drawn from the actor, as what else it does is, and listed as its own.
@@ -1461,8 +1496,8 @@ let lastInputAt = Date.now();
 let hiddenAt = null;
 async function maybeWelcomeBack(since) {
   if (Date.now() - since < AWAY_MS || modals.isOpen || replay.active || wallpaperOn) return;
-  const d = await fetch(`/api/digest?since=${since}`).then((r) => r.json());
-  if (d.totals.toolCalls || d.totals.turns) modals.away(since);
+  const d = await fetch(`/api/digest?since=${since}`).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  if (d?.totals.toolCalls || d?.totals.turns) void modals.away(since, { quiet: true });
 }
 for (const type of ["pointerdown", "keydown", "wheel"]) {
   addEventListener(
@@ -1509,7 +1544,13 @@ function dayTick() {
       shown = localStorage.getItem(key) === "1";
       if (!shown) localStorage.setItem(key, "1");
     } catch {}
-    if (!shown && !modals.isOpen && !wallpaperOn) modals.dayLog();
+    // One that couldn't be read is still to be shown: the next tick tries.
+    if (!shown && !modals.isOpen && !wallpaperOn)
+      modals.dayLog({ quiet: true }).then((day) => {
+        try {
+          if (!day) localStorage.removeItem(key);
+        } catch {}
+      });
   }
 }
 dayTick();

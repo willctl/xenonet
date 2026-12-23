@@ -1008,7 +1008,10 @@ one within ten minutes. Otherwise it holds them, and acts only for itself.
 - **Every console shows every machine** from its presence: its agents as
   cards, their states and what waits on you. Detail is on inside a
   network; "Share with the network: titles only" turns it off for one
-  machine.
+  machine. The service tells its pages (`net`, on `/api/events`) when a
+  machine, its settings or its agents change, and they read the network
+  again; how long ago a session worked and its last words don't count as a
+  change.
 - **Transcripts and stats** of another machine open only in a window
   host's window, over svc/2's window reads. A machine that shares titles
   only keeps its transcripts and serves stats.

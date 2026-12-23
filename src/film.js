@@ -78,7 +78,7 @@ export function createFilm({ scene, replay }) {
 
   function stop() {
     cancelAnimationFrame(raf);
-    if (replay.active) replay.exit();
+    replay.exit();
     scene.setRedaction(null);
     document.body.classList.remove("filming");
     root.hidden = true;

@@ -147,7 +147,7 @@ export function createThemes({ post, sfx, toast, note, desktop = null, onCommand
   let loading = null;
   function load() {
     loading ??= fetch("/api/themes")
-      .then((r) => r.json())
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error("the themes didn't answer"))))
       .then((res) => {
         list = res.themes;
         current = res.current;
