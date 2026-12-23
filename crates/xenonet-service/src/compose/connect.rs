@@ -34,6 +34,9 @@ impl Machine for Here {
     fn exists(&mut self, path: &str) -> bool {
         fs::exists(path)
     }
+    fn real(&mut self, path: &str) -> String {
+        fs::real(path)
+    }
     fn make_dir(&mut self, dir: &str) -> Result<(), Problem> {
         fs::mkdir_all(dir).map_err(problem)
     }
@@ -143,7 +146,7 @@ async fn run_on(f: impl FnOnce() -> Result<Value, Problem> + Send + 'static) -> 
 #[async_trait]
 impl Connect for ConnectDriver {
     async fn preview(&self) -> R<Value> {
-        let mut out = self.run(|c, k| c.preview(k)).await?;
+        let mut out = self.run(|c, k| Ok(c.preview(k))).await?;
         let named = self.named_previews().await?;
         if !named.is_empty() {
             out["roots"] = Value::Array(named);
@@ -224,7 +227,7 @@ impl ConnectDriver {
         let mut out = Vec::new();
         for (app, root, core) in &self.roots {
             let core = core.clone();
-            let preview = run_on(move || core.preview(&mut Here)).await?;
+            let preview = run_on(move || Ok(core.preview(&mut Here))).await?;
             let entry = preview.get("apps").and_then(Value::as_array).and_then(|a| a.iter().find(|e| e.get("id").and_then(Value::as_str) == Some(app.as_str()))).cloned();
             out.push(serde_json::json!({ "app": app, "root": root, "entry": entry }));
         }
@@ -269,6 +272,27 @@ mod tests {
         assert_eq!(after, serde_json::json!({ "theme": "dark", "hooks": { "Stop": [{ "hooks": [mine] }] } }));
         // An app that keeps one folder has no folder to take them out of.
         assert!(driver.remove_root_hooks("hermes", "/x").await.is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_settings_file_keeps_its_link_and_its_mode() {
+        use std::os::unix::fs::PermissionsExt;
+        use xenonet_adapter::connect::Shared;
+        let dir = std::env::temp_dir().join(format!("xenonet-connect-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("dotfiles")).unwrap();
+        let (kept, file) = (dir.join("dotfiles/settings.json"), dir.join("settings.json"));
+        std::fs::write(&kept, "{}").unwrap();
+        std::fs::set_permissions(&kept, std::fs::Permissions::from_mode(0o600)).unwrap();
+        std::os::unix::fs::symlink("dotfiles/settings.json", &file).unwrap();
+        Shared::write_json(&mut Here, &file.to_string_lossy(), &serde_json::json!({ "a": 1 })).unwrap();
+        assert!(std::fs::symlink_metadata(&file).unwrap().file_type().is_symlink());
+        assert_eq!(std::fs::read_to_string(&kept).unwrap(), "{\n  \"a\": 1\n}\n");
+        assert_eq!(std::fs::metadata(&kept).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(std::fs::read_dir(dir.join("dotfiles")).unwrap().count(), 1, "no temporary file left");
+        assert_eq!(std::fs::read_to_string(dir.join("settings.json.before-xenonet")).unwrap(), "{}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

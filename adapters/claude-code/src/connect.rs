@@ -232,9 +232,7 @@ impl Format for ClaudeSettings {
     }
 
     fn remove_hooks(&self, k: &Shared, c: &mut dyn Machine) -> Result<()> {
-        let settings = k.read_json(c, &self.settings_file)?;
-        let merged = k.merge(c, &settings, &|h| self.is_xenonet(h), None)?;
-        Shared::write_json(c, &self.settings_file, &merged)
+        k.take_hooks_out(c, &self.settings_file, &|h| self.is_xenonet(h))
     }
 
     fn remove_server(&self, _k: &Shared, c: &mut dyn Machine, cli: Option<&str>, name: &str) {
@@ -395,7 +393,7 @@ mod tests {
         let c = at(47840.0);
         let (_, cf) = claude_at(47840.0);
         let mut m = FakeMachine { clis: vec!["claude".into()], ..FakeMachine::default() };
-        let before = c.preview(&mut m).unwrap();
+        let before = c.preview(&mut m);
         let entry = &before["apps"][0];
         assert_eq!((entry["app"].as_str(), entry["cli"].as_str()), (Some("claude"), Some("/bin/claude")));
         assert_eq!(entry["changes"][0]["state"], json!("missing"));
@@ -421,12 +419,21 @@ mod tests {
             json!({ "mcpServers": { "xenonet": { "type": "stdio", "command": "/x/xenonet", "args": ["mcp"], "env": { "XENONET_PORT": "47840" } } } }).to_string(),
         );
         m.files.insert("/x/xenonet".into(), String::new());
-        let after = c.preview(&mut m).unwrap();
+        let after = c.preview(&mut m);
         assert_eq!(after["apps"][0]["changes"][0]["state"], json!("present"));
         assert_eq!(after["apps"][0]["changes"][1]["state"], json!("present"));
         c.remove(&mut m).unwrap();
         let left: Value = serde_json::from_str(&m.files[&cf.settings_file]).unwrap();
         assert_eq!(left, json!({}));
         assert!(m.files.contains_key(format!("{}.before-xenonet", cf.settings_file)), "a copy of the file as it was");
+        // A file with none of its hooks stays as it was written, and one
+        // that isn't there isn't made.
+        let yours = r#"{"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "mine"}]}]}, "theme": "dark"}"#;
+        m.files.insert(cf.settings_file.clone(), yours.into());
+        c.remove(&mut m).unwrap();
+        assert_eq!(m.files[&cf.settings_file], yours);
+        m.files.remove(&cf.settings_file);
+        c.remove(&mut m).unwrap();
+        assert!(!m.files.contains_key(&cf.settings_file));
     }
 }

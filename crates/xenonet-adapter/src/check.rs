@@ -219,6 +219,11 @@ pub fn connected(c: &dyn CheckCtx, app: &str, name: &str) -> Verdict {
     let a = connect.and_then(|cn| cn.get("apps")).and_then(Value::as_array).and_then(|apps| apps.iter().find(|x| x.get("app").and_then(Value::as_str) == Some(app)));
     let Some(a) = a else { return Verdict::skip("needs XenoNet running") };
     let changes = list(a.get("changes"));
+    let broken = list(a.get("broken"));
+    // Settings XenoNet can't read, so it can't say what's in them.
+    if changes.is_empty() && !broken.is_empty() {
+        return Verdict::fail(broken.iter().map(display).collect::<Vec<_>>().join("; "), Some("Fix that file, then run xenonet connect."));
+    }
     let unconnected = changes.iter().all(|x| x.get("state").and_then(Value::as_str) == Some("missing"));
     if unconnected && a.get("installed") == Some(&json!(false)) {
         return Verdict::skip(format!("{name} isn't installed"));
@@ -246,7 +251,6 @@ pub fn connected(c: &dyn CheckCtx, app: &str, name: &str) -> Verdict {
     if !stale.is_empty() {
         return Verdict::warn(format!("partly connected ({})", stale.join(", ")), Some("Run xenonet connect again."));
     }
-    let broken = list(a.get("broken"));
     if !broken.is_empty() {
         let fix = if plugin { "Install XenoNet, or put its xenonet command on your PATH." } else { "Run xenonet connect again." };
         return Verdict::fail(format!("connected, but {}", broken.iter().map(display).collect::<Vec<_>>().join("; ")), Some(fix));
@@ -405,6 +409,10 @@ mod tests {
         let partly = json!({ "changes": [{ "id": "hooks", "state": "present" }, { "id": "mcp", "state": "stale" }] });
         let v = on(connect("grok", partly), "grok", "Grok Build");
         assert_eq!((v.status, v.detail.as_str(), v.fix.as_deref()), (Status::Warn, "partly connected (mcp stale)", Some("Run xenonet connect again.")));
+        let unread = json!({ "changes": [], "broken": ["~/.claude/settings.json isn't valid JSON (line 1, column 3), so XenoNet leaves it alone"] });
+        let v = on(connect("claude", unread), "claude", "Claude Code");
+        assert_eq!((v.status, v.fix.as_deref()), (Status::Fail, Some("Fix that file, then run xenonet connect.")));
+        assert!(v.detail.starts_with("~/.claude/settings.json isn't valid JSON"), "{}", v.detail);
         let plugin = json!({ "changes": [{ "id": "hooks", "state": "present", "via": "plugin" }], "broken": ["the hook's command is gone"] });
         let v = on(connect("claude", plugin), "claude", "Claude Code");
         assert_eq!((v.status, v.fix.as_deref()), (Status::Fail, Some("Install XenoNet, or put its xenonet command on your PATH.")));

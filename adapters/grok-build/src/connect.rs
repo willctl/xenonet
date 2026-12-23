@@ -11,7 +11,6 @@ pub mod toml;
 use serde_json::{json, Map, Value};
 use xenonet_adapter::apps::App;
 use xenonet_adapter::connect::{cli_json, event_list, events_of, hook_set, join, list_strings, Format, Found, Machine, Problem, Result, Shared};
-use xenonet_os::nodepath::NATIVE;
 use xenonet_os::paths::tilde;
 
 /// The app's config format, for a connect.
@@ -65,27 +64,14 @@ impl GrokHooks {
         )
     }
 
-    // Writes config.toml as `edit` makes it: through a copy of the file (so
-    // it keeps its mode), with a copy of it as it was the first time
-    // XenoNet changes it.
+    // Writes config.toml as `edit` makes it, when that changes anything.
     fn write_config(&self, k: &Shared, c: &mut dyn Machine, edit: &dyn Fn(&str) -> std::result::Result<String, String>) -> Result<()> {
         let before = k.read_text(c, &self.config_file)?;
         let after = edit(&before).map_err(Problem::new)?;
         if after == before {
             return Ok(());
         }
-        c.make_dir(&NATIVE.dirname(&self.config_file))?;
-        let tmp = format!("{}.tmp-xenonet", self.config_file);
-        if c.exists(&self.config_file) {
-            let first = format!("{}.before-xenonet", self.config_file);
-            if !c.exists(&first) {
-                c.copy(&self.config_file, &first)?;
-            }
-            c.copy(&self.config_file, &tmp)?;
-        }
-        c.write_text(&tmp, &after)?;
-        c.rename(&tmp, &self.config_file)?;
-        Ok(())
+        Shared::replace(c, &self.config_file, &after)
     }
 
     // XenoNet's hooks file: written as the settings files are, and taken
@@ -215,7 +201,7 @@ mod tests {
         // Grok Build isn't here: connecting every app leaves it out, but
         // the preview still says what connecting would do.
         assert_eq!(c.installed_ids(&mut m).unwrap(), Vec::<String>::new());
-        let before = c.preview(&mut m).unwrap();
+        let before = c.preview(&mut m);
         let entry = &before["apps"][0];
         assert_eq!((entry["installed"].as_bool(), entry["cli"].as_str()), (Some(false), None));
         assert_eq!(entry["changes"][0]["where"], json!(xenonet_os::nodepath::join(&["~", ".grok", "config.toml"])));
@@ -231,7 +217,7 @@ mod tests {
         assert!(m.files.contains_key("/h/.grok/config.toml.before-xenonet"));
         let hooks: Value = serde_json::from_str(&m.files["/h/.grok/hooks/xenonet.json"]).unwrap();
         assert_eq!(hooks["hooks"]["SessionStart"][0]["hooks"][0]["command"], json!("XENONET_PORT=47840 '/x/xenonet' hook grok"));
-        let after = c.preview(&mut m).unwrap();
+        let after = c.preview(&mut m);
         assert_eq!(after["apps"][0]["changes"][0]["state"], json!("present"));
         assert_eq!(after["apps"][0]["changes"][1]["state"], json!("present"));
 
@@ -243,7 +229,7 @@ mod tests {
         // A server written another way is left alone, and the preview
         // says so.
         m.files.insert("/h/.grok/config.toml".into(), "[mcp_servers]\nxenonet = { command = \"x\" }\n".into());
-        let foreign = c.preview(&mut m).unwrap();
+        let foreign = c.preview(&mut m);
         assert_eq!(foreign["apps"][0]["changes"][0]["state"], json!("different"));
         assert_eq!(
             foreign["apps"][0]["notes"][1],
