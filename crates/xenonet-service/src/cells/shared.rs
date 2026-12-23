@@ -334,12 +334,13 @@ impl CellRunner {
     /// Runs the job's plan in a clone of the prepared cell: the program is
     /// the app's wrapper, the sign-in goes in first on standard input and then
     /// the prompt, and what comes back is the result folder, the manifest and
-    /// the changes. The cell is removed however this ends.
-    pub(super) fn run_job(&self, job: &dyn Job) -> Result<Outcome, ConfineError> {
-        on_own_thread(|| self.run_job_async(job))
+    /// the changes. The cell, called `name` (one [`CellRunner::new_name`]
+    /// gave), is removed however this ends.
+    pub(super) fn run_job(&self, job: &dyn Job, name: &CellName) -> Result<Outcome, ConfineError> {
+        on_own_thread(|| self.run_job_async(job, name))
     }
 
-    async fn run_job_async(&self, job: &dyn Job) -> Result<Outcome, ConfineError> {
+    async fn run_job_async(&self, job: &dyn Job, name: &CellName) -> Result<Outcome, ConfineError> {
         let plan = job.plan();
         // The only program that is handed the sign-in: any other would
         // take its first line, the sign-in, for something else.
@@ -355,9 +356,8 @@ impl CellRunner {
         check_project_unchanged(plan)?;
         let (prepared, lock) = self.prepared_for_run(&plan.wall, &plan.app)?;
         let from: CellName = prepared.cell.parse().map_err(host)?;
-        let name = self.new_name()?;
-        let stage = self.fresh_stage(&name)?;
-        let result = self.job_cell(job, &from, &name, &stage, lock).await;
+        let stage = self.fresh_stage(name)?;
+        let result = self.job_cell(job, &from, name, &stage, lock).await;
         let _ = std::fs::remove_dir_all(stage.join("in"));
         if result.is_err() {
             let _ = std::fs::remove_dir_all(&stage);

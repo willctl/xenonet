@@ -6,9 +6,11 @@
 //! behind the guest firewall that keeps the host's addresses closed) under
 //! `env -i` and exactly the plan's environment, brings the result out
 //! if asked, and removes the cell. Every step goes through Adytum's ledger,
-//! so `adytum ls` and the doctor see the cell, and a run that dies midway is
-//! cleaned up by [`CellRunner::reconcile_now`] (the service calls it at
-//! start) or by the next run's own reconcile.
+//! so `adytum ls` and the doctor see the cell. A step that was cut short is
+//! settled by the next run's own reconcile, or [`CellRunner::reconcile_now`].
+//! That leaves a cell that was running as it is, so a run the service didn't
+//! see to its end has its cell removed by name when the service next starts
+//! ([`CellRunner::remove_left`], from `compose/runtime/cellruns.rs`).
 //!
 //! The cell is named with a prefix `name_is_ours` accepts: `adytum-xn-` in
 //! production, `adytum-test-` in tests (set with [`CellRunner::with_prefix`]).
@@ -103,7 +105,9 @@ impl CellRunner {
         Ok(self)
     }
 
-    fn new_name(&self) -> Result<CellName, ConfineError> {
+    /// A name for a run's cell, made before the run so its record can hold it
+    /// before there is a cell to lose.
+    pub fn new_name(&self) -> Result<CellName, ConfineError> {
         let id = CellId::new_random().map_err(host)?.to_string();
         let short: String = id.trim_start_matches(CellId::PREFIX).chars().take(8).collect();
         format!("{}{short}", self.prefix).parse::<CellName>().map_err(host)
@@ -141,12 +145,33 @@ impl CellRunner {
 
     /// Settles Adytum's ledger with the driver now: a cell a run left half
     /// made, or that vanished, is removed or finished. The service calls
-    /// this once at start. Returns the names it acted on.
+    /// this at its start when a run was cut short. Returns the names it
+    /// acted on.
     pub fn reconcile_now(&self) -> Result<Vec<String>, ConfineError> {
         on_own_thread(|| async {
             let report = self.cells()?.reconcile().await.map_err(host)?;
             Ok(report.removed.iter().chain(report.finished.iter()).map(ToString::to_string).collect())
         })
+    }
+
+    /// Removes what a run whose XenoNet is gone left: its staged folder and
+    /// the cell called `cell`, which is one this runner named. A cell that is
+    /// not in Adytum's ledger was never made, or is gone already.
+    pub fn remove_left(&self, cell: &str) -> Result<(), ConfineError> {
+        let name: CellName = cell.parse().map_err(host)?;
+        if !name.as_str().starts_with(&self.prefix) {
+            return Err(ConfineError::Host(format!("{name} is not a name this runner gives a run's cell")));
+        }
+        let stage = self.stage_root().join(name.as_str());
+        let staged = if stage.exists() { std::fs::remove_dir_all(&stage) } else { Ok(()) };
+        on_own_thread(|| async {
+            let cells = self.cells()?;
+            if cells.list().map_err(host)?.iter().any(|c| c.spec.name == name) {
+                cells.remove(&name).await.map_err(host)?;
+            }
+            Ok(())
+        })?;
+        staged.map_err(|e| ConfineError::Host(format!("the copy of the project in {} could not be removed: {e}", stage.display())))
     }
 
     /// Adytum's cells under `home`: its ledger, with the driver.
