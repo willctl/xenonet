@@ -9,7 +9,10 @@ exclude = ["xenolith"]
 [workspace.package]
 version = "0.2.0"
 edition = "2021"
-rust-version = "1.89"
+# The oldest Rust any crate here builds on, which iroh and notify set. One
+# number for all: they ship as one binary, and cargo picks every package in
+# the lock to build on the oldest a member declares.
+rust-version = "1.91"
 license = "MIT"
 authors = ["willctl"]
 repository = "https://github.com/willctl/xenonet"
@@ -251,6 +254,8 @@ single_match_else = "allow"
 if_not_else = "allow"
 match_same_arms = "allow"
 implicit_hasher = "allow"
+# `10 * 60` seconds beside `90` reads as well as minutes beside seconds.
+duration_suboptimal_units = "allow"
 # The port computes as the JS does: numbers are f64, compared exactly and
 # cast where JS truncates, on purpose.
 float_cmp = "allow"
