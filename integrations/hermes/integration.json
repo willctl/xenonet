@@ -49,5 +49,5 @@
     "A message handed to a session was seen in 1.0.8's `hermes chat -q`, and in 0.19.0's interactive CLI. The terminal UI, the desktop app and a messaging platform were not run.",
     "A cron job that went well was seen in a run; the other ways one ends (error, delivery_failed, delivery_queued, blocked_config, cancelled) were read in the source."
   ],
-  "notes": "PyPI's package stopped at 0.19.0 (schema 22) while the repository's releases went on to 1.0.8, so the repository is the one to follow, on the line 1.x: its older tags are dates (v2026.9.24), which would read as newer, so a person looks for a 2.0. A session key for inject_message came between 0.20.0 and 0.20.4. The tag v1.0.8 has version 1.0.6 in its pyproject.toml; Hermes itself says 1.0.8. The probe reads the source and runs nothing of Hermes's."
+  "notes": "PyPI's package stopped at 0.19.0 (schema 22) while the repository's releases went on to 1.0.8, so the repository is the one to follow, on the line 1.x: its older tags are dates (v2026.9.24), which would read as newer, so a person looks for a 2.0. A session key for inject_message came in 0.20.1 (tag v2026.8.13). The tag v1.0.8 has version 1.0.6 in its pyproject.toml; Hermes itself says 1.0.8. The probe reads the source and runs nothing of Hermes's."
 }

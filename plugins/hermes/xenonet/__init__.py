@@ -185,13 +185,15 @@ def reply_hint(message, sender):
 class Reporter:
     """Queues facts from the hooks and sends them from one thread."""
 
-    def __init__(self, token, inject, ports_=None, clock=time.time, opener=None, state_file=None, where=None, keyed=True):
+    def __init__(self, token, inject, ports_=None, clock=time.time, opener=None, state_file=None, where=None, keyed=True, takes=None):
         self.token = token
         # Hands Hermes a message for a session: whether Hermes took it.
         self.inject = inject
         # Whether Hermes takes one by a session's key, else only for the CLI
         # it runs, whichever session that's in.
         self.keyed = keyed
+        # Whether Hermes would take one now, asked before any is read.
+        self.takes = takes or (lambda: True)
         # Messages read from XenoNet that Hermes hasn't taken yet.
         self.held = []
         # The folder the session a hook runs for works in. Hermes 1.x runs
@@ -243,8 +245,13 @@ class Reporter:
         self.note({"event": {"kind": "failed" if kw.get("failed") else "finished", "subject": "turn"}})
 
     def on_session_finalize(self, **kw):
-        """The session itself is over: closed, reset or left."""
-        if kw.get("platform") != "subagent" and kw.get("session_id"):
+        """The session itself is over: closed, reset or left. Hermes 1.x's
+        gateway outlives a local one and takes no message for it, so its key,
+        which ends in its id, is forgotten: the next session has its own."""
+        sid = kw.get("session_id")
+        if isinstance(sid, str) and sid and str(self.session_key or "").endswith(sid):
+            self.session_key = None
+        if kw.get("platform") != "subagent" and sid:
             self.note({"event": {"kind": "finished", "subject": "session"}})
 
     def on_admission(self, **kw):
@@ -330,16 +337,22 @@ class Reporter:
         if self.cwd:
             beat["cwd"] = self.cwd
         answer = self.call("POST", "/api/actors/heartbeat", beat)
+        unread = (answer or {}).get("unread") or 0
+        waiting = 0
         # Another Hermes process (a TUI host, a gateway) may hold the session:
-        # one that has none leaves the message unread for it.
-        if self.session_key and (self.held or (answer and answer.get("unread"))):
-            self.deliver(answer.get("unread") if answer else 0)
-        self.remember(answer is not None)
+        # one that has none leaves the message unread for it. So does one
+        # whose owner lets no message in: XenoNet keeps it, this doesn't last.
+        if self.held or unread:
+            if not self.takes():
+                waiting = unread
+            elif self.session_key:
+                self.deliver(unread)
+        self.remember(answer is not None, waiting + len(self.held))
 
-    def remember(self, ok):
+    def remember(self, ok, held=0):
         """Leaves `state.json` beside the plugin for xenonet doctor: when the
-        last heartbeat was answered, and how many messages Hermes hasn't
-        taken. Times, a flag and a count, nothing else."""
+        last heartbeat was answered, and how many messages wait for Hermes to
+        take them. Times, a flag and a count, nothing else."""
         if not self.state_file or (ok is False and self.was_ok is False):
             return
         self.was_ok = ok
@@ -348,8 +361,8 @@ class Reporter:
             fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
             with os.fdopen(fd, "w", encoding="utf-8") as f:
                 said = {"ok": ok, "at": int(self.clock() * 1000)}
-                if self.held:
-                    said["held"] = len(self.held)
+                if held:
+                    said["held"] = held
                 json.dump(said, f)
             os.replace(tmp, self.state_file)
         except OSError:
@@ -357,9 +370,9 @@ class Reporter:
 
     def deliver(self, unread=1):
         """Hands Hermes the waiting messages. Reading XenoNet's inbox takes
-        them out of it, so one Hermes refuses (its owner hasn't allowed it,
-        or the session is gone) is held and tried again at the next
-        heartbeat, and no more are read until it goes through."""
+        them out of it, so one Hermes refuses all the same (its session
+        just closed) is held and tried again at the next heartbeat, and no
+        more are read until it goes through."""
         if self.hand_over() and unread:
             got = self.call("POST", "/api/engine/inbox", {}) or []
             # The inbox answers a list of messages (a dict with `messages` too).
@@ -430,10 +443,21 @@ class Reporter:
 
 
 def takes_keys(ctx):
-    """Whether Hermes takes a message by a session's key: since 0.20.4."""
+    """Whether Hermes takes a message by a session's key: since 0.20.1."""
     try:
         return "session_key" in inspect.signature(ctx.inject_message).parameters
     except (TypeError, ValueError):
+        return True
+
+
+def lets_in(ctx, keyed):
+    """Whether Hermes would take a message now: its running CLI always does,
+    its gateway when the owner allows it, and before session keys nothing
+    else did. Hermes has no public way to ask, so where this can't tell, the
+    message is tried."""
+    try:
+        return ctx._manager._cli_ref is not None or (keyed and bool(ctx._gateway_injection_allowed()))
+    except Exception:
         return True
 
 
@@ -448,6 +472,7 @@ def register(ctx):
     r = Reporter(
         token, lambda text, key: ctx.inject_message(text, "user", **({"session_key": key} if keyed else {})),
         state_file=os.path.join(HERE, "state.json"), where=getattr(ctx, "session_cwd", None), keyed=keyed,
+        takes=lambda: lets_in(ctx, keyed),
     )
     for name, fn in (
         ("on_session_start", r.on_session_start), ("on_session_end", r.on_session_end),
