@@ -174,5 +174,5 @@
   ],
   "minimum": null,
   "unverified": [],
-  "notes": "src/scene.js runs the force graph's own frame (_animationCycle), which its types leave out, and src/fx.js reaches into three's bloom and output passes to draw them in one; both fall back when a part is missing, and the contract says so first. xterm.js has no newer stable than 6.0.0; its betas are 6.1. ajv and ajv-formats are for the tests."
+  "notes": "src/scene.js runs the force graph's own frame (_animationCycle), which its types leave out, and src/fx.js reaches into three's bloom and output passes to draw them in one; both fall back when a part is missing, and the contract says so first. Since 1.81 the force graph no longer takes one more step after a change of what shows, so src/scene.js places each node and line as it makes it. xterm.js has no newer stable than 6.0.0; its betas are 6.1. ajv and ajv-formats are for the tests."
 }

@@ -90,6 +90,7 @@ export function createScene(el, { onSelect, onHover, onPreview, onSonar, onPin, 
     const line = look.build({ from, to, width, opacity, bow });
     Object.assign(line.userData, { link: l, look, style, width, baseOpacity: opacity, glow: 0 });
     relinking?.lines.push(line);
+    if (Number.isFinite(l.source?.x) && Number.isFinite(l.target?.x)) placeLink(line, l.source, l.target);
     return line;
   }
 
@@ -105,6 +106,10 @@ export function createScene(el, { onSelect, onHover, onPreview, onSonar, onPin, 
     .nodeLabel(() => "")
     .nodeThreeObject((n) => {
       n.__obs = buildNode(n);
+      // The force graph places what it draws only while the layout runs, so
+      // a node or a line (makeLink) that a filter or a replay brings back
+      // once it has stopped starts out where it was.
+      if (Number.isFinite(n.x)) n.__obs.position.copy(posOf(n));
       if (redaction) redactLabel(n);
       return n.__obs;
     })
