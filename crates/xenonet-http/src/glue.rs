@@ -62,6 +62,9 @@ pub fn event(ctx: &Ctx, from: From, name: &str, data: Value) {
         (From::Engine, "receipt") => ctx.broadcast("message-receipt", &data),
         // A start you asked for: started, refused, or ended.
         (From::Engine, "start") => ctx.broadcast("start", &data),
+        // The network or another machine's agents changed: only that they
+        // did, since a page reads them with its key.
+        (From::Engine, "net") => ctx.broadcast("net", &data),
         // A copy of a session XenoNet forked to answer a message.
         (From::Engine, "fork") => ctx.broadcast("fork", &data),
         // The intents changed: one made, given, reported on or ended.
