@@ -202,3 +202,12 @@ fn a_refusal_repeats_no_text_of_the_run() {
         assert!(!refusal.to_string().contains(key) && !format!("{refusal:?}").contains(key), "{refusal}");
     }
 }
+
+#[test]
+fn a_body_of_very_many_small_values_is_too_large_to_read() {
+    // A few bytes of text a value here are many more once read, so
+    // the size of the body alone doesn't bound what a run makes this hold.
+    let body = |n: usize| format!("{{\"model\":\"m\",\"messages\":[],\"metadata\":[{}0]}}", "{},".repeat(n));
+    assert_eq!(code(Anthropic, &body(100_000)), "passes");
+    assert_eq!(code(Anthropic, &body(300_000)), "too-large");
+}

@@ -4,36 +4,54 @@
 
 use serde::de::{DeserializeSeed, Deserializer, Error as _, MapAccess, SeqAccess, Visitor};
 use serde_json::{Map, Number, Value};
+use std::cell::Cell;
 use std::fmt;
+
+/// The most values a body may hold. A small object is ten bytes of text and
+/// some hundreds once read, so a body's size alone doesn't bound what a run
+/// makes this process hold. A long session has some tens of thousands.
+const MAX_VALUES: usize = 250_000;
 
 /// Why a body couldn't be read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Unreadable {
     NotJson,
     RepeatedKey,
+    TooMany,
 }
 
 /// What the visitor says of a repeated key, to tell it from bad JSON.
 const REPEATED: &str = "xenonet: a key is given twice";
+const TOO_MANY: &str = "xenonet: too many values";
 
 pub(crate) fn read(body: &[u8]) -> Result<Value, Unreadable> {
     let mut de = serde_json::Deserializer::from_slice(body);
-    let value = Strict.deserialize(&mut de).map_err(|e| if e.to_string().starts_with(REPEATED) { Unreadable::RepeatedKey } else { Unreadable::NotJson })?;
+    let left = Cell::new(MAX_VALUES);
+    let value = Strict { left: &left }.deserialize(&mut de).map_err(|e| match e.to_string() {
+        s if s.starts_with(REPEATED) => Unreadable::RepeatedKey,
+        s if s.starts_with(TOO_MANY) => Unreadable::TooMany,
+        _ => Unreadable::NotJson,
+    })?;
     // One document and nothing after it.
     de.end().map_err(|_| Unreadable::NotJson)?;
     Ok(value)
 }
 
-struct Strict;
+/// Reads one value, and those in it, while there are any left to read.
+#[derive(Clone, Copy)]
+struct Strict<'a> {
+    left: &'a Cell<usize>,
+}
 
-impl<'de> DeserializeSeed<'de> for Strict {
+impl<'de> DeserializeSeed<'de> for Strict<'_> {
     type Value = Value;
     fn deserialize<D: Deserializer<'de>>(self, d: D) -> Result<Value, D::Error> {
+        self.left.set(self.left.get().checked_sub(1).ok_or_else(|| D::Error::custom(TOO_MANY))?);
         d.deserialize_any(self)
     }
 }
 
-impl<'de> Visitor<'de> for Strict {
+impl<'de> Visitor<'de> for Strict<'_> {
     type Value = Value;
 
     fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -62,7 +80,7 @@ impl<'de> Visitor<'de> for Strict {
     }
     fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Value, A::Error> {
         let mut out = Vec::new();
-        while let Some(v) = seq.next_element_seed(Strict)? {
+        while let Some(v) = seq.next_element_seed(self)? {
             out.push(v);
         }
         Ok(Value::Array(out))
@@ -70,7 +88,7 @@ impl<'de> Visitor<'de> for Strict {
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Value, A::Error> {
         let mut out = Map::new();
         while let Some(key) = map.next_key::<String>()? {
-            let v = map.next_value_seed(Strict)?;
+            let v = map.next_value_seed(self)?;
             if out.insert(key, v).is_some() {
                 return Err(A::Error::custom(REPEATED));
             }
