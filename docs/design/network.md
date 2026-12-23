@@ -704,10 +704,11 @@ offers it whole to the feed (`Feed::offer_compacted`, in the store's
 transaction): the live entries it lacks apply, what it held in the range
 that isn't live is dropped and never applied later, and what the compact
 entry leaves out of what it applied before ends: a claim is released, a
-handoff offer lapses (`compose/runtime/network.rs`, `ended`). A cancelled
-intent ends by its cancel, which stays live with it. Then it acks, or asks
-again when the answer was short. Mailboxes prune their queues by the same
-week.
+handoff offer lapses (`compose/runtime/network.rs`, `ended`). What ends is
+an entry, so a claim or an offer that a later entry, still open, made again
+stays. A cancelled intent ends by its cancel, which stays live with it.
+Then it acks, or asks again when the answer was short. Mailboxes prune
+their queues by the same week.
 
 ## svc/2: services and window reads
 
