@@ -3,7 +3,7 @@
   "$id": "https://xenonet.dev/schemas/drift/log/v1.json",
   "$comment": "Written from crates/xenonet-model by cargo test -p xenonet-model. Change the type there, not this file.",
   "title": "XenoNet's drift log",
-  "description": "drift.json in the cache folder: the drift the lenient readers have found in the other apps' data, merged across the processes that write it (the server, xenonet drift, npm run contracts), and when you last looked.",
+  "description": "drift.json in the cache folder: the drift the lenient readers have found in the other apps' data, merged across the processes that write it (the server and xenonet drift), and when you last looked.",
   "type": "object",
   "properties": {
     "version": {
@@ -21,7 +21,7 @@
           "type": "null"
         }
       ],
-      "description": "When you last looked at the drift (xenonet drift, or the console; never npm run contracts): what's first seen after it is new, and the doctor says so"
+      "description": "When you last looked at the drift (xenonet drift, or the console): what's first seen after it is new, and the doctor says so"
     },
     "records": {
       "type": "array",

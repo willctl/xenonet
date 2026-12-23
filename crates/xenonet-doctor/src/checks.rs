@@ -725,7 +725,7 @@ async fn command(c: &Ctx<'_>) -> Result<Value, Failure> {
     if !truthy(st.get("installed")) {
         return Ok(info(
             "not installed; once it is, xenonet doctor, xenonet agents and the rest work in a terminal",
-            Some("Install it from the palette (Install the xenonet command), or run node cli/xenonet.js install in a checkout of XenoNet."),
+            Some("Install it from the palette (Install the xenonet command), or run node scripts/xenonet.mjs install in a checkout of XenoNet."),
         ));
     }
     if !truthy(st.get("ours")) {
@@ -927,7 +927,7 @@ async fn observers(c: &Ctx<'_>) -> Result<Value, Failure> {
     }
     if !bad.is_empty() {
         let fix = if f.platform() == "darwin" {
-            "A file that can't be read is usually macOS privacy or its permissions: check them, then restart XenoNet. One in another shape means the product changed it: update XenoNet, and npm run contracts in a checkout lists what changed."
+            "A file that can't be read is usually macOS privacy or its permissions: check them, then restart XenoNet. One in another shape means the product changed it: update XenoNet, and xenonet drift lists what changed."
         } else {
             "XenoNet observes these products on macOS for now."
         };
