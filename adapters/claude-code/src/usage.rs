@@ -1,34 +1,114 @@
-//! core/claude-usage.js: Claude plan usage, as Anthropic answers the way
-//! Claude Code's /usage asks (GET api.anthropic.com/api/oauth/usage with
-//! Claude Code's own sign-in), and as Claude desktop's samples have it.
-//!
-//! Here, what each answer means: the sign-in a credentials text holds, the
-//! windows an answer gives, why there's no reading (no sign-in, an expired
-//! one, a pause Anthropic asked for, a refusal, another status), when to
-//! ask again, and the samples a desktop file holds. Reading the keychain or
-//! the file, the request itself and the vendor schemas' checks are the
-//! caller's.
+//! Claude plan usage, as Anthropic answers the way Claude Code's /usage
+//! asks (GET api.anthropic.com/api/oauth/usage with Claude Code's own
+//! sign-in), and as Claude desktop's samples have it: the sign-in a
+//! credentials text holds, the request, the windows an answer gives, and
+//! why there's no reading (no sign-in, an expired one, a pause Anthropic
+//! asked for, a refusal, another status).
 
-use crate::lines::opt_prop;
+use async_trait::async_trait;
 use serde_json::{json, Map, Value};
+use std::path::Path;
+use std::time::Duration;
+use xenonet_adapter::plan_usage::PlanUsage;
+use xenonet_adapter::reader::VendorCheck;
+use xenonet_os::{fx, net};
+use xenonet_sources::lines::opt_prop;
 use xenonet_text::json::{self, number};
 use xenonet_text::text::{display, to_number, truthy};
 use xenonet_text::time::parse_iso;
 
-/// Where usage is asked.
-pub const USAGE_URL: &str = "https://api.anthropic.com/api/oauth/usage";
-/// Asked at most this often; a reading this old says nothing about the
-/// windows now.
-pub const USAGE_EVERY_MS: f64 = 5.0 * 60e3;
+/// Where usage is asked, and the beta its answer is under.
+const USAGE_URL: &str = "https://api.anthropic.com/api/oauth/usage";
+const USAGE_BETA: &str = "oauth-2025-04-20";
 /// The keychain item Claude Code keeps its sign-in in, on macOS.
-pub const KEYCHAIN_SERVICE: &str = "Claude Code-credentials";
+const KEYCHAIN_SERVICE: &str = "Claude Code-credentials";
 /// How long to leave Anthropic when it asks for a pause without saying.
 const PAUSE_MS: f64 = 15.0 * 60e3;
+
+/// Anthropic's answer, and Claude desktop's own samples.
+pub struct Anthropic;
+
+#[async_trait]
+impl PlanUsage for Anthropic {
+    fn every_ms(&self) -> f64 {
+        5.0 * 60e3
+    }
+
+    async fn ask(&self, vendor: &dyn VendorCheck, folder: Option<&str>, now: f64) -> Value {
+        let cred = sign_in(folder).await;
+        if let Some(problem) = sign_in_problem(cred.as_ref(), now) {
+            return problem;
+        }
+        let token = cred.as_ref().and_then(|c| c.get("token")).and_then(Value::as_str).unwrap_or_default().to_string();
+        ask_at(USAGE_URL, &token, vendor, now).await
+    }
+
+    fn samples(&self, vendor: &dyn VendorCheck, dir: &str) -> Result<Value, String> {
+        let text = match std::fs::read_to_string(Path::new(dir).join("plan-usage-history.json")) {
+            Ok(t) => t,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Value::Null),
+            Err(e) => return Err(e.to_string()),
+        };
+        let raw = json::parse(&text).map_err(|e| e.to_string())?;
+        let version = desktop_version(Some(&raw));
+        let checked = vendor.check("anthropic/claude-desktop/plan-usage", raw.clone(), version.as_deref(), None);
+        desktop_samples(Some(&raw), checked.as_ref()).map_err(|e| match e {
+            DesktopError::Plain(m) | DesktopError::Type(m) => m,
+        })
+    }
+}
+
+/// Claude Code's sign-in, { token, expiresAt }: the keychain's on a Mac,
+/// else its credentials file. Read for each request, and never kept.
+async fn sign_in(folder: Option<&str>) -> Option<Value> {
+    let mut texts: Vec<Option<String>> = Vec::new();
+    // The keychain entry is the default folder's; a folder she named has
+    // its own, which is not read, so a token there is its file's alone.
+    if cfg!(target_os = "macos") && folder.is_none() {
+        let args = ["find-generic-password", "-s", KEYCHAIN_SERVICE, "-w"].map(str::to_string);
+        let out = fx::exec_file("security", &args, 5000, fx::RunOptions::default()).await;
+        texts.push(out.ok().then_some(out.stdout));
+    }
+    let dir = folder
+        .map(str::to_string)
+        .or_else(|| std::env::var("CLAUDE_CONFIG_DIR").ok())
+        .unwrap_or_else(|| Path::new(&std::env::var("HOME").unwrap_or_default()).join(".claude").to_string_lossy().into_owned());
+    texts.push(std::fs::read_to_string(Path::new(&dir).join(".credentials.json")).ok());
+    let (token, expires) = texts.into_iter().flatten().find_map(|t| token_of(Some(&t)))?;
+    Some(json!({ "token": token, "expiresAt": expires.map_or(Value::Null, number) }))
+}
+
+/// One reading, asked of `url` with this token.
+async fn ask_at(url: &str, token: &str, vendor: &dyn VendorCheck, now: f64) -> Value {
+    let headers = vec![
+        ("authorization".to_string(), format!("Bearer {token}")),
+        ("anthropic-beta".to_string(), USAGE_BETA.to_string()),
+        ("content-type".to_string(), "application/json".to_string()),
+        ("user-agent".to_string(), format!("xenonet/{}", env!("CARGO_PKG_VERSION"))),
+    ];
+    let res = match net::fetch("GET", url, &headers, None, Duration::from_secs(8)).await {
+        Ok(r) => r,
+        Err(e) => {
+            let name = if e.contains("timeout") { json!("TimeoutError") } else { json!("TypeError") };
+            return unreachable(Some(&name), Some(&json!(e)));
+        }
+    };
+    let pause = if res.status == 429 || res.status == 403 { res.header("retry-after").map(|h| json!(h)) } else { None };
+    if let Some(p) = status_problem(Some(&json!(res.status)), res.ok(), pause.as_ref()) {
+        return p;
+    }
+    let body = json::parse(&res.text()).ok();
+    if body.is_none() {
+        vendor.unparsable("anthropic/oauth/usage", None);
+    }
+    let body = body.and_then(|b| vendor.check("anthropic/oauth/usage", b, None, None));
+    reading(body.as_ref(), now)
+}
 
 /// Claude Code's sign-in in a credentials text (the keychain item's or
 /// .credentials.json's): its token and when it expires. Other tokens the
 /// same text holds (MCP servers') are left alone.
-pub fn token_of(text: Option<&str>) -> Option<(String, Option<f64>)> {
+fn token_of(text: Option<&str>) -> Option<(String, Option<f64>)> {
     let v = json::parse(text.unwrap_or("null")).ok()?;
     let oauth = opt_prop(Some(&v), "claudeAiOauth");
     let token = opt_prop(oauth, "accessToken").and_then(Value::as_str).filter(|t| !t.is_empty())?;
@@ -57,7 +137,7 @@ fn window(w: Option<&Value>) -> (Value, Value) {
 /// The windows XenoNet shows, as percentages, with when each resets: {
 /// fiveHour, sevenDay, resets: { fiveHour, sevenDay }, observedAt, source },
 /// or None when the answer has neither.
-pub fn parse_usage(body: Option<&Value>, now: f64) -> Option<Value> {
+fn parse_usage(body: Option<&Value>, now: f64) -> Option<Value> {
     let (five, five_at) = window(opt_prop(body, "five_hour"));
     let (seven, seven_at) = window(opt_prop(body, "seven_day"));
     if five.is_null() && seven.is_null() {
@@ -73,7 +153,7 @@ fn reason(text: &str) -> Value {
 /// Why a sign-in can't be used now ({ reason }), or None when it can: none
 /// found, or one that has expired (Claude Code refreshes it on its next
 /// request; XenoNet never does).
-pub fn sign_in_problem(cred: Option<&Value>, now: f64) -> Option<Value> {
+fn sign_in_problem(cred: Option<&Value>, now: f64) -> Option<Value> {
     if !truthy(cred) {
         return Some(reason("no Claude Code sign-in found"));
     }
@@ -85,7 +165,7 @@ pub fn sign_in_problem(cred: Option<&Value>, now: f64) -> Option<Value> {
 }
 
 /// Why the request got no answer: `name` and `message` are the error's.
-pub fn unreachable(name: Option<&Value>, message: Option<&Value>) -> Value {
+fn unreachable(name: Option<&Value>, message: Option<&Value>) -> Value {
     let why = if name.and_then(Value::as_str) == Some("TimeoutError") { "timed out".to_string() } else { message.map_or_else(|| "undefined".to_string(), display) };
     reason(&format!("couldn't reach Anthropic ({why})"))
 }
@@ -94,7 +174,7 @@ pub fn unreachable(name: Option<&Value>, message: Option<&Value>) -> Value {
 /// for (429, 403), with how long (its retry-after, else 15 minutes); a
 /// refused sign-in (401); another status that isn't a success. None to read
 /// the body.
-pub fn status_problem(status: Option<&Value>, ok: bool, retry_after: Option<&Value>) -> Option<Value> {
+fn status_problem(status: Option<&Value>, ok: bool, retry_after: Option<&Value>) -> Option<Value> {
     let code = status.and_then(Value::as_f64);
     let shown = status.map_or_else(|| "undefined".to_string(), display);
     if code == Some(429.0) || code == Some(403.0) {
@@ -113,31 +193,22 @@ pub fn status_problem(status: Option<&Value>, ok: bool, retry_after: Option<&Val
 
 /// A reading from an answer's body (as its schema let it through): {
 /// usage }, or { reason } when it has no windows.
-pub fn reading(body: Option<&Value>, now: f64) -> Value {
+fn reading(body: Option<&Value>, now: f64) -> Value {
     match parse_usage(body, now) {
         Some(u) => json!({ "usage": u }),
         None => reason("Anthropic's answer had no usage windows"),
     }
 }
 
-/// When to ask again after a reading: the cadence after one with usage
-/// (None), else what Anthropic asked for, when it said.
-pub fn next_in(r: Option<&Value>) -> Option<Value> {
-    if truthy(opt_prop(r, "usage")) {
-        return Some(Value::Null);
-    }
-    opt_prop(r, "retryAfterMs").cloned()
-}
-
 /// The version a desktop file says its format is, which picks the schema.
-pub fn desktop_version(raw: Option<&Value>) -> Option<String> {
+fn desktop_version(raw: Option<&Value>) -> Option<String> {
     opt_prop(raw, "version").filter(|v| !v.is_null()).map(display)
 }
 
 /// Why a desktop file's samples can't be read: a file with nothing to read
 /// (`Plain`), or one JS would have thrown a TypeError on (`Type`).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum DesktopError {
+enum DesktopError {
     Plain(String),
     Type(String),
 }
@@ -148,7 +219,7 @@ pub enum DesktopError {
 /// `checked` what its schema let through; a file with nothing to read (not
 /// an object, or samples of another sort) is an error, so the samples there
 /// were are kept.
-pub fn desktop_samples(raw: Option<&Value>, checked: Option<&Value>) -> Result<Value, DesktopError> {
+fn desktop_samples(raw: Option<&Value>, checked: Option<&Value>) -> Result<Value, DesktopError> {
     let none = || DesktopError::Plain("plan-usage-history.json has no samples XenoNet can read".into());
     if !truthy(checked) {
         return Err(none());
@@ -229,9 +300,6 @@ mod tests {
         assert_eq!(status_problem(Some(&json!(200)), true, None), None);
         assert_eq!(unreachable(Some(&json!("TimeoutError")), None)["reason"], "couldn't reach Anthropic (timed out)");
         assert_eq!(unreachable(Some(&json!("Error")), Some(&json!("getaddrinfo ENOTFOUND")))["reason"], "couldn't reach Anthropic (getaddrinfo ENOTFOUND)");
-        assert_eq!(next_in(Some(&json!({ "usage": {} }))), Some(Value::Null));
-        assert_eq!(next_in(Some(&json!({ "reason": "x", "retryAfterMs": 5 }))), Some(json!(5)));
-        assert_eq!(next_in(Some(&json!({ "reason": "x" }))), None);
     }
 
     #[test]
@@ -242,5 +310,40 @@ mod tests {
         assert!(matches!(desktop_samples(Some(&Value::Null), None), Err(DesktopError::Plain(_))));
         assert!(matches!(desktop_samples(Some(&json!({ "samples": 1 })), Some(&json!({}))), Err(DesktopError::Plain(_))));
         assert_eq!(desktop_samples(Some(&json!({})), Some(&json!({}))).unwrap(), json!([]));
+    }
+
+    // One request's answer, by a server on this machine: what it was asked,
+    // and what the reading came to.
+    fn asked(answer: &'static str) -> (String, Value) {
+        use std::io::{Read, Write};
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/api/oauth/usage", server.local_addr().unwrap());
+        let heard = std::thread::spawn(move || {
+            let (mut c, _) = server.accept().unwrap();
+            let mut got = Vec::new();
+            let mut buf = [0; 1024];
+            while !got.ends_with(b"\r\n\r\n") {
+                let n = c.read(&mut buf).unwrap();
+                assert!(n > 0, "the request ended early");
+                got.extend_from_slice(&buf[..n]);
+            }
+            c.write_all(answer.as_bytes()).unwrap();
+            String::from_utf8(got).unwrap().to_lowercase()
+        });
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let r = rt.block_on(ask_at(&url, "a-made-up-token", &xenonet_adapter::reader::Unchecked, 1000.0));
+        (heard.join().unwrap(), r)
+    }
+
+    #[test]
+    fn asks_as_claude_code_does_and_reads_what_comes_back() {
+        let (heard, r) = asked("HTTP/1.1 200 OK\r\nconnection: close\r\ncontent-length: 34\r\n\r\n{\"five_hour\":{\"utilization\":12.5}}");
+        assert!(heard.starts_with("get /api/oauth/usage http/1.1\r\n"), "{heard}");
+        for header in ["authorization: bearer a-made-up-token\r\n", "anthropic-beta: oauth-2025-04-20\r\n", "user-agent: xenonet/"] {
+            assert!(heard.contains(header), "{header:?} in {heard}");
+        }
+        assert_eq!((&r["usage"]["fiveHour"], &r["usage"]["observedAt"]), (&json!(12.5), &json!(1000)));
+        let (_, r) = asked("HTTP/1.1 429 Too Many Requests\r\nretry-after: 60\r\nconnection: close\r\ncontent-length: 0\r\n\r\n");
+        assert_eq!(r, json!({ "reason": "Anthropic asked to wait (429)", "retryAfterMs": 60000 }));
     }
 }

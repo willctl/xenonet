@@ -1,4 +1,4 @@
-//! core/desktop-connectors.js: the connectors Claude desktop has set up, by
+//! The connectors Claude desktop has set up, by
 //! uuid. Each of its session records lists the account's remote MCP servers
 //! as {uuid, name, url, tools}, and the uuid is what the tools' names carry
 //! (`mcp__<uuid>__search`). So this is the name the person knows the connector
@@ -6,10 +6,10 @@
 //! reads the uuid and the name and nothing else: the url and the tools stay
 //! in the record.
 
-use crate::live::names::is_uuid;
 use serde_json::Value;
 use std::fs;
 use std::path::Path;
+use xenonet_sources::live::names::is_uuid;
 use xenonet_text::text::trim;
 use xenonet_text::utf16;
 
@@ -17,10 +17,9 @@ use xenonet_text::utf16;
 // them, and there are hundreds.
 const RECENT: usize = 8;
 const MAX_NAME: usize = 48;
-const TTL_MS: f64 = 30000.0;
 
 /// A name as one line to show: no control characters, and never a uuid.
-pub fn clean_name(value: &str) -> Option<String> {
+fn clean_name(value: &str) -> Option<String> {
     let spaced: String = value.chars().map(|c| if c <= '\u{1f}' || c == '\u{7f}' { ' ' } else { c }).collect();
     let name = trim(&utf16::head(trim(&utf16::collapse_space(&spaced)), MAX_NAME)).to_string();
     (!name.is_empty() && !is_uuid(&name)).then_some(name)
@@ -59,7 +58,7 @@ fn records(dir: &str) -> Vec<String> {
 
 /// The connectors in the newest `limit` records, uuid to name. Where records
 /// differ, the newest says.
-pub fn read_connectors(dir: &str, limit: usize) -> Vec<(String, String)> {
+fn read_connectors(dir: &str, limit: usize) -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = Vec::new();
     for file in records(dir).iter().take(limit) {
         let Some(list) = fs::read_to_string(file).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) else { continue };
@@ -76,29 +75,9 @@ pub fn read_connectors(dir: &str, limit: usize) -> Vec<(String, String)> {
     out
 }
 
-/// The connectors, read again at most every 30 seconds: the map asks on every
-/// refresh, and the records change when a connector is added, not often.
-#[derive(Debug, Default)]
-pub struct Connectors {
-    dir: Option<String>,
-    at: Option<f64>,
-    hit: Vec<(String, String)>,
-}
-
-impl Connectors {
-    pub fn new(dir: Option<&str>) -> Self {
-        Connectors { dir: dir.map(String::from), at: None, hit: Vec::new() }
-    }
-
-    pub fn get(&mut self, now: f64) -> &[(String, String)] {
-        if let Some(dir) = &self.dir {
-            if self.at.is_none_or(|at| now - at >= TTL_MS) {
-                self.at = Some(now);
-                self.hit = read_connectors(dir, RECENT);
-            }
-        }
-        &self.hit
-    }
+/// The connectors Claude desktop has now, uuid to name.
+pub fn declared(dir: &str) -> Vec<(String, String)> {
+    read_connectors(dir, RECENT)
 }
 
 #[cfg(test)]
@@ -188,16 +167,5 @@ mod tests {
     #[test]
     fn no_folder_or_no_records_is_no_connectors() {
         assert_eq!(read_connectors("/no/such/xenonet/desktop", RECENT).len(), 0);
-        assert_eq!(Connectors::new(None).get(1.0).len(), 0);
-    }
-
-    #[test]
-    fn the_connectors_are_read_again_only_after_the_ttl() {
-        let dir = desktop("ttl", &[record(&[server(A, "Tunebox")])]);
-        let mut c = Connectors::new(Some(&dir));
-        assert_eq!(c.get(1000.0).len(), 1);
-        fs::remove_dir_all(&dir).unwrap();
-        assert_eq!(c.get(30999.0).len(), 1, "inside the ttl it isn't read again");
-        assert!(c.get(31000.0).is_empty(), "after it, it is");
     }
 }

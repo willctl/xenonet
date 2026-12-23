@@ -308,7 +308,7 @@ pub fn tailed_dirs(cfg: &MapConfig) -> Vec<(String, String)> {
 
 /// The folders she named whose plan usage is asked for.
 pub fn usage_dirs(cfg: &MapConfig) -> Vec<String> {
-    cfg.roots(crate::apps::anthropic_usage_app()).into_iter().filter_map(|r| r.root).collect()
+    crate::apps::plan_usage().into_iter().flat_map(|(app, _)| cfg.roots(&app.id)).filter_map(|r| r.root).collect()
 }
 
 /// The app whose transcripts name the account they ran as, and the folders
@@ -498,10 +498,10 @@ impl MapState {
         for l in vendor.blocks() {
             let _ = b.add(l, None);
         }
-        if let Some(a) = live.anthropic.clone() {
+        if let Some(a) = live.usage.as_ref().and_then(|u| u.default.clone()) {
             let _ = b.add(a, None);
         }
-        if let Some((d, _)) = live.desktop.clone() {
+        if let Some((d, _)) = live.usage.as_ref().and_then(|u| u.desktop.clone()) {
             let _ = b.add(d, None);
         }
         if let Some(i) = state.identities.clone() {
