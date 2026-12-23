@@ -42,6 +42,7 @@ use xenonet_authz::{
     decide, Act, ActorSlug, AgentId, AllowScope, AskId, Asked, Attestation, Consent, Decision, Device, DeviceId, Door, Ground, MachineId, NetworkId, OutboundScope, PersonId,
     Principal, ProjectId, Request, Resource, Role, RootCertificate, SessionId, Set, Settings, StandingGrant,
 };
+use xenonet_id::codec::{b64, sha256};
 use xenonet_os::sync::Locked;
 use xenonet_store::Db;
 
@@ -141,8 +142,12 @@ pub struct Register {
     pub token: Option<String>,
 }
 
-fn target(slug: &str) -> String {
-    format!("XenoNet/A2A agent/{slug}")
+/// Where a bearer is kept: under its agent's name and the address it was
+/// given for, so it can't be read for another address, even when the store
+/// kept one it was asked to forget (a locked keyring says nothing of it).
+fn target(slug: &str, interface_url: &str) -> String {
+    let address = b64(&sha256(interface_url.as_bytes())[..9]);
+    format!("XenoNet/A2A agent/{slug}/{address}")
 }
 
 fn slug_of(actor: &str) -> Result<String, String> {
@@ -400,12 +405,17 @@ impl Outbound {
         });
         let reason = format!("let XenoNet call {} at {} for your sessions", c.card.name, c.interface.host);
         (self.present)(&slug, &scopes, &reason)?;
+        let kept = target(&slug, &pinned.interface_url);
+        let had = self.row(&slug).ok().map(|had| target(&slug, &had.interface_url));
         match &token {
-            Some(t) => self.keep.set(&target(&slug), t).await?,
+            Some(t) => self.keep.set(&kept, t).await?,
             // Registered again with no token, it keeps the one it has only
             // at the address that one was given for.
-            None if self.row(&slug).is_ok_and(|had| had.interface_url == pinned.interface_url) => {}
-            None => self.keep.remove(&target(&slug)).await?,
+            None if had.as_ref() == Some(&kept) => {}
+            None => self.keep.remove(&kept).await?,
+        }
+        if let Some(old) = had.filter(|old| *old != kept) {
+            self.keep.remove(&old).await?;
         }
         let row = OutboundRow {
             slug: slug.clone(),
@@ -428,7 +438,9 @@ impl Outbound {
     /// An outbound actor removed: its row, its delegations and its bearer.
     pub async fn remove(&self, actor: &str) -> Result<bool, String> {
         let slug = slug_of(actor)?;
-        let _ = self.keep.remove(&target(&slug)).await;
+        if let Ok(row) = self.row(&slug) {
+            let _ = self.keep.remove(&target(&slug, &row.interface_url)).await;
+        }
         let removed = self.store.locked().remove_outbound(&slug).map_err(|e| e.to_string());
         self.changed.send_modify(|n| *n += 1);
         removed
@@ -582,7 +594,7 @@ impl Outbound {
 
     /// The outbound actor `row` is, ready to call.
     async fn agent(&self, row: &OutboundRow) -> Result<Agent, String> {
-        let agent = Agent::new(pinned_of(row), self.keep.get(&target(&row.slug)).await?.and_then(Bearer::new));
+        let agent = Agent::new(pinned_of(row), self.keep.get(&target(&row.slug, &row.interface_url)).await?.and_then(Bearer::new));
         Ok(match &self.roots {
             Some(r) => agent.trusting(r.clone()),
             None => agent,
@@ -824,7 +836,11 @@ impl Keep for Credentials {
         self.0.set(target, secret, "an A2A agent's bearer, for XenoNet to call it").await.map(|_| ())
     }
     async fn remove(&self, target: &str) -> Result<(), String> {
-        self.0.remove(target).await.map(|_| ())
+        // A store that didn't delete it answers as one that never had it.
+        if !self.0.remove(target).await? && self.0.has(target).await? {
+            return Err(format!("{} didn't forget the agent's old token: unlock it, then try again", self.0.kind()));
+        }
+        Ok(())
     }
 }
 
@@ -832,6 +848,20 @@ impl Keep for Credentials {
 mod tests {
     use super::*;
     use xenonet_authz::Information;
+
+    #[tokio::test]
+    async fn a_store_that_doesnt_forget_a_bearer_says_so() {
+        let s = Arc::new(xenonet_actors::secrets::Secrets::memory());
+        let keep = Credentials(s.clone());
+        keep.set("XenoNet/A2A agent/scout/1", "made-up-secret-1234").await.unwrap();
+        keep.remove("XenoNet/A2A agent/wren/1").await.unwrap();
+        let xenonet_actors::secrets::Secrets::Memory(m) = &*s else { unreachable!() };
+        m.locked().refuse("scout");
+        assert!(keep.remove("XenoNet/A2A agent/scout/1").await.unwrap_err().contains("didn't forget"));
+        m.locked().accept_all();
+        keep.remove("XenoNet/A2A agent/scout/1").await.unwrap();
+        assert_eq!(keep.get("XenoNet/A2A agent/scout/1").await.unwrap(), None);
+    }
 
     #[tokio::test]
     async fn a_result_streamed_in_small_pieces_is_written_few_times() {
