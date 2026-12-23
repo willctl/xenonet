@@ -3,12 +3,12 @@
 //! files and output of real runs, their names and paths made up
 //! (tests/fixtures/1.0.116). A Grok Build that changes one of them fails
 //! the test that names it.
+#![expect(clippy::unwrap_used, reason = "a test fails where its helpers unwrap")]
 
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use xenonet_adapter::delivery::{Finish, Start};
 use xenonet_adapter::reader::{Unchecked, Where};
-use xenonet_adapter::Platform;
 use xenonet_grok_build::reader::listing::list_sessions;
 use xenonet_grok_build::Adapter;
 use xenonet_sources::live::telemetry::Telemetry;
@@ -21,7 +21,7 @@ fn here(path: &str) -> PathBuf {
 }
 
 fn text(path: &str) -> String {
-    std::fs::read_to_string(here(path)).unwrap_or_else(|e| panic!("{path}: {e}"))
+    std::fs::read_to_string(here(path)).expect(path)
 }
 
 fn contract(name: &str) -> Value {
