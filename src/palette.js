@@ -5,6 +5,7 @@ import { escapeHtml as h, timeAgo } from "./format.js";
 import { APP_LABEL } from "./theme.js";
 import { isMac, isMod, keyLabel } from "./platform.js";
 
+const SEARCHING = { type: "hint", label: "Searching…", icon: "⌕" };
 const KIND_ICON = { project: "◇", session: "●", page: "✦", wiki: "◈", resource: "⬡", zone: "⬠", native: "◎", core: "✺", host: "✺" };
 
 // Subsequence fuzzy match: contiguous runs and word starts score higher.
@@ -78,7 +79,6 @@ export function createPalette({ sfx, nodes, commands, actions, onSearchResults }
   async function searchTranscripts(q) {
     const seq = searchSeq;
     if (!q) return [{ type: "hint", label: "Type words to search every Claude Code, Codex and Grok Build transcript", icon: "⌕" }];
-    list.innerHTML = `<li class="pal-hint">Searching…</li>`;
     const res = await fetch(`/api/search?q=${encodeURIComponent(q)}`).then((r) => (r.ok ? r.json() : null)).catch(() => null);
     if (seq !== searchSeq) return null;
     if (!Array.isArray(res?.results)) {
@@ -123,13 +123,21 @@ export function createPalette({ sfx, nodes, commands, actions, onSearchResults }
     list.querySelector(".on")?.scrollIntoView({ block: "nearest" });
   }
 
-  async function refresh() {
-    searchSeq++;
-    const next = await build(input.value);
-    if (next === null) return;
+  // What Enter runs and what the list shows change together, here.
+  function show(next) {
     items = next;
     active = Math.min(active, Math.max(0, items.length - 1));
     render();
+  }
+
+  // A search takes the last list away before it's asked, so Enter runs
+  // nothing until its answer is in.
+  const searches = () => /^\s*\?\s*\S/.test(input.value);
+  async function refresh() {
+    searchSeq++;
+    if (searches()) show([SEARCHING]);
+    const next = await build(input.value);
+    if (next !== null) show(next);
   }
 
   function run(it, mod) {
@@ -178,7 +186,10 @@ export function createPalette({ sfx, nodes, commands, actions, onSearchResults }
   input.addEventListener("input", () => {
     active = 0;
     clearTimeout(debounce);
-    debounce = setTimeout(refresh, input.value.trim().startsWith("?") ? 220 : 0);
+    if (!searches()) return void refresh();
+    searchSeq++;
+    show([SEARCHING]);
+    debounce = setTimeout(refresh, 220);
   });
   input.addEventListener("keydown", (e) => {
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {

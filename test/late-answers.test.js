@@ -1,5 +1,5 @@
 // An answer that comes after you moved on: to another session's transcript,
-// another search, or out of the replay.
+// another search, or out of the replay; or that hasn't come yet.
 import { test, afterEach, mock } from "node:test";
 import assert from "node:assert/strict";
 import { fakePage } from "./harness/fake-page.js";
@@ -64,6 +64,37 @@ test("a search that answers after the query changed, or the palette closed, leav
   void p.page.fire("keydown", { key: "k", metaKey: true });
   p.wait(400);
   assert.deepEqual([palette.isOpen, root.hidden, p.requests.length], [true, false, 0]);
+});
+
+test("Enter runs nothing while a search has no answer, and the field's mark says whose the row it runs is", async () => {
+  const p = fakePage();
+  const root = p.byId("palette");
+  const ran = [];
+  const palette = createPalette({ sfx() {}, nodes: () => [], commands: () => [{ id: "pause-messages", label: "Pause messages", yours: true, run: () => ran.push("pause") }, { id: "paused", label: "Paused sessions", run: () => ran.push("list") }], actions: () => [] });
+  const input = root.querySelector("input");
+  let marked = null;
+  input.toggleAttribute = (name, on) => { if (name === "data-yours-enter") marked = on; };
+  const key = (k) => input.fire("keydown", { key: k });
+  palette.open("pause");
+  await Promise.resolve();
+  assert.equal(marked, true);
+  await key("ArrowDown");
+  assert.equal(marked, false);
+  // Typed over with a search: before it's asked, and before it's answered.
+  input.value = "? retry";
+  void input.fire("input");
+  await key("Enter");
+  assert.match(root.querySelector(".pal-list").innerHTML, /Searching…/);
+  p.wait(300);
+  await key("Enter");
+  assert.deepEqual([ran, palette.isOpen, p.requests.length], [[], true, 1]);
+  // Typed over with a command, the mark is right by the next key.
+  input.value = "> pause";
+  void input.fire("input");
+  await Promise.resolve();
+  assert.equal(marked, true);
+  await key("Enter");
+  assert.deepEqual(ran, ["pause"]);
 });
 
 test("the replay asked for twice plays once, and leaving while it loads cancels it", async () => {
