@@ -1,0 +1,13 @@
+{
+  "flags": {
+    "config": true,
+    "no-autoupdate": true,
+    "url": true
+  },
+  "lines": {
+    "registered": "Registered tunnel connection",
+    "offline": "failed to request quick Tunnel"
+  },
+  "quickService": "https://api.trycloudflare.com",
+  "settingsRulesWinOverUrl": true
+}

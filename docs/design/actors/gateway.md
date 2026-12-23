@@ -21,16 +21,24 @@ the internet.
 ## Decisions
 
 1. **No tunnel is assumed.** The owner picks one of five kinds
-   (`crates/xenonet-service/src/gateway/tunnel.rs`). XenoNet finds which tools are installed and
+   (`crates/xenonet-service/src/gateway/tunnel/`, a file for each vendor
+   behind one `Kind`). XenoNet finds which tools are installed and
    offers all five:
 
    | Kind | XenoNet runs | Address | Why it's here |
    |---|---|---|---|
    | `tailscale` | `tailscale funnel --bg --yes --set-path /mcp http://127.0.0.1:<port>/mcp`, once; Tailscale keeps it | the computer's tailnet name, `/mcp` alone | many owners already have it |
-   | `cloudflare` | `cloudflared tunnel --no-autoupdate run --url http://127.0.0.1:<port> <name>`, as its child | a name on the owner's domain | stable, free, own domain |
-   | `cloudflare-quick` | `cloudflared tunnel --no-autoupdate --url …`, as its child | random, new at every start | nothing to sign up for |
-   | `ngrok` | `ngrok http 127.0.0.1:<port> --log stdout --log-format json [--url https://<domain>]`, as its child | the owner's ngrok domain | free static domain |
+   | `cloudflare` | `cloudflared tunnel --config <its own> --no-autoupdate run --url http://127.0.0.1:<port> <name>`, as its child | a name on the owner's domain | stable, free, own domain |
+   | `cloudflare-quick` | `cloudflared tunnel --config <its own> --no-autoupdate --url …`, as its child | random, new at every start | nothing to sign up for |
+   | `ngrok` | `ngrok http 127.0.0.1:<port> --inspect=false --log stdout --log-format json [--url https://<domain>]`, as its child | the owner's ngrok domain | free static domain |
    | `own` | nothing | the name the owner gives | anything else: Caddy, nginx, frp, a VPS |
+
+   cloudflared goes by the rules in its owner's `~/.cloudflared/config.yml`
+   before `--url`, and would put whatever they name on the internet in the
+   gateway's place, so XenoNet gives it an empty settings file from the
+   state folder (`gateway-tunnel.yml`). ngrok's inspector keeps every
+   request, its token included, on a local page any program here can read,
+   so it's off.
 
 2. **XenoNet never holds a tunnel's secrets.** Each tool reads its own
    sign-in from its own config: `~/.cloudflared`, ngrok's

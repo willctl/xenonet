@@ -119,7 +119,7 @@ It listens on this computer alone, on XenoNet's port plus 1010 (48850), or the p
 |---|---|---|
 | Tailscale Funnel | Tailscale, signed in, with Funnel allowed for this computer in your tailnet's policy | This computer's name on your tailnet. Funnel's certificate makes that name public, so rename the computer in Tailscale first if its name says more than you'd like. |
 | Cloudflare Tunnel | `cloudflared`, and a tunnel you made and routed to a name on your domain (`cloudflared tunnel create xenonet`, then `cloudflared tunnel route dns xenonet <the name>`) | The name you routed |
-| Cloudflare quick tunnel | `cloudflared` alone, no account | A new one every time it starts, so it's for trying the gateway out |
+| Cloudflare quick tunnel | `cloudflared` alone, no account | A new one every time it starts, so it's for trying the gateway out. Cloudflare holds a streamed answer back until it ends here, so an A2A agent sees no live progress |
 | ngrok | `ngrok`, with your authtoken added | Your ngrok domain, if you give it |
 | Your own | Anything that forwards `https://<your name>/mcp` to the gateway's port and passes the Host header on | The name you give |
 

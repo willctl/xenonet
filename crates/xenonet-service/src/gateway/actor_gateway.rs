@@ -31,7 +31,6 @@ use bytes::Bytes;
 use http_body_util::BodyExt;
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::net::TcpListener;
@@ -152,9 +151,9 @@ struct Inner {
     version: String,
     host: Mutex<Option<String>>,
     probes: Mutex<HashMap<String, f64>>,
-    /// Whether a Cloudflare tunnel of XenoNet's fronts the gateway, whose
-    /// edge sets cf-connecting-ip itself.
-    cloudflare: AtomicBool,
+    /// The header the tunnel in front sets to the caller's address itself,
+    /// if it has one (`tunnel::Kind::caller`).
+    caller: Mutex<Option<&'static str>>,
     /// Until when unknown tokens are held off: from a source (as
     /// `source_of` says), or from everyone.
     blocked_until: Mutex<HashMap<String, f64>>,
@@ -193,7 +192,7 @@ impl ActorGateway {
                 port,
                 version: version.to_string(),
                 host: Mutex::new(normal_host(host)),
-                cloudflare: AtomicBool::new(false),
+                caller: Mutex::new(None),
                 probes: Mutex::new(HashMap::new()),
                 blocked_until: Mutex::new(HashMap::new()),
                 buckets: Mutex::new(Buckets::new(BUCKETS)),
@@ -241,7 +240,7 @@ impl ActorGateway {
 
     /// The kind of tunnel in front of it (tunnel.rs), or None for none.
     pub fn set_tunnel(&self, kind: Option<&str>) {
-        self.inner.cloudflare.store(matches!(kind, Some("cloudflare" | "cloudflare-quick")), Ordering::Relaxed);
+        *self.inner.caller.locked() = kind.and_then(super::tunnel::kind).and_then(|k| k.caller);
     }
 
     /// A line for the log.
@@ -316,15 +315,15 @@ impl ActorGateway {
 
     /// Where a request came from, for holding unknown tokens off: the
     /// address a tunnel says it forwarded for, since the gateway's peer is
-    /// always the tunnel's client on this machine. That's Cloudflare's own
-    /// header behind a Cloudflare tunnel, and the last X-Forwarded-For
-    /// entry, which the tunnel added, behind any other: one that doesn't
-    /// set cf-connecting-ip passes on whatever the caller wrote in it.
+    /// always the tunnel's client on this machine. That's the header the
+    /// tunnel's edge sets itself, if it has one (Cloudflare's), and the last
+    /// X-Forwarded-For entry, which the tunnel added, behind any other: one
+    /// that doesn't set such a header passes on what the caller wrote in it.
     fn source_of(&self, headers: &[(String, String)]) -> String {
         let header = |k: &str| headers.iter().find(|(n, _)| n == k).map(|(_, v)| v.trim().to_string());
-        let cloudflare = self.inner.cloudflare.load(Ordering::Relaxed);
-        header("cf-connecting-ip")
-            .filter(|_| cloudflare)
+        let caller = *self.inner.caller.locked();
+        caller
+            .and_then(header)
             .or_else(|| header("x-forwarded-for").and_then(|f| f.rsplit(',').next().map(|x| x.trim().to_string())))
             .filter(|f| !f.is_empty() && f.len() <= 64)
             .unwrap_or_else(|| "local".into())

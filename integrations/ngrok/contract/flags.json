@@ -1,0 +1,24 @@
+{
+  "flags": {
+    "inspect": {
+      "under": "ngrok http",
+      "description": "enable/disable http introspection (default true)",
+      "deprecated": false
+    },
+    "url": {
+      "under": "ngrok http",
+      "description": "host endpoint on a URL",
+      "deprecated": false
+    },
+    "log": {
+      "under": "ngrok api",
+      "description": "path to log file, 'stdout', 'stderr' or 'false'",
+      "deprecated": false
+    },
+    "log-format": {
+      "under": "ngrok api",
+      "description": "log record format: 'term', 'logfmt', 'json'",
+      "deprecated": false
+    }
+  }
+}

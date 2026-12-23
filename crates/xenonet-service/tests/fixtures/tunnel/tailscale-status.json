@@ -1,0 +1,24 @@
+{
+  "Version": "1.106.8-ERR-BuildInfo",
+  "BackendState": "Running",
+  "HaveNodeKey": true,
+  "Self": {
+    "HostName": "mac",
+    "DNSName": "mac.example-tailnet.ts.net.",
+    "OS": "linux",
+    "Online": true,
+    "Capabilities": [
+      "HTTPS://TAILSCALE.COM/s/DEPRECATED-NODE-CAPS#see-https://github.com/tailscale/tailscale/issues/11508",
+      "debug-disable-upnp",
+      "funnel",
+      "https",
+      "https://tailscale.com/cap/funnel-ports?ports=443,8443,10000"
+    ],
+    "CapMap": {
+      "debug-disable-upnp": null,
+      "funnel": null,
+      "https": null,
+      "https://tailscale.com/cap/funnel-ports?ports=443,8443,10000": null
+    }
+  }
+}
