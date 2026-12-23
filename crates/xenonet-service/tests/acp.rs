@@ -1,0 +1,182 @@
+//! The sessions XenoNet holds open over ACP (compose/acp.rs), with a fake
+//! agent: this test binary, run again as `fake-agent`, which speaks as
+//! much of ACP v1 as a session needs, a JSON message a line. It ends when a
+//! file named `stop` appears in its folder.
+//!
+//! A turn's last line says what it does: `ask` asks to run a command and
+//! waits, and anything else ends the turn at once.
+#![expect(clippy::unwrap_used, clippy::panic, reason = "test code with a main of its own, which clippy.toml's test allowances don't reach: a failing test says where")]
+
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use xenonet_api::cores::Cores;
+use xenonet_api::wire::WireEnv;
+use xenonet_authz::Information;
+use xenonet_service::compose::acp::AcpSide;
+use xenonet_service::compose::runtime::acp::{Acp, Message, Start};
+use xenonet_service::compose::runtime::{asks, Runtime, Setup};
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|a| a == "fake-agent") {
+        fake::run();
+        return;
+    }
+    let filter: Vec<&String> = args.iter().filter(|a| !a.starts_with('-')).collect();
+    let tests: &[(&str, fn())] = &[
+        ("a_session_whose_agent_has_gone_is_let_go", a_session_whose_agent_has_gone_is_let_go),
+        ("an_ask_whose_agent_has_gone_is_withdrawn", an_ask_whose_agent_has_gone_is_withdrawn),
+    ];
+    let mut failed = 0;
+    for (name, test) in tests.iter().filter(|(n, _)| filter.is_empty() || filter.iter().any(|f| n.contains(f.as_str()))) {
+        // What the engine runs on, as the service's own runtime is.
+        let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
+        let _in = rt.enter();
+        let ok = std::panic::catch_unwind(test).is_ok();
+        eprintln!("test {name} ... {}", if ok { "ok" } else { "FAILED" });
+        failed += usize::from(!ok);
+    }
+    if failed > 0 {
+        std::process::exit(1);
+    }
+}
+
+/// A runtime of its own, with its files and the agent's folder in `dir`.
+fn world(name: &str) -> (Arc<Runtime>, PathBuf) {
+    let dir = std::env::temp_dir().join(format!("xenonet-acp-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let state = dir.join("state");
+    let setup = Setup {
+        demo: false,
+        actors: false,
+        port: 47997,
+        home: dir.to_string_lossy().into_owned(),
+        state_dir: state.to_string_lossy().into_owned(),
+        projects_dir: dir.join("Projects").to_string_lossy().into_owned(),
+        version: "0.0.0".into(),
+        root: Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap().to_path_buf(),
+        runs_bin: None,
+        permission_hold_ms: None,
+        launcher_exec: None,
+        made_up: xenonet_service::compose::runtime::actors::MadeUp::none(),
+        db: Some(Arc::new(xenonet_store::Db::open(&state).unwrap())),
+    };
+    xenonet_platforms::install();
+    let w = xenonet_service::compose::runtime::runtime(&Cores::pending(false, false), setup, &WireEnv::new("0.0.0")).unwrap();
+    (w, dir)
+}
+
+/// What whoever asked for a start hears of it, in order.
+type Heard = Arc<Mutex<Vec<Value>>>;
+
+/// A session of the fake agent in `dir`, its first turn `prompt`.
+fn started(side: &AcpSide, w: &Arc<Runtime>, dir: &Path, prompt: &str) -> (String, Heard) {
+    let heard = Heard::default();
+    let h = heard.clone();
+    let start = Start {
+        app: "hermes-agent".into(),
+        program: std::env::current_exe().unwrap().to_string_lossy().into_owned(),
+        args: vec!["fake-agent".into()],
+        cwd: dir.to_string_lossy().into_owned(),
+        folder: "~".into(),
+        by: json!({ "kind": "you", "id": "you", "title": "You" }),
+        from: None,
+        delegation: None,
+        prompt: Information::new(prompt.to_string()),
+        answer: Arc::new(move |_, _, body| h.lock().unwrap().push(body)),
+    };
+    let started = side.start(w, start).unwrap_or_else(|e| panic!("{e:?}"));
+    (started.session, heard)
+}
+
+/// Waits five seconds at most for `ok`.
+fn soon(what: &str, mut ok: impl FnMut() -> bool) {
+    let end = Instant::now() + Duration::from_secs(5);
+    while !ok() {
+        assert!(Instant::now() < end, "{what}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn message(text: &str) -> Message<'_> {
+    Message { id: "7", from: "Docs", verified: None, text, user: false }
+}
+
+/// An agent that ends between turns: its session isn't held any more, so a
+/// message goes another way, and whoever asked hears that it closed.
+fn a_session_whose_agent_has_gone_is_let_go() {
+    let (w, dir) = world("gone");
+    let side = AcpSide::new(Duration::from_mins(30));
+    let (session, heard) = started(&side, &w, &dir, "hello");
+    soon("its first turn ends", || side.holds(&session));
+    assert_eq!(heard.lock().unwrap()[0]["live"], json!(true));
+    std::fs::write(dir.join("stop"), "").unwrap();
+    soon("it's no longer held", || !side.holds(&session));
+    assert!(side.deliver(&session, message("are you there?")).is_err());
+    soon("whoever asked hears it closed", || heard.lock().unwrap().last().unwrap()["closed"] == json!(true));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// An agent that ends while its permission prompt waits for you: the
+/// prompt leaves Needs you, since an Allow would reach nobody.
+fn an_ask_whose_agent_has_gone_is_withdrawn() {
+    let (w, dir) = world("ask");
+    let side = AcpSide::new(Duration::from_mins(30));
+    let (session, heard) = started(&side, &w, &dir, "ask");
+    let waiting = || asks::list(&w)["asks"].as_array().unwrap().len();
+    soon("the ask waits", || waiting() == 1);
+    std::fs::write(dir.join("stop"), "").unwrap();
+    soon("the ask is withdrawn", || waiting() == 0);
+    soon("the turn has failed, with no session left", || {
+        let heard = heard.lock().unwrap();
+        heard.first().is_some_and(|b| b["outcome"] == json!("failed") && b["live"] == json!(false)) && heard.last().unwrap()["closed"] == json!(true)
+    });
+    assert!(!side.holds(&session));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+mod fake {
+    use serde_json::{json, Value};
+    use std::io::{BufRead as _, Write as _};
+    use std::path::Path;
+    use std::time::Duration;
+
+    fn send(m: &Value) {
+        let mut out = std::io::stdout().lock();
+        writeln!(out, "{m}").unwrap();
+        out.flush().unwrap();
+    }
+
+    pub fn run() {
+        std::thread::spawn(|| loop {
+            if Path::new("stop").exists() {
+                std::process::exit(3);
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        });
+        for line in std::io::stdin().lock().lines() {
+            let m: Value = serde_json::from_str(&line.unwrap()).unwrap();
+            let result = match m["method"].as_str() {
+                Some("initialize") => json!({ "protocolVersion": 1, "agentCapabilities": {} }),
+                Some("session/new") => json!({ "sessionId": "s1" }),
+                Some("session/prompt") => {
+                    let text = m["params"]["prompt"][0]["text"].as_str().unwrap();
+                    if text.lines().last() == Some("ask") {
+                        let call = json!({ "toolCallId": "t1", "title": "run ls", "kind": "execute", "rawInput": { "command": "ls" } });
+                        let options = json!([{ "optionId": "once", "name": "Once", "kind": "allow_once" }]);
+                        send(
+                            &json!({ "jsonrpc": "2.0", "id": "a1", "method": "session/request_permission", "params": { "sessionId": "s1", "toolCall": call, "options": options } }),
+                        );
+                        continue;
+                    }
+                    json!({ "stopReason": "end_turn" })
+                }
+                _ => continue,
+            };
+            send(&json!({ "jsonrpc": "2.0", "id": m["id"], "result": result }));
+        }
+    }
+}

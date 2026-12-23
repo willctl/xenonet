@@ -256,7 +256,9 @@ none of its credentials in the environment, opens a session in the folder
 and sends the first prompt as a turn, framed as who asked rather than as
 the user's words (`crates/xenonet-service/src/compose/runtime/acp.rs`). The session stays
 open between turns, and a message routed to it is its next turn, after the
-router's consent and wake checks.
+router's consent and wake checks. It closes after half an hour with no
+turn, or as soon as its agent ends: a message then takes another way (a
+resume), and a permission request it left waiting leaves Needs you.
 
 The agent's permission requests become prompts XenoNet holds until they're
 answered. An Allow picks the agent's allow-once option and nothing wider,

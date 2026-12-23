@@ -2,7 +2,8 @@
 //! ACP side (`crate::compose::runtime::acp::Acp`), on the generic ACP client
 //! (xenonet-acp). Each session XenoNet starts is one agent process, one
 //! `Client`, held open between turns and closed when it's been idle for
-//! `IDLE`, or when the service stops.
+//! `IDLE`, or as soon as its agent has gone. When the service stops, the
+//! agent's input closes with it, which ends the agent.
 //!
 //! - A start: the agent's command as its adapter found it, run with the
 //!   service's environment as a resumed turn's is (no other app's marks),
@@ -17,7 +18,7 @@
 //!   is its next turn, framed as hook delivery frames it.
 //! - A permission request is an ask held in the runtime's asks, shown in
 //!   Needs you, and answered there by the person, an actor's allow scope,
-//!   or its hold running out (a Deny). An Allow carries what decide made
+//!   or its hold running out (a Deny); it's withdrawn if the agent goes. An Allow carries what decide made
 //!   for that ask, which the client checks before it picks allow-once.
 //! - What the session does goes to the activity feed, for an app whose
 //!   transcripts XenoNet doesn't read (Grok Build's it reads).
@@ -47,11 +48,12 @@ const OPENS: Duration = Duration::from_secs(90);
 
 /// Puts the ACP side in place on the runtime.
 pub fn plug(w: &Arc<Runtime>) {
-    let _ = w.acp.set(Arc::new(AcpSide::default()));
+    let _ = w.acp.set(Arc::new(AcpSide::new(IDLE)));
 }
 
-#[derive(Default)]
 pub struct AcpSide {
+    /// How long a session is held open after its last turn.
+    idle: Duration,
     /// The sessions held open, by their id on the map.
     open: Arc<Mutex<HashMap<String, Arc<Held>>>>,
 }
@@ -70,6 +72,13 @@ struct Held {
     turns: AtomicU64,
     told: Told,
     w: Weak<Runtime>,
+}
+
+impl Held {
+    /// Takes the session for one turn: false when it's in one.
+    fn take_turn(&self) -> bool {
+        self.busy.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).is_ok()
+    }
 }
 
 /// What the client tells XenoNet of one agent: its permission requests,
@@ -104,13 +113,18 @@ impl Host for Hears {
         let me = self.agent(&prompt.session);
         let tool = Some(prompt.title.read().trim().to_string()).filter(|t| !t.is_empty()).unwrap_or_else(|| "a tool".into());
         let denied = self.denied.clone();
+        // Dropped with the answer's future, which the client drops when
+        // the agent has gone or its turn was cancelled.
+        let withdraw = crate::compose::runtime::asks::Withdraw::new(w.clone());
+        let gone = withdraw.gone();
         // Held on a blocking thread, as a run's ask is: the hold can last
         // ten minutes.
         let asked = tokio::task::spawn_blocking(move || {
-            let ok = crate::compose::runtime::asks::hold_acp(&w, &me, None, &prompt.ask, &tool, prompt.kind, prompt.input.read());
+            let ok = crate::compose::runtime::asks::hold_acp(&w, &me, None, &prompt.ask, &tool, prompt.kind, prompt.input.read(), &gone);
             (ok, tool)
         });
         async move {
+            let _withdraw = withdraw;
             match asked.await {
                 Ok((Some(ok), _)) => Answer::Allow(ok),
                 Ok((None, tool)) => {
@@ -208,12 +222,17 @@ fn wait<T: Send + 'static>(w: &Runtime, f: impl std::future::Future<Output = T> 
 }
 
 impl AcpSide {
+    /// `idle` is how long a session is held open after its last turn.
+    pub fn new(idle: Duration) -> AcpSide {
+        AcpSide { idle, open: Arc::default() }
+    }
+
     /// A turn of a held session: its updates heard, its end told to
     /// whoever asked for the start, and the session closed once it's been
-    /// idle for `IDLE`.
+    /// idle for `idle`, or its agent has gone.
     fn run(&self, held: Arc<Held>, turn: Turn) {
         let Some(w) = held.w.upgrade() else { return };
-        let open = self.open.clone();
+        let (open, idle) = (self.open.clone(), self.idle);
         held.busy.store(true, Ordering::SeqCst);
         let n = held.turns.fetch_add(1, Ordering::SeqCst) + 1;
         held.host.turn_begins();
@@ -234,21 +253,27 @@ impl AcpSide {
                         json!({ "sessionId": held.agent, "app": held.app, "kind": "turn-end", "interrupted": interrupted, "ts": xenonet_text::time::now_ms() }),
                     );
                 }
-                let body = crate::compose::runtime::starts::acp_turn_end(&w, &held.app, &held.agent, &f, minutes, true);
+                let body = crate::compose::runtime::starts::acp_turn_end(&w, &held.app, &held.agent, &f, minutes, !held.session.closed());
                 (held.told)(&w, "ended", body);
             }
-            // An agent that stopped is closed now; one that answered waits
-            // `IDLE` for a reply first.
-            if !matches!(ended, Err(AcpError::Start(_))) {
-                tokio::time::sleep(IDLE).await;
-                if held.turns.load(Ordering::SeqCst) != n || held.busy.load(Ordering::SeqCst) {
-                    return;
+            // It waits `idle` for a reply, or until its agent goes; the last
+            // turn's wait is the one that closes it.
+            tokio::select! {
+                () = tokio::time::sleep(idle) => {
+                    // Taking the turn keeps a message from starting one now.
+                    if held.turns.load(Ordering::SeqCst) != n || !held.take_turn() {
+                        return;
+                    }
+                }
+                () = held.session.ended() => {
+                    if held.turns.load(Ordering::SeqCst) != n {
+                        return;
+                    }
                 }
             }
+            let Some(client) = held.client.lock().await.take() else { return };
             open.locked().remove(&held.agent);
-            if let Some(c) = held.client.lock().await.take() {
-                c.close().await;
-            }
+            client.close().await;
             if let Some(w) = held.w.upgrade() {
                 w.log("info", "acp", &format!("{}'s agent was closed", held.agent));
                 (held.told)(&w, "ended", json!({ "session": held.agent, "minutes": 0, "app": held.app, "live": false, "closed": true }));
@@ -312,14 +337,19 @@ impl Acp for AcpSide {
     }
 
     fn holds(&self, agent: &str) -> bool {
-        self.open.locked().get(agent).is_some_and(|h| !h.busy.load(Ordering::SeqCst))
+        self.open.locked().get(agent).is_some_and(|h| !h.busy.load(Ordering::SeqCst) && !h.session.closed())
     }
 
     fn deliver(&self, agent: &str, m: Message<'_>) -> Result<String, String> {
         let held = self.open.locked().get(agent).cloned().ok_or("XenoNet holds no such session open")?;
         // One turn at a time: a second message waits for the hooks.
-        if held.busy.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).is_err() {
+        if !held.take_turn() {
             return Err("it's in a turn".into());
+        }
+        // Its agent went since its last turn: the message takes another way.
+        if held.session.closed() {
+            held.busy.store(false, Ordering::SeqCst);
+            return Err("its agent has gone".into());
         }
         let turn = Turn::message(m.id, m.from, m.verified, &Information::new(m.text.to_string()), m.user);
         self.run(held, turn);
