@@ -109,7 +109,9 @@ impl Format for GrokHooks {
     }
 
     fn server(&self, k: &Shared, c: &mut dyn Machine, _cli: Option<&str>, name: &str) -> Result<Option<Value>> {
-        Ok(toml::read_server(&k.read_text(c, &self.config_file)?, name))
+        let text = k.read_text(c, &self.config_file)?;
+        // One in a form XenoNet doesn't edit is there all the same.
+        Ok(toml::read_server(&text, name).or_else(|| toml::foreign_server(&text, name).then(|| json!({ "command": null }))))
     }
 
     fn entry(&self, k: &Shared, c: &mut dyn Machine, found: Found<'_>) -> Result<Value> {
@@ -170,10 +172,16 @@ impl Format for GrokHooks {
     }
 
     // Only this XenoNet's servers, by their names: another's stay.
-    fn remove_server(&self, k: &Shared, c: &mut dyn Machine, _cli: Option<&str>, name: &str) {
-        if c.exists(&self.config_file) {
-            let _ = self.write_config(k, c, &|text| Ok(toml::without_server(text, name)));
+    fn remove_server(&self, k: &Shared, c: &mut dyn Machine, _cli: Option<&str>, name: &str) -> Result<()> {
+        if !c.exists(&self.config_file) {
+            return Ok(());
         }
+        self.write_config(k, c, &|text| {
+            if toml::foreign_server(text, name) {
+                return Err(format!("{} names it in a form XenoNet doesn't edit, so take it out by hand", tilde(&self.config_file, &k.options().home)));
+            }
+            Ok(toml::without_server(text, name))
+        })
     }
 }
 
@@ -239,5 +247,6 @@ mod tests {
             ))
         );
         assert!(c.apply(&mut m, &["grok".to_string()]).unwrap_err().message.contains("doesn't edit"));
+        assert!(c.remove(&mut m, &c.ids()).unwrap_err().message.contains("take it out by hand"));
     }
 }

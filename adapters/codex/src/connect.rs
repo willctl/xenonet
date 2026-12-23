@@ -52,7 +52,12 @@ impl Format for CodexHooks {
     }
 
     fn server(&self, k: &Shared, c: &mut dyn Machine, cli: Option<&str>, name: &str) -> Result<Option<Value>> {
-        let Some(cli) = cli else { return Ok(None) };
+        // Without the command, whether config.toml has a table for it.
+        let Some(cli) = cli else {
+            let header = format!("[mcp_servers.{name}]");
+            let there = k.read_text(c, &join(&self.codex_home, "config.toml"))?.lines().any(|l| l.trim() == header);
+            return Ok(there.then(|| json!({ "command": null })));
+        };
         let r = k.run(c, cli, &["mcp".into(), "get".into(), name.into(), "--json".into()]).unwrap_or_default();
         if r.is_empty() {
             return Ok(None);
@@ -123,10 +128,11 @@ impl Format for CodexHooks {
         k.take_hooks_out(c, &self.hooks_file, &|h| self.is_xenonet(h))
     }
 
-    fn remove_server(&self, k: &Shared, c: &mut dyn Machine, cli: Option<&str>, name: &str) {
+    fn remove_server(&self, k: &Shared, c: &mut dyn Machine, cli: Option<&str>, name: &str) -> Result<()> {
         if let Some(cli) = cli {
-            let _ = k.run(c, cli, &["mcp".into(), "remove".into(), name.into()]);
+            k.run(c, cli, &["mcp".into(), "remove".into(), name.into()])?;
         }
+        Ok(())
     }
 
     fn used(&self, c: &mut dyn Machine) -> bool {
@@ -194,5 +200,13 @@ mod tests {
         c.remove(&mut m, &c.ids()).unwrap();
         assert_eq!(serde_json::from_str::<Value>(&m.files["/h/.codex/hooks.json"]).unwrap(), json!({}));
         assert!(m.asked.iter().any(|a| a == "/bin/codex mcp remove xenonet"));
+
+        // Without the command, a server in config.toml stays, and that's said.
+        m.clis.clear();
+        m.files.insert("/h/.codex/config.toml".into(), "model = \"o\"\n\n[mcp_servers.xenonet]\ncommand = \"/x/xenonet\"\n".into());
+        assert_eq!(
+            c.remove(&mut m, &c.ids()).unwrap_err().message,
+            "Codex: the xenonet MCP server is still in its settings: XenoNet can't find the codex command, which takes it out"
+        );
     }
 }

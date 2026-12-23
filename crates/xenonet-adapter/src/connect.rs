@@ -763,8 +763,10 @@ pub trait Format: Send + Sync {
     fn apply(&self, k: &Shared, c: &mut dyn Machine) -> Result<()>;
     /// Takes XenoNet's hooks out.
     fn remove_hooks(&self, k: &Shared, c: &mut dyn Machine) -> Result<()>;
-    /// Takes the MCP server of that name out.
-    fn remove_server(&self, k: &Shared, c: &mut dyn Machine, cli: Option<&str>, name: &str);
+    /// Takes the MCP server of that name out. An error says why it may still
+    /// be there; taking out one that isn't there can be an error too, so
+    /// `Connect` looks (`server`) before it says so.
+    fn remove_server(&self, k: &Shared, c: &mut dyn Machine, cli: Option<&str>, name: &str) -> Result<()>;
     /// Whether connect's own hook for `event` is in place, for a format
     /// XenoNet's plugin carries a copy of (Claude Code's settings); None
     /// for the others.
@@ -940,24 +942,37 @@ impl Connect {
     }
 
     /// XenoNet out of each app named: its hooks, then its server, then its
-    /// console's. The servers come out even when the hooks can't.
+    /// console's. The servers come out even when the hooks can't, and one
+    /// that stays is an error, so nothing says it's out.
     pub fn remove(&self, c: &mut dyn Machine, apps: &[String]) -> Result<Value> {
         let (xenonet, console) = self.k.names();
         self.each(c, apps, &|f, k, c| {
-            let hooks = f.remove_hooks(k, c);
-            let cli = c.cli(f.cli());
-            f.remove_server(k, c, cli.as_deref(), xenonet);
             // A folder she named that's gone holds nothing of XenoNet's, and
             // the app's command would make it again.
             if k.o.cli_env.iter().any(|(_, folder)| !c.exists(folder)) {
                 return Ok(());
             }
-            if k.o.console_mcp {
-                f.remove_server(k, c, cli.as_deref(), console);
-            }
-            hooks
+            let hooks = f.remove_hooks(k, c);
+            let cli = c.cli(f.cli());
+            let server = Self::take_server_out(f, k, c, cli.as_deref(), xenonet);
+            let console = if k.o.console_mcp { Self::take_server_out(f, k, c, cli.as_deref(), console) } else { Ok(()) };
+            hooks.and(server).and(console)
         })?;
         Ok(self.preview(c))
+    }
+
+    /// A server out of an app's settings, or why it's still in them.
+    fn take_server_out(f: &dyn Format, k: &Shared, c: &mut dyn Machine, cli: Option<&str>, name: &str) -> Result<()> {
+        let done = f.remove_server(k, c, cli, name);
+        if f.server(k, c, cli, name)?.is_none() {
+            return Ok(());
+        }
+        let why = match done {
+            Err(e) => format!(": {}", e.message),
+            Ok(()) if cli.is_none() && f.through_cli() => format!(": XenoNet can't find the {} command, which takes it out", f.cli()),
+            Ok(()) => String::new(),
+        };
+        Err(Problem::new(format!("the {name} MCP server is still in its settings{why}")))
     }
 
     /// Whether connect's own hook for `event` is in place where XenoNet's
@@ -1006,6 +1021,11 @@ impl Files {
     pub fn contains_key(&self, path: impl AsRef<str>) -> bool {
         self.0.contains_key(&key(path.as_ref()))
     }
+    /// Whether a file is kept under that folder.
+    fn has_folder(&self, path: &str) -> bool {
+        let folder = key(path) + "/";
+        self.0.keys().any(|f| f.starts_with(&folder))
+    }
     pub fn remove(&mut self, path: impl AsRef<str>) -> Option<String> {
         self.0.remove(&key(path.as_ref()))
     }
@@ -1021,11 +1041,6 @@ impl FromIterator<(String, String)> for Files {
 #[cfg(any(test, feature = "testing"))]
 impl<T: AsRef<str>> std::ops::Index<T> for Files {
     type Output = String;
-    /// Whether a file is kept under that folder.
-    fn has_folder(&self, path: &str) -> bool {
-        let folder = key(path) + "/";
-        self.0.keys().any(|f| f.starts_with(&folder))
-    }
     fn index(&self, path: T) -> &String {
         self.get(path.as_ref()).unwrap_or_else(|| unreachable!("no file {}", path.as_ref()))
     }
@@ -1254,10 +1269,11 @@ mod tests {
             let merged = k.merge(c, &settings, &self.is(), None)?;
             Shared::write_json(c, &self.file, &merged)
         }
-        fn remove_server(&self, k: &Shared, c: &mut dyn Machine, cli: Option<&str>, name: &str) {
+        fn remove_server(&self, k: &Shared, c: &mut dyn Machine, cli: Option<&str>, name: &str) -> Result<()> {
             if let Some(cli) = cli {
-                let _ = k.run(c, cli, &["mcp".into(), "remove".into(), name.into()]);
+                k.run(c, cli, &["mcp".into(), "remove".into(), name.into()])?;
             }
+            Ok(())
         }
         fn used(&self, _: &mut dyn Machine) -> bool {
             true
@@ -1316,7 +1332,11 @@ mod tests {
             serde_json::from_str::<Value>(&m.files["/h/.wren/hooks.json"]).unwrap(),
             json!({ "hooks": { "Start": [{ "hooks": [{ "type": "command", "command": "my-own" }] }] } })
         );
-        assert_eq!(m.asked[..3], ["cli wren", "/bin/wren mcp remove xenonet", "cli wren"], "its hooks, then its server, then the preview");
+        assert_eq!(
+            m.asked[..4],
+            ["cli wren", "/bin/wren mcp remove xenonet", "/bin/wren mcp get xenonet", "cli wren"],
+            "its hooks, then its server, then whether that's out, then the preview"
+        );
 
         assert!(!c.hook_connected(&mut m, "Start").unwrap(), "no format here says");
 
