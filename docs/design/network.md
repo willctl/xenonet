@@ -228,6 +228,8 @@ never waits on a relay when there's none. iroh is pinned at 1.4.1 with
 
 Every record is a big-endian u32 length and that much JSON, at most
 1 MiB. A uni stream's first record names its kind; the rest are envelopes.
+One that would be longer is logged and left out, and the connection goes
+on.
 
 **The hello** lists, for each network this machine is in with the peer by
 its own chains (64 at most), the chain's head and the feed heads it holds
@@ -696,7 +698,12 @@ the receiver checks from the signed id at `upto` down to what it holds,
 so a fork inside a compacted range still shows. The author answers so
 whenever what a member wants, or its hello says it lacks, is below the
 floor (`resend_sealed`), then sends what came after; a holder answers so
-for history the requester wasn't there for.
+for history the requester wasn't there for. An answer whose headers and
+live entries pass 512 KiB goes in several `compacted` records, numbered in
+their bodies (`parts.rs`), which the receiver joins before it reads them:
+an author keeps the header of everything it ever compacted, some 330 bytes
+each, so a new member's answer passes one record after about 3,000 kept
+entries.
 
 **The receiver** checks every entry of a `Compacted`, from the author or a
 holder, against the author's machine signing key in its own chain, and

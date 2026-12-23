@@ -1177,6 +1177,34 @@ fn a_clock_ahead_shows_as_skew_its_entries_are_taken_and_only_its_presence_dropp
         b2.start().await?;
         settled(&b2, &a2).await?;
         let skew = a2.links().peers()[&peer(B)].skew_ms.unwrap();
+#[test]
+fn a_record_past_the_limit_is_left_out_and_the_next_one_goes_on_the_same_connection() {
+    let mut s = sim(27);
+    let a = Party::new(A, &[(N1, &[A, B])]);
+    let b = Party::new(B, &[(N1, &[A, B])]);
+    serve(&mut s, &b);
+    let (a2, b2) = (a.clone(), b.clone());
+    s.client("a", async move {
+        a2.start().await?;
+        settled(&a2, &b2).await?;
+        let record = |what: String| Out::Control(Control::Chain { network: N1.into(), body: json!({ "what": what }) });
+        let hellos = b2.hellos.locked().len();
+        a2.on_own(move |l| {
+            let long = |c| Envelope { network: N1.into(), body: vec![0; MAX_RECORD], ..loose_or_kept(c, "long") };
+            l.send(peer(B), record("x".repeat(MAX_RECORD))).unwrap();
+            l.send(peer(B), Out::Envelope(long(Class::Kept))).unwrap();
+            l.send(peer(B), record("next".into())).unwrap();
+        });
+        until("the next one at b", || b2.chains.locked().iter().any(|(_, v)| v["what"] == "next")).await?;
+        let e = a2.claim(N1, 1);
+        a2.send(&e, B);
+        until("an entry at b", || b2.kept_from(A, N1).len() == 1).await?;
+        assert_eq!((b2.chains.locked().len(), b2.hellos.locked().len()), (1, hellos), "the long one didn't go, and nothing connected again");
+        Ok(())
+    });
+    s.run().unwrap();
+}
+
         assert!((ten_min - 1000..=ten_min + 1000).contains(&skew), "{skew}");
         // A kept entry and a message, ten minutes ahead: taken.
         let kept = b2.claim(N1, 1);
