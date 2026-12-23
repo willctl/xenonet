@@ -61,6 +61,25 @@ fn every_argument_xenonet_gives_grok_is_one_it_takes() {
 }
 
 #[test]
+fn the_programs_its_installers_leave_are_grok() {
+    let rules = Adapter::platform().processes().unwrap();
+    // npm's package runs the copy beside its bin entry, and its install
+    // script puts grok-<version> in Grok's home, wherever that is.
+    let is = |p: &str| (rules.program)(p, p.rsplit('/').next().unwrap());
+    for p in [
+        "/usr/lib/node_modules/@xai-official/grok/bin/grok-native",
+        "/srv/grok-home/bin/grok-1.0.116",
+        "C:/grok-home/bin/grok-1.0.116.exe",
+        "/home/ada/.grok/downloads/grok-linux-x86_64",
+    ] {
+        assert!(is(p), "{p}");
+    }
+    for p in ["/usr/bin/grok-1", "/usr/bin/grok-nativeish", "/usr/bin/my-grok-1.0.116", "/usr/bin/agent"] {
+        assert!(!is(p), "{p}");
+    }
+}
+
+#[test]
 fn grok_reads_the_hooks_and_server_xenonet_writes_and_sends_what_it_reads() {
     let (read, sent) = (contract("connect"), contract("hooks"));
     // The event in snake case, as Grok lists it.
