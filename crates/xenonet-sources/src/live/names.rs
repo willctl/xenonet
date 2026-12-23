@@ -4,9 +4,9 @@
 //! server itself, in the transcripts: the instructions it hands the session,
 //! and its own results. Reading the lines it is given is all this does.
 
-pub use xenonet_adapter::delivery::is_uuid;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
+pub use xenonet_adapter::delivery::is_uuid;
 use xenonet_text::text::{is_space, trim};
 use xenonet_text::utf16;
 
