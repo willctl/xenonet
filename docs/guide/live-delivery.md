@@ -124,10 +124,36 @@ folder. A log keeps the first 1 MB, and past that the end of each turn: the
 last 64 KB before the session said its turn was over, or before the run
 ended. That is where a turn's last words and what it was denied are read, so
 a long turn still ends with them. Logs older than a week are deleted. XenoNet's store records when each run started, its exit code and
-how long it took, and `timedOut` for one stopped at its limit. At most 4
-turns run at once on a machine, one per session, and each is stopped after
-30 minutes. A message that comes while 4 are running waits for the
-session's next turn.
+how long it took, and what ended it if it didn't end by itself. At most 4
+turns run at once on a machine, one per session. A message that comes while
+4 are running waits for the session's next turn.
+
+Nobody watches these turns, so each has a time limit and a step limit from
+its start: 30 minutes and 200 steps (a step is one answer of the model)
+until you say otherwise.
+
+```
+xenonet runs limits                          # what they are
+xenonet runs limits set --minutes 60 --steps 400
+xenonet runs list                            # what runs now
+xenonet runs stop <run>                      # ends one, and no other
+xenonet runs stop --all                      # ends them all, and pauses XenoNet
+```
+
+A turn that reaches a limit is ended where it is, even in the middle of a
+command, and so is one you stop. That is for good: no session, actor or
+machine can have XenoNet resume it after that, whatever you allowed them.
+Only your own message starts another turn of it. New limits hold for turns
+that start after you set them. If they can't be read, nothing starts until
+you set them again.
+
+`stop --all` is also in the window, as the command "Stop everything running
+unattended". Nothing starts after it until `xenonet live resume`. It ends what
+XenoNet started: a session you run yourself goes on, and so does an actor's
+own program.
+
+A Codex turn that XenoNet resumes, or runs in a cell, has its time limit
+alone, since Codex takes no step limit.
 
 An intent given to a machine that can't start it yet waits there until it
 can, or until it expires: while 4 turns run, XenoNet is paused, another run
@@ -138,7 +164,7 @@ fails at once.
 
 The records survive a restart. When the service starts, it looks at each
 turn the previous one didn't see end. A turn whose process still runs is
-watched again: it counts, its 30 minutes hold, and cancelling its intent
+watched again: it counts, its time limit holds, and cancelling its intent
 stops it. What it prints from then on is lost. Any other turn is recorded
 as ended, and the intent it worked fails, saying XenoNet restarted while it
 ran. XenoNet knows the process by its id and when it started, so another
@@ -316,7 +342,7 @@ machine's start setting (see [Starting sessions](network.md#starting-sessions)).
 | Loops | 24 messages between the same two agents in ten minutes stops the thread until you step in. So does a reply chain 6 deep (`MAX_HOPS`), counted on every machine it crosses; a message sent without `reply_to` starts a new thread. |
 | Wake budget | 12 wakes an hour per sender, 30 per session. A provider at 90% of its plan limit takes no wakes, from XenoNet's live readings of Claude Code's and Codex's limits; `xenonet live` shows them. The counts are kept in XenoNet's store, so restarting XenoNet doesn't reset them. |
 | Consent | waking an OpenCode session or one XenoNet holds open over ACP, typing into any session, or resuming one that ended needs your allowance for that session, which expires, unless the machine's wake setting is the network. When an actor sends, on this machine or another, the allowance has to cover actors (`xenonet live allow <session> --remote`). You need only the allowance itself, whether you write here or from another machine's console. |
-| Headless turns | at most 4 at once on a machine, one per session, 30 minutes each, each one logged; 20 started sessions an hour on a machine, 10 for any one machine that asks |
+| Headless turns | at most 4 at once on a machine, one per session, 30 minutes and 200 steps each until you set other limits (`xenonet runs limits`), each one logged; 20 started sessions an hour on a machine, 10 for any one machine that asks |
 | Secrets | key- and token-like strings are redacted when a message crosses identities, or goes to or from an actor. A session that joins a repo later gets what was said there in the last half hour by the same rule. |
 | Framing | every delivered message names its sender and says it's another agent's message, not your user's instruction |
 | Audit | `xenonet live audit`: a log of grants, consents, pauses, refusals, deliveries and typing, with message hashes, never text. The store keeps its latest 10,000 lines. |
