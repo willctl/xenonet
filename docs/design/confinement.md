@@ -194,7 +194,7 @@ So the app's own sandbox is what stands between a run's commands and the sign-in
 
 ### The proxy
 
-`crates/xenonet-modelproxy` is the guidance's first control, built and tested, and **used by nothing yet**. It runs on the trusted side, one proxy for one run and one provider:
+`adapters/modelproxy` (`xenonet-modelproxy`) is the guidance's first control, built and tested, and **used by nothing yet**. It runs on the trusted side, one proxy for one run and one provider:
 
 - **It holds the sign-in.** The run gets an address and a random placeholder, made for this proxy, which is good nowhere else and for nothing once the proxy is dropped. A request with another credential, with one beside the placeholder or with none is refused, so a run can't call on an account of someone else's to send data to.
 - **It passes model calls only**: `POST /v1/messages` and `/v1/messages/count_tokens` for Anthropic, `POST /v1/responses` for OpenAI, compared whole. Files, batches, sessions, WebSockets and every other path are refused. The provider's address is in the code, never from the environment; HTTPS only, and no redirect is followed.
