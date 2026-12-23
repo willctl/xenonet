@@ -3,7 +3,7 @@
   "$id": "https://xenonet.dev/schemas/vendor/github/copilot-cli/session-event/v1.json",
   "$comment": "Kept by hand: this file is the definition. docs/design/schemas.md says how vendor schemas change.",
   "title": "Copilot CLI's session events",
-  "description": "The lines of Copilot CLI's session event logs ($COPILOT_HOME/session-state/<id>/events.jsonl, ~/.copilot by default, or <id>.jsonl before 1.0.11): session.start (id, version, start, model, working folder and branch), resume, context and model changes, shutdown (the files it changed), tool.execution_start for the file an edit tool names and tool.execution_complete for whether the edit was made. Other kinds of event are passed over. The version is session.start's own (version).",
+  "description": "The lines of Copilot CLI's session event logs ($COPILOT_HOME/session-state/<id>/events.jsonl, ~/.copilot by default, or <id>.jsonl before 1.0.11): session.start (id, version, start, model, working folder and branch), resume, context and model changes, shutdown (the files it changed), tool.execution_start for the file an edit tool names and tool.execution_complete for whether the edit was made, or what part of it. Other kinds of event are passed over. The version is session.start's own (version).",
   "type": "object",
   "properties": {
     "id": {
@@ -114,6 +114,22 @@
         "success": {
           "description": "tool.execution_complete",
           "type": "boolean"
+        },
+        "fileEdits": {
+          "description": "tool.execution_complete: the files that were changed, also by a patch that failed partway",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "path"
+            ],
+            "additionalProperties": {}
+          }
         }
       },
       "additionalProperties": {}

@@ -20,7 +20,7 @@ const READ = {
   "session.model_change": ["newModel"],
   "session.shutdown": ["codeChanges"],
   "tool.execution_start": ["toolCallId", "toolName", "arguments"],
-  "tool.execution_complete": ["toolCallId", "success"],
+  "tool.execution_complete": ["toolCallId", "success", "fileEdits"],
 };
 const ENVELOPE = ["id", "timestamp", "type", "data", "agentId", "occurredAt", "checkpoint", "ephemeral"];
 const FOLDER = "/Users/ada/atlas";
@@ -90,7 +90,8 @@ async function sessions(dir) {
   };
 
   // One session: edits, one that doesn't apply, a subagent's, then a
-  // resume with another model, whose edits are patches.
+  // resume with another model, whose edits are patches, the second of which
+  // fails with its first file already written.
   const one = "0f3c2b1a-0000-4000-8000-000000000001";
   await turn("gpt-5.2", ["--session-id", one, "-p", "Add partial refunds"], [
     [["edit", { path: at("notes.txt"), old_str: "hello", new_str: "hello there" }]],
@@ -99,7 +100,10 @@ async function sessions(dir) {
     [["task", { description: "Write a file", prompt: "Write a file", agent_type: "general-purpose", name: "writer", mode: "sync" }]],
     [["create", { path: at("sub.txt"), file_text: "x\n" }]],
   ]);
-  await turn("gpt-5.2-codex", [`--resume=${one}`, "-p", "Again"], [[["apply_patch", "*** Begin Patch\n*** Update File: notes.txt\n*** Move to: moved.txt\n@@\n-hello there\n+hello again\n*** Add File: added.txt\n+x\n*** End Patch\n"]]]);
+  await turn("gpt-5.2-codex", [`--resume=${one}`, "-p", "Again"], [
+    [["apply_patch", "*** Begin Patch\n*** Update File: notes.txt\n*** Move to: moved.txt\n@@\n-hello there\n+hello again\n*** Add File: added.txt\n+x\n*** End Patch\n"]],
+    [["apply_patch", "*** Begin Patch\n*** Add File: partly.txt\n+x\n*** Update File: moved.txt\n@@\n-not there\n+x\n*** End Patch\n"]],
+  ]);
 
   // Another, whose log is put aside as it grows.
   const two = "0f3c2b1a-0000-4000-8000-000000000002";
@@ -177,8 +181,8 @@ function schema(dir) {
   const seen = (v) => (v?.$ref ? seen(definitions[v.$ref.split("/").pop()]) : v);
   const type = (v) => {
     const s = seen(v) ?? {};
-    if (s.properties) return Object.fromEntries(Object.keys(s.properties).sort().filter((k) => ["cwd", "branch", "filesModified"].includes(k)).map((k) => [k, type(s.properties[k])]));
-    if (s.items) return `${type(s.items)}[]`;
+    if (s.properties) return Object.fromEntries(Object.keys(s.properties).sort().filter((k) => ["cwd", "branch", "filesModified", "path"].includes(k)).map((k) => [k, type(s.properties[k])]));
+    if (s.items) return `${JSON.stringify(type(s.items)).replaceAll('"', "")}[]`;
     return s.type ?? "any";
   };
   const events = {};
