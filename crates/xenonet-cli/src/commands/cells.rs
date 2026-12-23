@@ -184,26 +184,24 @@ fn bound_hidden(diff: &Value, seen: &str) -> Result<Vec<String>, String> {
     Ok(diff["files"].as_array().into_iter().flatten().filter(|f| on(f, "hidden")).map(|f| t(f, "path")).collect())
 }
 
+/// What an apply asks of the service. `--with-hidden` names the files the diff marks hidden,
+/// from the diff `--seen` names, taken again now (`diff`): the service writes them only if they
+/// are exactly the ones it finds hidden.
+fn apply_body(flags: &Flags, seen: &str, diff: impl FnOnce() -> Result<Value, Fail>) -> Result<Value, Fail> {
+    let with_hidden = if flags.on("withHidden") { json!(bound_hidden(&diff()?, seen).map_err(|why| Fail::new(why, 1))?) } else { json!(false) };
+    Ok(json!({ "leaveHeldOut": flags.on("leaveHeldOut"), "withHidden": with_hidden, "seen": seen }))
+}
+
 fn apply(flags: &Flags, args: &[String]) -> Done {
     let id = resolve(flags, args.get(1))?;
     let seen = seen_flag(flags, &id)?;
-    // `--with-hidden` names the files the diff marks hidden, from the diff `--seen` names,
-    // taken again now: the service writes them only if they are exactly the ones it finds hidden.
-    let with_hidden = if flags.on("with-hidden") {
-        let d = need(flags)?.request("GET", &format!("/api/cells/runs/{id}/diff"), None, &[]).map_err(|r| Fail::new(r.message, 1))?;
-        let names = bound_hidden(&d, &seen).map_err(|why| Fail::new(why, 1))?;
-        if !flags.on("json") {
-            for n in &names {
-                print(format!("{} its change isn't shown, and it is written because you asked: {}", c::red("!"), plain(n)));
-            }
+    let body = apply_body(flags, &seen, || need(flags)?.request("GET", &format!("/api/cells/runs/{id}/diff"), None, &[]).map_err(|r| Fail::new(r.message, 1)))?;
+    if !flags.on("json") {
+        for n in body["withHidden"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+            print(format!("{} its change isn't shown, and it is written because you asked: {}", c::red("!"), plain(n)));
         }
-        json!(names)
-    } else {
-        json!(false)
-    };
-    let v = need(flags)?
-        .request("POST", &format!("/api/cells/runs/{id}/apply"), Some(&json!({ "leaveHeldOut": flags.on("leave-held-out"), "withHidden": with_hidden, "seen": seen })), &[])
-        .map_err(|r| Fail::new(r.message, 1))?;
+    }
+    let v = need(flags)?.request("POST", &format!("/api/cells/runs/{id}/apply"), Some(&body), &[]).map_err(|r| Fail::new(r.message, 1))?;
     if flags.on("json") {
         json(&v);
         return Ok(i32::from(!on(&v, "done")));
@@ -312,7 +310,7 @@ pub fn run(args: &[String], flags: &Flags) -> Done {
 
 #[cfg(test)]
 mod tests {
-    use super::{bound_hidden, mark_trailing, pick, plain, seen_flag};
+    use super::{apply_body, bound_hidden, mark_trailing, pick, plain, seen_flag};
     use crate::args::parse;
     use serde_json::json;
 
@@ -344,6 +342,17 @@ mod tests {
         assert_eq!(bound_hidden(&diff, DIGEST).expect("whole"), ["b.bin", "c.rs"]);
         let why = bound_hidden(&diff, "ffffffffffffffff").expect_err("another diff");
         assert!(why.contains("isn't the one you looked at") && why.contains("look at the diff again"), "{why}");
+    }
+
+    #[test]
+    fn an_apply_asks_for_what_its_flags_say() {
+        let flags = |more: &[&str]| parse(&["cells", "apply", "x"].iter().chain(more).map(ToString::to_string).collect::<Vec<_>>()).flags;
+        let diff = || Ok(json!({ "digest": DIGEST, "files": [{ "path": "a.txt", "hidden": false }, { "path": "b.bin", "hidden": true }] }));
+        let body = |more: &[&str]| apply_body(&flags(more), DIGEST, diff).map_err(|f| f.message).expect("a body");
+        assert_eq!(body(&["--with-hidden", "--leave-held-out"]), json!({ "leaveHeldOut": true, "withHidden": ["b.bin"], "seen": DIGEST }));
+        assert_eq!(body(&[]), json!({ "leaveHeldOut": false, "withHidden": false, "seen": DIGEST }));
+        // A diff that is no longer the one looked at writes nothing.
+        assert!(apply_body(&flags(&["--with-hidden"]), "ffffffffffffffff", diff).is_err());
     }
 
     fn ids() -> Vec<String> {

@@ -101,6 +101,7 @@ const TAKES_CHOICE: &[(&str, &[&str])] = &[("mdns", &["on", "off"])];
 pub struct Flags(pub Map<String, Value>);
 
 impl Flags {
+        debug_assert!(!key.contains('-'), "flags are looked up in camelCase, not as --{key}");
     pub fn get(&self, key: &str) -> Option<&Value> {
         self.0.get(key)
     }
