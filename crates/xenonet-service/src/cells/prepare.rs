@@ -332,7 +332,7 @@ impl CellRunner {
     ///
     /// A cell whose check failed for the app is refused (`check.rs`): the
     /// check itself, which has to begin from that cell to say otherwise, goes
-    /// through [`CellRunner::prepared_to_clone`].
+    /// through `prepared_to_clone`.
     pub fn prepared_for_run(&self, wall: &Wall, app: &str) -> Result<(Prepared, File), ConfineError> {
         let found = self.prepared_to_clone(wall, app)?;
         match self.standing(wall, &found.0).refusal(app) {
