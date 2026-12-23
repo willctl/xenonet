@@ -1074,7 +1074,8 @@ export function createHud({ onSelect, onBack, onStep, onFilters, onLayout, onPre
   }
 
   addEventListener("keydown", (e) => {
-    if (e.target.matches?.("input, textarea")) return;
+    // A key pressed in a panel is the panel's, not the map's behind it.
+    if (e.target.matches?.("input, textarea") || e.target.closest?.("[aria-modal]")) return;
     if (e.key === "/") {
       e.preventDefault();
       search.focus();

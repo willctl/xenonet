@@ -4,6 +4,7 @@
 import { escapeHtml as h, timeAgo, stamp, renderText, tildePath } from "./format.js";
 import { APP_LABEL, APP_DESKTOP, colorVar, categoryVar } from "./theme.js";
 import { compact } from "./telemetry.js";
+import { dialog } from "./dialog.js";
 
 const root = () => document.getElementById("modal");
 
@@ -14,26 +15,34 @@ export function createModals({ sfx, toast, select, onPoster, identities = null, 
   // A close hides and empties the modal once it has faded out. A panel
   // opened before then cancels that, or it would be emptied too.
   let hiding = null;
+  // Gives the focus back to what had it before the panel (src/dialog.js).
+  let leave = null;
 
-  // `closing` runs once the panel goes, closed or replaced by another.
-  function open(html, { accent = "var(--cyan)", wide = false, cls = "", onClose: closing = null } = {}) {
+  // `closing` runs once the panel goes, closed or replaced by another. `label`
+  // is its name for a screen reader, when `html` has no title yet.
+  function open(html, { accent = "var(--cyan)", wide = false, cls = "", label, onClose: closing = null } = {}) {
     const el = root();
     clearTimeout(hiding);
     const was = onClose;
     onClose = null;
     was?.();
     onClose = closing;
+    leave?.();
     el.innerHTML = `<div class="m-backdrop" data-mclose></div><section class="m-panel ${wide ? "wide" : ""} ${cls}" style="--accent:${accent}">${html}</section>`;
     el.hidden = false;
     requestAnimationFrame(() => el.classList.add("open"));
+    const panel = el.querySelector(".m-panel");
+    leave = dialog(panel, { label });
     sfx("open");
-    return el.querySelector(".m-panel");
+    return panel;
   }
 
   function close() {
     const el = root();
     if (el.hidden) return;
     el.classList.remove("open");
+    leave?.();
+    leave = null;
     hiding = setTimeout(() => {
       el.hidden = true;
       el.innerHTML = "";

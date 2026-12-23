@@ -1594,6 +1594,7 @@ li.pulse .feed-time { color: var(--gold); }
   scrollbar-width: thin;
   scrollbar-color: var(--line) transparent;
 }
+.p-list:focus-visible { outline: 1px solid color-mix(in srgb, var(--accent) 45%, transparent); outline-offset: -1px; }
 .preview.loading .p-list {
   opacity: 0.6;
 }
@@ -2633,6 +2634,7 @@ body.wallpaper .gather { display: none; }
   opacity: 0;
   transition: transform 0.28s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.2s;
 }
+.m-panel:focus { outline: none; }
 .m-panel.wide { width: min(1160px, calc(100vw - 32px)); }
 .modal.open .m-panel { transform: none; opacity: 1; }
 .m-head {
