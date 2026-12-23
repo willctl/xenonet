@@ -93,6 +93,9 @@ impl opencode::Host for OpenCode {
         }
         xenonet_text::json::parse(&String::from_utf8_lossy(&body)).ok()
     }
+    fn locked(&mut self, url: &str, ms: f64) -> bool {
+        local_get(url, ms).is_ok_and(|(status, _)| status == 401)
+    }
     fn post(&mut self, _: &str, _: &str) -> Result<opencode::Posted, String> {
         Err("the doctor posts nothing to OpenCode".into())
     }

@@ -1,0 +1,80 @@
+{
+  "openapi": "3.1.0",
+  "routes": {
+    "GET /global/health": {
+      "query": [],
+      "ok": 200,
+      "answer": {
+        "healthy": "true"
+      }
+    },
+    "GET /path": {
+      "query": [
+        "directory",
+        "workspace"
+      ],
+      "ok": 200,
+      "answer": {
+        "directory": "string"
+      }
+    },
+    "GET /session/status": {
+      "query": [
+        "directory",
+        "workspace"
+      ],
+      "ok": 200,
+      "answer": {
+        "*": [
+          {
+            "type": "idle"
+          },
+          {
+            "action?": "object",
+            "attempt": "integer",
+            "message": "string",
+            "next": "integer",
+            "type": "retry"
+          },
+          {
+            "type": "busy"
+          }
+        ]
+      }
+    },
+    "GET /session/{sessionID}": {
+      "query": [
+        "directory",
+        "workspace"
+      ],
+      "ok": 200,
+      "answer": {
+        "directory": "string",
+        "time": {
+          "archived?": "number",
+          "compacting?": "integer",
+          "created": "integer",
+          "updated": "integer"
+        },
+        "title": "string"
+      }
+    },
+    "POST /session/{sessionID}/prompt_async": {
+      "query": [
+        "directory",
+        "workspace"
+      ],
+      "body": {
+        "parts": "array",
+        "required": [
+          "parts"
+        ]
+      },
+      "ok": 204
+    }
+  },
+  "textPart": {
+    "text": "string",
+    "type": "text"
+  }
+}
