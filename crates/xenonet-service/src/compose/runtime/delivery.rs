@@ -145,8 +145,12 @@ impl PolicySide {
         PolicySide { core: Mutex::new(core), store }
     }
 
-    /// The policy, with its host, under its lock.
+    /// The policy, with its host, under its lock. The store's turn comes
+    /// first: the policy audits and reads its scopes in the store, and an
+    /// entry from another machine asks it inside a store transaction.
     pub fn with<T>(&self, f: impl FnOnce(&mut PolicyCore, &mut dyn policy::Host) -> T) -> T {
+        let db = self.store.as_ref().map(|s| s.with(|s| s.db().clone()));
+        let _turn = db.as_ref().map(|d| d.hold());
         let mut p = self.core.locked();
         f(&mut p, &mut Here { store: self.store.as_ref() })
     }

@@ -686,13 +686,16 @@ impl Links {
         let peer = link.peer();
         let (tx, rx) = mpsc::unbounded_channel();
         let conn = Arc::new(Conn { link: link.clone(), tx, skew: Mutex::new(None), hello: tokio::sync::watch::Sender::new(None) });
+        // Said before the connections are locked: it reads the store, which
+        // may be another thread's until that one has looked at them.
+        let hello = self.hello_for(&link);
         {
             let mut conns = self.conns.locked();
             if conns.get(&peer).is_some_and(|c| Arc::ptr_eq(&c.link, &link)) {
                 return;
             }
             // The hello goes first, before anything sent from here on.
-            conn.push(Out::Control(self.hello_for(&link)));
+            conn.push(Out::Control(hello));
             conns.insert(peer, conn.clone());
         }
         let Some(me) = self.me() else { return };

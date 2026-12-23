@@ -179,6 +179,7 @@ impl Drop for WritesHeld<'_> {
             }
             (std::mem::take(&mut h.kept), std::mem::take(&mut h.runs))
         };
+        let _turn = (kept || runs).then(|| self.0.turn());
         if kept {
             self.0.save_kept(&self.0.kept.locked());
         }
@@ -300,6 +301,13 @@ impl StartSide {
         side
     }
 
+    /// The store's turn, taken before `kept` or `run_networks`, which are
+    /// saved under their locks: an entry applied in a store transaction
+    /// takes them too.
+    fn turn(&self) -> Option<xenonet_store::Holding<'_>> {
+        self.db.as_ref().map(|d| d.hold())
+    }
+
     fn save_kept(&self, kept: &[Kept]) {
         {
             let mut h = self.held.locked();
@@ -334,6 +342,7 @@ impl StartSide {
     pub fn note_network(&self, session: &str, network: Option<String>) {
         let Some(network) = network else { return };
         let now = now_ms();
+        let _turn = self.turn();
         let mut runs = self.run_networks.locked();
         runs.retain(|_, r| live(r.at, r.since, now));
         // Past the most kept, the one longest unused goes, never all.
@@ -350,6 +359,7 @@ impl StartSide {
     /// its time. Asking renews it, to the longest a run is kept.
     pub fn network_of(&self, session: &str, parent: Option<&str>) -> Option<String> {
         let now = now_ms();
+        let _turn = self.turn();
         let mut runs = self.run_networks.locked();
         let key = [Some(session), parent].into_iter().flatten().find(|k| runs.get(*k).is_some())?.to_string();
         let r = runs.get_mut(&key)?;
@@ -372,6 +382,7 @@ impl StartSide {
     /// an ask is taken for it, and for a week at most (`NAMED_MAX_MS`).
     pub fn names_run(&self, host: &str, network: &str, session: &str, agent: Option<&str>) -> bool {
         let now = now_ms();
+        let _turn = self.turn();
         let mut kept = self.kept.locked();
         kept.retain(|k| live(k.at, k.since, now));
         let found = kept.iter_mut().find(|k| {
@@ -407,6 +418,7 @@ impl StartSide {
             return;
         }
         let now = now_ms();
+        let _turn = self.turn();
         let mut kept = self.kept.locked();
         kept.retain(|k| live(k.at, k.since, now));
         if let Some(k) = kept.iter_mut().find(|k| k.host == host && k.network == network && k.run == run) {

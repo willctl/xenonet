@@ -151,6 +151,23 @@ impl fmt::Debug for Db {
     }
 }
 
+/// The store's turn, held (`Db::hold`), and whether this guard began it.
+pub struct Holding<'a>(&'a Db, bool);
+
+impl Drop for Holding<'_> {
+    fn drop(&mut self) {
+        if !self.1 {
+            return;
+        }
+        if std::thread::panicking() {
+            self.0.rollback();
+        } else {
+            // One that fails is rolled back.
+            let _ = self.0.commit();
+        }
+    }
+}
+
 impl Db {
     /// `<state_dir>/xenonet.sqlite`, made with the schema when there's
     /// none. Refused, with nothing on disk changed, when the folder holds
@@ -296,6 +313,18 @@ impl Db {
         drop(t);
         self.free.notify_all();
         out
+    }
+
+    /// This thread's turn on the store until the guard is dropped, for a
+    /// caller that writes the store under a lock of its own which code
+    /// inside another transaction takes too: it takes the turn first, then
+    /// its lock. The other way round it would wait for the store while the
+    /// store's holder waits for its lock. Inside a transaction this thread
+    /// has open already, it's part of that one; otherwise what's written
+    /// stays once the guard goes.
+    #[must_use]
+    pub fn hold(&self) -> Holding<'_> {
+        Holding(self, !self.in_transaction() && self.begin().is_ok())
     }
 
     /// `f` in a transaction of its own, unless this thread has one open

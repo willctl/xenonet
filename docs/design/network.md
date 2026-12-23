@@ -323,6 +323,14 @@ header. Entries are 64 KiB at most.
   member and a week at most, and goes when the member connects. A kept
   entry goes again from the next hello in any case. The engine sends a
   message again until its `stored` receipt comes back.
+- **Applying.** What an entry does here is written in one store
+  transaction with the entry (`compose/runtime/network.rs`, `applying`),
+  which reads the roster, the people and the connections on the way. So the
+  store's turn is always taken first: a thread that keeps one of those in
+  the store takes the store, then its lock (`Db::hold`,
+  `Persist::in_turn`). What the entry sends, a receipt or an answer, goes
+  once the transaction is committed, in order, and not at all if it's
+  rolled back (`once_committed`).
 
 ## Holders
 
