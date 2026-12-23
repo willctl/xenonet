@@ -164,10 +164,14 @@ pub fn id_of(resource: &Resource, act: &Act) -> String {
     xenonet_model::ids::IntentId::of_act(&xenonet_authz::act_hash(resource, act)).as_str().to_string()
 }
 
-/// A report's act on the intent `i`, and what it's done to.
+/// A report's act on the intent `i`, and what it's done to: the intent on
+/// the machine working it. A cancel is of the intent as it was made, for any
+/// machine if it was: who works it may not be known yet where the person
+/// cancels it, and their signature has to hold on every machine.
 fn report_of(i: &IntentRow, step: IntentStep) -> Result<(Resource, Act), String> {
     let id = IntentId::new(&i.id).map_err(|e| e.message)?;
-    let target = MachineId::new(i.worked_on().unwrap_or(&i.target)).map_err(|e| e.message)?;
+    let on = if step == IntentStep::Cancel { None } else { i.worked_on() };
+    let target = MachineId::new(on.unwrap_or(&i.target)).map_err(|e| e.message)?;
     Ok((Resource::Intent { machine: target, id: Some(id.clone()) }, Act::Report { intent: id, step }))
 }
 
