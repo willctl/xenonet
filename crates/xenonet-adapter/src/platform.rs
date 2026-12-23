@@ -276,6 +276,13 @@ pub trait Platform: Send + Sync {
         None
     }
 
+    /// The app's CLI to start sessions of it with, for an app whose adapter
+    /// looks further than the PATH: `dirs::find_cli` asks. None when there
+    /// is none, or its adapter has no order of its own.
+    fn cli(&self, _env: &dirs::CliEnv, _platform: &str, _home: &str, _look: &mut dyn dirs::Look, _can_run: &mut dyn FnMut(&str) -> bool) -> Option<String> {
+        None
+    }
+
     /// How XenoNet runs a turn of its own with the app (the registry's
     /// `sorts`).
     fn own_turn(&self) -> Option<Box<dyn OwnTurn>> {
