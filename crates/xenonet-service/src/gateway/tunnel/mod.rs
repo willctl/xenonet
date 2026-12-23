@@ -372,14 +372,18 @@ impl Tunnel {
         (self.hooks.log)("gateway.tunnel", &format!("stopped a {tool} left running (pid {pid})"));
     }
 
-    // Writes a child's settings file beside its pid; none without a folder.
-    fn settings_file(&self, text: &str) -> std::io::Result<Option<String>> {
-        let Some(file) = self.pid_file.as_ref().map(|f| f.with_extension("yml")) else { return Ok(None) };
-        if let Some(dir) = file.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        std::fs::write(&file, text)?;
-        Ok(Some(file.to_string_lossy().into_owned()))
+    // Writes a child's settings file beside its pid. Without a folder (the
+    // demo) it's an error, never a tool run on its owner's settings.
+    fn settings_file(&self, text: &str) -> Result<String, String> {
+        let Some(file) = self.pid_file.as_ref().map(|f| f.with_extension("yml")) else { return Err("this XenoNet keeps no files (the demo)".into()) };
+        let write = || -> std::io::Result<()> {
+            if let Some(dir) = file.parent() {
+                std::fs::create_dir_all(dir)?;
+            }
+            std::fs::write(&file, text)
+        };
+        write().map_err(|e| e.to_string())?;
+        Ok(file.to_string_lossy().into_owned())
     }
 
     fn child_up(&self, w: Want) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + '_>> {
@@ -401,7 +405,7 @@ impl Tunnel {
             }
             self.set_state("starting", Some(format!("{tool} is starting")));
             let settings = match child.settings.map(|text| self.settings_file(text)).transpose() {
-                Ok(file) => file.flatten(),
+                Ok(file) => file,
                 Err(e) => return self.set_state("failed", Some(format!("XenoNet couldn't write {tool}'s settings file: {e}"))),
             };
             let args = (child.args)(&ChildAsk { port: self.port, name: w.name.as_deref(), host: w.host.as_deref(), settings: settings.as_deref() });
