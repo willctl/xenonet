@@ -6249,7 +6249,7 @@ dependencies = [
  "rustls",
  "serde_json",
  "tokio",
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
  "xenonet-text",
 ]
 
