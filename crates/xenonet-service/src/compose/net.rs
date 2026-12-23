@@ -123,6 +123,12 @@ impl Persist for StorePersist {
     fn feed_compacted(&self, network: &str, after: Pos) -> R<Option<Compacted>> {
         self.0.feed_compacted(network, after).map_err(store)
     }
+    fn feed_out_id(&self, network: &str, at: Pos) -> R<Option<String>> {
+        self.0.feed_out_id(network, at).map_err(store)
+    }
+    fn drop_feed_out(&self, network: &str) -> R<()> {
+        self.0.drop_feed_out(network).map_err(store)
+    }
     fn feed_ack(&self, network: &str, member: &str) -> R<Option<Pos>> {
         self.0.feed_ack(network, member).map_err(store)
     }

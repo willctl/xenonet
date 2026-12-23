@@ -192,7 +192,7 @@ impl NetHello {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Control {
     /// The sender's clock (ms), each network it shares with the peer, and
-    /// what its `Machine` adds (`Machine::hello_ext`; none on link/2).
+    /// what its `Machine` adds (`Machine::hello_ext`).
     Hello { at: u64, networks: Vec<NetHello>, ext: Option<Value> },
     /// Every kept entry of `author`'s feed in `network` from (`inc`,
     /// `from`) on.
@@ -418,7 +418,8 @@ pub trait Machine: Send + Sync {
     fn log(&self, _words: &str) {}
     /// What this machine's hello adds on `link` beyond its groups: another
     /// program's own part (Xenolith's signed Hello, bound to the connection
-    /// by `Link::exporter`). None on link/2.
+    /// by `Link::exporter`), or on link/2 the ids of the entries it holds
+    /// last of the peer's own feeds.
     fn hello_ext(&self, _link: &Link) -> Option<Value> {
         None
     }
@@ -686,18 +687,21 @@ impl Links {
         let peer = link.peer();
         let (tx, rx) = mpsc::unbounded_channel();
         let conn = Arc::new(Conn { link: link.clone(), tx, skew: Mutex::new(None), hello: tokio::sync::watch::Sender::new(None) });
-        // Said before the connections are locked: it reads the store, which
-        // may be another thread's until that one has looked at them.
-        let hello = self.hello_for(&link);
+        let served = |conns: &BTreeMap<PeerId, Arc<Conn>>| conns.get(&peer).is_some_and(|c| Arc::ptr_eq(&c.link, &link));
+        if served(&self.conns.locked()) {
+            return;
+        }
+        // The hello goes first, before anything sent from here on. The
+        // machine reads its store for it, whose turn another thread may have
+        // while it sends, so it's made before the connections are locked.
+        conn.push(Out::Control(self.hello_for(&link)));
         {
             let mut conns = self.conns.locked();
             // One that ended meanwhile: the peer's other dial took its
             // place, and may be here already.
-            if link.is_closed() || conns.get(&peer).is_some_and(|c| Arc::ptr_eq(&c.link, &link)) {
+            if link.is_closed() || served(&conns) {
                 return;
             }
-            // The hello goes first, before anything sent from here on.
-            conn.push(Out::Control(hello));
             conns.insert(peer, conn.clone());
         }
         let Some(me) = self.me() else { return };
@@ -722,7 +726,7 @@ impl Links {
         match control {
             Ok((w, r)) => {
                 let mut tasks = JoinSet::new();
-                tasks.spawn(write_loop(link.clone(), w, rx.clone(), written.clone()));
+                tasks.spawn(write_loop(self.machine.clone(), link.clone(), w, rx.clone(), written.clone()));
                 tasks.spawn(self.clone().read_control(conn.clone(), r));
                 tasks.spawn(self.clone().accept_unis(conn.clone()));
                 // Any of them ending ends the connection: the next dial
@@ -966,7 +970,22 @@ async fn unsent_of(rx: &tokio::sync::Mutex<mpsc::UnboundedReceiver<Out>>, writte
 
 // Writes what goes to the peer, in order: control records on the control
 // stream, envelopes each on its class's uni stream, opened with its first.
-async fn write_loop(link: Arc<Link>, mut control: Writer, rx: Arc<tokio::sync::Mutex<mpsc::UnboundedReceiver<Out>>>, written: Arc<Mutex<Written>>) -> R<()> {
+// One past a record's limit is left out and logged: ending the connection
+// over it would end the next one too, where it is sent again.
+async fn write_loop(
+    machine: Arc<dyn Machine>,
+    link: Arc<Link>,
+    mut control: Writer,
+    rx: Arc<tokio::sync::Mutex<mpsc::UnboundedReceiver<Out>>>,
+    written: Arc<Mutex<Written>>,
+) -> R<()> {
+    let fits = |what: &str, bytes: &[u8]| {
+        let ok = bytes.len() <= MAX_RECORD;
+        if !ok {
+            machine.log(&format!("a {what} for {} wasn't sent: it is {} bytes, more than a record takes", link.peer(), bytes.len()));
+        }
+        ok
+    };
     let mut unis: [Option<Writer>; 3] = [None, None, None];
     let mut rx = rx.lock().await;
     while let Some(out) = rx.recv().await {
@@ -976,8 +995,17 @@ async fn write_loop(link: Arc<Link>, mut control: Writer, rx: Arc<tokio::sync::M
             continue;
         }
         match out {
-            Out::Control(c) | Out::Removal(c) => write_record(&mut control, &c.encode()).await?,
+            Out::Control(c) | Out::Removal(c) => {
+                let bytes = c.encode();
+                if fits("control record", &bytes) {
+                    write_record(&mut control, &bytes).await?;
+                }
+            }
             Out::Envelope(e) => {
+                let bytes = e.encode();
+                if !fits("message or entry", &bytes) {
+                    continue;
+                }
                 written.locked().start(&e);
                 let i = slot(e.class);
                 let w = match &mut unis[i] {
@@ -988,7 +1016,7 @@ async fn write_loop(link: Arc<Link>, mut control: Writer, rx: Arc<tokio::sync::M
                         empty.insert(w)
                     }
                 };
-                write_record(w, &e.encode()).await?;
+                write_record(w, &bytes).await?;
                 written.locked().done();
             }
         }

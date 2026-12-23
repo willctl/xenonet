@@ -5155,3 +5155,148 @@ async fn a_marked_sessions_words_do_not_reach_an_actor_over_a2a_or_the_gateway()
     drop(t);
     let _ = std::fs::remove_dir_all(root);
 }
+
+fn copy_dir(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for e in std::fs::read_dir(from).unwrap().map(Result::unwrap) {
+        let (kind, into) = (e.file_type().unwrap(), to.join(e.file_name()));
+        if kind.is_dir() {
+            copy_dir(&e.path(), &into);
+        } else if kind.is_file() {
+            std::fs::copy(e.path(), into).unwrap();
+        }
+    }
+}
+
+/// `h` stopped, and its store in `state` closed: a stopped machine's tasks
+/// let go of it one by one. SQLite takes the store's log away last, once
+/// all of it is in the store's file, so its files can be copied from then.
+async fn shut(h: Host, state: &Path) {
+    drop(h);
+    let log = state.join(format!("{}-wal", xenonet_store::FILE));
+    until("the store closes", 30, || async { !log.exists() }).await;
+}
+
+/// The next entry of the feed `state` holds, written with `key` while no
+/// service runs on it.
+fn write_offline(state: &Path, key: &dyn xenonet_id::sign::Signer, network: &str, n: u32) {
+    use xenonet_net::feed::Writer;
+    use xenonet_net::persist::{Persist, WriterAt};
+    let kept = xenonet_service::compose::net::StorePersist(Arc::new(xenonet_store::Db::open(state).unwrap()));
+    let (author, at) = (key.public().id(), kept.feed_writer(network).unwrap().unwrap());
+    let mut w = Writer::resume(author.clone(), network, at.inc, at.kept, at.loose, at.link, at.head);
+    let e = w.write(key, xenonet_net::feed::Kind::Handoff, now_ms() as u64, offer(n)).unwrap();
+    let at = WriterAt { inc: w.inc(), kept: w.kept(), loose: w.loose(), link: w.link(), head: w.head() };
+    kept.put_feed_writer(network, &author, at, Some(&e)).unwrap();
+}
+
+/// laptop's store comes back from a backup, without what it wrote since,
+/// and it writes before it meets anyone: other entries at places desk
+/// holds, fewer than it lost, as many, or more. The others take its feed
+/// from a new incarnation, and nothing freezes.
+#[tokio::test(flavor = "multi_thread", worker_threads = 6)]
+async fn a_machine_restored_from_a_backup_that_wrote_before_it_met_anyone_is_taken_again() {
+    use xenonet_net::feed::Kind as EntryKind;
+    let root = std::env::temp_dir().join(format!("xenonet-net-restored-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let (a, mut b, c) = three(&root, [vec![], vec![], vec![]]).await;
+    let (net, key) = (b.svc.node().shared().network().unwrap().id, b.svc.node().shared().identity().machine_key().unwrap());
+    let write = |b: &Host, n: u32| b.svc.node().shared().write_entry(EntryKind::Handoff, offer(n)).unwrap();
+    let (state, backup) = (root.join("laptop/state"), root.join("backup"));
+    let mut n = 0;
+    let mut next = || {
+        n += 1;
+        n
+    };
+    for (lost, wrote) in [(2, 1), (1, 1), (1, 2)] {
+        let what = format!("{lost} lost, {wrote} written");
+        let shared = next();
+        let e = write(&b, shared);
+        hand(&b, &a, &e, None);
+        hand(&b, &c, &e, None);
+        until("both have what the backup has", 20, || async { has_handoff(&a, shared) && has_handoff(&c, shared) }).await;
+        shut(b, &state).await;
+        let _ = std::fs::remove_dir_all(&backup);
+        copy_dir(&state, &backup);
+        b = Host::open("laptop", root.join("laptop"), Vec::new(), None).await;
+        let gone: Vec<u32> = (0..lost).map(|_| next()).collect();
+        for g in &gone {
+            hand(&b, &c, &write(&b, *g), None);
+        }
+        until("desk has what the backup lacks", 20, || async { gone.iter().all(|g| has_handoff(&c, *g)) }).await;
+        shut(b, &state).await;
+        std::fs::remove_dir_all(&state).unwrap();
+        copy_dir(&backup, &state);
+        let since: Vec<u32> = (0..wrote).map(|_| next()).collect();
+        for s in &since {
+            write_offline(&state, key.as_ref(), &net, *s);
+        }
+        b = Host::open("laptop", root.join("laptop"), Vec::new(), None).await;
+        until(&format!("desk and studio have what it wrote since ({what})"), 30, || async { since.iter().all(|s| has_handoff(&a, *s) && has_handoff(&c, *s)) }).await;
+        for h in [&a, &c] {
+            assert_eq!(h.state().await["frozen"], json!([]), "{} ({what})", h.name);
+        }
+        // What only desk still held of the old feed ends with it.
+        until(&format!("what laptop lost ended at desk ({what})"), 20, || async { gone.iter().all(|g| handoff_state(&c, *g).as_deref() == Some("lapsed")) }).await;
+        // What the backup held is written again, and stays open.
+        for h in [&a, &c] {
+            assert_eq!(handoff_state(h, shared).as_deref(), Some("open"), "{} ({what})", h.name);
+        }
+        // And its feed goes on.
+        let on = next();
+        let e = write(&b, on);
+        hand(&b, &c, &e, None);
+        until("the next one", 20, || async { has_handoff(&c, on) }).await;
+    }
+    drop((a, b, c));
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// laptop is out of studio's reach past the 30 s its presence holds, and
+/// nothing changes on it meanwhile. Back, studio shows all of its sessions
+/// again, not only the ones that change next.
+#[tokio::test(flavor = "multi_thread", worker_threads = 6)]
+async fn a_machine_back_after_its_presence_ended_shows_its_sessions_again() {
+    use std::sync::atomic::Ordering;
+    use xenonet_model::ops::Net as _;
+    let root = std::env::temp_dir().join(format!("xenonet-net-back-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let cwd = clone(&root.join("laptop/home/atlas"), "https://github.com/nova/atlas.git", "main");
+    let a = Host::open("studio", root.join("studio"), Vec::new(), None).await;
+    let (s, v) = a.window("POST", "/api/net/create", json!({ "name": "home", "host": "studio" })).await;
+    assert_eq!(s, 200, "{v}");
+    let inv = invite(&a, "laptop", false).await;
+    let b = Host::open("laptop", root.join("laptop"), vec![sess("claude:bbbbbbbb-0001", "Login", &cwd), sess("claude:bbbbbbbb-0002", "Billing", &cwd)], None).await;
+    join(&b, &inv).await;
+    live(&a, 2).await;
+    let theirs = || async { a.engine_state().await["agents"].as_array().unwrap().iter().filter(|x| x["host"].is_string()).count() };
+    until("studio shows laptop's sessions", 20, || async { theirs().await == 2 }).await;
+
+    use xenonet_net::dial::Dial as _;
+    let link = |h: &Host| h.svc.node().shared().link2().unwrap();
+    for h in [&a, &b] {
+        link(h).links.keep([]);
+    }
+    for h in [&a, &b] {
+        for l in link(h).mesh.links() {
+            l.close(xenonet_net::dial::Close::Done);
+        }
+    }
+    until("the connection goes", 20, || async { link(&a).links.peers().is_empty() && link(&b).links.peers().is_empty() }).await;
+    until("its presence ends", 20, || async {
+        // What is wanted of a feed has studio look at its clock again.
+        a.ahead.fetch_add(31_000, Ordering::SeqCst);
+        a.svc.nodes().want(&a.svc.node().shared().network().unwrap().id, "laptop", 1, 1);
+        theirs().await == 0
+    })
+    .await;
+
+    link(&a).links.keep([link(&b).dial.me()]);
+    until("studio shows both again", 10, || async { theirs().await == 2 }).await;
+    drop((a, b));
+    let _ = std::fs::remove_dir_all(root);
+}

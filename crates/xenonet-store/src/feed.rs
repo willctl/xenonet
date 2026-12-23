@@ -274,6 +274,24 @@ impl Db {
         rows.iter().map(|t| entry_of(t)).collect()
     }
 
+    /// The id of the kept entry this machine wrote at `at` in `network`, by
+    /// its header, which stays when a compaction drops the entry.
+    pub fn feed_out_id(&self, network: &str, at: Pos) -> R<Option<String>> {
+        let header: Option<String> = self.read(|c| {
+            Ok(c.query_row("SELECT header FROM feed_out WHERE network = ?1 AND inc = ?2 AND seq = ?3", params![network, int(at.inc)?, int(at.seq)?], |r| r.get(0)).optional()?)
+        })?;
+        Ok(header.map(|h| header_of(&h)).transpose()?.map(|h| h.id()))
+    }
+
+    /// The kept entries this machine wrote in `network` go, headers too:
+    /// before it writes what it still holds again in a new incarnation.
+    pub fn drop_feed_out(&self, network: &str) -> R<()> {
+        self.write(|c| {
+            c.execute("DELETE FROM feed_out WHERE network = ?1", params![network])?;
+            Ok(())
+        })
+    }
+
     /// The answer to a member that wants this machine's feed in `network`
     /// from after `after`, when that's below the floor its latest compact
     /// entry set: the compact entry, the live entries from there on, and

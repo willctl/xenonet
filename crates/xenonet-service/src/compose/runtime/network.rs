@@ -1007,7 +1007,7 @@ fn presence_in(w: &Runtime, from: &str, body: &Value) -> Result<()> {
     }
     let counter = n(body, "counter").ok_or_else(|| fail("a presence without a counter"))?;
     let had = store(w, |s| s.net_presence(from))?;
-    if let Some(h) = &had {
+    if let Some(h) = had.as_ref() {
         if counter <= h.num("counter").unwrap_or(f64::NEG_INFINITY) {
             return Ok(());
         }

@@ -381,6 +381,11 @@ mod feeds {
         // A new member gets the whole range: the live claim and three headers.
         let fresh = author_db.feed_compacted(NET, Pos::ORIGIN).unwrap().unwrap();
         assert_eq!((fresh.live, fresh.headers.len()), (vec![written[0].clone()], 3));
+        // What it wrote at a place is told by its header, dropped or not.
+        assert_eq!(author_db.feed_out_id(NET, written[1].pos()).unwrap(), Some(written[1].id()));
+        assert_eq!(author_db.feed_out_id(NET, Pos::new(c.inc, c.seq + 1)).unwrap(), None);
+        author_db.drop_feed_out(NET).unwrap();
+        assert_eq!((author_db.feed_out_id(NET, c.pos()).unwrap(), author_db.feed_compacted(NET, Pos::ORIGIN).unwrap()), (None, None));
     }
 
     #[test]
