@@ -270,7 +270,7 @@ A demo or test copy can get stuck, holding the instance's lock without answering
 
 The page has a driver, `src/driver.js`, that acts in XenoNet's own terms, such as "select this project". The desktop app's main process, `electron/control.js`, calls the driver and takes screenshots with `capturePage`. It sends real keyboard and mouse input through the window's own DevTools Protocol session, so a click goes through the map's own hit-testing.
 
-Requests reach it as `POST /api/dev/control` on the instance's server, which relays them. That route exists only in XenoNet Dev, never in a packaged XenoNet. It has the API's protections: `127.0.0.1` only, the `Host` check, no cross-origin requests, and JSON only.
+Requests reach it as `POST /api/dev/control` on the instance's server, which relays them. Only XenoNet Dev's server relays them: every other XenoNet answers 503, that it has no window to control. The route has the API's protections: `127.0.0.1` only, the `Host` check, no cross-origin requests, and JSON only.
 
 ### Simulating rare states
 
