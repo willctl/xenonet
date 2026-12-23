@@ -615,6 +615,17 @@ pub fn release(snap: &Snapshot) {
     }
 }
 
+/// Why a guarded turn waits for another in its folder.
+const BUSY: &str =
+    "another run for others or a guest-reached session's turn is still being checked in that folder: its instruction files are put back when it ends, so try again then";
+
+/// Why a guarded turn in `folder` would be refused now: another's check is
+/// pending there, or in a folder it is in or that is in it.
+pub fn busy(folder: &str) -> Option<String> {
+    let folder = std::fs::canonicalize(folder).unwrap_or_else(|_| PathBuf::from(folder));
+    pending().iter().any(|(held, _)| overlaps(held, &folder)).then(|| BUSY.to_string())
+}
+
 /// The files before a turn, when the turn is guarded: of each folder the
 /// run may write or runs in (their real paths), with what the instruction
 /// files there import. `home` is where `~/` goes. Refused while another
@@ -650,7 +661,7 @@ pub fn before(guarded: bool, folders: &[&str], home: &str) -> Result<Option<Snap
         let soon = holders.all(|(_, checking)| *checking);
         drop(p);
         if !soon || std::time::Instant::now() >= end {
-            return Err("another run for others or a guest-reached session's turn is still being checked in that folder: its instruction files are put back when it ends, so try again then".into());
+            return Err(BUSY.into());
         }
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
@@ -968,9 +979,11 @@ mod tests {
         assert!(before(true, &[&home], &home).unwrap_err().contains("still being checked"));
         assert!(before(true, &[&d.join("sub").to_string_lossy()], &home).is_err());
         assert!(before(true, &[&d.parent().unwrap().to_string_lossy()], &home).is_err());
+        assert!(busy(&d.join("sub").to_string_lossy()).is_some_and(|why| why.contains("still being checked")));
         // A turn that isn't guarded is not held.
         assert!(before(false, &[&home], &home).unwrap().is_none());
         release(&first);
+        assert_eq!(busy(&home), None);
         let again = before(true, &[&home], &home).unwrap().expect("free again");
         release(&again);
     }

@@ -452,6 +452,13 @@ impl Runner {
         runs::admit_with(&s.runs, &s.watching, key, now_ms(), usize::MAX, &mut alive).is_some()
     }
 
+    /// Why no new session's run would start now: as many as run at once are
+    /// under way.
+    pub fn full(&self) -> Option<String> {
+        let s = self.state.locked();
+        runs::admit_with(&s.runs, &s.watching, "", now_ms(), runs::CAP, &mut alive)
+    }
+
     pub fn list(&self) -> Vec<Run> {
         self.state.locked().runs.clone()
     }
