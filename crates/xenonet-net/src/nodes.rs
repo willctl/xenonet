@@ -272,7 +272,7 @@ impl Nodes {
         choose.dedup();
         let has: Vec<String> = every.iter().chain(own.iter()).cloned().collect();
         let direct: Vec<String> = lists.iter().filter(|(_, l)| !l.iter().any(|u| has.contains(u))).map(|(n, _)| n.clone()).collect();
-        let url = self.common.link2.reading().as_ref().and_then(|t| t.dial.endpoint().addr().relay_urls().find_map(|u| crate::endpoint::as_listed(u, &has)));
+        let url = self.common.link2.reading().as_ref().and_then(|t| t.dial.home_relay(&has));
         json!({ "url": url, "every": every, "own": own, "choose": choose, "directOnly": direct, "n0": n0_relays() })
     }
 
@@ -930,9 +930,9 @@ impl Net for Nodes {
         }
     }
 
-    fn want(&self, network: &str, host: &str, inc: u64, from: u64) {
+    fn want(&self, network: &str, host: &str, inc: u64, from: u64, held: (u64, u64)) {
         if let Some(s) = self.common.shared_of(network) {
-            Net::want(s.as_ref(), network, host, inc, from);
+            Net::want(s.as_ref(), network, host, inc, from, held);
         }
     }
 }
@@ -992,6 +992,10 @@ impl Drop for Nodes {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "node_sim_tests.rs"]
+mod sim_tests;
 
 #[cfg(test)]
 mod tests {

@@ -16,7 +16,9 @@
 //!   so is an entry that doesn't open or check, and the Want goes to the
 //!   next. An answer is at most `SERVE` entries, so a holder whose answer
 //!   was all applied is asked for the next ones, until the receiver holds
-//!   as much as the furthest hello said (`Fetches::rest`). When every one was asked, the fetch waits `RETRY_MS` and starts
+//!   as much as the furthest hello said, and the entry it held behind the
+//!   gap (`Fetches::rest`). When every one was asked, the fetch waits
+//!   `RETRY_MS` and starts
 //!   over. A fork split across two holders is caught by the feed itself:
 //!   the entry the second holder serves names, as `prev`, another entry
 //!   than the one the first served there.
@@ -206,8 +208,9 @@ pub struct Ask {
 #[derive(Debug, Default)]
 pub struct Fetches {
     open: BTreeMap<FeedKey, Fetch>,
-    /// How far a member's hello said it holds a feed: a fetch goes on, one
-    /// answer after another, until this machine holds as much.
+    /// How far a feed is known to go, by a member's hello or an entry held
+    /// here behind the gap: a fetch goes on, one answer after another, until
+    /// this machine holds as much.
     targets: BTreeMap<FeedKey, Pos>,
 }
 
@@ -241,6 +244,13 @@ impl Fetches {
     /// Who is asked for `author`'s feed in `network` now, if anyone.
     pub fn asking(&self, network: &str, author: &str) -> Option<PeerId> {
         self.open.get(&(network.to_string(), author.to_string()))?.asking.map(|(p, _)| p)
+    }
+
+    /// `author`'s feed goes on up to `at` at least: a fetch of it isn't done
+    /// before that.
+    pub fn upto(&mut self, network: &str, author: &str, at: Pos) {
+        let target = self.targets.entry((network.to_string(), author.to_string())).or_insert(at);
+        *target = at.max(*target);
     }
 
     /// A gap at `from`, with `holders` the members that may hold it, best
@@ -307,7 +317,7 @@ impl Fetches {
     }
 
     /// This machine now holds `author`'s feed up to `head`: a fetch whose
-    /// gap that fills is done, once no member said it holds more.
+    /// gap that fills is done, once it's known to go no further.
     pub fn filled(&mut self, network: &str, author: &str, head: Pos) {
         let key = (network.to_string(), author.to_string());
         let more = self.targets.get(&key).is_some_and(|t| head < *t);
@@ -316,7 +326,9 @@ impl Fetches {
         }
         let Some(f) = self.open.get_mut(&key).filter(|f| head >= f.from) else { return };
         if more {
+            // A new gap, which a holder that lacked the last one may have.
             (f.from, f.moved) = (Pos::new(head.inc, head.seq + 1), true);
+            f.tried.clear();
         } else {
             self.open.remove(&key);
         }
@@ -414,8 +426,7 @@ impl Fetching {
             return None;
         }
         let key = (network.to_string(), author.to_string());
-        let target = self.fetches.targets.entry(key.clone()).or_insert(at);
-        *target = at.max(*target);
+        self.fetches.upto(network, author, at);
         let peers = self.ahead.entry(key).or_default();
         if !peers.contains(&peer) {
             peers.push(peer);
@@ -752,6 +763,24 @@ mod tests {
         assert_eq!(f.rest(N, "a", Pos::new(T, 599), None, 30), None, "199 after the compact entry");
         assert_eq!(f.rest(N, "a", Pos::new(T, 600), None, 40), None);
         assert!(f.is_empty(), "as far as the hello said");
+    }
+
+    #[test]
+    fn a_fetch_goes_on_to_the_entry_held_behind_the_gap_when_a_holder_has_only_some_of_it() {
+        let (mut f, hs) = (Fetches::default(), [p(9), p(1)]);
+        // The author, just restored, doesn't answer for what it lost, and
+        // the member that has that has only headers of what came next.
+        let (gap, held) = (Pos::new(T, 3), Pos::new(T + 5, 3));
+        f.upto(N, "a", held);
+        assert_eq!(f.want(N, "a", gap, &hs, 0).unwrap().to, p(9));
+        assert_eq!(f.due(ASK_MS, |_, _| hs.to_vec())[0].to, p(1));
+        assert_eq!(f.rest(N, "a", gap, Some(p(9)), ASK_MS + 10), None);
+        assert_eq!(f.rest(N, "a", Pos::new(T + 5, 1), Some(p(9)), ASK_MS + 10), None);
+        let next = f.due(2 * ASK_MS, |_, _| hs.to_vec());
+        assert_eq!((next[0].to, next[0].from), (p(1), Pos::new(T + 5, 2)), "the one that moved the head");
+        assert_eq!(f.lacks(N, "a", p(1), &hs, 2 * ASK_MS + 10).unwrap().to, p(9), "then the author, which has this");
+        assert_eq!(f.rest(N, "a", held, Some(p(9)), 2 * ASK_MS + 20), None);
+        assert!(f.is_empty());
     }
 
     #[test]

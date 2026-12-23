@@ -613,7 +613,7 @@ pub fn entry_in(w: &Runtime, a: Arrived) {
                 ack(w);
             }
         }
-        Ok(Offer::Gap(want)) => net(w).want(&network, &host, want.inc, want.from),
+        Ok(Offer::Gap(want)) => net(w).want(&network, &host, want.inc, want.from, (at.inc, at.seq)),
         Ok(Offer::Fork(_)) => w.log(
             "warn",
             "net.feed",
@@ -642,7 +642,7 @@ pub fn compacted_in(w: &Runtime, a: CompactedIn) {
     let _one = w.net.taking.locked();
     let _writes = w.starts.hold_writes();
     let CompactedIn { host, compacted, .. } = a;
-    let (author, network) = (compacted.compact().author.clone(), compacted.compact().group.clone());
+    let (author, network, at) = (compacted.compact().author.clone(), compacted.compact().group.clone(), compacted.compact().pos());
     let mut after = Vec::new();
     let offered = applying(w, &db, || {
         let offer = Feed::new(db.feeds()).offer_compacted(compacted).map_err(kept_error)?;
@@ -669,7 +669,7 @@ pub fn compacted_in(w: &Runtime, a: CompactedIn) {
             Ok(None) => {}
             Err(e) => w.log("warn", "net.feed", &format!("where this machine stands with {host}'s feed wasn't read: {}", e.message)),
         },
-        Ok(Offer::Gap(want)) => net(w).want(&network, &host, want.inc, want.from),
+        Ok(Offer::Gap(want)) => net(w).want(&network, &host, want.inc, want.from, (at.inc, at.seq)),
         Ok(Offer::Fork(f)) => w.log(
             "warn",
             "net.feed",

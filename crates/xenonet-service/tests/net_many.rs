@@ -599,7 +599,6 @@ async fn a_change_while_a_connection_says_hello_comes_after_the_whole_presence()
     let studio = Host::new("hello", "studio").await;
     let laptop = Host::new("hello", "laptop").await;
     network(&studio, &laptop, "home", "studio", "laptop").await;
-    use xenonet_net::dial::Dial as _;
     let (s, l) = (linked(&studio).await, linked(&laptop).await);
     let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let (svc, stopped) = (laptop.svc.clone(), stop.clone());
