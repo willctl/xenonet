@@ -1,0 +1,86 @@
+{
+  "schema": "integration/v1",
+  "id": "grok-build",
+  "name": "Grok Build",
+  "kind": "harness",
+  "owner": ["adapters/grok-build", "schemas/vendor/spacexai"],
+  "upstream": [
+    { "name": "@xai-official/grok", "registry": "npm", "channel": "latest", "verified": "1.0.116", "checked": "2026-12-23" }
+  ],
+  "surfaces": [
+    {
+      "name": "command line",
+      "how": "live",
+      "used": ["adapters/grok-build/src/lib.rs", "src/shared/apps.js"],
+      "snapshot": "contract/cli.json",
+      "source": "grok --help and grok agent --help",
+      "verified": "1.0.116"
+    },
+    {
+      "name": "what a headless run prints",
+      "how": "live",
+      "used": ["adapters/grok-build/src/lib.rs"],
+      "snapshot": "contract/run-output.json",
+      "source": "grok --prompt-file, -s and -r with --output-format streaming-messages-json, against a made-up model",
+      "verified": "1.0.116"
+    },
+    {
+      "name": "config.toml, the hooks folder and the MCP server's environment",
+      "how": "live",
+      "used": ["adapters/grok-build/src/connect.rs", "adapters/grok-build/src/connect/toml.rs", "src/shared/apps.js"],
+      "snapshot": "contract/connect.json",
+      "source": "grok inspect --json over the settings XenoNet writes",
+      "verified": "1.0.116"
+    },
+    {
+      "name": "hook events",
+      "how": "live",
+      "used": ["src/shared/apps.js", "crates/xenonet-http/src/routes/mod.rs", "crates/xenonet-sources/src/live/telemetry.rs"],
+      "snapshot": "contract/hooks.json",
+      "source": "a hook that writes down what it's sent",
+      "verified": "1.0.116"
+    },
+    {
+      "name": "session files",
+      "how": "live",
+      "used": [
+        "adapters/grok-build/src/reader.rs",
+        "adapters/grok-build/src/reader/listing.rs",
+        "adapters/grok-build/src/reader/usage.rs",
+        "crates/xenonet-sources/src/lines.rs",
+        "crates/xenonet-sources/src/line_events.rs",
+        "schemas/vendor/spacexai/grok-build/update-line/v1.json",
+        "schemas/vendor/spacexai/grok-build/session-summary/v1.json",
+        "schemas/vendor/spacexai/grok-build/usage/v1.json"
+      ],
+      "snapshot": "contract/session.json",
+      "source": "the folder a run leaves under ~/.grok/sessions",
+      "verified": "1.0.116"
+    },
+    {
+      "name": "subagents",
+      "how": "live",
+      "used": ["adapters/grok-build/src/reader/listing.rs", "adapters/grok-build/src/reader/usage.rs", "schemas/vendor/spacexai/grok-build/subagent-meta/v1.json"],
+      "snapshot": "contract/subagent.json",
+      "source": "a run that spawns one: its files and its hook events",
+      "verified": "1.0.116"
+    },
+    {
+      "name": "ACP agent",
+      "how": "live",
+      "used": ["src/shared/apps.js", "adapters/acp"],
+      "snapshot": "contract/acp.json",
+      "source": "grok agent --no-leader stdio, driven by a small client",
+      "verified": "1.0.116"
+    }
+  ],
+  "minimum": "1.0.50",
+  "unverified": [
+    "A signed-in session, which can run on Grok's daemon route (its background service): which process its hooks and MCP servers run under, and whether its files match the ones recorded here. Sign in to Grok Build, run a session, then xenonet doctor and xenonet drift.",
+    "A terminal session's folder trust prompt: grok inspect and the user guide say its hooks wait for it, but no terminal session was run.",
+    "costUsdTicks in usage.json: the made-up model reports no cost. Its meaning (1e10 to a dollar) is from the user guide.",
+    "macOS and Windows: paths, process names and hook commands come from the npm package's install script and the user guide. The Apple team id in src/shared/apps.js wasn't checked.",
+    "The curl installer's file names in ~/.grok/downloads: x.ai can't be reached from here."
+  ],
+  "notes": "1.0.50 is the oldest version tried: its runs print streaming-messages-json, and its files have turn_completed and params._meta.totalTokens as 1.0.116's do. probe.mjs needs no sign-in: a chat API it makes up on 127.0.0.1 answers for the model. The real files the tests read are in adapters/grok-build/tests/fixtures/1.0.116."
+}
