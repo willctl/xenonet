@@ -21,7 +21,7 @@ Do not use this service to isolate mutually untrusted users.
 
 The shared context folder (pages, history, inbox), the request records and the vector cache are local files. Protect their permissions and backups. The secret detector is a best-effort guard, not a guarantee that every credential or personal detail will be recognized.
 
-The curator and Ask send selected content to the configured model through its CLI. Optional embeddings send page sections and queries to OpenRouter. Enable external processing only when that is appropriate for the data. Provider retention settings are requests to the provider, not a local confidentiality boundary.
+The curator and Ask send selected content to the configured model through its CLI (Claude Code or Codex), with your own sign-in to it. Without a chosen model, that is Anthropic, or OpenAI when only Codex can run; `claudePath` or `codexPath` set to `off` in `config.json`'s `curator` rules one out. Optional embeddings send page sections and queries to OpenRouter. Enable external processing only when that is appropriate for the data. Provider retention settings are requests to the provider, not a local confidentiality boundary.
 
 Notes and saved change records are untrusted input. Paths from those records must remain inside the shared context folder. Links and Windows reparse points below the configured folder are refused by the audited storage paths. The configured root itself may be a link. These checks do not defend against a process with write access racing filesystem changes, or against hard links created by the owner.
 

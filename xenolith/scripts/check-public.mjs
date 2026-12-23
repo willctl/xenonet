@@ -37,7 +37,7 @@ for (const file of files) {
   if (blocked.some(term => (file + '\n' + text).toLowerCase().includes(term.toLowerCase()))) failures.push(`${file}: contains a privately blocked term`);
   const normalized = text.replace(/\\+/g, '/');
   for (const match of normalized.matchAll(/(?:[a-z]:)?\/(?:Users|home)\/([^/\s"'`<>]+)/gi)) {
-    if (!['example', 'x', 'w', 'A', 'test', 'user', 'runner', 'USERNAME', '$USER', '${USER}'].includes(match[1])) failures.push(`${file}: contains a personal home directory`);
+    if (!['example', 'x', 'w', 'A', 'test', 'user', 'runner', 'USERNAME', '$USER', '${USER}', 'linuxbrew'].includes(match[1])) failures.push(`${file}: contains a personal home directory`);
   }
 }
 for (const file of ['package.json','plugin/.claude-plugin/plugin.json','plugin/.codex-plugin/plugin.json']) {

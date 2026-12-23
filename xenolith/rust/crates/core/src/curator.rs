@@ -1,12 +1,12 @@
 //! The curator: files queued notes (inbox/) into the wiki.
 //!
-//! It runs as the user, never as the service, because it uses the user's ChatGPT sign-in through the
-//! official Codex CLI (`codex exec`, see codex.rs), in its own CODEX_HOME. The model only returns a
+//! It runs as the user, never as the service, because it uses the user's own sign-in to Claude or
+//! ChatGPT through the official programs (Claude Code or Codex, see agents.rs). The model only returns a
 //! structured edit plan; the curator validates it (shape, ids, base hashes, exact-match patches,
 //! secret guard) and applies it deterministically under the wiki write lock, through a write-ahead
 //! journal, so a crash at any point is completed or rolled forward on restart.
 
-use crate::codex::{self, ModelCfg, ModelError, RunOpts};
+use crate::agents::{self, AgentCfg, Agents, Harness, ModelCfg, ModelError, RunOpts};
 use crate::frontmatter;
 use crate::inbox::{self, Note, curator_paths};
 use crate::lock::{self, AcquireError, LockOpts};
@@ -33,7 +33,10 @@ pub fn log(msg: &str) {
 
 #[derive(Clone, Debug)]
 pub struct CuratorCfg {
+    /// The model in use, once `with_choice` has settled it.
     pub model: String,
+    /// config.json's curator.model, if it names one.
+    configured_model: Option<String>,
     pub reasoning_effort: String,
     pub debounce_seconds: f64,
     pub max_wait_seconds: f64,
@@ -48,8 +51,7 @@ pub struct CuratorCfg {
     pub max_attempts: i64,
     pub timeout_seconds: f64,
     pub poll_seconds: f64,
-    pub codex_path: String,
-    pub codex_home: PathBuf,
+    pub agents: Arc<Agents>,
 }
 
 /// Whether config.json turns cleanups off on this computer (curator.lint "off").
@@ -58,15 +60,16 @@ pub fn cleanups_off(config: &Value) -> bool {
 }
 
 impl CuratorCfg {
-    /// config.json `curator` over the defaults.
-    pub fn from_config(config: &Value, paths: &AppPaths) -> Self {
+    /// config.json `curator` over the defaults. `root`: the shared context folder, where what its
+    /// programs can do is published and the window's choices are.
+    pub fn from_config(config: &Value, paths: &AppPaths, root: Option<&Path>) -> Self {
         let c = &config["curator"];
         let s = |k: &str, d: &str| c[k].as_str().filter(|v| !v.is_empty()).unwrap_or(d).to_string();
         let n = |k: &str, d: f64| c[k].as_f64().unwrap_or(d);
-        let codex_path = c["codexPath"].as_str().filter(|v| !v.is_empty()).or_else(|| config["codexPath"].as_str().filter(|v| !v.is_empty())).unwrap_or("codex").to_string();
-        let codex_home = c["codexHome"].as_str().filter(|v| !v.is_empty()).map(PathBuf::from).unwrap_or_else(|| paths.curator_codex_home());
+        let configured_model = c["model"].as_str().filter(|v| !v.is_empty()).map(String::from);
         CuratorCfg {
-            model: s("model", "gpt-6.1-sol"),
+            model: configured_model.clone().unwrap_or_else(|| Harness::Claude.default_model().into()),
+            configured_model,
             reasoning_effort: s("reasoningEffort", "medium"),
             debounce_seconds: n("debounceSeconds", 20.0),
             max_wait_seconds: n("maxWaitSeconds", 120.0),
@@ -78,38 +81,38 @@ impl CuratorCfg {
             max_attempts: n("maxAttempts", 5.0) as i64,
             timeout_seconds: n("timeoutSeconds", 600.0),
             poll_seconds: n("pollSeconds", 30.0),
-            codex_path,
-            codex_home,
+            agents: Agents::new(AgentCfg::from_config(config, "curator", paths, None), root.map(Path::to_path_buf)),
         }
     }
 
+    /// The model when nobody chose one in the window: config.json's, else the best the programs here
+    /// can run.
+    pub fn default_model(&self, wiki_dir: &Path) -> String {
+        self.configured_model.clone().unwrap_or_else(|| self.agents.default_model(wiki_dir).into())
+    }
+
     /// With the model and reasoning effort chosen in the window (.curator/settings.json), which win
-    /// over config.json. Read before each run, so a new choice applies without a restart.
+    /// over config.json. A project's space follows the choice made for the machine unless its own
+    /// folder has one. Read before each run, so a new choice applies without a restart.
     pub fn with_choice(&self, wiki_dir: &Path) -> CuratorCfg {
-        let c = crate::settings::model_choice(wiki_dir, "curator");
+        let own = crate::settings::model_choice(wiki_dir, "curator");
+        let machine = self.agents.root().filter(|r| *r != wiki_dir).map(|r| crate::settings::model_choice(r, "curator")).unwrap_or_default();
         let mut out = self.clone();
-        if let Some(m) = c.model {
-            out.model = m;
-        }
-        if let Some(e) = c.reasoning_effort {
+        out.model = own.model.or(machine.model).unwrap_or_else(|| self.default_model(wiki_dir));
+        if let Some(e) = own.reasoning_effort.or(machine.reasoning_effort) {
             out.reasoning_effort = e;
         }
         out
     }
 
     pub fn model_cfg(&self) -> ModelCfg {
-        ModelCfg {
-            model: self.model.clone(),
-            reasoning_effort: self.reasoning_effort.clone(),
-            codex_path: self.codex_path.clone(),
-            codex_home: self.codex_home.clone(),
-            timeout_seconds: self.timeout_seconds,
-        }
+        ModelCfg { model: self.model.clone(), reasoning_effort: self.reasoning_effort.clone(), agents: self.agents.clone(), timeout_seconds: self.timeout_seconds }
     }
 
     /// Where model runs keep their scratch files: next to the curator's CODEX_HOME.
     pub fn runs_dir(&self) -> PathBuf {
-        self.codex_home.parent().unwrap_or(&self.codex_home).join("runs")
+        let home = &self.agents.cfg.codex_home;
+        home.parent().unwrap_or(home).join("runs")
     }
 }
 
@@ -1378,8 +1381,6 @@ pub fn file_raw(wiki_dir: &Path, id: &str) -> Result<bool, CommitError> {
 
 // ---------------------------------------------------------------- the worker
 
-const SIGNED_OUT: &str = "signed out of ChatGPT: sign in from the tray (Curator > Sign in)";
-
 fn backoff_ms(attempts: i64) -> i64 {
     (60 * 60_000i64).min(60_000 * 2i64.pow((attempts - 1).clamp(0, 20) as u32))
 }
@@ -1390,9 +1391,10 @@ struct Status {
     last_error: String,
     last_run: Value,
     pause_until: i64,
-    /// The model and effort a pause is for (Codex refused them): another choice ends the pause.
+    /// The model and effort a pause is for (refused, or at a limit): another choice ends the pause.
     paused_for: Option<(String, String)>,
-    signed_in: Option<bool>,
+    /// The agents' signature when the pause began: signing in, or asking for another look, ends it.
+    paused_at: String,
 }
 
 pub struct Curator {
@@ -1401,7 +1403,6 @@ pub struct Curator {
     reqlog: Arc<RequestLog>,
     once: bool,
     status: Mutex<Status>,
-    login_checked_at: Mutex<i64>,
     pub waker: Arc<Waker>,
     pub abort: AtomicBool,
 }
@@ -1419,8 +1420,7 @@ impl Curator {
             cfg,
             reqlog,
             once,
-            status: Mutex::new(Status { state: "starting".into(), last_error: String::new(), last_run: Value::Null, pause_until: 0, paused_for: None, signed_in: None }),
-            login_checked_at: Mutex::new(0),
+            status: Mutex::new(Status { state: "starting".into(), last_error: String::new(), last_run: Value::Null, pause_until: 0, paused_for: None, paused_at: String::new() }),
             waker,
             abort: AtomicBool::new(false),
         }
@@ -1442,13 +1442,15 @@ impl Curator {
             o.insert("lastError".into(), json!(s.last_error));
         }
         let cfg = self.cfg.with_choice(&self.wiki_dir);
+        let (h, states) = (Harness::of_model(&cfg.model), self.cfg.agents.known());
         o.insert("model".into(), json!(cfg.model));
+        o.insert("harness".into(), json!(h.as_str()));
         o.insert("reasoningEffort".into(), json!(cfg.reasoning_effort));
-        o.insert("signedIn".into(), s.signed_in.map(Value::Bool).unwrap_or(Value::Null));
+        o.insert("signedIn".into(), json!(states.as_ref().map(|s| agents::state(s, h).ready())));
         if s.pause_until > now_ms() {
             o.insert("pauseUntil".into(), json!(local_iso(&from_ms(s.pause_until))));
         }
-        o.insert("codexHome".into(), json!(wiki::disp(&self.cfg.codex_home)));
+        o.insert("codexHome".into(), json!(wiki::disp(&self.cfg.agents.cfg.codex_home)));
         if let Some((k, v)) = extra {
             o.insert(k.into(), v);
         }
@@ -1473,19 +1475,18 @@ impl Curator {
         self.status.lock().unwrap().last_error = err.into();
     }
 
-    fn signed_in(&self) -> Option<bool> {
-        self.status.lock().unwrap().signed_in
+    /// Whether the program of the model in use can run, as last seen. None: not looked at yet.
+    fn ready(&self) -> Option<bool> {
+        let h = Harness::of_model(&self.cfg.with_choice(&self.wiki_dir).model);
+        self.cfg.agents.known().map(|s| agents::state(&s, h).ready())
     }
 
-    fn check_login(&self, force: bool) -> bool {
-        let fresh = now_ms() - *self.login_checked_at.lock().unwrap() < 5 * 60_000;
-        if !force && self.signed_in() == Some(true) && fresh {
-            return true;
-        }
-        let (ok, _) = codex::login_status(&self.cfg.model_cfg());
-        self.status.lock().unwrap().signed_in = Some(ok);
-        *self.login_checked_at.lock().unwrap() = now_ms();
-        ok
+    /// Looks at the programs (unless the last look is fresh enough) and says what stops the one the
+    /// model in use needs. Nobody's choice of model moves to the other program by itself here:
+    /// `with_choice` already does that for the default.
+    fn trouble(&self, max_age_ms: i64) -> Option<String> {
+        let states = self.cfg.agents.look(max_age_ms);
+        agents::advice(&states, Harness::of_model(&self.cfg.with_choice(&self.wiki_dir).model))
     }
 
     /// Notes that can be filed now: not dead, not backing off, and (for files dropped in by hand) not mid-save.
@@ -1577,7 +1578,7 @@ impl Curator {
             let mut failure: Option<ModelError> = None;
             for pass in 0..2 {
                 let prompt = build_prompt(&ctx, (pass > 0).then_some(problems.as_slice()));
-                match codex::run_model(&model, &prompt, RunOpts { run_dir: &runs, abort: &self.abort, schema: &schema, schema_name: "plan", extra: vec![], on_event: None }) {
+                match agents::run_model(&model, &prompt, RunOpts { run_dir: &runs, abort: &self.abort, schema: &schema, schema_name: "plan", tools: None, on_event: None }) {
                     Ok(r) => {
                         ms += r.ms;
                         usage = r.usage;
@@ -1628,26 +1629,25 @@ impl Curator {
                         return Ok(Outcome::Deferred);
                     }
                     "signed_out" => {
-                        {
-                            let mut s = self.status.lock().unwrap();
-                            s.signed_in = Some(false);
-                            s.last_error = SIGNED_OUT.into();
-                        }
+                        let why = self.trouble(i64::MAX).unwrap_or_else(|| e.message.clone());
+                        self.set_error(&why);
                         done("deferred", vec![("error", json!(e.message))]);
                         return Ok(Outcome::Deferred);
                     }
                     "rate_limited" | "config" | "model_unavailable" => {
                         let config = e.kind != "rate_limited";
+                        let program = Harness::of_model(&cfg.model).name();
                         let until = e.retry_at.filter(|t| *t > now_ms()).unwrap_or_else(|| now_ms() + if config { 10 } else { 15 } * 60_000);
                         {
                             let mut s = self.status.lock().unwrap();
                             s.pause_until = until;
-                            s.paused_for = config.then(|| (cfg.model.clone(), cfg.reasoning_effort.clone()));
+                            s.paused_for = Some((cfg.model.clone(), cfg.reasoning_effort.clone()));
+                            s.paused_at = self.cfg.agents.signature();
                             s.last_error = match e.kind.as_str() {
                                 "model_unavailable" => {
-                                    format!("Codex refused the model {} with {} reasoning: {} (choose another: window > Status > Models)", cfg.model, cfg.reasoning_effort, e.message)
+                                    format!("{program} refused the model {} with {} reasoning: {} (choose another: window > Status > Models)", cfg.model, cfg.reasoning_effort, e.message)
                                 }
-                                "config" => format!("Codex configuration error: {}", e.message),
+                                "config" => format!("{program} could not be started as Xenolith does it: {}", e.message),
                                 _ => format!("usage/rate limit: {}", e.message),
                             };
                         }
@@ -1727,7 +1727,7 @@ impl Curator {
         let mut plan = Value::Null;
         for pass in 0..2 {
             let prompt = crate::lint::build_prompt(&ctx, &page, &found, &recent, (pass > 0).then_some(problems.as_slice()));
-            match codex::run_model(&cfg.model_cfg(), &prompt, RunOpts { run_dir: &self.cfg.runs_dir(), abort: &self.abort, schema: &schema, schema_name: "plan", extra: vec![], on_event: None }) {
+            match agents::run_model(&cfg.model_cfg(), &prompt, RunOpts { run_dir: &self.cfg.runs_dir(), abort: &self.abort, schema: &schema, schema_name: "plan", tools: None, on_event: None }) {
                 Ok(r) => {
                     plan = r.output;
                     problems = crate::lint::problems(&plan, &ctx, pass == 0);
@@ -1781,7 +1781,13 @@ impl Curator {
             {
                 let p = curator_paths(&self.wiki_dir);
                 let (inbox_dir, state_dir, paused) = (p.inbox, p.state, p.paused);
-                self.waker.watch(move || format!("{}#{}#{}", dir_signature(&inbox_dir, &[]), dir_signature(&state_dir, &[]), paused.exists()));
+                // The settings and the sign-ins too, so choosing a model or signing in ends a wait at once.
+                let (agents, settings) = (self.cfg.agents.clone(), p.cur.join("settings.json"));
+                let machine = agents.root().map(|r| r.join(".curator").join("settings.json"));
+                self.waker.watch(move || {
+                    let chosen = format!("{}{}", agents::file_stamp(&settings), machine.as_deref().map(agents::file_stamp).unwrap_or_default());
+                    format!("{}#{}#{}#{chosen}#{}", dir_signature(&inbox_dir, &[]), dir_signature(&state_dir, &[]), paused.exists(), agents.signature())
+                });
             }
             let finished = Arc::new(AtomicBool::new(false));
             let hb = {
@@ -1831,6 +1837,7 @@ impl Curator {
     fn run_loop(&self) -> Result<(), CommitError> {
         let poll = (self.cfg.poll_seconds * 1000.0) as i64;
         while !self.stopping() {
+            let seen = self.waker.mark();
             if inbox::is_paused(&self.wiki_dir) {
                 self.set_state("paused", None);
                 if self.once {
@@ -1839,13 +1846,13 @@ impl Curator {
                 self.waker.nap(poll);
                 continue;
             }
-            let (pause_until, paused_for) = {
+            let (pause_until, paused_for, paused_at) = {
                 let s = self.status.lock().unwrap();
-                (s.pause_until, s.paused_for.clone())
+                (s.pause_until, s.paused_for.clone(), s.paused_at.clone())
             };
             let cfg = self.cfg.with_choice(&self.wiki_dir);
-            if pause_until > now_ms() && paused_for.is_some_and(|p| p != (cfg.model.clone(), cfg.reasoning_effort.clone())) {
-                // Codex refused a model, and the person has chosen another since: try it now.
+            if pause_until > now_ms() && paused_for.is_some_and(|p| p != (cfg.model.clone(), cfg.reasoning_effort.clone()) || paused_at != self.cfg.agents.signature()) {
+                // The model was refused or at its limit, and the person has done something about it since: try now.
                 let mut s = self.status.lock().unwrap();
                 s.pause_until = 0;
                 s.paused_for = None;
@@ -1857,7 +1864,7 @@ impl Curator {
                     return Ok(());
                 }
                 self.heartbeat(None);
-                self.waker.nap(poll.min(pause_until - now_ms()));
+                self.waker.nap_since(seen, poll.min(pause_until - now_ms()));
                 continue;
             }
             let notes = self.eligible()?;
@@ -1865,29 +1872,28 @@ impl Curator {
                 if self.once {
                     return Ok(());
                 }
-                // Check the sign-in while idle too, so the tray can ask for it before notes pile up.
-                let signed = self.signed_in();
-                let age = now_ms() - *self.login_checked_at.lock().unwrap();
-                if signed.is_none() || age > if signed == Some(true) { 30 } else { 2 } * 60_000 {
-                    self.check_login(true);
-                }
-                let out = self.signed_in() == Some(false);
+                // Look at the programs while idle too, so a sign-in is asked for before notes pile up.
+                let out = self.trouble(if self.ready() == Some(false) { 2 } else { 30 } * 60_000);
                 // Hybrid search's vectors follow the pages (only new or changed sections cost a request).
                 match crate::embed::sync_if_due(&self.wiki_dir) {
                     Some(Ok(r)) if r.embedded > 0 || r.removed > 0 => log(&format!("embeddings: {} embedded, {} removed, {} kept", r.embedded, r.removed, r.kept)),
                     Some(Err(e)) => log(&format!("embeddings: {e}")),
                     _ => {}
                 }
-                // The account's model list, for the window's model picker (models.rs).
-                crate::models::publish(&self.wiki_dir, &self.cfg.codex_home);
-                if !out && let Some(slug) = crate::lint::next_due(&self.wiki_dir, &self.cfg) {
+                // The accounts' model lists, for the window's model picker (models.rs).
+                if self.cfg.agents.root().is_none_or(|r| r == self.wiki_dir) {
+                    crate::models::publish(&self.wiki_dir, &self.cfg.agents);
+                }
+                if out.is_none()
+                    && let Some(slug) = crate::lint::next_due(&self.wiki_dir, &self.cfg)
+                {
                     self.lint_one(&slug);
                     continue; // new notes come first: check the inbox again before the next review
                 }
-                self.set_state(if out { "signed_out" } else { "idle" }, Some(if out { SIGNED_OUT } else { "" }));
+                self.set_state(if out.is_some() { "signed_out" } else { "idle" }, Some(out.as_deref().unwrap_or("")));
                 let now = now_ms();
                 let next_retry = inbox::list_notes(&self.wiki_dir)?.iter().filter(|n| n.status != "dead" && n.next_at > now).map(|n| n.next_at).min().unwrap_or(i64::MAX);
-                self.waker.nap(poll.min(next_retry.saturating_sub(now)));
+                self.waker.nap_since(seen, poll.min(next_retry.saturating_sub(now)));
                 continue;
             }
             if !self.once {
@@ -1904,16 +1910,16 @@ impl Curator {
                     continue;
                 }
             }
-            if !self.check_login(self.signed_in() == Some(false)) {
-                self.set_state("signed_out", Some(SIGNED_OUT));
+            if let Some(why) = self.trouble(if self.ready() == Some(true) { 5 * 60_000 } else { 10_000 }) {
+                self.set_state("signed_out", Some(&why));
                 if self.once {
                     return Ok(());
                 }
-                self.waker.nap(2 * 60_000);
+                self.waker.nap_since(seen, 2 * 60_000);
                 continue;
             }
             let result = self.process_batch(&self.pick_batch(&notes))?;
-            if matches!(result, Outcome::Deferred) && self.signed_in() == Some(false) {
+            if matches!(result, Outcome::Deferred) && self.ready() == Some(false) {
                 self.set_state("signed_out", None);
             }
             if self.once && matches!(result, Outcome::Deferred) {

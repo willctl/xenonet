@@ -10,7 +10,7 @@ import './app.css';
 
 const VERSION = typeof __XENOLITH_VERSION__ !== 'undefined' ? __XENOLITH_VERSION__ : '';
 
-// ---------------------------------------------------------------- routing (#/pages, #/page/<slug>, #/ask, #/ask/<id>, #/activity, #/day/<date>, #/note/<id>, #/inbox, #/status)
+// ---------------------------------------------------------------- routing (#/pages, #/page/<slug>, #/ask, #/ask/<id>, #/activity, #/day/<date>, #/note/<id>, #/inbox, #/status, #/status/models)
 
 function parseRoute(hash) {
   const [, view = 'pages', arg = ''] = (hash || '').match(/^#\/([a-z]+)(?:\/(.+))?$/) || [];
@@ -1194,7 +1194,7 @@ function InboxView({ status, render, refreshKey }) {
 
 // ---------------------------------------------------------------- ask (agentic search)
 //
-// A question goes to the curator (it runs as you, with your ChatGPT sign-in), whose agent searches
+// A question goes to the curator (it runs as you, with your own Claude or ChatGPT sign-in), whose agent searches
 // and reads the wiki with the read-only tools. The window shows each step as it happens, then the
 // answer with the files it rests on. Follow-ups carry the conversation along.
 
@@ -1207,7 +1207,7 @@ function askBlocker(status, offline) {
   if (offline) return 'The Xenolith service is not answering.';
   if (!status) return 'Connecting…';
   if (!status.ask?.running) return 'Asking needs the curator, which runs in the Xenolith tray app. Start Xenolith from the Start menu.';
-  if (status.ask.signedIn === false) return 'The curator is signed out of ChatGPT. Right-click the tray icon > Curator > Sign in.';
+  if (status.ask.signedIn === false) return `Asking has no agent to run on. ${sentence((status.ask.problem || 'Its program is signed out').replaceAll('`', ''))}`;
   return '';
 }
 
@@ -1666,24 +1666,81 @@ function Row({ k, children }) {
   );
 }
 
-function StatusView({ status, offline }) {
+/** Text from the service with commands in `backticks`, which show as code. */
+function Ticks({ text }) {
+  return text.split('`').map((t, i) => (i % 2 ? <code key={i}>{t}</code> : t));
+}
+
+/** One thing that needs attention, with a button for each way out of it (xenolith_core::attention). */
+function AttentionItem({ item, onDone }) {
+  const [busy, setBusy] = useState(false);
+  const act = async (fix) => {
+    if (fix.do === 'copy') return copy(fix.text, 'the command: paste it in a terminal');
+    if (fix.do === 'go') {
+      go(fix.to);
+      return document.getElementById('models')?.scrollIntoView({ behavior: 'smooth' });
+    }
+    setBusy(true);
+    try {
+      if (fix.do === 'model') {
+        const r = await api.setModel(fix.role, fix.model, null);
+        Toast.show(`${fix.role === 'ask' ? 'Ask' : 'The curator'} uses ${r[fix.role].model} from the next run`);
+      } else if (fix.do === 'look') {
+        await api.checkAgents();
+        Toast.show('The curator is looking again');
+      } else if (fix.do === 'retry') {
+        const r = await api.retryNotes();
+        Toast.show(`${r.retried} note${r.retried === 1 ? '' : 's'} queued again`);
+      } else if (fix.do === 'resume') {
+        await api.setPaused(false);
+        Toast.show('The curator is running again');
+      }
+      onDone();
+    } catch (e) {
+      Toast.show(e.message);
+    }
+    setBusy(false);
+  };
+  const known = (item.fixes || []).filter((f) => ['model', 'copy', 'look', 'retry', 'resume', 'go'].includes(f.do));
+  return (
+    <li className="attention-item">
+      <div>
+        <Ticks text={sentence(item.text.replace(/^./, (c) => c.toUpperCase()))} />
+      </div>
+      {item.command && <code className="attention-command">{item.command}</code>}
+      {known.length > 0 && (
+        <div className="attention-fixes">
+          {known.map((f, i) => (
+            <button key={f.label} className={i === 0 ? 'btn primary' : 'btn'} disabled={busy} onClick={() => act(f)}>
+              {f.label}
+            </button>
+          ))}
+        </div>
+      )}
+    </li>
+  );
+}
+
+function StatusView({ status, offline, section }) {
+  // The Models card reads its own data: read it again when an agent's state or a model changes.
+  const [changed, setChanged] = useState(0);
   if (!status) return offline ? <Empty icon="close" title="The service is not answering">Right-click the tray icon and choose Restart service.</Empty> : <Skeleton rows={3} />;
   const c = status.curator || {};
   const q = status.queue || {};
   const ask = status.ask || {};
   return (
     <div className="status">
-      {status.reasons?.length > 0 && (
+      {status.attention?.length > 0 && (
         <div className="card warn-card">
           <div className="card-title">Needs attention</div>
-          <ul>
-            {status.reasons.map((r) => (
-              <li key={r}>{r}</li>
+          <ul className="attention">
+            {status.attention.map((a) => (
+              <AttentionItem key={a.text} item={a} onDone={() => setChanged((n) => n + 1)} />
             ))}
           </ul>
         </div>
       )}
-      <ModelsCard />
+      <ModelsCard refreshKey={`${changed}|${c.model}|${c.signedIn}|${ask.model}|${ask.signedIn}|${status.attention?.length}`} show={section === 'models'} />
       <div className="card">
         <h3 className="section-label">Service</h3>
         <Row k="Version">{status.version} <span className="muted">· build {status.build}</span></Row>
@@ -1702,7 +1759,7 @@ function StatusView({ status, offline }) {
         <h3 className="section-label">Curator</h3>
         <Row k="State">{!c.running ? 'not running' : c.paused ? 'paused' : c.state}</Row>
         <Row k="Model">{c.model ? `${c.model}, ${c.reasoningEffort} reasoning` : '—'}</Row>
-        <Row k="Signed in">{c.signedIn ? 'yes, ChatGPT' : c.signedIn === false ? 'no: tray > Curator > Sign in' : '—'}</Row>
+        <Row k="Runs on">{c.harness ? `${AGENT_NAMES[c.harness] || c.harness}, ${c.signedIn ? 'signed in' : 'not ready'}` : '—'}</Row>
         <Row k="Approvals">
           {status.approvals === 'manual' ? 'ask me first' : 'automatic, with a notification'} <a href="#/inbox">change</a>
         </Row>
@@ -1737,11 +1794,27 @@ function StatusView({ status, offline }) {
   );
 }
 
+const AGENT_NAMES = { claude: 'Claude Code', codex: 'Codex' };
+
 /** Reasoning levels to offer when the account's model list is not known yet. */
 const EFFORTS = ['low', 'medium', 'high', 'xhigh'];
 
-/** One role's model and reasoning effort: a model from this ChatGPT account's list, or the default.
- * Each change is saved at once and applies from the role's next run. */
+/** The models to choose from, by whose they are: each account's current ones, then its older ones.
+ * An agent whose list is not known yet still offers its default model. */
+function modelGroups(o) {
+  const list = o.available?.models || [];
+  const agents = o.agents || Object.keys(AGENT_NAMES).map((id) => ({ id, account: id === 'claude' ? 'Claude' : 'ChatGPT', ready: true }));
+  const current = agents.map((a) => {
+    const models = list.filter((m) => m.harness === a.id && m.listed);
+    const label = a.ready ? a.account : `${a.account} (${a.trouble === 'signed_out' || a.trouble === 'refused' ? 'signed out' : 'not available'})`;
+    return { label, models: models.length || !a.defaultModel ? models : [{ slug: a.defaultModel, name: a.defaultModel }] };
+  });
+  const older = agents.map((a) => ({ label: `More ${a.account} models`, models: list.filter((m) => m.harness === a.id && !m.listed) }));
+  return [...current, ...older].filter((g) => g.models.length);
+}
+
+/** One role's model and reasoning effort: any Claude or ChatGPT model the accounts offer, or the
+ * default. Each change is saved at once and applies from the role's next run. */
 function ModelRow({ role, label, what, o, busy, onSave }) {
   const [other, setOther] = useState(null);
   const r = o[role];
@@ -1766,31 +1839,22 @@ function ModelRow({ role, label, what, o, busy, onSave }) {
       </div>
       {other === null ? (
         <select className="forget-input" aria-label={`${label} model`} value={r.choice.model || ''} disabled={busy} onChange={(e) => chooseModel(e.target.value)}>
-          <option value="">{followsCurator ? `Same as the curator (${o.curator.model})` : `Default (${def.model})`}</option>
-          {list
-            .filter((m) => m.listed)
-            .map((m) => (
-              <option key={m.slug} value={m.slug} title={m.description}>
-                {m.name}
-              </option>
-            ))}
-          {list.some((m) => !m.listed) && (
-            <optgroup label="Not in Codex's model picker">
-              {list
-                .filter((m) => !m.listed)
-                .map((m) => (
-                  <option key={m.slug} value={m.slug} title={m.description}>
-                    {m.name}
-                  </option>
-                ))}
+          <option value="">{followsCurator ? `Same as the curator (${info(o.curator.model)?.name || o.curator.model})` : `Default (${info(def.model)?.name || def.model})`}</option>
+          {modelGroups(o).map((g) => (
+            <optgroup key={g.label} label={g.label}>
+              {g.models.map((m) => (
+                <option key={m.slug} value={m.slug} title={m.description}>
+                  {m.name}
+                </option>
+              ))}
             </optgroup>
-          )}
-          {r.choice.model && !info(r.choice.model) && <option value={r.choice.model}>{r.choice.model} (not in this account's list)</option>}
-          {!list.length && <option value="__other">Another model…</option>}
+          ))}
+          {r.choice.model && !modelGroups(o).some((g) => g.models.some((m) => m.slug === r.choice.model)) && <option value={r.choice.model}>{r.choice.model} (not in the account's list)</option>}
+          <option value="__other">Another model…</option>
         </select>
       ) : (
         <span className="model-other">
-          <input className="forget-input" aria-label={`${label} model name`} placeholder="gpt-6.1-sol" value={other} autoFocus onChange={(e) => setOther(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && other.trim() && (onSave(role, other.trim(), r.choice.reasoningEffort), setOther(null))} />
+          <input className="forget-input" aria-label={`${label} model name`} placeholder="claude-… or gpt-…" value={other} autoFocus onChange={(e) => setOther(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && other.trim() && (onSave(role, other.trim(), r.choice.reasoningEffort), setOther(null))} />
           <button className="btn" disabled={busy || !other.trim()} onClick={() => (onSave(role, other.trim(), r.choice.reasoningEffort), setOther(null))}>
             Save
           </button>
@@ -1815,12 +1879,34 @@ function ModelRow({ role, label, what, o, busy, onSave }) {
   );
 }
 
-/** The models the curator and Ask use, chosen from this ChatGPT account's list (Codex's own). */
-function ModelsCard() {
+/** Whether each agent (Claude Code, Codex) can run, and what to do when one can't. */
+function AgentLine({ a }) {
+  const signIn = a.trouble === 'signed_out' || a.trouble === 'refused';
+  return (
+    <div className="agent-line" title={a.path || ''}>
+      <span className={`dot ${a.ready ? 'dot-ok' : 'dot-off'}`} />
+      <b>{a.name}</b>
+      <span className="muted small grow">{a.ready ? `signed in to ${a.account}` : <Ticks text={a.why || 'not available'} />}</span>
+      {signIn && (
+        <button className="linkish" onClick={() => copy(a.signIn, 'the command: paste it in a terminal')}>
+          sign-in command <Icon name="copy" size={12} />
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** The models the curator and Ask use, and the agents that run them. */
+function ModelsCard({ refreshKey, show }) {
   const [key, setKey] = useState(0);
-  const res = useResource(api.models, key);
+  const card = useRef(null);
+  const res = useResource(api.models, `${refreshKey}|${key}`);
   const [busy, setBusy] = useState(false);
   const o = res.data;
+  const loaded = Boolean(o);
+  useEffect(() => {
+    if (show && loaded) card.current?.scrollIntoView({ block: 'start' });
+  }, [show, loaded]);
   if (!o) return null;
   const save = async (role, model, reasoningEffort) => {
     setBusy(true);
@@ -1834,7 +1920,7 @@ function ModelsCard() {
     setKey((k) => k + 1);
   };
   return (
-    <div className="card">
+    <div className="card" id="models" ref={card}>
       <h3 className="section-label">Models</h3>
       <ModelRow role="curator" label="Curator" what="files notes, runs cleanups" o={o} busy={busy} onSave={save} />
       <ModelRow role="ask" label="Ask" what="answers your questions" o={o} busy={busy} onSave={save} />
@@ -1843,9 +1929,15 @@ function ModelsCard() {
           {sentence(p)}
         </div>
       ))}
+      {o.agents && (
+        <div className="agents">
+          {o.agents.map((a) => (
+            <AgentLine key={a.id} a={a} />
+          ))}
+        </div>
+      )}
       <p className="muted small">
-        {o.available ? `The lists are this ChatGPT account's models, as Codex last fetched them (${ago(o.available.fetchedAt)}).` : "This ChatGPT account's model list appears here after the curator's first run."} A change applies from the next run, with no restart. In a
-        terminal: <code>xenolith models</code>.
+        A model runs on its own maker's program, with the sign-in you already use in a terminal. A change applies from the next run, with no restart. In a terminal: <code>xenolith models</code>.
       </p>
     </div>
   );
@@ -2025,7 +2117,7 @@ function App() {
   else if (route.view === 'day' && route.arg) view = <DayView date={route.arg} render={render} />;
   else if (route.view === 'note' && route.arg) view = <NoteView id={route.arg} render={render} />;
   else if (route.view === 'inbox') view = <InboxView status={status} render={render} refreshKey={refreshKey} />;
-  else if (route.view === 'status') view = <StatusView status={status} offline={offline} />;
+  else if (route.view === 'status') view = <StatusView status={status} offline={offline} section={route.arg} />;
   else view = <PagesView pages={pages} />;
 
   const waiting = (status?.queue?.pending || 0) + (status?.queue?.dead || 0) + (status?.held || 0);

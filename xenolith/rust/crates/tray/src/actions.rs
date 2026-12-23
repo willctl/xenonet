@@ -7,6 +7,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use xenolith_core::agents::Harness;
 
 pub struct Ctx<'a> {
     pub curator: Option<Arc<CuratorHost>>,
@@ -44,7 +45,19 @@ pub fn run(cfg: &Config, action: &str, ctx: &Ctx<'_>) -> Result<Option<String>, 
             set_clipboard(&cfg.mcp_url())?;
             Ok(Some(format!("Copied {}", cfg.mcp_url())))
         }
-        "sign-in" => sign_in(cfg, ctx.curator.clone()).map(|_| None),
+        a if a.starts_with("sign-in:") => {
+            let h = Harness::parse(&a[8..]).ok_or_else(|| format!("Unknown action: {a}"))?;
+            sign_in(cfg, h).map(|_| None)
+        }
+        a if a.starts_with("use:") => {
+            let (role, model) = a[4..].split_once(':').ok_or_else(|| format!("Unknown action: {a}"))?;
+            xenolith_core::settings::set_model(&cfg.wiki_dir, role, Some(model), None, "tray").map_err(|e| e.to_string())?;
+            Ok(Some(format!("{} uses {model} from its next run.", if role == "ask" { "Ask" } else { "The curator" })))
+        }
+        "look" => {
+            xenolith_core::agents::ask_to_look(&cfg.wiki_dir).map_err(|e| e.to_string())?;
+            Ok(Some("The curator is looking at its agents again.".into()))
+        }
         "retry-dead" => run_curator(cfg, "--retry-dead", "Failed notes queued for another try."),
         "file-raw" => run_curator(cfg, "--file-raw-dead", "Failed notes filed into the log as they were sent."),
         "restart-curator" => {
@@ -59,6 +72,11 @@ pub fn run(cfg: &Config, action: &str, ctx: &Ctx<'_>) -> Result<Option<String>, 
         },
         other => Err(format!("Unknown action: {other}")),
     }
+}
+
+/// `xenolith`, which the installer puts beside xenolith-service.
+fn xenolith(cfg: &Config) -> std::path::PathBuf {
+    cfg.service_exe.with_file_name(format!("xenolith{}", std::env::consts::EXE_SUFFIX))
 }
 
 /// `xenolith-service curator <arg>`, waiting up to 2 minutes.
@@ -116,32 +134,18 @@ fn set_clipboard(text: &str) -> Result<(), String> {
     crate::winutil::set_clipboard(std::ptr::null_mut(), text)
 }
 
+/// `xenolith sign-in <agent>` in a terminal of its own: it signs in the program the curator uses,
+/// then has the curator look again.
 #[cfg(windows)]
-fn sign_in(cfg: &Config, curator: Option<Arc<CuratorHost>>) -> Result<(), String> {
+fn sign_in(cfg: &Config, h: Harness) -> Result<(), String> {
     use std::os::windows::process::CommandExt;
-    let (Some(codex), Some(home)) = (&cfg.codex, &cfg.codex_home) else {
-        return Err("The Codex CLI was not found when Xenolith was installed.".into());
-    };
-    std::fs::create_dir_all(home).map_err(|e| e.to_string())?;
-    let line = format!(
-        "/k title Xenolith curator: sign in to ChatGPT && echo This signs the Xenolith curator in to ChatGPT (its own Codex home: %CODEX_HOME%). && echo. && \"{codex}\" login && echo. && echo Done. You can close this window."
-    );
-    let mut child = Command::new("cmd.exe")
+    let line = format!("/k title Xenolith: sign in to {} && \"{}\" sign-in {} && echo. && echo Done. You can close this window.", h.account(), xenolith(cfg).display(), h.as_str());
+    Command::new("cmd.exe")
         .raw_arg(line)
-        .env("CODEX_HOME", home)
-        .env_remove("CODEX_API_KEY")
-        .env_remove("OPENAI_API_KEY")
         .creation_flags(0x0000_0010) // CREATE_NEW_CONSOLE
         .spawn()
-        .map_err(|e| e.to_string())?;
-    if let Some(c) = curator {
-        // Pick up the new sign-in at once.
-        std::thread::spawn(move || {
-            let _ = child.wait();
-            c.restart();
-        });
-    }
-    Ok(())
+        .map(|_| ())
+        .map_err(|e| e.to_string())
 }
 
 #[cfg(windows)]
@@ -259,27 +263,22 @@ fn shell_quote(s: &str) -> String {
 }
 
 #[cfg(not(windows))]
-fn sign_in(cfg: &Config, curator: Option<Arc<CuratorHost>>) -> Result<(), String> {
-    let (Some(codex), Some(home)) = (&cfg.codex, &cfg.codex_home) else {
-        return Err("The Codex CLI was not found when Xenolith was installed.".into());
-    };
-    std::fs::create_dir_all(home).map_err(|e| e.to_string())?;
-    let script = format!(
-        "echo 'This signs the Xenolith curator in to ChatGPT (its own Codex home).'; env -u CODEX_API_KEY -u OPENAI_API_KEY CODEX_HOME={} {} login; echo; echo 'Done. You can close this window.'",
-        shell_quote(&home.to_string_lossy()),
-        shell_quote(codex)
-    );
-    let r = if cfg!(target_os = "macos") {
+fn sign_in(cfg: &Config, h: Harness) -> Result<(), String> {
+    let script = format!("{} sign-in {}; echo; echo 'You can close this window.'", shell_quote(&xenolith(cfg).to_string_lossy()), h.as_str());
+    if cfg!(target_os = "macos") {
         let apple = format!("tell application \"Terminal\" to do script \"{}\"", script.replace('\\', "\\\\").replace('"', "\\\""));
-        Command::new("osascript").args(["-e", &apple, "-e", "tell application \"Terminal\" to activate"]).spawn()
-    } else {
-        Command::new("x-terminal-emulator").args(["-e", "sh", "-c", &format!("{script}; exec sh")]).spawn()
-    };
-    r.map_err(|e| format!("Cannot open a terminal: {e}"))?;
-    if let Some(c) = curator {
-        c.restart();
+        return Command::new("osascript").args(["-e", &apple, "-e", "tell application \"Terminal\" to activate"]).spawn().map(|_| ()).map_err(|e| format!("Cannot open a terminal: {e}"));
     }
-    Ok(())
+    let run = format!("{script}; exec sh");
+    // Debian's name for the chosen terminal, then the ones that come with a desktop.
+    let terminals: [(&str, &[&str]); 7] =
+        [("x-terminal-emulator", &["-e"]), ("xdg-terminal-exec", &[]), ("gnome-terminal", &["--"]), ("konsole", &["-e"]), ("kitty", &[]), ("alacritty", &["-e"]), ("xterm", &["-e"])];
+    for (name, lead) in terminals {
+        if Command::new(name).args(lead).args(["sh", "-c", &run]).spawn().is_ok() {
+            return Ok(());
+        }
+    }
+    Err(format!("No terminal found. In one, run: {} sign-in {}", xenolith_core::agents::xenolith(), h.as_str()))
 }
 
 #[cfg(not(windows))]

@@ -1,5 +1,5 @@
 //! The curator, hosted as the user: `xenolith-service curator --parent-stdin`, because the curator uses the
-//! user's own Codex sign-in, which the service account must never have. Restarted if it exits (with
+//! user's own Claude or Codex sign-in, which the service account must never have. Restarted if it exits (with
 //! backoff) and when xenolith is replaced on disk (an upgrade needs no re-login). Its output goes to
 //! logs/curator.log, with the host's own lines marked [tray].
 

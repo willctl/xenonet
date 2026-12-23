@@ -2,7 +2,7 @@
 //! it out again. Idempotent: re-running upgrades in place and never touches wiki content. Every
 //! existing config file is backed up once as <file>.bak-xenolith and merged, never replaced.
 //!
-//!   xenolith install [--wiki-dir <path>] [--port N] [--no-approve] [--from <dir>] [--sandbox <dir>]
+//!   xenolith install [--wiki-dir <path>] [--port N] [--no-approve | --approve] [--from <dir>] [--sandbox <dir>]
 //!   xenolith uninstall [--sandbox <dir>]
 //!   xenolith install-service [--user-sid S-1-...] [--log <file>]   (Windows, elevated; install runs it)
 //!   xenolith uninstall-service                                    (Windows, elevated)
@@ -14,6 +14,7 @@
 //! in the repository, rust/target/release with dist/ built). --sandbox: a fake home for tests: files
 //! and configs only, no service, no sign-in entries, no app CLIs.
 
+pub(crate) mod apps;
 pub(crate) mod files;
 pub(crate) mod places;
 #[cfg(unix)]
@@ -31,6 +32,7 @@ use serde_json::{Map, Value, json};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use sys::{claude_desktop_running, run, run_in, which};
+use xenolith_core::agents;
 
 #[derive(Debug)]
 pub struct InstallError(pub String);
@@ -55,6 +57,7 @@ struct Opts {
     wiki_dir: Option<PathBuf>,
     port: Option<u16>,
     no_approve: bool,
+    approve: bool,
     from: Option<PathBuf>,
     sandbox: Option<PathBuf>,
     /// The folders whose agent-wiki service grants go, when its service is retired (migrate/retire.rs).
@@ -221,6 +224,7 @@ pub fn main(cmd: &str, args: &[String]) -> ! {
         wiki_dir: opt("--wiki-dir").map(PathBuf::from),
         port: opt("--port").and_then(|p| p.parse().ok()),
         no_approve: has("--no-approve"),
+        approve: has("--approve"),
         from: opt("--from").map(PathBuf::from),
         sandbox: opt("--sandbox").map(PathBuf::from),
         retire: crate::migrate::retire::requested(args),
@@ -308,18 +312,9 @@ fn install(o: &Opts) -> Result<(), InstallError> {
         warn(&format!("wiki folder changed from {old} (old folder left untouched)"));
     }
     let port = o.port.or_else(|| prev.as_ref().and_then(|v| v["httpPort"].as_u64()).and_then(|x| u16::try_from(x).ok())).unwrap_or(DEFAULT_PORT);
-    let codex_cli = if sandbox { None } else { which("codex") };
     let prev_cur = prev.as_ref().map(|v| v["curator"].clone()).filter(Value::is_object).unwrap_or_else(|| json!({}));
-    let mut curator = Map::new();
-    curator.insert("model".into(), json!("gpt-6.1-sol"));
-    curator.insert("reasoningEffort".into(), json!("medium"));
-    for (k, v) in prev_cur.as_object().unwrap() {
-        curator.insert(k.clone(), v.clone());
-    }
-    let codex_path = prev_cur["codexPath"].as_str().map(String::from).or_else(|| codex_cli.as_ref().map(|c| fwd(c))).unwrap_or_else(|| "codex".into());
     let codex_home = prev_cur["codexHome"].as_str().map(PathBuf::from).unwrap_or_else(|| p.curator_codex_home.clone());
-    curator.insert("codexPath".into(), json!(codex_path.replace('\\', "/")));
-    curator.insert("codexHome".into(), json!(fwd(&codex_home)));
+    let curator = curator_config(prev.as_ref().unwrap_or(&Value::Null), &codex_home, |n| (!sandbox).then(|| which(n)).flatten().map(|c| fwd(&c)), |k| std::env::var(k).ok().filter(|v| !v.is_empty()));
     let mut config = prev.clone().filter(Value::is_object).unwrap_or_else(|| json!({}));
     let c = config.as_object_mut().unwrap();
     c.insert("wikiDir".into(), json!(fwd(&wiki_dir)));
@@ -328,6 +323,7 @@ fn install(o: &Opts) -> Result<(), InstallError> {
     let write_mode = prev_s("writeMode").unwrap_or_else(|| "curated".into());
     c.insert("writeMode".into(), json!(write_mode));
     c.insert("curator".into(), Value::Object(curator));
+    c.insert(DEFAULTS_KEY.into(), json!(DEFAULTS));
     let mut logs = json!({ "retentionDays": 30 });
     if let Some(Value::Object(l)) = prev.as_ref().map(|v| v["logs"].clone()) {
         for (k, v) in l {
@@ -355,25 +351,29 @@ fn install(o: &Opts) -> Result<(), InstallError> {
     }
     res.note("Server transport", if transport == "http" { "ok" } else { "stdio" }, if transport == "http" { format!("service at {mcp_url}") } else { "per-app stdio (service not running)".into() });
 
-    step("4", "Curator: its own Codex home and sign-in");
+    step("4", "Curator: the agent that files notes (Claude Code or Codex)");
     std::fs::create_dir_all(&codex_home).map_err(|e| InstallError(e.to_string()))?;
+    let app_paths = xenolith_core::paths::AppPaths::from_env(&env);
+    let cfg = xenolith_core::curator::CuratorCfg::from_config(&config, &app_paths, Some(&wiki_dir));
     if write_mode != "curated" {
         info("writeMode is \"direct\": notes are written immediately; the curator has nothing to do");
         res.note("Curator", "off", "writeMode \"direct\"");
     } else if sandbox {
-        info("sandbox: sign-in not checked");
-    } else if codex_cli.is_none() && prev_cur["codexPath"].is_null() {
-        warn("codex CLI not found: the curator cannot run. Notes will queue in the wiki inbox until it can.");
-        res.note("Curator", "manual", "codex CLI not found");
+        info("sandbox: agents not checked");
     } else {
-        let cfg = xenolith_core::codex::ModelCfg { model: String::new(), reasoning_effort: String::new(), codex_path: codex_path.clone(), codex_home: codex_home.clone(), timeout_seconds: 30.0 };
-        let (signed_in, _) = xenolith_core::codex::login_status(&cfg);
-        info(&format!("CODEX_HOME {}: {}", fwd(&codex_home), if signed_in { "signed in" } else { "not signed in yet" }));
-        res.note(
-            "Curator",
-            if signed_in { "ok" } else { "click" },
-            if signed_in { "signed in".to_string() } else { "sign in once: tray icon > Curator > Sign in to ChatGPT for the curator...".into() },
-        );
+        let states = cfg.agents.look(0);
+        for h in agents::HARNESSES {
+            let s = agents::state(&states, h);
+            info(&format!("{}: {}", h.name(), s.trouble.map_or_else(|| format!("ready ({})", s.path.as_deref().unwrap_or_default()), |t| t.describe(h))));
+        }
+        let model = cfg.with_choice(&wiki_dir).model;
+        match agents::advice(&states, agents::Harness::of_model(&model)) {
+            None => res.note("Curator", "ok", format!("uses {model}")),
+            Some(why) => {
+                warn(&format!("the curator can't run yet, and notes wait in the inbox until it can: {why}"));
+                res.note("Curator", "manual", why);
+            }
+        }
     }
 
     step("5", "Tray app and the Xenolith window");
@@ -391,8 +391,6 @@ fn install(o: &Opts) -> Result<(), InstallError> {
         format!("icons={}", n(&p.icons)),
         format!("webviewDir={}", n(&p.webview)),
         format!("port={port}"),
-        format!("codex={}", n(Path::new(&codex_path))),
-        format!("codexHome={}", n(&codex_home)),
         format!("curator={}", if cfg!(windows) && write_mode == "curated" { 1 } else { 0 }),
     ];
     #[cfg(windows)]
@@ -432,11 +430,19 @@ fn install(o: &Opts) -> Result<(), InstallError> {
             "plugins": [{ "name": PLUGIN, "source": { "source": "local", "path": "./plugins/xenolith" }, "policy": { "installation": "INSTALLED_BY_DEFAULT", "authentication": "ON_INSTALL" }, "category": "Productivity" }],
         })),
     )?;
-    let claude = if sandbox { None } else { which("claude") };
+    // In a --sandbox test, a program in the fake home's bin stands for the app's command.
+    let app = |name: &str| match &o.sandbox {
+        Some(s) => Some(s.join("bin").join(name)).filter(|f| f.is_file()),
+        None => which(name),
+    };
+    // One app that can't be connected must not leave the others without their hooks, or this install
+    // without its self-test: each is tried, and what failed is said at the end.
+    let mut problems: Vec<String> = vec![];
+    let claude = app("claude");
     if let Some(cl) = &claude {
         for target in [&p.rendered, &p.market] {
-            let v = run(cl, &["plugin", "validate", &target.to_string_lossy()]);
-            if !v.ok {
+            let v = ask_app(cl, &["plugin", "validate", &target.to_string_lossy()]);
+            if !v.ok && !unanswered(&v) {
                 return Err(InstallError(format!("claude plugin validate {} failed:\n{}{}", fwd(target), v.stdout, v.stderr)));
             }
         }
@@ -470,20 +476,34 @@ fn install(o: &Opts) -> Result<(), InstallError> {
     info(&format!("{}: entry {PLUGIN} -> {rel}", fwd(&p.personal_market)));
     let codex_id = format!("{PLUGIN}@{personal_name}");
     state["codexPluginId"] = json!(codex_id);
-    let codex = if sandbox { None } else { which("codex") };
-    if let Some(cx) = &codex {
+    let codex = app("codex");
+    let mut connect_codex = |cx: &Path| -> Result<(), InstallError> {
         backup_once(&p.codex_config)?;
-        let markets = run(cx, &["plugin", "marketplace", "list"]);
-        if !markets.stdout.contains(&personal_name) {
+        let markets = ask_app(cx, &["plugin", "marketplace", "list"]);
+        if !unanswered(&markets) && !markets.stdout.contains(&personal_name) {
             return Err(InstallError(format!("codex does not list the personal marketplace \"{personal_name}\":\n{}{}", markets.stdout, markets.stderr)));
         }
         let add = run(cx, &["plugin", "add", &codex_id]);
-        if !add.ok {
+        if !add.ok && !unanswered(&add) {
             return Err(InstallError(format!("codex plugin add {codex_id} failed:\n{}{}", add.stdout, add.stderr)));
         }
         info(&format!("codex plugin add {codex_id}: {}", add.last_line()));
-        let list = run(cx, &["plugin", "list", "--json"]);
-        res.note("ChatGPT/Codex plugin", if list.ok && list.stdout.contains(&codex_id) { "ok" } else { "check" }, format!("{codex_id} installed"));
+        // Its answer to the add is enough. `plugin list` can hang for minutes (seen on 2026-12-22),
+        // and one that does must not hold up an install nobody is watching.
+        if unanswered(&add) {
+            warn("codex did not answer; install the plugin from the ChatGPT app (Plugins > Personal) if it is missing there.");
+            res.note("ChatGPT/Codex plugin", "check", format!("codex did not answer about {codex_id}"));
+        } else {
+            res.note("ChatGPT/Codex plugin", "ok", format!("{codex_id} installed"));
+        }
+        Ok(())
+    };
+    if let Some(cx) = &codex {
+        if let Err(InstallError(e)) = connect_codex(cx) {
+            warn(&e);
+            res.note("ChatGPT/Codex plugin", "FAILED", e.clone());
+            problems.push(e);
+        }
     } else if !sandbox {
         warn("codex CLI not found: install the plugin from the ChatGPT app (Plugins > Personal).");
         res.note("ChatGPT/Codex plugin", "manual", "codex CLI not found");
@@ -491,7 +511,11 @@ fn install(o: &Opts) -> Result<(), InstallError> {
 
     step("8", "Claude Code plugin and Claude desktop");
     if let Some(cl) = &claude {
-        claude_plugin(cl, &p, &mut res)?;
+        if let Err(InstallError(e)) = claude_plugin(cl, &p, &mut res) {
+            warn(&e);
+            res.note("Claude Code plugin", "FAILED", e.clone());
+            problems.push(e);
+        }
     } else if !sandbox {
         warn("claude CLI not found: skipped the Claude Code plugin.");
         res.note("Claude Code plugin", "manual", "claude CLI not found");
@@ -545,7 +569,10 @@ fn install(o: &Opts) -> Result<(), InstallError> {
     }
 
     step("10", "Tool approval: ChatGPT/Codex and Claude Code");
-    if o.no_approve {
+    // --no-approve is kept, so an update doesn't turn the asking off again; --approve ends it.
+    let no_approve = o.no_approve || (state["noApprove"] == true && !o.approve);
+    state["noApprove"] = json!(no_approve);
+    if no_approve {
         let a = edit_file(&p.codex_config, |t| toml_remove_approval(t, &codex_id))?;
         info(if a { "removed ChatGPT/Codex auto-approval" } else { "ChatGPT/Codex auto-approval not set (--no-approve)" });
         let b = edit_file(&p.claude_settings, claude_allow_remove)?;
@@ -557,9 +584,13 @@ fn install(o: &Opts) -> Result<(), InstallError> {
         info(&format!("{}: permissions.allow has {} ({})", fwd(&p.claude_settings), CLAUDE_ALLOW.join(", "), if b { "written" } else { "already set" }));
     }
     if let Some(cx) = &codex {
-        let check = run(cx, &["plugin", "list", "--json"]);
-        if !check.ok {
-            return Err(InstallError(format!("codex cannot load config.toml after the edit; restore {}.bak-xenolith:\n{}", fwd(&p.codex_config), check.stderr)));
+        let check = ask_app(cx, &["plugin", "list", "--json"]);
+        if unanswered(&check) {
+            info("codex did not answer whether it loads config.toml; going on");
+        } else if !check.ok {
+            let e = format!("codex cannot load {} (its copy from before Xenolith is beside it, .bak-xenolith):\n{}", fwd(&p.codex_config), check.stderr);
+            warn(&e);
+            problems.push(e);
         }
     }
 
@@ -581,7 +612,7 @@ fn install(o: &Opts) -> Result<(), InstallError> {
     state["created"] = json!(created);
     write_lf(&p.state, &to_json(&state))?;
 
-    println!("\nInstalled.");
+    println!("\nInstalled{}", if problems.is_empty() { "." } else { ", but not connected to every app." });
     for (area, status, detail) in &res.0 {
         let d: String = if detail.chars().count() > 160 { format!("{}...", detail.chars().take(157).collect::<String>()) } else { detail.clone() };
         println!("  {status:<6} {area}: {d}");
@@ -592,7 +623,59 @@ fn install(o: &Opts) -> Result<(), InstallError> {
     println!("\n  Restart the Claude and ChatGPT desktop apps to load the plugin and server.");
     println!("  In ChatGPT, accept the Xenolith hook trust prompt when it appears.");
     println!("  Paste {} into each app's personal instructions.", fwd(&p.paste));
-    Ok(())
+    if problems.is_empty() {
+        return Ok(());
+    }
+    Err(InstallError(format!(
+        "Xenolith {} is installed and works, but {} app(s) could not be connected. Fix what they say, then install again:\n- {}",
+        xenolith_core::VERSION,
+        problems.len(),
+        problems.join("\n- ")
+    )))
+}
+
+/// Asks an app's command something it should answer at once.
+fn ask_app(cmd: &Path, args: &[&str]) -> sys::Ran {
+    run_in(cmd, args, None, &[], Duration::from_secs(30))
+}
+
+/// Whether it never answered (it hung, or was stopped): no reason to stop the install, unlike a no.
+fn unanswered(r: &sys::Ran) -> bool {
+    r.code.is_none()
+}
+
+/// config.json's `defaults`: which installer's defaults it was written with. Before 2 the installer
+/// wrote the default model into the file, where it looks like a choice.
+const DEFAULTS_KEY: &str = "defaults";
+const DEFAULTS: u64 = 2;
+
+/// config.json's `curator` for this install. What the person set stays. The model is left out
+/// (xenolith_core::agents picks the default), and the one older installers wrote goes, once.
+/// `which` finds a program: where one is today is only a hint, since the curator looks for it again
+/// when it moves. `env`: the folders the person moved their sign-ins to, which a service isn't told.
+fn curator_config(prev: &Value, codex_home: &Path, which: impl Fn(&str) -> Option<String>, env: impl Fn(&str) -> Option<String>) -> Map<String, Value> {
+    let mut c = prev["curator"].as_object().cloned().unwrap_or_default();
+    if prev[DEFAULTS_KEY].as_u64().unwrap_or(1) < DEFAULTS && c.get("model") == Some(&json!("gpt-6.1-sol")) && c.get("reasoningEffort") == Some(&json!("medium")) {
+        c.remove("model");
+        c.remove("reasoningEffort");
+    }
+    for (key, name) in [("codexPath", "codex"), ("claudePath", "claude")] {
+        if !c.contains_key(key)
+            && let Some(p) = which(name)
+        {
+            c.insert(key.into(), json!(p));
+        }
+        if let Some(Value::String(p)) = c.get_mut(key) {
+            *p = p.replace('\\', "/");
+        }
+    }
+    c.insert("codexHome".into(), json!(fwd(codex_home)));
+    for (key, var) in [("codexUserHome", "CODEX_HOME"), ("claudeConfigDir", "CLAUDE_CONFIG_DIR")] {
+        if let Some(d) = env(var).filter(|d| Path::new(d) != codex_home) {
+            c.insert(key.into(), json!(fwd(Path::new(&d))));
+        }
+    }
+    c
 }
 
 /// The service: registered (one UAC prompt on Windows the first time), running this build, healthy.
@@ -1249,6 +1332,31 @@ mod service {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn an_app_that_hangs_is_not_an_app_that_says_no() {
+        let sh = |script: &str, secs| run_in(Path::new("/bin/sh"), &["-c", script], None, &[], Duration::from_secs(secs));
+        let no = sh("echo bad config >&2; exit 1", 10);
+        assert!(!no.ok && !unanswered(&no), "its no counts");
+        let hung = sh("exec sleep 30", 1);
+        assert!(!hung.ok && unanswered(&hung));
+        assert!(!unanswered(&sh("true", 10)));
+    }
+
+    #[test]
+    fn the_model_an_older_installer_wrote_is_not_a_choice() {
+        let home = Path::new("/data/curator/codex-home");
+        let write = |prev: Value| curator_config(&prev, home, |n| (n == "claude").then(|| "/bin/claude".to_string()), |k| (k == "CODEX_HOME").then(|| "/moved/codex".to_string()));
+        let old = write(json!({ "curator": { "model": "gpt-6.1-sol", "reasoningEffort": "medium", "codexPath": "C:\\codex.exe", "batchMax": 3 } }));
+        assert_eq!((old.get("model"), old.get("reasoningEffort")), (None, None), "the default is picked at run time");
+        assert_eq!((old["codexPath"].as_str(), old["claudePath"].as_str(), old["batchMax"].as_i64()), (Some("C:/codex.exe"), Some("/bin/claude"), Some(3)), "the rest stays");
+        assert_eq!(old["codexUserHome"], "/moved/codex", "a service is not told of CODEX_HOME");
+        assert!(old.get("claudeConfigDir").is_none());
+        // Chosen: another model or effort, or the same one written since.
+        assert_eq!(write(json!({ "curator": { "model": "gpt-6.1-sol", "reasoningEffort": "high" } }))["model"], "gpt-6.1-sol");
+        assert_eq!(write(json!({ "defaults": 2, "curator": { "model": "gpt-6.1-sol", "reasoningEffort": "medium" } }))["model"], "gpt-6.1-sol");
+    }
 
     #[test]
     fn replace_and_sync() {

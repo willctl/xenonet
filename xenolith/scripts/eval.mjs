@@ -116,7 +116,7 @@ async function writeHome(home, ms, { concurrency = 2, curator = {} } = {}) {
   await fsp.mkdir(codexHome, { recursive: true });
   const config = {
     writeMode: 'curated',
-    curator: { model: ms.model, reasoningEffort: ms.curatorEffort, codexPath: fwd(ms.codexPath), codexHome: fwd(codexHome), debounceSeconds: 0, maxWaitSeconds: 0, timeoutSeconds: 600, ...curator },
+    curator: { model: ms.model, reasoningEffort: ms.curatorEffort, claudePath: 'off', codexPath: fwd(ms.codexPath), codexHome: fwd(codexHome), debounceSeconds: 0, maxWaitSeconds: 0, timeoutSeconds: 600, ...curator },
     ask: { reasoningEffort: ms.askEffort, maxConcurrent: concurrency, timeoutSeconds: 300 },
   };
   await fsp.writeFile(path.join(home, 'config.json'), `${JSON.stringify(config, null, 2)}\n`);
