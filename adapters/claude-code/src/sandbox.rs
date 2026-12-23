@@ -4,7 +4,9 @@
 //! alone. The sandbox wraps shell commands only, so the same file carries
 //! the permission rules that hold the file and web tools.
 //!
-//! Keys, as Claude Code 2.1.327 has them: sandbox.enabled,
+//! Keys, which Claude Code 2.1.357 knows (it passes over one it doesn't
+//! without a word; tests/contract.rs holds them to its own answer):
+//! sandbox.enabled,
 //! sandbox.failIfUnavailable, sandbox.allowUnsandboxedCommands,
 //! sandbox.autoAllowBashIfSandboxed, sandbox.credentials.envVars (deny: the
 //! variable is unset for sandboxed commands; CLAUDE_CODE_SUBPROCESS_ENV_SCRUB
@@ -61,16 +63,18 @@ fn words(p: &Plan<'_>) -> String {
 /// local settings and every other MCP server are left out.
 ///
 /// `--disable-slash-commands` leaves out the folder's skills and commands
-/// too (checked on 2.1.327: no skill and no slash command loads, and the
-/// settings' hooks and the MCP server still do). Its agents still load, so
-/// the walk of `.claude` stays. `--safe-mode` would leave all of it out but
+/// too (checked on 2.1.357: no skill and no slash command loads, and the
+/// settings' hooks and the MCP server still do). Its agents loaded all the
+/// same on 2.1.327 and no longer do on 2.1.357; the walk of `.claude` stays,
+/// for the older ones. `--safe-mode` would leave all of it out but
 /// XenoNet's own hooks and server with it, and `--bare` takes no OAuth
 /// sign-in.
 ///
 /// A run that isn't the person's own never takes a permission mode from the
 /// session it resumes or copies: Claude Code keeps one in the transcript
 /// (a `permission-mode` entry, as of 2.1.327), and `default` asks for every
-/// edit, which the delegation's rules answer.
+/// edit, which the delegation's rules answer. 2.1.357 lists that mode as
+/// `manual`, and still takes `default` and calls it that itself.
 fn turn(f: &SandboxFiles<'_>, args: Vec<String>) -> Vec<String> {
     let mut out = Vec::new();
     let mut it = args.into_iter();
@@ -305,6 +309,9 @@ fn files(p: &Plan<'_>, listen: Option<&Value>, server: &str) -> (Value, Value) {
             }
         }
     }
+    if let Some(env) = listen.and_then(|l| l.get("env")) {
+        settings["env"] = env.clone();
+    }
     let mcp = json!({ "mcpServers": { server: { "type": "stdio", "command": p.bin, "args": ["mcp"], "env": { "XENONET_PORT": p.port } } } });
     (settings, mcp)
 }
@@ -330,7 +337,8 @@ mod tests {
     #[test]
     fn the_settings_hold_the_run_to_its_folder_and_its_domains() {
         let domains = vec!["github.com".to_string()];
-        let (s, mcp) = files(&plan(&domains), Some(&json!({ "hooks": { "Stop": [{ "hooks": [{ "type": "http", "url": "http://x/listen" }] }] } })), "xenonet");
+        let (s, mcp) =
+            files(&plan(&domains), Some(&json!({ "env": { "CAP": "100" }, "hooks": { "Stop": [{ "hooks": [{ "type": "http", "url": "http://x/listen" }] }] } })), "xenonet");
         assert_eq!((&s["sandbox"]["enabled"], &s["sandbox"]["failIfUnavailable"], &s["sandbox"]["allowUnsandboxedCommands"]), (&json!(true), &json!(true), &json!(false)));
         assert_eq!(s["sandbox"]["filesystem"]["allowWrite"], json!(["/home/me/atlas"]));
         assert_eq!(
@@ -344,9 +352,11 @@ mod tests {
         assert_eq!(s["permissions"]["allow"], json!(["WebFetch(domain:github.com)"]));
         assert_eq!(s["permissions"]["deny"], json!(["WebSearch"]));
         assert!(s["hooks"]["Stop"].as_array().unwrap().len() >= 2, "its own hook for Stop and the listening one");
+        assert_eq!(s["env"], json!({ "CAP": "100" }), "and what the listening one needs");
         assert!(s["hooks"]["PreToolUse"].is_array(), "the hooks that put the run on the map: {s}");
         assert_eq!(mcp["mcpServers"]["xenonet"]["env"], json!({ "XENONET_PORT": "47840" }));
         let (none, _) = files(&plan(&[]), None, "xenonet");
+        assert_eq!(none.get("env"), None);
         assert_eq!(none["permissions"]["deny"], json!(["WebSearch", "WebFetch"]));
         assert_eq!(none["sandbox"]["network"]["allowedDomains"], json!([]));
     }

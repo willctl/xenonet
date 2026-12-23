@@ -731,7 +731,7 @@ fn group(matcher: Option<&str>, hook: Value) -> Value {
 
 /// An app's hook events as the preview lists them.
 pub fn event_list(events: &[(String, Option<String>)]) -> String {
-    events.iter().map(|(e, m)| if m.is_some() { format!("{e} (edits)") } else { e.clone() }).collect::<Vec<_>>().join(", ")
+    events.iter().map(|(e, m)| if m.is_some() && e == "PreToolUse" { format!("{e} (edits)") } else { e.clone() }).collect::<Vec<_>>().join(", ")
 }
 
 /// An app's hook events, from its registry entry.

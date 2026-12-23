@@ -76,7 +76,10 @@ claude --settings "$HOME/…/listen-47840.json"
 
 The settings add one Stop hook, beside the hooks in your other settings,
 and only to that session, so no other session waits on XenoNet at the end
-of a turn. This works where channels don't: in headless runs (`claude -p`),
+of a turn. They also raise the number of times in a row that a hook may
+carry a turn on (`CLAUDE_CODE_STOP_HOOK_BLOCK_CAP`): Claude Code stops at
+eight, and would drop the ninth message. That holds for your own Stop hooks
+in that session too. This works where channels don't: in headless runs (`claude -p`),
 which can then take a reply before they exit. Each message it hands over
 counts against the wake budget. A message that comes while the session
 isn't listening, or that the budget holds back, waits for its next turn.

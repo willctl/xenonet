@@ -24,6 +24,8 @@ xenonet-sources.workspace = true
 # A lister's environment names the service's runtime.
 tokio.workspace = true
 xenonet-adapter = { workspace = true, features = ["testing"] }
+# The real transcripts are held against the vendor schema.
+xenonet-schema.workspace = true
 
 [lints]
 workspace = true

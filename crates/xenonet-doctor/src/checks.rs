@@ -1029,32 +1029,40 @@ mod tests {
         json!({ "stdout": stdout, "stderr": "", "code": 0 })
     }
 
+    // The version the registry says an app's reader was checked against.
+    fn checked(app: &str) -> &'static str {
+        xenonet_adapter::apps::app(app).and_then(|a| a.checked.as_deref()).expect("a version it was checked against")
+    }
+
     #[test]
     fn a_newer_version_than_the_readers_were_checked_against_warns_with_both() {
-        let v = release("claude.release", says("2.1.340 (Claude Code)\n"), false);
+        let v = release("claude.release", says("9.0.0 (Claude Code)\n"), false);
         assert_eq!(v["status"], json!("warn"));
         assert_eq!(
             v["detail"],
-            json!("XenoNet's reader was last checked against Claude Code 2.1.327; 2.1.340 is installed. If the map shows something wrong for its sessions, that version is the first suspect.")
+            json!(format!(
+                "XenoNet's reader was last checked against Claude Code {}; 9.0.0 is installed. If the map shows something wrong for its sessions, that version is the first suspect.",
+                checked("claude")
+            ))
         );
         assert!(v["fix"].is_string());
         let v = release("codex.release", says("codex-cli 9.0.0\n"), false);
         assert_eq!(v["status"], json!("warn"));
-        assert!(v["detail"].as_str().unwrap().contains("Codex 0.171.0; 9.0.0 is installed"), "{v}");
+        assert!(v["detail"].as_str().unwrap().contains(&format!("Codex {}; 9.0.0 is installed", checked("codex"))), "{v}");
         let v = release("grok.release", says("grok 9.0.0 (50ca579fa996) [stable]\n"), false);
         assert_eq!(v["status"], json!("warn"));
-        assert!(v["detail"].as_str().unwrap().contains("Grok Build 1.0.77; 9.0.0 is installed"), "{v}");
+        assert!(v["detail"].as_str().unwrap().contains(&format!("Grok Build {}; 9.0.0 is installed", checked("grok"))), "{v}");
     }
 
     #[test]
     fn the_checked_version_is_ok_and_an_older_one_is_a_note() {
-        let v = release("claude.release", says("2.1.327 (Claude Code)\n"), false);
+        let v = release("claude.release", says(&format!("{} (Claude Code)\n", checked("claude"))), false);
         assert_eq!(v["status"], json!("ok"));
-        assert!(v["detail"].as_str().unwrap().contains("2.1.327"), "{v}");
+        assert!(v["detail"].as_str().unwrap().contains(checked("claude")), "{v}");
         let v = release("claude.release", says("2.0.9 (Claude Code)\n"), false);
         assert_eq!(v["status"], json!("info"));
         let d = v["detail"].as_str().unwrap();
-        assert!(d.contains("2.0.9") && d.contains("2.1.327") && d.contains("older"), "{d}");
+        assert!(d.contains("2.0.9") && d.contains(checked("claude")) && d.contains("older"), "{d}");
     }
 
     #[test]
