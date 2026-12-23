@@ -189,6 +189,10 @@ impl Platform for Adapter {
         checks::all()
     }
 
+    fn command(&self) -> Option<Box<dyn xenonet_adapter::platform::Command>> {
+        Some(Box::new(checks::COMMAND))
+    }
+
     fn processes(&self) -> Option<Rules> {
         Some(Rules { program, script: Some(script), pins_by_hook: true, ..Rules::NONE })
     }
