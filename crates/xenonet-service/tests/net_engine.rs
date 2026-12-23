@@ -2415,6 +2415,10 @@ async fn an_intent_made_on_one_machine_is_worked_on_the_one_it_names_and_reports
     assert!(prompt.starts_with(&format!("[XenoNet] This is an intent your user made at laptop's console ({id}), which runs here on their standing delegation {DLG}")), "{prompt}");
     assert!(prompt.contains("\n\nhold-on: make the build green\n\n"), "{prompt}");
     let run = format!("claude:{}", args[2]);
+    // Its session may report from its first moment: its agent is the
+    // intent's before its process is there.
+    let (s, v) = as_agent(&c, &run, "POST", &format!("/api/intents/{id}/note"), json!({ "text": "reading" })).await;
+    assert_eq!(s, 200, "{v}");
     intent_is(&b, &id, "running").await;
     intent_is(&a, &id, "running").await;
     assert!(intent(&b, &id).await["agent"].as_str().is_some_and(|a| a.starts_with("agt_")));
