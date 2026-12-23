@@ -629,6 +629,25 @@ async fn a_machine_joins_a_member_whose_compacted_range_is_past_one_record() {
     until("laptop's next claim", 5, || claims_from(&desk, "laptop").last().is_some_and(|p| p == "next.rs")).await;
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_machine_that_joins_learns_where_a_member_was_from_a_record_past_its_time() {
+    // studio and laptop have been connected for twenty minutes, so the
+    // record studio holds of laptop is as old. desk joins through studio.
+    let studio = Host::new("old", "studio").await;
+    let laptop = Host::new("old", "laptop").await;
+    network(&studio, &laptop, "home", "studio", "laptop").await;
+    linked(&studio).await;
+    let net = studio.svc.node().shared().network().unwrap().id;
+    let found = |h: &Host, of: &str| h.svc.node().shared().link2().and_then(|t| t.found.lock().unwrap().get(&(net.clone(), of.to_string())).cloned()).unwrap_or_default();
+    until("studio has laptop's record", 20, || found(&studio, "laptop").contains("record")).await;
+    let desk = Host::new("old", "desk").await;
+    for h in [&studio, &laptop, &desk] {
+        h.offset.fetch_add(20 * 60 * 1000, std::sync::atomic::Ordering::SeqCst);
+    }
+    join(&studio, &desk, "home", "desk").await;
+    until("desk knows where laptop is", 20, || found(&desk, "laptop").contains("invite")).await;
+}
+
 // mDNS on the LAN is asked at the network's setup and kept as the
 // machine's setting. The test answers off: on, the endpoint would bind a
 // multicast socket, which the endpoint's own tests cover by the lookups it
