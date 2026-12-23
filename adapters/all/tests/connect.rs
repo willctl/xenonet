@@ -110,6 +110,15 @@ fn disconnecting_one_app_leaves_the_others_as_they_are() {
     let roots = vec![("codex".to_string(), "/h/.codex-work".to_string())];
     let c = Connect::new(Options { roots, ..options(47840.0) });
     let mut m = FakeMachine { clis: vec!["claude".into(), "codex".into()], ..FakeMachine::default() };
+#[test]
+fn a_named_folder_thats_gone_isnt_made_again_by_taking_it_away() {
+    xenonet_platforms::install();
+    let mut m = FakeMachine { clis: vec!["claude".into()], ..FakeMachine::default() };
+    let one = Connect::in_root(&options(47840.0), "claude", "/h/.claude-work").unwrap();
+    one.remove(&mut m, &one.ids()).unwrap();
+    assert!(m.asked.iter().all(|a| !a.contains("mcp remove")), "{:?}", m.asked);
+}
+
     c.apply(&mut m, &c.ids()).unwrap();
     let claude = m.files["/h/.claude/settings.json"].clone();
     m.asked.clear();

@@ -947,6 +947,11 @@ impl Connect {
             let hooks = f.remove_hooks(k, c);
             let cli = c.cli(f.cli());
             f.remove_server(k, c, cli.as_deref(), xenonet);
+            // A folder she named that's gone holds nothing of XenoNet's, and
+            // the app's command would make it again.
+            if k.o.cli_env.iter().any(|(_, folder)| !c.exists(folder)) {
+                return Ok(());
+            }
             if k.o.console_mcp {
                 f.remove_server(k, c, cli.as_deref(), console);
             }
@@ -1016,6 +1021,11 @@ impl FromIterator<(String, String)> for Files {
 #[cfg(any(test, feature = "testing"))]
 impl<T: AsRef<str>> std::ops::Index<T> for Files {
     type Output = String;
+    /// Whether a file is kept under that folder.
+    fn has_folder(&self, path: &str) -> bool {
+        let folder = key(path) + "/";
+        self.0.keys().any(|f| f.starts_with(&folder))
+    }
     fn index(&self, path: T) -> &String {
         self.get(path.as_ref()).unwrap_or_else(|| unreachable!("no file {}", path.as_ref()))
     }
@@ -1031,7 +1041,7 @@ impl Machine for FakeMachine {
         Ok(())
     }
     fn exists(&mut self, path: &str) -> bool {
-        self.files.contains_key(path)
+        self.files.contains_key(path) || self.files.has_folder(path)
     }
     fn real(&mut self, path: &str) -> String {
         path.into()
