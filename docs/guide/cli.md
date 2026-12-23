@@ -60,7 +60,7 @@ $ xenonet
 | `xenonet install`, `xenonet uninstall` | Puts the command on your PATH, or takes it off. |
 | `xenonet completion zsh` | Prints tab completion for zsh. Add `eval "$(xenonet completion zsh)"` to `~/.zshrc`, or the `bash` one to `~/.bashrc`. |
 
-Every command takes `--json`, for scripts. A command talks to XenoNet, or to XenoNet Dev when XenoNet isn't running. `--dev`, `--demo` or `--port` picks one.
+Every command takes `--json`, for scripts. A flag the command doesn't have is refused before anything is done, with the nearest one it has. A command talks to XenoNet, or to XenoNet Dev when XenoNet isn't running. `--dev`, `--demo` or `--port` picks one.
 
 ## Exit codes
 

@@ -4,6 +4,7 @@
 //! pre-push hook that refuses a push under the wrong identity, whichever
 //! program pushes.
 
+use super::takes::unknown_word;
 use crate::args::Flags;
 use crate::js::{encode, str, t};
 use crate::out::{c, eprint, json, print, Done, Fail};
@@ -408,7 +409,7 @@ pub fn run(args: &[String], flags: &Flags) -> Done {
         "check" => check(args, flags),
         "hook" => hook(args, flags),
         "" => Err(Fail::new("xenonet identity rule, check or hook; xenonet identity --help says how", 2)),
-        w => Err(Fail::new(format!("xenonet identity doesn't know {w}: rule, check or hook"), 2)),
+        w => Err(unknown_word("identity", w)),
     }
 }
 

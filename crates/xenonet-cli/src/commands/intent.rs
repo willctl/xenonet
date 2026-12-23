@@ -7,6 +7,7 @@
 //! for only in its window, so the service refuses them from here and the
 //! command says where they're done.
 
+use super::takes::unknown_word;
 use crate::args::Flags;
 use crate::js::{list, str, t};
 use crate::out::{ago, c, json, pad, print, Done, Fail};
@@ -87,6 +88,6 @@ pub fn run(args: &[String], flags: &Flags) -> Done {
             }
             Ok(0)
         }
-        w => Err(Fail::new(format!("xenonet intent doesn't know {w}: list, make or cancel"), 2)),
+        w => Err(unknown_word("intent", w)),
     }
 }
