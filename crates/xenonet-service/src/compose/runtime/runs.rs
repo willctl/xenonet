@@ -994,6 +994,40 @@ mod tests {
     }
 
     #[test]
+    fn a_watched_runs_lines_are_counted_as_steps_and_noted_whether_or_not_they_can_be_read() {
+        xenonet_platforms::install();
+        let dir = std::env::temp_dir().join(format!("xenonet-runner-both-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("runs")).unwrap();
+        // A command that reaches past the wall, one line that can't be held, and one more after it.
+        let item = |id: &str, command: &str| {
+            format!("{}\n", json!({ "type": "item.completed", "item": { "id": id, "type": "command_execution", "command": command, "status": "completed" } }))
+        };
+        let mut out = item("one", "cat ~/.ssh/id_ed25519").into_bytes();
+        out.extend(std::iter::repeat_n(b'x', 3 * runs::LOG_MAX));
+        out.push(b'\n');
+        out.extend(item("two", "ls").into_bytes());
+        let watch = Watch { state_dir: dir.clone(), folder: "/w/atlas".into(), home: "/w".into(), temp: None };
+        let file = dir.join("runs/run_1.log");
+        let log = Arc::new(Mutex::new(Log::open(&file, "codex", Some(Witness::new(&watch, "run_1", "codex:s1", "codex"))).unwrap()));
+        let steps = Arc::new(Steps::of("codex"));
+        let (done, read) = channel();
+        let printed = out.len();
+        drain(std::io::Cursor::new(out), Some(log.clone()), steps.clone(), done);
+        assert!(read.recv_timeout(Duration::from_secs(20)).is_err_and(|e| e == std::sync::mpsc::RecvTimeoutError::Disconnected), "all of it was read");
+        {
+            let mut log = log.locked();
+            log.flush();
+            log.witness.as_mut().unwrap().ended();
+        }
+        assert_eq!(steps.seen.locked().len(), 3, "each line is a step, the one too long to read too");
+        let kept = &crate::evidence::list(&dir)[0];
+        assert_eq!((kept["printed"]["bytes"].as_u64(), kept["unread"].as_u64(), kept["kept"].as_str()), (Some(printed as u64), Some(1), Some("same")), "{kept}");
+        assert_eq!(kept["signs"][0]["code"], "credential-path", "{kept}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn a_line_too_long_to_read_is_a_step_where_only_xenonets_count_holds_the_run() {
         xenonet_platforms::install();
         let count = |app: &str| {
