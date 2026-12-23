@@ -31,6 +31,7 @@ export function render(report, today = new Date().toISOString().slice(0, 10)) {
   const probes = list(report.probes);
   const behind = rows.filter((r) => r.state === "behind");
   const held = rows.filter((r) => r.state === "held");
+  const young = rows.filter((r) => r.state === "young");
   const lost = rows.filter((r) => r.error);
   const differ = probes.filter((p) => list(p.files).some((f) => list(f.changes).length));
   const failed = probes.filter((p) => p.error);
@@ -56,12 +57,13 @@ export function render(report, today = new Date().toISOString().slice(0, 10)) {
   if (lost.length) parts.push("## Versions that couldn't be asked", block(lost.map((r) => `${line(r.id)} (${line(r.name)}): ${line(r.error)}`).join("\n")));
   const moved = parts.length > 0;
   const print = createHash("sha256").update(parts.join("\n")).digest("hex").slice(0, 16);
+  if (young.length) parts.push("## Too new to take yet", block(young.map((r) => `${line(r.id)} (${line(r.name)}) at ${line(r.verified)}: ${line(r.latest)} came out ${line(r.published, 10)}`).join("\n")));
   if (held.length) parts.push("## Held back on purpose", block(held.map((r) => `${line(r.id)} (${line(r.name)}) at ${line(r.verified)}, with ${line(r.latest)} out: ${line(r.held)}`).join("\n")));
   if (pages.length) parts.push(`## No feed: pages nobody has read in ${STALE_DAYS} days`, block(pages.map((r) => `${line(r.id)} (${line(r.name)}), last ${line(r.checked) || "never"}: ${line(r.page)}`).join("\n")));
 
   const head = moved
     ? "To take a new version: `npm run integrations -- bump <id>`, run the tests it names, fix what fails, and commit the record, its snapshots and the fix together. [docs/guide/integration-upkeep.md](../blob/main/docs/guide/integration-upkeep.md) says more. The weekly Integrations workflow rewrites this issue, and closes it when nothing is left."
-    : "Every version XenoNet follows is the newest, and what it depends on is as the snapshots have it.";
+    : "There's no newer version to take, and what XenoNet depends on is as the snapshots have it.";
   let body = [`${MARK} ${print} -->`, head, `Last looked: ${today}.`, ...parts].join("\n\n");
   // Cut between lines, and close the block the cut may have opened.
   if (body.length > BODY_MAX) {

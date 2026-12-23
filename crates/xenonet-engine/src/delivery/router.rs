@@ -127,9 +127,9 @@ pub trait Host {
     fn channel_live(&mut self, agent: &str) -> bool;
     /// An item handed to the session's channel; false when none is live.
     fn channel_push(&mut self, agent: &str, item: Value) -> bool;
-    /// What the session's own OpenCode says of it, None when none knows it.
-    fn opencode_info(&mut self, id: &str) -> Option<Value>;
-    fn opencode_deliver(&mut self, id: &str, text: &str) -> Delivered;
+    /// What the session's app's own server says of it, None when none knows it.
+    fn server_info(&mut self, id: &str) -> Option<Value>;
+    fn server_deliver(&mut self, id: &str, text: &str) -> Delivered;
     fn tmux_deliver(&mut self, pid: f64, text: &str) -> Delivered;
     /// Whether a headless resume is set up here (never in the demo).
     fn resumes(&mut self) -> bool;
@@ -167,7 +167,7 @@ pub trait Delivery {
     /// How a message from `me` would reach `recipient` if sent now: None
     /// when it waits for the hooks.
     fn way(&self, me: &str, recipient: &Value) -> Option<&'static str>;
-    /// What its own OpenCode says of an OpenCode session.
+    /// What its app's own server says of a session, for an app with one.
     fn describe(&self, id: &str) -> Option<Value>;
 }
 
@@ -404,7 +404,7 @@ impl Router {
         if !super::apps::served(id) {
             return None;
         }
-        h.opencode_info(id)
+        h.server_info(id)
     }
 
     /// A message routed: a record for each session it's for, its way in
@@ -599,7 +599,7 @@ impl Router {
                     if let Decision::Refuse(why) = Self::may_wake_for(h, &from, &agent, granted) {
                         tried.push(format!("{served}: {why}"));
                     } else {
-                        let Some(r) = self.push(h, key, |h| h.opencode_deliver(&agent, &text))? else { return Ok(false) };
+                        let Some(r) = self.push(h, key, |h| h.server_deliver(&agent, &text))? else { return Ok(false) };
                         match r {
                             Ok(location) => {
                                 let t = h.now();
@@ -849,10 +849,10 @@ mod tests {
         fn channel_push(&mut self, _agent: &str, _item: Value) -> bool {
             false
         }
-        fn opencode_info(&mut self, _id: &str) -> Option<Value> {
+        fn server_info(&mut self, _id: &str) -> Option<Value> {
             None
         }
-        fn opencode_deliver(&mut self, _id: &str, _text: &str) -> Delivered {
+        fn server_deliver(&mut self, _id: &str, _text: &str) -> Delivered {
             Err("none".into())
         }
         fn tmux_deliver(&mut self, _pid: f64, _text: &str) -> Delivered {

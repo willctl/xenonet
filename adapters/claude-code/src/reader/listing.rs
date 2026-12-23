@@ -209,7 +209,10 @@ pub fn sessions(listed: &[Value], desktop: &[Value]) -> Result<Vec<Obj>, TypeErr
                 worktree: or_null(dp("worktreePath")),
                 created_at: or_null(created),
                 updated_at: updated,
-                archived: truthy(dp("isArchived")),
+                // Claude desktop marks its own record; the CLI and the Agent
+                // SDK write archived.json beside the transcript, which the
+                // listing reads.
+                archived: truthy(dp("isArchived")) || truthy(get("archived")?),
                 starred: truthy(dp("isStarred")),
                 model: or_null(dp("model")),
                 effort: or_null(dp("effort")),
@@ -297,6 +300,38 @@ mod tests {
         assert_eq!(c.sessions(&Unchecked).expect("the sessions")[0]["title"], "Health check");
         assert!(c.rename(&Unchecked, &json!({ "rawId": id, "desktopId": "local_9" }), "Again").expect("renamed").desktop.is_some_and(|d| d.is_err()), "no desktop record");
         std::fs::remove_dir_all(&home).expect("cleaned up");
+    }
+
+    // `claude` and the Agent SDK archive a session in a file beside its
+    // transcript, whether or not Claude desktop has a record of it. A prompt
+    // sent since brings it back.
+    #[test]
+    fn a_session_archived_outside_the_desktop_is_archived() {
+        let home = std::env::temp_dir().join(format!("xenonet-claude-archived-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let projects = home.join("projects");
+        let folder = projects.join("-w-atlas");
+        let id = "0190d3e0-0000-7000-8000-00000000dddd";
+        std::fs::create_dir_all(folder.join(id)).expect("a folder");
+        let line = json!({ "type": "user", "uuid": "u1", "parentUuid": null, "sessionId": id, "cwd": "/w/atlas", "version": "2.1.357", "timestamp": "2026-10-03T12:00:00Z", "message": { "role": "user", "content": "Add a route" } });
+        std::fs::write(folder.join(format!("{id}.jsonl")), js::stringify(&line, 0) + "\n").expect("a transcript");
+        let c = Claude::new(&projects.to_string_lossy(), None);
+        let archived = || c.sessions(&Unchecked).expect("the sessions")[0]["archived"].clone();
+        assert_eq!(archived(), json!(false));
+        let mark = |on: bool, at: &str| std::fs::write(folder.join(id).join("archived.json"), js::stringify(&json!({ "archived": on, "at": at }), 0)).expect("a sidecar");
+        mark(true, "2026-10-03T13:00:00.000Z");
+        assert_eq!(archived(), json!(true));
+        mark(false, "2026-10-03T14:00:00.000Z");
+        assert_eq!(archived(), json!(false), "unarchived");
+        mark(true, "2026-10-03T11:00:00.000Z");
+        assert_eq!(archived(), json!(false), "prompted since");
+        std::fs::remove_dir_all(&home).expect("cleaned up");
+        // The desktop's own mark still counts, and a record of its without
+        // one doesn't hide the other.
+        let listed = [json!({ "sessionId": "c1" }), json!({ "sessionId": "c2", "archived": true })];
+        let desktop = [json!({ "sessionId": "local_1", "cliSessionId": "c1", "isArchived": true }), json!({ "sessionId": "local_2", "cliSessionId": "c2", "isArchived": false })];
+        let s = sessions(&listed, &desktop).expect("merged");
+        assert_eq!(s.iter().map(|s| get(s, "archived")).collect::<Vec<_>>(), [Some(&F::V(json!(true))); 2]);
     }
 
     // T3 Code runs Claude Code through the Agent SDK and writes its own

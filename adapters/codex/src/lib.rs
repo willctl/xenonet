@@ -186,6 +186,7 @@ fn plan_used(c: Option<&Value>, now: f64) -> Option<Vec<f64>> {
 }
 
 mod asked;
+mod bundled;
 pub mod checks;
 pub mod connect;
 pub mod map;
@@ -340,6 +341,17 @@ impl Platform for Adapter {
 
     fn program(&self, env: &xenonet_adapter::dirs::Env, platform: &str, home: &str, look: &mut dyn xenonet_adapter::dirs::Look) -> Option<String> {
         Some(map::program(env, platform, home, look))
+    }
+
+    fn cli(
+        &self,
+        env: &xenonet_adapter::dirs::CliEnv,
+        platform: &str,
+        home: &str,
+        look: &mut dyn xenonet_adapter::dirs::Look,
+        can_run: &mut dyn FnMut(&str) -> bool,
+    ) -> Option<String> {
+        bundled::cli(env, platform, home, look, can_run)
     }
 
     fn signin(&self) -> Option<xenonet_adapter::platform::Signin> {

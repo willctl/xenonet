@@ -28,7 +28,7 @@ pub mod tray;
 pub mod workspace;
 
 use crate::borrowed::{attest, Sender};
-use crate::cores::settings::{MAX_BRIEF, NEEDS_INPUT_URL};
+use crate::cores::settings::MAX_BRIEF;
 use crate::cores::{ok, CoreError, Kind};
 use crate::ctx::{pending_reply, Answer, Ctx};
 use crate::http::{decode_uri_component, Reply, Req};
@@ -712,8 +712,11 @@ async fn api_inner(ctx: &Arc<Ctx>, req: &mut Req) -> Answer {
         let body = req.json_body().await?;
         let action = body.get("action").cloned().unwrap_or(Value::Null);
         if action == "needs-input" {
-            ctx.open(NEEDS_INPUT_URL).await?;
-            return Ok(Reply::json(200, json!({ "ok": true, "target": NEEDS_INPUT_URL })));
+            let Some(target) = cores.opener.needs_input_url()? else {
+                return Ok(Reply::error(400, "no app here shows the sessions waiting on you"));
+            };
+            ctx.open(&target).await?;
+            return Ok(Reply::json(200, json!({ "ok": true, "target": target })));
         }
         let node = match body.get("nodeId").and_then(Value::as_str) {
             Some(id) => cores.state.node(id)?,

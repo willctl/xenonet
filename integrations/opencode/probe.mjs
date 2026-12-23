@@ -6,7 +6,7 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 
-// What XenoNet asks a server, in crates/xenonet-engine/src/delivery/opencode.rs:
+// What XenoNet asks a server, in adapters/opencode/src/server.rs:
 // the status that says yes, and the fields it reads or sends.
 const ROUTES = {
   "GET /global/health": [200, ["healthy"]],

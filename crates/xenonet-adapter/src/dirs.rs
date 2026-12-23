@@ -1,6 +1,6 @@
 //! Where the desktop apps XenoNet reads keep their folders and binaries
-//! (core/dirs.js): Claude desktop's folder, the Claude Code it keeps, the
-//! codex the ChatGPT app ships, and the program to run for each app's CLI.
+//! (core/dirs.js): Claude desktop's folder, the Claude Code it keeps, and
+//! the program to run for each app's CLI.
 //! The adapters and the core share these lookups. No side effects: whoever
 //! asks says the platform, the home folder and the environment, and how to
 //! look at disk.
@@ -60,44 +60,6 @@ pub fn find_claude_desktop_dir(env: &Env, platform: &str, home: &str, look: &mut
         }
     }
     candidates.into_iter().find(|d| look.exists(d))
-}
-
-/// The codex binaries that ship inside the ChatGPT desktop app, newest
-/// first, so the protocol matches whatever is writing ~/.codex.
-///
-/// ```text
-///   Windows: %LOCALAPPDATA%\OpenAI\Codex\bin\<hash>\codex.exe
-///   macOS:   ChatGPT.app/Contents/Resources/codex (or Codex.app's), in
-///            /Applications or ~/Applications
-/// ```
-pub fn bundled_codex_binaries(env: &Env, platform: &str, home: &str, look: &mut dyn Look) -> Vec<String> {
-    match platform {
-        "win32" => {
-            let local = env.local_app_data.clone().unwrap_or_else(|| join_all(&[home, "AppData", "Local"]));
-            let bin = join_all(&[&local, "OpenAI", "Codex", "bin"]);
-            let Ok(names) = look.readdir(&bin) else { return Vec::new() };
-            let mut found: Vec<(String, f64)> = Vec::new();
-            for f in names.iter().map(|d| join_all(&[&bin, d, "codex.exe"])) {
-                if look.exists(&f) {
-                    let m = look.mtime(&f);
-                    found.push((f, m));
-                }
-            }
-            found.sort_by(|a, b| b.1.total_cmp(&a.1));
-            found.into_iter().map(|(f, _)| f).collect()
-        }
-        "darwin" => {
-            let mine = join_all(&[home, "Applications"]);
-            let mut out = Vec::new();
-            for apps in ["/Applications", mine.as_str()] {
-                for bundle in ["ChatGPT.app", "Codex.app"] {
-                    out.push(join_all(&[apps, bundle, "Contents", "Resources", "codex"]));
-                }
-            }
-            out.into_iter().filter(|f| look.exists(f)).collect()
-        }
-        _ => Vec::new(),
-    }
 }
 
 /// Two version folders' names in order: part by part between the dots,
@@ -190,23 +152,19 @@ pub struct CliEnv {
 ///           claude.cmd), then where its installer puts it
 ///           (`installed_claude_code`), then the Claude Code that Claude
 ///           desktop keeps (`bundled_claude_code`), then XENONET_CLAUDE_BIN
-///   codex:  XENONET_CODEX_BIN, then the one the ChatGPT desktop app ships
-///           (`bundled_codex_binaries`), then on PATH
 /// ```
+///
+/// Any other app's is where its adapter says (`Platform::cli`).
 ///
 /// `can_run` says whether a file on PATH may be run.
 pub fn find_cli(app: &str, env: &CliEnv, platform: &str, home: &str, look: &mut dyn Look, can_run: &mut dyn FnMut(&str) -> bool) -> Option<String> {
     let windows = platform == "win32";
-    let set = |v: &Option<String>| v.clone().filter(|v| !v.is_empty());
     match app {
         "claude" => xenonet_os::paths::on_path("claude", &env.path, env.pathext.as_deref(), windows, can_run)
             .or_else(|| Some(installed_claude_code(platform, home)).filter(|f| look.exists(f)))
             .or_else(|| find_claude_desktop_dir(&env.dirs, platform, home, look).and_then(|d| bundled_claude_code(&d, platform, look).into_iter().next()))
-            .or_else(|| set(&env.claude_bin)),
-        "codex" => set(&env.codex_bin)
-            .or_else(|| bundled_codex_binaries(&env.dirs, platform, home, look).into_iter().next())
-            .or_else(|| xenonet_os::paths::on_path("codex", &env.path, env.pathext.as_deref(), windows, can_run)),
-        _ => None,
+            .or_else(|| env.claude_bin.clone().filter(|b| !b.is_empty())),
+        other => crate::platforms().get(other)?.cli(env, platform, home, look, can_run),
     }
 }
 
@@ -290,20 +248,10 @@ mod tests {
     fn a_cli_is_found_on_path_then_where_the_desktop_apps_keep_it_then_by_its_variable() {
         let home = "/Users/me";
         let bundled = "/Users/me/Library/Application Support/Claude/claude-code/2.1.308/bb/claude.app/Contents/MacOS/claude";
-        let mut disk = Disk(vec![
-            (bundled, 1.0),
-            ("/Users/me/Library/Application Support/Claude/claude-code/2.1.308/bb/.verified", 1.0),
-            ("/Applications/ChatGPT.app/Contents/Resources/codex", 1.0),
-        ]);
-        let env = |path: &str, claude: Option<&str>, codex: Option<&str>| CliEnv {
-            path: path.into(),
-            pathext: None,
-            claude_bin: claude.map(str::to_string),
-            codex_bin: codex.map(str::to_string),
-            dirs: Env::default(),
-        };
+        let mut disk = Disk(vec![(bundled, 1.0), ("/Users/me/Library/Application Support/Claude/claude-code/2.1.308/bb/.verified", 1.0)]);
+        let env = |path: &str, claude: Option<&str>| CliEnv { path: path.into(), pathext: None, claude_bin: claude.map(str::to_string), codex_bin: None, dirs: Env::default() };
         let on = |files: &'static [&'static str]| move |f: &str| files.contains(&f);
-        let e = env("/usr/local/bin:/opt/bin", Some("/x/claude"), None);
+        let e = env("/usr/local/bin:/opt/bin", Some("/x/claude"));
         assert_eq!(find_cli("claude", &e, "darwin", home, &mut disk, &mut on(&["/opt/bin/claude"])).as_deref(), Some("/opt/bin/claude"), "PATH first");
         let mut installed =
             Disk(vec![("/Users/me/.local/bin/claude", 1.0), (bundled, 1.0), ("/Users/me/Library/Application Support/Claude/claude-code/2.1.308/bb/.verified", 1.0)]);
@@ -311,20 +259,13 @@ mod tests {
         assert_eq!(find_cli("claude", &e, "darwin", home, &mut disk, &mut on(&[])).as_deref(), Some(bundled), "then Claude desktop's");
         let mut empty = Disk(vec![]);
         assert_eq!(find_cli("claude", &e, "darwin", home, &mut empty, &mut on(&[])).as_deref(), Some("/x/claude"), "then XENONET_CLAUDE_BIN");
-        assert_eq!(find_cli("claude", &env("/usr/bin", Some(""), None), "darwin", home, &mut empty, &mut on(&[])), None);
+        assert_eq!(find_cli("claude", &env("/usr/bin", Some("")), "darwin", home, &mut empty, &mut on(&[])), None);
         // Windows tries PATHEXT, so an npm install's claude.cmd is found.
-        let w = CliEnv { pathext: Some(".EXE;.CMD".into()), ..env("/n", None, None) };
+        let w = CliEnv { pathext: Some(".EXE;.CMD".into()), ..env("/n", None) };
         assert_eq!(find_cli("claude", &w, "win32", home, &mut empty, &mut on(&["/n/claude.CMD"])).as_deref(), Some("/n/claude.CMD"));
         // Its installer's claude.exe, which it leaves off PATH.
         let mut native = Disk(vec![("/Users/me/.local/bin/claude.exe", 1.0)]);
         assert_eq!(find_cli("claude", &w, "win32", home, &mut native, &mut on(&[])).as_deref(), Some("/Users/me/.local/bin/claude.exe"));
-        // Codex: its variable, then the ChatGPT app's, then PATH.
-        assert_eq!(find_cli("codex", &env("/usr/bin", None, Some("/c/codex")), "darwin", home, &mut disk, &mut on(&["/usr/bin/codex"])).as_deref(), Some("/c/codex"));
-        assert_eq!(
-            find_cli("codex", &env("/usr/bin", None, None), "darwin", home, &mut disk, &mut on(&["/usr/bin/codex"])).as_deref(),
-            Some("/Applications/ChatGPT.app/Contents/Resources/codex")
-        );
-        assert_eq!(find_cli("codex", &env("/usr/bin", None, None), "linux", home, &mut disk, &mut on(&["/usr/bin/codex"])).as_deref(), Some("/usr/bin/codex"));
-        assert_eq!(find_cli("opencode", &env("/usr/bin", None, None), "linux", home, &mut disk, &mut on(&["/usr/bin/opencode"])), None);
+        assert_eq!(find_cli("opencode", &env("/usr/bin", None), "linux", home, &mut disk, &mut on(&["/usr/bin/opencode"])), None);
     }
 }
