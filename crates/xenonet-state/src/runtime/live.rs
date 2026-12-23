@@ -73,6 +73,9 @@ pub enum Event {
         paths: Vec<PathBuf>,
         reconcile: Option<String>,
     },
+    /// Other owners' watches that were asked for are up now: what changed
+    /// between their asking and this, no watch heard.
+    Watched,
 }
 
 pub type Listener = Arc<dyn Fn(Vec<Event>) + Send + Sync>;
@@ -618,15 +621,16 @@ impl Live {
 
     // Brings the watcher from the owners it `has` to the ones wanted now, as
     // one change to what the system watches (`Watcher::change`), and gives
-    // what it has then. On a Mac that starts an FSEvents stream again, which
+    // what it has then, and whether any was added. On a Mac that starts an FSEvents stream again, which
     // can take seconds: no lock of the tailer's is held meanwhile. Nothing
     // before the watcher is up.
-    fn bring(&self, has: Wanted) -> Wanted {
-        let Some(s) = lock(&self.sessions).clone() else { return has };
+    fn bring(&self, has: Wanted) -> (Wanted, bool) {
+        let Some(s) = lock(&self.sessions).clone() else { return (has, false) };
         let want = lock(&self.wanted).clone();
         let removes: Vec<String> = has.keys().filter(|k| !want.contains_key(*k)).cloned().collect();
         let adds: Vec<(String, Vec<WatchSpec>)> = want.iter().filter(|(k, specs)| has.get(*k) != Some(*specs)).map(|(k, specs)| (k.clone(), specs.clone())).collect();
-        if !removes.is_empty() || !adds.is_empty() {
+        let added = !adds.is_empty();
+        if added || !removes.is_empty() {
             #[cfg(test)]
             let mut changes = lock(&self.changes);
             s.watcher().change(&removes, adds);
@@ -635,7 +639,7 @@ impl Live {
                 *changes += 1;
             }
         }
-        want
+        (want, added)
     }
 
     /// The owners watched now, the apps' included (`app:<id>`).
@@ -716,7 +720,11 @@ impl Live {
             loop {
                 me.rewatch.notified().await;
                 let m = me.clone();
-                has = crate::runtime::util::blocking(move || m.bring(has)).await;
+                let added;
+                (has, added) = crate::runtime::util::blocking(move || m.bring(has)).await;
+                if added {
+                    me.tell(vec![Event::Watched]);
+                }
             }
         });
         let reconcile = tokio::spawn(async move {
@@ -1152,6 +1160,16 @@ mod tests {
         std::fs::create_dir_all(&home).unwrap();
         let spec = |k: &str| (k.to_string(), vec![WatchSpec::tree("t", &home, &["*.txt"])]);
         let live = Live::new(&[], None, false, &home.to_string_lossy(), vendor());
+        let up = Arc::new(Mutex::new(0));
+        let said = up.clone();
+        live.listen(Arc::new(move |events| *lock(&said) += events.iter().filter(|e| matches!(e, Event::Watched)).count()));
+        let told = |want: usize| {
+            let since = std::time::Instant::now();
+            while *lock(&up) < want {
+                assert!(since.elapsed() < Duration::from_secs(30), "told the watches are up");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
         let watched = |want: &[&str]| {
             let up = std::time::Instant::now();
             while live.watched() != want {
@@ -1166,6 +1184,7 @@ mod tests {
         live.start(Vec::new()).await;
         watched(&["a", "b", "c"]);
         assert_eq!(*lock(&live.changes), 1);
+        told(1);
         // While one change is being made, others are asked for without
         // waiting for it, and go in after it as one.
         let slow = lock(&live.changes);
@@ -1173,8 +1192,10 @@ mod tests {
         live.watch_many(&[], vec![spec("a"), spec("e")]);
         live.watch_many(&["b".into(), "e".into()], vec![spec("f")]);
         assert_eq!(live.watched(), ["a", "b", "c"], "not yet");
+        assert_eq!(*lock(&up), 1, "nor said to be");
         drop(slow);
         watched(&["a", "c", "f"]);
+        told(2);
         assert!(*lock(&live.changes) <= 3, "the first of them, and the rest");
         live.stop();
         std::fs::remove_dir_all(&home).unwrap();
