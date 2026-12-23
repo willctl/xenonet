@@ -791,7 +791,9 @@ fn two_folders_world(tag: &str, named: &[&str], id: &str) -> (std::path::PathBuf
     let _ = std::fs::remove_dir_all(&home);
     let p = home.join("Projects").join("atlas");
     std::fs::create_dir_all(&p).expect("a project");
-    let home_s = std::fs::canonicalize(&home).expect("the home").to_string_lossy().into_owned();
+    // As the folders she names are saved: without the \\?\ canonicalize puts
+    // in front on Windows.
+    let home_s = xenonet_os::fs::realpath_native(&home.to_string_lossy()).expect("the home");
     let cwd = std::path::Path::new(&home_s).join("Projects").join("atlas").to_string_lossy().into_owned();
     let line = json!({ "type": "user", "uuid": "u1", "parentUuid": null, "sessionId": id, "cwd": cwd, "version": "2.0.1", "timestamp": xenonet_text::time::iso(now_ms() - 60e3), "message": { "role": "user", "content": "Add a health check route" } });
     for folder in named {
@@ -858,8 +860,7 @@ async fn a_folder_is_read_once_its_named_and_no_more_once_its_taken_away() {
     let id = format!("claude:{raw}");
     let (home, home_s, cfg) = two_folders_world("named", &[".claude", ".claude-work", ".claude-play"], raw);
     cfg.name_roots(&std::collections::BTreeMap::new());
-    // As it's saved: without the \\?\ that canonicalize puts in front on Windows.
-    let plain = std::path::PathBuf::from(home_s.strip_prefix(r"\\?\").unwrap_or(&home_s));
+    let plain = std::path::PathBuf::from(home_s);
     let at = |f: &str| plain.join(f).to_string_lossy().into_owned();
     let (work, play) = (at(".claude-work"), at(".claude-play"));
     // The session is in her work folder alone, signed in there.
@@ -870,7 +871,7 @@ async fn a_folder_is_read_once_its_named_and_no_more_once_its_taken_away() {
     for f in [".claude", ".claude-play"] {
         std::fs::remove_file(file_in(f)).expect("not here");
     }
-    let file = std::path::PathBuf::from(xenonet_os::fs::realpath_native(&file_in(".claude-work").to_string_lossy()).expect("the transcript"));
+    let file = file_in(".claude-work");
     std::fs::write(
         plain.join(".claude-work").join(".claude.json"),
         json!({ "oauthAccount": { "accountUuid": "u-work", "organizationUuid": "o-work", "emailAddress": "nova-work@example.com" } }).to_string(),
@@ -953,8 +954,7 @@ async fn a_folder_is_read_once_its_named_and_no_more_once_its_taken_away() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_named_folder_thats_gone_from_the_disk_can_be_taken_away() {
     let (home, home_s, cfg) = two_folders_world("deleted", &[".claude-work", ".claude-play"], "0190d3e0-0000-7000-8000-00000000abab");
-    let plain = home_s.strip_prefix(r"\\?\").unwrap_or(&home_s);
-    let at = |f: &str| std::path::Path::new(plain).join(f).to_string_lossy().into_owned();
+    let at = |f: &str| std::path::Path::new(&home_s).join(f).to_string_lossy().into_owned();
     let (work, play) = (at(".claude-work"), at(".claude-play"));
     let store = crate::runtime::saved::in_memory();
     store.set_app_roots(&std::collections::BTreeMap::from([("claude".to_string(), vec![work.clone(), play.clone()])])).expect("saved");
