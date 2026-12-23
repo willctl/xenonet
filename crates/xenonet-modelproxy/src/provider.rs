@@ -55,6 +55,7 @@ impl Provider {
         let v = json::read(body).map_err(|e| match e {
             json::Unreadable::NotJson => Refusal::NotJson,
             json::Unreadable::RepeatedKey => Refusal::RepeatedKey,
+            json::Unreadable::TooMany => Refusal::TooLarge,
         })?;
         match self {
             Provider::Anthropic => anthropic::check(&v),

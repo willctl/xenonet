@@ -30,6 +30,7 @@ pub enum Refusal {
     Credential,
     /// A body that isn't plain, uncompressed JSON by its headers.
     Encoding,
+    /// Too many bytes, or too many values in them.
     TooLarge,
     NotJson,
     RepeatedKey,
