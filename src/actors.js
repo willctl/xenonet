@@ -380,7 +380,8 @@ export function createActorLayer({ scene, camera, renderer, nodeOf, homeOf = () 
     bounds = boundsOf(nodes().filter((nd) => drawn(nd.id)), (nd) => homeOf(nd) ?? nd) ?? bounds;
   }
 
-  function place(current) {
+  // `held`: only what isn't placed yet, the rest staying where they are.
+  function place(current, held = false) {
     const by = new Map();
     for (const b of current) {
       const node = nodeOf(b.node);
@@ -392,11 +393,11 @@ export function createActorLayer({ scene, camera, renderer, nodeOf, homeOf = () 
     for (const [id, [x, y, z]] of spots) {
       const rec = records.get(id);
       if (!rec) continue;
-      rec.goal.set(x, y, z);
+      if (!held || !rec.placed) rec.goal.set(x, y, z);
       if (!rec.placed) (rec.placed = true), (rec.x = x), (rec.y = y), (rec.z = z);
       // Its gate, between it and what it reads.
-      if (gateOf(rec.snapshot) == null) continue;
-      const g = gateSpot([x, y, z], by.get(id) ?? [], bounds.center, { gap: rec.size * 3.6 });
+      if (gateOf(rec.snapshot) == null || (held && rec.gatePlaced)) continue;
+      const g = gateSpot(rec.goal.toArray(), by.get(id) ?? [], bounds.center, { gap: rec.size * 3.6 });
       rec.gateGoal.set(...g.at);
       rec.gateDir.set(...g.dir);
       if (!rec.gatePlaced) (rec.gatePlaced = true), rec.gatePos.copy(rec.gateGoal), rec.gateFace.copy(rec.gateDir);
@@ -409,11 +410,14 @@ export function createActorLayer({ scene, camera, renderer, nodeOf, homeOf = () 
   const tmpColor = new THREE.Color();
   let current = [];
   let currentAt = 0;
+  // Whether the frame before was held still.
+  let wasStill = false;
 
   // `f`: { t, dt, adt, still, lighting: { focusLevel, selectedId, branch,
   // dimmed, labelFade } }.
   function step(f) {
     if (!enabled || !records.size) {
+      wasStill = false;
       if (beamGeo.instanceCount) beamGeo.instanceCount = 0;
       stats.stepMs = 0;
       return;
@@ -424,6 +428,11 @@ export function createActorLayer({ scene, camera, renderer, nodeOf, homeOf = () 
     view = renderer.getDrawingBufferSize(buffer).y / (2 * Math.tan((camera.fov * Math.PI) / 360));
     pulses.material.uniforms.view.value = view;
 
+    // Held still, each stays where it belonged as that began, worked out
+    // then rather than up to half a second before.
+    const held = still && wasStill;
+    if (still !== wasStill) boundsAt = currentAt = placeAt = -Infinity;
+    wasStill = still;
     if (t0 - boundsAt > 1000) (boundsAt = t0), measure();
     // Which beams to draw, a few times a second: they change with the
     // list, the clock and what's drawn, not every frame.
@@ -438,7 +447,7 @@ export function createActorLayer({ scene, camera, renderer, nodeOf, homeOf = () 
       }
       for (const beam of beams.values()) if (beam.wanted !== currentAt && !(beam.hold > t0)) beam.strength = 0;
     }
-    if (t0 - placeAt > 500) (placeAt = t0), place(current);
+    if (t0 - placeAt > 500) (placeAt = t0), place(current, held);
 
     const look = THEME.actors;
     const period = look.breathe?.period ?? 4.5, depth = look.breathe?.depth ?? 0.12;
@@ -455,7 +464,7 @@ export function createActorLayer({ scene, camera, renderer, nodeOf, homeOf = () 
 
     for (const rec of records.values()) {
       const s = rec.snapshot, pres = presenceOf(s);
-      // Glides to where it belongs; held still, it's there.
+      // Glides to where it belongs; held still, it's there at once.
       if (still) (rec.x = rec.goal.x), (rec.y = rec.goal.y), (rec.z = rec.goal.z);
       else (rec.x = ease(rec.x, rec.goal.x, 0.9, dt)), (rec.y = ease(rec.y, rec.goal.y, 0.9, dt)), (rec.z = ease(rec.z, rec.goal.z, 0.9, dt));
       // Bobs gently, each on its own beat.
