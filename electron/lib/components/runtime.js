@@ -1,9 +1,10 @@
 import fs from "node:fs";
 import net from "node:net";
+import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { appDir } from "../dirs.js";
-import { pathStyle } from "../paths.js";
+import { pathStyle, tilde } from "../paths.js";
 import { rpc } from "./rpc.js";
 import { SERVICE_API, negotiate } from "./protocol.js";
 
@@ -73,7 +74,9 @@ export async function ensureService({ root, exec, args = null, env = process.env
   }
   const dir = runtimeDir(env);
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const out = fs.openSync(path.join(dir, `service-${env.XENONET_PORT || 47840}.log`), "a", 0o600);
+  const log = path.join(dir, `service-${env.XENONET_PORT || 47840}.log`);
+  const itsLog = `Its log is ${tilde(log, os.homedir())}.`;
+  const out = fs.openSync(log, "a", 0o600);
   const childEnv = { ...env, XENONET_STANDALONE: "1" };
   delete childEnv.ELECTRON_RUN_AS_NODE;
   delete childEnv.XENONET_EXEC;
@@ -82,12 +85,12 @@ export async function ensureService({ root, exec, args = null, env = process.env
   child.unref();
   let failure;
   child.on("error", (err) => { failure = err; });
-  child.on("exit", (code) => { failure = new Error(`XenoNet Service exited (${code}). See its service log.`); });
+  child.on("exit", (code) => { failure = new Error(`XenoNet Service exited (${code}). ${itsLog}`); });
   for (const until = Date.now() + timeout; Date.now() < until;) {
     try { const c = await connectService({ env }); c.close(); return "started"; } catch {}
     if (failure) throw failure;
     await new Promise((r) => setTimeout(r, 200));
   }
   if (own) child.kill();
-  throw new Error("XenoNet Service did not start. See its service log.");
+  throw new Error(`XenoNet Service did not start. ${itsLog}`);
 }

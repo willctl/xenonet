@@ -311,6 +311,18 @@ impl cores::Integrations for Fake {
     }
 }
 
+#[async_trait]
+impl cores::Doctor for Fake {
+    async fn check(&self, _fresh: bool, _by_hand: bool) -> R<Value> {
+        self.note("doctor", json!("all"));
+        Ok(json!({ "results": [] }))
+    }
+    async fn check_only(&self, only: Vec<String>, by_hand: bool) -> R<Value> {
+        self.note("doctor", json!([only, by_hand]));
+        Ok(json!({ "results": [] }))
+    }
+}
+
 /// A service whose cores are this fake where it stands in, pending elsewhere.
 fn service() -> (Arc<Ctx>, Arc<Fake>) {
     let f = Arc::new(Fake::new());
@@ -325,6 +337,7 @@ fn service() -> (Arc<Ctx>, Arc<Fake>) {
     c.router = f.clone();
     c.store = f.clone();
     c.integrations = f.clone();
+    c.doctor = f.clone();
     (Ctx::for_tests(c), f)
 }
 
@@ -393,6 +406,15 @@ async fn the_console_and_the_commands_reads() {
     assert_eq!(f.was("whoHas")[0], json!([null, "/repo/src/a.js"]));
     assert_eq!(go(&ctx, "GET", "/api/engine/whoami", &[], None).await.status, 404, "agents' calls are posts");
     assert_eq!(go(&ctx, "POST", "/api/engine/nope", &[AGENT], None).await.status, 404);
+}
+
+#[tokio::test]
+async fn the_doctor_runs_only_the_checks_asked_for() {
+    let (ctx, f) = service();
+    assert_eq!(go(&ctx, "POST", "/api/doctor", &[], None).await.status, 200, "the page posts no body");
+    assert_eq!(go(&ctx, "POST", "/api/doctor", &[], Some(json!({}))).await.status, 200);
+    assert_eq!(go(&ctx, "POST", "/api/doctor", &[], Some(json!({ "only": ["service", "system.git"] }))).await.status, 200);
+    assert_eq!(f.was("doctor"), [json!("all"), json!("all"), json!([["service", "system.git"], true])]);
 }
 
 #[tokio::test]

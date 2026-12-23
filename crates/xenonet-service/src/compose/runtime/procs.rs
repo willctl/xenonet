@@ -195,6 +195,33 @@ pub fn peer_of(sys: &System, p: Peer) -> Value {
     pid
 }
 
+/// The doctor's self-test of the lookups: whether a connection this
+/// process makes to itself comes back as this process, with the processes
+/// above it and the program it runs.
+pub fn self_test() -> Value {
+    let sys = System::new();
+    if !sys.procs.supported {
+        return json!({ "supported": false });
+    }
+    let (peer, chain, exe) = connected_to_itself(&sys).unwrap_or_default();
+    json!({ "supported": true, "peer": peer, "chain": chain, "exe": exe })
+}
+
+// What the lookups say of such a connection, or None when it can't be made.
+fn connected_to_itself(sys: &System) -> Option<(bool, bool, bool)> {
+    let server = std::net::TcpListener::bind("127.0.0.1:0").ok()?;
+    let client = std::net::TcpStream::connect(server.local_addr().ok()?).ok()?;
+    let (socket, _) = server.accept().ok()?;
+    let (local, remote) = (socket.local_addr().ok()?.port(), socket.peer_addr().ok()?.port());
+    let pid = peer_of(sys, 0, local, remote).as_f64();
+    let first = pid.and_then(|pid| sys.procs.chain(&mut sys.io(), Some(pid), true, true).ok()).and_then(|c| c.into_iter().next());
+    // Open until the lookups are done, which read who holds it.
+    drop(client);
+    let exe = first.as_ref().map(|l| l.exe.clone().flatten().map_or(Value::Null, Value::String));
+    let me = f64::from(std::process::id());
+    Some(xenonet_engine::procs::self_test(me, pid, first.as_ref().map(|l| (l.row.pid, exe.as_ref()))))
+}
+
 #[cfg(test)]
 mod peers {
     use super::*;
@@ -241,5 +268,10 @@ mod tests {
         assert!(sys.procs.alive(&mut sys.io(), first.pid, first.start).unwrap());
         assert!(sys.procs.cwd(&mut sys.io(), me).is_some());
         assert!(sys.procs.supported);
+    }
+
+    #[test]
+    fn the_doctors_self_test_sees_this_process() {
+        assert_eq!(self_test(), json!({ "supported": true, "peer": true, "chain": true, "exe": true }));
     }
 }
