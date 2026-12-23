@@ -720,7 +720,7 @@ fn apply(w: &Runtime, host: &str, e: &xenonet_net::feed::FeedEntry, authority: &
     let done = match e.kind {
         EntryKind::Message => agent_in(w, &e.author, &e.body).and_then(|()| message_in(w, host, &e.body, authority, e.at as f64)),
         EntryKind::Receipt => receipt_in(w, host, &e.body),
-        EntryKind::Handoff => handoff_in(w, host, &e.body),
+        EntryKind::Handoff => handoff_in(w, host, &e.author, &e.body),
         // The feed applies a compact entry itself: what it leaves out is
         // closed there (`Applied::ended`).
         EntryKind::Compact => Ok(()),
@@ -2009,6 +2009,13 @@ fn row_reach(w: &Runtime, row: &Row) -> Vec<Reaching> {
     out
 }
 
+/// Whether `agent` is an `agt_` of the machine whose key id is `author`: an
+/// agt_ is its machine's alone, kept as the author's the first time it's
+/// named.
+fn authors_own(w: &Runtime, agent: &str, author: &str) -> bool {
+    AgentId::parse(agent).is_ok_and(|a| w.store.with(|st| st.db().remote_agent(&a, author, None, now_ms() as i64)).unwrap_or(false))
+}
+
 /// A claim entry of `from`'s feed (its author's key id `author`): decided
 /// as that member's claim in its project, of one of its own agents, and
 /// kept as its; or a release of what it kept.
@@ -2032,9 +2039,7 @@ fn claim_in(w: &Runtime, from: &str, author: &str, b: &Value) -> Result<()> {
         xenonet_authz::Act::Claim { project: p },
     );
     crate::compose::runtime::ground::judge(&g, &request, None).map_err(fail)?;
-    // An agt_ is its machine's alone: the feed's author's.
-    let ours = AgentId::parse(&agent).is_ok_and(|a| w.store.with(|st| st.db().remote_agent(&a, author, None, now_ms() as i64)).unwrap_or(false));
-    if !ours {
+    if !authors_own(w, &agent, author) {
         return Err(fail(format!("{agent} isn't {from}'s agent")));
     }
     let shown = agent.clone();
@@ -2649,7 +2654,10 @@ fn accept(w: &Runtime, me: &str, id: &str, envelope: &Value) -> Result<Value> {
     }
 }
 
-fn handoff_in(w: &Runtime, from: &str, b: &Value) -> Result<()> {
+/// A handoff entry of `from`'s feed (its author's key id `author`): an
+/// offer by one of its own agents or an accept by one, or what became of
+/// an offer it made.
+fn handoff_in(w: &Runtime, from: &str, author: &str, b: &Value) -> Result<()> {
     let meant_here = s(b, "for").is_none_or(|h| net(w).me().is_some_and(|me| me.host == h));
     // One meant for another machine is only passed by, so reaches nothing
     // here; a frame that is none of these says nothing, and is placed
@@ -2683,7 +2691,9 @@ fn handoff_in(w: &Runtime, from: &str, b: &Value) -> Result<()> {
     match op.as_str() {
         "offer" => {
             let maker = s(b, "from").unwrap_or_default();
-            if !own_id(&maker) || maker.chars().count() > 200 {
+            // An agt_ is its machine's alone: no machine hands off as this
+            // one's session, or a third's, whose word its notes would be.
+            if !authors_own(w, &maker, author) {
                 return Err(fail("a handoff whose maker isn't one of its host's agents"));
             }
             if store(w, |st| st.open_handoffs_from(from, now))? >= MAX_HANDOFFS {
@@ -2729,10 +2739,9 @@ fn handoff_in(w: &Runtime, from: &str, b: &Value) -> Result<()> {
                 return Ok(());
             }
             let by = here(&s(b, "by").unwrap_or_default());
-            // An agt_ is its machine's alone. One that just started accepts
-            // before its machine's presence lists it, so the accept names it.
-            let theirs = machine_of(w, from).zip(AgentId::parse(&by).ok()).is_some_and(|(m, a)| w.store.with(|st| st.db().remote_agent(&a, &m, None, now as i64)).unwrap_or(false));
-            if !theirs {
+            // One that just started accepts before its machine's presence
+            // lists it, so the accept names it.
+            if !authors_own(w, &by, author) {
                 return Err(fail("an accept from a session that isn't on the host that sent it"));
             }
             if r.text("to_agent").is_some_and(|a| a != by) {
@@ -2760,7 +2769,9 @@ fn handoff_in(w: &Runtime, from: &str, b: &Value) -> Result<()> {
             if r.text("host") != Some(from) {
                 return Ok(());
             }
-            let by = s(b, "by").map(|x| here(&x));
+            // Any machine's session may have taken it, by its agt_: anything
+            // else names no one, and would be shown in XenoNet's own words.
+            let by = s(b, "by").filter(|x| own_id(x)).map(|x| here(&x));
             store(w, |s| s.settle_handoff(&id, &op, by.as_deref(), now))?;
             // Every session that asked hears once, when it's decided, also
             // when the week ran out here first.

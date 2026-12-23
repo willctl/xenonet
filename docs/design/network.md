@@ -921,6 +921,8 @@ project, or a project on one machine. A handoff to a project goes to the
 sessions in its checkouts, on that machine if it names one, and waits for
 the next session to start in one. When no session was told now, the answer
 says why (`notTold`).
+A machine offers and accepts only for its own agents: one naming another
+machine's is refused, since what comes of it is told in that agent's name.
 The making machine decides who takes it, so it's taken once, and every
 session that asked for it is told: the one that has it, with what the work
 is, and the others who took it. One no one takes lapses after a week.
