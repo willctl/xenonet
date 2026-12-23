@@ -1022,8 +1022,9 @@ impl MapState {
             })
             .collect();
         let mut have = lock(&self.repo_watches);
-        // One change to what the system watches, not one per repo: each
-        // costs an FSEvents restart on macOS (`Live::watch_many`).
+        // The watcher follows by itself (`Live::watch_many`): on a Mac a
+        // change to what it watches can take seconds, which a refresh
+        // doesn't wait for.
         let removes: Vec<String> = have.keys().filter(|k| !want.contains_key(*k)).map(|k| format!("{REPO_WATCH}{k}")).collect();
         let adds: Vec<(String, Vec<WatchSpec>)> = want.iter().filter(|(k, w)| have.get(*k) != Some(*w)).map(|(k, w)| (format!("{REPO_WATCH}{k}"), w.0.clone())).collect();
         if !removes.is_empty() || !adds.is_empty() {
@@ -1228,14 +1229,14 @@ impl MapState {
         // A change in the wiki's folder makes the map again, once its
         // writes settle; one in what an observed reader reads, a moment
         // later.
+        let mut others: Vec<(String, Vec<WatchSpec>)> = Vec::new();
         if let Some(dir) = self.cfg.wiki_dir.clone() {
-            self.live.watch(WIKI_WATCH, vec![WatchSpec::tree("wiki", dir, &[])]);
+            others.push((WIKI_WATCH.into(), vec![WatchSpec::tree("wiki", dir, &[])]));
         }
-        for o in &self.observed {
-            self.live.watch(&format!("{OBSERVED_WATCH}{}", o.source), o.watch());
-        }
+        others.extend(self.observed.iter().map(|o| (format!("{OBSERVED_WATCH}{}", o.source), o.watch())));
         // A run in a cell moving from running to finished makes the map again.
-        self.live.watch(&format!("{OBSERVED_WATCH}cell-runs"), vec![WatchSpec::tree("cell-runs", crate::runtime::cell_runs::dir(&self.cfg.state_dir), &["*/record.json"])]);
+        others.push((format!("{OBSERVED_WATCH}cell-runs"), vec![WatchSpec::tree("cell-runs", crate::runtime::cell_runs::dir(&self.cfg.state_dir), &["*/record.json"])]));
+        self.live.watch_many(&[], others);
         // Build the search index in the background, then keep it current.
         let search = self.search.clone();
         tasks.push(tokio::spawn(async move {
