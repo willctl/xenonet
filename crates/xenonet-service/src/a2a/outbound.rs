@@ -487,14 +487,18 @@ impl Outbound {
         json!({ "outbound": list })
     }
 
-    /// Calls `tell` each time what `status` says changes, other than when:
-    /// a working task's words, which it leaves out, come every second.
+    /// Calls `tell` each time what `status` says changes, other than when
+    /// and so in what order: a working task's words, which it leaves out,
+    /// come every second.
     /// Ends with this, or once `tell` answers false.
     pub fn watch(self: &Arc<Self>, tell: impl Fn() -> bool + Send + 'static) {
         let stands = |o: &Outbound| {
             let mut v = o.status();
-            for d in v["outbound"].as_array_mut().into_iter().flatten().filter_map(|a| a["delegations"].as_array_mut()).flatten() {
-                d["at"] = Value::Null;
+            for list in v["outbound"].as_array_mut().into_iter().flatten().filter_map(|a| a["delegations"].as_array_mut()) {
+                for d in list.iter_mut() {
+                    d["at"] = Value::Null;
+                }
+                list.sort_by(|a, b| a["id"].as_str().cmp(&b["id"].as_str()));
             }
             v
         };
@@ -861,6 +865,35 @@ mod tests {
         m.locked().accept_all();
         keep.remove("XenoNet/A2A agent/scout/1").await.unwrap();
         assert_eq!(keep.get("XenoNet/A2A agent/scout/1").await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn tasks_that_work_side_by_side_are_no_change_for_the_window() {
+        let ticks = std::sync::atomic::AtomicU32::new(0);
+        let o = Outbound::new(OutboundParts {
+            db: None,
+            keep: Arc::new(Credentials(Arc::new(xenonet_actors::secrets::Secrets::memory()))),
+            present: Arc::new(|_, _, _| Ok(())),
+            now: Arc::new(move || 1000.0 + f64::from(ticks.fetch_add(1, std::sync::atomic::Ordering::Relaxed))),
+            block: BLOCK,
+            roots: None,
+        })
+        .unwrap();
+        // Its made-up agent, with one task working; and another beside it.
+        o.simulate("a2a-agent", "claude:fix").unwrap();
+        let first = o.store.locked().delegation("dlg_simulated_working").unwrap().unwrap();
+        o.store.locked().insert_delegation(&DelegationRow { id: "dlg_other".into(), ..first }).unwrap();
+        let (told, mut heard) = mpsc::unbounded_channel();
+        o.watch(move || told.send(()).is_ok());
+        for _ in 0..3 {
+            for id in ["dlg_simulated_working", "dlg_other"] {
+                o.stands(id, None, None, "working", Some("a few more words"));
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        }
+        assert!(heard.try_recv().is_err(), "each is the latest in turn, and nothing else changed");
+        o.stands("dlg_other", None, None, "done", Some("all of it"));
+        tokio::time::timeout(Duration::from_secs(5), heard.recv()).await.unwrap().unwrap();
     }
 
     #[tokio::test]
