@@ -138,7 +138,8 @@ pub fn config(argv: &[String], env: &Env, home: &str, platform: &str, finds: &mu
     };
     let gh_config_dir = match world_home {
         Some(h) => path.join(&[&h, ".config", "gh"]),
-        None => match var(env, "GH_CONFIG_DIR") {
+        // gh takes an empty one as unset, as it does the others.
+        None => match set(env, "GH_CONFIG_DIR") {
             Some(d) => d.to_string(),
             None => match (set(env, "XDG_CONFIG_HOME"), set(env, "APPDATA")) {
                 (Some(x), _) => path.join(&[x, "gh"]),
@@ -260,6 +261,16 @@ mod tests {
         assert_eq!(json_of(&c, "stateDir"), "/xdg/xenonet");
         assert_eq!(json_of(&c, "ghConfigDir"), "/home/me/.config/gh");
         assert!(matches!(c.get("readers"), Some(Field::Set(r)) if r == &["opencode", "cursor"]));
+    }
+
+    // As gh itself looks (integrations/gh/contract/cli.json).
+    #[test]
+    fn gh_is_read_where_gh_keeps_it() {
+        let dir = |pairs: &[(&str, &str)], platform: &str| json_of(&config(&[], &env(pairs), "/home/me", platform, &mut Fake { asked: vec![] }), "ghConfigDir").clone();
+        assert_eq!(dir(&[("GH_CONFIG_DIR", "/gh"), ("XDG_CONFIG_HOME", "/xdg")], "linux"), "/gh");
+        assert_eq!(dir(&[("GH_CONFIG_DIR", ""), ("XDG_CONFIG_HOME", "/xdg")], "linux"), nodepath::NATIVE.join(&["/xdg", "gh"]));
+        assert_eq!(dir(&[("GH_CONFIG_DIR", ""), ("XDG_CONFIG_HOME", "")], "darwin"), nodepath::NATIVE.join(&["/home/me", ".config", "gh"]));
+        assert_eq!(dir(&[("GH_CONFIG_DIR", ""), ("APPDATA", "C:\\a")], "win32"), nodepath::NATIVE.join(&["C:\\a", "GitHub CLI"]));
     }
 
     #[test]

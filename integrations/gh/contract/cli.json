@@ -1,0 +1,29 @@
+{
+  "config": {
+    "GH_CONFIG_DIR": "$GH_CONFIG_DIR",
+    "XDG_CONFIG_HOME": "$XDG_CONFIG_HOME/gh",
+    "GH_CONFIG_DIR=''": "~/.config/gh"
+  },
+  "flags": {
+    "release create": [
+      "--draft",
+      "--notes-file",
+      "--title",
+      "--verify-tag"
+    ],
+    "release download": [
+      "--output",
+      "--pattern",
+      "--repo"
+    ],
+    "release upload": [
+      "--clobber"
+    ],
+    "release view": [
+      "--json"
+    ],
+    "release view --json": [
+      "isDraft"
+    ]
+  }
+}

@@ -44,17 +44,17 @@ impl Platform for Adapter {
         Some(Box::new(reader::Row))
     }
 
-    /// Each session's event log: `<id>/events.jsonl`, or `<id>.jsonl`
-    /// before 1.0.11.
+    /// Each session's event log, `<id>/events.jsonl` (`<id>.jsonl` before
+    /// 1.0.11), and the file that has its name.
     fn watch(&self, env: &ListerEnv<'_>) -> Vec<WatchSpec> {
-        vec![WatchSpec::tree("sessions", reader::Row.at(&env.paths()), &["*/events.jsonl", "*.jsonl"])]
+        vec![WatchSpec::tree("sessions", reader::Row.at(&env.paths()), &["*/events.jsonl", "*/workspace.yaml", "*.jsonl"])]
     }
 
     fn changed(&self, paths: &[PathBuf], cursor: &mut Cursor) -> Vec<SessionEvent> {
         let mut out = Vec::new();
         for p in paths {
             let Some(rel) = cursor.spec_of(p).and_then(|s| s.relative(p)) else { continue };
-            let id = rel.strip_suffix("/events.jsonl").or_else(|| rel.strip_suffix(".jsonl")).map(str::to_string);
+            let id = ["/events.jsonl", "/workspace.yaml", ".jsonl"].iter().find_map(|end| rel.strip_suffix(end)).map(str::to_string);
             watch::changed(p, id, &mut out);
         }
         out
