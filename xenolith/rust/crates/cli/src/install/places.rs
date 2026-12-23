@@ -34,6 +34,8 @@ pub struct Places {
     pub personal_market: PathBuf,
     pub codex_config: PathBuf,
     pub codex_agents: PathBuf,
+    /// Codex's own hooks file, where its hooks go (files::codex_hooks_set).
+    pub codex_hooks: PathBuf,
     pub claude_md: PathBuf,
     pub claude_settings: PathBuf,
     /// What earlier versions installed and this one replaces (removed when found).
@@ -80,6 +82,7 @@ impl Places {
             personal_market: home.join(".agents").join("plugins").join("marketplace.json"),
             codex_config: codex_home.join("config.toml"),
             codex_agents: codex_home.join("AGENTS.md"),
+            codex_hooks: codex_home.join("hooks.json"),
             claude_md: claude_dir.join("CLAUDE.md"),
             claude_settings: claude_dir.join("settings.json"),
             legacy_ui_profile: app.cache_dir.join("ui-profile"),
