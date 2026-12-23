@@ -1463,12 +1463,14 @@ impl Tail for Telemetry {
         self.sessions[i].model.clone()
     }
     fn set_model(&mut self, i: usize, model: Value) {
-        // A model whose sessions start with a larger window than the app's
-        // usual one, by the model table, has it from its first reply. It
-        // only grows here: a line that says the window sets it.
+        // The window a session of the model starts with, by the model table.
+        // One it was given beyond that ([1m], or a call that passed it) is
+        // kept, since only a model's own window goes when the model does.
+        let s = &mut self.sessions[i];
         if let Some(w) = pricing::default_window(&string_of(Some(&model))) {
-            if to_number(Some(&self.sessions[i].context_window)) < w {
-                self.sessions[i].context_window = number(w);
+            let now = to_number(Some(&s.context_window));
+            if now < w || pricing::default_window(&string_of(Some(&s.model))) == Some(now) {
+                s.context_window = number(w);
             }
         }
         self.sessions[i].model = model;
@@ -1939,6 +1941,30 @@ mod tests {
         assert_eq!(t.history_since(0.0).len(), 6);
         // A line JS would throw on: its text is a number.
         assert!(read(&mut t, "claude", json!({ "type": "assistant", "message": { "content": [{ "type": "text", "text": 5 }] } })).is_err());
+    }
+
+    #[test]
+    fn a_window_is_the_models_own() {
+        let mut t = telemetry(Vec::new());
+        let mut n = 0;
+        let mut window = |model: &str, input: u64| {
+            n += 1;
+            claude(
+                &mut t,
+                json!({ "type": "assistant", "timestamp": at(NOW), "message": { "id": format!("m{n}"), "model": model, "usage": { "input_tokens": input }, "content": [] } }),
+            );
+            let i = t.find("claude:a").unwrap();
+            t.at_mut(i).snapshot(NOW)["context"]["window"].as_f64().unwrap()
+        };
+        assert_eq!(window("claude-haiku-4-5", 10), 200e3);
+        assert_eq!(window("claude-opus-5-6", 10), 1e6);
+        // /model back to one with a smaller window.
+        assert_eq!(window("claude-haiku-4-5", 10), 200e3);
+        // Opus 4.6 asked for more, which its id in the transcript doesn't say.
+        assert_eq!(window("claude-opus-4-6", 10), 200e3);
+        assert_eq!(window("claude-opus-4-6", 250_000), 1e6);
+        assert_eq!(window("claude-opus-4-6", 10), 1e6);
+        assert_eq!(window("a-model-nobody-knows", 10), 1e6);
     }
 
     // A line of a subagent's transcript, `file`.
