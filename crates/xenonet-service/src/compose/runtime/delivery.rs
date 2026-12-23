@@ -588,9 +588,12 @@ impl oc::Host for OpenCodeHost<'_> {
         let r = self.fetch("GET", url, None, ms).ok().filter(xenonet_os::net::Fetched::ok)?;
         xenonet_text::json::parse(&r.text()).ok()
     }
+    fn locked(&mut self, url: &str, ms: f64) -> bool {
+        self.fetch("GET", url, None, ms).is_ok_and(|r| r.status == 401)
+    }
     fn post(&mut self, url: &str, body: &str) -> Result<Posted, String> {
         let r = self.fetch("POST", url, Some(body.to_string()), 3000.0)?;
-        Ok(Posted { ok: r.ok(), status: f64::from(r.status) })
+        Ok(Posted { status: f64::from(r.status) })
     }
 }
 

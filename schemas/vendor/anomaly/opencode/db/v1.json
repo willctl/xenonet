@@ -3,7 +3,7 @@
   "$id": "https://xenonet.dev/schemas/vendor/anomaly/opencode/db/v1.json",
   "$comment": "Kept by hand: this file is the definition. docs/design/schemas.md says how vendor schemas change.",
   "title": "OpenCode's database",
-  "description": "The rows XenoNet reads from OpenCode's opencode.db ($XDG_DATA_HOME/opencode, ~/.local/share/opencode by default, or OPENCODE_DB), opened read only: its sessions and which files their edit tools changed. OpenCode 2 writes session_v2 and session_part, 1.x session and part; a database upgraded from 1.x can hold both. The version is the newest session's own (session.version).",
+  "description": "The rows XenoNet reads from OpenCode's opencode.db ($XDG_DATA_HOME/opencode, ~/.local/share/opencode by default, or OPENCODE_DB), opened read only: its sessions and which files their edit tools changed. 1.x writes session and part (checked with 1.19.6). session_v2 and session_part are read as OpenCode 2's, which was not checked against OpenCode 2 itself; a database that holds both is read from both. A build from another channel than latest, beta or prod names its file opencode-<channel>.db, which isn't read. The version is the newest session's own (session.version).",
   "type": "object",
   "properties": {
     "session": {
