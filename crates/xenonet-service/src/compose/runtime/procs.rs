@@ -212,8 +212,8 @@ fn connected_to_itself(sys: &System) -> Option<(bool, bool, bool)> {
     let server = std::net::TcpListener::bind("127.0.0.1:0").ok()?;
     let client = std::net::TcpStream::connect(server.local_addr().ok()?).ok()?;
     let (socket, _) = server.accept().ok()?;
-    let (local, remote) = (socket.local_addr().ok()?.port(), socket.peer_addr().ok()?.port());
-    let pid = peer_of(sys, 0, local, remote).as_f64();
+    let ends = Peer { conn: 0, local: socket.local_addr().ok()?, remote: socket.peer_addr().ok()? };
+    let pid = peer_of(sys, ends).as_f64();
     let first = pid.and_then(|pid| sys.procs.chain(&mut sys.io(), Some(pid), true, true).ok()).and_then(|c| c.into_iter().next());
     // Open until the lookups are done, which read who holds it.
     drop(client);
