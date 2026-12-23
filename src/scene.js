@@ -13,6 +13,7 @@ import { sonarGap } from "./shared/themes.js";
 import { buildNode, disposeNode, setDim, sizeFor, applyLive, animateLive, setAttention } from "./nodes.js";
 import { createActorLayer, isActorId } from "./actors.js";
 import { pointerTakes } from "./actors-model.js";
+import { syncPairs } from "./sync-arcs.js";
 import { freeTangents, frameFree } from "./framing.js";
 import { hostVisual, STALE_LIGHT, sameHost } from "./hosts.js";
 import { createHostLayer } from "./hosts-draw.js";
@@ -1597,12 +1598,8 @@ export function createScene(el, { onSelect, onHover, onPreview, onSonar, onPin, 
         if (a && b) upsertArc(`collab:${e.a}|${e.b}`, a, b, { role: "collab", width: 2, opacity: 0.85, bow: 0.35, flow: 1.2 });
       }
       // Sessions working at the same time in the same project.
-      const working = snap.sessions.filter((s) => s.status !== "idle" && nodeIndex.has(s.id));
-      for (let i = 0; i < working.length; i++)
-        for (let j = i + 1; j < working.length; j++) {
-          const a = working[i].id, b = working[j].id;
-          if (homeOf(a) && homeOf(a) === homeOf(b)) upsertArc(`sync:${a}|${b}`, nodeIndex.get(a), nodeIndex.get(b), { role: "sync", width: 1.3, opacity: 0.5, bow: 0.5, flow: 0.5 });
-        }
+      const working = snap.sessions.filter((s) => s.status !== "idle" && nodeIndex.has(s.id)).map((s) => s.id);
+      for (const [a, b] of syncPairs(working, homeOf)) upsertArc(`sync:${a}|${b}`, nodeIndex.get(a), nodeIndex.get(b), { role: "sync", width: 1.3, opacity: 0.5, bow: 0.5, flow: 0.5 });
       // Sessions that reached a shared system (MCP server) in the last 10 minutes.
       const now = Date.now();
       for (const s of snap.sessions) {
