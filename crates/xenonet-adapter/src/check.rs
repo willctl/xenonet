@@ -261,6 +261,26 @@ pub fn connected(c: &dyn CheckCtx, app: &str, name: &str) -> Verdict {
         let fix = if plugin { "Install XenoNet, or put its xenonet command on your PATH." } else { "Run xenonet connect again." };
         return Verdict::fail(format!("connected, but {}", broken.iter().map(display).collect::<Vec<_>>().join("; ")), Some(fix));
     }
+    // The folders she named for the app, each with its own settings.
+    let undone = |e: &Value| -> Vec<String> {
+        let open = list(e.get("changes")).into_iter().filter(|x| x.get("state").and_then(Value::as_str) != Some("present") && needs(&x).is_none());
+        let open = open.map(|x| format!("{} {}", s(x.get("id")), s(x.get("state"))));
+        open.chain(list(e.get("broken")).iter().map(display)).collect()
+    };
+    let roots = list(connect.and_then(|cn| cn.get("roots")));
+    let apart: Vec<String> = roots
+        .iter()
+        .filter(|r| r.get("app").and_then(Value::as_str) == Some(app))
+        .filter_map(|r| Some((s(r.get("root")), undone(r.get("entry")?))))
+        .filter(|(_, left)| !left.is_empty())
+        .map(|(root, left)| format!("{} ({})", c.tilde(&root), left.join(", ")))
+        .collect();
+    if !apart.is_empty() {
+        return Verdict::warn(
+            format!("connected, but not in every folder you named: {}", apart.join("; ")),
+            Some("Run xenonet connect, which connects the folders you named too."),
+        );
+    }
     if let Some(command) = changes.iter().find_map(|x| needs(&x)) {
         return Verdict::warn(
             format!("its hooks are connected, but not XenoNet's MCP server, so its sessions don't have XenoNet's tools: the server goes in through the {command} command, which isn't on your PATH"),
@@ -418,6 +438,12 @@ mod tests {
         let missing = json!({ "installed": false, "changes": [{ "id": "hooks", "state": "missing" }] });
         let v = on(connect("codex", missing), "codex", "Codex");
         assert_eq!((v.status, v.detail.as_str()), (Status::Skip, "Codex isn't installed"));
+        let mut work = connect("claude", json!({}));
+        work["connect"]["roots"] = json!([{ "app": "claude", "root": "/Users/ada/.claude-work", "entry": { "changes": [{ "id": "mcp", "state": "missing" }, { "id": "hooks", "state": "present" }], "broken": [] } }]);
+        let v = on(work.clone(), "claude", "Claude Code");
+        assert_eq!((v.status, v.detail.as_str()), (Status::Warn, "connected, but not in every folder you named: ~/.claude-work (mcp missing)"));
+        work["connect"]["roots"][0]["entry"]["changes"][0]["state"] = json!("present");
+        assert_eq!(on(work, "claude", "Claude Code").status, Status::Ok);
         let leftover = json!({ "installed": false, "changes": [{ "id": "mcp", "state": "missing", "needs": "codex" }, { "id": "hooks", "state": "present" }] });
         let v = on(connect("codex", leftover.clone()), "codex", "Codex");
         assert_eq!((v.status, v.detail.as_str()), (Status::Skip, "Codex isn't installed"));

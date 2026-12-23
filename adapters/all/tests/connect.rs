@@ -7,15 +7,11 @@ use xenonet_adapter::connect::{Connect, FakeMachine, Instance, Options};
 fn options(port: f64) -> Options {
     Options {
         port,
-        demo: false,
         bin: "/x/xenonet".into(),
         home: "/h".into(),
-        claude_config_dir: None,
-        codex_home: None,
-        grok_home: None,
-        console_mcp: false,
         platform: "darwin".into(),
         instances: vec![Instance { id: "installed".into(), name: "XenoNet".into(), port: 47840.0 }, Instance { id: "dev".into(), name: "XenoNet Dev".into(), port: 47842.0 }],
+        ..Options::default()
     }
 }
 
@@ -62,4 +58,47 @@ fn one_apps_broken_settings_dont_stop_the_others() {
     assert!(!m.files["/h/.codex/hooks.json"].contains("hook codex"));
     assert!(!m.files.contains_key("/h/.grok/hooks/xenonet.json"));
     assert!(m.asked.iter().any(|a| a == "/bin/claude mcp remove xenonet --scope user"), "{:?}", m.asked);
+}
+
+#[test]
+fn a_named_folder_connects_through_the_apps_command_with_its_folder_set() {
+    xenonet_platforms::install();
+    let roots = vec![("claude".to_string(), "/h/.claude-work".to_string()), ("codex".to_string(), "/h/.codex-work".to_string())];
+    let c = Connect::new(Options { roots, ..options(47840.0) });
+    let mut m = FakeMachine { clis: vec!["claude".into(), "codex".into()], ..FakeMachine::default() };
+    let before = c.preview(&mut m);
+    let root = &before["roots"][0];
+    assert_eq!((&root["app"], &root["root"], &root["entry"]["name"]), (&json!("claude"), &json!("/h/.claude-work"), &json!("Claude Code in ~/.claude-work")));
+    assert_eq!((&root["entry"]["changes"][0]["state"], &root["entry"]["changes"][1]["state"]), (&json!("missing"), &json!("missing")));
+    assert!(m.asked.contains(&"CODEX_HOME=/h/.codex-work /bin/codex mcp get xenonet --json".to_string()), "{:?}", m.asked);
+
+    m.asked.clear();
+    c.apply(&mut m, &["claude".to_string(), "codex".to_string()]).unwrap();
+    // The app's own folder is asked with nothing set.
+    for ask in ["/bin/claude mcp add-json", "CLAUDE_CONFIG_DIR=/h/.claude-work /bin/claude mcp add-json", "/bin/codex mcp add", "CODEX_HOME=/h/.codex-work /bin/codex mcp add"] {
+        assert_eq!(m.asked.iter().filter(|a| a.starts_with(ask)).count(), 1, "{ask}: {:?}", m.asked);
+    }
+    for file in ["/h/.claude/settings.json", "/h/.claude-work/settings.json", "/h/.codex/hooks.json", "/h/.codex-work/hooks.json"] {
+        assert!(m.files[file].contains("SessionStart"), "{file}");
+    }
+    // Its server is read from the folder's own .claude.json.
+    let server = json!({ "mcpServers": { "xenonet": { "type": "stdio", "command": "/x/xenonet", "args": ["mcp"], "env": { "XENONET_PORT": "47840" } } } });
+    m.files.insert("/h/.claude-work/.claude.json".into(), server.to_string());
+    let after = c.preview(&mut m);
+    assert_eq!((&after["roots"][0]["entry"]["changes"][0]["state"], &after["apps"][0]["changes"][0]["state"]), (&json!("present"), &json!("missing")));
+
+    // One folder alone, taken away: its hooks and its server, and nothing
+    // of the app's own folder.
+    m.asked.clear();
+    let one = Connect::in_root(&options(47840.0), "claude", "/h/.claude-work").unwrap();
+    one.remove(&mut m).unwrap();
+    assert!(!m.files["/h/.claude-work/settings.json"].contains("SessionStart"));
+    assert!(m.files["/h/.claude/settings.json"].contains("SessionStart"));
+    let removed: Vec<&String> = m.asked.iter().filter(|a| a.contains("mcp remove")).collect();
+    assert_eq!(removed, ["CLAUDE_CONFIG_DIR=/h/.claude-work /bin/claude mcp remove xenonet --scope user"]);
+    // And disconnecting takes the rest out, in every folder.
+    c.remove(&mut m).unwrap();
+    assert!(!m.files["/h/.codex-work/hooks.json"].contains("SessionStart"));
+    assert!(m.asked.contains(&"CODEX_HOME=/h/.codex-work /bin/codex mcp remove xenonet".to_string()));
+    assert!(Connect::in_root(&options(47840.0), "hermes", "/x").is_none(), "connect doesn't go through it");
 }

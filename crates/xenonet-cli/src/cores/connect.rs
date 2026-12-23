@@ -3,7 +3,7 @@
 //! and taken out again (xenonet-adapter's connect, through the adapters
 //! in place), with the files and the CLIs it reads done here.
 
-use super::native::{on_path_existing, run};
+use super::native::{on_path_existing, run_in};
 use crate::out::Fail;
 use crate::sys;
 use serde_json::Value;
@@ -47,8 +47,8 @@ impl Machine for Here {
         on_path_existing(name)
     }
     /// A CLI's output, or what it wrote to stderr as the problem.
-    fn run(&mut self, bin: &str, args: &[String]) -> Result<String, Problem> {
-        let r = run(bin, args, 20000.0, None);
+    fn run(&mut self, bin: &str, args: &[String], env: &[(String, String)]) -> Result<String, Problem> {
+        let r = run_in(bin, args, 20000.0, None, None, env);
         match r.error {
             None => Ok(r.stdout),
             Some(message) => {
@@ -75,6 +75,7 @@ fn core(opts: &Value) -> Connect {
         console_mcp: sys::var("XENONET_LAUNCHER_BIN").or_else(|| sys::var("XENONET_LAUNCHER_EXEC")).is_some(),
         platform: sys::platform().into(),
         instances: xenonet_api::instances::INSTANCES.iter().map(|i| Instance { id: i.id.into(), name: i.name.into(), port: f64::from(i.port) }).collect(),
+        ..Options::default()
     })
 }
 

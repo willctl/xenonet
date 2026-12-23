@@ -30,9 +30,17 @@ fn look(ch: &Value) -> (&'static str, &'static str, String) {
     }
 }
 
-/// The changes a preview shows, for the apps named.
-pub fn render(preview: &Value, apps: &[&str]) {
-    for a in list(preview, "apps").iter().filter(|x| str(x, "app").is_some_and(|app| apps.contains(&app))) {
+/// What a preview shows of the apps named: each app's own folder, then
+/// the folders you named for it, whose names say which.
+pub fn parts<'a>(preview: &'a Value, apps: &[&str]) -> Vec<&'a Value> {
+    let named = |x: &&Value| str(x, "app").is_some_and(|app| apps.contains(&app));
+    let roots = list(preview, "roots").iter().filter_map(|r| r.get("entry"));
+    list(preview, "apps").iter().filter(named).flat_map(|a| std::iter::once(a).chain(roots.clone().filter(move |r| str(r, "app") == str(a, "app")))).collect()
+}
+
+/// The changes to show, a part at a time.
+pub fn render(parts: &[&Value]) {
+    for a in parts {
         print(c::bold(t(a, "name")));
         for ch in list(a, "changes") {
             let (mark, color, say) = look(ch);
@@ -73,12 +81,16 @@ fn undone(ch: &Value) -> bool {
     str(ch, "state") != Some("present") && str(ch, "needs").is_none()
 }
 
-/// The apps of a preview that something's to be done for.
-pub fn todo<'a>(preview: &'a Value, apps: &[&str]) -> Vec<&'a Value> {
-    list(preview, "apps")
-        .iter()
-        .filter(|a| str(a, "app").is_some_and(|app| apps.contains(&app)) && (list(a, "changes").iter().any(undone) || !list(a, "broken").is_empty()))
-        .collect()
+/// The parts of a preview that something's to be done for.
+fn todo<'a>(preview: &'a Value, apps: &[&str]) -> Vec<&'a Value> {
+    parts(preview, apps).into_iter().filter(|a| list(a, "changes").iter().any(undone) || !list(a, "broken").is_empty()).collect()
+}
+
+/// The apps parts are of, each once: an app's folders connect with it.
+pub fn apps_of(parts: &[&Value]) -> Vec<String> {
+    let mut out: Vec<String> = parts.iter().map(|a| t(a, "app")).collect();
+    out.dedup();
+    out
 }
 
 fn names(apps: &[&Value]) -> String {
@@ -88,11 +100,7 @@ fn names(apps: &[&Value]) -> String {
 /// What's left undone after connecting: `"<app>: <what>"` for each change
 /// that isn't in place.
 fn left(after: &Value, apps: &[&str]) -> Vec<String> {
-    list(after, "apps")
-        .iter()
-        .filter(|a| str(a, "app").is_some_and(|app| apps.contains(&app)))
-        .flat_map(|a| list(a, "changes").iter().filter(|ch| undone(ch)).map(move |ch| format!("{}: {}", t(a, "name"), t(ch, "what"))))
-        .collect()
+    parts(after, apps).into_iter().flat_map(|a| list(a, "changes").iter().filter(|ch| undone(ch)).map(move |ch| format!("{}: {}", t(a, "name"), t(ch, "what")))).collect()
 }
 
 /// Said when no app was named and none is here.
@@ -132,7 +140,7 @@ fn here(words: &[String], flags: &Flags) -> Done {
     }
     let todo = todo(&preview, apps);
     let who = format!("the XenoNet on port {}", xenonet_text::json::number_string(port));
-    render(&preview, apps);
+    render(&parts(&preview, apps));
     if todo.is_empty() {
         print(c::green(format!("Already connected to {who}.")));
         return Ok(0);
@@ -141,8 +149,7 @@ fn here(words: &[String], flags: &Flags) -> Done {
         print(c::dim("Nothing changed."));
         return Ok(0);
     }
-    let chosen: Vec<String> = todo.iter().map(|a| t(a, "app")).collect();
-    let after = cores::connect_apply(&opts, &chosen)?;
+    let after = cores::connect_apply(&opts, &apps_of(&todo))?;
     let left = left(&after, apps);
     if !left.is_empty() {
         return Err(Fail::new(format!("some changes didn't take: {}. xenonet doctor says more.", left.join("; ")), 1));
@@ -236,19 +243,17 @@ pub fn run(words: &[String], flags: &Flags) -> Done {
         return Ok(none_here());
     }
     let todo = todo(&preview, &apps);
+    render(&parts(&preview, &apps));
     if todo.is_empty() {
-        render(&preview, &apps);
         print(c::green(format!("Already connected to {name}.")));
         return Ok(0);
     }
-    render(&preview, &apps);
     let who = names(&todo);
     if !confirm(&format!("Connect {who} to {name}?"), flags)? {
         print(c::dim("Nothing changed."));
         return Ok(0);
     }
-    let chosen: Vec<String> = todo.iter().map(|a| t(a, "app")).collect();
-    let after = s.post("/api/engine/connect", &json!({ "apps": chosen }), &[])?;
+    let after = s.post("/api/engine/connect", &json!({ "apps": apps_of(&todo) }), &[])?;
     let left = left(&after, &apps);
     if !left.is_empty() {
         return Err(Fail::new(format!("some changes didn't take: {}. xenonet doctor says more.", left.join("; ")), 1));
@@ -258,4 +263,28 @@ pub fn run(words: &[String], flags: &Flags) -> Done {
         print(c::dim("  Codex asks you to trust new hooks once: run /hooks in Codex and trust XenoNet's."));
     }
     Ok(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_folder_you_named_is_one_more_thing_to_connect() {
+        let entry = |app: &str, name: &str, mcp: &str| json!({ "app": app, "name": name, "changes": [{ "id": "mcp", "what": "The server", "state": mcp }, { "id": "hooks", "what": "Hooks", "state": "present" }], "broken": [] });
+        let preview = |mcp: &str| {
+            json!({
+                "apps": [entry("claude", "Claude Code", "present"), entry("codex", "Codex", "missing")],
+                "roots": [{ "app": "claude", "root": "/h/.claude-work", "entry": entry("claude", "Claude Code in ~/.claude-work", mcp) }],
+            })
+        };
+        let missing = preview("missing");
+        assert_eq!(parts(&missing, &["claude", "codex"]).iter().map(|a| t(a, "name")).collect::<Vec<_>>(), ["Claude Code", "Claude Code in ~/.claude-work", "Codex"]);
+        // The app itself is connected; the folder isn't, so the app is sent.
+        let todo_there = todo(&missing, &["claude"]);
+        assert_eq!((names(&todo_there), apps_of(&todo_there)), ("Claude Code in ~/.claude-work".to_string(), vec!["claude".to_string()]));
+        assert_eq!(left(&missing, &["claude"]), ["Claude Code in ~/.claude-work: The server"]);
+        assert!(todo(&preview("present"), &["claude"]).is_empty());
+        assert_eq!(apps_of(&parts(&missing, &["claude", "codex"])), ["claude", "codex"]);
+    }
 }

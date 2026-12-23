@@ -51,9 +51,9 @@ impl Format for CodexHooks {
         "codex"
     }
 
-    fn server(&self, _k: &Shared, c: &mut dyn Machine, cli: Option<&str>, name: &str) -> Result<Option<Value>> {
+    fn server(&self, k: &Shared, c: &mut dyn Machine, cli: Option<&str>, name: &str) -> Result<Option<Value>> {
         let Some(cli) = cli else { return Ok(None) };
-        let r = c.run(cli, &["mcp".into(), "get".into(), name.into(), "--json".into()]).unwrap_or_default();
+        let r = k.run(c, cli, &["mcp".into(), "get".into(), name.into(), "--json".into()]).unwrap_or_default();
         if r.is_empty() {
             return Ok(None);
         }
@@ -103,17 +103,17 @@ impl Format for CodexHooks {
                 }
                 t
             };
-            let _ = c.run(&bin, &["mcp".into(), "remove".into(), xenonet.clone()]);
+            let _ = k.run(c, &bin, &["mcp".into(), "remove".into(), xenonet.clone()]);
             let mut args = vec!["mcp".to_string(), "add".into(), xenonet.clone()];
             args.extend(env.clone());
             args.extend(tail(None));
-            c.run(&bin, &args)?;
+            k.run(c, &bin, &args)?;
             if k.options().console_mcp {
-                let _ = c.run(&bin, &["mcp".into(), "remove".into(), console.clone()]);
+                let _ = k.run(c, &bin, &["mcp".into(), "remove".into(), console.clone()]);
                 let mut args = vec!["mcp".to_string(), "add".into(), console.clone()];
                 args.extend(env);
                 args.extend(tail(Some("console")));
-                c.run(&bin, &args)?;
+                k.run(c, &bin, &args)?;
             }
         }
         Ok(())
@@ -123,9 +123,9 @@ impl Format for CodexHooks {
         k.take_hooks_out(c, &self.hooks_file, &|h| self.is_xenonet(h))
     }
 
-    fn remove_server(&self, _k: &Shared, c: &mut dyn Machine, cli: Option<&str>, name: &str) {
+    fn remove_server(&self, k: &Shared, c: &mut dyn Machine, cli: Option<&str>, name: &str) {
         if let Some(cli) = cli {
-            let _ = c.run(cli, &["mcp".into(), "remove".into(), name.into()]);
+            let _ = k.run(c, cli, &["mcp".into(), "remove".into(), name.into()]);
         }
     }
 
@@ -143,15 +143,11 @@ mod tests {
     fn options() -> Options {
         Options {
             port: 47840.0,
-            demo: false,
             bin: "/x/xenonet".into(),
             home: "/h".into(),
-            claude_config_dir: None,
-            codex_home: None,
-            grok_home: None,
-            console_mcp: false,
             platform: "darwin".into(),
             instances: vec![Instance { id: "installed".into(), name: "XenoNet".into(), port: 47840.0 }],
+            ..Options::default()
         }
     }
 

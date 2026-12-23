@@ -186,15 +186,11 @@ mod tests {
     fn options() -> Options {
         Options {
             port: 47840.0,
-            demo: false,
             bin: "/x/xenonet".into(),
             home: "/h".into(),
-            claude_config_dir: None,
-            codex_home: None,
-            grok_home: None,
-            console_mcp: false,
             platform: "darwin".into(),
             instances: vec![Instance { id: "installed".into(), name: "XenoNet".into(), port: 47840.0 }],
+            ..Options::default()
         }
     }
 

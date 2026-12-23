@@ -5,7 +5,7 @@
 //! entries out by itself, so uninstalling XenoNet leaves no hook behind
 //! that runs files about to be deleted.
 
-use super::connect::{connected, local_options, render};
+use super::connect::{connected, local_options, parts, render};
 use super::words;
 use crate::args::Flags;
 use crate::cores;
@@ -52,11 +52,12 @@ pub fn run(args: &[String], flags: &Flags) -> Done {
     // What XenoNet's plugin for Claude Code carries is the plugin's, not
     // connect's, so it stays.
     let ours = |ch: &&Value| str(ch, "state") != Some("missing") && str(ch, "via") != Some("plugin");
-    let plugin = list(&preview, "apps").iter().any(|a| list(a, "changes").iter().any(|ch| str(ch, "via") == Some("plugin")));
+    let all = parts(&preview, &connected());
+    let plugin = all.iter().any(|a| list(a, "changes").iter().any(|ch| str(ch, "via") == Some("plugin")));
     // An app whose settings can't be read may have XenoNet in them: it's
     // shown with why, and its server comes out all the same.
     let unread = |a: &Value| list(a, "changes").is_empty() && !list(a, "broken").is_empty();
-    let there: Vec<&Value> = list(&preview, "apps").iter().filter(|a| unread(a) || list(a, "changes").iter().any(|ch| ours(&ch))).collect();
+    let there: Vec<&Value> = all.into_iter().filter(|a| unread(a) || list(a, "changes").iter().any(|ch| ours(&ch))).collect();
     if there.is_empty() {
         let settings: Vec<String> = words::names("connect").iter().map(|n| format!("{n}'s")).collect();
         print(c::dim(format!("XenoNet isn't in {} settings; nothing to take out.", words::listed(&settings, "or"))));
@@ -86,7 +87,7 @@ pub fn run(args: &[String], flags: &Flags) -> Done {
             Value::Object(a)
         })
         .collect();
-    render(&json!({ "apps": shown }), &connected());
+    render(&shown.iter().collect::<Vec<_>>());
     let names = words::listed(&there.iter().map(|a| t(a, "name")).collect::<Vec<_>>(), "and");
     if !confirm(&format!("Take XenoNet out of {names}?"), flags)? {
         print(c::dim("Nothing changed."));
