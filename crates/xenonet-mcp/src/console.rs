@@ -34,7 +34,7 @@ const INSTRUCTIONS: &str = "XenoNet maps the Claude Code, Codex and Grok Build s
 
 The loop: `launch` (the demo instance, with made-up data, unless you need the user's real sessions: instance \"dev\"), then act with `find`, `select`, `navigate`, `command` and `input`, then `screenshot` to look. Every action waits until the view has settled (the layout cooled, the camera and any gathering at rest) and returns the new state, so don't sleep between calls. `simulate` puts sessions into rare states (a question waiting, an edit collision, a stuck loop) and has actors act. `actors` lists the actors beside the map, and `feed` reads the activity feed. After a change, check `logs` for page errors.
 
-XenoNet Dev hot-reloads: saving under src/ reloads the page, under server/ restarts the server, under electron/ relaunches the app; the tools wait for it to come back. The window shows without taking focus, and the user may be watching it. Screenshots of the dev instance show the user's real session titles.";
+XenoNet Dev hot-reloads: saving under src/ reloads the page and under electron/ relaunches the app. After a change under crates/ or adapters/, `npm run rust:bin` rebuilds the service, which XenoNet Dev restarts. The tools wait for it to come back. The window shows without taking focus, and the user may be watching it. Screenshots of the dev instance show the user's real session titles.";
 
 /// core/control.js's client for an instance: one of its methods, `kind`,
 /// with its arguments, as the command's driver takes them: ping, launch
