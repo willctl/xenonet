@@ -266,6 +266,18 @@ fn install_steps(arch: &str) -> Vec<Step> {
 /// Where the Codex release is unpacked, then removed.
 const CODEX_DOWNLOAD_DIR: &str = "/var/tmp/xn-codex-dl";
 
+/// A lock let go when this is dropped, and not only when its file is closed:
+/// a program this process is starting at that moment has a copy of the file
+/// until it runs, which would keep the lock a little longer, and a run that
+/// begins just then would be told that a prepare is at work.
+struct LetGo(File);
+
+impl Drop for LetGo {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
 impl CellRunner {
     fn ready_dir(&self) -> PathBuf {
         self.home.join("xn-ready")
@@ -366,6 +378,7 @@ impl CellRunner {
             }
             tokio::time::sleep(Duration::from_millis(250)).await;
         }
+        let lock = LetGo(lock);
         // Nothing says the old cell is ready from here on.
         let _ = std::fs::remove_file(self.record_file(wall));
         // What was found out about the old cell says nothing of the new one.
