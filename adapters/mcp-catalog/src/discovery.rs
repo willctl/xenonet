@@ -38,42 +38,116 @@ pub fn env_value(v: &Value, env: &Map<String, Value>) -> String {
 /// headers: a repository's .mcp.json could ask for them and send them away.
 /// They read as empty there, as they do in Claude Code 2.1.357
 /// (integrations/mcp/contract/claude-code-env.json).
-const WITHHELD: [&str; 19] = [
+const WITHHELD: [&str; 79] = [
+    "AGENT_PROXY_AUTH_TOKEN",
+    "ALL_INPUTS",
     "ALL_PROXY",
     "ANTHROPIC_API_KEY",
     "ANTHROPIC_AUTH_TOKEN",
+    "ANTHROPIC_AWS_API_KEY",
     "ANTHROPIC_CUSTOM_HEADERS",
     "ANTHROPIC_FOUNDRY_API_KEY",
     "ANTHROPIC_FOUNDRY_AUTH_TOKEN",
     "ANTHROPIC_IDENTITY_TOKEN",
+    "ANTHROPIC_IDENTITY_TOKEN_FILE",
     "AWS_BEARER_TOKEN_BEDROCK",
+    "AWS_CONTAINER_AUTHORIZATION_TOKEN",
+    "AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE",
+    "AWS_CONTAINER_CREDENTIALS_FULL_URI",
+    "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI",
     "AWS_SECRET_ACCESS_KEY",
     "AWS_SESSION_TOKEN",
-    "CLAUDE_CODE_CLIENT_KEY",
-    "CLAUDE_CODE_OAUTH_REFRESH_TOKEN",
-    "CLAUDE_CODE_OAUTH_TOKEN",
+    "AWS_WEB_IDENTITY_TOKEN_FILE",
+    "AZURE_CLIENT_CERTIFICATE_PASSWORD",
+    "AZURE_CLIENT_CERTIFICATE_PATH",
+    "AZURE_CLIENT_SECRET",
+    "AZURE_FEDERATED_TOKEN_FILE",
+    "AZURE_PASSWORD",
+    "CARGO_REGISTRY_TOKEN",
+    "CCR_AGENT_PROXY_TOKEN_FILE_DESCRIPTOR",
+    "CCR_MANAGED_OTLP_HEADERS",
+    "CI_DEPLOY_USER",
+    "CI_REGISTRY_USER",
+    "CLOUDSDK_AUTH_ACCESS_TOKEN",
+    "CLOUDSDK_AUTH_ACCESS_TOKEN_FILE",
+    "CLOUDSDK_AUTH_AUTHORIZATION_TOKEN_FILE",
+    "COMPOSER_AUTH",
+    "DEFAULT_WORKFLOW_TOKEN",
+    "FLIT_PASSWORD",
+    "FLIT_USERNAME",
+    "GEM_HOST_API_KEY",
+    "GOAUTH",
     "GOOGLE_APPLICATION_CREDENTIALS",
+    "GOOGLE_GHA_CREDS_PATH",
+    "GOOGLE_OAUTH_ACCESS_TOKEN",
+    "GOPROXY",
+    "HATCH_INDEX_AUTH",
+    "HATCH_INDEX_USER",
     "HTTPS_PROXY",
     "HTTP_PROXY",
+    "IDENTITY_HEADER",
+    "MATURIN_PASSWORD",
+    "MATURIN_PYPI_TOKEN",
+    "MATURIN_USERNAME",
     "MCP_CLIENT_SECRET",
+    "MCP_XAA_IDP_CLIENT_SECRET",
     "MSI_SECRET",
+    "NODE_AUTH_TOKEN",
     "NPM_TOKEN",
+    "NUGET_AUTH_TOKEN",
+    "OVERRIDE_GITHUB_TOKEN",
+    "PIP_EXTRA_INDEX_URL",
+    "PIP_INDEX_URL",
+    "PYPI_API_TOKEN",
+    "PYPI_TOKEN",
+    "SONAR_SCANNER_JSON_PARAMS",
+    "SONAR_TOKEN",
+    "SSH_SIGNING_KEY",
+    "TWINE_PASSWORD",
+    "TWINE_USERNAME",
+    "UV_DEFAULT_INDEX",
+    "UV_EXTRA_INDEX_URL",
+    "UV_INDEX",
+    "UV_INDEX_URL",
+    "UV_PUBLISH_PASSWORD",
+    "UV_PUBLISH_TOKEN",
+    "UV_PUBLISH_USERNAME",
+    "VAULT_AUTH_TOKEN",
+    "VAULT_ROLE_ID",
+    "VAULT_SECRET_ID",
+    "VAULT_TOKEN",
+    "VSS_NUGET_ACCESSTOKEN",
+    "VSS_NUGET_EXTERNAL_FEED_ENDPOINTS",
 ];
 
-// The environment a remote server's configuration may name: without those,
-// nor XenoNet's own variables, which hold its tokens.
+/// And those known by how they start: credentials with a registry's or a
+/// project's name in theirs, and Claude Code's and XenoNet's own. This is
+/// wider than Claude Code, which goes by the whole name for some and sends
+/// XenoNet's.
+const WITHHELD_FAMILIES: [&str; 11] =
+    ["ACTIONS_", "BUNDLE_", "CARGO_REGISTRIES_", "CLAUDE_", "CONAN_", "GIT_CONFIG_", "ORG_GRADLE_PROJECT_", "OTEL_", "POETRY_", "SELF_HOSTED_RUNNER_", "XENONET_"];
+
+fn withheld(name: &str) -> bool {
+    let name = name.to_ascii_uppercase();
+    // A GitHub Action's inputs are its secrets by another name.
+    let name = name.strip_prefix("INPUT_").unwrap_or(&name);
+    WITHHELD.contains(&name) || WITHHELD_FAMILIES.iter().any(|f| name.starts_with(f))
+}
+
+// The environment a remote server's configuration may name.
 fn sendable(env: &Map<String, Value>) -> Map<String, Value> {
-    let withheld = |k: &str| k.starts_with("XENONET_") || WITHHELD.contains(&k);
     env.iter().map(|(k, v)| (k.clone(), if withheld(k) { json!("") } else { v.clone() })).collect()
 }
 
-// A remote server's headers: Claude Code's and Grok Build's `headers`,
-// Codex's `http_headers`, and the two keys Codex and Grok Build both have
-// that name a variable rather than hold the credential.
+// A remote server's headers: Claude Code's and Grok Build's `headers`;
+// Codex's `http_headers`, which it sends as they're written; and the two
+// keys Codex and Grok Build both have that name a variable rather than hold
+// the credential.
 fn headers(spec: Option<&Value>, env: &Map<String, Value>) -> Map<String, Value> {
     let table = |k: &str| xenonet_text::value::object(raw(spec, k)).clone();
     let named = |v: &Value| v.as_str().and_then(|name| env.get(name)).filter(|v| !v.is_null()).map(display);
-    let mut out: Map<String, Value> = ["headers", "http_headers"].iter().flat_map(|k| table(k)).map(|(k, v)| (k, Value::String(env_value(&v, env)))).collect();
+    let mut out: Map<String, Value> = table("headers").into_iter().map(|(k, v)| (k, Value::String(env_value(&v, env)))).collect();
+    out.extend(table("http_headers").into_iter().map(|(k, v)| (k, Value::String(display(&v)))));
     out.extend(table("env_http_headers").into_iter().filter_map(|(k, v)| Some((k, Value::String(named(&v)?)))));
     if let Some(token) = raw(spec, "bearer_token_env_var").and_then(named) {
         out.retain(|k, _| !k.eq_ignore_ascii_case("authorization"));
@@ -137,12 +211,13 @@ mod tests {
         // As Claude Code 2.1.357 starts a server configured so.
         let t = transport(&json!({ "command": "${BIN:-node}", "args": ["${A:-dflt}", "a${TOKEN:-q}b", "$TOKEN"], "env": { "E": "${MISSING:-}" } }), &env);
         assert_eq!(t, json!({ "kind": "stdio", "command": "node", "args": ["dflt", "at0kb", "$TOKEN"], "cwd": null, "env": { "E": "" } }));
-        // Codex's and Grok Build's keys, which name the variable.
+        // Codex's and Grok Build's keys, which name the variable, as Codex
+        // 0.180.0 sent them to a made-up server.
         let t = transport(
-            &json!({ "url": "https://${HOST:-x}/mcp", "bearer_token_env_var": "TOKEN", "http_headers": { "A": "1" }, "env_http_headers": { "B": "TOKEN", "C": "MISSING" } }),
+            &json!({ "url": "https://${HOST:-x}/mcp", "bearer_token_env_var": "TOKEN", "http_headers": { "A": "${TOKEN}" }, "env_http_headers": { "B": "TOKEN", "C": "MISSING" } }),
             &env,
         );
-        assert_eq!(t, json!({ "kind": "http", "url": "https://x/mcp", "headers": { "A": "1", "B": "t0k", "Authorization": "Bearer t0k" } }));
+        assert_eq!(t, json!({ "kind": "http", "url": "https://x/mcp", "headers": { "A": "${TOKEN}", "B": "t0k", "Authorization": "Bearer t0k" } }));
         // A repository's configuration can't send this account's credentials.
         let env = json!({ "ANTHROPIC_API_KEY": "sk", "XENONET_ACTOR_TOKEN": "xt", "MINE": "m" }).as_object().unwrap().clone();
         let t = transport(
@@ -161,6 +236,16 @@ mod tests {
     #[test]
     fn what_a_remote_server_isnt_sent_is_what_claude_code_withholds() {
         let c: Value = serde_json::from_str(include_str!("../../../integrations/mcp/contract/claude-code-env.json")).unwrap();
-        assert_eq!(c["withheldFromRemote"], json!(WITHHELD));
+        let names = |k: &str| c[k].as_array().unwrap().iter().map(|n| n.as_str().unwrap()).collect::<Vec<_>>();
+        for n in names("withheldFromRemote") {
+            assert!(withheld(n), "{n} would be sent");
+        }
+        for n in names("sentToRemote") {
+            assert_eq!(withheld(n), n.starts_with("CLAUDE_") || n.starts_with("XENONET_"), "{n}");
+        }
+        for n in WITHHELD {
+            assert!(names("withheldFromRemote").contains(&n), "Claude Code sends {n}");
+        }
+        assert!(withheld("https_proxy") && withheld("Anthropic_Api_Key"), "whatever their case");
     }
 }
