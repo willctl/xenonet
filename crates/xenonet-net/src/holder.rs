@@ -428,8 +428,8 @@ pub fn records(answer: Answer, network: &str, author: &str, from: Pos, room: usi
         Answer::DontHave(l) => lack(l),
         Answer::Entries(es) => es.iter().take(room).filter_map(&envelope).map(Out::Envelope).collect(),
         Answer::Compacted(c, after) => {
-            let mut out = vec![Out::Control(Control::Compacted { network: network.into(), author: author.into(), body: c.to_json() })];
-            out.extend(after.iter().take(room.saturating_sub(1)).filter_map(&envelope).map(Out::Envelope));
+            let mut out = crate::parts::split(network, author, &c);
+            out.extend(after.iter().take(room.saturating_sub(out.len())).filter_map(&envelope).map(Out::Envelope));
             out
         }
     }

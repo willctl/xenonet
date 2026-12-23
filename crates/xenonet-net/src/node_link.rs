@@ -103,6 +103,8 @@ pub struct Transport2 {
     /// The feeds with a gap and the holders asked, and the requesters this
     /// machine serves as a holder.
     pub fetching: std::sync::Mutex<Fetching>,
+    /// The compacted ranges coming in parts.
+    parts: std::sync::Mutex<crate::parts::Parts>,
     /// A fetch began: the clock that moves fetches on looks again.
     fetch_due: tokio::sync::Notify,
     /// What this machine owes and hands over as a mailbox, and what it
@@ -615,7 +617,7 @@ impl Shared {
         match (self.opts.persist.feed_compacted(&net.id, after), self.machine_id()) {
             (Ok(Some(c)), Some(me)) => {
                 after = c.compact.pos();
-                out.push(Out::Control(Control::Compacted { network: net.id.clone(), author: me, body: c.to_json() }));
+                out.extend(crate::parts::split(&net.id, &me, &c));
             }
             (Err(e), _) => self.log("net.link2", &format!("this machine's compaction couldn't be read to send: {}", e.message)),
             _ => {}
@@ -853,6 +855,7 @@ impl Machine for NodeMachine {
                 });
                 match checked {
                     Ok(c) => n.sink.compacted(crate::sink::CompactedIn { host: by.id.clone(), compacted: c, window: view.is_window(&by.id) }),
+                let Some(body) = n.link2().and_then(|t| t.parts.locked().take(peer, &network, &author, body)) else { return };
                     Err(why) => {
                         n.log("net.link2", &format!("a compacted range from {} was refused: {why}", m.id));
                         n.link2_lacks(&network, &author, peer);
@@ -909,6 +912,7 @@ impl Machine for NodeMachine {
         let left = not_sent(loose, |e| t.links.send(peer, Out::Envelope(e.clone())).is_ok());
         if !left.is_empty() {
             t.keep_waiting(peer, left);
+                t.parts.locked().ended(peer);
         }
     }
 
@@ -1179,6 +1183,7 @@ pub async fn run(c: Weak<Common>, relays: Vec<String>, lan: crate::endpoint::Lan
         n.members_changed();
     }
     // The engine says its presence whole again now there's an endpoint to
+        parts: std::sync::Mutex::default(),
     // carry it: what it said before, while none ran (a machine that just
     // joined its first network), went nowhere, and a connection sends a
     // peer only what was said.

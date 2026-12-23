@@ -79,6 +79,7 @@ pub mod load;
 pub mod mailbox;
 pub mod node;
 pub mod nodes;
+mod parts;
 pub mod persist;
 pub mod presence;
 pub mod roots;

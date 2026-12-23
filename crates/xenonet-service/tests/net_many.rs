@@ -527,6 +527,46 @@ async fn a_send_made_while_an_entry_is_applied_and_one_beside_it_both_go() {
     assert_eq!(got, [1, 2]);
 }
 
+/// `joiner` joins `founder`'s network `name`, which is there already.
+async fn join(founder: &Host, joiner: &Host, name: &str, host: &str) {
+    let (s, t) = founder.call("POST", "/api/net/invite", json!({ "host": host, "network": name })).await;
+    assert_eq!(s, 200, "{t}");
+    let at = t["at"].as_array().unwrap().iter().filter_map(Value::as_str).find(|a| a.starts_with("127.0.0.1:")).expect("the door on loopback").to_string();
+    let (s, v) = joiner.call("POST", "/api/net/join", json!({ "invite": t["invite"], "code": t["code"], "at": at })).await;
+    assert_eq!(s, 200, "{v}");
+}
+
+fn claims_from(h: &Host, from: &str) -> Vec<String> {
+    h.heard.all().into_iter().filter(|x| x.2 == "claims" && x.1 == from).map(|x| x.3["path"].as_str().unwrap_or("").to_string()).collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_machine_joins_a_member_whose_compacted_range_is_past_one_record() {
+    // laptop has written 4,000 kept entries, and compacted: a new member's
+    // answer holds a header of each, more than a record takes.
+    let studio = Host::new("long", "studio").await;
+    let laptop = Host::compacting("long", "laptop", u64::MAX).await;
+    network(&studio, &laptop, "home", "studio", "laptop").await;
+    let l = laptop.svc.node().shared().clone();
+    laptop
+        .kept
+        .turn(&mut || {
+            for i in 0..4_000 {
+                l.write_entry(xenonet_net::feed::Kind::Claim, claim("claim", &format!("{i}.rs")))?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    let compact = l.compact_entry(|e| e.seq % 1_000 == 1).unwrap();
+    assert_eq!(compact.compact().unwrap().live, [1, 1_001, 2_001, 3_001]);
+    let desk = Host::new("long", "desk").await;
+    join(&studio, &desk, "home", "desk").await;
+    until("desk took laptop's open claims", 30, || claims_from(&desk, "laptop") == ["0.rs", "1000.rs", "2000.rs", "3000.rs"]).await;
+    // On a connection that stays: what laptop does next comes on it.
+    laptop.send(None, To::All, Kind::Claims, claim("claim", "next.rs")).unwrap();
+    until("laptop's next claim", 5, || claims_from(&desk, "laptop").last().is_some_and(|p| p == "next.rs")).await;
+}
+
 // mDNS on the LAN is asked at the network's setup and kept as the
 // machine's setting. The test answers off: on, the endpoint would bind a
 // multicast socket, which the endpoint's own tests cover by the lookups it
