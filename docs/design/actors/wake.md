@@ -39,9 +39,9 @@ A wake to run a local command was left out on purpose. `xenonet actor listen --e
    - Messages within 1.5 s make one wake, and an actor is woken at most every 30 s and 20 times an hour (5 at once).
    - An actor isn't woken again while the messages from its last wake are still unread, for 2 min. Still unread then, it's woken once more, and not again for those messages.
    - One wake at a time per actor: a message that arrives while one is on its way waits for the next.
-   - A failed call is made again while the messages wait, after 30 s, 2 min, 10 min, then every 30 min. One that only the owner can put right (the key is missing from the credential store or isn't the one set, or the address is link-local) waits for the next message instead.
+   - A failed call is made again while the messages wait, after 30 s, 2 min, 10 min, then every 30 min. That goes for a webhook that can't be read from the credential store too, since a locked keychain looks the same as a missing item. One that only the owner can put right (the webhook isn't the one set, or its address is link-local) waits for the next message, or for the owner to set the wake again, which wakes the actor for what waits.
    - All wakes together are capped at 120 an hour.
-   - A program that's listening needs no webhook, so a message reaches it over the stream instead.
+   - A program that's listening needs no webhook, so a message reaches it over the stream instead, and a wake or notification that comes due while it listens isn't made.
    - The owner's Test is limited to one every 5 s, and holds nothing back.
 6. **Streams are an actor's own call.**
    - The token and the process check apply as on its other routes.
@@ -54,10 +54,10 @@ A wake to run a local command was left out on purpose. `xenonet actor listen --e
    - It gives the count, never the sender or the words.
    - The demo stays quiet.
 
-8. **A restart loses no wake.** The store's meta keeps, for each actor, the messages it was last woken for (or the owner was last told of) and when. At start, an actor with unread messages that aren't among them is woken as if they had just come, and a second look that was due is made. The count of failures isn't kept, so a webhook that was failing is tried again at once.
+8. **A restart loses no wake.** The store's meta keeps, for each actor, the messages it was last woken for (or the owner was last told of) and when. At start, an actor with unread messages that aren't among them is woken as if they had just come, and a second look that was due is made. They wait 10 s, so that a listening program has its stream open again by then. The count of failures isn't kept, so a webhook that was failing is tried again then.
 
 ## Tests
 
-- `crates/xenonet-actors/src/wake.rs`'s tests: the signature vector, URL rules, which failed calls are made again and when, the hour between notifications, and what a restart makes again.
+- `crates/xenonet-actors/src/wake.rs`'s tests: the signature vector, URL rules, which failed calls are made again and when, what a listening actor isn't woken for, the hour between notifications, and what a restart makes again.
 - `crates/xenonet-cli/src/commands/actor.rs`'s tests: a stream's events read as they come, for `listen`.
 - `test/e2e/actor-requests.test.js`: a webhook set in the window, tested, then called within seconds of a message through the gateway.
