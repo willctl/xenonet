@@ -65,10 +65,10 @@ pub struct ClaudeSettings {
 impl ClaudeSettings {
     pub fn new(app: &App, k: &Shared) -> Self {
         let o = k.options();
-        let dir = o.claude_config_dir.clone().unwrap_or_else(|| join(&o.home, ".claude"));
+        let dir = o.folder(app);
         // Claude Code keeps user-scope MCP servers in .claude.json, in
         // CLAUDE_CONFIG_DIR when that's set.
-        let state_file = match o.claude_config_dir.as_deref().filter(|d| !d.is_empty()) {
+        let state_file = match o.moved_folder(app).filter(|d| !d.is_empty()) {
             Some(d) => join(d, ".claude.json"),
             None => join(&o.home, ".claude.json"),
         };

@@ -60,8 +60,8 @@ impl Machine for Here {
 }
 
 /// A connect for this computer's own settings, with the port and binary
-/// the command was given: its home folder, CLAUDE_CONFIG_DIR, CODEX_HOME,
-/// GROK_HOME and the instances XenoNet Dev runs as.
+/// the command was given: its home folder, where the environment moves the
+/// apps' folders, and the instances XenoNet Dev runs as.
 fn core(opts: &Value) -> Connect {
     let t = |k: &str| opts.get(k).map(xenonet_text::text::display).unwrap_or_default();
     Connect::new(Options {
@@ -69,9 +69,7 @@ fn core(opts: &Value) -> Connect {
         demo: false,
         bin: t("bin"),
         home: sys::home(),
-        claude_config_dir: std::env::var("CLAUDE_CONFIG_DIR").ok(),
-        codex_home: std::env::var("CODEX_HOME").ok(),
-        grok_home: std::env::var("GROK_HOME").ok(),
+        folders: xenonet_adapter::connect::moved_folders(|k| std::env::var(k).ok()),
         console_mcp: sys::var("XENONET_LAUNCHER_BIN").or_else(|| sys::var("XENONET_LAUNCHER_EXEC")).is_some(),
         platform: sys::platform().into(),
         instances: xenonet_api::instances::INSTANCES.iter().map(|i| Instance { id: i.id.into(), name: i.name.into(), port: f64::from(i.port) }).collect(),

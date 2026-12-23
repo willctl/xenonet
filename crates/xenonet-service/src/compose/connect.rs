@@ -101,9 +101,7 @@ impl ConnectDriver {
             demo: setup.demo,
             bin: bin(setup),
             home: setup.home.clone(),
-            claude_config_dir: env("CLAUDE_CONFIG_DIR"),
-            codex_home: env("CODEX_HOME"),
-            grok_home: env("GROK_HOME"),
+            folders: xenonet_adapter::connect::moved_folders(env),
             // Installed XenoNet's console operator, which Desktop registers.
             console_mcp: env("XENONET_LAUNCHER_BIN").is_some_and(|b| !b.is_empty()) || setup.launcher_exec.is_some(),
             platform: platform().into(),

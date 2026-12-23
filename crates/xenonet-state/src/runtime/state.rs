@@ -308,7 +308,7 @@ pub fn tailed_dirs(cfg: &MapConfig) -> Vec<(String, String)> {
 
 /// The folders she named whose plan usage is asked for.
 pub fn usage_dirs(cfg: &MapConfig) -> Vec<String> {
-    cfg.roots(crate::apps::anthropic_usage_app()).into_iter().filter_map(|r| r.root).collect()
+    crate::apps::plan_usage().into_iter().flat_map(|(app, _)| cfg.roots(&app.id)).filter_map(|r| r.root).collect()
 }
 
 /// The app whose transcripts name the account they ran as, and the folders
@@ -498,10 +498,10 @@ impl MapState {
         for l in vendor.blocks() {
             let _ = b.add(l, None);
         }
-        if let Some(a) = live.anthropic.clone() {
+        if let Some(a) = live.usage.as_ref().and_then(|u| u.default.clone()) {
             let _ = b.add(a, None);
         }
-        if let Some((d, _)) = live.desktop.clone() {
+        if let Some((d, _)) = live.usage.as_ref().and_then(|u| u.desktop.clone()) {
             let _ = b.add(d, None);
         }
         if let Some(i) = state.identities.clone() {
@@ -1906,7 +1906,7 @@ impl State for MapState {
         };
         let text =
             if kind == "day" { digest::summary_text(&without(self.day()), "Today so far") } else { digest::summary_text(&without(self.digest(since)?), "While the user was away") };
-        crate::runtime::narrate::ask_codex(&self.cfg.sorter_program(), &digest::narrate_prompt(&text), None, &self.cfg.codex_home).await.map(Value::String).map_err(err)
+        self.cfg.own_turn(&digest::narrate_prompt(&text), None).await.map(Value::String).map_err(err)
     }
     async fn project_detection(&self) -> R<Value> {
         self.detection().await
@@ -1956,10 +1956,7 @@ impl State for MapState {
                 Err(e) => return Err(status(if e.status == Some(409) { 409 } else { 502 }, format!("The decision model couldn't sort the folders: {}", e.message))),
             }
         } else {
-            match crate::runtime::narrate::ask_codex(&self.cfg.sorter_program(), &classify::picks_prompt(&outline), Some(classify::picks_schema()), &self.cfg.codex_home)
-                .await
-                .and_then(|text| classify::parse_picks(&text, &outline))
-            {
+            match self.cfg.own_turn(&classify::picks_prompt(&outline), Some(classify::picks_schema())).await.and_then(|text| classify::parse_picks(&text, &outline)) {
                 Ok(p) => Value::Array(p),
                 Err(e) => return Err(status(502, format!("Codex couldn't sort the folders: {e}"))),
             }

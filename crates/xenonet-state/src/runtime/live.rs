@@ -1,8 +1,8 @@
 //! The live tailer: it reads the transcripts the apps append to
 //! (its decisions are xenonet-blocks' tailer.rs), each line through its app's normalizer into the telemetry
 //! (xenonet-sources' live/telemetry.rs), which holds every session's state
-//! and says what each line means; and the readings of Claude plan usage,
-//! Anthropic's and Claude desktop's.
+//! and says what each line means; and the readings of plan usage, which
+//! the app's adapter asks its vendor for.
 //!
 //! At start the tailer reads the last day's transcripts as history. From
 //! then on the watcher pushes what changes (xenonet-adapter's
@@ -17,7 +17,7 @@
 
 use crate::runtime::blocks::{health_of, Block};
 use crate::runtime::gatherer::{Gather, Options};
-use crate::runtime::util::{fields, lock, log, num, obj, Clock};
+use crate::runtime::util::{fields, lock, log, obj, Clock};
 use crate::runtime::vendor::Vendor;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -25,14 +25,13 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
+use xenonet_adapter::plan_usage::PlanUsage;
 use xenonet_adapter::watch::{self, Report, SessionEvent, Sessions, WatchSpec};
 use xenonet_adapter::Platform;
 use xenonet_blocks::scanner::{FnRules, Limits, Scanner};
 use xenonet_blocks::tailer::{Followed, Listed, Swept, Tailer};
 use xenonet_os::fs::StdFs;
 use xenonet_schema::vendor::Sampling;
-use xenonet_sources::claude_usage;
-use xenonet_sources::desktop_connectors::Connectors;
 use xenonet_sources::live::names::with_declared;
 use xenonet_sources::live::telemetry::{Emit, Telemetry, Where};
 
@@ -122,12 +121,9 @@ pub struct Live {
     pub telemetry: Mutex<Telemetry>,
     pub status: Mutex<TailStatus>,
     vendor: Arc<Vendor>,
-    pub anthropic: Option<Arc<Gather>>,
-    pub desktop: Option<(Arc<Gather>, String)>,
-    /// Plan usage of each Claude folder she named, by folder: asked for with
-    /// that folder's own sign-in, never the default's.
-    usage_roots: Mutex<Vec<(String, Arc<Gather>)>>,
-    /// What Claude desktop calls its connectors (desktop_connectors.rs).
+    /// Plan usage, for the app whose adapter can ask for it.
+    pub usage: Option<Usage>,
+    /// What the desktop app calls its connectors.
     connectors: Mutex<Connectors>,
     listener: OnceLock<Listener>,
     /// The watcher, once started: the apps' watches and other owners'.
@@ -159,12 +155,68 @@ fn scanner(dir: &str, now: f64) -> Scanner {
     Scanner::new(&format!("transcripts:{dir}"), dir, Limits { depth: DEPTH, ..Limits::default() }, true, now)
 }
 
-// A Claude folder's plan usage, asked for with its own sign-in.
-fn usage_gather(clock: &Clock) -> Arc<Gather> {
-    Arc::new(Gather::new(
-        "claude-usage",
-        Options { every_ms: Some(claude_usage::USAGE_EVERY_MS), next_in: true, fallback: Value::Null, clock: clock.clone(), ..Default::default() },
-    ))
+/// The connectors the desktop app under `dir` has set up, as the adapters
+/// read them. Read again at most every 30 seconds: the map asks on every
+/// refresh, and they change when a connector is added, not often.
+#[derive(Debug, Default)]
+struct Connectors {
+    dir: Option<String>,
+    at: Option<f64>,
+    hit: Vec<(String, String)>,
+}
+
+impl Connectors {
+    const TTL_MS: f64 = 30000.0;
+
+    fn new(dir: Option<&str>) -> Self {
+        Connectors { dir: dir.map(String::from), at: None, hit: Vec::new() }
+    }
+
+    fn get(&mut self, now: f64) -> &[(String, String)] {
+        if let Some(dir) = &self.dir {
+            if self.at.is_none_or(|at| now - at >= Self::TTL_MS) {
+                self.at = Some(now);
+                self.hit = xenonet_adapter::platforms().iter().flat_map(|p| p.connectors(dir)).collect();
+            }
+        }
+        &self.hit
+    }
+}
+
+/// The plan usage of the app whose vendor can be asked for it.
+pub struct Usage {
+    app: &'static xenonet_adapter::apps::App,
+    source: Box<dyn PlanUsage>,
+    /// The account of the app's own folder; None when plan usage is off.
+    pub default: Option<Arc<Gather>>,
+    /// Each folder she named, asked for with that folder's own sign-in,
+    /// never the default's.
+    roots: Mutex<Vec<(String, Arc<Gather>)>>,
+    /// The samples its desktop app keeps, and that app's data folder.
+    pub desktop: Option<(Arc<Gather>, String)>,
+}
+
+impl Usage {
+    fn new(app: &'static xenonet_adapter::apps::App, source: Box<dyn PlanUsage>, ask: bool, desktop_dir: Option<&str>, clock: &Clock) -> Usage {
+        let desktop = desktop_dir.map(|d| {
+            let name = format!("{}-desktop-usage", app.limits.as_deref().unwrap_or(&app.id));
+            (Arc::new(Gather::new(&name, Options { keep: true, fallback: Value::Null, clock: clock.clone(), ..Default::default() })), d.to_string())
+        });
+        let mut usage = Usage { app, source, default: None, roots: Mutex::default(), desktop };
+        usage.default = ask.then(|| usage.gather(clock));
+        usage
+    }
+
+    /// The name its limits go by in `live/snapshot/v1`.
+    fn limits(&self) -> &str {
+        self.app.limits.as_deref().unwrap_or(&self.app.id)
+    }
+
+    // One account's readings, as often as its vendor may be asked.
+    fn gather(&self, clock: &Clock) -> Arc<Gather> {
+        let options = Options { every_ms: Some(self.source.every_ms()), next_in: true, fallback: Value::Null, clock: clock.clone(), ..Default::default() };
+        Arc::new(Gather::new(&format!("{}-usage", self.limits()), options))
+    }
 }
 
 impl Tail {
@@ -208,7 +260,7 @@ fn line_start(f: &Followed) -> u64 {
 
 impl Live {
     /// `roots`: the folders the apps write transcripts in, each with its
-    /// app; `usage`: whether to ask Anthropic for plan usage.
+    /// app; `usage`: whether to ask the app's vendor for plan usage.
     pub fn new(roots: &[(String, String)], claude_desktop_dir: Option<&str>, usage: bool, home: &str, vendor: Arc<Vendor>) -> Arc<Live> {
         Live::with_clock(roots, claude_desktop_dir, usage, home, vendor, Clock::system())
     }
@@ -219,18 +271,14 @@ impl Live {
         let now = clock.now();
         let scanners = roots.iter().map(|(dir, _)| scanner(dir, now)).collect();
         let telemetry = Telemetry::new(Some(home.to_string()).filter(|h| !h.is_empty()), roots.clone());
-        let anthropic = usage.then(|| usage_gather(&clock));
-        let desktop = claude_desktop_dir
-            .map(|d| (Arc::new(Gather::new("claude-desktop-usage", Options { keep: true, fallback: Value::Null, clock: clock.clone(), ..Default::default() })), d.to_string()));
+        let usage = crate::apps::plan_usage().map(|(app, source)| Usage::new(app, source, usage, claude_desktop_dir, &clock));
         Arc::new(Live {
             connectors: Mutex::new(Connectors::new(claude_desktop_dir)),
             tail: Mutex::new(Tail { roots, left: Vec::new(), tailer: Tailer::new("transcripts", PRIME_WINDOW_MS, now), scanners, entries: HashMap::new(), started: false }),
             telemetry: Mutex::new(telemetry),
             status: Mutex::new(TailStatus::default()),
             vendor,
-            anthropic,
-            desktop,
-            usage_roots: Mutex::new(Vec::new()),
+            usage,
             listener: OnceLock::new(),
             sessions: Mutex::new(None),
             wanted: Mutex::new(Wanted::new()),
@@ -243,16 +291,13 @@ impl Live {
         })
     }
 
-    /// The Claude folders she named, whose plan usage is asked for each with
-    /// its own sign-in (its `.credentials.json`; the keychain entry of a
-    /// folder is not read). One asked for already keeps its reading and its
+    /// The app's folders she named, whose plan usage is asked for each with
+    /// its own sign-in. One asked for already keeps its reading and its
     /// pause. Nothing when usage is off.
     pub fn usage_roots(&self, dirs: &[String]) {
-        if self.anthropic.is_none() {
-            return;
-        }
-        let mut have = lock(&self.usage_roots);
-        let gathers = dirs.iter().map(|d| (d.clone(), have.iter().find(|(h, _)| h == d).map_or_else(|| usage_gather(&self.clock), |(_, g)| g.clone()))).collect();
+        let Some(usage) = self.usage.as_ref().filter(|u| u.default.is_some()) else { return };
+        let mut have = lock(&usage.roots);
+        let gathers = dirs.iter().map(|d| (d.clone(), have.iter().find(|(h, _)| h == d).map_or_else(|| usage.gather(&self.clock), |(_, g)| g.clone()))).collect();
         *have = gathers;
     }
 
@@ -836,11 +881,11 @@ impl Live {
             every.tick().await;
             loop {
                 every.tick().await;
-                me.read_claude_limits().await;
+                me.read_limits().await;
             }
         });
         lock(&self.tasks).extend([reports, rewatch, reconcile, limits]);
-        self.read_claude_limits().await;
+        self.read_limits().await;
     }
 
     pub fn stop(&self) {
@@ -855,47 +900,44 @@ impl Live {
         lock(&self.status).watching = false;
     }
 
-    // ---------- Claude plan usage ----------
+    // ---------- plan usage ----------
 
-    /// Anthropic's answer every 5 minutes (later when it asks for a
-    /// pause), and Claude desktop's own samples; the newer reading wins.
-    pub async fn read_claude_limits(&self) {
+    /// What the app's vendor says of the plan's use, as often as its
+    /// adapter has it (later when the vendor asks for a pause), and its
+    /// desktop app's own samples; the newer reading wins.
+    pub async fn read_limits(&self) {
+        let Some(usage) = &self.usage else { return };
         let now = self.clock.now();
-        if let Some(a) = &self.anthropic {
+        if let Some(a) = &usage.default {
             let before = a.last().map(|l| l.at);
-            let vendor = self.vendor.clone();
-            let at = self.clock.now();
-            let r = if a.begin(false, at, None).is_ok() {
-                let t0 = self.clock.now();
-                let r = fetch_claude_usage(&vendor, now).await;
-                let wait = claude_usage::next_in(Some(&r)).and_then(|w| w.as_f64());
-                a.done(r, at, self.clock.now() - t0, None, wait)
-            } else {
-                a.value()
-            };
+            let r = self.ask_usage(usage, a, None, now).await;
             if a.last().map(|l| l.at) != before {
-                let _ = lock(&self.telemetry).usage_reading(crate::apps::anthropic_usage_app(), Some(&r), now);
+                let _ = lock(&self.telemetry).usage_reading(&usage.app.id, Some(&r), now);
             }
         }
-        let roots = lock(&self.usage_roots).clone();
+        let roots = lock(&usage.roots).clone();
         for (dir, a) in roots {
-            let at = self.clock.now();
-            if a.begin(false, at, None).is_ok() {
-                let t0 = self.clock.now();
-                let r = fetch_claude_usage_in(&self.vendor, now, Some(&dir)).await;
-                let wait = claude_usage::next_in(Some(&r)).and_then(|w| w.as_f64());
-                a.done(r, at, self.clock.now() - t0, None, wait);
-            }
+            self.ask_usage(usage, &a, Some(&dir), now).await;
         }
-        if let Some((d, dir)) = &self.desktop {
-            let file = Path::new(dir).join("plan-usage-history.json");
-            let vendor = self.vendor.clone();
-            let samples = d.get(false, None, move || desktop_samples(&vendor, &file));
+        if let Some((d, dir)) = &usage.desktop {
+            let samples = d.get(false, None, || usage.source.samples(&*self.vendor, dir));
             if xenonet_text::text::truthy(Some(&samples)) {
-                lock(&self.telemetry).usage_samples(crate::apps::anthropic_usage_app(), &samples);
+                lock(&self.telemetry).usage_samples(&usage.app.id, &samples);
             }
         }
-        lock(&self.telemetry).settle_usage(crate::apps::anthropic_usage_app());
+        lock(&self.telemetry).settle_usage(&usage.app.id);
+    }
+
+    // One reading, when it's due: the last one otherwise.
+    async fn ask_usage(&self, usage: &Usage, gather: &Gather, folder: Option<&str>, now: f64) -> Value {
+        let at = self.clock.now();
+        if gather.begin(false, at, None).is_err() {
+            return gather.value();
+        }
+        let t0 = self.clock.now();
+        let r = usage.source.ask(&*self.vendor, folder, now).await;
+        let wait = r.get("retryAfterMs").and_then(Value::as_f64);
+        gather.done(r, at, self.clock.now() - t0, None, wait)
     }
 
     // ---------- what the state reads ----------
@@ -905,18 +947,18 @@ impl Live {
         let mut snap = lock(&self.telemetry).snapshot(self.clock.now());
         let st = lock(&self.status).clone();
         snap["status"] = json!({ "watching": st.watching, "files": st.files, "lines": st.lines, "errors": st.errors });
-        // What Claude desktop calls its connectors beats what the lines suggest.
+        // What the desktop app calls its connectors beats what the lines suggest.
         let declared = lock(&self.connectors).get(self.clock.now()).to_vec();
         with_declared(&mut snap["resources"], &declared);
-        // Each folder she named for Claude Code has its own plan usage,
-        // under `claude@<folder>`.
-        let name = crate::apps::anthropic_usage_app();
-        let limits_name = xenonet_adapter::apps::app(name).and_then(|a| a.limits.clone()).unwrap_or_default();
-        for (dir, a) in lock(&self.usage_roots).iter() {
+        // Each folder she named for the app has its own plan usage, under
+        // `<limits>@<folder>`.
+        let usage = self.usage.as_ref();
+        let limits_name = usage.map_or("", Usage::limits);
+        for (dir, a) in usage.map(|u| lock(&u.roots).clone()).unwrap_or_default() {
             let r = a.value();
             let one = match r.get("usage").filter(|u| xenonet_text::text::truthy(Some(u))) {
                 Some(u) => {
-                    json!({ "fiveHour": u.get("fiveHour"), "sevenDay": u.get("sevenDay"), "resets": u.get("resets"), "observedAt": u.get("observedAt"), "source": "anthropic" })
+                    json!({ "fiveHour": u.get("fiveHour"), "sevenDay": u.get("sevenDay"), "resets": u.get("resets"), "observedAt": u.get("observedAt"), "source": u.get("source") })
                 }
                 None => json!({ "reason": r.get("reason").cloned().unwrap_or(Value::Null) }),
             };
@@ -1037,94 +1079,6 @@ impl Block for TailBlock {
     }
 }
 
-// ---------- Claude plan usage's sources ----------
-
-/// Claude Code's sign-in, { token, expiresAt }: the keychain's on a Mac,
-/// else its credentials file. Read for each request, and never kept.
-async fn claude_token(root: Option<&str>) -> Option<Value> {
-    let mut texts: Vec<Option<String>> = Vec::new();
-    // The keychain entry is the default folder's; a folder she named has
-    // its own, which is not read, so a token there is its file's alone.
-    if cfg!(target_os = "macos") && root.is_none() {
-        let out = tokio::time::timeout(
-            Duration::from_secs(5),
-            tokio::process::Command::new("security")
-                .args(["find-generic-password", "-s", claude_usage::KEYCHAIN_SERVICE, "-w"])
-                .stdin(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .output(),
-        )
-        .await;
-        texts.push(match out {
-            Ok(Ok(o)) if o.status.success() => Some(String::from_utf8_lossy(&o.stdout).into_owned()),
-            _ => None,
-        });
-    }
-    let dir = root
-        .map(str::to_string)
-        .or_else(|| std::env::var("CLAUDE_CONFIG_DIR").ok())
-        .unwrap_or_else(|| Path::new(&std::env::var("HOME").unwrap_or_default()).join(".claude").to_string_lossy().into_owned());
-    texts.push(std::fs::read_to_string(Path::new(&dir).join(".credentials.json")).ok());
-    for t in texts.into_iter().flatten() {
-        if let Some((token, expires)) = claude_usage::token_of(Some(&t)) {
-            return Some(json!({ "token": token, "expiresAt": expires.map_or(Value::Null, num) }));
-        }
-    }
-    None
-}
-
-/// One reading of Anthropic's: { usage } or { reason, retryAfterMs? }.
-async fn fetch_claude_usage(vendor: &Vendor, now: f64) -> Value {
-    fetch_claude_usage_in(vendor, now, None).await
-}
-
-/// The same for a folder she named (`root`), with that folder's sign-in.
-async fn fetch_claude_usage_in(vendor: &Vendor, now: f64, root: Option<&str>) -> Value {
-    let cred = claude_token(root).await;
-    if let Some(problem) = claude_usage::sign_in_problem(cred.as_ref(), now) {
-        return problem;
-    }
-    let token = cred.as_ref().and_then(|c| c.get("token")).and_then(Value::as_str).unwrap_or_default().to_string();
-    let headers = vec![
-        ("authorization".to_string(), format!("Bearer {token}")),
-        ("anthropic-beta".to_string(), "oauth-2025-04-20".to_string()),
-        ("content-type".to_string(), "application/json".to_string()),
-        ("user-agent".to_string(), format!("xenonet/{}", env!("CARGO_PKG_VERSION"))),
-    ];
-    let res = match xenonet_os::net::fetch("GET", claude_usage::USAGE_URL, &headers, None, Duration::from_secs(8)).await {
-        Ok(r) => r,
-        Err(e) => {
-            let name = if e.contains("timeout") { json!("TimeoutError") } else { json!("TypeError") };
-            return claude_usage::unreachable(Some(&name), Some(&json!(e)));
-        }
-    };
-    let pause = if res.status == 429 || res.status == 403 { res.header("retry-after").map(|h| json!(h)) } else { None };
-    if let Some(p) = claude_usage::status_problem(Some(&json!(res.status)), res.ok(), pause.as_ref()) {
-        return p;
-    }
-    let body = xenonet_text::json::parse(&res.text()).ok();
-    if body.is_none() {
-        vendor.unparsable("anthropic/oauth/usage", None);
-    }
-    let body = body.and_then(|b| vendor.check("anthropic/oauth/usage", b, None, None));
-    claude_usage::reading(body.as_ref(), now)
-}
-
-/// Claude desktop's own samples: null while there's no file.
-fn desktop_samples(vendor: &Vendor, file: &Path) -> Result<Value, String> {
-    let text = match std::fs::read_to_string(file) {
-        Ok(t) => t,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Value::Null),
-        Err(e) => return Err(e.to_string()),
-    };
-    let raw = xenonet_text::json::parse(&text).map_err(|e| e.to_string())?;
-    let version = claude_usage::desktop_version(Some(&raw));
-    let checked = vendor.check("anthropic/claude-desktop/plan-usage", raw.clone(), version.as_deref(), None);
-    claude_usage::desktop_samples(Some(&raw), checked.as_ref()).map_err(|e| match e {
-        claude_usage::DesktopError::Plain(m) | claude_usage::DesktopError::Type(m) => m,
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1162,6 +1116,22 @@ mod tests {
 
     fn real(p: PathBuf) -> PathBuf {
         PathBuf::from(xenonet_os::fs::realpath_native(&p.to_string_lossy()).unwrap())
+    }
+
+    #[test]
+    fn the_connectors_are_read_again_only_after_the_ttl() {
+        xenonet_platforms::install();
+        let id = "5c1e4a90-27b3-4d6f-9a08-3b7e61d2f4c8";
+        let dir = std::env::temp_dir().join(format!("xenonet-connectors-ttl-{}", std::process::id()));
+        let folder = dir.join("claude-code-sessions").join("acct").join("org");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("local_0.json"), json!({ "remoteMcpServersConfig": [{ "uuid": id, "name": "Tunebox" }] }).to_string()).unwrap();
+        let mut c = Connectors::new(dir.to_str());
+        assert_eq!(c.get(1000.0), [(id.to_string(), "Tunebox".to_string())]);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(c.get(30999.0).len(), 1, "inside the ttl it isn't read again");
+        assert_eq!(c.get(31000.0), [], "after it, it is");
+        assert_eq!(Connectors::new(None).get(1.0), []);
     }
 
     #[tokio::test]
