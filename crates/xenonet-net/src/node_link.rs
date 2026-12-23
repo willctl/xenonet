@@ -1312,7 +1312,11 @@ pub async fn run(c: Weak<Common>, relays: Vec<String>, lan: crate::endpoint::Lan
         }
     }
     drop((s, common));
+    // Its last network may have been left while it was being bound: nothing
+    // else has it to close then, and it would keep its port.
+    let endpoint = dial.endpoint().clone();
     run_on(c, dial, admission).await;
+    endpoint.close().await;
 }
 
 /// `run` on an endpoint that's bound, whose doors are `admission`'s.
