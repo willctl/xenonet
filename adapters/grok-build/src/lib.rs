@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use xenonet_adapter::apps::{app, App};
 use xenonet_adapter::connect::{Format, Shared};
-use xenonet_adapter::delivery::{self, Finish, Start, Ways};
+use xenonet_adapter::delivery::{self, Finish, Start, StepWays, Ways};
 use xenonet_adapter::processes::Rules;
 use xenonet_adapter::reader::{Lister, ListerEnv, Tailed};
 use xenonet_adapter::watch::{Cursor, SessionEvent, WatchSpec};
@@ -102,6 +102,12 @@ fn reported(log: &str) -> bool {
     })
 }
 
+// grok --max-turns <n>: Grok Build ends its turn after so many answers of its
+// model. Its json output is one object at the end, so no step shows sooner.
+fn max_steps(n: u32) -> Vec<String> {
+    vec!["--max-turns".into(), n.to_string()]
+}
+
 mod asked;
 pub mod checks;
 pub mod connect;
@@ -145,6 +151,7 @@ impl Platform for Adapter {
             session_of: Some(session_of),
             finish: Some(finish),
             reported: Some(reported),
+            steps: Some(StepWays { args: Some(max_steps), step: |_| None, reached: delivery::reached_max_turns }),
             ..Ways::default()
         })
     }

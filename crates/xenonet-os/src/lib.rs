@@ -46,6 +46,7 @@ pub mod stats;
 pub mod sync;
 #[cfg(feature = "process")]
 pub mod system;
+pub mod tree;
 
 /// os.homedir(): HOME (USERPROFILE on Windows), as Node reads it.
 pub fn home_dir(env: &dyn Fn(&str) -> Option<String>) -> String {

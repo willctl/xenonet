@@ -185,10 +185,14 @@ impl Left {
         }
     }
 
-    /// Kills everything in the group now.
+    /// Kills everything in the group now, and what it started in a group of
+    /// its own.
     pub fn kill(&self) {
         #[cfg(unix)]
-        kill_group(self.group);
+        {
+            crate::tree::kill_tree(self.group.unsigned_abs());
+            kill_group(self.group);
+        }
     }
 }
 
@@ -327,8 +331,13 @@ impl Held {
         Ok(self.ended.then_some(HeldExit { code: self.code, timed_out: self.timed_out }))
     }
 
-    /// Kills the child and its group now, and reaps the child.
+    /// Kills the child, what it started and its group now, and reaps the
+    /// child. What it started goes with it even in a group of its own, where
+    /// Claude Code puts each command (`tree`).
     pub fn kill_group(&mut self) {
+        if !self.ended {
+            crate::tree::kill_tree(self.child.id());
+        }
         kill_group(self.group);
         let _ = self.child.wait();
     }

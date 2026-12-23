@@ -49,6 +49,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 use xenonet_engine::confine::{check_project_unchanged, CellApp, CellHost, CellPlan, CellRun, ConfineError, CELL_HOME, CELL_RUN_PROGRAM};
+use xenonet_engine::delivery::limits::Ended;
 
 /// Makes the prepared cell behind `wall` on this machine's Lima, in
 /// Adytum's folder (`xenonet cells prepare`, which runs in its own process
@@ -95,6 +96,9 @@ pub struct CellRunner {
     home: PathBuf,
     prefix: String,
     apps: Vec<CellApp>,
+    /// The cells whose run was asked to stop, by name and why, until it has
+    /// ended.
+    stopping: std::sync::Mutex<std::collections::HashMap<String, Ended>>,
 }
 
 impl CellRunner {
@@ -108,7 +112,7 @@ impl CellRunner {
 
     /// Any drivers, for another kind of cell or a test's fake.
     pub fn with_drivers(drivers: Arc<dyn Drivers>, kind: Kind, home: PathBuf, apps: Vec<CellApp>) -> Self {
-        Self { drivers, kind, home, prefix: PRODUCTION_PREFIX.to_owned(), apps }
+        Self { drivers, kind, home, prefix: PRODUCTION_PREFIX.to_owned(), apps, stopping: std::sync::Mutex::default() }
     }
 
     /// Names cells with this prefix instead (`adytum-test-` in tests).
@@ -124,6 +128,27 @@ impl CellRunner {
         let id = CellId::new_random().map_err(host)?.to_string();
         let short: String = id.trim_start_matches(CellId::PREFIX).chars().take(8).collect();
         format!("{}{short}", self.prefix).parse::<CellName>().map_err(host)
+    }
+
+    /// Asks the run in `cell` to stop. Its program is ended where it is, also
+    /// one that hasn't begun; what it had changed is still brought back, and
+    /// the cell is removed as at any end.
+    pub fn stop(&self, cell: &str, why: Ended) {
+        self.asked().entry(cell.to_owned()).or_insert(why);
+    }
+
+    /// Whether the run in `cell` was asked to stop.
+    pub(crate) fn stopped(&self, cell: &str) -> bool {
+        self.asked().contains_key(cell)
+    }
+
+    /// The run in `cell` is over: why it was asked to stop, if it was.
+    pub(crate) fn settle_stop(&self, cell: &str) -> Option<Ended> {
+        self.asked().remove(cell)
+    }
+
+    fn asked(&self) -> std::sync::MutexGuard<'_, std::collections::HashMap<String, Ended>> {
+        xenonet_os::sync::Locked::locked(&self.stopping)
     }
 
     /// The folder every run's staging folders are made in.

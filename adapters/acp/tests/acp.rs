@@ -10,7 +10,8 @@
 //! ends its turn without waiting for its answer, `late` asks once it's been
 //! cancelled, `fs` asks for a file, a terminal and an elicitation, `newer`
 //! sends what a later ACP might, `raw` sends a line that isn't UTF-8, `wait`
-//! waits to be cancelled, `child` leaves a process running, `exit` ends the agent
+//! waits to be cancelled, `child` leaves a process running, `child-apart` one that leads
+//! a group of its own, `exit` ends the agent
 //! itself, and `ask-exit` asks for permission and then ends. A session opened in a folder named `needs-sign-in` asks to
 //! be signed in. It says it opens earlier sessions, and has one, `kept`.
 #![expect(clippy::unwrap_used, clippy::panic, reason = "test code with a main of its own, which clippy.toml's test allowances don't reach: a failing test says where")]
@@ -63,6 +64,8 @@ fn main() {
         ("an_agent_that_goes_closes_its_session", || an_agent_that_goes_closes_its_session().boxed()),
         ("an_earlier_session_is_loaded_without_its_history", || an_earlier_session_is_loaded_without_its_history().boxed()),
         ("close_stops_the_agent_and_what_it_started", || close_stops_the_agent_and_what_it_started().boxed()),
+        #[cfg(unix)]
+        ("end_stops_a_command_in_a_group_of_its_own", || end_stops_a_command_in_a_group_of_its_own().boxed()),
     ];
     let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("a runtime");
     let mut failed = Vec::new();
@@ -519,17 +522,33 @@ async fn close_stops_the_agent_and_what_it_started() {
     let child: u32 = host.said("child:").await["child:".len()..].parse().unwrap();
     assert!(xenonet_os::process::running(child, false), "the agent's child runs");
     client.close().await;
-    let gone = |pid: u32| async move {
-        for _ in 0..50 {
-            if !xenonet_os::process::running(pid, false) {
-                return true;
-            }
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
-        false
-    };
     assert!(gone(agent).await, "the agent stopped");
     assert!(gone(child).await, "what it started stopped with it");
+}
+
+async fn gone(pid: u32) -> bool {
+    for _ in 0..50 {
+        if !xenonet_os::process::running(pid, false) {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    false
+}
+
+/// An agent that starts each command in a group of its own, as Claude Code
+/// does: ending the session ends that command too.
+#[cfg(unix)]
+async fn end_stops_a_command_in_a_group_of_its_own() {
+    let host = Arc::new(TestHost::default());
+    let (client, session) = started(host.clone()).await;
+    let agent = client.pid().expect("the agent's pid");
+    session.prompt(turn("child-apart")).await.unwrap();
+    let child: u32 = host.said("child:").await["child:".len()..].parse().unwrap();
+    assert!(xenonet_os::process::running(child, false), "the agent's child runs");
+    client.end().await;
+    assert!(gone(agent).await, "the agent stopped");
+    assert!(gone(child).await, "its command stopped with it");
 }
 
 // ----- the fake agent -----
@@ -662,9 +681,17 @@ mod fake {
                 tokio::time::sleep(Duration::from_millis(300)).await;
                 std::process::exit(3);
             }
-            "child" => {
+            how @ ("child" | "child-apart") => {
                 let me = std::env::current_exe().unwrap();
-                let mut child = std::process::Command::new(me).arg("fake-child").stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).spawn().unwrap();
+                let mut child = std::process::Command::new(me);
+                child.arg("fake-child").stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null());
+                #[cfg(unix)]
+                if how == "child-apart" {
+                    std::os::unix::process::CommandExt::process_group(&mut child, 0);
+                }
+                #[cfg(not(unix))]
+                let _ = how;
+                let mut child = child.spawn().unwrap();
                 let pid = child.id();
                 // Left running, reaped when it ends: the client's close
                 // must stop it.

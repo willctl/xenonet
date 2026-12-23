@@ -718,6 +718,17 @@ async function toggleDelivery() {
   hud.toast(res.ok ? (body.paused ? "Messages paused: sessions and actors can't message or wake each other" : "Messages resumed") : `Couldn't change it: ${body.error ?? res.statusText}`, !res.ok);
 }
 
+// Ends every run XenoNet started here and pauses it, so nothing starts behind
+// them (xenonet runs stop --all does the same).
+async function stopUnattended() {
+  const res = await fetch("/api/runs/stop", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ all: true }) }).catch(() => null);
+  const body = (await res?.json().catch(() => null)) ?? {};
+  if (!res?.ok) return hud.toast(`Couldn't stop them: ${body.error ?? "XenoNet isn't answering"}`, true);
+  const n = Object.values(body.stopped ?? {}).reduce((a, b) => a + b, 0);
+  const wrong = body.wrong?.length ? ` But ${body.wrong.join("; ")}` : "";
+  hud.toast(`${n ? `Stopping ${n} unattended ${n === 1 ? "run" : "runs"}` : "Nothing was running unattended"}. XenoNet is paused: nothing starts until you resume messages.${wrong}`, !!wrong);
+}
+
 const commandList = [
   { id: "wallpaper", label: "Wallpaper mode", key: "W", keywords: "ambient screensaver", run: () => setWallpaper(!wallpaperOn) },
   { id: "replay", label: "Replay the last 24 hours", keywords: "timelapse time-lapse history", run: () => replay.enter() },
@@ -739,6 +750,9 @@ const commandList = [
   // (crates/xenonet-engine/src/delivery/policy.rs). It acts at once, with no
   // button to press after it, so the command itself is yours.
   { id: "pause-messages", yours: true, label: "Pause or resume messages between sessions", keywords: "si agents stop kill switch halt wake live delivery actors abuse", run: () => toggleDelivery() },
+  // The other switch: what already runs with nobody watching ends too
+  // (crates/xenonet-service/src/compose/runtime/bounds.rs).
+  { id: "stop-unattended", yours: true, label: "Stop everything running unattended", keywords: "kill switch halt end runs intents delegations cells actors agents off emergency pause", run: () => stopUnattended() },
   { id: "network", label: "Network settings: your other machines", keywords: "settings network machines computers hosts laptop server start create join leave remove replace relay lan titles only share", run: () => network.open() },
   { id: "add-machine", label: "Add a machine", keywords: "network another computer laptop server host join invite second machine", run: () => network.addMachine() },
   { id: "actors", label: "Actors", keywords: "si agents hermes grok bot muse programs allow deny requests register tokens observers you show me on the map add remove", run: () => openActors() },

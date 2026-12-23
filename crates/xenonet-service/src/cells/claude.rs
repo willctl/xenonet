@@ -611,4 +611,92 @@ mod tests {
         assert!(w.driver.cells().iter().all(|(n, _)| n.as_str().contains("ready")), "the guard removed the clone: {:?}", w.driver.cells());
         cleanup(&w);
     }
+
+    /// The fake, but a run's program changes a file and then never ends.
+    #[derive(Clone)]
+    struct Hangs(FakeDriver);
+
+    #[async_trait::async_trait]
+    impl adytum::Driver for Hangs {
+        async fn create(&self, spec: &CellSpec, id: &adytum::CellId) -> adytum::Result<()> {
+            self.0.create(spec, id).await
+        }
+        async fn start(&self, name: &CellName) -> adytum::Result<()> {
+            self.0.start(name).await
+        }
+        async fn exec(&self, name: &CellName, argv: &[String], opts: adytum::ExecOpts) -> adytum::Result<adytum::exec::Output> {
+            let out = self.0.exec(name, argv, opts).await?;
+            if argv.iter().take(2).eq(["env", "-i"]) {
+                std::future::pending::<()>().await;
+            }
+            Ok(out)
+        }
+        async fn stream(&self, name: &CellName, argv: &[String], opts: adytum::ExecOpts) -> adytum::Result<adytum::exec::Duplex> {
+            self.0.stream(name, argv, opts).await
+        }
+        async fn copy_in(&self, name: &CellName, host: &Path, guest: &str, owner: Option<&adytum::GuestUser>) -> adytum::Result<()> {
+            self.0.copy_in(name, host, guest, owner).await
+        }
+        async fn copy_out(&self, name: &CellName, guest: &str, host: &Path) -> adytum::Result<()> {
+            self.0.copy_out(name, guest, host).await
+        }
+        async fn stop(&self, name: &CellName) -> adytum::Result<()> {
+            self.0.stop(name).await
+        }
+        async fn remove(&self, name: &CellName, id: &adytum::CellId) -> adytum::Result<()> {
+            self.0.remove(name, id).await
+        }
+        async fn list(&self) -> adytum::Result<Vec<adytum::Listed>> {
+            self.0.list().await
+        }
+    }
+
+    impl adytum::Drivers for Hangs {
+        fn driver(&self, _kind: adytum::KindName, _host: adytum::Host) -> adytum::Result<Arc<dyn adytum::Driver>> {
+            Ok(Arc::new(self.clone()))
+        }
+        fn machine_kinds(&self) -> Vec<adytum::KindName> {
+            vec![adytum::KindName::Lima]
+        }
+    }
+
+    #[test]
+    fn a_stopped_run_ends_mid_command_keeps_what_it_changed_and_leaves_no_cell() {
+        use xenonet_engine::delivery::limits::Ended;
+        let mut w = world("stopped");
+        prepared(&w);
+        let image = ImagePin::new("https://example.test/a.img".into(), format!("sha256:{}", "ab".repeat(32)), Arch::Aarch64).expect("a pin");
+        w.runner = CellRunner::with_drivers(Arc::new(Hangs(w.driver.clone())), Kind::Lima(LimaOptions::new(image)), w.root.join("adytum"), CellRunner::apps())
+            .with_prefix("adytum-test-")
+            .expect("prefix");
+        let (name, other) = (w.runner.new_name().expect("a name"), w.runner.new_name().expect("a name"));
+        let (token, plan) = (RunSecret::new(TOKEN.into()), make_plan(&w, "claude", "tidy atlas"));
+        let run = |cell: &CellName| w.runner.run_claude(&ClaudeRun { plan: &plan, token: &token, domains: &[] }, cell);
+        let out = std::thread::scope(|s| {
+            let ran = s.spawn(|| run(&name));
+            let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            while !execs(&w).iter().any(|e| e.cell == name && e.argv.iter().take(2).eq(["env", "-i"])) {
+                assert!(std::time::Instant::now() < end, "the program began");
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            // Another cell's stop is not this one's.
+            w.runner.stop(other.as_str(), Ended::Stopped);
+            std::thread::sleep(std::time::Duration::from_millis(600));
+            assert!(!ran.is_finished(), "it goes on until it is the one that is stopped");
+            w.runner.stop(name.as_str(), Ended::Stopped);
+            ran.join().expect("no panic")
+        })
+        .expect("what it had done is brought back");
+        assert_eq!((out.status, out.timed_out), (None, false));
+        assert!(out.changes.added.contains(&"notes.md".to_owned()) && out.removed, "{:?}", out.changes);
+        let after: Vec<String> = execs(&w).iter().skip_while(|e| !(e.cell == name && e.argv.iter().take(2).eq(["env", "-i"]))).map(|e| e.argv.join(" ")).collect();
+        assert!(after.iter().any(|l| l.contains("kill -KILL -1")), "its programs were killed in the cell: {after:?}");
+        assert_eq!(w.runner.settle_stop(name.as_str()), Some(Ended::Stopped));
+        // Asked to stop before its program began, it never does.
+        let err = run(&other).expect_err("stopped");
+        assert!(err.to_string().contains("stopped before its program began"), "{err}");
+        assert!(!execs(&w).iter().any(|e| e.cell == other && e.argv.iter().take(2).eq(["env", "-i"])), "it never ran");
+        assert!(w.driver.cells().iter().all(|(n, _)| n.as_str().contains("ready")), "{:?}", w.driver.cells());
+        cleanup(&w);
+    }
 }
