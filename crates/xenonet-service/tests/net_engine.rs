@@ -5578,7 +5578,7 @@ async fn a_machine_restored_from_a_backup_that_wrote_before_it_met_anyone_is_tak
 async fn a_machine_back_after_its_presence_ended_shows_its_sessions_again() {
     use std::sync::atomic::Ordering;
     use xenonet_model::ops::Net as _;
-    let root = std::env::temp_dir().join(format!("xenonet-net-back-{}", std::process::id()));
+    let root = std::env::temp_dir().join(format!("xenonet-net-presence-back-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
     let root = root.canonicalize().unwrap();
