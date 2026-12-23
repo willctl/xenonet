@@ -98,7 +98,7 @@
     ],
     "compactions": [],
     "pricing": {
-      "checked": "2026-10-03",
+      "checked": "<prices checked>",
       "unpriced": []
     },
     "title": "The solver takes 40 seconds for 500 stops. Get it under 5.",

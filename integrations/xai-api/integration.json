@@ -1,0 +1,37 @@
+{
+  "schema": "integration/v1",
+  "id": "xai-api",
+  "name": "xAI API",
+  "kind": "provider",
+  "owner": [
+    "crates/xenonet-model/src/usage/pricing.json"
+  ],
+  "upstream": [
+    {
+      "name": "xAI models and pricing",
+      "registry": "manual",
+      "verified": "2026-12-23",
+      "checked": "2026-12-23",
+      "page": "https://docs.x.ai/developers/models"
+    }
+  ],
+  "surfaces": [
+    {
+      "name": "model prices",
+      "how": "docs",
+      "used": [
+        "crates/xenonet-model/src/usage/pricing.rs",
+        "crates/xenonet-model/src/usage/pricing.json"
+      ],
+      "snapshot": "contract/prices.json",
+      "source": "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json, which cites xAI's models endpoint; read against web searches over xAI's own pages",
+      "verified": "2026-12-23"
+    }
+  ],
+  "minimum": null,
+  "unverified": [
+    "xAI's pages themselves, which couldn't be opened here, and whether a call of exactly 200,000 input tokens pays the higher rate, as the docs' wording has it.",
+    "The day each model came out. Each has had one price, so none is written."
+  ],
+  "notes": "To change a price, edit crates/xenonet-model/src/usage/pricing.json: add a price with the day it began to its model, or add the model, then set the source's `checked` and the file's. The tests in pricing.rs hold it to contract/prices.json, which the probe writes. Grok Build's own sessions aren't priced from this: they cost what Grok recorded. These are for Grok models used in another app."
+}
