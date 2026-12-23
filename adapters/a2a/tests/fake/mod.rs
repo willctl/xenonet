@@ -29,9 +29,13 @@ pub struct Seen {
     pub version: String,
     /// The interface's host:port, when it isn't the card's.
     pub interface: Option<String>,
-    /// What each SubscribeToTask streams, the next one first; with none
-    /// left, a completed task.
-    pub subscribe: VecDeque<Vec<Value>>,
+    /// What each SubscribeToTask streams, the next one first, or None to
+    /// refuse it as an agent does for a task that ended; with none left, a
+    /// completed task.
+    pub subscribe: VecDeque<Option<Vec<Value>>>,
+    /// The task as GetTask answers it, or None when the agent has no such
+    /// task.
+    pub task: Option<Value>,
 }
 
 pub struct Fake {
@@ -90,6 +94,11 @@ fn answer(s: &mut Stream, status: &str, headers: &[(&str, String)], body: &[u8])
 
 fn rpc_result(id: &Value, result: Value) -> Value {
     json!({ "jsonrpc": "2.0", "id": id, "result": result })
+}
+
+fn rpc_error(s: &mut Stream, id: &Value, code: i32, message: &str) {
+    let e = json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } });
+    answer(s, "200 OK", &[("content-type", "application/json".to_string())], e.to_string().as_bytes());
 }
 
 pub fn task(state: &str, text: Option<&str>) -> Value {
@@ -209,13 +218,22 @@ fn serve(port: u16, seen: &Arc<Mutex<Seen>>, mut s: Stream) {
                     "drop" => stream(&mut s, &id, &[task("TASK_STATE_WORKING", None)]),
                     "drop half way" => stream(&mut s, &id, &[task("TASK_STATE_WORKING", None), artifact("a1", "half", false)]),
                     _ => {
-                        let e = json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32602, "message": format!("bad request from {auth}") } });
-                        answer(&mut s, "200 OK", &[json_type], e.to_string().as_bytes());
+                        rpc_error(&mut s, &id, -32602, &format!("bad request from {auth}"));
                     }
                 },
                 "SubscribeToTask" => {
                     let next = seen.lock().unwrap().subscribe.pop_front();
-                    stream(&mut s, &id, &next.unwrap_or_else(|| vec![status("TASK_STATE_COMPLETED", Some("picked up"))]));
+                    match next.unwrap_or_else(|| Some(vec![status("TASK_STATE_COMPLETED", Some("picked up"))])) {
+                        Some(events) => stream(&mut s, &id, &events),
+                        None => rpc_error(&mut s, &id, -32004, "the task is over; GetTask reads it"),
+                    }
+                }
+                "GetTask" => {
+                    let t = seen.lock().unwrap().task.clone();
+                    match t {
+                        Some(t) => answer(&mut s, "200 OK", &[json_type], rpc_result(&id, t["task"].clone()).to_string().as_bytes()),
+                        None => rpc_error(&mut s, &id, -32001, "no such task"),
+                    }
                 }
                 "CancelTask" => {
                     let t = task("TASK_STATE_CANCELED", None)["task"].clone();

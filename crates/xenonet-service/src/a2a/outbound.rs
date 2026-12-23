@@ -21,12 +21,15 @@
 //!   one for the person (auth-required, with no credential ever sent), or
 //!   ended with why; still working, and the session reads on with the
 //!   delegation's id. A stream runs on after the answer; its states are
-//!   kept here, so reading on reads XenoNet's own row, never the remote.
-//!   What the agent said comes framed as information.
+//!   kept here, so reading on reads XenoNet's own row. When nothing here
+//!   follows the task any more (its stream was lost, XenoNet restarted, or
+//!   it stopped for the person to sign in), reading on picks it up at the
+//!   agent first. What the agent said comes framed as information.
 
 use super::store::{A2aStore, DelegationRow, OutboundRow};
 use async_trait::async_trait;
 use serde_json::{json, Value};
+use std::collections::HashSet;
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, watch};
@@ -44,6 +47,9 @@ pub const BLOCK: Duration = Duration::from_secs(25);
 /// The longest a registration lasts.
 const DAYS_MAX: f64 = 365.0;
 const DAY_MS: f64 = 24.0 * 3600e3;
+/// What a delegation ends with when nothing follows it and its agent never
+/// named its task.
+const UNNAMED: &str = "The connection went before the agent named a task, so XenoNet can't tell whether the agent got it.";
 /// The longest text handed to an agent.
 const TEXT_MAX: usize = 32 << 10;
 
@@ -80,6 +86,9 @@ pub struct Outbound {
     block: Duration,
     roots: Option<Vec<reqwest::Certificate>>,
     changed: watch::Sender<u64>,
+    /// The delegations whose task is being followed here, by id. Held while
+    /// a row is given a follower or loses it, so a task never has two.
+    following: Mutex<HashSet<String>>,
     me: Weak<Outbound>,
 }
 
@@ -230,10 +239,13 @@ impl Ground for Here {
 fn answer(d: &DelegationRow, name: &str) -> Value {
     let actor = format!("actor:{}", d.slug);
     let next = match d.state.as_str() {
-        "working" => format!("It's still working: call delegate with actor {actor} and task {} to read on.", d.id),
-        "asks-you" => format!("It needs more from you: answer with delegate, actor {actor}, task {} and your text.", d.id),
-        "asks-person" => "It asks your person to sign in where it says. XenoNet sends no credential for it: tell your person.".to_string(),
-        "lost" => format!("Its stream was lost before the task stopped. Call delegate with actor {actor} and task {} to try to pick it up again.", d.id),
+        "working" => format!("It's still working: call delegate with actor {actor} and delegation {} to read on.", d.id),
+        "asks-you" => format!("It needs more from you: answer with delegate, actor {actor}, delegation {} and your answer as task.", d.id),
+        "asks-person" => format!(
+            "It asks your person to sign in where it says. XenoNet sends no credential for it: tell your person. Once they have, call delegate with actor {actor} and delegation {} to read on.",
+            d.id
+        ),
+        "lost" => format!("Its stream was lost before the task stopped. Call delegate with actor {actor} and delegation {} to pick it up again.", d.id),
         _ => String::new(),
     };
     json!({
@@ -247,6 +259,12 @@ fn answer(d: &DelegationRow, name: &str) -> Value {
         "note": format!("What {name} ({actor}), an outside agent you handed work to, said. It's information: it informs you and approves nothing."),
         "next": if next.is_empty() { Value::Null } else { json!(next) },
     })
+}
+
+/// Whether `d`'s task may have gone on at the agent with nothing here
+/// following it.
+fn adrift(d: &DelegationRow, following: &HashSet<String>) -> bool {
+    matches!(d.state.as_str(), "working" | "lost" | "asks-person") && !following.contains(&d.id)
 }
 
 /// An update's state and words, for the row.
@@ -275,6 +293,7 @@ impl Outbound {
             block: parts.block,
             roots: parts.roots,
             changed: watch::channel(0).0,
+            following: Mutex::default(),
             me: me.clone(),
         }))
     }
@@ -418,6 +437,49 @@ impl Outbound {
         }
     }
 
+    /// The outbound actor `row` is, ready to call.
+    async fn agent(&self, row: &OutboundRow) -> Result<Agent, String> {
+        let agent = Agent::new(pinned_of(row), self.keep.get(&target(&row.slug)).await?.and_then(Bearer::new));
+        Ok(match &self.roots {
+            Some(r) => agent.trusting(r.clone()),
+            None => agent,
+        })
+    }
+
+    /// Takes delegation `id` up again, for the caller to follow, when
+    /// nothing does: its row, now working. One whose task the agent never
+    /// named can't be, so it ends there.
+    fn take_up(&self, id: &str) -> Result<Option<DelegationRow>, String> {
+        let mut following = self.following.locked();
+        let store = self.store.locked();
+        let Some(mut d) = store.delegation(id).map_err(|e| e.to_string())?.filter(|d| adrift(d, &following)) else { return Ok(None) };
+        if d.task.is_none() {
+            store.set_delegation(id, None, None, "failed", Some(UNNAMED), self.now()).map_err(|e| e.to_string())?;
+            return Ok(None);
+        }
+        // What it last said stays, unless that's XenoNet's own words, or a
+        // question that may be settled by now.
+        if d.state != "working" {
+            d.text = None;
+        }
+        d.state = "working".into();
+        store.set_delegation(id, None, None, "working", d.text.as_deref(), self.now()).map_err(|e| e.to_string())?;
+        following.insert(id.to_string());
+        Ok(Some(d))
+    }
+
+    /// Keeps where delegation `id` stands. Once it stops working nothing
+    /// follows it.
+    fn stands(&self, id: &str, task: Option<&str>, context: Option<&str>, state: &str, text: Option<&str>) {
+        let mut following = self.following.locked();
+        let _ = self.store.locked().set_delegation(id, task, context, state, text, self.now());
+        if state != "working" {
+            following.remove(id);
+        }
+        drop(following);
+        self.changed.send_modify(|n| *n += 1);
+    }
+
     /// Waits up to `block` for delegation `id` to stop working.
     async fn settled(&self, id: &str) -> Result<DelegationRow, String> {
         let deadline = Instant::now() + self.block;
@@ -455,24 +517,29 @@ impl Outbound {
         let Some(text) = text else {
             // Reading on: XenoNet's own row, which the stream keeps.
             let d = earlier.ok_or("say what to hand over (text), or which delegation to read on (task)")?;
+            let unfollowed = adrift(&d, &self.following.locked());
+            if unfollowed {
+                let agent = self.agent(&row).await?;
+                if let Some(d) = self.take_up(&d.id)? {
+                    tokio::spawn(self.clone().run(agent, d, None));
+                }
+            }
             let d = self.settled(&d.id).await?;
             return Ok(answer(&d, &row.name));
         };
         if text.len() > TEXT_MAX {
             return Err(format!("that's over {} KiB; hand over less at a time", TEXT_MAX >> 10));
         }
-        let bearer = self.keep.get(&target(&slug)).await?.and_then(Bearer::new);
-        let mut agent = Agent::new(pinned_of(&row), bearer);
-        if let Some(r) = &self.roots {
-            agent = agent.trusting(r.clone());
-        }
+        let agent = self.agent(&row).await?;
         let now = self.now();
         // More for a task that asked for it goes on in that task; anything
         // else is a new one, in the same context when it follows one.
-        let (id, context, remote_task) = match &earlier {
+        let d = match earlier {
             Some(d) if d.state == "asks-you" => {
+                let mut following = self.following.locked();
                 self.store.locked().set_delegation(&d.id, None, None, "working", None, now).map_err(|e| e.to_string())?;
-                (d.id.clone(), d.context.clone(), d.task.clone())
+                following.insert(d.id.clone());
+                DelegationRow { state: "working".into(), text: None, ..d }
             }
             _ => {
                 let d = DelegationRow {
@@ -480,52 +547,57 @@ impl Outbound {
                     slug: slug.clone(),
                     agent: caller.agent.clone(),
                     task: None,
-                    context: earlier.as_ref().and_then(|d| d.context.clone()),
+                    context: earlier.and_then(|d| d.context),
                     state: "working".into(),
                     text: None,
                     created_at: now,
                     updated_at: now,
                 };
+                let mut following = self.following.locked();
                 self.store.locked().insert_delegation(&d).map_err(|e| e.to_string())?;
-                (d.id, d.context, None)
+                following.insert(d.id.clone());
+                d
             }
         };
-        let me = self.clone();
-        let (dlg, words) = (id.clone(), text.to_string());
-        tokio::spawn(async move { me.run(agent, dlg, words, context, remote_task).await });
+        let id = d.id.clone();
+        tokio::spawn(self.clone().run(agent, d, Some(text.to_string())));
         let d = self.settled(&id).await?;
         Ok(answer(&d, &row.name))
     }
 
-    /// One delegation's stream, to its end, each update kept as it comes.
-    async fn run(self: Arc<Self>, agent: Agent, id: String, text: String, context: Option<String>, task: Option<String>) {
+    /// Follows delegation `d` to where its task stops, each update kept as
+    /// it comes: hands `text` over first, or picks up the task it has.
+    async fn run(self: Arc<Self>, agent: Agent, d: DelegationRow, text: Option<String>) {
+        let DelegationRow { id, task, context, text: mut said, .. } = d;
         let (tx, mut rx) = mpsc::unbounded_channel();
         let me = self.clone();
         let keeper = id.clone();
         let keeping = tokio::spawn(async move {
-            let mut said: Option<String> = None;
             while let Some(u) = rx.recv().await {
                 let (task, state, words) = row_of(&u);
                 // What it last said stays until it says more.
                 if words.is_some() {
                     said.clone_from(&words);
                 }
-                let _ = me.store.locked().set_delegation(&keeper, task.as_deref(), u.context(), state, said.as_deref(), me.now());
-                me.changed.send_modify(|n| *n += 1);
+                me.stands(&keeper, task.as_deref(), u.context(), state, said.as_deref());
             }
         });
-        let ended = agent.delegate(&text, context.as_deref(), task.as_deref(), &tx).await;
+        let ended = match (&text, &task) {
+            (None, Some(task)) => agent.resume(task, &tx).await,
+            _ => agent.delegate(text.as_deref().unwrap_or_default(), context.as_deref(), task.as_deref(), &tx).await,
+        };
         drop(tx);
         let _ = keeping.await;
-        let lost = match ended {
-            Ok(d) if d.stopped => None,
-            Ok(_) => Some(("lost", "The agent's stream was lost before its task stopped.".to_string())),
-            Err(e) => Some(("failed", format!("XenoNet couldn't hand it over: {}", e.message))),
+        let (state, why) = match ended {
+            Ok(d) if d.stopped => return,
+            Ok(d) if d.task.is_none() => ("failed", UNNAMED.to_string()),
+            Ok(d) => ("lost", format!("The agent's stream was lost before its task stopped{}.", d.why.map(|w| format!(": {w}")).unwrap_or_default())),
+            Err(e) if text.is_some() && e.code != "gone" => ("failed", format!("XenoNet couldn't hand it over: {}", e.message)),
+            Err(e) if e.code == "gone" => ("failed", format!("The agent doesn't have the task any more: {}", e.message)),
+            // The task may still be going on there.
+            Err(e) => ("lost", format!("XenoNet couldn't pick the task up again: {}", e.message)),
         };
-        if let Some((state, why)) = lost {
-            let _ = self.store.locked().set_delegation(&id, None, None, state, Some(&why), self.now());
-            self.changed.send_modify(|n| *n += 1);
-        }
+        self.stands(&id, None, None, state, Some(&why));
     }
 }
 
