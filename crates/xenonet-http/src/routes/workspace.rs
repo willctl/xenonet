@@ -68,12 +68,12 @@ async fn inner(ctx: &Ctx, req: &mut Req) -> Result<Reply, CoreError> {
             };
             let before = named(&state.app_roots()?);
             let mut after = state.set_app_roots(app.clone(), roots.clone()).await?;
-            // A folder taken away keeps no hooks of XenoNet's: they would go on
-            // reporting its sessions, and XenoNet would no longer read it.
+            // A folder taken away keeps nothing of XenoNet's: its hooks would
+            // go on reporting sessions XenoNet no longer reads.
             let kept = named(&after);
             let mut taken = Vec::new();
             for root in before.iter().filter(|r| !kept.contains(r)) {
-                taken.push(match ctx.cores.connect.remove_root_hooks(app.as_str().unwrap_or_default(), root).await {
+                taken.push(match ctx.cores.connect.remove_root(app.as_str().unwrap_or_default(), root).await {
                     Ok(done) => done,
                     Err(e) if e.is_pending() => continue,
                     Err(e) => serde_json::json!({ "app": app, "root": root, "hooks": "kept", "why": e.message }),

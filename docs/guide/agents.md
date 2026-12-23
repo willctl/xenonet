@@ -8,7 +8,7 @@ XenoNet also reads OpenCode, Gemini CLI, Copilot CLI and Cursor sessions, which 
 
 ## Connecting your agents
 
-`Connect your agents to XenoNet` in the palette shows what it will add to Claude Code's, Codex's and Grok Build's settings. Grok Build shows there once it's installed. When you confirm, it adds the `xenonet` MCP server for every project, and hooks. You do this once.
+`Connect your agents to XenoNet` in the palette shows what it will add to Claude Code's, Codex's and Grok Build's settings. An app shows there once it's on this computer: its command is on your PATH, or it has been used here. When you confirm, it adds the `xenonet` MCP server for every project, and hooks. You do this once. Claude Code's and Codex's MCP server goes in through their own command, so without `claude` or `codex` on your PATH, only the hooks go in, and XenoNet says so.
 
 From then on:
 
@@ -34,6 +34,8 @@ Sessions that are already running pick up the connection when they restart. Code
 On Windows, command hooks run through PowerShell. Codex's hook definitions include a Windows command override, and Claude Code's session-start hook uses its PowerShell shell. The remaining Claude Code hooks use HTTP.
 
 `Disconnect`, in the same panel, takes it all out again.
+
+XenoNet changes only its own entries. A settings file that is a link, into a dotfiles repo say, stays a link, and every file keeps its permissions. When XenoNet can't read one app's settings (a JSON file with a mistake in it), it leaves that file alone, names it, and does the other apps.
 
 ## Grok Build
 

@@ -219,10 +219,17 @@ pub fn connected(c: &dyn CheckCtx, app: &str, name: &str) -> Verdict {
     let a = connect.and_then(|cn| cn.get("apps")).and_then(Value::as_array).and_then(|apps| apps.iter().find(|x| x.get("app").and_then(Value::as_str) == Some(app)));
     let Some(a) = a else { return Verdict::skip("needs XenoNet running") };
     let changes = list(a.get("changes"));
-    let unconnected = changes.iter().all(|x| x.get("state").and_then(Value::as_str) == Some("missing"));
-    if unconnected && a.get("installed") == Some(&json!(false)) {
+    let broken = list(a.get("broken"));
+    // An app that isn't here may still have the hooks an earlier XenoNet
+    // left it; nothing runs them.
+    if a.get("installed") == Some(&json!(false)) {
         return Verdict::skip(format!("{name} isn't installed"));
     }
+    // Settings XenoNet can't read, so it can't say what's in them.
+    if changes.is_empty() && !broken.is_empty() {
+        return Verdict::fail(broken.iter().map(display).collect::<Vec<_>>().join("; "), Some("Fix that file, then run xenonet connect."));
+    }
+    let unconnected = changes.iter().all(|x| x.get("state").and_then(Value::as_str) == Some("missing"));
     if unconnected {
         return Verdict::info(
             "not connected, so these sessions can't see or message each other through XenoNet",
@@ -241,15 +248,44 @@ pub fn connected(c: &dyn CheckCtx, app: &str, name: &str) -> Verdict {
         );
     }
     let plugin = changes.iter().any(|x| x.get("via").and_then(Value::as_str) == Some("plugin"));
-    let stale: Vec<String> =
-        changes.iter().filter(|x| x.get("state").and_then(Value::as_str) != Some("present")).map(|x| format!("{} {}", s(x.get("id")), s(x.get("state")))).collect();
+    let needs = |x: &&Value| x.get("needs").and_then(Value::as_str).map(str::to_string);
+    let stale: Vec<String> = changes
+        .iter()
+        .filter(|x| x.get("state").and_then(Value::as_str) != Some("present") && needs(x).is_none())
+        .map(|x| format!("{} {}", s(x.get("id")), s(x.get("state"))))
+        .collect();
     if !stale.is_empty() {
         return Verdict::warn(format!("partly connected ({})", stale.join(", ")), Some("Run xenonet connect again."));
     }
-    let broken = list(a.get("broken"));
     if !broken.is_empty() {
         let fix = if plugin { "Install XenoNet, or put its xenonet command on your PATH." } else { "Run xenonet connect again." };
         return Verdict::fail(format!("connected, but {}", broken.iter().map(display).collect::<Vec<_>>().join("; ")), Some(fix));
+    }
+    // The folders she named for the app, each with its own settings.
+    let undone = |e: &Value| -> Vec<String> {
+        let open = list(e.get("changes")).into_iter().filter(|x| x.get("state").and_then(Value::as_str) != Some("present") && needs(&x).is_none());
+        let open = open.map(|x| format!("{} {}", s(x.get("id")), s(x.get("state"))));
+        open.chain(list(e.get("broken")).iter().map(display)).collect()
+    };
+    let roots = list(connect.and_then(|cn| cn.get("roots")));
+    let apart: Vec<String> = roots
+        .iter()
+        .filter(|r| r.get("app").and_then(Value::as_str) == Some(app))
+        .filter_map(|r| Some((s(r.get("root")), undone(r.get("entry")?))))
+        .filter(|(_, left)| !left.is_empty())
+        .map(|(root, left)| format!("{} ({})", c.tilde(&root), left.join(", ")))
+        .collect();
+    if !apart.is_empty() {
+        return Verdict::warn(
+            format!("connected, but not in every folder you named: {}", apart.join("; ")),
+            Some("Run xenonet connect, which connects the folders you named too."),
+        );
+    }
+    if let Some(command) = changes.iter().find_map(|x| needs(&x)) {
+        return Verdict::warn(
+            format!("its hooks are connected, but not XenoNet's MCP server, so its sessions don't have XenoNet's tools: the server goes in through the {command} command, which isn't on your PATH"),
+            Some(&format!("Install {name}'s command, then run xenonet connect.")),
+        );
     }
     let through = if plugin { ", through its plugin for Claude Code" } else { "" };
     Verdict::ok(format!("connected to XenoNet on port {}{through}", s(connect.and_then(|cn| cn.get("port")))))
@@ -402,9 +438,26 @@ mod tests {
         let missing = json!({ "installed": false, "changes": [{ "id": "hooks", "state": "missing" }] });
         let v = on(connect("codex", missing), "codex", "Codex");
         assert_eq!((v.status, v.detail.as_str()), (Status::Skip, "Codex isn't installed"));
+        let mut work = connect("claude", json!({}));
+        work["connect"]["roots"] = json!([{ "app": "claude", "root": "/Users/ada/.claude-work", "entry": { "changes": [{ "id": "mcp", "state": "missing" }, { "id": "hooks", "state": "present" }], "broken": [] } }]);
+        let v = on(work.clone(), "claude", "Claude Code");
+        assert_eq!((v.status, v.detail.as_str()), (Status::Warn, "connected, but not in every folder you named: ~/.claude-work (mcp missing)"));
+        work["connect"]["roots"][0]["entry"]["changes"][0]["state"] = json!("present");
+        assert_eq!(on(work, "claude", "Claude Code").status, Status::Ok);
+        let leftover = json!({ "installed": false, "changes": [{ "id": "mcp", "state": "missing", "needs": "codex" }, { "id": "hooks", "state": "present" }] });
+        let v = on(connect("codex", leftover.clone()), "codex", "Codex");
+        assert_eq!((v.status, v.detail.as_str()), (Status::Skip, "Codex isn't installed"));
+        let mut no_command = leftover;
+        no_command["installed"] = json!(true);
+        let v = on(connect("codex", no_command), "codex", "Codex");
+        assert_eq!((v.status, v.fix.as_deref()), (Status::Warn, Some("Install Codex's command, then run xenonet connect.")));
         let partly = json!({ "changes": [{ "id": "hooks", "state": "present" }, { "id": "mcp", "state": "stale" }] });
         let v = on(connect("grok", partly), "grok", "Grok Build");
         assert_eq!((v.status, v.detail.as_str(), v.fix.as_deref()), (Status::Warn, "partly connected (mcp stale)", Some("Run xenonet connect again.")));
+        let unread = json!({ "changes": [], "broken": ["~/.claude/settings.json isn't valid JSON (line 1, column 3), so XenoNet leaves it alone"] });
+        let v = on(connect("claude", unread), "claude", "Claude Code");
+        assert_eq!((v.status, v.fix.as_deref()), (Status::Fail, Some("Fix that file, then run xenonet connect.")));
+        assert!(v.detail.starts_with("~/.claude/settings.json isn't valid JSON"), "{}", v.detail);
         let plugin = json!({ "changes": [{ "id": "hooks", "state": "present", "via": "plugin" }], "broken": ["the hook's command is gone"] });
         let v = on(connect("claude", plugin), "claude", "Claude Code");
         assert_eq!((v.status, v.fix.as_deref()), (Status::Fail, Some("Install XenoNet, or put its xenonet command on your PATH.")));

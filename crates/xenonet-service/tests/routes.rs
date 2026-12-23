@@ -125,11 +125,12 @@ impl cores::Connect for Fake {
         self.note("apply", apps);
         Ok(json!({ "applied": true }))
     }
-    async fn remove(&self) -> R<Value> {
+    async fn remove(&self, apps: Value) -> R<Value> {
+        self.note("remove", apps);
         Ok(json!({ "removed": true }))
     }
-    async fn remove_root_hooks(&self, app: &str, root: &str) -> R<Value> {
-        self.note("removeRootHooks", json!([app, root]));
+    async fn remove_root(&self, app: &str, root: &str) -> R<Value> {
+        self.note("removeRoot", json!([app, root]));
         Ok(json!({ "app": app, "root": root, "hooks": "removed" }))
     }
     async fn hook_connected(&self, event: &str) -> R<bool> {
@@ -838,22 +839,31 @@ async fn from_your_terminal_the_folder_changes_and_goes_back() {
 }
 
 #[tokio::test]
-async fn a_folder_taken_away_loses_xenonets_hooks_and_the_answer_says_so() {
+async fn disconnecting_names_apps_or_with_no_body_every_one() {
+    let (ctx, f) = service();
+    for body in [None, Some(json!({})), Some(json!({ "apps": ["codex"] }))] {
+        assert_eq!(go(&ctx, "DELETE", "/api/engine/connect", &[], body).await.body_json(), json!({ "removed": true }));
+    }
+    assert_eq!(f.was("remove"), vec![Value::Null, Value::Null, json!(["codex"])]);
+}
+
+#[tokio::test]
+async fn a_folder_taken_away_loses_xenonet_and_the_answer_says_so() {
     let (ctx, f) = service();
     *f.named_roots.lock().unwrap() = vec!["/h/.claude-work".into(), "/h/.claude-play".into()];
     let put = |roots: Value| Some(json!({ "app": "claude", "roots": roots }));
     // Keeping one and adding none takes the other away, and only that.
     let r = go(&ctx, "PUT", "/api/workspace/app-roots", &[], put(json!(["/h/.claude-work"]))).await;
     assert_eq!(r.status, 200, "{:?}", r.body_json());
-    assert_eq!(f.was("removeRootHooks"), vec![json!(["claude", "/h/.claude-play"])]);
+    assert_eq!(f.was("removeRoot"), vec![json!(["claude", "/h/.claude-play"])]);
     assert_eq!(r.body_json()["hooks"], json!([{ "app": "claude", "root": "/h/.claude-play", "hooks": "removed" }]));
     // Naming one more takes none away: no hooks removed, none said.
     let r = go(&ctx, "PUT", "/api/workspace/app-roots", &[], put(json!(["/h/.claude-work", "/h/.claude-new"]))).await;
-    assert_eq!(f.was("removeRootHooks").len(), 1);
+    assert_eq!(f.was("removeRoot").len(), 1);
     assert!(r.body_json().get("hooks").is_none());
     // Naming none takes the rest away.
     let r = go(&ctx, "PUT", "/api/workspace/app-roots", &[], put(json!([]))).await;
-    assert_eq!(f.was("removeRootHooks").len(), 3);
+    assert_eq!(f.was("removeRoot").len(), 3);
     assert_eq!(r.body_json()["hooks"].as_array().map(Vec::len), Some(2));
 }
 

@@ -135,18 +135,32 @@ pub fn foreign_server(text: &str, name: &str) -> bool {
 }
 
 /// The file without server `name`'s tables (its own and its sub-tables),
-/// each from its header to the next table's; the rest as it was.
+/// each from its header to the next table's; the rest as it was. Comments
+/// right above the next table, or at the end of the file, are yours (XenoNet
+/// writes none), so they stay.
 pub fn without_server(text: &str, name: &str) -> String {
     let mut kept = Vec::new();
     let mut dropping = false;
+    // The comments, and the blank lines after them, since the last line of
+    // the table being dropped.
+    let mut above: Vec<String> = Vec::new();
     for l in toml_lines(text) {
         if l.header {
             dropping = is_server(&l.path, name);
+            if !dropping {
+                kept.append(&mut above);
+            }
+            above.clear();
         }
         if !dropping {
             kept.push(l.text);
+        } else if trim(&l.text).starts_with('#') || (trim(&l.text).is_empty() && !above.is_empty()) {
+            above.push(l.text);
+        } else if !trim(&l.text).is_empty() {
+            above.clear();
         }
     }
+    kept.append(&mut above);
     kept.join("\n")
 }
 
@@ -325,6 +339,15 @@ mod tests {
             "[mcp_servers.xenonet-dev]\ncommand = \"/x\"\nargs = [\"mcp\", \"console\"]\n\n[mcp_servers.xenonet-dev.env]\n"
         );
         assert_eq!(read_server("[mcp_servers.xenonet]\ncommand = 'literal'\nenv = { A = \"b\" }", "xenonet"), Some(json!({ "args": null })));
+    }
+
+    #[test]
+    fn comments_above_the_next_table_or_at_the_end_stay() {
+        let text = format!("[cli]\nx = 1\n\n{MINE}\n\n# my own server\n# and why\n\n[mcp_servers.other]\ncommand = \"x\"\n");
+        assert_eq!(without_server(&text, "xenonet"), "[cli]\nx = 1\n\n# my own server\n# and why\n\n[mcp_servers.other]\ncommand = \"x\"\n");
+        assert_eq!(without_server(&format!("[cli]\n{MINE}\n\n# later\n"), "xenonet"), "[cli]\n# later\n");
+        // One inside XenoNet's own tables goes with them.
+        assert_eq!(without_server(&MINE.replace("\n\n", "\n# in between\n\n"), "xenonet"), "");
     }
 
     #[test]

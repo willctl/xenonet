@@ -23,7 +23,7 @@ fn listed(top: &str, name: &str) -> String {
 fn the_list_of_commands_names_every_app_connect_goes_through() {
     let top = help(&["--help"]);
     assert_eq!(listed(&top, "connect"), "connect [claude] [codex] [grok] Let Claude Code, Codex and Grok Build sessions see and message each other");
-    assert_eq!(listed(&top, "disconnect"), "disconnect Take XenoNet out of Claude Code's, Codex's and Grok Build's settings");
+    assert_eq!(listed(&top, "disconnect"), "disconnect [claude] [codex] [grok] Take XenoNet out of Claude Code's, Codex's and Grok Build's settings");
     assert_eq!(listed(&top, "search"), "search <words> Search every Claude Code, Codex and Grok Build transcript");
     assert!(!top.contains("\n  mcp ") && !top.contains("\n  hook "), "what agents run stays out of the list");
 }

@@ -29,9 +29,9 @@ fn show(found: &Value, home: &str) {
     for h in list(found, "hooks") {
         let root = shown(home, &t(h, "root"));
         if str(h, "hooks") == Some("removed") {
-            print(format!("{} XenoNet's hooks are out of {root}.", c::green("✓")));
+            print(format!("{} XenoNet's hooks and MCP server are out of {root}.", c::green("✓")));
         } else {
-            print(c::yellow(format!("! XenoNet's hooks are still in {root}: {}", t(h, "why"))));
+            print(c::yellow(format!("! XenoNet couldn't take all of itself out of {root}: {}", t(h, "why"))));
         }
     }
     if found.get("restart") == Some(&Value::Bool(true)) {
