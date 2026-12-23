@@ -3,14 +3,14 @@
 //! request made in an agent's name comes from that agent, and an actor's
 //! from where its token may be used (see `verify`).
 //!
-//! macOS only for now: netstat -anv names the process that owns each TCP
-//! socket, ps gives each process's parent, start time and program, codesign
-//! says who signed a running program, lsof where a process works and the
-//! executable it runs, plutil an app bundle's id, and pgrep a process's
-//! children. One ps of the whole table costs about a tenth of a second
-//! whatever it asks for, so the table is shared for a moment, and a
-//! connection's process, a program's signature, its executable, a bundle's
-//! id and what a Node or Python process runs are looked up once.
+//! On macOS (Linux and Windows are below, and do less): netstat -anv names the
+//! process that owns each TCP socket, ps gives each process's parent, start
+//! time and program, codesign says who signed a running program, lsof where a
+//! process works and the executable it runs, plutil an app bundle's id, and
+//! pgrep a process's children. One ps of the whole table costs about a tenth of
+//! a second whatever it asks for, so the table is shared for a moment, and a
+//! connection's process, a program's signature, its executable, a bundle's id
+//! and what a Node or Python process runs are looked up once.
 //!
 //! The program ps names is `argv[0]`, which a process sets itself (exec -a).
 //! Where a check rests on a path (a product's agent hosts, XenoNet's own
@@ -550,12 +550,13 @@ pub type Verdict = (Option<&'static str>, Option<Product>);
 
 pub struct Procs {
     /// Everything procs does: macOS, where codesign can say who signed a
-    /// running program, so requests in a session's name, actors' tokens and
-    /// the window's routes are checked too.
+    /// running program and an app's bundle which product it is, so the
+    /// window's routes and an actor's own processes are checked too.
     pub supported: bool,
     /// The process on the other end of a connection and the ones above it,
     /// each with the agent or actor product it is: macOS, Linux and
-    /// Windows. What's yours to do (verify's `person`) rests on this alone.
+    /// Windows. What's yours to do (verify's `person`), and there a request
+    /// in a session's name (`check`), rest on this alone.
     pub chains: bool,
     // Linux and Windows, where the table is read natively (PROCESSES).
     native: bool,

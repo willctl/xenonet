@@ -283,7 +283,7 @@ Every actor holds the same kind of grant, whether it's a program of yours, a bot
 
 The `xenonet` command won't write a token into a git working tree or the projects folder unless you add `--force`. The doctor looks for tokens left in the repos it knows, ignored files such as a `.env` included. It looks once a day, and whenever you run it yourself. It warns only about tokens XenoNet issued, so a made-up one in a test fixture doesn't count.
 
-On macOS, a token is also held to processes. It never works from under Claude Code or Codex, or from an actor app's own process. A product's token works only from under that product.
+On macOS, a token is also held to processes. It never works from under Claude Code or Codex, or from an actor app's own process. A product's token works only from under that product. On Windows and Linux, XenoNet can't tell which programs are a product's, so it only refuses a token from under Claude Code, Codex, Grok Build or OpenCode.
 
 Giving an actor a token, or more than it had (allowing its registration, adding it, `New token`, a gateway token, a wider scope, letting it allow prompts), asks you first: Touch ID on a Mac, Windows Hello or polkit elsewhere. Taking anything away asks nothing.
 
