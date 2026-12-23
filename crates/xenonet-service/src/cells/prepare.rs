@@ -676,7 +676,7 @@ fn proc_only_sandbox(listing: &str) -> Result<(), String> {
 pub(super) fn fake_codex_answer(line: &str) -> Option<adytum::exec::Output> {
     use adytum::testing::ok;
     if line.contains(&format!("{} --version", wrapper::CODEX_PATH)) {
-        Some(ok("codex-cli 0.171.0\n"))
+        Some(ok(&format!("codex-cli {}\n", super::codex::PIN.version)))
     } else if line.contains(" sandbox -P xn-cell ") && line.contains("canary-checked") {
         Some(ok("canary-checked\n"))
     } else if line.contains(" sandbox -P :workspace ") || line.contains(" sandbox -P xn-cell ") {
@@ -739,7 +739,11 @@ mod tests {
         assert_eq!((made.cell.as_str(), made.version.as_str()), (format!("adytum-test-ready-{hash}").as_str(), "2.1.999 (Claude Code)"));
         let claude = made.apps.iter().find(|a| a.app == "claude").expect("claude's entry");
         let codex = made.apps.iter().find(|a| a.app == "codex").expect("codex's entry");
-        assert_eq!((claude.version.as_str(), codex.version.as_str()), ("2.1.999 (Claude Code)", "codex-cli 0.171.0"), "the record holds both apps' versions");
+        assert_eq!(
+            (claude.version.as_str(), codex.version.as_str()),
+            ("2.1.999 (Claude Code)", format!("codex-cli {}", super::super::codex::PIN.version).as_str()),
+            "the record holds both apps' versions"
+        );
         assert_eq!(claude.wrapper_sha256, sha256_hex(&wrapper::text(CLAUDE_PATH)), "the hash of what was written is kept");
         assert_eq!(
             codex.wrapper_sha256,
@@ -920,7 +924,7 @@ mod tests {
             if line.contains("ptrace_scope") {
                 ok("1\n")
             } else if line.contains(&format!("{} --version", wrapper::CODEX_PATH)) {
-                ok("codex-cli 0.171.0\n")
+                ok(&format!("codex-cli {}\n", super::super::codex::PIN.version))
             } else if line.contains("--version") {
                 ok("2.1.999 (Claude Code)\n")
             } else if line.contains(" sandbox -P :workspace ") {
@@ -950,7 +954,7 @@ mod tests {
             if line.contains("ptrace_scope") {
                 ok("1\n")
             } else if line.contains(&format!("{} --version", wrapper::CODEX_PATH)) {
-                ok("codex-cli 0.171.0\n")
+                ok(&format!("codex-cli {}\n", super::super::codex::PIN.version))
             } else if line.contains("--version") {
                 ok("2.1.999 (Claude Code)\n")
             } else if line.contains(" sandbox -P :workspace ") {
