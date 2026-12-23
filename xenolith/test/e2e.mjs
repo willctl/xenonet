@@ -109,11 +109,12 @@ for (const mode of ['stdio', 'http']) {
       if (httpServer && httpServer.proc.exitCode === null) httpServer.proc.kill();
     });
 
-    test('server instructions include the lead-in and the protocol', () => {
+    test('server instructions say what this is and the calls to make, short enough for every client; the protocol comes once, with context_start', () => {
       for (const c of [claude, chatgpt]) {
         const ins = c.getInstructions();
-        assert.match(ins, /Call context_start once at the beginning of EVERY conversation/);
-        assert.ok(ins.includes(bundledProtocol.trim()), 'instructions contain PROTOCOL.md');
+        assert.match(ins, /Call context_start once at the beginning of a conversation/);
+        assert.ok(ins.length < 1500, `${ins.length} characters`);
+        assert.ok(!ins.includes('# Xenolith protocol'), 'the protocol is not in them too');
         assert.ok(ins.includes(wikiDir.replace(/\\/g, '/')), 'instructions name the wiki folder');
       }
     });

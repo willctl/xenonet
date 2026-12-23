@@ -175,6 +175,7 @@ Postgres 17, logical replication to the reporting box. See [[db]].
 | `aliases` | other names to search the page by: at most 12, each at most 40 characters |
 | `created`, `updated` | times |
 | `updated_by` | `curator`, or the app that wrote the page directly |
+| `external` | `true` when some of the page comes from outside content (a web page, an email, a document); absent otherwise |
 
 Other keys may appear; keep what you don't know. A missing `title` is the
 first `#` heading, else the slug; a missing `type` is `topic`.

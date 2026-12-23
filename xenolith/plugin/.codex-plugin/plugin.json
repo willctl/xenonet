@@ -8,7 +8,7 @@
   "keywords": ["memory", "shared-context", "mcp", "markdown", "shared-memory", "agents"],
   "skills": "./skills/",
   "mcpServers": "./.mcp.json",
-  "hooks": "./hooks/hooks.json",
+  "hooks": { "hooks": {} },
   "interface": {
     "displayName": "Xenolith",
     "shortDescription": "Shared memory for every app and agent on this computer",
