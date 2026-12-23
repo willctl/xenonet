@@ -657,13 +657,16 @@ impl MapState {
         self.refresh_map().await
     }
 
+    // Whether a session is in a folder its app is still read from: its own,
+    // or one she names now.
+    fn still_read(&self, app: &str, session: &Value) -> bool {
+        s(session, "root").is_none_or(|r| self.cfg.roots(app).iter().any(|n| n.root.as_deref() == Some(r)))
+    }
+
     async fn gather_sessions(&self, app: &str) -> Result<Value, String> {
         match &self.readers {
             // The made-up sessions of a folder she named, while it's named.
-            Readers::Demo(d) => d.sessions(app).map(|list| {
-                let named = self.cfg.roots(app);
-                Value::Array(list.into_iter().filter(|x| s(x, "root").is_none_or(|r| named.iter().any(|n| n.root.as_deref() == Some(r)))).collect())
-            }),
+            Readers::Demo(d) => d.sessions(app).map(|list| Value::Array(list.into_iter().filter(|x| self.still_read(app, x)).collect())),
             Readers::Real => {
                 let Some(l) = self.lister(app) else { return Err(format!("XenoNet doesn't list {app}'s sessions")) };
                 let vendor = self.vendor.clone();
@@ -737,8 +740,9 @@ impl MapState {
         let native = Value::Array(native);
         phases.end("sessions");
         // Keep the previous sessions for a source that failed this round, so
-        // a transient error doesn't make half the graph vanish.
-        let prev: Vec<Value> = self.all_nodes().into_iter().filter(|n| s(n, "kind") == Some("session")).collect();
+        // a transient error doesn't make half the graph vanish: all but those
+        // of a folder she took away since.
+        let prev: Vec<Value> = self.all_nodes().into_iter().filter(|n| s(n, "kind") == Some("session") && self.still_read(s(n, "app").unwrap_or_default(), n)).collect();
         // Observed runs, unless XenoNet reads the same run itself.
         let readers = self.observed.clone();
         crate::runtime::util::blocking(move || readers.iter().for_each(|o| o.read())).await;
