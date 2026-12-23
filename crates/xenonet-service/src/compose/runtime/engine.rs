@@ -550,6 +550,10 @@ fn or_null(v: Option<&Value>) -> Value {
 #[async_trait]
 impl Engine for EngineDriver {
     fn resume(&self) {
+        // The runs first: the checks wait for the ones that still go.
+        if let Some(r) = &self.0.router.resume {
+            r.runner.adopt();
+        }
         crate::compose::runtime::instructions::resume_pending(&self.0);
     }
     async fn hook(&self, app: &str, event: Option<&str>, body: &Value) -> R<Option<Value>> {

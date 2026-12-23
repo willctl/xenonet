@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use xenonet_adapter::dirs::{self, CliEnv, Look, Unreadable};
 use xenonet_engine::delivery::runs::{self, Run};
+use xenonet_os::process::Left;
 use xenonet_os::sync::Locked;
 use xenonet_store::delivery::RunRow;
 use xenonet_store::Db;
@@ -275,6 +276,9 @@ struct State {
     /// The runs asked to stop (an intent cancelled or expired), by key,
     /// until they have.
     stopping: Vec<String>,
+    /// The runs a XenoNet before this one started and never saw end, by
+    /// their records' ids, until `adopt` has looked at them.
+    left: Vec<String>,
 }
 
 pub struct Runner {
@@ -283,6 +287,9 @@ pub struct Runner {
     dir: Option<PathBuf>,
     /// The store the records are kept in; None keeps them in memory.
     db: Option<Arc<Db>>,
+    /// When this runner was made: what was written before is an earlier
+    /// XenoNet's.
+    since: f64,
     state: Mutex<State>,
     /// Writes of the records, one at a time.
     saving: Mutex<()>,
@@ -302,8 +309,76 @@ fn alive(pid: f64) -> bool {
 
 impl Runner {
     pub fn new(dir: Option<PathBuf>, db: Option<Arc<Db>>) -> Arc<Runner> {
-        let runs = db.as_ref().and_then(|d| d.runs().ok()).map(|rows| rows.into_iter().map(run_of).collect()).unwrap_or_default();
-        Arc::new(Runner { dir, db, state: Mutex::new(State { runs, watching: Vec::new(), stopping: Vec::new() }), saving: Mutex::new(()) })
+        let runs: Vec<Run> = db.as_ref().and_then(|d| d.runs().ok()).map(|rows| rows.into_iter().map(run_of).collect()).unwrap_or_default();
+        let left = runs.iter().filter(|r| r.end.is_none()).map(|r| r.id.clone()).collect();
+        Arc::new(Runner { dir, db, since: now_ms(), state: Mutex::new(State { runs, left, ..State::default() }), saving: Mutex::new(()) })
+    }
+
+    /// Takes up the runs a XenoNet before this one left, once, when the
+    /// service starts. One whose process still runs is watched from here on,
+    /// so `stop` stops it and so does the end of its half hour. How it ends
+    /// isn't known (it isn't this process's child), and what it prints from
+    /// now on is lost, since the pipe it printed to closed with the XenoNet
+    /// that started it. The others are over: each record gets its end, and
+    /// the prompt files they left go.
+    pub fn adopt(self: &Arc<Self>) {
+        let mut going = Vec::new();
+        {
+            let mut s = self.state.locked();
+            let left = std::mem::take(&mut s.left);
+            for r in s.runs.iter_mut().filter(|r| r.end.is_none() && left.contains(&r.id)) {
+                match r.pid.and_then(|pid| Left::find(pid as u32, r.at)) {
+                    Some(group) => going.push((r.id.clone(), r.key.clone(), r.at, group)),
+                    None => r.end = Some(now_ms()),
+                }
+            }
+            s.watching.extend(going.iter().map(|(_, key, _, _)| key.clone()));
+        }
+        self.save();
+        self.drop_prompts();
+        for (id, key, at, group) in going {
+            let me = self.clone();
+            std::thread::spawn(move || {
+                let mut timed_out = false;
+                while group.running() {
+                    timed_out = now_ms() - at >= runs::TURN_MS;
+                    if timed_out || me.state.locked().stopping.contains(&key) {
+                        group.kill();
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(250));
+                }
+                me.over(&id, &key, None, timed_out);
+            });
+        }
+    }
+
+    /// Removes the prompt files an earlier XenoNet's runs were given. Each
+    /// goes when its run ends, which that XenoNet didn't see; a run still
+    /// going read its own as it started.
+    fn drop_prompts(&self) {
+        let Some(names) = self.dir.as_ref().and_then(|d| std::fs::read_dir(d.join("runs")).ok()) else { return };
+        for e in names.flatten() {
+            let old = e.metadata().ok().and_then(|m| xenonet_os::fs::mtime_ms_of(&m).ok()).is_some_and(|at| at < self.since);
+            if old && e.path().extension().is_some_and(|x| x == "prompt") {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
+    }
+
+    /// The run `id` is over: its record says how it ended, and its session
+    /// is let go once that is saved, so whoever sees it free (a restart, the
+    /// next run) reads how this one ended.
+    fn over(&self, id: &str, key: &str, code: Option<i32>, timed_out: bool) {
+        let end = now_ms();
+        if let Some(r) = self.state.locked().runs.iter_mut().find(|r| r.id == id) {
+            r.end = Some(end);
+            r.exit = code.map(f64::from);
+            r.ms = Some(end - r.at);
+            r.timed_out = timed_out;
+        }
+        self.save();
+        self.release(key);
     }
 
     /// Whether a run for `key` is under way: one this runner watches, or
@@ -337,8 +412,7 @@ impl Runner {
     }
 
     /// Stops the run under way for `key`, and everything it started, when
-    /// this runner watches one: whether it does. One started before a
-    /// restart runs on until it ends.
+    /// this runner watches one (its own, or one it adopted): whether it does.
     pub fn stop(&self, key: &str) -> bool {
         let mut s = self.state.locked();
         if !s.watching.iter().any(|k| k == key) {
@@ -438,7 +512,7 @@ impl Runner {
         // A job object: Adytum's exec has no process group on Windows.
         #[cfg(windows)]
         let tree = xenonet_os::process::Tree::of(child.child_mut());
-        let run = Run { id, key: key.to_string(), app: app.to_string(), pid: Some(f64::from(pid)), at, end: None, exit: None, ms: None, timed_out: false };
+        let run = Run { id: id.clone(), key: key.to_string(), app: app.to_string(), pid: Some(f64::from(pid)), at, end: None, exit: None, ms: None, timed_out: false };
         self.state.locked().runs.push(run);
         self.save();
         if let Some(o) = child.stdout() {
@@ -493,21 +567,8 @@ impl Runner {
                 }
                 std::thread::sleep(Duration::from_millis(250));
             }
-            let end = now_ms();
-            {
-                let mut s = me.state.locked();
-                if let Some(r) = s.runs.iter_mut().find(|r| r.pid == Some(f64::from(pid)) && r.key == key && r.end.is_none()) {
-                    r.end = Some(end);
-                    r.exit = code.map(f64::from);
-                    r.ms = Some(end - r.at);
-                    r.timed_out = timed_out;
-                }
-            }
             drop(temp);
-            // Saved before the session is let go, so whoever sees it free
-            // (a restart, the next run) reads how this one ended.
-            me.save();
-            me.release(&key);
+            me.over(&id, &key, code, timed_out);
         });
         Ok(pid)
     }
@@ -576,6 +637,63 @@ mod tests {
         assert!(log.contains("out: hello") && log.contains("err"), "{log}");
         let again = Runner::new(Some(dir.clone()), Some(db));
         assert_eq!(again.list(), r.list(), "the records are read back");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_run_a_restart_left_is_watched_if_it_still_runs_and_ended_if_it_doesnt() {
+        use std::os::unix::process::CommandExt as _;
+        let dir = std::env::temp_dir().join(format!("xenonet-runner-left-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("runs")).unwrap();
+        // The runs of a XenoNet that is gone: processes and records alone.
+        let leave = || std::process::Command::new("sh").args(["-c", "sleep 300 & wait"]).process_group(0).spawn().unwrap();
+        let (mut going, mut other) = (leave(), leave());
+        let mut gone = leave();
+        let kill = |c: &std::process::Child| std::process::Command::new("kill").args(["-9", "--", &format!("-{}", c.id())]).status().unwrap();
+        assert!(kill(&gone).success());
+        gone.wait().unwrap();
+        let now = now_ms();
+        let row = |id: &str, pid: u32, at: f64| RunRow {
+            id: id.into(),
+            key: format!("claude:{id}"),
+            app: "claude".into(),
+            pid: Some(f64::from(pid)),
+            at,
+            end: None,
+            exit: None,
+            ms: None,
+            timed_out: false,
+        };
+        let db = Arc::new(Db::memory().unwrap());
+        // `other` has the number of a run that started ten minutes ago.
+        db.put_runs(&[row("going", going.id(), now), row("other", other.id(), now - 600e3), row("gone", gone.id(), now)]).unwrap();
+        std::fs::write(dir.join("runs/x.prompt"), "a prompt").unwrap();
+        std::thread::sleep(Duration::from_millis(20));
+        let r = Runner::new(Some(dir.clone()), Some(db.clone()));
+        std::thread::sleep(Duration::from_millis(20));
+        std::fs::write(dir.join("runs/y.prompt"), "one of its own").unwrap();
+        r.adopt();
+        let ended = |id: &str| r.list().iter().find(|x| x.id == id).unwrap().end.is_some();
+        assert_eq!((ended("going"), ended("other"), ended("gone")), (false, true, true));
+        assert!(r.running("claude:going") && !r.running("claude:other") && !r.running("claude:gone"));
+        assert!(other.try_wait().unwrap().is_none(), "another program with the run's number is left alone");
+        assert!(db.runs().unwrap().iter().filter(|x| x.end.is_some()).count() == 2, "the ends are kept");
+        assert!(!dir.join("runs/x.prompt").exists() && dir.join("runs/y.prompt").exists());
+        // Stopped, it and what it started go, and its record has its end.
+        assert!(r.stop("claude:going") && !r.stop("claude:other"));
+        let ends = |r: &Runner, key: &str| {
+            let end = Instant::now() + Duration::from_secs(10);
+            while r.running(key) {
+                assert!(Instant::now() < end, "{key} ended");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        };
+        assert_eq!(going.wait().unwrap().code(), None, "killed by a signal");
+        ends(&r, "claude:going");
+        assert!(ended("going"));
+        assert!(kill(&other).success());
+        other.wait().unwrap();
         let _ = std::fs::remove_dir_all(&dir);
     }
 
