@@ -1,0 +1,135 @@
+{
+  "addresses": [
+    "https://auth.openai.com/oauth/revoke",
+    "https://auth.openai.com/oauth/token"
+  ],
+  "signIn": {
+    "prompt": "\nWelcome to Codex [v\u001b[90m<version>\u001b[0m]\n\u001b[90mOpenAI's command-line coding agent\u001b[0m\n\nFollow these steps to sign in with ChatGPT using device code authorization:\n\n1. Open this link in your browser and sign in to your account\n   \u001b[94mhttps://auth.openai.com/codex/device\u001b[0m\n\n2. Enter this one-time code \u001b[90m(expires in 15 minutes)\u001b[0m\n   \u001b[94mABCD-12345\u001b[0m\n\n\u001b[90mContinue only if you started this login in Codex. If a website or another person gave you this code, cancel.\u001b[0m\n\n",
+    "login": [
+      {
+        "method": "POST",
+        "path": "/api/accounts/deviceauth/usercode",
+        "type": "application/json",
+        "originator": null,
+        "userAgent": null,
+        "fields": {
+          "client_id": "app_EMoamEEZ73f0CkXaXp7hrann"
+        }
+      },
+      {
+        "method": "POST",
+        "path": "/api/accounts/deviceauth/token",
+        "type": "application/json",
+        "originator": null,
+        "userAgent": null,
+        "fields": {
+          "device_auth_id": "...",
+          "user_code": "..."
+        }
+      },
+      {
+        "method": "POST",
+        "path": "/oauth/token",
+        "type": "application/x-www-form-urlencoded",
+        "originator": null,
+        "userAgent": null,
+        "fields": {
+          "grant_type": "authorization_code",
+          "client_id": "app_EMoamEEZ73f0CkXaXp7hrann",
+          "code": "...",
+          "redirect_uri": "...",
+          "code_verifier": "..."
+        }
+      }
+    ],
+    "session": [
+      "auth_mode: string",
+      "OPENAI_API_KEY: null",
+      "tokens.id_token: string",
+      "tokens.access_token: string",
+      "tokens.refresh_token: string",
+      "tokens.oauth_provenance.issuer: string",
+      "tokens.oauth_provenance.client_id: string",
+      "tokens.login_owner_id: string",
+      "tokens.account_id: string",
+      "last_refresh: string"
+    ],
+    "turn": [
+      "turn.completed"
+    ],
+    "refresh": {
+      "method": "POST",
+      "path": "/oauth/token",
+      "type": "application/json",
+      "originator": "codex_exec",
+      "userAgent": "codex_exec/<version> (<system>) <terminal>",
+      "fields": {
+        "client_id": "app_EMoamEEZ73f0CkXaXp7hrann",
+        "grant_type": "refresh_token",
+        "refresh_reason": "proactive_expiry",
+        "refresh_token": "..."
+      }
+    },
+    "refreshKeepsLogin": true,
+    "logout": {
+      "code": 0,
+      "revoke": {
+        "method": "POST",
+        "path": "/oauth/revoke",
+        "type": "application/json",
+        "originator": "codex_cli_rs",
+        "userAgent": "codex_cli_rs/<version> (<system>) <terminal>",
+        "fields": {
+          "token": "...",
+          "token_type_hint": "refresh_token",
+          "client_id": "app_EMoamEEZ73f0CkXaXp7hrann"
+        }
+      }
+    }
+  },
+  "deviceOff": {
+    "code": 1,
+    "said": "Error logging in: device code login is not enabled for this Codex server. Use the browser login or verify the server URL."
+  },
+  "notSignedIn": {
+    "code": 1,
+    "events": [],
+    "stderr": [
+      "Error: Not logged in. Run `codex login` or set CODEX_API_KEY."
+    ]
+  },
+  "apiKey": {
+    "session": [
+      "auth_mode: string",
+      "OPENAI_API_KEY: string"
+    ],
+    "recovers": [
+      "error: Reconnecting... 1/5 (unexpected status 401 Unauthorized: refused)",
+      "turn.completed"
+    ]
+  },
+  "kinds": {
+    "tokens, no auth_mode": "chatgpt",
+    "tokens and a key, no auth_mode": "apikey",
+    "tokens and a key, auth_mode chatgpt": "chatgpt",
+    "tokens and a key, auth_mode apikey": "apikey"
+  },
+  "refreshRefused": {
+    "refresh_token_expired": [
+      "error: Your access token could not be refreshed because your refresh token has expired. Please log out and sign in again.",
+      "turn.failed: Your access token could not be refreshed because your refresh token has expired. Please log out and sign in again."
+    ],
+    "refresh_token_invalidated": [
+      "error: Your access token could not be refreshed because your refresh token was revoked. Please log out and sign in again.",
+      "turn.failed: Your access token could not be refreshed because your refresh token was revoked. Please log out and sign in again."
+    ],
+    "refresh_token_reused": [
+      "error: Your access token could not be refreshed because your refresh token was already used. Please log out and sign in again.",
+      "turn.failed: Your access token could not be refreshed because your refresh token was already used. Please log out and sign in again."
+    ],
+    "something_else": [
+      "error: Your access token could not be refreshed. Please log out and sign in again.",
+      "turn.failed: Your access token could not be refreshed. Please log out and sign in again."
+    ]
+  }
+}
