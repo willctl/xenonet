@@ -102,13 +102,15 @@ impl World {
     /// The one line a request left. The last bytes of an answer can be read
     /// a moment before its line is written.
     async fn line(&self) -> Line {
+        let mut left = None;
         for _ in 0..100 {
-            if let Some(l) = self.lines.lock().expect("lock").pop() {
-                return l;
+            left = self.lines.lock().expect("lock").pop();
+            if left.is_some() {
+                break;
             }
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
-        panic!("no line was written");
+        left.expect("a line for the request")
     }
     async fn refused(&self, first: &str, headers: &[&str], body: &[u8], code: &str) {
         let answer = send(self, first, headers, body).await;
@@ -256,6 +258,32 @@ async fn an_answer_comes_back_as_it_is_written() {
     let mut rest = String::new();
     s.read_to_string(&mut rest).await.expect("the rest");
     assert!(rest.contains("event: two"), "{rest}");
+}
+
+#[tokio::test]
+async fn a_body_past_the_limit_is_refused() {
+    let w = anthropic().await;
+    w.refused("POST /v1/messages", &[&w.bearer(), JSON], &vec![b' '; 32 * 1024 * 1024 + 1], "too-large").await;
+}
+
+#[tokio::test]
+async fn it_serves_a_pipe_as_it_does_a_socket() {
+    // What carries a cell's calls may be no socket of this machine.
+    let (at, reached) = stand_in(OK, "").await;
+    let log: Log = Arc::new(|_| {});
+    let proxy = Arc::new(Proxy::before_a_stand_in(Provider::Anthropic, at, &Credential::Token(REAL.into()), log).expect("a proxy"));
+    let (mut run, ours) = tokio::io::duplex(1024);
+    let request = format!(
+        "POST /v1/messages HTTP/1.1\r\nhost: p\r\nauthorization: Bearer {}\r\n{JSON}\r\nconnection: close\r\ncontent-length: {}\r\n\r\n{BODY}",
+        proxy.placeholder(),
+        BODY.len()
+    );
+    tokio::spawn(proxy.serve(ours));
+    run.write_all(request.as_bytes()).await.expect("sent");
+    let mut answer = String::new();
+    run.read_to_string(&mut answer).await.expect("an answer");
+    assert!(answer.starts_with("HTTP/1.1 200 OK"), "{answer}");
+    assert_eq!(reached.lock().expect("lock").len(), 1);
 }
 
 #[tokio::test]
