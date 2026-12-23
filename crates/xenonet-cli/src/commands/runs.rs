@@ -176,6 +176,88 @@ fn domains(args: &[String], flags: &Flags) -> Done {
     Ok(0)
 }
 
+/// `xenonet runs list`: what runs here unattended.
+fn list(flags: &Flags) -> Done {
+    let v = need(flags)?.request("GET", "/api/runs/list", None, &[]).map_err(|r| Fail::new(r.message, 1))?;
+    if flags.on("json") {
+        json(&v);
+        return Ok(0);
+    }
+    let runs = v["runs"].as_array().cloned().unwrap_or_default();
+    for r in &runs {
+        print(run_words(r, xenonet_text::time::now_ms()));
+    }
+    if runs.is_empty() {
+        print("Nothing runs here unattended.");
+    }
+    if on(&v, "paused") {
+        print("XenoNet is paused: nothing starts until xenonet live resume.");
+    }
+    Ok(0)
+}
+
+/// One run in a line: the id that stops it, what it is, how long it has gone
+/// on, and what ends it.
+fn run_words(r: &Value, now: f64) -> String {
+    let at = r["at"].as_f64().map(|at| format!(", {:.0} min so far", ((now - at) / 60e3).max(0.0))).unwrap_or_default();
+    let limits = r["limits"].as_object().map(|l| format!(" of {} at most, {} steps", l["minutes"], l["steps"])).unwrap_or_default();
+    let place = if t(r, "in") == "cell" { " in a cell" } else { "" };
+    let session = r["session"].as_str().filter(|s| r["id"] != *s).map_or(String::new(), |s| format!("  {s}"));
+    format!("{}  {}{place}{at}{limits}{session}", t(r, "id"), t(r, "app"))
+}
+
+/// `xenonet runs stop <run>` or `--all`.
+fn stop(args: &[String], flags: &Flags) -> Done {
+    let body = match (args.first(), flags.on("all")) {
+        (None, true) => json!({ "all": true }),
+        (Some(run), false) => json!({ "run": run }),
+        (Some(_), true) => return Err(Fail::new("say one run, or --all, not both", 2)),
+        (None, false) => return Err(Fail::new("say which run: xenonet runs stop <run> (xenonet runs list has them), or --all", 2)),
+    };
+    let v = need(flags)?.request("POST", "/api/runs/stop", Some(&body), &[]).map_err(|r| Fail::new(r.message, 1))?;
+    if flags.on("json") {
+        json(&v);
+    } else {
+        print(stopped_words(&v));
+    }
+    Ok(i32::from(!on(&v, "ok")))
+}
+
+fn stopped_words(v: &Value) -> String {
+    if let Some(all) = v["stopped"].as_object() {
+        let wrong: String = v["wrong"].as_array().into_iter().flatten().filter_map(Value::as_str).map(|w| format!("\n{} {w}", c::red("✗"))).collect();
+        let paused = if on(v, "paused") { "\nXenoNet is paused, so nothing starts and no session is woken until xenonet live resume." } else { "" };
+        return format!("Stopping {} runs, {} runs in cells and {} open sessions.{paused}{wrong}", all["runs"], all["cells"], all["sessions"]);
+    }
+    let one = v["stopped"][0].as_str().unwrap_or_default();
+    format!("{} Stopping {one}. It isn't resumed by itself: only your own message starts another turn of it.", c::green("✓"))
+}
+
+/// `xenonet runs limits [set --minutes <n> --steps <n> | clear]`.
+fn limits(args: &[String], flags: &Flags) -> Done {
+    let (method, body) = match args.first().map(String::as_str) {
+        None | Some("status") => ("GET", Value::Null),
+        Some("set") => ("PUT", json!({ "minutes": whole(flags, "minutes")?, "steps": whole(flags, "steps")? })),
+        Some("clear") => ("DELETE", Value::Null),
+        Some(sub) => return Err(Fail::new(format!("no such: xenonet runs limits {sub}. xenonet runs --help says more."), 2)),
+    };
+    let v = need(flags)?.request(method, "/api/runs/limits", (!body.is_null()).then_some(&body), &[]).map_err(|r| Fail::new(r.message, 1))?;
+    if flags.on("json") {
+        json(&v);
+    } else {
+        print(format!("A run that starts now ends after {} minutes or {} steps, whichever comes first.", v["minutes"], v["steps"]));
+    }
+    Ok(0)
+}
+
+/// A flag's whole number, or none when it isn't there.
+fn whole(flags: &Flags, name: &str) -> Result<Option<u32>, Fail> {
+    if !flags.has(name) {
+        return Ok(None);
+    }
+    flags.str(name).and_then(|v| v.parse().ok()).map(Some).ok_or_else(|| Fail::new(format!("--{name} takes a whole number"), 2))
+}
+
 /// Whether a sign-in is by a code entered at OpenAI's page: Codex's, unless
 /// `--api-key` gives a key instead.
 fn by_device(app: &str, flags: &Flags) -> bool {
@@ -185,6 +267,12 @@ fn by_device(app: &str, flags: &Flags) -> bool {
 pub fn run(args: &[String], flags: &Flags) -> Done {
     if args.first().map(String::as_str) == Some("domains") {
         return domains(&args[1..], flags);
+    }
+    match args.first().map(String::as_str) {
+        Some("list") => return list(flags),
+        Some("stop") => return stop(&args[1..], flags),
+        Some("limits") => return limits(&args[1..], flags),
+        _ => {}
     }
     let s = need(flags)?;
     // The app whose runs this is for: Claude Code's unless --app codex.
@@ -239,6 +327,28 @@ mod tests {
         assert!(by_device("codex", &flags("runs sign-in --app codex")));
         assert!(!by_device("codex", &flags("runs sign-in --app codex --api-key")), "the key is read instead");
         assert!(!by_device("claude", &flags("runs sign-in")));
+    }
+
+    #[test]
+    fn a_stop_names_one_run_or_all_of_them_and_a_limit_is_a_whole_number() {
+        let run = |a: &str| {
+            let p = parse(&a.split(' ').map(str::to_owned).collect::<Vec<_>>());
+            super::run(&p.rest[1..], &p.flags).expect_err("refused before the service is asked").message
+        };
+        assert!(run("runs stop").contains("say which run"));
+        assert!(run("runs stop run_1 --all").contains("not both"));
+        assert!(run("runs limits set --minutes soon").contains("whole number"));
+        assert!(run("runs limits set --steps -1").contains("whole number"));
+        assert!(run("runs limits raise").contains("no such"));
+    }
+
+    #[test]
+    fn what_runs_and_what_was_stopped_are_said_with_their_limits_and_the_way_back() {
+        let r = json!({ "id": "run_1", "app": "an-app", "session": "an-app:x", "at": 0, "limits": { "minutes": 30, "steps": 200 }, "in": "cell" });
+        assert_eq!(run_words(&r, 120e3), "run_1  an-app in a cell, 2 min so far of 30 at most, 200 steps  an-app:x");
+        let all = stopped_words(&json!({ "ok": false, "stopped": { "runs": 2, "cells": 1, "sessions": 0 }, "paused": true, "wrong": ["one"] }));
+        assert!(all.contains("2 runs, 1 runs in cells") && all.contains("xenonet live resume") && all.contains("one"), "{all}");
+        assert!(stopped_words(&json!({ "ok": true, "stopped": ["run_1"] })).contains("Stopping run_1. It isn't resumed by itself"));
     }
 
     #[test]

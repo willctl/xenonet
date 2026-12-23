@@ -304,6 +304,11 @@ pub const RULES: &[Rule] = &[
     r("GET",    "/api/runs/sandbox-domains", YOU, Nothing),
     r("PUT",    "/api/runs/sandbox-domains", YOU, Nothing),
     r("DELETE", "/api/runs/sandbox-domains", YOU, Nothing),
+    r("GET",    "/api/runs/list", YOU, Nothing),
+    r("GET",    "/api/runs/limits", YOU, Nothing),
+    r("PUT",    "/api/runs/limits", YOU, Nothing),
+    r("DELETE", "/api/runs/limits", YOU, Nothing),
+    r("POST",   "/api/runs/stop", YOU, Nothing),
     r("GET",    "/api/cells", YOU, Nothing),
     r("GET",    "/api/cells/runs", YOU, Nothing),
     r("GET",    "/api/cells/runs/*/diff", YOU, Nothing),
@@ -822,6 +827,10 @@ mod tests {
         // A sign-in, for either app (Codex's is the same route, with app=codex), is the person's own and never an agent's.
         for m in ["GET", "POST", "DELETE"] {
             assert_eq!(rule(m, "/api/runs/sign-in").unwrap().who, &[You], "{m}: the key or token XenoNet's runs sign in with is the person's to give, and not from under an agent");
+        }
+        // What bounds a run, and what stops it, is out of reach of every run.
+        for (m, p) in [("GET", "/api/runs/list"), ("GET", "/api/runs/limits"), ("PUT", "/api/runs/limits"), ("DELETE", "/api/runs/limits"), ("POST", "/api/runs/stop")] {
+            assert_eq!(rule(m, p).unwrap().who, &[You], "{m} {p}: the limits on runs and the off-switch are the person's, and not from under an agent");
         }
         assert_eq!(rule("POST", "/api/assistant/gr_0123456789abcdef01234567/tunnel/stop").unwrap().who, &[You]);
         assert_eq!(rule("POST", "/api/assistant/gr_0123456789abcdef01234567/tunnel/start").unwrap().who, &[Window]);

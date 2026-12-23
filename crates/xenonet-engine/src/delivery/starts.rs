@@ -591,6 +591,12 @@ pub fn finish(app: &str, log: &str) -> Option<Finish> {
     (apps::of(app)?.finish?)(log)
 }
 
+/// Whether the app says in these lines of a run's output that it ended the
+/// turn at the number of steps it was given.
+pub fn reached_steps(app: &str, log: &str) -> bool {
+    apps::of(app).and_then(|w| w.steps).is_some_and(|s| (s.reached)(log))
+}
+
 /// Whether the session called XenoNet's send tool in these lines of its
 /// output: it told someone what it found itself.
 pub fn reported(app: &str, log: &str) -> bool {

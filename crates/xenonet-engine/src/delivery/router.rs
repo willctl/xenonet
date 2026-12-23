@@ -133,6 +133,11 @@ pub trait Host {
     fn tmux_deliver(&mut self, pid: f64, text: &str) -> Delivered;
     /// Whether a headless resume is set up here (never in the demo).
     fn resumes(&mut self) -> bool;
+    /// Why the session is resumed or copied for nobody but the person: its
+    /// last run reached a limit or was stopped (`limits`).
+    fn ended_for_good(&mut self, _agent: &str) -> Option<String> {
+        None
+    }
     /// A turn resumed for the session (or, `fork`, a copy of it) with the
     /// message as its prompt.
     fn resume_deliver(&mut self, agent: &str, cwd: Option<&str>, text: &str, fork: bool) -> Delivered;
@@ -273,6 +278,16 @@ impl Router {
         Self::may_wake(h, from, agent)
     }
 
+    /// `may_wake_for`, for a turn XenoNet would run itself: a session whose
+    /// last run was ended for good gets none by itself, however it was asked,
+    /// even with the answer it waited for. The person's own message does it.
+    fn may_resume_for(h: &mut dyn Host, from: &str, agent: &str, granted: bool) -> Decision {
+        match (is_you(from), h.ended_for_good(agent)) {
+            (false, Some(why)) => Decision::Refuse(why),
+            _ => Self::may_wake_for(h, from, agent, granted),
+        }
+    }
+
     /// The wake setting network lets any sender wake a session, within
     /// the budgets; else your allowance for it, which has to cover actors
     /// (`--remote`) when an actor sends.
@@ -372,10 +387,10 @@ impl Router {
         if ways.is_some_and(|w| w.channel) && status == Some("idle") && h.channel_live(&id) {
             return Some("right away, through its channel");
         }
-        if status == Some("ended") && self.resumable(h, a) && Self::may_wake(h, from, &id).allowed() {
+        if status == Some("ended") && self.resumable(h, a) && Self::may_resume_for(h, from, &id, false).allowed() {
             return Some("right away, in a turn XenoNet resumes it for");
         }
-        if self.forkable(h, Some(a)) && Self::may_wake(h, from, &id).allowed() {
+        if self.forkable(h, Some(a)) && Self::may_resume_for(h, from, &id, false).allowed() {
             return Some("right away, in a copy XenoNet forks from it, since it's open elsewhere");
         }
         if ways.is_some_and(|w| w.server) && Self::may_wake(h, from, &id).allowed() {
@@ -628,7 +643,7 @@ impl Router {
                 // 4. A headless resume, for a Claude Code or Codex session whose
                 // process has gone, with your consent: never while it runs.
                 if h.resumes() && ended && super::resume::resume_command(&agent, None).is_some() {
-                    if let Decision::Refuse(why) = Self::may_wake_for(h, &from, &agent, granted) {
+                    if let Decision::Refuse(why) = Self::may_resume_for(h, &from, &agent, granted) {
                         tried.push(format!("resume: {why}"));
                     } else {
                         let Some(r) = self.push(h, key, |h| h.resume_deliver(&agent, cwd.as_deref(), &text, false))? else { return Ok(false) };
@@ -641,7 +656,7 @@ impl Router {
                 } else if !guest && Self::forkable_for(h, view.as_ref(), granted) {
                     // 5. A copy of a Claude Code session a process holds, under
                     // wake network: it answers with the whole context, now.
-                    if let Decision::Refuse(why) = Self::may_wake_for(h, &from, &agent, granted) {
+                    if let Decision::Refuse(why) = Self::may_resume_for(h, &from, &agent, granted) {
                         tried.push(format!("fork: {why}"));
                     } else {
                         let Some(r) = self.push(h, key, |h| h.resume_deliver(&agent, cwd.as_deref(), &text, true))? else { return Ok(false) };
@@ -762,6 +777,11 @@ mod tests {
         took: Vec<f64>,
         pushes: usize,
         armed: usize,
+        /// The session has ended and can be resumed, and why it is resumed
+        /// for nobody but the person, if its last run ended it for good.
+        ended: bool,
+        for_good: Option<String>,
+        resumed: usize,
     }
 
     impl Fake<'_> {
@@ -795,13 +815,13 @@ mod tests {
         }
         fn clear(&mut self, _key: &str) {}
         fn view(&mut self, id: &str) -> Option<Value> {
-            Some(json!({ "id": id, "app": "codex", "status": "idle", "title": "the session" }))
+            Some(json!({ "id": id, "app": "codex", "status": if self.ended { "ended" } else { "idle" }, "ended": self.ended, "title": "the session" }))
         }
         fn listening(&mut self, _id: &str) -> bool {
             false
         }
         fn contact_pid(&mut self, _agent: &str) -> Option<f64> {
-            Some(77.0)
+            (!self.ended).then_some(77.0)
         }
         fn take(&mut self, agent: &str, id: &Value, now: f64) -> Result<bool> {
             Ok(!self.store.mark_seen(agent, &[id.as_f64().unwrap()], now).unwrap().is_empty())
@@ -843,10 +863,14 @@ mod tests {
             self.typed.clone()
         }
         fn resumes(&mut self) -> bool {
-            false
+            self.ended
+        }
+        fn ended_for_good(&mut self, _agent: &str) -> Option<String> {
+            self.for_good.clone()
         }
         fn resume_deliver(&mut self, _agent: &str, _cwd: Option<&str>, _text: &str, _fork: bool) -> Delivered {
-            Err("none".into())
+            self.resumed += 1;
+            Ok("pid 9".into())
         }
     }
 
@@ -854,7 +878,10 @@ mod tests {
         xenonet_platforms::install();
         let store = Tables::memory();
         let id = store.send(&json!({ "sender": "you", "target": S, "body": "hi", "recipients": [S] }), 1.0).unwrap();
-        (Fake { router, store, typed, hooked, took: vec![], pushes: 0, armed: 0 }, json!({ "id": id, "from": xenonet_model::ids::YOU, "to": [S], "text": "hi" }))
+        (
+            Fake { router, store, typed, hooked, took: vec![], pushes: 0, armed: 0, ended: false, for_good: None, resumed: 0 },
+            json!({ "id": id, "from": xenonet_model::ids::YOU, "to": [S], "text": "hi" }),
+        )
     }
 
     #[test]
@@ -866,6 +893,29 @@ mod tests {
         let rec = &router.list(1)[0];
         assert_eq!((rec["state"].clone(), rec["how"].clone()), (json!("live"), json!("tmux")));
         assert_eq!((rec["ackedAt"].clone(), h.armed), (json!(1), 0), "that hook is its ack, so it isn't told again a minute later");
+    }
+
+    #[test]
+    fn a_session_ended_for_good_is_resumed_by_the_persons_message_and_by_no_other() {
+        const ENDED: &str = "codex:0190d3e0-0000-7000-8000-00000000ab01";
+        xenonet_platforms::install();
+        let went = |from: &str, for_good: bool, start_end: bool| {
+            let router = Router::default();
+            let store = Tables::memory();
+            let id = store.send(&json!({ "sender": from, "target": ENDED, "body": "go on", "recipients": [ENDED] }), 1.0).unwrap();
+            let for_good = for_good.then(|| "its last run reached its time limit".to_string());
+            let mut h = Fake { router: &router, store, typed: Err("no pane".into()), hooked: false, took: vec![], pushes: 0, armed: 0, ended: true, for_good, resumed: 0 };
+            let way = router.way(&mut h, from, &json!({ "id": ENDED, "app": "codex", "status": "ended", "ended": true }));
+            router.route(&mut h, &json!({ "id": id, "from": from, "to": [ENDED], "text": "go on", "startEnd": start_end })).unwrap();
+            (h.resumed, way.is_some(), router.list(1)[0].to_string())
+        };
+        let other = "claude:0190d3e0-0000-7000-8000-00000000ab02";
+        assert_eq!(went(other, false, false).0, 1, "the control: any sender may, with your allowance");
+        let (resumed, way, rec) = went(other, true, false);
+        assert_eq!((resumed, way), (0, false), "{rec}");
+        // Not even with the end of a start it asked for, which wakes without your allowance.
+        assert_eq!(went(other, true, true).0, 0);
+        assert_eq!((went("you", true, false).0, went(xenonet_model::ids::YOU, true, false).0), (1, 1), "your message is your word");
     }
 
     #[test]

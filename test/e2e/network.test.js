@@ -873,7 +873,7 @@ test("the guard on what's yours refuses a label's words, Enter in a form and a p
     await assert.rejects(guard.point(at), yours, id);
     await assert.rejects(guard.command(id), yours, id);
   }
-  assert.deepEqual(commands.filter((c) => c.yours).map((c) => c.id), ["pause-messages", "refusal-context"]);
+  assert.deepEqual(commands.filter((c) => c.yours).map((c) => c.id), ["pause-messages", "stop-unattended", "refusal-context"]);
   await s.driver("palette", "> wallpaper");
   await s.driver("settled");
   await enter();
