@@ -4,7 +4,7 @@
 
 use crate::frontmatter::{self, Meta};
 use crate::text::*;
-use crate::wiki::{Error, Result, assert_no_secrets, atomic_write, fsync_dir, norm_page_refs, norm_tags, norm_tags_val, normalize_app, read_if_exists, wiki_err, write_synced};
+use crate::wiki::{Result, assert_no_secrets, atomic_write, fsync_dir, norm_page_refs, norm_tags, norm_tags_val, normalize_app, read_if_exists, wiki_err, write_synced};
 use regex::Regex;
 use serde_json::{Value, json};
 use std::fs;
@@ -437,22 +437,11 @@ fn note_from_text(id: &str, text: &str, mtime: i64) -> Note {
 /// Pending notes (oldest first), each with its queue state: pending | retrying | dead.
 pub fn list_notes(wiki_dir: &Path) -> Result<Vec<Note>> {
     let p = curator_paths(wiki_dir);
-    let rd = match fs::read_dir(crate::wiki::confined_path(wiki_dir, &p.inbox)?) {
-        Ok(rd) => rd,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
-        Err(e) => return Err(Error::Io(e)),
-    };
     let mut notes = Vec::new();
-    for e in rd.flatten() {
-        let n = e.file_name().to_string_lossy().to_string();
-        if n.starts_with('.') {
-            continue;
-        }
-        let Some(id) = n.strip_suffix(".md") else { continue };
-        let Ok(path) = crate::wiki::confined_path(wiki_dir, &e.path()) else { continue };
-        let Some((len, mtime)) = crate::readcache::stamp(&e) else { continue };
-        let Some(text) = crate::readcache::read(&path, len, mtime) else { continue }; // filed or removed mid-read
-        let mut note = note_from_text(id, &to_lf(&text), (mtime / 1_000_000) as i64);
+    for f in crate::wiki::files_in(wiki_dir, &p.inbox)? {
+        let Some(id) = f.name.strip_suffix(".md").filter(|n| !n.starts_with('.')) else { continue };
+        let Some(text) = crate::readcache::read(&f.path, f.len, f.mtime) else { continue }; // filed or removed mid-read
+        let mut note = note_from_text(id, &to_lf(&text), (f.mtime / 1_000_000) as i64);
         let state = crate::wiki::confined_path(wiki_dir, &p.state.join(format!("{id}.json"))).ok().and_then(|p| read_json(&p)).unwrap_or(Value::Null);
         note.attempts = state.get("attempts").and_then(Value::as_i64).unwrap_or(0);
         note.last_error = state.get("lastError").and_then(Value::as_str).unwrap_or("").to_string();
@@ -473,31 +462,26 @@ pub fn list_notes(wiki_dir: &Path) -> Result<Vec<Note>> {
     Ok(notes)
 }
 
-/// Notes the curator has filed (.curator/done/YYYY/MM), each with its rel there.
-pub fn filed_notes(wiki_dir: &Path) -> Vec<Note> {
-    let Ok(done) = crate::wiki::confined_path(wiki_dir, &curator_paths(wiki_dir).done) else { return vec![] };
-    let mut notes = vec![];
-    for y in fs::read_dir(&done).into_iter().flatten().flatten() {
-        if crate::wiki::confined_path(wiki_dir, &y.path()).is_err() {
-            continue;
-        }
-        for m in fs::read_dir(y.path()).into_iter().flatten().flatten() {
-            if crate::wiki::confined_path(wiki_dir, &m.path()).is_err() {
-                continue;
-            }
-            for e in fs::read_dir(m.path()).into_iter().flatten().flatten() {
-                let name = e.file_name().to_string_lossy().to_string();
-                let Some(id) = name.strip_suffix(".md").filter(|id| is_note_id(id)) else { continue };
-                let Ok(path) = crate::wiki::confined_path(wiki_dir, &e.path()) else { continue };
-                let Some((len, mtime)) = crate::readcache::stamp(&e) else { continue };
-                let Some(text) = crate::readcache::read(&path, len, mtime) else { continue };
-                let mut n = note_from_text(id, &to_lf(&text), (mtime / 1_000_000) as i64);
-                n.rel = format!(".curator/done/{}/{}/{name}", y.file_name().to_string_lossy(), m.file_name().to_string_lossy());
-                notes.push(n);
+/// The files of the notes the curator has filed (.curator/done/YYYY/MM): (id, rel, file).
+pub fn filed_note_files(wiki_dir: &Path) -> Vec<(String, String, crate::wiki::Listed)> {
+    let mut out = vec![];
+    for (y, year) in crate::wiki::dirs_in(wiki_dir, &curator_paths(wiki_dir).done) {
+        for (m, month) in crate::wiki::dirs_in(wiki_dir, &year) {
+            for f in crate::wiki::files_in(wiki_dir, &month).unwrap_or_default() {
+                if let Some(id) = f.name.strip_suffix(".md").filter(|id| is_note_id(id)) {
+                    out.push((id.to_string(), format!(".curator/done/{y}/{m}/{}", f.name), f));
+                }
             }
         }
     }
-    notes
+    out
+}
+
+/// A filed note, from its file's text.
+pub fn filed_note(id: &str, rel: &str, text: &str, mtime: i128) -> Note {
+    let mut n = note_from_text(id, &to_lf(text), (mtime / 1_000_000) as i64);
+    n.rel = rel.to_string();
+    n
 }
 
 /// A note wherever it is (inbox or filed), as (rel, text): text is a status line, then the note file.
@@ -710,7 +694,7 @@ mod tests {
         assert!(read_note(&wiki, id).is_err());
         fs::create_dir_all(&p.done).unwrap();
         std::os::unix::fs::symlink(&outside, p.done.join("2026")).unwrap();
-        assert!(filed_notes(&wiki).is_empty());
+        assert!(filed_note_files(&wiki).is_empty());
         std::os::unix::fs::symlink(&outside, &p.keys).unwrap();
         let input = NoteInput { app: "audit".into(), title: "Synthetic note".into(), ..Default::default() };
         assert!(submit_note(&wiki, &input, "", "", &By::Local("test")).is_err());
@@ -773,11 +757,11 @@ mod tests {
         assert!(read_note(&wiki, "2026-01-01_00-00-00-000-000000").is_err());
         assert!(read_note(&wiki, "../x").is_err());
 
-        let filed_notes = filed_notes(&wiki);
-        assert_eq!(filed_notes.len(), 1);
-        assert_eq!(filed_notes[0].id, filed);
-        assert_eq!(filed_notes[0].rel, format!(".curator/done/2026/09/{filed}.md"));
-        assert_eq!(filed_notes[0].app, "claude-code");
+        let files = filed_note_files(&wiki);
+        assert_eq!(files.len(), 1);
+        let (id, rel, f) = &files[0];
+        assert_eq!((id.clone(), rel.clone()), (filed.to_string(), format!(".curator/done/2026/09/{filed}.md")));
+        assert_eq!(filed_note(id, rel, &fs::read_to_string(&f.path).unwrap(), f.mtime).app, "claude-code");
         let _ = fs::remove_dir_all(&wiki);
     }
 
@@ -788,7 +772,7 @@ mod tests {
         let input = NoteInput { title: "x".into(), body: "y".into(), ..Default::default() };
         let by = By::Owner("cli");
         let Err(err) = submit_note_in_held_space(&gone, &input, "cli", "", &by) else { panic!("made a note in a missing space") };
-        assert!(matches!(&err, Error::Io(e) if e.kind() == std::io::ErrorKind::NotFound), "{err}");
+        assert!(matches!(&err, crate::wiki::Error::Io(e) if e.kind() == std::io::ErrorKind::NotFound), "{err}");
         assert!(!root.exists(), "nothing was made");
         std::fs::create_dir_all(&gone).unwrap();
         submit_note_in_held_space(&gone, &input, "cli", "", &by).unwrap();

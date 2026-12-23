@@ -24,8 +24,8 @@ pub(crate) mod sys;
 pub(crate) mod windows;
 
 use files::{
-    CLAUDE_ALLOW, POINTER, SERVER, backup_once, claude_allow_remove, claude_allow_set, edit_file, read_json, read_text, remove_block, render_plugin, to_json, toml_remove_approval, toml_set_approval,
-    tree_hash, upsert_block, write_lf,
+    CLAUDE_ALLOW, POINTER, SERVER, backup_once, claude_allow_remove, claude_allow_set, codex_hooks_remove, codex_hooks_set, edit_file, read_json, read_text, remove_block, render_plugin, to_json,
+    toml_remove_approval, toml_set_approval, tree_hash, upsert_block, write_lf,
 };
 use places::{EXE, Places, fwd};
 use serde_json::{Map, Value, json};
@@ -568,6 +568,22 @@ fn install(o: &Opts) -> Result<(), InstallError> {
         info(&format!("{}: managed block {}", fwd(file), if changed { "written" } else { "already current" }));
     }
 
+    if p.codex_hooks.parent().is_some_and(Path::is_dir) {
+        match edit_file(&p.codex_hooks, |t| codex_hooks_set(t, &hook)) {
+            Ok(changed) => {
+                info(&format!("{}: Xenolith's hooks {}", fwd(&p.codex_hooks), if changed { "written" } else { "already current" }));
+                if !apps::codex_trusts_hooks(&p) {
+                    warn("Codex and ChatGPT run hooks once you approve them: accept the prompt there, or type /hooks in Codex. Once is enough; updates don't ask again.");
+                    res.note("ChatGPT/Codex hooks", "click", "approve them once, in the app's prompt or with /hooks");
+                }
+            }
+            Err(InstallError(e)) => {
+                warn(&e);
+                problems.push(e);
+            }
+        }
+    }
+
     step("10", "Tool approval: ChatGPT/Codex and Claude Code");
     // --no-approve is kept, so an update doesn't turn the asking off again; --approve ends it.
     let no_approve = o.no_approve || (state["noApprove"] == true && !o.approve);
@@ -621,7 +637,6 @@ fn install(o: &Opts) -> Result<(), InstallError> {
     println!("  Runtime: {}", fwd(&p.runtime));
     println!("  Server:  {}", if transport == "http" { format!("service at {mcp_url}") } else { "launched by each app over stdio".into() });
     println!("\n  Restart the Claude and ChatGPT desktop apps to load the plugin and server.");
-    println!("  In ChatGPT, accept the Xenolith hook trust prompt when it appears.");
     println!("  Paste {} into each app's personal instructions.", fwd(&p.paste));
     if problems.is_empty() {
         return Ok(());
@@ -1159,6 +1174,17 @@ fn uninstall(o: &Opts) -> Result<(), InstallError> {
         } else {
             edit_file(file, |_| Ok(Some(next.clone())))?;
             info(&format!("{}: block removed", fwd(file)));
+        }
+    }
+
+    if let Some(text) = read_text(&p.codex_hooks)? {
+        match codex_hooks_remove(&text.replace("\r\n", "\n"), &hook_command(&p)) {
+            Ok(None) => {
+                let _ = std::fs::remove_file(&p.codex_hooks);
+                info(&format!("deleted {} (it held only Xenolith's hooks)", fwd(&p.codex_hooks)));
+            }
+            Ok(Some(next)) => info(&format!("{}: {}", fwd(&p.codex_hooks), if edit_file(&p.codex_hooks, |_| Ok(Some(next)))? { "Xenolith's hooks removed" } else { "nothing of Xenolith's" })),
+            Err(InstallError(e)) => warn(&e),
         }
     }
 

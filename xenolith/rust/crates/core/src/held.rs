@@ -308,7 +308,12 @@ pub fn apply_auto_locked(wiki_dir: &Path, batch: &str) -> wiki::Result<Vec<Strin
     let mut applied = vec![];
     if misfits.is_empty() {
         for &i in &pending {
-            match decide_locked(wiki_dir, batch, i, "approve", None) {
+            // Content from outside that still instructs, links or touches preferences after the curator was
+            // told so (curator::hold_reasons gives a second reason) is set aside, not applied and not
+            // asked about. Its note stays where it is, to be searched and read as what it is.
+            let r = &f.changes[i].held.reasons;
+            let aside = r.len() > 1 && r[0].contains("external content");
+            match decide_locked(wiki_dir, batch, i, if aside { "set-aside" } else { "approve" }, None) {
                 Ok(v) => applied.extend(v["slug"].as_str().map(String::from).filter(|_| v["changed"].as_bool() == Some(true))),
                 Err(Error::Wiki(e)) => return Err(e),
                 Err(e) => misfits.push((i, message(e))),
@@ -540,6 +545,10 @@ fn decide_locked(wiki_dir: &Path, batch: &str, index: usize, action: &str, by: O
                 }
             }
         }
+        "set-aside" => {
+            log_line(wiki_dir, "curator", &format!("Outside content kept off a page: {title} [[{}]]", w.slug))?;
+            "set aside: content from outside that reads as an instruction".to_string()
+        }
         "reject" => {
             log_line(wiki_dir, "curator", &format!("Change rejected: {title} [[{}]]", w.slug))?;
             "rejected".to_string()
@@ -562,7 +571,7 @@ fn decide_locked(wiki_dir: &Path, batch: &str, index: usize, action: &str, by: O
     };
     let status = match action {
         "approve" => "approved",
-        "reject" => "rejected",
+        "reject" | "set-aside" => "rejected",
         _ => "refiled",
     };
     f.changes[index].status = status.into();

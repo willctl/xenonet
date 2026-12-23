@@ -102,12 +102,14 @@ fn lead_in(wiki_dir: &str, curated: bool) -> String {
         "Record decisions, outcomes, preferences, facts and follow-ups worth keeping with context_log, and keep topic pages current with context_upsert_page."
     };
     format!(
-        "Shared long-term memory for this user, for every app and agent they use (folder: {wiki_dir}). Call context_start once at the beginning of EVERY conversation, before your first substantive reply, and follow the protocol it returns. Search it (context_search) before asking the user for context they may have given before. {writes} Never store secrets."
+        "The user's shared long-term memory, for every app and agent they use (folder: {wiki_dir}). Call context_start once at the beginning of a conversation, before your first substantive reply: it returns the rules to follow and what there is. Before asking the user for context they may have given before, call context_search. {writes} Never store secrets."
     )
 }
 
-/// The instructions a client gets at initialize. A token's holder may be elsewhere: it sees no
-/// folder of this machine's, only that the wiki is Xenolith's.
+/// The instructions a client gets at initialize: what this is and the calls to make, in few words. The
+/// protocol comes with context_start. (It used to be here too: 5,900 characters, of which Claude Code
+/// keeps the first 4,096, so its last rules never arrived and the others arrived twice.) A token's
+/// holder may be elsewhere: it sees no folder of this machine's, only that the wiki is Xenolith's.
 pub fn instructions_for(st: &State, who: &Principal) -> String {
     let dir = match who {
         Principal::Local => st.wiki_dir.as_ref().map(|d| wiki::disp(d)).unwrap_or_else(|| "~/Xenolith".into()),
@@ -116,8 +118,7 @@ pub fn instructions_for(st: &State, who: &Principal) -> String {
     if st.read_only {
         return format!("Read-only access to this user's shared context ({dir}): context_search finds pages, log entries and notes not yet filed; context_read opens one.");
     }
-    let protocol = st.wiki_dir.as_ref().map(|d| wiki::read_protocol(d)).unwrap_or_else(|| wiki::DEFAULT_PROTOCOL.to_string());
-    format!("{}\n\n{}", lead_in(&dir, st.curated), protocol.trim())
+    lead_in(&dir, st.curated)
 }
 
 fn tool_list(curated: bool) -> Vec<Value> {
@@ -422,6 +423,7 @@ pub fn call_tool(st: &State, ctx: &Ctx, called: &str, args: &Value) -> Value {
     }
     let t0 = now_ms();
     let mut used_space: Option<String> = None;
+    let mut found: Option<usize> = None;
     let outcome: Result<String, Error> = (|| {
         let Some(root) = st.wiki_dir.as_ref().filter(|_| st.setup_error.is_none()) else {
             return Err(Error::Wiki(st.setup_error.clone().unwrap_or_else(|| "The shared context folder could not be found.".into())));
@@ -458,6 +460,7 @@ pub fn call_tool(st: &State, ctx: &Ctx, called: &str, args: &Value) -> Value {
                     }
                 }
                 let hits = xenolith_core::search::search_many(dir, &queries, &scope, limit, &filters)?;
+                found = Some(hits.len());
                 let what = if queries.len() > 1 { format!("\"{query}\" and {} other wording(s)", queries.len() - 1) } else { format!("\"{query}\"") };
                 if hits.is_empty() {
                     return Ok(format!("No results for {what}. The shared context has nothing on this yet, or it uses other words: try names, the broader topic, or what the answer would say."));
@@ -586,6 +589,9 @@ pub fn call_tool(st: &State, ctx: &Ctx, called: &str, args: &Value) -> Value {
         ("who", if ctx.principal == Principal::Local { Value::Null } else { json!(ctx.principal.name()) }),
         ("args", summarize_args(args).unwrap_or(Value::Null)),
         ("ms", json!(now_ms() - t0)),
+        // How many results a search had, and how much text went back: what the context costs a session.
+        ("hits", json!(found)),
+        ("chars", json!(text.chars().count())),
         ("result", json!(result)),
         ("error", error.map(|e| Value::String(clip_str(&e, 300))).unwrap_or(Value::Null)),
     ]);
