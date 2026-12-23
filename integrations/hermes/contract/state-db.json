@@ -1,0 +1,63 @@
+{
+  "schema_version": 35,
+  "tables": {
+    "schema_version": {
+      "version": "INTEGER"
+    },
+    "sessions": {
+      "id": "TEXT",
+      "source": "TEXT",
+      "parent_session_id": "TEXT",
+      "started_at": "REAL",
+      "ended_at": "REAL",
+      "end_reason": "TEXT",
+      "cwd": "TEXT",
+      "git_repo_root": "TEXT",
+      "last_activity_at": "REAL",
+      "last_activity_description": "TEXT",
+      "archived": "INTEGER",
+      "hidden": "INTEGER",
+      "model": "TEXT",
+      "billing_provider": "TEXT",
+      "billing_mode": "TEXT",
+      "input_tokens": "INTEGER",
+      "output_tokens": "INTEGER",
+      "cache_read_tokens": "INTEGER",
+      "cache_write_tokens": "INTEGER",
+      "reasoning_tokens": "INTEGER",
+      "estimated_cost_usd": "REAL",
+      "actual_cost_usd": "REAL",
+      "cost_status": "TEXT",
+      "cost_source": "TEXT"
+    },
+    "messages": {
+      "id": "INTEGER",
+      "session_id": "TEXT",
+      "role": "TEXT",
+      "tool_name": "TEXT",
+      "tool_calls": "TEXT",
+      "timestamp": "REAL",
+      "active": "INTEGER"
+    },
+    "session_model_usage": {
+      "session_id": "TEXT",
+      "model": "TEXT",
+      "billing_provider": "TEXT",
+      "billing_mode": "TEXT",
+      "input_tokens": "INTEGER",
+      "output_tokens": "INTEGER",
+      "cache_read_tokens": "INTEGER",
+      "cache_write_tokens": "INTEGER",
+      "reasoning_tokens": "INTEGER",
+      "estimated_cost_usd": "REAL",
+      "actual_cost_usd": "REAL",
+      "cost_status": "TEXT"
+    },
+    "gateway_heartbeats": {
+      "pid": "INTEGER",
+      "started_at": "REAL",
+      "last_heartbeat": "REAL",
+      "profile": "TEXT"
+    }
+  }
+}
