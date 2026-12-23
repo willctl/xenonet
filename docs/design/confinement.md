@@ -77,7 +77,7 @@ What a confined run did is kept by XenoNet, from what it reads itself, in its st
 
 Each is a fixed code with fixed words, how often it was seen, and how many of those calls failed or were refused. The record holds none of the run's own words, and what shows it takes the words from the code, so a run can't write its own report. The words say what was seen, since there can be a good reason for each. No sign proves nothing: a script written first and run after, or an encoded command, is not seen, and only the wall holds such a run. Nothing is stopped on a sign.
 
-They are on the run's node ("Worth a look"), in the two commands, and at `GET /api/runs/evidence`, which is the person's alone.
+They are on the run's node ("Worth a look"), in the two commands, and at `GET /api/runs/evidence`, which is the person's alone. The codes and counts on the node are part of the map, so a session here that may read the map reads them too.
 
 **Not in it yet:** a run in a cell is read as it goes only once Adytum streams a command's output. The transcript Claude Code or Codex writes under your home folder is not hashed; a sandboxed run's commands can't write there, and the log here is XenoNet's own copy of the same turns. The network denials of the apps' own proxies are not in what they print, so a refused connection shows as a call that failed.
 
