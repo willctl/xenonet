@@ -28,7 +28,6 @@ pub trait System {
 /// What a POST to prompt_async answered.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Posted {
-    pub ok: bool,
     pub status: f64,
 }
 
@@ -42,6 +41,8 @@ pub trait Host {
     fn ports(&mut self, pid: f64) -> Vec<f64>;
     /// A GET's JSON, when it answered ok within `ms`; None otherwise.
     fn get(&mut self, url: &str, ms: f64) -> Option<Value>;
+    /// Whether a GET is answered 401: a server that wants a password.
+    fn locked(&mut self, url: &str, ms: f64) -> bool;
     /// A POST of JSON: what it answered, or why it couldn't be made.
     fn post(&mut self, url: &str, body: &str) -> std::result::Result<Posted, String>;
 }
@@ -208,10 +209,32 @@ pub struct Server {
     pub dir: Option<String>,
 }
 
+/// Where a server says which sessions it runs a turn of. It answers for one
+/// folder: the one it was started in, unless `dir` names another.
+fn status_url(base: &str, dir: Option<&str>) -> String {
+    match dir {
+        Some(d) => format!("{base}/session/status?directory={}", encode_uri_component(d)),
+        None => format!("{base}/session/status"),
+    }
+}
+
+// Whether a status answer has the session: only one with a turn under way
+// (busy, or retry between tries) is in it.
+fn runs(status: &Value, ses: &str) -> bool {
+    status.as_object().is_some_and(|f| f.contains_key(ses))
+}
+
+// The folder a session belongs to, as its server says.
+fn folder(session: &Value) -> Option<String> {
+    session.get("directory").filter(|d| truthy(Some(d))).map(template)
+}
+
 #[derive(Default)]
 struct Inner {
     cache_at: f64,
     servers: Vec<Server>,
+    /// The servers found that want a password (OPENCODE_SERVER_PASSWORD).
+    locked: Vec<String>,
     /// ses_… → (when, what OpenCode said), the oldest first.
     infos: Vec<(String, f64, Option<Value>)>,
 }
@@ -236,17 +259,25 @@ impl OpenCode {
             }
         }
         let mut found: Vec<Server> = Vec::new();
+        let mut locked: Vec<String> = Vec::new();
         for p in h.processes() {
-            let ports = match crate::re!(r"--port[= ]([0-9]+)").captures(&p.args) {
-                Some(m) => vec![number(&m[1])],
+            // --port 0 is OpenCode's own way to say any port.
+            let ports = match crate::re!(r"--port[= ]([0-9]+)").captures(&p.args).map(|m| number(&m[1])).filter(|n| *n > 0.0) {
+                Some(n) => vec![n],
                 None => h.ports(p.pid),
             };
             for port in ports {
                 let base = format!("http://127.0.0.1:{}", number_text(port));
-                if found.iter().any(|f| f.base == base) {
+                if found.iter().any(|f| f.base == base) || locked.contains(&base) {
                     continue;
                 }
-                let Some(health) = h.get(&format!("{base}/global/health"), 800.0) else { continue };
+                let health = format!("{base}/global/health");
+                let Some(health) = h.get(&health, 800.0) else {
+                    if h.locked(&health, 800.0) {
+                        locked.push(base);
+                    }
+                    continue;
+                };
                 if !truthy(health.get("healthy")) {
                     continue;
                 }
@@ -258,36 +289,41 @@ impl OpenCode {
         let mut i = self.inner.locked();
         i.cache_at = at;
         i.servers.clone_from(&found);
+        i.locked = locked;
         found
     }
 
     /// The server whose TUI has the session in hand: the one that reports
     /// a status for it, else one started in the session's folder, else any
     /// that knows it.
+    ///
+    /// Asking a server for a session has it load that session's project, so
+    /// once one started in the session's folder is found, the rest are only
+    /// asked for the status they have at hand.
     pub fn server_for(&self, h: &mut dyn Host, id: &str, windows: bool) -> Option<Server> {
         let ses = open_code_id(id);
         let (mut here, mut known) = (None, None);
         for s in self.servers(h) {
-            let Some(status) = h.get(&format!("{}/session/status", s.base), 1500.0) else { continue };
-            let has = match &status {
-                Value::Object(f) => f.contains_key(&ses),
-                Value::Array(l) => ses.parse::<usize>().is_ok_and(|i| i < l.len() && i.to_string() == ses),
-                _ => false,
-            };
-            if truthy(Some(&status)) && has {
+            let Some(status) = h.get(&status_url(&s.base, None), 1500.0) else { continue };
+            if runs(&status, &ses) {
                 return Some(s);
             }
             if here.is_none() {
                 let Some(info) = h.get(&format!("{}/session/{}", s.base, encode_uri_component(&ses)), 1500.0) else { continue };
-                if known.is_none() {
-                    known = Some(s.clone());
-                }
-                let dir = info.get("directory").filter(|d| truthy(Some(d))).map(template);
-                if let (Some(dir), Some(sdir)) = (dir, s.dir.as_deref().filter(|d| !d.is_empty())) {
-                    if same_path(&dir, sdir, windows) {
+                let dir = folder(&info);
+                if let (Some(dir), Some(sdir)) = (&dir, s.dir.as_deref().filter(|d| !d.is_empty())) {
+                    if same_path(dir, sdir, windows) {
                         here = Some(s);
+                        continue;
                     }
                 }
+                // One server runs sessions of any folder (opencode serve, or
+                // a TUI that opened another project's), and says so only
+                // when asked for that folder.
+                if dir.is_some_and(|d| h.get(&status_url(&s.base, Some(&d)), 1500.0).is_some_and(|st| runs(&st, &ses))) {
+                    return Some(s);
+                }
+                known.get_or_insert(s);
             }
         }
         here.or(known)
@@ -307,7 +343,7 @@ impl OpenCode {
         let mut value = None;
         if let Some(s) = self.server_for(h, id, windows) {
             let session = h.get(&format!("{}/session/{}", s.base, encode_uri_component(&ses)), 1500.0);
-            let status = h.get(&format!("{}/session/status", s.base), 1500.0);
+            let status = h.get(&status_url(&s.base, session.as_ref().and_then(folder).as_deref()), 1500.0);
             if let (Some(session), Some(status)) = (session, status) {
                 let st = status.get(&ses).and_then(|s| s.get("type"));
                 let updated = session.get("time").and_then(|t| t.get("updated"));
@@ -344,18 +380,26 @@ impl OpenCode {
         let mut i = self.inner.locked();
         i.cache_at = f64::NEG_INFINITY;
         i.servers.clear();
+        i.locked.clear();
         i.infos.clear();
     }
 
     /// The message posted to the session's server: where, or why not.
     pub fn deliver(&self, h: &mut dyn Host, id: &str, text: &str, windows: bool) -> Result<Delivered> {
         let Some(s) = self.server_for(h, id, windows) else {
-            return Ok(Err("no running OpenCode has this session".into()));
+            let locked = self.inner.locked().locked.join(", ");
+            return Ok(Err(if locked.is_empty() {
+                "no running OpenCode has this session".into()
+            } else {
+                format!("no running OpenCode XenoNet can ask has this session; the one at {locked} wants a password, which XenoNet doesn't have")
+            }));
         };
         let url = format!("{}/session/{}/prompt_async", s.base, encode_uri_component(&open_code_id(id)));
         let body = xenonet_text::json::stringify(&json!({ "parts": [{ "type": "text", "text": text }] }), 0);
         let r = h.post(&url, &body)?;
-        if r.status == 204.0 || r.ok {
+        // Only the 204 it documents: a server that doesn't know the route may
+        // answer it with its web page and a 200, and the message would be lost.
+        if r.status == 204.0 {
             return Ok(Ok(s.base));
         }
         Ok(Err(format!("OpenCode answered {}", number_text(r.status))))
@@ -383,5 +427,116 @@ mod tests {
         assert_eq!(parse_hex("1F90"), 8080.0);
         assert!(same_path("C:\\X\\", "c:/x", true));
         assert_eq!(encode_uri_component("ses_a b/é"), "ses_a%20b%2F%C3%A9");
+    }
+
+    /// Pairs of a session and a folder.
+    type Folders = Vec<(&'static str, &'static str)>;
+
+    /// Servers as OpenCode 1.19.6 answers: each started in a folder, all with
+    /// the same sessions, and each saying which it runs per folder.
+    #[derive(Default)]
+    struct Fake {
+        /// Port → (its folder, the sessions it runs a turn of by folder).
+        servers: Vec<(u16, &'static str, Folders)>,
+        /// Ports that want a password.
+        locked: Vec<u16>,
+        /// Session → its folder.
+        sessions: Folders,
+        /// What prompt_async answers.
+        answers: f64,
+        posts: Vec<(String, String)>,
+        asked: Vec<String>,
+    }
+
+    impl Host for Fake {
+        fn now(&mut self) -> f64 {
+            1e12
+        }
+        fn processes(&mut self) -> Vec<Proc> {
+            vec![Proc { pid: 7.0, args: "opencode --port 0".into() }]
+        }
+        fn ports(&mut self, _: f64) -> Vec<f64> {
+            self.locked.iter().chain(self.servers.iter().map(|s| &s.0)).map(|p| f64::from(*p)).collect()
+        }
+        fn get(&mut self, url: &str, _: f64) -> Option<Value> {
+            self.asked.push(url.to_string());
+            let rest = url.strip_prefix("http://127.0.0.1:")?;
+            let (port, path) = rest.split_once('/')?;
+            let (_, home, running) = self.servers.iter().find(|s| s.0.to_string() == port)?;
+            if let Some(q) = path.strip_prefix("session/status") {
+                let dir = q.strip_prefix("?directory=").map_or_else(|| (*home).to_string(), |d| d.replace("%2F", "/"));
+                return Some(running.iter().filter(|(_, d)| *d == dir).map(|(id, _)| ((*id).to_string(), json!({ "type": "busy" }))).collect::<serde_json::Map<_, _>>().into());
+            }
+            match path {
+                "global/health" => Some(json!({ "healthy": true, "version": "1.19.6" })),
+                "path" => Some(json!({ "directory": home })),
+                _ => self
+                    .sessions
+                    .iter()
+                    .find(|(id, _)| path.strip_prefix("session/") == Some(id))
+                    .map(|(_, d)| json!({ "title": "Docs", "directory": d, "time": { "updated": 5 } })),
+            }
+        }
+        fn locked(&mut self, url: &str, _: f64) -> bool {
+            self.locked.iter().any(|p| url.starts_with(&format!("http://127.0.0.1:{p}/")))
+        }
+        fn post(&mut self, url: &str, body: &str) -> std::result::Result<Posted, String> {
+            self.posts.push((url.into(), body.into()));
+            Ok(Posted { status: self.answers })
+        }
+    }
+
+    const ID: &str = "opencode:ses-abc123";
+
+    #[test]
+    fn a_turn_in_another_folder_than_the_servers_own_is_found() {
+        // The second server runs a session of a third folder, which it only
+        // says when asked for that folder.
+        let mut h = Fake {
+            servers: vec![(1, "/w/atlas", vec![]), (2, "/w/borealis", vec![("ses_abc123", "/w/cirrus")])],
+            sessions: vec![("ses_abc123", "/w/cirrus")],
+            answers: 204.0,
+            ..Fake::default()
+        };
+        let oc = OpenCode::new(0.0);
+        assert_eq!(oc.server_for(&mut h, ID, false).unwrap().base, "http://127.0.0.1:2");
+        assert_eq!(oc.info(&mut h, ID, false).unwrap(), json!({ "title": "Docs", "directory": "/w/cirrus", "updated": 5, "busy": true }));
+        assert_eq!(oc.deliver(&mut h, ID, "hi", false).unwrap(), Ok("http://127.0.0.1:2".into()));
+        assert_eq!(h.posts, [("http://127.0.0.1:2/session/ses_abc123/prompt_async".to_string(), r#"{"parts":[{"type":"text","text":"hi"}]}"#.to_string())]);
+        // Idle everywhere: the one started in the session's folder has it,
+        // and the servers after it aren't made to load that project.
+        h.servers = vec![(1, "/w/atlas", vec![]), (3, "/w/cirrus", vec![]), (2, "/w/borealis", vec![])];
+        h.asked.clear();
+        assert_eq!(oc.server_for(&mut h, ID, false).unwrap().base, "http://127.0.0.1:3");
+        assert!(h.asked.iter().all(|u| !u.starts_with("http://127.0.0.1:2/session/ses_") && !u.starts_with("http://127.0.0.1:2/session/status?")), "{:?}", h.asked);
+    }
+
+    #[test]
+    fn a_server_that_wants_a_password_is_named_and_a_web_page_is_no_delivery() {
+        let oc = OpenCode::new(0.0);
+        let mut h = Fake { locked: vec![9], ..Fake::default() };
+        let why = oc.deliver(&mut h, ID, "hi", false).unwrap().unwrap_err();
+        assert!(why.contains("http://127.0.0.1:9") && why.contains("password"), "{why}");
+        let why = oc.deliver(&mut Fake::default(), ID, "hi", false).unwrap().unwrap_err();
+        assert_eq!(why, "no running OpenCode has this session");
+        let mut h = Fake { servers: vec![(1, "/w/atlas", vec![])], sessions: vec![("ses_abc123", "/w/atlas")], answers: 200.0, ..Fake::default() };
+        assert_eq!(oc.deliver(&mut h, ID, "hi", false).unwrap(), Err("OpenCode answered 200".into()));
+    }
+
+    #[test]
+    fn what_a_server_is_asked_is_in_its_contract() {
+        let c: Value = serde_json::from_str(include_str!("../../../../integrations/opencode/contract/server.json")).unwrap();
+        let r = &c["routes"];
+        assert_eq!(r["GET /global/health"]["answer"]["healthy"], "true");
+        assert_eq!(r["GET /path"]["answer"]["directory"], "string");
+        let status = &r["GET /session/status"];
+        assert!(status["query"].as_array().unwrap().contains(&json!("directory")));
+        let kinds: Vec<&str> = status["answer"]["*"].as_array().unwrap().iter().map(|k| k["type"].as_str().unwrap()).collect();
+        assert_eq!(kinds, ["idle", "retry", "busy"], "info() takes any but idle as a turn under way");
+        let session = &r["GET /session/{sessionID}"]["answer"];
+        assert_eq!((&session["title"], &session["directory"], &session["time"]["updated"]), (&json!("string"), &json!("string"), &json!("integer")));
+        let prompt = &r["POST /session/{sessionID}/prompt_async"];
+        assert_eq!((&prompt["ok"], &prompt["body"]["required"]), (&json!(204), &json!(["parts"])));
+        assert_eq!(c["textPart"], json!({ "text": "string", "type": "text" }));
     }
 }
