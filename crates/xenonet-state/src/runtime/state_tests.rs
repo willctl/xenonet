@@ -24,6 +24,24 @@ impl Drop for World {
     }
 }
 
+/// Deletes a test's folder. Windows refuses while anything has a file of it
+/// open, which can be a moment after the state ended, so it's tried again
+/// for ten seconds. What is still held then was never let go.
+fn clean_up(home: &std::path::Path) {
+    fn left(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+        let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
+        entries.flatten().flat_map(|e| if e.path().is_dir() { [vec![e.path()], left(&e.path())].concat() } else { vec![e.path()] }).collect()
+    }
+    let started = std::time::Instant::now();
+    while let Err(e) = std::fs::remove_dir_all(home) {
+        if !home.exists() {
+            return;
+        }
+        assert!(started.elapsed() < Duration::from_secs(10), "the test's folder is still held: {e}; left: {:?}", left(home));
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
 // A demo world of its own, on a port no other test uses.
 fn world() -> World {
     world_with(crate::runtime::saved::in_memory())
@@ -644,7 +662,7 @@ async fn a_repos_watch_reads_it_again_when_its_head_moves() {
     }
     eprintln!("a checkout reached the repo's status in {:?}", moved.elapsed());
     s.end();
-    std::fs::remove_dir_all(&home).expect("cleaned up");
+    clean_up(&home);
 }
 
 // A made-up home folder, not the demo: a project with a repo, Claude
@@ -702,7 +720,7 @@ async fn a_home_folders_own_sessions_and_projects() {
     let renamed = s.rename_session(json!(format!("claude:{id}")), json!("Health check")).await.expect("renamed");
     assert_eq!((renamed["title"].as_str(), renamed["saved"].clone()), (Some("Health check"), json!(["Claude Code"])));
     s.end();
-    std::fs::remove_dir_all(&home).expect("cleaned up");
+    clean_up(&home);
 }
 
 // The gate of revision 9: a project space whose marker holds by the
@@ -780,7 +798,7 @@ async fn a_project_space_is_tied_by_its_signed_marker_not_its_folder() {
     let (_, tied, about) = read(&s.refresh_map().await.expect("a map"));
     assert_eq!((tied, about), (false, Some(json!(prj))), "about atlas, owned by someone else: shown so, tied to nothing");
     s.end();
-    std::fs::remove_dir_all(&home).expect("cleaned up");
+    clean_up(&home);
 }
 
 /// A made-up home with Claude Code's default folder and the folders named,
@@ -837,13 +855,13 @@ async fn one_session_id_in_two_named_folders_is_refused_a_turn_as_the_listers_fi
     assert!(why.contains("more than one folder"), "{why}");
     // The same folder read twice, or an id found once, is no clash.
     s.end();
-    std::fs::remove_dir_all(&home).expect("cleaned up");
+    clean_up(&home);
     let (home, _, cfg) = two_folders_world("noclash", &[".claude-work"], id);
     let s = real_state(cfg, crate::runtime::saved::in_memory());
     s.refresh_map().await.expect("a map");
     assert!(s.session_root(&format!("claude:{id}")).expect("no clash").is_some_and(|r| r.ends_with(".claude-work")));
     s.end();
-    std::fs::remove_dir_all(&home).expect("cleaned up");
+    clean_up(&home);
 }
 
 // Within half a minute: what a task of its own does next.
@@ -935,7 +953,7 @@ done
     assert!(on_map("codex:0190d3e0-0000-7000-8000-00000000eeee"), "the thread started while the list ran");
     asks.abort();
     s.end();
-    std::fs::remove_dir_all(&home).expect("cleaned up");
+    clean_up(&home);
 }
 
 // A list of Codex's sessions that is late, asked before she took one of its
@@ -999,7 +1017,7 @@ done
     assert_eq!(on_map(), [true, false, true], "the late list isn't taken");
     asks.abort();
     s.end();
-    std::fs::remove_dir_all(&home).expect("cleaned up");
+    clean_up(&home);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1096,7 +1114,7 @@ async fn a_folder_is_read_once_its_named_and_no_more_once_its_taken_away() {
     assert!(s.has(&id) && live(&s));
     assert_eq!(store.app_roots().get("claude"), Some(&vec![play, work]));
     s.end();
-    std::fs::remove_dir_all(&home).expect("cleaned up");
+    clean_up(&home);
 }
 
 // An app makes its transcripts' folder with its first session, which may be
@@ -1124,7 +1142,7 @@ async fn a_folder_named_before_its_first_session_is_read_once_it_has_one() {
     s.refresh_after().await.expect("a map");
     assert!(s.has(&id));
     s.end();
-    std::fs::remove_dir_all(&home).expect("cleaned up");
+    clean_up(&home);
 }
 
 struct Broken;
@@ -1154,7 +1172,7 @@ async fn a_folder_taken_away_leaves_the_map_when_the_folder_left_cant_be_listed(
     s.set_app_roots(json!("claude"), json!([])).await.expect("taken away");
     assert!(!s.has(&id));
     s.end();
-    std::fs::remove_dir_all(&home).expect("cleaned up");
+    clean_up(&home);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1176,7 +1194,7 @@ async fn a_named_folder_thats_gone_from_the_disk_can_be_taken_away() {
     s.set_app_roots(json!("claude"), json!([])).await.expect("taken away");
     assert!(store.app_roots().is_empty());
     s.end();
-    std::fs::remove_dir_all(&home).expect("cleaned up");
+    clean_up(&home);
 }
 
 // On a busy Mac a watch can take seconds to come up. A run in a cell that
@@ -1216,7 +1234,7 @@ async fn what_changed_before_its_watch_was_up_is_on_the_map() {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     s.end();
-    std::fs::remove_dir_all(&home).expect("cleaned up");
+    clean_up(&home);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1398,5 +1416,5 @@ async fn a_root_on_a_drive_thats_out_holds_up_no_other_root() {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     second.end();
-    std::fs::remove_dir_all(&home).expect("cleaned up");
+    clean_up(&home);
 }
