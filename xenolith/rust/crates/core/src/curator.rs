@@ -1725,14 +1725,20 @@ impl Curator {
         let schema = crate::lint::schema();
         let mut problems: Vec<String> = vec![];
         let mut plan = Value::Null;
+        let mut lost: Vec<String> = vec![];
         for pass in 0..2 {
             let prompt = crate::lint::build_prompt(&ctx, &page, &found, &recent, (pass > 0).then_some(problems.as_slice()));
             match agents::run_model(&cfg.model_cfg(), &prompt, RunOpts { run_dir: &self.cfg.runs_dir(), abort: &self.abort, schema: &schema, schema_name: "plan", tools: None, on_event: None }) {
                 Ok(r) => {
                     plan = r.output;
                     problems = crate::lint::problems(&plan, &ctx, pass == 0);
-                    if problems.is_empty() {
+                    lost = if problems.is_empty() { crate::lint::lost(&self.wiki_dir, &plan, &page) } else { vec![] };
+                    if problems.is_empty() && lost.is_empty() {
                         break;
+                    }
+                    if !lost.is_empty() {
+                        let shown: Vec<&str> = lost.iter().take(20).map(String::as_str).collect();
+                        problems = vec![format!("facts would be lost: nothing you wrote, and no log entry, has {}. Keep each on the page, in History or on a new page.", shown.join(", "))];
                     }
                 }
                 Err(e) => {
@@ -1741,7 +1747,18 @@ impl Curator {
                 }
             }
         }
-        let result = if problems.is_empty() { crate::lint::propose(&self.wiki_dir, &plan, &ctx, &page, &batch).map_err(|e| e.to_string()) } else { Err(problems.join("; ")) };
+        if !lost.is_empty() {
+            // Asked twice, and it would still drop something: the page stays as it is until it changes.
+            crate::lint::leave(&self.wiki_dir, &page);
+            log(&format!("review of {slug}: left as it was, the cleanup would have lost {} fact(s)", lost.len()));
+        }
+        let result = if !lost.is_empty() {
+            Ok(0)
+        } else if problems.is_empty() {
+            crate::lint::propose(&self.wiki_dir, &plan, &ctx, &page, &batch).map_err(|e| e.to_string())
+        } else {
+            Err(problems.join("; "))
+        };
         let (n, outcome) = match result {
             Ok(n) => (n, json!("ok")),
             Err(e) => {
@@ -1756,6 +1773,7 @@ impl Curator {
             ("batch", json!(batch)),
             ("page", json!(slug)),
             ("proposed", json!(n)),
+            ("lost", if lost.is_empty() { Value::Null } else { json!(lost.len()) }),
             ("result", outcome),
             ("ms", json!(now_ms() - t0)),
         ]);
