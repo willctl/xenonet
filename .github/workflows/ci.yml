@@ -81,14 +81,10 @@ jobs:
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       # Every crate's tests, so one run shows every failure.
       - run: cargo test --workspace --locked --no-fail-fast
-      # The throwaway mode's gate runs only here, on Linux, where the program
-      # does (docs/design/test-identity.md); --bin keeps target/debug/xenonet
-      # as it was.
-      - run: cargo test -p xenonet-http -p xenonet-service --features xenonet-service/throwaway --lib --locked
-      - run: cargo build -p xenonet-cli --features throwaway --bin xenonet-throwaway --locked
-      - run: node scripts/throwaway-binaries.mjs
   # What doesn't depend on the platform, once: formatting, docs, advisories,
-  # licenses, bans, sources and unused dependencies (npm run lint:rust).
+  # licenses, bans, sources and unused dependencies (npm run lint:rust). The
+  # throwaway mode's gate is tested and built only here too, on Linux, where
+  # the program runs (docs/design/test-identity.md).
   rust-lint:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -106,6 +102,19 @@ jobs:
             ~/.cargo/bin/cargo-deny
             ~/.cargo/bin/cargo-shear
           key: rust-lint-tools-deny-0.20.2-shear-1.14.0
+      # The registry and the debug build the rust job saves on Linux, so the
+      # dependencies come built. Only read here; a cache is found by its
+      # paths as well as its key, so they are the rust job's to the letter.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+            xenolith/rust/target/
+          key: rust-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'xenolith/rust/Cargo.lock') }}
+          restore-keys: rust-${{ runner.os }}-
       - run: rustup toolchain install
       - if: steps.tools.outputs.cache-hit != 'true'
         run: cargo install --locked cargo-deny@0.20.2 cargo-shear@1.14.0
