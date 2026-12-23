@@ -197,7 +197,8 @@ Where they read a line differently, each keeps its own way:
 | Assistant text | Each text block a message (main file only) | None | Text blocks joined with newlines |
 | A user line with tool results | Each result | Each result | Skipped whole, read only as far as its first result |
 | A message's usage | Once per id; the last 400 ids per session | Once per id, all of them | None |
-| Subagent files | `<id>/subagents/agent-<agent>.jsonl` | Any `.jsonl` in `<id>/subagents/`, `agent-` dropped from the id | Any `.jsonl` under `<id>/subagents/` |
+| Subagent files | `<id>/subagents/**/agent-<agent>.jsonl`: an Agent call's are in `subagents/`, a workflow's in `subagents/workflows/<run>/`, beside a journal that isn't a transcript | The same | The same |
+| A subagent's name | The `description` in `agent-<agent>.meta.json` beside its transcript; without one, that of the Agent call with its prompt, else of the first within a minute that no subagent has taken; else its first prompt | The same file; without one, the last Agent call before it started that no subagent has taken; else its first prompt | None |
 
 ### Codex rollouts
 

@@ -270,6 +270,8 @@ impl<T> Ordered<T> {
 pub enum Kind {
     Prompt,
     Task,
+    /// What the app says a subagent is for.
+    Named,
     Spawn,
     End,
     Compact,
@@ -411,9 +413,11 @@ fn nn(v: Js<'_>) -> Js<'_> {
 }
 
 /// A transcript's file, read: whose it is (null for the session's own
-/// file, a subagent's id for its own), and its lines' records.
+/// file, a subagent's id for its own), what the app says that subagent is
+/// for, and its lines' records.
 pub struct File {
     pub agent: Option<Value>,
+    pub label: Option<String>,
     pub lines: Vec<Value>,
 }
 
@@ -475,8 +479,15 @@ pub fn session_events(app: &str, files: Vec<File>, ids: &mut EventIds) -> Result
         // A rollout's prompts are its completed user messages, or in one
         // with none at all, its user_message events (see lines.rs).
         let file = LineFile { items: le::items_of(&lines)?, ..LineFile::new(f.agent) };
+        let from = events.len();
         for o in &lines {
             line_events(&o.events(&file), &agent, &mut seen, &mut said, ids, &mut events)?;
+        }
+        if let (Some(label), Some(first)) = (f.label, events.get(from)) {
+            let mut ev = Event::new(Kind::Named, first.t);
+            ev.agent = agent;
+            ev.text = Some(Value::String(label));
+            events.push(ev);
         }
     }
     // Claude Code's lines, its subagents' among them, are put in time order.
@@ -738,9 +749,10 @@ pub fn summarize(events: &[Event], app: Js<'_>) -> Result<Out, TypeError> {
     let mut turns: Vec<Turn> = Vec::new();
     let mut context: Vec<Point> = Vec::new();
     let mut compactions: Vec<f64> = Vec::new();
-    // A subagent's task, and the Agent calls whose descriptions name the
-    // subagents they start.
+    // A subagent's task, what the app says it's for, and the Agent calls
+    // whose descriptions name the subagents they start.
     let mut labels: HashMap<Key, String> = HashMap::new();
+    let mut named: HashMap<Key, String> = HashMap::new();
     let mut spawns: Vec<&Event> = Vec::new();
     let mut unpriced: Ordered<Val> = Ordered::new();
     // Whether a call was priced at a cost its app said, which isn't split
@@ -778,6 +790,10 @@ pub fn summarize(events: &[Event], app: Js<'_>) -> Result<Out, TypeError> {
                 if let Entry::Vacant(v) = labels.entry(e.agent.key()) {
                     v.insert(clipped(e.text.as_ref(), 80)?);
                 }
+                continue;
+            }
+            Kind::Named => {
+                named.insert(e.agent.key(), clipped(e.text.as_ref(), 80)?);
                 continue;
             }
             Kind::Spawn => {
@@ -1017,7 +1033,7 @@ pub fn summarize(events: &[Event], app: Js<'_>) -> Result<Out, TypeError> {
 
     let mut subs: Vec<&SubSum> = subagents.items.iter().collect();
     xenonet_text::sort::sort_by(&mut subs, |a, b| order(a.from - b.from));
-    let subagents_out = name_subagents(&subs, &spawns, &labels)?;
+    let subagents_out = name_subagents(&subs, &named, &spawns, &labels)?;
 
     Ok(Out::obj(vec![
         ("app", Out::of(app)),
@@ -1036,19 +1052,22 @@ pub fn summarize(events: &[Event], app: Js<'_>) -> Result<Out, TypeError> {
     ]))
 }
 
-// A subagent's name: the description of the Agent call made just before it
-// started (each used once), or else the start of its task.
-fn name_subagents(list: &[&SubSum], spawns: &[&Event], labels: &HashMap<Key, String>) -> Result<Vec<Out>, TypeError> {
+// A subagent's name: what the app says it's for, or else the description of
+// the Agent call made just before it started (each used once), or else the
+// start of its task.
+fn name_subagents(list: &[&SubSum], named: &HashMap<Key, String>, spawns: &[&Event], labels: &HashMap<Key, String>) -> Result<Vec<Out>, TypeError> {
     let mut used = vec![false; spawns.len()];
     let mut out = Vec::new();
     for a in list {
-        let spawn = spawns.iter().enumerate().rfind(|(i, sp)| !used[*i] && sp.t <= a.from + 2000.0 && a.from - sp.t < 120e3);
-        let label = match spawn {
-            Some((i, sp)) => {
+        let given = named.get(&a.id.key());
+        let spawn = spawns.iter().enumerate().rfind(|(i, sp)| given.is_none() && !used[*i] && sp.t <= a.from + 2000.0 && a.from - sp.t < 120e3);
+        let label = match (given, spawn) {
+            (Some(l), _) => Out::Str(l.clone()),
+            (None, Some((i, sp))) => {
                 used[i] = true;
                 Out::Str(clipped(sp.text.as_ref(), 80)?)
             }
-            None => labels.get(&a.id.key()).map_or(Out::Null, |l| Out::Str(l.clone())),
+            (None, None) => labels.get(&a.id.key()).map_or(Out::Null, |l| Out::Str(l.clone())),
         };
         out.push(Out::obj(vec![
             ("id", a.id.out()),
@@ -1101,6 +1120,11 @@ pub struct Transcripts {
 }
 
 impl Transcripts {
+    /// What `app` says a subagent is for, by its transcript.
+    pub fn label(&self, app: &str, file: &str) -> Option<String> {
+        self.finders.iter().find(|(a, _)| a == app)?.1.as_ref()?.label(file)
+    }
+
     /// A session's files (its own, then its subagents'), each with the
     /// subagent it's from, as of `now`, under its app's transcript folders
     /// (`dirs`, by app).
@@ -1290,7 +1314,8 @@ mod tests {
             json!({ "type": "user", "timestamp": at(3.0), "isSidechain": true, "message": { "content": "Find every refund test" } }),
             json!({ "type": "assistant", "timestamp": at(4.0), "isSidechain": true, "message": { "id": "s1", "model": "claude-haiku-4-5", "usage": usage(5, 100, 0, 20), "content": [] } }),
         ];
-        let s = session_stats("claude:x", vec![File { agent: None, lines: main }, File { agent: Some(json!("a1")), lines: sub }], GrokFiles::default()).unwrap();
+        let s = session_stats("claude:x", vec![File { agent: None, label: None, lines: main }, File { agent: Some(json!("a1")), label: None, lines: sub }], GrokFiles::default())
+            .unwrap();
         assert_eq!(field(field(&s, "totals"), "calls"), &Out::Num(3.0));
         let Out::Arr(tools) = field(&s, "tools") else { panic!() };
         assert_eq!(field(&tools[0], "ms"), &Out::Num(60e3));
@@ -1299,6 +1324,18 @@ mod tests {
         assert_eq!(field(&subs[0], "label"), &Out::Str("Find the refund tests".into()));
         let Out::Arr(context) = field(&s, "context") else { panic!() };
         assert_eq!(context.len(), 2, "main-agent calls only");
+    }
+
+    #[test]
+    fn subagents_named_by_their_app_keep_their_own_names() {
+        let line = |min: f64, id: &str| json!({ "type": "assistant", "timestamp": at(min), "isSidechain": true, "message": { "id": id, "model": "claude-haiku-4-5", "usage": { "input_tokens": 1, "output_tokens": 1 }, "content": [] } });
+        let task = |min: f64| json!({ "type": "user", "timestamp": at(min), "isSidechain": true, "message": { "content": "[Workflow harness] the same words for each" } });
+        let calls = json!([{ "type": "tool_use", "id": "t1", "name": "Agent", "input": { "description": "another" } }]);
+        let main = vec![json!({ "type": "assistant", "timestamp": at(0.0), "message": { "id": "m", "model": "claude-opus-5-5", "content": calls } })];
+        let sub = |agent: &str, label: &str, min: f64| File { agent: Some(json!(agent)), label: Some(label.into()), lines: vec![task(min), line(min + 0.5, agent)] };
+        let s = session_stats("claude:x", vec![File { agent: None, label: None, lines: main }, sub("a1", "scout", 0.1), sub("a2", "build", 0.2)], GrokFiles::default()).unwrap();
+        let Out::Arr(subs) = field(&s, "subagents") else { panic!() };
+        assert_eq!(subs.iter().map(|a| field(a, "label")).collect::<Vec<_>>(), [&Out::Str("scout".into()), &Out::Str("build".into())]);
     }
 
     #[test]
@@ -1311,7 +1348,7 @@ mod tests {
             count(2.0, 12000),
             json!({ "type": "event_msg", "timestamp": at(3.0), "payload": { "type": "task_complete" } }),
         ];
-        let s = session_stats("codex:x", vec![File { agent: None, lines }], GrokFiles::default()).unwrap();
+        let s = session_stats("codex:x", vec![File { agent: None, label: None, lines }], GrokFiles::default()).unwrap();
         assert_eq!(field(field(&s, "totals"), "calls"), &Out::Num(1.0));
         assert_eq!(field(field(field(&s, "kinds"), "input"), "tokens"), &Out::Num(3000.0));
         let Out::Arr(turns) = field(&s, "turns") else { panic!() };

@@ -7,8 +7,9 @@
 //! turn's text back, `caps` what XenoNet offered it, `env` the names of
 //! its environment, `permission` asks to run a command and says the
 //! option it got, `fs` asks for a file and a terminal, `wait` waits to be
-//! cancelled. A session opened in a folder named `needs-sign-in` asks to
-//! be signed in.
+//! cancelled, `child` leaves a process running, `exit` ends the agent
+//! itself, and `ask-exit` asks for permission and then ends. A session opened in a folder named `needs-sign-in` asks to
+//! be signed in. It says it opens earlier sessions, and has one, `kept`.
 #![expect(clippy::unwrap_used, clippy::panic, reason = "test code with a main of its own, which clippy.toml's test allowances don't reach: a failing test says where")]
 
 use futures::future::BoxFuture;
@@ -53,6 +54,8 @@ fn main() {
         ("cancel_ends_the_turn_and_its_held_prompt", || cancel_ends_the_turn_and_its_held_prompt().boxed()),
         ("sign_in_is_the_persons", || sign_in_is_the_persons().boxed()),
         ("a_missing_agent_doesnt_start", || a_missing_agent_doesnt_start().boxed()),
+        ("an_agent_that_goes_closes_its_session", || an_agent_that_goes_closes_its_session().boxed()),
+        ("an_earlier_session_is_loaded_without_its_history", || an_earlier_session_is_loaded_without_its_history().boxed()),
         ("close_stops_the_agent_and_what_it_started", || close_stops_the_agent_and_what_it_started().boxed()),
     ];
     let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("a runtime");
@@ -403,10 +406,48 @@ mod person {
     }
 }
 
-/// Closing the client stops the agent, and on Windows (its job object,
-/// which CI's Windows job runs this on) what the agent started too. The
-/// agent starts with CREATE_NO_WINDOW there, which this run goes through
-/// but can't observe.
+/// An agent that ends by itself: the turn under way says so, its session
+/// is closed, and a prompt it was waiting on is let go when the client
+/// closes.
+async fn an_agent_that_goes_closes_its_session() {
+    let host = Arc::new(TestHost::default());
+    let (client, session) = started(host).await;
+    assert!(!session.closed());
+    assert!(matches!(session.prompt(turn("exit")).await, Err(AcpError::Closed(_))));
+    session.ended().await;
+    assert!(session.closed());
+    assert!(matches!(session.prompt(turn("echo")).await, Err(AcpError::Closed(_))), "no turn reaches it");
+    client.close().await;
+
+    let (host, mut rx) = TestHost::asking();
+    let (client, session) = started(host).await;
+    let turn_done = tokio::spawn(async move { session.prompt(turn("ask-exit")).await });
+    let (_, mut answer) = rx.recv().await.expect("a prompt");
+    assert!(matches!(turn_done.await.unwrap(), Err(AcpError::Closed(_))));
+    client.close().await;
+    answer.closed().await;
+}
+
+/// A session the agent kept: what it says of it while it loads isn't heard
+/// as new, and the next turn goes to it. One it doesn't have isn't opened.
+async fn an_earlier_session_is_loaded_without_its_history() {
+    let host = Arc::new(TestHost::default());
+    let client = Client::start(&fake_launch(), host.clone()).await.expect("the fake agent starts");
+    assert!(client.loads());
+    let cwd = std::env::temp_dir();
+    let session = client.load(&SessionId::new("kept"), &cwd, None).await.expect("the session it kept");
+    assert_eq!(session.prompt(turn("echo")).await.unwrap(), StopReason::EndTurn);
+    host.said("echo:").await;
+    assert_eq!(host.texts().len(), 1, "{:?}", host.texts());
+    assert!(matches!(client.load(&SessionId::new("lost"), &cwd, None).await, Err(AcpError::Agent { .. })));
+    assert!(matches!(client.load(&SessionId::new("forgotten"), &cwd, None).await, Err(AcpError::Agent { .. })));
+    client.close().await;
+}
+
+/// Closing the client stops the agent and what it started, which it leaves
+/// running when it exits by itself: its process group, or on Windows (CI's
+/// Windows job runs this) its job object. The agent starts with
+/// CREATE_NO_WINDOW there, which this run goes through but can't observe.
 async fn close_stops_the_agent_and_what_it_started() {
     let host = Arc::new(TestHost::default());
     let (client, session) = started(host.clone()).await;
@@ -425,9 +466,7 @@ async fn close_stops_the_agent_and_what_it_started() {
         false
     };
     assert!(gone(agent).await, "the agent stopped");
-    if cfg!(windows) {
-        assert!(gone(child).await, "its job object stopped what it started");
-    }
+    assert!(gone(child).await, "what it started stopped with it");
 }
 
 // ----- the fake agent -----
@@ -435,9 +474,9 @@ async fn close_stops_the_agent_and_what_it_started() {
 mod fake {
     use super::*;
     use agent_client_protocol::v1::schema::{
-        AgentCapabilities, CancelNotification, ContentChunk, CreateTerminalRequest, InitializeRequest, InitializeResponse, McpServer, NewSessionRequest, NewSessionResponse,
-        PermissionOption, PermissionOptionKind, PromptRequest, PromptResponse, ReadTextFileRequest, RequestPermissionOutcome, RequestPermissionRequest, SessionNotification,
-        TextContent, ToolCallUpdate, ToolCallUpdateFields, ToolKind, WriteTextFileRequest,
+        AgentCapabilities, CancelNotification, ContentChunk, CreateTerminalRequest, InitializeRequest, InitializeResponse, LoadSessionRequest, LoadSessionResponse, McpServer,
+        NewSessionRequest, NewSessionResponse, PermissionOption, PermissionOptionKind, PromptRequest, PromptResponse, ReadTextFileRequest, RequestPermissionOutcome,
+        RequestPermissionRequest, SessionMode, SessionModeState, SessionNotification, TextContent, ToolCallUpdate, ToolCallUpdateFields, ToolKind, WriteTextFileRequest,
     };
     use agent_client_protocol::v1::ConnectionTo;
     use agent_client_protocol::{Agent, Lines};
@@ -511,6 +550,13 @@ mod fake {
                 say(&cx, &s, format!("outcome:{said}"))?;
                 return Ok(end);
             }
+            "exit" => std::process::exit(3),
+            "ask-exit" => {
+                let ask = RequestPermissionRequest::new(s.clone(), ToolCallUpdate::new("t1", ToolCallUpdateFields::new()), Vec::new());
+                let _asked = cx.send_request(ask);
+                tokio::time::sleep(Duration::from_millis(300)).await;
+                std::process::exit(3);
+            }
             "child" => {
                 let me = std::env::current_exe().unwrap();
                 let mut child = std::process::Command::new(me).arg("fake-child").stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).spawn().unwrap();
@@ -554,7 +600,7 @@ mod fake {
                         state().lock().unwrap().caps = json!({ "fs_read": c.fs.read_text_file, "fs_write": c.fs.write_text_file, "terminal": c.terminal });
                         responder.respond(
                             InitializeResponse::new(req.protocol_version)
-                                .agent_capabilities(AgentCapabilities::default())
+                                .agent_capabilities(AgentCapabilities::default().load_session(true))
                                 .agent_info(agent_client_protocol::v1::schema::Implementation::new("fake-agent", "1.0")),
                         )
                     },
@@ -571,6 +617,21 @@ mod fake {
                         let names = req.mcp_servers.iter().map(|m| if let McpServer::Stdio(s) = m { s.name.clone() } else { "other".into() }).collect();
                         st.mcp.insert(id.clone(), names);
                         responder.respond(NewSessionResponse::new(id))
+                    },
+                    agent_client_protocol::on_receive_request!(),
+                )
+                .on_receive_request(
+                    // The history first, then the answer.
+                    async move |req: LoadSessionRequest, responder, cx: ConnectionTo<agent_client_protocol::Client>| {
+                        match &*req.session_id.0 {
+                            "kept" => {}
+                            // As Hermes answers for a session it doesn't have.
+                            "forgotten" => return responder.respond(LoadSessionResponse::new()),
+                            _ => return responder.respond_with_error(agent_client_protocol::Error::invalid_params()),
+                        }
+                        say(&cx, &req.session_id, "an old question".into())?;
+                        say(&cx, &req.session_id, "an old answer".into())?;
+                        responder.respond(LoadSessionResponse::new().modes(SessionModeState::new("default", vec![SessionMode::new("default", "Default")])))
                     },
                     agent_client_protocol::on_receive_request!(),
                 )

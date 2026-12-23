@@ -13,11 +13,11 @@ XenoNet tries these in order and uses the first that works:
 | Way in | For | What it takes |
 |---|---|---|
 | Listening after a turn | Claude Code, including headless runs (`claude -p`) | Start the session with XenoNet's listen settings (below). |
-| ACP | a Grok Build or Hermes Agent session XenoNet started and holds open | Allow the session. The message is its next turn, between its turns. |
+| ACP | a Grok Build or Hermes Agent session XenoNet started and holds open | Allow the session. The message is its next turn, between its turns. XenoNet closes the session after half an hour with no turn. The next message opens a Hermes session again, for the last 20 it closed and until XenoNet restarts; a Grok Build one is resumed instead (below). |
 | Claude Code channel | an idle Claude Code CLI session | Claude Code 2.1.80 or later, started with XenoNet as a channel (below). A working session gets the message from its hooks during its turn, which is sooner. |
 | OpenCode's server | OpenCode TUI | Start OpenCode with `--hostname 127.0.0.1`, and allow the session: `xenonet live allow <session>`. |
 | Typing into tmux | any harness in a tmux pane | Allow the session. The sender must be you, or an actor with a token. |
-| Headless resume | a Claude Code or Codex session that has ended | Allow the session. XenoNet starts it again for one turn. |
+| Headless resume | a Claude Code, Codex or Grok Build session that has ended | Allow the session. XenoNet starts it again for one turn. |
 | Hooks (next turn) | Claude Code, Codex, Grok Build | Nothing beyond connecting your agents. |
 
 If nothing picks a message up within a minute, XenoNet notifies you. A

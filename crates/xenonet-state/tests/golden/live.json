@@ -1954,16 +1954,16 @@
     },
     "codex": {
      "primary": {
-      "pct": 37,
+      "pct": 43,
       "windowMinutes": 300,
-      "resetsAt": 1791035290000
+      "resetsAt": 1791037330000
      },
      "secondary": {
       "pct": 58,
       "windowMinutes": 10080,
-      "resetsAt": 1791294490000
+      "resetsAt": 1791296530000
      },
-     "observedAt": 1791026650000
+     "observedAt": 1791028690000
     }
    },
    "limitForecast": {
@@ -1982,10 +1982,10 @@
      "hitsBeforeReset": true
     },
     "codex": {
-     "pct": 37,
+     "pct": 43,
      "perHour": 0,
      "eta": null,
-     "resetsAt": 1791035290000,
+     "resetsAt": 1791037330000,
      "hitsBeforeReset": false,
      "windowMinutes": 300
     }
