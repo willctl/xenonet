@@ -1951,7 +1951,7 @@ mod tests {
         let file = crate::cells::testing::session("one");
         chatgpt::write_session(&s, target, &file, "x").expect("kept");
         let v = super::sign_in_on(&s, "codex", "status", "", &log).expect("status");
-        assert_eq!((v["signedIn"].clone(), v["kind"].clone(), v["plan"].clone()), (json!(true), json!("chatgpt"), json!("plus")));
+        assert_eq!((v["signedIn"].clone(), v["kind"].clone(), v["plan"].clone()), (json!(true), json!("chatgpt"), json!("Plus")));
         assert!(v["lastRefresh"].as_u64().is_some() && !v.to_string().contains("made-up-refresh") && !v.to_string().contains("eyJ"), "{v}");
         // A key replaces it whole: no piece is left under the numbered targets.
         super::sign_in_on(&s, "codex", "sign-in", "sk-made-up-codex-key-0123456789", &log).expect("a key");

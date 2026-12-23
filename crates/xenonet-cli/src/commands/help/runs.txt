@@ -14,7 +14,7 @@ has only Claude desktop's Claude Code, give XenoNet a long-lived token.
                           signs XenoNet's Codex runs in a cell in with your
                           ChatGPT subscription: it prints a link and a code,
                           you enter the code at OpenAI's page (turn on
-                          "Enable device code login" in ChatGPT's security
+                          device code sign-in in ChatGPT's security
                           settings first). The sign-in is XenoNet's own, made
                           in a cell, never your Mac's Codex sign-in, and a run
                           counts against your plan's usage limits, shared with

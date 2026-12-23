@@ -1,0 +1,55 @@
+{
+  "plan": {
+    "fields": [
+      "limit_id: string",
+      "limit_name: null",
+      "primary.used_percent: number",
+      "primary.window_minutes: number",
+      "primary.resets_at: number",
+      "secondary: null",
+      "credits: null",
+      "individual_limit: null",
+      "spend_control_reached: null",
+      "plan_type: null",
+      "rate_limit_reached_type: null"
+    ],
+    "limit": "codex",
+    "windows": [
+      "primary"
+    ]
+  },
+  "another-limit-too": {
+    "fields": [
+      "limit_id: string",
+      "limit_name: null",
+      "primary.used_percent: number",
+      "primary.window_minutes: number",
+      "primary.resets_at: number",
+      "secondary: null",
+      "credits: null",
+      "individual_limit: null",
+      "spend_control_reached: null",
+      "plan_type: null",
+      "rate_limit_reached_type: null"
+    ],
+    "limit": "codex_other",
+    "windows": [
+      "primary"
+    ]
+  },
+  "none": {
+    "fields": [
+      "limit_id: string",
+      "limit_name: null",
+      "primary: null",
+      "secondary: null",
+      "credits: null",
+      "individual_limit: null",
+      "spend_control_reached: null",
+      "plan_type: null",
+      "rate_limit_reached_type: null"
+    ],
+    "limit": "codex",
+    "windows": []
+  }
+}
