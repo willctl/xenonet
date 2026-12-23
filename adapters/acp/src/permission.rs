@@ -43,7 +43,7 @@ impl Prompt {
 /// What the call would do, as the prompt shows it: its raw input, which ACP
 /// leaves optional and some agents don't send (Gemini CLI). Without one, a
 /// command is the call's whole title (a prompt's own is cut short) and what
-/// the call says beside it, and a file is the one its diff or its locations
+/// the call says beside it, and the files are those its diffs and locations
 /// name; so nobody is asked to allow a call they can't read, and what warns
 /// of a command that reads the environment sees it.
 fn input_of(f: &ToolCallUpdateFields) -> Value {
@@ -52,10 +52,16 @@ fn input_of(f: &ToolCallUpdateFields) -> Value {
     }
     let title = f.title.clone().unwrap_or_default();
     let mut said = Vec::new();
-    let mut paths = Vec::new();
+    let mut paths: Vec<String> = Vec::new();
+    let mut names = |path: &std::path::Path| {
+        let path = path.to_string_lossy().into_owned();
+        if !paths.contains(&path) {
+            paths.push(path);
+        }
+    };
     for c in f.content.iter().flatten() {
         match c {
-            ToolCallContent::Diff(d) => paths.push(&d.path),
+            ToolCallContent::Diff(d) => names(&d.path),
             ToolCallContent::Content(c) => {
                 if let ContentBlock::Text(t) = &c.content {
                     said.push(t.text.as_str());
@@ -64,20 +70,19 @@ fn input_of(f: &ToolCallUpdateFields) -> Value {
             _ => {}
         }
     }
-    if paths.is_empty() {
-        paths = f.locations.iter().flatten().map(|l| &l.path).collect();
+    for l in f.locations.iter().flatten() {
+        names(&l.path);
     }
-    paths.dedup();
     let said = said.join("\n");
     if f.kind == Some(ToolKind::Execute) {
         return json!({ "command": format!("{title}\n{said}").trim() });
     }
     let mut input = json!({ "title": title, "said": said });
-    match paths[..] {
-        [] => {}
-        [one] => input["path"] = json!(one),
-        // More than one: all of them, where a lone `path` would show one.
-        _ => input["paths"] = json!(paths),
+    // Every file under `path`, which the prompt shows first and the warning
+    // about reading the environment looks at. Under a name of its own a list
+    // came after `said`, past where a long prompt is cut, with no warning.
+    if !paths.is_empty() {
+        input["path"] = json!(paths.join(", "));
     }
     input
 }
@@ -199,7 +204,9 @@ mod tests {
         let diff = json!({ "toolCallId": "t", "kind": "edit", "title": "Edit notes", "rawInput": null, "content": [{ "type": "diff", "path": "/w/notes.md", "oldText": "a", "newText": "b" }] });
         assert_eq!(of(diff)["path"], "/w/notes.md");
         let two = json!({ "toolCallId": "t", "kind": "edit", "title": "Edit notes", "content": [{ "type": "diff", "path": "/w/a", "newText": "b" }, { "type": "diff", "path": "/w/.env", "newText": "b" }] });
-        assert_eq!((&of(two.clone())["paths"], &of(two)["path"]), (&json!(["/w/a", "/w/.env"]), &Value::Null), "both files, not the first alone");
+        assert_eq!(of(two)["path"], "/w/a, /w/.env", "both files, not the first alone");
+        let beside = json!({ "toolCallId": "t", "kind": "edit", "title": "Edit notes", "content": [{ "type": "diff", "path": "/w/a", "newText": "b" }], "locations": [{ "path": "/w/a" }, { "path": "/w/b" }] });
+        assert_eq!(of(beside)["path"], "/w/a, /w/b", "a file only its locations name");
         let read = json!({ "toolCallId": "t", "kind": "read", "title": "Read it", "locations": [{ "path": "/w/.env" }] });
         assert_eq!(of(read)["path"], "/w/.env");
         let other = json!({ "toolCallId": "t", "title": "Ask the server", "content": [{ "type": "content", "content": { "type": "text", "text": "delete the project" } }] });
