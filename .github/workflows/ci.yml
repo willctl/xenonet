@@ -142,6 +142,19 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
       - run: npm run formal
+  # Kani's proofs of the hybrid clock (crates/xenonet-id/src/hlc.rs): its
+  # packing, carry and order hold for every value, not only the ones a test
+  # samples. A job of its own, since Kani fetches its checker and a Rust
+  # toolchain, more than the formal job's time limit leaves room for.
+  kani:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: rustup toolchain install
+      - run: cargo install --locked kani-verifier@0.69.0
+      - run: cargo kani setup
+      - run: cargo kani -p xenonet-id
   updates:
     runs-on: windows-latest
     timeout-minutes: 30
