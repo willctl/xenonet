@@ -616,9 +616,11 @@ fn every_member_ends_with_every_feed_whole_whatever_happened_to_them() {
     let from_env = |k: &str| std::env::var(k).ok().and_then(|v| v.parse::<u64>().ok());
     let first = from_env("XENONET_SIM_SEED").unwrap_or(1);
     let cases = from_env("XENONET_SIM_CASES");
-    // In 63 a machine is restored with members connected that hold no more of
-    // its feed than it does, which few schedules come to.
-    for seed in (first..first + cases.unwrap_or(12)).chain(cases.is_none().then_some(63)) {
+    // Two that few schedules come to: in 63 a machine is restored with members
+    // connected that hold no more of its feed than it does, and in 1483 a
+    // holder's answer ends short of the entry that showed the gap.
+    let rare = cases.is_none().then_some([63, 1483]).into_iter().flatten();
+    for seed in (first..first + cases.unwrap_or(12)).chain(rare) {
         let case = Case::of(seed);
         if run(&case).0.is_err() {
             let case = shrunk(case);
