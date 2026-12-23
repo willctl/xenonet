@@ -241,8 +241,14 @@ impl Reader {
     /// resets, in ms. At a start the rollouts are read one after another,
     /// in the order their threads began, so a reading may be older than
     /// those before it: the limits are the newest's, and the samples are
-    /// kept in time order.
+    /// kept in time order. Codex writes the last limit it heard of with each
+    /// call: one that is another model's own (`limit_id`, `codex` when it's
+    /// the plan's or isn't said) says nothing of the plan, and one with no
+    /// window (an API key's call, or another provider's) nothing at all.
     fn note_limits(&mut self, rl: &Value, ts: f64) {
+        if nn(opt_prop(Some(rl), "limit_id")).is_some_and(|id| id.as_str() != Some("codex")) {
+            return;
+        }
         let window = |w: Option<&Value>| -> Value {
             if !(truthy(w) && matches!(w, Some(Value::Object(_) | Value::Array(_)))) {
                 return Value::Null;
@@ -253,6 +259,9 @@ impl Reader {
         };
         let primary = window(opt_prop(Some(rl), "primary"));
         let secondary = window(opt_prop(Some(rl), "secondary"));
+        if primary.is_null() && secondary.is_null() {
+            return;
+        }
         let pick = |w: &Value, k: &str| nn(opt_prop(Some(w), k)).cloned().unwrap_or(Value::Null);
         let sample = obj(vec![("ts", number(ts)), ("primary", pick(&primary, "pct")), ("secondary", pick(&secondary, "pct")), ("resets", pick(&primary, "resetsAt"))]);
         let older = ts < num_of(Some(&self.limits), "observedAt");
@@ -540,5 +549,31 @@ mod tests {
         assert_eq!(r.limits["observedAt"].as_f64(), Some(now - 5.0 * MIN));
         let kept: Vec<(f64, f64)> = r.samples.iter().map(|x| ((now - num_of(Some(x), "ts")) / MIN, num_of(Some(x), "primary"))).collect();
         assert_eq!(kept, [(200.0, 35.0), (180.0, 40.0), (150.0, 35.0), (100.0, 60.0), (5.0, 80.0)], "in time order, without the repeats beside one");
+    }
+
+    #[test]
+    fn only_the_plans_own_limits_are_the_plans() {
+        // What a real Codex wrote to its rollout when OpenAI's answer had the
+        // plan's limits, another model's after them, and none (the probe's).
+        let contract: Value = serde_json::from_str(include_str!("../../../integrations/openai/contract/limits.json")).expect("the contract");
+        let written = |name: &str, pct: u64| {
+            let c = &contract[name];
+            let mut rl = serde_json::json!({ "limit_id": c["limit"], "primary": null, "secondary": null });
+            for w in c["windows"].as_array().expect("windows") {
+                rl[w.as_str().expect("a name")] = serde_json::json!({ "used_percent": pct, "window_minutes": 300, "resets_at": 1_791_003_600 });
+            }
+            rl
+        };
+        for field in ["limit_id: string", "primary.used_percent: number", "primary.window_minutes: number", "primary.resets_at: number", "secondary: null"] {
+            assert!(contract["plan"]["fields"].as_array().expect("fields").contains(&field.into()), "{field}");
+        }
+        let mut r = Reader::new();
+        r.note_limits(&written("plan", 41), 1000.0);
+        r.note_limits(&written("another-limit-too", 3), 2000.0);
+        r.note_limits(&written("none", 0), 3000.0);
+        assert_eq!((r.limits["primary"]["pct"].as_u64(), r.limits["observedAt"].as_f64(), r.samples.len()), (Some(41), Some(1000.0), 1));
+        // Rollouts from before Codex named the limit.
+        r.note_limits(&serde_json::json!({ "primary": { "used_percent": 42 } }), 4000.0);
+        assert_eq!(r.limits["primary"]["pct"], 42);
     }
 }

@@ -540,7 +540,8 @@ impl CellRunner {
             run.push(wrapper::CODEX_WRAPPER_PATH.to_owned());
             let opts = ExecOpts { stdin: Some(b"chatgpt\nSay ok.\n".to_vec()), deadline: Some(Duration::from_mins(3)), ..ExecOpts::default() };
             let out = driver.exec(name, &run, opts).await.map_err(host)?;
-            if !xenonet_engine::delivery::starts::cell_signed_out("codex", &out.stdout_lossy()) {
+            // Codex 0.171.0 asks OpenAI and says its refusal as an event; 0.180.0 says it on standard error and asks no one.
+            if ![out.stdout_lossy(), out.stderr_lossy()].iter().any(|said| xenonet_engine::delivery::starts::cell_signed_out("codex", said)) {
                 let tail = |t: &str| -> String { t.chars().rev().take(400).collect::<Vec<_>>().into_iter().rev().collect() };
                 return Err(ConfineError::Host(format!(
                     "Codex did not say it was not signed in for a ChatGPT run with no session in this cell, so what a ChatGPT run would do could not be trusted (its settings or requirements were refused, or the sandbox did not start): {} {}",
@@ -1044,6 +1045,28 @@ mod tests {
             assert!(driver.cells().is_empty() && runner.prepared(&wall).expect("read").is_none(), "{tag}: nothing half-made is left or recorded");
             let _ = std::fs::remove_dir_all(root);
         }
+    }
+
+    #[test]
+    fn a_chatgpt_run_with_no_session_may_say_so_on_standard_error_and_ask_no_one() {
+        // As Codex 0.180.0 does: nothing on standard output, and it ends with 1.
+        let (root, driver, runner, wall) = setup("chatgpt-nobody", "1\n");
+        driver.on_exec(|e: &Exec| {
+            let line = e.argv.join(" ");
+            if line.contains("ptrace_scope") {
+                ok("1\n")
+            } else if line.starts_with("env -i -C /tmp/xn-smoke") && line.contains(wrapper::CODEX_WRAPPER_PATH) && String::from_utf8_lossy(&e.stdin).starts_with("chatgpt") {
+                adytum::testing::failed(1, "Error: Not logged in. Run `codex login` or set CODEX_API_KEY.\n")
+            } else if let Some(said) = fake_codex_answer(&line) {
+                said
+            } else if line.contains("--version") {
+                ok("2.1.999 (Claude Code)\n")
+            } else {
+                ok("")
+            }
+        });
+        runner.prepare(&wall).expect("prepared");
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
