@@ -4,12 +4,12 @@ and the console keeps a log of what you do there as the same steps.
   xenonet script record --instance dev > tour.json   what you did, as a script
   xenonet script run tour.json                       play it in the demo
   xenonet script run tour.json --instance dev --hidden
-  xenonet script run film.mjs                        a JS module, for anything else
+  xenonet script run film.mjs                        a JS module, in a checkout
 
 A script is a JSON list of steps: strings as xenonet console takes them
 ("select:atlas-api", "shot:atlas", "film:30") or { "op": "select",
 "args": ["project:atlas-api"] }. A module's default export gets the
-instance (core/control.js) and a step function:
+instance (test/harness/control.js) and a step function:
 
   export default async function ({ xenonet, step }) {
     await step("theme:helios");
