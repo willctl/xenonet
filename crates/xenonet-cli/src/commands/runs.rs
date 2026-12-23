@@ -431,8 +431,8 @@ mod tests {
             ]
         );
         // A log that went by its age is no news.
-        assert!(sign_lines(&json!({ "signs": [], "unread": 0, "kept": "gone" })).is_empty());
-        assert!(sign_lines(&json!({})).is_empty());
+        assert_eq!(sign_lines(&json!({ "signs": [], "unread": 0, "kept": "gone" })), [] as [&str; 0]);
+        assert_eq!(sign_lines(&json!({})), [] as [&str; 0]);
     }
 
     #[test]

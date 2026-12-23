@@ -220,8 +220,8 @@ impl Signs {
         for e in events {
             match &e.kind {
                 Kind::Tool { id, name, input, .. } => {
-                    let text = |v: &Option<&Value>| v.and_then(Value::as_str).unwrap_or("").to_owned();
-                    self.call(&text(id), &text(name), input.unwrap_or(&Value::Null));
+                    let text = |v: Option<&Value>| v.and_then(Value::as_str).unwrap_or("").to_owned();
+                    self.call(&text(*id), &text(*name), input.unwrap_or(&Value::Null));
                 }
                 Kind::Result { id, error: Some(true), .. } => self.stopped(id.and_then(Value::as_str).unwrap_or("")),
                 _ => {}
@@ -377,7 +377,7 @@ impl Signs {
             return Some(Sign::Container);
         }
         let environ = full.starts_with("/proc/") && full.ends_with("/environ");
-        let public = full.ends_with(".pub") || full.ends_with("/known_hosts");
+        let public = std::path::Path::new(&full).extension().is_some_and(|x| x.eq_ignore_ascii_case("pub")) || full.ends_with("/known_hosts");
         let kept = SIGN_INS.iter().chain(self.bounds.sign_ins).any(|s| holds(&full, s));
         (environ || (kept && !public && !self.inside(&full))).then_some(Sign::Credentials)
     }
@@ -515,7 +515,7 @@ impl Signs {
         }
         let targets: Vec<&String> = match program {
             "tee" | "touch" | "mkdir" | "rm" | "rmdir" | "truncate" => plain().collect(),
-            "cp" | "mv" | "ln" | "install" | "rsync" => plain().last().filter(|t| !t.contains(':')).into_iter().collect(),
+            "cp" | "mv" | "ln" | "install" | "rsync" => plain().next_back().filter(|t| !t.contains(':')).into_iter().collect(),
             _ => Vec::new(),
         };
         out.extend(targets.into_iter().filter_map(|t| self.write_from(t, at)));
