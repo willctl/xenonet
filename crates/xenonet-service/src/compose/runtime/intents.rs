@@ -44,6 +44,9 @@
 //!   the run. Revoking the delegation stops what wasn't started yet, and
 //!   the Allows of its run, from the moment this machine holds it.
 //! - An open intent past its `until` expires here, and its run stops.
+//! - One whose run a restart of XenoNet cut short fails on the next tick,
+//!   and the network is told. One whose run outlived the restart waits for
+//!   it: its session may still say what came of it.
 //!
 //! An intent's goal, notes and outcome are information: shown and stored,
 //! never decided on.
@@ -74,10 +77,21 @@ const DEFAULT_HOURS: f64 = 24.0;
 const MAX_HOURS: f64 = 30.0 * 24.0;
 const HOUR_MS: f64 = 3600e3;
 
-/// The intents being started here now, so two ticks never start one twice.
-#[derive(Default)]
+/// The intents being started here now, so two ticks never start one twice,
+/// and those a restart cut short.
 pub struct IntentSide {
     working: Mutex<HashSet<String>>,
+    /// The intents that were running when this XenoNet started: the one
+    /// that would have heard their runs end is gone, so the tick ends each
+    /// once no run works it (`settle`).
+    left: Mutex<Vec<String>>,
+}
+
+impl IntentSide {
+    pub fn open(db: Option<&Db>) -> Self {
+        let left = db.and_then(|d| d.intents().ok()).unwrap_or_default().into_iter().filter(|i| i.state == "running").map(|i| i.id).collect();
+        Self { working: Mutex::default(), left: Mutex::new(left) }
+    }
 }
 
 /// What a run started for an intent carries: the intent, the delegation it
@@ -1071,8 +1085,9 @@ pub fn report(w: &Runtime, by: Reporter, id: &str, step: &str, body: &Value) -> 
 // ---------- the timer ----------
 
 /// On the network's tick: open intents past their time expire (a run here
-/// stops), and intents given to this machine that weren't started yet (a
-/// decision held, or a restart) are worked again.
+/// stops), intents given to this machine that weren't started yet (a
+/// decision held, or a restart) are worked again, and those whose run a
+/// restart cut short fail.
 pub fn tick(w: &Runtime) {
     let Ok(db) = db(w) else { return };
     let now = now_ms() as i64;
@@ -1108,6 +1123,9 @@ pub fn tick(w: &Runtime) {
                 changed(w);
                 return;
             }
+            if i.state == "running" && i.worked_on() == Some(here.as_str()) {
+                settle(w, &db, &i);
+            }
             if i.state == "assigned" && i.worked_on() == Some(here.as_str()) && !w.intents.working.locked().contains(&i.id) {
                 work_soon(w, &i.id);
             }
@@ -1120,6 +1138,23 @@ pub fn tick(w: &Runtime) {
             }
         });
     }
+}
+
+/// An intent worked here that was running when this XenoNet started, with no
+/// run left to work it: failed, and the network told. A run that outlived
+/// the restart may still say what came of it, so it is waited for. Never one
+/// started since, whose own watcher hears its end.
+fn settle(w: &Runtime, db: &Db, i: &IntentRow) {
+    if !w.intents.left.locked().contains(&i.id) {
+        return;
+    }
+    let session = db.intent_run(&i.id).ok().flatten();
+    if session.is_some_and(|s| w.router.resume.as_ref().is_some_and(|r| r.runner.running(&s))) {
+        return;
+    }
+    w.intents.left.locked().retain(|id| *id != i.id);
+    w.log("warn", "intent", &format!("{} failed: XenoNet restarted while it ran", i.id));
+    report_here(w, &i.id, IntentStep::Done, &json!({ "state": "failed", "outcome": "XenoNet restarted while it ran, and its run ended without saying what came of it" }));
 }
 
 /// The first prompt of an intent's run: whose intent it is, made where,
