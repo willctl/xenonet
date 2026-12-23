@@ -256,6 +256,9 @@ impl Governance for Gov {
     fn sharing(&self, _network: &str) -> xenonet_net::share::Sharing {
         xenonet_net::share::Sharing::All
     }
+    fn host_of_machine(&self, machine: &str) -> Option<String> {
+        self.view.members.values().find(|m| m.machine.id() == machine).map(|m| m.id.clone())
+    }
 }
 
 /// One person, founded on studio, with laptop's and vm1's devices paired
@@ -769,6 +772,26 @@ async fn a_handoff_is_offered_raced_and_taken_once() {
     // A commit is a commit's hash.
     let bad = studio.handoff(A, json!({ "goal": "x", "commit": "not-a-sha" }), None).await.unwrap_err();
     assert_eq!(bad.status, Some(400));
+}
+
+/// A session that just started accepts before its machine's next presence
+/// lists it: the accept counts, and isn't another machine's to make.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_session_presence_doesnt_list_yet_takes_a_handoff() {
+    const NEW: &str = "codex:bbbbbbbb-0003";
+    let n = net3("handoff-new");
+    n.link_up().await;
+    let (studio, laptop) = (n.e("studio"), n.e("laptop"));
+    let id = studio.handoff(A, json!({ "goal": "Finish partial refunds" }), None).await.unwrap()["id"].as_str().unwrap().to_string();
+    n.pump().await;
+    let accept = |by: &str| json!({ "schema": "network/handoff/v1", "id": id, "op": "accept", "from": "", "to": { "agent": null, "projectKey": null, "host": null }, "files": [], "by": by, "at": now() });
+    n.deliver("vm1", "studio", Kind::Handoff, accept(&n.agt("laptop", B))).await;
+    n.deliver("vm1", "studio", Kind::Handoff, accept(&n.agt("studio", A2))).await;
+    laptop.touch(NEW, json!({ "app": "codex", "cwd": n.dir.join("laptop/work/atlas").to_string_lossy(), "via": "mcp" })).unwrap();
+    laptop.handoff(NEW, json!({ "accept": id }), None).await.unwrap();
+    n.pump().await;
+    let taken = n.w("studio").store.with(|s| s.handoff(&id).unwrap().unwrap());
+    assert_eq!(taken.text("taken_by"), Some(n.agt("laptop", NEW).as_str()));
 }
 
 #[tokio::test(flavor = "multi_thread")]
