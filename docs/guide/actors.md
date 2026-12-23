@@ -148,7 +148,7 @@ When a message through the gateway reaches a session or actor here, XenoNet mark
 
 ### Agents that speak A2A
 
-Agents built on frameworks that speak A2A, the Linux Foundation's agent-to-agent protocol, can reach the sessions here through the gateway. CrewAI, LangGraph's agent server, Microsoft Agent Framework, Google's ADK and Bedrock AgentCore speak it. XenoNet speaks version 1.0, over its JSON-RPC binding.
+Agents built on frameworks that speak A2A, the Linux Foundation's agent-to-agent protocol, can reach the sessions here through the gateway. CrewAI, LangGraph's agent server, Microsoft Agent Framework, Google's ADK and Bedrock AgentCore speak it. XenoNet speaks version 1.0, over its JSON-RPC binding, and is checked against the clients and servers of the official Python and JavaScript SDKs (`integrations/a2a`).
 
 It's off until you turn it on. Set the gateway up first, with a tunnel other than Tailscale Funnel, which publishes `/mcp` alone. Then in the Actors panel, under **actor gateway**, turn on **Let A2A agents reach XenoNet**. The gateway then also answers at:
 
