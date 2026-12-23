@@ -62,9 +62,10 @@ export function readPins(root) {
   const toolchain = /^channel\s*=\s*"([^"]+)"/m.exec(text("rust-toolchain.toml"))?.[1];
 
   // The workflows' actions, each pinned by commit with its version beside it.
+  // Xenolith's workflows (xenolith*.yml) are its own, moved with Xenolith.
   const flows = path.join(root, ".github/workflows");
   const actions = new Map();
-  for (const file of fs.existsSync(flows) ? fs.readdirSync(flows).filter((f) => /\.ya?ml$/.test(f)) : []) {
+  for (const file of fs.existsSync(flows) ? fs.readdirSync(flows).filter((f) => /^(?!xenolith).*\.ya?ml$/.test(f)) : []) {
     for (const [, name, version] of text(`.github/workflows/${file}`).matchAll(/\buses: ([\w.-]+\/[\w.-]+)[\w./-]*@[0-9a-f]{40} # v?(\S+)/g)) actions.set(name, new Set([...(actions.get(name) ?? []), version]));
   }
 
