@@ -151,6 +151,21 @@ pub struct Peer {
     pub can: Vec<String>,
 }
 
+// The order the locks here are taken in, with the store's:
+//
+// The store's turn comes first. An entry from another machine is applied
+// in a store transaction, and what applies it reads the roster, the
+// people's chains, the presence taken and the connections, so none of
+// those is held while something waits for the store: read or write it
+// first, or hold its turn around the lock (`Persist::in_turn`). The same
+// goes for `Nodes::sharing_lock`, which an actor's removal takes inside
+// its transaction.
+//
+// The writer and the mailbox's post are held across the store (a place in
+// the feed is written with its entry), so nothing inside a store
+// transaction may take them: it sends nothing. What an entry sends goes
+// once its transaction is committed (xenonet-service's
+// `compose::runtime::network::once_committed`).
 pub struct Shared {
     /// This node itself, for the tasks a frame starts.
     this: Weak<Shared>,

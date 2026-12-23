@@ -488,3 +488,27 @@ async fn auth_from_the_gateway() {
     assert_eq!(A2aActor::from_auth(&json!({ "ok": false, "id": "actor:wren" })), None);
     assert_eq!(A2aActor::from_auth(&json!({ "ok": true, "id": "claude:x" })), None, "only an actor");
 }
+
+/// A registered actor is removed inside a store transaction, which has its
+/// tasks forgotten, while a call of another actor's waits for the store.
+#[test]
+fn an_actor_is_forgotten_while_a_call_waits_for_the_store() {
+    let (a, _) = setup();
+    let (done, finished) = std::sync::mpsc::channel();
+    a.db.begin().unwrap();
+    let other = a.clone();
+    std::thread::spawn(move || {
+        other.enabled();
+        done.send(()).unwrap();
+    });
+    std::thread::sleep(Duration::from_millis(300));
+    // On this thread it would wait for good, so a watchdog ends the test.
+    std::thread::spawn(move || {
+        if finished.recv_timeout(Duration::from_secs(10)).is_err() {
+            eprintln!("a deadlock");
+            std::process::exit(101);
+        }
+    });
+    a.forget("actor:wren");
+    a.db.commit().unwrap();
+}

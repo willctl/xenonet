@@ -34,6 +34,9 @@ use xenonet_service::compose::runtime::network;
 use xenonet_service::compose::runtime::Runtime;
 use xenonet_service::compose::runtime::Setup;
 
+#[path = "runtime_network/coordination.rs"]
+mod coordination;
+
 const A: &str = "claude:aaaaaaaa-0001";
 const A2: &str = "codex:aaaaaaaa-0002";
 const B: &str = "claude:bbbbbbbb-0001";
@@ -256,6 +259,9 @@ impl Governance for Gov {
     fn sharing(&self, _network: &str) -> xenonet_net::share::Sharing {
         xenonet_net::share::Sharing::All
     }
+    fn host_of_machine(&self, machine: &str) -> Option<String> {
+        self.view.members.values().find(|m| m.machine.id() == machine).map(|m| m.id.clone())
+    }
 }
 
 /// One person, founded on studio, with laptop's and vm1's devices paired
@@ -364,6 +370,12 @@ impl Net3 {
             self.on(h, |w| network::linked(w, true)).await;
         }
         self.pump().await;
+    }
+
+    /// acme/atlas's project, the same id on each machine.
+    fn project(&self) -> String {
+        let atlas = self.dir.join("studio/atlas").to_string_lossy().into_owned();
+        xenonet_service::compose::runtime::checkouts::project_of(self.w("studio").setup.db.as_ref().unwrap(), &atlas).unwrap()
     }
 
     /// The agt_ `host` names its session or actor `local` by, as every
@@ -683,6 +695,107 @@ async fn an_edit_warns_of_an_agent_changing_the_same_file_in_another_clone() {
     assert!(!after.contains("claimed this file"), "{after}");
 }
 
+/// Which claim stands: the first made, by its own machine's clock, on every
+/// machine. Making it again keeps its place, and a holder that ended has
+/// none until it's resumed.
+#[tokio::test(flavor = "multi_thread")]
+async fn every_machine_names_the_same_claim_as_the_one_that_stands() {
+    let n = net3("claims-standing");
+    n.link_up().await;
+    let (studio, laptop) = (n.e("studio"), n.e("laptop"));
+    let first = async |host: &str, who: &str, path: &str| {
+        let c = n.e(host).claim(who, json!({ "paths": [path] })).await.unwrap();
+        n.pump().await;
+        c["first"].as_str().unwrap().to_string()
+    };
+    // Both that end below have been in touch, as a session's hooks are.
+    laptop.hook("claude", Some("UserPromptSubmit"), &prompt(B, json!({}))).await.unwrap();
+    studio.hook("codex", Some("UserPromptSubmit"), &prompt(A2, json!({}))).await.unwrap();
+    let (a, b) = (n.agt("studio", A), n.agt("laptop", B));
+    assert_eq!(first("laptop", B, "src/").await, B);
+    assert_eq!(first("studio", A, "src/refunds.ts").await, b);
+    // laptop's again: still the one that stands, on both.
+    assert_eq!(first("laptop", B, "src/").await, B);
+    assert_eq!(first("studio", A, "src/refunds.ts").await, b);
+    // It ends: studio neither warns of its claim nor names it.
+    let studio_atlas = n.dir.join("studio/atlas").to_string_lossy().into_owned();
+    let warned = async |file: &str| {
+        let edit = json!({ "session_id": "aaaaaaaa-0001", "hook_event_name": "PreToolUse", "cwd": studio_atlas, "tool_name": "Edit", "tool_input": { "file_path": format!("{studio_atlas}/{file}") } });
+        said(studio.hook("claude", Some("PreToolUse"), &edit).await.unwrap())
+    };
+    assert!(warned("src/one.ts").await.contains("claimed this file"));
+    laptop.hook("claude", Some("SessionEnd"), &json!({ "session_id": "bbbbbbbb-0001", "hook_event_name": "SessionEnd" })).await.unwrap();
+    n.on("laptop", network::tick).await;
+    n.pump().await;
+    assert_eq!(warned("src/two.ts").await, "");
+    assert_eq!(first("studio", A, "src/refunds.ts").await, A);
+    // Resumed, as a turn XenoNet runs for a message resumes it: it's back.
+    laptop.hook("claude", Some("UserPromptSubmit"), &prompt(B, json!({}))).await.unwrap();
+    n.on("laptop", network::tick).await;
+    n.pump().await;
+    assert!(warned("src/three.ts").await.contains("claimed this file"));
+    assert_eq!(first("studio", A, "src/refunds.ts").await, b);
+    // The same on one machine.
+    assert_eq!(first("studio", A2, "docs/").await, A2);
+    assert_eq!(first("studio", A, "docs/").await, A2);
+    studio.hook("codex", Some("SessionEnd"), &json!({ "session_id": "aaaaaaaa-0002", "hook_event_name": "SessionEnd" })).await.unwrap();
+    assert_eq!(first("studio", A, "docs/").await, A);
+    // laptop's clock is five minutes ahead when it claims, just before
+    // studio does: studio's was made earlier, on both.
+    let ahead = now() + 300_000.0;
+    let row = n.w("laptop").store.with(|s| s.claims_in(n.project().as_str(), now()).unwrap()).into_iter().find(|r| r.text("path") == Some("src/")).unwrap().to_json();
+    let (mut mine, mut wire) =
+        (row.clone(), json!({ "schema": "network/claim/v1", "op": "claim", "project": n.project(), "agent": b, "branch": null, "note": null, "expiresAt": null }));
+    for (c, at) in [(&mut mine, "created_at"), (&mut wire, "createdAt")] {
+        c["path"] = json!("lib/");
+        c[at] = json!(ahead);
+    }
+    n.w("laptop").store.with(|s| s.claim(&mine).unwrap());
+    n.deliver("laptop", "studio", Kind::Claims, wire).await;
+    assert_eq!(first("studio", A, "lib/").await, A);
+    assert_eq!(first("laptop", B, "lib/").await, a);
+}
+
+/// laptop is out of studio's reach past the 30 s its presence holds. Its
+/// session may well be at work, so its claim goes on counting, until laptop
+/// is back and doesn't list it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_claim_stands_while_its_machine_is_out_of_reach() {
+    let n = net3("claims-away");
+    n.link_up().await;
+    let studio = n.e("studio");
+    n.e("laptop").claim(B, json!({ "paths": ["src/"] })).await.unwrap();
+    n.pump().await;
+    let b = n.agt("laptop", B);
+    let taken = |body: Value| {
+        n.on("studio", move |w| network::receive(w, Incoming { network: String::new(), from: "laptop".into(), kind: Kind::Presence, body, at: now(), from_window_host: true }))
+    };
+    let gone = json!({ "schema": "network/presence/v1", "counter": 9e15, "full": true, "agents": [], "removed": [], "you": false, "gone": true });
+    let atlas = n.dir.join("studio/atlas").to_string_lossy().into_owned();
+    let edit = async |file: &str| {
+        let file =
+            json!({ "session_id": "aaaaaaaa-0001", "hook_event_name": "PreToolUse", "cwd": atlas, "tool_name": "Edit", "tool_input": { "file_path": format!("{atlas}/{file}") } });
+        said(studio.hook("claude", Some("PreToolUse"), &file).await.unwrap())
+    };
+    let listed = async || studio.snapshot().await.unwrap()["agents"].as_array().unwrap().iter().any(|a| a["id"] == b);
+    assert!(listed().await);
+    taken(gone.clone()).await;
+    assert!(!listed().await, "its sessions leave the map");
+    assert!(edit("src/one.ts").await.contains("claimed this file"));
+    assert_eq!(studio.claim(A, json!({ "paths": ["src/refunds.ts"] })).await.unwrap()["first"], b);
+    // Back with the presence it had, and the session at work.
+    let mut full = n.sent("laptop", Kind::Presence).into_iter().rfind(|p| p["full"] == true).unwrap();
+    taken(full.clone()).await;
+    assert!(listed().await);
+    assert_eq!(studio.claim(A, json!({ "paths": ["src/refunds.ts"] })).await.unwrap()["first"], b);
+    // Out of reach again, and back without it: it ended there meanwhile.
+    taken(gone).await;
+    full["agents"].as_array_mut().unwrap().retain(|a| a["id"] != b);
+    taken(full).await;
+    assert_eq!(edit("src/two.ts").await, "");
+    assert_eq!(studio.claim(A, json!({ "paths": ["src/refunds.ts"] })).await.unwrap()["first"], A);
+}
+
 // A claim is a project's: a candidate checkout (a second clone of a repo
 // on one machine, not yet confirmed by the person) gives no rights in it,
 // and another host's claim entry names one of its own agents.
@@ -771,6 +884,105 @@ async fn a_handoff_is_offered_raced_and_taken_once() {
     assert_eq!(bad.status, Some(400));
 }
 
+/// A handoff to the repo on one machine tells that machine's sessions at
+/// work in it now, and no others; with none there, it says so.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_handoff_to_one_machine_tells_its_sessions_and_no_others() {
+    let n = net3("handoff-host");
+    n.link_up().await;
+    let studio = n.e("studio");
+    let texts = async |host: &str, who: &str| -> Vec<String> {
+        let got = n.e(host).inbox(who, Duration::ZERO).await.unwrap();
+        got.as_array().unwrap().iter().filter_map(|m| m["text"].as_str().map(str::to_string)).collect()
+    };
+    let offer = |host: &str| json!({ "goal": "Finish partial refunds", "host": host });
+    let away = studio.handoff(A, offer("laptop"), None).await.unwrap();
+    assert_eq!(away["toldNow"], json!([n.agt("laptop", B)]), "{away}");
+    assert_eq!(away.get("notTold"), None);
+    n.pump().await;
+    assert!(texts("laptop", B).await[0].contains(away["id"].as_str().unwrap()));
+    assert!(texts("studio", A2).await.is_empty(), "not even as what was said to the repo before it asked");
+    let here = studio.handoff(A, offer("studio"), None).await.unwrap();
+    assert_eq!(here["toldNow"], json!([A2]), "{here}");
+    n.pump().await;
+    assert_eq!((texts("studio", A2).await.len(), texts("laptop", B).await.len()), (1, 0));
+    // No session on vm1 is in the repo: the next to start there is offered it.
+    let none = studio.handoff(A, offer("vm1"), None).await.unwrap();
+    assert_eq!((none["toldNow"].clone(), none["notTold"].clone()), (json!([]), json!("no other session or actor has been at work in this repo on vm1 in the last two hours")));
+    n.pump().await;
+    assert!(n.w("vm1").store.with(|s| s.handoff(none["id"].as_str().unwrap()).unwrap()).is_some());
+    assert_eq!(texts("vm1", C).await.len(), 0);
+    // A second clone, not confirmed in its project: no machine but this one
+    // can tell whose work it is.
+    let copy = clone(&n.dir.join("studio/atlas-copy"), "git@github.com:acme/atlas.git", "main");
+    studio.touch("codex:aaaaaaaa-0003", json!({ "app": "codex", "cwd": copy, "via": "mcp" })).unwrap();
+    let refused = studio.handoff("codex:aaaaaaaa-0003", offer("laptop"), None).await.unwrap_err();
+    assert!(refused.status == Some(400) && refused.message.contains("confirmed on this machine"), "{}", refused.message);
+}
+
+/// A session that just started accepts before its machine's next presence
+/// lists it: the accept counts, and isn't another machine's to make.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_session_presence_doesnt_list_yet_takes_a_handoff() {
+    const NEW: &str = "codex:bbbbbbbb-0003";
+    let n = net3("handoff-new");
+    n.link_up().await;
+    let (studio, laptop) = (n.e("studio"), n.e("laptop"));
+    let id = studio.handoff(A, json!({ "goal": "Finish partial refunds" }), None).await.unwrap()["id"].as_str().unwrap().to_string();
+    n.pump().await;
+    let accept = |by: &str| json!({ "schema": "network/handoff/v1", "id": id, "op": "accept", "from": "", "to": { "agent": null, "projectKey": null, "host": null }, "files": [], "by": by, "at": now() });
+    n.deliver("vm1", "studio", Kind::Handoff, accept(&n.agt("laptop", B))).await;
+    n.deliver("vm1", "studio", Kind::Handoff, accept(&n.agt("studio", A2))).await;
+    laptop.touch(NEW, json!({ "app": "codex", "cwd": n.dir.join("laptop/work/atlas").to_string_lossy(), "via": "mcp" })).unwrap();
+    laptop.handoff(NEW, json!({ "accept": id }), None).await.unwrap();
+    n.pump().await;
+    let taken = n.w("studio").store.with(|s| s.handoff(&id).unwrap().unwrap());
+    assert_eq!(taken.text("taken_by"), Some(n.agt("laptop", NEW).as_str()));
+}
+
+/// Two sessions of one machine ask for the same handoff before the machine
+/// that made it answers: the one it goes to hears it is theirs, and the
+/// other who took it.
+#[tokio::test(flavor = "multi_thread")]
+async fn every_session_that_asked_for_a_handoff_hears_the_answer() {
+    const B2: &str = "codex:bbbbbbbb-0002";
+    let n = net3("handoff-askers");
+    n.link_up().await;
+    let (studio, laptop) = (n.e("studio"), n.e("laptop"));
+    laptop.touch(B2, json!({ "app": "codex", "cwd": n.dir.join("laptop/work/atlas").to_string_lossy(), "via": "mcp" })).unwrap();
+    let offered = async |goal: &str| {
+        let id = studio.handoff(A, json!({ "goal": goal, "next": "The API route" }), None).await.unwrap()["id"].as_str().unwrap().to_string();
+        n.pump().await;
+        id
+    };
+    let heard = async |who: &str, id: &str| -> Vec<String> {
+        let got = laptop.inbox(who, Duration::ZERO).await.unwrap();
+        got.as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|m| m["text"].as_str())
+            .filter(|t| t.starts_with(&format!("Handoff {id} ")) && !t.contains("The first session"))
+            .map(str::to_string)
+            .collect()
+    };
+    let id = offered("Finish partial refunds").await;
+    for who in [B, B2, B] {
+        assert_eq!(laptop.handoff(who, json!({ "accept": id }), None).await.unwrap()["waiting"], true);
+    }
+    n.pump().await;
+    let won = heard(B, &id).await;
+    assert_eq!(won.len(), 1, "{won:?}");
+    assert!(won[0].starts_with(&format!("Handoff {id} is yours.")) && won[0].contains("Finish partial refunds") && won[0].contains("Next: The API route"), "{won:?}");
+    assert_eq!(heard(B2, &id).await, vec![format!("Handoff {id} was taken by {B} before your accept.")]);
+    // The week ran out on laptop before studio, away until then, answered.
+    let late = offered("Write the changelog").await;
+    laptop.handoff(B2, json!({ "accept": late }), None).await.unwrap();
+    n.w("laptop").store.with(|s| s.settle_handoff(&late, "lapsed", None, now()).unwrap());
+    n.pump().await;
+    let got = heard(B2, &late).await;
+    assert!(got.len() == 1 && got[0].starts_with(&format!("Handoff {late} is yours.")), "{got:?}");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_handoff_works_on_one_machine_alone() {
     let n = net3("handoff-alone");
@@ -807,6 +1019,28 @@ async fn a_gap_sends_again_what_has_no_receipt_and_a_repeat_lands_once() {
     let before = n.sent("studio", Kind::Message).len();
     n.on("studio", network::gap).await;
     assert_eq!(n.sent("studio", Kind::Message).len(), before);
+}
+
+/// A message's entry that comes twice, its first receipt lost: the receipt
+/// goes again, saying what the first did, and the sender waits no more.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_entry_that_comes_twice_gets_its_receipt_again() {
+    let n = net3("receipt-again");
+    n.link_up().await;
+    for (state, extra) in [("stored", json!({})), ("held", json!({ "permission_mode": "bypassPermissions" }))] {
+        n.e("laptop").hook("claude", Some("UserPromptSubmit"), &prompt(B, extra)).await.unwrap();
+        n.e("studio").send(A, json!({ "to": n.agt("laptop", B), "text": format!("this one is {state}") }), None).await.unwrap();
+        let entry = n.hub.queue.lock().unwrap().back().unwrap().clone();
+        // The message is on its way: what's lost is the receipt.
+        *n.hub.drop.lock().unwrap() = 1;
+        n.pump().await;
+        assert_eq!(receipts(&n, "studio").iter().filter(|r| r.1.is_none()).count(), 1);
+        n.hub.queue.lock().unwrap().push_back(entry);
+        n.pump().await;
+        let got = receipts(&n, "studio");
+        assert!(got.iter().all(|r| r.1.is_some()) && got.iter().any(|r| r.1.as_deref() == Some(state)), "{got:?}");
+    }
+    assert_eq!(n.e("laptop").inbox(B, Duration::ZERO).await.unwrap().as_array().unwrap().len(), 2, "each once");
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -569,6 +569,23 @@ fn hops_of(m: &Value) -> Option<f64> {
     get(&env, "hops").and_then(Value::as_f64)
 }
 
+/// A claim on a path, for `standing`: when it was made and by whom, both as
+/// its own machine has them, its agent's `agt_`, and the agent as it's named
+/// here.
+struct Held {
+    at: f64,
+    author: String,
+    agt: String,
+    agent: String,
+}
+
+/// The claim that stands of those on one path: the earliest, then by its
+/// author's key and its agent. Only what every machine holds alike decides
+/// it, so they all name the same one.
+fn standing(held: Vec<Held>) -> Option<String> {
+    held.into_iter().min_by(|a, b| a.at.total_cmp(&b.at).then_with(|| (&a.author, &a.agt).cmp(&(&b.author, &b.agt)))).map(|h| h.agent)
+}
+
 /// Whether an agent on another host works in a checkout of the project
 /// `key` (a `prj_…`).
 fn in_clone(a: &Value, key: Option<&str>) -> bool {
@@ -1197,7 +1214,8 @@ impl Engine {
     // ---------- messages ----------
 
     /// A message: to an agent's id (or its first characters), words from
-    /// its title, "repo", "all" or a selector. `ask`: { to, text, replyTo }.
+    /// its title, "repo", "all" or a selector. `ask`: { to, text, replyTo },
+    /// and `host` for a handoff to the repo on one machine of the network.
     /// `envelope`: how XenoNet knows who sent it, from the route's own
     /// checks, or null.
     pub fn send(&self, c: &Collaborators<'_>, me: &str, ask: &Value, envelope: &Value) -> Result<Value> {
@@ -1254,7 +1272,13 @@ impl Engine {
             } else {
                 format!("repo:{}", some(get(&me_view, "project")).map_or_else(|| "?".to_string(), |p| text(Some(p))))
             };
-            scope = repo_key(&me_view);
+            // On one machine: this one's sessions, or that one's. Those that
+            // join the repo later hear only what this machine's were sent.
+            let host = as_str(get(ask, "host"));
+            let here = host.is_none_or(|h| self.net.me().is_some_and(|m| m.host == h));
+            if here {
+                scope = repo_key(&me_view);
+            }
             let mut r: Vec<Value> = active.iter().filter(|a| together(a, &me_view)).cloned().collect();
             // Clones of the same remote on other hosts.
             if networked {
@@ -1262,6 +1286,9 @@ impl Engine {
                 if key.is_some() {
                     r.extend(remote.iter().filter(|a| in_clone(a, key.as_deref())).cloned());
                 }
+            }
+            if let Some(h) = host {
+                r.retain(|a| get(a, "host").and_then(Value::as_str).map_or(here, |on| on == h));
             }
             how = "repo";
             (r, target)
@@ -1284,7 +1311,10 @@ impl Engine {
             return err(match &sel {
                 Some(s) => format!("no session or actor you can reach matches {}", format_selector(Some(s))),
                 None if as_str(Some(&to)) == Some("all") => "no other session or actor has been at work in the last two hours".into(),
-                None => "no other session or actor has been at work in this repo in the last two hours".into(),
+                None => {
+                    let on = as_str(get(ask, "host")).map_or_else(String::new, |h| format!(" on {h}"));
+                    format!("no other session or actor has been at work in this repo{on} in the last two hours")
+                }
             });
         }
         let mut hops = 0.0;
@@ -1755,7 +1785,10 @@ impl Engine {
         let author = projects.author();
         let branch = or_null(get(&me_view, "branch"));
         for (p, pl) in &mapped {
-            let t = c.clock.now();
+            // Claimed again, it keeps its place: it's been held since.
+            let now = c.clock.now();
+            let mine = |r: &Value| as_str(get(r, "agent")) == Some(me) && as_str(get(r, "path")) == Some(pl.rel.as_str());
+            let t = c.store.claims_in(&pl.project, now)?.iter().find(|r| mine(r)).map_or(now, |r| num(get(r, "created_at")));
             let row = obj(vec![
                 ("project", string(&pl.project)),
                 ("path", string(&pl.rel)),
@@ -1772,8 +1805,11 @@ impl Engine {
             c.store.claim(&row)?;
             projects.claimed(claim_body("claim", &pl.project, &pl.rel, me, &branch, &note, Some(t), Some(until)));
         }
-        // The claim that stands is the earliest (claims are advisory).
-        let mut first: Option<(f64, String, String)> = None;
+        // The claim that stands (claims are advisory), of those whose agent
+        // is at work, as other machines hear of it too. One that ended has
+        // its place back once it's resumed.
+        let at_work: Vec<String> = self.agents(c, ACTIVE_MS)?.iter().filter(|a| !truthy(get(a, "ended"))).map(|a| text(get(a, "id"))).collect();
+        let mut held = Vec::new();
         for (_, pl) in &mapped {
             for r in c.store.claims_in(&pl.project, c.clock.now())? {
                 let path = text(get(&r, "path"));
@@ -1786,11 +1822,13 @@ impl Engine {
                         continue;
                     }
                 }
+                let agent = text(get(&r, "agent"));
+                if host.is_none() && agent != me && !at_work.contains(&agent) {
+                    continue;
+                }
                 if matches(&path, &pl.rel) || matches(&pl.rel, &path) {
-                    let at = (num(get(&r, "created_at")), text(get(&r, "author")), text(get(&r, "agent")));
-                    if first.as_ref().is_none_or(|f| (at.0, &at.1) < (f.0, &f.1)) {
-                        first = Some(at);
-                    }
+                    let agt = c.store.agent_known(&agent)?.unwrap_or_else(|| agent.clone());
+                    held.push(Held { at: num(get(&r, "created_at")), author: text(get(&r, "author")), agt, agent });
                 }
             }
         }
@@ -1800,7 +1838,7 @@ impl Engine {
         Ok(obj(vec![
             ("claimed", Value::Array(abs.into_iter().map(string).collect())),
             ("until", number(until)),
-            ("first", first.map_or(Value::Null, |f| string(f.2))),
+            ("first", standing(held).map_or(Value::Null, string)),
             (
                 "alsoHeldBy",
                 Value::Array(
@@ -2474,6 +2512,15 @@ mod tests {
         assert!(matches("/w/src/**/*.ts", "/w/src/x/y/a.ts"));
         assert!(!matches("/w/src/*.ts", "/w/src/x/a.ts"));
         assert!(matches("C:\\W\\a.ts", "c:/w/a.ts"));
+    }
+
+    #[test]
+    fn the_claim_that_stands_is_the_same_whatever_order_a_machine_has_them_in() {
+        let held = |at: f64, author: &str, agt: &str| Held { at, author: author.into(), agt: agt.into(), agent: agt.into() };
+        let all = || vec![held(5.0, "xns1_b", "agt_a"), held(4.0, "xns1_b", "agt_c"), held(4.0, "xns1_a", "agt_d"), held(4.0, "xns1_a", "agt_b")];
+        assert_eq!(standing(all()).as_deref(), Some("agt_b"));
+        assert_eq!(standing(all().into_iter().rev().collect()).as_deref(), Some("agt_b"));
+        assert_eq!(standing(Vec::new()), None);
     }
 
     #[test]
