@@ -2651,7 +2651,10 @@ fn handoff_in(w: &Runtime, from: &str, b: &Value) -> Result<()> {
                 return Ok(());
             }
             let by = here(&s(b, "by").unwrap_or_default());
-            if !is_remote(&by) || host_of_agent(w, &by).as_deref() != Some(from) {
+            // An agt_ is its machine's alone. One that just started accepts
+            // before its machine's presence lists it, so the accept names it.
+            let theirs = machine_of(w, from).zip(AgentId::parse(&by).ok()).is_some_and(|(m, a)| w.store.with(|st| st.db().remote_agent(&a, &m, None, now as i64)).unwrap_or(false));
+            if !theirs {
                 return Err(fail("an accept from a session that isn't on the host that sent it"));
             }
             if r.text("to_agent").is_some_and(|a| a != by) {
