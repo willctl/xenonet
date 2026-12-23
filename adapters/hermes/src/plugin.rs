@@ -121,7 +121,7 @@ pub struct State {
     pub enabled: bool,
     /// Hermes's owner lets the plugin hand its sessions messages.
     pub injection: bool,
-    /// Messages the plugin holds that Hermes hasn't taken.
+    /// Messages that wait for Hermes to take them.
     pub held: u64,
     /// "none", "loose" (others can read it: the plugin refuses it) or "ok".
     pub token: &'static str,

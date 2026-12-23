@@ -5,6 +5,7 @@ import os
 import stat
 import sys
 import tempfile
+import types
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -255,6 +256,49 @@ class Inbound(unittest.TestCase):
             self.assertEqual((r.held, len(took)), ([], 1))
             with open(r.state_file, encoding="utf-8") as f:
                 self.assertNotIn("held", json.load(f))
+
+    def test_a_message_stays_in_xenonet_while_the_owner_lets_none_in(self):
+        msg = {"id": 7, "from": {"title": "Wren", "id": "actor:wren"}, "text": "hi"}
+        r, ctx, net = reporter({"/api/actors/heartbeat": {"unread": 2}, "/api/engine/inbox": [msg], "/api/actors/events": {}})
+        allowed = [False]
+        ctx._manager = types.SimpleNamespace(_cli_ref=None)
+        ctx._gateway_injection_allowed = lambda: allowed[0]
+        r.session_key, r.takes = "k", lambda: plug.lets_in(ctx, True)
+        with tempfile.TemporaryDirectory() as d:
+            r.state_file = os.path.join(d, "state.json")
+            r.heartbeat()
+            self.assertEqual([u for _, u, _, _ in net.seen if u.endswith("inbox")], [], "not read, so not lost when Hermes stops")
+            with open(r.state_file, encoding="utf-8") as f:
+                self.assertEqual(json.load(f)["held"], 2)
+        allowed[0] = True
+        r.heartbeat()
+        self.assertEqual(len(ctx.injected), 1)
+
+    def test_a_message_stays_in_xenonet_once_the_local_session_closed(self):
+        msg = {"id": 7, "from": {"title": "Wren", "id": "actor:wren"}, "text": "hi"}
+        r, ctx, net = reporter({"/api/actors/heartbeat": {"unread": 1}, "/api/engine/inbox": [msg], "/api/actors/events": {}})
+        r.on_llm(session_id="local-ab12", platform="cli")
+        r.on_session_finalize(session_id="local-ab12", platform="oneshot", reason="cli_close")
+        r.heartbeat()
+        self.assertEqual([u for _, u, _, _ in net.seen if u.endswith("inbox")], [])
+        r.on_llm(session_id="local-cd34", platform="cli")
+        r.heartbeat()
+        self.assertEqual([k for _, _, k in ctx.injected], ["agent:main:local:dm:local-cd34"])
+        # A chat's key outlives its sessions.
+        r.on_admission(session_key="agent:main:telegram:dm:1")
+        r.on_session_finalize(session_id="20260101_000000_abcdef", platform="telegram")
+        self.assertEqual(r.session_key, "agent:main:telegram:dm:1")
+
+    def test_who_would_take_a_message(self):
+        ctx = FakeCtx()
+        self.assertTrue(plug.lets_in(ctx, True), "a Hermes that can't be asked is tried")
+        ctx._manager = types.SimpleNamespace(_cli_ref=None)
+        self.assertFalse(plug.lets_in(ctx, False), "an older gateway takes none")
+        self.assertTrue(plug.lets_in(ctx, True), "a Hermes that renamed its check is tried")
+        ctx._gateway_injection_allowed = lambda: False
+        self.assertFalse(plug.lets_in(ctx, True))
+        ctx._manager._cli_ref = object()
+        self.assertTrue(plug.lets_in(ctx, True) and plug.lets_in(ctx, False), "the running CLI asks no leave")
 
     def test_an_older_hermes_takes_a_message_for_its_own_cli(self):
         class Old(FakeCtx):
