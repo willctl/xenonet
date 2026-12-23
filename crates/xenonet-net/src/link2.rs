@@ -550,6 +550,12 @@ impl Links {
         self.conn(peer).is_some()
     }
 
+    /// Whether `peer` has a connection whose hello this machine took, so it
+    /// knows how far the peer holds its feeds.
+    pub fn is_heard(&self, peer: PeerId) -> bool {
+        self.conn(peer).is_some_and(|c| *c.hello.borrow() == Some(true))
+    }
+
     /// Every peer with a connection now, and how it stands.
     pub fn peers(&self) -> BTreeMap<PeerId, PeerState> {
         self.conns

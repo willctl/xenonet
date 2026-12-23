@@ -328,15 +328,20 @@ header. Entries are 64 KiB at most.
   (`Link::ORIGIN`). It writes everything it still holds again there, with
   the times it was signed at, and compacts at once: that ends what the
   peers hold of the old incarnation and isn't open here, and is the answer
-  to a member that has none of either. A backup with no kept entry of this
-  machine's leaves nothing to compact, so what the peers hold ends at its
-  first compaction after that.
+  to a member that has none of either. The compact entry goes to the
+  members connected already, whose hellos came before it learned. Nothing
+  it wrote meanwhile goes to a member that holds the place already, since
+  no kept entry goes before the member's hello. A member that held nothing
+  there takes it, and that is a fork to whoever has the first entry. A
+  backup with no kept entry of this machine's leaves nothing to compact, so
+  what the peers hold ends at its first compaction after that.
 - **Delivery.** A loose entry goes to its recipient, a kept one to every
   member, each sealed for it. To a member that's connected it goes at
-  once. To one that's away it goes to the network's mailboxes that are
-  connected; a loose entry no mailbox took waits in memory here, 1,000 a
-  member and a week at most, and goes when the member connects. A kept
-  entry goes again from the next hello in any case. What was
+  once, a kept one from the member's hello on. To one that's away it goes
+  to the network's mailboxes that are connected; a loose entry no mailbox
+  took waits in memory here, 1,000 a member and a week at most, and goes
+  when the member connects. A kept entry goes again from the next hello in
+  any case. What was
   written to a connection in its last 45 s goes again when it ends (1,000
   entries and 4 MiB at most), since it may have been dead a while. Past
   that the engine sends a message again until its `stored` receipt comes

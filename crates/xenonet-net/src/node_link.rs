@@ -307,6 +307,13 @@ impl Shared {
             to.iter().filter_map(|h| v.member(h).cloned()).collect()
         };
         let view = self.roster().view();
+        // A kept entry goes to no one whose hello isn't in yet: the hello may
+        // say this machine's store was restored, and what it wrote since is
+        // another entry at a place the peer holds, a fork to it. The hello
+        // brings the peer all it lacks (`hello_in`), this one with it, and a
+        // member that's away fetches it from one that has it.
+        let kept = e.class() == xenonet_log::feed::Class::Kept;
+        let takes = |p: PeerId| if kept { t.links.is_heard(p) } else { t.links.is_connected(p) };
         for m in members {
             let env = match Envelope::seal_act(e, &m.machine.id(), &m.keys, None, authority) {
                 Ok(env) => env,
@@ -317,19 +324,21 @@ impl Shared {
             };
             let peer = peer_id(&m.keys);
             if t.links.is_connected(peer) {
-                let _ = t.links.send(peer, Out::Envelope(env));
+                if takes(peer) {
+                    let _ = t.links.send(peer, Out::Envelope(env));
+                }
                 continue;
             }
             // Away: to the network's mailboxes that are connected; a loose
             // entry no mailbox took waits here for the member to connect (a
             // kept one goes again from its hello anyway).
-            match mailbox::route(&view, &net.host, &m.id, |p| t.links.is_connected(p), authority) {
+            match mailbox::route(&view, &net.host, &m.id, takes, authority) {
                 Ok(boxes) => {
                     let sent = boxes.iter().filter(|p| t.links.send(**p, Out::Envelope(env.clone())).is_ok()).count();
-                    if sent > 0 && e.class() == xenonet_log::feed::Class::Kept {
+                    if sent > 0 && kept {
                         t.post.locked().handed.handed(&net.id, &m.machine.id(), &e.id(), e.pos());
                     }
-                    if sent == 0 && e.class() == xenonet_log::feed::Class::Loose {
+                    if sent == 0 && !kept {
                         t.keep_waiting(peer, vec![env]);
                     }
                 }
