@@ -281,6 +281,35 @@ fn left_open() -> Vec<libc::c_int> {
         .collect()
 }
 
+/// The soft limit on open files to ask for in place of `soft`, or None when
+/// it's high enough: 10,240 (macOS's OPEN_MAX), or the hard limit under
+/// that. No higher anywhere, since the programs XenoNet starts take the
+/// limit from it, and some look at every descriptor up to it.
+#[cfg(unix)]
+fn raised(soft: libc::rlim_t, hard: libc::rlim_t) -> Option<libc::rlim_t> {
+    let want = hard.min(10_240);
+    (want > soft).then_some(want)
+}
+
+/// Raises how many files this process may have open, for a service that
+/// holds many connections. Left as it is where the system refuses.
+#[cfg_attr(unix, expect(unsafe_code, reason = "getrlimit(2) and setrlimit(2), which std doesn't wrap"))]
+pub fn raise_open_files() {
+    #[cfg(unix)]
+    {
+        let mut lim = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+        // SAFETY: getrlimit writes only the struct it's given.
+        if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &raw mut lim) } != 0 {
+            return;
+        }
+        if let Some(n) = raised(lim.rlim_cur, lim.rlim_max) {
+            lim.rlim_cur = n;
+            // SAFETY: setrlimit reads only the struct it's given.
+            unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &raw const lim) };
+        }
+    }
+}
+
 /// How far up the child looks for descriptors to keep from the exec: the
 /// soft limit on open files, read in the parent, capped so a huge limit
 /// doesn't make every start slow.
@@ -500,6 +529,15 @@ mod tests {
     use super::running;
     #[cfg(unix)]
     use super::Tree;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_low_limit_on_open_files_is_raised_and_a_high_one_left() {
+        assert_eq!(super::raised(256, libc::RLIM_INFINITY), Some(10_240));
+        assert_eq!(super::raised(1024, 4096), Some(4096));
+        assert_eq!(super::raised(4096, 4096), None);
+        assert_eq!(super::raised(65_536, 1 << 20), None);
+    }
 
     #[test]
     fn this_process_runs_and_nothing_else_is_made_up() {
