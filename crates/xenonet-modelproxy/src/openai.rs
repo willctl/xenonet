@@ -4,7 +4,7 @@
 //! as well as in `tools`, so both are looked at.
 
 use crate::refusal::{Name, Refusal};
-use crate::rules::{inline_image, kind, known, list, nothing_to_fetch, object, Checked, Object};
+use crate::rules::{inline_image, kind, known, list, object, only, within, Checked, Object};
 use serde_json::Value;
 
 const FIELDS: [&str; 21] = [
@@ -46,13 +46,11 @@ pub(crate) fn check(body: &Value) -> Checked {
             "input" if v.is_string() => {}
             "input" => list(v, "input")?.iter().try_for_each(item)?,
             "tools" => tools(v)?,
-            // Text for OpenAI alone, and a schema for the answer.
-            "metadata" | "client_metadata" | "text" => {}
-            _ => {
-                if let Some(o) = v.as_object() {
-                    nothing_to_fetch(o, &[])?;
-                }
-            }
+            // How long an answer is, and its shape, whose schema is text here.
+            "text" => only(object(v, "text")?, &["verbosity", "format"], &["format"])?,
+            // Text for OpenAI alone.
+            "metadata" | "client_metadata" => {}
+            _ => within(v)?,
         }
     }
     Ok(())
@@ -69,12 +67,19 @@ fn item(v: &Value) -> Checked {
             known(i, &["type", "id", "role", "content", "status", "phase", NOTE])?;
             parts(i.get("content").ok_or(Refusal::Shape("a message"))?)
         }
-        Some("reasoning" | "function_call" | "custom_tool_call" | "tool_search_call" | "compaction") => nothing_to_fetch(i, &["arguments", "input", NOTE]),
+        Some("reasoning") => only(i, &["type", "id", "status", "summary", "content", "encrypted_content", NOTE], &[NOTE]),
+        Some("compaction") => only(i, &["type", "id", "encrypted_content", NOTE], &[NOTE]),
+        // A tool's call: what it was called with is only text to the model.
+        Some("function_call") => {
+            only(i, &["type", "id", "status", "call_id", "name", "namespace", "arguments", "encrypted_function_args", "encrypted_content", NOTE], &["arguments", NOTE])
+        }
+        Some("custom_tool_call") => only(i, &["type", "id", "status", "call_id", "name", "namespace", "input", "encrypted_content", NOTE], &["input", NOTE]),
+        Some("tool_search_call") => only(i, &["type", "id", "status", "call_id", "execution", "arguments", "encrypted_content", NOTE], &["arguments", NOTE]),
         // A command and its environment, which the run ran itself.
-        Some("local_shell_call") => nothing_to_fetch(i, &["action", NOTE]),
+        Some("local_shell_call") => only(i, &["type", "id", "status", "call_id", "action", "encrypted_content", NOTE], &["action", NOTE]),
         Some("function_call_output" | "custom_tool_call_output" | "local_shell_call_output") => {
             parts(i.get("output").ok_or(Refusal::Shape("a tool's output"))?)?;
-            nothing_to_fetch(i, &["output", NOTE])
+            only(i, &["type", "id", "status", "call_id", "name", "namespace", "output", NOTE], &["output", NOTE])
         }
         Some("additional_tools") => {
             known(i, &["type", "id", "role", "tools", NOTE])?;
@@ -82,7 +87,7 @@ fn item(v: &Value) -> Checked {
         }
         Some("tool_search_output") => {
             tools(i.get("tools").ok_or(Refusal::Shape("additional tools"))?)?;
-            nothing_to_fetch(i, &["tools", NOTE])
+            only(i, &["type", "id", "status", "call_id", "execution", "tools", NOTE], &["tools", NOTE])
         }
         Some("item_reference") => Err(Refusal::Stored(Name::new("item_reference"))),
         Some(other) => Err(Refusal::Content(Name::new(other))),
@@ -98,21 +103,34 @@ fn parts(v: &Value) -> Checked {
 }
 
 fn part(p: &Object) -> Checked {
-    match kind(p, "a content part")? {
-        Some("input_text" | "output_text" | "refusal" | "summary_text") => {}
+    let keys: &[&str] = match kind(p, "a content part")? {
+        Some("input_text" | "summary_text") => &["type", "text", "prompt_cache_breakpoint"],
+        Some("output_text") => &["type", "text", "annotations", "logprobs"],
+        Some("refusal") => &["type", "refusal"],
         Some("input_image") => {
             if p.contains_key("file_id") {
                 return Err(Refusal::Stored(Name::new("file_id")));
             }
             inline_image(p.get("image_url").ok_or(Refusal::Shape("an image"))?)?;
+            &["type", "image_url", "detail", "prompt_cache_breakpoint"]
         }
-        Some("input_file") if p.contains_key("file_data") => {}
+        Some("input_file") if p.contains_key("file_data") => {
+            inline_file(&p["file_data"])?;
+            &["type", "file_data", "filename", "detail", "prompt_cache_breakpoint"]
+        }
         Some("input_file") if p.contains_key("file_url") => return Err(Refusal::ByUrl),
         Some("input_file") => return Err(Refusal::Stored(Name::new("file_id"))),
         Some(other) => return Err(Refusal::Content(Name::new(other))),
         None => return Err(Refusal::Shape("a content part")),
-    }
-    nothing_to_fetch(p, &[])
+    };
+    only(p, keys, &[])
+}
+
+/// A file's data is base64, with or without `data:` before it. Neither has
+/// another colon, and an address does.
+fn inline_file(v: &Value) -> Checked {
+    let held = v.as_str().is_some_and(|s| !s.strip_prefix("data:").unwrap_or(s).contains(':'));
+    held.then_some(()).ok_or(Refusal::ByUrl)
 }
 
 fn tools(v: &Value) -> Checked {
@@ -122,24 +140,15 @@ fn tools(v: &Value) -> Checked {
 /// The tools the run itself runs. A `namespace` is a list of them.
 fn tool(t: &Object) -> Checked {
     match kind(t, "a tool")? {
-        Some("function") => {
-            known(t, &["type", "name", "description", "parameters", "strict", "defer_loading", "output_schema"])?;
-            nothing_to_fetch(t, &["parameters", "output_schema"])
-        }
-        Some("custom") => {
-            known(t, &["type", "name", "description", "format", "defer_loading"])?;
-            nothing_to_fetch(t, &["format"])
-        }
+        Some("function") => only(t, &["type", "name", "description", "parameters", "strict", "defer_loading", "output_schema"], &["parameters", "output_schema"]),
+        Some("custom") => only(t, &["type", "name", "description", "format", "defer_loading"], &["format"]),
         Some("namespace") => {
             known(t, &["type", "name", "description", "tools"])?;
             tools(t.get("tools").ok_or(Refusal::Shape("a tool"))?)
         }
         Some("local_shell" | "apply_patch") => known(t, &["type"]),
         // OpenAI runs this search itself unless it says the client does.
-        Some("tool_search") if t.get("execution").is_some_and(|e| e == "client") => {
-            known(t, &["type", "execution", "description", "parameters"])?;
-            nothing_to_fetch(t, &["parameters"])
-        }
+        Some("tool_search") if t.get("execution").is_some_and(|e| e == "client") => only(t, &["type", "execution", "description", "parameters"], &["parameters"]),
         Some("mcp") => Err(Refusal::McpServers),
         Some(other) => Err(Refusal::ServerTool(Name::new(other))),
         None => Err(Refusal::Shape("a tool")),

@@ -32,6 +32,13 @@ pub(crate) fn known(o: &Object, keys: &[&str]) -> Checked {
     }
 }
 
+/// An object the provider documents: nothing in it to fetch, and no field
+/// that isn't on its list. `opaque` is as below.
+pub(crate) fn only(o: &Object, keys: &[&str], opaque: &[&str]) -> Checked {
+    nothing_to_fetch(o, opaque)?;
+    known(o, keys)
+}
+
 /// Looks through a whole object for what would have the provider fetch
 /// something or take something it keeps, whatever holds it. `opaque` names
 /// the object's own keys the provider hands on as they are (a tool call's
@@ -45,7 +52,7 @@ pub(crate) fn nothing_to_fetch(o: &Object, opaque: &[&str]) -> Checked {
             "mcp_servers" => return Err(Refusal::McpServers),
             "url" | "file_url" | "server_url" | "connector_id" => return Err(Refusal::ByUrl),
             "file_id" => return Err(Refusal::Stored(Name::new(k))),
-            "image_url" => return inline_image(v),
+            "image_url" => inline_image(v)?,
             "type" if v == "url" => return Err(Refusal::ByUrl),
             "type" if v == "file" => return Err(Refusal::Stored(Name::new("file"))),
             _ => {}
@@ -55,7 +62,8 @@ pub(crate) fn nothing_to_fetch(o: &Object, opaque: &[&str]) -> Checked {
     Ok(())
 }
 
-fn within(v: &Value) -> Checked {
+/// The same for a value of any shape.
+pub(crate) fn within(v: &Value) -> Checked {
     match v {
         Value::Object(o) => nothing_to_fetch(o, &[]),
         Value::Array(a) => a.iter().try_for_each(within),
