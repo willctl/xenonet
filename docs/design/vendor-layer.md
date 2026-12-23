@@ -57,7 +57,7 @@ whose app has no `processes` capability is refused, naming the app.
 
 A platform is one crate under `adapters/` implementing `Platform`
 (`crates/xenonet-adapter/src/platform.rs`), and `adapters/all`
-(`xenonet-platforms`) installs every adapter, in the registry's order,
+(`xenonet-platforms`) installs every platform's adapter, in the registry's order,
 before anything asks the registry.
 
 | Crate | What it brings |
@@ -68,10 +68,13 @@ before anything asks the registry.
 | `adapters/hermes`, `grok-bot`, `muse` | The observer of each actor product; Hermes also XenoNet's plugin for Hermes |
 | `adapters/acp` | The generic ACP client: starts and drives a session of any app the registry gives `acp` (Grok Build) or actor product the products table does (Hermes Agent), in its own process tree, with none of XenoNet's credentials in its environment |
 | `adapters/a2a` | Outbound A2A actors: agents XenoNet calls by their pinned Agent Card |
+| `adapters/mcp-catalog` | What each MCP server on the map offers: asked of the apps the registry gives `mcpStatus`, or of the configured server itself, calling none of its tools |
 | `adapters/git` | What XenoNet knows of a git checkout, read from git's own files, and what to watch for its head and refs to move |
 
-The trait's methods each match a capability in `has`, so code that needs
-one loops over the platforms that have it:
+Each capability in `has` has its methods in the trait, so code that needs
+one loops over the platforms that have it. These are the main ones; the
+smaller ones, such as an app's temp folders and the variables that hold its
+sign-in, are said in `platform.rs`:
 
 | `has` | `Platform` | What it does |
 |---|---|---|

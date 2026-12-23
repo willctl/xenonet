@@ -1,5 +1,7 @@
 # Agent workflows
 
+This page is about the integrations you work with from the command palette: JevRouter, OpenShell and Pi. [What XenoNet is verified with](integration-upkeep.md#what-xenonet-is-verified-with) lists every integration and its version, and [What XenoNet detects today](related-work.md#what-xenonet-detects-today) says which apps show on the map.
+
 The command palette has **Route task**, **Review decisions**, **Launch sandbox**, **Review sandbox changes** and **Review Pi runs**. The tabs share search, status filtering, oldest/newest sorting, pagination and record details. Sending decisions, configuring sources, launching jobs, retrieving changes, exporting patches, forgetting local reviews and deleting sandboxes require XenoNet's own window. The console MCP `integrations` tool can browse cached reviews and select a changed file. It cannot execute these actions.
 
 ## Routing decisions
@@ -56,7 +58,7 @@ Import a [pi-harness](https://github.com/djun/pi-harness) JSON run export under 
 
 Integration records and the Pi reading preference use XenoNet's platform state directory under `integrations/`. The latest 1,000 completed records are retained, plus all undeleted sandbox jobs so retention cannot orphan them. At most 64 undeleted jobs can be launched. Deletion stays pending until a gateway listing confirms absence. Preview inputs stay in service memory only. Nothing creates a plaintext `.env` file.
 
-XenoNet was last checked against OpenShell 0.1.14, Pi 1.11.0 and pi-harness 2.2.1. `integrations/openshell`, `integrations/pi` and `integrations/jev` hold what was read from each and what couldn't be checked.
+`integrations/openshell`, `integrations/pi` and `integrations/jev` hold the version of each XenoNet was last checked against, what was read from it and what couldn't be checked.
 
 Unit and API tests cover provider payloads, malformed scores, outages, inventory changes, privacy, expiry, owner gates, literal subprocess arguments, timeouts, launch uncertainty, policy changes, status/deletion, bounded Pi reads, branch handling, imports, persistence and querying. Native UI tests use synthetic providers and a simulated gateway; they do not prove that a separately installed gateway enforces its policy. No live paid decision is needed to run the suite.
 
