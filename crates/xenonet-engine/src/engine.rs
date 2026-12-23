@@ -1632,15 +1632,17 @@ impl Engine {
         }
     }
 
-    /// The messages waiting for `me`, which then count as read. `asked`:
-    /// the session asked (its inbox), so what it holds comes too.
+    /// The messages waiting for `me`, which then count as read: only those
+    /// this call took, since another hook or a push may take one between
+    /// the read and the mark. `asked`: the session asked (its inbox), so
+    /// what it holds comes too.
     fn take(&self, c: &Collaborators<'_>, me: &str, asked: bool) -> Result<Vec<Value>> {
         self.catch_up(c, me)?;
-        let waiting: Vec<Value> = c.store.unseen(me)?.into_iter().filter(|m| !Self::guest(m) && (asked || !self.held(me, m))).collect();
+        let mut waiting: Vec<Value> = c.store.unseen(me)?.into_iter().filter(|m| !Self::guest(m) && (asked || !self.held(me, m))).collect();
+        let found: Vec<f64> = waiting.iter().map(|m| num(get(m, "id"))).collect();
+        let taken = c.store.mark_seen(me, &found, c.clock.now())?;
+        waiting.retain(|m| taken.contains(&num(get(m, "id"))));
         let ids: Vec<Value> = waiting.iter().map(|m| or_null(get(m, "id"))).collect();
-        let now = c.clock.now();
-        let seen: Vec<f64> = ids.iter().map(|id| num(Some(id))).collect();
-        c.store.mark_seen(me, &seen, now)?;
         if !waiting.is_empty() {
             c.events.emit("seen", obj(vec![("agent", string(me)), ("ids", Value::Array(ids))]));
         }

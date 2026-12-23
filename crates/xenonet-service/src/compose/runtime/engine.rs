@@ -513,6 +513,15 @@ pub fn event(w: &Runtime, name: &str, payload: &Value) {
     }
 }
 
+/// Mail taken for a session that didn't get it, unread again, for whatever
+/// waits on it now (an inbox, a listening hook) or the session's next hook.
+pub fn put_back(w: &Runtime, agent: &str, ids: &[Value]) -> xenonet_store::sql::Result<()> {
+    let ids: Vec<f64> = ids.iter().map(|id| to_number(Some(id))).collect();
+    w.store.with(|s| s.mark_unseen(agent, &ids))?;
+    w.mail.wake(agent);
+    Ok(())
+}
+
 /// The engine, as the routes call it.
 pub struct EngineDriver(pub Arc<Runtime>);
 

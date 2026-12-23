@@ -50,7 +50,7 @@ impl Engine for Store {
     fn unseen(&self, agent: &str) -> Kept<Vec<Value>> {
         all(self.0.with(|s| s.unseen(agent)))
     }
-    fn mark_seen(&self, agent: &str, ids: &[f64], now: f64) -> Kept<()> {
+    fn mark_seen(&self, agent: &str, ids: &[f64], now: f64) -> Kept<Vec<f64>> {
         self.0.with(|s| s.mark_seen(agent, ids, now)).map_err(thrown)
     }
     fn deliveries(&self, id: f64) -> Kept<Vec<Value>> {
