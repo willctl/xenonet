@@ -778,11 +778,14 @@ async fn a_project_space_is_tied_by_its_signed_marker_not_its_folder() {
 /// each holding a transcript of `id` for `cwd`, listed by the real
 /// listers.
 fn two_folders_world(tag: &str, named: &[&str], id: &str) -> (std::path::PathBuf, String, MapConfig) {
-    let home = std::env::temp_dir().join(format!("xenonet-state-{tag}-{}", std::process::id()));
+    // A home for each call: two tests may give one tag.
+    let home = std::env::temp_dir().join(format!("xenonet-state-{tag}-{}-{}", std::process::id(), PORTS.fetch_add(1, Ordering::SeqCst)));
     let _ = std::fs::remove_dir_all(&home);
     let p = home.join("Projects").join("atlas");
     std::fs::create_dir_all(&p).expect("a project");
-    let home_s = std::fs::canonicalize(&home).expect("the home").to_string_lossy().into_owned();
+    // As a person's home is named, and the folders in it are saved: without
+    // the \\?\ that canonicalize puts in front on Windows.
+    let home_s = xenonet_os::fs::realpath_native(&home.to_string_lossy()).expect("the home");
     let cwd = std::path::Path::new(&home_s).join("Projects").join("atlas").to_string_lossy().into_owned();
     let line = json!({ "type": "user", "uuid": "u1", "parentUuid": null, "sessionId": id, "cwd": cwd, "version": "2.0.1", "timestamp": xenonet_text::time::iso(now_ms() - 60e3), "message": { "role": "user", "content": "Add a health check route" } });
     for folder in named {
