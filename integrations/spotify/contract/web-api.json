@@ -1,0 +1,190 @@
+{
+  "server": "https://api.spotify.com/v1",
+  "authorize": "https://accounts.spotify.com/authorize",
+  "token": "https://accounts.spotify.com/api/token",
+  "calls": [
+    {
+      "method": "get",
+      "path": "/me/player",
+      "deprecated": false,
+      "query": [
+        "additional_types",
+        "market"
+      ],
+      "scopes": [
+        "user-read-playback-state"
+      ],
+      "statuses": [
+        "200",
+        "204",
+        "401",
+        "403",
+        "429"
+      ]
+    },
+    {
+      "method": "put",
+      "path": "/me/player/play",
+      "deprecated": false,
+      "query": [
+        "device_id"
+      ],
+      "scopes": [
+        "user-modify-playback-state"
+      ],
+      "statuses": [
+        "204",
+        "401",
+        "403",
+        "429"
+      ]
+    },
+    {
+      "method": "put",
+      "path": "/me/player/pause",
+      "deprecated": false,
+      "query": [
+        "device_id"
+      ],
+      "scopes": [
+        "user-modify-playback-state"
+      ],
+      "statuses": [
+        "204",
+        "401",
+        "403",
+        "429"
+      ]
+    },
+    {
+      "method": "post",
+      "path": "/me/player/next",
+      "deprecated": false,
+      "query": [
+        "device_id"
+      ],
+      "scopes": [
+        "user-modify-playback-state"
+      ],
+      "statuses": [
+        "204",
+        "401",
+        "403",
+        "429"
+      ]
+    },
+    {
+      "method": "post",
+      "path": "/me/player/previous",
+      "deprecated": false,
+      "query": [
+        "device_id"
+      ],
+      "scopes": [
+        "user-modify-playback-state"
+      ],
+      "statuses": [
+        "204",
+        "401",
+        "403",
+        "429"
+      ]
+    },
+    {
+      "method": "put",
+      "path": "/me/player/volume",
+      "deprecated": false,
+      "query": [
+        "device_id",
+        "volume_percent"
+      ],
+      "scopes": [
+        "user-modify-playback-state"
+      ],
+      "statuses": [
+        "204",
+        "401",
+        "403",
+        "429"
+      ]
+    }
+  ],
+  "additional_types": [
+    "track",
+    "episode"
+  ],
+  "player": {
+    "currently_playing_type": {
+      "type": "string",
+      "nullable": false
+    },
+    "device": {
+      "type": "object",
+      "nullable": false
+    },
+    "is_playing": {
+      "type": "boolean",
+      "nullable": false
+    },
+    "item": {
+      "type": "object",
+      "nullable": false
+    }
+  },
+  "device": {
+    "id": {
+      "type": "string",
+      "nullable": true
+    },
+    "name": {
+      "type": "string",
+      "nullable": false
+    },
+    "supports_volume": {
+      "type": "boolean",
+      "nullable": false
+    },
+    "volume_percent": {
+      "type": "integer",
+      "nullable": true
+    }
+  },
+  "episode": {
+    "external_urls": {
+      "type": "object",
+      "nullable": false
+    },
+    "name": {
+      "type": "string",
+      "nullable": false
+    },
+    "show": {
+      "type": "object",
+      "nullable": false
+    }
+  },
+  "track": {
+    "artists": {
+      "type": "array",
+      "nullable": false
+    },
+    "external_urls": {
+      "type": "object",
+      "nullable": false
+    },
+    "name": {
+      "type": "string",
+      "nullable": false
+    }
+  },
+  "error": {
+    "message": {
+      "type": "string",
+      "nullable": false
+    },
+    "status": {
+      "type": "integer",
+      "nullable": false
+    }
+  }
+}
