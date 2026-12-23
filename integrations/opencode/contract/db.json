@@ -1,0 +1,29 @@
+{
+  "file": ".local/share/opencode/opencode.db",
+  "tables": {
+    "session": {
+      "cost": "real not null",
+      "directory": "text not null",
+      "id": "text",
+      "model": "text",
+      "parent_id": "text",
+      "time_archived": "integer",
+      "time_created": "integer not null",
+      "time_updated": "integer not null",
+      "title": "text not null",
+      "tokens_cache_read": "integer not null",
+      "tokens_cache_write": "integer not null",
+      "tokens_input": "integer not null",
+      "tokens_output": "integer not null",
+      "tokens_reasoning": "integer not null",
+      "version": "text not null"
+    },
+    "part": {
+      "data": "text not null",
+      "session_id": "text not null",
+      "time_created": "integer not null"
+    },
+    "session_v2": null,
+    "session_part": null
+  }
+}
