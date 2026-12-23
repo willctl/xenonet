@@ -15,7 +15,7 @@ use xenonet_model::{actor, graph, system};
 use xenonet_schema::drift::DriftLog;
 use xenonet_schema::lenient;
 use xenonet_schema::typed;
-use xenonet_schema::vendor::{self, VendorReader};
+use xenonet_schema::vendor::VendorReader;
 use xenonet_text::version::Version;
 
 struct Schemas {
