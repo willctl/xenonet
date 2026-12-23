@@ -436,11 +436,11 @@ data folders was opened.
 
 | | |
 |---|---|
-| App | `/Applications/Grok Bot.app`, version 0.68.1, bundle id `com.anysphere.sand` (as section 2 guessed), team id `DCNK4UB866`. Apple silicon only; `LSMinimumSystemVersion` 12.0 |
-| Built with | Electron, updated by Squirrel. It asks Cursor's update server for its product, `sand`: `https://api2.cursor.sh/updates/api/download/stable/darwin-arm64/sand` answers JSON with the version (0.68.1 on 2026-10-08). The provider drift check reads it (`spacexai/grok-bot-desktop`) |
+| App | `/Applications/Grok Bot.app`, version 0.68.1, bundle id `com.anysphere.sand` (as section 2 guessed), team id `DCNK4UB866`. Apple silicon only; `LSMinimumSystemVersion` 12.0. On 2026-12-23 Homebrew's cask had 1.15.0, for Apple silicon and Intel, with the same bundle id; that release hasn't been looked at on a Mac |
+| Built with | Electron, updated by Squirrel. It asks Cursor's update server for its product, `sand`: `https://api2.cursor.sh/updates/api/download/stable/darwin-arm64/sand` answers JSON with the version (0.68.1 on 2026-10-08). `integrations/grok-bot` records what was checked, and when |
 | Processes | `Contents/MacOS/Grok Bot` under launchd, its Electron helpers (`Grok Bot Helper`, `(Renderer)`, `(GPU)`) under it, and `chrome_crashpad_handler` under launchd. No commands ran under it while it sat open |
 | Network | One TLS connection out, and Electron's own single-instance socket. No local port that another program could talk to |
-| Folders | `~/Library/Application Support/Grok Bot` (Electron's), `Caches/com.anysphere.sand` and `com.anysphere.sand.ShipIt` (the updater's), `HTTPStorages/com.anysphere.sand`, and `Preferences/com.anysphere.sand.plist`. No log folder under `~/Library/Logs` |
+| Folders | `~/Library/Application Support/Grok Bot` (Electron's), `Caches/com.anysphere.sand` and `com.anysphere.sand.ShipIt` (the updater's), `HTTPStorages/com.anysphere.sand`, and `Preferences/com.anysphere.sand.plist`. No log folder under `~/Library/Logs`, though the cask of 1.15.0 clears `~/Library/Logs/Grok Bot` |
 | MCP | The app manages MCP servers for Bots: remote ones by URL, with OAuth, and ones run by a command, which run "on Grok Bot's computer", the cloud one. So a Bot's MCP servers can't reach XenoNet on this Mac; its local commands can |
 
 ## Notes for the interface

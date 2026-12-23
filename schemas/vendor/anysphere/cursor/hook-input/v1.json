@@ -3,7 +3,7 @@
   "$id": "https://xenonet.dev/schemas/vendor/anysphere/cursor/hook-input/v1.json",
   "$comment": "Kept by hand: this file is the definition. docs/design/schemas.md says how vendor schemas change.",
   "title": "Cursor's hook input",
-  "description": "The fields of Cursor's hook input (cursor.com/docs/agent/hooks) that XenoNet's Cursor hook keeps, one line per sessionStart, afterFileEdit, stop and sessionEnd, in the file it's told to write. The version is Cursor's own (cursor_version).",
+  "description": "The fields of Cursor's hook input (cursor.com/docs/hooks) that XenoNet's Cursor hook keeps, one line per sessionStart, afterFileEdit, subagentStop, stop and sessionEnd, in the file it's told to write. The version is Cursor's own (cursor_version).",
   "type": "object",
   "properties": {
     "at": {
@@ -12,20 +12,29 @@
     },
     "hook_event_name": {
       "type": "string",
-      "description": "sessionStart, afterFileEdit, stop or sessionEnd"
+      "description": "sessionStart, afterFileEdit, subagentStop, stop or sessionEnd"
     },
     "conversation_id": {
       "description": "The conversation, stable across its turns",
       "type": "string"
     },
     "session_id": {
-      "description": "sessionStart and sessionEnd: the same as conversation_id",
+      "description": "The same as conversation_id, unless Cursor gives the event another",
+      "type": "string"
+    },
+    "parent_conversation_id": {
+      "description": "subagentStop: the conversation the subagent ran in",
+      "type": "string"
+    },
+    "child_conversation_id": {
+      "description": "subagentStop: the subagent's own conversation, which its edits come under",
       "type": "string"
     },
     "cursor_version": {
       "type": "string"
     },
     "workspace_roots": {
+      "description": "The workspace's folders. On Windows one can be written as VS Code's URIs have it, /c:/Users/nova/atlas",
       "type": "array",
       "items": {
         "type": "string"
@@ -36,11 +45,11 @@
       "type": "string"
     },
     "reason": {
-      "description": "sessionEnd: completed, aborted, error, window_close or user_close",
+      "description": "sessionEnd: completed, aborted, error, window_close or user_close (the last two from the docs alone)",
       "type": "string"
     },
     "status": {
-      "description": "stop: completed, aborted or error",
+      "description": "stop and subagentStop: completed, aborted or error",
       "type": "string"
     }
   },

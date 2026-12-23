@@ -1,0 +1,13 @@
+{
+  "cask": "muse",
+  "apps": [
+    "Muse.app"
+  ],
+  "bundleIds": [
+    "com.meta.endo"
+  ],
+  "macos": [
+    "sonoma"
+  ],
+  "disabled": true
+}
