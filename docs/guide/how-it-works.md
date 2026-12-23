@@ -14,6 +14,7 @@ XenoNet reads Claude Code's, Codex's and Grok Build's files. It acts only when y
 | Codex sessions and transcripts | `codex app-server` JSON-RPC, started from the ChatGPT desktop app's bundled binary or the Codex CLI | Official API, labelled experimental |
 | Claude Code sessions and transcripts | Its transcript files in `~/.claude/projects`, or under `CLAUDE_CONFIG_DIR`, read as the Agent SDK's `listSessions` and `getSessionMessages` read them | Internal format, best effort |
 | Grok Build sessions and transcripts | Each session's folder under `~/.grok/sessions`, or `GROK_HOME`'s: its `summary.json`, its `updates.jsonl` of ACP session updates, and its `usage.json` of tokens and cost. See [Grok Build in XenoNet](../design/grok-build.md). | `summary.json` is in Grok's guide; the rest is undocumented, best effort |
+| OpenCode, Gemini CLI, Copilot CLI and Cursor sessions (experimental) | Each app's own records, read only when `XENONET_READERS` names the app. Cursor's come from a hook you add to it. See [Native readers](related-work.md#native-readers-other-harnesses-own-records-experimental). | Undocumented, optional |
 | Live activity, tokens, context, subagents and edits | The end of each app's transcript files, read as the system's file events say they grow, with a walk of the folders at start and every 10 minutes for what the events missed | Internal format, best effort |
 | Codex rate limits | `token_count` events in Codex rollouts, those of the plan's own limit (`limit_id` `codex`) | Undocumented, optional |
 | Claude plan usage | Anthropic's `/api/oauth/usage`, the endpoint Claude Code's `/usage` reads. XenoNet asks every 5 minutes, with Claude Code's sign-in. It reads the sign-in from the "Claude Code-credentials" keychain item on macOS, or else from `~/.claude/.credentials.json`. Claude desktop's `plan-usage-history.json` fills in when it's newer. | Undocumented, optional |
@@ -39,7 +40,7 @@ The doctor warns about drift that's new since you last looked. `xenonet drift` l
 
 After you update Claude Code, Codex, Grok Build, OpenCode or GitHub Copilot CLI, the doctor compares the installed version with the one XenoNet's readers were last checked against (its [record](integration-upkeep.md) in `integrations/`). It runs the app's own `--version`, with a short timeout and no network call. A newer version is a warning that names both versions: if the map shows something wrong for that app's sessions, the new version is the first suspect. An older version is a note. An app that isn't installed is skipped, and a `--version` that doesn't answer or prints no version is said plainly. The doctor's warning about drift names the version a change was first seen with, and `xenonet drift` lists the changes, by source.
 
-XenoNet doesn't ask the vendors what their latest version is.
+The installed app never asks the vendors what their latest version is. In a checkout, `npm run integrations -- outdated` does.
 
 ## Where XenoNet keeps files
 
@@ -75,6 +76,9 @@ On Linux, these go in the XDG defaults, `~/.local/state` and `~/.cache`.
 | `XENONET_WIKI_DIR` | The shared context's folder. XenoNet finds it from Xenolith's settings, or Agent Wiki's when Xenolith isn't installed ([Shared context](shared-context.md)). Otherwise there's none. Any folder with `pages/*.md` works, and it can also have `log/<year>/<date>.md` and `inbox/*.md`. |
 | `XENONET_CLAUDE_USAGE` | On. Set it to `off` to stop asking Anthropic for Claude plan usage. |
 | `XENONET_ACTIVE_MINUTES` | `60`, how recently a session must have run in a project for the map to light the project |
+| `XENONET_READERS` | None. The [experimental readers](related-work.md#native-readers-other-harnesses-own-records-experimental) to turn on, separated by commas: `opencode`, `gemini-cli`, `copilot`, `cursor`. |
+| `XENONET_CURSOR_EVENTS` | `cursor-hooks.ndjson` in XenoNet's state folder, the file XenoNet's hook for Cursor writes |
+| `XENONET_CLAUDE_BIN` | Unset. The `claude` to run when XenoNet finds none itself ([Resuming a session that has ended](live-delivery.md#resuming-a-session-that-has-ended)). |
 | `XENONET_CODEX_BIN` | The `codex` bundled with the ChatGPT desktop app, or else `codex` on your `PATH`. The bundled one is the newest `codex.exe` on Windows, and `ChatGPT.app/Contents/Resources/codex` on macOS. |
 | `XENONET_CLAUDE_DESKTOP_DIR` | XenoNet finds it by itself. It's `%APPDATA%\Claude` or its MSIX copy on Windows, and `~/Library/Application Support/Claude` on macOS. |
 | `XENONET_HIDE_RESOURCES` | MCP servers that belong to the host apps, which don't get their own node |

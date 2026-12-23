@@ -22,7 +22,6 @@
   "identity": "claude",
   "limits": "claude",
   "team": "Q6L2SF6YDW",
-  "checked": "2.1.357",
   "connect": {
    "format": "claude-settings",
    "events": [
@@ -80,7 +79,8 @@
     "claude",
     "anthropic"
    ]
-  }
+  },
+  "checked": "2.1.357"
  },
  {
   "id": "codex",
@@ -99,7 +99,6 @@
   "identity": "chatgpt",
   "limits": "codex",
   "team": "2DC432GLL2",
-  "checked": "0.180.0",
   "connect": {
    "format": "codex-hooks",
    "events": [
@@ -160,7 +159,8 @@
   "handoff": {
    "entries": 60,
    "clip": 900
-  }
+  },
+  "checked": "0.180.0"
  },
  {
   "id": "grok",
@@ -177,7 +177,6 @@
   },
   "context": 256000,
   "team": "5Y6N3AJ54S",
-  "checked": "1.0.116",
   "connect": {
    "format": "grok-hooks",
    "events": [
@@ -241,7 +240,8 @@
     "--no-leader",
     "stdio"
    ]
-  }
+  },
+  "checked": "1.0.116"
  },
  {
   "id": "gemini-cli",
