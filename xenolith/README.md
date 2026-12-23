@@ -667,11 +667,42 @@ space's members and who's connected, and shared mode.
 [docs/sync-design.md](docs/sync-design.md) says how sync/2, join/1 and
 shared mode work, and what isn't built yet.
 
-A machine that follows another's `machine:local` (the `xenolith join` result
-shows its suffixed address, such as `machine:local~l5goue`) can make it the
-default for calls that name no space: `xenolith spaces default
-machine:local~l5goue`. Without that, such a call goes to the follower's own
-`machine:local`. [The default space](#the-default-space) has the rest.
+### One memory for your machines
+
+One machine can be the **root** of your memory: it hosts and curates
+`machine:local`, and the others read it and send it notes. A follower curates
+nothing of it, can change none of its pages, and needs no Claude or Codex
+sign-in for it.
+
+1. On the root, share `machine:local`. With XenoNet, that is **Network settings
+   › Shared context**: Allow, Make it yours, then Share into *network*, for every
+   machine of that network
+   ([the steps](../docs/guide/shared-context.md#one-memory-for-your-machines)).
+   For exactly one machine, or without XenoNet:
+
+   ```bash
+   xenolith invite machine:local
+   ```
+
+   and run the `xenolith join` line it prints on the other machine.
+2. On each follower:
+
+   ```bash
+   xenolith root follow
+   ```
+
+   Its apps then use the root's memory for every call that names no space.
+   `xenolith root` says whose memory a machine uses, and `xenolith root here`
+   goes back to its own, which stays where it was.
+
+An invite gives `append` unless you say otherwise: read, and send notes. Either
+way the service's HTTP port stays on loopback; what crosses is
+`xenolith/sync/2`, encrypted, from machines the space's chain admits. An edit
+you make in a follower's copy is a proposal to the root, never a write.
+
+`xenolith root follow` sets [the default space](#the-default-space) to the
+address the followed memory has here, such as `machine:local~l5goue`.
+`xenolith spaces default` sets it to any other space.
 
 1.x's sync (`/sync/v1`, peer tokens, pairing) is gone, and 1.x and 2.x don't
 sync with each other. `xenolith doctor` names the files 1.x left; 2.0 never
