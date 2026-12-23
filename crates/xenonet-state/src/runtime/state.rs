@@ -94,6 +94,9 @@ struct Map_ {
 
 struct Inner {
     map: Map_,
+    /// The projects of each folder scanned, as its last scan that could read
+    /// it found them (`keep_projects`).
+    kept: HashMap<String, Vec<Value>>,
     memory: Memory,
     /// The projects folder in use (`crate::workspace`).
     projects_dir: String,
@@ -390,7 +393,14 @@ impl MapState {
             runs: Mutex::new(ReportedRuns::new()),
             opencode: Mutex::new(xenonet_sources::native::plugins::Plugins::new()),
             observed: crate::runtime::observed::Observed::all(&cfg, &vendor),
-            inner: Mutex::new(Inner { map: Map_ { sources: json!([]), ..Default::default() }, memory: Memory::new(), projects_dir, demo_titles: Vec::new(), repo_pass_for: None }),
+            inner: Mutex::new(Inner {
+                map: Map_ { sources: json!([]), ..Default::default() },
+                kept: HashMap::new(),
+                memory: Memory::new(),
+                projects_dir,
+                demo_titles: Vec::new(),
+                repo_pass_for: None,
+            }),
             refreshing: Mutex::new(None),
             refreshes: Arc::new(Refreshes::new(cfg.clock.clone())),
             repo_pass: tokio::sync::Mutex::new(()),
@@ -689,13 +699,15 @@ impl MapState {
         let rules = self.project_rules(true, &root);
         let t0 = self.now();
         let scanned = self.projects_scan.scan(&root, session_dirs.clone(), rules.clone(), self.cfg.project_limits.clone(), false, None).await;
-        let (mut projects, scan, mut projects_st) = match scanned {
-            Ok(found) => {
-                let list = Value::Array(found.projects.clone());
-                (found.projects, Some(found.scan), decide::source_status("projects", true, Some(&num(self.now() - t0)), Some(&list), None))
-            }
-            Err(e) => (Vec::new(), None, decide::source_status("projects", false, Some(&num(self.now() - t0)), None, Some(&json!(e)))),
+        let read = scanned.as_ref().is_ok_and(|f| truthy(f.scan.get("ok")));
+        let error = match &scanned {
+            Ok(found) => found.scan.get("error").cloned(),
+            Err(e) => Some(json!(e)),
         };
+        let (found, scan) = scanned.map_or_else(|_| (Vec::new(), None), |f| (f.projects, Some(f.scan)));
+        // Whether a folder's projects are the ones from before.
+        let (mut projects, mut held) = self.keep_projects(&root, read, found);
+        let mut projects_st = decide::source_status("projects", read, Some(&num(self.now() - t0)), Some(&json!(projects)), error.as_ref());
         phases.end("projects");
         // The other roots you named, each scanned on a walk of its own; a
         // folder two of them hold is listed once.
@@ -703,7 +715,9 @@ impl MapState {
         for r in &roots {
             let rules = self.project_rules(false, r);
             if let Ok(found) = self.projects_scan.scan(r, session_dirs.clone(), rules, self.cfg.project_limits.clone(), true, None).await {
-                for p in found.projects {
+                let (found, kept) = self.keep_projects(r, truthy(found.scan.get("ok")), found.projects);
+                held |= kept;
+                for p in found {
                     if !projects.iter().any(|q| q.get("key") == p.get("key")) {
                         projects.push(p);
                     }
@@ -717,7 +731,7 @@ impl MapState {
             }
         }
         phases.end("roots");
-        self.checkouts(&mut projects, &session_dirs);
+        self.checkouts(&mut projects, &session_dirs, held);
         phases.end("checkouts");
         // Each of this machine's sessions is an agent, its id made the
         // first time the map lists it; a run in a cell is not one, since
@@ -751,7 +765,9 @@ impl MapState {
             }
             now
         };
-        self.sync_watches(&projects);
+        if !held {
+            self.sync_watches(&projects);
+        }
         phases.end("watches");
         // Just after the projects folder changed, its repos' status and git
         // identities are read first, so the new map goes out whole.
@@ -899,26 +915,46 @@ impl MapState {
         Ok(graph)
     }
 
+    /// The projects a scan of `root` found; when it couldn't be read (its
+    /// drive is out, or its permission gone for a moment), the ones it had
+    /// before, and true: an unread folder isn't an empty one.
+    fn keep_projects(&self, root: &str, read: bool, found: Vec<Value>) -> (Vec<Value>, bool) {
+        let mut g = lock(&self.inner);
+        if read {
+            g.kept.insert(root.to_string(), found.clone());
+            return (found, false);
+        }
+        g.kept.get(root).cloned().map_or((found, false), |before| (before, true))
+    }
+
     /// Every project the scans found and every folder a session ran in,
     /// diffed into the store's checkouts; each project then names its
     /// checkout, the project it's in (or would join) and whether you
-    /// confirmed it there.
-    fn checkouts(&self, projects: &mut [Value], session_dirs: &[Value]) {
-        let mut found: Vec<Value> = Vec::new();
-        let mut seen: HashSet<String> = HashSet::new();
-        for p in projects.iter() {
-            let Some(path) = p.get("path").and_then(Value::as_str) else { continue };
-            let why = if p.get("git").is_some_and(|g| !g.is_null()) { "repo" } else { "folder" };
-            if seen.insert(path.to_string()) {
-                found.push(json!({ "path": path, "why": why }));
+    /// confirmed it there. With `held` projects, from a folder that can't be
+    /// read now, the store's checkouts stay as they are: looked for on the
+    /// disk, those would be gone.
+    fn checkouts(&self, projects: &mut [Value], session_dirs: &[Value], held: bool) {
+        let by_key: HashMap<String, Value> = if held {
+            let kept = self.store.kept_checkouts().unwrap_or_default();
+            kept.into_iter().filter_map(|c| Some((c.get("pathKey")?.as_str()?.to_string(), c))).collect()
+        } else {
+            let mut found: Vec<Value> = Vec::new();
+            let mut seen: HashSet<String> = HashSet::new();
+            for p in projects.iter() {
+                let Some(path) = p.get("path").and_then(Value::as_str) else { continue };
+                let why = if p.get("git").is_some_and(|g| !g.is_null()) { "repo" } else { "folder" };
+                if seen.insert(path.to_string()) {
+                    found.push(json!({ "path": path, "why": why }));
+                }
             }
-        }
-        for d in session_dirs {
-            if let Some(path) = d.as_str().filter(|p| seen.insert((*p).to_string())) {
-                found.push(json!({ "path": path, "why": "session" }));
+            for d in session_dirs {
+                if let Some(path) = d.as_str().filter(|p| seen.insert((*p).to_string())) {
+                    found.push(json!({ "path": path, "why": "session" }));
+                }
             }
-        }
-        let Some(by_key) = self.store.reconcile_checkouts(found) else { return };
+            let Some(by_key) = self.store.reconcile_checkouts(found) else { return };
+            by_key
+        };
         for p in projects.iter_mut() {
             let Some(ch) = p.get("key").and_then(Value::as_str).and_then(|k| by_key.get(k)).cloned() else { continue };
             if let Some(m) = p.as_object_mut() {
