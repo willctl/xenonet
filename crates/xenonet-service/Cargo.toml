@@ -140,10 +140,5 @@ xenonet-log.workspace = true
 # serves TLS with rustls's own stream.
 rustls.workspace = true
 
-# cargo shear reads no `#[path]` module: tests/a2a_out.rs takes the fake
-# agent from adapters/a2a/tests/fake, which is what uses rustls.
-[package.metadata.cargo-shear]
-ignored = ["rustls"]
-
 [lints]
 workspace = true
