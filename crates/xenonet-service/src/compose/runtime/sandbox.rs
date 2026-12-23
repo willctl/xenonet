@@ -520,8 +520,10 @@ fn sweep_temps(under: &Path, older_than_ms: f64) {
 fn sweep_runs(d: &Path, older_than_ms: f64) {
     let Ok(entries) = std::fs::read_dir(d) else { return };
     for e in entries.flatten() {
+        // A run's log is in the same folder and is kept longer, by the runner's own sweep.
+        let log = e.path().extension().is_some_and(|x| x == "log");
         let old = e.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age.as_millis() as f64 > older_than_ms);
-        if old {
+        if old && !log {
             let _ = std::fs::remove_file(e.path());
         }
     }
@@ -609,6 +611,20 @@ mod tests {
         assert!(!left.exists(), "one left behind goes once old");
         assert!(std::fs::symlink_metadata(d.join(format!("{TEMP_PREFIX}r2"))).is_ok(), "a link stays");
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_sweep_of_a_runs_files_leaves_its_log() {
+        let d = std::env::temp_dir().join(format!("xn-sweep-runs-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        for f in ["run_1.log", "a.settings.json", "a.mcp.json"] {
+            std::fs::write(d.join(f), "x").unwrap();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        sweep_runs(&d, 5.0);
+        let left: Vec<_> = std::fs::read_dir(&d).unwrap().flatten().map(|e| e.file_name()).collect();
+        assert_eq!(left, ["run_1.log"]);
+        let _ = std::fs::remove_dir_all(d);
     }
 
     #[test]
