@@ -27,6 +27,8 @@ On Linux x64, run:
 curl -fsSL https://github.com/willctl/xenonet/releases/latest/download/install.sh | sh
 ```
 
+The releases after 0.8.7 have this script. With 0.8.7 the address answers 404 and nothing is installed: follow [Install without Desktop](components.md#install-without-desktop) instead.
+
 It downloads the Tools and the Service of the latest release, checks both against the release's `SHA256SUMS.txt`, installs them for your account and starts the service. It needs no administrator. With wget, use `wget -qO- <the same address> | sh`. To see what it does first, download [the script](../../scripts/install.sh) and read it.
 
 It ends with what to do next. If `~/.local/bin` isn't on your PATH, it prints the line to add to your shell's profile. Then:

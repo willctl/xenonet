@@ -341,6 +341,9 @@ command:
 curl -fsSL https://github.com/willctl/xenonet/releases/latest/download/install.sh | sh
 ```
 
+The releases after 0.8.7 have it. For 0.8.7, or to do it by hand, follow
+[Install without Desktop](docs/guide/components.md#install-without-desktop).
+
 XenoNet checks for new releases itself. On Windows it downloads updates and
 waits for you to choose **Restart and update**. Mac builds link to the new
 download. Open **Check for XenoNet updates** in the command palette to check
