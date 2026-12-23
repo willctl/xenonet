@@ -148,7 +148,7 @@ impl Proxy {
         };
         let (target, headers, body) = match self.read(req, &mut entry.line).await {
             Ok(asked) => asked,
-            Err(refusal) => return self.refuse(entry, refusal),
+            Err(refusal) => return refuse(entry, refusal),
         };
         let sent = self.client.post(format!("{}{target}", self.origin)).headers(headers).header(self.signed.0.clone(), self.signed.1.clone()).body(body).send().await;
         match sent {
@@ -198,12 +198,6 @@ impl Proxy {
             }
         }
         (shown == 1).then_some(()).ok_or(Refusal::Credential)
-    }
-
-    fn refuse(&self, mut entry: Entry, refusal: Refusal) -> Response<Body> {
-        let message = format!("XenoNet's model proxy refused this request: {refusal}.");
-        entry.line.refused = Some(refusal);
-        said(entry, StatusCode::FORBIDDEN, "permission_error", &message)
     }
 }
 
@@ -275,6 +269,12 @@ fn said(mut entry: Entry, status: StatusCode, kind: &str, message: &str) -> Resp
     // What is left of a refused body isn't read as a next request.
     out.headers_mut().insert(hyper::header::CONNECTION, HeaderValue::from_static("close"));
     out
+}
+
+fn refuse(mut entry: Entry, refusal: Refusal) -> Response<Body> {
+    let message = format!("XenoNet's model proxy refused this request: {refusal}.");
+    entry.line.refused = Some(refusal);
+    said(entry, StatusCode::FORBIDDEN, "permission_error", &message)
 }
 
 /// A method or path as it may be in a log: short, and plain characters alone.

@@ -137,7 +137,7 @@ So the app's own sandbox is what stands between a run's commands and the sign-in
 
 Its lists are of what is allowed, so an update of Claude Code or Codex that sends something new is refused by name until someone has looked. That is the cost of it: a new version is tried first against a stand-in (`cargo run -p xenonet-modelproxy --example before_a_stand_in`).
 
-**Checked** with the real programs on loopback, a stand-in for the provider behind the proxy and made-up sign-ins: Claude Code 2.1.357 and Codex 0.180.0 each finish a turn holding only the placeholder, and Claude Code's own `WebSearch` is refused (`server-tool`) while its turn goes on. **Not checked**: a real provider, a long session (compaction, subagents), or a proxy reached from a cell.
+**Checked** with the real programs on loopback, a stand-in for the provider behind the proxy and made-up sign-ins: Claude Code 2.1.357 and Codex 0.180.0 each finish a turn holding only the placeholder; Claude Code's image and PDF reads and its subagents pass; and its own `WebSearch` is refused (`server-tool`) while its turn goes on. **Not checked**: a real provider, a session long enough to be compacted, or a proxy reached from a cell.
 
 What it can't do: be the only way out, which is the wall's part; hold back text a run sends to the model under your own account; or cap what a run spends.
 
