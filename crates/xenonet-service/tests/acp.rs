@@ -1,7 +1,9 @@
 //! The sessions XenoNet holds open over ACP (compose/acp.rs), with a fake
 //! agent: this test binary, run again as `fake-agent`, which speaks as
 //! much of ACP v1 as a session needs, a JSON message a line. It ends when a
-//! file named `stop` appears in its folder.
+//! file named `stop` appears in its folder. It opens earlier sessions when
+//! `keeps` is there, and has none of them when `lost` is; each request it
+//! got is a line of `asked`.
 //!
 //! A turn's last line says what it does: `ask` asks to run a command and
 //! waits, and anything else ends the turn at once.
@@ -27,6 +29,7 @@ fn main() {
     let filter: Vec<&String> = args.iter().filter(|a| !a.starts_with('-')).collect();
     let tests: &[(&str, fn())] = &[
         ("a_session_whose_agent_has_gone_is_let_go", a_session_whose_agent_has_gone_is_let_go),
+        ("a_message_opens_a_closed_session_again", a_message_opens_a_closed_session_again),
         ("an_ask_whose_agent_has_gone_is_withdrawn", an_ask_whose_agent_has_gone_is_withdrawn),
     ];
     let mut failed = 0;
@@ -120,6 +123,31 @@ fn a_session_whose_agent_has_gone_is_let_go() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A session closed for being idle, of an app XenoNet has no resume for:
+/// the next message starts its agent again and is a turn of the same
+/// session. One the agent no longer has is forgotten, and the message goes
+/// another way.
+fn a_message_opens_a_closed_session_again() {
+    let (w, dir) = world("again");
+    std::fs::write(dir.join("keeps"), "").unwrap();
+    let side = AcpSide::new(Duration::from_millis(50));
+    let (session, heard) = started(&side, &w, &dir, "hello");
+    let closed = |times: usize| heard.lock().unwrap().iter().filter(|b| b["closed"] == json!(true)).count() == times;
+    soon("it closes when idle", || closed(1) && side.holds(&session));
+    side.deliver(&session, message("one more thing")).unwrap();
+    soon("it closes again", || closed(2));
+    let asked = std::fs::read_to_string(dir.join("asked")).unwrap();
+    let asked: Vec<&str> = asked.lines().collect();
+    assert_eq!(asked, ["initialize", "session/new", "session/prompt s1: hello", "initialize", "session/load s1", "session/prompt s1: one more thing"]);
+
+    std::fs::write(dir.join("lost"), "").unwrap();
+    soon("it's remembered", || side.holds(&session));
+    let why = side.deliver(&session, message("and another")).unwrap_err();
+    assert!(why.contains("no such session"), "{why}");
+    assert!(!side.holds(&session));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// An agent that ends while its permission prompt waits for you: the
 /// prompt leaves Needs you, since an Allow would reach nobody.
 fn an_ask_whose_agent_has_gone_is_withdrawn() {
@@ -159,12 +187,21 @@ mod fake {
         });
         for line in std::io::stdin().lock().lines() {
             let m: Value = serde_json::from_str(&line.unwrap()).unwrap();
+            let said = m["params"]["prompt"][0]["text"].as_str().and_then(|t| t.lines().last()).unwrap_or("");
+            if let Some(method) = m["method"].as_str() {
+                let session = m["params"]["sessionId"].as_str().map(|s| format!(" {s}")).unwrap_or_default();
+                let said = if said.is_empty() { String::new() } else { format!(": {said}") };
+                let mut asked = std::fs::OpenOptions::new().create(true).append(true).open("asked").unwrap();
+                writeln!(asked, "{method}{session}{said}").unwrap();
+            }
             let result = match m["method"].as_str() {
-                Some("initialize") => json!({ "protocolVersion": 1, "agentCapabilities": {} }),
+                Some("initialize") => json!({ "protocolVersion": 1, "agentCapabilities": { "loadSession": Path::new("keeps").exists() } }),
+                // As Hermes answers for a session it doesn't have.
+                Some("session/load") if Path::new("lost").exists() => Value::Null,
+                Some("session/load") => json!({}),
                 Some("session/new") => json!({ "sessionId": "s1" }),
                 Some("session/prompt") => {
-                    let text = m["params"]["prompt"][0]["text"].as_str().unwrap();
-                    if text.lines().last() == Some("ask") {
+                    if said == "ask" {
                         let call = json!({ "toolCallId": "t1", "title": "run ls", "kind": "execute", "rawInput": { "command": "ls" } });
                         let options = json!([{ "optionId": "once", "name": "Once", "kind": "allow_once" }]);
                         send(

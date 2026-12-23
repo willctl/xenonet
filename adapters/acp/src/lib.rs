@@ -8,7 +8,8 @@
 //!   tree, with an environment that holds none of XenoNet's credentials or
 //!   any token (`agent_env`).
 //! - `client`: the connection. `Client::start` starts the agent and
-//!   initializes it, `Client::open` opens a session in a folder, and
+//!   initializes it, `Client::open` opens a session in a folder (`Client::load` one
+//!   the agent kept from an earlier process), and
 //!   `Session::prompt` sends a turn and waits for it to end while the
 //!   session's updates stream to the `Host`; `Session::cancel` cancels it.
 //! - `permission`: what a permission request becomes. Each is a XenoNet
@@ -30,7 +31,7 @@
 //!   which only XenoNet's framing makes (who asked, or who a message is
 //!   from, and that it isn't the user's instruction);
 //! - answer `authenticate`: the person signs in to the agent themselves;
-//! - name an MCP server in `session/new` but its own.
+//! - name an MCP server in `session/new` or `session/load` but its own.
 //!
 //! The SDK's own process launcher (`AcpAgent`, its `process` feature) adds
 //! to the environment XenoNet's service runs with and can't take a
