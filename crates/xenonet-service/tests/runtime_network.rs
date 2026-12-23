@@ -61,6 +61,8 @@ struct Hub {
     titles: Mutex<Vec<String>>,
     /// The hosts studio has in a second network instead, `NET2`.
     second: Mutex<Vec<String>>,
+    /// The hosts that share nothing into the network now.
+    unshared: Mutex<Vec<String>>,
 }
 
 impl Hub {
@@ -263,6 +265,7 @@ struct Gov {
     machine: String,
     view: View,
     identity: Arc<Identity>,
+    hub: Arc<Hub>,
 }
 
 impl Governance for Gov {
@@ -280,9 +283,10 @@ impl Governance for Gov {
         self.identity.clone()
     }
     fn want_person(&self, _host: &str, _person: &str) {}
-    /// Every machine shares everything into the one network here.
+    /// Every machine shares everything into the one network here, until a
+    /// test says one shares nothing.
     fn sharing(&self, _network: &str) -> xenonet_net::share::Sharing {
-        xenonet_net::share::Sharing::All
+        xenonet_net::share::Sharing::default_for(!self.hub.unshared.lock().unwrap().contains(&self.machine))
     }
     fn host_of_machine(&self, machine: &str) -> Option<String> {
         self.view.members.values().find(|m| m.machine.id() == machine).map(|m| m.id.clone())
@@ -476,7 +480,10 @@ fn net3(name: &str) -> Net3 {
         let fake = Arc::new(FakeNet::new(host, hub.clone(), identities[host].machine_key().unwrap()));
         network::set_net(&w, fake.clone());
         nets.insert(host.to_string(), fake);
-        xenonet_service::compose::runtime::ground::set_governance(&w, Some(Arc::new(Gov { machine: host.into(), view: view.clone(), identity: identities[host].clone() })));
+        xenonet_service::compose::runtime::ground::set_governance(
+            &w,
+            Some(Arc::new(Gov { machine: host.into(), view: view.clone(), identity: identities[host].clone(), hub: hub.clone() })),
+        );
         worlds.insert(host.to_string(), w);
     }
     Net3 { hub, worlds, nets, dir, detail }
@@ -1091,6 +1098,39 @@ async fn an_entry_that_comes_twice_gets_its_receipt_again() {
         assert!(got.iter().all(|r| r.1.is_some()) && got.iter().any(|r| r.1.as_deref() == Some(state)), "{got:?}");
     }
     assert_eq!(n.e("laptop").inbox(B, Duration::ZERO).await.unwrap().as_array().unwrap().len(), 2, "each once");
+}
+
+/// A message laptop took, whose receipt was lost, sent again after laptop
+/// stopped sharing what it's for: it is stored there, so that's what it says,
+/// to the sender's own words alone. Anything else under that id is refused as
+/// any message is now.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_taken_before_sharing_changed_stays_stored_when_it_comes_again() {
+    let n = net3("stored-unshared");
+    n.link_up().await;
+    n.e("studio").send(A, json!({ "to": n.agt("laptop", B), "text": "Refunds are in." }), None).await.unwrap();
+    *n.hub.drop.lock().unwrap() = 1;
+    n.pump().await;
+    assert_eq!(receipts(&n, "studio"), vec![(n.agt("laptop", B), None)], "the receipt was lost");
+    n.hub.unshared.lock().unwrap().push("laptop".into());
+    let sent = n.sent("studio", Kind::Message).pop().unwrap();
+    let answer =
+        |to: &str| n.hub.sent.lock().unwrap().iter().rfind(|(f, o)| f == "laptop" && o.kind == Kind::Receipt && o.to == To::Host(to.into())).map(|(_, o)| o.body["state"].clone());
+    for (from, key, value) in [("studio", "body", json!("Refunds are out.")), ("studio", "agent", json!(n.agt("studio", A2))), ("vm1", "agent", json!(n.agt("vm1", C)))] {
+        let mut other = sent.clone();
+        other[key] = value;
+        n.deliver(from, "laptop", Kind::Message, other).await;
+        assert_eq!(answer(from), Some(json!("refused")), "{from}, {key}");
+    }
+    n.hub.queue.lock().unwrap().clear();
+    n.on("studio", network::resend).await;
+    n.pump().await;
+    assert_eq!(receipts(&n, "studio"), vec![(n.agt("laptop", B), Some("stored".into()))]);
+    assert_eq!(n.w("laptop").store.with(|s| s.recent(0.0).unwrap().len()), 1, "kept once");
+    // A new one is refused.
+    n.e("studio").send(A, json!({ "to": n.agt("laptop", B), "text": "And the tests." }), None).await.unwrap();
+    n.pump().await;
+    assert_eq!(answer("studio"), Some(json!("refused")));
 }
 
 #[tokio::test(flavor = "multi_thread")]
