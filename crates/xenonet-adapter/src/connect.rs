@@ -1131,7 +1131,7 @@ mod tests {
         let there = o.in_root(app("codex"), "/h/.codex-work").unwrap();
         assert_eq!((there.folder(app("codex")).as_str(), there.folder(app("claude"))), ("/h/.codex-work", join("/h", ".claude")));
         assert_eq!(there.cli_env, [("CODEX_HOME".to_string(), "/h/.codex-work".to_string())]);
-        assert!(o.in_root(app("gemini"), "/x").is_none(), "an app the registry gives no folder");
+        assert!(o.in_root(app("gemini-cli"), "/x").is_none(), "an app the registry gives no folder");
     }
 
     #[test]
