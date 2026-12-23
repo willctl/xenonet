@@ -286,10 +286,19 @@ impl MapConfig {
         p.root_candidates(&self.home_dir, &mut Disk).into_iter().filter(|c| !have.contains(c) && p.root_paths(c).is_some_and(|l| l.folder != self.folder(app))).collect()
     }
 
+    /// What one of XenoNet's own turns said (the narration, or a pass over
+    /// the projects folder), with the app the registry `sorts` with, signed
+    /// in as its folder is.
+    pub async fn own_turn(&self, prompt: &str, schema: Option<Value>) -> Result<String, String> {
+        let app = xenonet_adapter::apps::sorter().ok_or("no app XenoNet runs its own turns with")?;
+        let turn = xenonet_adapter::platforms().get(&app.id).and_then(|p| p.own_turn()).ok_or_else(|| format!("XenoNet can't run a turn of its own with {}", app.name))?;
+        turn.ask(&self.sorter_program(), prompt, schema, self.folder(&app.id)).await
+    }
+
     /// The program XenoNet runs its own turns with (the registry's
     /// `sorts`): the one XENONET_CODEX_BIN names, else the one its adapter
     /// finds, else its id on the PATH.
-    pub fn sorter_program(&self) -> String {
+    fn sorter_program(&self) -> String {
         if let Some(b) = var(&self.env, "XENONET_CODEX_BIN").filter(|b| !b.is_empty()) {
             return b;
         }

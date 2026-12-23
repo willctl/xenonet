@@ -269,6 +269,12 @@ pub trait Platform: Send + Sync {
         None
     }
 
+    /// How XenoNet runs a turn of its own with the app (the registry's
+    /// `sorts`).
+    fn own_turn(&self) -> Option<Box<dyn OwnTurn>> {
+        None
+    }
+
     /// How XenoNet starts the app as an ACP agent here, for an app the
     /// registry gives `acp`: its command on the PATH (on Windows with
     /// PATHEXT, so a shim's `.cmd` or the `.exe` is the file run), else
@@ -370,6 +376,19 @@ pub struct Ask<'a> {
     pub dir: &'a str,
     pub sources: &'a [String],
     pub prompt: &'a str,
+}
+
+/// A turn XenoNet runs of its own with an app: the words for the day, or a
+/// pass over the projects folder.
+#[async_trait::async_trait]
+pub trait OwnTurn: Send + Sync {
+    /// The last message of one turn of `program` on `prompt`, in the shape
+    /// of the JSON Schema `schema` when there's one, or why there's none as
+    /// one line. The run may use the sign-in in the app's folder `home` and
+    /// nothing else there (no instructions, hooks or plugins of the
+    /// person's), runs no tools, keeps no session, and is ended when it
+    /// takes too long.
+    async fn ask(&self, program: &str, prompt: &str, schema: Option<Value>, home: &str) -> Result<String, String>;
 }
 
 /// Whether an app is installed here, as the doctor's checks see the
