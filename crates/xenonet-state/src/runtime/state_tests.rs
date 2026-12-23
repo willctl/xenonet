@@ -914,3 +914,43 @@ async fn folders_named_and_taken_away_before_a_restart_are_in_the_answer() {
     s.end();
     std::fs::remove_dir_all(&home).expect("cleaned up");
 }
+
+// A drive that went and came back: the folder is away, then something that
+// isn't a folder is in its place, then it's back. An empty one is empty.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_projects_folder_that_cant_be_read_keeps_its_projects() {
+    let w = world();
+    let s = &w.state;
+    let projects = |g: &Value| -> Vec<(String, Value, Value)> {
+        let nodes = items(g.get("nodes")).iter().filter(|n| s_of(n, "kind") == Some("project"));
+        nodes.map(|n| (s_of(n, "id").unwrap_or_default().to_string(), n["projectId"].clone(), n["confirmed"].clone())).collect()
+    };
+    let source = |g: &Value| items(g.get("sources")).iter().find(|x| s_of(x, "name") == Some("projects")).cloned().expect("the source");
+    let kept = || s.store.kept_checkouts().expect("the checkouts").len();
+    let first = s.refresh_map().await.expect("a map");
+    let (had, checkouts) = (projects(&first), kept());
+    let path = items(first.get("nodes")).iter().find(|n| s_of(n, "name") == Some("atlas-api")).and_then(|n| s_of(n, "path")).expect("atlas-api").to_string();
+    let id = s.identity_project(&path).expect("its project")["project"]["id"].clone();
+    s.set_identity_rule(id, json!({ "claude": "nova@example.com", "mode": "refuse" })).await.expect("a rule");
+    let root = std::path::PathBuf::from(s.projects_dir());
+    let away = root.with_extension("away");
+    std::fs::rename(&root, &away).expect("away");
+    for file in [false, true] {
+        if file {
+            std::fs::write(&root, "").expect("a file");
+        }
+        let g = s.refresh_map().await.expect("a map");
+        assert_eq!(projects(&g), had);
+        let st = source(&g);
+        assert!(st["ok"] == false && s_of(&st, "error").is_some_and(|e| e.contains("couldn't read")), "{st}");
+        assert_eq!(kept(), checkouts, "none is gone");
+        assert_eq!(s.identity_project(&path).expect("its project")["rule"]["mode"], "refuse");
+    }
+    std::fs::remove_file(&root).expect("the file away");
+    std::fs::create_dir(&root).expect("an empty folder");
+    let g = s.refresh_map().await.expect("a map");
+    assert!(source(&g)["ok"] == true && projects(&g).len() < had.len() && kept() < checkouts, "read, and empty");
+    std::fs::remove_dir(&root).expect("the empty one away");
+    std::fs::rename(&away, &root).expect("back");
+    assert_eq!(projects(&s.refresh_map().await.expect("a map")), had);
+}
