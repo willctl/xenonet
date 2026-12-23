@@ -560,11 +560,22 @@ pub fn compacted_in(w: &Runtime, a: CompactedIn) {
 /// What `author`'s compact entry ended here: the entries it applied
 /// before that the live set leaves out, of the kinds its machine may end
 /// alone. A claim is released, a handoff offer lapses; a report ends with
-/// nothing to do.
+/// nothing to do. The entry ended is one place in the feed, while the claim
+/// or handoff kept here is what every entry about it left: one a later
+/// entry, still open, claimed or offered again stays.
 fn ended(w: &Runtime, db: &xenonet_store::Db, host: &str, author: &str, network: &str, places: &[xenonet_net::feed::Pos]) {
     for at in places {
         let Ok(Some((e, _))) = db.feed_in_from(author, network, *at, 1).map(|v| v.into_iter().next()) else { continue };
         if e.pos() != *at {
+            continue;
+        }
+        let same: &[&str] = match e.kind {
+            EntryKind::Claim => &["op", "agent", "project", "path"],
+            _ => &["op", "id"],
+        };
+        let renewed = matches!(e.kind, EntryKind::Claim | EntryKind::Handoff)
+            && db.feed_in_open(author, network, e.kind, *at).is_ok_and(|later| later.iter().any(|l| same.iter().all(|k| l.body.get(k) == e.body.get(k))));
+        if renewed {
             continue;
         }
         let done = match e.kind {

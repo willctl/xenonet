@@ -368,6 +368,19 @@ impl Db {
         rows.into_iter().map_while(|(e, open)| e.map(|e| (e, open))).map(|(e, open)| Ok((entry_of(&e)?, open == 1))).collect()
     }
 
+    /// The entries of `kind` this machine applied of `author`'s feed in
+    /// `network` after `after` that are still open, in order.
+    pub fn feed_in_open(&self, author: &str, network: &str, kind: Kind, after: Pos) -> R<Vec<FeedEntry>> {
+        let rows: Vec<String> = self.read(|c| {
+            let mut q = c.prepare(
+                "SELECT entry FROM feed_in WHERE author = ?1 AND network = ?2 AND kind = ?3 AND open = 1 AND entry IS NOT NULL AND (inc > ?4 OR (inc = ?4 AND seq > ?5)) ORDER BY inc, seq",
+            )?;
+            let rows = q.query_map(params![author, network, kind.as_str(), int(after.inc)?, int(after.seq)?], |r| r.get(0))?.collect::<Result<Vec<_>, _>>()?;
+            Ok(rows)
+        })?;
+        rows.iter().map(|e| entry_of(e)).collect()
+    }
+
     /// How many kept entries are held behind a gap in `network`.
     pub fn feed_held_count(&self, network: &str) -> R<u64> {
         self.read(|c| Ok(num(c.query_row("SELECT count(*) FROM feed_held WHERE network = ?1", params![network], |r| r.get(0))?)))

@@ -2120,6 +2120,11 @@ fn hand(from: &Host, to: &Host, e: &xenonet_net::feed::FeedEntry, authority: Opt
     n.envelope_from(from.name, env);
 }
 
+/// Whether `h` applied its author's feed as far as `e`.
+fn took(h: &Host, e: &xenonet_net::feed::FeedEntry) -> bool {
+    h.world.store.with(|s| s.db().feed_heads(&e.group).unwrap().iter().any(|(author, at)| *author == e.author && *at >= e.pos()))
+}
+
 fn has_handoff(h: &Host, n: u32) -> bool {
     h.world.store.with(|s| s.handoff(&format!("hof_00000000-0000-4000-8000-{n:012}")).unwrap().is_some())
 }
@@ -2154,6 +2159,63 @@ async fn a_compaction_ends_what_its_live_set_no_longer_holds() {
     assert_eq!(handoff_state(&c, 1).as_deref(), Some("lapsed"));
     // A second look finds nothing more to drop.
     assert!(laptop.compact_if_due(true).is_none());
+    drop((a, b, c));
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// A claim made again is kept while its later entry is open: a compaction
+/// that drops the entry it was first made with ends that entry, not the
+/// claim, at a member that heard every entry and at one that gets the
+/// range as a Compacted answer.
+#[tokio::test(flavor = "multi_thread", worker_threads = 6)]
+async fn a_compaction_keeps_a_claim_that_was_made_again() {
+    use xenonet_net::feed::Kind as EntryKind;
+    let root = std::env::temp_dir().join(format!("xenonet-net-compact-claim-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let (a, b, c) = three(&root, [vec![], vec![sess(L1, "Fix the login form", "/tmp")], vec![]]).await;
+    let laptop = b.svc.node().shared().clone();
+    let (agent, project) = (b.agt(L1), "prj_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
+    let claim =
+        |op: &str, path: &str| json!({ "schema": "network/claim/v1", "op": op, "project": project, "path": path, "agent": agent, "expiresAt": (now_ms() + 3_600_000.0) as i64 });
+    let kept = |h: &Host| -> Vec<String> { h.world.store.with(|s| s.claims_in(project, now_ms()).unwrap().iter().filter_map(|r| r.text("path").map(str::to_string)).collect()) };
+    // An entry laptop writes, and desk alone hears.
+    let to_desk = |op: &str, path: &str| {
+        let e = laptop.write_entry(EntryKind::Claim, claim(op, path)).unwrap();
+        hand(&b, &c, &e, None);
+        e
+    };
+    // src/ is claimed and claimed again; docs/ is claimed, let go and
+    // claimed again; old/ is claimed and let go.
+    let first = to_desk("claim", "src/");
+    to_desk("claim", "docs/");
+    to_desk("claim", "old/");
+    to_desk("release", "docs/");
+    to_desk("release", "old/");
+    let src = to_desk("claim", "src/");
+    let docs = to_desk("claim", "docs/");
+    // studio took the first of them alone.
+    hand(&b, &a, &first, None);
+    until("desk has both claims", 20, || async { kept(&c).len() == 2 && took(&c, &docs) }).await;
+    until("studio has the first", 20, || async { took(&a, &first) }).await;
+    let compact = laptop.compact_if_due(true).expect("a compaction drops the first claims");
+    assert_eq!(compact.compact().unwrap().live, vec![src.seq, docs.seq]);
+    for h in [&a, &c] {
+        until("the compaction is applied", 20, || async { took(h, &compact) }).await;
+        assert_eq!(kept(h), ["src/", "docs/"], "at {}", h.name);
+    }
+    // Let go for good, they end.
+    for path in ["src/", "docs/"] {
+        let e = laptop.write_entry(EntryKind::Claim, claim("release", path)).unwrap();
+        for h in [&a, &c] {
+            hand(&b, h, &e, None);
+        }
+    }
+    laptop.compact_if_due(true).expect("a compaction drops them all");
+    for h in [&a, &c] {
+        until("no claim is left", 20, || async { kept(h).is_empty() }).await;
+    }
     drop((a, b, c));
     let _ = std::fs::remove_dir_all(root);
 }
