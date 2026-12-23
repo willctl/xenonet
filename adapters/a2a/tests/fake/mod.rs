@@ -2,7 +2,7 @@
 //! threads and rustls's own stream) with a test CA and its key made for
 //! these tests (../fixtures). It serves a card, answers
 //! SendStreamingMessage with each state a task can reach by the words it's
-//! sent ("hello", "chunks", "more", "sign in", "fail", "drop"), drops one
+//! sent ("hello", "chunks", "more", "sign in", "fail", "drop"…), drops one
 //! stream half way and answers SubscribeToTask after (as a test says, or
 //! with its own answer), and echoes the bearer in its errors. The service's
 //! tests use it too.
@@ -29,6 +29,10 @@ pub struct Seen {
     pub version: String,
     /// The interface's host:port, when it isn't the card's.
     pub interface: Option<String>,
+    /// The tenant its interface names, when it serves several.
+    pub tenant: Option<String>,
+    /// The A2A-Version each read of the card asked for.
+    pub card_versions: Vec<String>,
     /// What each SubscribeToTask streams, the next one first, or None to
     /// refuse it as an agent does for a task that ended; with none left, a
     /// completed task.
@@ -138,7 +142,7 @@ fn card(port: u16, seen: &Seen) -> Value {
         "name": "Scout",
         "description": "Finds things out.",
         "version": seen.version,
-        "supportedInterfaces": [{ "url": format!("https://{host}/a2a"), "protocolBinding": "JSONRPC", "protocolVersion": "1.0" }],
+        "supportedInterfaces": [{ "url": format!("https://{host}/a2a"), "protocolBinding": "JSONRPC", "protocolVersion": "1.0", "tenant": seen.tenant }],
         "capabilities": { "streaming": true, "pushNotifications": false },
         "securitySchemes": { "bearer": { "httpAuthSecurityScheme": { "scheme": "Bearer" } } },
         "securityRequirements": [{ "schemes": { "bearer": { "list": [] } } }],
@@ -153,7 +157,11 @@ fn serve(port: u16, seen: &Arc<Mutex<Seen>>, mut s: Stream) {
     let json_type = ("content-type", "application/json".to_string());
     match (method.as_str(), path.as_str()) {
         ("GET", "/.well-known/agent-card.json") => {
-            let c = card(port, &seen.lock().unwrap());
+            let mut seen = seen.lock().unwrap();
+            let version = headers.iter().find(|(k, _)| k == "a2a-version").map(|(_, v)| v.clone()).unwrap_or_default();
+            seen.card_versions.push(version);
+            let c = card(port, &seen);
+            drop(seen);
             answer(&mut s, "200 OK", &[json_type], c.to_string().as_bytes());
         }
         ("GET", "/elsewhere") => answer(&mut s, "302 Found", &[("location", "https://agents.example.com/.well-known/agent-card.json".into())], b""),
@@ -173,6 +181,14 @@ fn serve(port: u16, seen: &Arc<Mutex<Seen>>, mut s: Stream) {
             }
             let text = req["params"]["message"]["parts"][0]["text"].as_str().unwrap_or("").to_string();
             match req["method"].as_str().unwrap_or("") {
+                // The same, on a stream that begins with the task as it was.
+                "SendStreamingMessage" if req["params"]["message"]["taskId"] == "task-1" && text == "main, as asked" => {
+                    stream(&mut s, &id, &[task("TASK_STATE_INPUT_REQUIRED", Some("Which branch?")), status("TASK_STATE_COMPLETED", Some("on main"))]);
+                }
+                // An answer that isn't enough: the task still asks.
+                "SendStreamingMessage" if req["params"]["message"]["taskId"] == "task-1" && text == "hm" => {
+                    stream(&mut s, &id, &[task("TASK_STATE_INPUT_REQUIRED", Some("Which branch?"))]);
+                }
                 // More for a task that asked for it: it completes.
                 "SendStreamingMessage" if req["params"]["message"]["taskId"] == "task-1" => {
                     stream(&mut s, &id, &[status("TASK_STATE_WORKING", None), status("TASK_STATE_COMPLETED", Some(&format!("went on with {text}")))]);
@@ -217,6 +233,12 @@ fn serve(port: u16, seen: &Arc<Mutex<Seen>>, mut s: Stream) {
                     // Working, then the connection goes with no end.
                     "drop" => stream(&mut s, &id, &[task("TASK_STATE_WORKING", None)]),
                     "drop half way" => stream(&mut s, &id, &[task("TASK_STATE_WORKING", None), artifact("a1", "half", false)]),
+                    // An error with a status of its own.
+                    "nowhere" => {
+                        let e = json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32001, "message": "no such task" } });
+                        answer(&mut s, "404 Not Found", &[json_type], e.to_string().as_bytes());
+                    }
+                    "broken" => answer(&mut s, "502 Bad Gateway", &[("content-type", "text/html".to_string())], b"<h1>Bad gateway</h1>"),
                     _ => {
                         rpc_error(&mut s, &id, -32602, &format!("bad request from {auth}"));
                     }
