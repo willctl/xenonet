@@ -34,10 +34,13 @@ When XenoNet's tray is installed, `install` also sets it up (see [The tray on ma
 
 - It starts when you log in.
 - systemd starts it again 5 seconds after it fails, and gives up after 10 starts in 5 minutes.
-- `xenonet service stop` stops it until you next log in, or until `systemctl --user start xenonet`.
+- `xenonet service stop` stops it until you next log in, or until `xenonet service start`, which also starts one that systemd gave up on.
+- Running `install` again after changing a setting restarts it on the new one.
 - Its output is appended to the service's log in the runtime folder, `service-47840.log`.
 
 To start it at boot, before anyone logs in, which a machine others reach needs, run `loginctl enable-linger $USER` once. That may need an administrator, so XenoNet prints the command rather than running it.
+
+It needs your systemd user session, which `sudo -iu`, cron and containers don't always have. If `install` says there's none, turn lingering on and log in again, or run `xenonet service start`, which runs the service until it's stopped.
 
 ### Windows
 

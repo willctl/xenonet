@@ -143,10 +143,12 @@ fn install(env: &Value, flags: &Flags) -> Done {
     }
     let job = login::job(&given);
     // Reloading a changed registration restarts the service the supervisor
-    // runs, and with it its terminals.
+    // runs, and with it its terminals. It's asked where that one is: the
+    // change may be of its port or runtime folder.
     let changed = supervisor::contents(&place, &job).ok() != Disk.read(&place.file);
     if changed {
-        if let Some(s) = login::running(env) {
+        let old = login::registered_env(env, &place);
+        if let Some(s) = login::running(&old) {
             let seen = supervisor::status(Some(&place), &Disk, &mut System);
             let supervised = login::supervised(&s, &seen);
             if supervised && login::has_terminals(&s) && !flags.on("force") {
@@ -155,7 +157,7 @@ fn install(env: &Value, flags: &Flags) -> Done {
             // Task Scheduler's copy is stopped cleanly first, so `service
             // run` ends with it and the new definition starts afresh.
             if supervised && place.kind == supervisor::Kind::TaskScheduler {
-                let _ = cores::service_request(env, "stop", &json!({ "force": true }));
+                let _ = cores::service_request(&old, "stop", &json!({ "force": true }));
             }
         }
     }
@@ -217,7 +219,8 @@ fn uninstall(env: &Value, flags: &Flags) -> Done {
     login::yours(env)?;
     // Unregistering stops the copy the supervisor runs, terminals and all.
     let mut stops = false;
-    if let Some(s) = login::running(env) {
+    let old = login::registered_env(env, &place);
+    if let Some(s) = login::running(&old) {
         let seen = supervisor::status(Some(&place), &Disk, &mut System);
         stops = login::supervised(&s, &seen);
         if stops && login::has_terminals(&s) && !flags.on("force") {
@@ -226,7 +229,7 @@ fn uninstall(env: &Value, flags: &Flags) -> Done {
         // Task Scheduler ends the task's own process, which may leave the
         // service it started running: that one is asked to stop first.
         if stops && place.kind == supervisor::Kind::TaskScheduler {
-            let _ = cores::service_request(env, "stop", &json!({ "force": true }));
+            let _ = cores::service_request(&old, "stop", &json!({ "force": true }));
         }
     }
     let mut out = supervisor::uninstall(&place, &mut Disk, &mut System).map_err(|e| Fail::new(e, 1))?;
