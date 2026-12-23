@@ -1,7 +1,9 @@
 //! File contents for reads that only display or search (pages, log days, inbox notes), cached by what
 //! the directory listing says: size and modification time, which Windows reports without opening the
 //! file (opening is the slow part there, with the virus scanner looking at each one). An entry is
-//! re-read when either changes, at least every 30 seconds, and as soon as this process writes the file.
+//! re-read when either changes, at least every ten minutes, and as soon as this process writes the
+//! file. (It was every 30 seconds, and calls come minutes apart: nearly every search on a real folder
+//! read everything again.)
 //! Writes and conflict checks always read the file itself.
 
 use std::collections::HashMap;
@@ -11,7 +13,7 @@ use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
 const MAX_BYTES: usize = 64 << 20;
-const RECHECK: Duration = Duration::from_secs(30);
+pub const RECHECK: Duration = Duration::from_secs(600);
 
 struct Entry {
     len: u64,
@@ -22,11 +24,15 @@ struct Entry {
 
 static CACHE: LazyLock<Mutex<(HashMap<PathBuf, Entry>, usize)>> = LazyLock::new(|| Mutex::new((HashMap::new(), 0)));
 
+/// A file's modification time in nanoseconds.
+pub fn mtime(m: &std::fs::Metadata) -> Option<i128> {
+    Some(m.modified().ok()?.duration_since(UNIX_EPOCH).map(|d| d.as_nanos() as i128).unwrap_or(0))
+}
+
 /// Size and modification time (ns) from a directory entry.
 pub fn stamp(e: &DirEntry) -> Option<(u64, i128)> {
     let m = e.metadata().ok()?;
-    let t = m.modified().ok()?.duration_since(UNIX_EPOCH).map(|d| d.as_nanos() as i128).unwrap_or(0);
-    Some((m.len(), t))
+    Some((m.len(), mtime(&m)?))
 }
 
 /// The file's text (lossy UTF-8), from the cache when the listing shows it unchanged.
@@ -66,6 +72,7 @@ pub fn forget(path: &Path) {
         if let Some(old) = c.0.remove(key) {
             c.1 = c.1.saturating_sub(old.text.len());
         }
+        crate::search::forget(key);
     }
 }
 

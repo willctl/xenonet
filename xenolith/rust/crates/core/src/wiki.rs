@@ -235,14 +235,7 @@ pub fn confined_path(wiki_dir: &Path, path: &Path) -> Result<PathBuf> {
         checked.push(part);
         match fs::symlink_metadata(&checked) {
             Ok(m) => {
-                #[cfg(windows)]
-                let linked = {
-                    use std::os::windows::fs::MetadataExt;
-                    m.file_attributes() & 0x400 != 0
-                };
-                #[cfg(not(windows))]
-                let linked = m.file_type().is_symlink();
-                if linked {
+                if is_link(&m) {
                     return wiki_err("Refused a link or reparse point inside the shared context folder.");
                 }
             }
@@ -251,6 +244,48 @@ pub fn confined_path(wiki_dir: &Path, path: &Path) -> Result<PathBuf> {
         }
     }
     Ok(checked)
+}
+
+/// A symbolic link, or any Windows reparse point (`m`: not followed).
+fn is_link(m: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        m.file_attributes() & 0x400 != 0
+    }
+    #[cfg(not(windows))]
+    m.file_type().is_symlink()
+}
+
+/// A file as a directory listing shows it.
+pub struct Listed {
+    pub name: String,
+    pub path: PathBuf,
+    pub len: u64,
+    /// Modification time, in nanoseconds.
+    pub mtime: i128,
+}
+
+/// The files directly in a folder of the wiki, links left out. The folder is checked once, as
+/// confined_path does; an entry of it needs only to be no link itself, which its own listing says.
+/// (Checking every parent of every file took most of a search's time.)
+pub fn files_in(wiki_dir: &Path, dir: &Path) -> Result<Vec<Listed>> {
+    let rd = match fs::read_dir(confined_path(wiki_dir, dir)?) {
+        Ok(rd) => rd,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
+        Err(e) => return Err(e.into()),
+    };
+    let listed = |e: fs::DirEntry| {
+        let m = e.metadata().ok().filter(|m| m.is_file() && !is_link(m))?;
+        Some(Listed { name: e.file_name().to_string_lossy().into_owned(), path: e.path(), len: m.len(), mtime: crate::readcache::mtime(&m)? })
+    };
+    Ok(rd.flatten().filter_map(listed).collect())
+}
+
+/// The folders directly in a folder of the wiki, links left out: (name, path).
+pub fn dirs_in(wiki_dir: &Path, dir: &Path) -> Vec<(String, PathBuf)> {
+    let Some(rd) = confined_path(wiki_dir, dir).ok().and_then(|d| fs::read_dir(d).ok()) else { return vec![] };
+    rd.flatten().filter(|e| e.metadata().is_ok_and(|m| m.is_dir() && !is_link(&m))).map(|e| (e.file_name().to_string_lossy().into_owned(), e.path())).collect()
 }
 
 /// A page's hash as a replace remembers it (its base), or "none": the curator turns a replace
@@ -519,22 +554,11 @@ fn non_empty(options: &[String]) -> String {
 }
 
 pub fn list_pages(wiki_dir: &Path) -> Result<Vec<Page>> {
-    let dir = confined_path(wiki_dir, &wiki_dir.join("pages"))?;
-    let rd = match fs::read_dir(&dir) {
-        Ok(rd) => rd,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
-        Err(e) => return Err(e.into()),
-    };
     let mut pages = Vec::new();
-    for e in rd.flatten() {
-        let n = e.file_name().to_string_lossy().to_string();
-        let Some(slug) = n.strip_suffix(".md") else { continue };
-        if confined_path(wiki_dir, &e.path()).is_err() {
-            continue;
-        }
-        let Some((len, mtime)) = crate::readcache::stamp(&e) else { continue };
-        let Some(text) = crate::readcache::read(&e.path(), len, mtime) else { continue }; // deleted or replaced mid-read
-        pages.push(page_from_text(slug, &text, (mtime / 1_000_000) as i64));
+    for f in files_in(wiki_dir, &wiki_dir.join("pages"))? {
+        let Some(slug) = f.name.strip_suffix(".md") else { continue };
+        let Some(text) = crate::readcache::read(&f.path, f.len, f.mtime) else { continue }; // deleted or replaced mid-read
+        pages.push(page_from_text(slug, &text, (f.mtime / 1_000_000) as i64));
     }
     pages.sort_by(|a, b| collate_cmp(&a.slug, &b.slug));
     Ok(pages)
@@ -875,24 +899,13 @@ pub fn tokenize(query: &str) -> Vec<String> {
 /// (date, rel, file, size, modification time) of every log day.
 pub(crate) fn list_log_files(wiki_dir: &Path) -> Vec<(String, String, PathBuf, u64, i128)> {
     let mut out = Vec::new();
-    let Ok(base) = confined_path(wiki_dir, &wiki_dir.join("log")) else { return out };
-    let Ok(years) = fs::read_dir(&base) else { return out };
-    for y in years.flatten() {
-        let yn = y.file_name().to_string_lossy().to_string();
-        if !(yn.len() == 4 && yn.chars().all(|c| c.is_ascii_digit())) {
+    for (year, dir) in dirs_in(wiki_dir, &wiki_dir.join("log")) {
+        if !(year.len() == 4 && year.chars().all(|c| c.is_ascii_digit())) {
             continue;
         }
-        let Ok(year) = confined_path(wiki_dir, &y.path()) else { continue };
-        let Ok(files) = fs::read_dir(year) else { continue };
-        for f in files.flatten() {
-            if confined_path(wiki_dir, &f.path()).is_err() {
-                continue;
-            }
-            let n = f.file_name().to_string_lossy().to_string();
-            if let Some(date) = n.strip_suffix(".md").filter(|d| DATE_RE.is_match(d))
-                && let Some((len, mtime)) = crate::readcache::stamp(&f)
-            {
-                out.push((date.to_string(), format!("log/{yn}/{n}"), f.path(), len, mtime));
+        for f in files_in(wiki_dir, &dir).unwrap_or_default() {
+            if let Some(date) = f.name.strip_suffix(".md").filter(|d| DATE_RE.is_match(d)) {
+                out.push((date.to_string(), format!("log/{year}/{}", f.name), f.path, f.len, f.mtime));
             }
         }
     }

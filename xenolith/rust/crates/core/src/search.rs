@@ -10,12 +10,13 @@
 
 use crate::inbox::{self, Note};
 use crate::text::*;
-use crate::wiki::{self, Hit, Result, list_log_files, list_pages, tokenize};
+use crate::wiki::{self, Hit, Result, list_log_files, tokenize};
 use regex::Regex;
 use std::cmp::Ordering;
 use std::collections::HashMap;
-use std::path::Path;
-use std::sync::LazyLock;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, LazyLock, Mutex};
+use std::time::Instant;
 
 const K1: f64 = 1.2;
 const B: f64 = 0.75;
@@ -251,31 +252,120 @@ fn add_terms(text: &str, weight: f64, tf: &mut HashMap<String, f64>, len: &mut f
     }
 }
 
-fn units(wiki_dir: &Path, scope: &str) -> Result<Vec<Unit>> {
-    let mut out = vec![];
-    if scope == "all" || scope == "pages" {
-        for p in list_pages(wiki_dir)? {
-            let date = p.updated.get(..10).map(String::from).unwrap_or_else(|| local_date(&from_ms(p.time)));
-            for (section, heading, text) in page_sections(&p.body) {
-                out.push(Unit {
-                    kind: "page",
-                    rel: p.rel.clone(),
-                    target: p.slug.clone(),
-                    label: format!("{} [{}]", p.title, p.kind),
-                    summary: p.summary.clone(),
-                    section,
-                    heading,
-                    title: format!("{} {}", p.title, p.slug),
-                    tags: format!("{} {}", p.tags.join(" "), p.aliases.join(" ")),
-                    body: text,
-                    time: p.time,
-                    date: date.clone(),
-                    app: String::new(),
-                });
-            }
-        }
+// ---------------------------------------------------------------- the index
+//
+// What a search needs of a file is worked out once and kept until the file changes: its sections, and
+// the weighted terms of each. A search then lists the folders, does this for the files that are new or
+// changed since the last one, and scores. The service keeps it across calls; a stdio server, for its
+// connection. `npm run bench` times it.
+
+/// A section with its terms: (term id, weighted count), by id, and its body's length in words.
+struct Doc {
+    unit: Unit,
+    terms: Vec<(u32, f32)>,
+    len: f32,
+    /// The embedding key of its text, for the model it was last worked out for.
+    key: Mutex<Option<(String, String)>>,
+}
+
+type Docs = Arc<Vec<Doc>>;
+
+struct Indexed {
+    len: u64,
+    mtime: i128,
+    at: Instant,
+    bytes: usize,
+    docs: Docs,
+}
+
+#[derive(Default)]
+struct Index {
+    files: HashMap<PathBuf, Indexed>,
+    bytes: usize,
+}
+
+const INDEX_MAX_BYTES: usize = 96 << 20;
+
+static INDEX: LazyLock<Mutex<Index>> = LazyLock::new(Default::default);
+/// Every term seen, as a number: a section then keeps eight bytes a term.
+static TERMS: LazyLock<Mutex<HashMap<String, u32>>> = LazyLock::new(Default::default);
+
+fn index() -> std::sync::MutexGuard<'static, Index> {
+    INDEX.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// This process wrote `path` (readcache::forget).
+pub fn forget(path: &Path) {
+    let mut ix = index();
+    if let Some(old) = ix.files.remove(path) {
+        ix.bytes = ix.bytes.saturating_sub(old.bytes);
     }
-    let note_unit = |n: Note, filed: bool| Unit {
+}
+
+fn doc(unit: Unit) -> Doc {
+    let (mut tf, mut len, mut extra) = (HashMap::new(), 0.0, 0.0);
+    add_terms(&unit.body, 1.0, &mut tf, &mut len);
+    add_terms(&unit.title, tune("title", W_TITLE), &mut tf, &mut extra);
+    add_terms(&unit.tags, tune("tags", W_TAGS), &mut tf, &mut extra);
+    add_terms(&unit.summary, tune("summary", W_SUMMARY), &mut tf, &mut extra);
+    add_terms(&unit.heading, tune("heading", W_HEADING), &mut tf, &mut extra);
+    let mut ids = TERMS.lock().unwrap_or_else(|e| e.into_inner());
+    let mut terms: Vec<(u32, f32)> = tf
+        .into_iter()
+        .map(|(t, w)| {
+            let next = ids.len() as u32;
+            (*ids.entry(t).or_insert(next), w as f32)
+        })
+        .collect();
+    terms.sort_unstable_by_key(|t| t.0);
+    Doc { unit, terms, len: len.max(1.0) as f32, key: Mutex::new(None) }
+}
+
+/// A file's sections: from the index, or read and worked out now.
+fn docs_of(path: PathBuf, len: u64, mtime: i128, sections: impl FnOnce(&str) -> Vec<Unit>) -> Option<Docs> {
+    if let Some(f) = index().files.get(&path).filter(|f| f.len == len && f.mtime == mtime && f.at.elapsed() < crate::readcache::RECHECK) {
+        return Some(f.docs.clone());
+    }
+    let text = crate::readcache::read(&path, len, mtime)?;
+    let docs: Docs = Arc::new(sections(&text).into_iter().map(doc).collect());
+    let bytes = text.len() + docs.iter().map(|d| d.terms.len() * 8 + 256).sum::<usize>();
+    let mut ix = index();
+    if ix.bytes + bytes > INDEX_MAX_BYTES {
+        ix.files.clear();
+        ix.bytes = 0;
+    }
+    ix.bytes += bytes;
+    if let Some(old) = ix.files.insert(path, Indexed { len, mtime, at: Instant::now(), bytes, docs: docs.clone() }) {
+        ix.bytes = ix.bytes.saturating_sub(old.bytes);
+    }
+    Some(docs)
+}
+
+fn page_units(slug: &str, text: &str, mtime: i128) -> Vec<Unit> {
+    let p = wiki::page_from_text(slug, text, (mtime / 1_000_000) as i64);
+    let date = p.updated.get(..10).map(String::from).unwrap_or_else(|| local_date(&from_ms(p.time)));
+    page_sections(&p.body)
+        .into_iter()
+        .map(|(section, heading, body)| Unit {
+            kind: "page",
+            rel: p.rel.clone(),
+            target: p.slug.clone(),
+            label: format!("{} [{}]", p.title, p.kind),
+            summary: p.summary.clone(),
+            section,
+            heading,
+            title: format!("{} {}", p.title, p.slug),
+            tags: format!("{} {}", p.tags.join(" "), p.aliases.join(" ")),
+            body,
+            time: p.time,
+            date: date.clone(),
+            app: String::new(),
+        })
+        .collect()
+}
+
+fn note_unit(n: Note, filed: bool) -> Unit {
+    Unit {
         kind: "note",
         label: format!("{} note from {}, {} {}", if filed { "filed" } else { "pending" }, n.app, n.date, n.time),
         target: format!("note:{}", n.id),
@@ -288,39 +378,60 @@ fn units(wiki_dir: &Path, scope: &str) -> Result<Vec<Unit>> {
         body: format!("{}\n{}", n.title, n.body),
         time: n.ms,
         date: n.date.clone(),
-        app: n.app.clone(),
-    };
+        app: n.app,
+    }
+}
+
+fn log_units(date: &str, rel: &str, text: &str) -> Vec<Unit> {
+    let day_end = parse_ms(&format!("{date}T23:59:59")).unwrap_or(0);
+    log_sections(&to_lf(text))
+        .into_iter()
+        .map(|(section, heading, app, body)| Unit {
+            kind: "log",
+            rel: rel.to_string(),
+            target: date.to_string(),
+            label: format!("log {date}"),
+            title: date.to_string(),
+            tags: String::new(),
+            summary: String::new(),
+            time: parse_ms(&format!("{date}T{}:00", heading.get(..5).unwrap_or(""))).unwrap_or(day_end),
+            section,
+            heading,
+            body,
+            date: date.to_string(),
+            app,
+        })
+        .collect()
+}
+
+/// Everything a scope searches, by file.
+fn docs(wiki_dir: &Path, scope: &str) -> Result<Vec<Docs>> {
+    let mut out = vec![];
+    if scope == "all" || scope == "pages" {
+        for f in wiki::files_in(wiki_dir, &wiki_dir.join("pages"))? {
+            let Some(slug) = f.name.strip_suffix(".md") else { continue };
+            out.extend(docs_of(f.path, f.len, f.mtime, |text| page_units(slug, text, f.mtime)));
+        }
+    }
     if scope != "pages" {
-        out.extend(inbox::list_notes(wiki_dir).unwrap_or_default().into_iter().map(|n| note_unit(n, false)));
+        out.push(Arc::new(inbox::list_notes(wiki_dir).unwrap_or_default().into_iter().map(|n| doc(note_unit(n, false))).collect()));
     }
     if scope == "all" || scope == "notes" {
-        out.extend(inbox::filed_notes(wiki_dir).into_iter().map(|n| note_unit(n, true)));
+        for (id, rel, f) in inbox::filed_note_files(wiki_dir) {
+            out.extend(docs_of(f.path, f.len, f.mtime, |text| vec![note_unit(inbox::filed_note(&id, &rel, text, f.mtime), true)]));
+        }
     }
     if scope == "all" || scope == "log" {
         for (date, rel, file, len, mtime) in list_log_files(wiki_dir) {
-            let Some(text) = crate::readcache::read(&file, len, mtime).map(|t| to_lf(&t)) else { continue };
-            let day_end = parse_ms(&format!("{date}T23:59:59")).unwrap_or(0);
-            for (section, heading, app, body) in log_sections(&text) {
-                let hm = heading.get(..5).unwrap_or("");
-                out.push(Unit {
-                    kind: "log",
-                    rel: rel.clone(),
-                    target: date.clone(),
-                    label: format!("log {date}"),
-                    title: date.clone(),
-                    tags: String::new(),
-                    summary: String::new(),
-                    time: parse_ms(&format!("{date}T{hm}:00")).unwrap_or(day_end),
-                    section,
-                    heading,
-                    body,
-                    date: date.clone(),
-                    app,
-                });
-            }
+            out.extend(docs_of(file, len, mtime, |text| log_units(&date, &rel, text)));
         }
     }
     Ok(out)
+}
+
+/// Works the index out ahead of the first search (the service does, when it starts).
+pub fn warm(wiki_dir: &Path) {
+    let _ = docs(wiki_dir, "all");
 }
 
 /** The text a unit is embedded as (embed.rs): what it is (page and section, log day, note) and its words. */
@@ -338,16 +449,24 @@ fn embed_text(u: &Unit) -> String {
 
 /// Every unit's embedding text, for embed::sync.
 pub fn embedding_texts(wiki_dir: &Path) -> Result<Vec<String>> {
-    Ok(units(wiki_dir, "all")?.iter().map(embed_text).collect())
+    Ok(docs(wiki_dir, "all")?.iter().flat_map(|f| f.iter()).map(|d| embed_text(&d.unit)).collect())
 }
 
 /// Hybrid ranking (docs/search-plan.md, S2): a convex combination of BM25, divided by its best file's
 /// score, and the cosine of each file's best section, min-max normalized over the files (Bruch et al.,
 /// TOIS 2023), weighted by the settings. A file only the semantic side finds gets its best section.
-fn fuse(wiki_dir: &Path, s: &crate::embed::Settings, query: &str, qv: &[f32], all: &[Unit], lexical: Vec<Hit>, words: &[String]) -> Vec<Hit> {
+fn fuse(wiki_dir: &Path, s: &crate::embed::Settings, query: &str, qv: &[f32], all: &[&Doc], lexical: Vec<(f64, Vec<usize>)>) -> Vec<(f64, Vec<usize>)> {
     let mut best: HashMap<&str, (f32, usize)> = HashMap::new();
-    for (i, u) in all.iter().enumerate() {
-        let Some(v) = crate::embed::vector(wiki_dir, &s.model, &crate::embed::text_key(&s.model, &embed_text(u))) else { continue };
+    for (i, d) in all.iter().enumerate() {
+        let u = &d.unit;
+        let key = {
+            let mut k = d.key.lock().unwrap_or_else(|e| e.into_inner());
+            match &*k {
+                Some((model, key)) if *model == s.model => key.clone(),
+                _ => k.insert((s.model.clone(), crate::embed::text_key(&s.model, &embed_text(u)))).1.clone(),
+            }
+        };
+        let Some(v) = crate::embed::vector(wiki_dir, &s.model, &key) else { continue };
         let c = crate::embed::dot(qv, &v);
         let e = best.entry(u.rel.as_str()).or_insert((f32::MIN, i));
         if c > e.0 {
@@ -358,31 +477,32 @@ fn fuse(wiki_dir: &Path, s: &crate::embed::Settings, query: &str, qv: &[f32], al
         return lexical;
     }
     let (lo, hi) = best.values().fold((f32::MAX, f32::MIN), |(lo, hi), (c, _)| (lo.min(*c), hi.max(*c)));
-    let lex_max = lexical.iter().map(|h| h.score).fold(0.0, f64::max);
+    let lex_max = lexical.iter().map(|h| h.0).fold(0.0, f64::max);
     let w = if crate::embed::question_like(query) { s.weight } else { s.keyword_weight };
-    let mut fused: HashMap<String, (f64, Hit)> = lexical.into_iter().map(|h| (h.rel.clone(), ((1.0 - w) * if lex_max > 0.0 { h.score / lex_max } else { 0.0 }, h))).collect();
+    let mut fused: HashMap<&str, (f64, Vec<usize>)> =
+        lexical.into_iter().map(|(score, secs)| (all[secs[0]].unit.rel.as_str(), ((1.0 - w) * if lex_max > 0.0 { score / lex_max } else { 0.0 }, secs))).collect();
     for (rel, (c, i)) in best {
         let d = if hi > lo { ((c - lo) / (hi - lo)) as f64 } else { 1.0 };
-        if let Some((score, _)) = fused.get_mut(rel) {
-            *score += w * d;
-            continue;
-        }
-        let u = &all[i];
-        let mut lines = snippets(&u.heading, &u.body, words, 3);
-        if lines.is_empty() {
-            lines = u.body.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).take(2).map(|l| l.chars().take(200).collect()).collect();
-        }
-        let hit = Hit { kind: u.kind, rel: u.rel.clone(), target: u.target.clone(), label: u.label.clone(), section: u.section.clone(), heading: u.heading.clone(), score: 0.0, snippets: lines };
-        fused.insert(rel.to_string(), (w * d, hit));
+        fused.entry(rel).or_insert_with(|| (0.0, vec![i])).0 += w * d;
     }
-    let mut out: Vec<(f64, Hit)> = fused.into_values().collect();
-    out.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(Ordering::Equal).then_with(|| collate_cmp(&b.1.rel, &a.1.rel)));
-    out.into_iter()
-        .map(|(score, mut h)| {
-            h.score = (score * 1000.0).round() / 10.0;
-            h
-        })
-        .collect()
+    fused.into_values().map(|(score, secs)| ((score * 1000.0).round() / 10.0, secs)).collect()
+}
+
+/// What a result shows of a file: up to three lines with the query's words, from its matching sections
+/// (the best first), else its summary, else how the section begins.
+fn lines_of(all: &[&Doc], sections: &[usize], words: &[String]) -> Vec<String> {
+    let mut lines = vec![];
+    for &i in sections {
+        if lines.len() >= 3 {
+            break;
+        }
+        lines.extend(snippets(&all[i].unit.heading, &all[i].unit.body, words, 3 - lines.len()));
+    }
+    let Some(u) = sections.first().map(|&i| &all[i].unit).filter(|_| lines.is_empty()) else { return lines };
+    if !u.summary.is_empty() {
+        return vec![u.summary.clone()];
+    }
+    u.body.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).take(2).map(|l| l.chars().take(200).collect()).collect()
 }
 
 fn passes(u: &Unit, f: &Filters) -> bool {
@@ -425,9 +545,10 @@ pub fn search_many(wiki_dir: &Path, queries: &[String], scope: &str, limit: i64,
     if queries.len() == 1 {
         return search(wiki_dir, &queries[0], scope, limit, filters);
     }
+    let files = docs(wiki_dir, scope)?;
     let mut fused: HashMap<String, (f64, usize, Hit)> = HashMap::new();
     for q in queries {
-        for (i, h) in search(wiki_dir, q, scope, limit.max(20), filters)?.into_iter().enumerate() {
+        for (i, h) in search_in(wiki_dir, &files, q, limit.max(20), filters, semantic(wiki_dir, q)).into_iter().enumerate() {
             let add = 1.0 / (60.0 + i as f64 + 1.0);
             match fused.get_mut(&h.rel) {
                 Some((score, best, hit)) => {
@@ -455,41 +576,41 @@ pub fn search_many(wiki_dir: &Path, queries: &[String], scope: &str, limit: i64,
 }
 
 pub fn search(wiki_dir: &Path, query: &str, scope: &str, limit: i64, filters: &Filters) -> Result<Vec<Hit>> {
-    if tokenize(query).is_empty() {
-        return Ok(vec![]);
-    }
-    // Hybrid when embeddings are on and the query's vector arrives in time (embed.rs); else BM25 as it is.
-    // A query that names a date stays lexical: BM25 ranks that day's log first, and embeddings know no dates.
-    let semantic = if query_dates(query).is_empty() { crate::embed::query_vector(wiki_dir, query) } else { None };
-    search_with(wiki_dir, query, scope, limit, filters, semantic)
+    search_with(wiki_dir, query, scope, limit, filters, semantic(wiki_dir, query))
+}
+
+/// Hybrid when embeddings are on and the query's vector arrives in time (embed.rs); else BM25 as it is.
+/// A query that names a date stays lexical: BM25 ranks that day's log first, and embeddings know no dates.
+fn semantic(wiki_dir: &Path, query: &str) -> Option<(crate::embed::Settings, Vec<f32>)> {
+    if tokenize(query).is_empty() || !query_dates(query).is_empty() { None } else { crate::embed::query_vector(wiki_dir, query) }
 }
 
 /// search(), given the query's embedding (or none, for BM25 alone).
 fn search_with(wiki_dir: &Path, query: &str, scope: &str, limit: i64, filters: &Filters, semantic: Option<(crate::embed::Settings, Vec<f32>)>) -> Result<Vec<Hit>> {
-    let words = tokenize(query);
-    if words.is_empty() {
+    if tokenize(query).is_empty() {
         return Ok(vec![]);
     }
-    let all: Vec<Unit> = units(wiki_dir, scope)?.into_iter().filter(|u| passes(u, filters)).collect();
-    // Term frequencies per section, fields weighted.
-    let mut docs: Vec<(HashMap<String, f64>, f64)> = Vec::with_capacity(all.len());
-    for u in &all {
-        let (mut tf, mut len) = (HashMap::new(), 0.0);
-        add_terms(&u.body, 1.0, &mut tf, &mut len);
-        let mut extra = 0.0;
-        add_terms(&u.title, tune("title", W_TITLE), &mut tf, &mut extra);
-        add_terms(&u.tags, tune("tags", W_TAGS), &mut tf, &mut extra);
-        add_terms(&u.summary, tune("summary", W_SUMMARY), &mut tf, &mut extra);
-        add_terms(&u.heading, tune("heading", W_HEADING), &mut tf, &mut extra);
-        docs.push((tf, len.max(1.0)));
+    Ok(search_in(wiki_dir, &docs(wiki_dir, scope)?, query, limit, filters, semantic))
+}
+
+fn search_in(wiki_dir: &Path, files: &[Docs], query: &str, limit: i64, filters: &Filters, semantic: Option<(crate::embed::Settings, Vec<f32>)>) -> Vec<Hit> {
+    let words = tokenize(query);
+    if words.is_empty() {
+        return vec![];
     }
+    let all: Vec<&Doc> = files.iter().flat_map(|f| f.iter()).filter(|d| passes(&d.unit, filters)).collect();
+    let docs = &all;
     let n = docs.len().max(1) as f64;
-    let avg = docs.iter().map(|d| d.1).sum::<f64>() / n;
+    let avg = docs.iter().map(|d| d.len as f64).sum::<f64>() / n;
+    // How often a section has a term: 0 when it never does.
+    let count = |d: &Doc, id: Option<u32>| id.and_then(|id| d.terms.binary_search_by_key(&id, |t| t.0).ok().map(|i| d.terms[i].1 as f64)).unwrap_or(0.0);
+    let ids = TERMS.lock().unwrap_or_else(|e| e.into_inner());
+    let id = |t: &str| ids.get(t).copied();
     // Query terms: each word as a whole; a compound word nobody uses counts as its parts.
     let mut terms: Vec<String> = vec![];
     for w in &words {
         let whole = norm_term(w);
-        if docs.iter().any(|d| d.0.contains_key(&whole)) || !w.contains(['.', '_', '/', '-']) {
+        if docs.iter().any(|d| count(d, id(&whole)) > 0.0) || !w.contains(['.', '_', '/', '-']) {
             terms.push(whole);
         } else {
             terms.extend(PART.find_iter(w).map(|p| norm_term(p.as_str())));
@@ -497,13 +618,16 @@ fn search_with(wiki_dir: &Path, query: &str, scope: &str, limit: i64, filters: &
     }
     terms.sort();
     terms.dedup();
-    let idf: HashMap<&str, f64> = terms
+    // Each query term: its number, and how rare it is.
+    let weights: Vec<(Option<u32>, f64)> = terms
         .iter()
         .map(|t| {
-            let df = docs.iter().filter(|d| d.0.contains_key(t)).count() as f64;
-            (t.as_str(), (1.0 + (n - df + 0.5) / (df + 0.5)).ln())
+            let id = id(t);
+            let df = docs.iter().filter(|d| count(d, id) > 0.0).count() as f64;
+            (id, (1.0 + (n - df + 0.5) / (df + 0.5)).ln())
         })
         .collect();
+    drop(ids);
     let dates = query_dates(query);
     static WS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s+").unwrap());
     let phrase = WS.replace_all(&to_lf(query).to_lowercase(), " ").trim().to_string();
@@ -511,14 +635,15 @@ fn search_with(wiki_dir: &Path, query: &str, scope: &str, limit: i64, filters: &
     // Best sections per file.
     let (k1, b, coord, date_bonus) = (tune("k1", K1), tune("b", B), tune("coord", COORD), tune("date", DATE_BONUS));
     let (page_boost, filed_note, other_sections) = (tune("page", PAGE_BOOST), tune("filed", FILED_NOTE), tune("other", OTHER_SECTIONS));
-    let mut by_file: HashMap<String, Vec<(f64, usize)>> = HashMap::new();
-    for (i, (tf, len)) in docs.iter().enumerate() {
-        let u = &all[i];
+    let mut by_file: HashMap<&str, Vec<(f64, usize)>> = HashMap::new();
+    for (i, d) in docs.iter().enumerate() {
+        let (u, len) = (&d.unit, d.len as f64);
         let mut score = 0.0;
         let mut matched = 0;
-        for t in &terms {
-            if let Some(f) = tf.get(t) {
-                score += idf[t.as_str()] * f * (k1 + 1.0) / (f + k1 * (1.0 - b + b * len / avg));
+        for (id, idf) in &weights {
+            let f = count(d, *id);
+            if f > 0.0 {
+                score += idf * f * (k1 + 1.0) / (f + k1 * (1.0 - b + b * len / avg));
                 matched += 1;
             }
         }
@@ -532,52 +657,57 @@ fn search_with(wiki_dir: &Path, query: &str, scope: &str, limit: i64, filters: &
         }
         // A section that has more of the question's words beats one with a single rare word.
         score *= (matched as f64 / (terms.len() + dates.len()).max(1) as f64).powf(coord);
-        if words.len() > 1 && phrase.chars().count() > 3 && format!("{} {}", u.heading, u.body).to_lowercase().contains(&phrase) {
+        // (Only a section with every word can have the phrase, and few have.)
+        if words.len() > 1 && matched >= terms.len() && phrase.chars().count() > 3 && format!("{} {}", u.heading, u.body).to_lowercase().contains(&phrase) {
             score *= 1.25;
         }
-        by_file.entry(u.rel.clone()).or_default().push((score, i));
+        by_file.entry(&u.rel).or_default().push((score, i));
     }
-    let mut results: Vec<Hit> = vec![];
-    for (_, mut secs) in by_file {
+    // Each file with its matching sections, the best first.
+    let mut found: Vec<(f64, Vec<usize>)> = vec![];
+    for (rel, mut secs) in by_file {
         secs.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(Ordering::Equal));
         let (best, i) = secs[0];
-        let u = &all[i];
+        let u = &all[i].unit;
         let mut score = best + other_sections * secs[1..].iter().map(|s| s.0).sum::<f64>().min(best * 2.0);
         if u.kind == "page" {
             score *= page_boost;
-        } else if u.rel.starts_with(".curator/") {
+        } else if rel.starts_with(".curator/") {
             score *= filed_note;
         }
         let age_days = ((now - u.time) as f64 / 86_400_000.0).max(0.0);
         score *= 1.0 + 0.3 * (-age_days / 14.0).exp();
-        let mut lines = snippets(&u.heading, &u.body, &words, 3);
-        for &(_, j) in secs.iter().skip(1) {
-            if lines.len() >= 3 {
-                break;
-            }
-            lines.extend(snippets(&all[j].heading, &all[j].body, &words, 3 - lines.len()));
-        }
-        if lines.is_empty() && !u.summary.is_empty() {
-            lines.push(u.summary.clone());
-        }
-        results.push(Hit {
-            kind: u.kind,
-            rel: u.rel.clone(),
-            target: u.target.clone(),
-            label: u.label.clone(),
-            section: u.section.clone(),
-            heading: u.heading.clone(),
-            score: (score * 10.0).round() / 10.0,
-            snippets: lines,
-        });
-    }
-    results.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(Ordering::Equal).then_with(|| collate_cmp(&b.rel, &a.rel)));
-    if let Some((s, qv)) = semantic {
-        results = fuse(wiki_dir, &s, query, &qv, &all, results, &words);
+        found.push(((score * 10.0).round() / 10.0, secs.into_iter().map(|s| s.1).collect()));
     }
     let limit = if limit <= 0 { 8 } else { limit.min(50) }.max(1) as usize;
-    results.truncate(limit);
-    Ok(results)
+    if let Some((s, qv)) = semantic {
+        found = fuse(wiki_dir, &s, query, &qv, &all, found);
+    }
+    // The best few, by score and then by name. Comparing names is slow, and a common word matches
+    // thousands of files, so only those that could still be shown are compared.
+    let by_score = |a: &(f64, Vec<usize>), b: &(f64, Vec<usize>)| b.0.partial_cmp(&a.0).unwrap_or(Ordering::Equal);
+    if found.len() > limit {
+        let cut = found.select_nth_unstable_by(limit - 1, by_score).1.0;
+        found.retain(|f| f.0 >= cut);
+    }
+    found.sort_by(|a, b| by_score(a, b).then_with(|| collate_cmp(&all[b.1[0]].unit.rel, &all[a.1[0]].unit.rel)));
+    found.truncate(limit);
+    found
+        .into_iter()
+        .map(|(score, secs)| {
+            let u = &all[secs[0]].unit;
+            Hit {
+                kind: u.kind,
+                rel: u.rel.clone(),
+                target: u.target.clone(),
+                label: u.label.clone(),
+                section: u.section.clone(),
+                heading: u.heading.clone(),
+                score,
+                snippets: lines_of(&all, &secs, &words),
+            }
+        })
+        .collect()
 }
 
 /// One section of a page or log day: (heading, text), by anchor.
@@ -666,9 +796,9 @@ tags: []
             base_url: "https://x.example".into(),
         };
         // Toy vectors: the Lisbon page points one way, Harbor the other.
-        for u in units(&w, "all").unwrap() {
+        for u in docs(&w, "all").unwrap().iter().flat_map(|f| f.iter()).map(|d| &d.unit) {
             let v = if u.rel.contains("lisbon") { [1.0, 0.0] } else { [0.0, 1.0] };
-            crate::embed::put(&w, &s.model, &crate::embed::text_key(&s.model, &embed_text(&u)), &v).unwrap();
+            crate::embed::put(&w, &s.model, &crate::embed::text_key(&s.model, &embed_text(u)), &v).unwrap();
         }
         let f = Filters::default();
         let q = "where am I staying in Portugal";
