@@ -83,6 +83,9 @@ A release is a tag `xenolith-v<version>` and four archives, built by
    unticked: XenoNet's updates read this repository's latest release. Never replace a published
    release's files; ship a new version instead.
 
+Installing and updating ask nothing and build nothing, so an agent can do them: `install.sh`,
+`install.ps1` and `xenolith update` take the newest published release (`test/update.mjs`).
+
 ## Rules and what enforces them
 
 | Rule | Enforced by |
@@ -122,6 +125,9 @@ A release is a tag `xenolith-v<version>` and four archives, built by
 | The endpoint's thread never waits on a file: what reads or writes one is the worker thread's, through a channel | `xenolith_net::engine`; judgment |
 | On a folder 1.x left, 2.0 founds, marks, moves and binds nothing until `xenolith upgrade --run`, records each change in `<state>/upgrade.json` before making it, and `--undo` takes back exactly those; it never deletes a 1.x file (`xenolith doctor` names them). A program that may make the folder first opens it with `upgrade::open_folder`, never `wiki::ensure_wiki` | `upgrade::tests`, the upgrade tests in `test/spaces.mjs` |
 | Files in the shared context folder are untrusted input (held changes, journals, settings, space markers) | `held::parse_file`, `curator::journal_problem`, `settings::approvals_and_problem`, `chains::reconcile`, and their tests |
+| An install or update takes only a published release, over HTTPS, whose archive matches its SHA256SUMS, asks nothing, keeps the person's settings, and never goes back a version | `update_cli::tests`, `test/update.mjs` |
+| The apps' hooks are the same commands at the same path in every version (`xenolith hook`, `xenolith hook stop`), always exit 0, and say nothing to an event they don't know; Codex asks the person to trust a changed hook again | `files::tests::the_hooks_are_the_ones_the_person_has_trusted`, `test/installer.mjs`, `test/e2e.mjs` |
+| An app that says no, or hangs, never keeps the installer from connecting the others or testing itself | `install::tests::an_app_that_hangs_is_not_an_app_that_says_no`, `test/installer.mjs` |
 | The curator's and Ask's agents use the person's own sign-in without reading it: Codex's is a link to it, never a copy, and a run gets none of the person's settings, hooks, tools or API keys | `codex::use_persons_sign_in`, `claude::tests::a_run_has_no_tools_but_the_wiki_ones`, `test/agents.mjs` |
 | A model the person chose never moves to the other maker's program by itself; only a default does | `agents::default_harness`, `test/agents.mjs` |
 | Each thing that needs attention comes from `attention::Item` with its way out, so the window, the tray and `xenolith status` show the same | `attention::tests`, `test/agents.mjs` |

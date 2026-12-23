@@ -46,6 +46,17 @@ function findCargo() {
   return process.env.LOCALAPPDATA && fs.existsSync(local) ? local : null;
 }
 
+/** The environment `cargo` builds in: the toolchain rust/rust-toolchain.toml pins first on PATH. rustup's
+ * own cargo reads that file, but a PATH can name one toolchain's cargo directly, which doesn't. */
+function cargoEnv(base = process.env) {
+  const channel = fs.readFileSync(path.join(REPO, 'rust', 'rust-toolchain.toml'), 'utf8').match(/^\s*channel\s*=\s*"([^"]+)"/m)?.[1];
+  const which = spawnSync('rustup', ['which', 'cargo', '--toolchain', channel], { encoding: 'utf8' });
+  if (which.status !== 0) return { cargo: findCargo(), env: base }; // no rustup, or it installs the pin itself
+  const cargo = which.stdout.trim();
+  const key = Object.keys(base).find((k) => k.toUpperCase() === 'PATH') || 'PATH';
+  return { cargo, env: { ...base, [key]: `${path.dirname(cargo)}${path.delimiter}${base[key] ?? ''}`, RUSTC: path.join(path.dirname(cargo), `rustc${EXE}`) } };
+}
+
 /** The window (with the version check in scripts/build.mjs) and the tray icons, into dist/. */
 function buildWeb() {
   const build = spawnSync(process.execPath, [path.join(REPO, 'scripts', 'build.mjs')], { cwd: REPO, encoding: 'utf8' });
@@ -70,10 +81,10 @@ function assemble(from, out, exe) {
 export function packagePayload({ out = path.join(REPO, 'dist', 'package'), bin = null, cargo = true, log = console.log } = {}) {
   buildWeb();
   let built = false;
-  const c = !bin && cargo ? findCargo() : null;
+  const { cargo: c, env } = !bin && cargo ? cargoEnv() : { cargo: null };
   if (c) {
     log(`cargo build --release --workspace (${c})`);
-    const r = spawnSync(c, ['build', '--release', '--workspace', '--locked'], { cwd: path.join(REPO, 'rust'), stdio: 'inherit' });
+    const r = spawnSync(c, ['build', '--release', '--workspace', '--locked'], { cwd: path.join(REPO, 'rust'), stdio: 'inherit', env });
     if (r.status !== 0) throw new Error('cargo build --release failed');
     built = true;
   }
@@ -128,11 +139,11 @@ function buildRelease(target, log) {
   if (platform !== process.platform || (platform !== 'darwin' && arch !== process.arch)) {
     throw new Error(`${target} builds on ${platform === 'darwin' ? 'a Mac' : `${platform} ${arch}`} (this is ${process.platform} ${process.arch})`);
   }
-  const cargo = findCargo();
+  const { cargo, env: base } = cargoEnv();
   if (!cargo) throw new Error('cargo not found: install rustup (the toolchain is the one rust/rust-toolchain.toml pins)');
   // CARGO_ENCODED_RUSTFLAGS keeps a path with spaces in one flag; RUSTFLAGS would split it.
   const flags = [...(process.env.CARGO_ENCODED_RUSTFLAGS ? process.env.CARGO_ENCODED_RUSTFLAGS.split('\x1f') : (process.env.RUSTFLAGS || '').split(/\s+/)), ...remapFlags()].filter(Boolean);
-  const env = { ...process.env, CARGO_ENCODED_RUSTFLAGS: flags.join('\x1f') };
+  const env = { ...base, CARGO_ENCODED_RUSTFLAGS: flags.join('\x1f') };
   delete env.RUSTFLAGS;
   log(`cargo build --profile dist --workspace --target ${triple}`);
   const r = spawnSync(cargo, ['build', '--profile', 'dist', '--workspace', '--locked', '--target', triple], { cwd: path.join(REPO, 'rust'), stdio: 'inherit', env });
