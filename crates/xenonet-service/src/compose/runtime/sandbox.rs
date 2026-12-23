@@ -620,7 +620,7 @@ mod tests {
         for f in ["run_1.log", "a.settings.json", "a.mcp.json"] {
             std::fs::write(d.join(f), "x").unwrap();
         }
-        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::thread::sleep(Duration::from_millis(20));
         sweep_runs(&d, 5.0);
         let left: Vec<_> = std::fs::read_dir(&d).unwrap().flatten().map(|e| e.file_name()).collect();
         assert_eq!(left, ["run_1.log"]);
