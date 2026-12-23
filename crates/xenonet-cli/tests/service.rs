@@ -55,6 +55,17 @@ impl Fixture {
         self.dir.join("agents").join(if cfg!(target_os = "macos") { "dev.xenonet.service.plist" } else { "xenonet.service" })
     }
 
+    /// An installed Service whose binary ends as it starts.
+    fn service_that_ends(&self) {
+        let dir = self.dir.join("runtime/components/service");
+        let bin = dir.join("9.9.9-0123456789abcdef/bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(dir.join("current.json"), format!(r#"{{"version":"9.9.9","sha256":"{}"}}"#, "0123456789abcdef".repeat(4))).unwrap();
+        std::fs::write(bin.join("xenonet"), "#!/bin/sh\necho 'port 1 is taken' >&2\nexit 3\n").unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(bin.join("xenonet"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
     fn calls(&self) -> Vec<String> {
         std::fs::read_to_string(self.dir.join("supervisor").join("calls.log")).unwrap_or_default().lines().map(str::to_string).collect()
     }
@@ -127,6 +138,32 @@ fn install_and_uninstall_register_with_the_supervisor_or_are_refused_from_under_
     let v: Value = serde_json::from_str(&out).unwrap();
     assert_eq!(v["status"], "removed");
     assert!(!f.file().exists());
+}
+
+// A Service that ends as it starts: what start says has the log's path and
+// what the Service said last, and not only that it ended.
+#[test]
+fn a_start_that_fails_says_what_the_service_said() {
+    let f = Fixture::new("start-fails");
+    f.service_that_ends();
+    let (code, out, err) = f.run(&["service", "start"]);
+    assert_eq!(code, 1, "{out}{err}");
+    assert!(err.contains("exited (3)") && err.contains("runtime/service-1.log, ends:") && err.contains("port 1 is taken"), "{err}");
+}
+
+// A unit from an earlier login, and no systemd user session in this one:
+// systemctl can't start it, so the service starts as it would without a
+// unit (this one ends, and says why).
+#[cfg(target_os = "linux")]
+#[test]
+fn a_registered_service_starts_where_systemd_cant_be_reached() {
+    let f = Fixture::new("no-session");
+    std::fs::write(self_bin(&f.dir), "#!/bin/sh\necho 'Failed to connect to bus: No medium found' >&2\nexit 1\n").unwrap();
+    std::fs::create_dir_all(f.file().parent().unwrap()).unwrap();
+    std::fs::write(f.file(), "[Service]\nExecStart=/x/xenonet service run\nEnvironment=\"XENONET_PORT=1\"\n").unwrap();
+    f.service_that_ends();
+    let (_, _, err) = f.run(&["service", "start"]);
+    assert!(err.contains("exited (3)") && !err.contains("systemctl"), "{err}");
 }
 
 // On a Mac, install puts the tray app the components have in Applications,

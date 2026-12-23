@@ -176,6 +176,12 @@ fn domains(args: &[String], flags: &Flags) -> Done {
     Ok(0)
 }
 
+/// Whether a sign-in is by a code entered at OpenAI's page: Codex's, unless
+/// `--api-key` gives a key instead.
+fn by_device(app: &str, flags: &Flags) -> bool {
+    app == "codex" && !flags.on("apiKey")
+}
+
 pub fn run(args: &[String], flags: &Flags) -> Done {
     if args.first().map(String::as_str) == Some("domains") {
         return domains(&args[1..], flags);
@@ -192,7 +198,7 @@ pub fn run(args: &[String], flags: &Flags) -> Done {
     let v = match args.first().map_or("status", String::as_str) {
         "status" => call("GET", None)?,
         // Codex's default: a ChatGPT sign-in of the cell's own, by a code entered at OpenAI's page.
-        "sign-in" if app == "codex" && !flags.on("api-key") => {
+        "sign-in" if by_device(app, flags) => {
             let prompt = call("POST", Some(&json!({ "app": app, "action": "device-start" })))?;
             if flags.on("json") {
                 json(&prompt);
@@ -225,6 +231,15 @@ pub fn run(args: &[String], flags: &Flags) -> Done {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::args::parse;
+
+    #[test]
+    fn codex_signs_in_by_a_code_unless_an_api_key_is_asked_for() {
+        let flags = |a: &str| parse(&a.split(' ').map(str::to_owned).collect::<Vec<_>>()).flags;
+        assert!(by_device("codex", &flags("runs sign-in --app codex")));
+        assert!(!by_device("codex", &flags("runs sign-in --app codex --api-key")), "the key is read instead");
+        assert!(!by_device("claude", &flags("runs sign-in")));
+    }
 
     #[test]
     fn the_prompt_tells_the_person_where_to_go_and_that_their_own_codex_is_left_alone() {

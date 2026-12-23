@@ -7,6 +7,7 @@
 //! asks the person (an invite, a widening, setting up their identity with
 //! the first network) is made in XenoNet's window, never here.
 
+use super::takes::unknown_word;
 use crate::args::Flags;
 use crate::js::{list, num, on, str, t};
 use crate::out::{ago, c, json, now, pad, print, Done, Fail};
@@ -523,6 +524,6 @@ pub fn run(args: &[String], flags: &Flags) -> Done {
             }
             out(&call(&s, "POST", "/api/net/approve", Some(&within(json!({ "id": t(&p, "id") }))))?, &show_status)
         }
-        w => Err(Fail::new(format!("xenonet net doesn't know {w}: create, join, invite, status, hosts, remove, replace, leave, set, share, relay or approve"), 2)),
+        w => Err(unknown_word("net", w)),
     }
 }

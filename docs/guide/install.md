@@ -1,6 +1,6 @@
 # Install
 
-[Download XenoNet](https://github.com/willctl/xenonet/releases/latest) for Windows or macOS. Choose the bundle for an offline install. Desktop-only downloads fetch missing components on first launch. Neither needs a separate Node.js installation.
+On Windows and macOS, [download XenoNet](https://github.com/willctl/xenonet/releases/latest). Choose the bundle for an offline install. Desktop-only downloads fetch missing components on first launch. On Linux, one command installs it ([Linux](#linux)). None of them needs a separate Node.js installation.
 
 ## First run
 
@@ -18,6 +18,28 @@ The bundle installs Desktop, Service and Tools on first launch. They update sepa
 XenoNet's core is being rewritten ([direction.md](../design/direction.md)), and a build doesn't read the store, networks or tokens an earlier build made. After such an update, set the machine up again: connect your agents, and pair actors and machines anew.
 
 Unsigned Mac builds show that a new release is available and link to its download. Replace XenoNet in Applications to update it. Your settings stay in place.
+
+## Linux
+
+On Linux x64, run:
+
+```sh
+curl -fsSL https://github.com/willctl/xenonet/releases/latest/download/install.sh | sh
+```
+
+The releases after 0.8.7 have this script. With 0.8.7 the address answers 404 and nothing is installed: follow [Install without Desktop](components.md#install-without-desktop) instead.
+
+It downloads the Tools and the Service of the latest release, checks both against the release's `SHA256SUMS.txt`, installs them for your account and starts the service. It needs no administrator. With wget, use `wget -qO- <the same address> | sh`. To see what it does first, download [the script](../../scripts/install.sh) and read it.
+
+It ends with what to do next. If `~/.local/bin` isn't on your PATH, it prints the line to add to your shell's profile. Then:
+
+1. Run `xenonet service install`, so the service starts when you log in. On a machine you reach only over SSH, also run `loginctl enable-linger $USER` once, which starts it at boot. See [Keeping the service running](always-on.md#linux).
+2. Run `xenonet connect` to connect your agents. It shows each change before it makes it.
+3. Run `xenonet doctor`. Each problem it finds comes with a fix.
+
+There's no Desktop for Linux. Open http://127.0.0.1:47840 in a browser on the same machine for [the console](components.md#the-console-in-a-browser). `xenonet update` updates the Tools and the Service later.
+
+To take it out, run `xenonet disconnect`, `xenonet service uninstall`, `xenonet service stop` and `xenonet uninstall`, then delete `~/.local/state/xenonet`, which also holds XenoNet's data.
 
 ## Windows
 

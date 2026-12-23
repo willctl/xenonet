@@ -42,6 +42,7 @@ pub mod spend;
 pub mod start;
 pub mod status;
 pub mod svc;
+pub mod takes;
 pub mod theme;
 pub mod uninstall;
 pub mod update;

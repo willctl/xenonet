@@ -69,6 +69,7 @@ fn run(name: &str, args: &[String], flags: &Flags) -> Done {
         print(format!("{}{}\n\n{}", c::bold(format!("xenonet {name}")), cmd.args().map_or(String::new(), |a| format!(" {a}")), commands::help(name)));
         return Ok(0);
     }
+    commands::takes::check(name, flags)?;
     commands::run(name, args, flags)
 }
 
