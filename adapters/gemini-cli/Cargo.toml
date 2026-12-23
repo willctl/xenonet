@@ -17,5 +17,8 @@ xenonet-os.workspace = true
 xenonet-text.workspace = true
 xenonet-sources.workspace = true
 
+[dev-dependencies]
+xenonet-schema.workspace = true
+
 [lints]
 workspace = true
