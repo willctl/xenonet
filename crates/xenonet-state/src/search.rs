@@ -483,12 +483,18 @@ impl Search {
         self.db.as_ref().ok_or_else(|| Error::Sql(NOT_OPEN.into()))
     }
 
-    /// Opens the file, making its folder first.
+    /// Opens the file, making its folder first. It holds what was said in
+    /// every session, so only its owner can read it.
     pub fn connect(&mut self) -> Result<(), Error> {
         let Some(file) = &self.db_file else { return Err(Error::Type(TypeError("The \"path\" argument must be of type string. Received undefined".into()))) };
         if let Some(dir) = Path::new(file).parent().filter(|d| !d.as_os_str().is_empty()) {
-            std::fs::create_dir_all(dir).map_err(|e| Error::Sql(e.to_string()))?;
+            let mut made = std::fs::DirBuilder::new();
+            #[cfg(unix)]
+            std::os::unix::fs::DirBuilderExt::mode(&mut made, 0o700);
+            made.recursive(true).create(dir).map_err(|e| Error::Sql(e.to_string()))?;
         }
+        #[cfg(unix)]
+        private(file);
         let db = Connection::open(file)?;
         db.busy_timeout(Duration::ZERO)?;
         use rusqlite::config::DbConfig;
@@ -890,6 +896,17 @@ impl Search {
     }
 }
 
+// The index made its owner's alone before SQLite opens it, since the files
+// SQLite keeps beside it take its mode; and one from before, with those files.
+#[cfg(unix)]
+fn private(file: &str) {
+    use std::os::unix::fs::OpenOptionsExt;
+    let _ = std::fs::OpenOptions::new().create(true).append(true).mode(0o600).open(file);
+    for end in ["", "-wal", "-shm", "-journal"] {
+        let _ = xenonet_os::private_file::chmod_600(Path::new(&format!("{file}{end}")));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -900,6 +917,30 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn only_its_owner_can_read_the_index() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tmp("private");
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        let file = d.join("cache/search.sqlite");
+        let mut s = Search::new(file.to_str(), &[]);
+        s.connect().unwrap();
+        s.prepare().unwrap();
+        assert_eq!((mode(&file), mode(&d.join("cache"))), (0o600, 0o700));
+        drop(s);
+        // One from before, in a folder of your own: the file alone changes.
+        let wal = d.join("search.sqlite-wal");
+        for f in [&d.join("search.sqlite"), &wal] {
+            std::fs::write(f, "").unwrap();
+            std::fs::set_permissions(f, std::fs::Permissions::from_mode(0o644)).unwrap();
+        }
+        std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o755)).unwrap();
+        private(&d.join("search.sqlite").to_string_lossy());
+        assert_eq!((mode(&d.join("search.sqlite")), mode(&wal), mode(&d)), (0o600, 0o600, 0o755));
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]
