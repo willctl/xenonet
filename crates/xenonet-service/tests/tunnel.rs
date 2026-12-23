@@ -244,7 +244,8 @@ fn the_commands_and_words_xenonet_relies_on_are_the_vendors() {
     for f in flags(&funnel_args(PORT)).iter().map(String::as_str).chain(["https"]) {
         assert_eq!(ts["funnelFlags"][f], json!(true), "tailscale funnel --{f}");
     }
-    for state in ts["states"].as_array().unwrap().iter().filter_map(Value::as_str).filter(|s| *s != "Running") {
+    // "starting" is what a state XenoNet doesn't know would be called too.
+    for state in ts["states"].as_array().unwrap().iter().filter_map(Value::as_str).filter(|s| !["Running", "Starting"].contains(s)) {
         let why = tailscale_self(&status(state, "1.106.8", true))["why"].as_str().unwrap().to_string();
         assert_ne!(why, format!("Tailscale is {}", state.to_lowercase()), "{state} has words of its own");
     }
