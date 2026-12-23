@@ -26,11 +26,11 @@ pub struct Pin {
 }
 
 pub const PIN: Pin = Pin {
-    version: "0.171.0",
-    aarch64_sha256: "bcf50b836385e51bd2976ab2bbe92b1b08a1cbe37712eb8dbe378aa78d24871c",
-    x86_64_sha256: "01baa2e47809f8597be5b2f8abd4e4dfe3fb5bcb6e504c2fbaaad97056c15e8d",
-    host_aarch64_sha256: "7669c881b78669b5f13ddb99996b5cef3fb10dab5b69f43be31d19e82e9cd62b",
-    host_x86_64_sha256: "d78619030c1b8d0a4d9c9c67667c1bfa23ad9d9edc63d87ffeaa86796f3d868c",
+    version: "0.180.0",
+    aarch64_sha256: "4ed8e88d543f90fb5d695303f739f3ec50a515cf1d8cf04f6c24e3d5c9b7409c",
+    x86_64_sha256: "5e71d014a798f154f0bf569f7b3b580b6506ddc3981fadbe8c7947c9bb8ea008",
+    host_aarch64_sha256: "e8bf862489d767f387807ddfd3b1c2c5fd51ecfba38d9fc432a35c83b92590e8",
+    host_x86_64_sha256: "2de8c46ca180946201e04e0ccbdadc595c859b95a4530310ae07b9e6a9636c98",
 };
 
 /// The cell's CPU, as Codex's release names it.
@@ -957,7 +957,11 @@ mod tests {
         assert_ne!(PIN.aarch64_sha256, PIN.x86_64_sha256);
         assert_eq!(PIN.sha256("aarch64"), PIN.aarch64_sha256);
         assert_eq!(PIN.sha256("x86_64"), PIN.x86_64_sha256);
-        assert_eq!(PIN.url("x86_64"), "https://github.com/openai/codex/releases/download/rust-v0.171.0/codex-x86_64-unknown-linux-musl.tar.gz");
+        assert_eq!(PIN.url("x86_64"), format!("https://github.com/openai/codex/releases/download/rust-v{}/codex-x86_64-unknown-linux-musl.tar.gz", PIN.version));
+        // Its record, which npm run integrations -- outdated reads.
+        let record: serde_json::Value = serde_json::from_str(include_str!("../../../../integrations/adytum/integration.json")).expect("the record");
+        let codex = record["upstream"].as_array().and_then(|u| u.iter().find(|u| u["name"] == "openai/codex")).expect("Codex's release");
+        assert_eq!(codex["verified"], PIN.version, "integrations/adytum says the version a cell installs");
     }
 
     #[test]

@@ -30,7 +30,7 @@
       "name": "openai/codex",
       "registry": "github",
       "channel": "rust-v",
-      "verified": "0.171.0",
+      "verified": "0.180.0",
       "checked": "2026-12-23"
     }
   ],
@@ -59,7 +59,7 @@
       ],
       "snapshot": null,
       "source": "the release's four musl archives, downloaded and hashed, and their programs compared with npm's",
-      "verified": "0.171.0"
+      "verified": "0.180.0"
     }
   ],
   "minimum": null,

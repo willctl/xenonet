@@ -834,7 +834,7 @@ mod tests {
             "download, check, unpack, install, wrapper, smoke in that order"
         );
         let dl = &all[download];
-        assert!(dl.root && dl.argv.join(" ").contains("github.com/openai/codex/releases/download/rust-v0.171.0/codex-aarch64-unknown-linux-musl.tar.gz"), "{dl:?}");
+        assert!(dl.root && dl.argv.join(" ").contains(&super::super::codex::PIN.url("aarch64")), "{dl:?}");
         let sum = &all[check];
         assert!(
             sum.root && String::from_utf8_lossy(&sum.stdin).starts_with(&format!("{}  ", super::super::codex::PIN.aarch64_sha256)),
