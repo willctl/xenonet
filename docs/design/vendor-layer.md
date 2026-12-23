@@ -8,8 +8,8 @@ fails a core crate that names a platform ([rust-core.md](rust-core.md)).
 
 ## The app registry
 
-`src/shared/apps.js` is plain data with no imports, so the page and
-`src/shared/ids.js` can use it. Rust gets a copy:
+`src/shared/apps.js` is plain data with no imports, so the page
+can use it. Rust gets a copy:
 `node scripts/apps.mjs` writes `crates/xenonet-adapter/src/apps.json`,
 which `xenonet-adapter` embeds and parses into typed entries, and a test
 fails when the copy is stale. Each entry is an `app/v1`

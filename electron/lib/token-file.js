@@ -2,56 +2,21 @@
 // 3, "How an actor gets its token"): a file only you can read (0600), named
 // in XENONET_ACTOR_TOKEN_FILE, or the token itself in XENONET_ACTOR_TOKEN.
 // Never an argument: any program you run can read the arguments of every
-// other one with ps, and agents run as you. A file others can read is
-// refused, as ssh refuses loose keys, and one isn't written inside a git
+// other one with ps, and agents run as you. One isn't written inside a git
 // working tree or the projects folder, where agents read freely and tokens
-// get committed, unless you say so.
+// get committed, unless you say so. Reading one is the command's
+// (crates/xenonet-api/src/token_file.rs), which refuses a file others can
+// read.
 //
 // Who can read a file is its mode bits on macOS and Linux, and its ACL on
-// Windows, where XenoNet asks icacls and whoami (`run`, a command's output).
+// Windows, which icacls sets (`run`, a command's output).
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { aclOf, userSid, othersIn, protectFile } from "./private-file.js";
-export { aclOf, userSid, othersIn } from "./private-file.js";
-const runSync = (file, args) => execFileSync(file, args, { encoding: "utf8", windowsHide: true, timeout: 10000 });
+import { protectFile } from "./private-file.js";
 import { isToken } from "./tokens.js";
 import { pathKey, isUnder } from "./paths.js";
-
-// The token in a file, when only you can read it.
-export function readTokenFile(file, { platform = process.platform, run = runSync } = {}) {
-  let st;
-  try {
-    st = fs.statSync(file);
-  } catch {
-    throw new Error(`there's no token file at ${file}`);
-  }
-  if (!st.isFile()) throw new Error(`${file} isn't a file`);
-  if (platform === "win32") {
-    let others;
-    try {
-      others = othersIn(aclOf(file, { run }), userSid({ run }));
-    } catch {
-      throw new Error(`XenoNet couldn't tell who else can read ${file}, so it won't use the token in it; keep it in a folder of your own, such as one in your user folder`);
-    }
-    if (others.length) throw new Error(`other users can read ${file}, so XenoNet won't use the token in it; make it yours alone with icacls "${file}" /inheritance:r /grant:r "%USERNAME%:F"`);
-  } else if (st.mode & 0o077) throw new Error(`other users can read ${file}, so XenoNet won't use the token in it; make it yours alone with chmod 600`);
-  const token = fs.readFileSync(file, "utf8").trim();
-  if (!isToken(token)) throw new Error(`${file} doesn't hold an actor's token`);
-  return token;
-}
-
-// The token an actor runs with, from its environment: { token, file }, or
-// null when it has none.
-export function tokenFromEnv(env = process.env, opts) {
-  if (env.XENONET_ACTOR_TOKEN_FILE) return { token: readTokenFile(env.XENONET_ACTOR_TOKEN_FILE, opts), file: env.XENONET_ACTOR_TOKEN_FILE };
-  if (env.XENONET_ACTOR_TOKEN) {
-    const token = env.XENONET_ACTOR_TOKEN.trim();
-    if (!isToken(token)) throw new Error("XENONET_ACTOR_TOKEN doesn't hold an actor's token");
-    return { token, file: null };
-  }
-  return null;
-}
+const runSync = (file, args) => execFileSync(file, args, { encoding: "utf8", windowsHide: true, timeout: 10000 });
 
 // The git working tree holding a folder, or null.
 export function gitTreeOf(dir) {
