@@ -1753,20 +1753,29 @@ fn message_in(w: &Runtime, from: &str, b: &Value, authority: &Value, at: f64) ->
         reaching.push(parse_actor_id(&local).and_then(|slug| xenonet_authz::ActorSlug::new(slug).ok()).map_or(Reaching::Unplaced, Reaching::Actor));
     }
     let decided = judge_remote_reaching(w, &mut g, &SentBy { host: from, kind: &kind, sender: &sender, authority: &authority }, resource, xenonet_authz::Act::Message, reaching);
-    if let Err(why) = decided {
-        receipt(w, from, &mid, &target, "refused", Some(&why));
-        return Ok(());
-    }
     // The person is one person, on every machine.
     let sender_id = if kind == "person" { YOU.to_string() } else { agent.clone().unwrap_or_default() };
-    // A repeat (the sender didn't hear the stored receipt): say so again.
+    // A repeat: the sender didn't hear the stored receipt.
     let had = store(w, |s| s.message_by_mid(&mid, Some(from)))?;
-    if let Some(m) = &had {
-        let id = m.num("id").unwrap_or(f64::NAN);
-        if store(w, |s| s.delivery(id, &local))?.is_some() {
-            receipt(w, from, &mid, &target, stored_as(w, &local), None);
-            return Ok(());
+    let repeat = match had.as_ref().and_then(|m| m.num("id")) {
+        Some(id) => store(w, |s| s.delivery(id, &local))?.is_some(),
+        None => false,
+    };
+    if let Err(why) = decided {
+        // One that was taken before what is shared changed stays stored,
+        // whatever would be said of it now. That is said only of the same
+        // words from the same sender, which has to have sent them, and says
+        // nothing of how the session stands since.
+        if repeat && had.as_ref().is_some_and(|m| m.text("sender") == Some(sender_id.as_str()) && m.text("body") == Some(body.read().as_str())) {
+            receipt(w, from, &mid, &target, "stored", None);
+        } else {
+            receipt(w, from, &mid, &target, "refused", Some(&why));
         }
+        return Ok(());
+    }
+    if repeat {
+        receipt(w, from, &mid, &target, stored_as(w, &local), None);
+        return Ok(());
     }
     // A reply names the message it answers by its mid.
     let reply_to = match s(b, "replyTo") {

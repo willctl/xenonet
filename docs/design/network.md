@@ -898,7 +898,8 @@ recipient decides it ([authorization.md](authorization.md)), stores it
 with an envelope saying it came over the network from that machine, with
 the original sender's kind and attestation as its machine vouched for
 them, and delivers it as local mail. Receipts (`stored`, then `seen`) come
-back the same way; a repeat gets the stored receipt again. Replies go back
+back the same way; a repeat gets the stored receipt again, also when what
+is shared has changed since. Replies go back
 by `reply_to`, and the 6-hop limit counts hops across machines. `repo`
 reaches the sessions in checkouts of the project on every machine, `all`
 every machine, and the 25-agent fan-out cap counts the whole network.
