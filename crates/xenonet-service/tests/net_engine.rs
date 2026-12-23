@@ -2654,6 +2654,74 @@ async fn an_intent_whose_run_printed_more_than_its_log_keeps_has_the_runs_last_w
     let _ = std::fs::remove_dir_all(root);
 }
 
+/// The person's cancel of the intent `id`, worked on `target`, signed by
+/// `h`'s device at its window.
+fn signed_cancel(h: &Host, id: &str, target: &str) -> Value {
+    use xenonet_authz::{Act, IntentId, IntentStep, MachineId, Resource};
+    let identity = h.svc.node().shared().identity().clone();
+    let intent = IntentId::new(id).unwrap();
+    let resource = Resource::Intent { machine: MachineId::new(target).unwrap(), id: Some(intent.clone()) };
+    let act = Act::Report { intent, step: IntentStep::Cancel };
+    let now = now_ms() as i64;
+    let authority = xenonet_service::compose::runtime::ground::authority(&identity, true, &resource, &act, "", now).unwrap();
+    json!({ "schema": "network/intent/v1", "op": "cancel", "intent": id, "until": now + 3_600_000, "authority": authority })
+}
+
+/// What other machines say of an intent can reach desk before the intent
+/// does, since each writes its own feed: a cancel made at studio is held to
+/// when laptop's make comes, so nothing is started, and studio's reports on
+/// one it works are kept.
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn a_cancel_or_a_report_that_comes_before_its_intent_counts_once_the_intent_does() {
+    use xenonet_net::feed::Kind as EntryKind;
+    let root = std::env::temp_dir().join(format!("xenonet-net-early-cancel-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let (a, b, c, project) = three_in_atlas(&root).await;
+    delegate(&b, DLG, vec![device(&b).await, device(&c).await], [&a, &b, &c]).await;
+
+    // One for desk, and one for any machine, given to desk.
+    for (target, goal) in [("desk", "hold-on: tag the release"), ("@any", "hold-on: write the notes")] {
+        let (row, body) = signed_intent(&b, goal, target, &project, DLG);
+        entry_to(&a, &c, EntryKind::Intent, signed_cancel(&a, &row.id, "desk"));
+        entry_to(&b, &c, EntryKind::Intent, body);
+        entry_to(&b, &c, EntryKind::Assign, assign(&row.id, "desk"));
+        intent_is(&c, &row.id, "cancelled").await;
+    }
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert_eq!(fake_runs(&c).len(), 0, "nothing was started");
+
+    // studio works one, and says so before desk hears of it.
+    let (row, body) = signed_intent(&b, "tidy the docs", "studio", &project, DLG);
+    let report = |op: &str, more: Value| {
+        let mut v = json!({ "schema": "network/intent/v1", "op": op, "intent": row.id });
+        v.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        entry_to(&a, &c, EntryKind::Report, v);
+    };
+    report("start", json!({ "agent": "agt_studiosdocssessionaaaaaaaaaaaaaa" }));
+    report("note", json!({ "text": "half way" }));
+    report("done", json!({ "state": "done", "outcome": "The docs are tidy." }));
+    entry_to(&b, &c, EntryKind::Intent, body);
+    intent_is(&c, &row.id, "done").await;
+    let i = intent(&c, &row.id).await;
+    assert_eq!((&i["note"], &i["outcome"]), (&json!("half way"), &json!("The docs are tidy.")), "{i}");
+
+    // A cancel the person's device didn't sign for this intent changes
+    // nothing when it is decided late.
+    let (row, body) = signed_intent(&b, "hold-on: rebuild the docs", "desk", &project, DLG);
+    let (other, _) = signed_intent(&b, "another", "desk", &project, DLG);
+    let mut forged = signed_cancel(&a, &other.id, "desk");
+    forged["intent"] = json!(row.id);
+    entry_to(&a, &c, EntryKind::Intent, forged);
+    entry_to(&b, &c, EntryKind::Intent, body);
+    entry_to(&b, &c, EntryKind::Assign, assign(&row.id, "desk"));
+    intent_is(&c, &row.id, "running").await;
+    let _ = ran(&c, 1).await;
+    drop((a, b, c));
+    let _ = std::fs::remove_dir_all(root);
+}
+
 /// An intent whose machine can't start it now, but could later, waits there
 /// and is started once it can: while as many runs as go at once do, while
 /// XenoNet is paused, while another run is in its folder, and when its words

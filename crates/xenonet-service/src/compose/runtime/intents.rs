@@ -43,6 +43,11 @@
 //!   signed by their device, from any of their machines' windows; it stops
 //!   the run. Revoking the delegation stops what wasn't started yet, and
 //!   the Allows of its run, from the moment this machine holds it.
+//! - What another machine says of an intent can come before the intent
+//!   does, since each writes its own feed. It is decided once the intent is
+//!   here (`came_before`), a cancel before anything is started.
+//! - The target starts one when it has room for it, and it stays assigned
+//!   until then (`starts::waits`).
 //! - An open intent past its `until` expires here, and its run stops.
 //! - One whose run a restart of XenoNet cut short fails on the next tick,
 //!   and the network is told. One whose run outlived the restart waits for
@@ -547,6 +552,9 @@ fn make_in(w: &Runtime, host: &str, b: &Value) -> Result<(), String> {
         return Ok(());
     }
     db.put_intent(&row).map_err(|e| e.message)?;
+    // The person cancelled it at another machine, whose feed came first: the
+    // cancel is decided now, before anything can be done about the intent.
+    came_before(w, &db, &row, xenonet_net::feed::Kind::Intent, cancel_in);
     // Assigns that came before it, decided now as they would have been.
     for (from, target) in db.take_held_assigns(&row.id).unwrap_or_default() {
         let b = json!({ "schema": SCHEMA, "op": "assign", "intent": row.id, "target": target });
@@ -555,15 +563,38 @@ fn make_in(w: &Runtime, host: &str, b: &Value) -> Result<(), String> {
         }
     }
     let here = me(w);
-    if here.as_deref() == Some(row.arbiter.as_str()) && !row.any() {
+    let made = db.intent(&row.id).ok().flatten().is_some_and(|i| i.state == "made");
+    if made && here.as_deref() == Some(row.arbiter.as_str()) && !row.any() {
         give(w, &db, &row, &row.target);
     }
     if row.any() {
         offer(w, &db, &row.id);
         arbitrate(w, &db, &row.id);
     }
+    // What the machine working it said of it before it came here. For one for
+    // any machine, that is decided once it's known who works it (`given_in`).
+    if !row.any() {
+        came_before(w, &db, &row, xenonet_net::feed::Kind::Report, report_in);
+    }
     changed(w);
     Ok(())
+}
+
+/// The entries of `kind` on the intent `i` that came before this machine
+/// could decide them, each decided now by `take`, as its author's, while the
+/// intent is open. The feeds of the machines that speak of an intent travel
+/// apart from its maker's, and an entry is offered once.
+fn came_before(w: &Runtime, db: &Db, i: &IntentRow, kind: xenonet_net::feed::Kind, take: fn(&Runtime, &str, &Value) -> Result<(), String>) {
+    let Some(view) = ground::ground(w, None).and_then(|g| g.facts.view) else { return };
+    for e in db.feed_in_on_intent(&i.network, kind, &i.id).unwrap_or_default() {
+        let Some(host) = view.by_machine(&e.author).map(|m| m.id.clone()) else { continue };
+        if !db.intent(&i.id).ok().flatten().is_some_and(|i| i.open()) {
+            return;
+        }
+        if let Err(why) = take(w, &host, &e.body) {
+            w.log("info", "intent", &format!("a {} on {} from {host} that came before it wasn't taken: {why}", kind.as_str(), i.id));
+        }
+    }
 }
 
 /// An `assign` entry of `host`'s feed: a machine's take of an intent for
@@ -609,6 +640,10 @@ fn given_in(w: &Runtime, host: &str, b: &Value) -> Result<(), String> {
                 None => Err(format!("an assign of {id}, which is {} here", i.state)),
             };
         }
+        // A cancel and a report name the machine it's worked on, so one that
+        // came before this assign couldn't be decided until now.
+        came_before(w, &db, &i, xenonet_net::feed::Kind::Intent, cancel_in);
+        came_before(w, &db, &i, xenonet_net::feed::Kind::Report, report_in);
     } else {
         if target != i.target {
             return Err(format!("an assign of {id} to another machine than it names"));
@@ -794,6 +829,8 @@ fn arbitrate(w: &Runtime, db: &Db, id: &str) {
 fn cancel_in(w: &Runtime, host: &str, b: &Value) -> Result<(), String> {
     let id = text(b, "intent").ok_or("a cancel without its intent")?;
     let db = db(w)?;
+    // One that came before its intent is decided when the intent comes
+    // (`came_before`).
     let Some(i) = db.intent(&id).map_err(|e| e.message)? else { return Ok(()) };
     if !i.open() {
         return Ok(());
@@ -820,7 +857,8 @@ pub(crate) fn report_in(w: &Runtime, host: &str, b: &Value) -> Result<(), String
     let id = text(b, "intent").ok_or("a report without its intent")?;
     let step = b.get("op").and_then(Value::as_str).and_then(IntentStep::parse).filter(|s| *s != IntentStep::Cancel).ok_or("a report is a start, a note or done")?;
     let db = db(w)?;
-    let Some(i) = db.intent(&id).map_err(|e| e.message)? else { return Err(format!("a report on {id}, which this machine doesn't hold")) };
+    // As a cancel, it is decided when its intent comes.
+    let Some(i) = db.intent(&id).map_err(|e| e.message)? else { return Ok(()) };
     let (resource, act) = report_of(&i, step)?;
     let g = ground::ground(w, None).ok_or("this machine's governance isn't plugged in")?;
     ground::judge(&g, &ground::remote(&g, Principal::Machine { id: ground::machine(host)? }, resource, act).reaching(project_of(&i)?), None)?;
@@ -989,6 +1027,11 @@ fn work_now(w: &Runtime, id: &str) -> Result<(), Worked> {
             let agent = v.get("agent").and_then(Value::as_str).map(str::to_string);
             w.log("info", "intent", &format!("{id} runs here, for {}", from.unwrap_or("this machine")));
             report_here(w, id, IntentStep::Start, &json!({ "agent": agent }));
+            // One cancelled while its run was being started had no run to
+            // stop yet.
+            if db.intent(id).ok().flatten().is_some_and(|i| i.state == "cancelled") {
+                stop_run(w, id);
+            }
             Ok(())
         }
         Err(why) => match crate::compose::runtime::starts::no_room(w, from, xenonet_model::ids::YOU, &folder) {
