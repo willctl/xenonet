@@ -147,7 +147,7 @@ pub async fn serve_with(config: &mut Config, mut cores: Cores, built: &str, env:
     let dir = log_dir(&config.state_dir);
     let log = Log::new(if config.demo { None } else { Some(&dir) }, "service", config.instance.as_deref(), Some(&version), &config.home, MAX_BYTES);
     // What the lenient readers find in other apps' data, kept in the cache
-    // folder for npm run contracts and the doctor: the log the drivers
+    // folder for xenonet drift and the doctor: the log the drivers
     // were given, opened there unless one of them did.
     let drift = env.drift.clone();
     {
