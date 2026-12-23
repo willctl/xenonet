@@ -2176,9 +2176,10 @@ pub(crate) fn offers(w: &Runtime, me: &Value) -> Result<Vec<Value>> {
     Ok(out)
 }
 
-/// A message from `me`, as the handoff tool sends one: `{ to, text }`.
-fn send_from(w: &Runtime, me: &str, to: &str, text: &str, envelope: &Value) -> Result<Value> {
-    let ask = json!({ "to": to, "text": text, "replyTo": null });
+/// A message from `me`, as the handoff tool sends one: `{ to, text }`, to
+/// the repo's sessions on one machine when `host` names it.
+fn send_from(w: &Runtime, me: &str, to: &str, host: Option<&str>, text: &str, envelope: &Value) -> Result<Value> {
+    let ask = json!({ "to": to, "host": host, "text": text, "replyTo": null });
     engine(w, |e, c| e.send(c, me, &ask, envelope))
 }
 
@@ -2265,13 +2266,19 @@ fn offer(w: &Runtime, me: &str, a: &Value, envelope: &Value) -> Result<Value> {
         (None, host.clone(), None)
     } else {
         // Named as send names it; a message tells it now.
-        let sent = send_from(w, me, &to, &words, envelope)?;
+        let sent = send_from(w, me, &to, None, &words, envelope)?;
         let first = items(&sent, "to").first().and_then(|t| s(t, "id")).unwrap_or(to);
         let host = if is_remote(&first) { host_of_agent(w, &first) } else { None };
         (Some(first.clone()), host, Some(sent))
     };
     if to_agent.is_none() && key.is_none() && !xenonet_text::text::truthy(Some(&scope)) {
         return Err(Fail::Bad("a handoff to the repo needs a repo: this session isn't in one".into()));
+    }
+    // Another machine's sessions are matched by the project alone.
+    if let Some(h) = to_host.as_ref().filter(|h| to_agent.is_none() && key.is_none() && me_net.as_ref().is_none_or(|m| m.host != **h)) {
+        return Err(Fail::Bad(format!(
+            "no session on {h} could be offered this: the folder this session is in isn't a checkout of a project your user has confirmed on this machine, which they do in XenoNet's window"
+        )));
     }
     let row = obj(vec![
         ("id", json!(id)),
@@ -2294,16 +2301,12 @@ fn offer(w: &Runtime, me: &str, a: &Value, envelope: &Value) -> Result<Value> {
     // The sessions at work in clones of the repo now hear of it, here and
     // on the other hosts; the next to start in one is offered it.
     let mut told_now = target.as_ref().map(told_ids).unwrap_or_default();
+    let mut not_told = None;
     if to_agent.is_none() {
-        let to = match &host {
-            Some(h) if me_net.as_ref().is_none_or(|m| m.host != *h) => key.as_deref().and_then(|k| k.rsplit('/').next()).map(|p| format!("machine:{h} project:{p}")),
-            Some(_) => key.as_deref().and_then(|k| k.rsplit('/').next()).map(|p| format!("machine:{} project:{p}", me_net.as_ref().map_or("local", |m| m.host.as_str()))),
-            None => Some("repo".into()),
-        };
-        if let Some(to) = to {
-            if let Ok(sent) = send_from(w, me, &to, &words, envelope) {
-                told_now = told_ids(&sent);
-            }
+        match send_from(w, me, "repo", host.as_deref(), &words, envelope) {
+            Ok(sent) => told_now = told_ids(&sent),
+            // It's offered all the same, to the next session to start.
+            Err(e) => not_told = Some(why(&e)),
         }
     }
     // The other hosts keep it too, for their sessions to be offered.
@@ -2322,9 +2325,11 @@ fn offer(w: &Runtime, me: &str, a: &Value, envelope: &Value) -> Result<Value> {
             send_handoff(w, None, d.as_deref(), body);
         }
     }
-    Ok(
-        json!({ "id": id, "to": to_agent.map_or_else(|| json!({ "repo": key.clone().or_else(|| scope.as_str().map(str::to_string)), "host": host }), |a| json!({ "agent": a })), "toldNow": told_now, "lapses": ms(now + HANDOFF_MS) }),
-    )
+    let mut out = json!({ "id": id, "to": to_agent.map_or_else(|| json!({ "repo": key.clone().or_else(|| scope.as_str().map(str::to_string)), "host": host }), |a| json!({ "agent": a })), "toldNow": told_now, "lapses": ms(now + HANDOFF_MS) });
+    if let Some(reason) = not_told {
+        out["notTold"] = json!(reason);
+    }
+    Ok(out)
 }
 
 /// A handoff, as an entry of this machine's feed: kept, so every member
@@ -2543,7 +2548,7 @@ fn accept(w: &Runtime, me: &str, id: &str, envelope: &Value) -> Result<Value> {
             let maker = r.text("maker").unwrap_or("").to_string();
             if maker != me {
                 // The maker may have gone; the handoff is taken all the same.
-                let _ = send_from(w, me, &maker, &format!("I took your handoff {id}."), envelope);
+                let _ = send_from(w, me, &maker, None, &format!("I took your handoff {id}."), envelope);
             }
             if me_net.is_some() {
                 settled(w, &r, "taken", Some(me));

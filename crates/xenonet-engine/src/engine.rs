@@ -1197,7 +1197,8 @@ impl Engine {
     // ---------- messages ----------
 
     /// A message: to an agent's id (or its first characters), words from
-    /// its title, "repo", "all" or a selector. `ask`: { to, text, replyTo }.
+    /// its title, "repo", "all" or a selector. `ask`: { to, text, replyTo },
+    /// and `host` for a handoff to the repo on one machine of the network.
     /// `envelope`: how XenoNet knows who sent it, from the route's own
     /// checks, or null.
     pub fn send(&self, c: &Collaborators<'_>, me: &str, ask: &Value, envelope: &Value) -> Result<Value> {
@@ -1254,7 +1255,13 @@ impl Engine {
             } else {
                 format!("repo:{}", some(get(&me_view, "project")).map_or_else(|| "?".to_string(), |p| text(Some(p))))
             };
-            scope = repo_key(&me_view);
+            // On one machine: this one's sessions, or that one's. Those that
+            // join the repo later hear only what this machine's were sent.
+            let host = as_str(get(ask, "host"));
+            let here = host.is_none_or(|h| self.net.me().is_some_and(|m| m.host == h));
+            if here {
+                scope = repo_key(&me_view);
+            }
             let mut r: Vec<Value> = active.iter().filter(|a| together(a, &me_view)).cloned().collect();
             // Clones of the same remote on other hosts.
             if networked {
@@ -1262,6 +1269,9 @@ impl Engine {
                 if key.is_some() {
                     r.extend(remote.iter().filter(|a| in_clone(a, key.as_deref())).cloned());
                 }
+            }
+            if let Some(h) = host {
+                r.retain(|a| get(a, "host").and_then(Value::as_str).map_or(here, |on| on == h));
             }
             how = "repo";
             (r, target)
@@ -1284,7 +1294,10 @@ impl Engine {
             return err(match &sel {
                 Some(s) => format!("no session or actor you can reach matches {}", format_selector(Some(s))),
                 None if as_str(Some(&to)) == Some("all") => "no other session or actor has been at work in the last two hours".into(),
-                None => "no other session or actor has been at work in this repo in the last two hours".into(),
+                None => {
+                    let on = as_str(get(ask, "host")).map_or_else(String::new, |h| format!(" on {h}"));
+                    format!("no other session or actor has been at work in this repo{on} in the last two hours")
+                }
             });
         }
         let mut hops = 0.0;
