@@ -44,7 +44,7 @@ pub use xenonet_store::a2a as store;
 pub mod tasks;
 
 use crate::actor_caller::{Rate, BUCKETS};
-use crate::borrowed::{attest, platform, random_uuid, Sender};
+use crate::borrowed::{attest, random_uuid, Sender};
 use crate::cores::{Actors, Engine};
 use crate::http::{parse_target, Reply, ReplyBody};
 use ::a2a::methods;
@@ -712,7 +712,7 @@ impl A2a {
         let info = self.cores.actors.info(&actor.id);
         let name = info.as_ref().and_then(|i| i.get("name")).and_then(Value::as_str).unwrap_or(&actor.slug).to_string();
         let product = info.as_ref().and_then(|i| i.get("product")).and_then(|p| p.get("id")).and_then(Value::as_str).map(str::to_string);
-        let mut env = attest(Sender { id: &actor.id, kind: "actor", name: Some(name), product }, "gateway", &Value::Null, &self.home, self.now(), platform());
+        let mut env = attest(Sender { id: &actor.id, kind: "actor", name: Some(name), product }, "gateway", &Value::Null, &self.home, self.now());
         // The task is the message: its id is the message's mid.
         env["mid"] = json!(mid);
         env
