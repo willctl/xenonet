@@ -67,7 +67,7 @@ test('stress: 16 clients on 10 server processes and the curator, one server kill
   fs.mkdirSync(home, { recursive: true });
   fs.writeFileSync(
     path.join(home, 'config.json'),
-    JSON.stringify({ writeMode: 'curated', curator: { codexPath: fakeCodex, lint: 'off', debounceSeconds: 0.3, maxWaitSeconds: 2, pollSeconds: 1, batchMax: 12, maxAttempts: 3, timeoutSeconds: 60 } }),
+    JSON.stringify({ writeMode: 'curated', curator: { claudePath: 'off', codexPath: fakeCodex, lint: 'off', debounceSeconds: 0.3, maxWaitSeconds: 2, pollSeconds: 1, batchMax: 12, maxAttempts: 3, timeoutSeconds: 60 } }),
   );
   const env = { ...process.env, XENOLITH_DIR: wikiDir, XENOLITH_HOME: home };
   delete env.XENOLITH_WRITE_MODE;

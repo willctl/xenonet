@@ -108,8 +108,6 @@ describe('tray app', { timeout: 180_000 }, () => {
         'runValue=XenolithTray',
         `task=${taskName}`,
         `taskXml=${taskXml}`,
-        `codex=${path.join(repo, 'test', 'fixtures', 'fake-codex.mjs')}`,
-        `codexHome=${path.join(home, 'codex-home')}`,
         ...extra,
         '',
       ].join('\n'),
@@ -139,7 +137,7 @@ describe('tray app', { timeout: 180_000 }, () => {
     fs.mkdirSync(home, { recursive: true });
     fs.writeFileSync(
       path.join(home, 'config.json'),
-      JSON.stringify({ curator: { codexPath: path.join(repo, 'test', 'fixtures', 'fake-codex.mjs'), lint: 'off', debounceSeconds: 0.2, maxWaitSeconds: 1, pollSeconds: 1 } }),
+      JSON.stringify({ curator: { claudePath: 'off', codexPath: path.join(repo, 'test', 'fixtures', 'fake-codex.mjs'), lint: 'off', debounceSeconds: 0.2, maxWaitSeconds: 1, pollSeconds: 1 } }),
     );
     server = spawn(...srv('--http', '--port', '0', '--parent-stdin'), { env, stdio: ['pipe', 'pipe', 'pipe'] });
     port = await new Promise((resolve, reject) => {
@@ -176,7 +174,9 @@ describe('tray app', { timeout: 180_000 }, () => {
       /^item=Open logs$/m,
       /^item=Recent activity > /m,
       /^item=Pause curator$/m,
-      /^item=Curator > Sign in to ChatGPT for the curator\.\.\.$/m,
+      /^item=Curator > Sign in to Claude\.\.\.$/m,
+      /^item=Curator > Sign in to ChatGPT\.\.\.$/m,
+      /^item=Curator > Look at the agents again$/m,
       /^item=Curator > Retry failed notes \(0\)$/m,
       new RegExp(`^item=Copy MCP URL \\(http://127\\.0\\.0\\.1:${port}/mcp\\)$`, 'm'),
       /^item=Restart service$/m,

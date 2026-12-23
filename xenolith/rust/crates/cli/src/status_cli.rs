@@ -63,8 +63,21 @@ pub fn run(args: &[String]) -> ! {
         match &service {
             Ok(s) => {
                 println!("Service: {} (xenolith {}, pid {}, http://127.0.0.1:{port}/mcp)", s["health"].as_str().unwrap_or("unknown"), s["version"].as_str().unwrap_or("?"), s["pid"]);
-                for r in s["reasons"].as_array().into_iter().flatten().filter_map(Value::as_str) {
-                    println!("  ! {r}");
+                match s["attention"].as_array() {
+                    // Each problem with the command that ends it, when there is one.
+                    Some(items) => {
+                        for i in items {
+                            println!("  ! {}", i["text"].as_str().unwrap_or_default());
+                            if let Some(c) = i["command"].as_str() {
+                                println!("      {c}");
+                            }
+                        }
+                    }
+                    None => {
+                        for r in s["reasons"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+                            println!("  ! {r}");
+                        }
+                    }
                 }
             }
             Err(e) => println!("Service: not answering on port {port} ({e})"),

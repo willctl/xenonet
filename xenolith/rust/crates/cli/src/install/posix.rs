@@ -33,15 +33,15 @@ fn xml(s: &str) -> String {
 /// PATH for the services: the usual places for node (an npm-installed codex is a node script) and codex.
 fn service_path(p: &Places) -> String {
     let mut dirs: Vec<String> = vec![];
-    if let Some(codex) = super::sys::which("codex").and_then(|c| c.parent().map(Path::to_path_buf)) {
-        dirs.push(codex.to_string_lossy().into_owned());
-    }
-    if let Some(node) = super::sys::which("node").and_then(|c| c.parent().map(Path::to_path_buf)) {
-        dirs.push(node.to_string_lossy().into_owned());
+    for program in ["claude", "codex", "node"] {
+        if let Some(dir) = super::sys::which(program).and_then(|c| c.parent().map(Path::to_path_buf)) {
+            dirs.push(dir.to_string_lossy().into_owned());
+        }
     }
     dirs.extend(["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"].map(String::from));
     dirs.push(p.home.join(".local").join("bin").to_string_lossy().into_owned());
-    dirs.dedup();
+    let mut seen = std::collections::HashSet::new();
+    dirs.retain(|d| seen.insert(d.clone()));
     dirs.join(":")
 }
 
