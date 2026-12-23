@@ -17,6 +17,12 @@ spec.loader.exec_module(plug)
 TOKEN = "xenonet_actor_" + "Ab-_" * 40
 
 
+def at(*parts):
+    """An absolute path as this system spells it: with a drive and
+    backslashes on Windows, where one with no drive may not count as absolute."""
+    return os.path.abspath(os.path.join(*parts))
+
+
 class FakeCtx:
     def __init__(self):
         self.hooks, self.injected, self.tools = {}, [], {}
@@ -108,12 +114,12 @@ class Facts(unittest.TestCase):
     def test_edits_send_only_the_path(self):
         r, _, net = reporter()
         r.cwd = None
-        r.post_tool(tool_name="write_file", args={"path": "/p/a.py", "content": "SECRET"}, result="SECRET")
+        r.post_tool(tool_name="write_file", args={"path": at("/p/a.py"), "content": "SECRET"}, result="SECRET")
         r.post_tool(tool_name="terminal", args={"command": "echo SECRET"})
         r.post_tool(tool_name="write_file", args={"path": "relative.py"})
         r.step(timeout=0)
         sent = [b for m, u, a, b in net.seen if u.endswith("/api/actors/events")]
-        self.assertEqual(sent[0]["events"], [{"kind": "edited", "paths": ["/p/a.py"]}, {"kind": "ran", "count": 1}])
+        self.assertEqual(sent[0]["events"], [{"kind": "edited", "paths": [at("/p/a.py")]}, {"kind": "ran", "count": 1}])
         self.assertNotIn("SECRET", json.dumps(net.seen))
 
     def test_token_only_as_bearer_to_loopback(self):
@@ -160,10 +166,10 @@ class Facts(unittest.TestCase):
         return [e for m, u, a, b in net.seen if u.endswith("/api/actors/events") for e in b["events"]]
 
     def test_an_edit_that_failed_is_no_edit_and_a_blocked_command_never_ran(self):
-        edit = {"tool_name": "patch", "args": {"path": "/p/a.py"}}
+        edit = {"tool_name": "patch", "args": {"path": at("/p/a.py")}}
         for status in ("error", "blocked", "cancelled", "timeout"):
             self.assertEqual(self.sent(post_tool={**edit, "status": status}), [])
-        self.assertEqual(self.sent(post_tool={**edit, "status": "ok"}), [{"kind": "edited", "paths": ["/p/a.py"]}])
+        self.assertEqual(self.sent(post_tool={**edit, "status": "ok"}), [{"kind": "edited", "paths": [at("/p/a.py")]}])
         run = {"tool_name": "terminal", "args": {"command": "x"}}
         self.assertEqual(self.sent(post_tool={**run, "status": "blocked"}), [])
         self.assertEqual(self.sent(post_tool={**run, "status": "error"}), [{"kind": "ran", "count": 1}])
@@ -179,22 +185,20 @@ class Facts(unittest.TestCase):
         self.assertEqual(self.sent(on_session_finalize={"session_id": "s", "platform": "cli", "reason": "shutdown"}), [{"kind": "finished", "subject": "session"}])
 
     def test_paths_are_the_sessions_and_a_patchs_files_are_named(self):
-        # As this system spells them: with backslashes on Windows.
-        def at(*parts): return os.path.normpath(os.path.join(*parts))
-        self.assertEqual(plug.edited_paths("write_file", {"path": "src/a.py"}, "/work"), [at("/work", "src", "a.py")])
+        self.assertEqual(plug.edited_paths("write_file", {"path": "src/a.py"}, at("/work")), [at("/work", "src", "a.py")])
         self.assertEqual(plug.edited_paths("write_file", {"path": "src/a.py"}), [])
-        body = "*** Begin Patch\n*** Update File: a.py\n@@\n-SECRET\n+*** x\n*** Move to: b.py\n*** Add File: /p/c.py\n+SECRET\n*** End Patch"
-        self.assertEqual(plug.edited_paths("patch", {"patch": body}, "/work"), [at("/work", "a.py"), at("/work", "b.py"), at("/p/c.py")])
-        self.assertEqual(plug.edited_paths("read_file", {"path": "/p/a.py"}), [])
+        body = "*** Begin Patch\n*** Update File: a.py\n@@\n-SECRET\n+*** x\n*** Move to: b.py\n*** Add File: " + at("/p/c.py") + "\n+SECRET\n*** End Patch"
+        self.assertEqual(plug.edited_paths("patch", {"patch": body}, at("/work")), [at("/work", "a.py"), at("/work", "b.py"), at("/p/c.py")])
+        self.assertEqual(plug.edited_paths("read_file", {"path": at("/p/a.py")}), [])
 
     def test_the_folder_is_the_sessions_not_the_gateways(self):
         r, _, net = reporter()
-        r.where, r.cwd = lambda: "/work/atlas", None
+        r.where, r.cwd = lambda: at("/work/atlas"), None
         r.heartbeat()
         r.pre_tool(tool_name="x")
         r.heartbeat()
         beats = [b.get("cwd") for m, u, a, b in net.seen if u.endswith("heartbeat")]
-        self.assertEqual(beats, [None, "/work/atlas"], "nothing said before a session is known")
+        self.assertEqual(beats, [None, at("/work/atlas")], "nothing said before a session is known")
 
 
 class Asking(unittest.TestCase):
