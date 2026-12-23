@@ -443,7 +443,9 @@ fn end(w: &Runtime, dir: &Path, mut record: Value, id: &str, folder: &str, app: 
             // what is kept; the hash is of what is kept, to tell later that
             // it is still what was written.
             let project = record["project"].as_str().unwrap_or(folder).to_owned();
-            record["signs"] = signs_of(&project, &printed);
+            let signs = signs_of(&project, &printed);
+            record["signs"] = signs.kept();
+            record["unread"] = json!(signs.unread());
             record["output"] = crate::evidence::note_of(text.as_bytes());
             // The session Claude Code named in the cell is marked too, so
             // it is not taken up by its own id either. The mark is made here,
@@ -521,10 +523,10 @@ fn end(w: &Runtime, dir: &Path, mut record: Value, id: &str, folder: &str, app: 
 
 /// The signs in all that a run in a cell printed (evidence.rs), by the
 /// paths of the cell: the copy of `project` and the cell's own home.
-fn signs_of(project: &str, printed: &str) -> Value {
+fn signs_of(project: &str, printed: &str) -> xenonet_sources::refusals::signs::Signs {
     let name = Path::new(project).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let guest = format!("{}/{name}", crate::cells::GUEST_IN);
-    xenonet_sources::refusals::signs::Signs::read(crate::evidence::bounds(vec![guest], xenonet_engine::confine::CELL_HOME), printed).kept()
+    xenonet_sources::refusals::signs::Signs::read(crate::evidence::bounds(vec![guest], xenonet_engine::confine::CELL_HOME), printed)
 }
 
 /// Whether `text` is a UUID: 8-4-4-4-12 hex digits.

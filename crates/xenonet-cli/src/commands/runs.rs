@@ -198,8 +198,8 @@ fn sign_lines(run: &Value) -> Vec<String> {
         .collect();
     match n(run, "unread") {
         0 => {}
-        1 => out.push("It printed a line too long to read, which was not looked at.".into()),
-        many => out.push(format!("It printed {many} lines too long to read, which were not looked at.")),
+        1 => out.push("It printed a line XenoNet couldn't read (too long, or broken), which was not looked at.".into()),
+        many => out.push(format!("It printed {many} lines XenoNet couldn't read (too long, or broken), which were not looked at.")),
     }
     match t(run, "kept").as_str() {
         "changed" => out.push("Its kept output is not what XenoNet wrote: something changed it since.".into()),
@@ -318,7 +318,7 @@ mod tests {
                 "It wrote outside: once, which failed or was refused.",
                 "It wrote outside: 3 times, all failed or refused.",
                 "It wrote outside: 3 times, 1 of them failed or refused.",
-                "It printed 2 lines too long to read, which were not looked at.",
+                "It printed 2 lines XenoNet couldn't read (too long, or broken), which were not looked at.",
                 "Its kept output is not what XenoNet wrote: something changed it since.",
             ]
         );
