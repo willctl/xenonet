@@ -176,6 +176,53 @@ pub fn context(wiki_dir: &Path, slug: &str, cfg: &CuratorCfg) -> Option<(Ctx, Sh
     Some((ctx, page, all))
 }
 
+/// The specifics in a text: numbers, dates, versions, addresses, paths and `quoted` values. Times of
+/// day are left out, since a cleanup is asked to drop them.
+fn specifics(text: &str) -> HashSet<String> {
+    static QUOTED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"`([^`\n]{2,200})`").unwrap());
+    static WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[\p{L}\p{N}~/$][\p{L}\p{N}._:/@~$%+#-]*").unwrap());
+    static TIME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[0-9]{1,2}:[0-9]{2}(:[0-9]{2})?$").unwrap());
+    let words = WORD.find_iter(text).map(|m| m.as_str().trim_end_matches(['.', ':', '-', '/']).to_lowercase()).filter(|w| {
+        let digits = w.chars().filter(char::is_ascii_digit).count();
+        let place = w.contains("://") || w.contains('@') || w.matches('/').count() > 1;
+        (digits > 1 || place || (digits == 1 && w.chars().count() > 1)) && !TIME.is_match(w)
+    });
+    QUOTED.captures_iter(text).map(|c| c[1].trim().to_lowercase()).chain(words).collect()
+}
+
+/// What a cleanup would lose: the page's specifics that are in none of the pages it writes, nor in the
+/// log. The instructions ask the model to keep every fact, and models that rewrite the same notes over
+/// and over drop some without saying so; this is the part of it that code can see.
+pub fn lost(wiki_dir: &Path, plan: &Value, page: &ShownPage) -> Vec<String> {
+    let now = now();
+    let ops: Vec<&Value> = plan["pages"].as_array().into_iter().flatten().collect();
+    if !ops.iter().any(|op| op["slug"] == page.slug.as_str()) {
+        return vec![];
+    }
+    let after: Vec<String> = ops
+        .iter()
+        .filter_map(|op| page_write(op, (op["slug"] == page.slug.as_str()).then_some(page.text.as_str()), "check", &now))
+        .map(|w| crate::frontmatter::parse(&w.text).1.to_lowercase())
+        .collect();
+    let mut gone: Vec<String> = specifics(&page.body).into_iter().filter(|s| !after.iter().any(|t| t.contains(s.as_str()))).collect();
+    if !gone.is_empty() {
+        let log: Vec<String> = wiki::list_log_files(wiki_dir).into_iter().filter_map(|(_, _, f, len, mtime)| crate::readcache::read(&f, len, mtime)).map(|t| t.to_lowercase()).collect();
+        gone.retain(|s| !log.iter().any(|t| t.contains(s.as_str())));
+    }
+    gone.sort();
+    gone
+}
+
+/// Records a page as reviewed, with nothing changed.
+pub fn leave(wiki_dir: &Path, page: &ShownPage) {
+    let _ = wiki::with_lock(wiki_dir, || {
+        let mut st = load(wiki_dir);
+        st.pages.insert(page.slug.clone(), page.hash.clone());
+        save(wiki_dir, &st);
+        Ok(())
+    });
+}
+
 /// Records a valid lint plan as held cleanups for the person (and the page as reviewed). Returns how
 /// many changes were proposed.
 pub fn propose(wiki_dir: &Path, plan: &Value, ctx: &Ctx, page: &ShownPage, batch: &str) -> wiki::Result<usize> {
@@ -262,6 +309,28 @@ pub fn schema() -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cleanup_that_drops_a_fact_is_seen() {
+        let w = std::env::temp_dir().join(format!("xenolith-lint-lost-{}", random_hex(6)));
+        wiki::ensure_wiki(&w).unwrap();
+        let body =
+            "# Kiln\n\n- Listens on port 9000 since 2026-10-02, at `http://kiln.example:9000`.\n- Fires at 1240 C; relay 3 is the fan. Checked at 15:58.\n- Config: ~/kiln/etc/controller.toml\n";
+        std::fs::write(w.join("pages").join("kiln.md"), format!("---\ntitle: Kiln\ntype: project\n---\n\n{body}")).unwrap();
+        std::fs::create_dir_all(w.join("log").join("2026")).unwrap();
+        std::fs::write(w.join("log").join("2026").join("2026-10-05.md"), "# 2026-10-05\n\n## 10:00 · codex · Fired the kiln\n\nReached 1240 C.\n").unwrap();
+        let page = curator::read_page(&w, "kiln").unwrap();
+        let lost_by = |ops: Value| lost(&w, &json!({ "pages": ops }), &page);
+        let replace = |content: &str| json!({ "slug": "kiln", "action": "replace", "title": "Kiln", "type": "project", "base_hash": page.hash, "content": content });
+        assert!(lost_by(json!([])).is_empty());
+        assert!(lost_by(json!([replace(&body.replace(" Checked at 15:58.", ""))])).is_empty(), "a time of day may go");
+        assert!(lost_by(json!([replace(&body.replace("Fires at 1240 C; r", "R"))])).is_empty(), "the log has it");
+        assert_eq!(lost_by(json!([replace("# Kiln\n\n- Listens at `http://kiln.example:9000`. Fires at 1240 C; relay 3 is the fan.\n")])), ["2026-10-02", "~/kiln/etc/controller.toml"]);
+        let split =
+            json!({ "slug": "kiln-setup", "action": "create", "title": "Kiln setup", "type": "reference", "content": "# Kiln setup\n\n- Since 2026-10-02. Config: ~/kiln/etc/controller.toml\n" });
+        assert!(lost_by(json!([replace("# Kiln\n\n- Listens at `http://kiln.example:9000`. Fires at 1240 C; relay 3 is the fan. See [[kiln-setup]].\n"), split])).is_empty(), "moved to a new page");
+        let _ = std::fs::remove_dir_all(w);
+    }
 
     #[test]
     fn code_findings() {
