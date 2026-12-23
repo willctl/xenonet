@@ -43,18 +43,19 @@
         "type": "object",
         "properties": {
           "name": {
-            "type": "string",
             "description": "Its name in the registry: a package, a crate, owner/repo on GitHub, or a git URL",
+            "type": "string",
             "minLength": 1
           },
           "repo": {
+            "description": "The GitHub repository, owner/repo, when the name isn't it",
             "type": [
               "string",
               "null"
-            ],
-            "description": "The GitHub repository, owner/repo, when the name isn't it"
+            ]
           },
           "registry": {
+            "description": "Where its newest version is read from; manual has no feed, so a person looks at the page",
             "type": "string",
             "enum": [
               "npm",
@@ -63,17 +64,17 @@
               "github",
               "git",
               "manual"
-            ],
-            "description": "Where its newest version is read from; manual has no feed, so a person looks at the page"
+            ]
           },
           "channel": {
+            "description": "The release channel XenoNet follows: latest unless the registry names others (an npm dist-tag, a git branch), or a line of versions such as 5.x",
             "type": [
               "string",
               "null"
-            ],
-            "description": "The release channel XenoNet follows: latest unless the registry names others (an npm dist-tag, a git branch), or a line of versions such as 5.x"
+            ]
           },
           "verified": {
+            "description": "The version XenoNet was verified with, or null when none could be. For a dependency, the version the lockfile has; for a git pin, the revision or its version",
             "anyOf": [
               {
                 "type": "string"
@@ -81,10 +82,10 @@
               {
                 "type": "null"
               }
-            ],
-            "description": "The version XenoNet was verified with, or null when none could be. For a dependency, the version the lockfile has; for a git pin, the revision or its version"
+            ]
           },
           "checked": {
+            "description": "The day it was verified, as YYYY-MM-DD, or null when it never was",
             "anyOf": [
               {
                 "type": "string",
@@ -93,22 +94,21 @@
               {
                 "type": "null"
               }
-            ],
-            "description": "The day it was verified, as YYYY-MM-DD, or null when it never was"
+            ]
           },
           "page": {
+            "description": "The page a person reads for new versions",
             "type": [
               "string",
               "null"
-            ],
-            "description": "The page a person reads for new versions"
+            ]
           },
           "held": {
+            "description": "Why XenoNet stays behind the newest version on purpose, when it does",
             "type": [
               "string",
               "null"
-            ],
-            "description": "Why XenoNet stays behind the newest version on purpose, when it does"
+            ]
           }
         },
         "required": [
@@ -132,43 +132,43 @@
             "minLength": 1
           },
           "how": {
+            "description": "How it was checked: live (the program was run), package (its published package was read), docs, or recorded (a sample taken earlier)",
             "type": "string",
             "enum": [
               "live",
               "package",
               "docs",
               "recorded"
-            ],
-            "description": "How it was checked: live (the program was run), package (its published package was read), docs, or recorded (a sample taken earlier)"
+            ]
           },
           "used": {
+            "description": "The files and folders of XenoNet that depend on it, from the repository's root",
             "type": "array",
             "items": {
               "type": "string"
             },
-            "description": "The files and folders of XenoNet that depend on it, from the repository's root",
             "minItems": 1
           },
           "snapshot": {
+            "description": "The snapshot of what XenoNet depends on, inside the integration's folder",
             "type": [
               "string",
               "null"
-            ],
-            "description": "The snapshot of what XenoNet depends on, inside the integration's folder"
+            ]
           },
           "source": {
+            "description": "Where the snapshot or the facts came from: a command, a file in a package, a page",
             "type": [
               "string",
               "null"
-            ],
-            "description": "Where the snapshot or the facts came from: a command, a file in a package, a page"
+            ]
           },
           "verified": {
+            "description": "The version it was checked at, or null when it couldn't be",
             "type": [
               "string",
               "null"
-            ],
-            "description": "The version it was checked at, or null when it couldn't be"
+            ]
           }
         },
         "required": [
