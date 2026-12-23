@@ -836,7 +836,8 @@ async fn one_session_id_in_two_named_folders_is_refused_a_turn_as_the_listers_fi
 
 // A Codex that starts and then hangs on its list holds no other app's
 // sessions off the map: its own stay as they were, its source says why, and
-// the map is made again once it answers.
+// the map is made again once it answers. A change that came after it was
+// asked still gets a list of its own.
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn an_app_that_hangs_on_its_sessions_holds_up_no_other_app() {
@@ -848,9 +849,11 @@ while read -r line; do
   case "$line" in
     *'"method":"initialize"'*) printf '{"id":%s,"result":{"userAgent":"codex_cli_rs/0.150.0 (Test)"}}\n' "$id" ;;
     *'"method":"thread/list"'*)
+      new=
+      [ -e "$here/new" ] && new=',{"id":"0190d3e0-0000-7000-8000-00000000eeee","preview":"Add a page","createdAt":1790000200,"updatedAt":1790000300,"cwd":"/w/p","status":"idle","source":"cli"}'
       while [ -e "$here/hang" ]; do sleep 0.05; done
       case "$line" in
-        *'"archived":false'*) printf '{"id":%s,"result":{"data":[{"id":"0190d3e0-0000-7000-8000-00000000cccc","preview":"Fix the build","createdAt":1790000000,"updatedAt":1790000100,"cwd":"/w/p","status":"idle","source":"cli"}],"nextCursor":null}}\n' "$id" ;;
+        *'"archived":false'*) printf '{"id":%s,"result":{"data":[{"id":"0190d3e0-0000-7000-8000-00000000cccc","preview":"Fix the build","createdAt":1790000000,"updatedAt":1790000100,"cwd":"/w/p","status":"idle","source":"cli"}%s],"nextCursor":null}}\n' "$id" "$new" ;;
         *) printf '{"id":%s,"result":{"data":[],"nextCursor":null}}\n' "$id" ;;
       esac ;;
   esac
@@ -896,8 +899,19 @@ done
     assert!(on_map("codex:0190d3e0-0000-7000-8000-00000000cccc"), "Codex's as it was");
     assert_eq!((codex()["ok"].clone(), codex()["error"].as_str().is_some_and(|e| e.contains("more than 2s"))), (json!(false), true), "{}", codex());
 
+    // A thread started since, whose refresh is still to come when the late
+    // list is there: that list doesn't have it, and the refresh does.
+    std::fs::write(bin.join("new"), "").expect("a new thread");
+    s.refresh_in(Duration::from_secs(2));
     std::fs::remove_file(bin.join("hang")).expect("Codex answers");
     answers().await;
+    for _ in 0..200 {
+        if on_map("codex:0190d3e0-0000-7000-8000-00000000eeee") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(on_map("codex:0190d3e0-0000-7000-8000-00000000eeee"), "the thread started while the list ran");
     asks.abort();
     s.end();
     std::fs::remove_dir_all(&home).expect("cleaned up");

@@ -150,8 +150,8 @@ pub struct MapState {
     live_queued: AtomicBool,
     /// The apps' watches, until `begin` starts the watcher with them.
     watches: Mutex<Watches>,
-    /// Asks for the map to be made again within a while (`refresh_in`).
-    refresher: Mutex<Option<tokio::sync::mpsc::UnboundedSender<Duration>>>,
+    /// Asks for the map to be made again (`refresh_in`).
+    refresher: Mutex<Option<tokio::sync::mpsc::UnboundedSender<Ask>>>,
     /// Each repo watched, by project key: its specs, and its config file.
     repo_watches: Mutex<HashMap<String, (Vec<WatchSpec>, std::path::PathBuf)>>,
     /// The repos whose status is to be read again shortly (`repo_soon`).
@@ -640,7 +640,7 @@ impl MapState {
                 let (vendor, me) = (self.vendor.clone(), self.me.clone());
                 let again = move || {
                     if let Some(m) = me.upgrade() {
-                        m.refresh_in(Duration::ZERO);
+                        m.ask_refresher(Ask::Late);
                     }
                 };
                 g.listing.ask(self.cfg.list_within, move || l.sessions(&*vendor), again).await.map(Value::Array)
@@ -1328,8 +1328,12 @@ impl MapState {
     /// Asks for the map to be made again within `within`: asks that come
     /// together make one map, the soonest one's. Nothing before `begin`.
     pub fn refresh_in(&self, within: Duration) {
+        self.ask_refresher(Ask::Within(within));
+    }
+
+    fn ask_refresher(&self, ask: Ask) {
         if let Some(tx) = lock(&self.refresher).as_ref() {
-            let _ = tx.send(within);
+            let _ = tx.send(ask);
         }
     }
 
@@ -1551,20 +1555,32 @@ impl MapState {
     }
 }
 
+// What the refresher is asked: the map within a while, or at once because
+// an app's late list of its sessions came (`Listing::ask`).
+enum Ask {
+    Within(Duration),
+    Late,
+}
+
 // Makes the map again when asked (`MapState::refresh_in`): the first ask
 // sets when, a later one may make it sooner, and asks made while the map
-// is being made, by it or by anyone else, wait for the next.
-async fn refresher(me: Weak<MapState>, mut asks: tokio::sync::mpsc::UnboundedReceiver<Duration>) {
-    while let Some(first) = asks.recv().await {
-        let mut due = tokio::time::Instant::now() + first;
-        loop {
-            tokio::select! {
-                () = tokio::time::sleep_until(due) => break,
-                more = asks.recv() => match more {
-                    Some(d) => due = due.min(tokio::time::Instant::now() + d),
-                    None => return,
-                },
-            }
+// is being made, by it or by anyone else, wait for the next. A late list
+// may be from before the change another ask is for, so the refresh that
+// takes it leaves that ask its own, which lists the sessions again.
+async fn refresher(me: Weak<MapState>, mut asks: tokio::sync::mpsc::UnboundedReceiver<Ask>) {
+    let mut due: Option<tokio::time::Instant> = None;
+    loop {
+        tokio::select! {
+            () = tokio::time::sleep_until(due.unwrap_or_else(tokio::time::Instant::now)), if due.is_some() => due = None,
+            ask = asks.recv() => match ask {
+                Some(Ask::Within(d)) => {
+                    let at = tokio::time::Instant::now() + d;
+                    due = Some(due.map_or(at, |was| was.min(at)));
+                    continue;
+                }
+                Some(Ask::Late) => {}
+                None => return,
+            },
         }
         let Some(m) = me.upgrade() else { return };
         let _ = m.refresh_after().await;
