@@ -354,6 +354,7 @@ Golden files hold its contract with the outside, and the Rust tests replay them.
 | `trust.js` | The only page the app answers |
 | `login.js` | Opening Desktop at login |
 | `background.js` | Starting the service at login, through the `xenonet` command |
+| `updates.js`, `notifications.js` | Checking for and installing updates, and showing notifications |
 | `shellenv.js` | The login shell's `PATH` |
 | `mac.js` | The macOS menu bar, the first run and the uninstaller |
 | `theme-menu.js` | The Theme menu in the tray and the menu bar |
