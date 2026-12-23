@@ -648,6 +648,25 @@ async fn a_machine_that_joins_learns_where_a_member_was_from_a_record_past_its_t
     until("desk knows where laptop is", 20, || found(&desk, "laptop").contains("invite")).await;
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_endpoint_started_again_takes_the_port_it_had() {
+    // The others keep where studio was last. Its endpoint starts again when
+    // the person answers the mDNS question, with laptop connected.
+    let studio = Host::new("port", "studio").await;
+    let laptop = Host::new("port", "laptop").await;
+    network(&studio, &laptop, "home", "studio", "laptop").await;
+    let (port, first) = {
+        let t = linked(&studio).await;
+        (t.dial.port().unwrap(), Arc::downgrade(&t))
+    };
+    // Bound where the test says, the endpoint keeps no port of its own.
+    std::fs::write(studio.dir.join("state/network/port"), port.to_string()).unwrap();
+    let (s, v) = studio.call("PUT", "/api/net/settings", json!({ "mdns": false })).await;
+    assert_eq!((s, v["mdns"].clone()), (200, json!("off")), "{v}");
+    until("the endpoint stopped", 10, || first.upgrade().is_none()).await;
+    assert_eq!(linked(&studio).await.dial.port(), Some(port));
+}
+
 // mDNS on the LAN is asked at the network's setup and kept as the
 // machine's setting. The test answers off: on, the endpoint would bind a
 // multicast socket, which the endpoint's own tests cover by the lookups it

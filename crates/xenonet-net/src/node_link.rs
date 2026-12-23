@@ -1278,18 +1278,36 @@ async fn fetch_clock(c: Weak<Common>) {
     }
 }
 
+/// How long the endpoint gets to close its connections before the next
+/// one starts anyway (iroh waits about three seconds for them).
+const CLOSING: Duration = Duration::from_secs(5);
+
 /// Stops link/2: every connection closes, and the endpoint.
 pub fn stop(c: &Common) {
-    let Some(t) = c.link2.writing().take() else { return };
+    let Some(mesh) = take_down(c) else { return };
+    if let Ok(rt) = tokio::runtime::Handle::try_current() {
+        rt.spawn(async move { mesh.close().await });
+    }
+}
+
+/// `stop`, waited for, before link/2 starts again: the endpoint holds its
+/// UDP port until it has closed.
+pub(crate) async fn stopped(c: &Common) {
+    let Some(mesh) = take_down(c) else { return };
+    let _ = tokio::time::timeout(CLOSING, mesh.close()).await;
+}
+
+/// link/2's connections closed and its parts let go: the mesh, whose
+/// endpoint is still to close.
+fn take_down(c: &Common) -> Option<Arc<Mesh>> {
+    let t = c.link2.writing().take()?;
     if let Some(f) = &t.forwards {
         f.set_mesh(None);
     }
     for l in t.mesh.links() {
         l.close(Close::Done);
     }
-    if let Ok(rt) = tokio::runtime::Handle::try_current() {
-        rt.spawn(async move { t.mesh.close().await });
-    }
+    Some(t.mesh.clone())
 }
 
 #[cfg(test)]
