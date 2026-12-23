@@ -6,6 +6,8 @@
 //! It hands the agent each thing the interop agents know how to do and
 //! prints what came of it, a JSON line a case.
 
+#![expect(clippy::print_stdout, reason = "its output is what the interop run reads")]
+
 use serde_json::{json, Value};
 use std::time::Duration;
 use tokio::sync::mpsc;

@@ -4,6 +4,8 @@
 //! and `claude:never` not at all. It prints its address and a gateway token
 //! as one JSON line, and goes when its stdin closes.
 
+#![expect(clippy::print_stdout, reason = "its output is what the interop run reads")]
+
 use async_trait::async_trait;
 use serde_json::{json, Value};
 use std::io::Read as _;
