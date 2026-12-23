@@ -1,0 +1,80 @@
+{
+  "files": {
+    "acts": {
+      "checkout": [
+        "HEAD",
+        "index",
+        "refs/heads/next"
+      ],
+      "commit": [
+        "COMMIT_EDITMSG",
+        "index",
+        "refs/heads/main"
+      ],
+      "remote": [
+        "config"
+      ],
+      "stage": [
+        "index"
+      ],
+      "worktree checkout": [
+        "refs/heads/side-next",
+        "worktrees/side/HEAD",
+        "worktrees/side/index"
+      ],
+      "worktree commit": [
+        "refs/heads/side",
+        "worktrees/side/COMMIT_EDITMSG"
+      ]
+    },
+    "head": "ref: refs/heads/next",
+    "worktree": {
+      ".git": "gitdir: /work/files/.git/worktrees/side",
+      "HEAD": "ref: refs/heads/side-next",
+      "commondir": "../..",
+      "tables": false
+    }
+  },
+  "reftable": {
+    "acts": {
+      "checkout": [
+        "index",
+        "reftable/<table>.ref",
+        "reftable/tables.list"
+      ],
+      "commit": [
+        "COMMIT_EDITMSG",
+        "index",
+        "reftable/<table>.ref",
+        "reftable/tables.list"
+      ],
+      "remote": [
+        "config"
+      ],
+      "stage": [
+        "index"
+      ],
+      "worktree checkout": [
+        "reftable/<table>.ref",
+        "reftable/tables.list",
+        "worktrees/side/index",
+        "worktrees/side/reftable/<table>.ref",
+        "worktrees/side/reftable/tables.list"
+      ],
+      "worktree commit": [
+        "reftable/<table>.ref",
+        "reftable/tables.list",
+        "worktrees/side/COMMIT_EDITMSG",
+        "worktrees/side/reftable/<table>.ref",
+        "worktrees/side/reftable/tables.list"
+      ]
+    },
+    "head": "ref: refs/heads/.invalid",
+    "worktree": {
+      ".git": "gitdir: /work/reftable/.git/worktrees/side",
+      "HEAD": "ref: refs/heads/.invalid",
+      "commondir": "../..",
+      "tables": true
+    }
+  }
+}
