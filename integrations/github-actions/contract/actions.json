@@ -1,0 +1,92 @@
+{
+  "actions/cache": {
+    "commit": "55cc8345863c7cc4c66a329aec7e433d2d1c52a9",
+    "inputs": [
+      "enableCrossOsArchive",
+      "fail-on-cache-miss",
+      "key",
+      "lookup-only",
+      "path",
+      "restore-keys",
+      "save-always",
+      "upload-chunk-size"
+    ],
+    "version": "6.1.0"
+  },
+  "actions/checkout": {
+    "commit": "3d3c42e5aac5ba805825da76410c181273ba90b1",
+    "inputs": [
+      "allow-unsafe-pr-checkout",
+      "clean",
+      "fetch-depth",
+      "fetch-tags",
+      "filter",
+      "github-server-url",
+      "lfs",
+      "path",
+      "persist-credentials",
+      "ref",
+      "repository",
+      "set-safe-directory",
+      "show-progress",
+      "sparse-checkout",
+      "sparse-checkout-cone-mode",
+      "ssh-key",
+      "ssh-known-hosts",
+      "ssh-strict",
+      "ssh-user",
+      "submodules",
+      "token"
+    ],
+    "version": "7.0.1"
+  },
+  "actions/download-artifact": {
+    "commit": "9000827ccba6bdab643e8b6fd33ac0654aef8333",
+    "inputs": [
+      "artifact-ids",
+      "digest-mismatch",
+      "github-token",
+      "merge-multiple",
+      "name",
+      "path",
+      "pattern",
+      "repository",
+      "run-id",
+      "skip-decompress"
+    ],
+    "version": "8.0.2"
+  },
+  "actions/setup-node": {
+    "commit": "8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce",
+    "inputs": [
+      "allow-alpha",
+      "architecture",
+      "cache",
+      "cache-dependency-path",
+      "check-latest",
+      "mirror",
+      "mirror-token",
+      "node-version",
+      "node-version-file",
+      "package-manager-cache",
+      "registry-url",
+      "scope",
+      "token"
+    ],
+    "version": "7.2.0"
+  },
+  "actions/upload-artifact": {
+    "commit": "cf430e030ddbb5b0abf93d22962f4752f3646cd9",
+    "inputs": [
+      "archive",
+      "compression-level",
+      "if-no-files-found",
+      "include-hidden-files",
+      "name",
+      "overwrite",
+      "path",
+      "retention-days"
+    ],
+    "version": "7.0.2"
+  }
+}

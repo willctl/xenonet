@@ -1,0 +1,215 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://xenonet.dev/schemas/integration/v1.json",
+  "$comment": "Written from crates/xenonet-model by cargo test -p xenonet-model. Change the type there, not this file.",
+  "title": "An integration",
+  "description": "What XenoNet keeps about one thing it integrates with (integrations/<id>/integration.json): the versions it was verified with, where new ones are published, the parts of it XenoNet depends on and the files that do.",
+  "type": "object",
+  "properties": {
+    "schema": {
+      "type": "string",
+      "const": "integration/v1"
+    },
+    "id": {
+      "type": "string",
+      "description": "Its folder's name under integrations/",
+      "pattern": "^[a-z0-9][a-z0-9-]*$"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "kind": {
+      "type": "string",
+      "enum": [
+        "harness",
+        "desktop",
+        "provider",
+        "protocol",
+        "tool",
+        "library"
+      ]
+    },
+    "owner": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "The files and folders of XenoNet that own what is particular to it, from the repository's root"
+    },
+    "upstream": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "description": "Its name in the registry: a package, a crate, owner/repo on GitHub, or a git URL",
+            "type": "string",
+            "minLength": 1
+          },
+          "repo": {
+            "description": "The GitHub repository, owner/repo, when the name isn't it",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "registry": {
+            "description": "Where its newest version is read from; manual has no feed, so a person looks at the page",
+            "type": "string",
+            "enum": [
+              "npm",
+              "pypi",
+              "crates",
+              "github",
+              "git",
+              "manual"
+            ]
+          },
+          "channel": {
+            "description": "The release channel XenoNet follows: latest unless the registry names others (an npm dist-tag, a git branch), or a line of versions such as 5.x",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "verified": {
+            "description": "The version XenoNet was verified with, or null when none could be. For a dependency, the version the lockfile has; for a git pin, the revision or its version",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "checked": {
+            "description": "The day it was verified, as YYYY-MM-DD, or null when it never was",
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "page": {
+            "description": "The page a person reads for new versions",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "held": {
+            "description": "Why XenoNet stays behind the newest version on purpose, when it does",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "registry",
+          "verified",
+          "checked"
+        ],
+        "additionalProperties": {}
+      },
+      "description": "What XenoNet follows for new versions, the main one first",
+      "minItems": 1
+    },
+    "surfaces": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "how": {
+            "description": "How it was checked: live (the program was run), package (its published package was read), docs, or recorded (a sample taken earlier)",
+            "type": "string",
+            "enum": [
+              "live",
+              "package",
+              "docs",
+              "recorded"
+            ]
+          },
+          "used": {
+            "description": "The files and folders of XenoNet that depend on it, from the repository's root",
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1
+          },
+          "snapshot": {
+            "description": "The snapshot of what XenoNet depends on, inside the integration's folder",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source": {
+            "description": "Where the snapshot or the facts came from: a command, a file in a package, a page",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "verified": {
+            "description": "The version it was checked at, or null when it couldn't be",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "how",
+          "used"
+        ],
+        "additionalProperties": {}
+      },
+      "description": "The parts of it XenoNet depends on"
+    },
+    "minimum": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "The oldest version XenoNet supports, or null when that isn't known"
+    },
+    "unverified": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "What couldn't be checked, and how to check it"
+    },
+    "notes": {
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  },
+  "required": [
+    "schema",
+    "id",
+    "name",
+    "kind",
+    "owner",
+    "upstream",
+    "surfaces",
+    "unverified"
+  ],
+  "additionalProperties": {}
+}

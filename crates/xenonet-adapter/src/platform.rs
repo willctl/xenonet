@@ -168,6 +168,13 @@ pub trait Platform: Send + Sync {
         None
     }
 
+    /// Its command on this machine, for an app with one: where to find it
+    /// and how to read its version, which the doctor holds against the
+    /// version XenoNet was checked with (`check::installed`).
+    fn command(&self) -> Option<Box<dyn Command>> {
+        None
+    }
+
     /// The doctor's words for how many of its sessions the map reads
     /// (`count`, as the source's health has it), or None to leave it out.
     fn counted_words(&self, _count: &Value) -> Option<String> {
@@ -356,6 +363,30 @@ pub struct Ask<'a> {
 #[async_trait::async_trait(?Send)]
 pub trait Presence {
     async fn installed(&self, c: &dyn CheckCtx) -> Result<bool, Stop>;
+}
+
+/// An app's own command, as the doctor's checks find it on the machine.
+#[async_trait::async_trait(?Send)]
+pub trait Command {
+    /// The program to run, or None when the app isn't installed.
+    async fn find(&self, c: &dyn CheckCtx) -> Result<Option<String>, Stop>;
+
+    /// The arguments that make it print its version, which must ask
+    /// nothing of the network and start nothing that stays.
+    fn version_args(&self) -> &'static [&'static str] {
+        &["--version"]
+    }
+}
+
+/// A command found on the PATH under this name, and nowhere else.
+#[derive(Clone, Copy, Debug)]
+pub struct OnPath(pub &'static str);
+
+#[async_trait::async_trait(?Send)]
+impl Command for OnPath {
+    async fn find(&self, c: &dyn CheckCtx) -> Result<Option<String>, Stop> {
+        c.which(self.0).await
+    }
 }
 
 /// A zone of the map that groups the throwaway folders an app makes: its

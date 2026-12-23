@@ -13,7 +13,9 @@ can use it. Rust gets a copy:
 `node scripts/apps.mjs` writes `crates/xenonet-adapter/src/apps.json`,
 which `xenonet-adapter` embeds and parses into typed entries, and a test
 fails when the copy is stale. Each entry is an `app/v1`
-([contracts.md](contracts.md), section 1).
+([contracts.md](contracts.md), section 1). The script also copies in the
+version each app was verified with (`checked`), from its record in
+`integrations/` ([integration-upkeep.md](../guide/integration-upkeep.md)).
 
 An entry holds only what is data. The comment at the top of `apps.js`
 says what each field means; in short:

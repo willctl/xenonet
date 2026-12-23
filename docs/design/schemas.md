@@ -50,6 +50,7 @@ Where the code is loose, the schema is too:
 | `actor/*/v1`, `drift/record/v1` | As the contracts define them | The actors' enums are open |
 | `drift/log/v1` | drift.json: when you last looked, and the `drift/record/v1`s kept | |
 | `app/v1` | An entry of the app registry (`src/shared/apps.js`, embedded in `crates/xenonet-adapter` as `apps.json`): an app XenoNet knows sessions of, and what's fixed about it. `test/apps.test.js` checks every entry | The apps XenoNet only observes have their id, name and numbat's names only |
+| `integration/v1` | An integration's record (`integrations/<id>/integration.json`): the versions it was verified with, where new ones are published, and the files that depend on each part of it. `scripts/integrations.mjs check` holds every record to it ([integration-upkeep.md](../guide/integration-upkeep.md)) | |
 
 ## Versions
 
