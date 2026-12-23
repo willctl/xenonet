@@ -739,8 +739,11 @@ fn notes_dir(w: &crate::compose::runtime::Runtime) -> PathBuf {
     Path::new(&w.setup.state_dir).join("instruction-checks")
 }
 
-fn alive(pid: u32) -> bool {
-    xenonet_os::process::running(pid, true)
+/// Waits until the run of `key` (process `pid`) has ended, by its record.
+fn wait_for(runner: &crate::compose::runtime::runs::Runner, key: &str, pid: u32) {
+    while runner.list().iter().rev().find(|r| r.key == key && r.pid == Some(f64::from(pid))).is_some_and(|r| r.end.is_none()) {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
 }
 
 fn finish(world: &crate::compose::runtime::Runtime, snap: &Snapshot, note: &Path) {
@@ -769,28 +772,26 @@ pub fn after(w: &crate::compose::runtime::Runtime, runner: &std::sync::Arc<crate
     };
     let (runner, key) = (runner.clone(), key.to_string());
     std::thread::spawn(move || {
-        loop {
-            std::thread::sleep(std::time::Duration::from_millis(100));
-            let run = runner.list().into_iter().rev().find(|r| r.key == key && r.pid == Some(f64::from(pid)));
-            if run.is_none_or(|r| r.end.is_some()) {
-                break;
-            }
-        }
+        wait_for(&runner, &key, pid);
         checking(&snap);
         finish(&world, &snap, &note);
     });
 }
 
-/// At start: the checks a service that stopped left. Each waits for its
-/// run's process to be gone, then does what `after` would have; a note
-/// that can't be read says so in Needs you's words.
+/// At start, once the runner has taken up the runs that still go
+/// (`Runner::adopt`): the checks a service that stopped left. Each waits for
+/// its run to end, then does what `after` would have; a note that can't be
+/// read says so in Needs you's words. The run's record is what is waited on,
+/// never its process's number: another program can have that by now, and
+/// would hold the folder, and put back old files over newer ones, for as
+/// long as it ran.
 pub fn resume_pending(w: &crate::compose::runtime::Runtime) {
     let Some(world) = w.arc() else { return };
     let Ok(read) = std::fs::read_dir(notes_dir(w)) else { return };
     for e in read.flatten() {
         let note = e.path();
         let parsed = std::fs::read_to_string(&note).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()).and_then(|v| from_json(&v));
-        let Some((snap, _key, pid)) = parsed else {
+        let Some((snap, key, pid)) = parsed else {
             let said = "XenoNet lost the note for checking the agent instruction files a run for someone else may have changed: read them before a session opens that folder.";
             world.log("warn", "instructions", said);
             world.emit(crate::compose::runtime::From::Engine, "instructions", serde_json::json!({ "words": said, "undone": 0, "stuck": 1 }));
@@ -798,10 +799,10 @@ pub fn resume_pending(w: &crate::compose::runtime::Runtime) {
             continue;
         };
         pending().extend(snap.roots.iter().map(|r| (r.clone(), false)));
-        let world = world.clone();
+        let (world, runner) = (world.clone(), w.router.resume.as_ref().map(|r| r.runner.clone()));
         std::thread::spawn(move || {
-            while alive(pid) {
-                std::thread::sleep(std::time::Duration::from_millis(500));
+            if let Some(runner) = runner {
+                wait_for(&runner, &key, pid);
             }
             checking(&snap);
             finish(&world, &snap, &note);
