@@ -27,7 +27,6 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use xenonet_text::sort::{locale_compare, utf16_cmp};
 use xenonet_text::text::template;
 
-pub const UNATTRIBUTED: &str = "unattributed";
 const LINEAGE_MAX: usize = 8;
 
 fn finite(v: Option<&Value>) -> Option<f64> {

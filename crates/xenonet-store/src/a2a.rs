@@ -499,13 +499,6 @@ impl A2aStore {
         })
     }
 
-    pub fn set_target(&self, id: &str, target: &str) -> R<()> {
-        self.db.write(|c| {
-            c.execute("UPDATE a2a_tasks SET target = ?2 WHERE id = ?1", params![id, target])?;
-            Ok(())
-        })
-    }
-
     /// A reply to a task; false when it was there already.
     pub fn add_reply(&self, task: &str, r: &ReplyRow) -> R<bool> {
         self.db.write(|c| {

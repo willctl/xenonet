@@ -368,14 +368,6 @@ pub fn is_session_id(id: &str) -> bool {
     run.len() >= 7 && run[0].is_ascii_alphanumeric() && run.iter().all(|c| c.is_ascii_alphanumeric() || *c == b'-')
 }
 
-/// The alternation of the apps, longest first, as the JS's SESSION_LOCAL
-/// and SESSION_PREFIX are made from it.
-pub fn session_app_alternation() -> String {
-    let mut apps: Vec<&str> = session_apps().iter().map(|(a, _)| *a).collect();
-    apps.sort_by_key(|a| std::cmp::Reverse(a.len()));
-    apps.join("|")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -360,124 +360,6 @@ pub fn contrast(a: &str, b: &str) -> f64 {
     (hi + 0.05) / (lo + 0.05)
 }
 
-/// Math.cbrt as V8 has it (FreeBSD's s_cbrt.c), to the last bit.
-#[expect(clippy::excessive_precision, reason = "s_cbrt.c's constants as it writes them, so they can be checked against it")]
-pub fn js_cbrt(x: f64) -> f64 {
-    const B1: u32 = 715094163;
-    const B2: u32 = 696219795;
-    const P0: f64 = 1.87595182427177009643;
-    const P1: f64 = -1.88497979543377169875;
-    const P2: f64 = 1.621429720105354466140;
-    const P3: f64 = -0.758397934778766047437;
-    const P4: f64 = 0.145996192886612446982;
-    let bits = x.to_bits();
-    let mut hx = (bits >> 32) as u32;
-    let low = bits as u32;
-    let sign = hx & 0x8000_0000;
-    hx ^= sign;
-    if hx >= 0x7ff0_0000 {
-        return x + x;
-    }
-    let mut t: f64;
-    if hx < 0x0010_0000 {
-        if (hx | low) == 0 {
-            return x;
-        }
-        t = f64::from_bits(0x4350_0000u64 << 32);
-        t *= x;
-        let high = (t.to_bits() >> 32) as u32;
-        t = f64::from_bits(u64::from(sign | ((high & 0x7fff_ffff) / 3 + B2)) << 32);
-    } else {
-        t = f64::from_bits(u64::from(sign | (hx / 3 + B1)) << 32);
-    }
-    let r = (t * t) * (t / x);
-    t *= (P0 + r * (P1 + r * P2)) + ((r * r) * r) * (P3 + r * P4);
-    t = f64::from_bits((t.to_bits().wrapping_add(0x8000_0000)) & 0xffff_ffff_c000_0000);
-    let s = t * t;
-    let mut r = x / s;
-    let w = t + t;
-    r = (r - t) / (w + r);
-    t + t * r
-}
-
-/// Math.hypot as V8 has it: scaled by the largest, summed with Kahan's
-/// compensation.
-pub fn js_hypot(xs: &[f64]) -> f64 {
-    let abs: Vec<f64> = xs.iter().map(|x| x.abs()).collect();
-    let mut max = 0.0f64;
-    let mut nan = false;
-    for &v in &abs {
-        if v.is_nan() {
-            nan = true;
-        } else if v > max {
-            max = v;
-        }
-    }
-    if max == f64::INFINITY {
-        return f64::INFINITY;
-    }
-    if nan {
-        return f64::NAN;
-    }
-    if max == 0.0 {
-        return 0.0;
-    }
-    let mut sum = 0.0;
-    let mut compensation = 0.0;
-    for &v in &abs {
-        let n = v / max;
-        let summand = n * n - compensation;
-        let preliminary = sum + summand;
-        compensation = (preliminary - sum) - summand;
-        sum = preliminary;
-    }
-    sum.sqrt() * max
-}
-
-/// How different two colors look: the distance between them in CIELAB
-/// (ΔE 1976). About 2 is just noticeable; past 20 they're plainly
-/// different colors.
-pub fn color_distance(a: &str, b: &str) -> f64 {
-    let lab = |hex: &str| {
-        let [r, g, bl] = linear(hex);
-        let f = |t: f64| if t > 216.0 / 24389.0 { js_cbrt(t) } else { (841.0 / 108.0) * t + 4.0 / 29.0 };
-        let x = f((0.4124 * r + 0.3576 * g + 0.1805 * bl) / 0.95047);
-        let y = f(0.2126 * r + 0.7152 * g + 0.0722 * bl);
-        let z = f((0.0193 * r + 0.1192 * g + 0.9505 * bl) / 1.08883);
-        [116.0 * y - 16.0, 500.0 * (x - y), 200.0 * (y - z)]
-    };
-    let (p, q) = (lab(a), lab(b));
-    js_hypot(&[p[0] - q[0], p[1] - q[1], p[2] - q[2]])
-}
-
-const RING_SPARES: [&str; 9] = ["#c3f584", "#f5a3ff", "#9fd0ff", "#ffc29e", "#d6c2ff", "#a8ffd1", "#ffe0f0", "#e2f5a8", "#ffffff"];
-const MEANINGFUL: [&str; 12] = ["project", "satellite", "claude", "codex", "grok", "gold", "pressure", "attention", "danger", "collision", "stuck", "lineage"];
-const CLEAR_OF_MEANING: f64 = 20.0;
-const CLEAR_OF_RINGS: f64 = 15.0;
-
-/// The rings named identities' projects stand on, in colors that mean
-/// nothing else on the map: the theme's five, each kept unless the theme
-/// has a meaningful color near it, when the first spare clear of them and
-/// of the other rings takes its place, so a name keeps its place from
-/// theme to theme.
-pub fn ring_colors(theme: &Value) -> Vec<String> {
-    let rings: Vec<String> = xenonet()["identities"].as_array().map(|a| a.iter().filter_map(Value::as_str).map(String::from).collect()).unwrap_or_default();
-    let colors = theme.get("colors");
-    let meaning: Vec<String> = MEANINGFUL.iter().filter_map(|k| colors.and_then(|c| c.get(*k))).filter_map(hex_str).map(six_digits).collect();
-    let own: Vec<String> = match theme.get("identities") {
-        Some(Value::Array(a)) if a.len() == rings.len() && a.iter().all(is_hex) => a.iter().filter_map(hex_str).map(six_digits).collect(),
-        _ => rings,
-    };
-    let mut out: Vec<String> = Vec::new();
-    for ring in own {
-        let clear = |c: &str, out: &[String]| meaning.iter().all(|m| color_distance(c, m) >= CLEAR_OF_MEANING) && out.iter().all(|r| color_distance(c, r) >= CLEAR_OF_RINGS);
-        let pick =
-            if clear(&ring, &out) { ring.clone() } else { RING_SPARES.iter().find(|c| !out.iter().any(|o| o == *c) && clear(c, &out)).map_or(ring.clone(), ToString::to_string) };
-        out.push(pick);
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -510,13 +392,10 @@ mod tests {
     }
 
     #[test]
-    fn contrast_and_distance() {
+    fn contrast_and_sonar() {
         assert_eq!(contrast("#000000", "#ffffff"), 21.0);
         assert_eq!(contrast("#ffffff", "#000000"), 21.0);
         assert_eq!((contrast("#767676", "#ffffff") * 100.0).round() / 100.0, 4.54);
-        assert_eq!(color_distance("#000000", "#ffffff").round(), 100.0);
-        assert_eq!(js_cbrt(27.0), 3.0);
-        assert_eq!(js_hypot(&[3.0, 4.0]), 5.0);
         assert_eq!(sonar_gap(Some(&json!(0.2))), Some(1.0));
         assert_eq!(sonar_gap(Some(&json!(0))), None);
     }

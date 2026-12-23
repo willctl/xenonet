@@ -50,8 +50,8 @@
 // actor reports, have their name and numbat's only, and Pi, which an
 // OpenShell sandbox runs, its headless arguments too.
 //
-// No imports, so the page and src/shared/ids.js can use it. The Rust has a
-// copy, crates/xenonet-adapter/src/apps.json: node scripts/apps.mjs writes it.
+// No imports, so the page can use it. The Rust has a copy,
+// crates/xenonet-adapter/src/apps.json: node scripts/apps.mjs writes it.
 export const APPS = [
   {
     id: "claude",
@@ -192,52 +192,11 @@ export const APPS = [
   { id: "cowork", name: "Claude Cowork", numbat: ["cowork"] },
 ];
 
-// Each app's entry, by its id.
-export const APP = Object.fromEntries(APPS.map((a) => [a.id, a]));
-
-// The apps that have a capability, in order.
-export const appsWith = (capability) => APPS.filter((a) => a.has?.includes(capability));
-
-// The apps whose transcripts XenoNet tails: Claude Code, Codex and Grok
-// Build.
-export const TAILED = appsWith("lines").map((a) => a.id);
-
-// The tailed app `app` names, or `fallback` for any other. The live tailer
-// and the normalizers still read an app they don't tail as one they do,
-// and `fallback` says which.
-export const tailedApp = (app, fallback) => (TAILED.includes(app) ? app : fallback);
-
-// The tailed app `app` names; `fallback` when it names none (nothing, or
-// ""); or null for any other app. What a command, a route, another host or
-// a reader of transcripts is given is refused when it's an app XenoNet
-// doesn't tail, not read as one it does. Where there's no default,
-// `fallback` is null.
-export const tailedOr = (app, fallback) => (app == null || app === "" ? fallback : TAILED.includes(app) ? app : null);
-
 // The apps XenoNet asks a question of or hands a session to (xenonet
 // diagnose --ask, a handoff): Claude Code and Codex, whose commands and
 // links it knows.
-export const ASKED = ["claude", "codex"];
+const ASKED = ["claude", "codex"];
 
-// The asked app `app` names; `fallback` when it names none; or null for any
-// other app, which is refused, as tailedOr does for the tailed apps.
+// The asked app `app` names; `fallback` when it names none (nothing, or
+// ""); or null for any other app, which is refused, not read as one of them.
 export const askedOr = (app, fallback) => (app == null || app === "" ? fallback : ASKED.includes(app) ? app : null);
-
-// Apps as a person reads a list of them: "claude, codex or grok".
-const orList = (ids) => (ids.length < 2 ? ids.join("") : `${ids.slice(0, -1).join(", ")} or ${ids.at(-1)}`);
-
-// Why a command or a route refused `app` where `what` takes one of `apps`
-// (the tailed apps, unless it says): --app takes claude, codex or grok,
-// not "gemini-cli".
-export const appRefusal = (what, app, apps = TAILED) => `${what} takes ${orList(apps)}, not ${JSON.stringify(app)}`;
-
-// Cursor and Grok Build run Claude Code's hooks too (Cursor's third-party
-// configs, Grok's [compat.claude]), and Grok runs Cursor's, each with a
-// payload of its own: Cursor's names its cursor_version, and Grok's keys
-// are camelCase (hookEventName, and sessionId where Claude Code has
-// session_id). Which of the two wrote a hook's input, or null for neither.
-export const hookWrittenBy = (body) =>
-  typeof body?.cursor_version === "string" ? "cursor" : body?.hookEventName !== undefined || (body?.sessionId !== undefined && body?.session_id === undefined) ? "grok" : null;
-
-// What a reader of transcripts says of an app XenoNet doesn't tail.
-export const untailed = (app) => `XenoNet doesn't read ${Object.hasOwn(APP, app) ? APP[app].name : JSON.stringify(String(app))}'s transcripts`;
