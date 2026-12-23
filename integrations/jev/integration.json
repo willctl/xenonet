@@ -1,0 +1,18 @@
+{
+  "schema": "integration/v1",
+  "id": "jev",
+  "name": "JevRouter",
+  "kind": "tool",
+  "owner": ["crates/xenonet-service/src/compose/integrations/jev.rs"],
+  "upstream": [
+    { "name": "https://github.com/Arcobalneo/JevRouter", "registry": "git", "channel": "main", "verified": "b1cdf80593ee530cedd99728a938f4e74ddd556b", "checked": "2026-12-23", "held": "Its main branch is older than this commit: it was moved back to 889e9be (18 September 2026) from this one (4 October 2026)." }
+  ],
+  "surfaces": [
+    { "name": "route()", "how": "live", "used": ["crates/xenonet-service/src/compose/integrations/jev.rs", "crates/xenonet-service/src/compose/integrations/routing.rs"], "snapshot": "contract/route.json", "source": "src/router.ts, built and run", "verified": "b1cdf80593ee530cedd99728a938f4e74ddd556b" }
+  ],
+  "minimum": null,
+  "unverified": [
+    "The decision model itself (~typesafe/jev-latest on OpenRouter): no key here. Its answer's shape is what the provider integration records; to check one, send a routing decision from Route task."
+  ],
+  "notes": "XenoNet carries none of JevRouter's code: jev.rs applies the same ranking and policy rules, for one stage of at most 32 candidates. JevRouter is MIT, and isn't published on npm."
+}
