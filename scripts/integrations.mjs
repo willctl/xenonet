@@ -10,6 +10,7 @@
 //                                                runs the probes against the snapshots
 //   npm run integrations -- check [id]           offline: the records, their paths and the pins agree
 //   npm run integrations -- bump <id> [version]  probes the newest version and records it
+//   npm run integrations -- table                writes the guide's table of what is supported
 //
 // list, outdated and probe take --json. The newest version is the newest that
 // has been out three days, or --min-age. The weekly workflow
@@ -21,6 +22,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { checkRecords, readPins, readRecords } from "./integrations/records.mjs";
 import { hasProbe, probe, verify, write } from "./integrations/probe.mjs";
+import { place, supported, TABLE_IN } from "./integrations/table.mjs";
 import { compare, latestOf, MIN_AGE_DAYS, publishedOf, sameRevision, standing } from "./integrations/versions.mjs";
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -37,6 +39,7 @@ const HELP = `npm run integrations -- <command>
   bump <id> [version] [--by-hand]
                                 probes the newest version (or the one named) and records it;
                                 --by-hand records the version of one with no probe, which you checked
+  table                         writes the table in docs/guide/integration-upkeep.md
 
 list, outdated and probe take --json. list, outdated, probe and bump take
 --min-age <days>: a version counts as the newest once it has been out that
@@ -212,14 +215,28 @@ async function probes({ positionals: [id], values: { all, version, write: record
     }
   }
   if (json) out(JSON.stringify(results, null, 2));
-  if (record) writeApps();
+  if (record) writeCopies();
   return bad ? 1 : 0;
 }
 
-// The app registry's copy for the Rust has each harness's version from its
-// record, for the doctor.
-function writeApps() {
+// What is written from the records: the app registry's copy for the Rust,
+// which has each harness's version for the doctor, and the guide's table.
+function writeCopies() {
   spawnSync(process.execPath, [path.join(ROOT, "scripts/apps.mjs")], { stdio: ["ignore", "ignore", "inherit"] });
+  writeTable();
+}
+
+const guide = () => path.join(ROOT, TABLE_IN);
+function writeTable() {
+  const was = fs.readFileSync(guide(), "utf8");
+  const now = place(was, supported(readable()));
+  if (now !== was) fs.writeFileSync(guide(), now);
+  return now !== was;
+}
+
+function tableCommand() {
+  out(writeTable() ? `wrote the table in ${TABLE_IN}` : `the table in ${TABLE_IN} is current`);
+  return 0;
 }
 
 // The commands that test an integration's own code.
@@ -251,7 +268,7 @@ async function bump({ positionals: [id, version], values }) {
     verify(it, versions, it.record.surfaces.map((s) => s.name));
     out(`${id} is recorded as checked by hand at ${Object.entries(versions).map(([n, v]) => `${n} ${v}`).join(", ")}`);
   } else throw new Error(`integrations/${id} has no probe, so nothing here can check it. Check it yourself, as its record's "unverified" says, then: npm run integrations -- bump ${id} ${versions[it.record.upstream[0].name]} --by-hand`);
-  writeApps();
+  writeCopies();
   const pin = readPins(ROOT);
   const pinned = it.record.upstream.filter((u) => versions[u.name] && pin(u) && !pin(u).versions.includes(versions[u.name]));
   out();
@@ -273,11 +290,18 @@ export async function fitter() {
   };
 }
 
+// Whether the guide's table is what the records say.
+export const current = () => {
+  const text = fs.readFileSync(guide(), "utf8");
+  return place(text, supported(readRecords(ROOT))) === text;
+};
+
 async function check({ positionals: [id] }) {
   const { APPS } = await import("../src/shared/apps.js");
   const records = readRecords(ROOT);
   if (id && !records.some((r) => r.id === id)) throw new Usage(`there's no integrations/${id}`);
   const found = checkRecords({ root: ROOT, records, apps: APPS, fits: await fitter() });
+  if (!found.problems.length && !current()) found.problems.push(`${TABLE_IN}: its table isn't what the records say: npm run integrations -- table`);
   const [problems, notes] = [found.problems, found.notes].map((l) => (id ? l.filter((p) => p.startsWith(`integrations/${id}: `)) : l));
   for (const n of notes) out(`note: ${n}`);
   for (const p of problems) out(p);
@@ -338,6 +362,7 @@ const COMMANDS = {
   probe: probes,
   check,
   bump,
+  table: tableCommand,
   report,
   issue,
 };
