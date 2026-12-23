@@ -1,8 +1,8 @@
-//! OpenCode: every TUI runs its own HTTP server, on a random port unless
-//! started with --port: core/delivery/opencode.js. XenoNet finds the
-//! running opencode processes and the ports they listen on, asks each which
-//! sessions it has, and posts the message to the session with
-//! prompt_async, which starts a turn in the live TUI.
+//! OpenCode: core/delivery/opencode.js. `opencode serve` runs an HTTP
+//! server, and a TUI does when it's started with --hostname or --port.
+//! XenoNet finds the running opencode processes and the ports they listen
+//! on, asks each which sessions it has, and posts the message to the session
+//! with prompt_async, which starts a turn in the live TUI.
 //!
 //! The commands and files that find the servers are `System`'s; the clock,
 //! the servers' processes and ports, and HTTP to them are `Host`'s.
