@@ -90,8 +90,9 @@ impl EngineRoutes<'_> {
             "who-has" => e.who_has(Some(me), &js_string_or_empty(&get(b, "path"))).await,
             "send" => e.send(me, pick(b, &[("to", "to"), ("text", "text"), ("replyTo", "replyTo")]), extra).await,
             "inbox" => {
-                let secs = to_number(b.get("waitSeconds")).min(120.0);
-                let secs = if secs.is_nan() || secs <= 0.0 { 0.0 } else { secs };
+                // Not said, it's NaN, whose min with 120 is 120.
+                let secs = to_number(b.get("waitSeconds"));
+                let secs = if secs > 0.0 { secs.min(120.0) } else { 0.0 };
                 e.inbox(me, Duration::from_secs_f64(secs)).await
             }
             "claim" => {
