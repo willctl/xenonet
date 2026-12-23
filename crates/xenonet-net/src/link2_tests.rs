@@ -286,6 +286,16 @@ impl Party {
         }
     }
 
+    /// Its head of `author`'s feed moved.
+    fn filled(&self, author: &str, network: &str) {
+        let head = self.head(author, network);
+        let by_author = self.views.locked().get(network).and_then(|v| v.by_machine(author).map(|m| PeerId(m.keys.sign)));
+        let ask = self.fetching.locked().fetches.rest(network, author, head, by_author, self.now_ms());
+        if let Some(a) = ask {
+            self.ask(a);
+        }
+    }
+
     fn lacks(&self, network: &str, author: &str, from: PeerId) {
         let ask = {
             let mut f = self.fetching.locked();
@@ -540,7 +550,7 @@ impl Machine for Party {
                     // of it.
                     let counter = body["counter"].as_u64().unwrap_or(0);
                     let host = self.member_by_peer(&env.network, peer).map(|m| m.id).unwrap_or_default();
-                    self.presence.locked().theirs.took(peer, &host, &env.network, counter);
+                    self.presence.locked().theirs.took(peer, &host, &env.network);
                     let mut seen = self.seen.locked();
                     let (had, own) = seen.entry(peer).or_default();
                     if counter > *had {
@@ -583,8 +593,7 @@ impl Machine for Party {
             Offer::New(applied) => {
                 self.ended.locked().extend(applied.ended.iter().copied());
                 self.applied.locked().extend(applied.entries);
-                let head = self.head(&author, &network);
-                self.fetching.locked().fetches.filled(&network, &author, head);
+                self.filled(&author, &network);
             }
             Offer::Duplicate => {
                 self.duplicates.fetch_add(1, Ordering::SeqCst);
@@ -631,11 +640,14 @@ impl Machine for Party {
                     }
                     crate::holder::Held { entry, open: !ended.contains(&e.pos()) }
                 })
+                .take(crate::holder::SERVE)
                 .collect()
         };
         let admitted = self.admitted.locked().clone();
         let at = |m: &Member| admitted.get(&(network.to_string(), m.id.clone())).copied().unwrap_or(0);
+        let here = self.member_by_peer(network, peer).map_or(0, |m| at(&m));
         let now = self.now_ms();
+        let held = |from: Pos| crate::holder::gather(from, here, held);
         let out = crate::holder::serve(&view, at, peer, (network, author, from), held, &mut self.fetching.locked().limits, now);
         self.served.fetch_add(out.iter().filter(|o| matches!(o, Out::Envelope(_))).count() as u64, Ordering::SeqCst);
         out
@@ -650,7 +662,7 @@ impl Machine for Party {
         self.up.locked().insert(peer, up);
         let mut p = self.presence.locked();
         if up {
-            p.theirs.up(peer);
+            p.up(peer);
         } else {
             p.disconnected(peer, self.now_ms());
         }
@@ -691,13 +703,13 @@ impl Machine for Party {
                     self.lacks(&network, &author, peer);
                     return;
                 };
+                self.fetching.locked().fetches.compacted(&network, &author, c.compact().pos());
                 let offered = self.feed.locked().offer_compacted(c);
                 if let Ok(Offer::New(applied)) = offered {
                     self.ended.locked().extend(applied.ended.iter().copied());
                     self.applied.locked().extend(applied.entries);
                 }
-                let head = self.head(&author, &network);
-                self.fetching.locked().fetches.filled(&network, &author, head);
+                self.filled(&author, &network);
             }
             _ => {}
         }
@@ -1184,6 +1196,34 @@ fn the_removal_queued_for_the_removed_machine_goes_though_its_network_left_the_c
             tokio::time::sleep(Duration::from_millis(500)).await;
             assert!(!b2.chains.locked().iter().any(|(n, v)| n == network && v["what"] == "other"), "nothing else of {network}");
         }
+        Ok(())
+    });
+    s.run().unwrap();
+}
+
+#[test]
+fn a_record_past_the_limit_is_left_out_and_the_next_one_goes_on_the_same_connection() {
+    let mut s = sim(27);
+    let a = Party::new(A, &[(N1, &[A, B])]);
+    let b = Party::new(B, &[(N1, &[A, B])]);
+    serve(&mut s, &b);
+    let (a2, b2) = (a.clone(), b.clone());
+    s.client("a", async move {
+        a2.start().await?;
+        settled(&a2, &b2).await?;
+        let record = |what: String| Out::Control(Control::Chain { network: N1.into(), body: json!({ "what": what }) });
+        let hellos = b2.hellos.locked().len();
+        a2.on_own(move |l| {
+            let long = |c| Envelope { network: N1.into(), body: vec![0; MAX_RECORD], ..loose_or_kept(c, "long") };
+            l.send(peer(B), record("x".repeat(MAX_RECORD))).unwrap();
+            l.send(peer(B), Out::Envelope(long(Class::Kept))).unwrap();
+            l.send(peer(B), record("next".into())).unwrap();
+        });
+        until("the next one at b", || b2.chains.locked().iter().any(|(_, v)| v["what"] == "next")).await?;
+        let e = a2.claim(N1, 1);
+        a2.send(&e, B);
+        until("an entry at b", || b2.kept_from(A, N1).len() == 1).await?;
+        assert_eq!((b2.chains.locked().len(), b2.hellos.locked().len()), (1, hellos), "the long one didn't go, and nothing connected again");
         Ok(())
     });
     s.run().unwrap();

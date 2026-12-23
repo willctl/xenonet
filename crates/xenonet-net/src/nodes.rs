@@ -650,8 +650,12 @@ async fn supervise(nodes: Weak<Nodes>) {
             }
         };
         if restart {
+            // What the ended task held of the endpoint goes with it, and the
+            // endpoint closes: the next takes its port, where the others
+            // know this machine.
             task.abort();
-            link2n::stop(&common);
+            let _ = task.await;
+            link2n::stopped(&common).await;
         }
     }
 }

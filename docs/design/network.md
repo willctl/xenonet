@@ -146,12 +146,12 @@ The policy still reads a `gateway` op, which nothing writes
   sign the same entry (`xenonet net approve`, `POST /api/net/approve`).
 - **How it travels** (`node_chain.rs`). Each link/2 hello names the
   chain's head; a peer with another head asks for what it lacks
-  (`ChainWant`), and the one that holds more answers in batches. An entry
-  a machine appends, or takes from a member, goes on to every member it's
-  connected to, with the owner's person chain beside it, so it reaches
-  each member from any other. Proposals go the same way, and a machine
-  keeps one only when its own chain would take it but for the second
-  signer. Before drafting an entry, a machine asks the members it's
+  (`ChainWant`), and the one that holds more answers in batches, the last
+  marked `done`. An entry a machine appends, or takes from a member, goes
+  on to every member it's connected to, with the owner's person chain
+  beside it, so it reaches each member from any other. Proposals go the
+  same way, and a machine keeps one only when its own chain would take it
+  but for the second signer. Before drafting an entry, a machine asks the members it's
   connected to for anything past its own head and waits 1.5 s for them.
   Every entry is decided by the receiver's own copy under the policy,
   whoever passed it on: a member can withhold an entry, never forge or
@@ -228,6 +228,8 @@ never waits on a relay when there's none. iroh is pinned at 1.4.1 with
 
 Every record is a big-endian u32 length and that much JSON, at most
 1 MiB. A uni stream's first record names its kind; the rest are envelopes.
+One that would be longer is logged and left out, and the connection goes
+on.
 
 **The hello** lists, for each network this machine is in with the peer by
 its own chains (64 at most), the chain's head and the feed heads it holds
@@ -235,7 +237,10 @@ there (how far it applied each author's kept entries), with its clock. The
 receiver reads only the networks the peer is in by *its* chains, so a
 hello never tells a machine of a network it doesn't share. An author that
 reads its own feed's head in a hello sends what comes after, so kept
-entries a peer hasn't acked go again on every connect.
+entries a peer hasn't acked go again on every connect. Its `ext` lists the
+id of the entry this machine applied last of the peer's own feed in each
+network, by which a peer restored from a backup learns that it was
+(Incarnations, below).
 
 **Dials.** A machine keeps a connection to every member of its networks,
 up to 50 machines. A dial waits 15 s; one that fails waits 250 ms,
@@ -313,9 +318,19 @@ header. Entries are 64 KiB at most.
   the 7-day retention and the 8-day per-act token), and one older than 7
   days by its signed time is refused.
 - **Incarnations.** A restored store, or XenoNet set up again with the same
-  machine key, writes from a new incarnation, `max(now, last + 1)`, whose
-  first entry links to the last kept entry its author still holds. A
-  receiver takes that as a restore, never a fork.
+  machine key, writes from a new incarnation, `max(now, last + 1)`, which
+  a receiver takes as a restore, never a fork. A machine learns its store
+  was restored from the next peer's hello (`Shared::restored_by`): the peer
+  holds a place in this machine's feed that it never wrote, or another
+  entry than the one it wrote there since, which the hello's `ext` tells by
+  the entry's id. What it wrote before that hello may clash with what any
+  peer holds, so the new incarnation's first entry names none
+  (`Link::ORIGIN`). It writes everything it still holds again there, with
+  the times it was signed at, and compacts at once: that ends what the
+  peers hold of the old incarnation and isn't open here, and is the answer
+  to a member that has none of either. A backup with no kept entry of this
+  machine's leaves nothing to compact, so what the peers hold ends at its
+  first compaction after that.
 - **Delivery.** A loose entry goes to its recipient, a kept one to every
   member, each sealed for it. To a member that's connected it goes at
   once. To one that's away it goes to the network's mailboxes that are
@@ -350,10 +365,14 @@ stale incarnation, or serve a subset that hides a fork. So:
   and starts over. A fork split across two holders shows in `prev`.
 - **Members only.** A holder serves a network's entries only to a current
   member of it by its own chain, sealed again for that member, 256 an
-  answer at most. Entries signed before the requester was admitted go only
+  answer at most. Once those are applied, the receiver asks the same
+  holder for the next ones, until it holds as much as the furthest hello
+  said (`Fetches::rest`). Entries signed before the requester was admitted go only
   inside the author's own compaction (the live set), never as history the
-  new member wasn't there for; without one, the holder says it lacks them
-  and the receiver asks the author.
+  new member wasn't there for: the holder reads on until the compact entry
+  that covers them (`holder::gather`). Without one, or with some of the
+  range itself held only as headers, it says it lacks them and the
+  receiver asks the author.
 - **Rate limits** per requester: 600 records and 60 messages a minute.
 
 ## Mailboxes and Held receipts
@@ -401,11 +420,14 @@ A mailbox is a member the chain's `mailboxes` op names (`mailbox.rs`).
 - **Deltas on change.** The engine says what this machine's presence is;
   a change goes as a delta at a new version, and nothing goes while
   nothing changes. A peer that has the version before gets the delta; any
-  other gets the snapshot. Versions only go up, across restarts too, and a
+  other gets the snapshot, and one with a new connection counts as having
+  nothing. Each peer's go in the order of their versions. Versions only go up, across restarts too, and a
   receiver takes only a version past the one it holds.
 - **Valid while connected.** A peer's presence holds while its connection
   is up (QUIC's keep-alives), and goes 30 s after the connection does,
-  unless it comes back. Presence is never stored and never relayed.
+  unless it comes back. What it sends when it's back later is taken at any
+  version, since the version hasn't moved if nothing changed there.
+  Presence is never stored and never relayed.
 - **What it carries:** each agent by its `agt_` id (an actor with its
   slug), app, title, state, what it says it's doing, its project
   (`projectKey`, a `prj_…`), branch, folder as `~`, when it was last
@@ -647,11 +669,15 @@ connection's control stream, with the records it holds of the other
 members, so a machine that reached one member finds the rest. A receiver
 takes one only when, by its own chain, the host is a member with that
 endpoint id, the signature is by its machine signing key, and the relay
-is one the network lists; one past its time, or made more than five
-minutes ahead, is dropped. Records go into iroh's memory lookup with their
-TTL, and into `addresses.json` in the network's folder, so after a restart
-a machine dials the members where they were. A Tailscale or WireGuard
-address is just another direct address.
+is one the network lists. One made more than five minutes ahead is
+dropped, and so is one no newer than the one held. One past its time is
+still where to try first: a member on a network that's been up a while has
+no newer one of the others, since each goes only on a connect. It's kept
+and dialled, and passed on only on a connect or a join. Records go into
+iroh's memory lookup, for their TTL or, past it, ten minutes, and into
+`addresses.json` in the network's folder, so after a restart a machine
+dials the members where they were. A Tailscale or WireGuard address is
+just another direct address.
 
 ## Clocks
 
@@ -691,8 +717,8 @@ in chains, kept forever.
 
 **When** (`compaction.rs`, `Shared::compact_if_due`). Each machine
 compacts its own feed in each network on its own: after 256 kept entries
-since its last compact entry (`compaction::AFTER`, checked as it writes
-one), and on a look every six hours (`compaction::EVERY_MS`) for entries
+since its last compact entry, or since a look that found nothing to drop
+(`compaction::AFTER`, checked as it writes one), and on a look every six hours (`compaction::EVERY_MS`) for entries
 whose retention ran out while nothing was written. It writes a compact
 entry only when one would drop something besides an earlier compact
 entry. Which claims and handoffs are still open is read from the feed
@@ -708,7 +734,12 @@ the receiver checks from the signed id at `upto` down to what it holds,
 so a fork inside a compacted range still shows. The author answers so
 whenever what a member wants, or its hello says it lacks, is below the
 floor (`resend_sealed`), then sends what came after; a holder answers so
-for history the requester wasn't there for.
+for history the requester wasn't there for. An answer whose headers and
+live entries pass 512 KiB goes in several `compacted` records, numbered in
+their bodies (`parts.rs`), which the receiver joins before it reads them:
+an author keeps the header of everything it ever compacted, some 330 bytes
+each, so a new member's answer passes one record after about 3,000 kept
+entries.
 
 **The receiver** checks every entry of a `Compacted`, from the author or a
 holder, against the author's machine signing key in its own chain, and
@@ -1156,12 +1187,14 @@ in several.
   its own iroh endpoint on loopback, joined by invites: `net.rs` (the
   routes), `net_engine.rs` (the real engine: presence, messages and
   receipts, gaps, a fork, broadcasts, claims, handoffs, the person's acts,
-  A2A, removal, a cancel that stops a run through a compaction, and a
-  compaction that ends a handoff its live set no longer holds), `net_map.rs` (cards from presence, window reads, load),
+  A2A, removal, a cancel that stops a run through a compaction, a
+  compaction that ends a handoff its live set no longer holds, and a
+  machine restored from a backup that wrote before it met anyone), `net_map.rs` (cards from presence, window reads, load),
   `net_svc.rs` (services), `net_many.rs` (nothing of N1 reaches an
   N2-only member, removal from one network leaves the other flowing, a
   mailbox named at the window and taken off by itself, a rekeyed
-  machine that stays a member while its old key is refused, and a machine
+  machine that stays a member while its old key is refused, a machine that
+  joins a member with 4,000 kept entries, and a machine
   a week behind that takes the live set from a compaction made on its own,
   never the claim it held behind a gap that the compaction dropped)
   and `xenolith.rs` (sync/2 over the forward).
@@ -1176,8 +1209,8 @@ in several.
 ## Not built yet
 
 - **Relays.** No command installs `relay-ca.pem` or sets a relay's auth
-  token, and a home relay that moves reaches the members in the next
-  address record a connection sends.
+  token, and a home relay or a direct address that moves reaches the
+  members in the next address record a connection sends.
 - **Past 50 machines.** Connections are kept to every member up to 50;
   the lazy dial past that isn't built.
 - **The engine in several networks.** Presence is one body for every

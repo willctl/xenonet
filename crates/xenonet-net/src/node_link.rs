@@ -63,13 +63,14 @@
 //! its own chain. Its relays are the machine's (`nodes::home`): the ones
 //! every network lists, and the ones it adds of its own.
 
-use super::{json, Arc, Common, Locked, NetFile, ReadWrite, Shared, Value, Weak, RESEND};
-use crate::dial::{Close, Dial, Mesh, PeerId};
+use super::{json, Arc, Common, Locked, NetFile, ReadWrite, Shared, Value, Weak, R, RESEND};
+use crate::dial::{Close, Dial, Link, Mesh, PeerId};
 use crate::endpoint::{added_roots, peer_id, IrohDial, Relay, Relays, Settings};
 use crate::envelope::{Class as EnvClass, Envelope, Me as Recipient};
 use crate::holder::{self, Ask, Fetching};
 use crate::link2::{Control, Links, Machine, NetHello, Out};
 use crate::mailbox::{self, Post};
+use crate::persist::on_turn;
 use crate::presence::{self as live, Live};
 use crate::roster::Member;
 use std::collections::{HashMap, VecDeque};
@@ -102,6 +103,8 @@ pub struct Transport2 {
     /// The feeds with a gap and the holders asked, and the requesters this
     /// machine serves as a holder.
     pub fetching: std::sync::Mutex<Fetching>,
+    /// The compacted ranges coming in parts.
+    parts: std::sync::Mutex<crate::parts::Parts>,
     /// A fetch began: the clock that moves fetches on looks again.
     fetch_due: tokio::sync::Notify,
     /// What this machine owes and hands over as a mailbox, and what it
@@ -334,7 +337,8 @@ impl Shared {
             });
         }
         if let Some(r) = view.by_machine(&to).map(|m| peer_id(&m.keys)).filter(|p| t.links.is_connected(*p)) {
-            let out = t.post.locked().handing.start(self.opts.persist.as_ref(), &env.network, &to, false).unwrap_or_default();
+            let kept = self.opts.persist.as_ref();
+            let out = on_turn(kept, || t.post.locked().handing.start(kept, &env.network, &to, false)).unwrap_or_default();
             for e in out {
                 let _ = t.links.send(r, Out::Envelope(e));
             }
@@ -394,6 +398,7 @@ impl Shared {
         let Some(net) = self.network() else { return };
         if let Some(p) = self.peers.locked().get_mut(&e.host) {
             p.online = false;
+            p.counter = 0;
         }
         self.log("net.link2", &format!("{}'s presence ended: its link/2 connection has been gone 30 s", e.host));
         let window = self.roster().view_ref().is_some_and(|v| v.is_window(&e.host));
@@ -442,7 +447,10 @@ impl Shared {
     }
 
     /// An address record from `from`, taken when this machine's copy of
-    /// the chain says it is `from`'s own and holds now.
+    /// the chain says the member it's of signed it, and it's newer than the
+    /// one held. One past its time is taken as a hint where to dial, as the
+    /// kept ones are (`load_records`): what a member passes on of another is
+    /// as old as that one's last connection to it.
     pub(super) fn address_in(&self, from: &str, record: &Value, how: &'static str) {
         let Some(t) = self.link2() else { return };
         let r = match AddressRecord::parse(record) {
@@ -452,11 +460,23 @@ impl Shared {
                 return;
             }
         };
+        let how = if r.host == from { how } else { "forwarded" };
+        let key = (r.network.clone(), r.host.clone());
+        // Held already, as most are on a connect: one more way it was
+        // found, and nothing to check or pass on. Nor is an older one.
+        let held = t.records.locked().get(&key).map(|(at, v)| (*at, v == record));
+        if let Some((at, same)) = held.filter(|(at, _)| *at >= r.at) {
+            if at == r.at && same {
+                t.found.locked().entry(key).or_default().insert(how);
+            }
+            return;
+        }
         let now = self.now().max(0.0) as u64;
         let checked = {
             let roster = self.roster();
             match roster.view_ref() {
-                Some(v) => r.verify(v, now).map_err(|e| e.message),
+                // As of when it was made, unless that's ahead of the clock.
+                Some(v) => r.verify(v, r.at.min(now)).map_err(|e| e.message),
                 None => Err("this machine's chain is empty".into()),
             }
         };
@@ -464,33 +484,24 @@ impl Shared {
         // machine key, which `verify` checked, so whoever passes it on can
         // withhold it but not change it. Never one of this machine's.
         let me = self.network().map(|n| n.host);
-        let how = if r.host == from { how } else { "forwarded" };
         if let Err(why) = checked.and_then(|()| if me.as_deref() == Some(r.host.as_str()) { Err(format!("{from} sent this machine's own address record")) } else { Ok(()) }) {
             self.log("net.link2", &format!("an address record from {from} was refused: {why} (made at {}, for {} s; now {now})", r.at, r.ttl));
             return;
         }
         {
             let mut held = t.records.locked();
-            let key = (r.network.clone(), r.host.clone());
-            if let Some((at, _)) = held.get(&key) {
-                if *at > r.at {
-                    return;
-                }
-                if *at == r.at {
-                    // Held already: one more way it was found, and nothing
-                    // to pass on.
-                    t.found.locked().entry(key).or_default().insert(how);
-                    return;
-                }
+            if held.get(&key).is_some_and(|(at, _)| *at >= r.at) {
+                return;
             }
-            held.insert(key, (r.at, record.clone()));
+            held.insert(key.clone(), (r.at, record.clone()));
         }
         self.keep_records(&r.network);
-        // A record this machine hadn't held goes on to the other members
-        // it's connected to now, so a machine that just joined, or moved,
-        // is found by members it hasn't reached yet.
+        // One that holds now, which this machine hadn't, goes on to the
+        // other members it's connected to, so a machine that just joined,
+        // or moved, is found by members it hasn't reached yet.
+        let left = r.until().saturating_sub(now);
         let skip = [Some(from), Some(r.host.as_str())];
-        if let Some(view) = self.roster().view_ref() {
+        if let Some(view) = self.roster().view_ref().filter(|_| left > 0) {
             for (host, m) in &view.members {
                 let p = peer_id(&m.keys);
                 if !skip.contains(&Some(host.as_str())) && t.links.is_connected(p) {
@@ -499,10 +510,10 @@ impl Shared {
             }
         }
         let direct: Vec<std::net::SocketAddr> = r.addrs.iter().filter_map(|a| a.parse().ok()).collect();
-        let ttl = Duration::from_millis(r.until().saturating_sub(now));
+        let ttl = if left > 0 { Duration::from_millis(left) } else { Duration::from_secs(ADDRESS_TTL_S) };
         let peer = PeerId(r.endpoint);
         if t.dial.addresses().put(peer, &direct, r.relay.as_deref(), ttl).is_ok() {
-            t.found.locked().entry((r.network.clone(), r.host.clone())).or_default().insert(how);
+            t.found.locked().entry(key).or_default().insert(how);
             t.links.nudge(peer);
         }
     }
@@ -596,10 +607,14 @@ impl Shared {
         }
     }
 
-    /// This machine holds `author`'s feed in `network` up to `head`.
+    /// This machine holds `author`'s feed in `network` up to `head`: what a
+    /// holder has past its last answer is wanted next.
     pub(super) fn link2_filled(&self, network: &str, author: &str, head: Pos) {
-        if let Some(t) = self.link2() {
-            t.fetching.locked().fetches.filled(network, author, head);
+        let Some(t) = self.link2() else { return };
+        let by_author = self.roster().view_ref().and_then(|v| v.by_machine(author).map(|m| peer_id(&m.keys)));
+        let ask = t.fetching.locked().fetches.rest(network, author, head, by_author, self.now().max(0.0) as u64);
+        if let Some(a) = ask {
+            self.link2_ask(&t, a);
         }
     }
 
@@ -613,7 +628,7 @@ impl Shared {
         match (self.opts.persist.feed_compacted(&net.id, after), self.machine_id()) {
             (Ok(Some(c)), Some(me)) => {
                 after = c.compact.pos();
-                out.push(Out::Control(Control::Compacted { network: net.id.clone(), author: me, body: c.to_json() }));
+                out.extend(crate::parts::split(&net.id, &me, &c));
             }
             (Err(e), _) => self.log("net.link2", &format!("this machine's compaction couldn't be read to send: {}", e.message)),
             _ => {}
@@ -665,6 +680,31 @@ impl Machine for NodeMachine {
         Some(NetHello { network: net.id, chain, feeds })
     }
 
+    // Beside the networks: the entry this machine holds last of the peer's
+    // own feed in each, by its id, where the hello has only its place.
+    fn hello_ext(&self, link: &Link) -> Option<Value> {
+        let heads: Vec<Value> = link
+            .networks()
+            .iter()
+            .filter_map(|network| {
+                let n = self.of(network)?;
+                n.head_of_theirs(&n.in_network(network)?, &n.member_at(link.peer())?.machine.id())
+            })
+            .collect();
+        (!heads.is_empty()).then(|| json!({ "heads": heads }))
+    }
+
+    fn hello_ext_in(&self, link: &Link, ext: Option<&Value>) -> R<()> {
+        for h in ext.and_then(|e| e["heads"].as_array()).into_iter().flatten() {
+            let (Some(network), Some(inc), Some(seq), Some(id)) = (h["network"].as_str(), h["inc"].as_u64(), h["seq"].as_u64(), h["id"].as_str()) else { continue };
+            let Some(n) = self.of(network).filter(|_| link.carries(network)) else { continue };
+            if let (Some(net), Some(m)) = (n.in_network(network), n.member_at(link.peer())) {
+                n.restored_by(&net, &m.id, Pos::new(inc, seq), Some(id));
+            }
+        }
+        Ok(())
+    }
+
     fn hello_in(&self, peer: PeerId, hello: &NetHello) -> Vec<Out> {
         let Some(n) = self.of(&hello.network) else { return Vec::new() };
         let (Some(net), Some(m), Some(me)) = (n.in_network(&hello.network), n.member_at(peer), n.machine_id()) else { return Vec::new() };
@@ -672,7 +712,7 @@ impl Machine for NodeMachine {
         // network, whatever the others are.
         n.common.heads_at.locked().insert(net.id.clone(), n.now());
         // Where the peer stands with this machine's feed: past what it
-        // wrote means this machine's store was restored (`ack_in`).
+        // wrote means this machine's store was restored (`restored_by`).
         let at = hello.head_of(&me);
         if at != Pos::ORIGIN {
             n.ack_in(&net, &m.id, at);
@@ -695,14 +735,15 @@ impl Machine for NodeMachine {
         // queue, since what was on the way before may not have come.
         let mut out = Vec::new();
         if let Some(t) = n.link2() {
-            let mail = t.post.locked().handing.start(n.opts.persist.as_ref(), &net.id, &peer_machine, true);
+            let kept = n.opts.persist.as_ref();
+            let mail = on_turn(kept, || t.post.locked().handing.start(kept, &net.id, &peer_machine, true));
             out.extend(mail.unwrap_or_default().into_iter().map(Out::Envelope));
         }
         // This machine's presence, whole, on every new connection: once,
         // in the first network the connection carries.
         let presence_here = presence_node(&n.common, peer).is_some_and(|p| Arc::ptr_eq(&p, &n));
-        if let Some(snap) = n.link2().filter(|_| presence_here).and_then(|t| t.presence.locked().connected(peer)) {
-            out.extend(n.live_for(&net, peer, &snap).map(Out::Envelope));
+        if let Some(t) = n.link2().filter(|_| presence_here) {
+            presence_out(&n.common, &t, |live, _| live.connected(peer).map(|snap| (peer, snap)).into_iter().collect());
         }
         out.extend(n.resend_sealed(&net, &m, at));
         if let Some(t) = n.link2() {
@@ -710,7 +751,7 @@ impl Machine for NodeMachine {
         }
         xenonet_model::ops::Sink::peer_up(n.sink.as_ref(), &m.id, &net.id);
         // The chain, where the heads differ, and what waits for approval.
-        out.extend(n.chain_hello(hello.chain.as_deref()));
+        out.extend(n.chain_hello(peer, hello.chain.as_deref()));
         if !n.proposals().is_empty() {
             out.extend(n.chain_since(u64::MAX));
         }
@@ -740,9 +781,8 @@ impl Machine for NodeMachine {
                     }
                 }
                 Ok(body) => {
-                    let counter = body.get("counter").and_then(Value::as_f64).map_or(0, |c| c.max(0.0) as u64);
                     if let Some(t) = n.link2() {
-                        t.presence.locked().theirs.took(peer, &m.id, &net.id, counter);
+                        t.presence.locked().theirs.took(peer, &m.id, &net.id);
                     }
                     n.presence_in(&net, &m.id, body, window);
                 }
@@ -802,16 +842,21 @@ impl Machine for NodeMachine {
         // Another member's feed, served as a holder.
         let Some(t) = n.link2() else { return Vec::new() };
         let now = n.now().max(0.0) as u64;
-        // Read before the roster is locked: the store may be another
-        // thread's, which reads the roster before it's done.
-        let held = n.opts.persist.held(&net.id, author, from, holder::SERVE).unwrap_or_else(|e| {
-            n.log("net.link2", &format!("what this machine holds of a feed couldn't be read: {}", e.message));
-            Vec::new()
-        });
-        let roster = n.roster();
-        let Some(view) = roster.view_ref() else { return Vec::new() };
+        let read = |from: Pos| {
+            n.opts.persist.held(&net.id, author, from, holder::SERVE).unwrap_or_else(|e| {
+                n.log("net.link2", &format!("what this machine holds of a feed couldn't be read: {}", e.message));
+                Vec::new()
+            })
+        };
+        // Everything is read before the fetches' lock is taken, which the
+        // roster and the store are never waited for under.
+        let (view, admitted) = {
+            let roster = n.roster();
+            (roster.view(), holder::admitted_at(&roster, &m))
+        };
+        let held = holder::gather(from, admitted, read);
         let mut f = t.fetching.locked();
-        holder::serve(view, |mm| holder::admitted_at(&roster, mm), peer, (&net.id, author, from), |_| held, &mut f.limits, now)
+        holder::serve(&view, |_| admitted, peer, (&net.id, author, from), |_| held, &mut f.limits, now)
     }
 
     fn ack_in(&self, peer: PeerId, network: &str, author: &str, at: Pos) {
@@ -842,6 +887,7 @@ impl Machine for NodeMachine {
                     n.log("net.link2", &format!("{} sent a compacted range of a feed whose author isn't a member", m.id));
                     return;
                 };
+                let Some(body) = n.link2().and_then(|t| t.parts.locked().take(peer, &network, &author, body)) else { return };
                 let checked = holder::compacted_of(&body).ok_or_else(|| "it doesn't read".to_string()).and_then(|c| c.verify(&by.machine).map_err(|e| e.message)).and_then(|c| {
                     if c.compact().group == network && c.compact().author == author {
                         Ok(c)
@@ -850,7 +896,12 @@ impl Machine for NodeMachine {
                     }
                 });
                 match checked {
-                    Ok(c) => n.sink.compacted(crate::sink::CompactedIn { host: by.id.clone(), compacted: c, window: view.is_window(&by.id) }),
+                    Ok(c) => {
+                        if let Some(t) = n.link2() {
+                            t.fetching.locked().fetches.compacted(&network, &author, c.compact().pos());
+                        }
+                        n.sink.compacted(crate::sink::CompactedIn { host: by.id.clone(), compacted: c, window: view.is_window(&by.id) });
+                    }
                     Err(why) => {
                         n.log("net.link2", &format!("a compacted range from {} was refused: {why}", m.id));
                         n.link2_lacks(&network, &author, peer);
@@ -867,7 +918,8 @@ impl Machine for NodeMachine {
             }
             Control::Took { network, ids } => {
                 let Some(t) = n.link2() else { return };
-                let next = t.post.locked().handing.took(n.opts.persist.as_ref(), &network, &m.machine.id(), &ids);
+                let kept = n.opts.persist.as_ref();
+                let next = on_turn(kept, || t.post.locked().handing.took(kept, &network, &m.machine.id(), &ids));
                 for e in next.unwrap_or_default() {
                     let _ = t.links.send(peer, Out::Envelope(e));
                 }
@@ -883,15 +935,17 @@ impl Machine for NodeMachine {
         if let Some(c) = self.0.upgrade() {
             for s in c.shareds() {
                 if let Some(m) = s.member_at(peer) {
+                    s.chain_asks_anew(peer);
                     s.peer_up(&m.id, up);
                 }
             }
         }
         if let Some(t) = n.link2() {
             if up {
-                t.presence.locked().theirs.up(peer);
+                t.presence.locked().up(peer);
             } else {
                 t.presence.locked().disconnected(peer, n.now().max(0.0) as u64);
+                t.parts.locked().ended(peer);
                 t.fetch_due.notify_one();
             }
         }
@@ -961,21 +1015,39 @@ pub(crate) fn presence_node(c: &Common, peer: PeerId) -> Option<Arc<Shared>> {
     c.shareds().into_iter().find(|s| !s.is_removed() && s.network().is_some_and(|n| carried.contains(&n.id)) && s.member_at(peer).is_some())
 }
 
+/// What `f` says of this machine's presence goes to the peers it names, of
+/// those connected now: each in the network `presence_node` picks, shared
+/// down to what this machine shares with it. Live: never kept or forwarded.
+///
+/// It's queued before the lock goes, so each peer gets the versions in
+/// order: a peer that got a change before the snapshot under it would drop
+/// the snapshot as older. What is shared is read from the store, whose turn
+/// comes before the lock.
+fn presence_out(c: &Common, t: &Transport2, f: impl FnOnce(&mut Live, &[PeerId]) -> Vec<(PeerId, Value)>) {
+    let Some(any) = c.shareds().into_iter().next() else { return };
+    let sent = on_turn(any.opts.persist.as_ref(), || {
+        let mut live = t.presence.locked();
+        let peers: Vec<PeerId> = t.links.peers().into_keys().collect();
+        for (peer, body) in f(&mut live, &peers) {
+            let Some(n) = presence_node(c, peer) else { continue };
+            let Some(net) = n.network() else { continue };
+            if let Some(env) = n.live_for(&net, peer, &body) {
+                let _ = t.links.send(peer, Out::Envelope(env));
+            }
+        }
+        Ok(())
+    });
+    if let Err(e) = sent {
+        any.log("net.link2", &format!("this machine's presence didn't go on link/2: {}", e.message));
+    }
+}
+
 /// This machine's presence on link/2, as the engine just said it: what
-/// changed goes once to each peer connected now, in the network
-/// `presence_node` picks, shared down to what this machine shares with it;
-/// nothing goes when nothing changed. Live: never kept or forwarded.
+/// changed goes once to each peer connected now, and nothing when nothing
+/// changed.
 pub(crate) fn link2_presence(c: &Common, body: &Value) {
     let Some(t) = c.link2.reading().clone() else { return };
-    let peers: Vec<PeerId> = t.links.peers().into_keys().collect();
-    let out = t.presence.locked().changed(body, &peers);
-    for (peer, b) in out {
-        let Some(n) = presence_node(c, peer) else { continue };
-        let Some(net) = n.network() else { continue };
-        if let Some(env) = n.live_for(&net, peer, &b) {
-            let _ = t.links.send(peer, Out::Envelope(env));
-        }
-    }
+    presence_out(c, &t, |live, peers| live.changed(body, peers));
 }
 
 /// The connected peers that take this machine's load: window hosts of the
@@ -1038,15 +1110,7 @@ pub(crate) fn loads(c: &Common) -> Vec<Value> {
 /// sent its presence whole again, shown what it may see now.
 pub(crate) fn presence_again(c: &Common) {
     let Some(t) = c.link2.reading().clone() else { return };
-    let peers: Vec<PeerId> = t.links.peers().into_keys().collect();
-    let again = t.presence.locked().again(&peers);
-    for (peer, snap) in again {
-        let Some(n) = presence_node(c, peer) else { continue };
-        let Some(net) = n.network() else { continue };
-        if let Some(env) = n.live_for(&net, peer, &snap) {
-            let _ = t.links.send(peer, Out::Envelope(env));
-        }
-    }
+    presence_out(c, &t, Live::again);
 }
 
 /// Every network's members kept connected: all of them up to fifty
@@ -1162,6 +1226,7 @@ pub async fn run(c: Weak<Common>, relays: Vec<String>, lan: crate::endpoint::Lan
         found: std::sync::Mutex::default(),
         record: std::sync::Mutex::default(),
         fetching: std::sync::Mutex::default(),
+        parts: std::sync::Mutex::default(),
         fetch_due: tokio::sync::Notify::new(),
         post: std::sync::Mutex::default(),
         presence: std::sync::Mutex::default(),
@@ -1214,18 +1279,36 @@ async fn fetch_clock(c: Weak<Common>) {
     }
 }
 
+/// How long the endpoint gets to close its connections before the next
+/// one starts anyway (iroh waits about three seconds for them).
+const CLOSING: Duration = Duration::from_secs(5);
+
 /// Stops link/2: every connection closes, and the endpoint.
 pub fn stop(c: &Common) {
-    let Some(t) = c.link2.writing().take() else { return };
+    let Some(mesh) = take_down(c) else { return };
+    if let Ok(rt) = tokio::runtime::Handle::try_current() {
+        rt.spawn(async move { mesh.close().await });
+    }
+}
+
+/// `stop`, waited for, before link/2 starts again: the endpoint holds its
+/// UDP port until it has closed.
+pub(crate) async fn stopped(c: &Common) {
+    let Some(mesh) = take_down(c) else { return };
+    let _ = tokio::time::timeout(CLOSING, mesh.close()).await;
+}
+
+/// link/2's connections closed and its parts let go: the mesh, whose
+/// endpoint is still to close.
+fn take_down(c: &Common) -> Option<Arc<Mesh>> {
+    let t = c.link2.writing().take()?;
     if let Some(f) = &t.forwards {
         f.set_mesh(None);
     }
     for l in t.mesh.links() {
         l.close(Close::Done);
     }
-    if let Ok(rt) = tokio::runtime::Handle::try_current() {
-        rt.spawn(async move { t.mesh.close().await });
-    }
+    Some(t.mesh.clone())
 }
 
 #[cfg(test)]
