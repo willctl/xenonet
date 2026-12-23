@@ -1090,9 +1090,10 @@ export function createScene(el, { onSelect, onHover, onPreview, onSonar, onPin, 
   // ---------- holding still ----------
   //
   // Still mode shows one fixed moment of every ambient animation (sky, stars,
-  // sweep, spinners, pulses) and stops the sonar, auto-rotation and the
-  // bursts that live activity sets off, so two screenshots of the same state
-  // match. Layout, camera moves and gathering still run in real time.
+  // sweep, spinners, pulses), holds the actors where they belong as it
+  // begins (actors.js), and stops the sonar, auto-rotation and the bursts
+  // that live activity sets off, so two screenshots of the same state match.
+  // Layout, camera moves and gathering still run in real time.
 
   const STILL_T = 30; // the moment, in seconds of animation time
   let still = false;
