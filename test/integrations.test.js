@@ -109,12 +109,14 @@ test("a pinned dependency's record says the version the lockfile has", (t) => {
     "Cargo.lock": '[[package]]\nname = "acp"\nversion = "5.2.0"\n\n[[package]]\nname = "rmcp"\nversion = "2.0.0"\n\n[[package]]\nname = "rmcp"\nversion = "3.9.4"\n\n[[package]]\nname = "cells"\nversion = "0.3.0"\n',
     "package.json": { devDependencies: { three: "^0.180.0" } },
     "package-lock.json": { packages: { "node_modules/three": { version: "0.180.2" } } },
+    ".github/workflows/a.yml": `- uses: acme/checkout@${"a".repeat(40)} # v7.0.1\n- uses: acme/cache/restore@${"b".repeat(40)} # v6.1.0\n`,
+    ".github/workflows/b.yml": `- uses: acme/checkout@${"c".repeat(40)} # v7.0.2\n`,
     "rust-toolchain.toml": '[toolchain]\nchannel = "1.99.1"\n',
   };
   const up = (name, registry, verified) => ({ name, registry, verified, checked: "2026-01-02" });
-  const good = [up("acp", "crates", "5.2.0"), up("rmcp", "crates", "3.9.4"), up("three", "npm", "0.180.2"), up("rust-lang/rust", "github", "1.99.1"), up("acme/cells", "github", "0ff5a51"), up("https://github.com/acme/cells", "git", "0.3.0"), up("elsewhere", "npm", "9.9.9")];
+  const good = [up("acp", "crates", "5.2.0"), up("rmcp", "crates", "3.9.4"), up("three", "npm", "0.180.2"), up("rust-lang/rust", "github", "1.99.1"), up("acme/cells", "github", "0ff5a51"), up("https://github.com/acme/cells", "git", "0.3.0"), up("acme/cache", "github", "6.1.0"), up("elsewhere", "npm", "9.9.9")];
   assert.deepEqual(checked(repo(t, { upstream: good }, files)).problems, []);
-  const bad = [up("acp", "crates", "5.3.0"), up("rmcp", "crates", "2.0.0"), up("three", "npm", "0.180.0"), up("rust-lang/rust", "github", "1.98.0"), up("acme/cells", "github", "1ff5a51")];
+  const bad = [up("acp", "crates", "5.3.0"), up("rmcp", "crates", "2.0.0"), up("three", "npm", "0.180.0"), up("rust-lang/rust", "github", "1.98.0"), up("acme/cells", "github", "1ff5a51"), up("acme/checkout", "github", "7.0.2")];
   const { problems } = checked(repo(t, { upstream: bad }, files));
   assert.deepEqual(problems.map((p) => p.replace(/^.*verified with /, "")), [
     "5.3.0, but Cargo.lock has 5.2.0",
@@ -122,6 +124,7 @@ test("a pinned dependency's record says the version the lockfile has", (t) => {
     "0.180.0, but package-lock.json has 0.180.2",
     "1.98.0, but rust-toolchain.toml has 1.99.1",
     "1ff5a51, but Cargo.toml has 0ff5a515eac4b99fe1e5ffb50d2c91e81dea2569 and 0.3.0",
+    "7.0.2, but .github/workflows has 7.0.1 and 7.0.2",
   ]);
 });
 
