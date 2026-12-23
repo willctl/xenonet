@@ -152,6 +152,10 @@ test("the form asks about another host only when the card names one, and has you
   assert.match(html, /data-ac-ao-host aria-pressed="false">Call it at api\.example\.net</, "off until you allow it");
   assert.match(html, /data-ac-ao-project="ledger" aria-pressed="false"/);
   assert.match(html, /type="password" data-ac-ao-token/);
+  // A name the grant can't hold is there to see, and can't be picked.
+  const odd = agentHtml({ ...newAgent(), shown: shown() }, { projects: ["atlas", "My App"] });
+  assert.match(odd, /<button class="toggle " disabled aria-pressed="false">My App<\/button>[\s\S]*can be picked only when/);
+  assert.doesNotMatch(html, /can be picked only when/);
   // One that's here already: as you approved it, its token kept only at the
   // same address.
   const again = newAgent(scout(), NOW);

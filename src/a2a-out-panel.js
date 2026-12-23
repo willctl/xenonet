@@ -78,6 +78,10 @@ export const slugFrom = (name) =>
     .slice(0, 32)
     .replace(/-+$/, "");
 
+// Whether a project can be approved by name: the grant takes only names like
+// these (xenonet-authz's ids), so a folder called "My App" can't be one.
+const nameable = (name) => /^[A-Za-z0-9._:@/+=~-]{1,128}$/.test(name);
+
 // The form before anything's typed; for one that's here already (`a`), as
 // you approved it last.
 export function newAgent(a = null, now = Date.now()) {
@@ -113,6 +117,8 @@ function approveHtml(d, { projects = [] }) {
   const c = d.shown;
   const toggle = (attr, label, on) => `<button class="toggle ${on ? "on" : ""}" ${attr} aria-pressed="${on}">${h(label)}</button>`;
   const names = [...new Set([...d.projects, ...projects])];
+  const picks = names.filter(nameable);
+  const others = names.filter((p) => !nameable(p));
   const skills = (c.skills ?? []).slice(0, 8).map((s) => cut(s, 40));
   const kept = d.again && d.had === c.interface;
   return `<div class="ac-ao-card" data-ac-ao-shown>
@@ -123,7 +129,7 @@ function approveHtml(d, { projects = [] }) {
       <div class="ac-form">
         ${c.sameHost ? "" : `<div class="ac-field"><span class="ac-k">another host</span><div class="ac-ao-host">${toggle("data-ac-ao-host", `Call it at ${c.interfaceHost}`, false)}</div><small class="bad">It's called at another host than its card's. Allow it only if you know that host is the agent's.</small></div>`}
         <label class="ac-field"><span class="ac-k">id</span><input class="ac-input" data-ac-ao-slug maxlength="32" value="${h(d.slug || slugFrom(c.name))}" ${d.again ? "disabled" : ""} spellcheck="false" autocomplete="off"><small class="dim">sessions call it actor:&lt;id&gt;, in lowercase letters, digits and dashes</small></label>
-        <div class="ac-field"><span class="ac-k">work from</span><div class="ac-caps">${toggle("data-ac-ao-everyone", "any session here", d.everyone)}${names.map((p) => toggle(`data-ac-ao-project="${h(p)}"`, p, d.projects.includes(p))).join("")}</div><small class="dim">sessions in the projects you pick; none unless you pick some</small></div>
+        <div class="ac-field"><span class="ac-k">work from</span><div class="ac-caps">${toggle("data-ac-ao-everyone", "any session here", d.everyone)}${picks.map((p) => toggle(`data-ac-ao-project="${h(p)}"`, p, d.projects.includes(p))).join("")}${others.map((p) => toggle("disabled", p, false)).join("")}</div><small class="dim">sessions in the projects you pick; none unless you pick some</small>${others.length ? `<small class="dim">a project can be picked only when its name is plain letters, digits and signs like . _ and -, with no space: give another's sessions by id, under More options</small>` : ""}</div>
         <label class="ac-field"><span class="ac-k">for</span><input class="ac-input ac-beat" data-ac-ao-days type="number" min="1" max="${DAYS.max}" step="1" value="${h(d.days)}"><small class="dim">days, ${DAYS.max} at most</small></label>
         <label class="ac-field"><span class="ac-k">its token</span><input class="ac-input" type="password" data-ac-ao-token placeholder="${kept ? "unchanged" : "if the agent gave you one"}" spellcheck="false" autocomplete="off"><small class="dim">kept in your credential store, and sent to this agent alone</small></label>
       </div>
