@@ -46,8 +46,10 @@
 //! each link/2 connection's control stream, with the records it holds of
 //! the other members, which each member signed, so a machine that reached
 //! one member finds the rest. The inviter sends the ones it holds to a
-//! machine that joins. They're kept with the network's files, so after a
-//! restart a machine dials the members where they were last. mDNS on the
+//! machine that joins. One whose addresses or home relay change tells the
+//! members it's connected to, at most once a minute (`tell_where`). The
+//! records are kept with the network's files, so after a restart a machine
+//! dials the members where they were last. mDNS on the
 //! LAN joins in when the machine's setting is on. A relay is used only
 //! when the network's chain lists one.
 //!
@@ -83,6 +85,10 @@ use xenonet_log::feed::{FeedEntry, Pos, Verified};
 
 /// How long this machine's address record holds.
 const ADDRESS_TTL_S: u64 = 600;
+/// How long after the members were told where this machine is they're told
+/// again, at the soonest: a network interface that comes and goes would
+/// otherwise have every member passing its records on without end.
+const TOLD_AGAIN: Duration = Duration::from_mins(1);
 /// Where the members' address records are kept, in the network's folder.
 const ADDRESSES: &str = "addresses.json";
 /// The UDP port this machine's endpoint took, kept in the networks' folder
@@ -167,6 +173,30 @@ pub struct Transport2 {
 const WAITING: usize = 1000;
 /// How long one is kept: the week a feed's messages are kept.
 const WAITING_FOR: Duration = Duration::from_hours(7 * 24);
+
+/// Where an address record says its machine is: its home relay and direct
+/// addresses.
+fn whereabouts(record: &Value) -> (Value, Value) {
+    (record["relay"].clone(), record["addrs"].clone())
+}
+
+/// What the members hear now of where this machine is.
+#[derive(Debug, PartialEq, Eq)]
+enum Tell {
+    Nothing,
+    Now,
+    In(Duration),
+}
+
+/// Whether to tell the members `record`, given what they were last told and
+/// how long ago: when it says another place, and not within `TOLD_AGAIN`.
+fn tell(told: Option<(Duration, &Value)>, record: &Value) -> Tell {
+    match told {
+        Some((_, last)) if whereabouts(last) == whereabouts(record) => Tell::Nothing,
+        Some((ago, _)) => TOLD_AGAIN.checked_sub(ago).filter(|left| !left.is_zero()).map_or(Tell::Now, Tell::In),
+        None => Tell::Now,
+    }
+}
 
 /// The envelopes `send` didn't take, in order.
 fn not_sent(envelopes: Vec<Envelope>, mut send: impl FnMut(&Envelope) -> bool) -> Vec<Envelope> {
@@ -469,25 +499,26 @@ impl Shared {
     }
 
     /// This machine's address record in its network, signed by its machine
-    /// key, made again once half its time has gone or the home relay moved.
+    /// key, made again once half its time has gone, or the home relay or a
+    /// direct address changed.
     pub(super) fn address_record(&self) -> Option<Value> {
         let t = self.link2()?;
         let net = self.network()?;
         let relays = self.roster().view_ref().map(|v| v.relays.clone()).unwrap_or_default();
+        let mut addrs: Vec<String> = t.dial.direct_addrs().into_iter().filter(|a| a.port() != 0).map(|a| a.to_string()).collect();
+        addrs.dedup();
+        addrs.truncate(xenonet_log::address::MAX_ADDRS);
         // The home relay only when the network lists it (revision 9).
         let relay = t.dial.home_relay(&relays);
         {
             let had = t.record.locked();
             if let Some((v, at)) = had.get(&net.id) {
-                if at.elapsed() < Duration::from_secs(ADDRESS_TTL_S / 2) && v.get("relay").and_then(Value::as_str) == relay.as_deref() {
+                if at.elapsed() < Duration::from_secs(ADDRESS_TTL_S / 2) && whereabouts(v) == (json!(relay), json!(addrs)) {
                     return Some(v.clone());
                 }
             }
         }
         let key = self.identity.machine_key().ok()?;
-        let mut addrs: Vec<String> = t.dial.direct_addrs().into_iter().filter(|a| a.port() != 0).map(|a| a.to_string()).collect();
-        addrs.dedup();
-        addrs.truncate(xenonet_log::address::MAX_ADDRS);
         let network = net.id.clone();
         let mut r = AddressRecord { network: net.id, host: net.host, endpoint: t.dial.me().0, relay, addrs, at: self.now().max(0.0) as u64, ttl: ADDRESS_TTL_S, sig: Vec::new() };
         if let Err(e) = r.sign(key.as_ref()) {
@@ -497,6 +528,33 @@ impl Shared {
         let v = r.to_json();
         t.record.locked().insert(network, (v.clone(), Instant::now()));
         Some(v)
+    }
+
+    /// Tells the members connected now where this machine is, if that isn't
+    /// what `told` has for this network, or says how long to hold it back.
+    fn tell_address(&self, told: &mut HashMap<String, (Instant, Value)>) -> Option<Duration> {
+        let t = self.link2()?;
+        let net = self.network()?;
+        let record = self.address_record()?;
+        match tell(told.get(&net.id).map(|(at, v)| (at.elapsed(), v)), &record) {
+            Tell::Nothing => None,
+            Tell::In(wait) => Some(wait),
+            Tell::Now => {
+                self.address_out(&t, &net.id, &record, &[&net.host]);
+                told.insert(net.id, (Instant::now(), record));
+                None
+            }
+        }
+    }
+
+    /// Sends `record` to the members of `network` connected now, but `skip`.
+    fn address_out(&self, t: &Transport2, network: &str, record: &Value, skip: &[&str]) {
+        let Some(peers) = self.roster().view_ref().map(|v| v.members.iter().filter(|(h, _)| !skip.contains(&h.as_str())).map(|(_, m)| peer_id(&m.keys)).collect::<Vec<_>>()) else {
+            return;
+        };
+        for p in peers.into_iter().filter(|p| t.links.is_connected(*p)) {
+            let _ = t.links.send(p, Out::Control(Control::Address { network: network.to_string(), record: record.clone() }));
+        }
     }
 
     /// An address record from `from`, taken when this machine's copy of
@@ -553,14 +611,8 @@ impl Shared {
         // other members it's connected to, so a machine that just joined,
         // or moved, is found by members it hasn't reached yet.
         let left = r.until().saturating_sub(now);
-        let skip = [Some(from), Some(r.host.as_str())];
-        if let Some(view) = self.roster().view_ref().filter(|_| left > 0) {
-            for (host, m) in &view.members {
-                let p = peer_id(&m.keys);
-                if !skip.contains(&Some(host.as_str())) && t.links.is_connected(p) {
-                    let _ = t.links.send(p, Out::Control(Control::Address { network: r.network.clone(), record: record.clone() }));
-                }
-            }
+        if left > 0 {
+            self.address_out(&t, &r.network, record, &[from, &r.host]);
         }
         let direct: Vec<std::net::SocketAddr> = r.addrs.iter().filter_map(|a| a.parse().ok()).collect();
         let ttl = if left > 0 { Duration::from_millis(left) } else { Duration::from_secs(ADDRESS_TTL_S) };
@@ -1251,6 +1303,7 @@ pub async fn run(c: Weak<Common>, relays: Vec<String>, lan: crate::endpoint::Lan
             return;
         }
     };
+    tokio::spawn(tell_where(c.clone(), dial.endpoint().clone()));
     if s.opts.bind.is_none() && dial.port() != again {
         if let Some(p) = dial.port() {
             if let Err(e) = std::fs::write(&port, p.to_string()) {
@@ -1315,6 +1368,32 @@ pub(crate) async fn run_on(c: Weak<Common>, dial: Arc<dyn NodeDial>, admission: 
     tokio::join!(links.clone().accept(), links.keep_up(), fetch_clock(c));
 }
 
+/// Tells the members connected in each network where this machine is when
+/// its direct addresses or home relay change: they would hear of it only on
+/// their next connection, which they may not be able to make. Ends with the
+/// endpoint.
+async fn tell_where(c: Weak<Common>, endpoint: iroh::Endpoint) {
+    use iroh::Watcher as _;
+    let mut place = endpoint.watch_addr();
+    let mut told = HashMap::new();
+    let mut wait = None;
+    loop {
+        let held = async {
+            match wait {
+                Some(d) => tokio::time::sleep(d).await,
+                None => std::future::pending().await,
+            }
+        };
+        tokio::select! {
+            () = endpoint.closed() => return,
+            moved = place.updated() => if moved.is_err() { return },
+            () = held => {}
+        }
+        let Some(c) = c.upgrade() else { return };
+        wait = c.shareds().iter().filter_map(|n| n.tell_address(&mut told)).min();
+    }
+}
+
 /// Moves fetches on when a holder runs out of time or a wait is over, and
 /// ends the presence of peers gone 30 s; sleeps until the next of those,
 /// or until a fetch begins or a connection goes. Nothing here runs on a
@@ -1373,6 +1452,26 @@ fn take_down(c: &Common) -> Option<Arc<Mesh>> {
         l.close(Close::Done);
     }
     Some(t.mesh.clone())
+}
+
+#[cfg(test)]
+mod tell_tests {
+    use super::*;
+
+    #[test]
+    fn the_members_hear_of_a_new_address_at_once_and_of_a_flapping_one_once_a_minute() {
+        let at = |relay: Option<&str>, addrs: &[&str], made: u64| json!({ "relay": relay, "addrs": addrs, "at": made });
+        let home = at(None, &["192.0.2.1:4100"], 1);
+        let secs = Duration::from_secs;
+        assert_eq!(tell(None, &home), Tell::Now, "never told");
+        // Signed again for its time alone, it says nothing new.
+        assert_eq!(tell(Some((secs(300), &home)), &at(None, &["192.0.2.1:4100"], 2)), Tell::Nothing);
+        for moved in [at(None, &["192.0.2.1:4100", "198.51.100.7:4100"], 2), at(None, &[], 2), at(Some("https://relay.example.test"), &["192.0.2.1:4100"], 2)] {
+            assert_eq!(tell(Some((secs(300), &home)), &moved), Tell::Now, "{moved}");
+            assert_eq!(tell(Some((secs(10), &home)), &moved), Tell::In(secs(50)), "{moved}");
+        }
+        assert_eq!(tell(Some((secs(10), &home)), &home), Tell::Nothing, "back before it was told");
+    }
 }
 
 #[cfg(test)]

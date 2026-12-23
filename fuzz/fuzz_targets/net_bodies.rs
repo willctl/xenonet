@@ -15,12 +15,12 @@
 // SessionStart briefing).
 //
 // Nothing may panic. What another host says lands as that host's: its
-// agents, and the senders of its messages, are ones its machine's key
-// named (an `agt_` is one machine's alone), and a message from you
-// is taken only with the person's device signature, which no input here
-// can make: the engine decides each act on its own copy of the network's
-// chain and the person's (the fixed network's), never on what the body
-// says of itself.
+// agents, the senders of its messages and the makers of its handoffs, are
+// ones its machine's key named (an `agt_` is one machine's alone), and a
+// message from you is taken only with the person's device signature, which
+// no input here can make: the engine decides each act on its own copy of
+// the network's chain and the person's (the fixed network's), never on what
+// the body says of itself.
 
 use async_trait::async_trait;
 use libfuzzer_sys::fuzz_target;
@@ -318,6 +318,15 @@ fn landed_as_theirs(w: &Runtime, last: &mut f64, from: &str, window: bool, b: &V
     }
 }
 
+/// Every handoff offered by another host: its maker is that host's own
+/// agent, never this host's session or a third host's.
+fn offered_by_theirs(w: &Runtime) {
+    for h in w.store.with(|s| s.open_handoffs(now_ms())).unwrap_or_default() {
+        let (maker, host) = (h.text("maker").unwrap_or(""), h.text("host").unwrap_or(""));
+        assert!(is_of(w, maker, host), "a handoff from {host} was kept as offered by {maker}");
+    }
+}
+
 /// Other hosts' agents, as peers and the console see them: each its own
 /// host's machine's, never you or this host's.
 fn views_are_theirs(w: &Runtime) {
@@ -359,6 +368,10 @@ fuzz_target!(|data: &[u8]| {
             let seq = if c.rarely(8) { u64::from(c.u8() % 6) + 1 } else if kept { at.0 } else { at.1 };
             // The next kept entry in order names the last one by its id.
             let next = kept && seq == at.0;
+            // One past a gap: the entry after it has no last one to name.
+            if kept && seq > at.0 {
+                e.heads.remove(from);
+            }
             if kept { at.0 = at.0.max(seq + 1) } else { at.1 = at.1.max(seq + 1) }
             let authority = b.get("authority").cloned().unwrap_or_else(|| json!({}));
             let mut inner = b.clone();
@@ -378,6 +391,7 @@ fuzz_target!(|data: &[u8]| {
             xenonet_fuzz::run(data, || within(NET, || network::receive(w, incoming.clone())));
         }
         landed_as_theirs(w, &mut e.last, from, window, &b);
+        offered_by_theirs(w);
         if c.is_empty() {
             break;
         }

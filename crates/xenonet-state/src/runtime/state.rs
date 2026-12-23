@@ -17,6 +17,7 @@ use crate::runtime::demo::DemoWorld;
 use crate::runtime::gatherer::{Gather, Options};
 use crate::runtime::git::{same_status, RepoWatch};
 use crate::runtime::identities::IdentityWatch;
+use crate::runtime::listing::Listing;
 use crate::runtime::live::{Event, Live};
 use crate::runtime::projects::{Projects, Scanned};
 use crate::runtime::refreshes::{Phases, Refreshes};
@@ -156,8 +157,8 @@ pub struct MapState {
     live_queued: AtomicBool,
     /// The apps' watches, until `begin` starts the watcher with them.
     watches: Mutex<Watches>,
-    /// Asks for the map to be made again within a while (`refresh_in`).
-    refresher: Mutex<Option<tokio::sync::mpsc::UnboundedSender<Duration>>>,
+    /// Asks for the map to be made again (`refresh_in`).
+    refresher: Mutex<Option<tokio::sync::mpsc::UnboundedSender<Ask>>>,
     /// Each repo watched, by project key: its specs, and its config file.
     repo_watches: Mutex<HashMap<String, (Vec<WatchSpec>, std::path::PathBuf)>>,
     /// The repos whose status is to be read again shortly (`repo_soon`).
@@ -193,6 +194,7 @@ impl Unread {
 struct Gathers {
     app: &'static App,
     sessions: Arc<Gather>,
+    listing: Listing,
     projects: Option<Arc<Gather>>,
 }
 
@@ -424,7 +426,12 @@ impl MapState {
             .iter()
             .filter_map(|(app, _)| {
                 let p = xenonet_adapter::platforms().get(&app.id)?;
-                Some(Gathers { app, sessions: gatherer(&p.sessions_gatherer()), projects: p.keeps_projects().then(|| gatherer(&format!("{}-projects", app.id))) })
+                Some(Gathers {
+                    app,
+                    sessions: gatherer(&p.sessions_gatherer()),
+                    listing: Listing::default(),
+                    projects: p.keeps_projects().then(|| gatherer(&format!("{}-projects", app.id))),
+                })
             })
             .collect();
         let state = Arc::new_cyclic(|me| MapState {
@@ -666,14 +673,20 @@ impl MapState {
         s(session, "root").is_none_or(|r| self.cfg.roots(app).iter().any(|n| n.root.as_deref() == Some(r)))
     }
 
-    async fn gather_sessions(&self, app: &str) -> Result<Value, String> {
+    async fn gather_sessions(&self, g: &Gathers) -> Result<Value, String> {
+        let app = g.app.id.as_str();
         match &self.readers {
             // The made-up sessions of a folder she named, while it's named.
             Readers::Demo(d) => d.sessions(app).map(|list| Value::Array(list.into_iter().filter(|x| self.still_read(app, x)).collect())),
             Readers::Real => {
                 let Some(l) = self.lister(app) else { return Err(format!("XenoNet doesn't list {app}'s sessions")) };
-                let vendor = self.vendor.clone();
-                crate::runtime::util::blocking(move || l.sessions(&*vendor)).await.map(Value::Array)
+                let (vendor, me) = (self.vendor.clone(), self.me.clone());
+                let again = move || {
+                    if let Some(m) = me.upgrade() {
+                        m.ask_refresher(Ask::Late);
+                    }
+                };
+                g.listing.ask(self.cfg.list_within, move || l.sessions(&*vendor), again).await.map(Value::Array)
             }
         }
     }
@@ -720,7 +733,7 @@ impl MapState {
         let mut runs: Vec<std::pin::Pin<Box<dyn std::future::Future<Output = Value> + Send + '_>>> = Vec::new();
         for g in &order {
             let id = g.app.id.as_str();
-            runs.push(Box::pin(g.sessions.run(false, None, move || self.gather_sessions(id))));
+            runs.push(Box::pin(g.sessions.run(false, None, move || self.gather_sessions(g))));
             if let Some(p) = &g.projects {
                 runs.push(Box::pin(p.run(false, None, move || self.gather_native(id))));
             }
@@ -1375,8 +1388,12 @@ impl MapState {
     /// Asks for the map to be made again within `within`: asks that come
     /// together make one map, the soonest one's. Nothing before `begin`.
     pub fn refresh_in(&self, within: Duration) {
+        self.ask_refresher(Ask::Within(within));
+    }
+
+    fn ask_refresher(&self, ask: Ask) {
         if let Some(tx) = lock(&self.refresher).as_ref() {
-            let _ = tx.send(within);
+            let _ = tx.send(ask);
         }
     }
 
@@ -1711,23 +1728,35 @@ fn changed_since(spec: &WatchSpec, dir: &std::path::Path, since: SystemTime) -> 
     })
 }
 
+// What the refresher is asked: the map within a while, or at once because
+// an app's late list of its sessions came (`Listing::ask`).
+enum Ask {
+    Within(Duration),
+    Late,
+}
+
 // Makes the map again when asked (`MapState::refresh_in`): the first ask
 // sets when, a later one may make it sooner, and asks made while the map
-// is being made wait for the next.
-async fn refresher(me: Weak<MapState>, mut asks: tokio::sync::mpsc::UnboundedReceiver<Duration>) {
-    while let Some(first) = asks.recv().await {
-        let mut due = tokio::time::Instant::now() + first;
-        loop {
-            tokio::select! {
-                () = tokio::time::sleep_until(due) => break,
-                more = asks.recv() => match more {
-                    Some(d) => due = due.min(tokio::time::Instant::now() + d),
-                    None => return,
-                },
-            }
+// is being made, by it or by anyone else, wait for the next. A late list
+// may be from before the change another ask is for, so the refresh that
+// takes it leaves that ask its own, which lists the sessions again.
+async fn refresher(me: Weak<MapState>, mut asks: tokio::sync::mpsc::UnboundedReceiver<Ask>) {
+    let mut due: Option<tokio::time::Instant> = None;
+    loop {
+        tokio::select! {
+            () = tokio::time::sleep_until(due.unwrap_or_else(tokio::time::Instant::now)), if due.is_some() => due = None,
+            ask = asks.recv() => match ask {
+                Some(Ask::Within(d)) => {
+                    let at = tokio::time::Instant::now() + d;
+                    due = Some(due.map_or(at, |was| was.min(at)));
+                    continue;
+                }
+                Some(Ask::Late) => {}
+                None => return,
+            },
         }
         let Some(m) = me.upgrade() else { return };
-        let _ = m.refresh_map().await;
+        let _ = m.refresh_after().await;
     }
 }
 

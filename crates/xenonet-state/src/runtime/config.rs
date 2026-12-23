@@ -11,6 +11,9 @@ use std::sync::{Arc, Mutex};
 use xenonet_components::config::{config, Field, Finds};
 use xenonet_text::text::display;
 
+/// Longer than an app that works takes, a Codex server's start included.
+const LIST_WITHIN: std::time::Duration = std::time::Duration::from_secs(5);
+
 #[derive(Clone, Debug)]
 pub struct MapConfig {
     pub demo: bool,
@@ -56,6 +59,9 @@ pub struct MapConfig {
     named_roots: Arc<Mutex<Vec<AppRoot>>>,
     /// The clock the map's runtime reads (the system's).
     pub clock: crate::runtime::util::Clock,
+    /// How long a refresh waits for an app to list its sessions
+    /// (`crate::runtime::listing`).
+    pub list_within: std::time::Duration,
     /// Where it runs git (this machine's).
     pub git: crate::runtime::git::Git,
 }
@@ -215,6 +221,7 @@ impl MapConfig {
             named,
             named_roots: Arc::default(),
             clock: crate::runtime::util::Clock::system(),
+            list_within: LIST_WITHIN,
             git: crate::runtime::git::Git::default(),
         }
     }

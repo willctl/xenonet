@@ -216,7 +216,7 @@ env | sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' | grep -v -x -e PWD -e OLDP
 printf '%s\n' "$@" > "$here/run-$n/args" && mv "$here/run-$n/args" "$here/args-$n"
 case "$*" in *--fork-session*) case "$*" in *--session-id*) ;; *) echo '{"type":"system","subtype":"init","session_id":"0190d3e0-0000-7000-8000-0000000f0f01"}' ;; esac ;; esac
 case "$prompt" in *codex-names*) echo '{"type":"thread.started","thread_id":"0190d3e0-0000-7000-8000-0000000d0d01"}' ;; esac
-case "$prompt" in *signed-out*) echo "Not logged in · Please run /login"; exit 1 ;; esac
+case "$prompt" in *signed-out*) echo "Not logged in · Please run /login"; exit 1 ;; *quote-sign-in*) echo "The page says Not logged in."; exit 0 ;; esac
 case "$prompt" in
   *ask-first*) echo '{"type":"result","subtype":"success","is_error":false,"result":"Want me to go ahead with the update?","permission_denials":[]}' ;;
 esac

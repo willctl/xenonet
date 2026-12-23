@@ -855,6 +855,89 @@ async fn soon(what: &str, mut done: impl AsyncFnMut() -> bool) {
     }
 }
 
+// A Codex that starts and then hangs on its list holds no other app's
+// sessions off the map: its own stay as they were, its source says why, and
+// the map is made again once it answers. A change that came after it was
+// asked still gets a list of its own.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn an_app_that_hangs_on_its_sessions_holds_up_no_other_app() {
+    use std::os::unix::fs::PermissionsExt;
+    const CODEX: &str = r#"#!/bin/sh
+here=$(dirname "$0")
+while read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
+  case "$line" in
+    *'"method":"initialize"'*) printf '{"id":%s,"result":{"userAgent":"codex_cli_rs/0.150.0 (Test)"}}\n' "$id" ;;
+    *'"method":"thread/list"'*)
+      new=
+      [ -e "$here/new" ] && new=',{"id":"0190d3e0-0000-7000-8000-00000000eeee","preview":"Add a page","createdAt":1790000200,"updatedAt":1790000300,"cwd":"/w/p","status":"idle","source":"cli"}'
+      while [ -e "$here/hang" ]; do sleep 0.05; done
+      case "$line" in
+        *'"archived":false'*) printf '{"id":%s,"result":{"data":[{"id":"0190d3e0-0000-7000-8000-00000000cccc","preview":"Fix the build","createdAt":1790000000,"updatedAt":1790000100,"cwd":"/w/p","status":"idle","source":"cli"}%s],"nextCursor":null}}\n' "$id" "$new" ;;
+        *) printf '{"id":%s,"result":{"data":[],"nextCursor":null}}\n' "$id" ;;
+      esac ;;
+  esac
+done
+"#;
+    let first = "0190d3e0-0000-7000-8000-00000000bbbb";
+    let (home, home_s, mut cfg) = two_folders_world("hangs", &[".claude-work"], first);
+    let bin = home.join("bin");
+    std::fs::create_dir_all(&bin).expect("a folder for Codex");
+    std::fs::write(bin.join("codex"), CODEX).expect("the stand-in");
+    std::fs::set_permissions(bin.join("codex"), std::fs::Permissions::from_mode(0o755)).expect("runnable");
+    cfg.env.insert("XENONET_CODEX_BIN".into(), json!(bin.join("codex").to_string_lossy()));
+    cfg.list_within = Duration::from_secs(2);
+    let s = real_state(cfg, crate::runtime::saved::in_memory());
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    *lock(&s.refresher) = Some(tx);
+    let asks = tokio::spawn(refresher(s.me.clone(), rx));
+    let codex = || items(Some(&s.sources().expect("the sources"))).iter().find(|x| s_of(x, "name") == Some("codex")).cloned().unwrap_or(Value::Null);
+    let answers = || async {
+        for _ in 0..300 {
+            if codex()["ok"] == true {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("Codex's sessions never came: {}", codex());
+    };
+    s.refresh_map().await.expect("a map");
+    answers().await;
+    let on_map = |id: &str| s.node_of(id).is_some();
+    assert!(on_map(&format!("claude:{first}")) && on_map("codex:0190d3e0-0000-7000-8000-00000000cccc"));
+
+    std::fs::write(bin.join("hang"), "").expect("Codex hangs");
+    let second = "0190d3e0-0000-7000-8000-00000000dddd";
+    let projects = std::path::Path::new(&home_s).join(".claude-work").join("projects");
+    let folder = std::fs::read_dir(projects).expect("Claude Code's folder").next().expect("its project").expect("its project").path();
+    let text = std::fs::read_to_string(folder.join(format!("{first}.jsonl"))).expect("a transcript");
+    std::fs::write(folder.join(format!("{second}.jsonl")), text.replace(first, second)).expect("another");
+    let t0 = std::time::Instant::now();
+    s.refresh_after().await.expect("a map");
+    assert!(t0.elapsed() < Duration::from_secs(15), "it didn't wait for Codex's own 20 s: {:?}", t0.elapsed());
+    assert!(on_map(&format!("claude:{second}")), "the other app's new session");
+    assert!(on_map("codex:0190d3e0-0000-7000-8000-00000000cccc"), "Codex's as it was");
+    assert_eq!((codex()["ok"].clone(), codex()["error"].as_str().is_some_and(|e| e.contains("more than 2s"))), (json!(false), true), "{}", codex());
+
+    // A thread started since, whose refresh is still to come when the late
+    // list is there: that list doesn't have it, and the refresh does.
+    std::fs::write(bin.join("new"), "").expect("a new thread");
+    s.refresh_in(Duration::from_secs(2));
+    std::fs::remove_file(bin.join("hang")).expect("Codex answers");
+    answers().await;
+    for _ in 0..200 {
+        if on_map("codex:0190d3e0-0000-7000-8000-00000000eeee") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(on_map("codex:0190d3e0-0000-7000-8000-00000000eeee"), "the thread started while the list ran");
+    asks.abort();
+    s.end();
+    std::fs::remove_dir_all(&home).expect("cleaned up");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_folder_is_read_once_its_named_and_no_more_once_its_taken_away() {
     let raw = "0190d3e0-0000-7000-8000-00000000cccc";
