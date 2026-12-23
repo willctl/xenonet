@@ -938,6 +938,70 @@ done
     std::fs::remove_dir_all(&home).expect("cleaned up");
 }
 
+// A list of Codex's sessions that is late, asked before she took one of its
+// folders away, holds that folder's: they don't come back with it.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_late_list_brings_back_nothing_of_a_folder_taken_away() {
+    use std::os::unix::fs::PermissionsExt;
+    // One session in each folder, by the folder's name.
+    const CODEX: &str = r#"#!/bin/sh
+here=$(dirname "$0")
+case "$CODEX_HOME" in *-work) n=1 ;; *-play) n=2 ;; *) n=0 ;; esac
+while read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
+  case "$line" in
+    *'"method":"initialize"'*) printf '{"id":%s,"result":{"userAgent":"codex_cli_rs/0.150.0 (Test)"}}\n' "$id" ;;
+    *'"method":"thread/list"'*)
+      while [ -e "$here/hang-$n" ]; do sleep 0.05; done
+      case "$line" in
+        *'"archived":false'*) printf '{"id":%s,"result":{"data":[{"id":"0190d3e0-0000-7000-8000-00000000000%s","preview":"Fix the build","createdAt":1790000000,"updatedAt":1790000100,"cwd":"/w/p","status":"idle","source":"cli"}],"nextCursor":null}}\n' "$id" "$n" ;;
+        *) printf '{"id":%s,"result":{"data":[],"nextCursor":null}}\n' "$id" ;;
+      esac ;;
+  esac
+done
+"#;
+    let (home, home_s, mut cfg) = two_folders_world("late", &[], "0190d3e0-0000-7000-8000-00000000bbbb");
+    let bin = home.join("bin");
+    std::fs::create_dir_all(&bin).expect("a folder for Codex");
+    std::fs::write(bin.join("codex"), CODEX).expect("the stand-in");
+    std::fs::set_permissions(bin.join("codex"), std::fs::Permissions::from_mode(0o755)).expect("runnable");
+    let folder = |f: &str| {
+        let at = std::path::Path::new(&home_s).join(f);
+        std::fs::create_dir_all(at.join("sessions")).expect("a folder of Codex's");
+        at.to_string_lossy().into_owned()
+    };
+    let (_, work, play) = (folder(".codex"), folder(".codex-work"), folder(".codex-play"));
+    cfg.env.insert("XENONET_CODEX_BIN".into(), json!(bin.join("codex").to_string_lossy()));
+    cfg.list_within = Duration::from_secs(2);
+    let s = real_state(cfg, crate::runtime::saved::in_memory());
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    *lock(&s.refresher) = Some(tx);
+    let asks = tokio::spawn(refresher(s.me.clone(), rx));
+    let ok = || items(Some(&s.sources().expect("the sources"))).iter().any(|x| s_of(x, "name") == Some("codex") && x["ok"] == true);
+    let on_map = || [0, 1, 2].map(|n| s.node_of(&format!("codex:0190d3e0-0000-7000-8000-00000000000{n}")).is_some());
+    s.set_app_roots(json!("codex"), json!([work, play])).await.expect("named");
+    soon("each folder's session", async || on_map() == [true, true, true]).await;
+
+    // The last folder hangs once the one before it was listed.
+    std::fs::write(bin.join("hang-2"), "").expect("it hangs");
+    s.refresh_after().await.expect("a map");
+    assert!(!ok(), "its list is late");
+    s.set_app_roots(json!("codex"), json!([play])).await.expect("taken away");
+    assert_eq!(on_map(), [true, false, true], "gone, and the rest as it was");
+    std::fs::remove_file(bin.join("hang-2")).expect("it answers");
+    let since = std::time::Instant::now();
+    while !ok() {
+        assert!(since.elapsed() < Duration::from_secs(30), "Codex's sessions never came");
+        assert!(!on_map()[1], "back while the late list came");
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
+    assert_eq!(on_map(), [true, false, true], "the late list isn't taken");
+    asks.abort();
+    s.end();
+    std::fs::remove_dir_all(&home).expect("cleaned up");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_folder_is_read_once_its_named_and_no_more_once_its_taken_away() {
     let raw = "0190d3e0-0000-7000-8000-00000000cccc";

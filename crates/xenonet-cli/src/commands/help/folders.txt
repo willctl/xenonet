@@ -15,9 +15,10 @@ session in a folder that has had one account is linked to it by its folder.
 Resuming, forking or waking a session runs it in the folder it was found in.
 
 Adding and removing take effect at once. A folder's sessions are on the map
-once you add it. Once you remove it they are off the map and out of search,
-XenoNet runs no more turns in it, and its hooks and MCP server are out of it,
-which the answer says. xenonet connect puts them in the folders you named.
+once you add it, or once the app has listed them if it is slow to. Once you
+remove it they are off the map and out of search, XenoNet runs no more turns
+in it, and its hooks and MCP server are out of it, which the answer says.
+xenonet connect puts them in the folders you named.
 
 Naming folders is yours, so it works from your own terminal and is refused
 from a session's.

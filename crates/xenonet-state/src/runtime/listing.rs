@@ -27,8 +27,16 @@ enum Late {
 }
 
 #[derive(Default)]
+struct At {
+    late: Late,
+    /// How often what is listed changed (`moved`): an answer asked for
+    /// before the last time is of what's no longer read.
+    moves: u64,
+}
+
+#[derive(Default)]
 pub struct Listing {
-    late: Arc<Mutex<Late>>,
+    at: Arc<Mutex<At>>,
 }
 
 impl Listing {
@@ -37,12 +45,12 @@ impl Listing {
     /// answer is there to take, and after one that may be out of date.
     pub async fn ask(&self, within: Duration, list: impl FnOnce() -> Found + Send + 'static, again: impl Fn() + Send + 'static) -> Found {
         let late = || Err(format!("its sessions took more than {within:?} to list, so the map keeps the ones it had until they come"));
-        {
-            let mut g = lock(&self.late);
-            match std::mem::take(&mut *g) {
+        let moves = {
+            let mut g = lock(&self.at);
+            match std::mem::take(&mut g.late) {
                 Late::No => {}
                 Late::Going { .. } => {
-                    *g = Late::Going { missed: true };
+                    g.late = Late::Going { missed: true };
                     return late();
                 }
                 Late::Ended { found, missed } => {
@@ -52,23 +60,37 @@ impl Listing {
                     return found;
                 }
             }
-        }
+            g.moves
+        };
         let mut call = tokio::task::spawn_blocking(list);
         if let Ok(found) = tokio::time::timeout(within, &mut call).await {
             return found.unwrap_or_else(|e| Err(why_ended(e)));
         }
-        *lock(&self.late) = Late::Going { missed: false };
-        let at = self.late.clone();
+        lock(&self.at).late = Late::Going { missed: false };
+        let at = self.at.clone();
         tokio::spawn(async move {
             let found = call.await.unwrap_or_else(|e| Err(why_ended(e)));
             {
                 let mut g = lock(&at);
-                let missed = matches!(*g, Late::Going { missed: true });
-                *g = Late::Ended { found, missed };
+                let missed = matches!(g.late, Late::Going { missed: true });
+                // What's listed changed since it was asked: whatever it
+                // found, or why it failed, the next refresh lists afresh.
+                g.late = if g.moves == moves { Late::Ended { found, missed } } else { Late::No };
             }
             again();
         });
         late()
+    }
+
+    /// What is listed changed (she named a folder of the app, or took one
+    /// away), and the listers with it: no answer asked for before now is
+    /// taken after it.
+    pub fn moved(&self) {
+        let mut g = lock(&self.at);
+        g.moves += 1;
+        if matches!(g.late, Late::Ended { .. }) {
+            g.late = Late::No;
+        }
     }
 }
 
@@ -119,6 +141,43 @@ mod tests {
         assert_eq!((asked.load(Ordering::SeqCst), agains.load(Ordering::SeqCst)), (2, 2));
         assert_eq!(ask(None, long).await, Ok(vec![json!(2)]));
         assert_eq!(agains.load(Ordering::SeqCst), 2);
+    }
+
+    // One late list from before the folders changed, that ended already or
+    // is still going, found something or failed: none of it is taken, and
+    // the next refresh lists again.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_late_answer_from_before_the_folders_changed_is_never_taken() {
+        let long = Duration::from_secs(30);
+        for (found, ended_first) in [(Ok(vec![json!("old")]), true), (Ok(vec![json!("old")]), false), (Err("no answer".to_string()), false)] {
+            let l = Listing::default();
+            let agains = Arc::new(AtomicUsize::new(0));
+            let (go, held) = mpsc::channel::<()>();
+            let (n, answer) = (agains.clone(), found.clone());
+            let list = move || {
+                let _ = held.recv();
+                answer
+            };
+            l.ask(SOON, list, move || {
+                n.fetch_add(1, Ordering::SeqCst);
+            })
+            .await
+            .expect_err("past its deadline");
+            let ends = || async {
+                go.send(()).expect("it still waits");
+                while agains.load(Ordering::SeqCst) == 0 {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            };
+            if ended_first {
+                ends().await;
+                l.moved();
+            } else {
+                l.moved();
+                ends().await;
+            }
+            assert_eq!(l.ask(long, || Ok(vec![json!("new")]), || {}).await, Ok(vec![json!("new")]), "{found:?}, ended first: {ended_first}");
+        }
     }
 
     #[tokio::test(flavor = "multi_thread")]
