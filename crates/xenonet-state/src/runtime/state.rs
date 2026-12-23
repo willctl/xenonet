@@ -543,6 +543,7 @@ impl MapState {
     // ---------- refreshing ----------
 
     /// One refresh at a time: one asked for while another runs shares it.
+    /// One that fails says so in the log.
     pub async fn refresh_map(&self) -> Result<Value, String> {
         let Some(me) = self.arc() else { return Err("XenoNet is stopping".into()) };
         let mut rx = {
@@ -553,9 +554,14 @@ impl MapState {
                     let (tx, rx) = watch::channel(None);
                     *g = Some(rx.clone());
                     tokio::spawn(async move {
-                        let r = me.refresh_now().await;
+                        // On a task of its own: a reader that panics fails
+                        // this refresh, with its message, and the next one
+                        // still starts.
+                        let m = me.clone();
+                        let r = tokio::spawn(async move { m.refresh_now().await }).await.unwrap_or_else(|e| Err(crate::runtime::util::why_ended(e)));
                         if let Err(e) = &r {
                             me.refreshes.failed(e);
+                            log("error", "state.refresh", &format!("refresh failed: {e}"));
                         }
                         *lock(&me.refreshing) = None;
                         let _ = tx.send(Some(r));
@@ -1208,9 +1214,7 @@ impl MapState {
         // says when to read it again.
         let root = self.projects_dir();
         lock(&self.inner).repo_pass_for = path_key(&root);
-        if let Err(e) = self.refresh_map().await {
-            log("error", "state.refresh", &format!("refresh failed: {e}"));
-        }
+        let _ = self.refresh_map().await;
         let m = me.clone();
         tasks.push(tokio::spawn(async move {
             let mut every = tokio::time::interval(Duration::from_millis(HEARTBEAT_MS));
@@ -1488,9 +1492,7 @@ async fn refresher(me: Weak<MapState>, mut asks: tokio::sync::mpsc::UnboundedRec
             }
         }
         let Some(m) = me.upgrade() else { return };
-        if let Err(e) = m.refresh_map().await {
-            log("error", "state.refresh", &format!("refresh failed: {e}"));
-        }
+        let _ = m.refresh_map().await;
     }
 }
 

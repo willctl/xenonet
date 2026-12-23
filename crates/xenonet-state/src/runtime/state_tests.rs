@@ -4,6 +4,7 @@
 //! handoffs, the live snapshot's throttle and the nudge to commit.
 
 use super::*;
+use crate::runtime::blocks::Block as _;
 use crate::runtime::config::{process_env, MapConfig};
 use crate::runtime::util::now_ms;
 use std::sync::atomic::AtomicU16;
@@ -146,6 +147,21 @@ async fn a_slow_refresh_says_which_phase_took_the_time() {
     assert!(longest.0 == "repos" && longest.1 >= 2000.0, "{map}");
     assert!((phases.iter().map(|(_, d)| d).sum::<f64>() - ms).abs() < 2.0 && ms <= took, "the phases are the whole refresh ({took}): {map}");
     assert_eq!(map["slowest"], map["last"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refresh_that_panics_fails_and_the_next_one_makes_the_map() {
+    if !crate::runtime::git::git_available() {
+        return;
+    }
+    let w = hindered(|| panic!("a repo it can't read"));
+    let s = &w.state;
+    let (a, b) = tokio::join!(s.refresh_map(), s.refresh_map());
+    assert_eq!((a.err().as_deref(), b.err().as_deref()), (Some("it panicked: a repo it can't read"), Some("it panicked: a repo it can't read")), "each who waited hears why");
+    assert_eq!(s.refreshes.health()["state"], "degraded");
+    let g = s.refresh_after().await.expect("a map");
+    assert!(items(g.get("nodes")).iter().any(|n| s_of(n, "id") == Some(SESSION1)));
+    assert_eq!(s.refreshes.health()["state"], "running");
 }
 
 #[tokio::test(flavor = "multi_thread")]
