@@ -51,7 +51,7 @@ use ::a2a::methods;
 use ::a2a::{CancelTaskRequest, GetTaskRequest, ListTasksRequest, ListTasksResponse, SubscribeToTaskRequest};
 use bytes::Bytes;
 use card::CardSettings;
-use rpc::{json_reply, result, sse_error, sse_frame, sse_headers, RpcError};
+use rpc::{json_reply, result, sse_frame, sse_headers, RpcError};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -339,8 +339,8 @@ impl A2a {
     // ---------- the JSON-RPC binding ----------
 
     /// One request to `/a2a`, from `actor`, whose gateway token the front
-    /// door checked. A JSON answer, or an event stream for the streaming
-    /// methods.
+    /// door checked. A JSON answer, or an event stream for a streaming
+    /// method that took the request.
     pub async fn handle(self: &Arc<Self>, actor: &A2aActor, req: A2aRequest) -> Reply {
         let t = self.now();
         // As if there were no /a2a, whatever the front door checked.
@@ -365,8 +365,10 @@ impl A2a {
             Ok(x) => x,
             Err((id, e)) => return json_reply(200, &e.to_json(&id), &[]),
         };
-        let streaming = methods::is_streaming(&method);
-        let fail = |e: RpcError| if streaming { sse_error(&id, &e) } else { json_reply(e.status, &e.to_json(&id), &[]) };
+        // A streaming method refused before its stream began answers in JSON
+        // too, as the official SDKs' servers do: their JavaScript client
+        // reads which error it was only from that, not from an event.
+        let fail = |e: RpcError| json_reply(e.status, &e.to_json(&id), &[]);
         let (_, query) = parse_target(&req.target);
         let asked = rpc::asked_version(&req.headers, &query);
         if !rpc::speaks(&asked) {
@@ -534,12 +536,12 @@ impl A2a {
     // ---------- streams ----------
 
     fn send_streaming(self: &Arc<Self>, actor: &A2aActor, id: Value, params: &Value) -> Result<Reply, RpcError> {
-        config_of(params)?;
+        let shown = Shown { history: config_of(params)?.history, artifacts: true };
         let start = match self.prepare(actor, params)? {
             Prepared::Existing(task) => Start::Follow(task),
             Prepared::New(p) => Start::Deliver(p),
         };
-        Ok(self.stream(actor, id, start))
+        Ok(self.stream(actor, id, start, shown))
     }
 
     async fn subscribe(self: &Arc<Self>, actor: &A2aActor, id: Value, params: &Value) -> Result<Reply, RpcError> {
@@ -549,18 +551,19 @@ impl A2a {
         if store::terminal(&t.state) {
             return Err(RpcError::unsupported(&format!("the task is {}; GetTask reads it", t.state)));
         }
-        Ok(self.stream(actor, id, Start::Follow(task)))
+        Ok(self.stream(actor, id, Start::Follow(task), Shown::ALL))
     }
 
-    fn stream(self: &Arc<Self>, actor: &A2aActor, id: Value, start: Start) -> Reply {
+    /// `shown` is how the task its first event holds is shown.
+    fn stream(self: &Arc<Self>, actor: &A2aActor, id: Value, start: Start, shown: Shown) -> Reply {
         let (tx, rx) = mpsc::unbounded_channel();
         let me = self.clone();
         let actor = actor.clone();
-        tokio::spawn(async move { me.run_stream(actor, id, start, tx).await });
+        tokio::spawn(async move { me.run_stream(actor, id, start, shown, tx).await });
         Reply { status: 200, headers: sse_headers(), body: ReplyBody::Stream(rx) }
     }
 
-    async fn run_stream(self: Arc<Self>, actor: A2aActor, id: Value, start: Start, tx: mpsc::UnboundedSender<Bytes>) {
+    async fn run_stream(self: Arc<Self>, actor: A2aActor, id: Value, start: Start, shown: Shown, tx: mpsc::UnboundedSender<Bytes>) {
         let send = |v: Value| tx.send(sse_frame(&result(&id, v))).is_ok();
         let deadline = Instant::now() + self.limits.stream;
         // The task as it is first, then each change.
@@ -573,7 +576,7 @@ impl A2a {
         };
         let known = match self.load(&actor.id, &task) {
             Ok((t, r)) => {
-                send(tasks::task_event(&t, &r, Shown::ALL));
+                send(tasks::task_event(&t, &r, shown));
                 (t.state, r.len())
             }
             Err(e) => {
