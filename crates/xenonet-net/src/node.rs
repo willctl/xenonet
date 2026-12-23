@@ -1025,30 +1025,70 @@ impl Shared {
         Ok(())
     }
 
-    /// `from` holds this machine's feed up to `at`. When that's past what
-    /// this machine wrote, its store was restored from a backup: it writes
-    /// from a new incarnation from now on, so it never signs a second entry
-    /// at a place the others hold.
+    /// `from` holds this machine's feed up to `at`.
     fn ack_in(&self, net: &NetFile, from: &str, at: Pos) {
         if let Err(e) = self.opts.persist.put_feed_ack(&net.id, from, at) {
             self.log("net.feed", &format!("{from}'s ack wasn't kept: {}", e.message));
         }
         self.link2_acked(net, from, at);
+        self.restored_by(net, from, at, None);
+    }
+
+    /// Whether `from`, which holds this machine's feed up to `at` (and the
+    /// entry `id` there, when it said), shows that this machine's store was
+    /// restored from a backup: it holds a place this machine never wrote,
+    /// or another entry than the one written there since. This machine then
+    /// writes its feed again from a new incarnation.
+    fn restored_by(&self, net: &NetFile, from: &str, at: Pos, id: Option<&str>) {
+        let kept = self.opts.persist.as_ref();
         let restored = self.with_writer(net, |w, key| {
-            if at.inc < w.inc() || (at.inc == w.inc() && at.seq <= w.kept()) {
-                return Ok(false);
+            let other = |id| Ok::<bool, NetError>(kept.feed_out_id(&net.id, at)?.is_some_and(|wrote| wrote != id));
+            let past = at.inc > w.inc() || (at.inc == w.inc() && (at.seq > w.kept() || id.map_or(Ok(false), other)?));
+            if past {
+                self.begin_again(net, w, key, at.inc)?;
             }
-            let author = key.public().id();
-            let fresh = Writer::restore(author.clone(), net.id.as_str(), w.head(), at.inc.max(w.inc()), self.now() as u64);
-            self.opts.persist.put_feed_writer(&net.id, &author, writer_at(&fresh), None)?;
-            *w = fresh;
-            Ok(true)
+            Ok(past)
         });
         match restored {
-            Ok(true) => self.log("net.feed", &format!("{from} holds more of this machine's feed than it has: its store was restored, so it writes from a new incarnation")),
+            Ok(true) => self.log("net.feed", &format!("{from} holds entries of this machine's feed that it hasn't: its store was restored, so it writes from a new incarnation")),
             Ok(false) => {}
             Err(e) => self.log("net.feed", &format!("a new incarnation wasn't kept: {}", e.message)),
         }
+    }
+
+    /// This machine's feed in a new incarnation past `last`, which names no
+    /// entry before it: the others may hold another entry than this machine
+    /// at any place it wrote since the backup, so none it could name is
+    /// surely theirs. What it still holds is written again in order, with
+    /// the times it was signed at, and compacted: that ends what the others
+    /// hold of the old incarnation and isn't open here, and answers a
+    /// member that has none of either.
+    fn begin_again(&self, net: &NetFile, w: &mut Writer, key: &dyn Signer, last: u64) -> R<()> {
+        let kept = self.opts.persist.as_ref();
+        let held = kept.feed_out_after(&net.id, Pos::ORIGIN, usize::MAX)?;
+        let author = key.public().id();
+        *w = Writer::restore(author.clone(), net.id.as_str(), xenonet_log::feed::Link::ORIGIN, last.max(w.inc()), self.now().max(0.0) as u64);
+        kept.drop_feed_out(&net.id)?;
+        kept.put_feed_writer(&net.id, &author, writer_at(w), None)?;
+        let mut again = Vec::new();
+        for e in held.into_iter().filter(|e| e.kind != xenonet_log::feed::Kind::Compact) {
+            again.push(self.write_with(net, w, key, e.kind, e.at, e.body)?);
+        }
+        if !again.is_empty() {
+            let open = crate::compaction::open_set(&again, self.now().max(0.0) as u64);
+            self.compact_with(net, w, key, |e| open.contains(&e.seq))?;
+        }
+        Ok(())
+    }
+
+    /// The last entry this machine applied of `author`'s feed in `net`, for
+    /// its hello to that machine: the place and the entry's id there, which
+    /// tells one restored from a backup that it signed another there since.
+    fn head_of_theirs(&self, net: &NetFile, author: &str) -> Option<Value> {
+        let kept = self.opts.persist.as_ref();
+        let at = kept.feed_heads(&net.id).ok()?.into_iter().find(|(a, _)| a == author)?.1;
+        let e = kept.held(&net.id, author, at, 1).ok()?.into_iter().next().filter(|h| h.entry.pos() == at)?;
+        Some(json!({ "network": net.id, "inc": at.inc, "seq": at.seq, "id": e.entry.id() }))
     }
 
     /// Takes a member's feed again after a fork froze it, keeping what this

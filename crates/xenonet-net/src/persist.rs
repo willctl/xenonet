@@ -110,6 +110,17 @@ pub trait Persist: Send + Sync {
     fn feed_compacted(&self, _network: &str, _after: Pos) -> R<Option<Compacted>> {
         Ok(None)
     }
+    /// The id of the kept entry this machine wrote at `at` in `network`,
+    /// whether or not a compaction dropped the entry since. None when it
+    /// wrote none there.
+    fn feed_out_id(&self, _network: &str, _at: Pos) -> R<Option<String>> {
+        Ok(None)
+    }
+    /// The kept entries this machine wrote in `network` go, headers too:
+    /// what it still holds of them is written again in a new incarnation.
+    fn drop_feed_out(&self, _network: &str) -> R<()> {
+        Err(crate::NetError::new(501, "not-kept", "this machine doesn't keep its feed"))
+    }
     /// How far `member` said it holds this machine's feed.
     fn feed_ack(&self, network: &str, member: &str) -> R<Option<Pos>>;
     /// `member` holds it up to `at`; kept only when that's further.
@@ -337,6 +348,15 @@ impl Persist for Memory {
         let headers = range.iter().map(|e| e.header()).collect();
         let live = range.iter().filter(|e| !dropped(e)).map(|e| (*e).clone()).collect();
         Ok(Some(Compacted { compact: compact.clone(), live, headers }))
+    }
+    fn feed_out_id(&self, network: &str, at: Pos) -> R<Option<String>> {
+        Ok(self.0.locked().out.get(network).and_then(|es| es.iter().find(|e| e.pos() == at).map(FeedEntry::id)))
+    }
+    fn drop_feed_out(&self, network: &str) -> R<()> {
+        let mut k = self.0.locked();
+        k.out.remove(network);
+        k.dropped.retain(|(n, _)| n != network);
+        Ok(())
     }
     fn feed_ack(&self, network: &str, member: &str) -> R<Option<Pos>> {
         Ok(self.0.locked().acks.get(&(network.to_string(), member.to_string())).copied())

@@ -63,8 +63,8 @@
 //! its own chain. Its relays are the machine's (`nodes::home`): the ones
 //! every network lists, and the ones it adds of its own.
 
-use super::{json, Arc, Common, Locked, NetFile, ReadWrite, Shared, Value, Weak, RESEND};
-use crate::dial::{Close, Dial, Mesh, PeerId};
+use super::{json, Arc, Common, Locked, NetFile, ReadWrite, Shared, Value, Weak, R, RESEND};
+use crate::dial::{Close, Dial, Link, Mesh, PeerId};
 use crate::endpoint::{added_roots, peer_id, IrohDial, Relay, Relays, Settings};
 use crate::envelope::{Class as EnvClass, Envelope, Me as Recipient};
 use crate::holder::{self, Ask, Fetching};
@@ -673,6 +673,31 @@ impl Machine for NodeMachine {
         Some(NetHello { network: net.id, chain, feeds })
     }
 
+    // Beside the networks: the entry this machine holds last of the peer's
+    // own feed in each, by its id, where the hello has only its place.
+    fn hello_ext(&self, link: &Link) -> Option<Value> {
+        let heads: Vec<Value> = link
+            .networks()
+            .iter()
+            .filter_map(|network| {
+                let n = self.of(network)?;
+                n.head_of_theirs(&n.in_network(network)?, &n.member_at(link.peer())?.machine.id())
+            })
+            .collect();
+        (!heads.is_empty()).then(|| json!({ "heads": heads }))
+    }
+
+    fn hello_ext_in(&self, link: &Link, ext: Option<&Value>) -> R<()> {
+        for h in ext.and_then(|e| e["heads"].as_array()).into_iter().flatten() {
+            let (Some(network), Some(inc), Some(seq), Some(id)) = (h["network"].as_str(), h["inc"].as_u64(), h["seq"].as_u64(), h["id"].as_str()) else { continue };
+            let Some(n) = self.of(network).filter(|_| link.carries(network)) else { continue };
+            if let (Some(net), Some(m)) = (n.in_network(network), n.member_at(link.peer())) {
+                n.restored_by(&net, &m.id, Pos::new(inc, seq), Some(id));
+            }
+        }
+        Ok(())
+    }
+
     fn hello_in(&self, peer: PeerId, hello: &NetHello) -> Vec<Out> {
         let Some(n) = self.of(&hello.network) else { return Vec::new() };
         let (Some(net), Some(m), Some(me)) = (n.in_network(&hello.network), n.member_at(peer), n.machine_id()) else { return Vec::new() };
@@ -680,7 +705,7 @@ impl Machine for NodeMachine {
         // network, whatever the others are.
         n.common.heads_at.locked().insert(net.id.clone(), n.now());
         // Where the peer stands with this machine's feed: past what it
-        // wrote means this machine's store was restored (`ack_in`).
+        // wrote means this machine's store was restored (`restored_by`).
         let at = hello.head_of(&me);
         if at != Pos::ORIGIN {
             n.ack_in(&net, &m.id, at);

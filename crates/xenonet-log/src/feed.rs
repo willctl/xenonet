@@ -36,8 +36,9 @@
 //! restored or XenoNet was set up again with the same machine key: it is
 //! `max(now, last + 1)` in milliseconds (`next_incarnation`), so it
 //! increases. The first kept entry of an incarnation names as `prev` the
-//! last kept entry its author still holds, or the origin (0, 0) for none:
-//! the incarnation's link. A receiver links the new incarnation when the
+//! last kept entry its author still holds, or the origin (0, 0) for none
+//! or when it can't tell which of its entries its receivers have: the
+//! incarnation's link. A receiver links the new incarnation when the
 //! link is at or below what it holds: at it is the plain case, below it is
 //! a restore (the author lost entries the receiver has, which stay
 //! applied), never a fork. A link above what it holds is a gap.
