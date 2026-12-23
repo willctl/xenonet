@@ -1302,7 +1302,10 @@ pub fn after_resume(w: &Runtime, runner: &Arc<Runner>, app: &str, key: &str, pid
             }
             if rec.end.is_some() {
                 // A turn Claude Code couldn't sign in for: a hint for you.
-                if out {
+                // A resumed turn prints its answer as it is, which can hold
+                // the same words, but one that couldn't sign in never exits
+                // well.
+                if out && rec.exit != Some(0.0) {
                     sign_in_hint(&world, &here_name(&world));
                 }
                 break;
