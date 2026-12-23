@@ -1569,11 +1569,19 @@ impl Engine {
     /// Unread messages, which then count as read. With `wait_ms`, waits
     /// that long for one to arrive first.
     pub fn inbox(&self, c: &Collaborators<'_>, me: &str, wait_ms: f64) -> Result<Vec<Value>> {
-        self.catch_up(c, me)?;
-        if c.store.unseen(me)?.iter().all(Self::guest) && wait_ms > 0.0 {
-            c.waits.wait(me, wait_ms.min(120e3));
+        let deadline = c.clock.wall() + wait_ms.min(120e3);
+        loop {
+            // Whoever asked went: what came since is for the next read.
+            if c.waits.aborted() {
+                return Ok(Vec::new());
+            }
+            let taken = self.take(c, me, true)?;
+            let left = deadline - c.clock.wall();
+            if !taken.is_empty() || left <= 0.0 {
+                return Ok(taken);
+            }
+            c.waits.wait(me, left, &|| c.store.unseen(me).map_or(true, |l| !l.iter().all(Self::guest)));
         }
-        self.take(c, me, true)
     }
 
     /// Whether a session holds this message until it asks: one from
@@ -1593,7 +1601,7 @@ impl Engine {
     /// for a message and hands it over, which keeps the session going.
     /// Each message it hands over is a wake, checked against the budget; it
     /// stops as soon as the session goes on anyway or the hook's request
-    /// goes away. The hook's answer and the ids it took, or None.
+    /// goes away. The hook's answer, or None.
     pub fn listen(&self, c: &Collaborators<'_>, me: &str, ms: f64) -> Result<Option<Value>> {
         let deadline = c.clock.wall() + ms;
         c.listening.set(me, deadline);
@@ -1603,23 +1611,22 @@ impl Engine {
     }
 
     fn listen_loop(&self, c: &Collaborators<'_>, me: &str, deadline: f64) -> Result<Option<Value>> {
+        let stopped = || c.clock.now() - self.inner.locked().stop_mail.get(me).copied().unwrap_or(f64::NEG_INFINITY) < 5000.0;
+        let first = || c.store.unseen(me).map(|l| l.into_iter().find(|m| !Self::guest(m) && !self.held(me, m)));
         loop {
-            let since = self.inner.locked().stop_mail.get(me).copied().unwrap_or(f64::NEG_INFINITY);
-            if c.waits.aborted() || c.clock.now() - since < 5000.0 {
+            if c.waits.aborted() || stopped() {
                 return Ok(None);
             }
             self.catch_up(c, me)?;
-            let waiting: Vec<Value> = c.store.unseen(me)?.into_iter().filter(|m| !Self::guest(m) && !self.held(me, m)).collect();
-            if let Some(first) = waiting.first() {
-                let ok = c.delivery.is_none_or(|d| d.wake(&text(get(first, "sender")), me).ok());
+            if let Some(first) = first()? {
+                let ok = c.delivery.is_none_or(|d| d.wake(&text(get(&first, "sender")), me).ok());
                 if !ok {
                     return Ok(None);
                 }
                 let taken = self.take(c, me, false)?;
                 let text = Self::mail(c, &taken)?;
                 if !text.is_empty() {
-                    let ids: Vec<Value> = taken.iter().map(|m| or_null(get(m, "id"))).collect();
-                    return Ok(Some(obj(vec![("decision", string("block")), ("reason", string(text)), ("ids", Value::Array(ids))])));
+                    return Ok(Some(obj(vec![("decision", string("block")), ("reason", string(text))])));
                 }
             }
             let left = deadline - c.clock.wall();
@@ -1628,7 +1635,7 @@ impl Engine {
             }
             // Until a message comes, the main Stop hook takes one, the
             // request goes, or the window ends.
-            c.waits.listen_wait(me, left);
+            c.waits.listen_wait(me, left, &|| stopped() || !matches!(first(), Ok(None)));
         }
     }
 

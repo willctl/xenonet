@@ -28,6 +28,12 @@ gets it. `xenonet live` shows each delivery's state: `live`, `next-turn` or
 says which way each message is going: "right away, through its channel",
 or when the session next starts a turn.
 
+A session gets each message once, whichever of its hooks, its inbox and
+these ways comes first. It counts as seen, and its sender's machine is told
+so, only when the answer that carries it was still wanted: a message found
+by an inbox wait you stopped with Esc, or by a hook that had timed out,
+stays unread for the session's next turn.
+
 ### Claude Code
 
 ```
