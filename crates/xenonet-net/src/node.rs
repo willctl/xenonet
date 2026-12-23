@@ -1074,6 +1074,8 @@ impl Shared {
         for e in held.into_iter().filter(|e| e.kind != xenonet_log::feed::Kind::Compact) {
             again.push(self.write_with(net, w, key, e.kind, e.at, e.body)?);
         }
+        // With nothing written there's nothing a compact entry could cover:
+        // what the others hold ends at the next one.
         if !again.is_empty() {
             let open = crate::compaction::open_set(&again, self.now().max(0.0) as u64);
             self.compact_with(net, w, key, |e| open.contains(&e.seq))?;
