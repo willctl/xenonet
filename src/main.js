@@ -232,7 +232,9 @@ async function renameSession(id, title) {
 }
 
 async function ack(ids) {
-  for (const id of ids) await post("/api/ack", { sessionId: id });
+  let kept = 0;
+  for (const id of ids) if (!(await post("/api/ack", { sessionId: id }).catch(() => null))?.ok) kept++;
+  if (kept) return hud.toast(ids.length > 1 ? `Couldn't dismiss ${kept} of ${ids.length} alerts` : "Couldn't dismiss it", true);
   hud.toast(ids.length > 1 ? `Dismissed ${ids.length} alerts` : "Dismissed");
 }
 
@@ -1482,8 +1484,8 @@ let lastInputAt = Date.now();
 let hiddenAt = null;
 async function maybeWelcomeBack(since) {
   if (Date.now() - since < AWAY_MS || modals.isOpen || replay.active || wallpaperOn) return;
-  const d = await fetch(`/api/digest?since=${since}`).then((r) => r.json());
-  if (d.totals.toolCalls || d.totals.turns) modals.away(since);
+  const d = await fetch(`/api/digest?since=${since}`).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  if (d?.totals.toolCalls || d?.totals.turns) void modals.away(since, { quiet: true });
 }
 for (const type of ["pointerdown", "keydown", "wheel"]) {
   addEventListener(
@@ -1530,7 +1532,13 @@ function dayTick() {
       shown = localStorage.getItem(key) === "1";
       if (!shown) localStorage.setItem(key, "1");
     } catch {}
-    if (!shown && !modals.isOpen && !wallpaperOn) modals.dayLog();
+    // One that couldn't be read is still to be shown: the next tick tries.
+    if (!shown && !modals.isOpen && !wallpaperOn)
+      modals.dayLog({ quiet: true }).then((day) => {
+        try {
+          if (!day) localStorage.removeItem(key);
+        } catch {}
+      });
   }
 }
 dayTick();
