@@ -28,6 +28,7 @@
 //!   thrown away whole if it holds anything but plain files and folders.
 //!   The caller looks at it and then calls [`CellRunner::discard_result`].
 
+pub mod check;
 pub mod claude;
 pub mod codex;
 pub mod login;
@@ -60,6 +61,18 @@ pub fn prepare_for(wall: &str) -> Result<prepare::Prepared, String> {
     let home = adytum::home().ok_or("Adytum's folder can't be found, so there is nowhere to keep a cell")?;
     let runner = CellRunner::lima(home, CellRunner::apps()).map_err(|e| e.to_string())?;
     runner.prepare(&wall).map_err(|e| e.to_string())
+}
+
+/// Checks the wall of the cell prepared behind `wall` (`xenonet cells
+/// check`, in its own process as prepare is) and keeps what it found.
+pub fn check_for(wall: &str) -> Result<check::Record, String> {
+    if cfg!(windows) {
+        return Err("a cell isn't available on Windows: Adytum makes its cells with Lima, which runs on macOS and Linux".into());
+    }
+    let wall: adytum::Wall = wall.parse().map_err(|_| format!("{wall:?} is not a wall"))?;
+    let home = adytum::home().ok_or("Adytum's folder can't be found, so there is no cell to check")?;
+    let runner = CellRunner::lima(home, CellRunner::apps()).map_err(|e| e.to_string())?;
+    runner.check(&wall).map_err(|e| e.to_string())
 }
 
 /// Where the project copy goes in the cell: a folder the copy lands in.

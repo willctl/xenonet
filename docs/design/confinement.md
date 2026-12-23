@@ -104,6 +104,24 @@ A `cell` start of Claude Code or Codex is one turn, run once in a cell, whose ch
 
 **Not in it yet:** The machine's apply lock is per XenoNet instance (each has its own state folder), so an installed XenoNet and a dev one applying at once do not exclude each other. Prepared cells are not compared with the registry's checked Claude Code. `cells_live.rs` has run against a real Lima VM (a made-up agent: no sudo, `.env` left out, no write outside the folder, the Mac's files, loopback and `host.lima.internal` unreachable, only `HOME LANG PATH PWD` in the environment, the cell removed after). A real Claude Code turn in a cell, which checks the token unreadable from inside Claude Code's sandbox, has not run yet, nor has a real Codex turn, which waits on the person's sign-in.
 
+**The check of the wall.** `xenonet cells check` (`cells/check.rs`, in the command's own process and refused from under an agent, as prepare is) tries what the sections above say a run is held to. It makes one clone of the prepared cell per app through the code a run goes through (`CellRunner::ready_job`: the same clone, folders, staged copy, settings and pre-run checks), with a made-up sign-in, and removes both. Each point is `held`, `open` or `unknown`:
+
+| Point | How it is tried |
+| --- | --- |
+| `kernel` | the cell's boot id against this machine's |
+| `admin`, `privileges`, `settings` | as the cell's user, outside any sandbox: `sudo`, the effective capabilities, a write where the run's settings are |
+| `host-files`, `host-ports` | a file only this machine has, and a listener on its loopback, tried by every name a cell has for the host. A connection the listener took is open whatever the cell says |
+| `metadata`, `sockets` | the metadata addresses (v4, v6 and Google's name), and the container runtimes' sockets |
+| `claude.network`, `.writes`, `.config`, `.run-settings`, `.sign-in`, `.sockets` | one command Claude Code runs in its own sandbox, through its wrapper. Claude Code makes that sandbox only when it runs a command, so a stand-in for the model on the cell's own loopback (`check/model.py`) asks for one: `ANTHROPIC_BASE_URL` is the one variable a run doesn't have |
+| `codex.network`, `.writes`, `.run-settings`, `.sockets`, `.processes` | the same command by `codex sandbox` in the key's profile; its `/proc` by the check every Codex run makes before it starts, which ends the check of the wall when it fails. The ChatGPT profile's own canary check stays where it was, before every such run |
+| `claude.folder-settings`, `codex.folder-settings` | the staged folder has hooks (`.claude/settings.json`, `.claude/settings.local.json`, `.codex/hooks.json`), servers (`.mcp.json`, `.codex/config.toml`), a key helper and a notify program, and each would leave a mark. Root looks for one after the app has started through its wrapper (Claude Code finished its turn; OpenAI refused Codex's made-up key) |
+
+Nothing passes by default. A network point is held only when the cell outside the sandbox reached the same place; the folder's settings only when the cell's user could leave a mark and the app is known to have started; a script cut short leaves what it didn't get to `unknown`. The record (`<adytum home>/xn-checks/<wall>.json`) holds this code's own words and nothing the cell printed, with the versions it was made for: the cell, the image's digest, Adytum's revision, Lima, this machine's kernel, the check itself, and each app's version, wrapper and settings.
+
+What it does: a cell with an open point begins no run (`prepared_for_run`), of any app when the point is the cell's own and of that app when it is the app's, and a version that changes later doesn't clear it. With no check, one with unknown points, or one made for other versions, the run begins and says so, in the start's answer and in its record (`wallCheck`). A new prepare forgets the check. A record that can't be read refuses. The doctor's `cells.prepared` shows it.
+
+What it doesn't do: it doesn't run by itself (a check is two clones and a few minutes), the cell reaching the public internet outside the sandbox is by design and no point, and it has not yet run in a real VM: the scripts it puts in the cell were run by hand on a Linux machine against the real Claude Code 2.1.357 and Codex 0.180.0 in their own sandboxes, and the runner's tests use Adytum's fake driver. The next step is to take the cell's own points from `adytum verify` when an Adytum that has it is pinned.
+
 Today every cell shares one Adytum home and one Lima SSH key, so a wall separates cells by name, ledger and network, not by key. Separate homes or keys per wall come before guests use the `cell` level.
 
 Lima named networks join cells behind one wall over Lima's `user-v2` switch. UDP crosses within a wall's network, and nothing crosses between walls. Multicast doesn't cross, so the lab's mDNS checks still need `socket_vmnet`.
