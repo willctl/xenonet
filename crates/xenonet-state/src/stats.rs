@@ -435,7 +435,9 @@ pub fn session_events(app: &str, files: Vec<File>, ids: &mut EventIds) -> Result
         // with none at all, its user_message events (see lines.rs).
         let file = LineFile { items: le::items_of(&lines)?, ..LineFile::new(f.agent) };
         let from = events.len();
-        for o in &lines {
+        // A fork's copied replies are counted in the session that asked for
+        // them.
+        for o in lines.iter().filter(|o| !o.copied()) {
             line_events(&o.events(&file), &agent, &mut seen, &mut said, ids, &mut events)?;
         }
         if let (Some(label), Some(first)) = (f.label, events.get(from)) {
@@ -565,7 +567,7 @@ fn line_events(evs: &[LineEvent<'_>], agent: &Val, seen: &mut HashSet<Key>, said
             }
             // A subagent's end isn't the turn's; an interruption or a
             // refusal isn't counted.
-            le::Kind::TurnEnd(End::EndTurn | End::TaskComplete { .. }) if !sub => events.push(Event::new(Kind::End, t)),
+            le::Kind::TurnEnd(End::EndTurn | End::TaskComplete { .. } | End::Failed) if !sub => events.push(Event::new(Kind::End, t)),
             // How full the context is, where a line says it (Grok Build's
             // usage updates; its calls are a turn's).
             le::Kind::Context { used: Some(used @ Value::Number(n)), window } if &*e.origin == "usage_update" && !sub && n.as_f64().is_some_and(f64::is_finite) => {
@@ -1282,6 +1284,30 @@ mod tests {
         assert_eq!(field(&subs[0], "label"), &Out::Str("Find the refund tests".into()));
         let Out::Arr(context) = field(&s, "context") else { panic!() };
         assert_eq!(context.len(), 2, "main-agent calls only");
+    }
+
+    // A transcript Claude Code wrote, from its adapter's tests.
+    fn recorded(name: &str) -> Vec<Value> {
+        let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../adapters/claude-code/tests/fixtures/transcripts").join(name);
+        std::fs::read_to_string(file).unwrap().lines().map(|l| json::parse(l).unwrap()).collect()
+    }
+
+    #[test]
+    fn a_turn_the_api_failed_has_ended() {
+        let main = |name: &str| vec![File { agent: None, label: None, lines: recorded(name) }];
+        let ends = |name: &str| session_events("claude", main(name), &mut EventIds::default()).unwrap().iter().filter(|e| e.kind == Kind::End).count();
+        assert_eq!(ends("api-error.jsonl"), 1);
+        assert_eq!(ends("interrupted.jsonl"), 2, "one that finished and one that failed; the one you stopped isn't counted");
+    }
+
+    #[test]
+    fn a_fork_counts_only_what_it_asked_for() {
+        let s = session_stats("claude:x", vec![File { agent: None, label: None, lines: recorded("fork.jsonl") }], GrokFiles::default()).unwrap();
+        let totals = field(&s, "totals");
+        assert_eq!((field(totals, "calls"), field(totals, "tokens")), (&Out::Num(1.0), &Out::Num(26.0)), "nine of its ten replies are its original's");
+        assert_eq!(field(&s, "tools"), &Out::Arr(Vec::new()), "and so are their tool calls");
+        let Out::Arr(turns) = field(&s, "turns") else { panic!() };
+        assert_eq!(turns.iter().map(|t| field(t, "tokens")).collect::<Vec<_>>(), [&Out::Num(0.0), &Out::Num(0.0), &Out::Num(26.0)], "the prompts copied with them stay");
     }
 
     #[test]

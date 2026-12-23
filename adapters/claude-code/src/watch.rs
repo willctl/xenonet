@@ -1,7 +1,7 @@
 //! Where Claude Code's sessions are written, for the watcher: the
 //! transcripts under its projects folder (a session's, a subagent's, and a
-//! session's custom-title.json beside them), and Claude desktop's records
-//! of its sessions (`claude-code-sessions/**/local_*.json`).
+//! session's custom-title.json and archived.json beside them), and Claude
+//! desktop's records of its sessions (`claude-code-sessions/**/local_*.json`).
 
 use crate::reader::classify;
 use std::path::{Path, PathBuf};
@@ -14,7 +14,7 @@ const DESKTOP: &str = "desktop";
 pub fn specs(env: &ListerEnv<'_>) -> Vec<WatchSpec> {
     let mut out = Vec::new();
     if !env.root.is_empty() {
-        out.push(WatchSpec::tree(TRANSCRIPTS, env.root, &["*/*.jsonl", "*/*/subagents/**/agent-*.jsonl", "*/*/custom-title.json"]));
+        out.push(WatchSpec::tree(TRANSCRIPTS, env.root, &["*/*.jsonl", "*/*/subagents/**/agent-*.jsonl", "*/*/custom-title.json", "*/*/archived.json"]));
     }
     if let Some(d) = env.desktop_dir.filter(|d| !d.is_empty()) {
         out.push(WatchSpec::tree(DESKTOP, Path::new(d).join("claude-code-sessions"), &["**/local_*.json"]));
@@ -35,7 +35,7 @@ pub fn changed(paths: &[PathBuf], cursor: &mut Cursor) -> Vec<SessionEvent> {
         let Some(tag) = cursor.spec_of(p).map(|s| s.tag) else { continue };
         let norm = watch::slashed(p);
         match tag {
-            TRANSCRIPTS if norm.ends_with("/custom-title.json") => {
+            TRANSCRIPTS if norm.ends_with("/custom-title.json") || norm.ends_with("/archived.json") => {
                 let session = p.parent().and_then(Path::file_name).map(|n| n.to_string_lossy().into_owned());
                 watch::changed(p, session, &mut out);
             }
@@ -85,12 +85,14 @@ mod tests {
         std::fs::write(&journal, "{}\n").unwrap();
         let title = folder.join(S).join("custom-title.json");
         std::fs::write(&title, "{}").unwrap();
+        let archived = folder.join(S).join("archived.json");
+        std::fs::write(&archived, "{}").unwrap();
         let record = desktop.join("claude-code-sessions/x/local_1.json");
         std::fs::write(&record, format!("{{\"cliSessionId\":\"{S}\"}}")).unwrap();
         let other = folder.join("notes.jsonl");
         std::fs::write(&other, "{}\n").unwrap();
 
-        let ev = changed(&[own.clone(), sub.clone(), flow.clone(), journal, title.clone(), record.clone(), other], &mut c);
+        let ev = changed(&[own.clone(), sub.clone(), flow.clone(), journal, title.clone(), archived.clone(), record.clone(), other], &mut c);
         assert_eq!(
             ev,
             vec![
@@ -98,6 +100,7 @@ mod tests {
                 SessionEvent::Lines(Lines { session: S.into(), agent: Some("a1".into()), file: sub, from: 0, to: 3, read: Read::New, lines: vec!["{}".into()] }),
                 SessionEvent::Lines(Lines { session: S.into(), agent: Some("b2".into()), file: flow, from: 0, to: 3, read: Read::New, lines: vec!["{}".into()] }),
                 SessionEvent::Changed { session: Some(S.into()), file: title },
+                SessionEvent::Changed { session: Some(S.into()), file: archived },
                 SessionEvent::Changed { session: Some(S.into()), file: record },
             ]
         );

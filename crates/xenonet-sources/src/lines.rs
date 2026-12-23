@@ -118,6 +118,14 @@ impl ClaudeLine {
     pub fn compact_summary(&self) -> Result<Js<'_>, TypeError> {
         prop(self.r(), "isCompactSummary")
     }
+    /// Whether it's a reply copied from another session: a copy of a
+    /// session (--fork-session) starts with the replies of the one it was
+    /// copied from, each under the copy's own id and naming the session
+    /// that asked for it (requestSessionId). Their tokens were spent there.
+    pub fn copied(&self) -> bool {
+        let id = |k: &str| self.raw.get(k).and_then(Value::as_str);
+        matches!((id("requestSessionId"), id("sessionId")), (Some(asked), Some(own)) if asked != own)
+    }
     /// Its effort, or null.
     pub fn effort(&self) -> Result<Option<&Value>, TypeError> {
         Ok(nn(prop(self.r(), "effort")?))
