@@ -661,7 +661,7 @@ impl IrohDial {
         let offered: Vec<Vec<u8>> = admission.offered().iter().map(|a| a.bytes().to_vec()).collect();
         let make = |take: Option<u16>| -> R<Builder> {
             let mut b = Builder::empty()
-                .crypto_provider(Arc::new(rustls::crypto::ring::default_provider()))
+                .crypto_provider(Arc::new(xenonet_os::net::tls_provider()))
                 .secret_key(secret_key(key))
                 .alpns(offered.clone())
                 .relay_mode(relay_mode(&settings.relays)?)
