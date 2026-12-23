@@ -158,7 +158,7 @@ let win = null;
 
 async function painter() {
   if (win && !win.isDestroyed()) return win;
-  win = new BrowserWindow({ show: false, width: 64, height: 64, webPreferences: { sandbox: true } });
+  win = new BrowserWindow({ show: false, width: 64, height: 64, webPreferences: { sandbox: true, spellcheck: false } });
   await win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(PAGE)}`);
   return win;
 }
