@@ -159,7 +159,10 @@ impl Net for FakeNet {
         if let Some(a) = &out.authority {
             seen.body["authority"] = a.clone();
         }
-        self.hub.sent.lock().unwrap().push((self.host.clone(), seen));
+        // Held until it's queued too: a test that waits to see something sent
+        // pumps next, and finds it there.
+        let mut sent = self.hub.sent.lock().unwrap();
+        sent.push((self.host.clone(), seen));
         let out = if out.kind.fed() {
             let e = self.entry(out.kind, out.body.clone());
             let to = if e.class() == xenonet_net::feed::Class::Kept { To::All } else { out.to };
