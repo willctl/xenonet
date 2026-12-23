@@ -1071,6 +1071,9 @@ one, or none. Its contract is
   session hands it work through `delegate`'s `actor` argument
   (`adapters/a2a`). The card is pinned by its hash; calls go over https to
   public addresses unless the person allowed the host.
+  What the agent answers is read as ProtoJSON (`wire.rs`): an empty field
+  may be left out, as the official SDKs do, and a kind of event it doesn't
+  know is passed over.
 - **MCP** stays how sessions reach XenoNet, local on each machine, at
   MCP's 2026-07-28 revision on `rmcp` 3 ([rust-core.md](rust-core.md)).
   **ACP** starts and drives Grok Build and Hermes Agent sessions

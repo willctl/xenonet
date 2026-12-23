@@ -16,7 +16,7 @@ use crate::bearer::{self, Bearer};
 use crate::card::{self, Pinned};
 use crate::guard::{self, Private};
 use crate::outcome::{self, Artifacts, Update};
-use crate::A2aError;
+use crate::{wire, A2aError};
 use ::a2a::{
     error_code, methods, CancelTaskRequest, GetTaskRequest, JsonRpcId, JsonRpcRequest, JsonRpcResponse, Message, Part, Role, SendMessageConfiguration, SendMessageRequest,
     StreamResponse, SubscribeToTaskRequest, Task,
@@ -52,6 +52,13 @@ pub struct Agent {
     pinned: Pinned,
     bearer: Option<Bearer>,
     roots: Option<Vec<reqwest::Certificate>>,
+}
+
+/// The pinned interface, checked just now, and how to call it.
+struct Line {
+    client: reqwest::Client,
+    url: Url,
+    tenant: Option<String>,
 }
 
 /// How a delegation ended: the task's id and context, when it had one,
@@ -123,7 +130,7 @@ impl Sse {
 
 /// A JSON-RPC answer's result, or the agent's error in its own words, the
 /// bearer taken out.
-fn result(text: &str, bearer: Option<&Bearer>) -> Result<Value, A2aError> {
+pub(crate) fn result(text: &str, bearer: Option<&Bearer>) -> Result<Value, A2aError> {
     let r: JsonRpcResponse = serde_json::from_str(text).map_err(|e| A2aError::new("protocol", format!("the agent answered something that isn't JSON-RPC: {e}")))?;
     if let Some(e) = r.error {
         let code = if e.code == error_code::TASK_NOT_FOUND { "gone" } else { "remote" };
@@ -154,17 +161,18 @@ impl Agent {
 
     /// The pinned interface, once the card fetched now still says what was
     /// pinned.
-    async fn checked(&self) -> Result<(reqwest::Client, Url), A2aError> {
+    async fn checked(&self) -> Result<Line, A2aError> {
         let card = card::fetch(&self.pinned.card_url, self.private(), self.roots.as_deref()).await?;
         self.pinned.check(&card)?;
         let url = guard::https(&self.pinned.interface_url)?;
         guard::check(&url, self.private())?;
-        Ok((guard::client(&self.private().for_url(&url), self.roots.as_deref(), false)?, url))
+        Ok(Line { client: guard::client(&self.private().for_url(&url), self.roots.as_deref(), false)?, url, tenant: card.interface.tenant })
     }
 
-    async fn post(&self, client: &reqwest::Client, url: &Url, request: &JsonRpcRequest, stream: bool, timeout: Option<Duration>) -> Result<reqwest::Response, A2aError> {
-        let mut b = client
-            .post(url.clone())
+    async fn post(&self, line: &Line, request: &JsonRpcRequest, stream: bool, timeout: Option<Duration>) -> Result<reqwest::Response, A2aError> {
+        let mut b = line
+            .client
+            .post(line.url.clone())
             .header("content-type", "application/json")
             .header("accept", if stream { "text/event-stream" } else { "application/json" })
             .header(::a2a::SVC_PARAM_VERSION, ::a2a::VERSION)
@@ -184,6 +192,16 @@ impl Agent {
             return Err(A2aError::new("remote", format!("the agent refused its token ({}): put the right one in its secret card in XenoNet's window", status.as_u16())));
         }
         if !status.is_success() {
+            // Some agents put a JSON-RPC error's own status on it: its words
+            // and its code say more than the status does.
+            let read = tokio::time::timeout(CALL, card::body(r, EVENT_MAX, "the agent's answer")).await;
+            if let Ok(Ok(text)) = read {
+                if let Err(e) = result(&String::from_utf8_lossy(&text), self.bearer.as_ref()) {
+                    if e.code != "protocol" {
+                        return Err(e);
+                    }
+                }
+            }
             return Err(A2aError::new("remote", format!("the agent answered {}", status.as_u16())));
         }
         Ok(r)
@@ -194,14 +212,17 @@ impl Agent {
     async fn follow(&self, r: reqwest::Response, heard: &mut Heard, tx: &Sender<Update>) -> Result<bool, A2aError> {
         let is_stream = r.headers().get("content-type").and_then(|v| v.to_str().ok()).is_some_and(|c| c.to_ascii_lowercase().starts_with("text/event-stream"));
         let bearer = self.bearer.as_ref();
-        let read = |data: &str| -> Result<StreamResponse, A2aError> {
-            serde_json::from_value(result(data, bearer)?).map_err(|e| A2aError::new("protocol", format!("the agent sent an event A2A doesn't say: {e}")))
+        let read = |data: &str| -> Result<Option<StreamResponse>, A2aError> {
+            wire::event(result(data, bearer)?).map_err(|e| A2aError::new("protocol", format!("the agent sent an event A2A doesn't say: {e}")))
         };
         if !is_stream {
             // An agent may answer a streaming call with one JSON answer: its
             // error, or the task or message as it is.
             let text = card::body(r, EVENT_MAX, "the agent's answer").await?;
-            return Ok(heard.take(read(&String::from_utf8_lossy(&text))?, bearer, tx).await);
+            return match read(&String::from_utf8_lossy(&text))? {
+                Some(event) => Ok(heard.take(event, bearer, tx).await),
+                None => Err(A2aError::new("protocol", "the agent answered with neither a task nor a message")),
+            };
         }
         let mut sse = Sse::default();
         let mut r = r;
@@ -213,8 +234,10 @@ impl Agent {
                 Ok(Ok(Some(c))) => c,
             };
             for data in sse.feed(&chunk)? {
-                if heard.take(read(&data)?, bearer, tx).await {
-                    return Ok(true);
+                if let Some(event) = read(&data)? {
+                    if heard.take(event, bearer, tx).await {
+                        return Ok(true);
+                    }
                 }
             }
         }
@@ -227,7 +250,7 @@ impl Agent {
     /// all of it so far. The text is the delegating agent's own: XenoNet
     /// adds none of its authority, only the remote's bearer.
     pub async fn delegate(&self, text: &str, context: Option<&str>, task: Option<&str>, tx: &Sender<Update>) -> Result<Delegated, A2aError> {
-        let (client, url) = self.checked().await?;
+        let line = self.checked().await?;
         let message = Message {
             context_id: context.map(str::to_string),
             task_id: task.map(str::to_string),
@@ -239,9 +262,9 @@ impl Agent {
             history_length: Some(0),
             return_immediately: None,
         };
-        let params = serde_json::to_value(SendMessageRequest { message, configuration: Some(config), metadata: None, tenant: None }).unwrap_or(Value::Null);
+        let params = serde_json::to_value(SendMessageRequest { message, configuration: Some(config), metadata: None, tenant: line.tenant.clone() }).unwrap_or(Value::Null);
         let mut heard = Heard { said: Delegated { task: task.map(str::to_string), context: context.map(str::to_string), ..Delegated::default() }, ..Heard::default() };
-        let r = self.post(&client, &url, &rpc(methods::SEND_STREAMING_MESSAGE, params), true, None).await?;
+        let r = self.post(&line, &rpc(methods::SEND_STREAMING_MESSAGE, params), true, None).await?;
         match self.follow(r, &mut heard, tx).await {
             Ok(true) => {}
             // It never took the text.
@@ -274,7 +297,7 @@ impl Agent {
             let Some(task) = heard.said.task.clone() else { return Ok(()) };
             tokio::time::sleep(wait).await;
             wait = (wait * 2).clamp(AGAIN, AGAIN_MAX);
-            let (client, url) = match self.checked().await {
+            let line = match self.checked().await {
                 Ok(c) => c,
                 Err(e) if e.code == "changed" => return Err(e),
                 Err(e) => {
@@ -284,7 +307,7 @@ impl Agent {
                 }
             };
             let (before, began) = (heard.events, Instant::now());
-            let ended = match self.subscribe(&client, &url, &task).await {
+            let ended = match self.subscribe(&line, &task).await {
                 Ok(r) => self.follow(r, heard, tx).await,
                 Err(e) => Err(e),
             };
@@ -299,7 +322,7 @@ impl Agent {
                 }
                 // It isn't there to ask.
                 Err(e) if e.code == "transport" => heard.said.why = Some(e.message),
-                _ => match self.read(&client, &url, &task).await {
+                _ => match self.read(&line, &task).await {
                     Ok(t) => {
                         if heard.take(StreamResponse::Task(t), self.bearer.as_ref(), tx).await {
                             return Ok(());
@@ -315,32 +338,32 @@ impl Agent {
     }
 
     /// The stream of `task`'s events from now on.
-    async fn subscribe(&self, client: &reqwest::Client, url: &Url, task: &str) -> Result<reqwest::Response, A2aError> {
-        let params = serde_json::to_value(SubscribeToTaskRequest { id: task.to_string(), tenant: None }).unwrap_or(Value::Null);
+    async fn subscribe(&self, line: &Line, task: &str) -> Result<reqwest::Response, A2aError> {
+        let params = serde_json::to_value(SubscribeToTaskRequest { id: task.to_string(), tenant: line.tenant.clone() }).unwrap_or(Value::Null);
         let request = rpc(methods::SUBSCRIBE_TO_TASK, params);
-        let answer = tokio::time::timeout(QUIET, self.post(client, url, &request, true, None));
+        let answer = tokio::time::timeout(QUIET, self.post(line, &request, true, None));
         answer.await.unwrap_or_else(|_| Err(A2aError::new("transport", "the agent didn't answer in time")))
     }
 
     /// `task` as the agent has it now.
-    async fn read(&self, client: &reqwest::Client, url: &Url, task: &str) -> Result<Task, A2aError> {
-        let params = serde_json::to_value(GetTaskRequest { id: task.to_string(), history_length: Some(0), tenant: None }).unwrap_or(Value::Null);
-        self.task(client, url, methods::GET_TASK, params).await
+    async fn read(&self, line: &Line, task: &str) -> Result<Task, A2aError> {
+        let params = serde_json::to_value(GetTaskRequest { id: task.to_string(), history_length: Some(0), tenant: line.tenant.clone() }).unwrap_or(Value::Null);
+        self.task(line, methods::GET_TASK, params).await
     }
 
     /// A plain call whose answer is a task.
-    async fn task(&self, client: &reqwest::Client, url: &Url, method: &str, params: Value) -> Result<Task, A2aError> {
-        let r = self.post(client, url, &rpc(method, params), false, Some(CALL)).await?;
+    async fn task(&self, line: &Line, method: &str, params: Value) -> Result<Task, A2aError> {
+        let r = self.post(line, &rpc(method, params), false, Some(CALL)).await?;
         let text = card::body(r, EVENT_MAX, "the agent's answer").await?;
-        serde_json::from_value(result(&String::from_utf8_lossy(&text), self.bearer.as_ref())?)
+        wire::task(result(&String::from_utf8_lossy(&text), self.bearer.as_ref())?)
             .map_err(|e| A2aError::new("protocol", format!("the agent answered {method} with something that isn't a task: {e}")))
     }
 
     /// Cancels `task` there: the task as the agent answers it.
     pub async fn cancel(&self, task: &str) -> Result<Update, A2aError> {
-        let (client, url) = self.checked().await?;
-        let params = serde_json::to_value(CancelTaskRequest { id: task.to_string(), metadata: None, tenant: None }).unwrap_or(Value::Null);
-        let t = self.task(&client, &url, methods::CANCEL_TASK, params).await?;
+        let line = self.checked().await?;
+        let params = serde_json::to_value(CancelTaskRequest { id: task.to_string(), metadata: None, tenant: line.tenant.clone() }).unwrap_or(Value::Null);
+        let t = self.task(&line, methods::CANCEL_TASK, params).await?;
         Ok(outcome::of(StreamResponse::Task(t), &mut Artifacts::default(), self.bearer.as_ref()))
     }
 }

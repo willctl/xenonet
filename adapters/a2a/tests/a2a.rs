@@ -248,3 +248,39 @@ async fn a_changed_card_is_refused_until_approved_again() {
     assert_eq!(r.unwrap_err().code, "changed");
     assert!(f.seen.lock().unwrap().methods.is_empty(), "nothing was sent");
 }
+
+#[tokio::test]
+async fn each_request_names_the_tenant_the_card_does() {
+    let f = fake();
+    f.seen.lock().unwrap().tenant = Some("acme".into());
+    let agent = f.agent().await;
+    delegate(&agent, "drop").await.0.unwrap();
+    f.seen.lock().unwrap().subscribe.push_back(None);
+    f.seen.lock().unwrap().task = Some(task("TASK_STATE_COMPLETED", None));
+    delegate(&agent, "drop").await.0.unwrap();
+    agent.cancel("task-1").await.unwrap();
+    let seen = f.seen.lock().unwrap();
+    let methods: Vec<&str> = seen.methods.iter().map(String::as_str).collect();
+    assert_eq!(methods, ["SendStreamingMessage", "SubscribeToTask", "SendStreamingMessage", "SubscribeToTask", "GetTask", "CancelTask"]);
+    for b in &seen.bodies {
+        let body: serde_json::Value = serde_json::from_str(b).unwrap();
+        assert_eq!(body["params"]["tenant"], "acme", "{b}");
+    }
+}
+
+#[tokio::test]
+async fn a_card_is_asked_for_as_1_0() {
+    let f = fake();
+    delegate(&f.agent().await, "hello").await.0.unwrap();
+    assert_eq!(f.seen.lock().unwrap().card_versions, ["1.0", "1.0"], "with no version said, an agent that speaks 0.3 too answers with that one's card");
+}
+
+#[tokio::test]
+async fn an_error_with_a_status_of_its_own_keeps_its_words() {
+    let f = fake();
+    let agent = f.agent().await;
+    let e = delegate(&agent, "nowhere").await.0.unwrap_err();
+    assert_eq!((e.code, e.message.as_str()), ("gone", "the agent answered error -32001: no such task"));
+    let e = delegate(&agent, "broken").await.0.unwrap_err();
+    assert_eq!((e.code, e.message.as_str()), ("remote", "the agent answered 502"));
+}
