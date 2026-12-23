@@ -225,7 +225,7 @@ fn stop(args: &[String], flags: &Flags) -> Done {
 
 fn stopped_words(v: &Value) -> String {
     if let Some(all) = v["stopped"].as_object() {
-        let wrong: String = v["wrong"].as_array().into_iter().flatten().filter_map(Value::as_str).map(|w| format!("\n{} {w}", c::red("✗"))).collect();
+        let wrong = v["wrong"].as_array().into_iter().flatten().filter_map(Value::as_str).fold(String::new(), |all, w| format!("{all}\n{} {w}", c::red("✗")));
         let paused = if on(v, "paused") { "\nXenoNet is paused, so nothing starts and no session is woken until xenonet live resume." } else { "" };
         return format!("Stopping {} runs, {} runs in cells and {} open sessions.{paused}{wrong}", all["runs"], all["cells"], all["sessions"]);
     }
@@ -397,7 +397,7 @@ mod tests {
     fn a_stop_names_one_run_or_all_of_them_and_a_limit_is_a_whole_number() {
         let run = |a: &str| {
             let p = parse(&a.split(' ').map(str::to_owned).collect::<Vec<_>>());
-            super::run(&p.rest[1..], &p.flags).expect_err("refused before the service is asked").message
+            run(&p.rest[1..], &p.flags).expect_err("refused before the service is asked").message
         };
         assert!(run("runs stop").contains("say which run"));
         assert!(run("runs stop run_1 --all").contains("not both"));

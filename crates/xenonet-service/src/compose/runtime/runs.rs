@@ -956,7 +956,7 @@ mod tests {
         let text = read("codex.log");
         assert!(text.starts_with("{\"type\":\"thread.started\"}\n") && text.ends_with("\nstopped by a signal\n"));
         assert!(text.len() <= runs::LOG_MAX + LEFT_OUT.len() + 3 * (runs::TAIL_MAX + 100), "{}", text.len());
-        let plain: Vec<&str> = text.lines().filter(|l| serde_json::from_str::<serde_json::Value>(l).is_err()).collect();
+        let plain: Vec<&str> = text.lines().filter(|l| serde_json::from_str::<Value>(l).is_err()).collect();
         assert_eq!(plain, ["stopped by a signal"], "XenoNet's own line is an event");
 
         // Turn after turn can't fill the disk: past `ENDS_MAX` more, only the

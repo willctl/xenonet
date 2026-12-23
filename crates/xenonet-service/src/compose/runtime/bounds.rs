@@ -55,7 +55,7 @@ pub fn api(w: &Runtime, action: &str, body: &Value) -> Result<Value, (u16, Strin
             let id = body["run"].as_str().filter(|s| !s.is_empty()).ok_or((400, "say which run: run".to_string()))?;
             stop(w, id)
         }
-        "stop-all" => stop_all(w),
+        "stop-all" => Ok(stop_all(w)),
         _ => Err((404, format!("no such action: {action}"))),
     }
 }
@@ -122,7 +122,7 @@ fn stop(w: &Runtime, id: &str) -> Result<Value, (u16, String)> {
 /// It stops what XenoNet started. A session the person runs themselves, and
 /// an actor's own program, are not XenoNet's to end; while it is paused they
 /// can start nothing here.
-fn stop_all(w: &Runtime) -> Result<Value, (u16, String)> {
+fn stop_all(w: &Runtime) -> Value {
     let paused = w.policy.with(|p, h| p.set_paused(h, true, "you"));
     let started = now_ms();
     let runs = w.router.resume.as_ref().map_or(0, |r| r.runner.stop_all());
@@ -142,5 +142,5 @@ fn stop_all(w: &Runtime) -> Result<Value, (u16, String)> {
         wrong.push("the pause couldn't be kept, so something new may start: try xenonet live pause".into());
     }
     w.log("warn", "runs.stop-all", &format!("everything unattended was stopped: {runs} runs, {cells} in cells, {open} open sessions, in {:.0} ms", now_ms() - started));
-    Ok(json!({ "ok": wrong.is_empty(), "stopped": { "runs": runs, "cells": cells, "sessions": open }, "paused": w.policy.with(|p, _| p.paused()), "wrong": wrong }))
+    json!({ "ok": wrong.is_empty(), "stopped": { "runs": runs, "cells": cells, "sessions": open }, "paused": w.policy.with(|p, _| p.paused()), "wrong": wrong })
 }
