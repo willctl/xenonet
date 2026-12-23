@@ -977,6 +977,11 @@ impl Shared {
         Ok(e)
     }
 
+    /// The network's other members.
+    fn others(&self, net: &NetFile) -> Vec<String> {
+        self.roster().view_ref().map(|v| v.members.keys().filter(|h| **h != net.host).cloned().collect()).unwrap_or_default()
+    }
+
     /// Compacts this machine's feed in its network when that's due: after
     /// `compact_after` kept entries since its last compact entry, or on the
     /// clock's look (`tick`), and only when the compaction drops something.
@@ -1024,8 +1029,7 @@ impl Shared {
                 return None;
             }
         };
-        let others: Vec<String> = self.roster().view_ref().map(|v| v.members.keys().filter(|h| **h != net.host).cloned().collect()).unwrap_or_default();
-        self.link2_entry(&net, &e, &others, None);
+        self.link2_entry(&net, &e, &self.others(&net), None);
         let live = e.compact().map_or(0, |c| c.live.len());
         self.log("net.feed", &format!("this machine compacted its feed in {} up to {}.{}: {live} entries stay live", net.name, e.inc, e.seq - 1));
         Some(e)
@@ -1087,14 +1091,19 @@ impl Shared {
         let restored = self.with_writer(net, |w, key| {
             let other = |id| Ok::<bool, NetError>(kept.feed_out_id(&net.id, at)?.is_some_and(|wrote| wrote != id));
             let past = at.inc > w.inc() || (at.inc == w.inc() && (at.seq > w.kept() || id.map_or(Ok(false), other)?));
-            if past {
-                self.begin_again(net, w, key, at.inc)?;
-            }
-            Ok(past)
+            past.then(|| self.begin_again(net, w, key, at.inc)).transpose()
         });
         match restored {
-            Ok(true) => self.log("net.feed", &format!("{from} holds entries of this machine's feed that it hasn't: its store was restored, so it writes from a new incarnation")),
-            Ok(false) => {}
+            Ok(Some(compact)) => {
+                self.log("net.feed", &format!("{from} holds entries of this machine's feed that it hasn't: its store was restored, so it writes from a new incarnation"));
+                // The members connected already said where they stand, and
+                // each may hold no more than this machine does: they hear of
+                // the new incarnation now, and ask for the rest of it.
+                if let Some(e) = compact {
+                    self.link2_entry(net, &e, &self.others(net), None);
+                }
+            }
+            Ok(None) => {}
             Err(e) => self.log("net.feed", &format!("a new incarnation wasn't kept: {}", e.message)),
         }
     }
@@ -1105,8 +1114,8 @@ impl Shared {
     /// surely theirs. What it still holds is written again in order, with
     /// the times it was signed at, and compacted: that ends what the others
     /// hold of the old incarnation and isn't open here, and answers a
-    /// member that has none of either.
-    fn begin_again(&self, net: &NetFile, w: &mut Writer, key: &dyn Signer, last: u64) -> R<()> {
+    /// member that has none of either. The compact entry, if any.
+    fn begin_again(&self, net: &NetFile, w: &mut Writer, key: &dyn Signer, last: u64) -> R<Option<FeedEntry>> {
         let kept = self.opts.persist.as_ref();
         let held = kept.feed_out_after(&net.id, Pos::ORIGIN, usize::MAX)?;
         let author = key.public().id();
@@ -1119,11 +1128,11 @@ impl Shared {
         }
         // With nothing written there's nothing a compact entry could cover:
         // what the others hold ends at the next one.
-        if !again.is_empty() {
-            let open = crate::compaction::open_set(&again, self.now().max(0.0) as u64);
-            self.compact_with(net, w, key, |e| open.contains(&e.seq))?;
+        if again.is_empty() {
+            return Ok(None);
         }
-        Ok(())
+        let open = crate::compaction::open_set(&again, self.now().max(0.0) as u64);
+        self.compact_with(net, w, key, |e| open.contains(&e.seq)).map(Some)
     }
 
     /// The last entry this machine applied of `author`'s feed in `net`, for
