@@ -352,8 +352,9 @@ pub struct DeviceFlow {
     cv: Condvar,
 }
 
-/// What the person is told when ChatGPT's device code setting is off.
-pub const NOT_ENABLED: &str = "ChatGPT says device code login is not enabled for this account: turn on \"Enable device code login\" in ChatGPT's security settings (chatgpt.com, Settings, Security), then run xenonet runs sign-in --app codex again";
+/// What the person is told when ChatGPT's device code setting is off. The
+/// setting isn't quoted by its label, which ChatGPT has changed.
+pub const NOT_ENABLED: &str = "ChatGPT says device code login is not enabled for this account: turn on device code sign-in in ChatGPT's security settings (chatgpt.com, Settings, Security; in a workspace its admin may have to), then run xenonet runs sign-in --app codex again";
 
 impl DeviceFlow {
     fn lock(&self) -> std::sync::MutexGuard<'_, DeviceState> {
