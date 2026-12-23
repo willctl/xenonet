@@ -9,8 +9,9 @@
 use libfuzzer_sys::fuzz_target;
 use serde_json::json;
 use xenonet_engine::delivery::selector::Selector;
-use xenonet_engine::delivery::{opencode, tmux};
+use xenonet_engine::delivery::tmux;
 use xenonet_engine::procs;
+use xenonet_opencode::server as opencode;
 use xenonet_state::{classify, identities};
 
 fuzz_target!(|data: &[u8]| {
