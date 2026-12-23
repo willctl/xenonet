@@ -11,8 +11,9 @@
 //   limits     its plan limits in live/snapshot/v1
 //   team       the developer team that signs it (codesign's TeamIdentifier)
 //   checked    the version of the app XenoNet's readers were last checked
-//              against, the one their golden files and parsers were written
-//              and tested for; the doctor compares it with what is installed
+//              against, which the doctor compares with what is installed.
+//              An app with a record in integrations/ has it there instead,
+//              and scripts/apps.mjs copies it for the Rust
 //   connect    how XenoNet connects it: its config format, the hook
 //              events, each with a matcher when it takes one, and the
 //              events whose answers it passes over (unheard)

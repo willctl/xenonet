@@ -59,6 +59,9 @@ answer the alignment check in `goals.md` in the design doc or the PR.
   machines into a network is the owner's to do, since XenoNet refuses it
   from under an agent; `simulate` with the `net-*` kinds stands in. The network itself is tested
   with three services in one process (`crates/xenonet-service/tests/net*.rs`).
+- A harness, API, protocol or library XenoNet integrates with has a record in
+  `integrations/`: `docs/guide/integration-upkeep.md` says how to take a new
+  version (`npm run integrations`) and what to update when you change its code.
 - Some paths are refused from under an agent (creating a network,
   `xenonet service install`). Their tests take the refused branch here and
   run in full only in CI, as does everything Windows-only, so look at the

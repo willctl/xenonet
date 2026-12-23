@@ -1079,4 +1079,23 @@ mod tests {
         assert!(d.contains("message.id is string now (first seen with 2.1.340)"), "{d}");
         assert!(d.contains("uuid is string now") && !d.contains("uuid is string now (first"), "a record that names no version names none: {d}");
     }
+
+    #[test]
+    fn every_app_with_a_command_is_held_to_the_version_its_record_has() {
+        xenonet_platforms::install();
+        let mut held = Vec::new();
+        for p in xenonet_adapter::platforms().iter().filter(|p| p.command().is_some()) {
+            let v = release(&format!("{}.release", p.id()), says("99.0.0\n"), false);
+            let (status, detail) = (v["status"].as_str().unwrap(), v["detail"].as_str().unwrap());
+            // An app whose record has no version yet has nothing to be held to.
+            match p.app().checked.as_deref() {
+                Some(checked) => assert!(status == "warn" && detail.contains(&format!("{checked}; 99.0.0 is installed")), "{v}"),
+                None => assert!(status == "skip" && detail.contains("hasn't recorded a version"), "{v}"),
+            }
+            held.push(p.id());
+        }
+        for app in ["claude", "codex", "grok", "opencode", "copilot"] {
+            assert!(held.contains(&app), "{app} isn't in {held:?}");
+        }
+    }
 }

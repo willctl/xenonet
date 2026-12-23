@@ -1,0 +1,64 @@
+{
+  "schema": "integration/v1",
+  "id": "github-actions",
+  "name": "GitHub Actions",
+  "kind": "tool",
+  "owner": [
+    ".github/workflows"
+  ],
+  "upstream": [
+    {
+      "name": "actions/checkout",
+      "registry": "github",
+      "channel": "latest",
+      "verified": "7.0.1",
+      "checked": "2026-12-23"
+    },
+    {
+      "name": "actions/setup-node",
+      "registry": "github",
+      "channel": "latest",
+      "verified": "7.2.0",
+      "checked": "2026-12-23"
+    },
+    {
+      "name": "actions/cache",
+      "registry": "github",
+      "channel": "latest",
+      "verified": "6.1.0",
+      "checked": "2026-12-23"
+    },
+    {
+      "name": "actions/upload-artifact",
+      "registry": "github",
+      "channel": "latest",
+      "verified": "7.0.2",
+      "checked": "2026-12-23"
+    },
+    {
+      "name": "actions/download-artifact",
+      "registry": "github",
+      "channel": "latest",
+      "verified": "8.0.2",
+      "checked": "2026-12-23"
+    }
+  ],
+  "surfaces": [
+    {
+      "name": "actions' commits",
+      "how": "package",
+      "used": [
+        ".github/workflows"
+      ],
+      "snapshot": "contract/actions.json",
+      "source": "the commit each release's tag names, and the inputs in its action.yml",
+      "verified": null
+    }
+  ],
+  "minimum": null,
+  "unverified": [
+    "The workflows themselves run only on GitHub: look at the Checks run after a push that changes them.",
+    "GitHub's hosted images move by themselves (ubuntu-latest, macos-latest, windows-latest): the Checks run shows when one breaks something."
+  ],
+  "notes": "Every action is pinned by the commit of a release, with the version beside it, so a tag that moves changes nothing here."
+}

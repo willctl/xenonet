@@ -1,0 +1,64 @@
+name: Integrations
+# Once a week, what moved in the things XenoNet integrates with
+# (docs/guide/integration-upkeep.md): newer versions, and what changed in the
+# parts XenoNet depends on. It keeps one issue up to date with that and
+# changes nothing else.
+on:
+  schedule:
+    - cron: "23 5 * * 1"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: integrations
+  cancel-in-progress: false
+jobs:
+  # Runs the probes, which install and start other people's newest programs.
+  # So this job can only read the repository, its checkout keeps no token,
+  # and scripts/integrations/probe.mjs takes what's left of GitHub's
+  # variables away from what it runs.
+  look:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      # What a probe runs clean gets a network with only the runner in it
+      # (scripts/integrations/closed.mjs), which Ubuntu refuses programs that
+      # aren't root until this is off.
+      - run: sudo sysctl -e -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: npm ci --ignore-scripts
+      - run: node scripts/integrations.mjs report integrations-report.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: integrations-report
+          path: integrations-report.json
+          if-no-files-found: error
+  # Writes the issue. The one job that can, and it runs only this
+  # repository's script over the report, as a file: nothing from it reaches
+  # a shell or an expression.
+  issue:
+    needs: look
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: integrations-report
+          path: report
+      - run: node scripts/integrations.mjs issue report/integrations-report.json
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
