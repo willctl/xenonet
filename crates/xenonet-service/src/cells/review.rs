@@ -243,7 +243,7 @@ fn protected_in(project: &Path) -> Vec<nofollow::Ident> {
             }
             if name == ".github" {
                 if let Ok(inner) = std::fs::read_dir(e.path()) {
-                    for i in inner.flatten().filter(|i| GITHUB_CONFIG.iter().any(|g| i.file_name().to_string_lossy().eq_ignore_ascii_case(g))) {
+                    for i in inner.flatten().filter(|i| is_github_config(&i.file_name().to_string_lossy().to_lowercase())) {
                         add(&i.path());
                     }
                 }
@@ -257,8 +257,11 @@ fn protected_in(project: &Path) -> Vec<nofollow::Ident> {
 /// on the person's machine, or what an agent is told to do.
 const CONFIG_FOLDERS: &[&str] = &[".git", ".claude", ".codex", ".agents", ".grok", ".husky", ".vscode", ".devcontainer", ".cursor", ".gemini", ".zed", ".idea", ".mise"];
 
-/// The folders of `.github` that hold config: what runs, or what an agent is told.
-const GITHUB_CONFIG: &[&str] = &["workflows", "instructions", "prompts", "agents"];
+/// Whether `name`, in `.github`, is config: the workflows, and what an agent
+/// is told or runs (`instructions::GITHUB`, the one list of those).
+fn is_github_config(name: &str) -> bool {
+    name == "workflows" || xenonet_adapter::instructions::GITHUB.contains(&name)
+}
 
 /// Files (at any depth, in any letter case) that are config, spelled as
 /// they usually are: a name is matched here in its folded form, and a
@@ -302,11 +305,12 @@ const CONFIG_FILES: &[&str] = &[
 
 /// The folders the walk refuses by identity at every depth: the config
 /// folders, and the ones of `.github` and `.config` that hold config
-/// (`GITHUB_CONFIG` spelled out, since the walk takes names).
+/// (`is_github_config` spelled out, since the walk takes names; a test holds
+/// the two together).
 fn config_guard() -> Vec<&'static str> {
     let mut g = CONFIG_FOLDERS.to_vec();
     g.extend(xenonet_adapter::instructions::FOLDERS);
-    g.extend([".github/workflows", ".github/instructions", ".github/prompts", ".github/agents", ".config/mise"]);
+    g.extend([".github/workflows", ".github/instructions", ".github/prompts", ".github/agents", ".github/hooks", ".github/copilot", ".github/skills", ".config/mise"]);
     g
 }
 
@@ -345,10 +349,9 @@ fn path_problem(rel: &str) -> Option<(String, bool)> {
             || xenonet_adapter::instructions::FOLDERS.contains(c)
             || (i + 1 == low.len() && files.iter().any(|f| f == c))
             || (*c == ".cargo" && low.get(i + 1).is_some_and(|n| n.starts_with("config")))
-            || (*c == ".github" && low.get(i + 1).is_some_and(|n| GITHUB_CONFIG.contains(n)))
+            || (*c == ".github" && low.get(i + 1).is_some_and(|n| is_github_config(n)))
             || (*c == ".config"
                 && (low.get(i + 1) == Some(&"mise") || (i + 2 == low.len() && low.get(i + 1).is_some_and(|n| ["mise.toml", "lefthook.yml", "lefthook.yaml"].contains(n)))))
-            || (*c == ".github" && i + 2 == low.len() && low.get(i + 1) == Some(&"copilot-instructions.md"))
     });
     config.then(|| ("is config, which can change what runs on your machine, so it isn't written for you: it stays in the result folder for you to copy by hand".into(), true))
 }
@@ -1613,6 +1616,15 @@ mod tests {
             ".github/instructions/a.instructions.md",
             ".github/prompts/a.prompt.md",
             ".github/agents/a.agent.md",
+            ".github/hooks/pre.json",
+            ".github/copilot/settings.json",
+            ".github/copilot/settings.local.json",
+            ".github/skills/x/SKILL.md",
+            ".opencode/plugins/x.ts",
+            "opencode.json",
+            "pkg/opencode.jsonc",
+            ".pi/extensions/x.ts",
+            ".hermes/plugins/x/plugin.yaml",
             "pkg/sub/Mise.Local.toml",
             "pkg/.LEFTHOOK.json",
             "pkg/agents.OVERRIDE.md",
@@ -1627,6 +1639,11 @@ mod tests {
             let a = apply(&run(&f), false).expect("a verdict");
             assert!(!a.done && a.refused.iter().any(|r| r.path == name && r.held), "{name}: {a:?}");
             assert!(!f.project.join(name).exists(), "{name} was written");
+        }
+        // The walk's guard names each folder of `.github` the path rules do.
+        let guard = config_guard();
+        for g in xenonet_adapter::instructions::GITHUB.iter().filter(|g| !g.contains('.')) {
+            assert!(guard.contains(&format!(".github/{g}").as_str()), "{g} is guarded on the way too");
         }
         // Near misses are plain.
         let f = fx(
