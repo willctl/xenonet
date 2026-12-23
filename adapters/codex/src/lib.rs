@@ -170,6 +170,7 @@ pub mod checks;
 pub mod connect;
 pub mod map;
 mod open;
+mod own_turn;
 pub mod reader;
 pub mod sandbox;
 pub mod signin;
@@ -192,6 +193,10 @@ impl Platform for Adapter {
 
     fn checks(&self) -> Vec<Box<dyn Check>> {
         checks::all()
+    }
+
+    fn own_turn(&self) -> Option<Box<dyn xenonet_adapter::platform::OwnTurn>> {
+        Some(Box::new(own_turn::Exec))
     }
 
     fn command(&self) -> Option<Box<dyn xenonet_adapter::platform::Command>> {

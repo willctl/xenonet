@@ -1906,7 +1906,7 @@ impl State for MapState {
         };
         let text =
             if kind == "day" { digest::summary_text(&without(self.day()), "Today so far") } else { digest::summary_text(&without(self.digest(since)?), "While the user was away") };
-        crate::runtime::narrate::ask_codex(&self.cfg.sorter_program(), &digest::narrate_prompt(&text), None, &self.cfg.codex_home).await.map(Value::String).map_err(err)
+        self.cfg.own_turn(&digest::narrate_prompt(&text), None).await.map(Value::String).map_err(err)
     }
     async fn project_detection(&self) -> R<Value> {
         self.detection().await
@@ -1956,10 +1956,7 @@ impl State for MapState {
                 Err(e) => return Err(status(if e.status == Some(409) { 409 } else { 502 }, format!("The decision model couldn't sort the folders: {}", e.message))),
             }
         } else {
-            match crate::runtime::narrate::ask_codex(&self.cfg.sorter_program(), &classify::picks_prompt(&outline), Some(classify::picks_schema()), &self.cfg.codex_home)
-                .await
-                .and_then(|text| classify::parse_picks(&text, &outline))
-            {
+            match self.cfg.own_turn(&classify::picks_prompt(&outline), Some(classify::picks_schema())).await.and_then(|text| classify::parse_picks(&text, &outline)) {
                 Ok(p) => Value::Array(p),
                 Err(e) => return Err(status(502, format!("Codex couldn't sort the folders: {e}"))),
             }
