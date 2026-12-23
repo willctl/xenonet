@@ -17,7 +17,7 @@ use xenonet_api::cores::Cores;
 use xenonet_api::wire::WireEnv;
 use xenonet_authz::Information;
 use xenonet_service::compose::acp::AcpSide;
-use xenonet_service::compose::runtime::acp::{Acp, Message, Start};
+use xenonet_service::compose::runtime::acp::{Acp, Failed, Message, Start, Started};
 use xenonet_service::compose::runtime::{asks, Runtime, Setup};
 
 fn main() {
@@ -33,6 +33,7 @@ fn main() {
         ("an_ask_whose_agent_has_gone_is_withdrawn", an_ask_whose_agent_has_gone_is_withdrawn),
         ("a_stopped_session_ends_mid_turn_and_is_not_opened_again", a_stopped_session_ends_mid_turn_and_is_not_opened_again),
         ("nothing_goes_over_acp_when_the_limits_cannot_be_read", nothing_goes_over_acp_when_the_limits_cannot_be_read),
+        ("nothing_goes_over_acp_while_xenonet_is_paused", nothing_goes_over_acp_while_xenonet_is_paused),
     ];
     let mut failed = 0;
     for (name, test) in tests.iter().filter(|(n, _)| filter.is_empty() || filter.iter().any(|f| n.contains(f.as_str()))) {
@@ -79,6 +80,11 @@ type Heard = Arc<Mutex<Vec<Value>>>;
 
 /// A session of the fake agent in `dir`, its first turn `prompt`.
 fn started(side: &AcpSide, w: &Arc<Runtime>, dir: &Path, prompt: &str) -> (String, Heard) {
+    let (began, heard) = start(side, w, dir, prompt);
+    (began.unwrap_or_else(|e| panic!("{e:?}")).session, heard)
+}
+
+fn start(side: &AcpSide, w: &Arc<Runtime>, dir: &Path, prompt: &str) -> (Result<Started, Failed>, Heard) {
     let heard = Heard::default();
     let h = heard.clone();
     let start = Start {
@@ -93,8 +99,7 @@ fn started(side: &AcpSide, w: &Arc<Runtime>, dir: &Path, prompt: &str) -> (Strin
         prompt: Information::new(prompt.to_string()),
         answer: Arc::new(move |_, _, body| h.lock().unwrap().push(body)),
     };
-    let started = side.start(w, start).unwrap_or_else(|e| panic!("{e:?}"));
-    (started.session, heard)
+    (side.start(w, start), heard)
 }
 
 /// Waits five seconds at most for `ok`.
@@ -202,6 +207,32 @@ fn nothing_goes_over_acp_when_the_limits_cannot_be_read() {
     assert!(why.contains("can't be read"), "{why}");
     assert!(side.holds(&session), "it waits for limits that can");
     db.set_setting(xenonet_engine::delivery::limits::SETTING, None).unwrap();
+    side.deliver(&session, message("go on now")).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Everything stopped while a session is being opened: the pause comes first,
+/// so the session is seen among the open ones or it sees the pause, and none
+/// is left running behind the stop. One that was closed isn't opened either,
+/// and is there for a message once you resume.
+fn nothing_goes_over_acp_while_xenonet_is_paused() {
+    let (w, dir) = world("paused");
+    std::fs::write(dir.join("keeps"), "").unwrap();
+    let pause = |on: bool| w.policy.with(|p, h| p.set_paused(h, on, "you")).map(|_| ()).unwrap_or_else(|_| panic!("the pause is kept"));
+    let side = AcpSide::new(Duration::from_millis(50));
+    let (session, heard) = started(&side, &w, &dir, "hello");
+    soon("it closes when idle", || heard.lock().unwrap().iter().any(|b| b["closed"] == json!(true)) && side.holds(&session));
+    let asked = || std::fs::read_to_string(dir.join("asked")).unwrap();
+    pause(true);
+    let before = asked();
+    let why = side.deliver(&session, message("go on")).unwrap_err();
+    assert!(why.contains("paused"), "{why}");
+    assert_eq!(asked(), before, "its agent wasn't started for it");
+    let (began, heard) = start(&side, &w, &dir, "hello again");
+    assert!(matches!(began, Err(Failed::Unproven(why)) if why.contains("paused")));
+    assert!(side.open().is_empty() && heard.lock().unwrap().is_empty());
+    assert!(!asked().contains("hello again"), "its prompt never went");
+    pause(false);
     side.deliver(&session, message("go on now")).unwrap();
     let _ = std::fs::remove_dir_all(&dir);
 }
