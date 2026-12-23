@@ -66,6 +66,9 @@ pub const PER_ACTOR_BURST: f64 = 5.0;
 /// can't be, so it isn't woken again for this long.
 pub const UNREAD_HOLD_MS: f64 = 2.0 * 60e3;
 const TEST_GAP_MS: f64 = 5e3;
+/// How long after a start the wakes left over wait: a listening actor
+/// opens its stream again meanwhile, and a login's keyring is unlocked.
+const START_MS: f64 = 10e3;
 /// All wakes together, whatever the actors: 120 an hour, 30 at once.
 const ALL_RATE: f64 = 120.0 / 3600.0;
 const ALL_BURST: f64 = 30.0;
@@ -551,6 +554,12 @@ impl Wakes {
         i.streams.iter().find(|(k, _)| k == id).and_then(|(_, n)| i.sets.get(n)).cloned().unwrap_or_default()
     }
 
+    /// Whether a program of its own holds a stream open: it's told there of
+    /// what waits, so nothing else needs to wake it.
+    fn listening(&self, id: &str) -> bool {
+        !self.set_of(id).is_empty()
+    }
+
     fn in_set(&self, id: &str, sink: u64) -> bool {
         self.set_of(id).contains(&sink)
     }
@@ -593,14 +602,24 @@ impl Wakes {
             if !h.is_registered(&id) {
                 continue;
             }
-            let unseen = self.unseen(&id)?;
-            if unseen.is_empty() {
-                continue;
-            }
             self.st(h, &id);
-            if self.with(&id, |s| s.rechecking || s.any_new(&unseen)).unwrap_or(false) {
-                self.wake_later(h, &id)?;
-            }
+            let t = h.now();
+            self.with(&id, |s| s.not_before = t + START_MS);
+            self.wake_for_waiting(h, &id)?;
+        }
+        Ok(())
+    }
+
+    /// A wake for the messages that wait already, unless it was woken for
+    /// them, or hears of them over its stream.
+    fn wake_for_waiting(&self, h: &mut dyn Host, id: &str) -> Result<()> {
+        let unseen = self.unseen(id)?;
+        if unseen.is_empty() || self.listening(id) {
+            return Ok(());
+        }
+        self.st(h, id);
+        if self.with(id, |s| s.rechecking || s.any_new(&unseen)).unwrap_or(false) {
+            self.wake_later(h, id)?;
         }
         Ok(())
     }
@@ -675,7 +694,7 @@ impl Wakes {
         let n = unseen.len();
         let t = h.now();
         let (new, next) = self.with(id, |s| (s.any_new(&unseen), s.notified_at + NOTIFY_EVERY_MS)).unwrap_or((n > 0, 0.0));
-        if !new || !h.is_registered(id) {
+        if !new || self.listening(id) || !h.is_registered(id) {
             return Ok(());
         }
         if t < next {
@@ -725,7 +744,18 @@ impl Wakes {
             Some(v) => display(&v),
         };
         let (Some(url), Some(key)) = (url.filter(|u| !u.is_empty()), key.filter(|k| !k.is_empty())) else {
-            return Ok(yours("its webhook isn't in your credential store any more; set its wake again".into(), "its webhook is missing from the credential store"));
+            // Gone, or only out of reach for now (a locked keychain, a
+            // keyring not up yet at login): the store's program doesn't
+            // say which.
+            return Ok(Went {
+                out: out(
+                    false,
+                    None,
+                    Some("XenoNet couldn't read its webhook from your credential store; unlock it, or set its wake again".into()),
+                    Some("its webhook couldn't be read from the credential store".into()),
+                ),
+                retry: true,
+            });
         };
         let checked = match check_wake_url(h, &Value::String(url)) {
             Ok(v) => Some(v),
@@ -819,7 +849,7 @@ impl Wakes {
         // The second look, two minutes after a wake whose messages all wait
         // unread: its last. It stays one until its call goes through.
         let recheck = self.with(id, |s| s.rechecking && s.all_wait(&unseen)).unwrap_or(false);
-        if unseen.is_empty() || self.kind_of(slug)? != "webhook" || !h.is_registered(id) {
+        if unseen.is_empty() || self.listening(id) || self.kind_of(slug)? != "webhook" || !h.is_registered(id) {
             return Ok(());
         }
         // Its time may have moved since it was set: the actor's own limit,
@@ -1009,6 +1039,7 @@ impl Wakes {
         self.save_configs(&configs)?;
         self.forget_state(h, &id);
         self.drop_kept(slug)?;
+        self.wake_for_waiting(h, &id)?;
         self.view(&id)
     }
 
@@ -1289,8 +1320,12 @@ mod tests {
         let mut h = World { t: 1e12, ..World::default() };
         let kept = Arc::new(Kept::default());
         let w = Wakes::new(kept.clone(), "9", h.t);
-        w.set(&mut h, "bot", &json!({ "kind": "webhook", "url": "https://hook.example/x", "key": "a-long-enough-key" })).unwrap();
+        set_webhook(&mut h, &w);
         (h, kept, w)
+    }
+
+    fn set_webhook(h: &mut World, w: &Wakes) {
+        w.set(h, "bot", &json!({ "kind": "webhook", "url": "https://hook.example/x", "key": "a-long-enough-key" })).unwrap();
     }
 
     fn message(h: &mut World, kept: &Kept, w: &Wakes, id: &str, no: i64) {
@@ -1344,11 +1379,45 @@ mod tests {
     #[test]
     fn a_webhook_only_you_can_put_right_isnt_tried_again() {
         let (mut h, kept, w) = with_webhook();
-        h.secrets.clear();
+        h.secrets.insert(wake_target("bot", "url"), "https://elsewhere.example/x".into());
         message(&mut h, &kept, &w, BOT, 1);
         h.until(&w, 1e12 + 60.0 * MIN);
         assert!(h.calls.is_empty() && h.timers.is_empty());
-        assert_eq!(w.view(BOT).unwrap()["last"]["reason"], json!("its webhook is missing from the credential store"));
+        assert_eq!(w.view(BOT).unwrap()["last"]["reason"], json!("its webhook changed outside XenoNet"));
+        // Set again, it's called for the message that waited.
+        set_webhook(&mut h, &w);
+        h.until(&w, h.t + 10e3);
+        assert_eq!(h.calls.len(), 1);
+    }
+
+    #[test]
+    fn a_webhook_that_cant_be_read_yet_is_called_once_it_can() {
+        let (mut h, kept, w) = with_webhook();
+        let locked = std::mem::take(&mut h.secrets);
+        message(&mut h, &kept, &w, BOT, 1);
+        h.until(&w, 1e12 + 10e3);
+        assert_eq!(w.view(BOT).unwrap()["last"]["reason"], json!("its webhook couldn't be read from the credential store"));
+        h.secrets = locked;
+        h.until(&w, 1e12 + 1.0 * MIN);
+        assert_eq!(h.calls.len(), 1);
+    }
+
+    #[test]
+    fn an_actor_that_listens_again_after_a_restart_is_told_only_there() {
+        let (mut h, kept, w) = with_webhook();
+        kept.unseen.locked().insert(BOT.into(), vec![json!(1)]);
+        w.start(&mut h).unwrap();
+        h.until(&w, 1e12 + 7e3);
+        let set = w.subscribe(&mut h, BOT, 1).unwrap();
+        h.until(&w, 1e12 + 60.0 * MIN);
+        assert!(h.calls.is_empty() && h.timers.is_empty());
+        // Nor is it told of by a notification.
+        w.unsubscribe(BOT, set, 1);
+        w.set(&mut h, "bot", &json!({ "kind": "notify" })).unwrap();
+        w.subscribe(&mut h, BOT, 2).unwrap();
+        assert_eq!(h.timers.len(), 1);
+        h.until(&w, h.t + 60.0 * MIN);
+        assert_eq!(h.notified, Vec::<f64>::new());
     }
 
     #[test]
@@ -1376,12 +1445,12 @@ mod tests {
             w
         };
         let w = again(&mut h);
-        h.until(&w, 1e12 + 10e3);
+        h.until(&w, 1e12 + 20e3);
         assert_eq!(h.calls.len(), 1);
         // Before the second look: made when it was due.
         let w = again(&mut h);
         h.until(&w, 1e12 + 10.0 * MIN);
-        assert_eq!(h.calls.iter().map(|t| t - 1e12).collect::<Vec<_>>(), [1500.0, 121.5e3]);
+        assert_eq!(h.calls.iter().map(|t| t - 1e12).collect::<Vec<_>>(), [START_MS, START_MS + UNREAD_HOLD_MS]);
         // After it: nothing for that message, and one for the next.
         let w = again(&mut h);
         assert_eq!(h.timers.len(), 0);
