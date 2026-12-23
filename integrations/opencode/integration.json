@@ -3,18 +3,18 @@
   "id": "opencode",
   "name": "OpenCode",
   "kind": "harness",
-  "owner": ["adapters/opencode", "crates/xenonet-engine/src/delivery/opencode.rs", "crates/xenonet-adapter/src/formats/opencode.rs", "scripts/demo/opencode-plugin.js", "scripts/demo/opencode-tool.js"],
+  "owner": ["adapters/opencode", "crates/xenonet-adapter/src/formats/opencode.rs", "scripts/demo/opencode-plugin.js", "scripts/demo/opencode-tool.js"],
   "upstream": [
     { "name": "opencode-ai", "registry": "npm", "channel": "latest", "verified": "1.19.6", "checked": "2026-12-23" },
     { "name": "@opencode-ai/plugin", "registry": "npm", "channel": "latest", "verified": "1.19.6", "checked": "2026-12-23" },
     { "name": "@opencode/cli", "registry": "npm", "channel": "latest", "verified": null, "checked": null, "held": "The probe installs OpenCode 1 only, so a bump mustn't record this one as verified." }
   ],
   "surfaces": [
-    { "name": "server API", "how": "live", "used": ["crates/xenonet-engine/src/delivery/opencode.rs"], "snapshot": "contract/server.json", "source": "opencode generate (the same document as the server's /doc)", "verified": "1.19.6" },
+    { "name": "server API", "how": "live", "used": ["adapters/opencode/src/server.rs"], "snapshot": "contract/server.json", "source": "opencode generate (the same document as the server's /doc)", "verified": "1.19.6" },
     { "name": "plugin events and hooks", "how": "live", "used": ["scripts/demo/opencode-plugin.js", "adapters/opencode/src/reader/events.rs"], "snapshot": "contract/plugin.json", "source": "opencode generate, and the types of @opencode-ai/plugin", "verified": "1.19.6" },
     { "name": "custom tools", "how": "live", "used": ["scripts/demo/opencode-tool.js"], "source": "a tool file loaded and called by opencode serve", "verified": "1.19.6" },
     { "name": "database", "how": "live", "used": ["adapters/opencode/src/reader.rs"], "snapshot": "contract/db.json", "source": "opencode db", "verified": "1.19.6" },
-    { "name": "processes and ports", "how": "live", "used": ["adapters/opencode/src/lib.rs", "crates/xenonet-engine/src/delivery/opencode.rs"], "source": "opencode, opencode --hostname 127.0.0.1 and opencode serve on Linux", "verified": "1.19.6" }
+    { "name": "processes and ports", "how": "live", "used": ["adapters/opencode/src/lib.rs", "adapters/opencode/src/server.rs"], "source": "opencode, opencode --hostname 127.0.0.1 and opencode serve on Linux", "verified": "1.19.6" }
   ],
   "minimum": null,
   "unverified": [

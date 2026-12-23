@@ -20,7 +20,7 @@ fn handoff(folder: Option<&str>, text: &str) -> String {
 }
 
 pub fn opener() -> Opener {
-    Opener { action, url, new_session: None, handoff }
+    Opener { action, url, new_session: None, handoff, needs_input: None }
 }
 
 #[cfg(test)]
@@ -64,7 +64,7 @@ mod tests {
                     0.0
                 }
             }
-            let found = xenonet_adapter::dirs::bundled_codex_binaries(&xenonet_adapter::dirs::Env::default(), "darwin", "/Users/nova", &mut Only(inside.clone()));
+            let found = crate::bundled::binaries(&xenonet_adapter::dirs::Env::default(), "darwin", "/Users/nova", &mut Only(inside.clone()));
             assert_eq!(found, [inside]);
         }
     }

@@ -163,6 +163,21 @@ fn channel_command(server: &str) -> String {
     format!("claude --dangerously-load-development-channels server:{server}")
 }
 
+// Listening after each turn: a session started with these settings has a
+// Stop hook that waits for a message for up to `seconds` once a turn ends,
+// and hands it over. Claude Code ends a turn its Stop hooks have carried on
+// eight times in a row without a tool call, and drops what the hook answered
+// then, a message XenoNet counts as handed over: the cap is raised past what
+// the wake budget lets through in an hour.
+fn listen_settings(port: f64, seconds: f64) -> Value {
+    let text = xenonet_text::json::number_string;
+    let url = format!("http://127.0.0.1:{}/api/hook/claude/listen?seconds={}", text(port), text(seconds));
+    serde_json::json!({
+        "env": { "CLAUDE_CODE_STOP_HOOK_BLOCK_CAP": "100" },
+        "hooks": { "Stop": [{ "hooks": [{ "type": "http", "url": url, "timeout": xenonet_text::json::number(seconds + 30.0) }] }] },
+    })
+}
+
 // claude --settings <listen file>
 fn listen_command(file: &str) -> String {
     format!("claude --settings {file}")
@@ -243,6 +258,7 @@ impl Platform for Adapter {
             plan_used: Some(plan_used),
             version: Some(("claude", &["--version"])),
             channel_command: Some(channel_command),
+            listen_settings: Some(listen_settings),
             listen_command: Some(listen_command),
             sandbox: Some(sandbox::ways()),
             steps: Some(StepWays { args: Some(max_steps), step, reached: delivery::reached_max_turns }),
@@ -339,7 +355,16 @@ impl Platform for Adapter {
 
 #[cfg(test)]
 mod tests {
-    use super::{delivery, max_steps, signed_out, step};
+    use super::{delivery, listen_settings, max_steps, signed_out, step};
+    use serde_json::json;
+
+    #[test]
+    fn a_listening_sessions_stop_hook_outlasts_its_wait() {
+        let listen = listen_settings(47840.0, 300.0);
+        assert_eq!(listen["hooks"]["Stop"][0]["hooks"][0]["timeout"], json!(330));
+        // Without it, Claude Code drops the ninth message in a row.
+        assert_eq!(listen["env"], json!({ "CLAUDE_CODE_STOP_HOOK_BLOCK_CAP": "100" }));
+    }
 
     #[test]
     fn a_run_is_signed_out_by_what_claude_code_says_and_never_by_what_its_session_reads_or_says() {

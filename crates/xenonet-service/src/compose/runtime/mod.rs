@@ -43,6 +43,7 @@ pub mod reports;
 pub mod runs;
 pub mod sandbox;
 pub mod scrub;
+pub mod servers;
 pub mod spend;
 pub mod starts;
 pub mod store;

@@ -35,8 +35,9 @@
       "name": "biscuit-auth",
       "registry": "crates",
       "channel": "latest",
-      "verified": "7.1.0",
-      "checked": "2026-12-23"
+      "verified": "7.0.0",
+      "checked": "2026-12-23",
+      "held": "7.1.0 came out a day before this was taken, and every grant rests on this crate: take it once it has aged"
     },
     {
       "name": "rusqlite",
@@ -281,7 +282,7 @@
       "used": [
         "crates/xenonet-authz/src/token.rs"
       ],
-      "verified": "7.1.0"
+      "verified": "7.0.0"
     },
     {
       "name": "the file watcher",

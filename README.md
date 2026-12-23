@@ -272,11 +272,13 @@ on the map and count in edit warnings, but XenoNet can't message them.
 | OpenCode (experimental) | `XENONET_READERS=opencode` | Yes, for sessions you allow, through its own server |
 | Gemini CLI (experimental) | `XENONET_READERS=gemini-cli` | Observed |
 | Copilot CLI (experimental) | `XENONET_READERS=copilot` | Observed |
-| Cursor (experimental) | `XENONET_READERS=cursor`, plus a hook in its `hooks.json` | Observed |
+| Cursor, the desktop app now named Grok Build (experimental) | `XENONET_READERS=cursor`, plus a hook in its `hooks.json` | Observed |
 
 Hermes Agent and Grok Bot are actors, not sessions. The
 [full list](docs/guide/related-work.md#what-xenonet-detects-today) also has
-numbat's runs, SPACE sandboxes and Pi.
+numbat's runs, SPACE sandboxes and Pi, and
+[another](docs/guide/integration-upkeep.md#what-xenonet-is-verified-with) says
+which version of each XenoNet was checked with.
 
 ## Privacy
 
@@ -447,9 +449,10 @@ Agents can operate the console too.
 XenoNet reads Claude Code's sessions from its transcript files, as the Agent
 SDK does, Codex's through `codex app-server`, and Grok Build's from its
 session folders. It reads the apps' transcript files as they grow, for live
-activity, tokens, context and edits. Every 20 seconds it
-runs `git status` in each repo, with the repo's own hooks and filters
-turned off, so a repo you download can't make XenoNet run its programs.
+activity, tokens, context and edits. When a repo's
+head or refs change, a session works in it, and every ten minutes, it
+runs `git status` there with the repo's own hooks and filters turned off,
+so a repo you download can't make XenoNet run its programs.
 
 Some of these formats are undocumented and change between releases. XenoNet
 checks what it reads against a schema of what it expects. When a format
@@ -459,9 +462,9 @@ data. `xenonet drift` shows it, and the doctor warns about new drift.
 
 ## Where it's going
 
-XenoNet's core is being rewritten in six phases.
-[direction.md](docs/design/direction.md) says where each stands, and
-[goals.md](docs/design/goals.md) what it's for. Today a network's machines
+XenoNet's core was rewritten in six phases.
+[direction.md](docs/design/direction.md) says what each changed and what
+comes next, and [goals.md](docs/design/goals.md) what XenoNet is for. Today a network's machines
 reach each other over [iroh](https://www.iroh.computer), with relays and
 mailboxes you choose, and a new machine joins straight from the machine
 that invited it. You can make an intent at your window on one machine, and a

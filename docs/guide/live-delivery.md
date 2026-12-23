@@ -221,15 +221,19 @@ xenonet runs sign-in
 
 Paste the token `claude setup-token` printed; it doesn't show as you paste
 it. XenoNet keeps it in your computer's credential store, as it keeps the
-OpenRouter key, and passes it to its own Claude Code runs alone, as
+OpenRouter key, and passes it to its own Claude Code runs alone: on macOS
+and Linux through a pipe Claude Code reads once, so it's in no environment
+([Sandboxed starts](sandbox.md#claude-code)), and on Windows as
 `CLAUDE_CODE_OAUTH_TOKEN`. XenoNet never shows it again, and signing in is
 yours, refused from under an agent. `xenonet runs` says whether a token is
 kept, and `xenonet runs forget` takes it away.
 
-**The run it signs in can read it.** Claude Code passes its environment to
-the commands it runs, so the session XenoNet runs, and anyone who can
-prompt that session, can print the token with a command such as
-`printenv`. When such a call asks you first, its Allow card says so: one
+**Take it that the run it signs in can read it.** On Windows the token is in
+Claude Code's environment, which its commands get unless the run is
+confined, so the session XenoNet runs, and anyone who can prompt that
+session, can print it with a command such as `printenv`. On macOS and Linux
+it isn't there, but a run outside a sandbox works as you, with your access
+to what your account keeps. When a call that may read it asks you first, its Allow card says so: one
 that may read the environment or names the token (`env`, `printenv`,
 `set`, PowerShell's `env:`, `/proc/self/environ`, `OAUTH_TOKEN`). Deny it
 unless the session may see the token. A call the session's settings or

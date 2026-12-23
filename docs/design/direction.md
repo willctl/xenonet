@@ -1,6 +1,6 @@
 # Direction: from the prototype to the system
 
-Status: analysis and target shape, last updated 2026-11-12. Written for the goals in
+Status: analysis and target shape, last updated 2026-12-23. Written for the goals in
 [goals.md](goals.md). Phases 1 to 6 of the order of work are done. No
 release has been cut since; cutting it is Will's step, with the others
 phase 6 lists. "Where the code stands" is the measure taken before phase
@@ -878,6 +878,48 @@ Left, found on the way:
 - a backup that held none of a machine's own entries ends the lost ones
   only at its next compaction, and an actor whose machine was restored
   under a new agent id isn't shown on the others until the old row goes.
+
+### The integrations wave
+
+On 2026-12-23 everything XenoNet integrates with was checked against the
+real thing, or as near to it as could be reached without an account, and
+brought to its newest version. What came of it:
+
+- **A record for each.** `integrations/<id>/` holds 40: the version
+  verified, the parts XenoNet depends on with the files that use them, a
+  snapshot of each part, and what couldn't be checked. All but Adytum and
+  Claude desktop have a probe that reads the snapshots again from the
+  published program, package or docs. Tests hold the parsers and settings
+  to them. [Keeping the integrations correct](../guide/integration-upkeep.md)
+  has the table.
+- **What had moved.** Most adapters had something to fix: Claude Code's
+  failed and woken turns, Codex's subagents and forks, Grok Build's token
+  counts and config file, Hermes 1.0's plugin and mail, Copilot CLI's and
+  Gemini CLI's edits, OpenCode's questions, A2A agents built on the
+  official SDKs, and ACP agents' asks.
+- **Versions.** Rust 1.100.1, iroh 1.7, biscuit-auth 7, rmcp 3.17, Electron
+  45 and the other dependencies are at their newest. rusqlite waits for
+  Adytum, which takes the same one.
+- **Less coupling.** One version type, one way to ask an app for its
+  version, one place for each app's folder, and prices as dated data. The
+  layering check now refuses a vendor's address in a core crate, but for a
+  few it lists.
+- **Upkeep.** One command lists, probes and takes versions, and a weekly
+  workflow keeps one issue of what moved. A version waits three days before
+  it's taken.
+
+Left:
+
+- nothing here ran signed in to a vendor, on macOS or on Windows; each
+  record says what to check there;
+- the wait came after the versions did. Seven dependencies had been out for
+  less than three days when they were taken: agent-client-protocol 5.10.0,
+  rmcp 3.17.0, tokio 1.55.0, three 0.188.0, 3d-force-graph 1.81.7, vite
+  8.4.5 and tar 8.1.12. So had Codex 0.180.0, which a prepared cell
+  installs by its digest. biscuit-auth, which every grant rests on, was put
+  back to 7.0.0;
+- the wait doesn't cover what the dependencies bring in turn;
+- OpenCode 2 wasn't run.
 
 ## Verification plan
 
