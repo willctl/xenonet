@@ -141,6 +141,8 @@ pub struct Witness {
     /// Lines too long to be read whole.
     unread: u64,
     wrote: Option<Instant>,
+    /// Something was noted since the record was written.
+    news: bool,
 }
 
 /// What a run is watched for: whose it is, where its records go, and its
@@ -174,12 +176,14 @@ impl Witness {
             log: Chain::default(),
             unread: 0,
             wrote: None,
+            news: false,
         }
     }
 
     /// A line the run printed, whether or not the log keeps it.
     pub fn line(&mut self, line: &[u8]) {
         self.printed.take(line);
+        self.news = true;
         let text = String::from_utf8_lossy(line);
         // An app that names its session once it runs (Codex, any copy): the
         // record is under the run's key until then.
@@ -192,12 +196,15 @@ impl Witness {
         }
         if self.signs.line(&text) || newly {
             self.write();
+        } else {
+            self.write_in_time();
         }
     }
 
     /// Part of a line too long to hold: counted and hashed, not read.
     pub fn part(&mut self, bytes: &[u8]) {
         self.printed.take(bytes);
+        self.news = true;
     }
 
     /// Such a line's end.
@@ -208,6 +215,11 @@ impl Witness {
     /// What was put in the run's log.
     pub fn logged(&mut self, bytes: &[u8]) {
         self.log.take(bytes);
+        self.news = true;
+        self.write_in_time();
+    }
+
+    fn write_in_time(&mut self) {
         if self.wrote.is_none_or(|t| t.elapsed() >= EVERY) {
             self.write();
         }
@@ -220,13 +232,24 @@ impl Witness {
 
     fn write(&mut self) {
         self.wrote = Some(Instant::now());
+        self.news = false;
         self.record["printed"] = self.printed.now();
         self.record["log"] = self.log.now();
-        self.record["unread"] = json!(self.unread);
+        self.record["unread"] = json!(self.unread + self.signs.unread());
         self.record["signs"] = self.signs.kept();
         let part = self.file.with_extension("part");
         // Best effort, as the log itself is: a full disk stops no run.
         let _ = crate::compose::runtime::sandbox::write_private(&part, &format!("{}\n", self.record)).and_then(|()| std::fs::rename(&part, &self.file));
+    }
+}
+
+/// A process that left the run's group can print after the run has ended:
+/// what it printed is noted when the last of its output has been read.
+impl Drop for Witness {
+    fn drop(&mut self) {
+        if self.news {
+            self.write();
+        }
     }
 }
 
@@ -262,7 +285,9 @@ pub fn list(state_dir: &Path) -> Vec<Value> {
     all.truncate(SHOWN);
     for r in &mut all {
         let log = state_dir.join("runs").join(format!("{}.log", r["run"].as_str().unwrap_or_default()));
-        r["kept"] = json!(check(&log, &r["log"]));
+        let kept = check(&log, &r["log"]);
+        // The record of a run under way is a moment behind its log.
+        r["kept"] = json!(if kept == "longer" && r["ended"].is_null() { "going" } else { kept });
         r["signs"] = Value::Array(signs::shown(&r["signs"]));
     }
     all
@@ -317,6 +342,8 @@ mod tests {
         // Not ended, and already on disk.
         let r = &list(&d)[0];
         assert_eq!((r["signs"][0]["code"].as_str(), r["ended"].is_null(), r["session"].as_str()), (Some("credential-path"), true, Some("some-app:s1")));
+        // Its log is ahead of the record until the next time it is written, which is no change of anyone's.
+        assert_eq!(r["kept"], "going");
         // A line the log had no room for is still read, and one too long is said to be unread.
         w.line(&call("curl http://169.254.169.254/ ; touch /w/temp-1/x"));
         w.part(b"xxxx");
@@ -327,6 +354,12 @@ mod tests {
         assert_eq!((r["unread"].as_u64(), r["kept"].as_str(), r["ended"].is_null(), r["folder"].as_str()), (Some(1), Some("same"), false, Some("~/atlas")));
         assert!(r["printed"]["bytes"].as_u64() > r["log"]["bytes"].as_u64());
         assert!(!std::fs::read_to_string(dir(&d).join("run_1.json")).expect("kept").contains("id_rsa"), "no words of the run's");
+        // Something the run started prints after its end: the record has it once the output is read.
+        w.line(b"late\n");
+        w.logged(b"late\n");
+        drop(w);
+        std::fs::write(&log, [&first[..], b"late\n"].concat()).expect("written");
+        assert_eq!(list(&d)[0]["kept"], "same");
         std::fs::write(&log, "{}\n").expect("written");
         assert_eq!(list(&d)[0]["kept"], "changed");
         let _ = std::fs::remove_dir_all(d);

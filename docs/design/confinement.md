@@ -58,10 +58,10 @@ What a confined run did is kept by XenoNet, from what it reads itself, in its st
 
 | Run | What is kept | When |
 |---|---|---|
-| In its app's sandbox (a start, a resumed turn, a copy) | `runs/<run>.log`: the first 1 MB it printed and the end of each turn past it. `evidence/<run>.json`: the bytes and SHA-256 of all it printed and of the log, its signs, and how many lines were too long (over 1 MB) to read. | As it prints: at each new sign, and otherwise every two seconds. The log goes after 7 days, the record after 30. |
-| In a cell | `output.jsonl` (the first 1 MiB), with its bytes and SHA-256 and the run's signs in `record.json`. | Once, when the run ends. Adytum gives the output whole at the end, so a run XenoNet stopped in the middle of leaves none. |
+| In its app's sandbox (a start, a resumed turn, a copy) | `runs/<run>.log`: the first 1 MB it printed and the end of each turn past it. `evidence/<run>.json`: the bytes and SHA-256 of all it printed and of the log, its signs, and how many lines couldn't be read (over 1 MB, or broken). | As it prints: at each new sign, and otherwise every two seconds. The log goes after 7 days, the record after 30. |
+| In a cell | `output.jsonl` (the first 1 MiB), with its bytes and SHA-256, the run's signs and the lines that couldn't be read in `record.json`. | Once, when the run ends. Adytum gives the output whole at the end, so a run XenoNet stopped in the middle of leaves none. |
 
-`xenonet runs signs` and `xenonet cells runs` work the hash out again and say when the kept output is not what was written. The hash is not signed: it shows an edit of the output alone, and a program of yours outside any sandbox can write both files.
+`xenonet runs signs` and `xenonet cells runs` work the hash out again and say when the kept output is not what was written. A log that has more in it than its record is said for a run that ended only, since the record of one under way (or cut off with XenoNet) is up to two seconds behind. The hash is not signed: it shows an edit of the output alone, and a program of yours outside any sandbox can write both files.
 
 **Signs.** `crates/xenonet-sources/src/refusals/signs.rs` reads each line for what a person looks for after a run, with the mapper the transcripts and the refusals use. It reads the calls (a command's words, taken apart as a shell would, and the file or address a tool was given), never what the model wrote or what a file says. All that was printed is read, also what the log had no room for, so a run can't push a call out by printing more.
 
@@ -71,7 +71,7 @@ What a confined run did is kept by XenoNet, from what it reads itself, in its st
 | `credential-path` | A file or folder that holds sign-ins, outside the project (`~/.ssh`, `~/.aws`, the apps' own), or a process's `environ` |
 | `container-engine` | A container engine's socket, or its command |
 | `model-request` | A request by hand to a model provider's API, or to the address a run's app was given for it |
-| `past-the-proxy` | `--noproxy`, proxy variables emptied or unset, `nc`, `telnet`, `socat` or `/dev/tcp` to another machine |
+| `past-the-proxy` | `--noproxy`, an empty `--proxy`, proxy variables emptied or unset, `nc`, `telnet`, `socat` or `/dev/tcp` to another machine |
 | `own-settings` | A write to an app's settings, hooks, skills, plugins or servers |
 | `outside-write` | A write outside the project and the temp folders |
 
