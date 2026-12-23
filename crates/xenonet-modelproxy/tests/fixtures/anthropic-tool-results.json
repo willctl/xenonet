@@ -1,0 +1,161 @@
+{
+ "model": "claude-sonnet-5-6",
+ "messages": [
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "made up"
+    },
+    {
+     "type": "text",
+     "text": "made up"
+    },
+    {
+     "type": "text",
+     "text": "say hi"
+    }
+   ]
+  },
+  {
+   "role": "system",
+   "content": "made up",
+   "output_config": {
+    "effort": "medium"
+   }
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "tool_use",
+     "id": "toolu_1_0",
+     "name": "Bash",
+     "input": {
+      "command": "echo hi",
+      "description": "say hi"
+     }
+    },
+    {
+     "type": "tool_use",
+     "id": "toolu_1_1",
+     "name": "Read",
+     "input": {
+      "file_path": "made up"
+     }
+    }
+   ]
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "tool_use_id": "toolu_1_1",
+     "type": "tool_result",
+     "content": [
+      {
+       "type": "image",
+       "source": {
+        "type": "base64",
+        "data": "iVBORw0KGgo=",
+        "media_type": "image/png"
+       }
+      }
+     ]
+    },
+    {
+     "tool_use_id": "toolu_1_0",
+     "type": "tool_result",
+     "content": "hi",
+     "is_error": false,
+     "cache_control": {
+      "type": "ephemeral",
+      "ttl": "1h"
+     }
+    }
+   ]
+  }
+ ],
+ "system": [
+  {
+   "type": "text",
+   "text": "made up"
+  },
+  {
+   "type": "text",
+   "text": "made up",
+   "cache_control": {
+    "type": "ephemeral",
+    "ttl": "1h"
+   }
+  },
+  {
+   "type": "text",
+   "text": "made up",
+   "cache_control": {
+    "type": "ephemeral",
+    "ttl": "1h"
+   }
+  }
+ ],
+ "tools": [
+  {
+   "name": "Bash",
+   "description": "made up",
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "url": {
+      "type": "string"
+     }
+    }
+   }
+  },
+  {
+   "name": "Read",
+   "description": "made up",
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "url": {
+      "type": "string"
+     }
+    }
+   }
+  },
+  {
+   "name": "DeferredToolPlaceholder",
+   "description": "made up",
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "url": {
+      "type": "string"
+     }
+    }
+   },
+   "defer_loading": true
+  }
+ ],
+ "metadata": {
+  "user_id": "made up"
+ },
+ "max_tokens": 128000,
+ "thinking": {
+  "type": "adaptive",
+  "display": "updates"
+ },
+ "context_management": {
+  "edits": [
+   {
+    "type": "clear_thinking_20251015",
+    "keep": "all"
+   }
+  ]
+ },
+ "output_config": {
+  "effort": "medium"
+ },
+ "stream": true
+}
