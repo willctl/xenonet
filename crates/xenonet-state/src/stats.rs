@@ -26,7 +26,7 @@ use xenonet_model::usage::pricing;
 use xenonet_model::usage::{Figure, Speed, TokenUsage};
 use xenonet_os::{fs as xfs, paths};
 use xenonet_sources::line_events::{self as le, command_of, usage_of, Broken, Command, End, Field, Line, LineEvent, LineFile};
-use xenonet_sources::lines::{opt_prop, prop, Js, TypeError};
+use xenonet_sources::lines::{opt_prop, Js, TypeError};
 use xenonet_sources::live::{categorize, clip, mcp_server_of};
 use xenonet_sources::wiki::{to_str, to_str_or_empty, Out};
 use xenonet_text::text::{to_number, trim, truthy};
@@ -354,51 +354,6 @@ impl Event {
             turn: false,
             used: None,
         }
-    }
-
-    /// An event as JS hands one to summarize: { kind, t, agentId, model,
-    /// effort, tokens, fast, priority, window, id, name, text, error, cost,
-    /// calls, turn, used }.
-    pub fn from_js(e: &Value, ids: &mut EventIds) -> Result<Event, TypeError> {
-        let e = Some(e);
-        let kind = match prop(e, "kind")?.and_then(Value::as_str) {
-            Some("prompt") => Kind::Prompt,
-            Some("task") => Kind::Task,
-            Some("spawn") => Kind::Spawn,
-            Some("end") => Kind::End,
-            Some("compact") => Kind::Compact,
-            Some("call") => Kind::Call,
-            Some("tool") => Kind::Tool,
-            Some("result") => Kind::Result,
-            Some("context") => Kind::Context,
-            _ => Kind::Other,
-        };
-        let mut ev = Event::new(kind, to_number(prop(e, "t")?));
-        let ids = &mut ids.0;
-        ev.agent = ids.val(prop(e, "agentId")?);
-        ev.model = ids.val(prop(e, "model")?);
-        ev.effort = ids.val(prop(e, "effort")?);
-        let k = prop(e, "tokens")?;
-        let figure = |name: &str| Figure::of(opt_prop(k, name));
-        let speed = Speed { fast: truthy(prop(e, "fast")?), priority: truthy(prop(e, "priority")?) };
-        ev.tokens = TokenUsage {
-            input: figure("input"),
-            cache_read: figure("cacheRead"),
-            cache_write_5m: figure("cacheWrite5m"),
-            cache_write_1h: figure("cacheWrite1h"),
-            output: figure("output"),
-            speed,
-        };
-        ev.window = prop(e, "window")?.cloned();
-        ev.id = ids.val(prop(e, "id")?);
-        ev.name = ids.val(prop(e, "name")?);
-        ev.text = prop(e, "text")?.cloned();
-        ev.error = prop(e, "error")?.cloned();
-        ev.cost = prop(e, "cost")?.map(|c| nn(Some(c)).map(|c| to_number(Some(c))));
-        ev.calls = nn(prop(e, "calls")?).map(|c| to_number(Some(c)));
-        ev.turn = truthy(prop(e, "turn")?);
-        ev.used = prop(e, "used")?.cloned();
-        Ok(ev)
     }
 }
 

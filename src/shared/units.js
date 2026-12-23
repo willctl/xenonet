@@ -1,4 +1,4 @@
-// Money, tokens, durations, shares and long text as people read them.
+// Money, tokens, durations and shares as people read them.
 // Plain functions with no Node imports, so the console page uses them as
 // well as the xenonet command.
 
@@ -31,6 +31,3 @@ export function share(part, whole) {
   const p = part / whole;
   return p > 0 && p < 0.005 ? "<1%" : `${Math.round(p * 100)}%`;
 }
-
-// A long text cut at n characters, saying how much more there was.
-export const excerpt = (s, n = 4000) => (s && s.length > n ? s.slice(0, n) + `\n… (${s.length - n} more chars)` : s ?? "");

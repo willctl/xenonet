@@ -20,8 +20,9 @@
 //! The breadth-first walk goes a level at a time, shallow levels first, and
 //! leaves the reading to whoever runs it (several folders at once, and a
 //! `look` at each folder that may wait on other work): `begin_breadth`,
-//! then for each level `plan`, each folder's `begin_read`, `read_failed` or
-//! `look_failed`, and `finish_read`, and `end_level`; then `finish_breadth`.
+//! then for each level `plan`, each folder's `begin_read`, `read_failed` when
+//! it can't be read, and `finish_read`, and `end_level`; then
+//! `finish_breadth`.
 //!
 //! The clock is read where the JS reads it, no more and no less: a test's
 //! clock may move each time it's read.
@@ -319,12 +320,6 @@ impl Scanner {
         }
         w.run.problem.get_or_insert_with(|| format!("couldn't read {dir} ({})", err.code_or_message()));
         true
-    }
-
-    /// What looks at the folders is the caller's: a folder it couldn't
-    /// look at is passed over, like one that couldn't be read.
-    pub fn look_failed(&mut self, w: &mut Breadth, dir: &str, message: &str) {
-        w.run.problem.get_or_insert_with(|| format!("couldn't look at {dir} ({message})"));
     }
 
     /// A folder the walk didn't read after all.

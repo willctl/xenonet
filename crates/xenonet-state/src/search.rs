@@ -24,7 +24,7 @@
 
 use regex::Regex;
 use rusqlite::types::Value as Sql;
-use rusqlite::{params_from_iter, Connection, OptionalExtension};
+use rusqlite::{Connection, OptionalExtension};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -352,17 +352,6 @@ fn sql_is(v: &Sql, n: f64) -> bool {
     }
 }
 
-/// A JS value bound as node:sqlite binds it: a number as a double, a
-/// string as text, null as NULL; anything else it refuses.
-pub fn sql_param(v: &Value, i: usize) -> Result<Sql, Error> {
-    match v {
-        Value::Null => Ok(Sql::Null),
-        Value::Number(n) => Ok(Sql::Real(n.as_f64().unwrap_or(f64::NAN))),
-        Value::String(s) => Ok(Sql::Text(s.clone())),
-        _ => Err(Error::Sql(format!("Provided value cannot be bound to SQLite parameter {}.", i + 1))),
-    }
-}
-
 // How a JS Map tells two values apart, for the rows' session ids.
 fn sql_key(v: &Sql, row: usize) -> String {
     match v {
@@ -460,8 +449,6 @@ pub struct Search {
     pub roots: Vec<Root>,
     db: Option<Connection>,
     prepared: bool,
-    /// Counts the connections opened, so a handle to a closed one stays closed.
-    pub generation: u64,
 }
 
 // One that isn't there yet is kept, and has no transcripts until it is: an
@@ -486,7 +473,7 @@ impl Search {
     /// The index in `db_file`, of the transcripts under `roots`: each
     /// folder, with its app.
     pub fn new(db_file: Option<&str>, roots: &[(String, String)]) -> Search {
-        Search { db_file: db_file.map(String::from), roots: folders(roots), db: None, prepared: false, generation: 0 }
+        Search { db_file: db_file.map(String::from), roots: folders(roots), db: None, prepared: false }
     }
 
     /// Indexes the transcripts under these folders from now on, in place of
@@ -541,7 +528,6 @@ impl Search {
         db.set_db_config(DbConfig::SQLITE_DBCONFIG_DQS_DML, false)?;
         db.set_db_config(DbConfig::SQLITE_DBCONFIG_DQS_DDL, false)?;
         self.db = Some(db);
-        self.generation += 1;
         Ok(())
     }
 
@@ -870,68 +856,6 @@ impl Search {
             })
             .collect())
     }
-
-    // ---------- the handle a caller reads the index by ----------
-
-    // The connection a handle was made for, while it's open.
-    fn handle(&self, generation: u64) -> Result<&Connection, Error> {
-        if generation != self.generation {
-            return Err(Error::Sql(NOT_OPEN.into()));
-        }
-        self.db()
-    }
-
-    fn binds(params: &[Value]) -> Result<Vec<Sql>, Error> {
-        params.iter().enumerate().map(|(i, v)| sql_param(v, i)).collect()
-    }
-
-    /// Checks a statement compiles, as a prepare does.
-    pub fn check(&self, generation: u64, sql: &str) -> Result<(), Error> {
-        self.handle(generation)?.prepare(sql)?;
-        Ok(())
-    }
-
-    /// Closes the connection a handle was made for.
-    pub fn close_handle(&mut self, generation: u64) -> Result<(), Error> {
-        self.handle(generation)?;
-        self.close();
-        Ok(())
-    }
-
-    /// A statement's rows (`all`), or its first (`!all`), each as its
-    /// columns and their values.
-    pub fn query(&self, generation: u64, sql: &str, params: &[Value], all: bool) -> Result<Vec<Vec<(String, Out)>>, Error> {
-        let db = self.handle(generation)?;
-        let mut stmt = db.prepare(sql)?;
-        let names: Vec<String> = stmt.column_names().map(String::from).collect();
-        let mut rows = stmt.query(params_from_iter(Self::binds(params)?))?;
-        let mut out = Vec::new();
-        while let Some(r) = rows.next()? {
-            let mut row = Vec::with_capacity(names.len());
-            for (i, name) in names.iter().enumerate() {
-                row.push((name.clone(), sql_out(&r.get::<_, Sql>(i)?)));
-            }
-            out.push(row);
-            if !all {
-                break;
-            }
-        }
-        Ok(out)
-    }
-
-    /// Runs a statement: { changes, lastInsertRowid }.
-    pub fn run_sql(&self, generation: u64, sql: &str, params: &[Value]) -> Result<(f64, f64), Error> {
-        let db = self.handle(generation)?;
-        let mut stmt = db.prepare(sql)?;
-        let mut rows = stmt.query(params_from_iter(Self::binds(params)?))?;
-        while rows.next()?.is_some() {}
-        Ok((db.changes() as f64, db.last_insert_rowid() as f64))
-    }
-
-    pub fn exec(&self, generation: u64, sql: &str) -> Result<(), Error> {
-        self.handle(generation)?.execute_batch(sql)?;
-        Ok(())
-    }
 }
 
 // The index made its owner's alone before SQLite opens it, since the files
@@ -955,6 +879,13 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    // A statement's first column.
+    fn column(s: &Search, sql: &str) -> Vec<Out> {
+        let mut stmt = s.db().unwrap().prepare(sql).unwrap();
+        let rows = stmt.query_map([], |r| r.get::<_, Sql>(0)).unwrap();
+        rows.map(|v| sql_out(&v.unwrap())).collect()
     }
 
     #[cfg(unix)]
@@ -1080,8 +1011,7 @@ mod tests {
         assert_eq!(index(&s), 1.0);
         assert_eq!(s.counts().unwrap(), (1.0, 1.0));
         assert_eq!(s.search("mailgun", 30.0).unwrap().len(), 0);
-        let rows = s.query(s.generation, "select typeof(ts) t, ts from docs", &[], true).unwrap();
-        assert_eq!(rows[0][0].1, Out::Str("real".into()), "a JS number goes in as a double");
+        assert_eq!(column(&s, "select typeof(ts) from docs"), [Out::Str("real".into())], "a JS number goes in as a double");
         s.close();
         assert_eq!(s.search("mailgun", 30.0).unwrap_err(), Error::Sql(NOT_OPEN.into()));
         std::fs::remove_dir_all(&d).unwrap();
@@ -1117,7 +1047,7 @@ mod tests {
             s.commit(&plan, Some(&run)).unwrap();
             run.n
         };
-        let texts = |s: &Search| -> Vec<Out> { s.query(s.generation, "select text from docs order by rowid", &[], true).unwrap().into_iter().map(|r| r[0].1.clone()).collect() };
+        let texts = |s: &Search| column(s, "select text from docs order by rowid");
         assert_eq!(index(&s), 2.0);
         assert_eq!(texts(&s), [Out::Str("Add refunds to the API.".into()), Out::Str("Refunds".into())]);
         // The reply goes on in the next read, from where the last one left it.
