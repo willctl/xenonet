@@ -2003,8 +2003,19 @@ impl State for MapState {
         let Some(p) = xenonet_adapter::platforms().get(&app).filter(|p| p.root_paths("/").is_some()) else {
             return Err(status(400, format!("{app} keeps one folder, so there is nothing to name")));
         };
+        let mut all = self.store.app_roots();
+        let saved = all.get(&app).cloned().unwrap_or_default();
         let mut out: Vec<String> = Vec::new();
         for r in roots.as_array().into_iter().flatten() {
+            // One saved already stays or goes as she says, whatever is on
+            // the disk now: refused for being gone, it would keep every
+            // other folder in the list too.
+            if let Some(r) = r.as_str().filter(|r| saved.iter().any(|s| s == r)) {
+                if !out.iter().any(|o| o == r) {
+                    out.push(r.to_string());
+                }
+                continue;
+            }
             let v = workspace::validate(Some(r), &self.cfg.home_dir, &self.cfg.platform);
             if v["ok"] != true {
                 return Err(status(400, v["error"].as_str().unwrap_or("That folder can't be read").to_string()));
@@ -2017,7 +2028,6 @@ impl State for MapState {
                 out.push(path);
             }
         }
-        let mut all = self.store.app_roots();
         if out.is_empty() {
             all.remove(&app);
         } else {
