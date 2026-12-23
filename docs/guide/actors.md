@@ -211,7 +211,9 @@ Any session can write to an actor, and each wake may start a run you pay for, so
 - Messages that arrive close together make one wake.
 - An actor is woken at most every 30 seconds, and 20 times an hour.
 - An actor isn't woken again while the messages from its last wake are still unread, for two minutes. If they're still unread then, it's woken once more, and not again for those messages.
-- A webhook that fails is retried after a longer wait each time, up to half an hour. The actor's row and `xenonet doctor` say why it failed.
+- A webhook that fails is called again while the messages wait, after a longer wait each time, up to half an hour. If its key is missing or was changed outside XenoNet, it isn't called until you set it again. The actor's row and `xenonet doctor` say why it failed.
+
+When XenoNet restarts, it wakes the actors whose messages arrived too late for a wake, and doesn't wake one again for messages it was already woken for.
 
 A webhook's URL and key go to your computer's credential store: Keychain on a Mac, Credential Manager on Windows, the Secret Service on Linux. The window never shows them again. The store keeps them out of XenoNet's files, but programs running as you can still read them there. So before each call, XenoNet checks the URL again and calls it only if its host is still the one you set. XenoNet calls `https://` addresses only, or `http://` on this computer. It refuses link-local addresses and doesn't follow redirects. The key is sent as `Authorization: Bearer`, which is what a Grok Bot routine expects. A key that starts with `whsec_` signs the call instead, following [Standard Webhooks](https://www.standardwebhooks.com). Only XenoNet's window can set a webhook. `xenonet actor wake <slug>` shows how an actor is woken, `test` calls its webhook, and `off` stops waking it.
 
