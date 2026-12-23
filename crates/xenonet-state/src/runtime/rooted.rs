@@ -38,6 +38,11 @@ impl Lister for Rooted {
         let mut failed: Option<String> = None;
         let mut any = false;
         for (root, l) in &self.parts() {
+            // Taken away while a slow one before it was listed: it's stopped,
+            // or about to be, and asking it would start it again.
+            if !lock(&self.parts).iter().any(|(r, _)| r == root) {
+                continue;
+            }
             match l.sessions(vendor) {
                 Ok(list) => {
                     any = true;

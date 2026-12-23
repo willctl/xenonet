@@ -1481,6 +1481,11 @@ impl MapState {
             ended = have.into_iter().filter(|(r, _)| !parts.iter().any(|(q, _)| q == r)).collect();
             l.set(parts);
         }
+        // After the listers are the new ones: what is asked from here on is
+        // of these folders.
+        if let Some(g) = self.gathers.iter().find(|g| g.app.id == p.id()) {
+            g.listing.moved();
+        }
         self.stats.read_from(dirs.clone());
         self.live.usage_roots(&usage_dirs(&self.cfg));
         let watch = (p.clone(), watch_of(&self.cfg, &**p, &self.lister_version));
@@ -1495,7 +1500,8 @@ impl MapState {
         // A refresh that fails says so itself.
         let _ = self.after_change().await;
         // A lister let go is stopped once no refresh that began with it runs:
-        // asked again, Codex's would start its app server again.
+        // asked again, Codex's would start its app server again. A list that
+        // is late still runs, and asks none that was let go (`Rooted`).
         for (_, l) in ended {
             l.stop();
         }
