@@ -222,7 +222,7 @@ mod tests {
         assert_eq!(after["apps"][0]["changes"][1]["state"], json!("present"));
 
         // Disconnecting takes the tables out and the hooks file with them.
-        c.remove(&mut m).unwrap();
+        c.remove(&mut m, &c.ids()).unwrap();
         assert_eq!(m.files["/h/.grok/config.toml"].trim_end(), "# mine\n[cli]\ninstaller = \"internal\"");
         assert!(!m.files.contains_key("/h/.grok/hooks/xenonet.json"));
 

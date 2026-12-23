@@ -425,7 +425,7 @@ mod tests {
         let after = c.preview(&mut m);
         assert_eq!(after["apps"][0]["changes"][0]["state"], json!("present"));
         assert_eq!(after["apps"][0]["changes"][1]["state"], json!("present"));
-        c.remove(&mut m).unwrap();
+        c.remove(&mut m, &c.ids()).unwrap();
         let left: Value = serde_json::from_str(&m.files[&cf.settings_file]).unwrap();
         assert_eq!(left, json!({}));
         assert!(m.files.contains_key(format!("{}.before-xenonet", cf.settings_file)), "a copy of the file as it was");
@@ -433,10 +433,10 @@ mod tests {
         // that isn't there isn't made.
         let yours = r#"{"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "mine"}]}]}, "theme": "dark"}"#;
         m.files.insert(cf.settings_file.clone(), yours.into());
-        c.remove(&mut m).unwrap();
+        c.remove(&mut m, &c.ids()).unwrap();
         assert_eq!(m.files[&cf.settings_file], yours);
         m.files.remove(&cf.settings_file);
-        c.remove(&mut m).unwrap();
+        c.remove(&mut m, &c.ids()).unwrap();
         assert!(!m.files.contains_key(&cf.settings_file));
     }
 }

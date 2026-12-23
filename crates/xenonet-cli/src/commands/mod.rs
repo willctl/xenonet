@@ -113,7 +113,7 @@ pub const COMMANDS: &[Command] = &[
     cmd("film", "Render a film of today to an MP4, in a hidden window", None),
     cmd("script", "Save what you did in XenoNet Dev as a script, and run scripts", Some("<record|run> [file]")),
     cmd("connect", "Let {apps connect} sessions see and message each other", Some("{ids connect}")),
-    cmd("disconnect", "Take XenoNet out of {apps connect's} settings", None),
+    cmd("disconnect", "Take XenoNet out of {apps connect's} settings", Some("{ids connect}")),
     cmd("console", "Control installed XenoNet or a development instance", Some("<steps…>")),
     cmd("install", "Put the xenonet command on your PATH", None),
     cmd("uninstall", "Take the xenonet command off your PATH", None),

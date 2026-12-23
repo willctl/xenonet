@@ -191,7 +191,7 @@ mod tests {
         let written: Value = serde_json::from_str(&m.files["/h/.codex/hooks.json"]).unwrap();
         assert_eq!(written["hooks"]["SessionStart"][0]["hooks"][0]["command"], json!("XENONET_PORT=47840 '/x/xenonet' hook codex"));
         assert_eq!(c.preview(&mut m)["apps"][0]["changes"][1]["state"], json!("present"));
-        c.remove(&mut m).unwrap();
+        c.remove(&mut m, &c.ids()).unwrap();
         assert_eq!(serde_json::from_str::<Value>(&m.files["/h/.codex/hooks.json"]).unwrap(), json!({}));
         assert!(m.asked.iter().any(|a| a == "/bin/codex mcp remove xenonet"));
     }

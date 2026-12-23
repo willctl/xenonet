@@ -125,7 +125,8 @@ impl cores::Connect for Fake {
         self.note("apply", apps);
         Ok(json!({ "applied": true }))
     }
-    async fn remove(&self) -> R<Value> {
+    async fn remove(&self, apps: Value) -> R<Value> {
+        self.note("remove", apps);
         Ok(json!({ "removed": true }))
     }
     async fn remove_root(&self, app: &str, root: &str) -> R<Value> {
@@ -833,6 +834,15 @@ async fn from_your_terminal_the_folder_changes_and_goes_back() {
     assert_eq!(go(&ctx, "DELETE", "/api/workspace/root", &[], None).await.status, 200);
     assert_eq!(go(&ctx, "POST", "/api/workspace/root", &[], Some(json!({}))).await.status, 400, "no folder named");
     assert_eq!(f.was("setRoot"), vec![json!("~/Clients"), Value::Null]);
+}
+
+#[tokio::test]
+async fn disconnecting_names_apps_or_with_no_body_every_one() {
+    let (ctx, f) = service();
+    for body in [None, Some(json!({})), Some(json!({ "apps": ["codex"] }))] {
+        assert_eq!(go(&ctx, "DELETE", "/api/engine/connect", &[], body).await.body_json(), json!({ "removed": true }));
+    }
+    assert_eq!(f.was("remove"), vec![Value::Null, Value::Null, json!(["codex"])]);
 }
 
 #[tokio::test]
