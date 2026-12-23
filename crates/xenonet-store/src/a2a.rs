@@ -665,10 +665,13 @@ impl A2aStore {
         })
     }
 
-    /// The latest delegations to `slug`, for the window.
+    /// The latest delegations to `slug`, for the window, and every one that
+    /// waits for the person however many came after it.
     pub fn delegations(&self, slug: &str) -> R<Vec<DelegationRow>> {
         self.db.read(|c| {
-            let mut st = c.prepare(&format!("SELECT {DELEGATION_COLUMNS} FROM a2a_delegations WHERE slug = ? ORDER BY updated_at DESC LIMIT 50"))?;
+            let latest = "SELECT id FROM a2a_delegations WHERE slug = ?1 ORDER BY updated_at DESC LIMIT 50";
+            let mut st =
+                c.prepare(&format!("SELECT {DELEGATION_COLUMNS} FROM a2a_delegations WHERE slug = ?1 AND (state = 'asks-person' OR id IN ({latest})) ORDER BY updated_at DESC"))?;
             let rows = st.query_map([slug], delegation_of)?;
             Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
         })
@@ -834,6 +837,14 @@ mod tests {
         let got = s.latest_delegation("claude:fix", "scout").unwrap().unwrap();
         assert_eq!((got.task.as_deref(), got.context.as_deref(), got.state.as_str()), (Some("task-1"), Some("ctx-1"), "done"), "a task once learned stays");
         assert_eq!(s.delegations("scout").unwrap().len(), 1);
+        // One that waits for the person stays listed, however many come after.
+        s.set_delegation("dlg_1", None, None, "asks-person", Some("sign in"), 1300.0).unwrap();
+        for i in 0..60 {
+            let at = 1400.0 + f64::from(i);
+            s.insert_delegation(&DelegationRow { id: format!("dlg_later_{i}"), state: "done".into(), created_at: at, updated_at: at, ..d.clone() }).unwrap();
+        }
+        let listed = s.delegations("scout").unwrap();
+        assert_eq!((listed.len(), listed[0].id.as_str(), listed[50].id.as_str()), (51, "dlg_later_59", "dlg_1"));
         assert!(s.remove_outbound("scout").unwrap());
         assert!(s.delegation("dlg_1").unwrap().is_none(), "its delegations go with it");
     }
