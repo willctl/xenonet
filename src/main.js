@@ -704,8 +704,10 @@ const commandList = [
   { id: "background", label: "Background service: start XenoNet's service at login", keywords: "settings login startup boot always on keep running daemon launchd systemd launch agent", run: () => backgroundPanel.open() },
   { id: "doctor", label: "Check XenoNet's setup", keywords: "doctor health sign in login auth permissions problems diagnose", run: () => doctorPanel.open() },
   { id: "connect-agents", label: "Connect your agents to XenoNet", keywords: "si super intelligence agents claude code codex grok build mcp hooks engine coordinate messages work together", run: () => connectPanel.open() },
-  // The kill switch for messages between sessions and actors, and every wake (crates/xenonet-engine/src/delivery/policy.rs).
-  { id: "pause-messages", label: "Pause or resume messages between sessions", keywords: "si agents stop kill switch halt wake live delivery actors abuse", run: () => toggleDelivery() },
+  // The kill switch for messages between sessions and actors, and every wake
+  // (crates/xenonet-engine/src/delivery/policy.rs). It acts at once, with no
+  // button to press after it, so the command itself is yours.
+  { id: "pause-messages", yours: true, label: "Pause or resume messages between sessions", keywords: "si agents stop kill switch halt wake live delivery actors abuse", run: () => toggleDelivery() },
   { id: "network", label: "Network settings: your other machines", keywords: "settings network machines computers hosts laptop server start create join leave remove replace relay lan titles only share", run: () => network.open() },
   { id: "add-machine", label: "Add a machine", keywords: "network another computer laptop server host join invite second machine", run: () => network.addMachine() },
   { id: "actors", label: "Actors", keywords: "si agents hermes grok bot muse programs allow deny requests register tokens observers you show me on the map add remove", run: () => openActors() },
@@ -743,7 +745,7 @@ const commandList = [
   { id: "intents", label: "Intents: ask for work on a machine of yours", keywords: "intent goal outcome delegate delegation task work machine cancel", run: () => intentsPanel.open() },
   // Provider refusals XenoNet keeps (core/refusals): whether each new one
   // keeps the transcript up to it too, for a dataset. Off until you turn it
-  // on; transcripts can hold secrets.
+  // on; transcripts can hold secrets, so that command is yours too.
   {
     id: "refusals",
     label: "Review provider refusals",
@@ -752,6 +754,7 @@ const commandList = [
   },
   {
     id: "refusal-context",
+    yours: true,
     label: "Keep or stop keeping full context with provider refusals",
     keywords: "refusals refused dataset transcript context record safety policy",
     run: async () => {

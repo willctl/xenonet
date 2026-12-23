@@ -293,10 +293,8 @@ fn procs_self_test() -> Value {
     let me = f64::from(std::process::id());
     let (pid, first) = match &accepted {
         Some((socket, _)) => {
-            let local = socket.local_addr().map_or(Value::Null, |a| json!(a.port()));
-            let remote = socket.peer_addr().map_or(Value::Null, |a| json!(a.port()));
-            let (pid, _) = p.peer(&mut Run, Some(&local), Some(&remote), None);
-            let pid = pid.as_f64();
+            let ends = socket.local_addr().and_then(|local| Ok((local, socket.peer_addr()?))).ok();
+            let pid = ends.and_then(|(local, remote)| p.peer(&mut Run, local, remote, None).0.as_f64());
             let first = pid.and_then(|pid| p.chain(&mut Run, Some(pid), true, true).ok()).and_then(|c| c.into_iter().next());
             (pid, first)
         }

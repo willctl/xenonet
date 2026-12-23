@@ -27,7 +27,8 @@ fuzz_target!(|data: &[u8]| {
         }
         1 => {
             let _ = (procs::parse_texts(&text), procs::parse_cwd(&text), procs::parse_cwds(&text), procs::parse_commands(&text), procs::parse_ps(&text));
-            let _ = (procs::parse_netstat(&text, "47840", "51234"), procs::parse_netstat_windows(&text, "47840", "51234"));
+            let (local, remote) = (([127, 0, 0, 1], 47840).into(), ([127, 0, 0, 1], 51234).into());
+            let _ = (procs::parse_netstat(&text, local, remote), procs::parse_netstat_windows(&text, local, remote));
         }
         2 => {
             let _ = tmux::parse_panes(&text);

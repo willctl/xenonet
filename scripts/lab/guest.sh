@@ -261,8 +261,10 @@ netstate() {
 # the call is made again every half second, for `within` ms at most, until
 # its answer has that text in it. Each answer is printed as a JSON line,
 # with the VM's clock at the call. END=1 ends the session after the calls.
+# It runs as `claude`, since XenoNet takes a request in a Claude Code
+# session's name only from under a program of that name.
 standin() {
-  node - <<'EOF'
+  (exec -a claude node - <<'EOF'
 const { spawn, spawnSync } = require("child_process");
 const fs = require("fs");
 const path = require("path");
@@ -334,6 +336,7 @@ main().catch((e) => {
   process.exit(1);
 });
 EOF
+  )
 }
 
 # The lab's own relays for the relay checks: iroh-relay, built at the

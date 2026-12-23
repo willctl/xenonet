@@ -713,14 +713,14 @@ route can't ship unguarded. Callers:
 |---|---|
 | `Open` | no credential; the route checks for itself: `/api/health`, the Spotify sign-in's return (its state is its check), and Claude Code's HTTP hooks, which can't carry a header and are taken only from the process of the session they name |
 | `Tray` | the tray app's key, from your own process |
-| `Local` | any credential |
+| `Local` | the file's or the window's credential, never an actor's token |
 | `Program` | the file's or the window's credential; `Authorization` belongs to the service being called (`/api/svc/…`) |
 | `Hook` | a credential; the handler checks the process of the session the hook names |
 | `Checked(scope)` | a read that matters: the window, the service's own reads, a session in `x-xenonet-agent` whose process passes the check, or your own terminal, decided through authz with the process check as the agent's attestation. Never an actor's token: actors read through their grants |
 | `You` | the window, or your own terminal (not from under an agent or an actor product); never an actor |
 | `Window` | the window's credential from the window's own process; never an actor |
 | `Session` | a session named in `x-xenonet-agent`, its process checked |
-| `Actor` | an actor's token, decided by the handler as the actor, with the right the row's act names |
+| `Actor` | an actor's token, decided by the handler as the actor, with the right the row's act names. A token opens only the rows that list this, whatever else comes with it |
 
 Reads, messages and handoffs are decided at the local door for the caller
 found; starts, answers and claims by the engine, with the run, the prompt
@@ -742,10 +742,14 @@ check that the window called, so no prompt starts from anywhere else.
   leaving a network, removing and replacing machines, approving, a
   machine's settings, the projects a network sees, taking a relay out, taking a service off, revoking and
   removing actors, connecting your agents, and `xenonet service install`.
-- **Reads that matter** (transcripts, search, the engine's state, delivery,
-  other machines' state) from an unchecked caller.
-- XenoNet's control channel never presses Allow, Deny or the buttons that
-  answer as you outside the demo.
+- **The console's own writes:** opening a session in its app, handing one
+  off to an app, clearing an alert, and moving the map about.
+- **Reads that matter** (transcripts, the edits behind a collision, search,
+  the engine's state, delivery, other machines' state) from an unchecked
+  caller.
+- XenoNet's control channel never presses Allow or anything else that's yours
+  outside the demo, nor pauses or resumes messages there
+  ([interface.md](actors/interface.md)).
 
 ## What stays weaker
 
@@ -780,8 +784,13 @@ check that the window called, so no prompt starts from anywhere else.
   revocation comes with feeds in phase 4.
 - **An actor's Allow stays on its machine.** Allow scopes are rows on the
   actor's own machine, so from another machine an actor can only Deny.
-- **The process check.** Where XenoNet can't see the calling process, a
-  `You` row passes on the credential alone and a session is unchecked.
+- **The process check.** XenoNet sees the calling process on macOS, Linux
+  and Windows. A process it can't see there (one in a container that shares
+  the machine's network, or another account's) leaves a session unchecked,
+  refuses a `You` row and refuses Claude Code's own hooks. On any other
+  system a `You` row passes on the credential alone. Only macOS says who
+  signed a program: on Linux and Windows one that calls itself `claude`
+  passes for Claude Code.
   Only a run XenoNet started asks a permission prompt, and the ask keeps
   what the process check found of its caller: one it couldn't see is
   unchecked, so only the person may Allow it.
