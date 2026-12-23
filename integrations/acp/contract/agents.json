@@ -1,5 +1,5 @@
 {
-  "about": "What each agent did with xenonet-acp's client (examples/probe.rs), a mock model on 127.0.0.1 that asks for one shell command, which was denied, and no sign-in or key.",
+  "about": "What each agent did with xenonet-acp's client (examples/probe.rs), a mock model on 127.0.0.1 that asks for one shell command, which was denied. None was signed in; those that ran a turn had the mock's address, and a made-up key where they need one, in their own settings.",
   "agents": [
     {
       "package": "npm @agentclientprotocol/claude-agent-acp",
