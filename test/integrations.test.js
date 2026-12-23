@@ -194,9 +194,9 @@ test("a contract's diff names what came and went, whatever order it's written in
 test("a probe is held against the snapshots, and writing records the snapshot and its version", async (t) => {
   const root = repo(t, {}, {
     "integrations/nova/probe.mjs": `export async function probe({ dir, versions, run }) {
-      const r = await run(process.execPath, ["-p", "JSON.stringify([process.env.HOME, process.env.SECRET_TOKEN ?? null])"], { clean: true });
-      const [home, token] = JSON.parse(r.stdout);
-      return { files: { "contract/events.json": { events: ["start", "fork"] } }, notes: [versions["@nova/cli"], String(home.startsWith(dir)), String(token)] };
+      const r = await run(process.execPath, ["-p", "JSON.stringify([process.env.HOME, process.env.SECRET_TOKEN ?? null, process.env.ANTHROPIC_API_KEY])"], { clean: true });
+      const [home, token, key] = JSON.parse(r.stdout);
+      return { files: { "contract/events.json": { events: ["start", "fork"] } }, notes: [versions["@nova/cli"], String(home.startsWith(dir)), String(token), key] };
     }`,
   });
   process.env.SECRET_TOKEN = "made-up";
@@ -209,7 +209,7 @@ test("a probe is held against the snapshots, and writing records the snapshot an
     assert.match(e.message, /^a clean run needs a network of its own/);
     return t.skip("this machine gives no network of its own");
   }
-  assert.deepEqual(result.notes, ["1.3.0", "true", "null"], "its version, a home of its own and no credentials");
+  assert.deepEqual(result.notes, ["1.3.0", "true", "null", "sk-ant-made-up"], "its version, a home of its own, and a made-up key for its credentials");
   assert.deepEqual(result.files[0].changes, ["- events: stop", "+ events: fork"]);
   assert.deepEqual(result.files[0].surfaces[0].used, ["adapters/nova/src/events.rs"]);
   write(it, result, "2026-02-01");
