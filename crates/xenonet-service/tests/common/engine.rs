@@ -228,6 +228,7 @@ case "$prompt" in *reach-out*)
   echo '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","is_error":true,"content":"no"}]}}' ;;
 esac
 case "$prompt" in *say-late*) echo '{"type":"result","subtype":"success","is_error":false,"result":"Done: SNTL7Q last words.","permission_denials":[]}' ;; *ask-first*|*hold-on*) ;; *) echo '{"type":"result","subtype":"success","is_error":false,"result":"Done: ledger checked.","permission_denials":[]}' ;; esac
+case "$prompt" in *stay-on*) sleep 60 ;; esac
 exit 0
 "#;
     std::fs::write(&bin, script).unwrap();
