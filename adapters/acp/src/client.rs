@@ -13,7 +13,7 @@ use crate::schema::{
 use adytum::exec::{Spawned, StderrTail};
 use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::v1::ConnectionTo;
-use agent_client_protocol::{Agent, ErrorCode};
+use agent_client_protocol::{is_connection_terminated, is_incoming_transport_closed, Agent, ErrorCode};
 use futures::future::BoxFuture;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -34,7 +34,8 @@ pub trait Host: Send + Sync + 'static {
     /// A permission prompt from a session: held (shown where the person or
     /// an actor answers, kept in the ground `decide` reads) until it's
     /// answered, and denied by the host when nobody answers by the hold's
-    /// end. Dropped unanswered when the turn is cancelled.
+    /// end. Dropped unanswered when the turn is cancelled, and when a
+    /// client whose agent has gone is closed.
     fn ask(&self, prompt: Prompt) -> BoxFuture<'static, Answer>;
 
     /// An update from a session XenoNet opened, as the agent sent it.
@@ -48,8 +49,10 @@ pub trait Host: Send + Sync + 'static {
 /// Why the client couldn't do something.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AcpError {
-    /// The agent didn't start, or stopped before it answered.
+    /// The agent didn't start, or stopped before it was initialized.
     Start(String),
+    /// The agent has gone: its connection ended before it answered.
+    Closed(String),
     /// The agent asks to be signed in, which is the person's to do
     /// themselves: XenoNet never answers `authenticate`.
     SignIn(String),
@@ -61,6 +64,7 @@ impl fmt::Display for AcpError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             AcpError::Start(m) => write!(f, "the agent didn't start: {m}"),
+            AcpError::Closed(m) => write!(f, "the agent stopped before it answered: {m}"),
             AcpError::SignIn(m) => write!(f, "the agent isn't signed in ({m}): sign in to it yourself, then start it again"),
             AcpError::Agent { code, message } => write!(f, "the agent answered {code}: {message}"),
         }
@@ -72,6 +76,9 @@ impl std::error::Error for AcpError {}
 fn agent_error(e: agent_client_protocol::Error) -> AcpError {
     if e.code == ErrorCode::AUTH_REQUIRED {
         return AcpError::SignIn(e.message);
+    }
+    if is_incoming_transport_closed(&e) || is_connection_terminated(&e) {
+        return AcpError::Closed(e.message);
     }
     AcpError::Agent { code: i32::from(e.code), message: e.message }
 }
@@ -160,9 +167,12 @@ impl Process {
         matches!(self.spawned.try_wait(), Ok(Some(_)))
     }
 
-    /// Stops the agent and everything it started, unless it has ended.
+    /// Stops the agent and everything it started. One that has exited can
+    /// have left what it started running: its process group lasts as long as
+    /// any of it does, and on Windows its job object ends the rest when it's
+    /// let go.
     fn stop(&mut self) {
-        if self.exited() {
+        if self.exited() && !self.spawned.group_running() {
             return;
         }
         #[cfg(windows)]
@@ -364,6 +374,19 @@ impl Session {
     pub async fn prompt(&self, turn: Turn) -> Result<StopReason, AcpError> {
         let req = PromptRequest::new(self.id.clone(), vec![ContentBlock::Text(TextContent::new(turn.0))]);
         Ok(self.cx.send_request(req).block_task().await.map_err(agent_error)?.stop_reason)
+    }
+
+    /// Whether its agent has gone: the connection ended, from either side.
+    pub fn closed(&self) -> bool {
+        self.cx.is_incoming_closed() || self.cx.termination().is_some()
+    }
+
+    /// Waits for its agent to go.
+    pub async fn ended(&self) {
+        tokio::select! {
+            () = self.cx.incoming_closed() => {}
+            _ = self.cx.terminated() => {}
+        }
     }
 
     /// Cancels its turn: a permission request it's waiting on is answered
