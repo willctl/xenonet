@@ -2,8 +2,9 @@
 //! which XenoNet writes itself (`grok mcp add` rewrites the file and drops
 //! its comments; see `toml`), and command hooks in Claude Code's format in
 //! a file of XenoNet's own, hooks/xenonet.json, which Grok runs without
-//! asking, as it does every file in its hooks folder. GROK_HOME moves
-//! both. Grok gives a session's MCP servers its id (GROK_SESSION_ID), so
+//! asking about it, as it does every file in its hooks folder, though a
+//! session in a terminal runs none until you trust its folder. GROK_HOME
+//! moves both. Grok gives a session's MCP servers its id (GROK_SESSION_ID), so
 //! the server knows whose it is.
 
 pub mod toml;
@@ -140,7 +141,7 @@ impl Format for GrokHooks {
         if foreign {
             notes.push(json!(self.foreign(k, xenonet)));
         }
-        notes.push(json!("Grok Build runs the hooks in its hooks folder without asking."));
+        notes.push(json!("Grok Build runs the hooks in its hooks folder without asking about them. In a terminal, it runs them only in a folder you trust: it asks the first time, or run /hooks-trust there."));
         let others = k.others(c, hooks.get("hooks"), &is);
         notes.extend(k.besides(&others));
         let broken = k.broken(c, found.server, hooks.get("hooks"), &is);

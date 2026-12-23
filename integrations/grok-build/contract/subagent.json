@@ -1,0 +1,29 @@
+{
+  "meta": {
+    "attempt_id": "string",
+    "child_cwd": "string",
+    "child_session_id": "string",
+    "completed_at": "string",
+    "description": "string",
+    "duration_ms": "number",
+    "effective_context_source": "string",
+    "effective_model_id": "string",
+    "parent_session_id": "string",
+    "prompt": "string",
+    "started_at": "string",
+    "status": "string",
+    "subagent_id": "string",
+    "subagent_type": "string",
+    "tool_calls": "number",
+    "turns": "number"
+  },
+  "summaryKind": "subagent",
+  "summaryNamesParent": false,
+  "parentTurnCountsIt": true,
+  "hookEventsUnderItsOwnId": [
+    "SessionEnd",
+    "SubagentStop",
+    "UserPromptSubmit"
+  ],
+  "allNameItsType": true
+}

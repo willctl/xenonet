@@ -177,7 +177,7 @@
   },
   "context": 256000,
   "team": "5Y6N3AJ54S",
-  "checked": "1.0.77",
+  "checked": "1.0.116",
   "connect": {
    "format": "grok-hooks",
    "events": [

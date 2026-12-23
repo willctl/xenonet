@@ -1,0 +1,22 @@
+{
+  "info": {
+    "id": "0190d3e0-0000-7000-8000-000000000003",
+    "cwd": "/home/ada/atlas"
+  },
+  "agent_id": "0190d3e0-0000-7000-8000-000000000003",
+  "attempt_id": "at1.00000000000000000000000000000000",
+  "session_summary": "SAY hi",
+  "created_at": "2026-12-23T17:22:12.898542734Z",
+  "updated_at": "2026-12-23T17:22:13.405842623Z",
+  "num_messages": 7,
+  "num_chat_messages": 5,
+  "current_model_id": "mock",
+  "next_trace_turn": 1,
+  "chat_format_version": 1,
+  "session_kind": "subagent",
+  "grok_home": "/home/ada/.grok",
+  "last_active_at": "2026-12-23T17:22:13.405842623Z",
+  "generated_title": "SAY hi",
+  "agent_name": "explore",
+  "sandbox_profile": "off"
+}

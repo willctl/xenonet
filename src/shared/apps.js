@@ -113,8 +113,8 @@ export const APPS = [
     roots: { env: "GROK_HOME", default: "~/.grok" },
     context: 256000,
     team: "5Y6N3AJ54S",
-    // Nothing in the tests pins a version: the one installed when this was set.
-    checked: "1.0.77",
+    // Its real files and output, in adapters/grok-build/tests/fixtures.
+    checked: "1.0.116",
     // Its matchers name tools exactly: Claude Code's edit tools stand for
     // its own too, which it names as well. It passes over what
     // SessionStart and UserPromptSubmit answer.

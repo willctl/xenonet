@@ -1,0 +1,31 @@
+{
+  "protocolVersion": 1,
+  "loadSession": true,
+  "sessionCapabilities": [
+    "close",
+    "list",
+    "resume"
+  ],
+  "authMethods": [
+    "grok.com",
+    "xai.api_key"
+  ],
+  "stopReason": "end_turn",
+  "permission": [
+    {
+      "tool": "edit",
+      "options": [
+        "allow-edits-session: allow_always",
+        "allow-once: allow_once",
+        "reject-once: reject_once"
+      ]
+    }
+  ],
+  "list": {
+    "_meta": "object",
+    "cwd": "string",
+    "sessionId": "string",
+    "title": "string",
+    "updatedAt": "string"
+  }
+}
