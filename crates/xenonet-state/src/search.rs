@@ -238,6 +238,10 @@ pub fn docs_in(raw: Value, app: &str, file: &LineFile) -> Result<Vec<Doc>, TypeE
     // A record that isn't shaped as its app writes one fails where search
     // read it first.
     line.checked()?;
+    // A fork's copied replies are found in the session that asked for them.
+    if line.copied() {
+        return Ok(Vec::new());
+    }
     docs_of(&line.events(file))
 }
 
@@ -949,6 +953,21 @@ mod tests {
             ),
             []
         );
+    }
+
+    // A transcript Claude Code wrote, from its adapter's tests.
+    fn recorded(name: &str) -> Vec<Value> {
+        let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../adapters/claude-code/tests/fixtures/transcripts").join(name);
+        std::fs::read_to_string(file).unwrap().lines().map(|l| json::parse(l).unwrap()).collect()
+    }
+
+    #[test]
+    fn a_forks_copied_replies_are_found_in_its_original() {
+        let replies = |name: &str| -> Vec<String> {
+            recorded(name).into_iter().flat_map(|raw| docs_from_line(raw, "claude", false).unwrap()).filter(|d| d.role == "assistant").map(|d| d.text).collect()
+        };
+        assert_eq!(replies("tools-and-compact.jsonl"), ["all done", "resumed"]);
+        assert_eq!(replies("fork.jsonl"), ["forked"]);
     }
 
     #[test]
