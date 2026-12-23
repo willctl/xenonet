@@ -711,7 +711,7 @@ impl ActorGateway {
 
     // The tools, as the JS gateway's handlers answer: a refusal is the
     // tool's error text, never a protocol error.
-    async fn call(&self, tool: &str, a: &Value, auth: &Value, name: Option<&str>, info: Option<&Value>) -> Result<Value, String> {
+    pub(crate) async fn call(&self, tool: &str, a: &Value, auth: &Value, name: Option<&str>, info: Option<&Value>) -> Result<Value, String> {
         let c = &self.inner.cores;
         let id = auth["id"].as_str().unwrap_or("");
         let slug = auth["slug"].as_str().unwrap_or("");
@@ -768,7 +768,19 @@ impl ActorGateway {
             "inbox" => {
                 let secs = xenonet_text::text::to_number(a.get("wait_seconds"));
                 let secs = if secs.is_nan() { 0.0 } else { secs.clamp(0.0, INBOX_WAIT_MAX) };
-                c.engine.inbox(id, Duration::from_secs_f64(secs)).await.map_err(msg)
+                // What reading its tasks over /a2a took from the inbox and
+                // answered none of them, at once: they've waited already.
+                // They're taken after the wait, so a caller that goes away
+                // during it loses none.
+                let a2a = self.a2a();
+                let secs = if a2a.as_ref().is_some_and(|a| a.aside(id) > 0) { 0.0 } else { secs };
+                let got = c.engine.inbox(id, Duration::from_secs_f64(secs)).await.map_err(msg)?;
+                let mut aside = a2a.map(|a| a.take_aside(id)).unwrap_or_default();
+                if aside.is_empty() {
+                    return Ok(got);
+                }
+                aside.extend(crate::a2a::messages_of(&got));
+                Ok(Value::Array(aside))
             }
             "report_run" => {
                 let Some(runs) = &c.runs else { return Err("Tool report_run not found".into()) };

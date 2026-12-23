@@ -317,10 +317,11 @@ impl A2aStore {
     /// The agents that called, latest first: { id, lastAt, target }.
     pub fn agents(&self) -> R<Vec<Value>> {
         self.db.read(|c| {
-            let mut st = c.prepare("SELECT actor, last_at, target FROM a2a_agents ORDER BY last_at DESC LIMIT 200")?;
+            let mut st =
+                c.prepare("SELECT actor, last_at, target, (SELECT count(*) FROM a2a_loose l WHERE l.actor = a.actor) FROM a2a_agents a ORDER BY last_at DESC LIMIT 200")?;
             let rows = st.query_map([], |r| {
-                let (id, at, target): (String, f64, Option<String>) = (r.get(0)?, r.get(1)?, r.get(2)?);
-                Ok(json!({ "id": id, "lastAt": xenonet_text::json::number(at), "target": target }))
+                let (id, at, target, aside): (String, f64, Option<String>, i64) = (r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?);
+                Ok(json!({ "id": id, "lastAt": xenonet_text::json::number(at), "target": target, "aside": aside }))
             })?;
             Ok(rows.collect::<Result<Vec<_>, _>>()?)
         })
@@ -534,6 +535,21 @@ impl A2aStore {
 
     pub fn loose_count(&self, actor: &str) -> R<i64> {
         self.db.read(|c| Ok(c.query_row("SELECT count(*) FROM a2a_loose WHERE actor = ?", [actor], |r| r.get(0))?))
+    }
+
+    /// The messages kept aside for the agent, in the order they came, as its
+    /// inbox gives one: they're its reader's now, and kept no longer.
+    pub fn take_loose(&self, actor: &str) -> R<Vec<Value>> {
+        self.db.write(|c| {
+            let mut st = c.prepare("DELETE FROM a2a_loose WHERE actor = ? RETURNING message, sender, text, at")?;
+            let rows = st.query_map([actor], |r| {
+                let (id, sender, text, at): (i64, Option<String>, String, f64) = (r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?);
+                Ok((id, json!({ "id": id, "from": { "id": sender }, "to": "you", "text": text, "at": xenonet_text::json::number(at) })))
+            })?;
+            let mut rows = rows.collect::<Result<Vec<_>, _>>()?;
+            rows.sort_by_key(|(id, _)| *id);
+            Ok(rows.into_iter().map(|(_, m)| m).collect())
+        })
     }
 
     /// The agent's tasks, latest change first, and how many match in all.

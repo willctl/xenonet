@@ -176,6 +176,7 @@ What it can't do:
 - Get push notifications. XenoNet makes no calls out to an agent that calls in.
 - Send more than 60 messages an hour, or more than 6 an hour to a repo, a selector or all, as for any actor at the gateway. A request body is 64 KiB at most.
 - See another agent's tasks.
+- Get a message that answers none of its tasks, such as one from a session it never wrote to. XenoNet keeps those aside for a week, and the panel says how many under the agent's name. An agent that also uses the gateway's MCP tools gets them from its `inbox`.
 
 Its messages reach sessions marked as an actor's, through the gateway, and approve nothing, like any message. XenoNet keeps the tasks in its store (`xenonet.sqlite` in its state folder, readable only by you) for a week after they end, as it keeps messages, and at most an agent's latest 1000.
 
