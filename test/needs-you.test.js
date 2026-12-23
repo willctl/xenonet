@@ -121,3 +121,12 @@ test("a project whose rule for its git identity and push account doesn't match: 
   assert.deepEqual(queueOfSummary({ identityWarnings: [warn] }).map((it) => it.key), ["identity:project:atlas"]);
   assert.deepEqual(queueOfSummary({ needsYou: [] }), [], "an older XenoNet's summary has none");
 });
+
+test("an A2A agent that wants you to sign in: its session to show and to tell, and its words as they are", () => {
+  const wait = { id: "dlg_1", actor: "actor:scout", name: "Scout", session: session(1).id, text: "Sign in at https://scout.example.com/device", since: T - 1 };
+  const q = needsYouQueue({ sessions: [session(1, "question", T)], a2a: [wait, { id: "dlg_2" }, null] });
+  assert.deepEqual(q.map((it) => it.key), ["a2a:dlg_1", `session:${session(1).id}`]);
+  assert.deepEqual([q[0].kind, q[0].id, q[0].title, q[0].actor, q[0].delegation, q[0].text, q[0].actions], ["a2a", wait.session, "Scout", "actor:scout", "dlg_1", wait.text, ["show", "message", "dismiss"]]);
+  assert.equal(waitsWords(q[0]), "asks you to sign in");
+  assert.equal(countOf(q), 2);
+});
