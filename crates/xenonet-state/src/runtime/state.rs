@@ -18,7 +18,7 @@ use crate::runtime::gatherer::{Gather, Options};
 use crate::runtime::git::{same_status, RepoWatch};
 use crate::runtime::identities::IdentityWatch;
 use crate::runtime::live::{Event, Live};
-use crate::runtime::projects::Projects;
+use crate::runtime::projects::{Projects, Scanned};
 use crate::runtime::refreshes::{Phases, Refreshes};
 use crate::runtime::saved::Saved;
 use crate::runtime::search::TranscriptSearch;
@@ -159,6 +159,26 @@ pub struct MapState {
     /// The events it sent, for the tests to read.
     #[cfg(test)]
     pub sent: Mutex<Vec<(String, Value)>>,
+}
+
+/// The roots a refresh couldn't read.
+#[derive(Default)]
+struct Unread {
+    /// Their path keys, each with that of the folder it leads to when it's
+    /// a link, which is the path sessions record.
+    keys: Vec<String>,
+    /// Why not, for the `projects` source.
+    why: Vec<String>,
+}
+
+impl Unread {
+    fn add(&mut self, root: &str, why: String) {
+        let at = std::path::Path::new(root);
+        // The link itself is still there to read when its drive is out.
+        let leads = std::fs::read_link(at).ok().map(|to| at.parent().unwrap_or(at).join(to).to_string_lossy().into_owned());
+        self.keys.extend([Some(root.to_string()), leads].into_iter().flatten().filter_map(|p| path_key(&p)));
+        self.why.push(why);
+    }
 }
 
 /// What a refresh gathers for an app the map lists: its sessions, and its
@@ -699,31 +719,25 @@ impl MapState {
         let rules = self.project_rules(true, &root);
         let t0 = self.now();
         let scanned = self.projects_scan.scan(&root, session_dirs.clone(), rules.clone(), self.cfg.project_limits.clone(), false, None).await;
-        let read = scanned.as_ref().is_ok_and(|f| truthy(f.scan.get("ok")));
-        let error = match &scanned {
-            Ok(found) => found.scan.get("error").cloned(),
-            Err(e) => Some(json!(e)),
-        };
-        let (found, scan) = scanned.map_or_else(|_| (Vec::new(), None), |f| (f.projects, Some(f.scan)));
-        // Whether a folder's projects are the ones from before.
-        let (mut projects, mut held) = self.keep_projects(&root, read, found);
-        let mut projects_st = decide::source_status("projects", read, Some(&num(self.now() - t0)), Some(&json!(projects)), error.as_ref());
+        let ms = num(self.now() - t0);
+        let scan = scanned.as_ref().ok().map(|f| f.scan.clone());
+        let mut unread = Unread::default();
+        let mut projects = self.keep_projects(&root, scanned, &mut unread);
         phases.end("projects");
         // The other roots you named, each scanned on a walk of its own; a
         // folder two of them hold is listed once.
         let roots = self.store.roots();
         for r in &roots {
             let rules = self.project_rules(false, r);
-            if let Ok(found) = self.projects_scan.scan(r, session_dirs.clone(), rules, self.cfg.project_limits.clone(), true, None).await {
-                let (found, kept) = self.keep_projects(r, truthy(found.scan.get("ok")), found.projects);
-                held |= kept;
-                for p in found {
-                    if !projects.iter().any(|q| q.get("key") == p.get("key")) {
-                        projects.push(p);
-                    }
+            let scanned = self.projects_scan.scan(r, session_dirs.clone(), rules, self.cfg.project_limits.clone(), true, None).await;
+            for p in self.keep_projects(r, scanned, &mut unread) {
+                if !projects.iter().any(|q| q.get("key") == p.get("key")) {
+                    projects.push(p);
                 }
             }
         }
+        let all_read = unread.why.is_empty();
+        let mut projects_st = decide::source_status("projects", all_read, Some(&ms), Some(&json!(projects)), Some(&json!(unread.why.join("; "))));
         for p in &mut projects {
             let key = p.get("key").map(display).unwrap_or_default();
             if let Some(m) = p.as_object_mut() {
@@ -733,9 +747,9 @@ impl MapState {
         phases.end("roots");
         // The store and the repos are read off the runtime's threads.
         let Some(me) = self.arc() else { return Err("XenoNet is stopping".into()) };
-        let m = me.clone();
+        let (m, unread) = (me.clone(), unread.keys);
         let projects = crate::runtime::util::blocking(move || {
-            m.checkouts(&mut projects, &session_dirs, held);
+            m.checkouts(&mut projects, &session_dirs, &unread);
             projects
         })
         .await;
@@ -758,7 +772,7 @@ impl MapState {
             }
         }
         phases.end("agents");
-        if let Some(sc) = scan.as_ref().filter(|sc| truthy(sc.get("ok"))) {
+        if let Some(sc) = scan.as_ref().filter(|_| all_read) {
             projects_st["count"] = sc.get("projects").cloned().unwrap_or(Value::Null);
             projects_st["note"] = json!(decide::projects_note(sc));
         }
@@ -773,10 +787,8 @@ impl MapState {
             }
             now
         };
-        if !held {
-            let list = projects.clone();
-            crate::runtime::util::blocking(move || me.sync_watches(&list)).await;
-        }
+        let list = projects.clone();
+        crate::runtime::util::blocking(move || me.sync_watches(&list)).await;
         phases.end("watches");
         // Just after the projects folder changed, its repos' status and git
         // identities are read first, so the new map goes out whole.
@@ -926,44 +938,43 @@ impl MapState {
 
     /// The projects a scan of `root` found; when it couldn't be read (its
     /// drive is out, or its permission gone for a moment), the ones it had
-    /// before, and true: an unread folder isn't an empty one.
-    fn keep_projects(&self, root: &str, read: bool, found: Vec<Value>) -> (Vec<Value>, bool) {
-        let mut g = lock(&self.inner);
-        if read {
-            g.kept.insert(root.to_string(), found.clone());
-            return (found, false);
-        }
-        g.kept.get(root).cloned().map_or((found, false), |before| (before, true))
+    /// before, with the root noted in `unread`: an unread folder isn't an
+    /// empty one.
+    fn keep_projects(&self, root: &str, scanned: Result<Scanned, String>, unread: &mut Unread) -> Vec<Value> {
+        let why = match scanned {
+            Ok(f) if truthy(f.scan.get("ok")) => {
+                lock(&self.inner).kept.insert(root.to_string(), f.projects.clone());
+                return f.projects;
+            }
+            Ok(f) => f.scan.get("error").and_then(Value::as_str).map_or_else(|| format!("couldn't read {root}"), String::from),
+            Err(e) => e,
+        };
+        unread.add(root, why);
+        lock(&self.inner).kept.get(root).cloned().unwrap_or_default()
     }
 
     /// Every project the scans found and every folder a session ran in,
     /// diffed into the store's checkouts; each project then names its
     /// checkout, the project it's in (or would join) and whether you
-    /// confirmed it there. With `held` projects, from a folder that can't be
-    /// read now, the store's checkouts stay as they are: looked for on the
-    /// disk, those would be gone.
-    fn checkouts(&self, projects: &mut [Value], session_dirs: &[Value], held: bool) {
-        let by_key: HashMap<String, Value> = if held {
-            let kept = self.store.kept_checkouts().unwrap_or_default();
-            kept.into_iter().filter_map(|c| Some((c.get("pathKey")?.as_str()?.to_string(), c))).collect()
-        } else {
-            let mut found: Vec<Value> = Vec::new();
-            let mut seen: HashSet<String> = HashSet::new();
-            for p in projects.iter() {
-                let Some(path) = p.get("path").and_then(Value::as_str) else { continue };
-                let why = if p.get("git").is_some_and(|g| !g.is_null()) { "repo" } else { "folder" };
-                if seen.insert(path.to_string()) {
-                    found.push(json!({ "path": path, "why": why }));
-                }
+    /// confirmed it there. The checkouts in a root that can't be read now
+    /// (`unread`, path keys) stay as the store has them: looked for on the
+    /// disk, they'd be gone.
+    fn checkouts(&self, projects: &mut [Value], session_dirs: &[Value], unread: &[String]) {
+        let mut found: Vec<Value> = Vec::new();
+        let mut seen: HashSet<String> = HashSet::new();
+        for p in projects.iter() {
+            let Some(path) = p.get("path").and_then(Value::as_str) else { continue };
+            let why = if p.get("git").is_some_and(|g| !g.is_null()) { "repo" } else { "folder" };
+            if seen.insert(path.to_string()) {
+                found.push(json!({ "path": path, "why": why }));
             }
-            for d in session_dirs {
-                if let Some(path) = d.as_str().filter(|p| seen.insert((*p).to_string())) {
-                    found.push(json!({ "path": path, "why": "session" }));
-                }
+        }
+        for d in session_dirs {
+            if let Some(path) = d.as_str().filter(|p| seen.insert((*p).to_string())) {
+                found.push(json!({ "path": path, "why": "session" }));
             }
-            let Some(by_key) = self.store.reconcile_checkouts(found) else { return };
-            by_key
-        };
+        }
+        let Some(by_key) = self.store.reconcile_checkouts(found, unread) else { return };
         for p in projects.iter_mut() {
             let Some(ch) = p.get("key").and_then(Value::as_str).and_then(|k| by_key.get(k)).cloned() else { continue };
             if let Some(m) = p.as_object_mut() {
@@ -1055,6 +1066,9 @@ impl MapState {
     // watched again. The projects folder itself isn't watched: on a Mac
     // that would hear every file written under it (builds included); a
     // folder made there shows with its first session, or the reconcile.
+    // A repo the map keeps while its drive is out can't be opened, so it's
+    // let go here and watched anew once it's back: a drive takes the
+    // system's watches of its folders with it when it goes.
     fn sync_watches(&self, projects: &[Value]) {
         let want: HashMap<String, (Vec<WatchSpec>, std::path::PathBuf)> = projects
             .iter()

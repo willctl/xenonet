@@ -873,7 +873,7 @@ async fn a_session_folder_below_a_ruled_project_is_placed_by_the_projects_rule()
     let (notes_s, sub_s) = (notes.to_string_lossy().into_owned(), notes.join("sub").to_string_lossy().into_owned());
     // Outside git the store keeps the folder a session ran in at the
     // subfolder itself, deeper than the project it is in.
-    let by_key = s.store.reconcile_checkouts(vec![json!({ "path": notes_s, "why": "folder" }), json!({ "path": sub_s, "why": "session" })]).expect("kept");
+    let by_key = s.store.reconcile_checkouts(vec![json!({ "path": notes_s, "why": "folder" }), json!({ "path": sub_s, "why": "session" })], &[]).expect("kept");
     let notes_ch = by_key.get(&path_key(&notes_s).expect("a key")).expect("notes").clone();
     let id = format!("project:{}", notes_ch["id"].as_str().expect("an id"));
     s.store.set_identity_rule(&id, Some(&json!({ "claude": "nova@example.com", "mode": "refuse" })));
@@ -953,4 +953,95 @@ async fn a_projects_folder_that_cant_be_read_keeps_its_projects() {
     std::fs::remove_dir(&root).expect("the empty one away");
     std::fs::rename(&away, &root).expect("back");
     assert_eq!(projects(&s.refresh_map().await.expect("a map")), had);
+}
+
+// The same for one root of two, on a drive: the other's repos are found,
+// placed and watched as ever, and what the store holds of the one that's
+// out waits for it, over a start of the service too.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_root_on_a_drive_thats_out_holds_up_no_other_root() {
+    let id = "0190d3e0-0000-7000-8000-00000000dddd";
+    let (home, home_s, cfg) = two_folders_world("drive", &[".claude"], id);
+    let home_at = std::path::PathBuf::from(&home_s);
+    let git = |dir: &std::path::Path, args: &[&str]| {
+        let ran = std::process::Command::new("git").args(xenonet_demo::GIT).args(args).current_dir(dir).output().expect("git");
+        assert!(ran.status.success(), "{ran:?}");
+    };
+    let repo = |dir: std::path::PathBuf, origin: &str| {
+        std::fs::create_dir_all(dir.join("src")).expect("a folder");
+        git(&dir, &["init", "-q", "-b", "main"]);
+        git(&dir, &["remote", "add", "origin", origin]);
+    };
+    let (drive, out) = (home_at.join("drive"), home_at.join("out"));
+    for clone in ["ledger", "ledger-copy"] {
+        repo(drive.join("work").join(clone), "https://github.com/nova/ledger.git");
+    }
+    // The root is a link to the drive where one can be made, and a session
+    // records the folder it leads to.
+    #[cfg(unix)]
+    let ext = {
+        std::os::unix::fs::symlink(drive.join("work"), home_at.join("ext")).expect("a link");
+        home_at.join("ext")
+    };
+    #[cfg(not(unix))]
+    let ext = drive.join("work");
+    let ran_in = drive.join("work").join("ledger").join("src").to_string_lossy().into_owned();
+    let line = json!({ "type": "user", "uuid": "u2", "parentUuid": null, "sessionId": "0190d3e0-0000-7000-8000-00000000eeee", "cwd": ran_in, "version": "2.0.1", "timestamp": xenonet_text::time::iso(now_ms() - 50e3), "message": { "role": "user", "content": "Close the month" } });
+    let at = home_at.join(".claude").join("projects").join("-ledger");
+    std::fs::create_dir_all(&at).expect("its folder");
+    std::fs::write(at.join("0190d3e0-0000-7000-8000-00000000eeee.jsonl"), xenonet_text::json::stringify(&line, 0) + "\n").expect("a transcript");
+
+    let store = crate::runtime::saved::in_memory();
+    store.set_roots(&[ext.to_string_lossy().into_owned()]).expect("named");
+    let on_drive = || -> Vec<Value> {
+        let all = store.kept_checkouts().expect("the checkouts");
+        all.into_iter().filter(|c| s_of(c, "path").is_some_and(|p| std::path::Path::new(p).starts_with(&ext) || std::path::Path::new(p).starts_with(&drive))).collect()
+    };
+    let source = |g: &Value| items(g.get("sources")).iter().find(|x| s_of(x, "name") == Some("projects")).cloned().expect("the source");
+    let watched = |s: &MapState, dir: &std::path::Path| lock(&s.repo_watches).contains_key(&path_key(&dir.to_string_lossy()).expect("a key"));
+    let first = real_state(cfg.clone(), store.clone());
+    first.refresh_map().await.expect("a map");
+    for c in on_drive().iter().filter(|c| c["confirmed"] == false) {
+        store.core().confirm_checkout(s_of(c, "id").expect("an id")).expect("confirmed");
+    }
+    let had = on_drive();
+    assert!(had.len() >= 2 && had.iter().all(|c| c["confirmed"] == true && s_of(c, "kind") == Some("repo")), "{had:?}");
+    assert!(watched(&first, &ext.join("ledger")));
+
+    std::fs::rename(&drive, &out).expect("out");
+    let second = real_state(cfg, store.clone());
+    for (s, clone) in [(&first, "one"), (&second, "two")] {
+        let dir = home_at.join("Projects").join(clone);
+        repo(dir.clone(), &format!("https://github.com/nova/{clone}.git"));
+        if clone == "one" {
+            s.refresh_map().await.expect("a map");
+        } else {
+            s.begin().await.expect("started");
+        }
+        let g = s.graph().expect("a map").expect("made");
+        let st = source(&g);
+        assert!(st["ok"] == false && s_of(&st, "error").is_some_and(|e| e.contains(&*ext.to_string_lossy())), "{st}");
+        assert_eq!(on_drive(), had, "as it was");
+        let node = items(g.get("nodes")).iter().find(|n| s_of(n, "name") == Some(clone)).cloned().expect("the new clone");
+        assert!(node["confirmed"] == true && node["projectId"].is_string(), "{node}");
+        assert!(watched(s, &dir) && !watched(s, &ext.join("ledger")), "what's there");
+    }
+    first.end();
+
+    // Back, on another branch: watched anew, and read once it is.
+    git(&out.join("work").join("ledger"), &["symbolic-ref", "HEAD", "refs/heads/april"]);
+    std::fs::rename(&out, &drive).expect("back");
+    let g = second.refresh_after().await.expect("a map");
+    assert_eq!(source(&g)["ok"], true);
+    assert_eq!(on_drive().len(), had.len());
+    assert!(on_drive().iter().zip(&had).all(|(is, was)| is["id"] == was["id"] && is["project"] == was["project"] && is["confirmed"] == true));
+    assert!(watched(&second, &ext.join("ledger")));
+    let key = path_key(&ext.join("ledger").to_string_lossy()).expect("a key");
+    let since = std::time::Instant::now();
+    while second.repos.status_of(&key).is_none_or(|v| v["branch"] != "april") {
+        assert!(since.elapsed() < Duration::from_secs(30), "{:?}", second.repo_status());
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    second.end();
+    std::fs::remove_dir_all(&home).expect("cleaned up");
 }

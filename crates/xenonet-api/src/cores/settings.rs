@@ -82,8 +82,10 @@ pub trait Store: Send + Sync {
     /// `folder` or `session`) diffed into the checkouts the store keeps:
     /// `{ checkouts: [checkout], fixes: [words] }`, every checkout of this
     /// machine's, gone ones too. A checkout is `{ id, project, path,
-    /// pathKey, kind, branch, parent, confirmed, gone }`.
-    fn reconcile_checkouts(&self, _found: &Value) -> R<Value> {
+    /// pathKey, kind, branch, parent, confirmed, gone }`. Nothing is known
+    /// now of the folders in `unread` (path keys of roots that couldn't be
+    /// read), so the checkouts there stay as they are, whatever was found.
+    fn reconcile_checkouts(&self, _found: &Value, _unread: &[String]) -> R<Value> {
         pending(STORE)
     }
     /// The agents of these sessions of this machine's (`<app>:<vendor

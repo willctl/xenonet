@@ -265,3 +265,15 @@ fn a_checkout_found_as_it_was_is_not_written_again() {
     assert_eq!((writes(&head), writes(&head)), (1, 0), "and back, once");
     assert_eq!(db.checkouts().unwrap()[0].branch.as_deref(), Some("next"));
 }
+
+#[test]
+fn a_checkout_in_a_folder_that_couldnt_be_read_is_not_gone() {
+    let db = db();
+    db.reconcile(&[repo("/w/a", "x/a"), repo("/ext/b", "x/b"), repo("/ext2/c", "x/c")], 1).unwrap();
+    let b = db.place("/ext/b").unwrap().expect("there").checkout;
+    let fixes = db.reconcile_but(&[repo("/w/d", "x/d")], &["/ext".into()], 2).unwrap();
+    let gone: Vec<&str> = fixes.iter().filter_map(|f| if let Fix::Gone { path, .. } = f { Some(path.as_str()) } else { None }).collect();
+    assert_eq!(gone, ["/ext2/c", "/w/a"]);
+    assert_eq!(db.place("/ext/b").unwrap().expect("there still").checkout, b);
+    assert!(db.place("/w/d").unwrap().is_some_and(|p| p.checkout.confirmed), "the rest goes on");
+}
