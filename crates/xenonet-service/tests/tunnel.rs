@@ -273,12 +273,12 @@ fn the_commands_and_words_xenonet_relies_on_are_the_vendors() {
 #[test]
 fn cloudflareds_own_output_is_read_as_it_means_it() {
     let read_all = |text: &str| text.lines().filter_map(|l| read("cloudflare-quick", l)).collect::<Vec<_>>();
-    let started = read_all(include_str!("fixtures/tunnel/cloudflared-quick.log"));
+    let started = read_all(include_str!("fixtures/tunnel/cloudflared-quick.txt"));
     let hosts: Vec<&str> = started.iter().filter_map(|l| l.host.as_deref()).collect();
     assert_eq!(hosts, vec!["brave-otter-sails.trycloudflare.com"], "the tunnel's address, once");
     assert!(started.iter().filter(|l| l.msg.contains(" WRN ")).all(|l| !l.error), "a warning's error= isn't what stopped it");
     assert!(started.iter().filter(|l| l.msg.contains(" ERR ")).all(|l| l.error));
-    let offline = read_all(include_str!("fixtures/tunnel/cloudflared-quick-offline.log"));
+    let offline = read_all(include_str!("fixtures/tunnel/cloudflared-quick-offline.txt"));
     assert!(offline.iter().all(|l| l.host.is_none()), "the service it asked isn't the tunnel's address");
     assert!(offline.last().unwrap().error && offline.last().unwrap().msg.starts_with("failed to request quick Tunnel"), "why it ended, which it writes bare");
 }
@@ -313,6 +313,11 @@ async fn cloudflared_never_runs_on_its_owners_rules() {
         t.stop();
     }
     std::fs::remove_dir_all(&dir).unwrap();
+    // With nowhere to write that file (the demo), it isn't started at all.
+    let fake = Fake::new(&[("/opt/homebrew/bin/cloudflared", "2026.12.2")], String::new(), "{}", None);
+    let t = tunnel(fake.clone(), TunnelHooks::default());
+    assert_eq!(t.up("cloudflare-quick", None, None, false).await.unwrap()["state"], json!("failed"));
+    assert!(fake.children.lock().unwrap().is_empty());
 }
 
 // `tailscale funnel` writes the link that allows Funnel, then waits for the
