@@ -4,7 +4,7 @@ import { eventStream, mapReader } from "../src/link-resync.js";
 
 // A stream over made-up EventSources: `made` has each, which the test opens,
 // fails or sends an event on, and `timers` what waits to run.
-function page() {
+function page(opts = {}) {
   const seen = [];
   const made = [];
   const timers = [];
@@ -14,7 +14,7 @@ function page() {
     made.push(s);
     return s;
   };
-  const stream = eventStream("/api/events", { state: (s) => seen.push(s), resync: () => seen.push("resync"), make, later: (fn, ms) => (timers.push({ fn, ms }), fn), cancel: (fn) => timers.splice(0, timers.length, ...timers.filter((t) => t.fn !== fn)) });
+  const stream = eventStream("/api/events", { state: (s) => seen.push(s), resync: () => seen.push("resync"), ...opts, make, later: (fn, ms) => (timers.push({ fn, ms }), fn), cancel: (fn) => timers.splice(0, timers.length, ...timers.filter((t) => t.fn !== fn)) });
   return { seen, made, timers, stream, next: () => timers.shift().fn() };
 }
 
@@ -28,6 +28,12 @@ test("the console reads everything again when the stream comes back, not on the 
   assert.deepEqual(p.seen, ["live", "down", "live", "resync"], "events missed while the service was away");
   p.made[1].fire("open");
   assert.equal(p.seen.filter((s) => s === "resync").length, 1, "once per outage");
+});
+
+test("a page that was loading as the service came back catches up on the first open", () => {
+  const p = page({ behind: true });
+  p.made[0].fire("open");
+  assert.deepEqual(p.seen, ["live", "resync"]);
 });
 
 test("a stream that fails is let go and made again, a moment later each time, with everything it was heard for", () => {
