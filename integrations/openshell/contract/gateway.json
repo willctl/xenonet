@@ -1,26 +1,4 @@
 {
   "createSeconds": 300,
-  "longestName": 19,
-  "page": [
-    "next_page_token"
-  ],
-  "phases": [
-    "Completed",
-    "Deleting",
-    "Error",
-    "Provisioning",
-    "Ready",
-    "Starting",
-    "Stopped",
-    "Stopping",
-    "Suspended",
-    "Suspending",
-    "Unknown",
-    "Unspecified"
-  ],
-  "sandboxFields": [
-    "name",
-    "phase",
-    "exit_code"
-  ]
+  "longestName": 19
 }

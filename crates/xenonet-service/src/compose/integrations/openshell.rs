@@ -468,6 +468,17 @@ pub async fn launch(host: &dyn ShellHost, s: &Shared, ticket: &Value) -> Result<
     }
 }
 
+/// What a command printed, or that it couldn't and why.
+fn said_by(r: Result<Value, CallErr>) -> Value {
+    match r {
+        Ok(out) => out.get("stdout").cloned().unwrap_or(Value::Null),
+        Err(e) => {
+            let why = e.stderr();
+            json!(if why.trim().is_empty() { "Unavailable.".to_string() } else { format!("Unavailable: {}", why.trim()) })
+        }
+    }
+}
+
 /// The gateway's phase for a sandbox, with how its main program exited once
 /// it has: a phase alone doesn't say whether a stopped one worked.
 fn phase_said(sandbox: &Value) -> String {
@@ -490,8 +501,10 @@ pub async fn inspect(host: &dyn ShellHost, s: &Shared, id: &Value) -> Result<Val
     let profile = &value["profile"];
     let got = call(host, s, profile, &shell::get(&name), Value::Null).await.map_err(CallErr::thrown)?;
     let sandbox = xenonet_text::json::parse(&display(&got["stdout"])).map_err(|e| Failure::with(e.message, Map::new()))?;
-    let policy = call(host, s, profile, &shell::policy_full(&name), Value::Null).await.map_err(CallErr::thrown)?;
-    let logs = call(host, s, profile, &shell::logs(&name, "10m"), Value::Null).await.map_err(CallErr::thrown)?;
+    // The sandbox itself answered, so one of these refusing (a sandbox with
+    // no policy yet, say) is shown in its place.
+    let policy = said_by(call(host, s, profile, &shell::policy_full(&name), Value::Null).await);
+    let logs = said_by(call(host, s, profile, &shell::logs(&name, "10m"), Value::Null).await);
     // A deletion still pending stays pending: seeing the sandbox doesn't undo the request.
     let status = if value.get("status").and_then(Value::as_str) == Some("deletion-requested") { value["status"].clone() } else { json!("observed") };
     let t = host.now().await;
@@ -499,7 +512,7 @@ pub async fn inspect(host: &dyn ShellHost, s: &Shared, id: &Value) -> Result<Val
     let phase = json!(phase_said(&sandbox));
     // Logs are shown on request and never copied to the record store.
     Ok(
-        json!({ "id": id, "sandbox": { "name": value["name"], "phase": clean(Some(&phase), 160) }, "policy": clean(policy.get("stdout"), 64000), "logs": clean(logs.get("stdout"), 64000), "audit": "A bounded snapshot of best-effort gateway logs; absence of an event does not establish that an operation was allowed." }),
+        json!({ "id": id, "sandbox": { "name": value["name"], "phase": clean(Some(&phase), 160) }, "policy": clean(Some(&policy), 64000), "logs": clean(Some(&logs), 64000), "audit": "A bounded snapshot of best-effort gateway logs; absence of an event does not establish that an operation was allowed." }),
     )
 }
 
@@ -705,20 +718,35 @@ mod tests {
     }
 
     #[test]
-    fn the_gateways_limits_and_listings_are_as_read() {
+    fn a_sandboxs_name_and_wait_are_within_the_gateways_limits() {
         let gateway: Value = serde_json::from_str(include_str!("../../../../../integrations/openshell/contract/gateway.json")).unwrap();
         let longest = gateway["longestName"].as_u64().unwrap() as usize;
         assert!(shell::SandboxName::for_create(&"x".repeat(longest)).is_ok() && shell::SandboxName::for_create(&"x".repeat(longest + 1)).is_err());
         assert!(sandbox_name().len() <= longest, "{}", sandbox_name());
         assert!(u64::from(CREATE_MS) > gateway["createSeconds"].as_u64().unwrap() * 1000, "XenoNet outwaits OpenShell");
-        assert_eq!((gateway["page"].clone(), gateway["sandboxFields"].clone()), (json!(["next_page_token"]), json!(["name", "phase", "exit_code"])));
-        // A page as the command prints it: the token is empty on the last one.
-        let page = |boxes: Value, token: &str| shell::parse_list(&json!({ "sandboxes": boxes, "next_page_token": token }).to_string()).unwrap();
-        assert!(page(json!([]), "").confirms_none() && !page(json!([]), "more").confirms_none());
-        let one = json!({ "name": "xeno-1", "phase": "Completed", "exit_code": 0 });
-        assert!(!page(json!([one]), "").confirms_none());
-        assert_eq!(phase_said(&one), "Completed, exit code 0");
-        assert_eq!(phase_said(&json!({ "name": "xeno-1", "phase": "Ready", "exit_code": null })), "Ready");
+    }
+
+    // What the real openshell printed of a made-up gateway's sandbox.
+    #[test]
+    fn reads_what_openshell_prints() {
+        let real: Value = serde_json::from_str(include_str!("../../../../../integrations/openshell/contract/sandbox.json")).unwrap();
+        let page = |k: &str| shell::parse_list(&real[k].to_string()).unwrap();
+        assert!(!page("list").confirms_none() && page("list of none").confirms_none());
+        assert_eq!((phase_said(&real["list"]["sandboxes"][0]), phase_said(&real["get"])), ("Ready".to_string(), "Completed, exit code 0".to_string()));
+        assert_eq!(phase_said(&json!({})), "unknown");
+        // The task went to the gateway as XenoNet writes it.
+        assert_eq!(real["created"]["command"], json!(agent_command("pi", &["--print".to_owned()], "- list; the files")));
+        assert_eq!(real["created"]["labels"][JOB_LABEL], real["created"]["name"]);
+        assert_eq!(real["created"]["waits"], json!(true), "create waits for the sandbox to be ready, --detach or not");
+    }
+
+    #[test]
+    fn a_policy_or_logs_that_cant_be_read_say_why() {
+        assert_eq!(said_by(Ok(json!({ "stdout": "version: 1\n" }))), json!("version: 1\n"));
+        let mut fields = Map::new();
+        fields.insert("stderr".into(), json!("no active policy configured for sandbox\n"));
+        assert_eq!(said_by(Err(CallErr::Thrown(Failure::with("Command failed", fields)))), json!("Unavailable: no active policy configured for sandbox"));
+        assert_eq!(said_by(Err(CallErr::Thrown(Failure::msg("Command failed")))), json!("Unavailable."));
     }
 
     #[test]
