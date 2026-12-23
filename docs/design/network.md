@@ -412,7 +412,9 @@ A mailbox is a member the chain's `mailboxes` op names (`mailbox.rs`).
   receiver takes only a version past the one it holds.
 - **Valid while connected.** A peer's presence holds while its connection
   is up (QUIC's keep-alives), and goes 30 s after the connection does,
-  unless it comes back. Presence is never stored and never relayed.
+  unless it comes back. What it sends when it's back later is taken at any
+  version, since the version hasn't moved if nothing changed there.
+  Presence is never stored and never relayed.
 - **What it carries:** each agent by its `agt_` id (an actor with its
   slug), app, title, state, what it says it's doing, its project
   (`projectKey`, a `prj_…`), branch, folder as `~`, when it was last

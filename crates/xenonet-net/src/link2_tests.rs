@@ -550,7 +550,7 @@ impl Machine for Party {
                     // of it.
                     let counter = body["counter"].as_u64().unwrap_or(0);
                     let host = self.member_by_peer(&env.network, peer).map(|m| m.id).unwrap_or_default();
-                    self.presence.locked().theirs.took(peer, &host, &env.network, counter);
+                    self.presence.locked().theirs.took(peer, &host, &env.network);
                     let mut seen = self.seen.locked();
                     let (had, own) = seen.entry(peer).or_default();
                     if counter > *had {

@@ -921,7 +921,10 @@ fn machine_of(w: &Runtime, host: &str) -> Option<String> {
 fn presence_in(w: &Runtime, from: &str, body: &Value) -> Result<()> {
     let counter = n(body, "counter").ok_or_else(|| fail("a presence without a counter"))?;
     let had = store(w, |s| s.net_presence(from))?;
-    if let Some(h) = &had {
+    // One the network ended itself, its machine gone 30 s, says so at
+    // version 0: what the machine sends when it's back is taken at any.
+    let ended = body.get("gone").and_then(Value::as_bool) == Some(true);
+    if let Some(h) = had.as_ref().filter(|_| !ended) {
         if counter <= h.num("counter").unwrap_or(f64::NEG_INFINITY) {
             return Ok(());
         }

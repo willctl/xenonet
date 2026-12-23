@@ -398,6 +398,7 @@ impl Shared {
         let Some(net) = self.network() else { return };
         if let Some(p) = self.peers.locked().get_mut(&e.host) {
             p.online = false;
+            p.counter = 0;
         }
         self.log("net.link2", &format!("{}'s presence ended: its link/2 connection has been gone 30 s", e.host));
         let window = self.roster().view_ref().is_some_and(|v| v.is_window(&e.host));
@@ -773,9 +774,8 @@ impl Machine for NodeMachine {
                     }
                 }
                 Ok(body) => {
-                    let counter = body.get("counter").and_then(Value::as_f64).map_or(0, |c| c.max(0.0) as u64);
                     if let Some(t) = n.link2() {
-                        t.presence.locked().theirs.took(peer, &m.id, &net.id, counter);
+                        t.presence.locked().theirs.took(peer, &m.id, &net.id);
                     }
                     n.presence_in(&net, &m.id, body, window);
                 }

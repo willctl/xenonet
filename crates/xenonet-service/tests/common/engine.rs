@@ -6,6 +6,7 @@
 use async_trait::async_trait;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use xenonet_api::cores::NetLink;
@@ -129,7 +130,7 @@ impl State for Map {
         if !self.accounts.answers {
             return cores::pending("the map");
         }
-        if self.accounts.unreadable.load(std::sync::atomic::Ordering::SeqCst) {
+        if self.accounts.unreadable.load(Ordering::SeqCst) {
             return Err(cores::CoreError::new("the store is unreadable"));
         }
         let rules = self.accounts.rules.lock().unwrap();
@@ -293,7 +294,7 @@ pub fn clone(dir: &Path, remote: &str, branch: &str) -> String {
 /// machine of each kind side by side. Every other machine is a test run's.
 pub static REAL: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
-pub fn options(dir: &Path, who: &str, kept: Arc<dyn xenonet_net::persist::Persist>) -> Options {
+pub fn options(dir: &Path, who: &str, kept: Arc<dyn xenonet_net::persist::Persist>, ahead: &Arc<AtomicU64>) -> Options {
     let who = who.to_string();
     let real = REAL.lock().unwrap().contains(&who);
     let mut o = Options::new(
@@ -307,6 +308,8 @@ pub fn options(dir: &Path, who: &str, kept: Arc<dyn xenonet_net::persist::Persis
             }
         }),
     );
+    let ahead = ahead.clone();
+    o.clock = Arc::new(move || now_ms() + ahead.load(Ordering::SeqCst) as f64);
     // Fake keys: a test never touches the machine's own, or prompts.
     o.vault = if real { Some(Arc::new(xenonet_keys::FakeUnmarked { allow: true })) } else { Some(Arc::new(xenonet_keys::Fake { allow: true })) };
     // link/2's and join/2's endpoints on loopback alone.
@@ -325,6 +328,8 @@ pub struct Host {
     pub dir: PathBuf,
     pub sessions: Vec<Sess>,
     pub door: Option<(ActorGateway, Arc<A2a>, u16)>,
+    /// How far ahead the clock its network reads is, in ms.
+    pub ahead: Arc<AtomicU64>,
 }
 
 impl Host {
@@ -396,7 +401,8 @@ impl Host {
         env.emitter.bind(&ctx);
         // The network kept in the engine's store, as `xenonet serve` keeps it.
         let kept = xenonet_service::serve::kept_network(&ctx.cores).expect("the engine's store");
-        let svc = NetService::open(options(&dir, name, kept)).unwrap();
+        let ahead = Arc::new(AtomicU64::new(0));
+        let svc = NetService::open(options(&dir, name, kept, &ahead)).unwrap();
         if let Some(plug) = &ctx.cores.on_net {
             plug(&*svc);
         }
@@ -436,7 +442,7 @@ impl Host {
             None => None,
         };
         svc.start().await.unwrap();
-        Host { name, ctx, svc, world, dir, sessions, door }
+        Host { name, ctx, svc, world, dir, sessions, door, ahead }
     }
 
     /// The same machine started again: its files as they were.
