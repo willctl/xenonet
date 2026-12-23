@@ -1,0 +1,100 @@
+{
+  "schema": "integration/v1",
+  "id": "copilot-cli",
+  "name": "GitHub Copilot CLI",
+  "kind": "harness",
+  "owner": [
+    "adapters/copilot"
+  ],
+  "upstream": [
+    {
+      "name": "@github/copilot",
+      "registry": "npm",
+      "channel": "latest",
+      "verified": "1.0.129",
+      "checked": "2026-12-23"
+    }
+  ],
+  "surfaces": [
+    {
+      "name": "session log",
+      "how": "live",
+      "used": [
+        "adapters/copilot/src/reader.rs"
+      ],
+      "snapshot": "contract/edited/events.jsonl",
+      "source": "$COPILOT_HOME/session-state/<id>/events.jsonl, written by the CLI with a made-up model",
+      "verified": "1.0.129"
+    },
+    {
+      "name": "session log put aside as it grows",
+      "how": "live",
+      "used": [
+        "adapters/copilot/src/reader.rs"
+      ],
+      "snapshot": "contract/rotated/events.jsonl",
+      "source": "the same, with COPILOT_SESSION_EVENT_LOG_ROTATION_BYTES set low",
+      "verified": "1.0.129"
+    },
+    {
+      "name": "session name",
+      "how": "live",
+      "used": [
+        "adapters/copilot/src/reader.rs"
+      ],
+      "snapshot": "contract/edited/workspace.yaml",
+      "source": "$COPILOT_HOME/session-state/<id>/workspace.yaml",
+      "verified": "1.0.129"
+    },
+    {
+      "name": "session name the person gave, quoted",
+      "how": "live",
+      "used": [
+        "adapters/copilot/src/reader.rs"
+      ],
+      "snapshot": "contract/rotated/workspace.yaml",
+      "source": "the same, of a session started with --name",
+      "verified": "1.0.129"
+    },
+    {
+      "name": "session folder",
+      "how": "live",
+      "used": [
+        "adapters/copilot/src/lib.rs",
+        "adapters/copilot/src/reader.rs"
+      ],
+      "snapshot": "contract/files.json",
+      "source": "the names of the files read in a session's folder",
+      "verified": "1.0.129"
+    },
+    {
+      "name": "session event fields",
+      "how": "package",
+      "used": [
+        "adapters/copilot/src/reader.rs",
+        "schemas/vendor/github/copilot-cli/session-event/v1.json"
+      ],
+      "snapshot": "contract/session-events.json",
+      "source": "schemas/session-events.schema.json in the package",
+      "verified": "1.0.129"
+    },
+    {
+      "name": "edit tools",
+      "how": "live",
+      "used": [
+        "src/shared/apps.js"
+      ],
+      "snapshot": "contract/tools.json",
+      "source": "the tools the CLI offers its model, for a model that edits and one that patches",
+      "verified": "1.0.129"
+    }
+  ],
+  "minimum": null,
+  "unverified": [
+    "A session with GitHub's own models: these ran with a made-up model on 127.0.0.1 (COPILOT_PROVIDER_BASE_URL, COPILOT_OFFLINE). Sign in on a test machine, make an edit, and hold the log against contract/edited.",
+    "The log's file size at which it is put aside by default. The CLI reads COPILOT_SESSION_EVENT_LOG_ROTATION_BYTES; its default wasn't found.",
+    "macOS and Windows: the package's help says the folder is ~/.copilot there too, and only Linux was run.",
+    "The <id>.jsonl layout from before 1.0.11, kept from an older reading of the package."
+  ],
+  "notes": "Copilot CLI takes hooks (~/.copilot/hooks/*.json, .github/hooks/*.json, the hooks key of its settings) and speaks ACP (copilot --acp); XenoNet uses neither yet. In a folder the person trusts it also runs the hooks of a project's .claude/settings.json, with Claude Code's field names, but not those of ~/.claude/settings.json. Its shell commands carry COPILOT_AGENT_SESSION_ID."
+}

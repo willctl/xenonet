@@ -1,0 +1,50 @@
+{
+  "schema": "integration/v1",
+  "id": "gh",
+  "name": "GitHub CLI",
+  "kind": "tool",
+  "owner": [
+    "schemas/vendor/github/gh",
+    "scripts/release-draft.mjs"
+  ],
+  "upstream": [
+    {
+      "name": "cli/cli",
+      "registry": "github",
+      "channel": "latest",
+      "verified": "2.108.0",
+      "checked": "2026-12-23"
+    }
+  ],
+  "surfaces": [
+    {
+      "name": "hosts.yml",
+      "how": "live",
+      "used": [
+        "crates/xenonet-state/src/identities.rs",
+        "schemas/vendor/github/gh/hosts/v1.json"
+      ],
+      "snapshot": "contract/hosts.yml",
+      "source": "gh auth login, twice, with made-up accounts against a stand-in for GitHub",
+      "verified": "2.108.0"
+    },
+    {
+      "name": "config folder and release flags",
+      "how": "live",
+      "used": [
+        "crates/xenonet-components/src/config.rs",
+        "scripts/release-draft.mjs",
+        ".github/workflows/ci.yml"
+      ],
+      "snapshot": "contract/cli.json",
+      "source": "gh auth login with each variable set, and gh release --help",
+      "verified": "2.108.0"
+    }
+  ],
+  "minimum": null,
+  "unverified": [
+    "Windows' folder, %AppData%\\GitHub CLI: from gh's documentation, not run here.",
+    "Accounts kept in the system keyring (gh's default): hosts.yml then has the same keys without oauth_token, as gh documents; only --insecure-storage was run, since there's no keyring here."
+  ],
+  "notes": "XenoNet reads the hosts and logins in hosts.yml and never a token. It doesn't run gh: only the release script and CI do."
+}

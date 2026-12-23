@@ -3,7 +3,7 @@
   "$id": "https://xenonet.dev/schemas/vendor/github/copilot-cli/session-event/v1.json",
   "$comment": "Kept by hand: this file is the definition. docs/design/schemas.md says how vendor schemas change.",
   "title": "Copilot CLI's session events",
-  "description": "The lines of Copilot CLI's session event logs (~/.copilot/session-state/<id>/events.jsonl, or <id>.jsonl before 1.0.11): session.start (id, version, start, working folder and branch), resume and context changes, title changes, shutdown (the files it changed), and tool.execution_start for the file an edit tool names. Other kinds of event are passed over. The version is session.start's own (version).",
+  "description": "The lines of Copilot CLI's session event logs ($COPILOT_HOME/session-state/<id>/events.jsonl, ~/.copilot by default, or <id>.jsonl before 1.0.11): session.start (id, version, start, model, working folder and branch), resume, context and model changes, shutdown (the files it changed), tool.execution_start for the file an edit tool names and tool.execution_complete for whether the edit was made, or what part of it. Other kinds of event are passed over. The version is session.start's own (version).",
   "type": "object",
   "properties": {
     "id": {
@@ -20,7 +20,19 @@
     },
     "type": {
       "type": "string",
-      "description": "session.start, session.context_changed, session.title_changed, session.shutdown and tool.execution_start are read; the rest (over a hundred kinds) are passed over"
+      "description": "session.start, session.resume, session.context_changed, session.model_change, session.shutdown, tool.execution_start and tool.execution_complete are read; the rest (over a hundred kinds) are passed over"
+    },
+    "agentId": {
+      "description": "The subagent the event is of. None for the session's own",
+      "type": "string"
+    },
+    "occurredAt": {
+      "description": "When a subagent's event happened; its timestamp is when it was copied into the log",
+      "type": "string"
+    },
+    "checkpoint": {
+      "description": "A copy at the head of a log that goes on from one put aside",
+      "type": "boolean"
     },
     "data": {
       "type": "object",
@@ -34,6 +46,10 @@
           "type": "number"
         },
         "startTime": {
+          "type": "string"
+        },
+        "selectedModel": {
+          "description": "session.start and session.resume",
           "type": "string"
         },
         "context": {
@@ -56,8 +72,16 @@
           "description": "session.context_changed",
           "type": "string"
         },
-        "title": {
-          "description": "session.title_changed",
+        "branch": {
+          "description": "session.context_changed: none when the folder isn't in a repository",
+          "type": "string"
+        },
+        "pendingGitContext": {
+          "description": "session.context_changed: the branch is yet to come",
+          "type": "boolean"
+        },
+        "newModel": {
+          "description": "session.model_change",
           "type": "string"
         },
         "codeChanges": {
@@ -76,12 +100,36 @@
           ],
           "additionalProperties": {}
         },
+        "toolCallId": {
+          "description": "tool.execution_start and tool.execution_complete",
+          "type": "string"
+        },
         "toolName": {
           "description": "tool.execution_start",
           "type": "string"
         },
         "arguments": {
           "description": "tool.execution_start: only an edit tool's path is read"
+        },
+        "success": {
+          "description": "tool.execution_complete",
+          "type": "boolean"
+        },
+        "fileEdits": {
+          "description": "tool.execution_complete: the files that were changed, also by a patch that failed partway",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "path"
+            ],
+            "additionalProperties": {}
+          }
         }
       },
       "additionalProperties": {}
