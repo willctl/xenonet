@@ -38,7 +38,7 @@ function makeEnv(curator = {}, extra = {}) {
     path.join(home, 'config.json'),
     JSON.stringify({
       writeMode: 'curated',
-      curator: { codexPath: fakeCodex, lint: 'off', debounceSeconds: 0.2, maxWaitSeconds: 1, pollSeconds: 1, maxAttempts: 2, timeoutSeconds: 30, ...curator },
+      curator: { claudePath: 'off', codexPath: fakeCodex, lint: 'off', debounceSeconds: 0.2, maxWaitSeconds: 1, pollSeconds: 1, maxAttempts: 2, timeoutSeconds: 30, ...curator },
     }),
   );
   const env = { ...process.env, XENOLITH_DIR: wikiDir, XENOLITH_HOME: home, FAKE_CODEX_LOG: path.join(dir, 'fake-codex.jsonl'), ...extra };
@@ -815,7 +815,7 @@ describe('the trust gate (M2)', () => {
     const E = makeEnv({ lint: 'on' });
     const server = await startHttp(E.env);
     const c = await connect('http', E.env, 'claude-code', server.url);
-    const modelCalls = () => (fs.existsSync(E.env.FAKE_CODEX_LOG) ? fs.readFileSync(E.env.FAKE_CODEX_LOG, 'utf8').trim().split('\n').length : 0);
+    const modelCalls = () => (fs.existsSync(E.env.FAKE_CODEX_LOG) ? fs.readFileSync(E.env.FAKE_CODEX_LOG, 'utf8').split('\n').filter((l) => l.includes('"exec"')).length : 0);
     try {
       await ok(c, 'context_log', { app: 'claude-code', source: 'user', title: 'Shed roof', body: 'The roof is LINTME and fine.', pages: ['shed'] });
       assert.equal((await runCurator(E.env).done).code, 0);
@@ -847,7 +847,7 @@ describe('the trust gate (M2)', () => {
     const server = await startHttp(E.env);
     const c = await connect('http', E.env, 'claude-code', server.url);
     const UI = { 'X-Xenolith': 'ui' };
-    const modelCalls = () => (fs.existsSync(E.env.FAKE_CODEX_LOG) ? fs.readFileSync(E.env.FAKE_CODEX_LOG, 'utf8').trim().split('\n').length : 0);
+    const modelCalls = () => (fs.existsSync(E.env.FAKE_CODEX_LOG) ? fs.readFileSync(E.env.FAKE_CODEX_LOG, 'utf8').split('\n').filter((l) => l.includes('"exec"')).length : 0);
     const preview = (s) => getJson(server.port, `/api/cleanup-preview?schedule=${encodeURIComponent(s)}`);
     try {
       const first = (await getJson(server.port, '/api/settings')).json.cleanup;

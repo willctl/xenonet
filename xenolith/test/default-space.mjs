@@ -39,7 +39,7 @@ async function machine(name) {
   fs.mkdirSync(home, { recursive: true });
   const port = await freePort();
   // The studio's curator waits a minute before it files, so its inbox still holds what arrived.
-  const curator = { codexPath: fakeCodex, lint: 'off', debounceSeconds: 60, maxWaitSeconds: 120, maxAttempts: 2, timeoutSeconds: 30 };
+  const curator = { claudePath: 'off', codexPath: fakeCodex, lint: 'off', debounceSeconds: 60, maxWaitSeconds: 120, maxAttempts: 2, timeoutSeconds: 30 };
   fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ writeMode: 'curated', curator, sync: { bind: `127.0.0.1:${port}` } }));
   const env = { ...process.env, XENOLITH_DIR: path.join(dir, 'wiki'), XENOLITH_HOME: home, FAKE_CODEX_LOG: path.join(dir, 'fake-codex.jsonl') };
   delete env.XENOLITH_TOKEN;

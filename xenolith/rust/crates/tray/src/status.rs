@@ -117,6 +117,25 @@ impl Status {
         self.get(&["reasons"]).and_then(Value::as_array).map(|a| a.iter().map(|r| r.as_str().map(String::from).unwrap_or_else(|| r.to_string())).collect()).unwrap_or_default()
     }
 
+    /// What needs attention: the problem, and its first way out when a menu item can do it (label,
+    /// action). The window has them all.
+    pub fn attention(&self) -> Vec<(String, Option<(String, String)>)> {
+        let Some(items) = self.get(&["attention"]).and_then(Value::as_array) else {
+            return self.reasons().into_iter().map(|r| (r, None)).collect();
+        };
+        let fix = |f: &Value| {
+            let s = |k: &str| f[k].as_str().unwrap_or_default();
+            let action = match s("do") {
+                "model" => format!("use:{}:{}", s("role"), s("model")),
+                "retry" => "retry-dead".into(),
+                "resume" => "resume".into(),
+                _ => return None,
+            };
+            Some((s("label").to_string(), action))
+        };
+        items.iter().map(|i| (i["text"].as_str().unwrap_or_default().to_string(), i["fixes"].get(0).and_then(fix))).collect()
+    }
+
     pub fn recent(&self) -> Vec<Value> {
         self.get(&["recent"]).and_then(Value::as_array).map(|a| a.iter().filter(|x| x.is_object()).cloned().collect()).unwrap_or_default()
     }
