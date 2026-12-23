@@ -156,7 +156,7 @@ impl Check for Hooks {
         if c.read_text(&in_grok(f, &["disabled-hooks"])).await.to_ascii_lowercase().contains("xenonet") {
             return Ok(Verdict::warn("XenoNet's hooks are turned off in Grok Build", Some("Run /hooks in Grok Build, select XenoNet's hooks and press Space to turn them on.")));
         }
-        Ok(Verdict::ok(format!("in {}, which Grok Build runs without asking", c.tilde(&in_grok(f, &["hooks"])))))
+        Ok(Verdict::ok(format!("in {}, which Grok Build runs in the folders you trust (/hooks-trust)", c.tilde(&in_grok(f, &["hooks"])))))
     }
 }
 
@@ -245,7 +245,7 @@ mod tests {
     fn the_hooks_run_unless_managed_or_turned_off() {
         assert_eq!(verdict(&Hooks, &FakeCtx::new(facts())).detail, "needs XenoNet running");
         assert_eq!(verdict(&Hooks, &FakeCtx::new(with_hooks("missing"))).detail, "XenoNet's hooks aren't in Grok Build's settings");
-        assert_eq!(verdict(&Hooks, &FakeCtx::new(with_hooks("present"))).detail, "in ~/.grok/hooks, which Grok Build runs without asking");
+        assert_eq!(verdict(&Hooks, &FakeCtx::new(with_hooks("present"))).detail, "in ~/.grok/hooks, which Grok Build runs in the folders you trust (/hooks-trust)");
         let managed = FakeCtx::new(with_hooks("present")).file("/Users/ada/.grok/managed_config.toml", "allow_managed_hooks_only = true\n");
         let v = verdict(&Hooks, &managed);
         assert_eq!((v.status, v.detail.as_str()), (Status::Warn, "Grok Build runs only the hooks your organization sets (~/.grok/managed_config.toml), so XenoNet's don't run"));
