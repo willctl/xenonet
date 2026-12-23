@@ -247,7 +247,8 @@ fn adytum_rev() -> &'static str {
 /// A program's first line, or empty when it can't be asked. `limactl` is
 /// looked for on this process's PATH, as Adytum itself does.
 fn asked(program: &str, arg: &str) -> String {
-    let out = std::process::Command::new(program).arg(arg).stdin(std::process::Stdio::null()).output();
+    use xenonet_os::process::Background as _;
+    let out = std::process::Command::new(program).no_window().arg(arg).stdin(std::process::Stdio::null()).output();
     out.ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).lines().next().unwrap_or_default().trim().chars().take(120).collect()).unwrap_or_default()
 }
 
