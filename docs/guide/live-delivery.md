@@ -189,9 +189,10 @@ start and wake sessions](network.md#who-may-start-and-wake-sessions)),
 that's anyone the setting lets in, so keep a token only on a machine whose
 settings you'd trust with it.
 
-A run whose output says Claude Code isn't signed in ends saying so, and
-Needs you shows "Claude Code on tower needs a sign-in for XenoNet's
-runs", with what to run there.
+When Claude Code itself says it isn't signed in, its run ends saying so,
+and Needs you shows "Claude Code on tower needs a sign-in for XenoNet's
+runs", with what to run there. The same words in a file the session reads,
+or in its own, don't count.
 
 ### OpenCode
 
