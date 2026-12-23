@@ -14,6 +14,7 @@ pub mod blocks;
 pub mod cell_runs;
 pub mod config;
 pub mod demo;
+pub mod evidence;
 pub mod gatherer;
 pub mod git;
 pub mod identities;

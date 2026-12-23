@@ -90,6 +90,17 @@ XenoNet also runs it with `--ignore-user-config` and `--ignore-rules`, so your `
 
 See [Starting sessions](network.md#starting-sessions) and [Delegating work to another machine](delegation.md).
 
+### What it reached for
+
+XenoNet reads the output of a run in a sandbox or a cell for calls that reach past its walls: a file that holds sign-ins, a cloud metadata address, a container engine, the model's API by hand, a way around the proxy, the app's own settings, a write outside the folder. If there are any, the run's node shows them under "Worth a look", and so do:
+
+```sh
+xenonet runs signs    # runs in an app's sandbox
+xenonet cells runs    # runs in a cell
+```
+
+Each line says what was seen, how often, and how many of those calls failed or were refused. There can be a good reason for any of them. A run with none is not proven harmless, since a command can hide what it does. The commands also say if a run's kept output was changed after XenoNet wrote it. [Confinement](../design/confinement.md#what-a-run-leaves-behind) has the list and its limits.
+
 ## In a cell
 
 `--confine cell` runs Claude Code once in a sealed VM behind your wall, with Claude Code's own sandbox inside it, and brings back what it changed for you to look at. Nothing reaches your folder.

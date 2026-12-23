@@ -77,7 +77,7 @@ pub fn check_for(wall: &str) -> Result<check::Record, String> {
 }
 
 /// Where the project copy goes in the cell: a folder the copy lands in.
-const GUEST_IN: &str = "/tmp/xn-in";
+pub(crate) const GUEST_IN: &str = "/tmp/xn-in";
 
 /// A run with no deadline of its own ends after this long.
 pub(crate) const DEFAULT_DEADLINE: Duration = Duration::from_mins(30);

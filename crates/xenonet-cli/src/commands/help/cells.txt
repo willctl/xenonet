@@ -20,7 +20,8 @@ with Claude Code and what its sandbox needs installed, and with no sign-in.
                            when there is none or something has changed since.
                            It exits with 0 only when every point was tried
                            and held
-  xenonet cells runs       the runs kept, each one a Claude Code run in a cell
+  xenonet cells runs       the runs kept, each one a Claude Code run in a cell,
+                           with what it reached for past its walls, if anything
   xenonet cells diff <run>   what a run changed, and the digest of that
                            listing
   xenonet cells apply <run> --seen <digest>

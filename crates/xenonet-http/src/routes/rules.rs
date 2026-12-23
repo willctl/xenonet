@@ -310,6 +310,7 @@ pub const RULES: &[Rule] = &[
     r("DELETE", "/api/runs/limits", YOU, Nothing),
     r("POST",   "/api/runs/stop", YOU, Nothing),
     r("GET",    "/api/cells", YOU, Nothing),
+    r("GET",    "/api/runs/evidence", YOU, Nothing),
     r("GET",    "/api/cells/runs", YOU, Nothing),
     r("GET",    "/api/cells/runs/*/diff", YOU, Nothing),
     r("POST",   "/api/cells/runs/*/apply", YOU, Nothing),
@@ -821,7 +822,13 @@ mod tests {
         assert_eq!(rule("POST", "/api/actors/you/message").unwrap().who, &[Window]);
         assert_eq!(rule("GET", "/api/actors/wren").unwrap().act, Read(Map));
         assert_eq!(rule("GET", "/api/cells").unwrap().who, &[You], "the person's wall is the person's to read, and not from under an agent");
-        for (m, p) in [("GET", "/api/cells/runs"), ("GET", "/api/cells/runs/cell_x/diff"), ("POST", "/api/cells/runs/cell_x/apply"), ("POST", "/api/cells/runs/cell_x/discard")] {
+        for (m, p) in [
+            ("GET", "/api/runs/evidence"),
+            ("GET", "/api/cells/runs"),
+            ("GET", "/api/cells/runs/cell_x/diff"),
+            ("POST", "/api/cells/runs/cell_x/apply"),
+            ("POST", "/api/cells/runs/cell_x/discard"),
+        ] {
             assert_eq!(rule(m, p).unwrap().who, &[You], "{m} {p}: what a cell brought back is the person's to look at and take in, never an agent's");
         }
         // A sign-in, for either app (Codex's is the same route, with app=codex), is the person's own and never an agent's.

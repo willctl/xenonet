@@ -6,4 +6,5 @@ pub mod demo;
 pub mod detect;
 pub mod query;
 pub mod runtime;
+pub mod signs;
 pub mod store;

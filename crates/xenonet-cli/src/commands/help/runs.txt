@@ -51,6 +51,13 @@ Code, give XenoNet a long-lived token.
                           or a delegation's (none until you set some, e.g.
                           xenonet runs domains set github.com '*.npmjs.org').
                           A run you start yourself names any
+  xenonet runs signs      what the runs in an app's sandbox reached for: a
+                          sign-in, a cloud metadata address, a container
+                          engine, the model's API by hand, a way around the
+                          proxy, their own settings, a write outside their
+                          folder. It says what their calls show, not that it
+                          was an attack, and whether a run's kept output was
+                          changed since
 
   claude setup-token
   xenonet runs sign-in

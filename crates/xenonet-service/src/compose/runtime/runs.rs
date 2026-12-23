@@ -11,6 +11,7 @@
 //! record says what ended it, and its session is kept as ended for good.
 
 use crate::compose::runtime::platform;
+use crate::evidence::{Watch, Witness};
 use adytum::exec::{Command, Spawned};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -96,6 +97,8 @@ struct Log {
     /// Past the limit: the newest lines, not written yet, and their size.
     tail: VecDeque<Vec<u8>>,
     held: usize,
+    /// For a confined run: what is noted of all it prints (evidence.rs).
+    witness: Option<Witness>,
 }
 
 /// What a log says where it leaves lines out: an event of XenoNet's own, so
@@ -103,15 +106,18 @@ struct Log {
 const LEFT_OUT: &[u8] = b"{\"type\":\"xenonet\",\"note\":\"XenoNet keeps the first 1 MB of a run's output, and the end of each turn past it\"}\n";
 
 impl Log {
-    fn open(path: &Path, app: &str) -> Option<Log> {
+    fn open(path: &Path, app: &str, witness: Option<Witness>) -> Option<Log> {
         std::fs::create_dir_all(path.parent()?).ok()?;
         let file = private(std::fs::OpenOptions::new().create(true).append(true)).open(path).ok()?;
-        Some(Log { file, app: app.to_string(), written: 0, full: false, tail: VecDeque::new(), held: 0 })
+        Some(Log { file, app: app.to_string(), written: 0, full: false, tail: VecDeque::new(), held: 0, witness })
     }
 
     fn put(&mut self, bytes: &[u8]) {
         self.written += bytes.len();
         let _ = self.file.write_all(bytes);
+        if let Some(w) = &mut self.witness {
+            w.logged(bytes);
+        }
     }
 
     /// The limit is reached: said once, and lines are held from then on.
@@ -124,6 +130,9 @@ impl Log {
 
     /// One whole line, its line break included.
     fn line(&mut self, line: Vec<u8>) {
+        if let Some(w) = &mut self.witness {
+            w.line(&line);
+        }
         if !self.full && self.written + line.len() <= runs::LOG_MAX {
             return self.put(&line);
         }
@@ -215,10 +224,19 @@ fn drain(mut from: impl Read + Send + 'static, log: Option<Arc<Mutex<Log>>>, ste
                     long = line.len() > runs::LOG_MAX;
                     if long {
                         steps.unread();
+                        let let_go = std::mem::take(&mut line);
                         if let Some(log) = &log {
-                            log.locked().fill();
+                            let mut log = log.locked();
+                            log.fill();
+                            if let Some(w) = &mut log.witness {
+                                w.part(&let_go);
+                                w.unread();
+                            }
                         }
-                        line = Vec::new();
+                    }
+                } else if let Some(log) = &log {
+                    if let Some(w) = &mut log.locked().witness {
+                        w.part(part);
                     }
                 }
                 if part.ends_with(b"\n") && !std::mem::take(&mut long) {
@@ -278,6 +296,8 @@ pub struct Turn<'a> {
     pub temp: Option<crate::compose::runtime::sandbox::OwnTemp>,
     /// What it is held to (`starts::run_turn` reads the person's).
     pub limits: Limits,
+    /// For a confined run: what it is watched for as it prints.
+    pub watch: Option<Watch>,
 }
 
 /// The descriptor number a run reads its sign-in from.
@@ -723,7 +743,7 @@ impl Runner {
 
     /// One turn of `program`, once `admit` let it start.
     fn start(self: &Arc<Self>, t: Turn<'_>, program: &str) -> Result<u32, String> {
-        let Turn { key, app, args, cwd, env, text, sign_in, temp, limits } = t;
+        let Turn { key, app, args, cwd, env, text, sign_in, temp, limits, watch } = t;
         let how = runs::launch(program, args, cfg!(windows))?;
         let id = xenonet_engine::network::new_id("run").map_err(|t| t.message)?;
         let logs = self.dir.as_ref().map(|d| d.join("runs"));
@@ -731,7 +751,7 @@ impl Runner {
             Self::sweep(l);
         }
         let log_path = logs.as_ref().map(|l| l.join(format!("{id}.log")));
-        let log = log_path.as_ref().and_then(|p| Log::open(p, app)).map(|l| Arc::new(Mutex::new(l)));
+        let log = log_path.as_ref().and_then(|p| Log::open(p, app, watch.map(|w| Witness::new(&w, &id, key, app)))).map(|l| Arc::new(Mutex::new(l)));
         let at = now_ms();
         let started = std::time::Instant::now();
         // Its own group, so stopping the turn stops what it started.
@@ -822,7 +842,11 @@ impl Runner {
             // for.
             let _ = read.recv_timeout(Duration::from_secs(2));
             if let Some(log) = log {
-                log.locked().flush();
+                let mut log = log.locked();
+                log.flush();
+                if let Some(w) = &mut log.witness {
+                    w.ended();
+                }
             }
             // The app ended its own turn at the limit it was given, which it
             // calls a failure: its words alone, in an answer, are not that.
@@ -862,7 +886,7 @@ mod tests {
         let db = Arc::new(Db::memory().unwrap());
         let r = Runner::new(Some(dir.clone()), Some(db.clone()));
         let env = [("PATH".to_string(), "/usr/bin:/bin".to_string()), ("GO".to_string(), go.to_string_lossy().into_owned())];
-        let turn = |key| Turn { key, app: "claude", args: &[], cwd: &cwd, env: &env, text: "hello\n".into(), sign_in: None, temp: None, limits: Limits::default() };
+        let turn = |key| Turn { key, app: "claude", args: &[], cwd: &cwd, env: &env, text: "hello\n".into(), sign_in: None, temp: None, limits: Limits::default(), watch: None };
         // Admitted is counted at once: a second message to the session, or
         // a fifth run, can't start one beside it before it has started.
         r.admit("claude:a").unwrap();
@@ -913,7 +937,7 @@ mod tests {
         // Codex says its last words in one event and that the turn is over
         // in the next: both are there as soon as the turn is, and the run
         // may go on for as long as it likes.
-        let mut log = Log::open(&dir.join("codex.log"), "codex").unwrap();
+        let mut log = Log::open(&dir.join("codex.log"), "codex", None).unwrap();
         log.line(b"{\"type\":\"thread.started\"}\n".to_vec());
         more(&mut log);
         assert!(read("codex.log").len() <= runs::LOG_MAX + LEFT_OUT.len(), "nothing past the limit yet");
@@ -937,7 +961,7 @@ mod tests {
 
         // Turn after turn can't fill the disk: past `ENDS_MAX` more, only the
         // last is written, when the run ends.
-        let mut log = Log::open(&dir.join("turns.log"), "claude").unwrap();
+        let mut log = Log::open(&dir.join("turns.log"), "claude", None).unwrap();
         for n in 0..9000 {
             log.line(format!("{{\"type\":\"result\",\"result\":\"turn {n} {}\"}}\n", "x".repeat(1000)).into_bytes());
         }
@@ -953,7 +977,7 @@ mod tests {
         xenonet_platforms::install();
         let dir = std::env::temp_dir().join(format!("xenonet-runner-long-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let log = Arc::new(Mutex::new(Log::open(&dir.join("a.log"), "claude").unwrap()));
+        let log = Arc::new(Mutex::new(Log::open(&dir.join("a.log"), "claude", None).unwrap()));
         let mut out = b"{\"type\":\"system\"}\n".to_vec();
         out.extend(std::iter::repeat_n(b'x', 3 * runs::LOG_MAX));
         out.extend_from_slice(b"\n{\"type\":\"result\",\"result\":\"Done.\"}\nand no line break");
@@ -1080,6 +1104,7 @@ mod tests {
             sign_in: Some("made-up-token-0123"),
             temp: None,
             limits: Limits::default(),
+            watch: None,
         };
         let pid = r.start(turn, &bin.to_string_lossy()).unwrap();
         let end = Instant::now() + Duration::from_secs(10);
@@ -1112,7 +1137,7 @@ mod tests {
 
     fn begin(r: &Arc<Runner>, bin: &str, key: &str, app: &str, limits: Limits) -> u32 {
         let env = [("PATH".to_string(), "/usr/bin:/bin".to_string())];
-        r.run_program(Turn { key, app, args: &[], cwd: "/", env: &env, text: String::new(), sign_in: None, temp: None, limits }, bin).unwrap()
+        r.run_program(Turn { key, app, args: &[], cwd: "/", env: &env, text: String::new(), sign_in: None, temp: None, limits, watch: None }, bin).unwrap()
     }
 
     fn over(r: &Runner, key: &str) -> Run {

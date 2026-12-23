@@ -3161,6 +3161,7 @@ async fn an_intent_waits_for_room_on_its_machine_and_is_started_then() {
             sign_in: None,
             temp: None,
             limits: xenonet_engine::delivery::limits::Limits::default(),
+            watch: None,
         };
         runner.run_program(turn, "/bin/sleep").unwrap();
     }
