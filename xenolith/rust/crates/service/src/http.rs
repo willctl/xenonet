@@ -965,6 +965,14 @@ pub fn serve(port: u16, stop: Arc<Waker>, watch_exe: bool, owner_sid: Option<Str
     if let Some(root) = &root {
         found_spaces(&app, root);
         start_sync(&app, root);
+        // So that the first search after a start is as fast as the others.
+        let root = root.clone();
+        std::thread::spawn(move || {
+            xenolith_core::search::warm(&root);
+            if let Some(space) = xenolith_core::spaces::default_here(&root).space() {
+                xenolith_core::search::warm(&xenolith_core::spaces::space_dir(&root, space));
+            }
+        });
     }
     let shared = app.clone();
     let handler = move |req: &Request| -> Response {
