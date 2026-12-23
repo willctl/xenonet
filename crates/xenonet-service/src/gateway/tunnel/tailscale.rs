@@ -46,7 +46,7 @@ pub fn tailscale_self(text: &str) -> Value {
             Some("Stopped") => "Tailscale is turned off on this computer".to_string(),
             Some("NeedsMachineAuth") => "this computer waits for your approval in Tailscale's admin console".to_string(),
             Some("InUseOtherUser") => "another user of this computer is signed in to Tailscale".to_string(),
-            Some("Starting" | "NoState") => "Tailscale is starting".to_string(),
+            Some("Starting" | "NoState") => "Tailscale is still starting".to_string(),
             Some(st) => format!("Tailscale is {}", st.to_lowercase()),
             None => "Tailscale is not running".to_string(),
         };
