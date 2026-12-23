@@ -12,13 +12,16 @@
 //! with nothing to keep them in, uses `Memory`.
 
 use crate::files::NetFile;
+use crate::holder::Held;
 use crate::mailbox::Mail;
 use crate::share::Sharing;
 use crate::{roster, R};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::sync::Mutex;
-use xenonet_log::feed::{Compacted, FeedEntry, Fork, Kind, Link, Pos};
+use xenonet_log::feed::{Compacted, FeedEntry, FeedStore, Fork, Head, Kind, Link, MemoryStore, Pos};
+#[cfg(test)]
+use xenonet_log::feed::{Feed, Offer};
 use xenonet_log::person;
 use xenonet_os::sync::Locked;
 
@@ -133,7 +136,7 @@ pub trait Persist: Send + Sync {
     /// `network` from `from` on, as signed, in order, at most `limit`: what
     /// it serves as a holder (`holder`). A machine that keeps none serves
     /// none.
-    fn held(&self, _network: &str, _author: &str, _from: Pos, _limit: usize) -> R<Vec<crate::holder::Held>> {
+    fn held(&self, _network: &str, _author: &str, _from: Pos, _limit: usize) -> R<Vec<Held>> {
         Ok(Vec::new())
     }
     /// As a mailbox (`mailbox`): keeps `mail` at the end of its queue,
@@ -223,12 +226,58 @@ struct Kept {
     mail: Vec<Mail>,
     own_relays: Vec<String>,
     lan: Option<bool>,
+    /// The members' feeds taken here, and each entry applied of them, by
+    /// network and author.
+    taken: MemoryStore,
+    applied: BTreeMap<(String, String), BTreeMap<Pos, FeedEntry>>,
+}
+
+#[cfg(test)]
+impl Memory {
+    /// All it keeps now, as a backup has it.
+    pub(crate) fn copy(&self) -> Memory {
+        Memory(Mutex::new(self.0.locked().clone()))
+    }
+
+    /// Has a member's feed take what `f` offers it, at `now`, and keeps the
+    /// entries that applied.
+    pub(crate) fn take(&self, now: u64, f: impl FnOnce(&mut Feed<&mut MemoryStore>) -> Result<Offer, std::convert::Infallible>) -> Offer {
+        let mut k = self.0.locked();
+        let Ok(offer) = f(&mut Feed::at(&mut k.taken, now));
+        if let Offer::New(entries) = &offer {
+            for e in entries.iter().filter(|e| e.class() == xenonet_log::feed::Class::Kept) {
+                k.applied.entry((e.group.clone(), e.author.clone())).or_default().insert(e.pos(), e.clone());
+            }
+        }
+        offer
+    }
+
+    /// The entries applied of `author`'s feed in `network` that are open,
+    /// but its compact entries: each place, and the entry's id there.
+    pub(crate) fn open_of(&self, network: &str, author: &str) -> BTreeMap<Pos, String> {
+        let k = self.0.locked();
+        let Ok(open) = k.taken.open_upto(author, network, Pos::new(u64::MAX, u64::MAX));
+        let applied = &k.applied[&(network.to_string(), author.to_string())];
+        open.into_iter().filter(|o| o.kind != Kind::Compact).map(|o| (o.at, applied[&o.at].id())).collect()
+    }
+
+    /// How many entries of `author`'s feed in `network` wait behind a gap.
+    pub(crate) fn behind_a_gap(&self, network: &str, author: &str) -> usize {
+        self.0.locked().taken.held_count(author, network)
+    }
 }
 
 // The entries of `had` and those of `more` past them.
 fn extend<E: Clone>(had: &mut Vec<E>, more: &[E]) {
     if more.len() > had.len() {
         had.extend_from_slice(&more[had.len()..]);
+    }
+}
+
+impl Kept {
+    fn head(&self, network: &str, author: &str) -> Head {
+        let Ok(head) = self.taken.head(author, network);
+        head
     }
 }
 
@@ -279,6 +328,7 @@ impl Persist for Memory {
         k.mail.retain(|m| m.network != network);
         k.acks.retain(|(n, _), _| n != network);
         k.sharing.remove(network);
+        k.applied.retain(|(n, _), _| n != network);
         Ok(())
     }
     fn persons(&self) -> R<Vec<Person>> {
@@ -366,13 +416,30 @@ impl Persist for Memory {
         *had = (*had).max(at);
         Ok(())
     }
-    // A machine with nothing kept applies nothing of others' feeds through
-    // here: the engine's store does.
-    fn feed_heads(&self, _network: &str) -> R<Vec<(String, Pos)>> {
-        Ok(Vec::new())
+    fn feed_heads(&self, network: &str) -> R<Vec<(String, Pos)>> {
+        let k = self.0.locked();
+        Ok(k.applied.keys().filter(|(n, _)| n == network).map(|(_, a)| (a.clone(), k.head(network, a).latest)).collect())
     }
-    fn frozen_feeds(&self, _network: &str) -> R<Vec<(String, Fork)>> {
-        Ok(Vec::new())
+    fn frozen_feeds(&self, network: &str) -> R<Vec<(String, Fork)>> {
+        let k = self.0.locked();
+        Ok(k.applied.keys().filter(|(n, _)| n == network).filter_map(|(_, a)| Some((a.clone(), k.head(network, a).frozen?))).collect())
+    }
+    fn held(&self, network: &str, author: &str, from: Pos, limit: usize) -> R<Vec<Held>> {
+        let k = self.0.locked();
+        let Ok(open) = k.taken.open_upto(author, network, Pos::new(u64::MAX, u64::MAX));
+        let open: std::collections::BTreeSet<Pos> = open.into_iter().map(|o| o.at).collect();
+        let mut out: Vec<Held> = Vec::new();
+        for (at, e) in k.applied.get(&(network.to_string(), author.to_string())).into_iter().flat_map(|es| es.range(from..)).take(limit) {
+            // A place only a header chain filled has no entry to serve, and
+            // ends the run, as in the store.
+            let before = out.last().map_or(from, |h| Pos::new(h.entry.inc, h.entry.seq + 1));
+            let next = if at.inc == before.inc { before.seq.max(1) } else { 1 };
+            if at.seq != next {
+                break;
+            }
+            out.push(Held { entry: e.clone(), open: open.contains(at) });
+        }
+        Ok(out)
     }
     fn sharing(&self, network: &str) -> R<Option<Sharing>> {
         Ok(self.0.locked().sharing.get(network).cloned())

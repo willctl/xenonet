@@ -74,7 +74,7 @@ use crate::mailbox::{self, Post};
 use crate::persist::on_turn;
 use crate::presence::{self as live, Live};
 use crate::roster::Member;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::time::Duration;
 use std::time::Instant;
 use xenonet_id::hlc::{Clock, Hlc};
@@ -135,7 +135,7 @@ pub struct Transport2 {
     pub links: Arc<Links>,
     /// The ways each member's address was found, by network and host id:
     /// at join, or in a record on link/2.
-    pub found: std::sync::Mutex<std::collections::BTreeMap<(String, String), std::collections::BTreeSet<&'static str>>>,
+    pub found: std::sync::Mutex<BTreeMap<(String, String), std::collections::BTreeSet<&'static str>>>,
     /// This machine's own address record in each network, and when it was
     /// signed.
     record: std::sync::Mutex<HashMap<String, (Value, Instant)>>,
@@ -156,7 +156,7 @@ pub struct Transport2 {
     /// The latest address record of each member, by network and host id,
     /// as it checked: passed on to the other members on each connect, so
     /// a machine that reached one member finds the rest.
-    records: std::sync::Mutex<HashMap<(String, String), (u64, Value)>>,
+    records: std::sync::Mutex<BTreeMap<(String, String), (u64, Value)>>,
     /// Loose entries for members that weren't connected and that no
     /// mailbox took, oldest first: they go when the member connects.
     waiting: std::sync::Mutex<HashMap<PeerId, VecDeque<(Instant, Envelope)>>>,
@@ -1326,6 +1326,7 @@ async fn fetch_clock(c: Weak<Common>) {
         match wait {
             Some(wait) => {
                 tokio::select! {
+                    biased;
                     () = woke => {}
                     () = tokio::time::sleep(wait) => {}
                 }
