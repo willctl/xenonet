@@ -161,7 +161,7 @@ the sources, the drift record and the rules; this is how they're built.
 | `nous/hermes-agent/install-stamp` | `hermes-agent/install-stamp.json`, Hermes's build stamp | `adapters/hermes` (`files.rs`) | Its own `schemaVersion` | `<=2` |
 | `anomaly/opencode/db` | `opencode.db`, OpenCode's session database (experimental reader) | `adapters/opencode` | The newest session's own `version` | `*` |
 | `google/gemini-cli/chat-record` | `~/.gemini/tmp/*/chats/session-*.jsonl`, Gemini CLI's chat records (experimental reader) | `adapters/gemini-cli` | None; the newest schema | `*` |
-| `github/copilot-cli/session-event` | `~/.copilot/session-state/<id>/events.jsonl`, Copilot CLI's session events (experimental reader) | `adapters/copilot` | `session.start`'s `version` | `1` |
+| `github/copilot-cli/session-event` | `$COPILOT_HOME/session-state/<id>/events.jsonl` (`~/.copilot` by default), Copilot CLI's session events (experimental reader) | `adapters/copilot` | `session.start`'s `version` | `1` |
 | `anysphere/cursor/hook-input` | The file `scripts/cursor/hook.mjs` writes from Cursor's hook input (experimental reader) | `adapters/cursor` | `cursor_version` | `*` |
 | `spacexai/grok-build/session-summary` | `~/.grok/sessions/<encoded cwd>/<id>/summary.json`, a Grok Build session's index entry | `adapters/grok-build/src/reader/listing.rs` | None in the file | `*` |
 | `spacexai/grok-build/update-line` | A line of a Grok Build session's `updates.jsonl`, a session update in its envelope | The live tailer, stats and search, through `adapters/grok-build`'s line format | None in the lines | `*` |
