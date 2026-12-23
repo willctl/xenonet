@@ -77,7 +77,10 @@ pub type Result<T> = std::result::Result<T, Problem>;
 pub trait Machine {
     /// A file's text; a missing one is a `Problem` coded "ENOENT".
     fn read_text(&mut self, file: &str) -> Result<String>;
-    fn write_text(&mut self, file: &str, text: &str) -> Result<()>;
+    /// A new file to rename over `like`: it takes that file's mode once it's
+    /// written, and nobody else can read it until then. With no file at
+    /// `like`, it's made as any file is.
+    fn write_like(&mut self, file: &str, text: &str, like: &str) -> Result<()>;
     fn exists(&mut self, path: &str) -> bool;
     /// The file a link leads to, or the same path for one that's no link.
     fn real(&mut self, path: &str) -> String;
@@ -525,8 +528,8 @@ impl Shared {
     /// A settings file written whole, with a copy of it as it was the first
     /// time XenoNet changes it. A file that's a link (into a dotfiles repo,
     /// say) stays one, and the file it leads to is written. It goes through
-    /// a temporary file made as a copy, so the file keeps its mode: settings
-    /// can hold tokens nobody else on the machine may read.
+    /// a temporary file that takes the file's mode: settings can hold tokens
+    /// nobody else on the machine may read.
     pub fn replace(c: &mut dyn Machine, file: &str, text: &str) -> Result<()> {
         c.make_dir(&NATIVE.dirname(file))?;
         let before = format!("{file}.before-xenonet");
@@ -535,10 +538,7 @@ impl Shared {
         }
         let target = c.real(file);
         let tmp = format!("{target}.tmp-xenonet");
-        if c.exists(&target) {
-            c.copy(&target, &tmp)?;
-        }
-        let done = c.write_text(&tmp, text).and_then(|()| c.rename(&tmp, &target));
+        let done = c.write_like(&tmp, text, &target).and_then(|()| c.rename(&tmp, &target));
         if done.is_err() {
             let _ = c.remove(&tmp);
         }
@@ -1026,7 +1026,7 @@ impl Machine for FakeMachine {
     fn read_text(&mut self, file: &str) -> Result<String> {
         self.files.get(file).cloned().ok_or_else(|| Problem::coded("no such file", "ENOENT"))
     }
-    fn write_text(&mut self, file: &str, text: &str) -> Result<()> {
+    fn write_like(&mut self, file: &str, text: &str, _like: &str) -> Result<()> {
         self.files.insert(file.into(), text.into());
         Ok(())
     }
@@ -1086,7 +1086,7 @@ mod tests {
         m.files.insert("/h/.grok/config.toml".into(), "x".into());
         assert!(m.exists("\\h\\.grok\\config.toml"));
         assert_eq!(m.read_text("\\h\\.grok\\config.toml").unwrap(), "x");
-        m.write_text("\\h\\.codex\\hooks.json", "{}").unwrap();
+        m.write_like("\\h\\.codex\\hooks.json", "{}", "").unwrap();
         assert_eq!(m.files["/h/.codex/hooks.json"], "{}");
         m.rename("\\h\\.codex\\hooks.json", "/h/.codex/hooks.old").unwrap();
         assert!(m.exists("/h/.codex/hooks.old") && !m.exists("\\h\\.codex\\hooks.json"));
@@ -1165,7 +1165,7 @@ mod tests {
             fn read_text(&mut self, _: &str) -> Result<String> {
                 Err(Problem::coded("EACCES: permission denied", "EACCES"))
             }
-            fn write_text(&mut self, _: &str, _: &str) -> Result<()> {
+            fn write_like(&mut self, _: &str, _: &str, _: &str) -> Result<()> {
                 Ok(())
             }
             fn exists(&mut self, _: &str) -> bool {

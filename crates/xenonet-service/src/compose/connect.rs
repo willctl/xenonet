@@ -30,8 +30,8 @@ impl Machine for Here {
     fn read_text(&mut self, file: &str) -> Result<String, Problem> {
         fs::read_text(file).map_err(problem)
     }
-    fn write_text(&mut self, file: &str, text: &str) -> Result<(), Problem> {
-        fs::write_file(file, text.as_bytes(), None).map_err(problem)
+    fn write_like(&mut self, file: &str, text: &str, like: &str) -> Result<(), Problem> {
+        fs::write_like(file, text.as_bytes(), like).map_err(problem)
     }
     fn exists(&mut self, path: &str) -> bool {
         fs::exists(path)
@@ -218,6 +218,11 @@ mod tests {
         assert_eq!(std::fs::metadata(&kept).unwrap().permissions().mode() & 0o777, 0o600);
         assert_eq!(std::fs::read_dir(dir.join("dotfiles")).unwrap().count(), 1, "no temporary file left");
         assert_eq!(std::fs::read_to_string(dir.join("settings.json.before-xenonet")).unwrap(), "{}");
+        // One that's read-only is changed too, and stays read-only.
+        std::fs::set_permissions(&kept, std::fs::Permissions::from_mode(0o444)).unwrap();
+        Shared::write_json(&mut Here, &file.to_string_lossy(), &serde_json::json!({ "a": 2 })).unwrap();
+        assert_eq!(std::fs::read_to_string(&kept).unwrap(), "{\n  \"a\": 2\n}\n");
+        assert_eq!(std::fs::metadata(&kept).unwrap().permissions().mode() & 0o777, 0o444);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
