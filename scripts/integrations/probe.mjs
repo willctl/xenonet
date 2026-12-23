@@ -6,6 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { closed } from "./closed.mjs";
 import { diff, textOf } from "./diff.mjs";
 
 const RUN_MS = 120_000;
@@ -28,19 +29,21 @@ function cleanEnv(home) {
 }
 
 // The `run` a probe is given: a program and its arguments, never a shell
-// line. `clean` runs it with a home of its own and nothing of this
-// environment. Answers { code, stdout, stderr }, and `timedOut` when it was
+// line. `clean` runs it with a home of its own, nothing of this
+// environment, and a network with only this computer in it (closed.mjs),
+// where the ports the probe listens on answer. Answers { code, stdout, stderr }, and `timedOut` when it was
 // stopped for taking too long; only a program that can't start throws.
 export function runner(dir) {
-  return function run(cmd, args = [], { env = {}, cwd = dir, home = path.join(dir, "home"), timeout = RUN_MS, clean = false, input } = {}) {
+  return async function run(cmd, args = [], { env = {}, cwd = dir, home = path.join(dir, "home"), timeout = RUN_MS, clean = false, input } = {}) {
     if (clean) {
       const at = path.resolve(home);
       if (at === path.resolve(os.homedir()) || at === path.parse(at).root) throw new Error("a clean run needs a home of its own");
       fs.mkdirSync(at, { recursive: true });
     }
+    const start = clean ? await closed(cmd, args) : { cmd, args, done() {} };
     return new Promise((resolve, reject) => {
       const own = process.platform !== "win32";
-      const child = spawn(cmd, args, { cwd, env: { ...(clean ? cleanEnv(path.resolve(home)) : withoutSecrets(process.env)), ...env }, stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"], detached: own, windowsHide: true });
+      const child = spawn(start.cmd, start.args, { cwd, env: { ...(clean ? cleanEnv(path.resolve(home)) : withoutSecrets(process.env)), ...env }, stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"], detached: own, windowsHide: true });
       const out = { stdout: [], stderr: [] };
       let size = 0;
       let timedOut = false;
@@ -66,11 +69,13 @@ export function runner(dir) {
       }
       child.on("error", (e) => {
         clearTimeout(timer);
+        start.done();
         reject(new Error(`${cmd} couldn't start: ${e.code ?? e.message}`));
       });
       child.on("exit", () => own && stop());
       child.on("close", (code, signal) => {
         clearTimeout(timer);
+        start.done();
         const text = (k) => Buffer.concat(out[k]).toString("utf8");
         resolve({ code: code ?? (signal ? 128 : 1), stdout: text("stdout"), stderr: text("stderr"), ...(timedOut && { timedOut }) });
       });
