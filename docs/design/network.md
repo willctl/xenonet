@@ -328,7 +328,9 @@ header. Entries are 64 KiB at most.
   (`Link::ORIGIN`). It writes everything it still holds again there, with
   the times it was signed at, and compacts at once: that ends what the
   peers hold of the old incarnation and isn't open here, and is the answer
-  to a member that has none of either.
+  to a member that has none of either. A backup with no kept entry of this
+  machine's leaves nothing to compact, so what the peers hold ends at its
+  first compaction after that.
 - **Delivery.** A loose entry goes to its recipient, a kept one to every
   member, each sealed for it. To a member that's connected it goes at
   once. To one that's away it goes to the network's mailboxes that are

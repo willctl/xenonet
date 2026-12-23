@@ -459,6 +459,13 @@ fn compaction_keeps_the_live_set() {
                     _ => {}
                 }
             }
+            // Restored to a backup with nothing to write again, the author
+            // ends what the others hold with its next compaction.
+            let restored = a.signed.first().is_some_and(|e| e.inc != a.w.inc());
+            if restored && !a.held.iter().any(|e| e.kind == Kind::Compact) {
+                a.write(Kind::Claim, now, json!({ "op": "close", "item": 9 }));
+                a.compact(now, |e| open.values().any(|p| *p == e.pos()));
+            }
             // Some of everything the author ever signed, in any order, as
             // holders replay it; then the author's answer to the
             // receiver's ack, and what it holds past that.
