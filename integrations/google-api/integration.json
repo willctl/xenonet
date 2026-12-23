@@ -31,7 +31,7 @@
   "minimum": null,
   "unverified": [
     "Google's pricing page itself, which couldn't be opened here.",
-    "What Gemini 3.6 Flash and 3.7 Flash cost from 2027-01-01, when the introductory price ends: only 3.8 Flash's price from then was found, and it's in the file. Look at the page then."
+    "The days of the Flash models' prices, read through web search over Google's own pages: its Gemini 3.7 Flash page says the introductory price is 3.6 Flash's too and ends on 2026-12-31, and its changelog has 3.7 Flash on 2026-08-13. What 3.6 Flash's cache reads cost before then is taken from what they cost after."
   ],
   "notes": "To change a price, edit crates/xenonet-model/src/usage/pricing.json: add a price with the day it began to its model, or add the model, then set the source's `checked` and the file's. The tests in pricing.rs hold it to contract/prices.json, which the probe writes. The rates are for text. What a cache costs to keep by the hour isn't counted."
 }
