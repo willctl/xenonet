@@ -326,9 +326,12 @@ impl Client {
             return Err(AcpError::Agent { code: 0, message: "it doesn't open earlier sessions".into() });
         }
         // Asked untyped, to see an empty answer: that's how Hermes says it
-        // has no such session, and the typed answer reads it as loaded.
+        // has no such session (its ACP library sends `{}` for its None), and
+        // the typed answer reads it as loaded. For one it has, it always
+        // names the session's modes.
         let req = UntypedMessage::new("session/load", LoadSessionRequest::new(id.clone(), cwd).mcp_servers(servers(mcp))).map_err(agent_error)?;
-        if self.cx.send_request(req).block_task().await.map_err(agent_error)?.is_null() {
+        let answer = self.cx.send_request(req).block_task().await.map_err(agent_error)?;
+        if answer.as_object().is_none_or(serde_json::Map::is_empty) {
             return Err(AcpError::Agent { code: 0, message: "it has no such session".into() });
         }
         Ok(self.session(id.clone()))
