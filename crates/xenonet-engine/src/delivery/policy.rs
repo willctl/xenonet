@@ -578,6 +578,14 @@ impl Policy {
         Ok(())
     }
 
+    /// What `check_send` would say now, asked of a copy: nothing is counted
+    /// against a limit, and nothing goes in the audit. For work that waits
+    /// until it may go, and asks again and again meanwhile.
+    pub fn would_send(&self, h: &mut dyn Host, sender: &str, recipients: &[Value], text: &str, depth: f64) -> Result<()> {
+        let mut copy = Policy { data: self.data.clone(), hits: self.hits.clone(), recent: self.recent.clone(), limits: self.limits, ..Policy::default() };
+        copy.check_send(h, sender, recipients, text, depth)
+    }
+
     // ---------- consent and the wake budget ----------
 
     /// Your allowance for a session to be woken: { until, remote, at }.
@@ -928,6 +936,12 @@ mod tests {
         assert_eq!(p.check_send(&mut c, a, &many[..25], &text(1), 0.0), Ok(()));
         assert_eq!(refusal(p.check_send(&mut c, a, &to_b, &text(2), 6.0)).0, "hops");
         assert_eq!(p.check_send(&mut c, a, &to_b, &text(2), 5.0), Ok(()));
+        let lines = p.memory_audit.len();
+        for _ in 0..30 {
+            assert_eq!(refusal(p.would_send(&mut c, a, &to_b, &text(2), 0.0)).0, "duplicate");
+            assert_eq!(p.would_send(&mut c, a, &to_b, "asked, never sent", 0.0), Ok(()));
+        }
+        assert_eq!(p.memory_audit.len(), lines, "asking costs nothing");
         assert_eq!(refusal(p.check_send(&mut c, a, &to_b, &text(2), 0.0)).0, "duplicate");
         // Twenty a minute from one sender.
         for i in 3..21 {

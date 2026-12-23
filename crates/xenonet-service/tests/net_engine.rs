@@ -2654,6 +2654,83 @@ async fn an_intent_whose_run_printed_more_than_its_log_keeps_has_the_runs_last_w
     let _ = std::fs::remove_dir_all(root);
 }
 
+/// An intent whose machine can't start it now, but could later, waits there
+/// and is started once it can: while as many runs as go at once do, while
+/// XenoNet is paused, while another run is in its folder, and when its words
+/// are those of one started under a minute ago.
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn an_intent_waits_for_room_on_its_machine_and_is_started_then() {
+    let root = std::env::temp_dir().join(format!("xenonet-net-no-room-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let (a, b, c, project) = three_in_atlas(&root).await;
+    delegate(&b, DLG, vec![device(&b).await, device(&c).await], [&a, &b, &c]).await;
+    let make = |goal: &str| json!({ "goal": goal, "target": "desk", "project": project, "delegation": DLG, "hours": 1 });
+    let made = |v: (u16, Value)| {
+        assert_eq!(v.0, 200, "{}", v.1);
+        v.1["id"].as_str().unwrap().to_string()
+    };
+    let tick = || xenonet_service::compose::runtime::intents::tick(&c.world);
+    let held = async |id: &str, why: &str| {
+        until(&format!("desk says {id} waits: {why}"), 20, || async {
+            tick();
+            let i = intent(&c, id).await;
+            assert_ne!(i["state"], "failed", "{i}");
+            i["state"] == "assigned" && i["held"].as_str().is_some_and(|h| h.contains(why))
+        })
+        .await;
+    };
+    let paused = |on: bool| drop(c.world.policy.with(|p, h| p.set_paused(h, on, "you")).unwrap());
+    let audit = || c.world.policy.with(|p, _| p.read_audit(1000.0)).len();
+
+    let runner = c.world.router.resume.as_ref().unwrap().runner.clone();
+    for key in ["claude:a", "claude:b", "claude:c", "claude:d"] {
+        let turn = xenonet_service::compose::runtime::runs::Turn { key, app: "claude", args: &["60".into()], cwd: "/", env: &[], text: String::new(), sign_in: None, temp: None };
+        runner.run_program(turn, "/bin/sleep").unwrap();
+    }
+    let first = made(b.window("POST", "/api/intents", make("hold-on: tag the release")).await);
+    held(&first, "at most 4 turns at once").await;
+    assert_eq!(intent(&b, &first).await["state"], "assigned", "no machine heard that it runs, or failed");
+    paused(true);
+    runner.stop("claude:a");
+    held(&first, "paused").await;
+    let lines = audit();
+    for _ in 0..5 {
+        tick();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!((audit(), fake_runs(&c).len()), (lines, 0), "waiting leaves nothing behind");
+    paused(false);
+    until("its run starts once there is room", 20, || async {
+        tick();
+        fake_runs(&c).len() == 1
+    })
+    .await;
+    intent_is(&b, &first, "running").await;
+    assert_eq!(intent(&c, &first).await["held"], Value::Null);
+
+    // The next in the same project waits for the first one's run, and one
+    // with the same words for a minute to pass.
+    runner.stop("claude:b");
+    let second = made(b.window("POST", "/api/intents", make("hold-on: write the notes")).await);
+    held(&second, "still being checked in that folder").await;
+    for r in runner.list().iter().filter(|r| r.end.is_none()) {
+        runner.stop(&r.key);
+    }
+    until("the second runs after the first", 20, || async {
+        tick();
+        fake_runs(&c).len() == 2
+    })
+    .await;
+    intent_is(&b, &second, "running").await;
+    end_runs(&c).await;
+    let third = made(b.window("POST", "/api/intents", make("hold-on: write the notes")).await);
+    held(&third, "under a minute ago").await;
+    drop((a, b, c));
+    let _ = std::fs::remove_dir_all(root);
+}
+
 /// What a service that stopped in the middle of its runs leaves: records of
 /// intents and runs with no end, and a check of a folder's instruction files
 /// still to make. Started again, desk fails the intent no run works any more

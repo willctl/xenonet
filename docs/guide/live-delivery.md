@@ -123,6 +123,13 @@ turns run at once on a machine, one per session, and each is stopped after
 30 minutes. A message that comes while 4 are running waits for the
 session's next turn.
 
+An intent given to a machine that can't start it yet waits there until it
+can, or until it expires: while 4 turns run, XenoNet is paused, another run
+for others is in that folder, or a limit on starts holds it. That machine's
+Intents window and `xenonet intent list` say what it waits for. One that can
+never start there, such as one for a project with no checkout you confirmed,
+fails at once.
+
 The records survive a restart. When the service starts, it looks at each
 turn the previous one didn't see end. A turn whose process still runs is
 watched again: it counts, its 30 minutes hold, and cancelling its intent

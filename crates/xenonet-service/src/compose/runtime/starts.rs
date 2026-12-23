@@ -556,6 +556,50 @@ fn folders(w: &Runtime) -> (Vec<(String, String)>, Vec<String>) {
 /// once its thread has an id), and ended.
 pub type Answer = Arc<dyn Fn(&Runtime, &str, Value) + Send + Sync>;
 
+/// Whose starts in the last hour count together: another machine's, or one
+/// asker's here.
+fn bucket(from: Option<&str>, id: &str) -> String {
+    from.map_or_else(|| starts::asker(id), str::to_string)
+}
+
+/// Why this machine starts nothing for an asker (`bucket`) for now: paused,
+/// XenoNet starts nothing, whoever asks; and ten an hour from each machine,
+/// and from each asker here.
+fn held(w: &Runtime, bucket: &str, now: f64) -> Option<String> {
+    if w.policy.with(|p, _| p.paused()) {
+        return Some("XenoNet is paused here, so it starts nothing until it's resumed".into());
+    }
+    let mut h = w.starts.history.locked();
+    *h = starts::kept(&h, now);
+    starts::admit(&h, bucket, now)
+}
+
+/// What this machine's limits on messages say of a start.
+fn limits(said: xenonet_engine::delivery::policy::Result<()>) -> Result<(), String> {
+    use xenonet_engine::delivery::policy::Fail;
+    match said {
+        Ok(()) => Ok(()),
+        Err(Fail::Refused { code: "duplicate", .. }) => Err("the same start was asked for under a minute ago".into()),
+        Err(Fail::Refused { why, .. } | Fail::Error(why)) => Err(format!("this machine's limits hold it: {why}")),
+    }
+}
+
+/// Why a guarded run in `folder` that `from` or `id` asks for can't start
+/// now, though it could later: what `run_here` would refuse it for that
+/// passes by itself.
+pub fn no_room(w: &Runtime, from: Option<&str>, id: &str, folder: &str) -> Option<String> {
+    held(w, &bucket(from, id), now_ms()).or_else(|| w.router.resume.as_ref().and_then(|r| r.runner.full())).or_else(|| crate::compose::runtime::instructions::busy(folder))
+}
+
+/// Why such a run with this `prompt` has to wait: no room for it, or this
+/// machine's limits on messages. Asking changes nothing, so an intent asks
+/// until it may start. A refusal by `run_here` isn't as cheap: it counts the
+/// prompt before the runner and the folder have their say, so the next try
+/// would be a repeat.
+pub fn waits(w: &Runtime, from: Option<&str>, id: &str, folder: &str, prompt: &Information<String>) -> Option<String> {
+    no_room(w, from, id, folder).or_else(|| limits(w.policy.with(|p, h| p.would_send(h, id, &[json!(TARGET)], prompt.read(), 0.0))).err())
+}
+
 /// A start on this machine, asked for by `by` ({ kind, id, title }) from
 /// `from` (another machine, or None for this one), `kind` and `id` as this
 /// machine took them, once xenonet-authz allowed it, with its first
@@ -568,19 +612,10 @@ pub fn run_here(w: &Runtime, by: &Value, from: Option<&str>, kind: Kind, id: &st
         return Err("XenoNet's demo starts no sessions".into());
     }
     let Some(resumes) = w.router.resume.as_ref() else { return Err("this XenoNet runs no sessions".into()) };
-    // Paused, XenoNet starts nothing, whoever asks.
-    if w.policy.with(|p, _| p.paused()) {
-        return Err("XenoNet is paused here, so it starts nothing until it's resumed".into());
-    }
     let now = now_ms();
-    // Ten an hour from each machine, and from each asker here.
-    let bucket = from.map_or_else(|| starts::asker(id), str::to_string);
-    {
-        let mut h = w.starts.history.locked();
-        *h = starts::kept(&h, now);
-        if let Some(why) = starts::admit(&h, &bucket, now) {
-            return Err(why);
-        }
+    let bucket = bucket(from, id);
+    if let Some(why) = held(w, &bucket, now) {
+        return Err(why);
     }
     let (known, reported) = folders(w);
     let cwd = starts::folder(&r.folder, &w.setup.home, &known, &reported, cfg!(windows))?;
@@ -589,12 +624,7 @@ pub fn run_here(w: &Runtime, by: &Value, from: Option<&str>, kind: Kind, id: &st
     }
     // This machine's limits on messages hold for a start too: too fast
     // from one sender, a repeat of the same prompt.
-    use xenonet_engine::delivery::policy::Fail as Held;
-    match w.policy.with(|p, h| p.check_send(h, id, &[json!(TARGET)], prompt.read(), 0.0)) {
-        Ok(()) => {}
-        Err(Held::Refused { code: "duplicate", .. }) => return Err("the same start was asked for under a minute ago".into()),
-        Err(Held::Refused { why, .. } | Held::Error(why)) => return Err(format!("this machine's limits hold it: {why}")),
-    }
+    limits(w.policy.with(|p, h| p.check_send(h, id, &[json!(TARGET)], prompt.read(), 0.0)))?;
     // Anyone but the person starts a run at vendor: xenonet-authz decided
     // that at the door, and this holds it again, for whatever calls here.
     if r.confine == starts::ConfineAsk::Cell {
