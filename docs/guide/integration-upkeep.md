@@ -19,6 +19,16 @@ npm run integrations -- check             # offline: records, paths, snapshots a
 3. Fix what fails, and move the pin if it names one (`Cargo.toml`, `package.json` or `rust-toolchain.toml`).
 4. Commit the record, its snapshots and the fix together.
 
+### A version waits three days
+
+When somebody takes over a package and publishes a bad version, it is mostly found and pulled within the first days. So a version counts as the newest only once it has been out for three days. `outdated` names a younger one as too new to take, not as behind, and `bump` takes the newest that is old enough, or nothing. Naming a version for `bump` doesn't get past this.
+
+To take one sooner, such as a fix for a security hole, look at it first, then pass `--min-age 0` (or any number of days). `list`, `outdated`, `probe` and `bump` take it.
+
+The day comes from the registry. A plain git tag or a branch has only the day its author wrote, so `bump` doesn't take one of those by itself: look at it, then name the version. GitHub's releases have a day, when GitHub answers. The wait covers the versions the records follow, not what those install in turn, nor what `cargo update` or `npm update` brings.
+
+### Looking without writing
+
 To look first and write nothing, use `probe <id> --version latest`. Without `--version`, a probe runs at the version already verified, so any difference means the snapshot or the probe is wrong, not the vendor.
 
 An integration with no probe can't be read without signing in, or has no package. Check it as its record's `unverified` says, then record that you did: `npm run integrations -- bump <id> <version> --by-hand`.
@@ -27,7 +37,7 @@ If the newest version breaks something you won't fix now, put the reason in the 
 
 ## Every week
 
-The Integrations workflow (`.github/workflows/integrations.yml`) runs `outdated` and every probe at the newest versions on Mondays, and whenever you start it by hand. It keeps one issue, "Integrations: what moved upstream": newer versions, what changed in the parts XenoNet depends on, and the code that uses them. It closes the issue when nothing is left, and leaves it closed if you closed it and nothing new has moved. It never changes code or opens a pull request. The job that runs downloaded programs can only read the repository, and a separate job writes the issue.
+The Integrations workflow (`.github/workflows/integrations.yml`) runs `outdated` and every probe at the newest versions on Mondays, and whenever you start it by hand. It keeps one issue, "Integrations: what moved upstream": versions out for three days or more, what changed in the parts XenoNet depends on, and the code that uses them. It closes the issue when nothing is left, and leaves it closed if you closed it and nothing new has moved. It never changes code or opens a pull request. The job that runs downloaded programs can only read the repository, and a separate job writes the issue.
 
 ## What the doctor says
 
