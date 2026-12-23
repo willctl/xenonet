@@ -959,28 +959,23 @@ impl Shared {
         if self.is_removed() {
             return None;
         }
-        let (inc, kept) = self.with_writer(&net, |w, _| Ok((w.inc(), w.kept()))).ok()?;
-        if kept == 0 {
-            return None;
-        }
-        let held = match self.opts.persist.feed_out_after(&net.id, Pos::new(inc, 0), usize::MAX) {
-            Ok(h) => h,
-            Err(e) => {
-                self.log("net.feed", &format!("this machine's feed couldn't be read to compact: {}", e.message));
-                return None;
+        // Read and written on one turn: an entry written in between would
+        // be one the compact entry covers and doesn't name as open.
+        let done = self.with_writer(&net, |w, key| {
+            let held = self.opts.persist.feed_out_after(&net.id, Pos::new(w.inc(), 0), usize::MAX)?;
+            if held.is_empty() || (!tick && crate::compaction::since_last(&held, w.kept()) < self.opts.compact_after) {
+                return Ok(None);
             }
-        };
-        if !tick && crate::compaction::since_last(&held, kept) < self.opts.compact_after {
-            return None;
-        }
-        let now = self.now().max(0.0) as u64;
-        let open = crate::compaction::open_set(&held, now);
-        let live = xenonet_log::feed::live_set(&held, inc, now, |e| open.contains(&e.seq)).ok()?;
-        if !crate::compaction::drops(&held, &live) {
-            return None;
-        }
-        let e = match self.compact_entry(|e| open.contains(&e.seq)) {
-            Ok(e) => e,
+            let now = self.now().max(0.0) as u64;
+            let open = crate::compaction::open_set(&held, now);
+            let live = xenonet_log::feed::live_set(&held, w.inc(), now, |e| open.contains(&e.seq)).map_err(|e| NetError::bad(e.message))?;
+            if !crate::compaction::drops(&held, &live) {
+                return Ok(None);
+            }
+            self.compact_with(&net, w, key, |e| open.contains(&e.seq)).map(Some)
+        });
+        let e = match done {
+            Ok(e) => e?,
             Err(err) => {
                 self.log("net.feed", &format!("this machine's feed wasn't compacted: {}", err.message));
                 return None;
