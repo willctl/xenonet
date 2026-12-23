@@ -4704,7 +4704,7 @@ async fn a_start_asked_of_a_partly_shared_network_tells_an_unconfined_asker_no_f
         let r = xenonet_service::compose::runtime::starts::ask(
             &t.desk.world,
             by.clone(),
-            &json!({ "machine": "contractor-vm", "prompt": format!("Look at the login form {n}."), "folder": folder }),
+            &json!({ "machine": "contractor-vm", "prompt": format!("Look at the login form {n}.{}", if n == 1 { " stay-on" } else { "" }), "folder": folder }),
             false,
         );
         assert!(r.is_ok(), "{r:?}");
@@ -4734,8 +4734,9 @@ async fn a_start_asked_of_a_partly_shared_network_tells_an_unconfined_asker_no_f
     let note = note.unwrap_or_else(|_| panic!("no end told: {:?}", seen_texts.lock().unwrap()));
     assert!(note.as_deref().is_some_and(|n| n.contains("Its last words")), "{note:?}");
     let before = stored_for(&t.desk, DESK_ATLAS).len();
-    // The fake keeps the first run's process until it is stopped, and a start in a folder where
-    // a run is still going is refused, so the first is ended before the second is asked.
+    // The first run's process stays on (stay-on) until it is stopped, and a start in a folder where
+    // a run is still going is refused, so the first is ended before the second is asked. Its work
+    // was told, so the stop tells nothing more: the next end told is the second run's.
     end_runs(&t.contractor).await;
     // Unconfined, it is told what happened and nothing the guest wrote.
     unconfine_atlas(&t, DESK_ATLAS);

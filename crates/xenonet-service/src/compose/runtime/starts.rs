@@ -1446,6 +1446,9 @@ fn watch(
     let mut open = false;
     // Whether it was told that the app ended its own turn at the step limit.
     let mut limited = false;
+    // Whether the last turn was told and the app has said nothing since: no
+    // work is under way that a stop could cut short.
+    let mut rested = false;
     // What the run printed that wasn't an event: an error before the
     // session could say anything.
     let mut plain = String::new();
@@ -1493,6 +1496,9 @@ fn watch(
             }
             answer(w, "ended", body);
             said = false;
+            rested = true;
+        } else if new.lines().any(|l| serde_json::from_str::<Value>(l).is_ok()) {
+            rested = false;
         }
         if rec.end.is_some() {
             break Some(rec);
@@ -1504,7 +1510,15 @@ fn watch(
     let Some(rec) = ended else { return };
     let minutes = (rec.ms.unwrap_or(0.0) / 60e3).round();
     // Ended by a limit or a stop, whatever it said before then: told as that.
-    if let Some(why) = rec.ended.filter(|why| !(limited && *why == Ended::Steps)) {
+    // But a stop of a run that had told its last turn and was only still
+    // listening failed nothing: its work is told, and a second word would
+    // say it hadn't been done.
+    let done = |why: Ended| match why {
+        Ended::Steps => limited,
+        Ended::Stopped | Ended::StoppedAll => rested,
+        Ended::Time => false,
+    };
+    if let Some(why) = rec.ended.filter(|why| !done(*why)) {
         let mut body = end_body(w, app, session.as_ref(), None, "", said, false, minutes, false);
         crate::compose::runtime::bounds::tell(&mut body, why, rec.limits);
         body["exit"] = json!(rec.exit);
