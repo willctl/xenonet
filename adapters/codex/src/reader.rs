@@ -238,7 +238,10 @@ impl Reader {
 
     /// Codex's rate limits in XenoNet's own shape (the snapshot's
     /// limits.codex): each window's use in percent, its length and when it
-    /// resets, in ms.
+    /// resets, in ms. At a start the rollouts are read one after another,
+    /// in the order their threads began, so a reading may be older than
+    /// those before it: the limits are the newest's, and the samples are
+    /// kept in time order.
     fn note_limits(&mut self, rl: &Value, ts: f64) {
         let window = |w: Option<&Value>| -> Value {
             if !(truthy(w) && matches!(w, Some(Value::Object(_) | Value::Array(_)))) {
@@ -252,14 +255,19 @@ impl Reader {
         let secondary = window(opt_prop(Some(rl), "secondary"));
         let pick = |w: &Value, k: &str| nn(opt_prop(Some(w), k)).cloned().unwrap_or(Value::Null);
         let sample = obj(vec![("ts", number(ts)), ("primary", pick(&primary, "pct")), ("secondary", pick(&secondary, "pct")), ("resets", pick(&primary, "resetsAt"))]);
-        self.limits = obj(vec![("primary", primary), ("secondary", secondary), ("observedAt", number(ts))]);
-        if let Some(last) = self.samples.last().filter(|l| truthy(Some(l))) {
-            let same = strict_eq(opt_prop(Some(last), "primary"), sample.get("primary")) && strict_eq(opt_prop(Some(last), "secondary"), sample.get("secondary"));
-            if same && ts - num_of(Some(last), "ts") < 10.0 * 60e3 {
-                return;
-            }
+        let older = ts < num_of(Some(&self.limits), "observedAt");
+        if !older {
+            self.limits = obj(vec![("primary", primary), ("secondary", secondary), ("observedAt", number(ts))]);
         }
-        self.samples.push(sample);
+        let at = self.samples.partition_point(|x| num_of(Some(x), "ts") <= ts);
+        let repeats = |x: &Value| {
+            let same = strict_eq(opt_prop(Some(x), "primary"), sample.get("primary")) && strict_eq(opt_prop(Some(x), "secondary"), sample.get("secondary"));
+            same && (ts - num_of(Some(x), "ts")).abs() < 10.0 * 60e3
+        };
+        if self.samples[at.saturating_sub(1)..].iter().take(if at > 0 { 2 } else { 1 }).any(repeats) {
+            return;
+        }
+        self.samples.insert(at, sample);
         if self.samples.len() > 2000 {
             self.samples.remove(0);
         }
@@ -511,5 +519,26 @@ mod tests {
         assert_eq!(r.classify(&format!("/x/.codex/sessions/2026/other-{id}.jsonl"), Some("/x/.codex/sessions")), None);
         assert_eq!(r.classify(&format!("/h/.codex/archived/rollout-{id}.jsonl"), None), Some(Classified { id: id.into(), agent: None }));
         assert_eq!(r.classify(&format!("/h/elsewhere/rollout-{id}.jsonl"), None), None);
+    }
+
+    #[test]
+    fn the_newest_limits_win_whatever_order_the_rollouts_are_read_in() {
+        const MIN: f64 = 60e3;
+        let now = 1_791_000_000_000.0;
+        let mut r = Reader::new();
+        let mut note =
+            |ago: f64, pct: u64| r.note_limits(&serde_json::json!({ "primary": { "used_percent": pct, "window_minutes": 300, "resets_at": 1_791_003_600 } }), now - ago * MIN);
+        // One begun first that is still at work, then one begun later that
+        // ended before it.
+        for (ago, pct) in [(200.0, 35), (100.0, 60), (5.0, 80)] {
+            note(ago, pct);
+        }
+        for (ago, pct) in [(180.0, 40), (150.0, 35), (102.0, 60), (98.0, 60)] {
+            note(ago, pct);
+        }
+        assert_eq!(r.limits["primary"]["pct"], 80);
+        assert_eq!(r.limits["observedAt"].as_f64(), Some(now - 5.0 * MIN));
+        let kept: Vec<(f64, f64)> = r.samples.iter().map(|x| ((now - num_of(Some(x), "ts")) / MIN, num_of(Some(x), "primary"))).collect();
+        assert_eq!(kept, [(200.0, 35.0), (180.0, 40.0), (150.0, 35.0), (100.0, 60.0), (5.0, 80.0)], "in time order, without the repeats beside one");
     }
 }
