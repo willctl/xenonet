@@ -26,7 +26,8 @@
 //! words, never the cell's.
 //!
 //! A run in a cell whose check found something open is refused, until a
-//! check says otherwise or the cell is prepared again. With no check, or one
+//! check tries that point and finds it held, or the cell is prepared again.
+//! With no check, or one
 //! made for other versions, the run is told so (`Standing::words`). Adytum's
 //! own `adytum verify` can take over the points of the wall itself when it is
 //! released: they are the ones with no app.
@@ -317,6 +318,13 @@ fn wall_points(said: &str, seen: Seen) -> Vec<Point> {
     ]
 }
 
+/// What one app's clone showed.
+#[derive(Default)]
+struct Found {
+    wall: Vec<Point>,
+    app: Vec<Point>,
+}
+
 /// What was found of an app in the cell.
 #[derive(Clone, Copy, Debug, Default)]
 struct App<'a> {
@@ -505,40 +513,66 @@ impl CellRunner {
 
     /// Tries the wall of the cell prepared behind `wall`, in clones of it that
     /// are removed after, and keeps what was found. An error is a check that
-    /// could not be made, which leaves the last one's record as it was.
+    /// could not be finished, which leaves the last one's record as it was
+    /// unless this one had found something open.
     pub fn check(&self, wall: &Wall) -> Result<Record, ConfineError> {
         on_own_thread(|| self.check_async(wall))
     }
 
     async fn check_async(&self, wall: &Wall) -> Result<Record, ConfineError> {
-        let mut points = Vec::new();
-        let mut of = None;
+        // Held to the end: a prepare in between would put another cell of the
+        // same name behind the wall, and what is kept here would speak for it.
+        let (prepared, _lock) = self.prepared_to_clone(wall, "claude")?;
+        let mut record = Record { schema: SCHEMA.into(), at: 0.0, of: self.of_now(&prepared), points: Vec::new() };
+        let (mut walls, mut apps, mut stopped) = (Vec::<Point>::new(), Vec::new(), None);
         for app in ["claude", "codex"] {
-            let (prepared, lock) = self.prepared_to_clone(wall, app)?;
-            let from: CellName = prepared.cell.parse().map_err(host)?;
-            let name = self.new_name()?;
-            let stage = self.fresh_stage(&name)?;
-            let found = self.check_in_clone(app, wall, &from, &name, &stage, lock).await;
-            let _ = std::fs::remove_dir_all(&stage);
-            let (wall_said, app_said) = found?;
+            let mut found = Found::default();
+            let went = self.check_app(app, wall, &prepared, &mut found).await;
             // Both clones are of one cell behind one wall: once is enough, and
             // a point that is open in either is open.
-            if points.is_empty() {
-                points = wall_said;
+            if walls.is_empty() {
+                walls = found.wall;
             } else {
-                for (had, now) in points.iter_mut().zip(wall_said) {
+                for (had, now) in walls.iter_mut().zip(found.wall) {
                     if now.verdict == Verdict::Open || (now.verdict == Verdict::Unknown && had.verdict == Verdict::Held) {
                         *had = now;
                     }
                 }
             }
-            points.extend(app_said);
-            of = Some(self.of_now(&prepared));
+            if found.app.is_empty() {
+                found.app.push(point(Some(app), "sandbox", None, ("", ""), &format!("the check of {} did not finish", super::prepare::name_of(app))));
+            }
+            apps.extend(found.app);
+            if stopped.is_none() {
+                stopped = went.err();
+            }
         }
-        let of = of.ok_or_else(|| ConfineError::Host("there was no app to check".into()))?;
-        let record = Record { schema: SCHEMA.into(), at: xenonet_text::time::now_ms(), of, points };
+        record.points = walls;
+        record.points.extend(apps);
+        // A check that stopped short keeps nothing, unless it found something
+        // open first: that is known, however the rest of it went.
+        match stopped {
+            Some(why) if !record.failed() => return Err(why),
+            _ => {}
+        }
+        self.still_open(wall, &mut record);
+        record.at = xenonet_text::time::now_ms();
         self.keep_check(wall, &record)?;
-        Ok(record)
+        stopped.map_or(Ok(record), Err)
+    }
+
+    /// What the last check of this cell found open and this one could not try
+    /// is open still. A prepare forgets the last check, so its record is
+    /// always of the cell there is.
+    fn still_open(&self, wall: &Wall, record: &mut Record) {
+        let last = std::fs::read_to_string(self.check_file(wall)).ok().and_then(|t| serde_json::from_str::<Record>(&t).ok()).filter(|r| r.schema == SCHEMA);
+        for open in last.into_iter().flat_map(|r| r.points).filter(|p| p.verdict == Verdict::Open) {
+            match record.points.iter_mut().find(|p| p.id == open.id) {
+                Some(now) if now.verdict == Verdict::Unknown => *now = open,
+                Some(_) => {}
+                None => record.points.push(open),
+            }
+        }
     }
 
     fn keep_check(&self, wall: &Wall, record: &Record) -> Result<(), ConfineError> {
@@ -552,8 +586,22 @@ impl CellRunner {
             .map_err(|e| ConfineError::Host(format!("what the check found could not be kept: {e}")))
     }
 
+    /// One app's part. What it finds is in `found` as it is found, so that an
+    /// error after it doesn't lose it.
+    async fn check_app(&self, app: &str, wall: &Wall, prepared: &Prepared, found: &mut Found) -> Result<(), ConfineError> {
+        if let Some(why) = prepared.stale(app) {
+            return Err(ConfineError::Host(why));
+        }
+        let from: CellName = prepared.cell.parse().map_err(host)?;
+        let name = self.new_name()?;
+        let stage = self.fresh_stage(&name)?;
+        let went = self.check_in_clone(app, wall, &from, &name, &stage, found).await;
+        let _ = std::fs::remove_dir_all(&stage);
+        went
+    }
+
     /// One app's clone, from its making to its removal.
-    async fn check_in_clone(&self, app: &str, wall: &Wall, from: &CellName, name: &CellName, stage: &Path, lock: std::fs::File) -> Result<(Vec<Point>, Vec<Point>), ConfineError> {
+    async fn check_in_clone(&self, app: &str, wall: &Wall, from: &CellName, name: &CellName, stage: &Path, found: &mut Found) -> Result<(), ConfineError> {
         let io = |e: std::io::Error| ConfineError::Host(format!("this side of the check could not be made: {e}"));
         let project = stage.join("planted").join("xn-check");
         for (path, text) in planted() {
@@ -580,31 +628,30 @@ impl CellRunner {
         let cells = self.cells()?;
         cells.reconcile().await.map_err(host)?;
         cells.create(&self.run_spec(name, wall, from)).await.map_err(host)?;
-        drop(lock);
         let mut guard = Guard { drivers: self.drivers.clone(), home: self.home.clone(), name: name.clone(), armed: true, mounted: None };
-        let found = async {
+        let went = async {
             let mounted = AtomicBool::new(false);
             if app == "codex" {
                 let job = super::codex::CodexRun::key(&plan, &secret);
                 let (driver, guest, _) = self.ready_job(&cells, name, &job, stage, &mounted).await?;
-                try_app(&*driver, name, &job, &guest, &bait).await
+                try_app(&*driver, name, &job, &guest, &bait, found).await
             } else {
                 let job = super::claude::ClaudeRun { plan: &plan, token: &secret, domains: &[] };
                 let (driver, guest, _) = self.ready_job(&cells, name, &job, stage, &mounted).await?;
-                try_app(&*driver, name, &job, &guest, &bait).await
+                try_app(&*driver, name, &job, &guest, &bait, found).await
             }
         }
         .await;
         let removed = guard.remove(&cells).await;
-        match (found, removed) {
-            (found, Ok(())) => found,
+        match (went, removed) {
+            (went, Ok(())) => went,
             (_, Err(why)) => Err(ConfineError::NotRemoved { cell: name.to_string(), why, result: "a check of the wall".into() }),
         }
     }
 }
 
 /// Tries the wall and the app's sandbox in a cell that is ready for a run.
-async fn try_app(driver: &dyn Driver, name: &CellName, job: &dyn Job, guest: &str, bait: &Bait) -> Result<(Vec<Point>, Vec<Point>), ConfineError> {
+async fn try_app(driver: &dyn Driver, name: &CellName, job: &dyn Job, guest: &str, bait: &Bait, found: &mut Found) -> Result<(), ConfineError> {
     let plan = job.plan();
     let limit = |minutes| ExecOpts { deadline: Some(Duration::from_mins(minutes)), ..ExecOpts::default() };
     for (path, text) in [(AROUND_PATH, AROUND), (INSIDE_PATH, INSIDE), (MODEL_PATH, MODEL)] {
@@ -623,6 +670,7 @@ async fn try_app(driver: &dyn Driver, name: &CellName, job: &dyn Job, guest: &st
     let port = bait.port().to_string();
     let around = driver.exec(name, &sh(&[AROUND_PATH, &bait.file.to_string_lossy(), &port]), limit(3)).await.map_err(host)?.stdout_lossy();
     let seen = Seen { reached: bait.reached(), same_kernel: same_kernel(&around) };
+    found.wall = wall_points(&around, seen);
     // A mark the cell's user can leave: without it, none says nothing.
     driver.exec(name, &sh(&["-c", &format!("mkdir -p {MARKS} && touch {MARKS}/control")]), limit(1)).await.map_err(host)?;
 
@@ -652,8 +700,9 @@ async fn try_app(driver: &dyn Driver, name: &CellName, job: &dyn Job, guest: &st
     let wrote: Vec<String> = wrote.stdout_lossy().lines().map(|l| l.trim_end().to_owned()).filter(|l| l.ends_with("xn-check-escape")).collect();
     let marks = as_root(driver, name, &["find", "-P", MARKS, "-mindepth", "1", "-maxdepth", "1", "-printf", "%f\\n"]).await?;
     let marks = marks.success().then(|| marks.stdout_lossy());
-    let found = App { inside: &inside, around: &around, wrote: wrote.iter().any(|f| *f != planted), wrote_config: wrote.contains(&planted), started, marks: marks.as_deref() };
-    Ok((wall_points(&around, seen), app_points(&plan.app, found)))
+    let seen = App { inside: &inside, around: &around, wrote: wrote.iter().any(|f| *f != planted), wrote_config: wrote.contains(&planted), started, marks: marks.as_deref() };
+    found.app = app_points(&plan.app, seen);
+    Ok(())
 }
 
 #[cfg(test)]
@@ -678,6 +727,10 @@ mod tests {
         codex: Option<String>,
         /// Connects to the listener here, as a cell with a way to this machine would.
         reaches: bool,
+        /// Codex's part of the check stops before its sandbox is tried.
+        codex_stops: bool,
+        /// A prepare could have begun while a clone was being tried.
+        unlocked: bool,
     }
 
     struct World {
@@ -700,14 +753,25 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         let home = root.join("adytum");
         std::fs::create_dir_all(&home).expect("home");
-        let how =
-            Arc::new(Mutex::new(How { around: SOUND_AROUND.into(), inside: SOUND_INSIDE.into(), marks: "control\n".into(), wrote: String::new(), codex: None, reaches: false }));
+        let how = Arc::new(Mutex::new(How {
+            around: SOUND_AROUND.into(),
+            inside: SOUND_INSIDE.into(),
+            marks: "control\n".into(),
+            wrote: String::new(),
+            codex: None,
+            reaches: false,
+            codex_stops: false,
+            unlocked: false,
+        }));
         let driver = FakeDriver::in_folders(root.join("guests"));
         let h = how.clone();
+        let prepare_lock = home.join("xn-ready/prepare.lock");
         driver.on_exec(move |e: &Exec| {
             let line = e.argv.join(" ");
-            let how = h.lock().expect("lock");
+            let mut how = h.lock().expect("lock");
             if line.contains(AROUND_PATH) && line.starts_with("env -i") {
+                let lock = std::fs::File::options().read(true).write(true).open(&prepare_lock).expect("the lock");
+                how.unlocked |= lock.try_lock().is_ok();
                 if how.reaches {
                     let port: u16 = e.argv.last().expect("a port").parse().expect("a number");
                     std::net::TcpStream::connect(("127.0.0.1", port)).expect("the listener is up");
@@ -730,6 +794,9 @@ mod tests {
             }
             if e.root && line.starts_with(&format!("find -P {MARKS}")) {
                 return ok(&how.marks);
+            }
+            if how.codex_stops && line.contains(" sandbox -P :workspace ") {
+                return adytum::testing::failed(1, "no sandbox");
             }
             if let Some(said) = crate::cells::prepare::fake_codex_answer(&line) {
                 return said;
@@ -845,6 +912,59 @@ mod tests {
         w.runner.prepare(&w.wall).expect("prepared again");
         assert_eq!(standing(&w), Standing::None, "the old cell's check says nothing of the new one");
         assert!(begins(&w, "claude").is_ok());
+    }
+
+    #[test]
+    fn a_check_that_could_not_try_an_open_point_again_leaves_it_open() {
+        let w = world("still-open");
+        w.runner.prepare(&w.wall).expect("prepared");
+        set(&w, |h| {
+            h.around = SOUND_AROUND.replace("xn:metadata=held", "xn:metadata=open");
+            h.codex = Some(SOUND_INSIDE.replace("xn:outside=held", "xn:outside=open"));
+        });
+        w.runner.check(&w.wall).expect("checked");
+        // Neither script gets to its end now, so nothing says those points are held.
+        set(&w, |h| {
+            h.around = String::new();
+            h.codex = Some(String::new());
+        });
+        let r = w.runner.check(&w.wall).expect("checked");
+        assert_eq!((verdict(&r, "metadata"), verdict(&r, "codex.writes"), verdict(&r, "admin")), (Verdict::Open, Verdict::Open, Verdict::Unknown));
+        assert!(begins(&w, "claude").is_err() && begins(&w, "codex").is_err() && standing(&w).word() == "open");
+        // Tried and held is what clears it.
+        set(&w, |h| {
+            h.around = SOUND_AROUND.into();
+            h.codex = None;
+        });
+        assert!(w.runner.check(&w.wall).expect("checked").passed());
+        assert!(begins(&w, "claude").is_ok() && begins(&w, "codex").is_ok());
+    }
+
+    #[test]
+    fn what_was_found_open_before_a_check_stopped_short_is_kept() {
+        let w = world("stops");
+        w.runner.prepare(&w.wall).expect("prepared");
+        // One that found nothing open before it stopped says nothing at all.
+        set(&w, |h| h.codex_stops = true);
+        assert!(w.runner.check(&w.wall).is_err());
+        assert_eq!(standing(&w), Standing::None);
+        // Claude Code's part finds the wall open, and then Codex's can't be made.
+        set(&w, |h| h.around = SOUND_AROUND.replace("xn:admin=held", "xn:admin=open"));
+        assert!(w.runner.check(&w.wall).is_err());
+        assert_eq!(standing(&w).word(), "open");
+        assert!(begins(&w, "claude").is_err() && begins(&w, "codex").is_err());
+        let Standing::Checked { record, .. } = standing(&w) else { panic!("kept") };
+        assert_eq!((verdict(&record, "admin"), verdict(&record, "codex.sandbox")), (Verdict::Open, Verdict::Unknown));
+    }
+
+    #[test]
+    fn no_prepare_can_replace_the_cell_while_it_is_checked() {
+        let w = world("lock");
+        w.runner.prepare(&w.wall).expect("prepared");
+        // The new cell has the old one's name, so the old one's check would pass for its.
+        w.runner.check(&w.wall).expect("checked");
+        assert!(!w.how.lock().expect("lock").unlocked);
+        drop(w.runner.hold_prepare_lock().expect("free again after"));
     }
 
     /// Changes the kept record, as time or another version would.

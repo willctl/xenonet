@@ -357,11 +357,12 @@ impl CellRunner {
     async fn prepare_async(&self, wall: &Wall) -> Result<Prepared, ConfineError> {
         let name = self.prepared_name(wall)?;
         let lock = self.open_lock()?;
-        // A run clones while it holds the shared lock, which is seconds.
+        // A run clones while it holds the shared lock, which is seconds. A
+        // check holds it for as long as it works, which can be longer than this waits.
         let waited = std::time::Instant::now();
         while lock.try_lock().is_err() {
             if waited.elapsed() > Duration::from_mins(2) {
-                return Err(ConfineError::Host("another prepare, or a run cloning the prepared cell, did not finish in two minutes".into()));
+                return Err(ConfineError::Host("another prepare, a check of the prepared cell (`xenonet cells check`), or a run cloning it did not finish in two minutes".into()));
             }
             tokio::time::sleep(Duration::from_millis(250)).await;
         }
