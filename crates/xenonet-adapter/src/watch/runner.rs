@@ -307,10 +307,11 @@ fn nearest(root: &Path) -> Option<PathBuf> {
 // error that names no folder is the watcher's own: it can hand back the
 // whole batch (inotify's does once its thread has ended), and asking again
 // would never end.
-fn hand_over(mut ops: Vec<PathOp>, mut update: impl FnMut(Vec<PathOp>) -> Result<(), UpdatePathsError>) -> (Vec<PathBuf>, Vec<String>) {
+fn hand_over(mut ops: Vec<PathOp>, mut update: impl FnMut(Vec<PathOp>) -> Result<(), Box<UpdatePathsError>>) -> (Vec<PathBuf>, Vec<String>) {
     let (mut unwatched, mut why) = (Vec::new(), Vec::new());
     while !ops.is_empty() {
         let Err(e) = update(std::mem::take(&mut ops)) else { break };
+        let e = *e;
         match e.origin {
             // Already gone from the system's watch: what was asked.
             Some(PathOp::Unwatch(_)) => {}
@@ -424,7 +425,7 @@ impl Shared {
                 None => {}
             }
         }
-        let (unwatched, why) = hand_over(ops, |ops| self.notify.update_paths(ops));
+        let (unwatched, why) = hand_over(ops, |ops| self.notify.update_paths(ops).map_err(Box::new));
         for dir in unwatched {
             if let Some(c) = self.counts.get_mut(&dir) {
                 c.mode = None;
@@ -703,7 +704,7 @@ mod tests {
         let (unwatched, why) = hand_over(ops, |ops| {
             asked += 1;
             assert_eq!(asked, 1, "asked again");
-            Err(UpdatePathsError::new(notify::Error::generic("gone"), None, ops))
+            Err(Box::new(UpdatePathsError::new(notify::Error::generic("gone"), None, ops)))
         });
         assert_eq!(unwatched, [PathBuf::from("a"), PathBuf::from("b")]);
         assert_eq!(why.len(), 1, "{why:?}");
