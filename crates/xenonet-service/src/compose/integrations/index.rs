@@ -7,7 +7,6 @@ use crate::compose::integrations::common::{clean, fail, query, Fail};
 use serde_json::{json, Map, Value};
 use std::sync::OnceLock;
 use xenonet_os::files;
-use xenonet_os::nodepath::NATIVE;
 
 /// Whether settings.json says to read Pi's sessions.
 pub fn pi_on(settings_file: Option<&str>) -> bool {
@@ -26,7 +25,7 @@ pub fn set_pi(settings_file: Option<&str>, on: &Value) -> Result<Value, Fail> {
 }
 
 pub fn pi_root(home: &str) -> String {
-    NATIVE.join(&[home, ".pi", "agent", "sessions"])
+    crate::compose::integrations::pi::root(home, xenonet_os::fx::env_set)
 }
 
 pub fn pi_root_shown(home: &str) -> String {

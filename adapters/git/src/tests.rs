@@ -278,6 +278,60 @@ fn reads_a_reftable_repos_head_through_git() {
     let r = open(&app).unwrap();
     assert!(r.reftable());
     assert_eq!(r.head(), Some(Head::Branch { name: "main".into(), commit: Some(head.clone()) }));
-    git_in(&app, &["checkout", "-q", "--detach"]);
-    assert_eq!(r.head(), Some(Head::Detached { commit: head }));
+    // What git writes for a commit, a checkout and a linked worktree's own
+    // is watched, though HEAD and refs/ stay as they are.
+    let counted = |r: &Repo, wrote: &[PathBuf]| wrote.iter().any(|p| r.watch().iter().any(|s| s.matches(p)));
+    let wt = t.0.join("app-wt");
+    git_in(&app, &["worktree", "add", "-q", "-b", "side", &wt.to_string_lossy()]);
+    let side = open(&wt).unwrap();
+    assert_eq!((side.branch().as_deref(), side.commit()), (Some("side"), Some(head.clone())));
+    for (dir, repo, args) in [
+        (&app, &r, &["commit", "-q", "--allow-empty", "-m", "second"][..]),
+        (&app, &r, &["checkout", "-q", "--detach"]),
+        (&wt, &side, &["commit", "-q", "--allow-empty", "-m", "third"]),
+        (&wt, &side, &["checkout", "-q", "-b", "next"]),
+    ] {
+        let before = files_under(&app.join(".git"));
+        git_in(dir, args);
+        let wrote = written_since(&app.join(".git"), &before);
+        assert!(counted(repo, &wrote), "git {args:?} is seen: {wrote:?}");
+    }
+    let before = files_under(&app.join(".git"));
+    std::fs::write(app.join("a.txt"), "b\n").unwrap();
+    git_in(&app, &["add", "a.txt"]);
+    assert!(!counted(&r, &written_since(&app.join(".git"), &before)), "the index isn't watched");
+    assert_eq!(side.branch().as_deref(), Some("next"));
+    assert_eq!(r.head(), Some(Head::Detached { commit: git_in(&app, &["rev-parse", "HEAD"]) }));
+}
+
+// Every act git's own files record is seen, and staging alone isn't, by the
+// files git writes for each (integrations/git/probe.mjs), in both ways it
+// keeps refs, whatever git this machine has.
+#[test]
+fn watches_what_git_writes_for_each_act() {
+    let contract: serde_json::Value = serde_json::from_str(include_str!("../../../integrations/git/contract/layout.json")).unwrap();
+    for (format, layout) in contract.as_object().unwrap() {
+        let t = temp(&format!("layout-{format}"));
+        let dot = t.0.join("app/.git");
+        let own = dot.join("worktrees/side");
+        std::fs::create_dir_all(&own).unwrap();
+        let side = t.0.join("side");
+        std::fs::create_dir_all(&side).unwrap();
+        let text = |k: &str| layout["worktree"][k].as_str().unwrap();
+        std::fs::write(dot.join("HEAD"), layout["head"].as_str().unwrap()).unwrap();
+        std::fs::write(own.join("HEAD"), text("HEAD")).unwrap();
+        std::fs::write(own.join("commondir"), text("commondir")).unwrap();
+        std::fs::write(side.join(".git"), text(".git").replace(&format!("/work/{format}"), &t.0.join("app").to_string_lossy())).unwrap();
+        if format == "reftable" {
+            std::fs::create_dir_all(dot.join("reftable")).unwrap();
+        }
+        let (main, linked) = (open(&t.0.join("app")).unwrap(), open(&side).unwrap());
+        assert_eq!((linked.kind.clone(), linked.git_dir.clone()), (Kind::Worktree { main: t.0.join("app") }, own), "{format}");
+        assert_eq!(main.reftable(), format == "reftable");
+        for (act, wrote) in layout["acts"].as_object().unwrap() {
+            let repo = if act.starts_with("worktree") { &linked } else { &main };
+            let seen = wrote.as_array().unwrap().iter().any(|p| repo.watch().iter().any(|s| s.matches(&dot.join(p.as_str().unwrap()))));
+            assert_eq!(seen, act != "stage", "{format}: {act} writes {wrote}");
+        }
+    }
 }

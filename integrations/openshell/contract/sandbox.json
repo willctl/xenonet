@@ -1,0 +1,35 @@
+{
+  "created": {
+    "command": [
+      "pi",
+      "--print",
+      "--",
+      "- list; the files"
+    ],
+    "image": "registry.example/agent:1",
+    "labels": {
+      "xenonet-job": "xeno-0123456789abcd"
+    },
+    "name": "xeno-0123456789abcd",
+    "waits": true
+  },
+  "get": {
+    "exit_code": 0,
+    "name": "xeno-0123456789abcd",
+    "phase": "Completed"
+  },
+  "list": {
+    "next_page_token": "",
+    "sandboxes": [
+      {
+        "exit_code": null,
+        "name": "xeno-0123456789abcd",
+        "phase": "Ready"
+      }
+    ]
+  },
+  "list of none": {
+    "next_page_token": "",
+    "sandboxes": []
+  }
+}

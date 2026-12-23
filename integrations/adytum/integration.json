@@ -1,0 +1,70 @@
+{
+  "schema": "integration/v1",
+  "id": "adytum",
+  "name": "Adytum and its cells",
+  "kind": "library",
+  "owner": [
+    "crates/xenonet-service/src/cells.rs",
+    "crates/xenonet-service/src/cells",
+    "crates/xenonet-doctor/src/cells.rs",
+    "crates/xenonet-engine/src/confine.rs"
+  ],
+  "upstream": [
+    {
+      "name": "https://github.com/willctl/adytum",
+      "registry": "git",
+      "channel": "main",
+      "verified": "0ff5a515eac4b99fe1e5ffb50d2c91e81dea2569",
+      "checked": "2026-12-23",
+      "held": "main is one commit on (6615f00), which only adds a way to drive Firefox in desktop cells. XenoNet makes none, so the pin moves with the next change it needs."
+    },
+    {
+      "name": "lima-vm/lima",
+      "registry": "github",
+      "channel": "latest",
+      "verified": null,
+      "checked": null,
+      "held": "XenoNet's lab and cells were last run with 2.1.2; a newer one needs a Mac to try."
+    },
+    {
+      "name": "openai/codex",
+      "registry": "github",
+      "channel": "rust-v",
+      "verified": "0.180.0",
+      "checked": "2026-12-23"
+    }
+  ],
+  "surfaces": [
+    {
+      "name": "the adytum crate",
+      "how": "package",
+      "used": [
+        "Cargo.toml",
+        "crates/xenonet-service/src/cells.rs",
+        "crates/xenonet-service/src/cells",
+        "crates/xenonet-service/src/compose/integrations/openshell.rs",
+        "crates/xenonet-doctor/src/cells.rs",
+        "crates/xenonet-engine/src/confine.rs",
+        "adapters/acp/src/client.rs"
+      ],
+      "snapshot": null,
+      "source": "its source at the pinned commit; the compiler holds XenoNet to it",
+      "verified": "0ff5a515eac4b99fe1e5ffb50d2c91e81dea2569"
+    },
+    {
+      "name": "Codex's release in a cell",
+      "how": "live",
+      "used": [
+        "crates/xenonet-service/src/cells/codex.rs"
+      ],
+      "snapshot": null,
+      "source": "the release's four musl archives, downloaded and hashed, and their programs compared with npm's",
+      "verified": "0.180.0"
+    }
+  ],
+  "minimum": null,
+  "unverified": [
+    "Anything in a real Lima cell: this machine has no Lima and no KVM. On a Mac, ADYTUM_LIVE=1 npm run cargo -- test -p xenonet-service --test cells_live."
+  ],
+  "notes": "Adytum pins the cells' images itself (crates/adytum/pins.json, each by sha256): Ubuntu 24.04 for a Lima cell, gVisor, microsandbox and Firecracker. bubblewrap, socat and git come from Ubuntu's archive when a cell is prepared, and Claude Code from its installer, so those aren't pinned; the prepared cell records Claude Code's version."
+}
