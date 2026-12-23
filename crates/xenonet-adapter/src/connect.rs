@@ -114,9 +114,9 @@ pub struct Options {
     /// The xenonet binary the entries run.
     pub bin: String,
     pub home: String,
-    pub claude_config_dir: Option<String>,
-    pub codex_home: Option<String>,
-    pub grok_home: Option<String>,
+    /// The folders the environment moves apps to (`moved_folders`), each
+    /// by its app's id.
+    pub folders: Vec<(String, String)>,
     pub console_mcp: bool,
     pub platform: String,
     pub instances: Vec<Instance>,
@@ -135,14 +135,27 @@ impl Options {
     fn in_root(&self, app: &App, root: &str) -> Option<Options> {
         let env = app.roots.as_ref()?.env.clone();
         let mut o = Options { roots: Vec::new(), cli_env: vec![(env.clone(), root.to_string())], ..self.clone() };
-        match env.as_str() {
-            "CLAUDE_CONFIG_DIR" => o.claude_config_dir = Some(root.to_string()),
-            "CODEX_HOME" => o.codex_home = Some(root.to_string()),
-            "GROK_HOME" => o.grok_home = Some(root.to_string()),
-            _ => return None,
-        }
+        o.folders.retain(|(id, _)| *id != app.id);
+        o.folders.push((app.id.clone(), root.to_string()));
         Some(o)
     }
+
+    /// The folder the environment moves `app` to, when it names one.
+    pub fn moved_folder(&self, app: &App) -> Option<&str> {
+        self.folders.iter().find(|(id, _)| *id == app.id).map(|(_, dir)| dir.as_str())
+    }
+
+    /// `app`'s folder: where the environment moves it, else its default
+    /// under the home folder ("" for an app the registry gives none).
+    pub fn folder(&self, app: &App) -> String {
+        self.moved_folder(app).map_or_else(|| app.roots.as_ref().map(|r| r.under(&self.home)).unwrap_or_default(), str::to_string)
+    }
+}
+
+/// The folders the environment moves the registry's apps to, for
+/// `Options::folders`: each app's own variable, as `var` answers it.
+pub fn moved_folders(var: impl Fn(&str) -> Option<String>) -> Vec<(String, String)> {
+    crate::apps::apps().iter().filter_map(|a| Some((a.id.clone(), var(&a.roots.as_ref()?.env)?))).collect()
 }
 
 /// The folders she named, as XenoNet saves them (`{ app: [folder] }`), for
@@ -1102,6 +1115,23 @@ mod tests {
             instances: vec![Instance { id: "installed".into(), name: "XenoNet".into(), port: 47840.0 }, Instance { id: "dev".into(), name: "XenoNet Dev".into(), port: 47842.0 }],
             ..Options::default()
         }
+    }
+
+    #[test]
+    fn an_apps_folder_is_where_its_variable_says_or_its_default() {
+        let app = |id: &str| crate::apps::app(id).unwrap();
+        let folders = moved_folders(|k| (k == "CODEX_HOME").then(|| "/elsewhere/codex".to_string()));
+        assert_eq!(folders, [("codex".to_string(), "/elsewhere/codex".to_string())]);
+        let o = Options { folders, ..options(47840.0) };
+        assert_eq!((o.folder(app("codex")).as_str(), o.moved_folder(app("codex"))), ("/elsewhere/codex", Some("/elsewhere/codex")));
+        assert_eq!((o.folder(app("claude")), o.moved_folder(app("claude"))), (join("/h", ".claude"), None));
+        assert_eq!(o.folder(app("grok")), join("/h", ".grok"));
+        // A folder she named stands in for the app's own, however that was
+        // found, and for no other app's.
+        let there = o.in_root(app("codex"), "/h/.codex-work").unwrap();
+        assert_eq!((there.folder(app("codex")).as_str(), there.folder(app("claude"))), ("/h/.codex-work", join("/h", ".claude")));
+        assert_eq!(there.cli_env, [("CODEX_HOME".to_string(), "/h/.codex-work".to_string())]);
+        assert!(o.in_root(app("gemini"), "/x").is_none(), "an app the registry gives no folder");
     }
 
     #[test]

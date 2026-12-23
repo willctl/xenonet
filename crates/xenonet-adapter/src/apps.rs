@@ -115,6 +115,17 @@ pub struct Roots {
     pub elsewhere: Vec<(String, String)>,
 }
 
+impl Roots {
+    /// The default folder, under the home folder `home`.
+    pub fn under(&self, home: &str) -> String {
+        match self.default.strip_prefix("~/") {
+            Some(rest) => xenonet_os::nodepath::join(&[home, rest]),
+            None if self.default == "~" => home.to_string(),
+            None => self.default.clone(),
+        }
+    }
+}
+
 /// How XenoNet connects an app: its config format, the hook events it
 /// adds, in order, each with its matcher when it takes one, and the events
 /// whose answers the app passes over.
