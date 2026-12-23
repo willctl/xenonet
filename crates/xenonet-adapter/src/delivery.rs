@@ -287,6 +287,10 @@ pub struct Ways {
     /// The command that starts a session with XenoNet's MCP server (by its
     /// name) as a channel, for an app with channels.
     pub channel_command: Option<fn(&str) -> String>,
+    /// What that settings file holds, in the app's own format: a session
+    /// started with it listens at XenoNet's port for up to these seconds
+    /// after each turn.
+    pub listen_settings: Option<fn(f64, f64) -> Value>,
     /// The command that starts a session listening after each turn with
     /// a settings file (its path, quoted for a shell).
     pub listen_command: Option<fn(&str) -> String>,
