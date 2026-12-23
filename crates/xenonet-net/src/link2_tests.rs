@@ -1045,6 +1045,30 @@ fn a_reconnect_storm_ends_with_one_connection_a_pair_and_every_entry_once() {
 }
 
 #[test]
+fn a_connection_that_ended_before_it_is_served_never_takes_the_place_of_the_live_one() {
+    let mut s = sim(14);
+    let all: &[u8] = &[A, B];
+    let (a, b) = (Party::new(A, &[(N1, all)]), Party::new(B, &[(N1, all)]));
+    serve(&mut s, &b);
+    s.client("a", async move {
+        a.start().await?;
+        settled(&a, &b).await?;
+        let old = a.links().mesh().link(peer(B), Alpn::Link).unwrap();
+        old.close(Close::Crossed);
+        until("another connection", || a.links().mesh().link(peer(B), Alpn::Link).is_some()).await?;
+        settled(&a, &b).await?;
+        // The one that ended is handed over late: its hello took a while.
+        a.links().adopt(old);
+        assert!(a.links().is_connected(peer(B)), "the live one stays");
+        let e = a.claim(N1, 1);
+        a.send(&e, B);
+        until("b has the entry", || b.kept_from(A, N1).len() == 1).await?;
+        Ok(())
+    });
+    s.run().unwrap();
+}
+
+#[test]
 fn a_restored_author_writes_from_a_new_incarnation_and_nothing_freezes() {
     let mut s = sim(14);
     let a = Party::new(A, &[(N1, &[A, B])]);

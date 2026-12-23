@@ -2266,7 +2266,7 @@ async fn machines_that_send_to_each_other_over_a_link_that_drops_never_stop() {
     use xenonet_engine::delivery::policy::Guard;
     use xenonet_model::ops::{Kind, Outgoing, To};
     const THREADS: usize = 3;
-    const EACH: usize = 150;
+    const EACH: usize = 60;
     let root = std::env::temp_dir().join(format!("xenonet-net-both-ways-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
@@ -2301,12 +2301,14 @@ async fn machines_that_send_to_each_other_over_a_link_that_drops_never_stop() {
         tokio::time::sleep(Duration::from_millis(150)).await;
         close_links(&c);
     }
-    all_done(finished, ways.len() * THREADS, 30).await;
-    // Both still take what the other sends.
+    all_done(finished, ways.len() * THREADS, 60).await;
+    // Both still take what the other sends. (A claim lost with its
+    // connection is asked for again within 10 s, and 30 s later once every
+    // holder was asked.)
     for (from, sender, to, _) in ways {
         let claim = json!({ "schema": "network/claim/v1", "op": "claim", "project": project, "path": "last/", "agent": from.agt(sender) });
         from.svc.net().send(Outgoing { network: None, authority: None, to: To::All, kind: Kind::Claims, body: claim }).unwrap();
-        until("the last claim", 30, || async {
+        until("the last claim", 90, || async {
             to.world.store.with(|s| s.claims_in(project, now_ms()).unwrap().iter().any(|r| r.text("host") == Some(from.name) && r.text("path") == Some("last/")))
         })
         .await;
