@@ -1,0 +1,66 @@
+{
+  "schema": "integration/v1",
+  "id": "openai",
+  "name": "OpenAI sign-in and plan limits",
+  "kind": "provider",
+  "owner": [
+    "adapters/codex/src/signin.rs",
+    "adapters/codex/src/map.rs",
+    "crates/xenonet-service/src/cells/login.rs",
+    "crates/xenonet-service/src/cells/revoke.rs",
+    "crates/xenonet-service/src/compose/runtime/chatgpt.rs"
+  ],
+  "upstream": [
+    {
+      "name": "@openai/codex",
+      "registry": "npm",
+      "channel": "latest",
+      "verified": "0.180.0",
+      "checked": "2026-12-23"
+    }
+  ],
+  "surfaces": [
+    {
+      "name": "signing in with a device code, auth.json, refresh, refusals and revoke",
+      "how": "live",
+      "used": [
+        "adapters/codex/src/signin.rs",
+        "adapters/codex/src/map.rs",
+        "adapters/codex/src/sandbox.rs",
+        "crates/xenonet-service/src/cells/login.rs",
+        "crates/xenonet-service/src/cells/revoke.rs"
+      ],
+      "snapshot": "contract/sign-in.json",
+      "source": "codex login, exec and logout against a stand-in for OpenAI on 127.0.0.1 (session.mjs)",
+      "verified": "0.180.0"
+    },
+    {
+      "name": "plan limits in a rollout's token_count",
+      "how": "live",
+      "used": [
+        "adapters/codex/src/reader.rs"
+      ],
+      "snapshot": "contract/limits.json",
+      "source": "the rollout codex exec writes when the stand-in's answer carries x-codex-* limits",
+      "verified": "0.180.0"
+    },
+    {
+      "name": "plan ids and names",
+      "how": "package",
+      "used": [
+        "adapters/codex/src/signin.rs"
+      ],
+      "snapshot": "contract/plans.json",
+      "source": "codex-rs/protocol/src/auth.rs at the release's tag",
+      "verified": "0.180.0"
+    }
+  ],
+  "minimum": null,
+  "unverified": [
+    "What OpenAI's own servers answer: everything here was a stand-in with made-up tokens. A person signs in with `xenonet runs sign-in --app codex`, runs one turn and signs out (cells_live.rs with ADYTUM_LIVE=1 does the same).",
+    "That a real access token still says when it ends (exp), which is what makes Codex refresh it. Codex 0.171.0's live check saw one that did.",
+    "Whether switching device code sign-in off in ChatGPT is what makes the code request a 404, and what the setting is called now: OpenAI's pages couldn't be reached from here, and other sites give two labels. A person tries it with the setting off.",
+    "Which other limits (limit_id) OpenAI reports today, and whether a plan's own is always `codex`: Codex's source treats a limit with no id as `codex`, and picks that one as the account's."
+  ],
+  "notes": "Codex runs in a cell are pinned to 0.171.0 (crates/xenonet-service/src/cells/codex.rs); its prompt is adapters/codex/tests/golden/device-prompt-0.171.0.txt and session.mjs records the same of 0.171.0 as of 0.180.0 but for one thing: with no sign-in 0.171.0 asks OpenAI and says its refusal as an event, and 0.180.0 says so on standard error and ends. The use_agent_identity feature (off, under development in 0.180.0) keeps an agent_identity beside the ChatGPT session in auth.json, which check_session refuses: look again when it is on. A sign-in kept in the system's credential store (cli_auth_credentials_store) isn't read. Codex keeps a second account's session in the same auth.json (other_sessions, codex-rs/login/src/auth/storage/saved_sessions.rs); the one at the root is the one in use, and the only one XenoNet reads."
+}
