@@ -5593,7 +5593,6 @@ async fn a_machine_back_after_its_presence_ended_shows_its_sessions_again() {
     let theirs = || async { a.engine_state().await["agents"].as_array().unwrap().iter().filter(|x| x["host"].is_string()).count() };
     until("studio shows laptop's sessions", 20, || async { theirs().await == 2 }).await;
 
-    use xenonet_net::dial::Dial as _;
     let link = |h: &Host| h.svc.node().shared().link2().unwrap();
     for h in [&a, &b] {
         link(h).links.keep([]);
