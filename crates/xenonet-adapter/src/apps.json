@@ -22,7 +22,7 @@
   "identity": "claude",
   "limits": "claude",
   "team": "Q6L2SF6YDW",
-  "checked": "2.1.327",
+  "checked": "2.1.357",
   "connect": {
    "format": "claude-settings",
    "events": [
@@ -46,7 +46,8 @@
      "SessionEnd"
     ],
     [
-     "Notification"
+     "Notification",
+     "permission_prompt|elicitation_dialog|elicitation_url_dialog"
     ]
    ]
   },
