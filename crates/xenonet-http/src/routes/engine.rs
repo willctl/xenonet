@@ -17,7 +17,7 @@
 //! against its events.
 
 use crate::actor_caller::{rates, retry_after, ActorCaller};
-use crate::borrowed::{attest, platform, Sender};
+use crate::borrowed::{attest, Sender};
 use crate::cores::{ok, Actors, Channels, Connect, CoreError, Engine, State, Verify};
 use crate::ctx::{fail, pending_reply};
 use crate::http::{Reply, Req};
@@ -204,7 +204,7 @@ impl EngineRoutes<'_> {
                 let info = self.actors.as_ref().and_then(|a| a.info(&id));
                 let name = info.as_ref().and_then(|i| i.get("name")).and_then(Value::as_str).map_or_else(|| slug.clone(), str::to_string);
                 let product = info.as_ref().and_then(|i| i.get("product")).and_then(|p| p.get("id")).and_then(Value::as_str).map(str::to_string);
-                json!({ "envelope": attest(Sender { id: &id, kind: "actor", name: Some(name), product }, "token", &verdict, self.home, self.now, platform()) })
+                json!({ "envelope": attest(Sender { id: &id, kind: "actor", name: Some(name), product }, "token", &verdict, self.home, self.now) })
             })
         });
         match self.op(name, &id, &body, extra).await {
@@ -291,7 +291,7 @@ impl EngineRoutes<'_> {
         self.engine.touch(&me, json!({ "app": me.split(':').next().unwrap_or(""), "cwd": cwd, "via": "mcp", "pid": pid }))?;
         let extra = if name == "send" || name == "handoff" {
             let title = self.engine.view(&me).await.ok().flatten().and_then(|v| v.get("title").cloned()).and_then(|t| t.as_str().map(str::to_string));
-            Some(json!({ "envelope": attest(Sender { id: &me, kind: "agent", name: title, product: None }, "session", &verdict, self.home, self.now, platform()) }))
+            Some(json!({ "envelope": attest(Sender { id: &me, kind: "agent", name: title, product: None }, "session", &verdict, self.home, self.now) }))
         } else {
             None
         };

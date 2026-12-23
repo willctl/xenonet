@@ -27,7 +27,7 @@ pub mod themes;
 pub mod tray;
 pub mod workspace;
 
-use crate::borrowed::{attest, platform, Sender};
+use crate::borrowed::{attest, Sender};
 use crate::cores::settings::{MAX_BRIEF, NEEDS_INPUT_URL};
 use crate::cores::{ok, CoreError, Kind};
 use crate::ctx::{pending_reply, Answer, Ctx};
@@ -123,7 +123,7 @@ async fn api_inner(ctx: &Arc<Ctx>, req: &mut Req) -> Answer {
         if !(local_id(&to) || xenonet_model::ids::AgentId::parse(&to).is_ok()) {
             return Ok(Reply::coded(400, "bad-request", "write to a session or an actor by its id (claude:<session id>, actor:<slug>, or its agt_)"));
         }
-        let envelope = attest(Sender { id: YOU, kind: "you", name: Some("you".into()), product: None }, "window", &Value::Null, &ctx.config.home, ctx.now(), platform());
+        let envelope = attest(Sender { id: YOU, kind: "you", name: Some("you".into()), product: None }, "window", &Value::Null, &ctx.config.home, ctx.now());
         return Ok(match cores.engine.send(YOU, json!({ "to": to, "text": body.get("text") }), Some(json!({ "envelope": envelope }))).await {
             Ok(v) => Reply::json(200, v),
             Err(e) if e.is_pending() => pending_reply(&e),

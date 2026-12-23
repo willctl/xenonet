@@ -679,18 +679,21 @@ to 16 direct addresses, a time and a TTL of up to a day, signed by the
 machine signing key, so a copied `host.key` can't say where the machine
 is. A machine signs its own for 10 minutes and sends it on each
 connection's control stream, with the records it holds of the other
-members, so a machine that reached one member finds the rest. A receiver
-takes one only when, by its own chain, the host is a member with that
-endpoint id, the signature is by its machine signing key, and the relay
-is one the network lists. One made more than five minutes ahead is
-dropped, and so is one no newer than the one held. One past its time is
-still where to try first: a member on a network that's been up a while has
-no newer one of the others, since each goes only on a connect. It's kept
-and dialled, and passed on only on a connect or a join. Records go into
-iroh's memory lookup, for their TTL or, past it, ten minutes, and into
-`addresses.json` in the network's folder, so after a restart a machine
-dials the members where they were. A Tailscale or WireGuard address is
-just another direct address.
+members, so a machine that reached one member finds the rest. When its
+direct addresses or home relay change it signs another and tells the
+members it's connected to at once, but not again within a minute, so an
+interface that comes and goes can't have them passing records on without
+end. A receiver takes one only when, by its own chain, the host is a
+member with that endpoint id, the signature is by its machine signing
+key, and the relay is one the network lists. One made more than five
+minutes ahead is dropped, and so is one no newer than the one held. One
+past its time is still where to try first: a member on a network that's
+been up a while has no newer one of the others, since each goes only on
+a connect or a move. It's kept and dialled, and passed on only on a connect or a
+join. Records go into iroh's memory lookup, for their TTL or, past it,
+ten minutes, and into `addresses.json` in the network's folder, so after
+a restart a machine dials the members where they were. A Tailscale or
+WireGuard address is just another direct address.
 
 ## Clocks
 
@@ -911,7 +914,8 @@ recipient decides it ([authorization.md](authorization.md)), stores it
 with an envelope saying it came over the network from that machine, with
 the original sender's kind and attestation as its machine vouched for
 them, and delivers it as local mail. Receipts (`stored`, then `seen`) come
-back the same way; a repeat gets the stored receipt again. Replies go back
+back the same way; a repeat gets the stored receipt again, also when what
+is shared has changed since. Replies go back
 by `reply_to`, and the 6-hop limit counts hops across machines. `repo`
 reaches the sessions in checkouts of the project on every machine, `all`
 every machine, and the 25-agent fan-out cap counts the whole network.
@@ -934,6 +938,8 @@ project, or a project on one machine. A handoff to a project goes to the
 sessions in its checkouts, on that machine if it names one, and waits for
 the next session to start in one. When no session was told now, the answer
 says why (`notTold`).
+A machine offers and accepts only for its own agents: one naming another
+machine's is refused, since what comes of it is told in that agent's name.
 The making machine decides who takes it, so it's taken once, and every
 session that asked for it is told: the one that has it, with what the work
 is, and the others who took it. One no one takes lapses after a week.
@@ -1232,8 +1238,7 @@ in several.
 ## Not built yet
 
 - **Relays.** No command installs `relay-ca.pem` or sets a relay's auth
-  token, and a home relay or a direct address that moves reaches the
-  members in the next address record a connection sends.
+  token.
 - **Past 50 machines.** Connections are kept to every member up to 50;
   the lazy dial past that isn't built.
 - **The engine in several networks.** Presence is one body for every

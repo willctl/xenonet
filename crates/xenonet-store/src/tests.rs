@@ -107,6 +107,24 @@ fn a_chain_is_rebuilt_from_its_stored_entries() {
 }
 
 #[test]
+fn a_transaction_whose_work_panics_is_rolled_back_and_holds_up_no_one() {
+    let db = std::sync::Arc::new(Db::memory().unwrap());
+    let its = db.clone();
+    let died = std::thread::spawn(move || {
+        its.transaction(|| -> Result<(), sql::SqlError> {
+            its.write(|c| Ok(c.execute_batch("CREATE TABLE t (x)")?)).unwrap();
+            panic!("what applies an entry broke")
+        })
+    });
+    assert!(died.join().is_err());
+    let (done, wrote) = std::sync::mpsc::channel();
+    let other = db.clone();
+    std::thread::spawn(move || done.send(other.write(|c| Ok(c.execute_batch("CREATE TABLE t (y)")?))));
+    let wrote = wrote.recv_timeout(std::time::Duration::from_secs(10)).expect("another thread's write waits for no one");
+    assert!(wrote.is_ok(), "and what the panic cut short isn't there: {wrote:?}");
+}
+
+#[test]
 fn another_threads_call_waits_for_a_transaction_to_end() {
     let db = std::sync::Arc::new(Db::memory().unwrap());
     let other = db.clone();

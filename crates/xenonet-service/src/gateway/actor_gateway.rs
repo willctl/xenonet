@@ -24,7 +24,7 @@
 //! tests/fixtures/gateway.json.
 
 use crate::actor_caller::{retry_after, Rate, BUCKETS};
-use crate::borrowed::{attest, now_ms, platform, Sender};
+use crate::borrowed::{attest, now_ms, Sender};
 use crate::cores::{Actors, Engine, Registration, Reports, Runs};
 use crate::http::{node_headers, parse_target, Reply};
 use bytes::Bytes;
@@ -755,7 +755,6 @@ impl ActorGateway {
                     &Value::Null,
                     &std::env::var("HOME").unwrap_or_default(),
                     t,
-                    platform(),
                 );
                 let mut m = Map::new();
                 for (to_key, from) in [("to", "to"), ("text", "text"), ("replyTo", "reply_to")] {

@@ -53,7 +53,10 @@ the system drops events.
   rest of its health it has `last` and `slowest`: when that refresh ended,
   its `ms`, and the `phases` it spent them in, which add up to it. A
   refresh that takes a second or more also leaves a `state.slow` line in
-  the service's log with its phases, longest first.
+  the service's log with its phases, longest first. It waits 5 seconds for
+  an app to list its sessions. One that takes longer keeps the sessions it
+  had, its source says so, and the map is made again when its list comes,
+  with never two lists of an app going at once.
 - Health is about the machinery, not the news it brings: a source that
   answers "nothing to report" (plan usage without a sign-in) is fine. An
   idle block isn't a problem: the Codex client stays idle until something

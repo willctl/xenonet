@@ -337,13 +337,18 @@ impl Db {
     /// already, in which case it's part of that one. The store isn't held
     /// while `f` runs: `f` makes its calls as any caller does, and another
     /// thread's calls wait for the transaction to end. On an error from
-    /// `f`, or from the commit, nothing it wrote stays.
+    /// `f`, or from the commit, nothing it wrote stays, nor when `f`
+    /// panics: left open, it would keep every other thread waiting for good.
     pub fn transaction<T, E: From<sql::SqlError>>(&self, f: impl FnOnce() -> Result<T, E>) -> Result<T, E> {
         if self.in_transaction() {
             return f();
         }
         self.begin()?;
-        match f() {
+        // Dropped only by a panic, which rolls back.
+        let open = Holding(self, true);
+        let out = f();
+        std::mem::forget(open);
+        match out {
             Ok(v) => self.commit().map(|()| v).map_err(E::from),
             Err(e) => {
                 self.rollback();

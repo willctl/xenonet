@@ -194,7 +194,9 @@ impl EngineSink {
         let spawned = std::thread::Builder::new().name("xenonet-net-sink".into()).spawn(move || {
             while let Ok(job) = rx.recv() {
                 if let Some(w) = worker.upgrade() {
-                    job(&w);
+                    // One that panics is noted by the panic hook and ends
+                    // there: with this thread, what waits behind it would go.
+                    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job(&w)));
                 }
             }
         });
@@ -334,6 +336,15 @@ fn applying<T>(
     db: &xenonet_store::Db,
     f: impl FnOnce() -> std::result::Result<T, xenonet_store::sql::SqlError>,
 ) -> std::result::Result<T, xenonet_store::sql::SqlError> {
+    // What a panic in `f` put off goes with what it wrote: left there, all
+    // this thread sends after would wait behind it.
+    struct Forget;
+    impl Drop for Forget {
+        fn drop(&mut self) {
+            LATER.set(None);
+        }
+    }
+    let _forget = Forget;
     LATER.set(Some(Vec::new()));
     let out = db.transaction(f);
     let later = LATER.take().unwrap_or_default();
@@ -739,7 +750,7 @@ fn apply(w: &Runtime, host: &str, e: &xenonet_net::feed::FeedEntry, authority: &
     let done = match e.kind {
         EntryKind::Message => agent_in(w, &e.author, &e.body).and_then(|()| message_in(w, host, &e.body, authority, e.at as f64)),
         EntryKind::Receipt => receipt_in(w, host, &e.body),
-        EntryKind::Handoff => handoff_in(w, host, &e.body),
+        EntryKind::Handoff => handoff_in(w, host, &e.author, &e.body),
         // The feed applies a compact entry itself: what it leaves out is
         // closed there (`Applied::ended`).
         EntryKind::Compact => Ok(()),
@@ -1772,20 +1783,29 @@ fn message_in(w: &Runtime, from: &str, b: &Value, authority: &Value, at: f64) ->
         reaching.push(parse_actor_id(&local).and_then(|slug| xenonet_authz::ActorSlug::new(slug).ok()).map_or(Reaching::Unplaced, Reaching::Actor));
     }
     let decided = judge_remote_reaching(w, &mut g, &SentBy { host: from, kind: &kind, sender: &sender, authority: &authority }, resource, xenonet_authz::Act::Message, reaching);
-    if let Err(why) = decided {
-        receipt(w, from, &mid, &target, "refused", Some(&why));
-        return Ok(());
-    }
     // The person is one person, on every machine.
     let sender_id = if kind == "person" { YOU.to_string() } else { agent.clone().unwrap_or_default() };
-    // A repeat (the sender didn't hear the stored receipt): say so again.
+    // A repeat: the sender didn't hear the stored receipt.
     let had = store(w, |s| s.message_by_mid(&mid, Some(from)))?;
-    if let Some(m) = &had {
-        let id = m.num("id").unwrap_or(f64::NAN);
-        if store(w, |s| s.delivery(id, &local))?.is_some() {
-            receipt(w, from, &mid, &target, stored_as(w, &local), None);
-            return Ok(());
+    let repeat = match had.as_ref().and_then(|m| m.num("id")) {
+        Some(id) => store(w, |s| s.delivery(id, &local))?.is_some(),
+        None => false,
+    };
+    if let Err(why) = decided {
+        // One that was taken before what is shared changed stays stored,
+        // whatever would be said of it now. That is said only of the same
+        // words from the same sender, which has to have sent them, and says
+        // nothing of how the session stands since.
+        if repeat && had.as_ref().is_some_and(|m| m.text("sender") == Some(sender_id.as_str()) && m.text("body") == Some(body.read().as_str())) {
+            receipt(w, from, &mid, &target, "stored", None);
+        } else {
+            receipt(w, from, &mid, &target, "refused", Some(&why));
         }
+        return Ok(());
+    }
+    if repeat {
+        receipt(w, from, &mid, &target, stored_as(w, &local), None);
+        return Ok(());
     }
     // A reply names the message it answers by its mid.
     let reply_to = match s(b, "replyTo") {
@@ -2028,6 +2048,13 @@ fn row_reach(w: &Runtime, row: &Row) -> Vec<Reaching> {
     out
 }
 
+/// Whether `agent` is an `agt_` of the machine whose key id is `author`: an
+/// agt_ is its machine's alone, kept as the author's the first time it's
+/// named.
+fn authors_own(w: &Runtime, agent: &str, author: &str) -> bool {
+    AgentId::parse(agent).is_ok_and(|a| w.store.with(|st| st.db().remote_agent(&a, author, None, now_ms() as i64)).unwrap_or(false))
+}
+
 /// A claim entry of `from`'s feed (its author's key id `author`): decided
 /// as that member's claim in its project, of one of its own agents, and
 /// kept as its; or a release of what it kept.
@@ -2051,9 +2078,7 @@ fn claim_in(w: &Runtime, from: &str, author: &str, b: &Value) -> Result<()> {
         xenonet_authz::Act::Claim { project: p },
     );
     crate::compose::runtime::ground::judge(&g, &request, None).map_err(fail)?;
-    // An agt_ is its machine's alone: the feed's author's.
-    let ours = AgentId::parse(&agent).is_ok_and(|a| w.store.with(|st| st.db().remote_agent(&a, author, None, now_ms() as i64)).unwrap_or(false));
-    if !ours {
+    if !authors_own(w, &agent, author) {
         return Err(fail(format!("{agent} isn't {from}'s agent")));
     }
     let shown = agent.clone();
@@ -2715,7 +2740,10 @@ fn accept(w: &Runtime, me: &str, id: &str, envelope: &Value) -> Result<Value> {
     }
 }
 
-fn handoff_in(w: &Runtime, from: &str, b: &Value) -> Result<()> {
+/// A handoff entry of `from`'s feed (its author's key id `author`): an
+/// offer by one of its own agents or an accept by one, or what became of
+/// an offer it made.
+fn handoff_in(w: &Runtime, from: &str, author: &str, b: &Value) -> Result<()> {
     let meant_here = s(b, "for").is_none_or(|h| net(w).me().is_some_and(|me| me.host == h));
     // One meant for another machine is only passed by, so reaches nothing
     // here; a frame that is none of these says nothing, and is placed
@@ -2749,7 +2777,9 @@ fn handoff_in(w: &Runtime, from: &str, b: &Value) -> Result<()> {
     match op.as_str() {
         "offer" => {
             let maker = s(b, "from").unwrap_or_default();
-            if !own_id(&maker) || maker.chars().count() > 200 {
+            // An agt_ is its machine's alone: no machine hands off as this
+            // one's session, or a third's, whose word its notes would be.
+            if !authors_own(w, &maker, author) {
                 return Err(fail("a handoff whose maker isn't one of its host's agents"));
             }
             if store(w, |st| st.open_handoffs_from(from, now))? >= MAX_HANDOFFS {
@@ -2795,10 +2825,9 @@ fn handoff_in(w: &Runtime, from: &str, b: &Value) -> Result<()> {
                 return Ok(());
             }
             let by = here(&s(b, "by").unwrap_or_default());
-            // An agt_ is its machine's alone. One that just started accepts
-            // before its machine's presence lists it, so the accept names it.
-            let theirs = machine_of(w, from).zip(AgentId::parse(&by).ok()).is_some_and(|(m, a)| w.store.with(|st| st.db().remote_agent(&a, &m, None, now as i64)).unwrap_or(false));
-            if !theirs {
+            // One that just started accepts before its machine's presence
+            // lists it, so the accept names it.
+            if !authors_own(w, &by, author) {
                 return Err(fail("an accept from a session that isn't on the host that sent it"));
             }
             if r.text("to_agent").is_some_and(|a| a != by) {
@@ -2826,7 +2855,9 @@ fn handoff_in(w: &Runtime, from: &str, b: &Value) -> Result<()> {
             if r.text("host") != Some(from) {
                 return Ok(());
             }
-            let by = s(b, "by").map(|x| here(&x));
+            // Any machine's session may have taken it, by its agt_: anything
+            // else names no one, and would be shown in XenoNet's own words.
+            let by = s(b, "by").filter(|x| own_id(x)).map(|x| here(&x));
             store(w, |s| s.settle_handoff(&id, &op, by.as_deref(), now))?;
             // Every session that asked hears once, when it's decided, also
             // when the week ran out here first.
