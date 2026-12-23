@@ -348,3 +348,30 @@ async fn removing_one_takes_its_bearer() {
     assert!(keep.0.lock().unwrap().is_empty());
     assert!(o.delegate(&session("claude:fix", None), "actor:scout", Some("hello"), None).await.is_err());
 }
+
+#[tokio::test]
+async fn registered_again_with_no_token_it_keeps_the_one_it_has_only_at_the_same_address() {
+    let f = fake();
+    let (o, _, keep) = outbound();
+    register(&o, &f, None).await.unwrap();
+    let again = |hash: &Value, approve_host: Option<String>| Register {
+        slug: "scout".into(),
+        card: f.url("/"),
+        hash: hash.as_str().unwrap().into(),
+        approve_host,
+        private_host: Some(format!("localhost:{}", f.port)),
+        agents: json!("all"),
+        days: 30.0,
+        ..Register::default()
+    };
+    let private = format!("localhost:{}", f.port);
+    f.seen.lock().unwrap().version = "2.0.0".into();
+    let shown = o.preview(&f.url("/"), Some(&private)).await.unwrap();
+    o.register(again(&shown["hash"], None)).await.unwrap();
+    assert_eq!(keep.0.lock().unwrap().len(), 1, "the same agent, its card looked at again");
+    let elsewhere = format!("127.0.0.1:{}", f.port);
+    f.seen.lock().unwrap().interface = Some(elsewhere.clone());
+    let shown = o.preview(&f.url("/"), Some(&private)).await.unwrap();
+    o.register(again(&shown["hash"], Some(elsewhere))).await.unwrap();
+    assert!(keep.0.lock().unwrap().is_empty(), "another address never gets the bearer given for the first");
+}

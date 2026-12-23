@@ -379,8 +379,12 @@ impl Outbound {
         });
         let reason = format!("let XenoNet call {} at {} for your sessions", c.card.name, c.interface.host);
         (self.present)(&slug, &scopes, &reason)?;
-        if let Some(t) = &token {
-            self.keep.set(&target(&slug), t).await?;
+        match &token {
+            Some(t) => self.keep.set(&target(&slug), t).await?,
+            // Registered again with no token, it keeps the one it has only
+            // at the address that one was given for.
+            None if self.row(&slug).is_ok_and(|had| had.interface_url == pinned.interface_url) => {}
+            None => self.keep.remove(&target(&slug)).await?,
         }
         let row = OutboundRow {
             slug: slug.clone(),
