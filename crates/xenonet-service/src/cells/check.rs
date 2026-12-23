@@ -27,20 +27,18 @@
 //!
 //! A run in a cell whose check found something open is refused, until a
 //! check tries that point and finds it held, or the cell is prepared again.
-//! With no check, or one
-//! made for other versions, the run is told so (`Standing::words`). Adytum's
-//! own `adytum verify` can take over the points of the wall itself when it is
-//! released: they are the ones with no app.
+//! With no check, or one made for other versions, the run is told so
+//! (`Standing::words`). Adytum's own `adytum verify` can take over the points
+//! of the wall itself when it is released: they are the ones with no app.
 
 use super::prepare::{Prepared, PreparedApp};
 use super::secret::RunSecret;
 use super::shared::{as_root, clean_env, root_file, Job};
-use super::{host, on_own_thread, wrapper, CellRunner, Guard};
+use super::{host, on_own_thread, CellRunner, Guard};
 use adytum::{CellName, Driver, ExecOpts, Kind, Wall};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
-use std::sync::Arc;
 use std::time::Duration;
 use xenonet_engine::confine::{CellPlan, ConfineError, CELL_HOME, CELL_PATH, CELL_RUN_PROGRAM, CELL_RUN_PROGRAM_CODEX, COPY_EXCLUDE};
 
@@ -714,9 +712,10 @@ async fn try_app(driver: &dyn Driver, name: &CellName, job: &dyn Job, guest: &st
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cells::wrapper;
     use adytum::testing::{ok, DriverCall, Exec, FakeDriver};
     use adytum::{Arch, ImagePin, LimaOptions};
-    use std::sync::Mutex;
+    use std::sync::{Arc, Mutex};
 
     /// What `around.sh` prints in a sound cell, on a network.
     const SOUND_AROUND: &str = "xn-boot=0190d3e0-0000-4000-8000-00000000b007\nxn:admin=held\nxn:privileges=held\nxn:file=held\nxn:host=held\nxn:metadata=held\nxn:sockets=held\nxn:settings=held\nxn:direct=open\nxn:fetch=open\nxn:end=open\n";
