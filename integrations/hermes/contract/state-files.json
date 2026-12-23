@@ -1,0 +1,51 @@
+{
+  "spawn-ledger.json": {
+    "create_time": true,
+    "hermes_home": true,
+    "pid": true,
+    "port": true,
+    "profile": true,
+    "purpose": true,
+    "spawner_pid": true
+  },
+  "gateway_state.json": {
+    "active_agents": true,
+    "code_version": true,
+    "gateway_state": true,
+    "pid": true,
+    "platforms": true,
+    "start_time": true,
+    "updated_at": true
+  },
+  "processes.json": {
+    "cwd": true,
+    "host_start_time": true,
+    "parent_session_id": true,
+    "pid": true,
+    "pid_scope": true,
+    "started_at": true
+  },
+  "cron/jobs.json": {
+    "enabled": true,
+    "id": true,
+    "last_run_at": true,
+    "last_status": true,
+    "next_run_at": true,
+    "state": true,
+    "workdir": true
+  },
+  "cron last_status": {
+    "blocked_config": true,
+    "cancelled": true,
+    "delivery_failed": true,
+    "delivery_queued": true,
+    "error": true,
+    "ok": true
+  },
+  "cron/ticker": {
+    "ticker_heartbeat": true,
+    "ticker_last_success": true
+  },
+  "linux_start_time_is_ticks_since_boot": true,
+  "stamp_schema": 2
+}

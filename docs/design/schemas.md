@@ -153,12 +153,12 @@ the sources, the drift record and the rules; this is how they're built.
 | `openai/codex/state-db` | The rows XenoNet queries in `state_5.sqlite`: `projects` (id, name) and `project_roots` (project_id, path) | `adapters/codex/src/reader/state_db.rs` | The file's number; a `state_<n>.sqlite` of another number is a new version | `5` |
 | `openai/codex/auth-claims` | The claims XenoNet reads from `auth.json`'s ID token (never the tokens) | `adapters/codex` (the account) | None in the claims | `*` |
 | `github/gh/hosts` | gh's `hosts.yml`, as a keys-only view of its YAML (`ghHostsShape`: every value is `""`, so no token or name is in it) | Identities (`xenonet-state`) | None in the file | `*` |
-| `nous/hermes-agent/state-db` | What Hermes Agent's observer reads of `state.db`: sessions by named columns, messages' roles, tool names and times, the `path` argument of `write_file` and `patch` calls (taken out by SQLite's `json_extract`), and the backends' heartbeats | `adapters/hermes` (`files.rs`) | The database's own `schema_version` | `<=31` |
-| `nous/hermes-agent/spawn-ledger` | `spawn-ledger.json`: Hermes's long-lived processes, never their `argv` | `adapters/hermes` (`files.rs`) | Hermes's, from its build stamp's `baseVersion` | `<1.0.0` |
-| `nous/hermes-agent/gateway-state` | `gateway_state.json`: the gateway's state, heartbeat and platforms' states | `adapters/hermes` (`files.rs`) | Hermes's | `<1.0.0` |
-| `nous/hermes-agent/processes` | `processes.json`: the background processes Hermes runs, never their commands | `adapters/hermes` (`files.rs`) | Hermes's | `<1.0.0` |
-| `nous/hermes-agent/cron-jobs` | `cron/jobs.json`: when each job runs, how its last run went, and its folder; never names or prompts | `adapters/hermes` (`files.rs`) | Hermes's | `<1.0.0` |
-| `nous/hermes-agent/cron-ticker` | `cron/ticker_heartbeat` and `ticker_last_success`, one line each, read into a shape | `adapters/hermes` (`files.rs`) | Hermes's | `<1.0.0` |
+| `nous/hermes-agent/state-db` | What Hermes Agent's observer reads of `state.db`: sessions by named columns, messages' roles, tool names and times, the `path` argument of `write_file` and `patch` calls (taken out by SQLite's `json_extract`), and the backends' heartbeats | `adapters/hermes` (`files.rs`) | The database's own `schema_version` | `<=35` |
+| `nous/hermes-agent/spawn-ledger` | `spawn-ledger.json`: Hermes's long-lived processes, never their `argv` | `adapters/hermes` (`files.rs`) | Hermes's, from its build stamp's `baseVersion` | `<2.0.0` |
+| `nous/hermes-agent/gateway-state` | `gateway_state.json`: the gateway's state, heartbeat and platforms' states | `adapters/hermes` (`files.rs`) | Hermes's | `<2.0.0` |
+| `nous/hermes-agent/processes` | `processes.json`: the background processes Hermes runs, never their commands | `adapters/hermes` (`files.rs`) | Hermes's | `<2.0.0` |
+| `nous/hermes-agent/cron-jobs` | `cron/jobs.json`: when each job runs, how its last run went, and its folder; never names or prompts | `adapters/hermes` (`files.rs`) | Hermes's | `<2.0.0` |
+| `nous/hermes-agent/cron-ticker` | `cron/ticker_heartbeat` and `ticker_last_success`, one line each, read into a shape | `adapters/hermes` (`files.rs`) | Hermes's | `<2.0.0` |
 | `nous/hermes-agent/install-stamp` | `hermes-agent/install-stamp.json`, Hermes's build stamp | `adapters/hermes` (`files.rs`) | Its own `schemaVersion` | `<=2` |
 | `anomaly/opencode/db` | `opencode.db`, OpenCode's session database (experimental reader) | `adapters/opencode` | The newest session's own `version` | `*` |
 | `google/gemini-cli/chat-record` | `~/.gemini/tmp/*/chats/session-*.jsonl`, Gemini CLI's chat records (experimental reader) | `adapters/gemini-cli` | None; the newest schema | `*` |
