@@ -280,25 +280,26 @@ pub struct Turn {
     pub temp: Option<OwnTemp>,
 }
 
+/// The files outside the names the sandbox knows that a run for others is
+/// held from writing: what the folder's instruction files import.
+pub fn imports_for(w: &Runtime, rec: &Record) -> Vec<String> {
+    if rec.for_others.is_some() {
+        crate::compose::runtime::instructions::import_paths(&rec.folder, &w.setup.home)
+    } else {
+        Vec::new()
+    }
+}
+
 /// The arguments of a turn of `app` in a sandboxed run `run`, made to run
 /// in its sandbox, with the files it is given written; or why it can't be.
-pub fn turn(w: &Runtime, app: &str, rec: &Record, run: &str, args: Vec<String>) -> Result<Turn, String> {
+/// `imports` are what `imports_for` gave for the record.
+pub fn turn(w: &Runtime, app: &str, rec: &Record, imports: &[String], run: &str, args: Vec<String>) -> Result<Turn, String> {
     let ways = apps::of(app).and_then(|x| x.sandbox).ok_or_else(|| format!("{app} has no sandbox XenoNet can drive"))?;
     let port = w.setup.port.to_string();
     let bin = crate::compose::connect::bin(&w.setup);
     let reads = git_config_files(Path::new(&w.setup.home));
-    let imports = if rec.for_others.is_some() { crate::compose::runtime::instructions::import_paths(&rec.folder, &w.setup.home) } else { Vec::new() };
-    let given = Plan {
-        folder: &rec.folder,
-        home: &w.setup.home,
-        domains: &rec.domains,
-        port: &port,
-        bin: &bin,
-        temp: None,
-        reads: &reads,
-        guarded: rec.for_others.is_some(),
-        imports: &imports,
-    };
+    let given =
+        Plan { folder: &rec.folder, home: &w.setup.home, domains: &rec.domains, port: &port, bin: &bin, temp: None, reads: &reads, guarded: rec.for_others.is_some(), imports };
     if let Some(why) = (ways.unavailable)(&given, cfg!(windows)) {
         return Err(why);
     }

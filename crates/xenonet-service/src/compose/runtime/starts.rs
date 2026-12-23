@@ -680,10 +680,10 @@ pub fn run_here(w: &Runtime, by: &Value, from: Option<&str>, kind: Kind, id: &st
         // (`sandbox::turn`), as for every later turn.
     }
     // The app has a sandbox to drive here, or the start says why not.
+    let imports = record.as_ref().map(|rec| sandbox::imports_for(w, rec)).unwrap_or_default();
     let sandbox_words = match &record {
         Some(rec) => {
             let (port, bin) = (w.setup.port.to_string(), crate::compose::connect::bin(&w.setup));
-            let imports = if rec.for_others.is_some() { crate::compose::runtime::instructions::import_paths(&rec.folder, &w.setup.home) } else { Vec::new() };
             let plan = xenonet_adapter::delivery::Plan {
                 folder: &rec.folder,
                 home: &w.setup.home,
@@ -752,7 +752,7 @@ pub fn run_here(w: &Runtime, by: &Value, from: Option<&str>, kind: Kind, id: &st
     let server = xenonet_engine::delivery::setup::mcp_server_name(f64::from(w.setup.port));
     let command = starts::command(r, &id, &cwd, resumes.settings.as_deref(), &server, prompt_file.as_deref());
     let sandboxed = command.and_then(|(app, args)| match &record {
-        Some(rec) => sandbox::turn(w, &r.app, rec, &id, args).map(|t| (app, t.args, t.env, t.temp)),
+        Some(rec) => sandbox::turn(w, &r.app, rec, &imports, &id, args).map(|t| (app, t.args, t.env, t.temp)),
         None => Ok((app, args, Vec::new(), None)),
     });
     let (app, args, own_env, temp) = match sandboxed {

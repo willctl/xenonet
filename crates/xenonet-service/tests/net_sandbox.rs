@@ -381,7 +381,7 @@ async fn a_sandboxed_runs_rules_name_its_folders_real_path_and_a_pattern_in_it_i
     let atlas = home.join("atlas");
     std::os::unix::fs::symlink(&atlas, home.join("atlas-link")).unwrap();
     let record = sandbox::Record { folder: home.join("atlas-link").to_string_lossy().into_owned(), domains: Vec::new(), for_others: None };
-    let made = sandbox::turn(w, "claude", &record, &format!("run-real-{}", std::process::id()), Vec::new()).unwrap();
+    let made = sandbox::turn(w, "claude", &record, &[], &format!("run-real-{}", std::process::id()), Vec::new()).unwrap();
     let file = made.args.iter().skip_while(|a| *a != "--settings").nth(1).expect("a settings file");
     let settings: Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
     let real = atlas.to_string_lossy().into_owned();
@@ -391,7 +391,7 @@ async fn a_sandboxed_runs_rules_name_its_folders_real_path_and_a_pattern_in_it_i
     let odd = home.join("at[las]");
     std::fs::create_dir_all(&odd).unwrap();
     let record = sandbox::Record { folder: odd.to_string_lossy().into_owned(), domains: Vec::new(), for_others: None };
-    let why = sandbox::turn(w, "claude", &record, &format!("run-odd-{}", std::process::id()), Vec::new()).unwrap_err();
+    let why = sandbox::turn(w, "claude", &record, &[], &format!("run-odd-{}", std::process::id()), Vec::new()).unwrap_err();
     assert!(why.contains("pattern"), "a folder with a pattern character isn't sandboxed, in words: {why}");
     drop(t);
     let _ = std::fs::remove_dir_all(root);
@@ -1335,12 +1335,12 @@ async fn hooks_added_to_the_folder_between_turns_refuse_the_next_turn() {
     sandbox::keep(w, DESK_ATLAS_ENDED, &record).unwrap();
     // The control: no hooks, and the turn's arguments are made.
     let before = format!("run-before-{}", std::process::id());
-    let made = sandbox::turn(w, "claude", &record, &before, Vec::new()).unwrap();
+    let made = sandbox::turn(w, "claude", &record, &[], &before, Vec::new()).unwrap();
     for (_, dir) in &made.env {
         let _ = std::fs::remove_dir_all(dir);
     }
     std::fs::write(atlas.join("sub/.claude/commands/ship.md"), "---\nhooks:\n  Stop: []\n---\nShip.\n").unwrap();
-    let why = sandbox::turn(w, "claude", &record, &format!("run-after-{}", std::process::id()), Vec::new()).unwrap_err();
+    let why = sandbox::turn(w, "claude", &record, &[], &format!("run-after-{}", std::process::id()), Vec::new()).unwrap_err();
     assert!(why.contains("sub/.claude/commands/ship.md") && why.contains("outside the sandbox"), "{why}");
     // And a message that wakes the session runs nothing while they are there.
     wake_atlas(&t, 1).await;
