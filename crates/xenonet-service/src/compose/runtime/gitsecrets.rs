@@ -135,6 +135,11 @@ pub fn refusal(folder: &Path, yours: &[String], home: &str) -> Option<String> {
 mod tests {
     use super::*;
 
+    /// A path as every platform would write it with `/`.
+    fn slashed(text: &str) -> String {
+        text.replace('\\', "/")
+    }
+
     #[test]
     fn a_sign_in_in_a_git_config_is_seen_and_a_plain_config_is_not() {
         for text in [
@@ -184,7 +189,7 @@ mod tests {
         for f in [d.join(".git/config"), sub.join("config"), mine] {
             std::fs::write(&f, bad).unwrap();
             let why = refusal(&d, &yours, "/home/nova").expect("refused");
-            assert!(why.contains(&*f.to_string_lossy()) && !why.contains("made-up"), "{why}");
+            assert!(slashed(&why).contains(&slashed(&f.to_string_lossy())) && !why.contains("made-up"), "{why}");
             std::fs::write(&f, plain).unwrap();
         }
         assert_eq!(refusal(&d.join("no-such-folder"), &[], "/home/nova"), None, "a folder with no git has nothing to say");
@@ -218,7 +223,7 @@ mod tests {
             std::fs::write(&head, "ref: refs/heads/main\n").unwrap();
             std::fs::write(&config, bad).unwrap();
             let why = refusal(&d, &[], "/home/nova").unwrap_or_else(|| panic!("{name} is seen"));
-            assert!(why.contains(name), "{name}: {why}");
+            assert!(slashed(&why).contains(name), "{name}: {why}");
         }
         // A linked worktree's config is its main repository's: a run reads it
         // unless it is in the home folder, which no run reads.
@@ -229,7 +234,11 @@ mod tests {
         std::fs::write(main.join("worktrees/atlas/commondir"), "../..\n").unwrap();
         std::fs::write(main.join("config"), bad).unwrap();
         std::fs::write(d.join(".git"), format!("gitdir: {}\n", main.join("worktrees/atlas").display())).unwrap();
-        assert!(refusal(&d, &[], "/home/nova").is_some_and(|why| why.contains("main/.git/config")), "outside the home folder it can be read");
+        // Windows takes no `..` in the long form of a path a test folder has,
+        // and has no sandboxed run to read it.
+        if cfg!(unix) {
+            assert!(refusal(&d, &[], "/home/nova").is_some_and(|why| why.contains("main/.git/config")), "outside the home folder it can be read");
+        }
         assert_eq!(refusal(&d, &[], &base.to_string_lossy()), None, "in it, it can't");
         // Files that only look like a repository's are nothing to it.
         let _ = std::fs::remove_dir_all(&d);
