@@ -32,7 +32,10 @@ const OTHER_SECTIONS: f64 = 0.15;
 const COORD: f64 = 1.0;
 /// A page's "## History" says what used to be true. It counts for less than the page's current text,
 /// unless the query asks about the past, so a search for how things are doesn't open on how they were.
-const HISTORY: f64 = 0.5;
+const HISTORY: f64 = 0.2;
+/// A page about something that is over counts for this much, unless the query asks about the past or
+/// names the page.
+const OVER: f64 = 0.2;
 /// Added to the score of a log entry or note from a date the query names.
 const DATE_BONUS: f64 = 6.0;
 
@@ -57,6 +60,19 @@ fn tune(name: &str, default: f64) -> f64 {
 /// Whether a section is a page's list of superseded facts.
 pub fn is_history(kind: &str, heading: &str) -> bool {
     kind == "page" && heading.eq_ignore_ascii_case("history")
+}
+
+/// Whether a query has every word of a page's title or of its slug (`title`: both, as a Unit has them).
+fn names(query: &str, title: &str) -> bool {
+    static SMALL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^(?:a|an|the|to|of|and|or|for|in|on|at|with|by|from|is)$").unwrap());
+    let split = |t: &str| -> Vec<String> { PART.find_iter(&t.to_lowercase()).filter(|p| !SMALL.is_match(p.as_str())).map(|p| norm_term(p.as_str())).collect() };
+    let terms = split(query);
+    let (name, slug) = title.rsplit_once(' ').unwrap_or((title, ""));
+    let all = |t: &str| {
+        let words = split(t);
+        !words.is_empty() && words.iter().all(|w| terms.contains(w))
+    };
+    all(name) || all(slug)
 }
 
 /// Whether a query asks how things were.
@@ -135,6 +151,8 @@ struct Unit {
     time: i64,
     date: String,
     app: String,
+    /// A page about something that has ended (life.rs).
+    over: bool,
 }
 
 /// A heading's anchor: lowercase letters and digits, words joined by hyphens.
@@ -372,7 +390,7 @@ fn page_units(slug: &str, text: &str, mtime: i128) -> Vec<Unit> {
             kind: "page",
             rel: p.rel.clone(),
             target: p.slug.clone(),
-            label: format!("{} [{}{}]", p.title, p.kind, if p.external { ", has outside content" } else { "" }),
+            label: format!("{} [{}{}{}]", p.title, p.kind, crate::life::label(&p), if p.external { ", has outside content" } else { "" }),
             summary: p.summary.clone(),
             section,
             heading,
@@ -382,6 +400,7 @@ fn page_units(slug: &str, text: &str, mtime: i128) -> Vec<Unit> {
             time: p.time,
             date: date.clone(),
             app: String::new(),
+            over: !p.ended.is_empty(),
         })
         .collect()
 }
@@ -401,6 +420,7 @@ fn note_unit(n: Note, filed: bool) -> Unit {
         time: n.ms,
         date: n.date.clone(),
         app: n.app,
+        over: false,
     }
 }
 
@@ -422,6 +442,7 @@ fn log_units(date: &str, rel: &str, text: &str) -> Vec<Unit> {
             body,
             date: date.to_string(),
             app,
+            over: false,
         })
         .collect()
 }
@@ -512,9 +533,12 @@ fn fuse(wiki_dir: &Path, s: &crate::embed::Settings, query: &str, qv: &[f32], al
 
 /// What a result shows of a file: up to three lines with the query's words, from its matching sections
 /// (the best first), else its summary, else how the section begins.
-fn lines_of(all: &[&Doc], sections: &[usize], words: &[String]) -> Vec<String> {
+fn lines_of(all: &[&Doc], sections: &[usize], words: &[String], past: bool) -> Vec<String> {
     let mut lines = vec![];
-    for &i in sections {
+    let old = |i: usize| is_history(all[i].unit.kind, &all[i].unit.heading);
+    // What used to be true is quoted when the past is asked about, or when nothing else matched.
+    let only_old = sections.iter().all(|&i| old(i));
+    for &i in sections.iter().filter(|&&i| past || only_old || !old(i)) {
         if lines.len() >= 3 {
             break;
         }
@@ -551,6 +575,7 @@ fn snippets(heading: &str, body: &str, words: &[String], max: usize) -> Vec<Stri
         }
         let t = line.trim();
         let text = if t.chars().count() > 220 { format!("{}...", take_chars(t, 217)) } else { t.to_string() };
+        let text = crate::life::mark_passed(&text);
         out.push(if heading.is_empty() { text } else { format!("[{heading}] {text}") });
         if out.len() >= max {
             break;
@@ -652,6 +677,7 @@ fn search_in(wiki_dir: &Path, files: &[Docs], query: &str, limit: i64, filters: 
     drop(ids);
     let dates = query_dates(query);
     let (past, history) = (asks_about_the_past(query), tune("history", HISTORY));
+    let over = tune("over", OVER);
     static WS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s+").unwrap());
     let phrase = WS.replace_all(&to_lf(query).to_lowercase(), " ").trim().to_string();
     let now = now_ms();
@@ -680,6 +706,9 @@ fn search_in(wiki_dir: &Path, files: &[Docs], query: &str, limit: i64, filters: 
         }
         if !past && is_history(u.kind, &u.heading) {
             score *= history;
+        }
+        if u.over && !past && !names(query, &u.title) {
+            score *= over;
         }
         // A section that has more of the question's words beats one with a single rare word.
         score *= (matched as f64 / (terms.len() + dates.len()).max(1) as f64).powf(coord);
@@ -730,7 +759,7 @@ fn search_in(wiki_dir: &Path, files: &[Docs], query: &str, limit: i64, filters: 
                 section: u.section.clone(),
                 heading: u.heading.clone(),
                 score,
-                snippets: lines_of(&all, &secs, &words),
+                snippets: lines_of(&all, &secs, &words, past),
             }
         })
         .collect()
@@ -769,6 +798,13 @@ mod tests {
         let day = |n: i64| (now() - chrono::Duration::days(n)).format("%Y-%m-%d").to_string();
         assert_eq!(query_dates("what did I do yesterday"), [day(1)]);
         assert_eq!(query_dates("the call 3 days ago, and today"), [day(3), day(0)]);
+    }
+
+    #[test]
+    fn a_page_is_named_by_its_title_or_its_slug() {
+        for (q, yes) in [("old-sync", true), ("the old-sync config", true), ("Moving to Postgres", true), ("moving postgres", true), ("sync config", false), ("postgres", false)] {
+            assert_eq!(names(q, "Moving to Postgres old-sync"), yes, "{q}");
+        }
     }
 
     #[test]
