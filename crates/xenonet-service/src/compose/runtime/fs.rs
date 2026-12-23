@@ -65,6 +65,17 @@ pub fn write_file(path: &str, data: &[u8], mode: Option<u32>) -> Result<(), FsEr
     put(path, data, false, mode)
 }
 
+/// A new file to rename over `like`, with that file's mode. The mode goes on
+/// once the text is in, since one that's read-only couldn't be written, and
+/// until then the file is private. With no file at `like`, it's made as any
+/// file is.
+pub fn write_like(path: &str, data: &[u8], like: &str) -> Result<(), FsError> {
+    remove_if_there(path)?;
+    let Ok(mode) = std::fs::metadata(like).map(|m| m.permissions()) else { return write_file(path, data, None) };
+    write_file(path, data, Some(0o600))?;
+    std::fs::set_permissions(path, mode).map_err(|e| of(e, "chmod", path))
+}
+
 /// Added to the end of a file, made if it isn't there (with `mode`).
 pub fn append_file(path: &str, data: &[u8], mode: Option<u32>) -> Result<(), FsError> {
     put(path, data, true, mode)

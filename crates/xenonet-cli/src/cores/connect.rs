@@ -22,8 +22,8 @@ impl Machine for Here {
     fn read_text(&mut self, file: &str) -> Result<String, Problem> {
         fs::read_text(file).map_err(problem)
     }
-    fn write_text(&mut self, file: &str, text: &str) -> Result<(), Problem> {
-        fs::write_file(file, text.as_bytes(), None).map_err(problem)
+    fn write_like(&mut self, file: &str, text: &str, like: &str) -> Result<(), Problem> {
+        fs::write_like(file, text.as_bytes(), like).map_err(problem)
     }
     fn exists(&mut self, path: &str) -> bool {
         fs::exists(path)
