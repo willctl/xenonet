@@ -39,8 +39,9 @@ contextBridge.exposeInMainWorld("xenonetDesktop", {
   // Films of the day: start recording the window, then stop (to an MP4 in
   // the videos folder).
   record: (opts) => ipcRenderer.invoke("app:record", opts),
-  // The folder picker, for choosing the projects folder (src/root.js): the
-  // folder picked, or null.
+  // The folder picker, for choosing the projects folder (src/root.js) or,
+  // with what: "app", an app's folder (src/app-folders.js): the folder
+  // picked, or null.
   chooseFolder: (opts) => ipcRenderer.invoke("app:choose-folder", opts),
   onSelect: (fn) => ipcRenderer.on("app:select", (_e, id) => fn(id)),
   onCommand: (fn) => ipcRenderer.on("app:command", (_e, cmd) => fn(cmd)),

@@ -736,17 +736,19 @@ function wireIpc() {
   // Choosing the projects folder (src/root.js): the native folder picker,
   // over the window. The page gets the folder picked, or null, and the
   // server checks it before XenoNet reads it.
-  ipcMain.handle("app:choose-folder", async (e, { defaultPath } = {}) => {
+  ipcMain.handle("app:choose-folder", async (e, { defaultPath, what } = {}) => {
     if (!ownPage(e)) return null;
     const { dialog } = await import("electron");
+    const app = what === "app";
     const options = {
-      title: "Choose your projects folder",
+      title: app ? "Choose the app's folder" : "Choose your projects folder",
       buttonLabel: "Choose",
-      message: "The folder that holds your projects. XenoNet checks it before it reads it.",
+      message: app ? "The folder an app keeps an account's sessions and sign-in in, such as .claude-work." : "The folder that holds your projects. XenoNet checks it before it reads it.",
       ...(typeof defaultPath === "string" && path.isAbsolute(defaultPath) ? { defaultPath } : {}),
       // An alias stays as you picked it, the way your shell and the apps
       // spell the folders sessions run in.
-      properties: ["openDirectory", "createDirectory", "noResolveAliases"],
+      // An app's folder starts with a dot, which the picker leaves out.
+      properties: ["openDirectory", "noResolveAliases", app ? "showHiddenFiles" : "createDirectory"],
     };
     const parent = win && !win.isDestroyed() ? win : null;
     const res = parent ? await dialog.showOpenDialog(parent, options) : await dialog.showOpenDialog(options);

@@ -24,6 +24,7 @@ import { createRefusalsPanel } from "./refusals.js";
 import { createIntentsPanel } from "./intents.js";
 import { createIntegrationsPanel } from "./integrations.js";
 import { createRootPanel } from "./root.js";
+import { createAppFoldersPanel } from "./app-folders.js";
 import { createAlerts } from "./alerts.js";
 import { createNeedsYou } from "./needs-you.js";
 import { needsYouQueue, countOf } from "./shared/needs-you.js";
@@ -270,7 +271,7 @@ identities.wire(document.getElementById("id-filters"));
 // host is on the map.
 const hostFilters = createHostFilters({ sfx, onFilter: () => hud.refreshFilters() });
 
-const modals = createModals({ sfx, toast: (m, b) => hud.toast(m, b), select, onPoster: () => exportPanel.open(), identities, onChangeRoot: () => rootPanel.open(), onHandoff: (node, target) => you.did("handed-off", node.id, { to: target }), read: windowCalls.read });
+const modals = createModals({ sfx, toast: (m, b) => hud.toast(m, b), select, onPoster: () => exportPanel.open(), identities, onChangeRoot: () => rootPanel.open(), onAppFolders: () => appFolders.open(), onHandoff: (node, target) => you.did("handed-off", node.id, { to: target }), read: windowCalls.read });
 const connectPanel = createConnectPanel({ modals, sfx, toast: (m, b) => hud.toast(m, b) });
 // XenoNet's doctor (core/doctor): its panel, and its problems in the strip.
 const doctorPanel = createDoctorPanel({
@@ -376,6 +377,8 @@ function messageState() {
 const terminalAt = (node = scene.getNode(selectedId)) => (you.did("terminal", node?.id), terminal?.show({ cwd: folderOf(node), fresh: true }));
 // The projects folder XenoNet reads, and changing it (root.js).
 const rootPanel = createRootPanel({ modals, sfx, toast: (m, b) => hud.toast(m, b), desktop });
+// The folders each app is read from, and naming another (app-folders.js).
+const appFolders = createAppFoldersPanel({ modals, sfx, toast: (m, b) => hud.toast(m, b), desktop, onConnect: () => connectPanel.open() });
 
 const hud = createHud({
   mcp: createMcpUi({ modals, toast: (m, b) => hud.toast(m, b), read: windowCalls.read }),
@@ -730,6 +733,7 @@ const commandList = [
   { id: "projects-rescan", label: "Detect projects again", keywords: "projects folder groups nested scan rescan", run: () => rescanProjects() },
   { id: "root", label: "Change the projects folder…", keywords: "projects folder root directory workspace switch choose another", run: () => rootPanel.open() },
   { id: "identities", label: "Your identities", keywords: "accounts who github claude chatgpt codex git email names sign in", run: () => modals.identities() },
+  { id: "app-folders", label: "App folders: read another account's Claude Code or Codex folder", keywords: "accounts identities claude config dir codex home work personal sessions add remove", run: () => appFolders.open() },
   { id: "identities-mask", label: "Hide or show identities", keywords: "privacy mask screenshot screen share accounts emails private", run: () => identities.toggleMask() },
   { id: "identities-all", label: "Show every identity's work", keywords: "identity account filter clear", run: () => identities.setSelected([]) },
   { id: "identities-rescan", label: "Detect identities again", keywords: "accounts sign in github gh git claude chatgpt", run: () => rescanIdentities() },
@@ -1579,6 +1583,7 @@ if (import.meta.env.DEV || desktop) {
     updates: updatesPanel,
     background: backgroundPanel,
     root: rootPanel,
+    appFolders,
     themes: themesUi,
     environments: environmentsUi,
     actorRequests,
