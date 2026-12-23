@@ -879,7 +879,9 @@ machine. The earliest stands, by (created, author, agent) as its own
 machine wrote them, so every machine names the same one. A claim made again
 keeps the time it was first made. It counts while its agent is at work: a
 session that ended, or that its machine's presence stopped listing, is
-named and warned of no more, and has its place back when it's resumed. An
+named and warned of no more, and has its place back when it's resumed. A
+machine out of reach says nothing of its sessions, so its claims go on
+counting until it's back and lists who is at work. An
 edit warning says, for example: "An agent on laptop (branch `fix/login`) is changing
 this file in its checkout. Expect a merge conflict." Warnings never block.
 

@@ -168,6 +168,10 @@ pub(crate) const TABLES: &[&str] = &[
         asked_by TEXT, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL)",
 ];
 
+/// A presence as it's read: one that ended (`end_net_presence`) lists no
+/// agent.
+const NET_PRESENCE: &str = "host, counter, at, you, roster, iif(agents LIKE '[%', agents, '[]') AS agents";
+
 // The contacts, as the engine has always read them, from the agents
 // heard from directly.
 const CONTACT: &str =
@@ -356,11 +360,11 @@ impl EngineStore {
 
     /// Another host's presence: its row, or None.
     pub fn net_presence(&self, host: &str) -> Result<Option<Row>> {
-        self.get("SELECT * FROM net_presence WHERE host = ?", &[host.into()])
+        self.get(&format!("SELECT {NET_PRESENCE} FROM net_presence WHERE host = ?"), &[host.into()])
     }
     /// Every other host's latest presence, by host.
     pub fn net_presences(&self) -> Result<Vec<Row>> {
-        self.all("SELECT * FROM net_presence ORDER BY host", &[])
+        self.all(&format!("SELECT {NET_PRESENCE} FROM net_presence ORDER BY host"), &[])
     }
     /// A host's presence, kept in place of the one before it. `agents` is
     /// the JSON of its agents, merged already. One it listed and now doesn't,
@@ -370,7 +374,7 @@ impl EngineStore {
     pub fn set_net_presence(&self, host: &str, counter: f64, at: f64, you: bool, roster: &str, agents: &str) -> Result<()> {
         self.transaction(|| {
             const AT_WORK: &str = "SELECT json_extract(value, '$.id') FROM json_each(?) WHERE json_extract(value, '$.state') IS NOT 'ended'";
-            const LISTED: &str = "SELECT json_extract(value, '$.id') FROM json_each(?) UNION ALL SELECT json_extract(value, '$.id') FROM net_presence, json_each(net_presence.agents) WHERE net_presence.host = ?";
+            const LISTED: &str = "SELECT json_extract(value, '$.id') FROM json_each(?) UNION ALL SELECT json_extract(value, '$.id') FROM net_presence, json_each(net_presence.agents, iif(net_presence.agents LIKE '[%', '$', '$.away')) WHERE net_presence.host = ?";
             self.run(&format!("UPDATE agents SET ended_at = NULL WHERE ended_at IS NOT NULL AND id IN ({AT_WORK})"), &[agents.into()])?;
             self.run(&format!("UPDATE agents SET ended_at = ? WHERE ended_at IS NULL AND id IN ({LISTED}) AND id NOT IN ({AT_WORK})"), &[n(at), agents.into(), host.into(), agents.into()])?;
             self.run(
@@ -379,6 +383,18 @@ impl EngineStore {
             )?;
             Ok(())
         })
+    }
+    /// A host's presence over because nothing connects to it any more, not
+    /// because it said so: it lists no agent now, and is taken again at any
+    /// counter. Its agents may well be at work, so none is marked ended and
+    /// their claims stay. What it listed is kept as `{ "away": [...] }`, for
+    /// `set_net_presence` to end those it lists no more once it's back.
+    pub fn end_net_presence(&self, host: &str, at: f64) -> Result<()> {
+        self.run(
+            "UPDATE net_presence SET counter = 0, at = ?, you = 0, roster = '', agents = iif(agents LIKE '[%', json_object('away', json(agents)), agents) WHERE host = ?",
+            &[n(at), host.into()],
+        )?;
+        Ok(())
     }
     /// A host removed from the network: its presence, its claims and the
     /// handoffs it made that wait.
@@ -1306,6 +1322,18 @@ mod tests {
         ] {
             s.set_net_presence("laptop", counter, 1000.0, false, "", &agents).unwrap();
             assert_eq!(s.claims_in("prj_a", 1000.0).unwrap().len(), if holds { 2 } else { 1 }, "after {agents}");
+        }
+        // Out of reach, its machine lists nothing, and its claim stays until
+        // the machine is back without it.
+        for (back, holds) in [(json!([{ "id": x }]).to_string(), true), ("[]".to_string(), false)] {
+            s.end_net_presence("laptop", 1000.0).unwrap();
+            s.end_net_presence("laptop", 1000.0).unwrap();
+            let row = s.net_presence("laptop").unwrap().unwrap();
+            assert_eq!((row.num("counter"), row.text("agents")), (Some(0.0), Some("[]")));
+            assert_eq!(s.net_presences().unwrap()[0].text("agents"), Some("[]"));
+            assert_eq!(s.claims_in("prj_a", 1000.0).unwrap().len(), 2, "away, before {back}");
+            s.set_net_presence("laptop", 12.0, 1000.0, false, "", &back).unwrap();
+            assert_eq!(s.claims_in("prj_a", 1000.0).unwrap().len(), if holds { 2 } else { 1 }, "back with {back}");
         }
         assert_eq!(s.release("claude:a", Some(&["/w/a/other".into()])).unwrap().len(), 0, "a pattern it doesn't hold");
         assert_eq!(s.release("claude:a", None).unwrap()[0].text("path"), Some("src/"), "what went, for the network");
