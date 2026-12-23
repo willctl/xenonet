@@ -517,32 +517,27 @@ impl ActorGateway {
                 );
             }
         }
-        let messages = match parsed {
-            Value::Array(list) => list,
-            one => vec![one],
-        };
-        let mut last: Option<(u16, Value)> = None;
-        let mut modern = false;
-        for m in &messages {
-            let id = m.get("id").cloned().unwrap_or(Value::Null);
-            let is_request = m.get("method").is_some_and(Value::is_string);
-            let is_response = m.get("id").is_some() && (m.get("result").is_some() || m.get("error").is_some());
-            if !m.is_object() || m.get("jsonrpc") != Some(&json!("2.0")) || !(is_request || is_response) {
-                return Self::transport_error(400, -32600, "Bad Request: the request body is not a valid JSON-RPC message", None, id);
-            }
-            if let Some(refusal) = Self::envelope(m, version.as_deref(), header) {
-                return refusal;
-            }
-            let this_modern = version.as_deref() == Some(MODERN);
-            modern |= this_modern;
-            if !is_request || m.get("id").is_none() {
-                continue;
-            }
-            last = Some(self.answer(m, auth, this_modern).await);
+        // Only the 2025-03-26 revision had batches, and no actor sends them.
+        // One answer can't hold what each call of a batch brought, so none
+        // of it runs.
+        if parsed.is_array() {
+            return Self::transport_error(400, -32600, "Bad Request: send one message at a time, not a batch", None, Value::Null);
         }
-        let Some((status, body)) = last else {
+        let m = &parsed;
+        let id = m.get("id").cloned().unwrap_or(Value::Null);
+        let is_request = m.get("method").is_some_and(Value::is_string);
+        let is_response = m.get("id").is_some() && (m.get("result").is_some() || m.get("error").is_some());
+        if !m.is_object() || m.get("jsonrpc") != Some(&json!("2.0")) || !(is_request || is_response) {
+            return Self::transport_error(400, -32600, "Bad Request: the request body is not a valid JSON-RPC message", None, id);
+        }
+        if let Some(refusal) = Self::envelope(m, version.as_deref(), header) {
+            return refusal;
+        }
+        if !is_request || m.get("id").is_none() {
             return Reply { status: 202, headers: Vec::new(), body: crate::http::ReplyBody::Full(Bytes::new()) };
-        };
+        }
+        let modern = version.as_deref() == Some(MODERN);
+        let (status, body) = self.answer(m, auth, modern).await;
         // A 2025 client is answered over SSE by the SDK, which the JS
         // gateway turns into JSON for a client that takes it; a 2026 one is
         // answered JSON as it is.
