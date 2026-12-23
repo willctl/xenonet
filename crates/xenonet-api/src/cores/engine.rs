@@ -120,7 +120,7 @@ pub trait Engine: Send + Sync {
         pending(ENGINE)
     }
     /// The person's wall, and the cell prepared behind it if there is one
-    /// (`xenonet cells`): `{ wall, supported, prepared }`.
+    /// (`xenonet cells`): `{ wall, supported, prepared, check }`.
     async fn cells(&self) -> R<Value> {
         pending(ENGINE)
     }

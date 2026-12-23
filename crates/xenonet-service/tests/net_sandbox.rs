@@ -762,6 +762,10 @@ fn cells_on(root: &std::path::Path) -> (adytum::testing::FakeDriver, std::sync::
         if line.starts_with("find -P") && line.contains("-maxdepth 0") {
             return ok(&format!("{}\n", e.argv[2]));
         }
+        // The check of the wall, in its own planted folder: this stand-in answers none of it.
+        if line.contains("/tmp/xn-in/xn-check") {
+            return ok("");
+        }
         // A Codex run: its events are JSONL, and it names a thread.
         if line.starts_with("env -i -C /tmp/xn-in/atlas") && line.contains("xenonet-cell-run-codex") {
             let guest = d.folder(&e.cell, "/tmp/xn-in/atlas").expect("a folder driver");
@@ -1012,6 +1016,58 @@ async fn the_cells_route_names_your_wall_and_whether_a_cell_is_prepared_behind_i
     runner.prepare(&wall).expect("prepared");
     let (_, v) = t.desk.window("GET", "/api/cells", Value::Null).await;
     assert_eq!(v["prepared"]["version"], "2.1.999 (Claude Code)", "{v}");
+    assert_eq!(v["check"], json!({ "standing": "none" }), "nobody has checked its wall: {v}");
+    drop(t);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// A start in a cell whose wall nobody checked runs and says so, and one from
+/// a cell whose last check found it open is refused before anything is made.
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn a_cell_start_says_what_is_known_of_the_wall_and_is_refused_when_its_check_found_it_open() {
+    let root = root("confine-cell-check");
+    let t = two_networks(&root).await;
+    let w = &t.desk.world;
+    let atlas = root.join("desk/home/atlas");
+    std::fs::create_dir_all(&atlas).unwrap();
+    std::fs::write(atlas.join("README.md"), "atlas").unwrap();
+    let atlas = atlas.to_string_lossy().into_owned();
+    let (driver, runner) = cells_on(&root);
+    let wall = desk_wall(w);
+    runner.prepare(&wall).expect("prepared");
+    w.starts.set_cells(runner.clone());
+    w.starts.set_sign_in("sk-ant-oat01-made-up-token");
+    let start = |prompt: &str| json!({ "folder": atlas, "prompt": prompt, "confine": "cell" });
+    let (s, v) = t.desk.window("POST", "/api/start", start("tidy atlas")).await;
+    assert_eq!(s, 200, "{v}");
+    assert!(v["sandbox"]["words"].as_str().is_some_and(|x| x.contains("Nobody has checked this cell's wall") && x.contains("xenonet cells check")), "{v}");
+    let id = v["session"].as_str().expect("the run's id").to_string();
+    let record_file = std::path::Path::new(&w.setup.state_dir).join("cells").join("runs").join(&id).join("record.json");
+    let record = until_value("the run's end", 20, || async {
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(&record_file).ok()?).ok()?;
+        (v["state"] == "finished").then_some(v)
+    })
+    .await;
+    assert_eq!(record["wallCheck"], "none", "the record says what was known: {record}");
+    // This fake cell answers none of the check's questions: nothing is taken for held.
+    let checked = runner.check(&wall).expect("a check");
+    assert!(!checked.passed(), "{:?}", checked.points);
+    let file = root.join("adytum/xn-checks").join(format!("{wall}.json"));
+    let mut kept: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    for p in kept["points"].as_array_mut().unwrap() {
+        p["verdict"] = json!(if p["id"] == "metadata" { "open" } else { "held" });
+        if p["id"] == "metadata" {
+            p["said"] = json!("a cloud metadata address answers in the cell");
+        }
+    }
+    std::fs::write(&file, kept.to_string()).unwrap();
+    let before = driver.calls().len();
+    let (s, v) = t.desk.window("POST", "/api/start", start("tidy atlas again")).await;
+    assert_eq!(s, 409, "{v}");
+    assert!(v["error"].as_str().is_some_and(|e| e.contains("found it open") && e.contains("metadata") && e.contains("xenonet cells check")), "{v}");
+    assert_eq!(driver.calls().len(), before, "no cell was made for it");
+    let (_, v) = t.desk.window("GET", "/api/cells", Value::Null).await;
+    assert_eq!(v["check"]["standing"], "open", "{v}");
     drop(t);
     let _ = std::fs::remove_dir_all(root);
 }
