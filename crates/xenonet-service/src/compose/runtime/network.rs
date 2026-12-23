@@ -1994,7 +1994,9 @@ fn claim_in(w: &Runtime, from: &str, author: &str, b: &Value) -> Result<()> {
         return Ok(());
     }
     let now = now_ms();
-    let created = c.created_at.as_ref().map_or(now, |m| m.0.min(now));
+    // When its author says it was made, whatever this clock has: which claim
+    // stands is decided on it, and every machine has to decide alike.
+    let created = c.created_at.as_ref().map_or(now, |m| m.0);
     let until = c.expires_at.as_ref().map_or(now + CLAIM_MAX_MS, |m| m.0.min(now + CLAIM_MAX_MS));
     let row = json!({
         "project": project, "path": path, "agent": shown, "author": author, "host": from,
