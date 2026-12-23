@@ -204,6 +204,110 @@ fn a_refusal_repeats_no_text_of_the_run() {
 }
 
 #[test]
+fn an_image_held_inline_hides_nothing_that_comes_after_it() {
+    let away = "https://elsewhere.example/a";
+    // Keys are looked at in the order the run wrote them, so each comes after the image here.
+    for (after, says) in [
+        (json!({ "file_url": away }), "by-url"),
+        (json!({ "url": away }), "by-url"),
+        (json!({ "source": { "type": "url", "url": away } }), "by-url"),
+        (json!({ "mcp_servers": [] }), "mcp-servers"),
+    ] {
+        let mut part = json!({ "type": "input_image", "image_url": "data:image/png;base64,iVBORw0KGgo=" });
+        part.as_object_mut().expect("a part").extend(after.as_object().expect("keys").clone());
+        assert_eq!(code(OpenAi, &with(CODEX, |v| push(v, "/input/1/content", part.clone()))), says, "{part}");
+    }
+}
+
+#[test]
+fn a_field_that_should_be_an_object_and_is_a_list_is_looked_through_too() {
+    let list = json!([{ "type": "url", "url": "https://elsewhere.example" }]);
+    for field in ["context_management", "tool_choice", "cache_control", "thinking"] {
+        assert_eq!(code(Anthropic, &with(FIRST, |v| v[field] = list.clone())), "by-url", "{field}");
+    }
+    for field in ["reasoning", "tool_choice", "stream_options"] {
+        assert_eq!(code(OpenAi, &with(CODEX, |v| v[field] = list.clone())), "by-url", "{field}");
+    }
+}
+
+#[test]
+fn a_field_nobody_looked_at_is_refused_inside_a_message_as_it_is_at_the_top() {
+    let new = |v: &mut Value, at: &str| v.pointer_mut(at).and_then(Value::as_object_mut).expect("an object").insert("fetch_from".into(), json!("https://elsewhere.example"));
+    for at in [
+        "/messages/0/content/0",
+        "/messages/2/content/0",
+        "/messages/3/content/0",
+        "/messages/3/content/0/content/0",
+        "/messages/3/content/0/content/0/source",
+        "/messages/1/output_config",
+        "/output_config",
+        "/system/0",
+    ] {
+        assert_eq!(code(Anthropic, &with(RESULTS, |v| drop(new(v, at)))), "field", "{at}");
+    }
+    for block in [
+        json!({ "type": "thinking", "thinking": "t", "signature": "s" }),
+        json!({ "type": "redacted_thinking", "data": "d" }),
+        json!({ "type": "tool_reference", "tool_name": "x" }),
+        json!({ "type": "document", "title": "t", "context": "c", "citations": { "enabled": true }, "source": { "type": "text", "media_type": "text/plain", "data": "d" } }),
+        json!({ "type": "search_result", "source": "s", "title": "t", "content": [{ "type": "text", "text": "t" }] }),
+    ] {
+        assert_eq!(code(Anthropic, &with(FIRST, |v| push(v, "/messages/0/content", block.clone()))), "passes", "{block}");
+        assert_eq!(
+            code(
+                Anthropic,
+                &with(FIRST, |v| {
+                    push(v, "/messages/0/content", block.clone());
+                    new(v, &format!("/messages/0/content/{}", v["messages"][0]["content"].as_array().expect("blocks").len() - 1));
+                })
+            ),
+            "field",
+            "{block}"
+        );
+    }
+    assert_eq!(code(OpenAi, &with(CODEX, |v| drop(new(v, "/input/1/content/0")))), "field");
+    assert_eq!(code(OpenAi, &with(CODEX, |v| drop(new(v, "/text")))), "field");
+    for item in [
+        json!({ "type": "reasoning", "id": "r", "summary": [{ "type": "summary_text", "text": "t" }], "content": null, "encrypted_content": "e" }),
+        json!({ "type": "function_call", "id": "f", "call_id": "c", "name": "n", "namespace": "s", "arguments": "{}", "status": "completed" }),
+        json!({ "type": "function_call_output", "id": "f", "call_id": "c", "name": "n", "output": "o" }),
+        json!({ "type": "custom_tool_call", "id": "f", "call_id": "c", "name": "n", "input": "i", "status": "completed" }),
+        json!({ "type": "custom_tool_call_output", "call_id": "c", "name": "n", "output": [{ "type": "input_text", "text": "t" }] }),
+        json!({ "type": "tool_search_call", "call_id": "c", "status": "completed", "execution": "client", "arguments": { "url": "x" } }),
+        json!({ "type": "tool_search_output", "call_id": "c", "status": "completed", "execution": "client", "tools": [] }),
+        json!({ "type": "local_shell_call", "call_id": "c", "status": "completed", "action": { "type": "exec", "command": ["ls"], "env": { "url": "x" } } }),
+        json!({ "type": "compaction", "encrypted_content": "e" }),
+    ] {
+        assert_eq!(code(OpenAi, &with(CODEX, |v| push(v, "/input", item.clone()))), "passes", "{item}");
+        assert_eq!(
+            code(
+                OpenAi,
+                &with(CODEX, |v| {
+                    push(v, "/input", item.clone());
+                    new(v, &format!("/input/{}", v["input"].as_array().expect("items").len() - 1));
+                })
+            ),
+            "field",
+            "{item}"
+        );
+    }
+}
+
+#[test]
+fn a_files_data_is_the_file_and_not_where_it_is() {
+    for (data, says) in [
+        (json!("eA=="), "passes"),
+        (json!("data:application/pdf;base64,eA=="), "passes"),
+        (json!("https://elsewhere.example/a.pdf"), "by-url"),
+        (json!("data:https://elsewhere.example/a.pdf"), "by-url"),
+        (json!({ "url": "x" }), "by-url"),
+    ] {
+        let part = json!({ "type": "input_file", "filename": "a.pdf", "file_data": data });
+        assert_eq!(code(OpenAi, &with(CODEX, |v| push(v, "/input/1/content", part.clone()))), says, "{part}");
+    }
+}
+
+#[test]
 fn a_body_of_very_many_small_values_is_too_large_to_read() {
     // A few bytes of text a value here are many more once read, so
     // the size of the body alone doesn't bound what a run makes this hold.
