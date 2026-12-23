@@ -1,0 +1,43 @@
+{
+  "schema": "integration/v1",
+  "id": "acp",
+  "name": "Agent Client Protocol",
+  "kind": "protocol",
+  "owner": ["adapters/acp"],
+  "upstream": [
+    { "name": "agent-client-protocol", "registry": "crates", "channel": "latest", "verified": "5.10.0", "checked": "2026-12-23" },
+    { "name": "@agentclientprotocol/sdk", "registry": "npm", "channel": "latest", "verified": "2.16.0", "checked": "2026-12-23" }
+  ],
+  "surfaces": [
+    {
+      "name": "ACP v1's methods, messages and kinds",
+      "how": "package",
+      "used": ["adapters/acp/src/client.rs", "adapters/acp/src/permission.rs", "adapters/acp/tests/contract.rs"],
+      "snapshot": "contract/protocol.json",
+      "source": "@agentclientprotocol/sdk schema/v1/schema.json",
+      "verified": "2.16.0"
+    },
+    {
+      "name": "real agents, driven by this client",
+      "how": "live",
+      "used": ["adapters/acp/src/client.rs", "adapters/acp/src/launch.rs", "adapters/acp/examples/probe.rs", "crates/xenonet-service/src/compose/acp.rs"],
+      "snapshot": "contract/agents.json",
+      "source": "cargo run -p xenonet-acp --example probe -- <agent's command>, each agent in a home of its own with a mock model",
+      "verified": "5.10.0"
+    },
+    {
+      "name": "real permission requests",
+      "how": "recorded",
+      "used": ["adapters/acp/src/permission.rs"],
+      "source": "adapters/acp/tests/fixtures/permissions.json, session/request_permission as six agents sent it",
+      "verified": "ACP 1"
+    }
+  ],
+  "minimum": null,
+  "unverified": [
+    "Grok Build and Hermes signed in to their own accounts: the matrix ran them with a model on 127.0.0.1. Check with `cargo run -p xenonet-acp --example probe -- grok agent --no-leader stdio` where `grok login` has been done (it spends one short turn).",
+    "Copilot CLI and Gemini CLI past session/new through this client, which hands an agent no API key: both asked to be signed in. With a key in their environment, a raw ACP exchange got a turn, a permission request and session/load from each.",
+    "Windows and macOS: the agents ran on Linux only."
+  ],
+  "notes": "probe.mjs reads the schema and runs no agent. To record contract/agents.json again after an agent or the crate moves, run the example against each command in it, in a clean home, and put its output in that agent's row. The protocol also has a version 2, in preview behind the crate's unstable_protocol_v2 feature: this client speaks 1 and says so when an agent answers with another."
+}
