@@ -103,7 +103,7 @@ To add them by hand instead, merge this block into the `hooks` of `~/.claude/set
     "UserPromptSubmit": [{ "hooks": [{ "type": "http", "url": "http://127.0.0.1:47840/api/hook/claude", "timeout": 2 }] }],
     "Stop": [{ "hooks": [{ "type": "http", "url": "http://127.0.0.1:47840/api/hook/claude", "timeout": 2 }] }],
     "SessionEnd": [{ "hooks": [{ "type": "http", "url": "http://127.0.0.1:47840/api/hook/claude", "timeout": 2 }] }],
-    "Notification": [{ "matcher": "permission_prompt|elicitation_dialog|elicitation_url_dialog", "hooks": [{ "type": "http", "url": "http://127.0.0.1:47840/api/hook/claude", "timeout": 2 }] }]
+    "Notification": [{ "matcher": "permission_prompt|elicitation_dialog|elicitation_url_dialog|agent_needs_input|quota_auto_resume_stale", "hooks": [{ "type": "http", "url": "http://127.0.0.1:47840/api/hook/claude", "timeout": 2 }] }]
   }
 }
 ```
