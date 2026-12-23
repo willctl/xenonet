@@ -16,7 +16,7 @@
     "build": "vite build",
     "start": "vite build && node scripts/serve.mjs",
     "serve": "node scripts/serve.mjs",
-    "test": "node --test \"test/*.test.js\"",
+    "test": "node --test \"test/*.test.js\" \"sdk/test/*.test.ts\"",
     "test:e2e": "node scripts/rust-bin.mjs && node --test --test-concurrency=1 \"test/e2e/*.test.js\"",
     "test:real": "node --test --test-concurrency=1 \"test/real/*.test.js\"",
     "cargo": "node scripts/cargo.mjs",
