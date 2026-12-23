@@ -501,10 +501,25 @@ impl EngineStore {
         self.run("UPDATE handoffs SET state = ?, taken_by = COALESCE(?, taken_by), taken_at = ? WHERE id = ?", &[state.into(), by.into(), n(at), id.into()])?;
         Ok(())
     }
-    /// A session here asked the making host for it.
+    /// A session here asked the making host for it: one more that hears its
+    /// answer. `asked_by` is the JSON list of them.
     pub fn ask_handoff(&self, id: &str, by: &str) -> Result<()> {
-        self.run("UPDATE handoffs SET asked_by = ? WHERE id = ?", &[by.into(), id.into()])?;
+        let mut askers = self.askers(id)?;
+        if !askers.iter().any(|a| a == by) {
+            askers.push(by.to_string());
+            self.run("UPDATE handoffs SET asked_by = ? WHERE id = ?", &[json!(askers).to_string().into(), id.into()])?;
+        }
         Ok(())
+    }
+    fn askers(&self, id: &str) -> Result<Vec<String>> {
+        Ok(self.handoff(id)?.and_then(|r| serde_json::from_str(r.text("asked_by")?).ok()).unwrap_or_default())
+    }
+    /// The sessions here that wait for the making host's answer, which now
+    /// has come: each hears it once.
+    pub fn answer_askers(&self, id: &str) -> Result<Vec<String>> {
+        let askers = self.askers(id)?;
+        self.run("UPDATE handoffs SET asked_by = NULL WHERE id = ?", &[id.into()])?;
+        Ok(askers)
     }
 
     /// The remote reads logged: a week of them, and at most AUDIT_KEPT.

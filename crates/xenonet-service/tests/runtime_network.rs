@@ -794,6 +794,49 @@ async fn a_session_presence_doesnt_list_yet_takes_a_handoff() {
     assert_eq!(taken.text("taken_by"), Some(n.agt("laptop", NEW).as_str()));
 }
 
+/// Two sessions of one machine ask for the same handoff before the machine
+/// that made it answers: the one it goes to hears it is theirs, and the
+/// other who took it.
+#[tokio::test(flavor = "multi_thread")]
+async fn every_session_that_asked_for_a_handoff_hears_the_answer() {
+    const B2: &str = "codex:bbbbbbbb-0002";
+    let n = net3("handoff-askers");
+    n.link_up().await;
+    let (studio, laptop) = (n.e("studio"), n.e("laptop"));
+    laptop.touch(B2, json!({ "app": "codex", "cwd": n.dir.join("laptop/work/atlas").to_string_lossy(), "via": "mcp" })).unwrap();
+    let offered = async |goal: &str| {
+        let id = studio.handoff(A, json!({ "goal": goal, "next": "The API route" }), None).await.unwrap()["id"].as_str().unwrap().to_string();
+        n.pump().await;
+        id
+    };
+    let heard = async |who: &str, id: &str| -> Vec<String> {
+        let got = laptop.inbox(who, Duration::ZERO).await.unwrap();
+        got.as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|m| m["text"].as_str())
+            .filter(|t| t.starts_with(&format!("Handoff {id} ")) && !t.contains("The first session"))
+            .map(str::to_string)
+            .collect()
+    };
+    let id = offered("Finish partial refunds").await;
+    for who in [B, B2, B] {
+        assert_eq!(laptop.handoff(who, json!({ "accept": id }), None).await.unwrap()["waiting"], true);
+    }
+    n.pump().await;
+    let won = heard(B, &id).await;
+    assert_eq!(won.len(), 1, "{won:?}");
+    assert!(won[0].starts_with(&format!("Handoff {id} is yours.")) && won[0].contains("Finish partial refunds") && won[0].contains("Next: The API route"), "{won:?}");
+    assert_eq!(heard(B2, &id).await, vec![format!("Handoff {id} was taken by {B} before your accept.")]);
+    // The week ran out on laptop before studio, away until then, answered.
+    let late = offered("Write the changelog").await;
+    laptop.handoff(B2, json!({ "accept": late }), None).await.unwrap();
+    n.w("laptop").store.with(|s| s.settle_handoff(&late, "lapsed", None, now()).unwrap());
+    n.pump().await;
+    let got = heard(B2, &late).await;
+    assert!(got.len() == 1 && got[0].starts_with(&format!("Handoff {late} is yours.")), "{got:?}");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_handoff_works_on_one_machine_alone() {
     let n = net3("handoff-alone");

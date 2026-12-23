@@ -2684,18 +2684,18 @@ fn handoff_in(w: &Runtime, from: &str, b: &Value) -> Result<()> {
             }
             let by = s(b, "by").map(|x| here(&x));
             store(w, |s| s.settle_handoff(&id, &op, by.as_deref(), now))?;
-            // The session that asked hears once, when it's decided.
-            let was_open = r.text("state") == Some("open");
-            if let Some(asker) = r.text("asked_by").filter(|_| was_open) {
+            // Every session that asked hears once, when it's decided, also
+            // when the week ran out here first.
+            for asker in store(w, |s| s.answer_askers(&id))? {
                 let maker = r.text("maker").unwrap_or("").to_string();
                 let words = if op == "lapsed" {
                     format!("Handoff {id} lapsed before your accept was decided.")
-                } else if by.as_deref() == Some(asker) {
+                } else if by.as_deref() == Some(asker.as_str()) {
                     format!("Handoff {id} is yours.\n{}", details(&r))
                 } else {
                     format!("Handoff {id} was taken by {} before your accept.", by.as_deref().unwrap_or("another session"))
                 };
-                note_with(w, &maker, asker, &words, Some(from), Way::Plain, row_guest(w, &r));
+                note_with(w, &maker, &asker, &words, Some(from), Way::Plain, row_guest(w, &r));
             }
         }
         _ => return Err(fail(format!("a handoff op XenoNet doesn't know: {op}"))),
