@@ -206,3 +206,10 @@ const ASKED = ["claude", "codex"];
 // The asked app `app` names; `fallback` when it names none (nothing, or
 // ""); or null for any other app, which is refused, not read as one of them.
 export const askedOr = (app, fallback) => (app == null || app === "" ? fallback : ASKED.includes(app) ? app : null);
+
+// An app's name as a person reads it: its id, for one a newer machine knows
+// and this XenoNet doesn't.
+export const appName = (id) => APPS.find((a) => a.id === id)?.name ?? String(id ?? "An app");
+
+// Whether a desktop app of its own opens its sessions.
+export const opensInApp = (id) => !!APPS.find((a) => a.id === id)?.has?.includes("open");

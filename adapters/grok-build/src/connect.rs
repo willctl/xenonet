@@ -42,7 +42,7 @@ impl GrokHooks {
             let command = if win { k.windows_hook(&app.id) } else { k.hook_command(&app.id) };
             json!({ "type": "command", "command": command, "timeout": if event == "SessionEnd" { 3 } else { 10 } })
         });
-        let grok_home = o.grok_home.clone().unwrap_or_else(|| join(&o.home, ".grok"));
+        let grok_home = o.folder(app);
         GrokHooks {
             id: app.id.clone(),
             name: app.name.clone(),

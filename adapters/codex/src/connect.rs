@@ -37,7 +37,7 @@ impl CodexHooks {
             h.insert("timeout".into(), json!(if event == "SessionEnd" { 3 } else { 10 }));
             Value::Object(h)
         });
-        let codex_home = o.codex_home.clone().unwrap_or_else(|| join(&o.home, ".codex"));
+        let codex_home = o.folder(app);
         CodexHooks { id: app.id.clone(), name: app.name.clone(), events, hooks_file: join(&codex_home, "hooks.json"), codex_home, hooks }
     }
 

@@ -164,10 +164,12 @@ pub(crate) const SIGN_IN_FD_VARIABLE: &str = "CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCR
 mod asked;
 pub mod checks;
 pub mod connect;
+mod connectors;
 pub mod map;
 mod open;
 pub mod reader;
 pub mod sandbox;
+pub mod usage;
 pub mod watch;
 
 /// The adapter.
@@ -187,6 +189,14 @@ impl Platform for Adapter {
 
     fn checks(&self) -> Vec<Box<dyn Check>> {
         checks::all()
+    }
+
+    fn plan_usage(&self) -> Option<Box<dyn xenonet_adapter::plan_usage::PlanUsage>> {
+        Some(Box::new(usage::Anthropic))
+    }
+
+    fn connectors(&self, desktop_dir: &str) -> Vec<(String, String)> {
+        connectors::declared(desktop_dir)
     }
 
     fn command(&self) -> Option<Box<dyn xenonet_adapter::platform::Command>> {
