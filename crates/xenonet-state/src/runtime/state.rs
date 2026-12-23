@@ -2125,10 +2125,7 @@ impl State for MapState {
         Ok(json!({ "apps": apps }))
     }
     async fn set_app_roots(&self, app: Value, roots: Value) -> R<Value> {
-        let Some(me) = self.arc() else { return Err(err("XenoNet is stopping")) };
-        // On a task of its own: whoever asked may hang up once it's saved,
-        // and what is saved is what must be read.
-        tokio::spawn(async move { me.name_folders(app, roots).await }).await.unwrap_or_else(|e| Err(err(crate::runtime::util::why_ended(e))))
+        self.name_folders(app, roots).await
     }
     async fn set_root(&self, path: Value) -> R<Value> {
         if let Some(why) = workspace::locked(self.cfg.env_projects_dir.as_deref(), &self.cfg.home_dir) {

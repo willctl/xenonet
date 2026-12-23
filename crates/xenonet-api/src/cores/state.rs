@@ -186,7 +186,8 @@ pub trait State: Send + Sync {
     /// The folders you name for one app, in place of those before; each a
     /// folder that can be read, laid out as that app lays one out, or one
     /// named already. They are read, and one taken away is read no more, by
-    /// the time this answers as `app_roots` does.
+    /// the time this answers as `app_roots` does. Run it to its end once
+    /// it's begun: the folders are saved before they are read.
     async fn set_app_roots(&self, _app: Value, _roots: Value) -> R<Value> {
         pending(M)
     }
