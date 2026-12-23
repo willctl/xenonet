@@ -684,9 +684,10 @@ Will's step on desk and tower.
      ACP side has one, with a fake agent); and Grok Build's headless start,
      its fallback and the start for a mode, kept until a probe of its ACP
      mode runs signed in.
-   - A2A: an Actors panel for outbound actors; showing `auth-required` in
-     the window; A2A's tenant; the push-notification refusal's wording,
-     which says XenoNet makes no outbound calls.
+   - A2A: its tenant; an outbound agent's wait for a sign-in counted in
+     `/api/summary`, so in the tray and `xenonet status`; and a card whose
+     interface is on another, private host refused at the preview, not at
+     the first call.
    - Release: the release workflow running the lockfile check.
    - The e2e suite under load: in about one full run in six on a busy
      Mac, `projects.test.js` misses its 8 s window because the map's
@@ -793,9 +794,10 @@ After phase 6, the work is a person's real week on XenoNet
   start running Claude Code once in a prepared cell, its change shown as a
   diff and written into her folder only when she applies it
   ([sandbox](../guide/sandbox.md), [confinement](confinement.md));
-- several accounts per app: folders the person names, each read as its own
-  root, and a start placed in the folder whose account the rule names, for
-  every turn;
+- several accounts per app: folders the person names, in the window or with
+  `xenonet folders`, each read as its own root from the moment it's named
+  and no more once it's taken away, and a start placed in the folder whose
+  account the rule names, for every turn;
 - release watch: the registry records the version each reader was last
   checked against, and the doctor warns when a newer one is installed;
 - T3 Code on the map: its Claude Code sessions are marked, and a session in
@@ -818,7 +820,15 @@ found built in lanes and merged as one change. What it settled:
   the one that stands, a renewed claim keeps its place, and one counts only
   while its agent is at work. A long feed compacts in parts, a gap is
   filled to its end, and a machine restored from a backup writes its feed
-  again and keeps its open claims and offers.
+  again and keeps its open claims and offers. One whose addresses change
+  tells the members it's connected to. A handoff offer is taken only from
+  the machine whose agent made it, and what a stop kept from the network
+  goes on a later tick.
+- **Checked by simulation.** The node code that ships runs in the
+  simulator: three to five nodes through partitions, restarts, restores,
+  compactions and lost mail, on seeds a failure can be run again from
+  (`XENONET_SIM_SEED`). It found three delivery bugs, fixed here. Random
+  scripts hold the SQLite feeds to the in-memory ones.
 - **Mail.** A message is taken once however many hooks ask, and counts as
   seen only if whoever asked was still there for the answer.
 - **Runs and intents.** After a restart XenoNet watches the runs that still
@@ -826,13 +836,16 @@ found built in lanes and merged as one change. What it settled:
   a machine can't start yet waits there and says why; a cancel or a report
   that comes before its intent is decided when the intent comes.
 - **The map.** A root that can't be read keeps its projects and holds up no
-  other root; a refresh doesn't wait for the file watcher; Claude Code's
-  workflow agents are read like other subagents.
+  other root; a refresh doesn't wait for the file watcher, nor more than
+  5 s for one app's sessions; Claude Code's workflow agents are read like
+  other subagents.
 - **The window.** It keeps its place through a service restart, hears of
   the network as it changes, patches its panels in place, and its panels
   take the keyboard and give it back.
 - **Edges.** An A2A delegation is followed until it stops or its agent is
-  removed, and picked up again after a lost stream or a restart. A failed
+  removed, and picked up again after a lost stream or a restart. The Actors
+  panel adds, shows and removes the A2A agents XenoNet calls, and one that
+  asks for a sign-in is in Needs you, its words marked as its own. A failed
   webhook is called again while messages wait. Listeners outlast running
   out of file handles.
 - **Who may act.** A request in a session's name is held to the app's
@@ -856,6 +869,12 @@ Left, found on the way:
   isn't cleaned up;
 - A2A messages that answer none of an agent's tasks carry no envelope until
   the store's schema next changes;
+- a cancel, a make, a report or a session's accept of another machine's
+  handoff is kept a moment before it's sent, so a stop between the two
+  loses the entry. A lost cancel matters most: the machine at work keeps
+  going, and a second cancel is refused;
+- a restored machine that writes before it meets a member that holds its
+  lost entries can still fork its feed, which the person unfreezes;
 - a backup that held none of a machine's own entries ends the lost ones
   only at its next compaction, and an actor whose machine was restored
   under a new agent id isn't shown on the others until the old row goes.
@@ -885,9 +904,9 @@ change edits the spec first. Not verified formally: parsers and drift
 
 Questions 1, 2, 4, 5, 8 and 11 are decided by Will; 3, 6, 9 and 10 were
 decided as recommended in phase 5, and 12 to 14 and the close of 6 in
-phase 6. Questions 15 to 17 are open. The decided ones are on his review list, with the other calls phase 5
-took as recommended, which stand under 1, 2 and 4. Question 7 can wait for
-the phase that needs it.
+phase 6. The decided ones are on his review list, with the other calls
+phase 5 took as recommended, which stand under 1, 2 and 4. Questions 15 to
+17 are open. Question 7 can wait for the phase that needs it.
 
 1. **The person's root key, the presence check and the chain rules.**
    Decided by Will on 2026-11-08. The root key lives in the first
