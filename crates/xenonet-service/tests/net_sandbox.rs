@@ -401,6 +401,29 @@ async fn a_sandboxed_runs_rules_name_its_folders_real_path_and_a_pattern_in_it_i
 }
 
 /// A session that was started sandboxed is resumed sandboxed: the turn a
+/// git needs its config, so a run can read it: with a remote's token in it,
+/// a run for someone else isn't made, and the person's own still is.
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn a_run_for_others_is_refused_where_gits_config_holds_a_sign_in_and_the_persons_own_is_not() {
+    use xenonet_service::compose::runtime::sandbox;
+    let root = root("sandbox-git-token");
+    let t = two_networks(&root).await;
+    let w = &t.desk.world;
+    let atlas = root.join("desk/home/atlas");
+    let config = atlas.join(".git/config");
+    std::fs::create_dir_all(atlas.join(".git")).unwrap();
+    std::fs::write(&config, "[remote \"origin\"]\n\turl = https://x-access-token:made-up@git.example/atlas.git\n").unwrap();
+    let record = |who: Option<&str>| sandbox::Record { folder: atlas.to_string_lossy().into_owned(), domains: Vec::new(), for_others: who.map(str::to_string) };
+    let turn = |who, n| sandbox::turn(w, "claude", &record(who), &[], &format!("run-git-{n}-{}", std::process::id()), Vec::new());
+    let why = turn(Some("a session on contractor-vm"), 1).unwrap_err();
+    assert!(why.contains(".git/config") && why.contains("git remote set-url") && !why.contains("made-up"), "{why}");
+    assert!(turn(None, 2).is_ok(), "the person's own run reads their own folder");
+    std::fs::write(&config, "[remote \"origin\"]\n\turl = https://git.example/atlas.git\n").unwrap();
+    assert!(turn(Some("a session on contractor-vm"), 3).is_ok(), "and with a plain address it is made");
+    drop(t);
+    let _ = std::fs::remove_dir_all(root);
+}
+
 /// message wakes it for loads the run's settings and none of the repo's, and
 /// has the scrubbed environment, never the bare turn a session without a
 /// sandbox gets.

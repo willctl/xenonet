@@ -311,6 +311,12 @@ pub fn turn(w: &Runtime, app: &str, rec: &Record, imports: &[String], run: &str,
         return Err(format!("{real} has a character the sandbox reads as a pattern (* ? [ ] {{ }}), so a sandboxed run isn't made there"));
     }
     let unmade = Plan { folder: &real, ..given };
+    // Looked for on every turn too: a remote may have been added since.
+    if rec.for_others.is_some() {
+        if let Some(why) = crate::compose::runtime::gitsecrets::refusal(Path::new(&real), &reads, &w.setup.home) {
+            return Err(why);
+        }
+    }
     // Claude Code loads the folder's own skills, agents and commands
     // whatever settings sources it is given, and their hooks run outside its
     // sandbox: looked for on every turn, since the folder may have changed
