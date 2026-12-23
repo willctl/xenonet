@@ -1208,10 +1208,6 @@ impl EngineStore {
     pub fn account_links(&self, slug: &str) -> Result<Vec<Row>> {
         self.all("SELECT * FROM actor_account_links WHERE actor_slug = ? ORDER BY created_at, rowid", &[slug.into()])
     }
-    pub fn drop_account_link(&self, id: &str) -> Result<()> {
-        self.run("DELETE FROM actor_account_links WHERE link_id = ?", &[id.into()])?;
-        Ok(())
-    }
     /// A verified account link's lapse, when the account changed.
     pub fn expire_account_link(&self, id: &str, at: f64) -> Result<()> {
         self.run("UPDATE actor_account_links SET expires_at = ? WHERE link_id = ?", &[n(at), id.into()])?;
@@ -1233,9 +1229,6 @@ impl EngineStore {
             "SELECT * FROM actor_external_refs WHERE adapter_id = ? AND issuer = ? AND account_binding = ? AND external_actor_id = ?",
             &[field(k, "adapter_id", 1)?, field(k, "issuer", 2)?, field(k, "account_binding", 3)?, field(k, "external_actor_id", 4)?],
         )
-    }
-    pub fn external_refs(&self, slug: &str) -> Result<Vec<Row>> {
-        self.all("SELECT * FROM actor_external_refs WHERE actor_slug = ?", &[slug.into()])
     }
     /// A remote read logged: `{ at, kind, request_id, grant_id,
     /// grant_revision, actor, connection_id, operation, result, latency_ms,

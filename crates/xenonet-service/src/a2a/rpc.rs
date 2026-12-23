@@ -43,12 +43,6 @@ impl RpcError {
         &self.error.message
     }
 
-    #[must_use]
-    pub fn with_status(mut self, status: u16) -> RpcError {
-        self.status = status;
-        self
-    }
-
     pub fn parse() -> RpcError {
         RpcError::new(code::PARSE_ERROR, "Invalid JSON payload", None)
     }

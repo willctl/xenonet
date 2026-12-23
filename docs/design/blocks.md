@@ -79,8 +79,8 @@ the system drops events.
   and leaves the reading to the caller, which may read several folders at
   once and look at each before the walk decides which subfolders to
   enter: `begin_breadth`, then per level `plan`, each folder's
-  `begin_read`, `read_failed` or `look_failed`, and `finish_read`, then
-  `end_level`, and `finish_breadth`. A cancelled walk reads no more
+  `begin_read`, `read_failed` when it can't be read, and `finish_read`,
+  then `end_level`, and `finish_breadth`. A cancelled walk reads no more
   folders and says nothing of the scanner's health.
 
 ## Gatherer

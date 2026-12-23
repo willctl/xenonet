@@ -9,7 +9,7 @@
 
 use crate::actor_caller::{rates, retry_after, ActorCaller, Refusal};
 use crate::cores::{CoreError, Kind};
-use crate::ctx::{fail, pending_reply, Ctx, YOU_REPORTS};
+use crate::ctx::{fail, pending_reply, Ctx};
 use crate::http::{decode_uri_component, Reply, Req};
 use bytes::Bytes;
 use serde_json::{json, Value};
@@ -730,8 +730,4 @@ impl ActorRoutes<'_> {
             _ => Ok(not_found()),
         }
     }
-}
-
-pub fn you_reports_bucket(now: f64) -> xenonet_api::limits::Bucket {
-    xenonet_api::limits::Bucket::new(YOU_REPORTS.rate, YOU_REPORTS.burst, now)
 }
