@@ -32,6 +32,7 @@ use crate::{Db, StoreError, R};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use std::sync::Arc;
 use xenonet_model::ids::{CheckoutId, Ids, ProjectId, ProjectSalt};
+use xenonet_os::paths::is_under;
 
 /// Who this machine's projects are owned by, as the runtime answers it.
 pub type OwnerFn = Arc<dyn Fn() -> Owner + Send + Sync>;
@@ -498,6 +499,13 @@ impl Db {
     /// checkouts made, the rest brought up to date, and this machine's
     /// checkouts it didn't find marked gone. What changed, for the log.
     pub fn reconcile(&self, found: &[Found], now: i64) -> R<Vec<Fix>> {
+        self.reconcile_but(found, &[], now)
+    }
+
+    /// The same, when some folders couldn't be read (`unread`, path keys):
+    /// a checkout in one wasn't looked for, so it isn't gone.
+    pub fn reconcile_but(&self, found: &[Found], unread: &[String], now: i64) -> R<Vec<Fix>> {
+        let missed = |ch: &Checkout| unread.iter().any(|u| is_under(&ch.path_key, u));
         let owner = self.owner();
         let ids = self.ids();
         // Main checkouts before their worktrees and submodules, and
@@ -514,7 +522,7 @@ impl Db {
             }
             let mut q = c.prepare_cached("SELECT * FROM checkouts WHERE machine = ?1 AND gone_at IS NULL ORDER BY path_key")?;
             let gone: Vec<Checkout> =
-                q.query_map(params![LOCAL], checkout_of)?.collect::<Result<Vec<_>, _>>()?.into_iter().filter(|ch| !by_key.contains_key(&ch.path_key)).collect();
+                q.query_map(params![LOCAL], checkout_of)?.collect::<Result<Vec<_>, _>>()?.into_iter().filter(|ch| !by_key.contains_key(&ch.path_key) && !missed(ch)).collect();
             for ch in gone {
                 c.execute("UPDATE checkouts SET gone_at = ?2 WHERE id = ?1", params![ch.id.as_str(), now])?;
                 fixes.push(Fix::Gone { checkout: ch.id, path: ch.path.unwrap_or(ch.path_key) });
