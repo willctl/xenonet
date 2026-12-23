@@ -1,12 +1,12 @@
 //! `xenolith-service curator`: files queued notes into the wiki, and answers the window's questions (Ask).
-//! It runs as the user (the tray hosts it), because it uses the user's ChatGPT
-//! sign-in through the Codex CLI.
+//! It runs as the user (the tray hosts it), because it uses the user's own sign-in to Claude or
+//! ChatGPT through Claude Code or the Codex CLI (xenolith_core::agents).
 //!
 //!   xenolith-service curator [--parent-stdin]   run until stopped; --parent-stdin: stop when stdin closes
 //!   xenolith-service curator --once             file everything that is due now, ignoring the debounce, then exit
 //!   xenolith-service curator --retry-dead       give failed (dead-lettered) notes another round of attempts
 //!   xenolith-service curator --file-raw-dead    file failed notes into the log as they are, without the model
-//!   xenolith-service curator --login-status     print {"signedIn":...} for the curator's Codex login
+//!   xenolith-service curator --login-status     print {"signedIn":..., "agents":[...]} for the curator's model and its agents
 //!   xenolith-service curator --asks-only        answer the window's questions without filing notes
 //!   --space <id>                         with --retry-dead, --file-raw-dead or --lint: that space's
 //!                                        notes and pages instead of this machine's (machine:local)
@@ -22,8 +22,8 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
+use xenolith_core::agents::{self, Harness};
 use xenolith_core::askworker::{AskCfg, AskWorker};
-use xenolith_core::codex;
 use xenolith_core::curator::{self, Curator, CuratorCfg, log};
 use xenolith_core::inbox;
 use xenolith_core::paths::{AppPaths, process_env};
@@ -70,8 +70,8 @@ pub fn run(args: &[String]) -> ! {
     let config = wiki::read_config(&env).unwrap_or_else(|e| fatal(&e.to_string()));
     xenolith_core::embed::configure(&config);
     let paths = AppPaths::current();
-    let cfg = CuratorCfg::from_config(&config, &paths);
     let (root, _) = wiki::resolve_wiki_dir(&env).unwrap_or_else(|e| fatal(&e.to_string()));
+    let cfg = CuratorCfg::from_config(&config, &paths, Some(&root));
     xenolith_core::upgrade::open_folder(&paths, &root).unwrap_or_else(|e| fatal(&e.to_string()));
     // The maintenance commands work on one space: this machine's unless --space names another.
     let wiki_dir: PathBuf = match args.iter().position(|a| a == "--space").and_then(|i| args.get(i + 1)) {
@@ -88,8 +88,10 @@ pub fn run(args: &[String]) -> ! {
     let reqlog = Arc::new(RequestLog::new(&paths.log_dir, "curator", days));
 
     if has("--login-status") {
-        let (signed_in, detail) = codex::login_status(&cfg.model_cfg());
-        println!("{}", json!({ "signedIn": signed_in, "detail": detail }));
+        let states = cfg.agents.look(0);
+        let model = cfg.with_choice(&root).model;
+        let h = Harness::of_model(&model);
+        println!("{}", json!({ "signedIn": agents::state(&states, h).ready(), "model": model, "detail": agents::advice(&states, h), "agents": agents::describe(Some(&states)) }));
         std::process::exit(0);
     }
     if has("--retry-dead") {
@@ -113,6 +115,7 @@ pub fn run(args: &[String]) -> ! {
     if has("--lint") {
         // Review the named pages (or every page that is due) now, then exit.
         let named: Vec<String> = args.iter().skip_while(|a| *a != "--lint").skip(1).take_while(|a| !a.starts_with("--")).cloned().collect();
+        cfg.agents.look(0);
         let c = Curator::new(&wiki_dir, cfg.clone(), reqlog.clone(), true, Waker::new());
         let mut proposed = 0;
         let mut reviewed = vec![];
@@ -146,7 +149,7 @@ pub fn run(args: &[String]) -> ! {
     let curator = (!asks_only).then(|| Arc::new(Curator::new(&wiki_dir, cfg.clone(), reqlog.clone(), once, Waker::new())));
     // The same process answers the window's questions (Ask): it is the one that runs as the user.
     let asker = (!once).then(|| {
-        // The read-only server the Ask's Codex starts is `xenolith serve --read-only`, which is
+        // The read-only server the Ask's agent starts is `xenolith serve --read-only`, which is
         // installed beside this program.
         let server = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join(format!("xenolith{}", std::env::consts::EXE_SUFFIX)))).unwrap_or_else(|| "xenolith".into());
         Arc::new(AskWorker::new(&wiki_dir, AskCfg::from_config(&config, &cfg), reqlog.clone(), server, paths.clone(), Waker::new()))
@@ -175,15 +178,29 @@ pub fn run(args: &[String]) -> ! {
         });
     }
     signals::on_stop(stop);
+    let states = cfg.agents.look(0);
     let chosen = cfg.with_choice(&wiki_dir);
+    let found: Vec<String> = agents::HARNESSES
+        .iter()
+        .map(|h| {
+            let s = agents::state(&states, *h);
+            format!(
+                "{} {}",
+                h.name(),
+                match (&s.path, s.trouble) {
+                    (Some(p), None) => format!("ready ({p})"),
+                    (_, t) => t.map(|t| t.as_str().replace('_', " ")).unwrap_or_default(),
+                }
+            )
+        })
+        .collect();
     log(&format!(
-        "v{} started: wiki {}, model {} ({}; the window can change it), codex {}, CODEX_HOME {}{}",
+        "v{} started: wiki {}, model {} ({}; the window can change it), {}{}",
         xenolith_core::VERSION,
         wiki::disp(&wiki_dir),
         chosen.model,
         chosen.reasoning_effort,
-        cfg.codex_path,
-        wiki::disp(&cfg.codex_home),
+        found.join(", "),
         if curator.is_some() { "" } else { ", answering questions only" }
     ));
     reqlog.write(vec![

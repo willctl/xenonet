@@ -1044,6 +1044,50 @@ mark {
   display: flex;
   flex-direction: column;
 }
+.agents {
+  padding: 8px 0 2px;
+  border-top: 1px solid var(--border);
+}
+.agent-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  padding: 3px 0;
+}
+.agent-line .dot {
+  align-self: center;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+.dot-ok {
+  background: var(--ok);
+}
+.dot-off {
+  background: var(--warn);
+}
+.warn-card .attention {
+  list-style: none;
+  padding: 0;
+  margin: 6px 0 0;
+}
+.attention-item + .attention-item {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+.attention-fixes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+.attention-command {
+  display: inline-block;
+  margin-top: 6px;
+  overflow-wrap: anywhere;
+}
 .model-note {
   grid-column: 1 / -1;
 }

@@ -336,6 +336,30 @@ impl Lith {
         std::fs::read_to_string(self.wiki.join("spaces").join("project").join(space).join("pages").join(format!("{slug}.md"))).ok()
     }
 
+    /// What an app on this machine gets from a tool, over the stdio server.
+    fn tool(&self, name: &str, args: Value) -> String {
+        let mut cmd = Command::new(&self.cli);
+        cmd.arg("serve").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+        for (k, v) in &self.env {
+            cmd.env(k, v);
+        }
+        let mut c = cmd.spawn().unwrap();
+        let mut stdin = c.stdin.take().unwrap();
+        for m in [
+            json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "claude-code", "version": "1" } } }),
+            json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }),
+            json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": { "name": name, "arguments": args } }),
+        ] {
+            writeln!(stdin, "{m}").unwrap();
+        }
+        let answer = std::io::BufReader::new(c.stdout.take().unwrap()).lines().map_while(Result::ok).filter_map(|l| serde_json::from_str::<Value>(&l).ok()).find(|v| v["id"] == 2);
+        drop(stdin);
+        let _ = c.wait();
+        let r = answer.unwrap()["result"].clone();
+        assert_ne!(r["isError"], true, "{name}: {r}");
+        r["content"][0]["text"].as_str().unwrap_or_default().to_string()
+    }
+
     fn holds(&self, id: &str) -> bool {
         self.status()["spaces"].as_array().is_some_and(|s| s.iter().any(|x| x["id"] == id))
     }
@@ -360,6 +384,26 @@ async fn until(what: &str, secs: u64, mut ok: impl FnMut() -> bool) {
     }
 }
 
+/// Waits for link/2 between `hub` and each of the others (one network each,
+/// in the order they joined) by a direct path: the endpoint the forwards
+/// ride then knows where they are.
+async fn linked(hub: &Host, others: &[&Host]) {
+    for h in others.iter().chain([&hub]) {
+        let body = json!({ "schema": "network/presence/v1", "counter": 1, "full": true, "agents": [], "removed": [], "you": false, "roster": "" });
+        h.svc.net().send(Outgoing { network: None, authority: None, to: To::All, kind: Kind::Presence, body }).unwrap();
+    }
+    let direct = |s: &Value, net: usize| s["networks"][net]["hosts"].as_array().is_some_and(|h| h.iter().any(|x| x["you"] != true && x["path"] == "direct"));
+    let mut st = Value::Null;
+    for _ in 0..300 {
+        st = hub.call("GET", "/api/net/state", Value::Null).await.1;
+        if (0..others.len()).all(|n| direct(&st, n)) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!((0..others.len()).all(|n| direct(&st, n)), "no direct path to every machine: {st}");
+}
+
 fn page(title: &str, body: &str) -> String {
     format!("---\ntitle: {title}\ntype: project\n---\n\n# {title}\n\n{body}\n")
 }
@@ -371,22 +415,7 @@ async fn a_space_shared_into_one_network_reaches_its_members_alone_and_a_grant_w
     let desk = Host::new("desk").await;
     let n1 = network(&laptop, &studio, "home", "laptop", "studio").await;
     let n2 = network(&laptop, &desk, "work", "laptop", "desk").await;
-    // link/2 up between laptop and each of the others, by a direct path: the
-    // endpoint the forwards ride knows where they are.
-    for h in [&studio, &laptop, &desk] {
-        let body = json!({ "schema": "network/presence/v1", "counter": 1, "full": true, "agents": [], "removed": [], "you": false, "roster": "" });
-        h.svc.net().send(Outgoing { network: None, authority: None, to: To::All, kind: Kind::Presence, body }).unwrap();
-    }
-    let path = |s: &Value, net: usize, of: &str| s["networks"][net]["hosts"].as_array().and_then(|h| h.iter().find(|x| x["id"] == of).map(|x| x["path"].clone()));
-    let mut st = Value::Null;
-    for _ in 0..300 {
-        st = laptop.call("GET", "/api/net/state", Value::Null).await.1;
-        if path(&st, 0, "studio") == Some(json!("direct")) && path(&st, 1, "desk") == Some(json!("direct")) {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    assert_eq!((path(&st, 0, "studio"), path(&st, 1, "desk")), (Some(json!("direct")), Some(json!("direct"))), "{st}");
+    linked(&laptop, &[&studio, &desk]).await;
 
     let (l, s, d) = (Lith::start("laptop", &laptop), Lith::start("studio", &studio), Lith::start("desk", &desk));
     let (lk, sk, dk) = (l.key(), s.key(), d.key());
@@ -462,4 +491,65 @@ async fn a_space_shared_into_one_network_reaches_its_members_alone_and_a_grant_w
     tokio::time::sleep(Duration::from_secs(2)).await;
     assert!(!s.holds(&atlas) && s.page("atlas", "plan").is_none(), "a space shared into N2 never reaches an N1-only member");
     assert!(!s.logged(&atlas), "studio was never told of atlas");
+}
+
+/// One machine is the root of the person's memory: it curates its own
+/// (machine:local) and shares it into one network, to read and to send notes.
+/// The follower's apps use it as theirs, though nothing on the follower can
+/// change the root's pages, and a machine in another network never hears of it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_machine_reads_and_sends_to_the_memory_another_one_is_the_root_of() {
+    let (root, reader, other) = (Host::new("root").await, Host::new("reader").await, Host::new("other").await);
+    let home = network(&root, &reader, "home", "root", "reader").await;
+    network(&root, &other, "work", "root", "other").await;
+    linked(&root, &[&reader, &other]).await;
+    let (r, f, o) = (Lith::start("root", &root), Lith::start("reader", &reader), Lith::start("other", &other));
+    for (lith, host) in [(&r, &root), (&f, &reader), (&o, &other)] {
+        host.approve(&lith.key()).await;
+        until(&format!("{}'s Xenolith attached to its XenoNet", lith.name), 60, || lith.status()["xenonet"]["mode"] == "attached").await;
+    }
+    assert_eq!(f.run(&["root", "--json"], None)["root"], true, "each machine is its own root to begin with");
+
+    std::fs::write(r.wiki.join("pages/kiln.md"), page("Kiln", "The controller listens on port 8123.")).unwrap();
+    let id_of = |x: &Lith| {
+        let list = x.run(&["spaces", "--json"], None);
+        list["spaces"].as_array().and_then(|a| a.iter().find(|s| s["space"] == "machine:local").and_then(|s| s["chain"]["id"].as_str().map(String::from)))
+    };
+    until("the root founded its own space", 20, || id_of(&r).is_some()).await;
+    let memory = id_of(&r).unwrap();
+    until("the window sees the root's memory", 30, || root.offers(&memory) == vec![("moveOwner".to_string(), None)]).await;
+    root.context.sign(&memory, &Asked::MoveOwner, true).await.unwrap();
+    until("the window offers to share it", 30, || root.offers(&memory).iter().any(|(op, n)| op == "shareNetwork" && n.as_ref() == Some(&home))).await;
+    root.context.sign(&memory, &Asked::Share { network: home.clone(), level: Level::Append }, true).await.unwrap();
+
+    // The follower keeps it beside its own machine:local, and `root follow`
+    // finds it without being told its name.
+    until("the root's memory at the reader", 60, || f.holds(&memory)).await;
+    until("the reader is offered it", 20, || f.run(&["root", "--json"], None)["offered"].as_array().is_some_and(|a| a.len() == 1)).await;
+    let now = f.run(&["root", "follow", "--json"], None);
+    assert_eq!(now["root"], false, "{now}");
+    let space = now["space"].as_str().unwrap().to_string();
+    assert!(space.starts_with("machine:local~"), "{space}");
+    let copy = f.wiki.join("spaces/machine").join(space.trim_start_matches("machine:"));
+    until("its pages at the reader", 60, || copy.join("pages/kiln.md").exists()).await;
+
+    // Its apps read it with no space named, and their notes go to the root.
+    assert!(f.tool("context_search", json!({ "query": "kiln controller port" })).contains("8123"));
+    f.tool("context_log", json!({ "app": "claude-code", "title": "Kiln port changed", "body": "The kiln controller moved to port 9000." }));
+    let inbox =
+        |x: &Lith| -> Vec<String> { std::fs::read_dir(x.wiki.join("inbox")).into_iter().flatten().flatten().filter_map(|e| std::fs::read_to_string(e.path()).ok()).collect() };
+    until("the reader's note in the root's inbox", 60, || inbox(&r).iter().any(|n| n.contains("moved to port 9000"))).await;
+    assert!(inbox(&f).is_empty(), "nothing waits for a curator on the reader");
+    assert!(!inbox(&r).iter().any(|n| n.contains("source: user")), "another machine's agent is not the person");
+
+    // What is written over the reader's copy stays there.
+    std::fs::write(copy.join("pages/kiln.md"), page("Kiln", "Port 1.")).unwrap();
+    std::fs::write(r.wiki.join("pages/shed.md"), page("Shed", "Has a new roof.")).unwrap();
+    until("the root's next page at the reader", 60, || copy.join("pages/shed.md").exists()).await;
+    assert!(std::fs::read_to_string(r.wiki.join("pages/kiln.md")).unwrap().contains("8123"), "only the root changes its pages");
+    // The other network's machine never heard of it.
+    assert!(!o.holds(&memory) && !o.logged(&memory));
+    assert_eq!(o.run(&["root", "--json"], None)["offered"], json!([]));
+    // And back.
+    assert_eq!(f.run(&["root", "here", "--json"], None)["space"], "machine:local");
 }

@@ -51,7 +51,7 @@ describe('files and paths', () => {
     await fsp.writeFile(codex, `#!/usr/bin/env node\nimport(${JSON.stringify(fake)});\n`, { mode: 0o755 });
     const home = path.join(tmp, 'home-link');
     await fsp.mkdir(home, { recursive: true });
-    await fsp.writeFile(path.join(home, 'config.json'), JSON.stringify({ curator: { codexPath: codex, codexHome: path.join(home, 'codex-home') } }));
+    await fsp.writeFile(path.join(home, 'config.json'), JSON.stringify({ curator: { claudePath: 'off', codexPath: codex, codexHome: path.join(home, 'codex-home') } }));
     const r = spawnSync(path.join(link, 'xenolith-service'), ['curator', '--login-status'], {
       encoding: 'utf8',
       env: { HOME: home, XENOLITH_HOME: home, XENOLITH_DIR: path.join(tmp, 'wiki-link'), PATH: '/nonexistent' },

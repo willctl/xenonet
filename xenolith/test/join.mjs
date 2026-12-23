@@ -35,7 +35,7 @@ async function machine(name) {
   const home = path.join(dir, 'home');
   fs.mkdirSync(home, { recursive: true });
   const port = await freePort();
-  const config = { writeMode: 'curated', curator: { codexPath: fakeCodex, lint: 'off' }, sync: { bind: `127.0.0.1:${port}` } };
+  const config = { writeMode: 'curated', curator: { claudePath: 'off', codexPath: fakeCodex, lint: 'off' }, sync: { bind: `127.0.0.1:${port}` } };
   fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify(config));
   const env = { ...process.env, XENOLITH_DIR: path.join(dir, 'wiki'), XENOLITH_HOME: home };
   delete env.XENOLITH_TOKEN;

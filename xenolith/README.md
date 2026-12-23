@@ -19,10 +19,10 @@ For trusted local machines. The HTTP service does not isolate OS accounts. Read
 Sessions **tell the shared context what happened**, and a **curator** agent organizes it.
 The server accepts each write at once into a durable inbox. The curator then
 files the notes into pages, links, summaries and the activity log. It runs a
-model through a command-line agent with your own sign-in. Today that agent is
-the Codex CLI, with `gpt-6.1-sol` at medium reasoning by default (Status >
-Models in the window changes it). Reads are instant and deterministic, because
-no model runs on the read path.
+model through Claude Code or the Codex CLI, with the sign-in you already use in
+a terminal: `claude-sonnet-5-6` at medium reasoning by default, or `gpt-6.1-sol`
+when only Codex can run (Status > Models in the window changes it). Reads are
+instant and deterministic, because no model runs on the read path.
 
 Everything users run is three Rust programs: `xenolith` (the MCP server over
 stdio, the session hook, the commands and the installer), `xenolith-service`
@@ -111,9 +111,10 @@ start-at-sign-in entries, the plugin and marketplaces, the Claude desktop entry,
 the instruction blocks and the approval settings. It leaves the shared context folder, the
 programs, `config.json` and the curator's Codex sign-in in place.
 
-After installing, sign the curator in once: tray icon > **Curator** > **Sign in
-to ChatGPT for the curator...** (see [The curator](#the-curator)). Until then,
-notes wait in the inbox, where you can see them.
+The curator needs Claude Code or Codex signed in on this computer, and nothing
+else: it finds them by itself (see [Agents](#agents)). The installer says which
+it found. With neither, notes wait in the inbox, where you can see them, and
+`xenolith sign-in claude` (or `codex`) starts it.
 
 ### From 1.x to 2.0
 
@@ -666,11 +667,42 @@ space's members and who's connected, and shared mode.
 [docs/sync-design.md](docs/sync-design.md) says how sync/2, join/1 and
 shared mode work, and what isn't built yet.
 
-A machine that follows another's `machine:local` (the `xenolith join` result
-shows its suffixed address, such as `machine:local~l5goue`) can make it the
-default for calls that name no space: `xenolith spaces default
-machine:local~l5goue`. Without that, such a call goes to the follower's own
-`machine:local`. [The default space](#the-default-space) has the rest.
+### One memory for your machines
+
+One machine can be the **root** of your memory: it hosts and curates
+`machine:local`, and the others read it and send it notes. A follower curates
+nothing of it, can change none of its pages, and needs no Claude or Codex
+sign-in for it.
+
+1. On the root, share `machine:local`. With XenoNet, that is **Network settings
+   › Shared context**: Allow, Make it yours, then Share into *network*, for every
+   machine of that network
+   ([the steps](../docs/guide/shared-context.md#one-memory-for-your-machines)).
+   For exactly one machine, or without XenoNet:
+
+   ```bash
+   xenolith invite machine:local
+   ```
+
+   and run the `xenolith join` line it prints on the other machine.
+2. On each follower:
+
+   ```bash
+   xenolith root follow
+   ```
+
+   Its apps then use the root's memory for every call that names no space.
+   `xenolith root` says whose memory a machine uses, and `xenolith root here`
+   goes back to its own, which stays where it was.
+
+An invite gives `append` unless you say otherwise: read, and send notes. Either
+way the service's HTTP port stays on loopback; what crosses is
+`xenolith/sync/2`, encrypted, from machines the space's chain admits. An edit
+you make in a follower's copy is a proposal to the root, never a write.
+
+`xenolith root follow` sets [the default space](#the-default-space) to the
+address the followed memory has here, such as `machine:local~l5goue`.
+`xenolith spaces default` sets it to any other space.
 
 1.x's sync (`/sync/v1`, peer tokens, pairing) is gone, and 1.x and 2.x don't
 sync with each other. `xenolith doctor` names the files 1.x left; 2.0 never
@@ -678,21 +710,48 @@ deletes them.
 
 ## The curator
 
-`xenolith-service curator` runs as you, never as the service. It runs the Codex CLI
-with your own sign-in (a ChatGPT account), and the service account must not
-have that sign-in. Other command-line agents are not supported yet. On Windows the tray hosts the curator and restarts it when
+`xenolith-service curator` runs as you, never as the service. It runs Claude Code or
+the Codex CLI with your own sign-in, which the service account must not
+have. On Windows the tray hosts the curator and restarts it when
 `xenolith-service` is replaced. On macOS and Linux, a launchd agent or a systemd user
-unit runs it. It never reads Codex's credential files.
+unit runs it.
 
-- **Isolation.** It runs `codex exec` in its own `CODEX_HOME`
+### Agents
+
+A `claude-…` model runs on Claude Code and any other on Codex. The curator looks
+for both programs on its `PATH` and in the folders they are usually installed
+in, and asks each whether it is signed in. It never reads a credential file.
+
+- **The default** is Sonnet 5.6. When Claude Code can't run here and Codex can,
+  it is `gpt-6.1-sol` instead, and it moves back when Claude Code can again. A
+  sign-in that turns out to be refused counts as none, so notes keep moving.
+- **A model you chose** stays with its maker. If that program can't run, notes
+  wait, and the window offers the other one as a button. Your notes don't go to
+  another company unless you say so.
+- **Signing in.** Sign in to `claude` or `codex` as you always do, and the curator
+  picks it up within a second (on a Mac, where Claude Code keeps its sign-in in the
+  Keychain, within two minutes, or at once with **Check again**). `xenolith sign-in claude` (or `codex`) and the
+  tray's Curator menu do it too.
+- **Needs attention.** Each problem in the window's Status tab has buttons for the
+  ways out of it: use the other agent, copy the sign-in command, choose a model, check
+  again, retry failed notes. `xenolith status` prints the command to run. A usage
+  limit ends by itself, so it only shows once notes have waited 30 minutes.
+
+What a run gets:
+
+- **Isolation, Claude Code.** `claude -p` with no settings, `CLAUDE.md`, hooks,
+  plugins, MCP servers or tools of yours, and no saved session. An
+  `ANTHROPIC_API_KEY` in the environment is left out, so a run uses the account
+  you signed in with.
+- **Isolation, Codex.** `codex exec` in its own `CODEX_HOME`
   (`%LOCALAPPDATA%\Xenolith\curator\codex-home`) with `--ignore-user-config`,
   `--ephemeral` and `--sandbox read-only`. It disables plugins, hooks, apps,
   memories, shell and multi-agent tools, and turns web search off. It needs a
   separate home because Codex always loads `~/.codex/AGENTS.md` (our pointer) and
-  has no switch to stop that. A run with that file loaded tried to reach the `xenolith`
-  tools. The separate home needs its own one-time `codex login` (tray > Curator >
-  Sign in).
-- **Structured output.** The model returns an edit plan (`--output-schema`) with
+  has no switch to stop that. That home's `auth.json` is a link to your own, so
+  one `codex login` serves both. On Windows, where a link needs extra rights,
+  the curator's Codex may need a sign-in of its own (`xenolith sign-in codex`).
+- **Structured output.** The model returns an edit plan (a JSON schema) with
   three parts:
   - for each page, `create` (full body), `patch` (exact-match find-and-replace
     edits) or `replace`, each with the page's base hash;
@@ -820,29 +879,30 @@ unit runs it. It never reads Codex's credential files.
   filed note. It records what changed, why, the base and new hashes, the
   `.history/` copy, the model and the batch.
 - **Models.** The window's Status tab has a **Models** card. For the curator
-  and for Ask, pick a model from your account's list and a reasoning
-  level, or keep the default: `config.json`, then `gpt-6.1-sol` with medium
-  reasoning for the curator, and the curator's model with low reasoning for
-  Ask. The list is Codex's own list of the models your account offers
-  (`models_cache.json` in the curator's Codex home), which the curator copies
-  into `.curator/models.json` so the window can show it. A model or reasoning
+  and for Ask, pick any Claude or ChatGPT model your accounts offer and a reasoning
+  level, or keep the default: `config.json`, then the [agents](#agents)' default with
+  medium reasoning for the curator, and the curator's model with low reasoning for
+  Ask. The lists are Claude Code's and Codex's own, which the curator copies
+  into `.curator/models.json` so the window can show them. A model or reasoning
   level the account does not offer is refused, with what it does offer. A
   chosen model the account stops offering shows in `/status`, the window and
-  the tray. A change applies from the next run, with no restart. When Codex
+  the tray. A change applies from the next run, with no restart. When an agent
   refuses a model, the curator waits instead of failing notes, and tries again
   as soon as you choose another. From a terminal, `xenolith models` shows
-  what each one uses and the account's models;
-  `xenolith models set curator gpt-6-astra --effort high`,
+  what each one uses, whether each agent can run, and the accounts' models;
+  `xenolith models set curator opus --effort high`,
   `xenolith models set ask --effort medium` and
   `xenolith models reset ask` change them (`--force` saves a model the
   list does not have). The choice is `models` in `.curator/settings.json`.
   The tray's Curator menu shows both models.
 - **Settings.** The `curator` object in `config.json` (see
-  [What goes where](#what-goes-where)) takes `model` (`gpt-6.1-sol`) and
-  `reasoningEffort` (`medium`), the defaults under the window's choice, and
+  [What goes where](#what-goes-where)) takes `model` and
+  `reasoningEffort` (`medium`), the defaults under the window's choice (without
+  `model`, the [agents](#agents)' default), and
   `debounceSeconds`, `maxWaitSeconds`, `batchMax`, `batchChars`,
   `contextChars`, `pageCapChars`, `lint` (`off` turns cleanups off on that
-  computer), `maxAttempts`, `timeoutSeconds`, `codexPath` and `codexHome`. To pause or
+  computer), `maxAttempts`, `timeoutSeconds`, `claudePath` and `codexPath` (`off` never uses
+  that program), `claudeConfigDir`, `codexUserHome` and `codexHome`. To pause or
   resume the curator, use the tray menu, or create or delete `.curator/paused`.
 - **Command line.** `xenolith-service curator --once` (file what is due, then exit),
   `--lint [slug...]` (review pages now), `--retry-dead`, `--file-raw-dead`,
@@ -941,11 +1001,13 @@ curator signed out or erroring, server errors) or down. **Left click** opens the
 Xenolith window (below). **Right click** shows the menu:
 
 - Open Xenolith;
-- status (version, uptime, queue, last write, reasons);
+- status (version, uptime, queue, last write), and what needs attention, with its fix
+  under it;
 - open the folder, `index.md` or the logs;
 - recent activity;
 - pause or resume the curator;
-- Curator (sign in, retry or file failed notes, restart, its log);
+- Curator (sign in to Claude or ChatGPT, look at the agents again, retry or file
+  failed notes, restart, its log);
 - Start at sign-in;
 - copy MCP URL;
 - restart service;

@@ -31,6 +31,7 @@ use serde_json::{Map, Value, json};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use sys::{claude_desktop_running, run, run_in, which};
+use xenolith_core::agents;
 
 #[derive(Debug)]
 pub struct InstallError(pub String);
@@ -308,18 +309,9 @@ fn install(o: &Opts) -> Result<(), InstallError> {
         warn(&format!("wiki folder changed from {old} (old folder left untouched)"));
     }
     let port = o.port.or_else(|| prev.as_ref().and_then(|v| v["httpPort"].as_u64()).and_then(|x| u16::try_from(x).ok())).unwrap_or(DEFAULT_PORT);
-    let codex_cli = if sandbox { None } else { which("codex") };
     let prev_cur = prev.as_ref().map(|v| v["curator"].clone()).filter(Value::is_object).unwrap_or_else(|| json!({}));
-    let mut curator = Map::new();
-    curator.insert("model".into(), json!("gpt-6.1-sol"));
-    curator.insert("reasoningEffort".into(), json!("medium"));
-    for (k, v) in prev_cur.as_object().unwrap() {
-        curator.insert(k.clone(), v.clone());
-    }
-    let codex_path = prev_cur["codexPath"].as_str().map(String::from).or_else(|| codex_cli.as_ref().map(|c| fwd(c))).unwrap_or_else(|| "codex".into());
     let codex_home = prev_cur["codexHome"].as_str().map(PathBuf::from).unwrap_or_else(|| p.curator_codex_home.clone());
-    curator.insert("codexPath".into(), json!(codex_path.replace('\\', "/")));
-    curator.insert("codexHome".into(), json!(fwd(&codex_home)));
+    let curator = curator_config(prev.as_ref().unwrap_or(&Value::Null), &codex_home, |n| (!sandbox).then(|| which(n)).flatten().map(|c| fwd(&c)), |k| std::env::var(k).ok().filter(|v| !v.is_empty()));
     let mut config = prev.clone().filter(Value::is_object).unwrap_or_else(|| json!({}));
     let c = config.as_object_mut().unwrap();
     c.insert("wikiDir".into(), json!(fwd(&wiki_dir)));
@@ -328,6 +320,7 @@ fn install(o: &Opts) -> Result<(), InstallError> {
     let write_mode = prev_s("writeMode").unwrap_or_else(|| "curated".into());
     c.insert("writeMode".into(), json!(write_mode));
     c.insert("curator".into(), Value::Object(curator));
+    c.insert(DEFAULTS_KEY.into(), json!(DEFAULTS));
     let mut logs = json!({ "retentionDays": 30 });
     if let Some(Value::Object(l)) = prev.as_ref().map(|v| v["logs"].clone()) {
         for (k, v) in l {
@@ -355,25 +348,29 @@ fn install(o: &Opts) -> Result<(), InstallError> {
     }
     res.note("Server transport", if transport == "http" { "ok" } else { "stdio" }, if transport == "http" { format!("service at {mcp_url}") } else { "per-app stdio (service not running)".into() });
 
-    step("4", "Curator: its own Codex home and sign-in");
+    step("4", "Curator: the agent that files notes (Claude Code or Codex)");
     std::fs::create_dir_all(&codex_home).map_err(|e| InstallError(e.to_string()))?;
+    let app_paths = xenolith_core::paths::AppPaths::from_env(&env);
+    let cfg = xenolith_core::curator::CuratorCfg::from_config(&config, &app_paths, Some(&wiki_dir));
     if write_mode != "curated" {
         info("writeMode is \"direct\": notes are written immediately; the curator has nothing to do");
         res.note("Curator", "off", "writeMode \"direct\"");
     } else if sandbox {
-        info("sandbox: sign-in not checked");
-    } else if codex_cli.is_none() && prev_cur["codexPath"].is_null() {
-        warn("codex CLI not found: the curator cannot run. Notes will queue in the wiki inbox until it can.");
-        res.note("Curator", "manual", "codex CLI not found");
+        info("sandbox: agents not checked");
     } else {
-        let cfg = xenolith_core::codex::ModelCfg { model: String::new(), reasoning_effort: String::new(), codex_path: codex_path.clone(), codex_home: codex_home.clone(), timeout_seconds: 30.0 };
-        let (signed_in, _) = xenolith_core::codex::login_status(&cfg);
-        info(&format!("CODEX_HOME {}: {}", fwd(&codex_home), if signed_in { "signed in" } else { "not signed in yet" }));
-        res.note(
-            "Curator",
-            if signed_in { "ok" } else { "click" },
-            if signed_in { "signed in".to_string() } else { "sign in once: tray icon > Curator > Sign in to ChatGPT for the curator...".into() },
-        );
+        let states = cfg.agents.look(0);
+        for h in agents::HARNESSES {
+            let s = agents::state(&states, h);
+            info(&format!("{}: {}", h.name(), s.trouble.map_or_else(|| format!("ready ({})", s.path.as_deref().unwrap_or_default()), |t| t.describe(h))));
+        }
+        let model = cfg.with_choice(&wiki_dir).model;
+        match agents::advice(&states, agents::Harness::of_model(&model)) {
+            None => res.note("Curator", "ok", format!("uses {model}")),
+            Some(why) => {
+                warn(&format!("the curator can't run yet, and notes wait in the inbox until it can: {why}"));
+                res.note("Curator", "manual", why);
+            }
+        }
     }
 
     step("5", "Tray app and the Xenolith window");
@@ -391,8 +388,6 @@ fn install(o: &Opts) -> Result<(), InstallError> {
         format!("icons={}", n(&p.icons)),
         format!("webviewDir={}", n(&p.webview)),
         format!("port={port}"),
-        format!("codex={}", n(Path::new(&codex_path))),
-        format!("codexHome={}", n(&codex_home)),
         format!("curator={}", if cfg!(windows) && write_mode == "curated" { 1 } else { 0 }),
     ];
     #[cfg(windows)]
@@ -593,6 +588,40 @@ fn install(o: &Opts) -> Result<(), InstallError> {
     println!("  In ChatGPT, accept the Xenolith hook trust prompt when it appears.");
     println!("  Paste {} into each app's personal instructions.", fwd(&p.paste));
     Ok(())
+}
+
+/// config.json's `defaults`: which installer's defaults it was written with. Before 2 the installer
+/// wrote the default model into the file, where it looks like a choice.
+const DEFAULTS_KEY: &str = "defaults";
+const DEFAULTS: u64 = 2;
+
+/// config.json's `curator` for this install. What the person set stays. The model is left out
+/// (xenolith_core::agents picks the default), and the one older installers wrote goes, once.
+/// `which` finds a program: where one is today is only a hint, since the curator looks for it again
+/// when it moves. `env`: the folders the person moved their sign-ins to, which a service isn't told.
+fn curator_config(prev: &Value, codex_home: &Path, which: impl Fn(&str) -> Option<String>, env: impl Fn(&str) -> Option<String>) -> Map<String, Value> {
+    let mut c = prev["curator"].as_object().cloned().unwrap_or_default();
+    if prev[DEFAULTS_KEY].as_u64().unwrap_or(1) < DEFAULTS && c.get("model") == Some(&json!("gpt-6.1-sol")) && c.get("reasoningEffort") == Some(&json!("medium")) {
+        c.remove("model");
+        c.remove("reasoningEffort");
+    }
+    for (key, name) in [("codexPath", "codex"), ("claudePath", "claude")] {
+        if !c.contains_key(key)
+            && let Some(p) = which(name)
+        {
+            c.insert(key.into(), json!(p));
+        }
+        if let Some(Value::String(p)) = c.get_mut(key) {
+            *p = p.replace('\\', "/");
+        }
+    }
+    c.insert("codexHome".into(), json!(fwd(codex_home)));
+    for (key, var) in [("codexUserHome", "CODEX_HOME"), ("claudeConfigDir", "CLAUDE_CONFIG_DIR")] {
+        if let Some(d) = env(var).filter(|d| Path::new(d) != codex_home) {
+            c.insert(key.into(), json!(fwd(Path::new(&d))));
+        }
+    }
+    c
 }
 
 /// The service: registered (one UAC prompt on Windows the first time), running this build, healthy.
@@ -1249,6 +1278,20 @@ mod service {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_model_an_older_installer_wrote_is_not_a_choice() {
+        let home = Path::new("/data/curator/codex-home");
+        let write = |prev: Value| curator_config(&prev, home, |n| (n == "claude").then(|| "/bin/claude".to_string()), |k| (k == "CODEX_HOME").then(|| "/moved/codex".to_string()));
+        let old = write(json!({ "curator": { "model": "gpt-6.1-sol", "reasoningEffort": "medium", "codexPath": "C:\\codex.exe", "batchMax": 3 } }));
+        assert_eq!((old.get("model"), old.get("reasoningEffort")), (None, None), "the default is picked at run time");
+        assert_eq!((old["codexPath"].as_str(), old["claudePath"].as_str(), old["batchMax"].as_i64()), (Some("C:/codex.exe"), Some("/bin/claude"), Some(3)), "the rest stays");
+        assert_eq!(old["codexUserHome"], "/moved/codex", "a service is not told of CODEX_HOME");
+        assert!(old.get("claudeConfigDir").is_none());
+        // Chosen: another model or effort, or the same one written since.
+        assert_eq!(write(json!({ "curator": { "model": "gpt-6.1-sol", "reasoningEffort": "high" } }))["model"], "gpt-6.1-sol");
+        assert_eq!(write(json!({ "defaults": 2, "curator": { "model": "gpt-6.1-sol", "reasoningEffort": "medium" } }))["model"], "gpt-6.1-sol");
+    }
 
     #[test]
     fn replace_and_sync() {

@@ -7,10 +7,13 @@
 
 pub mod access;
 pub mod activity;
+pub mod agents;
 pub mod asks;
 pub mod askworker;
+pub mod attention;
 pub mod audit;
 pub mod chains;
+pub mod claude;
 pub mod codex;
 pub mod cron;
 pub mod curator;

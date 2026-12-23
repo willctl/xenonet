@@ -16,11 +16,13 @@ use crate::uiapi;
 use serde_json::{Map, Value, json};
 use std::collections::{HashMap, VecDeque};
 use std::io::Read;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant};
 use xenolith_core::access::{self, Level, Principal};
+use xenolith_core::agents;
+use xenolith_core::attention::{self, Item};
 use xenolith_core::audit;
 use xenolith_core::inbox;
 use xenolith_core::keys::Keys;
@@ -301,6 +303,12 @@ impl App {
     }
 }
 
+/// Whether this machine's calls go, by default, to a space another machine curates.
+fn follows_its_memory(root: &Path) -> bool {
+    let paths = AppPaths::current();
+    xenolith_core::spaces::default_here(root).space().is_some_and(|id| xenolith_core::chains::curated_elsewhere(&paths).contains(&id.to_string()))
+}
+
 /// The /status report: health, queue, curator, Ask worker, recent activity, lock.
 pub fn status_report(app: &App, st: &State) -> Value {
     let started = started_ms();
@@ -324,8 +332,10 @@ pub fn status_report(app: &App, st: &State) -> Value {
         s.insert("error".into(), json!(e));
     }
     let Some(dir) = st.wiki_dir.as_ref().filter(|_| st.setup_error.is_none()) else {
+        let item = Item::new("setup", st.setup_error.clone().unwrap_or_else(|| "wiki unavailable".into()));
         s.insert("health".into(), json!("degraded"));
-        s.insert("reasons".into(), json!([st.setup_error.clone().unwrap_or_else(|| "wiki unavailable".into())]));
+        s.insert("reasons".into(), json!([item.text]));
+        s.insert("attention".into(), json!([item.to_json()]));
         return Value::Object(s);
     };
     let queue = inbox::queue_stats(dir);
@@ -337,69 +347,87 @@ pub fn status_report(app: &App, st: &State) -> Value {
     let heartbeat_age = curator.as_ref().and_then(|c| c.get("heartbeatAt")).and_then(Value::as_str).and_then(parse_ms).map(|t| (now_ms() - t) as f64 / 1000.0);
     let running = heartbeat_age.is_some_and(|a| a < 180.0);
     let errors = app.counters.snapshot();
-    let mut reasons: Vec<String> = vec![];
+    let mut items: Vec<Item> = vec![];
     if let Some(p) = app.owner_problem() {
-        reasons.push(format!("approvals need the owner key, which could not be written: {p}"));
+        items.push(Item::new("keys", format!("approvals need the owner key, which could not be written: {p}")));
     }
     match &app.keys {
         Ok(k) => {
             s.insert("keys".into(), k.describe());
         }
-        Err(p) => reasons.push(format!("this Xenolith's keys could not be read: {p}")),
+        Err(p) => items.push(Item::new("keys", format!("this Xenolith's keys could not be read: {p}"))),
     }
     let (audit_health, audit_problem) = audit::health(&AppPaths::current());
     s.insert("audit".into(), audit_health);
-    reasons.extend(audit_problem);
+    items.extend(audit_problem.map(|p| Item::new("audit", p)));
     let oldest = queue["oldestPendingAt"].as_str().and_then(parse_ms);
     let wait_min = oldest.map(|t| (now_ms() - t) as f64 / 60_000.0).unwrap_or(0.0);
     let pending = queue["pending"].as_i64().unwrap_or(0);
     if st.curated {
         let dead = queue["dead"].as_i64().unwrap_or(0);
         if dead > 0 {
-            reasons.push(format!("{dead} note(s) failed curation"));
+            let retry = json!({ "do": "retry", "label": "Try them again" });
+            items.push(Item::new("failed-notes", format!("{dead} note(s) failed curation")).fix(retry).fix(attention::go("See them", "#/inbox")));
         }
-        if pending > 0 && wait_min > 30.0 {
-            reasons.push(format!("backlog: {pending} note(s), oldest waiting {} min", wait_min.round() as i64));
+        let models = xenolith_core::models::overview(dir, &st.config);
+        let text = |k: &str| curator.as_ref().and_then(|c| c.get(k)).and_then(Value::as_str).unwrap_or("");
+        let cstate = text("state");
+        // A computer that follows its memory from another one has nothing for an agent to do: its
+        // notes go there. (Ask still says so when a question can't be answered.)
+        let idle_here = pending == 0 && follows_its_memory(dir);
+        let mut agent_items = vec![];
+        if running && !idle_here {
+            agent_items = agents::published(dir).map(|states| attention::agents(&states, &models, pending)).unwrap_or_default();
         }
         if pending > 0 && !running {
-            reasons.push("curator is not running".into());
+            items.push(attention::start_curator());
         }
-        let cstate = curator.as_ref().and_then(|c| c.get("state")).and_then(Value::as_str).unwrap_or("");
-        if running && cstate == "signed_out" {
-            reasons.push("curator is signed out of ChatGPT".into());
+        if running && cstate == "error" {
+            let last = Some(text("lastError")).filter(|s| !s.is_empty()).unwrap_or(cstate);
+            items.push(Item::new("curator", format!("curator: {last}")).fix(attention::choose_model()).fix(json!({ "do": "look", "label": "Try again now" })));
         }
-        if running && (cstate == "rate_limited" || cstate == "error") {
-            let last = curator.as_ref().and_then(|c| c.get("lastError")).and_then(Value::as_str).filter(|s| !s.is_empty()).unwrap_or(cstate);
-            reasons.push(format!("curator: {last}"));
+        // A usage limit ends by itself, so it only counts once notes have waited for it.
+        if pending > 0 && wait_min > 30.0 && !agent_items.iter().any(|i| i.id == "agent") {
+            let mut why = String::new();
+            if running && cstate == "rate_limited" {
+                why = format!(" ({})", text("lastError"));
+            }
+            let mut item = Item::new("backlog", format!("backlog: {pending} note(s), oldest waiting {} min{why}", wait_min.round() as i64));
+            if paused {
+                item = item.fix(json!({ "do": "resume", "label": "Resume the curator" }));
+            } else if !why.is_empty() {
+                item = item.fix(attention::choose_model());
+            }
+            items.push(item);
         }
+        items.extend(agent_items);
         let held = xenolith_core::held::pending_count(dir) + xenolith_core::forget::pending_count(dir);
         s.insert("held".into(), json!(held));
         let (approvals, problem) = xenolith_core::settings::approvals_and_problem(dir);
         s.insert("approvals".into(), json!(approvals.as_str()));
         s.insert("autoApplied".into(), xenolith_core::held::auto_summary(dir));
-        // The models in use (for the tray's menu), and a choice this ChatGPT account does not offer.
-        let models = xenolith_core::models::overview(dir, &st.config);
-        reasons.extend(models["problems"].as_array().into_iter().flatten().filter_map(Value::as_str).map(String::from));
+        // The models in use (for the tray's menu), and a choice the account does not offer.
+        items.extend(models["problems"].as_array().into_iter().flatten().filter_map(Value::as_str).map(|p| Item::new("model", p).fix(attention::choose_model())));
         s.insert("models".into(), json!({ "curator": { "model": models["curator"]["model"], "reasoningEffort": models["curator"]["reasoningEffort"] }, "ask": { "model": models["ask"]["model"], "reasoningEffort": models["ask"]["reasoningEffort"] } }));
         let cleanup = xenolith_core::lint::schedule_status(dir, xenolith_core::curator::cleanups_off(&st.config));
-        reasons.extend(cleanup["problem"].as_str().map(String::from));
+        items.extend(cleanup["problem"].as_str().map(|p| Item::new("settings", p).fix(attention::go("Open the Inbox", "#/inbox"))));
         s.insert("cleanup".into(), cleanup);
         // Hybrid search: on, and whether this process can reach the API key (else searches are BM25 alone).
         if let Some(e) = xenolith_core::embed::settings() {
             s.insert("embeddings".into(), json!({ "model": e.model, "keyAvailable": xenolith_core::embed::api_key(&e).is_some() }));
         }
-        reasons.extend(problem);
+        items.extend(problem.map(|p| Item::new("settings", p).fix(attention::go("Open the Inbox", "#/inbox"))));
         if held > 0 {
-            reasons.push(format!("{held} change(s) need your OK (window > Inbox)"));
+            items.push(Item::new("held", format!("{held} change(s) need your OK (window > Inbox)")).fix(attention::go("Open the Inbox", "#/inbox")).command(format!("{} held", agents::xenolith())));
         }
         let skipped: Vec<&str> = curator.as_ref().and_then(|c| c["lastRun"]["skipped"].as_array()).map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
         if !skipped.is_empty() {
-            reasons.push(format!("curator: {} page(s) did not fit in the last batch's context: {}", skipped.len(), skipped.join(", ")));
+            items.push(Item::new("skipped", format!("curator: {} page(s) did not fit in the last batch's context: {}", skipped.len(), skipped.join(", "))));
         }
     }
     let last15 = errors["last15m"].as_i64().unwrap_or(0);
     if last15 > 0 {
-        reasons.push(format!("{last15} server error(s) in the last 15 min"));
+        items.push(Item::new("errors", format!("{last15} server error(s) in the last 15 min")));
     }
     let last_note = queue["newestAt"].as_str().and_then(parse_ms).unwrap_or(0);
     let last = headlines.first();
@@ -411,8 +439,10 @@ pub fn status_report(app: &App, st: &State) -> Value {
     } else {
         Value::Null
     };
-    s.insert("health".into(), json!(if reasons.is_empty() { "ok" } else { "degraded" }));
-    s.insert("reasons".into(), json!(reasons));
+    s.insert("health".into(), json!(if items.is_empty() { "ok" } else { "degraded" }));
+    s.insert("reasons".into(), json!(items.iter().map(|i| i.text.as_str()).collect::<Vec<_>>()));
+    // The same problems with what to do about each (xenolith_core::attention).
+    s.insert("attention".into(), json!(items.iter().map(Item::to_json).collect::<Vec<_>>()));
     s.insert("queue".into(), queue);
     s.insert("lastWrite".into(), last_write);
     s.insert("recent".into(), serde_json::to_value(&headlines).unwrap_or(Value::Null));
