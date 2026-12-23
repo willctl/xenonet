@@ -27,7 +27,7 @@ use xenonet_text::text::{display, to_number, trim};
 use xenonet_text::units::round;
 use xenonet_text::value::{get, raw};
 
-pub const SCOPES: [&str; 3] = ["user-read-playback-state", "user-modify-playback-state", "user-read-currently-playing"];
+pub const SCOPES: [&str; 2] = ["user-read-playback-state", "user-modify-playback-state"];
 pub const REFRESH_TARGET: &str = "XenoNet/Spotify/refresh";
 pub const REFRESH_COMMENT: &str = "Spotify refresh token, kept by XenoNet";
 const ACCOUNTS: &str = "https://accounts.spotify.com";
@@ -35,7 +35,22 @@ const API: &str = "https://api.spotify.com/v1";
 const PENDING_MS: f64 = 10.0 * 60e3;
 const EARLY_MS: f64 = 90e3;
 pub const CLIENT_ID: &str = "(?i)^[0-9a-f]{32}$";
-pub const REDIRECT_SHOWN: &str = "http://127.0.0.1/api/spotify/callback";
+/// Where Spotify sends your browser back. Its dashboard takes a loopback
+/// address only with a port; a sign-in may then come back on any port, as
+/// long as the path is the one registered, so XenoNet moving to another
+/// port doesn't undo it.
+pub fn redirect_at(port: &Value) -> String {
+    format!("http://127.0.0.1:{}/api/spotify/callback", display(port))
+}
+// A track or a podcast's episode: without `additional_types` Spotify
+// answers an episode as nothing playing.
+const PLAYER: &str = "/me/player?additional_types=track,episode";
+/// How long XenoNet leaves Spotify alone once your account's quota is
+/// used up. Spotify says not to try again by itself; it doesn't say when
+/// the quota comes back.
+const QUOTA_MS: f64 = 60.0 * 60e3;
+/// The longest wait kept to when Spotify names one.
+const WAIT_MAX_MS: f64 = 24.0 * 60.0 * 60e3;
 
 fn client_id_re() -> &'static Regex {
     static R: OnceLock<Regex> = OnceLock::new();
@@ -74,7 +89,10 @@ fn device_of(d: Option<&Value>) -> Value {
     if let Some(name) = raw(d, "name") {
         m.insert("name".into(), name.clone());
     }
-    m.insert("volume".into(), get(d, "volume_percent").cloned().unwrap_or(Value::Null));
+    // A device whose volume can't be set (some speakers, phones) has none
+    // to dip.
+    let settable = raw(d, "supports_volume") != Some(&Value::Bool(false));
+    m.insert("volume".into(), get(d, "volume_percent").filter(|_| settable).cloned().unwrap_or(Value::Null));
     Value::Object(m)
 }
 
@@ -82,7 +100,9 @@ fn device_of(d: Option<&Value>) -> Value {
 pub fn now_playing(p: Option<&Value>) -> Value {
     let item = raw(p, "item");
     if !truthy(p) || !truthy(item) {
-        return json!({ "playing": false, "title": null, "artists": null, "url": null, "device": device_of(raw(p, "device")) });
+        // An advert plays with no item, and XenoNet's own music still
+        // stays out of its way.
+        return json!({ "playing": truthy(raw(p, "is_playing")), "title": null, "artists": null, "url": null, "device": device_of(raw(p, "device")) });
     }
     // A track's artists, or a podcast episode's show.
     let names: Vec<Value> = match raw(item, "artists") {
@@ -194,6 +214,8 @@ pub struct Spotify {
     pending: Option<Pending>,
     access: Option<Access>,
     retry_at: f64,
+    /// Whether that wait is for a used-up quota.
+    quota: bool,
 }
 
 /// What a job asks for next.
@@ -248,11 +270,11 @@ pub type Job = Value;
 
 impl Spotify {
     pub fn new(file: &str, port: Value) -> Self {
-        Spotify { file: file.into(), settings: read_settings(file), port, pending: None, access: None, retry_at: 0.0 }
+        Spotify { file: file.into(), settings: read_settings(file), port, pending: None, access: None, retry_at: 0.0, quota: false }
     }
 
     fn redirect(&self) -> String {
-        format!("http://127.0.0.1:{}/api/spotify/callback", display(&self.port))
+        redirect_at(&self.port)
     }
 
     pub fn settings(&self) -> Value {
@@ -405,7 +427,7 @@ impl Spotify {
                 (Value::Object(job), Ask::SecretRemove(REFRESH_TARGET))
             }
             "player" | "command" => {
-                let route = if kind == "player" { Ok(("GET", "/me/player".to_string())) } else { self.command_route(raw(Some(args), "op"), raw(Some(args), "value")) };
+                let route = if kind == "player" { Ok(("GET", PLAYER.to_string())) } else { self.command_route(raw(Some(args), "op"), raw(Some(args), "value")) };
                 match route {
                     Err(e) => (Value::Object(job), Ask::Fail(e)),
                     Ok((method, route)) => {
@@ -425,8 +447,17 @@ impl Spotify {
         (Value::Object(job), Ask::Log { level: "info", code: "spotify.connected", message: "Spotify is connected" })
     }
 
+    // Why nothing is asked of Spotify until `retry_at`.
+    fn busy(&self) -> SpotifyError {
+        if self.quota {
+            err(429, "quota", "your Spotify developer account has used up its quota, so XenoNet leaves Spotify alone for a while")
+        } else {
+            err(429, "busy", "Spotify asked XenoNet to wait a moment")
+        }
+    }
+
     fn status(&self, connected: Value) -> Value {
-        json!({ "app": self.settings.client_id.is_some(), "connected": connected, "device": self.settings.device, "duck": self.settings.duck, "redirect": REDIRECT_SHOWN })
+        json!({ "app": self.settings.client_id.is_some(), "connected": connected, "device": self.settings.device, "duck": self.settings.duck, "redirect": self.redirect() })
     }
 
     // play, pause, next, previous, or volume (0 to 100), to this
@@ -454,7 +485,7 @@ impl Spotify {
     // kept to before the next call, one 401 refreshed and tried again.
     fn call_start(&mut self, mut job: Map<String, Value>, now: f64) -> (Job, Ask) {
         if now < self.retry_at {
-            return (Value::Object(job), Ask::Fail(err(429, "busy", "Spotify asked XenoNet to wait a moment")));
+            return (Value::Object(job), Ask::Fail(self.busy()));
         }
         // An access token, refreshed a little before it runs out.
         if let Some(a) = &self.access {
@@ -479,7 +510,7 @@ impl Spotify {
         };
         let route = job.get("route").and_then(Value::as_str).unwrap_or("").to_string();
         job.insert("stage".into(), json!("api"));
-        let mut skip = vec![204, 429];
+        let mut skip = vec![204];
         if retry {
             skip.push(401);
         }
@@ -593,19 +624,29 @@ impl Spotify {
                 }
                 if status == 429 {
                     let after = to_number(Some(&retry_after.map_or(Value::Null, Value::String)));
-                    let after = if after == 0.0 || after.is_nan() { 5.0 } else { after };
-                    self.retry_at = now + after.min(30.0) * 1000.0;
-                    return fail(job, err(429, "busy", "Spotify asked XenoNet to wait a moment"));
+                    let after = if after <= 0.0 || after.is_nan() { 5000.0 } else { (after * 1000.0).min(WAIT_MAX_MS) };
+                    let error = get(Some(&body), "error");
+                    let quota = raw(error, "reason").or_else(|| raw(Some(&body), "reason")).and_then(Value::as_str) == Some("QUOTA_EXCEEDED");
+                    self.quota = quota;
+                    self.retry_at = now + if quota { after.max(QUOTA_MS) } else { after };
+                    return fail(job, self.busy());
                 }
                 let player = kind == "player";
                 if status == 204 {
                     return done(job, if player { now_playing(None) } else { Value::Null });
                 }
                 if !ok {
+                    let error = get(Some(&body), "error");
+                    let why = get(error, "message").map_or_else(|| status.to_string(), display);
+                    // A 403 is most often Premium, but also an account the
+                    // app doesn't list, or a command the player won't take
+                    // now, and those come with words of their own.
                     if status == 403 {
-                        return fail(job, err(409, "premium", "Spotify's player needs Premium"));
+                        let premium = raw(error, "reason").and_then(Value::as_str) == Some("PREMIUM_REQUIRED") || why == "403" || why.to_lowercase().contains("premium");
+                        if premium {
+                            return fail(job, err(409, "premium", "Spotify needs Premium for this, on your account and the one your app belongs to"));
+                        }
                     }
-                    let why = get(get(Some(&body), "error"), "message").map_or_else(|| status.to_string(), display);
                     return fail(job, err(502, "refused", format!("Spotify said: {}", xenonet_text::utf16::head(&why, 160))));
                 }
                 if player {
@@ -663,6 +704,135 @@ mod tests {
         let changed = duck_plan(false, Some(&player(40)), Some(&json!("here")), Some(&json!({ "from": 70, "to": 25 })), 0.35);
         assert_eq!(changed.volume, None);
         assert_eq!(duck_plan(true, Some(&player(70)), Some(&json!("elsewhere")), None, 0.35).volume, None);
+    }
+
+    // What Spotify publishes of the calls and fields used here
+    // (integrations/spotify/probe.mjs reads it).
+    fn contract() -> Value {
+        serde_json::from_str(include_str!("../../../integrations/spotify/contract/web-api.json")).unwrap()
+    }
+
+    // A remote with an app, a sign-in and an access token, and a device.
+    fn signed_in() -> Spotify {
+        let mut s = Spotify::new("/nowhere/spotify.json", json!(47840));
+        s.settings = Settings { client_id: Some("0".repeat(32)), device: Some("a b".into()), duck: true };
+        s.access = Some(Access { token: json!("t"), until: f64::MAX });
+        s
+    }
+
+    fn asked(ask: &Ask) -> (&str, &'static str) {
+        match ask {
+            Ask::Fetch { url, method, .. } => (url, method),
+            other => panic!("not a request: {other:?}"),
+        }
+    }
+
+    fn refused(s: &mut Spotify, now: f64, status: u16, body: Value, retry_after: Option<&str>) -> SpotifyError {
+        let (job, _) = s.start("player", &Value::Null, now);
+        match s.resume(job, Got::Response { ok: false, status, body, retry_after: retry_after.map(String::from) }, now).1 {
+            Ask::Fail(e) => e,
+            other => panic!("not refused: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn every_call_is_one_spotify_publishes_with_the_scopes_asked_for() {
+        let c = contract();
+        let (mut s, mut needed) = (signed_in(), std::collections::BTreeSet::new());
+        assert_eq!((c["server"].as_str(), c["token"].as_str()), (Some(API), Some(format!("{ACCOUNTS}/api/token").as_str())));
+        let begin = s.begin(0.0).unwrap()["url"].as_str().unwrap().to_string();
+        assert!(begin.starts_with(&format!("{}?", c["authorize"].as_str().unwrap())), "{begin}");
+        for (kind, args) in [
+            ("player", json!({})),
+            ("command", json!({ "op": "play" })),
+            ("command", json!({ "op": "pause" })),
+            ("command", json!({ "op": "next" })),
+            ("command", json!({ "op": "previous" })),
+            ("command", json!({ "op": "volume", "value": 30 })),
+        ] {
+            let ask = s.start(kind, &args, 0.0).1;
+            let (url, method) = asked(&ask);
+            let (path, query) = url.strip_prefix(API).unwrap().split_once('?').unwrap();
+            let call = c["calls"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|x| x["path"] == path && x["method"] == method.to_lowercase())
+                .unwrap_or_else(|| panic!("Spotify has no {method} {path}"));
+            assert_eq!(call["deprecated"], json!(false), "{path}");
+            for q in query.split('&') {
+                let name = q.split('=').next().unwrap();
+                assert!(call["query"].as_array().unwrap().contains(&json!(name)), "{path} takes no {name}");
+            }
+            needed.extend(call["scopes"].as_array().unwrap().iter().map(|x| x.as_str().unwrap().to_string()));
+        }
+        assert_eq!(needed, SCOPES.iter().map(ToString::to_string).collect(), "no scope missing, and none over");
+    }
+
+    #[test]
+    fn episodes_are_asked_for_and_the_fields_read_are_there() {
+        let c = contract();
+        assert_eq!(c["additional_types"], json!(["track", "episode"]));
+        assert!(PLAYER.ends_with("additional_types=track,episode"), "without it an episode comes back as nothing playing");
+        for part in ["player", "device", "episode", "track", "error"] {
+            for (field, kind) in c[part].as_object().unwrap() {
+                assert!(kind.is_object(), "{part}.{field} is {kind}");
+            }
+        }
+        // An advert has no item; a speaker may have no volume to set.
+        let ad = now_playing(Some(
+            &json!({ "is_playing": true, "currently_playing_type": "ad", "item": null, "device": { "id": "x", "name": "Speaker", "volume_percent": 40, "supports_volume": false } }),
+        ));
+        assert_eq!((&ad["playing"], &ad["title"], &ad["device"]["volume"]), (&json!(true), &Value::Null, &Value::Null));
+        assert_eq!(duck_plan(true, Some(&ad), Some(&json!("x")), None, 0.35).volume, None);
+    }
+
+    #[test]
+    fn the_redirect_shown_is_the_one_sent_with_its_port() {
+        let mut s = signed_in();
+        let shown = s.status(json!(true))["redirect"].as_str().unwrap().to_string();
+        assert_eq!(shown, "http://127.0.0.1:47840/api/spotify/callback");
+        let url = s.begin(0.0).unwrap()["url"].as_str().unwrap().to_string();
+        assert!(url.contains(&format!("redirect_uri={}", xenonet_text::url::component(&shown))), "{url}");
+    }
+
+    #[test]
+    fn spotifys_wait_is_kept_to_and_a_used_up_quota_for_an_hour() {
+        let (mut s, burst) = (signed_in(), json!({ "error": { "status": 429, "message": "API rate limit exceeded" } }));
+        assert_eq!(refused(&mut s, 0.0, 429, burst.clone(), Some("120")).code, "busy");
+        assert!(matches!(s.start("player", &Value::Null, 119e3).1, Ask::Fail(e) if e.code == "busy"), "the whole wait, not a part of it");
+        assert!(matches!(s.start("player", &Value::Null, 120e3).1, Ask::Fetch { .. }));
+        let mut s = signed_in();
+        let spent = json!({ "error": { "status": 429, "message": "Quota exceeded", "reason": "QUOTA_EXCEEDED" } });
+        assert_eq!(refused(&mut s, 0.0, 429, spent, Some("1")).code, "quota");
+        assert!(matches!(s.start("command", &json!({ "op": "play" }), 59.0 * 60e3).1, Ask::Fail(e) if e.code == "quota"));
+        assert!(matches!(s.start("player", &Value::Null, 60.0 * 60e3).1, Ask::Fetch { .. }));
+        let mut s = signed_in();
+        refused(&mut s, 0.0, 429, burst, None);
+        assert!(matches!(s.start("player", &Value::Null, 5e3).1, Ask::Fetch { .. }), "five seconds when Spotify names none");
+    }
+
+    #[test]
+    fn a_refusal_says_what_spotify_said_and_premium_only_when_its_that() {
+        let e = |body: Value| refused(&mut signed_in(), 0.0, 403, body, None);
+        assert_eq!(e(json!({ "error": { "status": 403, "message": "Player command failed: Premium required", "reason": "PREMIUM_REQUIRED" } })).code, "premium");
+        assert_eq!(e(Value::Null).code, "premium");
+        let other = e(json!({ "error": { "status": 403, "message": "Player command failed: Restriction violated", "reason": "UNKNOWN" } }));
+        assert_eq!((other.code, other.message.as_str()), ("refused", "Spotify said: Player command failed: Restriction violated"));
+    }
+
+    #[test]
+    fn a_sign_in_spotify_let_run_out_is_forgotten_so_you_connect_again() {
+        // Six months after you signed in, a refresh answers invalid_grant.
+        let mut s = signed_in();
+        s.access = None;
+        let (job, ask) = s.start("player", &Value::Null, 0.0);
+        assert_eq!(ask, Ask::SecretGet(REFRESH_TARGET));
+        let (job, _) = s.resume(job, Got::Value(json!("r")), 0.0);
+        let body = json!({ "error": "invalid_grant", "error_description": "Refresh token expired" });
+        let (job, ask) = s.resume(job, Got::Response { ok: false, status: 400, body, retry_after: None }, 0.0);
+        assert_eq!(ask, Ask::SecretRemove(REFRESH_TARGET));
+        assert!(matches!(s.resume(job, Got::Value(json!(true)), 0.0).1, Ask::Fail(e) if e.code == "reconnect" && e.status == 409));
     }
 
     #[test]
