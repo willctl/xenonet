@@ -929,9 +929,11 @@ async fn a_call_with_no_frame_and_two_networks_decides_in_neither() {
     let _ = std::fs::remove_dir_all(root);
 }
 
-/// A `Net` that keeps what is sent through it, and passes it on.
+/// A `Net` that keeps what is sent through it, and passes it on, unless it
+/// `loses` it.
 struct Recording {
     inner: Arc<dyn xenonet_model::ops::Net>,
+    loses: bool,
     sent: std::sync::Mutex<Vec<xenonet_model::ops::Outgoing>>,
 }
 
@@ -968,6 +970,9 @@ impl xenonet_model::ops::Net for Recording {
     }
     fn send(&self, out: xenonet_model::ops::Outgoing) -> Result<(), String> {
         self.sent.lock().unwrap().push(out.clone());
+        if self.loses {
+            return Ok(());
+        }
         self.inner.send(out)
     }
     fn roster_head(&self) -> Option<String> {
@@ -1012,7 +1017,7 @@ async fn a_runs_prompt_goes_only_to_the_window_hosts_of_the_network_its_start_ca
         ["tower", "contractor-vm"].iter().all(|n| hosts.iter().any(|h| h.id == *n && h.window && h.online))
     })
     .await;
-    let recording = Arc::new(Recording { inner: t.desk.world.engine.net.get(), sent: std::sync::Mutex::new(Vec::new()) });
+    let recording = Arc::new(Recording { inner: t.desk.world.engine.net.get(), loses: false, sent: std::sync::Mutex::new(Vec::new()) });
     t.desk.world.engine.net.set(recording.clone());
     until("tower knows desk takes starts", 20, || async {
         let hosts = t.tower.state().await["hosts"].clone();
@@ -2120,6 +2125,11 @@ fn hand(from: &Host, to: &Host, e: &xenonet_net::feed::FeedEntry, authority: Opt
     n.envelope_from(from.name, env);
 }
 
+/// Whether `h` applied its author's feed as far as `e`.
+fn took(h: &Host, e: &xenonet_net::feed::FeedEntry) -> bool {
+    h.world.store.with(|s| s.db().feed_heads(&e.group).unwrap().iter().any(|(author, at)| *author == e.author && *at >= e.pos()))
+}
+
 fn has_handoff(h: &Host, n: u32) -> bool {
     h.world.store.with(|s| s.handoff(&format!("hof_00000000-0000-4000-8000-{n:012}")).unwrap().is_some())
 }
@@ -2154,6 +2164,245 @@ async fn a_compaction_ends_what_its_live_set_no_longer_holds() {
     assert_eq!(handoff_state(&c, 1).as_deref(), Some("lapsed"));
     // A second look finds nothing more to drop.
     assert!(laptop.compact_if_due(true).is_none());
+    drop((a, b, c));
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// Waits for `n` threads to say they're done. The runtime's threads are
+/// stuck on the locks too when they don't, so the test can't unwind: it
+/// ends here.
+async fn all_done(finished: std::sync::mpsc::Receiver<&'static str>, n: usize, secs: u64) {
+    let waited = tokio::task::spawn_blocking(move || {
+        let end = std::time::Instant::now() + Duration::from_secs(secs);
+        let mut done = Vec::new();
+        while done.len() < n {
+            match finished.recv_timeout(end.saturating_duration_since(std::time::Instant::now())) {
+                Ok(what) => done.push(what),
+                Err(_) => return Err(done),
+            }
+        }
+        Ok(())
+    });
+    if let Err(done) = waited.await.unwrap() {
+        eprintln!("only {done:?} were done after {secs} s, of {n}: a deadlock");
+        std::process::exit(101);
+    }
+}
+
+fn close_links(h: &Host) {
+    for l in h.svc.node().shared().link2().unwrap().links.mesh().links() {
+        l.close(xenonet_net::dial::Close::Done);
+    }
+}
+
+/// An entry is applied in a store transaction that reads the roster, the
+/// connections, the people, the policy and the runs named, and an actor is
+/// removed in one that takes it out of what's shared. Threads that
+/// keep one of those in the store meanwhile wait for the store before they
+/// lock it, so the transaction never waits for them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn nothing_waits_for_the_store_while_it_holds_what_a_transaction_reads() {
+    use xenonet_engine::delivery::policy::Guard;
+    use xenonet_net::feed::Kind as EntryKind;
+    let root = std::env::temp_dir().join(format!("xenonet-net-store-order-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let (a, b, c) = three(&root, [vec![], vec![], vec![]]).await;
+    let network = c.svc.node().shared().network().unwrap().id.clone();
+    let (done, finished) = std::sync::mpsc::channel();
+    let (entered, inside) = std::sync::mpsc::channel();
+    {
+        let (world, net, done, network) = (c.world.clone(), c.svc.net(), done.clone(), network.clone());
+        std::thread::spawn(move || {
+            let db = world.setup.db.clone().unwrap();
+            let r: Result<(), xenonet_store::sql::SqlError> = db.transaction(|| {
+                entered.send(()).unwrap();
+                // The threads below are waiting for the store by now.
+                std::thread::sleep(Duration::from_millis(1500));
+                let g = xenonet_service::compose::runtime::ground::governance(&world).unwrap();
+                let facts = xenonet_net::ground::within(&network, || g.facts());
+                assert!(facts.view.is_some());
+                let _ = g.identity().person_id();
+                g.identity().with_seen(|_| Ok(())).unwrap();
+                world.policy.visible("claude:none", &json!({})).unwrap();
+                assert!(!world.starts.names_run("laptop", &network, "claude:none", None));
+                let _ = world.starts.network_of("claude:none", None);
+                net.unshare_actor("wren").unwrap();
+                Ok(())
+            });
+            r.unwrap();
+            done.send("the transaction").unwrap();
+        });
+    }
+    tokio::task::spawn_blocking(move || inside.recv().unwrap()).await.unwrap();
+    close_links(&c);
+    let run = |what: &'static str, f: Box<dyn FnOnce() + Send>| {
+        let done = done.clone();
+        std::thread::spawn(move || {
+            f();
+            done.send(what).unwrap();
+        });
+    };
+    let (node, world) = (c.svc.node().shared().clone(), c.world.clone());
+    let n = node.clone();
+    run("an entry written", Box::new(move || drop(n.write_entry(EntryKind::Handoff, offer(1)).unwrap())));
+    run("the presence taken", Box::new(move || node.identity().with_seen(|_| Ok(())).unwrap()));
+    let w = world.clone();
+    run("an audit", Box::new(move || drop(w.policy.audit(json!({ "what": "test" })).unwrap())));
+    let w = world.clone();
+    run("a run's network", Box::new(move || w.starts.note_network("claude:run", Some("net_x".into()))));
+    let nodes = c.svc.nodes().clone();
+    run("a share", Box::new(move || drop(nodes.share(None, &json!([]), true, &|_| true).unwrap())));
+    all_done(finished, 6, 15).await;
+    for h in [&a, &b, &c] {
+        live(h, 3).await;
+    }
+    drop((a, b, c));
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// Two machines that send each other messages and claims from several
+/// threads, over a connection that keeps dropping: each message taken is
+/// answered with a receipt, and nobody waits for good.
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn machines_that_send_to_each_other_over_a_link_that_drops_never_stop() {
+    use xenonet_engine::delivery::policy::Guard;
+    use xenonet_model::ops::{Kind, Outgoing, To};
+    const THREADS: usize = 3;
+    const EACH: usize = 60;
+    let root = std::env::temp_dir().join(format!("xenonet-net-both-ways-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let (a, b, c) = three(&root, [vec![], vec![sess(L1, "Fix the login form", "/tmp")], vec![sess(D2, "Refunds", "/tmp")]]).await;
+    let project = "prj_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    let (done, finished) = std::sync::mpsc::channel();
+    let ways = [(&b, L1, &c, D2), (&c, D2, &b, L1)];
+    for (way, (from, sender, to, target)) in ways.iter().enumerate() {
+        for t in 0..THREADS {
+            let (net, world, done) = (from.svc.net(), from.world.clone(), done.clone());
+            let (agent, target, sender, to) = (from.agt(sender), to.agt(target), sender.to_string(), to.name.to_string());
+            std::thread::spawn(move || {
+                for i in 0..EACH {
+                    let mid = format!("msg_00000000-0000-4000-8{way}{t:02}-{i:012}");
+                    let message = json!({
+                        "schema": "network/send/v1", "mid": mid, "sender": sender, "senderKind": "agent", "agent": agent, "target": target,
+                        "body": format!("{way} {t} {i}"), "replyTo": null, "scope": null, "kind": "message", "hops": 0, "at": now_ms() as i64,
+                    });
+                    net.send(Outgoing { network: None, authority: None, to: To::Host(to.clone()), kind: Kind::Message, body: message }).unwrap();
+                    if i % 5 == 0 {
+                        let claim = json!({ "schema": "network/claim/v1", "op": "claim", "project": project, "path": format!("src/{t}/"), "agent": agent });
+                        net.send(Outgoing { network: None, authority: None, to: To::All, kind: Kind::Claims, body: claim }).unwrap();
+                        let _ = world.policy.audit(json!({ "what": "test" }));
+                    }
+                }
+                done.send("a sender").unwrap();
+            });
+        }
+    }
+    for _ in 0..12 {
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        close_links(&c);
+    }
+    all_done(finished, ways.len() * THREADS, 60).await;
+    // Both still take what the other sends. (A claim lost with its
+    // connection is asked for again within 10 s, and 30 s later once every
+    // holder was asked.)
+    for (from, sender, to, _) in ways {
+        let claim = json!({ "schema": "network/claim/v1", "op": "claim", "project": project, "path": "last/", "agent": from.agt(sender) });
+        from.svc.net().send(Outgoing { network: None, authority: None, to: To::All, kind: Kind::Claims, body: claim }).unwrap();
+        until("the last claim", 90, || async {
+            to.world.store.with(|s| s.claims_in(project, now_ms()).unwrap().iter().any(|r| r.text("host") == Some(from.name) && r.text("path") == Some("last/")))
+        })
+        .await;
+    }
+    drop((a, b, c));
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// Messages that were lost on the way (written to a connection that was
+/// dead, or let go by a mailbox) go again when their recipient connects,
+/// with no restart here: each is taken once, in order, and answered.
+#[tokio::test(flavor = "multi_thread", worker_threads = 6)]
+async fn messages_with_no_receipt_go_again_when_their_recipient_comes_back() {
+    let root = std::env::temp_dir().join(format!("xenonet-net-back-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let (a, b, c) = three(&root, [vec![], vec![sess(L1, "Fix the login form", "/tmp")], vec![sess(D2, "Refunds", "/tmp")]]).await;
+    until("laptop knows desk's session", 20, || async { b.peers(L1).await.contains(&c.agt(D2)) }).await;
+    // Past the look laptop takes for the connection made just now.
+    tokio::time::sleep(Duration::from_millis(7500)).await;
+    let net = b.world.engine.net.get();
+    b.world.engine.net.set(Arc::new(Recording { inner: net.clone(), loses: true, sent: std::sync::Mutex::new(Vec::new()) }));
+    let words: Vec<String> = (1..=12).map(|i| format!("lost message {i}")).collect();
+    for text in &words {
+        b.agent(L1, "send", json!({ "to": c.agt(D2), "text": text })).await;
+    }
+    b.world.engine.net.set(net);
+    let answered = || b.receipts().iter().filter(|(_, r)| r.is_some()).count();
+    assert_eq!(answered(), 0);
+    close_links(&c);
+    until("a receipt for each", 30, || async { answered() == words.len() }).await;
+    assert_eq!(stored_for(&c, D2), words, "each once, in order");
+    drop((a, b, c));
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// A claim made again is kept while its later entry is open: a compaction
+/// that drops the entry it was first made with ends that entry, not the
+/// claim, at a member that heard every entry and at one that gets the
+/// range as a Compacted answer.
+#[tokio::test(flavor = "multi_thread", worker_threads = 6)]
+async fn a_compaction_keeps_a_claim_that_was_made_again() {
+    use xenonet_net::feed::Kind as EntryKind;
+    let root = std::env::temp_dir().join(format!("xenonet-net-compact-claim-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let (a, b, c) = three(&root, [vec![], vec![sess(L1, "Fix the login form", "/tmp")], vec![]]).await;
+    let laptop = b.svc.node().shared().clone();
+    let (agent, project) = (b.agt(L1), "prj_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
+    let claim =
+        |op: &str, path: &str| json!({ "schema": "network/claim/v1", "op": op, "project": project, "path": path, "agent": agent, "expiresAt": (now_ms() + 3_600_000.0) as i64 });
+    let kept = |h: &Host| -> Vec<String> { h.world.store.with(|s| s.claims_in(project, now_ms()).unwrap().iter().filter_map(|r| r.text("path").map(str::to_string)).collect()) };
+    // An entry laptop writes, and desk alone hears.
+    let to_desk = |op: &str, path: &str| {
+        let e = laptop.write_entry(EntryKind::Claim, claim(op, path)).unwrap();
+        hand(&b, &c, &e, None);
+        e
+    };
+    // src/ is claimed and claimed again; docs/ is claimed, let go and
+    // claimed again; old/ is claimed and let go.
+    let first = to_desk("claim", "src/");
+    to_desk("claim", "docs/");
+    to_desk("claim", "old/");
+    to_desk("release", "docs/");
+    to_desk("release", "old/");
+    let src = to_desk("claim", "src/");
+    let docs = to_desk("claim", "docs/");
+    // studio took the first of them alone.
+    hand(&b, &a, &first, None);
+    until("desk has both claims", 20, || async { kept(&c).len() == 2 && took(&c, &docs) }).await;
+    until("studio has the first", 20, || async { took(&a, &first) }).await;
+    let compact = laptop.compact_if_due(true).expect("a compaction drops the first claims");
+    assert_eq!(compact.compact().unwrap().live, vec![src.seq, docs.seq]);
+    for h in [&a, &c] {
+        until("the compaction is applied", 20, || async { took(h, &compact) }).await;
+        assert_eq!(kept(h), ["src/", "docs/"], "at {}", h.name);
+    }
+    // Let go for good, they end.
+    for path in ["src/", "docs/"] {
+        let e = laptop.write_entry(EntryKind::Claim, claim("release", path)).unwrap();
+        for h in [&a, &c] {
+            hand(&b, h, &e, None);
+        }
+    }
+    laptop.compact_if_due(true).expect("a compaction drops them all");
+    for h in [&a, &c] {
+        until("no claim is left", 20, || async { kept(h).is_empty() }).await;
+    }
     drop((a, b, c));
     let _ = std::fs::remove_dir_all(root);
 }
@@ -3102,7 +3351,7 @@ async fn a_message_goes_through_a_network_shown_both_projects_and_never_the_firs
     let root = root.canonicalize().unwrap();
     let t = two_networks(&root).await;
     until("desk knows contractor-vm's session", 20, || async { t.desk.peers(DESK_ATLAS).await.contains(&t.contractor.agt(VM_ATLAS)) }).await;
-    let recording = Arc::new(Recording { inner: t.desk.world.engine.net.get(), sent: std::sync::Mutex::new(Vec::new()) });
+    let recording = Arc::new(Recording { inner: t.desk.world.engine.net.get(), loses: false, sent: std::sync::Mutex::new(Vec::new()) });
     t.desk.world.engine.net.set(recording.clone());
     let mut receipts = Stream::of(&t.desk);
     let heard = |c: &Host, who: &'static str| {
@@ -3290,7 +3539,7 @@ async fn an_answer_to_a_prompt_goes_into_the_network_the_prompt_came_in() {
     std::fs::create_dir_all(&root).unwrap();
     let root = root.canonicalize().unwrap();
     let t = two_networks_with(&root, true).await;
-    let recording = Arc::new(Recording { inner: t.contractor.world.engine.net.get(), sent: std::sync::Mutex::new(Vec::new()) });
+    let recording = Arc::new(Recording { inner: t.contractor.world.engine.net.get(), loses: false, sent: std::sync::Mutex::new(Vec::new()) });
     t.contractor.world.engine.net.set(recording.clone());
     let ask = json!({ "op": "ask", "id": "ask_answer_network", "session": "claude:ffffffff-0001", "run": "run_1", "title": "a run", "tool": "Bash", "input": "npm test", "at": now_ms(), "until": now_ms() + 60e3 });
     xenonet_net::ground::within(&t.n2, || xenonet_service::compose::runtime::asks::take_ask(&t.contractor.world, "desk", &ask));
@@ -3410,7 +3659,7 @@ async fn desk_with_a_message_waiting(root: &Path) -> (TwoNetworks, Arc<Recording
     let agent = t.contractor.agt(VM_ATLAS);
     let sent = t.desk.agent(DESK_ATLAS, "send", json!({ "to": agent, "text": "Waiting for you." })).await;
     let id = sent["id"].as_f64().unwrap();
-    let recording = Arc::new(Recording { inner: t.desk.world.engine.net.get(), sent: std::sync::Mutex::new(Vec::new()) });
+    let recording = Arc::new(Recording { inner: t.desk.world.engine.net.get(), loses: false, sent: std::sync::Mutex::new(Vec::new()) });
     t.desk.world.engine.net.set(recording.clone());
     (t, recording, id, agent)
 }

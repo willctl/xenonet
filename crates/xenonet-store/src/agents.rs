@@ -16,7 +16,8 @@
 //! - **Other machines' agents.** A row with another machine's signing key
 //!   id as its `machine` is that machine's agent: the first machine to name
 //!   an id keeps it, and an id another machine names is refused
-//!   (`remote`), so no machine can speak as another's agent.
+//!   (`remote`), so no machine can speak as another's agent. Its `ended_at`
+//!   is when that machine's presence stopped listing it at work.
 //!
 //! This machine's own rows have `machine` = `projects::LOCAL`.
 

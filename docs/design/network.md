@@ -321,8 +321,20 @@ header. Entries are 64 KiB at most.
   once. To one that's away it goes to the network's mailboxes that are
   connected; a loose entry no mailbox took waits in memory here, 1,000 a
   member and a week at most, and goes when the member connects. A kept
-  entry goes again from the next hello in any case. The engine sends a
-  message again until its `stored` receipt comes back.
+  entry goes again from the next hello in any case. What was
+  written to a connection in its last 45 s goes again when it ends (1,000
+  entries and 4 MiB at most), since it may have been dead a while. Past
+  that the engine sends a message again until its `stored` receipt comes
+  back: when this machine's node starts, and 5 s after its recipient
+  connects (`Sink::peer_up`, `resend_due`).
+- **Applying.** What an entry does here is written in one store
+  transaction with the entry (`compose/runtime/network.rs`, `applying`),
+  which reads the roster, the people and the connections on the way. So the
+  store's turn is always taken first: a thread that keeps one of those in
+  the store takes the store, then its lock (`Db::hold`,
+  `Persist::in_turn`). What the entry sends, a receipt or an answer, goes
+  once the transaction is committed, in order, and not at all if it's
+  rolled back (`once_committed`).
 
 ## Holders
 
@@ -704,10 +716,11 @@ offers it whole to the feed (`Feed::offer_compacted`, in the store's
 transaction): the live entries it lacks apply, what it held in the range
 that isn't live is dropped and never applied later, and what the compact
 entry leaves out of what it applied before ends: a claim is released, a
-handoff offer lapses (`compose/runtime/network.rs`, `ended`). A cancelled
-intent ends by its cancel, which stays live with it. Then it acks, or asks
-again when the answer was short. Mailboxes prune their queues by the same
-week.
+handoff offer lapses (`compose/runtime/network.rs`, `ended`). What ends is
+an entry, so a claim or an offer that a later entry, still open, made again
+stays. A cancelled intent ends by its cancel, which stays live with it.
+Then it acks, or asks again when the answer was short. Mailboxes prune
+their queues by the same week.
 
 ## svc/2: services and window reads
 
@@ -862,15 +875,24 @@ every machine, and the 25-agent fan-out cap counts the whole network.
 **Claims** are kept entries (`network/claim/v1`) naming a project and a
 path in it. The receiver refuses one naming another machine's agent or a
 path outside the project, and holds them to eight hours and 5,000 a
-machine. The earliest by (created, author) stands. An edit warning then
-says, for example: "An agent on laptop (branch `fix/login`) is changing
+machine. The earliest stands, by (created, author, agent) as its own
+machine wrote them, so every machine names the same one. A claim made again
+keeps the time it was first made. It counts while its agent is at work: a
+session that ended, or that its machine's presence stopped listing, is
+named and warned of no more, and has its place back when it's resumed. A
+machine out of reach says nothing of its sessions, so its claims go on
+counting until it's back and lists who is at work. An
+edit warning says, for example: "An agent on laptop (branch `fix/login`) is changing
 this file in its checkout. Expect a merge conflict." Warnings never block.
 
 **Handoffs** are kept entries (`network/handoff/v1`) to an agent, a
 project, or a project on one machine. A handoff to a project goes to the
-sessions in its checkouts and waits for the next session to start in one.
-The making machine decides who takes it, so it's taken once; one no one
-takes lapses after a week.
+sessions in its checkouts, on that machine if it names one, and waits for
+the next session to start in one. When no session was told now, the answer
+says why (`notTold`).
+The making machine decides who takes it, so it's taken once, and every
+session that asked for it is told: the one that has it, with what the work
+is, and the others who took it. One no one takes lapses after a week.
 
 **Framing.** A message from another machine reaches a session as
 "Message from an agent on laptop, another machine in your XenoNet
@@ -1124,6 +1146,12 @@ in several.
   `join_tests.rs`, `svc2_tests.rs` and `forward_tests.rs`; `sim.rs`, a
   turmoil `Dial` behind `cfg(test)`, with a seed per `delivery.qnt`
   property; `tests/known_answers.rs` and `tests/svc_replay.rs`.
+- `crates/xenonet-service/tests/runtime_network.rs`: three engines joined
+  by a stand-in for the link. Its `coordination.rs` drives them on random
+  schedules (clocks apart, compactions, entries late, twice or out of
+  order) and checks that every machine ends with the same claims, the same
+  one standing and the same end of every intent. A schedule that fails is
+  cut down to the steps that matter. `XENONET_COORD_CASES` runs more.
 - `crates/xenonet-service/tests/`: three services in one process, each on
   its own iroh endpoint on loopback, joined by invites: `net.rs` (the
   routes), `net_engine.rs` (the real engine: presence, messages and

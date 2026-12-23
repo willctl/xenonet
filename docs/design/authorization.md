@@ -437,7 +437,10 @@ doesn't name or without that signature, and drops an assign that isn't
 the arbiter's. It's given once: a stuck one ends with the person's
 cancel. The run it starts keeps the delegation's id, so only that
 delegation answers its prompts, and revoking it stops what wasn't
-started yet.
+started yet. A machine can hear of a cancel, an assign or a report before
+the intent itself, since each comes in its own author's feed: it decides
+them when the intent comes, a cancel first, so work the person cancelled
+isn't started.
 
 ## `decide` and its rule table
 
@@ -615,7 +618,7 @@ answer:
 | `delegate` | Handing work to an outbound actor (an agent this machine calls over A2A) registered here, through this machine's local door only: the person; an agent inside the scope the person registered it with (its id, or its project as this machine's map holds it), never an unchecked one, until the scope ends. No other machine's principal and no actor calls one, so another machine's work never goes out under this machine's bearer |
 | `ctx` | An act on a space (`Resource::Space`, `Act::Ctx(level)`): this machine's own copy of the space's chain gives the principal at least the level the act needs (`Ground::space_level`: its shares, unshares and curator), and an actor's token also has the act's ctx right. An unchecked agent reads and appends only on its own machine, and writes nowhere. `ctx-admin` widens, so the person does it only with a presence block for it. A share never gives more than its level |
 | `intend` | An intent worked here (named for this machine, or for `@any` and given to it by its arbiter), made by the person's device signature (the delegation it names took their presence), before its `until`: start `off` refuses it, and the delegation it names, that one and no other, must be unended, cover starts and name this machine's device and the device that signed it |
-| `report` | On an intent this machine holds, still open: a cancel is the person's alone; a start, a note or done comes from the machine it's worked on, or there, at its own door, from the agent working it (process-checked at least) or an actor whose grant names it (`grant_intents`; a note or done, never a start) |
+| `report` | On an intent this machine holds, still open: a cancel is the person's alone, signed of the intent as it was made (for any machine, whoever it was given to since); a start, a note or done comes from the machine it's worked on, or there, at its own door, from the agent working it (process-checked at least) or an actor whose grant names it (`grant_intents`; a note or done, never a start) |
 
 5. **Hold.** Start, intend, answer, admit, widen and publish for another machine (a
    principal not of this machine, or the person over the network) hold

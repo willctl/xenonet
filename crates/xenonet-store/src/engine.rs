@@ -168,6 +168,10 @@ pub(crate) const TABLES: &[&str] = &[
         asked_by TEXT, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL)",
 ];
 
+/// A presence as it's read: one that ended (`end_net_presence`) lists no
+/// agent.
+const NET_PRESENCE: &str = "host, counter, at, you, roster, iif(agents LIKE '[%', agents, '[]') AS agents";
+
 // The contacts, as the engine has always read them, from the agents
 // heard from directly.
 const CONTACT: &str =
@@ -356,18 +360,39 @@ impl EngineStore {
 
     /// Another host's presence: its row, or None.
     pub fn net_presence(&self, host: &str) -> Result<Option<Row>> {
-        self.get("SELECT * FROM net_presence WHERE host = ?", &[host.into()])
+        self.get(&format!("SELECT {NET_PRESENCE} FROM net_presence WHERE host = ?"), &[host.into()])
     }
     /// Every other host's latest presence, by host.
     pub fn net_presences(&self) -> Result<Vec<Row>> {
-        self.all("SELECT * FROM net_presence ORDER BY host", &[])
+        self.all(&format!("SELECT {NET_PRESENCE} FROM net_presence ORDER BY host"), &[])
     }
     /// A host's presence, kept in place of the one before it. `agents` is
-    /// the JSON of its agents, merged already.
+    /// the JSON of its agents, merged already. One it listed and now doesn't,
+    /// or says has ended, is marked ended until it's listed at work again,
+    /// for its claims (`claims_in`); one it never listed, which a network
+    /// not shown everything doesn't hear of, isn't.
     pub fn set_net_presence(&self, host: &str, counter: f64, at: f64, you: bool, roster: &str, agents: &str) -> Result<()> {
+        self.transaction(|| {
+            const AT_WORK: &str = "SELECT json_extract(value, '$.id') FROM json_each(?) WHERE json_extract(value, '$.state') IS NOT 'ended'";
+            const LISTED: &str = "SELECT json_extract(value, '$.id') FROM json_each(?) UNION ALL SELECT json_extract(value, '$.id') FROM net_presence, json_each(net_presence.agents, iif(net_presence.agents LIKE '[%', '$', '$.away')) WHERE net_presence.host = ?";
+            self.run(&format!("UPDATE agents SET ended_at = NULL WHERE ended_at IS NOT NULL AND id IN ({AT_WORK})"), &[agents.into()])?;
+            self.run(&format!("UPDATE agents SET ended_at = ? WHERE ended_at IS NULL AND id IN ({LISTED}) AND id NOT IN ({AT_WORK})"), &[n(at), agents.into(), host.into(), agents.into()])?;
+            self.run(
+                "INSERT INTO net_presence (host, counter, at, you, roster, agents) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(host) DO UPDATE SET counter = excluded.counter, at = excluded.at, you = excluded.you, roster = excluded.roster, agents = excluded.agents",
+                &[host.into(), n(counter), n(at), n(if you { 1.0 } else { 0.0 }), roster.into(), agents.into()],
+            )?;
+            Ok(())
+        })
+    }
+    /// A host's presence over because nothing connects to it any more, not
+    /// because it said so: it lists no agent now, and is taken again at any
+    /// counter. Its agents may well be at work, so none is marked ended and
+    /// their claims stay. What it listed is kept as `{ "away": [...] }`, for
+    /// `set_net_presence` to end those it lists no more once it's back.
+    pub fn end_net_presence(&self, host: &str, at: f64) -> Result<()> {
         self.run(
-            "INSERT INTO net_presence (host, counter, at, you, roster, agents) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(host) DO UPDATE SET counter = excluded.counter, at = excluded.at, you = excluded.you, roster = excluded.roster, agents = excluded.agents",
-            &[host.into(), n(counter), n(at), n(if you { 1.0 } else { 0.0 }), roster.into(), agents.into()],
+            "UPDATE net_presence SET counter = 0, at = ?, you = 0, roster = '', agents = iif(agents LIKE '[%', json_object('away', json(agents)), agents) WHERE host = ?",
+            &[n(at), host.into()],
         )?;
         Ok(())
     }
@@ -501,10 +526,25 @@ impl EngineStore {
         self.run("UPDATE handoffs SET state = ?, taken_by = COALESCE(?, taken_by), taken_at = ? WHERE id = ?", &[state.into(), by.into(), n(at), id.into()])?;
         Ok(())
     }
-    /// A session here asked the making host for it.
+    /// A session here asked the making host for it: one more that hears its
+    /// answer. `asked_by` is the JSON list of them.
     pub fn ask_handoff(&self, id: &str, by: &str) -> Result<()> {
-        self.run("UPDATE handoffs SET asked_by = ? WHERE id = ?", &[by.into(), id.into()])?;
+        let mut askers = self.askers(id)?;
+        if !askers.iter().any(|a| a == by) {
+            askers.push(by.to_string());
+            self.run("UPDATE handoffs SET asked_by = ? WHERE id = ?", &[json!(askers).to_string().into(), id.into()])?;
+        }
         Ok(())
+    }
+    fn askers(&self, id: &str) -> Result<Vec<String>> {
+        Ok(self.handoff(id)?.and_then(|r| serde_json::from_str(r.text("asked_by")?).ok()).unwrap_or_default())
+    }
+    /// The sessions here that wait for the making host's answer, which now
+    /// has come: each hears it once.
+    pub fn answer_askers(&self, id: &str) -> Result<Vec<String>> {
+        let askers = self.askers(id)?;
+        self.run("UPDATE handoffs SET asked_by = NULL WHERE id = ?", &[id.into()])?;
+        Ok(askers)
     }
 
     /// The remote reads logged: a week of them, and at most AUDIT_KEPT.
@@ -697,9 +737,14 @@ impl EngineStore {
     pub fn claims(&self, now: f64) -> Result<Vec<Row>> {
         self.all("SELECT * FROM claims WHERE expires_at >= ? ORDER BY created_at, author", &[n(now)])
     }
-    /// The claims that hold in one project, in the same order.
+    /// The claims that hold in one project, in the same order. Another
+    /// machine's agent's hold only while it's at work there, as its
+    /// presence has it (`set_net_presence`).
     pub fn claims_in(&self, project: &str, now: f64) -> Result<Vec<Row>> {
-        self.all("SELECT * FROM claims WHERE project = ? AND expires_at >= ? ORDER BY created_at, author", &[project.into(), n(now)])
+        self.all(
+            "SELECT * FROM claims WHERE project = ? AND expires_at >= ? AND NOT EXISTS (SELECT 1 FROM agents WHERE agents.id = claims.agent AND agents.ended_at IS NOT NULL) ORDER BY created_at, author",
+            &[project.into(), n(now)],
+        )
     }
     /// How many claims another host has here.
     pub fn remote_claim_count(&self, host: &str) -> Result<f64> {
@@ -1263,6 +1308,33 @@ mod tests {
         let held: Vec<String> = s.claims_in("prj_a", 1000.0).unwrap().iter().map(|r| r.text("agent").unwrap().to_string()).collect();
         assert_eq!(held, ["agt_laptopsxaaaaaaaaaaaaaaaaaaaaaaaa", "claude:a"], "the earliest first");
         assert_eq!(s.remote_claim_count("laptop").unwrap(), 1.0);
+        // Its claim holds while its machine lists it at work; before it was
+        // ever listed, too.
+        let x = "agt_laptopsxaaaaaaaaaaaaaaaaaaaaaaaa";
+        s.db().remote_agent(&xenonet_model::ids::AgentId::parse(x).unwrap(), "xns1_laptop", None, 1000).unwrap();
+        for (counter, agents, holds) in [
+            (7.0, "[]".to_string(), true),
+            (8.0, json!([{ "id": x, "state": "idle" }]).to_string(), true),
+            (9.0, "[]".to_string(), false),
+            (10.0, json!([{ "id": x, "state": "working" }]).to_string(), true),
+            (11.0, json!([{ "id": x, "state": "ended" }]).to_string(), false),
+            (12.0, json!([{ "id": x }]).to_string(), true),
+        ] {
+            s.set_net_presence("laptop", counter, 1000.0, false, "", &agents).unwrap();
+            assert_eq!(s.claims_in("prj_a", 1000.0).unwrap().len(), if holds { 2 } else { 1 }, "after {agents}");
+        }
+        // Out of reach, its machine lists nothing, and its claim stays until
+        // the machine is back without it.
+        for (back, holds) in [(json!([{ "id": x }]).to_string(), true), ("[]".to_string(), false)] {
+            s.end_net_presence("laptop", 1000.0).unwrap();
+            s.end_net_presence("laptop", 1000.0).unwrap();
+            let row = s.net_presence("laptop").unwrap().unwrap();
+            assert_eq!((row.num("counter"), row.text("agents")), (Some(0.0), Some("[]")));
+            assert_eq!(s.net_presences().unwrap()[0].text("agents"), Some("[]"));
+            assert_eq!(s.claims_in("prj_a", 1000.0).unwrap().len(), 2, "away, before {back}");
+            s.set_net_presence("laptop", 12.0, 1000.0, false, "", &back).unwrap();
+            assert_eq!(s.claims_in("prj_a", 1000.0).unwrap().len(), if holds { 2 } else { 1 }, "back with {back}");
+        }
         assert_eq!(s.release("claude:a", Some(&["/w/a/other".into()])).unwrap().len(), 0, "a pattern it doesn't hold");
         assert_eq!(s.release("claude:a", None).unwrap()[0].text("path"), Some("src/"), "what went, for the network");
         s.claim(&mine).unwrap();

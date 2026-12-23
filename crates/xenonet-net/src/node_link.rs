@@ -708,6 +708,7 @@ impl Machine for NodeMachine {
         if let Some(t) = n.link2() {
             out.extend(t.waited(peer, &net.id));
         }
+        xenonet_model::ops::Sink::peer_up(n.sink.as_ref(), &m.id, &net.id);
         // The chain, where the heads differ, and what waits for approval.
         out.extend(n.chain_hello(hello.chain.as_deref()));
         if !n.proposals().is_empty() {
@@ -801,16 +802,16 @@ impl Machine for NodeMachine {
         // Another member's feed, served as a holder.
         let Some(t) = n.link2() else { return Vec::new() };
         let now = n.now().max(0.0) as u64;
-        let held = |from: Pos| {
-            n.opts.persist.held(&net.id, author, from, holder::SERVE).unwrap_or_else(|e| {
-                n.log("net.link2", &format!("what this machine holds of a feed couldn't be read: {}", e.message));
-                Vec::new()
-            })
-        };
+        // Read before the roster is locked: the store may be another
+        // thread's, which reads the roster before it's done.
+        let held = n.opts.persist.held(&net.id, author, from, holder::SERVE).unwrap_or_else(|e| {
+            n.log("net.link2", &format!("what this machine holds of a feed couldn't be read: {}", e.message));
+            Vec::new()
+        });
         let roster = n.roster();
         let Some(view) = roster.view_ref() else { return Vec::new() };
         let mut f = t.fetching.locked();
-        holder::serve(view, |mm| holder::admitted_at(&roster, mm), peer, (&net.id, author, from), held, &mut f.limits, now)
+        holder::serve(view, |mm| holder::admitted_at(&roster, mm), peer, (&net.id, author, from), |_| held, &mut f.limits, now)
     }
 
     fn ack_in(&self, peer: PeerId, network: &str, author: &str, at: Pos) {
