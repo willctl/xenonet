@@ -29,7 +29,7 @@ schemas and the design docs. Sizes are lines of Rust under `crates/*/src`.
 - **Lenient vendor readers with drift records** (`crates/xenonet-schema`,
   `crates/xenonet-sources`): vendor data is read against versioned
   schemas, differences are kept as shapes, never values.
-- **The app registry** (`apps.json`, 26 apps) with capabilities per app,
+- **The app registry** (`apps.json`, 27 apps) with capabilities per app,
   and the doctor.
 - **The owner's controls**: admitting, widening and publishing are refused
   from under an agent, and admitting and widening take the person's

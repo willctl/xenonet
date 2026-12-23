@@ -188,6 +188,8 @@ export const APPS = [
   { id: "openhands", name: "OpenHands", numbat: ["openhands"] },
   { id: "crush", name: "Crush", numbat: ["crush"] },
   { id: "junie", name: "Junie", numbat: ["junie"] },
+  // Meta's coding CLI, which isn't the Muse app the actors' products have.
+  { id: "muse-code", name: "Muse Code", numbat: ["muse-code"] },
   { id: "windsurf", name: "Windsurf", numbat: ["windsurf"] },
   { id: "cowork", name: "Claude Cowork", numbat: ["cowork"] },
 ];

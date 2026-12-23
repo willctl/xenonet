@@ -1,0 +1,19 @@
+{
+  "schema": "integration/v1",
+  "id": "numbat",
+  "name": "numbat",
+  "kind": "tool",
+  "owner": ["crates/xenonet-sources/src/numbat.rs"],
+  "upstream": [
+    { "name": "perplexityai/numbat", "registry": "github", "channel": "latest", "verified": "v0.3.0", "checked": "2026-12-23" }
+  ],
+  "surfaces": [
+    { "name": "event records", "how": "live", "used": ["crates/xenonet-sources/src/numbat.rs", "docs/guide/related-work.md"], "snapshot": "contract/records.ndjson", "source": "numbat hook install --agent gemini, then its hooks run", "verified": "v0.3.0" },
+    { "name": "published schemas", "how": "package", "used": ["crates/xenonet-sources/src/numbat.rs", "src/shared/apps.js"], "snapshot": "contract/schemas.json", "source": "docs/schema in the release", "verified": "v0.3.0" }
+  ],
+  "minimum": "v0.1.2",
+  "unverified": [
+    "The records of numbat's other agents: Gemini CLI's hooks were run here with made-up input. To check one, install numbat's hooks for it, name the file in XENONET_NUMBAT_FILE and run the agent."
+  ],
+  "notes": "XenoNet includes none of numbat's code; numbat is Apache-2.0."
+}

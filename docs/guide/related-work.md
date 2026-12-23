@@ -21,7 +21,7 @@ It's off unless you turn it on:
 
 XenoNet reads the file and never writes to it. From each event it keeps the agent, the session id and its parent's, the kind of event, the edited file's path, the project folder, the branch, the model and the time. It never keeps the endpoint (host and user names), commands, prompts, previews, or tool input and output. Claude Code, Codex and Grok Build events are left out, since XenoNet reads those runs itself, and so are events that name no session. XenoNet reads numbat event schemas 0.2.0 to 0.5.0 and passes over other records, such as findings. A run drops off a day after its last event, and `session.end` ends it.
 
-This is tested with made-up events that fit numbat's published schema, not yet against every agent numbat covers.
+This is tested against what numbat 0.3.0 wrote when its Gemini CLI hooks ran, and with made-up events that fit its published schema, not yet against every agent numbat covers.
 
 ## SPACE: a run in a sandbox, shown as a session (experimental)
 
