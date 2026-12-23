@@ -2069,6 +2069,11 @@ impl Engine {
                 Err(_) => self.index.invalidate(),
             }
             r?;
+            // The process that held it may go on without it: one server of
+            // Codex's holds every interactive thread. What was guessed of it
+            // goes with the session's end, as it does with a process's, so
+            // whichever process opens the session next is heard.
+            c.store.drop_guesses(me.as_str())?;
             return Ok(None);
         }
         // Whether the session bypasses its permission checks, as Claude

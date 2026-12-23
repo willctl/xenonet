@@ -17,7 +17,10 @@
 //!   3. A request for a session pinned to a process that's still running
 //!      must come from under that process. A session with no such pin goes
 //!      to the first process that names it, until Claude Code's own hooks
-//!      say otherwise.
+//!      say otherwise, or until the session ends (its SessionEnd hook):
+//!      Codex runs every interactive thread in one background server, which
+//!      outlives them, so there a thread is held to that server and not to
+//!      its own terminal.
 //!
 //! What's yours (connecting your agents, removing actors) is refused from
 //! under any agent; the window's own routes only pass from XenoNet's own

@@ -1,0 +1,267 @@
+{
+  "event_msg › item_completed": {
+    "completed_at_ms": "number",
+    "started_at_ms": "number",
+    "thread_id": "string",
+    "turn_id": "string",
+    "type": "string"
+  },
+  "event_msg › item_completed › AgentMessage": {
+    "content": "array",
+    "id": "string",
+    "phase": "string",
+    "type": "string"
+  },
+  "event_msg › item_completed › CollabAgentToolCall": {
+    "agents_states": "object",
+    "id": "string",
+    "receiver_agents": "array",
+    "receiver_thread_ids": "array",
+    "sender_thread_id": "string",
+    "status": "string",
+    "tool": "string",
+    "type": "string"
+  },
+  "event_msg › item_completed › CommandExecution": {
+    "aggregated_output": "string",
+    "command": "array",
+    "cwd": "string",
+    "duration": "object",
+    "exit_code": "number",
+    "id": "string",
+    "parsed_cmd": "array",
+    "process_id": "string",
+    "source": "string",
+    "status": "string",
+    "type": "string"
+  },
+  "event_msg › item_completed › FileChange": {
+    "changes": "object",
+    "id": "string",
+    "status": "string",
+    "stderr": "string",
+    "stdout": "string",
+    "type": "string"
+  },
+  "event_msg › item_completed › McpToolCall": {
+    "arguments": "object",
+    "duration": "object",
+    "id": "string",
+    "readOnlyHint": "boolean",
+    "result": "object",
+    "server": "string",
+    "status": "string",
+    "tool": "string",
+    "type": "string"
+  },
+  "event_msg › item_completed › Reasoning": {
+    "id": "string",
+    "raw_content": "array",
+    "summary_text": "array",
+    "type": "string"
+  },
+  "event_msg › item_completed › SubAgentActivity": {
+    "agent_path": "string",
+    "agent_thread_id": "string",
+    "id": "string",
+    "kind": "string",
+    "model": "null|string",
+    "reasoning_effort": "null|string",
+    "type": "string"
+  },
+  "event_msg › item_completed › UserMessage": {
+    "content": "array",
+    "id": "string",
+    "type": "string"
+  },
+  "event_msg › item_completed › WebSearch": {
+    "action": "object",
+    "id": "string",
+    "query": "string",
+    "type": "string"
+  },
+  "event_msg › task_complete": {
+    "completed_at": "number",
+    "duration_ms": "number",
+    "last_agent_message": "string",
+    "root_turn_id": "string",
+    "started_at": "number",
+    "time_to_first_token_ms": "number",
+    "turn_id": "string",
+    "type": "string"
+  },
+  "event_msg › task_started": {
+    "collaboration_mode_kind": "string",
+    "model_context_window": "number",
+    "root_turn_id": "string",
+    "started_at": "number",
+    "turn_attribution": "object",
+    "turn_id": "string",
+    "type": "string"
+  },
+  "event_msg › thread_settings_applied": {
+    "thread_id": "string",
+    "thread_settings": "object",
+    "type": "string"
+  },
+  "event_msg › token_count": {
+    "info": "object",
+    "rate_limits": "object",
+    "type": "string"
+  },
+  "event_msg › token_count › info": {
+    "last_token_usage": "object",
+    "last_usage_includes_reasoning": "boolean",
+    "model_context_window": "number",
+    "total_token_usage": "object"
+  },
+  "event_msg › token_count › info › last_token_usage": {
+    "cache_write_input_tokens": "number",
+    "cached_input_tokens": "number",
+    "input_tokens": "number",
+    "output_tokens": "number",
+    "reasoning_output_tokens": "number",
+    "total_tokens": "number"
+  },
+  "event_msg › token_count › rate_limits": {
+    "credits": "null",
+    "individual_limit": "null",
+    "limit_id": "string",
+    "limit_name": "null",
+    "plan_type": "null",
+    "primary": "object",
+    "rate_limit_reached_type": "null",
+    "secondary": "object",
+    "spend_control_reached": "null"
+  },
+  "event_msg › token_count › rate_limits › primary": {
+    "resets_at": "number",
+    "used_percent": "number",
+    "window_minutes": "number"
+  },
+  "event_msg › turn_aborted": {
+    "reason": "string",
+    "root_turn_id": "string",
+    "started_at": "number",
+    "turn_id": "string",
+    "type": "string"
+  },
+  "inter_agent_communication_metadata": {
+    "trigger_turn": "boolean"
+  },
+  "response_item › agent_message": {
+    "author": "string",
+    "content": "array",
+    "id": "string",
+    "internal_chat_message_metadata_passthrough": "object",
+    "recipient": "string",
+    "type": "string"
+  },
+  "response_item › custom_tool_call": {
+    "call_id": "string",
+    "id": "string",
+    "input": "string",
+    "internal_chat_message_metadata_passthrough": "object",
+    "name": "string",
+    "type": "string"
+  },
+  "response_item › custom_tool_call_output": {
+    "call_id": "string",
+    "id": "string",
+    "internal_chat_message_metadata_passthrough": "object",
+    "output": "string",
+    "type": "string"
+  },
+  "response_item › function_call": {
+    "arguments": "string",
+    "call_id": "string",
+    "id": "string",
+    "internal_chat_message_metadata_passthrough": "object",
+    "name": "string",
+    "namespace": "string",
+    "type": "string"
+  },
+  "response_item › function_call_output": {
+    "call_id": "string",
+    "id": "string",
+    "internal_chat_message_metadata_passthrough": "object",
+    "output": "array|string",
+    "type": "string"
+  },
+  "response_item › message": {
+    "content": "array",
+    "id": "string",
+    "internal_chat_message_metadata_passthrough": "object",
+    "phase": "string",
+    "role": "string",
+    "type": "string"
+  },
+  "response_item › reasoning": {
+    "content": "null",
+    "encrypted_content": "string",
+    "id": "string",
+    "internal_chat_message_metadata_passthrough": "object",
+    "summary": "array",
+    "type": "string"
+  },
+  "response_item › web_search_call": {
+    "action": "object",
+    "id": "string",
+    "internal_chat_message_metadata_passthrough": "object",
+    "status": "string",
+    "type": "string"
+  },
+  "session_meta": {
+    "account_scoped": "boolean",
+    "agent_nickname": "string",
+    "agent_path": "string",
+    "base_instructions": "object",
+    "cli_version": "string",
+    "context_window": "object",
+    "cwd": "string",
+    "forked_from_id": "string",
+    "history_mode": "string",
+    "id": "string",
+    "model_provider": "string",
+    "multi_agent_version": "string",
+    "originator": "string",
+    "parent_thread_id": "string",
+    "runtime_workspace_roots": "array",
+    "session_id": "string",
+    "source": "object|string",
+    "subagent_history_start_ordinal": "number",
+    "thread_source": "string",
+    "timestamp": "string"
+  },
+  "token_usage_record": {
+    "model": "string",
+    "response_id": "string",
+    "root_turn_id": "string",
+    "session_id": "string",
+    "thread_id": "string",
+    "thread_token_usage": "object",
+    "turn_id": "string",
+    "turn_token_usage": "object",
+    "usage": "object"
+  },
+  "turn_context": {
+    "approval_policy": "string",
+    "approvals_reviewer": "string",
+    "comp_hash": "string",
+    "cwd": "string",
+    "disabled_plugin_ids": "array",
+    "effort": "string",
+    "model": "string",
+    "multi_agent_version": "string",
+    "permission_profile": "object",
+    "realtime_active": "boolean",
+    "root_turn_id": "string",
+    "sandbox_policy": "object",
+    "summary": "string",
+    "turn_id": "string"
+  },
+  "world_state": {
+    "full": "boolean",
+    "state": "object"
+  }
+}

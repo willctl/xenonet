@@ -270,6 +270,23 @@ fn end(e: &Engine, f: &Fake, id: &str) {
     e.hook(&f.c(), "claude", Some("SessionEnd"), &json!({ "session_id": local })).unwrap();
 }
 
+#[test]
+fn a_sessions_end_lets_go_of_the_process_that_was_guessed_to_hold_it() {
+    let f = Fake::new(true);
+    let e = Engine::default();
+    let (guessed, sure) = (session(1), session(2));
+    // As the verifier pins them: by the first process to name one, and by
+    // Claude Code's own hook.
+    f.c().store.pin(&guessed, 500.0, 5.0, false, f.now()).unwrap();
+    f.c().store.pin(&sure, 600.0, 6.0, true, f.now()).unwrap();
+    touch(&e, &f, &guessed);
+    assert_eq!(f.c().store.pins(&guessed).unwrap().len(), 1, "held while it's at work");
+    end(&e, &f, &guessed);
+    end(&e, &f, &sure);
+    assert!(f.c().store.pins(&guessed).unwrap().is_empty(), "its process still runs, for other sessions");
+    assert_eq!(f.c().store.pins(&sure).unwrap().len(), 1, "what a signed hook said stays, until its process goes");
+}
+
 /// The index's candidates against the scan's, for a few windows.
 fn same(e: &Engine, f: &Fake, why: &str) {
     let c = f.c();
