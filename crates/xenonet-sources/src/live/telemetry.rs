@@ -667,6 +667,15 @@ fn lines_end_turns(apps: &[Option<Box<dyn Tailed>>], app: &str) -> bool {
     apps.iter().flatten().find(|a| a.id() == app).is_none_or(|a| a.lines_end_turns())
 }
 
+// Whether a notification of this type is one XenoNet's hook asks `app` for
+// (its Notification matcher in the registry): those that wait on you. One
+// that doesn't say its type, from a version that didn't, may be.
+fn waits_on_you(app: &str, kind: Option<&Value>) -> bool {
+    let Some(kind) = kind.and_then(Value::as_str).filter(|k| !k.is_empty()) else { return true };
+    let asked = apps::hook_events(app).iter().find(|(event, _)| event == "Notification").and_then(|(_, matcher)| matcher.as_deref());
+    asked.is_none_or(|types| types.split('|').any(|t| t == kind))
+}
+
 impl Telemetry {
     /// `roots`: [(dir, app)], the folders it reads, as real paths.
     pub fn new(home: Option<String>, roots: Vec<(String, String)>) -> Self {
@@ -950,10 +959,17 @@ impl Telemetry {
     }
 
     /// Claude Code's Notification hooks carry permission prompts the
-    /// transcript doesn't.
+    /// transcript doesn't. One that says something else (that it has been
+    /// idle, or signed in) waits on nobody and is passed over, as if it
+    /// hadn't come: hooks connected before XenoNet asked for only some of
+    /// them still send every one.
     pub fn note_hook(&mut self, id: &str, body: Option<&Value>, now: f64, out: &mut Vec<Emit>) -> Result<(), TypeError> {
-        let i = self.session(id, self.read_as(id.split(':').next().unwrap_or_default()));
+        let app = self.read_as(id.split(':').next().unwrap_or_default());
         let name = prop(body, "hook_event_name")?.cloned();
+        if is_str(name.as_ref(), "Notification") && !waits_on_you(app, opt_prop(body, "notification_type")) {
+            return Ok(());
+        }
+        let i = self.session(id, app);
         let s = &mut self.sessions[i];
         if is_str(name.as_ref(), "Notification") {
             let text = nn(opt_prop(body, "message")).cloned().unwrap_or_else(|| "Claude needs your attention".into());
@@ -1941,6 +1957,31 @@ mod tests {
         assert_eq!(t.history_since(0.0).len(), 6);
         // A line JS would throw on: its text is a number.
         assert!(read(&mut t, "claude", json!({ "type": "assistant", "message": { "content": [{ "type": "text", "text": 5 }] } })).is_err());
+    }
+
+    #[test]
+    fn only_a_notification_that_waits_on_you_needs_you() {
+        let mut t = telemetry(Vec::new());
+        let mut note = |id: &str, kind: Value| {
+            let mut body = json!({ "hook_event_name": "Notification", "message": "Claude is waiting for your input" });
+            if !kind.is_null() {
+                body["notification_type"] = kind;
+            }
+            let mut out = Vec::new();
+            t.note_hook(id, Some(&body), NOW, &mut out).unwrap();
+            (t.find(id).map(|i| t.at(i).needs_you(NOW)["kind"].clone()), kinds(&out).len())
+        };
+        // One passed over makes no session and says nothing.
+        assert_eq!(note("claude:idle", json!("idle_prompt")), (None, 0));
+        assert_eq!(note("claude:idle", json!("auth_success")), (None, 0));
+        for (n, kind) in ["permission_prompt", "elicitation_dialog", "agent_needs_input"].into_iter().enumerate() {
+            assert_eq!(note(&format!("claude:{n}"), json!(kind)), (Some(json!("permission")), 1), "{kind}");
+        }
+        // It doesn't take back a permission still waiting.
+        assert_eq!(note("claude:0", json!("idle_prompt")), (Some(json!("permission")), 0));
+        // An older version doesn't say what it's for.
+        assert_eq!(note("claude:old", Value::Null), (Some(json!("permission")), 1));
+        assert_eq!(note("grok:g", json!("permission_prompt")), (Some(json!("permission")), 1));
     }
 
     #[test]

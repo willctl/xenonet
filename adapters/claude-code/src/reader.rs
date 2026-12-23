@@ -145,24 +145,18 @@ impl Tailed for Reader {
         let o = ClaudeLine { raw };
         let events = line_events::claude(&o, &LineFile::new(Some(at.agent_id.clone())));
         refusals(t, "claude", at, &o.raw, &events, live, out);
-        copied(t, at, &o.raw, &events);
+        if o.copied() {
+            copied(t, at, &events);
+        }
         claude_line(t, at, "claude", o.ts(), &events, live, now, out)?;
-        // The API gave an error Claude Code stopped trying on: it writes a
-        // reply of its own that says so, whose stop_reason ("stop_sequence")
-        // ends no turn, runs StopFailure in place of Stop, and waits for
-        // you. A refusal written so has ended the turn already.
-        let failed = truthy(o.raw.get("isApiErrorMessage")) && !events.iter().any(|e| matches!(e.kind, Kind::TurnEnd(_)));
         // What a turn begins with says whose it is (turnOrigin). One you
         // didn't ask for, such as a background task that ended, isn't a
         // prompt of yours, and the session is at work on it all the same.
-        let begins = !truthy(Some(&at.agent_id)) && truthy(o.raw.get("turnOrigin"));
-        if failed || begins {
+        if !truthy(Some(&at.agent_id)) && truthy(o.raw.get("turnOrigin")) {
             let i = t.session(&at.session_id, "claude");
             let written = o.ts()?;
             let ts = if written != 0.0 && !written.is_nan() { written } else { now };
-            if failed {
-                ended(t, i, &at.agent_id, ts, live, now, out);
-            } else if !t.turn_active(i) {
+            if !t.turn_active(i) {
                 t.begin_turn(i, ts);
             }
         }
@@ -238,15 +232,10 @@ impl Tailed for Reader {
     }
 }
 
-/// A copy of a session (--fork-session) starts with the replies of the one
-/// it was copied from, each naming the session that asked for it
-/// (requestSessionId). Their tokens were spent there, and are counted there:
-/// here they say only how full the context is.
-fn copied(t: &mut dyn Tail, at: &Where, raw: &Value, events: &[LineEvent<'_>]) {
-    let Some(asked) = raw.get("requestSessionId").and_then(Value::as_str) else { return };
-    if raw.get("sessionId").and_then(Value::as_str).is_none_or(|own| own == asked) {
-        return;
-    }
+/// A reply copied from the session this one was forked from
+/// (ClaudeLine::copied). Its tokens are counted there: here they say only
+/// how full the context is.
+fn copied(t: &mut dyn Tail, at: &Where, events: &[LineEvent<'_>]) {
     let Some(c) = events.iter().find_map(|e| match &e.kind {
         Kind::Call(c) => Some(c),
         _ => None,
@@ -425,9 +414,10 @@ fn claude_assistant(t: &mut dyn Tail, i: usize, agent: &Value, events: &[LineEve
         }
     }
     // A refusal ends the turn too: the provider said no, and nothing more
-    // comes until you write again.
+    // comes until you write again. So does an API error Claude Code gave up
+    // on, for which it runs StopFailure in place of Stop.
     let Some(end) = events.iter().find_map(|e| match &e.kind {
-        Kind::TurnEnd(end @ (End::EndTurn | End::Refusal { .. })) => Some(end),
+        Kind::TurnEnd(end @ (End::EndTurn | End::Refusal { .. } | End::Failed)) => Some(end),
         _ => None,
     }) else {
         return Ok(());
