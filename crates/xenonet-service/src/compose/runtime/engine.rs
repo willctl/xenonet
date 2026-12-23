@@ -555,6 +555,7 @@ impl Engine for EngineDriver {
             r.runner.adopt();
         }
         crate::compose::runtime::instructions::resume_pending(&self.0);
+        crate::compose::runtime::cellruns::resume(&self.0);
     }
     async fn hook(&self, app: &str, event: Option<&str>, body: &Value) -> R<Option<Value>> {
         let (app, event, input) = (app.to_string(), event.map(str::to_string), body.clone());

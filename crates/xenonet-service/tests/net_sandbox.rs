@@ -683,7 +683,7 @@ fn cells_on(root: &std::path::Path) -> (adytum::testing::FakeDriver, std::sync::
     use adytum::{Arch, ImagePin, Kind, LimaOptions};
     use xenonet_service::cells::CellRunner;
     let driver = FakeDriver::in_folders(root.join("guests"));
-    let d = driver.clone();
+    let (d, slow) = (driver.clone(), root.join("slow"));
     driver.on_exec(move |e: &Exec| {
         let line = e.argv.join(" ");
         // What prepare asks of Codex: its version, a sandbox with a /proc of its own, and OpenAI refusing a made-up key.
@@ -721,6 +721,10 @@ fn cells_on(root: &std::path::Path) -> (adytum::testing::FakeDriver, std::sync::
         if e.argv.iter().take(2).eq(["env", "-i"]) {
             let guest = d.folder(&e.cell, "/tmp/xn-in/atlas").expect("a folder driver");
             std::fs::write(guest.join("notes.md"), "new").expect("a new file");
+            // A run that goes on until the test has seen enough of it.
+            while slow.exists() {
+                std::thread::sleep(Duration::from_millis(20));
+            }
             // A run that prints more than is kept of it, when the project asks for one.
             if guest.join("LOUD.md").exists() {
                 let event = format!("{{\"type\":\"user\",\"text\":\"{}\"}}\n", "x".repeat(1000));
@@ -977,6 +981,86 @@ async fn a_cell_start_with_no_runs_token_is_refused_naming_the_command() {
     assert_eq!(s, 409, "{v}");
     assert!(v["error"].as_str().is_some_and(|e| e.contains("xenonet runs sign-in") && e.contains("claude setup-token")), "{v}");
     assert_eq!(driver.calls().len(), before, "no cell was made for it");
+    drop(t);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// A run in a cell that XenoNet stopped under: its cell and the copy of the
+/// project go at the next start, and its record ends, so it can be
+/// discarded. One that still runs, and a cell no record names (another
+/// XenoNet's, in the same Adytum folder), are left alone.
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn a_cell_run_a_restart_cut_short_is_cleaned_up_and_ended_and_no_other_cell_is_touched() {
+    use adytum::{Arch, CellSpec, Cells, ImagePin, Kind, LimaOptions, Resources};
+    let root = root("confine-cell-cut");
+    let t = two_networks(&root).await;
+    let w = &t.desk.world;
+    let atlas = root.join("desk/home/atlas");
+    std::fs::create_dir_all(&atlas).unwrap();
+    std::fs::write(atlas.join("README.md"), "atlas").unwrap();
+    let (driver, runner) = cells_on(&root);
+    runner.prepare(&desk_wall(w)).expect("prepared");
+    w.starts.set_cells(runner);
+    w.starts.set_sign_in("sk-ant-oat01-made-up-token");
+    let runs = std::path::Path::new(&w.setup.state_dir).join("cells").join("runs");
+    let record_of = |id: &str| -> Option<Value> { serde_json::from_str(&std::fs::read_to_string(runs.join(id).join("record.json")).ok()?).ok() };
+    // A run that goes on: its record names its cell before it ends.
+    std::fs::write(root.join("slow"), "").unwrap();
+    let (s, v) = t.desk.window("POST", "/api/start", json!({ "folder": atlas.to_string_lossy(), "prompt": "tidy atlas", "confine": "cell" })).await;
+    assert_eq!(s, 200, "{v}");
+    let going = v["session"].as_str().expect("the run's id").to_string();
+    let its = record_of(&going).expect("a record")["cell"].as_str().expect("its cell's name").to_string();
+    let there = |name: &str| driver.cells().iter().any(|(n, _)| n.as_str() == name);
+    until("the run's cell is made", 20, || async { there(&its) }).await;
+    // What stopped XenoNets left: a run of today, one from before the days a run is kept, and a cell no record here names.
+    let cells = Cells::open(&root.join("adytum"), std::sync::Arc::new(driver.clone())).unwrap();
+    let image = ImagePin::new("https://example.test/a.img".into(), format!("sha256:{}", "ab".repeat(32)), Arch::Aarch64).expect("a pin");
+    let stage = root.join("adytum/xn-stage");
+    let day = 86_400e3;
+    let (cut, old) = ("cell_0190d3e0-0000-7000-8000-0000000000c1", "cell_0190d3e0-0000-7000-8000-0000000000c2");
+    for (name, record) in [("adytum-test-cut", Some((cut, now_ms() - 60e3))), ("adytum-test-old", Some((old, now_ms() - 9.0 * day))), ("adytum-test-other", None)] {
+        let spec = CellSpec {
+            name: name.parse().unwrap(),
+            kind: Kind::Lima(LimaOptions::new(image.clone())),
+            parent: None,
+            wall: desk_wall(w),
+            resources: Resources::default(),
+            ports: Vec::new(),
+            mounts: Vec::new(),
+            sealed: true,
+            network: None,
+            clone_from: None,
+        };
+        cells.create(&spec).await.unwrap();
+        cells.start(&spec.name).await.unwrap();
+        std::fs::create_dir_all(stage.join(name).join("in")).unwrap();
+        std::fs::write(stage.join(name).join("in/README.md"), "atlas").unwrap();
+        if let Some((id, at)) = record {
+            std::fs::create_dir_all(runs.join(id)).unwrap();
+            let kept =
+                json!({ "id": id, "app": "codex", "confined": "cell", "folder": atlas, "prompt": "tidy atlas", "state": "running", "at": at, "cell": name, "chatgpt": true });
+            std::fs::write(runs.join(id).join("record.json"), kept.to_string()).unwrap();
+        }
+    }
+    let (s, v) = t.desk.window("POST", &format!("/api/cells/runs/{cut}/discard"), json!({})).await;
+    assert!(s >= 400 && v["error"].as_str().is_some_and(|e| e.contains("still running")), "{s} {v}");
+    t.desk.ctx.cores.engine.resume();
+    until("the old run is removed", 20, || async { !runs.join(old).exists() }).await;
+    let ended = record_of(cut).expect("a record");
+    assert_eq!(ended["state"], "failed", "{ended}");
+    assert!(
+        ended["ended"].is_f64() && ended["reason"].as_str().is_some_and(|r| r.contains("cut short") && r.contains("xenonet runs sign-in --app codex") && !r.contains("adytum rm")),
+        "{ended}"
+    );
+    assert!(!there("adytum-test-cut") && !there("adytum-test-old") && there("adytum-test-other") && there(&its), "{:?}", driver.cells());
+    assert!(!stage.join("adytum-test-cut").exists() && !stage.join("adytum-test-old").exists() && stage.join("adytum-test-other/in/README.md").exists());
+    let (s, v) = t.desk.window("POST", &format!("/api/cells/runs/{cut}/discard"), json!({})).await;
+    assert_eq!(s, 200, "{v}");
+    assert!(!runs.join(cut).exists());
+    // The one that went on was left to its end.
+    assert_eq!(record_of(&going).expect("a record")["state"], "running");
+    std::fs::remove_file(root.join("slow")).unwrap();
+    until("the run's end", 20, || async { record_of(&going).is_some_and(|r| r["state"] == "finished") }).await;
     drop(t);
     let _ = std::fs::remove_dir_all(root);
 }
