@@ -474,7 +474,7 @@ launcher keeps its own copy of the Tools' binary at
 
 ## Toolchain
 
-`rust-toolchain.toml` pins the latest stable Rust, 1.99.1, with rustfmt and
+`rust-toolchain.toml` pins the latest stable Rust, 1.100.1, with rustfmt and
 clippy; rustup installs it for the checkout without changing anyone's
 default. It moves to each new stable release once the workspace builds,
 tests and lints clean on it. A PATH can name a toolchain's own `cargo`,
