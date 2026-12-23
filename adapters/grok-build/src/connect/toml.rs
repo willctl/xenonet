@@ -128,8 +128,7 @@ pub fn toml_lines(text: &str) -> Vec<Line> {
         let m = pair.captures(bare);
         let key = m.as_ref().and_then(|m| key_parts(&m[1]));
         let value = key.as_ref().and_then(|_| m.as_ref().map(|m| m[2].to_string()));
-        if let Some(v) = value.as_ref().filter(|v| list_open(v)) {
-            debug_assert!(v.starts_with('['));
+        if value.as_deref().is_some_and(list_open) {
             list = Some(out.len());
         } else if let Some(v) = &value {
             for q in ["\"\"\"", "'''"] {
@@ -143,31 +142,46 @@ pub fn toml_lines(text: &str) -> Vec<Line> {
     out
 }
 
+// The quotes a string that text begins with is in: one, or three.
+fn quotes(text: &str) -> Option<&'static str> {
+    ["\"\"\"", "'''", "\"", "'"].into_iter().find(|q| text.starts_with(q))
+}
+
+// The string text begins with, its quotes included, and what comes after
+// it, whether or not XenoNet reads that kind. None when it has no end.
+fn quoted(text: &str) -> Option<(&str, &str)> {
+    let q = quotes(text)?;
+    let mut at = q.len();
+    loop {
+        let rest = text.get(at..)?;
+        if rest.starts_with(q) {
+            break;
+        }
+        let c = rest.chars().next()?;
+        at += c.len_utf8();
+        if c == '\\' && q.starts_with('"') {
+            at += text[at..].chars().next()?.len_utf8();
+        }
+    }
+    at += q.len();
+    if q.len() == 3 {
+        // Up to two quotes of the string's own can touch the closing three.
+        at += text[at..].bytes().take(2).take_while(|b| *b == q.as_bytes()[0]).count();
+    }
+    Some(text.split_at(at))
+}
+
 // The string text begins with, and what comes after it: in double quotes, as
 // JSON reads it, or in single quotes (one or three), as it is. None for
 // anything else, a """ string among them, which nothing here writes.
 fn string(text: &str) -> Option<(String, &str)> {
-    for q in ["'''", "'"] {
-        if let Some(rest) = text.strip_prefix(q) {
-            let end = rest.find(q)?;
-            // Up to two quotes of the string's own can touch the closing three.
-            let own = if q.len() == 3 { rest[end + 3..].bytes().take(2).take_while(|b| *b == b'\'').count() } else { 0 };
-            return Some((rest[..end + own].to_string(), &rest[end + own + q.len()..]));
-        }
+    let q = quotes(text).filter(|q| *q != "\"\"\"")?;
+    let (whole, rest) = quoted(text)?;
+    if q == "\"" {
+        let Value::String(s) = xenonet_text::json::parse(whole).ok()? else { return None };
+        return Some((s, rest));
     }
-    if text.starts_with("\"\"\"") {
-        return None;
-    }
-    let mut escaped = false;
-    let end = text.strip_prefix('"')?.bytes().position(|b| {
-        let ends = b == b'"' && !escaped;
-        escaped = b == b'\\' && !escaped;
-        ends
-    })? + 2;
-    match xenonet_text::json::parse(&text[..end]).ok()? {
-        Value::String(s) => Some((s, &text[end..])),
-        _ => None,
-    }
+    Some((whole[q.len()..whole.len() - q.len()].to_string(), rest))
 }
 
 // Text without the white space, line ends and comments it begins with.
@@ -189,7 +203,9 @@ fn list_open(value: &str) -> bool {
     let mut depth = 0;
     while let Some(c) = past(t).chars().next() {
         t = past(t);
-        if let Some((_, rest)) = string(t) {
+        if let Some(q) = quotes(t) {
+            // Only a string in three quotes can go on to the next line.
+            let Some((_, rest)) = quoted(t) else { return q.len() == 3 };
             t = rest;
             continue;
         }
@@ -485,6 +501,14 @@ mod tests {
         assert_eq!(value("[ # none\n\"a\", # one ]\n 'b' ]  # done"), Some(serde_json::json!(["a", "b"])));
         assert!(list_open("[") && list_open("[\"]\",") && list_open("[ # ]") && list_open("[[1, 2],"));
         assert!(!list_open("[]") && !list_open("[[1], [2]]") && !list_open("\"[\"") && !list_open("'['"));
+        // A bracket in a string of a kind XenoNet doesn't read is still no
+        // bracket: the list ends, and the tables after it are seen.
+        for own in ["\"\"\"a [ b\"\"\"", "\"\"\"a \"[\"\"\"\"", "\"\\U0001F600 [\"", "'''['''", "'\\['"] {
+            assert!(!list_open(&format!("[{own}]")) && list_open(&format!("[{own},")), "{own}");
+            let text = format!("[mcp_servers.one]\nargs = [{own}]\n\n{MINE}");
+            assert_eq!(read_server(&text, "xenonet"), read_server(MINE, "xenonet"), "{own}");
+        }
+        assert!(list_open("[\"\"\"a ]") && !list_open("[\"a") && !list_open("['a"));
         for bad in ["[\"a\" \"b\"]", "[1]", "\"a\" b", "\"\"\"a\"\"\"", "'a", "{ a = 1 }", ""] {
             assert_eq!(value(bad), None, "{bad}");
         }
