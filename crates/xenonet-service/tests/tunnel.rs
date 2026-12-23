@@ -154,8 +154,11 @@ impl TunnelHost for Fake {
 
 /// What a line a kind's tool wrote says.
 fn read(kind_id: &str, line: &str) -> Option<Line> {
-    let Run::Child(child) = &kind(kind_id).unwrap().run else { panic!("{kind_id} isn't XenoNet's child") };
-    read_line(child, line)
+    let child = match &kind(kind_id).unwrap().run {
+        Run::Child(child) => Some(child),
+        _ => None,
+    };
+    read_line(child.expect("one XenoNet runs as its child"), line)
 }
 
 /// The command line XenoNet runs for a kind.
@@ -244,7 +247,8 @@ fn the_commands_and_words_xenonet_relies_on_are_the_vendors() {
     for f in flags(&funnel_args(PORT)).iter().map(String::as_str).chain(["https"]) {
         assert_eq!(ts["funnelFlags"][f], json!(true), "tailscale funnel --{f}");
     }
-    for state in ts["states"].as_array().unwrap().iter().filter_map(Value::as_str).filter(|s| *s != "Running") {
+    // "starting" is what a state XenoNet doesn't know would be called too.
+    for state in ts["states"].as_array().unwrap().iter().filter_map(Value::as_str).filter(|s| !["Running", "Starting"].contains(s)) {
         let why = tailscale_self(&status(state, "1.106.8", true))["why"].as_str().unwrap().to_string();
         assert_ne!(why, format!("Tailscale is {}", state.to_lowercase()), "{state} has words of its own");
     }
@@ -331,7 +335,7 @@ async fn what_a_tool_wrote_before_it_took_too_long_is_kept() {
     let quick = SystemHost.run("/bin/sh", &ask("echo out; exit 3"), Duration::from_secs(10)).await;
     assert_eq!((quick.ok, quick.timed_out, quick.stdout.as_str()), (false, false, "out\n"));
     assert!(SystemHost.run("/bin/true", &[], Duration::from_secs(10)).await.ok || !std::path::Path::new("/bin/true").exists());
-    assert!(!SystemHost.run("/nowhere/tool", &[], Duration::from_secs(10)).await.stderr.is_empty());
+    assert_ne!(SystemHost.run("/nowhere/tool", &[], Duration::from_secs(10)).await.stderr, "");
 }
 
 #[tokio::test]
