@@ -181,7 +181,7 @@ one needs a reason too.
 | `regex`, `url`, `unicode-normalization`, `icu_normalizer` | Patterns without lookaround, URLs as the WHATWG standard reads them, names compared after NFKC and NFD, labels in NFC |
 | `portable-pty` | The terminal drawer's shells, in the service (a pty, ConPTY on Windows) |
 | `libc`, `windows-sys` | The few system calls std doesn't wrap, and Windows's job objects |
-| `adytum` (path, beside this checkout until its rewrite is pushed) | Cells, walls and the process runner: see [confinement](confinement.md) |
+| `adytum` (git, at the commit `Cargo.toml` pins) | Cells, walls and the process runner: see [confinement](confinement.md) |
 
 ## The layering
 
@@ -244,10 +244,9 @@ Some words are an app's id and something else too. `NOT_AN_APP`, at the
 top of the script, lists each such literal the check lets through: the
 file, the exact text on the line and why. They are `"cursor"` as a
 page cursor (the MCP catalog, the assistant's reads, the network's window
-reads),
-`"pi"` as the Integrations core's method name, and `"codex"` as a field
-name in the project detection answer the HTTP golden files pin. An entry goes there only where the word means something other
-than the app, never for a branch on it.
+reads) and `"codex"` as a field name in the project detection answer the
+HTTP golden files pin. An entry goes there only where the word means
+something other than the app, never for a branch on it.
 
 Adytum follows its own rule in the script: `adytum` with no features (types, wall rules, the process runner) is a library any crate may use, and its features (the Lima and OpenShell drivers, the doctor, the fakes) are for the root and `xenonet-doctor` alone ([confinement](confinement.md)).
 

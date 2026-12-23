@@ -172,7 +172,7 @@ connected.
 - **Its API.** `GET /api/tray/v1/status`, the `GET /api/tray/v1/events`
   stream and `POST /api/tray/v1/open-console` ([contracts.md](contracts.md),
   "The tray app"). The status is built from what `/api/summary` and the
-  Needs you queue (`crates/xenonet-state/src/needs_you.rs`) compute. The
+  Needs you queue (`crates/xenonet-api/src/needs_you.rs`) compute. The
   stream sends the status when it changes and an alert when an item
   starts or stops waiting.
 - **Its credential.** There's no token file, since anything running as
