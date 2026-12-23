@@ -876,7 +876,10 @@ pub fn summarize(events: &[Event], app: Js<'_>) -> Result<Out, TypeError> {
                     let used = input.add(&cache_read).add(&write5m).add(&write1h).add(if claude { &output } else { &Prim::Num(0.0) });
                     let window = match nn(e.window.as_ref()) {
                         Some(w) => Out::Json(w.clone()),
-                        None => Out::Num(if greater(&used, &Prim::Num(200_000.0)) || model.to_ascii_lowercase().contains("[1m]") { 1_000_000.0 } else { 200_000.0 }),
+                        // As the live reader has it: more than the model's
+                        // own window was asked for, or it's the model's own.
+                        None if greater(&used, &Prim::Num(200_000.0)) || model.to_ascii_lowercase().contains("[1m]") => Out::Num(1_000_000.0),
+                        None => Out::Num(pricing::default_window(&model).unwrap_or(200_000.0)),
                     };
                     context.push(Point { t: e.t, used, window });
                 }
