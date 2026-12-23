@@ -17,6 +17,7 @@ pub mod demo;
 pub mod gatherer;
 pub mod git;
 pub mod identities;
+pub mod listing;
 pub mod live;
 pub mod narrate;
 pub mod observed;

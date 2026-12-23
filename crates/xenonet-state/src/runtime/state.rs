@@ -17,6 +17,7 @@ use crate::runtime::demo::DemoWorld;
 use crate::runtime::gatherer::{Gather, Options};
 use crate::runtime::git::{same_status, RepoWatch};
 use crate::runtime::identities::IdentityWatch;
+use crate::runtime::listing::Listing;
 use crate::runtime::live::{Event, Live};
 use crate::runtime::projects::{Projects, Scanned};
 use crate::runtime::refreshes::{Phases, Refreshes};
@@ -186,6 +187,7 @@ impl Unread {
 struct Gathers {
     app: &'static App,
     sessions: Arc<Gather>,
+    listing: Listing,
     projects: Option<Arc<Gather>>,
 }
 
@@ -391,7 +393,12 @@ impl MapState {
             .iter()
             .filter_map(|(app, _)| {
                 let p = xenonet_adapter::platforms().get(&app.id)?;
-                Some(Gathers { app, sessions: gatherer(&p.sessions_gatherer()), projects: p.keeps_projects().then(|| gatherer(&format!("{}-projects", app.id))) })
+                Some(Gathers {
+                    app,
+                    sessions: gatherer(&p.sessions_gatherer()),
+                    listing: Listing::default(),
+                    projects: p.keeps_projects().then(|| gatherer(&format!("{}-projects", app.id))),
+                })
             })
             .collect();
         let state = Arc::new_cyclic(|me| MapState {
@@ -624,13 +631,19 @@ impl MapState {
         self.refresh_map().await
     }
 
-    async fn gather_sessions(&self, app: &str) -> Result<Value, String> {
+    async fn gather_sessions(&self, g: &Gathers) -> Result<Value, String> {
+        let app = g.app.id.as_str();
         match &self.readers {
             Readers::Demo(d) => d.sessions(app).map(Value::Array),
             Readers::Real => {
                 let Some(l) = self.lister(app) else { return Err(format!("XenoNet doesn't list {app}'s sessions")) };
-                let vendor = self.vendor.clone();
-                crate::runtime::util::blocking(move || l.sessions(&*vendor)).await.map(Value::Array)
+                let (vendor, me) = (self.vendor.clone(), self.me.clone());
+                let again = move || {
+                    if let Some(m) = me.upgrade() {
+                        m.refresh_in(Duration::ZERO);
+                    }
+                };
+                g.listing.ask(self.cfg.list_within, move || l.sessions(&*vendor), again).await.map(Value::Array)
             }
         }
     }
@@ -677,7 +690,7 @@ impl MapState {
         let mut runs: Vec<std::pin::Pin<Box<dyn std::future::Future<Output = Value> + Send + '_>>> = Vec::new();
         for g in &order {
             let id = g.app.id.as_str();
-            runs.push(Box::pin(g.sessions.run(false, None, move || self.gather_sessions(id))));
+            runs.push(Box::pin(g.sessions.run(false, None, move || self.gather_sessions(g))));
             if let Some(p) = &g.projects {
                 runs.push(Box::pin(p.run(false, None, move || self.gather_native(id))));
             }
@@ -1540,7 +1553,7 @@ impl MapState {
 
 // Makes the map again when asked (`MapState::refresh_in`): the first ask
 // sets when, a later one may make it sooner, and asks made while the map
-// is being made wait for the next.
+// is being made, by it or by anyone else, wait for the next.
 async fn refresher(me: Weak<MapState>, mut asks: tokio::sync::mpsc::UnboundedReceiver<Duration>) {
     while let Some(first) = asks.recv().await {
         let mut due = tokio::time::Instant::now() + first;
@@ -1554,7 +1567,7 @@ async fn refresher(me: Weak<MapState>, mut asks: tokio::sync::mpsc::UnboundedRec
             }
         }
         let Some(m) = me.upgrade() else { return };
-        let _ = m.refresh_map().await;
+        let _ = m.refresh_after().await;
     }
 }
 
