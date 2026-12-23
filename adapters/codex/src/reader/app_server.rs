@@ -197,7 +197,7 @@ pub fn binary(env: &ListerEnv<'_>) -> String {
         xdg_config_home: env.env.get("XDG_CONFIG_HOME").and_then(Value::as_str).map(str::to_string),
     };
     let home = std::env::var("HOME").unwrap_or_default();
-    dirs::bundled_codex_binaries(&desktop, platform, &home, &mut Disk).into_iter().next().unwrap_or_else(|| "codex".into())
+    crate::bundled::binaries(&desktop, platform, &home, &mut Disk).into_iter().next().unwrap_or_else(|| "codex".into())
 }
 
 // ---------- the client ----------

@@ -115,7 +115,7 @@ pub fn signin() -> Signin {
 /// The codex XenoNet runs its own turns with: the one the ChatGPT app
 /// bundles, else codex on the PATH.
 pub fn program(env: &dirs::Env, platform: &str, home: &str, look: &mut dyn dirs::Look) -> String {
-    dirs::bundled_codex_binaries(env, platform, home, look).into_iter().next().unwrap_or_else(|| "codex".into())
+    crate::bundled::binaries(env, platform, home, look).into_iter().next().unwrap_or_else(|| "codex".into())
 }
 
 // The first UUID in a text, either case, in lowercase.
