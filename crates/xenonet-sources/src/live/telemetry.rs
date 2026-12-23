@@ -680,6 +680,18 @@ impl Telemetry {
         Telemetry { home, context_server: None, roots, sessions: Vec::new(), index: HashMap::new(), history: Vec::new(), server_names: ServerNames::new(), apps, untailed }
     }
 
+    /// Reads these folders from now on, in place of those before, and
+    /// forgets the sessions `gone`, which only the others held.
+    pub fn read_from(&mut self, roots: Vec<(String, String)>, gone: &[String]) {
+        self.roots = roots;
+        if gone.is_empty() {
+            return;
+        }
+        self.sessions.retain(|s| !gone.contains(&s.id));
+        self.index = self.sessions.iter().enumerate().map(|(i, s)| (s.id.clone(), i)).collect();
+        self.history.retain(|e| !field(&e.fields, "sessionId").and_then(Value::as_str).is_some_and(|id| gone.iter().any(|g| g == id)));
+    }
+
     // ----- the apps -----
 
     // The tailed app `app` is read as: itself when it's tailed, else the

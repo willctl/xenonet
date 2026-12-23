@@ -178,16 +178,15 @@ pub trait State: Send + Sync {
         Vec::new()
     }
     /// The folders each app is read from: its default one, those you named
-    /// (`named`, as they are saved now), and the ones its adapter proposes,
-    /// which nothing reads until you name them. A folder this service
-    /// started with has `read`: one named since hasn't, and one taken away
-    /// since has it without `named`. `restart` says there is either.
+    /// (`named`), and the ones its adapter proposes, which nothing reads
+    /// until you name them.
     fn app_roots(&self) -> R<Value> {
         pending(M)
     }
     /// The folders you name for one app, in place of those before; each a
-    /// folder that can be read, laid out as that app lays one out. The
-    /// service reads them when it starts.
+    /// folder that can be read, laid out as that app lays one out, or one
+    /// named already. They are read, and one taken away is read no more, by
+    /// the time this answers as `app_roots` does.
     async fn set_app_roots(&self, _app: Value, _roots: Value) -> R<Value> {
         pending(M)
     }
