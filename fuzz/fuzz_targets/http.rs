@@ -14,7 +14,8 @@ use libfuzzer_sys::fuzz_target;
 use serde_json::{json, Value};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
-use xenonet_engine::delivery::{opencode, selector::Selector};
+use xenonet_adapter::formats::opencode;
+use xenonet_engine::delivery::selector::Selector;
 use xenonet_service::cores::{self, Cores, R};
 use xenonet_service::ctx::Ctx;
 use xenonet_service::gateway::actor_gateway::{self, ActorGateway, GatewayCores, GatewayHooks, GatewayRequest};
@@ -170,7 +171,13 @@ fuzz_target!(|data: &[u8]| {
     }
     let text = String::from_utf8_lossy(&body);
     let _ = (opencode::xenonet_id(&text), opencode::open_code_id(&text));
-    let _ = (tunnel::version_in(&text), tunnel::tailscale_self(&text), tunnel::read_line("tailscale", &text), tunnel::read_line("cloudflared", &text));
+    let _ = (tunnel::version_in(&text), tunnel::tailscale_self(&text));
+    // A line as each tunnel XenoNet runs as its child would write it.
+    for kind in &tunnel::KINDS {
+        if let tunnel::Run::Child(child) = &kind.run {
+            let _ = tunnel::read_line(child, &text);
+        }
+    }
     if let Some(v) = xenonet_fuzz::json(&body) {
         let _ = tunnel::funnel_of(&v, "mac.example.ts.net", 47999);
         if let (Some(schema), Some(args)) = (v.get("schema"), v.get("args")) {

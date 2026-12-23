@@ -101,17 +101,8 @@ pub fn entry_after(i: usize, kind: FeedKind, seq: u64, prev: Option<Link>, body:
     let kept = kind.class() == Class::Kept;
     let seq = seq.max(1);
     let before = if seq == 1 { Link::ORIGIN } else { Link::to(Pos::new(T0 as u64, seq - 1), [0; 32]) };
-    let mut e = FeedEntry {
-        author: machine(i).id(),
-        group: NET.into(),
-        inc: T0 as u64,
-        seq,
-        prev: kept.then(|| prev.unwrap_or(before)),
-        kind,
-        at: now() as u64,
-        body,
-        sig: Vec::new(),
-    };
+    let mut e =
+        FeedEntry { author: machine(i).id(), group: NET.into(), inc: T0 as u64, seq, prev: kept.then(|| prev.unwrap_or(before)), kind, at: now() as u64, body, sig: Vec::new() };
     e.sign(&machine_key(i)).expect("a signature");
     e
 }
