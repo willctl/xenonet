@@ -102,6 +102,8 @@ pub struct NetState {
     /// Held while a body from another host is taken, one at a time, so a
     /// repeat that arrives beside its first copy is still seen as one.
     taking: Mutex<()>,
+    /// The network as the pages last heard of it (`tell`).
+    told: Mutex<String>,
     /// The network's governance: its chains and the person here, which
     /// every act from another machine is decided on.
     pub(crate) governance: std::sync::RwLock<Option<Arc<dyn xenonet_net::ground::Governance>>>,
@@ -371,6 +373,39 @@ pub fn linked(w: &Runtime, up: bool) {
         presence(w, true);
         resend(w);
     }
+    tell(w);
+}
+
+/// Tells the pages to read the network again, when something they show of
+/// it changed: the networks this machine is in, a machine's coming, going
+/// or settings, or another machine's agents. The event carries only when:
+/// a page reads what changed with its key. How long ago a session worked and
+/// its last words change all the time while it works, and wait for the page's
+/// own next read.
+fn tell(w: &Runtime) {
+    let net = net(w);
+    let networks = net.networks();
+    let now = if networks.is_empty() {
+        String::new()
+    } else {
+        let hosts: Vec<_> = net.hosts().into_iter().map(|h| (h.id, h.window, h.online)).collect();
+        let said: Vec<_> = store(w, EngineStore::net_presences)
+            .unwrap_or_default()
+            .iter()
+            .map(|r| {
+                let mut agents: Vec<Value> = r.text("agents").and_then(|t| serde_json::from_str(t).ok()).unwrap_or_default();
+                for a in agents.iter_mut().filter_map(Value::as_object_mut) {
+                    a.remove("lastActive");
+                    a.remove("lastMessage");
+                }
+                (r.text("host").map(str::to_string), r.num("you"), r.text("roster").map(str::to_string), Value::Array(agents).to_string())
+            })
+            .collect();
+        format!("{networks:?} {hosts:?} {said:?} {:?} {:?} {} {}", net.roster_head(), net.reach(), net.titles_only(), net.share_load())
+    };
+    if std::mem::replace(&mut *w.net.told.locked(), now.clone()) != now {
+        w.emit(From::Engine, "net", json!({ "at": ms(now_ms()) }));
+    }
 }
 
 /// Entries were lost on the way: a full presence, and again what has no stored
@@ -384,12 +419,15 @@ pub fn removed(w: &Runtime, host: &str) {
     if let Err(e) = store(w, |s| s.drop_net_host(host)) {
         w.log("warn", "net.removed", &why(&e));
     }
+    tell(w);
 }
 
 /// What this host tells the others now, if it changed: presence; and
 /// handoffs made here that lapsed, and messages no one read; and the
-/// intents that expired or wait to be started here.
+/// intents that expired or wait to be started here. And this machine's own
+/// pages, of what changed in the network.
 pub fn tick(w: &Runtime) {
+    tell(w);
     if net(w).me().is_none() {
         return;
     }
@@ -407,7 +445,7 @@ pub fn receive(w: &Runtime, incoming: Incoming) {
     let Incoming { from, kind, body, .. } = incoming;
     let _one = w.net.taking.locked();
     let done = match kind {
-        Kind::Presence => presence_in(w, &from, &body),
+        Kind::Presence => presence_in(w, &from, &body).map(|()| tell(w)),
         // Messages, receipts, claims and handoffs come as entries of their
         // author's feed (`entry_in`), never as bare bodies.
         Kind::Message | Kind::Receipt | Kind::Claims | Kind::Handoff | Kind::Intent | Kind::Assign | Kind::Report => Err(fail("it comes only as an entry of its machine's feed")),

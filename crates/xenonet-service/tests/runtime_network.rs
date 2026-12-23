@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use xenonet_api::cores::{Cores, Engine, State, R};
-use xenonet_api::wire::WireEnv;
+use xenonet_api::wire::{EventSink, From as Source, WireEnv};
 use xenonet_id::sign::Signer;
 use xenonet_log::network::{Member, View};
 use xenonet_model::ops::{Host, Incoming, Kind, Me, Net, Outgoing, To};
@@ -984,6 +984,61 @@ async fn detail_crosses_for_the_console_never_for_agents_and_titles_only_keeps_i
     assert_eq!((far["question"].as_str().unwrap().len(), far["lastMessage"].as_str().unwrap().len(), stuck.len(), stuck[0].as_str().unwrap().len()), (320, 280, 8, 280));
     let kept = n.w("studio").store.with(|s| s.net_presence("vm1").unwrap().unwrap());
     assert!(!kept.text("agents").unwrap().contains("markup"), "only declared fields are kept");
+}
+
+/// The names of the events a machine's engine sends its pages, with what
+/// they carry.
+#[derive(Default)]
+struct Pages(Mutex<Vec<(String, Value)>>);
+
+impl EventSink for Pages {
+    fn event(&self, _from: Source, name: &str, data: Value) {
+        self.0.lock().unwrap().push((name.into(), data));
+    }
+    fn log(&self, _level: &str, _code: &str, _message: &str) {}
+    fn broadcast(&self, _event: &str, _data: &Value) {}
+}
+
+impl Pages {
+    /// The net events since the last look.
+    fn net(&self) -> Vec<Value> {
+        std::mem::take(&mut *self.0.lock().unwrap()).into_iter().filter(|(n, _)| n == "net").map(|(_, d)| d).collect()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_console_hears_when_the_network_changes_and_only_then() {
+    let n = net3("told");
+    let pages = Arc::new(Pages::default());
+    n.w("studio").env.emitter.bind(&pages);
+    n.link_up().await;
+    n.on("studio", network::tick).await;
+    assert!(!pages.net().is_empty(), "the network came up");
+    n.on("studio", network::tick).await;
+    assert_eq!(pages.net().len(), 0, "nothing changed");
+
+    // laptop's session comes to wait on you: studio's pages hear as its
+    // presence lands, of no more than that something changed.
+    n.detail.lock().unwrap().insert(B.into(), json!({ "needsYou": "question", "question": "Keep the old redirect?" }));
+    n.on("laptop", network::tick).await;
+    n.pump().await;
+    let heard = pages.net();
+    assert_eq!(heard.len(), 1, "{heard:?}");
+    assert_eq!(heard[0].as_object().unwrap().keys().collect::<Vec<_>>(), ["at"]);
+
+    // Its last words change as it works: the page's own next read has them.
+    n.detail.lock().unwrap().insert(B.into(), json!({ "needsYou": "question", "question": "Keep the old redirect?", "lastMessage": "Looking." }));
+    n.on("laptop", network::tick).await;
+    n.pump().await;
+    assert_eq!(pages.net().len(), 0);
+
+    // vm1 goes offline, and then leaves.
+    n.hub.hosts.lock().unwrap().iter_mut().for_each(|(h, on)| *on = h != "vm1");
+    n.on("studio", network::tick).await;
+    assert_eq!(pages.net().len(), 1);
+    n.hub.hosts.lock().unwrap().retain(|(h, _)| h != "vm1");
+    n.on("studio", |w| network::removed(w, "vm1")).await;
+    assert_eq!(pages.net().len(), 1);
 }
 
 #[tokio::test(flavor = "multi_thread")]
