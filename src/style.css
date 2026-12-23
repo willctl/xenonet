@@ -2673,6 +2673,7 @@ body.wallpaper .gather { display: none; }
   margin-top: 12px;
 }
 .m-foot .grow, .grow { flex: 1; }
+.m-foot .act:disabled { opacity: 0.4; cursor: default; box-shadow: none; }
 .m-empty {
   color: var(--dim);
   font-size: 11px;
@@ -3512,6 +3513,7 @@ body.undrawn *::after {
   line-height: 1.5;
   color: var(--muted);
 }
+.pj-note.bad { color: var(--danger); }
 .pj-note code, .pj-rules code { color: var(--text); }
 ol.d-list.pj-rules li {
   grid-template-columns: minmax(0, 1.4fr) auto minmax(0, 1fr) auto;
