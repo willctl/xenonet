@@ -166,14 +166,14 @@ impl Connect for ConnectDriver {
             .run(move |c, k| {
                 let apps = match apps {
                     Some(a) => a,
-                    None => c.installed_ids(k)?,
+                    None => c.installed_ids(k),
                 };
                 c.apply(k, &apps)
             })
             .await?;
         // Each folder she named for an app gets the app's hooks too, when
         // the app is one connect goes through.
-        let here = self.run(|c, k| c.installed_ids(k).map(|ids| serde_json::json!(ids))).await?;
+        let here = self.run(|c, k| Ok(serde_json::json!(c.installed_ids(k)))).await?;
         let here: Vec<String> = here.as_array().into_iter().flatten().filter_map(|v| v.as_str().map(str::to_string)).collect();
         for (app, _, core) in &self.roots {
             if wanted.as_ref().map_or(here.contains(app), |w| w.contains(app)) {

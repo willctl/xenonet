@@ -736,10 +736,14 @@ pub trait Format: Send + Sync {
     fn hook_connected(&self, _k: &Shared, _c: &mut dyn Machine, _event: &str) -> Option<Result<bool>> {
         None
     }
-    /// For an app that may not be here (Grok Build): whether it is, so
-    /// connecting every app leaves it out until it is.
-    fn installed(&self, _k: &Shared, _c: &mut dyn Machine) -> Result<bool> {
-        Ok(true)
+    /// Whether the app has kept something of its own here, so it's here even
+    /// when its command isn't on PATH (an editor's Codex, say). A folder that
+    /// holds only what XenoNet put there doesn't count.
+    fn used(&self, c: &mut dyn Machine) -> bool;
+    /// Whether its MCP server goes in and out through its command, so that
+    /// without the command only the hooks can.
+    fn through_cli(&self) -> bool {
+        true
     }
 }
 
@@ -788,14 +792,8 @@ impl Connect {
     }
 
     /// The apps apply connects when it's given none: those that are here.
-    pub fn installed_ids(&self, c: &mut dyn Machine) -> Result<Vec<String>> {
-        let mut out = Vec::new();
-        for (app, f) in &self.apps {
-            if f.installed(&self.k, c)? {
-                out.push(app.id.clone());
-            }
-        }
-        Ok(out)
+    pub fn installed_ids(&self, c: &mut dyn Machine) -> Vec<String> {
+        self.apps.iter().filter(|(_, f)| c.cli(f.cli()).is_some() || f.used(c)).map(|(app, _)| app.id.clone()).collect()
     }
 
     /// Each app's part, in the registry's order. An app whose settings
@@ -807,7 +805,9 @@ impl Connect {
     }
 
     /// An app's part of the preview: its command first, then its xenonet
-    /// server, then its console's, then what its format says.
+    /// server, then its console's, then what its format says. `installed`
+    /// is whether the app is here, and a change that can't be made without
+    /// the app's command, which isn't there, says so in `needs`.
     fn entry(&self, c: &mut dyn Machine, app: &App, f: &dyn Format) -> Value {
         let cli = c.cli(f.cli());
         let (xenonet, console) = self.k.names();
@@ -816,7 +816,17 @@ impl Connect {
             let console = if self.k.o.console_mcp { f.server(&self.k, c, cli.as_deref(), console)? } else { None };
             f.entry(&self.k, c, Found { cli: cli.as_deref(), server: server.as_ref(), console: console.as_ref() })
         })();
-        found.unwrap_or_else(|e: Problem| json!({ "app": app.id, "name": app.name, "cli": cli_json(cli.as_deref()), "changes": [], "notes": [], "broken": [e.message] }))
+        let mut entry =
+            found.unwrap_or_else(|e: Problem| json!({ "app": app.id, "name": app.name, "cli": cli_json(cli.as_deref()), "changes": [], "notes": [], "broken": [e.message] }));
+        entry["installed"] = json!(cli.is_some() || f.used(c));
+        if cli.is_none() && f.through_cli() {
+            for change in entry["changes"].as_array_mut().into_iter().flatten() {
+                if change["id"] != "hooks" && change["state"] != "present" {
+                    change["needs"] = json!(f.cli());
+                }
+            }
+        }
+        entry
     }
 
     /// Takes a step for each app named and goes on when one fails, so one
@@ -1174,6 +1184,9 @@ mod tests {
                 let _ = c.run(cli, &["mcp".into(), "remove".into(), name.into()]);
             }
         }
+        fn used(&self, _: &mut dyn Machine) -> bool {
+            true
+        }
     }
 
     #[test]
@@ -1202,7 +1215,10 @@ mod tests {
         let before = c.preview(&mut m);
         assert_eq!(before["port"], json!(47840));
         assert_eq!(before["demo"], json!(false));
-        assert_eq!(before["apps"], json!([{ "app": "wren", "name": "Wren", "cli": "/bin/wren", "changes": [{ "id": "hooks", "state": "missing" }], "notes": [], "broken": [] }]));
+        assert_eq!(
+            before["apps"],
+            json!([{ "app": "wren", "name": "Wren", "cli": "/bin/wren", "changes": [{ "id": "hooks", "state": "missing" }], "notes": [], "broken": [], "installed": true }])
+        );
         assert_eq!(m.asked, ["cli wren", "/bin/wren mcp get xenonet"], "its command, then its server");
 
         let after = c.apply(&mut m, &["wren".to_string()]).unwrap();

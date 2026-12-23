@@ -220,14 +220,16 @@ pub fn connected(c: &dyn CheckCtx, app: &str, name: &str) -> Verdict {
     let Some(a) = a else { return Verdict::skip("needs XenoNet running") };
     let changes = list(a.get("changes"));
     let broken = list(a.get("broken"));
+    // An app that isn't here may still have the hooks an earlier XenoNet
+    // left it; nothing runs them.
+    if a.get("installed") == Some(&json!(false)) {
+        return Verdict::skip(format!("{name} isn't installed"));
+    }
     // Settings XenoNet can't read, so it can't say what's in them.
     if changes.is_empty() && !broken.is_empty() {
         return Verdict::fail(broken.iter().map(display).collect::<Vec<_>>().join("; "), Some("Fix that file, then run xenonet connect."));
     }
     let unconnected = changes.iter().all(|x| x.get("state").and_then(Value::as_str) == Some("missing"));
-    if unconnected && a.get("installed") == Some(&json!(false)) {
-        return Verdict::skip(format!("{name} isn't installed"));
-    }
     if unconnected {
         return Verdict::info(
             "not connected, so these sessions can't see or message each other through XenoNet",
@@ -246,14 +248,24 @@ pub fn connected(c: &dyn CheckCtx, app: &str, name: &str) -> Verdict {
         );
     }
     let plugin = changes.iter().any(|x| x.get("via").and_then(Value::as_str) == Some("plugin"));
-    let stale: Vec<String> =
-        changes.iter().filter(|x| x.get("state").and_then(Value::as_str) != Some("present")).map(|x| format!("{} {}", s(x.get("id")), s(x.get("state")))).collect();
+    let needs = |x: &&Value| x.get("needs").and_then(Value::as_str).map(str::to_string);
+    let stale: Vec<String> = changes
+        .iter()
+        .filter(|x| x.get("state").and_then(Value::as_str) != Some("present") && needs(x).is_none())
+        .map(|x| format!("{} {}", s(x.get("id")), s(x.get("state"))))
+        .collect();
     if !stale.is_empty() {
         return Verdict::warn(format!("partly connected ({})", stale.join(", ")), Some("Run xenonet connect again."));
     }
     if !broken.is_empty() {
         let fix = if plugin { "Install XenoNet, or put its xenonet command on your PATH." } else { "Run xenonet connect again." };
         return Verdict::fail(format!("connected, but {}", broken.iter().map(display).collect::<Vec<_>>().join("; ")), Some(fix));
+    }
+    if let Some(command) = changes.iter().find_map(|x| needs(&x)) {
+        return Verdict::warn(
+            format!("its hooks are connected, but not XenoNet's MCP server, so its sessions don't have XenoNet's tools: the server goes in through the {command} command, which isn't on your PATH"),
+            Some(&format!("Install {name}'s command, then run xenonet connect.")),
+        );
     }
     let through = if plugin { ", through its plugin for Claude Code" } else { "" };
     Verdict::ok(format!("connected to XenoNet on port {}{through}", s(connect.and_then(|cn| cn.get("port")))))
@@ -406,6 +418,13 @@ mod tests {
         let missing = json!({ "installed": false, "changes": [{ "id": "hooks", "state": "missing" }] });
         let v = on(connect("codex", missing), "codex", "Codex");
         assert_eq!((v.status, v.detail.as_str()), (Status::Skip, "Codex isn't installed"));
+        let leftover = json!({ "installed": false, "changes": [{ "id": "mcp", "state": "missing", "needs": "codex" }, { "id": "hooks", "state": "present" }] });
+        let v = on(connect("codex", leftover.clone()), "codex", "Codex");
+        assert_eq!((v.status, v.detail.as_str()), (Status::Skip, "Codex isn't installed"));
+        let mut no_command = leftover;
+        no_command["installed"] = json!(true);
+        let v = on(connect("codex", no_command), "codex", "Codex");
+        assert_eq!((v.status, v.fix.as_deref()), (Status::Warn, Some("Install Codex's command, then run xenonet connect.")));
         let partly = json!({ "changes": [{ "id": "hooks", "state": "present" }, { "id": "mcp", "state": "stale" }] });
         let v = on(connect("grok", partly), "grok", "Grok Build");
         assert_eq!((v.status, v.detail.as_str(), v.fix.as_deref()), (Status::Warn, "partly connected (mcp stale)", Some("Run xenonet connect again.")));

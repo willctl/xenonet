@@ -16,6 +16,7 @@ pub struct CodexHooks {
     id: String,
     name: String,
     events: Vec<(String, Option<String>)>,
+    codex_home: String,
     hooks_file: String,
     hooks: Value,
 }
@@ -36,7 +37,8 @@ impl CodexHooks {
             h.insert("timeout".into(), json!(if event == "SessionEnd" { 3 } else { 10 }));
             Value::Object(h)
         });
-        CodexHooks { id: app.id.clone(), name: app.name.clone(), events, hooks_file: join(&o.codex_home.clone().unwrap_or_else(|| join(&o.home, ".codex")), "hooks.json"), hooks }
+        let codex_home = o.codex_home.clone().unwrap_or_else(|| join(&o.home, ".codex"));
+        CodexHooks { id: app.id.clone(), name: app.name.clone(), events, hooks_file: join(&codex_home, "hooks.json"), codex_home, hooks }
     }
 
     fn is_xenonet(&self, h: &Value) -> bool {
@@ -126,6 +128,10 @@ impl Format for CodexHooks {
             let _ = c.run(cli, &["mcp".into(), "remove".into(), name.into()]);
         }
     }
+
+    fn used(&self, c: &mut dyn Machine) -> bool {
+        ["config.toml", "auth.json", "sessions"].iter().any(|f| c.exists(&join(&self.codex_home, f)))
+    }
 }
 
 #[cfg(test)]
@@ -147,6 +153,26 @@ mod tests {
             platform: "darwin".into(),
             instances: vec![Instance { id: "installed".into(), name: "XenoNet".into(), port: 47840.0 }],
         }
+    }
+
+    #[test]
+    fn codex_is_here_with_its_command_or_something_it_kept() {
+        let c = Connect::with(options(), std::slice::from_ref(app("codex").unwrap()), &|app, k| Some(format(app, k)));
+        let mut m = FakeMachine::default();
+        // A hooks file from a XenoNet that connected it all the same isn't
+        // Codex.
+        c.apply(&mut m, &["codex".to_string()]).unwrap();
+        assert!(m.files.contains_key("/h/.codex/hooks.json"));
+        let entry = &c.preview(&mut m)["apps"][0];
+        assert_eq!((entry["installed"].as_bool(), c.installed_ids(&mut m)), (Some(false), vec![]));
+        // Its server needs the command; the hooks don't.
+        assert_eq!((entry["changes"][0]["needs"].as_str(), entry["changes"][1].get("needs")), (Some("codex"), None));
+        m.files.insert("/h/.codex/auth.json".into(), String::new());
+        assert_eq!(c.installed_ids(&mut m), ["codex"], "signed in, through an editor's Codex, say");
+        m.files.remove("/h/.codex/auth.json");
+        m.clis.push("codex".into());
+        assert_eq!(c.installed_ids(&mut m), ["codex"]);
+        assert!(c.preview(&mut m)["apps"][0]["changes"][0].get("needs").is_none());
     }
 
     #[test]

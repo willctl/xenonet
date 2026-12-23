@@ -17,8 +17,11 @@ use xenonet_api::client::name_of;
 pub const HELP: &str = include_str!("help/connect.txt");
 
 /// How each change shows: its mark, color and what happens to it.
-fn look(state: &str) -> (&'static str, &'static str, String) {
-    match state {
+fn look(ch: &Value) -> (&'static str, &'static str, String) {
+    if let Some(command) = str(ch, "needs") {
+        return ("·", "gray", format!("needs the {command} command"));
+    }
+    match t(ch, "state").as_str() {
         "present" => ("✓", "green", "already in place".into()),
         "missing" => ("+", "yellow", "to add".into()),
         "different" => ("~", "yellow", "to update".into()),
@@ -32,7 +35,7 @@ pub fn render(preview: &Value, apps: &[&str]) {
     for a in list(preview, "apps").iter().filter(|x| str(x, "app").is_some_and(|app| apps.contains(&app))) {
         print(c::bold(t(a, "name")));
         for ch in list(a, "changes") {
-            let (mark, color, say) = look(&t(ch, "state"));
+            let (mark, color, say) = look(ch);
             print(format!("  {} {} {}", c::named(color, mark), t(ch, "what"), c::dim(format!("({say})"))));
             print(c::dim(format!("      {}", t(ch, "where"))));
             print(c::dim(format!("      {}", t(ch, "detail"))));
@@ -55,8 +58,8 @@ fn and_list(names: &[String]) -> String {
     }
 }
 
-/// The apps to connect: the ones named, or every one that's here (an app
-/// that may not be, Grok Build, says in the preview whether it is).
+/// The apps to connect: the ones named, or every one that's here, as the
+/// preview says.
 fn chosen<'a>(words: &'a [String], preview: &Value) -> Vec<&'a str> {
     if !words.is_empty() {
         return words.iter().map(|n| if n == "claude-code" { "claude" } else { n.as_str() }).collect();
@@ -64,13 +67,17 @@ fn chosen<'a>(words: &'a [String], preview: &Value) -> Vec<&'a str> {
     connected().into_iter().filter(|id| list(preview, "apps").iter().find(|a| str(a, "app") == Some(id)).is_none_or(|a| a.get("installed") != Some(&Value::Bool(false)))).collect()
 }
 
+/// Whether a change is still to be made, and can be: one that needs a
+/// command that isn't here (`needs`) can't.
+fn undone(ch: &Value) -> bool {
+    str(ch, "state") != Some("present") && str(ch, "needs").is_none()
+}
+
 /// The apps of a preview that something's to be done for.
 pub fn todo<'a>(preview: &'a Value, apps: &[&str]) -> Vec<&'a Value> {
     list(preview, "apps")
         .iter()
-        .filter(|a| {
-            str(a, "app").is_some_and(|app| apps.contains(&app)) && (list(a, "changes").iter().any(|ch| str(ch, "state") != Some("present")) || !list(a, "broken").is_empty())
-        })
+        .filter(|a| str(a, "app").is_some_and(|app| apps.contains(&app)) && (list(a, "changes").iter().any(undone) || !list(a, "broken").is_empty()))
         .collect()
 }
 
@@ -84,8 +91,16 @@ fn left(after: &Value, apps: &[&str]) -> Vec<String> {
     list(after, "apps")
         .iter()
         .filter(|a| str(a, "app").is_some_and(|app| apps.contains(&app)))
-        .flat_map(|a| list(a, "changes").iter().filter(|ch| str(ch, "state") != Some("present")).map(move |ch| format!("{}: {}", t(a, "name"), t(ch, "what"))))
+        .flat_map(|a| list(a, "changes").iter().filter(|ch| undone(ch)).map(move |ch| format!("{}: {}", t(a, "name"), t(ch, "what"))))
         .collect()
+}
+
+/// Said when no app was named and none is here.
+fn none_here() -> i32 {
+    let names = super::words::names("connect");
+    print(format!("connect works with {}, and none of them is on this computer yet.", and_list(&names)));
+    print(c::dim("Install one, then run xenonet connect again."));
+    0
 }
 
 /// What createConnect is given for this computer's own settings: the
@@ -112,6 +127,9 @@ fn here(words: &[String], flags: &Flags) -> Done {
         return Ok(0);
     }
     let apps = &chosen(words, &preview);
+    if apps.is_empty() {
+        return Ok(none_here());
+    }
     let todo = todo(&preview, apps);
     let who = format!("the XenoNet on port {}", xenonet_text::json::number_string(port));
     render(&preview, apps);
@@ -213,6 +231,9 @@ pub fn run(words: &[String], flags: &Flags) -> Done {
     if crate::js::on(&preview, "demo") {
         let apps = super::words::listed(&super::words::names("connect"), "and");
         return Err(Fail::new(format!("{name} shows made-up data, so it can't connect {apps}. Use XenoNet or XenoNet Dev."), 1));
+    }
+    if apps.is_empty() {
+        return Ok(none_here());
     }
     let todo = todo(&preview, &apps);
     if todo.is_empty() {

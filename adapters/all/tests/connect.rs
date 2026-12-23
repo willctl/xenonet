@@ -30,8 +30,11 @@ fn the_adapters_connect_claude_code_codex_and_grok_build_through_their_formats()
     assert_eq!(preview["port"], json!(47840));
     assert_eq!(preview["demo"], json!(false));
     assert_eq!(preview["apps"].as_array().map(Vec::len), Some(3));
-    // Grok Build isn't here, so connecting every app leaves it out.
-    assert_eq!(c.installed_ids(&mut m).unwrap(), ["claude", "codex"]);
+    // Connecting every app leaves out those that aren't here.
+    assert_eq!(c.installed_ids(&mut m), Vec::<String>::new());
+    m.clis.push("claude".into());
+    assert_eq!(c.installed_ids(&mut m), ["claude"]);
+    assert_eq!(c.preview(&mut m)["apps"][1]["installed"], json!(false));
     let demo = Connect::new(Options { demo: true, ..options(47840.0) });
     assert_eq!(demo.apply(&mut m, &[]).unwrap_err().message, "this is the demo, so connect Claude Code, Codex and Grok Build from XenoNet, with your own sessions");
 }

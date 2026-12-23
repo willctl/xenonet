@@ -51,6 +51,8 @@ pub struct ClaudeSettings {
     events: Vec<(String, Option<String>)>,
     settings_file: String,
     state_file: String,
+    /// The transcripts Claude Code keeps, from any of its apps.
+    projects_dir: String,
     /// Claude Code's list of the plugins it has installed.
     plugins_file: String,
     /// Whether XenoNet's plugin, which reaches the installed XenoNet, is
@@ -89,6 +91,7 @@ impl ClaudeSettings {
             events,
             settings_file: join(&dir, "settings.json"),
             state_file,
+            projects_dir: join(&dir, "projects"),
             plugins_file: join(&join(&dir, "plugins"), "installed_plugins.json"),
             plugin_port: o.instances.iter().any(|i| i.id == "installed" && i.port == o.port),
             hook_url,
@@ -239,6 +242,10 @@ impl Format for ClaudeSettings {
         if let Some(cli) = cli {
             let _ = c.run(cli, &["mcp".into(), "remove".into(), name.into(), "--scope".into(), "user".into()]);
         }
+    }
+
+    fn used(&self, c: &mut dyn Machine) -> bool {
+        c.exists(&self.state_file) || c.exists(&self.projects_dir)
     }
 
     /// Whether this XenoNet's own Claude Code hook for `event`, as connect

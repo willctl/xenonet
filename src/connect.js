@@ -10,21 +10,21 @@ const STATE = { present: ["✓", "added"], missing: ["+", "to add"], different: 
 
 export function createConnectPanel({ modals, toast, sfx }) {
   let panel = null;
-  // The apps the panel shows: those that are here (an app that may not be,
-  // Grok Build, says whether it is).
+  // The apps the panel shows: those that are here, as each says.
   let shown = [];
 
   function render(d) {
     shown = d.apps.filter((a) => a.installed !== false);
     const changes = shown.flatMap((a) => a.changes);
-    const done = changes.every((c) => c.state === "present") && shown.every((a) => !a.broken.length);
+    // One that needs a command that isn't here can't be made.
+    const done = changes.every((c) => c.state === "present" || c.needs) && shown.every((a) => !a.broken.length);
     // What XenoNet's plugin for Claude Code carries isn't connect's to take out.
     const any = changes.some((c) => c.state !== "missing" && c.via !== "plugin");
     const app = (a) => `
       <div class="d-k">${h(a.name)}${a.cli ? "" : ` <span class="dim">· command not found</span>`}</div>
       <ol class="d-list cx-list">${a.changes
         .map((c) => {
-          const [glyph, label] = STATE[c.state] ?? ["?", c.state];
+          const [glyph, label] = c.needs ? ["·", `needs the ${c.needs} command`] : (STATE[c.state] ?? ["?", c.state]);
           return `<li class="cx-${c.state}"><span class="cx-state" title="${label}">${glyph}</span><span class="cx-what">${h(c.what)}<span class="dim">${h(c.where)}</span><code>${h(c.detail)}</code></span></li>`;
         })
         .join("")}</ol>
