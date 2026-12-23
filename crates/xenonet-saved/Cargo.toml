@@ -3,8 +3,7 @@ name = "xenonet-saved"
 description = "What XenoNet saves for you, as the routes and the map ask it (the Store core): the store's state domain with what each change does to it, and the checkouts it keeps, as this machine finds them."
 version.workspace = true
 edition.workspace = true
-# The api, through xenonet-net, needs Rust 1.91.
-rust-version = "1.91"
+rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true

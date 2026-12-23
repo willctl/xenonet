@@ -42,9 +42,10 @@ command keeps its own copy of the units the page prints
 
 The root `Cargo.toml` takes every crate in `crates/*` and `adapters/*`,
 with cargo's resolver 3, which picks dependency versions that build on the
-declared `rust-version`. The crates are edition 2021 and declare Rust 1.89,
-the oldest that Adytum builds on (`rmcp` needs 1.88), except `xenonet-net` and every crate
-that depends on it, which declare 1.91, the oldest that iroh builds on. `fuzz/` is a workspace of its own, since
+declared `rust-version`. The crates are edition 2021 and all declare
+Rust 1.91, the oldest that iroh and `notify` build on: they ship as one
+binary, and cargo resolves for the oldest any member declares, so one crate
+declaring less holds the rest back. `fuzz/` is a workspace of its own, since
 libFuzzer needs a nightly Rust.
 
 ### Crates
@@ -176,7 +177,7 @@ one needs a reason too.
 | `reqwest`, `rustls` (on ring) | HTTPS to the APIs XenoNet calls, with the system's certificates and proxy |
 | `ring`, `x25519-dalek`, `base64` | The network's signatures, sealing, HMAC and hashes, and its keys on disk |
 | `sha2`, `getrandom` | Hashes and random values: ids, nonces and the keys made at each start |
-| `biscuit-auth` (6) | Actors' grants and their page cursors, in `xenonet-authz` |
+| `biscuit-auth` (7) | Actors' grants and their page cursors, in `xenonet-authz` |
 | `ruzstd`, `flate2` | Codex's archived rollouts, in Rust alone so no build needs a C compiler; the refusals' gzip context and the component packages |
 | `regex`, `url`, `unicode-normalization`, `icu_normalizer` | Patterns without lookaround, URLs as the WHATWG standard reads them, names compared after NFKC and NFD, labels in NFC |
 | `portable-pty` | The terminal drawer's shells, in the service (a pty, ConPTY on Windows) |
@@ -474,7 +475,7 @@ launcher keeps its own copy of the Tools' binary at
 
 ## Toolchain
 
-`rust-toolchain.toml` pins the latest stable Rust, 1.99.1, with rustfmt and
+`rust-toolchain.toml` pins the latest stable Rust, 1.100.1, with rustfmt and
 clippy; rustup installs it for the checkout without changing anyone's
 default. It moves to each new stable release once the workspace builds,
 tests and lints clean on it. A PATH can name a toolchain's own `cargo`,

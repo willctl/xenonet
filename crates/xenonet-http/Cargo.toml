@@ -3,9 +3,7 @@ name = "xenonet-http"
 description = "XenoNet's local HTTP API: the routes on 127.0.0.1, the rules table each is checked by, the event stream and the page's files, over xenonet-api alone."
 version.workspace = true
 edition.workspace = true
-# It runs on tokio beside the MCP servers, in the one binary (Rust 1.88+).
-# iroh, through xenonet-net, needs Rust 1.91.
-rust-version = "1.91"
+rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true

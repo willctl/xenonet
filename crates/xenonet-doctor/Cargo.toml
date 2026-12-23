@@ -3,8 +3,7 @@ name = "xenonet-doctor"
 description = "XenoNet's doctor: whether what XenoNet needs is in place, and how to fix it when it isn't. Each check's verdict and wording, the summary and what counts as a new problem; the diagnostics bundle; and the service's Doctor and Diagnostics cores over them."
 version.workspace = true
 edition.workspace = true
-# As xenonet-api has it.
-rust-version = "1.91"
+rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
