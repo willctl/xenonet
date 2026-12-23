@@ -5822,7 +5822,7 @@ dependencies = [
 
 [[package]]
 name = "xenolith-cli"
-version = "2.3.0"
+version = "2.4.0"
 dependencies = [
  "embed-resource",
  "libc",
@@ -5837,7 +5837,7 @@ dependencies = [
 
 [[package]]
 name = "xenolith-core"
-version = "2.3.0"
+version = "2.4.0"
 dependencies = [
  "chrono",
  "fancy-regex",
@@ -5858,7 +5858,7 @@ dependencies = [
 
 [[package]]
 name = "xenolith-mcp"
-version = "2.3.0"
+version = "2.4.0"
 dependencies = [
  "chrono",
  "regex",
@@ -5868,7 +5868,7 @@ dependencies = [
 
 [[package]]
 name = "xenolith-net"
-version = "2.3.0"
+version = "2.4.0"
 dependencies = [
  "notify 8.2.2",
  "serde_json",
@@ -5883,7 +5883,7 @@ dependencies = [
 
 [[package]]
 name = "xenolith-service"
-version = "2.3.0"
+version = "2.4.0"
 dependencies = [
  "chrono",
  "embed-resource",
@@ -5898,7 +5898,7 @@ dependencies = [
 
 [[package]]
 name = "xenolith-tray"
-version = "2.3.0"
+version = "2.4.0"
 dependencies = [
  "embed-resource",
  "libc",

@@ -1131,6 +1131,48 @@ describe('the trust gate (M2)', () => {
     }
   });
 
+  test('what a note replaced is put right on every page that still says it, and what is over leaves current work', async () => {
+    const E = makeEnv();
+    const server = await startHttp(E.env);
+    const c = await connect('http', E.env, 'claude-code', server.url);
+    try {
+      const pages = path.join(E.wikiDir, 'pages');
+      const write = (slug, front, body) => fs.writeFileSync(path.join(pages, `${slug}.md`), `---\ntitle: ${slug}\ntype: project\n${front}updated: 2026-12-01T10:00:00Z\n---\n\n# ${slug}\n\n${body}\n`);
+      write('harbor', '', 'Postgres on db-01.');
+      for (let i = 0; i < 10; i++) write(`runbook-${i}`, '', `Step ${i}: connect to db-01.\n\n## History\n\n- 2026-01-0${(i % 9) + 1}: moved from db-00 to db-01.`);
+      write('other', '', 'Uses db-011, another host.');
+      write('oldsync', 'ended: 2026-03-10\nreplaced_by: ["harbor"]\n', 'The sync service reads /etc/oldsync.yaml from db-01.');
+      // The fake model says what a note replaced when its title is "REPLACED old -> new".
+      await ok(c, 'context_log', { app: 'codex', title: 'REPLACED db-01 -> db-02', body: 'db-01 is off; db-02 took over.', pages: ['harbor'] });
+      const run = await runCurator(E.env).done;
+      assert.equal(run.code, 0, run.stderr);
+      const text = (s) => fs.readFileSync(path.join(pages, `${s}.md`), 'utf8');
+      for (let i = 0; i < 10; i++) {
+        assert.match(text(`runbook-${i}`), new RegExp(`Step ${i}: connect to db-02\\.`), 'more pages than one prompt shows');
+        assert.match(text(`runbook-${i}`), /moved from db-00 to db-01/, 'what happened then stays');
+      }
+      assert.match(text('other'), /db-011/);
+      assert.match(text('oldsync'), /db-01/, 'a page that is over is left as it was');
+      assert.deepEqual(JSON.parse(fs.readFileSync(path.join(E.wikiDir, '.curator', 'ripples.json'), 'utf8')).map((r) => r.pages), [[]], 'nothing is left to go through');
+      assert.equal((await getJson(server.port, '/api/status')).json.held, 0, 'and nothing waits for the person');
+
+      const start = await ok(c, 'context_start', { app: 'codex', topic: '' });
+      assert.match(start, /- harbor \[project\]/);
+      assert.doesNotMatch(start, /- oldsync/);
+      assert.match(start, /\(and 1 about things that are over; context_search finds them\)/);
+      const read = await ok(c, 'context_read', { target: 'oldsync' });
+      assert.match(read, /\(Ended 2026-03-10\. Replaced by \[\[harbor\]\]\. This page is history: nothing on it is current\.\)/);
+      assert.match(await ok(c, 'context_search', { query: 'sync service config' }), /oldsync \[project, ended 2026-03-10, replaced by harbor\]/, 'still found');
+      const page = await ok(c, 'context_read', { target: 'runbook-1' });
+      assert.doesNotMatch(page, /db-00/);
+      assert.match(page, /1 line\(s\) on what used to be true, not shown: context_read\("runbook-1#history"\)/);
+      assert.match(await ok(c, 'context_read', { target: 'runbook-1#history' }), /moved from db-00 to db-01/);
+    } finally {
+      await c.close();
+      server.proc.stdin.end();
+    }
+  });
+
   test('forget (M6): a request from the user waits for an OK, then every copy is redacted', async () => {
     const E = makeEnv();
     const server = await startHttp(E.env);
