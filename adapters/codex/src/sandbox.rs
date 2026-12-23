@@ -148,7 +148,7 @@ pub fn cell_requirements(p: &CellSettingsPlan<'_>) -> Value {
 /// OpenAI and was refused.
 pub fn signed_out(log: &str) -> bool {
     const NOBODY: &str = "Error: Not logged in. Run `codex login`";
-    if log.lines().any(|l| !l.trim_start().starts_with('{') && l.contains(NOBODY)) {
+    if log.lines().any(|l| l.trim_start().starts_with(NOBODY)) {
         return true;
     }
     log.lines().filter_map(|l| serde_json::from_str::<Value>(l.trim()).ok()).fold(false, |out, v| {
@@ -309,10 +309,11 @@ mod tests {
         assert!(recovers.contains("401") && !signed_out(&recovers), "{recovers}");
         assert!(signed_out(recovers.lines().next().expect("the refusal")), "a run that ends while it is refused");
         assert!(signed_out(&log(&contract["refreshRefused"]["refresh_token_reused"])));
-        // With no sign-in: a plain line, as a run's standard error keeps it (its line ends made spaces).
+        // With no sign-in: a line of its own on standard error, after what else Codex says there.
         let nobody = contract["notSignedIn"]["stderr"][0].as_str().expect("words");
-        assert!(contract["notSignedIn"]["events"].as_array().is_some_and(Vec::is_empty) && signed_out(&format!("Reading additional input from stdin. {nobody} ")), "{nobody}");
+        assert!(contract["notSignedIn"]["events"].as_array().is_some_and(Vec::is_empty) && signed_out(&format!("Reading prompt from stdin...\n{nobody}\n")), "{nobody}");
         assert!(!signed_out(&json!({ "type": "item.completed", "item": { "type": "agent_message", "text": nobody } }).to_string()), "the model's words");
+        assert!(!signed_out(&format!("a command printed: {nobody}")), "a line that quotes it");
     }
 
     #[test]
