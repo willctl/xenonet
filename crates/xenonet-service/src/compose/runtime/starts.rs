@@ -790,6 +790,32 @@ pub fn run_here(w: &Runtime, by: &Value, from: Option<&str>, kind: Kind, id: &st
     let turn = Turn { key: &key, app: &app, args: &args, cwd: &cwd, env: &env, text: if prompt_file.is_some() { String::new() } else { text }, sign_in: sign_in.as_deref(), temp };
     let folder = record.as_ref().map_or("", |r| r.folder.as_str());
     let instructions = crate::compose::runtime::instructions::before(record.as_ref().is_some_and(|r| r.for_others.is_some()), &[folder, &cwd], &w.setup.home)?;
+    // The network it was asked for in, the session's agent and the delegation
+    // it runs under, before its process: a session may report on its intent,
+    // or ask a permission, as soon as it runs. An app that names its own
+    // session has a pending row from its start instead, which its process
+    // takes over once the app names it.
+    if from.is_some() {
+        w.starts.note_network(&key, xenonet_net::ground::current());
+    }
+    let db = w.store.0.db();
+    let unkept = |e: &xenonet_store::StoreError| w.log("warn", "start.agent", &format!("the started session's agent couldn't be kept: {}", e.message));
+    let known = session.as_ref().and_then(|s| db.agent_of(s, None, now as i64).inspect_err(unkept).ok());
+    if let (Some(i), Some(a)) = (&start.intent, &known) {
+        if let Err(e) = db.set_intent_agent(&i.id, a.as_str()) {
+            unkept(&e);
+        }
+    }
+    if let (Some(session), true) = (&session, delegation.is_some() || start.intent.is_some()) {
+        // Kept in the store, so its prompts are judged against the
+        // delegation after a restart too; a week on, its runs are over.
+        // One started for an intent keeps it, and the delegation it names.
+        let intent = start.intent.as_ref().map(|i| (i.id.clone(), i.delegation.clone()));
+        let d = Delegated { cwd: cwd.clone(), from: from.map(str::to_string), at: now, intent };
+        if let Err(e) = db.put_delegated(session, &d, xenonet_engine::delivery::runs::KEEP_MS) {
+            w.log("warn", "start.delegated", &format!("{session}'s delegation couldn't be kept: {}", e.message));
+        }
+    }
     let pid = match run_turn(w, &resumes.runner, turn) {
         Ok(pid) => {
             if let Some(snap) = instructions {
@@ -808,34 +834,8 @@ pub fn run_here(w: &Runtime, by: &Value, from: Option<&str>, kind: Kind, id: &st
         }
     };
     w.starts.history.locked().push((now, bucket));
-    if from.is_some() {
-        w.starts.note_network(&key, xenonet_net::ground::current());
-    }
-    // The session's agent, from the start: its own id when the app takes
-    // the one XenoNet gave it, else a pending row its process takes over
-    // once the app names it.
-    let db = w.store.0.db();
-    let agent = match &session {
-        Some(s) => db.agent_of(s, Some(i64::from(pid)), now as i64),
-        None => db.pending_agent(&r.app, Some(i64::from(pid)), Some(&asker), Some(&cwd), now as i64),
-    };
-    let agent = match agent {
-        Ok(a) => Some(a.as_str().to_string()),
-        Err(e) => {
-            w.log("warn", "start.agent", &format!("the started session's agent couldn't be kept: {}", e.message));
-            None
-        }
-    };
-    if let (Some(session), true) = (&session, delegation.is_some() || start.intent.is_some()) {
-        // Kept in the store, so its prompts are judged against the
-        // delegation after a restart too; a week on, its runs are over.
-        // One started for an intent keeps it, and the delegation it names.
-        let intent = start.intent.as_ref().map(|i| (i.id.clone(), i.delegation.clone()));
-        let d = Delegated { cwd: cwd.clone(), from: from.map(str::to_string), at: now, intent };
-        if let Err(e) = w.store.0.db().put_delegated(session, &d, xenonet_engine::delivery::runs::KEEP_MS) {
-            w.log("warn", "start.delegated", &format!("{session}'s delegation couldn't be kept: {}", e.message));
-        }
-    }
+    let agent = if session.is_some() { known } else { db.pending_agent(&r.app, Some(i64::from(pid)), Some(&asker), Some(&cwd), now as i64).inspect_err(unkept).ok() };
+    let agent = agent.map(|a| a.as_str().to_string());
     let folder = xenonet_os::paths::tilde(&cwd, &w.setup.home);
     w.log(
         "info",
