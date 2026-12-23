@@ -160,8 +160,8 @@ pub fn agent_card(actor: &ActorGateway, req: &hyper::Request<Incoming>) -> Reply
 }
 
 /// A2A's JSON-RPC at `/a2a`, in this order: `/mcp`'s checks (the host, no
-/// web pages, no token in the URL, unknown tokens held off); the gateway
-/// token, refused as `/mcp` refuses one; a 404 while A2A is off, so only a
+/// web pages, no token in the URL); the gateway token, refused or held off
+/// as `/mcp` does; a 404 while A2A is off, so only a
 /// token's holder learns whether it's on; at most 64 KiB, counted as it
 /// comes; the call counted for the window; then A2A's handler, as the
 /// actor the token is for. A streamed answer keeps its connection until

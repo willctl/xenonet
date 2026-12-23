@@ -222,6 +222,9 @@ async fn the_card_and_a2a_through_the_front_door_in_mcps_order() {
     // A client's own X-Forwarded-For in front of the tunnel's is no way out.
     assert_eq!(call(port, "POST", "/a2a".into(), from("203.0.113.1, 198.51.100.4"), "{}".into()).await.0, 429);
     assert_eq!(call(port, "POST", "/a2a".into(), h(&rpc), send(8, "claude:x")).await.0, 200, "nor is this machine");
+    let mut good = rpc.to_vec();
+    good.push(("X-Forwarded-For", "198.51.100.4"));
+    assert_eq!(call(port, "POST", "/a2a".into(), h(&good), send(9, "claude:x")).await.0, 200, "nor a token XenoNet knows, from that address");
 
     // Turned off again: as if there were no /a2a.
     a2a.set_enabled(false).unwrap();

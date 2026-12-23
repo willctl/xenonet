@@ -205,13 +205,53 @@ async fn a_probe_xenonet_asked_for_is_answered_once_and_bad_tokens_are_held_off(
     assert_eq!(r.status, 401, "the 21st still answers, and starts the minute");
     let r = g.serve(bad(), false).await;
     assert_eq!((r.status, r.header("retry-after").is_some()), (429, true));
-    assert_eq!(g.status()["refused"], json!(22), "the probe's, the 21 tokens; a call held off is refused before its token is read");
+    assert_eq!(g.status()["refused"], json!(22), "the probe's, the 21 tokens; a call held off isn't counted");
     assert_eq!(g.serve(bad(), true).await.status, 429);
     // Held off is the source they came from, as the tunnel says it: not
     // everyone.
     let mut elsewhere = bad();
     elsewhere.headers.push(("x-forwarded-for".into(), "198.51.100.5".into()));
     assert_eq!(g.serve(elsewhere, false).await.status, 401);
+    // Nor an actor whose token XenoNet knows, from the same source.
+    assert!(!tool(&g, "whoami", json!({})).await.0);
+}
+
+#[tokio::test]
+async fn unknown_tokens_from_everywhere_never_keep_out_one_that_is_known() {
+    let g = gateway(47995);
+    let bad = |headers: &[(&str, String)]| {
+        let mut all = vec![("host".to_string(), "mac.example.ts.net".to_string()), ("authorization".into(), format!("Bearer xenonet_gateway_{}", "b".repeat(64)))];
+        all.extend(headers.iter().map(|(k, v)| (k.to_string(), v.clone())));
+        GatewayRequest { method: "POST".into(), target: "/mcp".into(), headers: all, body: b"{}".to_vec() }
+    };
+    for i in 0..220 {
+        g.serve(bad(&[("x-forwarded-for", format!("198.51.100.{i}"))]), false).await;
+    }
+    assert_eq!(g.serve(bad(&[("x-forwarded-for", "203.0.113.9".into())]), false).await.status, 429, "a new source's too");
+    let (refused, text) = tool(&g, "whoami", json!({})).await;
+    assert!(!refused, "{text}");
+}
+
+// Only Cloudflare's edge sets cf-connecting-ip; behind another tunnel it's
+// the caller's own word, and changing it is no way out.
+#[tokio::test]
+async fn a_source_is_what_the_tunnel_in_front_says() {
+    let bad = |ip: String| GatewayRequest {
+        method: "POST".into(),
+        target: "/mcp".into(),
+        headers: [("host", "mac.example.ts.net"), ("authorization", "Bearer nope"), ("cf-connecting-ip", ip.as_str()), ("x-forwarded-for", "198.51.100.4")]
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .to_vec(),
+        body: b"{}".to_vec(),
+    };
+    for (kind, status) in [("tailscale", 429), ("own", 429), ("cloudflare", 401), ("cloudflare-quick", 401)] {
+        let g = gateway(47994);
+        g.set_tunnel(Some(kind));
+        for i in 0..21 {
+            assert_eq!(g.serve(bad(format!("203.0.113.{i}")), false).await.status, 401, "{kind}");
+        }
+        assert_eq!(g.serve(bad("203.0.113.99".into()), false).await.status, status, "{kind}");
+    }
 }
 
 #[tokio::test]
