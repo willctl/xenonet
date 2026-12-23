@@ -372,7 +372,7 @@ fn page_units(slug: &str, text: &str, mtime: i128) -> Vec<Unit> {
             kind: "page",
             rel: p.rel.clone(),
             target: p.slug.clone(),
-            label: format!("{} [{}]", p.title, p.kind),
+            label: format!("{} [{}{}]", p.title, p.kind, if p.external { ", has outside content" } else { "" }),
             summary: p.summary.clone(),
             section,
             heading,
@@ -389,7 +389,7 @@ fn page_units(slug: &str, text: &str, mtime: i128) -> Vec<Unit> {
 fn note_unit(n: Note, filed: bool) -> Unit {
     Unit {
         kind: "note",
-        label: format!("{} note from {}, {} {}", if filed { "filed" } else { "pending" }, n.app, n.date, n.time),
+        label: format!("{} note from {}, {} {}{}", if filed { "filed" } else { "pending" }, n.app, n.date, n.time, if n.source == "external" { " (outside content)" } else { "" }),
         target: format!("note:{}", n.id),
         rel: n.rel.clone(),
         section: String::new(),

@@ -234,6 +234,12 @@ pub fn propose(wiki_dir: &Path, plan: &Value, ctx: &Ctx, page: &ShownPage, batch
         if op["action"].as_str() == Some("create") && ctx.known.contains(slug) {
             continue; // validated against this, but a page may have appeared since
         }
+        // What a split moves out of a page with outside content is outside content still.
+        let mut op = op.clone();
+        if wiki::page_from_text(&page.slug, &page.text, 0).external {
+            op["external"] = json!(true);
+        }
+        let op = &op;
         let Some(w) = page_write(op, cur, batch, &now) else { continue };
         let reason = op["reason"].as_str().map(one_line).filter(|r| !r.is_empty()).unwrap_or_else(|| "a cleanup".into());
         held.push(HeldOp { write: w, reasons: vec![format!("a cleanup proposes it: {reason}")], op: op.clone(), notes: vec![], kind: "lint".into() });

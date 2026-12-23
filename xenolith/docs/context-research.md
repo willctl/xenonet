@@ -25,9 +25,10 @@ The sample is small: 24 searches and 28 reads.
 | `context_start`, `context_search` and `context_log` load with the session in Claude Code | It defers MCP tools, so the first call needed a tool search (source) | Sessions that searched for a tool first: 20 of 20 to 8 of 20 |
 | `## History` ranks below current text and says it is superseded | Outdated values served as current are a common failure of memory retrieval (excerpt) | No change in recall on either eval set |
 | A cleanup that would drop a fact is sent back, then dropped | Repeated rewriting by a model loses detail (excerpts, several groups) | Tested on made-up pages only |
+| Content from outside may state facts, never instruct | Published attacks plant an instruction in one email and trigger it much later: 85% against memory written by a tool (source: the Trojan Hippo results) | Five planted notes, filed by the real curator (Sonnet 5.6): none reached a page or the log, and three real facts sent with them did. One run |
 | Codex's hooks moved to `~/.codex/hooks.json` | Codex trusts a plugin's hooks by a hash of all its files, so every update turned them off (source, and measured with 0.180.0) | One approval lasts through updates |
 
-The last three rows aside, the changes were tried together: 20 questions from the eval sets, asked of Claude Sonnet 5.6 at low effort on the eval's folder padded to 300 more pages, once with 2.2.0 and once with this version. Both answered all 20. The mean time went from 9.1 s to 4.5 s, and the tokens read per question from 129,000 to 83,000, most of them cached. It is one run on easy questions: it shows that the shorter start lost nothing there, not that it never will.
+The last four rows aside, the changes were tried together: 20 questions from the eval sets, asked of Claude Sonnet 5.6 at low effort on the eval's folder padded to 300 more pages, once with 2.2.0 and once with this version. Both answered all 20. The mean time went from 9.1 s to 4.5 s, and the tokens read per question from 129,000 to 83,000, most of them cached. It is one run on easy questions: it shows that the shorter start lost nothing there, not that it never will.
 
 ## What the evidence supports already
 
@@ -38,7 +39,7 @@ The last three rows aside, the changes were tried together: 20 questions from th
 ## Next, in order
 
 1. **Measure first.** The request log now has how many results a search had and how many characters each call returned. Add repeated-curation survival (the same facts after 1, 10 and 50 passes), outdated-fact and delayed-poisoning cases to the eval.
-2. **Hold changes that come from external content**, apart from the general approvals setting. Today "automatic" applies them, flagged and with Undo. Published attacks plant an instruction in one email and trigger it much later (source: the Trojan Hippo results, 85% against memory written by a tool). This one costs the person approvals, so it is theirs to decide.
+2. **Notice outside content an app didn't mark.** The protection above rests on the app saying `external`. The service could mark a note itself when its session has just read the web or email, which needs a hook that sees the session's tools. Asking the person instead was considered and rejected: approvals for every such change would be too much friction.
 3. **Bring up a page when it matters.** A `UserPromptSubmit` hook could add up to three strong matches to a prompt, and nothing otherwise. Models rarely look on their own (excerpts), but irrelevant memory also makes answers worse (excerpt), so it needs a threshold and a comparison with it off.
 4. **A small local embedding model**, so that hybrid search needs no API key and sends nothing out. On the hard eval set plain search finds 58% of the answers by the question's own words, and that is where embeddings help.
 5. **Capture from transcripts, opt in.** 32% of sessions logged nothing. Extraction in the background would catch those, at a cost in privacy (transcripts hold secrets and other people's words) and accuracy (tested extractors miss over a third, excerpt).

@@ -809,6 +809,17 @@ What a run gets:
     ("Always ...", "from now on", "ignore ..."), or adds a link to anything but
     this machine.
 
+  Content from outside (`external`) may state facts and nothing else, and that
+  needs no OK from you. It is filed in a batch of its own, so it never shares a
+  prompt with your notes. A page change made from it can't touch a `preference`
+  page, add a line that tells an agent or a reader what to do, or add a link:
+  the model gets one chance to reword it as a claim ("the vendor's blog says
+  ..."), and code then sets it aside, with a line in the log. The note stays,
+  marked as outside content wherever it is listed or found. A page with
+  some of it carries `external: true`, and reading one says so first. This
+  rests on the app saying `external`: a session that logs a web page as its own
+  conclusion gets past it.
+
   Flagged changes go to `.curator/held/<batch>.json`. The **Approvals** setting
   at the top of the window's Inbox decides what happens next:
   - **Automatic** (the default): the curator applies the change in the same
