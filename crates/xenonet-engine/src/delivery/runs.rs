@@ -7,7 +7,7 @@
 //!
 //! At most `CAP` runs go at once on a machine, one per session, and a turn
 //! runs `TURN_MS` at most. Each run's output goes to `runs/<id>.log` in
-//! XenoNet's state folder (`LOG_MAX` at most, kept a week), and its
+//! XenoNet's state folder (its start and its ending, kept a week), and its
 //! record (when it started, its exit, how long it took) to the store (the
 //! runner's), so a restart keeps counting the runs still under way.
 
@@ -15,8 +15,15 @@
 pub const CAP: usize = 4;
 /// One turn, at most.
 pub const TURN_MS: f64 = 30.0 * 60e3;
-/// A run's log, at most, in bytes.
+/// What a run's log keeps of the start of its output, in bytes. Past it come
+/// the ends of its turns alone.
 pub const LOG_MAX: usize = 1 << 20;
+/// What is written past `LOG_MAX` while the run goes, for the turns that end
+/// then; past this too, the last turn's end is written when the run ends.
+pub const ENDS_MAX: usize = 1 << 20;
+/// How much of the newest output is kept with the end of a turn: enough for
+/// the message an app prints before it says that the turn is over.
+pub const TAIL_MAX: usize = 1 << 16;
 /// How long logs and records are kept.
 pub const KEEP_MS: f64 = 7.0 * 24.0 * 3600e3;
 /// Records kept, at most.

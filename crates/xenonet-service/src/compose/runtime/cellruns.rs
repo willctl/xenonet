@@ -350,10 +350,13 @@ fn end(w: &Runtime, dir: &Path, mut record: Value, id: &str, folder: &str, app: 
     record["ended"] = json!(now_ms());
     match ran {
         Ok(out) => {
+            // Read whole, since how it ended comes last; only what is kept
+            // of it is cut.
+            let printed = String::from_utf8_lossy(&out.stdout);
+            let finish = starts::finish(app, &printed);
+            let signed_out = starts::cell_signed_out(app, &printed);
+            let named = starts::session_of(app, &printed);
             let (text, capped) = capped(&out.stdout);
-            let finish = starts::finish(app, &text);
-            let signed_out = starts::cell_signed_out(app, &text);
-            let named = starts::session_of(app, &text);
             // The session Claude Code named in the cell is marked too, so
             // it is not taken up by its own id either. The mark is made here,
             // at the end, because the id is the guest's to name: a run that

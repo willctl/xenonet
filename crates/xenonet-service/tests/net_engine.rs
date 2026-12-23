@@ -2631,6 +2631,25 @@ async fn an_intents_run_survives_its_machine_restarting_and_a_cancel_stops_it_th
     let _ = std::fs::remove_dir_all(root);
 }
 
+/// A run that prints more than its log keeps ends as it ended: its last
+/// words are its own, and the intent it worked has them as its outcome.
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn an_intent_whose_run_printed_more_than_its_log_keeps_has_the_runs_last_words() {
+    let root = std::env::temp_dir().join(format!("xenonet-net-print-much-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let (a, b, c, project) = three_in_atlas(&root).await;
+    delegate(&b, DLG, vec![device(&b).await, device(&c).await], [&a, &b, &c]).await;
+    let (s, v) = b.window("POST", "/api/intents", json!({ "goal": "print-much: check the ledger", "target": "desk", "project": project, "delegation": DLG, "hours": 1 })).await;
+    assert_eq!(s, 200, "{v}");
+    let id = v["id"].as_str().unwrap().to_string();
+    intent_is(&b, &id, "done").await;
+    assert_eq!(intent(&b, &id).await["outcome"], "Done: ledger checked.");
+    drop((a, b, c));
+    let _ = std::fs::remove_dir_all(root);
+}
+
 /// What a service that stopped in the middle of its runs leaves: records of
 /// intents and runs with no end, and a check of a folder's instruction files
 /// still to make. Started again, desk fails the intent no run works any more

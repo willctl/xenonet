@@ -721,6 +721,11 @@ fn cells_on(root: &std::path::Path) -> (adytum::testing::FakeDriver, std::sync::
         if e.argv.iter().take(2).eq(["env", "-i"]) {
             let guest = d.folder(&e.cell, "/tmp/xn-in/atlas").expect("a folder driver");
             std::fs::write(guest.join("notes.md"), "new").expect("a new file");
+            // A run that prints more than is kept of it, when the project asks for one.
+            if guest.join("LOUD.md").exists() {
+                let event = format!("{{\"type\":\"user\",\"text\":\"{}\"}}\n", "x".repeat(1000));
+                return ok(&format!("{}{{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"Tidied it all.\",\"permission_denials\":[]}}\n", event.repeat(1500)));
+            }
             return ok("{\"type\":\"system\",\"session_id\":\"0190d3e0-0000-7000-8000-00000000c0de\"}\n{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"Tidied atlas.\",\"permission_denials\":[]}\n");
         }
         ok("")
@@ -1054,6 +1059,34 @@ async fn a_cell_run_is_kept_as_a_record_marked_confined_and_never_resumed_forked
     assert!(xenonet_service::compose::runtime::delivery::resume_turn(w, named, None, "and this", false).unwrap_err().contains("cell"));
     let why = sandbox::for_turn(w, named).unwrap_err();
     assert!(why.contains("cell"), "the session Claude Code named inside the cell is refused too: {why}");
+    drop(t);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// How a run in a cell ended is read from all it printed, though only the
+/// first of it is kept.
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn a_cell_run_that_printed_more_than_is_kept_still_ends_as_it_ended() {
+    let root = root("confine-cell-loud");
+    let t = two_networks(&root).await;
+    let w = &t.desk.world;
+    let atlas = root.join("desk/home/atlas");
+    std::fs::create_dir_all(&atlas).unwrap();
+    std::fs::write(atlas.join("LOUD.md"), "loud").unwrap();
+    let (_, runner) = cells_on(&root);
+    runner.prepare(&desk_wall(w)).expect("prepared");
+    w.starts.set_cells(runner);
+    w.starts.set_sign_in("sk-ant-oat01-made-up-token");
+    let (s, v) = t.desk.window("POST", "/api/start", json!({ "folder": atlas.to_string_lossy(), "prompt": "tidy atlas", "confine": "cell" })).await;
+    assert_eq!(s, 200, "{v}");
+    let record_file = std::path::Path::new(&w.setup.state_dir).join("cells").join("runs").join(v["session"].as_str().unwrap()).join("record.json");
+    let record = until_value("the run's end", 20, || async {
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(&record_file).ok()?).ok()?;
+        (v["state"] == "finished").then_some(v)
+    })
+    .await;
+    assert_eq!((&record["outcome"], &record["last"], &record["outputCapped"]), (&json!("finished"), &json!("Tidied it all."), &json!(true)));
+    assert!(std::fs::metadata(record_file.with_file_name("output.jsonl")).unwrap().len() <= 1 << 20);
     drop(t);
     let _ = std::fs::remove_dir_all(root);
 }
