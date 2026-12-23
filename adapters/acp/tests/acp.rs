@@ -7,7 +7,8 @@
 //! turn's text back, `caps` what XenoNet offered it, `env` the names of
 //! its environment, `permission` asks to run a command and says the
 //! option it got, `fs` asks for a file and a terminal, `wait` waits to be
-//! cancelled. A session opened in a folder named `needs-sign-in` asks to
+//! cancelled, `child` leaves a process running, `exit` ends the agent
+//! itself, and `ask-exit` asks for permission and then ends. A session opened in a folder named `needs-sign-in` asks to
 //! be signed in.
 #![expect(clippy::unwrap_used, clippy::panic, reason = "test code with a main of its own, which clippy.toml's test allowances don't reach: a failing test says where")]
 
@@ -53,6 +54,7 @@ fn main() {
         ("cancel_ends_the_turn_and_its_held_prompt", || cancel_ends_the_turn_and_its_held_prompt().boxed()),
         ("sign_in_is_the_persons", || sign_in_is_the_persons().boxed()),
         ("a_missing_agent_doesnt_start", || a_missing_agent_doesnt_start().boxed()),
+        ("an_agent_that_goes_closes_its_session", || an_agent_that_goes_closes_its_session().boxed()),
         ("close_stops_the_agent_and_what_it_started", || close_stops_the_agent_and_what_it_started().boxed()),
     ];
     let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("a runtime");
@@ -403,10 +405,32 @@ mod person {
     }
 }
 
-/// Closing the client stops the agent, and on Windows (its job object,
-/// which CI's Windows job runs this on) what the agent started too. The
-/// agent starts with CREATE_NO_WINDOW there, which this run goes through
-/// but can't observe.
+/// An agent that ends by itself: the turn under way says so, its session
+/// is closed, and a prompt it was waiting on is let go when the client
+/// closes.
+async fn an_agent_that_goes_closes_its_session() {
+    let host = Arc::new(TestHost::default());
+    let (client, session) = started(host).await;
+    assert!(!session.closed());
+    assert!(matches!(session.prompt(turn("exit")).await, Err(AcpError::Closed(_))));
+    session.ended().await;
+    assert!(session.closed());
+    assert!(matches!(session.prompt(turn("echo")).await, Err(AcpError::Closed(_))), "no turn reaches it");
+    client.close().await;
+
+    let (host, mut rx) = TestHost::asking();
+    let (client, session) = started(host).await;
+    let turn_done = tokio::spawn(async move { session.prompt(turn("ask-exit")).await });
+    let (_, mut answer) = rx.recv().await.expect("a prompt");
+    assert!(matches!(turn_done.await.unwrap(), Err(AcpError::Closed(_))));
+    client.close().await;
+    answer.closed().await;
+}
+
+/// Closing the client stops the agent and what it started, which it leaves
+/// running when it exits by itself: its process group, or on Windows (CI's
+/// Windows job runs this) its job object. The agent starts with
+/// CREATE_NO_WINDOW there, which this run goes through but can't observe.
 async fn close_stops_the_agent_and_what_it_started() {
     let host = Arc::new(TestHost::default());
     let (client, session) = started(host.clone()).await;
@@ -425,9 +449,7 @@ async fn close_stops_the_agent_and_what_it_started() {
         false
     };
     assert!(gone(agent).await, "the agent stopped");
-    if cfg!(windows) {
-        assert!(gone(child).await, "its job object stopped what it started");
-    }
+    assert!(gone(child).await, "what it started stopped with it");
 }
 
 // ----- the fake agent -----
@@ -510,6 +532,13 @@ mod fake {
                 };
                 say(&cx, &s, format!("outcome:{said}"))?;
                 return Ok(end);
+            }
+            "exit" => std::process::exit(3),
+            "ask-exit" => {
+                let ask = RequestPermissionRequest::new(s.clone(), ToolCallUpdate::new("t1", ToolCallUpdateFields::new()), Vec::new());
+                let _asked = cx.send_request(ask);
+                tokio::time::sleep(Duration::from_millis(300)).await;
+                std::process::exit(3);
             }
             "child" => {
                 let me = std::env::current_exe().unwrap();
