@@ -483,6 +483,13 @@ mod tests {
         // GPT-5.6 Sol's three months at a lower price, before and after.
         let sol = |d| price_of("gpt-5.6-sol", Some(day(d))).unwrap().input;
         assert_eq!((sol("2026-08-20"), sol("2026-08-21"), sol("2026-11-30")), (5.0, 4.0, 5.0));
+        // Gemini's Flash models at half price until the end of 2026: 3.6
+        // Flash from the day 3.7 Flash came out.
+        let flash = |m: &str, d| price_of(m, Some(day(d))).unwrap().output;
+        assert_eq!((flash("gemini-3.6-flash", "2026-08-12"), flash("gemini-3.6-flash", "2026-08-13")), (7.5, 3.75));
+        for m in ["gemini-3.6-flash", "gemini-3.7-flash", "gemini-3.8-flash"] {
+            assert_eq!((flash(m, "2026-12-31"), flash(m, "2027-01-01")), (3.75, 7.5), "{m}");
+        }
         // Sonnet 5.5's cache reads were halved.
         let read = |d| price_of("claude-sonnet-5-5", Some(day(d))).unwrap().read;
         assert_eq!((read("2026-10-06"), read("2026-10-07")), (0.2, 0.1));
