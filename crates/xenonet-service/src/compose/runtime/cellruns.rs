@@ -10,6 +10,7 @@
 //! store marks the run "confined: cell" before it begins, so it is never
 //! resumed, copied, woken or messaged (`sandbox::refuse_cell`).
 
+use crate::cells::check::Standing;
 use crate::cells::claude::ClaudeRun;
 use crate::cells::codex::CodexRun;
 use crate::cells::secret::RunSecret;
@@ -106,8 +107,21 @@ pub fn status(w: &Runtime) -> Result<Value, String> {
     if cfg!(windows) {
         return Ok(json!({ "wall": wall.as_str(), "supported": false, "prepared": null }));
     }
-    let prepared = runner(w)?.prepared(&wall).map_err(|e| e.to_string())?;
-    Ok(json!({ "wall": wall.as_str(), "supported": true, "prepared": prepared }))
+    let runner = runner(w)?;
+    let prepared = runner.prepared(&wall).map_err(|e| e.to_string())?;
+    let check = prepared.as_ref().map(|p| check_json(&runner.standing(&wall, p)));
+    Ok(json!({ "wall": wall.as_str(), "supported": true, "prepared": prepared, "check": check }))
+}
+
+/// What is known of a cell's wall, for the command that shows it.
+fn check_json(standing: &Standing) -> Value {
+    let mut v = json!({ "standing": standing.word() });
+    if let Standing::Checked { record, changed } = standing {
+        v["at"] = json!(record.at);
+        v["changed"] = json!(changed);
+        v["points"] = json!(record.points);
+    }
+    v
 }
 
 /// Starts the run in a cell and returns at once, with the run's id; the end
@@ -128,6 +142,12 @@ pub fn start(w: &Runtime, by: &Value, cwd: &str, prompt: &str, app: &str, answer
         return Err(ConfineError::NotPrepared { wall: wall.to_string() }.to_string());
     };
     if let Some(why) = prepared.stale(app) {
+        return Err(why);
+    }
+    // The wall's last check: found open, nothing begins from this cell, and
+    // otherwise what is known of it goes with the run.
+    let standing = runner.standing(&wall, &prepared);
+    if let Some(why) = standing.refusal(app) {
         return Err(why);
     }
     // The app's own sign-in: Claude Code's runs token, or Codex's API key or ChatGPT session.
@@ -191,7 +211,7 @@ pub fn start(w: &Runtime, by: &Value, cwd: &str, prompt: &str, app: &str, answer
     let record = json!({
         "id": id, "app": app, "confined": "cell", "folder": cwd, "prompt": prompt, "state": "running", "at": now, "by": by,
         "project": planned.project.to_string_lossy(), "projectId": planned.project_id.map(|(dev, ino)| json!([dev, ino])),
-        "cell": cell.as_str(), "chatgpt": handed.is_some(),
+        "cell": cell.as_str(), "chatgpt": handed.is_some(), "wallCheck": standing.word(),
     });
     let file = dir(w).join(&id);
     // Held before there is a record to find, and until the record has its end.
@@ -227,7 +247,9 @@ pub fn start(w: &Runtime, by: &Value, cwd: &str, prompt: &str, app: &str, answer
         }
         end(&world, &file, record, &run_id, &run_folder, &run_app, chatgpt_mode, ran, &answer);
     });
-    Ok(json!({ "session": id, "agent": null, "pid": null, "folder": folder, "app": app, "cell": true, "sandbox": { "domains": [], "words": words(app, chatgpt_mode) } }))
+    Ok(
+        json!({ "session": id, "agent": null, "pid": null, "folder": folder, "app": app, "cell": true, "sandbox": { "domains": [], "words": format!("{} {}", words(app, chatgpt_mode), standing.words(app)) } }),
+    )
 }
 
 /// The lock on a run's folder that the XenoNet running it holds, or None

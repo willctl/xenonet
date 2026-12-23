@@ -173,6 +173,14 @@ pub(super) async fn stop_programs(driver: &dyn Driver, name: &CellName) -> Resul
     Err(ConfineError::Host("the cell's programs could not all be stopped, so nothing is copied out of the cell".into()))
 }
 
+/// `env -i -C <folder>` and exactly the plan's variables: what every program
+/// of a run in a cell is started under.
+pub(super) fn clean_env(plan: &CellPlan, guest: &str) -> Vec<String> {
+    let mut argv: Vec<String> = ["env", "-i", "-C", guest].map(String::from).to_vec();
+    argv.extend(plan.env.iter().map(|(k, v)| format!("{k}={v}")));
+    argv
+}
+
 /// Whether `path` is a folder (not a link to one) owned by `user`: the start
 /// point is tested, not followed.
 pub(super) async fn require_folder_of(driver: &dyn Driver, name: &CellName, path: &str, user: &str) -> Result<(), ConfineError> {
@@ -365,23 +373,28 @@ impl CellRunner {
         result
     }
 
-    /// The cell's whole life, as `run_cell`'s, but from a clone.
-    async fn job_cell(&self, job: &dyn Job, from: &CellName, name: &CellName, stage: &Path, lock: std::fs::File) -> Result<Outcome, ConfineError> {
-        let cells = self.cells()?;
-        cells.reconcile().await.map_err(host)?;
-        let spec = CellSpec {
+    /// What a run's cell is made as: a clone of the prepared cell behind the
+    /// same wall, sealed, with nothing of the host's in it.
+    pub(super) fn run_spec(&self, name: &CellName, wall: &adytum::Wall, from: &CellName) -> CellSpec {
+        CellSpec {
             name: name.clone(),
             kind: self.kind.clone(),
             parent: None,
-            wall: job.plan().wall.clone(),
+            wall: wall.clone(),
             resources: Resources::default(),
             ports: Vec::new(),
             mounts: Vec::new(),
             sealed: true,
             network: None,
             clone_from: Some(from.clone()),
-        };
-        cells.create(&spec).await.map_err(host)?;
+        }
+    }
+
+    /// The cell's whole life, as `run_cell`'s, but from a clone.
+    async fn job_cell(&self, job: &dyn Job, from: &CellName, name: &CellName, stage: &Path, lock: std::fs::File) -> Result<Outcome, ConfineError> {
+        let cells = self.cells()?;
+        cells.reconcile().await.map_err(host)?;
+        cells.create(&self.run_spec(name, &job.plan().wall, from)).await.map_err(host)?;
         // Cloned: a prepare may work again.
         drop(lock);
         let mounted = Arc::new(AtomicBool::new(false));
@@ -405,7 +418,19 @@ impl CellRunner {
         }
     }
 
-    async fn job_in(&self, cells: &Cells, name: &CellName, job: &dyn Job, stage: &Path, mounted: &AtomicBool) -> Result<Outcome, ConfineError> {
+    /// The cell as a run finds it when its wrapper starts: the folders, the
+    /// copy of the project and what holds the run, each in place and checked.
+    /// The cell's check (`check.rs`) goes through this too, so what it looks
+    /// at is what a run gets. Returns the driver, the project's folder in the
+    /// cell and what was sent.
+    pub(super) async fn ready_job(
+        &self,
+        cells: &Cells,
+        name: &CellName,
+        job: &dyn Job,
+        stage: &Path,
+        mounted: &AtomicBool,
+    ) -> Result<(Arc<dyn Driver>, String, Manifest), ConfineError> {
         let plan = job.plan();
         cells.start(name).await.map_err(host)?;
         let driver = cells.driver_of(name).map_err(host)?;
@@ -456,6 +481,20 @@ impl CellRunner {
                 None => exec_ok(step.what, out)?,
             }
         }
+        Ok((driver, guest, manifest))
+    }
+
+    async fn job_in(&self, cells: &Cells, name: &CellName, job: &dyn Job, stage: &Path, mounted: &AtomicBool) -> Result<Outcome, ConfineError> {
+        let plan = job.plan();
+        let tmpfs = job.tmpfs();
+        let (driver, guest, manifest) = self.ready_job(cells, name, job, stage, mounted).await?;
+        let exec_ok = |what: &str, out: Output| {
+            if out.success() {
+                Ok(())
+            } else {
+                Err(ConfineError::Host(format!("{what}: {}", plain(out.stderr_lossy().trim()))))
+            }
+        };
 
         // The secret files go in last, once every check has passed, as the
         // stdin of root's `install`: never an argument, never a plan.
@@ -468,9 +507,7 @@ impl CellRunner {
 
         // The driver runs it as the cell's user. `env -i` empties whatever
         // the guest's login gave, then names exactly the plan's variables.
-        let mut argv: Vec<String> = ["env", "-i", "-C"].map(String::from).to_vec();
-        argv.push(guest.clone());
-        argv.extend(plan.env.iter().map(|(k, v)| format!("{k}={v}")));
+        let mut argv = clean_env(plan, &guest);
         argv.push(plan.program.clone());
         argv.extend(plan.args.iter().cloned());
         // The one place the sign-in meets the prompt.
