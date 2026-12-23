@@ -399,6 +399,18 @@ impl Db {
         rows.iter().map(|e| entry_of(e)).collect()
     }
 
+    /// The kept entries of `kind` this machine wrote in `network`, and still
+    /// holds, whose body names `intent`, in order.
+    pub fn feed_out_on_intent(&self, network: &str, kind: Kind, intent: &str) -> R<Vec<FeedEntry>> {
+        let rows: Vec<String> = self.read(|c| {
+            let mut q =
+                c.prepare("SELECT entry FROM feed_out WHERE network = ?1 AND kind = ?2 AND entry IS NOT NULL AND json_extract(entry, '$.body.intent') = ?3 ORDER BY inc, seq")?;
+            let rows = q.query_map(params![network, kind.as_str(), intent], |r| r.get(0))?.collect::<Result<Vec<_>, _>>()?;
+            Ok(rows)
+        })?;
+        rows.iter().map(|e| entry_of(e)).collect()
+    }
+
     /// How many kept entries are held behind a gap in `network`.
     pub fn feed_held_count(&self, network: &str) -> R<u64> {
         self.read(|c| Ok(num(c.query_row("SELECT count(*) FROM feed_held WHERE network = ?1", params![network], |r| r.get(0))?)))

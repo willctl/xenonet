@@ -75,6 +75,12 @@ pub const PRESENCE_MS: f64 = 2000.0;
 const SETTLE_MS: f64 = 5000.0;
 /// How long a message is sent again until its receipt comes: a week.
 const OUTBOX_MS: f64 = 7.0 * 24.0 * 3600e3;
+/// How long telling the networks that a handoff was taken takes at most: one
+/// decided longer ago whose networks weren't all told was cut short.
+const TELL_MS: f64 = 5000.0;
+/// Where each offer made here went, by its handoff, until every one of those
+/// networks was told it's gone (`offer_went_to`).
+const HANDOFF_NETS: &str = "handoff-nets:";
 /// A handoff no one takes lapses after a week.
 const HANDOFF_MS: f64 = 7.0 * 24.0 * 3600e3;
 /// An edit counts as the agent's for half an hour, as the engine says.
@@ -282,7 +288,9 @@ pub(crate) fn send_with(w: &Runtime, to: To, kind: Kind, body: Value, authority:
 ///
 /// What applying an entry sends goes once its transaction is committed
 /// (`once_committed`): the thread that sends takes the network's locks,
-/// which other threads hold while they wait for the store.
+/// which other threads hold while they wait for the store. A stop between the
+/// two loses it, so what announces a state kept here is found missing and
+/// sent on a tick (`settle_left`, `intents::tick`).
 pub(crate) fn send_in(w: &Runtime, network: Option<String>, to: To, kind: Kind, body: Value, authority: Option<Value>) {
     once_committed(w, move |w| {
         debug_assert!(w.setup.db.as_ref().is_none_or(|d| !d.in_transaction()), "a {} sent inside a store transaction", kind.as_str());
@@ -487,7 +495,8 @@ pub fn removed(w: &Runtime, host: &str) {
 }
 
 /// What this host tells the others now, if it changed: presence; and
-/// handoffs made here that lapsed, and messages no one read, or with no
+/// handoffs made here that lapsed, or whose end a stop kept from the
+/// networks, and messages no one read, or with no
 /// receipt from a host that came back; and the intents that expired or
 /// wait to be started here. And this machine's own pages, of what changed in
 /// the network.
@@ -498,6 +507,7 @@ pub fn tick(w: &Runtime) {
     }
     presence(w, false);
     lapse(w);
+    settle_left(w);
     unread(w);
     resend_due(w);
     crate::compose::runtime::intents::tick(w);
@@ -2446,9 +2456,37 @@ fn settled(w: &Runtime, r: &Row, op: &str, by: Option<&str>) {
         }
         send_handoff(w, Some(network), None, body);
     }
-    // Settled: where it went isn't needed again.
-    if let (Some(db), Some(id)) = (w.setup.db.as_ref(), r.text("id")) {
-        let _ = db.set_setting(&format!("handoff-nets:{id}"), None);
+    // Settled: where it went isn't needed again. Forgotten after the last
+    // was told, so a stop before then leaves it to be finished
+    // (`settle_left`).
+    if let Some(id) = r.text("id").map(str::to_string) {
+        once_committed(w, move |w| forget_went(w, &id));
+    }
+}
+
+fn forget_went(w: &Runtime, id: &str) {
+    if let Some(db) = w.setup.db.as_ref() {
+        let _ = db.set_setting(&format!("{HANDOFF_NETS}{id}"), None);
+    }
+}
+
+/// Tells the networks what a stop kept from them: a handoff made here that
+/// was taken or lapsed, and where its offer went still kept. One told twice
+/// is settled once.
+fn settle_left(w: &Runtime) {
+    let Some(db) = w.setup.db.as_ref() else { return };
+    let now = now_ms();
+    for id in db.settings_under(HANDOFF_NETS).unwrap_or_default() {
+        let Ok(r) = store(w, |s| s.handoff(&id)) else { continue };
+        let Some(r) = r else {
+            forget_went(w, &id);
+            continue;
+        };
+        let Some(op) = r.text("state").filter(|s| *s != "open") else { continue };
+        if r.num("taken_at").is_some_and(|at| now - at < TELL_MS) {
+            continue;
+        }
+        settled(w, &r, op, r.text("taken_by"));
     }
 }
 
@@ -2458,13 +2496,13 @@ fn settled(w: &Runtime, r: &Row, op: &str, by: Option<&str>) {
 fn offer_went_to(w: &Runtime, id: &str, project: Option<&str>, host: Option<&str>) {
     let Some(db) = w.setup.db.as_ref() else { return };
     let nets: Vec<String> = net(w).networks_for(project).into_iter().filter(|n| host.is_none_or(|h| net(w).networks_with(h).contains(n))).collect();
-    let _ = db.set_setting(&format!("handoff-nets:{id}"), Some(&json!(nets)));
+    let _ = db.set_setting(&format!("{HANDOFF_NETS}{id}"), Some(&json!(nets)));
 }
 
 /// What `offer_went_to` kept for `id`, or None for an offer made before it
 /// was kept.
 fn went_to(w: &Runtime, id: &str) -> Option<Vec<String>> {
-    let kept = w.setup.db.as_ref()?.setting(&format!("handoff-nets:{id}")).ok()?;
+    let kept = w.setup.db.as_ref()?.setting(&format!("{HANDOFF_NETS}{id}")).ok()?;
     kept.as_array().map(|a| a.iter().filter_map(|n| n.as_str().map(str::to_string)).collect())
 }
 
