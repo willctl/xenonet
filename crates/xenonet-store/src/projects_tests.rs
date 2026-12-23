@@ -238,3 +238,30 @@ fn a_candidate_worktree_is_in_once_its_main_is() {
     let (wt, _) = db.ensure(&worktree("/w/clone/wt", "/w/clone", "github.com/a/app", "/w/clone/.git"), 4).unwrap();
     assert!(wt.confirmed);
 }
+
+#[test]
+fn a_checkout_found_as_it_was_is_not_written_again() {
+    let db = db();
+    owned(&db, "prs_a", 7);
+    let key = "github.com/a/atlas";
+    let as_it_was = [repo("/w/atlas", key), worktree("/w/atlas-x", "/w/atlas", key, "/w/atlas/.git"), folder("/w/notes")];
+    // How many rows a reconcile writes.
+    let mut now = 0;
+    let mut writes = |found: &[Found]| {
+        now += 1;
+        let total = || db.read(|c| Ok(c.query_row("SELECT total_changes()", [], |r| r.get::<_, i64>(0))?)).unwrap();
+        let before = total();
+        db.reconcile(found, now).unwrap();
+        total() - before
+    };
+    writes(&as_it_was);
+    assert_eq!(writes(&as_it_was), 0);
+    let [main, wt, notes] = as_it_was.clone();
+    let branch = [Found { branch: Some("next".into()), ..main.clone() }, wt.clone(), notes.clone()];
+    assert_eq!((writes(&branch), writes(&branch)), (1, 0));
+    let head = [Found { head: None, ..branch[0].clone() }, wt, notes.clone()];
+    assert_eq!((writes(&head), writes(&head)), (1, 0));
+    assert_eq!((writes(&head[..2]), writes(&head[..2])), (1, 0), "one gone, once");
+    assert_eq!((writes(&head), writes(&head)), (1, 0), "and back, once");
+    assert_eq!(db.checkouts().unwrap()[0].branch.as_deref(), Some("next"));
+}
