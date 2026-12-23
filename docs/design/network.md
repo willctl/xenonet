@@ -340,10 +340,14 @@ stale incarnation, or serve a subset that hides a fork. So:
   and starts over. A fork split across two holders shows in `prev`.
 - **Members only.** A holder serves a network's entries only to a current
   member of it by its own chain, sealed again for that member, 256 an
-  answer at most. Entries signed before the requester was admitted go only
+  answer at most. Once those are applied, the receiver asks the same
+  holder for the next ones, until it holds as much as the furthest hello
+  said (`Fetches::rest`). Entries signed before the requester was admitted go only
   inside the author's own compaction (the live set), never as history the
-  new member wasn't there for; without one, the holder says it lacks them
-  and the receiver asks the author.
+  new member wasn't there for: the holder reads on until the compact entry
+  that covers them (`holder::gather`). Without one, or with some of the
+  range itself held only as headers, it says it lacks them and the
+  receiver asks the author.
 - **Rate limits** per requester: 600 records and 60 messages a minute.
 
 ## Mailboxes and Held receipts

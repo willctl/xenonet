@@ -286,6 +286,16 @@ impl Party {
         }
     }
 
+    /// Its head of `author`'s feed moved.
+    fn filled(&self, author: &str, network: &str) {
+        let head = self.head(author, network);
+        let by_author = self.views.locked().get(network).and_then(|v| v.by_machine(author).map(|m| PeerId(m.keys.sign)));
+        let ask = self.fetching.locked().fetches.rest(network, author, head, by_author, self.now_ms());
+        if let Some(a) = ask {
+            self.ask(a);
+        }
+    }
+
     fn lacks(&self, network: &str, author: &str, from: PeerId) {
         let ask = {
             let mut f = self.fetching.locked();
@@ -583,8 +593,7 @@ impl Machine for Party {
             Offer::New(applied) => {
                 self.ended.locked().extend(applied.ended.iter().copied());
                 self.applied.locked().extend(applied.entries);
-                let head = self.head(&author, &network);
-                self.fetching.locked().fetches.filled(&network, &author, head);
+                self.filled(&author, &network);
             }
             Offer::Duplicate => {
                 self.duplicates.fetch_add(1, Ordering::SeqCst);
@@ -631,11 +640,14 @@ impl Machine for Party {
                     }
                     crate::holder::Held { entry, open: !ended.contains(&e.pos()) }
                 })
+                .take(crate::holder::SERVE)
                 .collect()
         };
         let admitted = self.admitted.locked().clone();
         let at = |m: &Member| admitted.get(&(network.to_string(), m.id.clone())).copied().unwrap_or(0);
+        let here = self.member_by_peer(network, peer).map_or(0, |m| at(&m));
         let now = self.now_ms();
+        let held = |from: Pos| crate::holder::gather(from, here, held);
         let out = crate::holder::serve(&view, at, peer, (network, author, from), held, &mut self.fetching.locked().limits, now);
         self.served.fetch_add(out.iter().filter(|o| matches!(o, Out::Envelope(_))).count() as u64, Ordering::SeqCst);
         out
@@ -691,13 +703,13 @@ impl Machine for Party {
                     self.lacks(&network, &author, peer);
                     return;
                 };
+                self.fetching.locked().fetches.compacted(&network, &author, c.compact().pos());
                 let offered = self.feed.locked().offer_compacted(c);
                 if let Ok(Offer::New(applied)) = offered {
                     self.ended.locked().extend(applied.ended.iter().copied());
                     self.applied.locked().extend(applied.entries);
                 }
-                let head = self.head(&author, &network);
-                self.fetching.locked().fetches.filled(&network, &author, head);
+                self.filled(&author, &network);
             }
             _ => {}
         }
@@ -1166,18 +1178,6 @@ fn the_removal_queued_for_the_removed_machine_goes_though_its_network_left_the_c
 }
 
 #[test]
-fn a_clock_ahead_shows_as_skew_its_entries_are_taken_and_only_its_presence_dropped() {
-    let mut s = sim(16);
-    let ten_min = 10 * 60 * 1000;
-    let a = Party::new(A, &[(N1, &[A, B])]);
-    let b = Party::with_clock(B, &[(N1, &[A, B])], ten_min);
-    serve(&mut s, &a);
-    let (a2, b2) = (a.clone(), b.clone());
-    s.client("b", async move {
-        b2.start().await?;
-        settled(&b2, &a2).await?;
-        let skew = a2.links().peers()[&peer(B)].skew_ms.unwrap();
-#[test]
 fn a_record_past_the_limit_is_left_out_and_the_next_one_goes_on_the_same_connection() {
     let mut s = sim(27);
     let a = Party::new(A, &[(N1, &[A, B])]);
@@ -1205,6 +1205,18 @@ fn a_record_past_the_limit_is_left_out_and_the_next_one_goes_on_the_same_connect
     s.run().unwrap();
 }
 
+#[test]
+fn a_clock_ahead_shows_as_skew_its_entries_are_taken_and_only_its_presence_dropped() {
+    let mut s = sim(16);
+    let ten_min = 10 * 60 * 1000;
+    let a = Party::new(A, &[(N1, &[A, B])]);
+    let b = Party::with_clock(B, &[(N1, &[A, B])], ten_min);
+    serve(&mut s, &a);
+    let (a2, b2) = (a.clone(), b.clone());
+    s.client("b", async move {
+        b2.start().await?;
+        settled(&b2, &a2).await?;
+        let skew = a2.links().peers()[&peer(B)].skew_ms.unwrap();
         assert!((ten_min - 1000..=ten_min + 1000).contains(&skew), "{skew}");
         // A kept entry and a message, ten minutes ahead: taken.
         let kept = b2.claim(N1, 1);
