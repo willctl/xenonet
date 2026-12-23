@@ -33,6 +33,14 @@ fn pick(from: &Value, keys: &[&str]) -> Value {
     Value::Object(m)
 }
 
+/// How much of each source XenoNet reads: the projects, then each app's
+/// sessions in its adapter's words, as the doctor says them.
+fn reads(sources: &[Value]) -> Vec<String> {
+    let count = |name: &str| sources.iter().find(|x| str(x, "name") == Some(name) && on(x, "ok")).and_then(|x| have(x, "count"));
+    let projects = count("projects").map(|n| plural(xenonet_text::text::to_number(Some(n)), "project"));
+    projects.into_iter().chain(xenonet_adapter::platforms().iter().filter_map(|p| p.counted_words(count(p.id())?))).collect()
+}
+
 pub fn run(_args: &[String], flags: &Flags) -> Done {
     let Some(s) = find(flags) else {
         if flags.on("json") {
@@ -82,11 +90,7 @@ pub fn run(_args: &[String], flags: &Flags) -> Done {
         return Ok(0);
     }
 
-    let count = |name: &str| {
-        list(health, "sources").iter().find(|x| str(x, "name") == Some(name) && on(x, "ok")).and_then(|x| have(x, "count")).map(|n| xenonet_text::text::to_number(Some(n)))
-    };
-    let reads: Vec<String> =
-        [("projects", "project"), ("claude", "Claude session"), ("codex", "Codex thread")].iter().filter_map(|(k, word)| count(k).map(|n| plural(n, word))).collect();
+    let reads = reads(list(health, "sources"));
     let connected = agents.iter().filter(|a| on(a, "reachable")).count();
     let working = agents.iter().filter(|a| str(a, "status") == Some("working")).count();
     let mut rows = vec![
@@ -144,4 +148,19 @@ pub fn run(_args: &[String], flags: &Flags) -> Done {
     print(format!("{} {}{version} {}", c::green("●"), c::bold(name_of(&s)), c::dim(format!("on 127.0.0.1:{}{}", s.port, if on(health, "demo") { ", made-up data" } else { "" }))));
     print(table(&rows, Layout::wrapped(2)));
     Ok(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::reads;
+    use serde_json::json;
+
+    #[test]
+    fn it_says_what_it_reads_of_every_app_with_an_adapter() {
+        xenonet_platforms::install();
+        let of = |name: &str, ok: bool, count: u32| json!({ "name": name, "ok": ok, "count": count });
+        assert_eq!(reads(&[of("projects", true, 1), of("grok", true, 2), of("codex", false, 3)]).len(), 2);
+        assert!(reads(&[of("grok", true, 2)])[0].contains("Grok"));
+        assert_eq!(reads(&[]), Vec::<String>::new());
+    }
 }
