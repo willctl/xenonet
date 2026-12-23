@@ -1,5 +1,5 @@
 {
-  "source": "claude mcp list, on a made-up .mcp.json: a header for each name, none of them set. One it withholds arrives empty, another as written. The names are those in Claude Code's own program, and other tools' credentials",
+  "source": "claude mcp list, on a made-up .mcp.json: a header for each name, none of them set. One it withholds arrives empty, another as written. The names are the ones that could be read out of Claude Code's own program (some 3,000), and other tools' credentials, so one it withholds may be missing",
   "version": "2.1.357",
   "syntax": [
     "${VAR}",

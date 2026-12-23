@@ -7,10 +7,11 @@
 //   npm run cargo -- build -p xenonet-mcp-catalog --example discover
 //   node integrations/mcp/interop/run.mjs <packages dir> [--write]
 //
-// <packages dir> holds the SDKs (it installs what's missing: npm and a
-// Python virtual environment). XENONET_BIN and DISCOVER_BIN name the
-// binaries when they're elsewhere, and GATEWAY_URL with GATEWAY_TOKEN adds
-// the actor gateway's side. --write keeps the answers in ../interop.json.
+// <packages dir> holds the SDKs, at the versions integration.json has (it
+// installs what isn't there: npm and a Python virtual environment).
+// XENONET_BIN and DISCOVER_BIN name the binaries when they're elsewhere, and
+// GATEWAY_URL with GATEWAY_TOKEN adds the actor gateway's side. --write keeps
+// the answers in ../interop.json.
 import { execFile, spawn } from "node:child_process";
 import fs from "node:fs";
 import net from "node:net";
@@ -38,11 +39,10 @@ const install = (cmd, args) => new Promise((ok, no) => execFile(cmd, args, { cwd
 fs.mkdirSync(dir, { recursive: true });
 if (!fs.existsSync(path.join(dir, "package.json"))) fs.writeFileSync(path.join(dir, "package.json"), '{"private":true}\n');
 const npm = ["@modelcontextprotocol/sdk", "@modelcontextprotocol/client", "@modelcontextprotocol/server", "@modelcontextprotocol/server-everything"];
-if (npm.some((p) => !fs.existsSync(path.join(dir, "node_modules", p)))) await install("npm", ["install", "--no-audit", "--no-fund", ...npm.map((p) => `${p}@${versions[p]}`), "zod@4"]);
-if (!fs.existsSync(python)) {
-  await install("python3", ["-m", "venv", path.join(dir, "py")]);
-  await install(python, ["-m", "pip", "install", "-q", `mcp==${versions.mcp}`]);
-}
+const have = (p) => { try { return JSON.parse(fs.readFileSync(path.join(dir, "node_modules", p, "package.json"), "utf8")).version; } catch { return null; } };
+if (npm.some((p) => have(p) !== versions[p])) await install("npm", ["install", "--no-audit", "--no-fund", ...npm.map((p) => `${p}@${versions[p]}`), "zod@4"]);
+if (!fs.existsSync(python)) await install("python3", ["-m", "venv", path.join(dir, "py")]);
+await install(python, ["-m", "pip", "install", "-q", `mcp==${versions.mcp}`]);
 
 // ---------- the SDKs' clients, and XenoNet's servers ----------
 
