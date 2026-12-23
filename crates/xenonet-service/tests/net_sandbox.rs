@@ -688,7 +688,7 @@ fn cells_on(root: &std::path::Path) -> (adytum::testing::FakeDriver, std::sync::
         let line = e.argv.join(" ");
         // What prepare asks of Codex: its version, a sandbox with a /proc of its own, and OpenAI refusing a made-up key.
         if line.contains("/usr/local/libexec/xenonet-codex/codex --version") {
-            return ok("codex-cli 0.171.0\n");
+            return ok(&format!("codex-cli {}\n", xenonet_service::cells::codex::PIN.version));
         }
         if line.contains(" sandbox -P xn-cell ") && line.contains("canary-checked") {
             return ok("canary-checked\n");
