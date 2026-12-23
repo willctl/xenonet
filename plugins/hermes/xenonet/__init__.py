@@ -152,7 +152,9 @@ def edited_paths(tool, args, cwd=None):
         if not os.path.isabs(p):
             if not cwd:
                 continue
-            p = os.path.normpath(os.path.join(cwd, p))
+            p = os.path.join(cwd, p)
+        # Spelled one way, so the same file named twice is one.
+        p = os.path.normpath(p)
         if len(p) <= 1024 and p not in out:
             out.append(p)
     return out[:PATHS_MAX]
