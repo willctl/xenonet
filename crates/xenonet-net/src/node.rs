@@ -1672,17 +1672,20 @@ impl Node {
     pub async fn settings(&self, change: Change, at_window: bool) -> R<Value> {
         let Change { titles_only, share_load, start, wake } = change;
         let n = &self.shared;
-        {
-            let mut guard = n.net.writing();
-            let net = guard.as_mut().ok_or_else(not_in)?;
+        // The store's turn comes before the lock: this machine's presence
+        // reads the network while it has the store.
+        crate::persist::on_turn(n.opts.persist.as_ref(), || {
+            let mut net = n.network().ok_or_else(not_in)?;
             if let Some(t) = titles_only {
                 net.titles_only = t;
             }
             if let Some(s) = share_load {
                 net.share_load = s;
             }
-            n.dir.write_network(net)?;
-        }
+            n.dir.write_network(&net)?;
+            *n.net.writing() = Some(net);
+            Ok(())
+        })?;
         if start.is_some() || wake.is_some() {
             let me = n.network().ok_or_else(not_in)?.host;
             return self.set_reach(&me, start.as_deref(), wake.as_deref(), at_window).await;
@@ -1732,7 +1735,8 @@ impl Node {
         }
         let mut e = n.draft(Op::Settings, target);
         e.settings = Some(to);
-        let presence = match e.presence_for(&n.roster().view()) {
+        let what = e.presence_for(&n.roster().view());
+        let presence = match what {
             Some(what) => Some(n.identity.prove(at_window, what, &e.digest(), &format!("let your network reach {host} further"), now)?),
             None => None,
         };
@@ -1850,7 +1854,8 @@ impl Node {
         let mut e = n.draft(Op::Relays, me);
         e.relays = Some(to);
         let now = n.now() as i64;
-        let presence = match e.presence_for(&n.roster().view()) {
+        let what = e.presence_for(&n.roster().view());
+        let presence = match what {
             Some(what) => Some(n.identity.prove(at_window, what, &e.digest(), "let your network's machines reach each other through another relay", now)?),
             None => None,
         };
@@ -2077,7 +2082,8 @@ impl Node {
             return Err(NetError::new(404, "nothing", "nothing waits for approval by that id: xenonet net status lists what does"));
         };
         let (op, host) = (e.op.as_str(), e.host.id.clone());
-        let presence = match e.presence_for(&n.roster().view()) {
+        let what = e.presence_for(&n.roster().view());
+        let presence = match what {
             Some(what) => Some(n.identity.prove(at_window, what, &e.digest(), &format!("approve {op} for {host} in your XenoNet network"), n.now() as i64)?),
             None => None,
         };
