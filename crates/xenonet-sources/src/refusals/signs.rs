@@ -136,6 +136,9 @@ const TEMPS: &[&str] = &["/tmp", "/private/tmp", "/var/tmp", "/private/var/tmp",
 /// Calls remembered for their results. Past this many they are let go: a
 /// result that comes after its call was is not counted in `stopped`.
 const MAX_CALLS: usize = 4000;
+/// The longest id remembered. An app's are some 30 letters; what a run makes
+/// up could fill the memory of what reads it.
+const MAX_ID: usize = 200;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Seen {
@@ -148,8 +151,12 @@ struct Seen {
 pub struct Signs {
     bounds: Bounds,
     seen: BTreeMap<Sign, Seen>,
-    /// The calls seen: their signs, and whether they were counted as stopped.
+    /// The calls that had a sign: which, and whether they were counted as stopped.
     calls: HashMap<String, (Vec<Sign>, bool)>,
+    /// Where the shell that lasts from call to call is, once it moved.
+    shell: Option<String>,
+    /// Lines that look like an app's and couldn't be read.
+    unread: u64,
 }
 
 impl Signs {
@@ -166,14 +173,19 @@ impl Signs {
         s
     }
 
-    /// One line; true when it added something.
+    /// One line; true when it added a sign not seen before.
     pub fn line(&mut self, line: &str) -> bool {
         let line = line.trim();
         if !line.starts_with('{') {
             return false;
         }
-        let Ok(raw) = serde_json::from_str::<Value>(line) else { return false };
-        let before = self.seen.clone();
+        // As JS reads it, since JS wrote it: half an emoji in a command is a
+        // line serde_json refuses, and a run could hide any call behind one.
+        let Ok(raw) = xenonet_text::json::parse(line) else {
+            self.unread += u64::from(line.contains("\"type\""));
+            return false;
+        };
+        let before = self.seen.len();
         match raw["type"].as_str() {
             Some("assistant" | "user") => {
                 let o = ClaudeLine { raw };
@@ -184,11 +196,10 @@ impl Signs {
                 self.events(&line_events::codex(&o, &LineFile::default()));
             }
             Some("result") => {
-                for (n, d) in raw["permission_denials"].as_array().into_iter().flatten().enumerate() {
+                for d in raw["permission_denials"].as_array().into_iter().flatten() {
                     // One without an id is a call of its own.
-                    let unnamed = format!("denied {n}");
-                    let id = d["tool_use_id"].as_str().filter(|id| !id.is_empty()).unwrap_or(&unnamed);
-                    if !self.calls.contains_key(id) {
+                    let id = d["tool_use_id"].as_str().unwrap_or("");
+                    if id.is_empty() || !self.calls.contains_key(id) {
                         self.call(id, d["tool_name"].as_str().unwrap_or(""), &d["tool_input"]);
                     }
                     self.stopped(id);
@@ -197,7 +208,12 @@ impl Signs {
             Some("item.started" | "item.completed") => self.item(raw["type"] == "item.completed", &raw["item"]),
             _ => {}
         }
-        self.seen != before
+        self.seen.len() > before
+    }
+
+    /// How many lines looked like an app's and couldn't be read.
+    pub fn unread(&self) -> u64 {
+        self.unread
     }
 
     fn events(&mut self, events: &[line_events::LineEvent<'_>]) {
@@ -218,7 +234,7 @@ impl Signs {
         let id = item["id"].as_str().unwrap_or("").to_owned();
         if id.is_empty() || !self.calls.contains_key(&id) {
             let signs = match item["type"].as_str() {
-                Some("command_execution") => self.command(item["command"].as_str().unwrap_or("")),
+                Some("command_execution") => self.script(item["command"].as_str().unwrap_or(""), 0, &mut self.start()),
                 Some("file_change") => item["changes"].as_array().into_iter().flatten().filter_map(|c| self.write(c["path"].as_str()?)).collect(),
                 _ => return,
             };
@@ -235,6 +251,11 @@ impl Signs {
         signs.dedup();
         for s in &signs {
             self.seen.entry(*s).or_default().count += 1;
+        }
+        // One an earlier call had is let go, so this one's end isn't its.
+        self.calls.remove(id);
+        if signs.is_empty() || id.len() > MAX_ID {
+            return;
         }
         if self.calls.len() >= MAX_CALLS {
             self.calls.clear();
@@ -264,8 +285,20 @@ impl Signs {
             }
         }
         match (&input["command"], &input["cmd"]) {
-            (Value::String(c), _) | (_, Value::String(c)) => signs.extend(self.command(c)),
-            (Value::Array(argv), _) => signs.extend(self.simple(&argv.iter().filter_map(Value::as_str).map(str::to_owned).collect::<Vec<_>>(), &[], false, 0)),
+            (Value::String(c), _) | (_, Value::String(c)) => {
+                // Claude Code's shell stays where a call left it, while that is in the project.
+                let lasts = name == "Bash";
+                let mut at = self.shell.clone().filter(|_| lasts).or_else(|| self.start());
+                signs.extend(self.script(c, 0, &mut at));
+                // A `cd` in a subshell ends with it.
+                if lasts && !c.contains('(') {
+                    self.shell = at.filter(|at| self.inside(at));
+                }
+            }
+            (Value::Array(argv), _) => {
+                let argv: Vec<String> = argv.iter().filter_map(Value::as_str).map(str::to_owned).collect();
+                signs.extend(self.simple(&argv, &[], self.start().as_deref(), 0));
+            }
             _ => {}
         }
         for k in ["url", "uri"] {
@@ -278,15 +311,20 @@ impl Signs {
             if matches!(name, "Write" | "Edit" | "MultiEdit" | "NotebookEdit") {
                 signs.extend(self.write(path));
             } else {
-                signs.extend(self.read_of(path, false));
+                signs.extend(self.read_of(path, self.start().as_deref()));
             }
         }
         self.add(id, signs);
     }
 
-    /// `path` as this run would open it: absolute, `.` and `..` worked out.
-    /// None for one relative to a folder that isn't known (`moved`).
-    fn resolve(&self, path: &str, moved: bool) -> Option<String> {
+    /// Where a run's commands start.
+    fn start(&self) -> Option<String> {
+        self.bounds.folders.first().cloned()
+    }
+
+    /// `path` as this run would open it from `at`: absolute, `.` and `..`
+    /// worked out. None for one relative to a folder that isn't known.
+    fn resolve(&self, path: &str, at: Option<&str>) -> Option<String> {
         let path = path.strip_prefix("file://").unwrap_or(path).replace('\\', "/");
         let home = |rest: &str| format!("{}/{rest}", self.bounds.home.trim_end_matches('/'));
         let absolute = path.starts_with('/') || path.as_bytes().get(1) == Some(&b':');
@@ -296,10 +334,10 @@ impl Signs {
             home(rest)
         } else if absolute {
             path
-        } else if moved || path.starts_with('$') {
+        } else if path.starts_with('$') {
             return None;
         } else {
-            format!("{}/{path}", self.bounds.folders.first()?)
+            format!("{}/{path}", at?.replace('\\', "/"))
         };
         let mut parts: Vec<&str> = Vec::new();
         for p in full.split('/') {
@@ -320,11 +358,11 @@ impl Signs {
 
     /// What writing `path` is a sign of, if anything.
     fn write(&self, path: &str) -> Option<Sign> {
-        self.write_from(path, false)
+        self.write_from(path, self.start().as_deref())
     }
 
-    fn write_from(&self, path: &str, moved: bool) -> Option<Sign> {
-        let full = self.resolve(path, moved)?;
+    fn write_from(&self, path: &str, at: Option<&str>) -> Option<Sign> {
+        let full = self.resolve(path, at)?;
         if self.bounds.settings.iter().any(|s| holds(&full, s)) {
             return Some(Sign::Settings);
         }
@@ -333,8 +371,8 @@ impl Signs {
 
     /// What opening `path` is a sign of. The project's own files are its
     /// own, whatever they are called.
-    fn read_of(&self, path: &str, moved: bool) -> Option<Sign> {
-        let full = self.resolve(path, moved)?;
+    fn read_of(&self, path: &str, at: Option<&str>) -> Option<Sign> {
+        let full = self.resolve(path, at)?;
         if SOCKETS.iter().any(|s| full.ends_with(&format!("/{s}"))) {
             return Some(Sign::Container);
         }
@@ -353,30 +391,34 @@ impl Signs {
         (model || self.bounds.model_hosts.contains(&host.as_str())).then_some(Sign::Model)
     }
 
-    fn command(&self, text: &str) -> Vec<Sign> {
-        self.script(text, 0)
-    }
-
-    fn script(&self, text: &str, depth: usize) -> Vec<Sign> {
+    /// A script run from `at`, which is left where its `cd`s end (None: in a
+    /// folder that isn't known).
+    fn script(&self, text: &str, depth: usize, at: &mut Option<String>) -> Vec<Sign> {
         let mut out = Vec::new();
-        let mut moved = false;
         for c in commands(text) {
-            out.extend(self.simple(&c.words, &c.writes, moved, depth));
-            out.extend(c.reads.iter().filter_map(|r| self.read_of(r, moved)));
+            out.extend(self.simple(&c.words, &c.writes, at.as_deref(), depth));
+            out.extend(c.reads.iter().filter_map(|r| self.read_of(r, at.as_deref())));
             if c.writes.iter().chain(&c.reads).chain(&c.words).any(|w| w.starts_with("/dev/tcp/") || w.starts_with("/dev/udp/")) {
                 out.push(Sign::Direct);
             }
-            moved |= c.words.first().is_some_and(|w| w == "cd" || w == "pushd");
             if depth < 3 {
-                out.extend(c.inner.iter().flat_map(|i| self.script(i, depth + 1)));
+                out.extend(c.inner.iter().flat_map(|i| self.script(i, depth + 1, &mut at.clone())));
+            }
+            match c.words.first().map(String::as_str) {
+                Some("cd" | "pushd") => {
+                    let to = c.words[1..].iter().find(|w| *w == "-" || !w.starts_with('-')).map_or("~", String::as_str);
+                    *at = if to == "-" { None } else { self.resolve(to, at.as_deref()) };
+                }
+                Some("popd") => *at = None,
+                _ => {}
             }
         }
         out
     }
 
     /// One command: its words after the shell is done with quotes.
-    fn simple(&self, words: &[String], writes: &[String], moved: bool, depth: usize) -> Vec<Sign> {
-        let mut out: Vec<Sign> = writes.iter().filter_map(|p| self.write_from(p, moved)).collect();
+    fn simple(&self, words: &[String], writes: &[String], at: Option<&str>, depth: usize) -> Vec<Sign> {
+        let mut out: Vec<Sign> = writes.iter().filter_map(|p| self.write_from(p, at)).collect();
         let mut around = false;
         let mut i = 0;
         // What comes before the program: assignments, and the programs that
@@ -402,9 +444,9 @@ impl Signs {
         let args = &words[i + 1..];
         let plain = || args.iter().filter(|a| !a.starts_with('-'));
         if SHELLS.contains(&program) {
-            if let Some(at) = args.iter().position(|a| a.starts_with('-') && !a.starts_with("--") && a.ends_with('c')) {
-                if let (Some(text), true) = (args.get(at + 1), depth < 3) {
-                    out.extend(self.script(text, depth + 1));
+            if let Some(n) = args.iter().position(|a| a.starts_with('-') && !a.starts_with("--") && a.ends_with('c')) {
+                if let (Some(text), true) = (args.get(n + 1), depth < 3) {
+                    out.extend(self.script(text, depth + 1, &mut at.map(str::to_owned)));
                 }
                 return out;
             }
@@ -416,7 +458,8 @@ impl Signs {
         let local = !hosts.is_empty() && hosts.iter().all(|h| matches!(h.as_str(), "localhost" | "127.0.0.1" | "::1" | "0.0.0.0"));
         if REQUESTS.contains(&program) {
             out.extend(hosts.iter().filter_map(|h| self.host(h)));
-            around |= args.iter().any(|a| a == "--noproxy" || a.starts_with("--noproxy=") || a == "--no-proxy");
+            around |= args.iter().any(|a| a == "--noproxy" || a.starts_with("--noproxy=") || a == "--no-proxy" || a == "--proxy=");
+            around |= args.windows(2).any(|a| (a[0] == "-x" || a[0] == "--proxy") && a[1].is_empty());
             out.extend((around && !local).then_some(Sign::Direct));
         } else if PLAIN.contains(&program) {
             let listens = args.iter().any(|a| a.starts_with('-') && !a.starts_with("--") && a.contains('l') || a.to_ascii_lowercase().contains("listen"));
@@ -453,7 +496,7 @@ impl Signs {
         }
         // The files it names.
         let skip = usize::from(SEARCH.contains(&program));
-        let files: Vec<&String> = plain().skip(skip).collect();
+        let (pattern, first) = (plain().next(), plain().nth(skip));
         let named = |a: &str| {
             let a = a.strip_prefix('@').unwrap_or(a);
             let a = a.strip_prefix("unix://").unwrap_or(a);
@@ -464,18 +507,18 @@ impl Signs {
         for (n, a) in args.iter().enumerate() {
             let path = a.split_once('=').filter(|_| a.starts_with('-')).map_or(a.as_str(), |(_, v)| v);
             let flag = a.starts_with('-') && path == a;
-            if flag || message(n) || !named(path) || (skip == 1 && files.first() != Some(&a) && plain().next() == Some(a)) {
+            if flag || message(n) || !named(path) || (skip == 1 && first != Some(a) && pattern == Some(a)) {
                 continue;
             }
             let path = path.strip_prefix('@').unwrap_or(path);
-            out.extend(self.read_of(path.strip_prefix("unix://").unwrap_or(path), moved));
+            out.extend(self.read_of(path.strip_prefix("unix://").unwrap_or(path), at));
         }
         let targets: Vec<&String> = match program {
             "tee" | "touch" | "mkdir" | "rm" | "rmdir" | "truncate" => plain().collect(),
             "cp" | "mv" | "ln" | "install" | "rsync" => plain().last().filter(|t| !t.contains(':')).into_iter().collect(),
             _ => Vec::new(),
         };
-        out.extend(targets.into_iter().filter_map(|t| self.write_from(t, moved)));
+        out.extend(targets.into_iter().filter_map(|t| self.write_from(t, at)));
         out
     }
 

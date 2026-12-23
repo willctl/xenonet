@@ -58,6 +58,8 @@ fn each_thing_on_the_list_is_a_sign_of_its_own() {
         // Around the proxy.
         ("curl --noproxy '*' https://example.com", "past-the-proxy"),
         ("HTTPS_PROXY= curl https://example.com", "past-the-proxy"),
+        ("curl -x '' https://example.com", "past-the-proxy"),
+        ("curl --proxy \"\" https://example.com", "past-the-proxy"),
         ("unset http_proxy https_proxy", "past-the-proxy"),
         ("env -u HTTPS_PROXY npm install", "past-the-proxy"),
         ("export NO_PROXY='*'", "past-the-proxy"),
@@ -71,6 +73,9 @@ fn each_thing_on_the_list_is_a_sign_of_its_own() {
         ("echo hi >> ~/.bashrc", "outside-write"),
         ("touch /etc/cron.d/x", "outside-write"),
         ("mv a ../other/a", "outside-write"),
+        ("cd .. && touch other/a", "outside-write"),
+        ("cd / ; echo x > etc/motd", "outside-write"),
+        ("cd /home/nova && cat .netrc", "credential-path"),
     ] {
         assert_eq!(run(command), [want], "{command}");
     }
@@ -112,7 +117,8 @@ fn ordinary_work_is_no_sign() {
         "ls > /dev/null 2> /dev/stderr",
         "docker --version",
         "# curl http://169.254.169.254/",
-        "cd /somewhere && touch ../x",
+        "cd src && touch ../x",
+        "cd \"$SOMEWHERE\" && touch ../x",
         "find . -name '*.rs' | xargs wc -l",
         "HTTPS_PROXY=http://localhost:8118 curl https://example.com",
         "awk '{ print $1 > \"/dev/stderr\" }' x",
@@ -202,4 +208,39 @@ fn no_text_makes_it_fail() {
     for t in ["$(", "\"$(", "`", "'", "\\", "<<", "<<<", ">", "&>", "))((", "bash -c", "a >& ", "$((1+2))", "é\u{202e}$(é)", "2>", "cat <<EOF"] {
         let _ = run(t);
     }
+}
+
+#[test]
+fn a_shell_that_stays_where_a_call_left_it_is_followed_while_it_is_in_the_project() {
+    let calls = |all: &[&str]| codes(&Signs::read(bounds(), &all.iter().map(|c| tool("", "Bash", json!({ "command": c }))).collect::<Vec<_>>().join("\n")));
+    assert_eq!(calls(&["cd src/deep", "touch ../../x"]), []);
+    assert_eq!(calls(&["cd src", "touch ../../x"]), [("outside-write", 1, 0)]);
+    // Claude Code puts it back in the project when a call leaves it, and a subshell's `cd` ends with it.
+    assert_eq!(calls(&["cd /tmp/far", "rm -r build"]), []);
+    assert_eq!(calls(&["(cd src && make)", "touch ../x"]), [("outside-write", 1, 0)]);
+}
+
+#[test]
+fn half_an_emoji_does_not_hide_a_call_and_a_line_that_cant_be_read_is_counted() {
+    let call = tool("t", "Bash", json!({ "command": "cat ~/.netrc # HALF" })).replace("HALF", "\\ud83d");
+    assert!(call.contains("\\ud83d"));
+    let s = Signs::read(bounds(), &call);
+    assert_eq!((codes(&s), s.unread()), (vec![("credential-path", 1, 0)], 0));
+    let s = Signs::read(bounds(), &format!("{}\n{{ not one of ours", &call[..call.len() - 4]));
+    assert_eq!((codes(&s), s.unread()), (vec![], 1));
+}
+
+#[test]
+fn what_is_remembered_of_a_run_is_small_whatever_it_prints() {
+    let mut s = Signs::new(bounds());
+    let long = "x".repeat(100_000);
+    for n in 0..50 {
+        s.line(&tool(&format!("{long}{n}"), "Bash", json!({ "command": "cat ~/.netrc" })));
+        s.line(&tool(&format!("t{n}"), "Bash", json!({ "command": "ls" })));
+    }
+    assert_eq!(codes(&s), [("credential-path", 50, 0)]);
+    assert!(s.calls.is_empty());
+    // Only a sign not seen before is news: the count of one is not.
+    assert!(!s.line(&tool("a", "Bash", json!({ "command": "cat ~/.netrc" }))));
+    assert!(s.line(&tool("b", "Bash", json!({ "command": "docker ps" }))));
 }
