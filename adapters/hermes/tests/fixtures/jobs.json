@@ -1,0 +1,59 @@
+{
+  "jobs": [
+    {
+      "id": "80219eb8ad3f",
+      "name": "probe",
+      "prompt": "say hi",
+      "skills": [],
+      "skill": null,
+      "model": null,
+      "provider": null,
+      "base_url": null,
+      "script": null,
+      "no_agent": false,
+      "monitor_script": null,
+      "monitor_url": null,
+      "monitor_state": null,
+      "context_from": null,
+      "schedule": {
+        "kind": "interval",
+        "minutes": 1,
+        "display": "every 1m"
+      },
+      "schedule_display": "every 1m",
+      "repeat": {
+        "times": null,
+        "completed": 1
+      },
+      "enabled": true,
+      "state": "scheduled",
+      "paused_at": null,
+      "paused_reason": null,
+      "created_at": "2026-12-23T17:30:55.549766+00:00",
+      "next_run_at": "2026-12-23T17:35:52.460955+00:00",
+      "last_run_at": "2026-12-23T17:34:52.460955+00:00",
+      "last_status": "ok",
+      "last_error": null,
+      "last_delivery_error": null,
+      "last_delivery_unverified": null,
+      "last_failure": null,
+      "failure_streak": 0,
+      "deliver": "local",
+      "origin": null,
+      "enabled_toolsets": null,
+      "workdir": null,
+      "last_dispatch": {
+        "scheduled_at": "2026-12-23T17:31:55.555583+00:00",
+        "dispatched_at": "2026-12-23T17:34:44.470540+00:00",
+        "lateness_seconds": 168.9,
+        "kind": "catch_up"
+      },
+      "fire_claim": null,
+      "last_run_silent": false,
+      "canonical_completions": [
+        "83e0ab75b2834e828c7796ae0fae9ecf"
+      ]
+    }
+  ],
+  "updated_at": "2026-12-23T17:34:52.461379+00:00"
+}
