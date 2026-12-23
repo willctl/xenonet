@@ -3,7 +3,9 @@
 // and which code that touches.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { once } from "node:events";
 import fs from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { load } from "js-yaml";
@@ -193,7 +195,13 @@ test("a probe is held against the snapshots, and writing records the snapshot an
   process.env.SECRET_TOKEN = "made-up";
   t.after(() => delete process.env.SECRET_TOKEN);
   const [it] = readRecords(root);
-  const result = await probe(it, { "@nova/cli": "1.3.0" });
+  let result;
+  try {
+    result = await probe(it, { "@nova/cli": "1.3.0" });
+  } catch (e) {
+    assert.match(e.message, /^a clean run needs a network of its own/);
+    return t.skip("this machine gives no network of its own");
+  }
   assert.deepEqual(result.notes, ["1.3.0", "true", "null"], "its version, a home of its own and no credentials");
   assert.deepEqual(result.files[0].changes, ["- events: stop", "+ events: fork"]);
   assert.deepEqual(result.files[0].surfaces[0].used, ["adapters/nova/src/events.rs"]);
@@ -213,6 +221,27 @@ test("a probe can't write outside its contract, and what it runs has no credenti
   const r = await run(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { timeout: 200 });
   assert.equal(r.timedOut, true);
   await assert.rejects(run("no-such-program-here"), /couldn't start: ENOENT/);
+});
+
+// Claude Code finds this machine's sign-in outside HOME and the
+// environment, so what keeps a probe off a real account is the network.
+test("a clean run reaches the probe's own servers and nothing outside this computer, or doesn't run", async (t) => {
+  const run = runner(scratch(t));
+  const server = http.createServer((_, res) => res.end("made up")).listen(0, "127.0.0.1");
+  t.after(() => server.close());
+  await once(server, "listening");
+  const ask = `const get = (url) => fetch(url, { signal: AbortSignal.timeout(3000) }).then((r) => r.text(), (e) => e.cause?.code ?? e.name);
+    (async () => console.log(JSON.stringify([await get("http://127.0.0.1:${server.address().port}/"), await get("http://192.0.2.1/")])))()`;
+  let r;
+  try {
+    r = await run(process.execPath, ["-e", ask], { clean: true });
+  } catch (e) {
+    assert.match(e.message, /^a clean run needs a network of its own/);
+    return t.skip("this machine gives no network of its own");
+  }
+  const [here, away] = JSON.parse(r.stdout);
+  assert.equal(here, "made up");
+  assert.ok(["ENETUNREACH", "EPERM", "EACCES"].includes(away), `refused by the network, not timed out: ${away}`);
 });
 
 test("the doctor's version of an app is its record's", () => {
