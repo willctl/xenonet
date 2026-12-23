@@ -4919,6 +4919,15 @@ fn copy_dir(from: &Path, to: &Path) {
     }
 }
 
+/// `h` stopped, and its store in `state` closed: a stopped machine's tasks
+/// let go of it one by one. SQLite takes the store's log away last, once
+/// all of it is in the store's file, so its files can be copied from then.
+async fn shut(h: Host, state: &Path) {
+    drop(h);
+    let log = state.join(format!("{}-wal", xenonet_store::FILE));
+    until("the store closes", 30, || async { !log.exists() }).await;
+}
+
 /// The next entry of the feed `state` holds, written with `key` while no
 /// service runs on it.
 fn write_offline(state: &Path, key: &dyn xenonet_id::sign::Signer, network: &str, n: u32) {
@@ -4959,7 +4968,7 @@ async fn a_machine_restored_from_a_backup_that_wrote_before_it_met_anyone_is_tak
         hand(&b, &a, &e, None);
         hand(&b, &c, &e, None);
         until("both have what the backup has", 20, || async { has_handoff(&a, shared) && has_handoff(&c, shared) }).await;
-        drop(b);
+        shut(b, &state).await;
         let _ = std::fs::remove_dir_all(&backup);
         copy_dir(&state, &backup);
         b = Host::open("laptop", root.join("laptop"), Vec::new(), None).await;
@@ -4968,7 +4977,7 @@ async fn a_machine_restored_from_a_backup_that_wrote_before_it_met_anyone_is_tak
             hand(&b, &c, &write(&b, *g), None);
         }
         until("desk has what the backup lacks", 20, || async { gone.iter().all(|g| has_handoff(&c, *g)) }).await;
-        drop(b);
+        shut(b, &state).await;
         std::fs::remove_dir_all(&state).unwrap();
         copy_dir(&backup, &state);
         let since: Vec<u32> = (0..wrote).map(|_| next()).collect();
