@@ -38,12 +38,13 @@ fn wants_password(m: &mut dyn Machine, url: &str, ms: f64) -> bool {
 
 /// A process: its pid and command line.
 #[derive(Clone, Debug, PartialEq)]
-struct Proc {
+pub struct Proc {
     pid: f64,
     args: String,
 }
 
-fn parse_ps(out: &str) -> Vec<Proc> {
+/// The processes in what `ps` printed, or PowerShell for it.
+pub fn parse_ps(out: &str) -> Vec<Proc> {
     out.split('\n')
         .filter_map(|l| re!(r"^[\s\x{FEFF}--\x{85}]*([0-9]+)[\s\x{FEFF}--\x{85}]+([^\n\r\x{2028}\x{2029}]*)$").captures(l))
         .map(|m| Proc { pid: number(&m[1]), args: m[2].to_string() })

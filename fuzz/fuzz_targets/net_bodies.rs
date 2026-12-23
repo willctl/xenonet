@@ -365,14 +365,24 @@ fuzz_target!(|data: &[u8]| {
             let i = xenonet_fuzz::net::index_of(from).unwrap_or(0);
             let at = e.seqs.entry(from).or_insert((1, 1));
             let kept = fed.class() == xenonet_net::feed::Class::Kept;
-            let seq = if c.rarely(8) { u64::from(c.u8() % 6) + 1 } else if kept { at.0 } else { at.1 };
+            let seq = if c.rarely(8) {
+                u64::from(c.u8() % 6) + 1
+            } else if kept {
+                at.0
+            } else {
+                at.1
+            };
             // The next kept entry in order names the last one by its id.
             let next = kept && seq == at.0;
             // One past a gap: the entry after it has no last one to name.
             if kept && seq > at.0 {
                 e.heads.remove(from);
             }
-            if kept { at.0 = at.0.max(seq + 1) } else { at.1 = at.1.max(seq + 1) }
+            if kept {
+                at.0 = at.0.max(seq + 1)
+            } else {
+                at.1 = at.1.max(seq + 1)
+            }
             let authority = b.get("authority").cloned().unwrap_or_else(|| json!({}));
             let mut inner = b.clone();
             if let Some(o) = inner.as_object_mut() {
