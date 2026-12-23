@@ -59,7 +59,9 @@ fn outbound_on(db: Option<Arc<Db>>) -> (Arc<Outbound>, Asked, Arc<Memory>) {
             Ok(())
         }),
         now: Arc::new(|| NOW),
-        block: Duration::from_secs(5),
+        // Well past what any of these takes: an answer comes as soon as
+        // its task stops.
+        block: Duration::from_secs(30),
         roots: Some(roots()),
     })
     .unwrap();
