@@ -49,7 +49,7 @@ test("work that waits for you to sign in is listed until its agent's time runs o
   const out = w.open();
   assert.deepEqual(out.waits(), [], "nothing before it's read");
   await out.refresh();
-  assert.deepEqual(out.waits(), [{ id: "dlg_2", actor: "actor:scout", name: "Scout", session: "claude:a", text: "Sign in at https://scout.example.com/device", since: NOW - 30e3 }]);
+  assert.deepEqual(out.waits(), [{ id: "dlg_2", actor: "actor:scout", name: "Scout", session: "claude:a", text: "Sign in at https://scout.example.com/device", since: NOW - 30e3, again: false }]);
   assert.equal(w.changes, 1);
   w.list = [scout({ until: NOW })];
   await out.refresh();
@@ -60,6 +60,22 @@ test("work that waits for you to sign in is listed until its agent's time runs o
   w.refused = { ok: false, status: 403, code: "yours", data: {} };
   await out.refresh();
   assert.equal(out.agents, null, "a window without the key has none");
+});
+
+test("a question the agent asks again, since the session read on too soon, is the one it was", async () => {
+  const w = world([scout()]);
+  const out = w.open();
+  const at = async (over) => {
+    w.list = [scout({ delegations: [{ ...scout().delegations[1], ...over }] })];
+    await out.refresh();
+    return out.waits().map(({ since, again }) => [NOW - since, again]);
+  };
+  assert.deepEqual(await at({}), [[30e3, false]]);
+  assert.deepEqual(await at({ state: "working", at: NOW - 20e3 }), []);
+  assert.deepEqual(await at({ at: NOW - 10e3 }), [[30e3, true]], "as long as it waited, and no news");
+  assert.deepEqual(await at({ at: NOW - 5e3, question: "Now approve it on your phone" }), [[5e3, false]]);
+  assert.deepEqual(await at({ state: "done", at: NOW - 4e3 }), []);
+  assert.deepEqual(await at({ at: NOW - 3e3 }), [[3e3, false]]);
 });
 
 test("an answer older than the one that's shown changes nothing", async () => {

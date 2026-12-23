@@ -111,7 +111,7 @@ export function createAlerts({ sfx, select, ack, openApp, collision, doctor = ()
     const stamp = (it) => `${keyOf(it)}@${it.since ?? ""}`;
     const current = new Set(items.map(stamp));
     if (seen) {
-      const fresh = items.filter((it) => !seen.has(stamp(it)) && it.kind !== "review" && !it.stale && now - (it.since ?? it.at ?? now) < FRESH_MS);
+      const fresh = items.filter((it) => !seen.has(stamp(it)) && it.kind !== "review" && !it.stale && !it.again && now - (it.since ?? it.at ?? now) < FRESH_MS);
       const front = document.hasFocus();
       const notifies = !!native || ("Notification" in window && Notification.permission === "granted");
       for (const kind of ["collision", "need", "stuck", "request", "actor-need", "remote-need", "a2a-need"]) {
@@ -464,9 +464,9 @@ export function createAlerts({ sfx, select, ack, openApp, collision, doctor = ()
       if (lastSnap) update(lastSnap, index);
     },
     // A2A agents that want you to sign in (a2a-out.js's waits): a card each,
-    // which opens Needs you.
+    // which opens Needs you. One the agent asks `again` is no news.
     setA2a(waits) {
-      a2aItems = (waits ?? []).map((w) => ({ kind: "a2a-need", id: w.id, session: w.session, name: w.name, since: w.since }));
+      a2aItems = (waits ?? []).map((w) => ({ kind: "a2a-need", id: w.id, session: w.session, name: w.name, since: w.since, again: w.again }));
       if (lastSnap) update(lastSnap, index);
     },
     // Whether what waits sounds here, asked as each new item shows
