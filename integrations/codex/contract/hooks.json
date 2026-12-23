@@ -1,0 +1,147 @@
+{
+  "connected": [
+    "PostToolUse",
+    "PreToolUse",
+    "SessionEnd",
+    "SessionStart",
+    "Stop",
+    "UserPromptSubmit"
+  ],
+  "fields": {
+    "PostModelRequest": {
+      "agent_id": "string",
+      "agent_type": "string",
+      "attempt_number": "number",
+      "cwd": "string",
+      "error": "null",
+      "hook_event_name": "string",
+      "kind": "string",
+      "model": "string",
+      "request_id": "string",
+      "response_id": "string",
+      "session_id": "string",
+      "status": "string",
+      "thread_id": "string",
+      "token_usage": "object",
+      "transcript_path": "string",
+      "turn_id": "string"
+    },
+    "PostToolUse": {
+      "cwd": "string",
+      "hook_event_name": "string",
+      "model": "string",
+      "permission_mode": "string",
+      "session_id": "string",
+      "tool_input": "object",
+      "tool_name": "string",
+      "tool_response": "object|string",
+      "tool_target_is_remote": "boolean",
+      "tool_use_id": "string",
+      "transcript_path": "string",
+      "turn_id": "string"
+    },
+    "PreModelRequest": {
+      "agent_id": "string",
+      "agent_type": "string",
+      "attempt_number": "number",
+      "cwd": "string",
+      "hook_event_name": "string",
+      "kind": "string",
+      "model": "string",
+      "request_id": "string",
+      "session_id": "string",
+      "thread_id": "string",
+      "transcript_path": "string",
+      "turn_id": "string"
+    },
+    "PreToolUse": {
+      "cwd": "string",
+      "hook_event_name": "string",
+      "model": "string",
+      "permission_mode": "string",
+      "session_id": "string",
+      "tool_input": "object",
+      "tool_name": "string",
+      "tool_target_is_remote": "boolean",
+      "tool_use_id": "string",
+      "transcript_path": "string",
+      "turn_id": "string"
+    },
+    "SessionEnd": {
+      "cwd": "string",
+      "hook_event_name": "string",
+      "reason": "string",
+      "session_id": "string",
+      "transcript_path": "string"
+    },
+    "SessionStart": {
+      "cwd": "string",
+      "hook_event_name": "string",
+      "model": "string",
+      "permission_mode": "string",
+      "session_id": "string",
+      "source": "string",
+      "transcript_path": "string"
+    },
+    "Stop": {
+      "cwd": "string",
+      "hook_event_name": "string",
+      "last_assistant_message": "string",
+      "model": "string",
+      "permission_mode": "string",
+      "session_id": "string",
+      "stop_hook_active": "boolean",
+      "transcript_path": "string",
+      "turn_id": "string"
+    },
+    "SubagentStart": {
+      "agent_id": "string",
+      "agent_type": "string",
+      "cwd": "string",
+      "hook_event_name": "string",
+      "model": "string",
+      "permission_mode": "string",
+      "session_id": "string",
+      "transcript_path": "string",
+      "turn_id": "string"
+    },
+    "SubagentStop": {
+      "agent_id": "string",
+      "agent_transcript_path": "string",
+      "agent_type": "string",
+      "cwd": "string",
+      "hook_event_name": "string",
+      "last_assistant_message": "string",
+      "model": "string",
+      "permission_mode": "string",
+      "session_id": "string",
+      "stop_hook_active": "boolean",
+      "transcript_path": "string",
+      "turn_id": "string"
+    },
+    "UserPromptSubmit": {
+      "cwd": "string",
+      "hook_event_name": "string",
+      "model": "string",
+      "permission_mode": "string",
+      "prompt": "string",
+      "session_id": "string",
+      "transcript_path": "string",
+      "turn_id": "string"
+    }
+  },
+  "mcpMeta": [
+    "callId",
+    "itemId",
+    "progressToken",
+    "sessionId",
+    "threadId",
+    "windowId",
+    "x-codex-turn-metadata"
+  ],
+  "mcpTurn": [
+    "session_id",
+    "thread_id",
+    "turn_id"
+  ]
+}

@@ -86,8 +86,8 @@ export const APPS = [
     identity: "chatgpt",
     limits: "codex",
     team: "2DC432GLL2",
-    // The golden world's rollouts are from this version.
-    checked: "0.171.0",
+    // As integrations/codex records it.
+    checked: "0.180.0",
     connect: {
       format: "codex-hooks",
       events: [["SessionStart"], ["UserPromptSubmit"], ["PreToolUse", "apply_patch|Edit|Write"], ["PostToolUse"], ["Stop"], ["SessionEnd"]],
