@@ -182,6 +182,9 @@ async fn a_sandboxed_start_from_another_machine_runs_in_the_folder_and_nowhere_e
     assert_eq!(sandbox["filesystem"]["denyRead"][0], json!(desk_home.to_string_lossy()), "it reads none of the home folder");
     assert!(sandbox["filesystem"]["allowRead"].as_array().unwrap().contains(&json!(atlas)), "but the folder");
     assert_eq!(sandbox["network"]["allowedDomains"], json!(["github.com"]));
+    let secret = format!("{atlas}/**/.env");
+    assert!(sandbox["filesystem"]["denyRead"].as_array().unwrap().contains(&json!(secret)), "less the files of it that hold secrets: {sandbox}");
+    assert!(settings["permissions"]["deny"].as_array().unwrap().contains(&json!(format!("Read(/{secret})"))), "{settings}");
     assert_eq!(settings["permissions"]["blockReadsOutsideWorkingDirectories"], true);
     assert_eq!(settings["permissions"]["blockWritesOutsideWorkingDirectories"], true);
     assert!(settings["permissions"]["allow"].as_array().unwrap().contains(&json!("WebFetch(domain:github.com)")), "{settings}");
