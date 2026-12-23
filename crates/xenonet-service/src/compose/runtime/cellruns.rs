@@ -170,6 +170,7 @@ pub fn start(w: &Runtime, by: &Value, cwd: &str, prompt: &str, app: &str, answer
     .map_err(|e| e.to_string())?;
     let world = w.arc().ok_or("this XenoNet can't run a start in the background")?;
     let id = format!("cell_{}", crate::compose::runtime::starts::uuid()?);
+    let cell = runner.new_name().map_err(|e| e.to_string())?;
     // No mark, no record, no run.
     // Marked by the id it has on the map too, so it is refused under either.
     crate::compose::runtime::sandbox::mark_cell(w, &id)?;
@@ -177,12 +178,16 @@ pub fn start(w: &Runtime, by: &Value, cwd: &str, prompt: &str, app: &str, answer
     let folder = xenonet_os::paths::tilde(cwd, &w.setup.home);
     let now = now_ms();
     // The folder as the plan resolved it, with its device and inode, so what the
-    // run brings back is only ever taken in to that same folder.
+    // run brings back is only ever taken in to that same folder. The cell's name is
+    // there before the cell is, so the next XenoNet can remove one this left behind.
     let record = json!({
         "id": id, "app": app, "confined": "cell", "folder": cwd, "prompt": prompt, "state": "running", "at": now, "by": by,
         "project": planned.project.to_string_lossy(), "projectId": planned.project_id.map(|(dev, ino)| json!([dev, ino])),
+        "cell": cell.as_str(), "chatgpt": handed.is_some(),
     });
     let file = dir(w).join(&id);
+    // Held before there is a record to find, and until the record has its end.
+    let owned = own(&file).ok_or("the run's folder couldn't be locked, and a cell run that nobody would clean up after isn't started")?;
     save(&file, "record.json", &record).map_err(|e| format!("the run's record couldn't be kept ({e}), and a cell run that can't be recorded isn't started"))?;
     let (run_id, run_folder, run_app) = (id.clone(), folder.clone(), app.to_owned());
     nudge(w);
@@ -190,14 +195,15 @@ pub fn start(w: &Runtime, by: &Value, cwd: &str, prompt: &str, app: &str, answer
     let overridden = w.starts.codex_key_overridden();
     std::thread::spawn(move || {
         let _held = held;
+        let _owned = owned;
         let mut back = None;
         let ran = if run_app == "codex" {
             let run = if chatgpt_mode { CodexRun::session(&planned, &token) } else { CodexRun::key(&planned, &token) };
-            let ran = runner.run_codex(&run);
+            let ran = runner.run_codex(&run, &cell);
             back = run.session_back();
             ran
         } else {
-            runner.run_claude(&ClaudeRun { plan: &planned, token: &token, domains: &[] })
+            runner.run_claude(&ClaudeRun { plan: &planned, token: &token, domains: &[] }, &cell)
         };
         // What Codex refreshed of the session, before anything is told: kept if nobody
         // replaced the sign-in meanwhile, and a copy that is dropped is revoked.
@@ -214,6 +220,73 @@ pub fn start(w: &Runtime, by: &Value, cwd: &str, prompt: &str, app: &str, answer
         end(&world, &file, record, &run_id, &run_folder, &run_app, chatgpt_mode, ran, &answer);
     });
     Ok(json!({ "session": id, "agent": null, "pid": null, "folder": folder, "app": app, "cell": true, "sandbox": { "domains": [], "words": words(app, chatgpt_mode) } }))
+}
+
+/// The lock on a run's folder that the XenoNet running it holds, or None
+/// while another does. The system frees it when that process ends, however
+/// it does, so a run still marked running whose lock is free has nobody left
+/// to end it. (Not the lock an apply or a discard takes, on the folder
+/// itself: a discard is to say that the run is running, not wait for it.)
+fn own(run: &Path) -> Option<std::fs::File> {
+    std::fs::create_dir_all(run).ok()?;
+    let file = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(run.join("running.lock")).ok()?;
+    file.try_lock().ok().map(|()| file)
+}
+
+/// At start, on a thread of its own: ends the runs a XenoNet that is gone
+/// left marked running. Each one's cell and staged copy are removed, by the
+/// name in its record and no other, since other XenoNets keep their cells in
+/// the same Adytum folder. The runs past their days go after that and not
+/// before, since a record is what names a cell.
+pub fn resume(w: &Runtime) {
+    if w.setup.demo {
+        return;
+    }
+    let Some(w) = w.arc() else { return };
+    std::thread::spawn(move || {
+        let mut settled = false;
+        for run in std::fs::read_dir(dir(&w)).into_iter().flatten().flatten().map(|e| e.path()) {
+            let read = || std::fs::read_to_string(run.join("record.json")).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()).filter(|r| r["state"] == "running");
+            if read().is_none() {
+                continue;
+            }
+            // Read again once it is held: the run may have ended meanwhile.
+            let Some(_owned) = own(&run) else { continue };
+            let Some(record) = read() else { continue };
+            if !std::mem::replace(&mut settled, true) {
+                if let Err(why) = runner(&w).and_then(|r| r.reconcile_now().map_err(|e| e.to_string())) {
+                    w.log("warn", "cells.resume", &format!("Adytum's ledger couldn't be settled: {why}"));
+                }
+            }
+            cut_short(&w, &run, record);
+        }
+        sweep(&w);
+    });
+}
+
+/// Ends the record of a run whose XenoNet is gone, once its cell is removed.
+fn cut_short(w: &Runtime, run: &Path, mut record: Value) {
+    let mut why = "XenoNet stopped while this ran, so it was cut short: nothing it did reached your folder, and what it had changed is gone.".to_owned();
+    if let Some(cell) = record["cell"].as_str() {
+        if let Err(e) = runner(w).and_then(|r| r.remove_left(cell).map_err(|e| e.to_string())) {
+            let left = format!(" Its cell {cell} couldn't be removed ({e}): remove it with `adytum rm {cell}`.");
+            why.push_str(&left);
+        }
+    }
+    if record["chatgpt"] == true {
+        why.push_str(
+            " Codex may have renewed your ChatGPT sign-in in the cell, which went with it: if the next run is refused, sign in again with xenonet runs sign-in --app codex.",
+        );
+    }
+    let id = record["id"].as_str().unwrap_or_default().to_owned();
+    w.log("warn", "start.cell", &format!("{id}: {why}"));
+    record["state"] = json!("failed");
+    record["reason"] = json!(why);
+    record["ended"] = json!(now_ms());
+    if let Err(e) = save(run, "record.json", &record) {
+        w.log("warn", "start.cell", &format!("{id}'s record couldn't be kept: {e}"));
+    }
+    nudge(w);
 }
 
 /// Runs older than this are removed, record and result.
@@ -239,7 +312,8 @@ fn remover(w: &Runtime) -> impl Fn(&Path) -> Result<(), String> {
 }
 
 /// Removes the runs more than [`KEEP_DAYS`] old, record and result. Called
-/// when a run starts, when they are listed and when the service starts.
+/// when a run starts, when they are listed and when the service starts
+/// (`resume`).
 pub fn sweep(w: &Runtime) -> Vec<String> {
     #[cfg(unix)]
     {
@@ -350,10 +424,13 @@ fn end(w: &Runtime, dir: &Path, mut record: Value, id: &str, folder: &str, app: 
     record["ended"] = json!(now_ms());
     match ran {
         Ok(out) => {
+            // Read whole, since how it ended comes last; only what is kept
+            // of it is cut.
+            let printed = String::from_utf8_lossy(&out.stdout);
+            let finish = starts::finish(app, &printed);
+            let signed_out = starts::cell_signed_out(app, &printed);
+            let named = starts::session_of(app, &printed);
             let (text, capped) = capped(&out.stdout);
-            let finish = starts::finish(app, &text);
-            let signed_out = starts::cell_signed_out(app, &text);
-            let named = starts::session_of(app, &text);
             // The session Claude Code named in the cell is marked too, so
             // it is not taken up by its own id either. The mark is made here,
             // at the end, because the id is the guest's to name: a run that

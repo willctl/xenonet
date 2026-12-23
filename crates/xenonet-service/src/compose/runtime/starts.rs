@@ -568,6 +568,50 @@ fn folders(w: &Runtime) -> (Vec<(String, String)>, Vec<String>) {
 /// once its thread has an id), and ended.
 pub type Answer = Arc<dyn Fn(&Runtime, &str, Value) + Send + Sync>;
 
+/// Whose starts in the last hour count together: another machine's, or one
+/// asker's here.
+fn bucket(from: Option<&str>, id: &str) -> String {
+    from.map_or_else(|| starts::asker(id), str::to_string)
+}
+
+/// Why this machine starts nothing for an asker (`bucket`) for now: paused,
+/// XenoNet starts nothing, whoever asks; and ten an hour from each machine,
+/// and from each asker here.
+fn held(w: &Runtime, bucket: &str, now: f64) -> Option<String> {
+    if w.policy.with(|p, _| p.paused()) {
+        return Some("XenoNet is paused here, so it starts nothing until it's resumed".into());
+    }
+    let mut h = w.starts.history.locked();
+    *h = starts::kept(&h, now);
+    starts::admit(&h, bucket, now)
+}
+
+/// What this machine's limits on messages say of a start.
+fn limits(said: xenonet_engine::delivery::policy::Result<()>) -> Result<(), String> {
+    use xenonet_engine::delivery::policy::Fail;
+    match said {
+        Ok(()) => Ok(()),
+        Err(Fail::Refused { code: "duplicate", .. }) => Err("the same start was asked for under a minute ago".into()),
+        Err(Fail::Refused { why, .. } | Fail::Error(why)) => Err(format!("this machine's limits hold it: {why}")),
+    }
+}
+
+/// Why a guarded run in `folder` that `from` or `id` asks for can't start
+/// now, though it could later: what `run_here` would refuse it for that
+/// passes by itself.
+pub fn no_room(w: &Runtime, from: Option<&str>, id: &str, folder: &str) -> Option<String> {
+    held(w, &bucket(from, id), now_ms()).or_else(|| w.router.resume.as_ref().and_then(|r| r.runner.full())).or_else(|| crate::compose::runtime::instructions::busy(folder))
+}
+
+/// Why such a run with this `prompt` has to wait: no room for it, or this
+/// machine's limits on messages. Asking changes nothing, so an intent asks
+/// until it may start. A refusal by `run_here` isn't as cheap: it counts the
+/// prompt before the runner and the folder have their say, so the next try
+/// would be a repeat.
+pub fn waits(w: &Runtime, from: Option<&str>, id: &str, folder: &str, prompt: &Information<String>) -> Option<String> {
+    no_room(w, from, id, folder).or_else(|| limits(w.policy.with(|p, h| p.would_send(h, id, &[json!(TARGET)], prompt.read(), 0.0))).err())
+}
+
 /// A start on this machine, asked for by `by` ({ kind, id, title }) from
 /// `from` (another machine, or None for this one), `kind` and `id` as this
 /// machine took them, once xenonet-authz allowed it, with its first
@@ -580,19 +624,10 @@ pub fn run_here(w: &Runtime, by: &Value, from: Option<&str>, kind: Kind, id: &st
         return Err("XenoNet's demo starts no sessions".into());
     }
     let Some(resumes) = w.router.resume.as_ref() else { return Err("this XenoNet runs no sessions".into()) };
-    // Paused, XenoNet starts nothing, whoever asks.
-    if w.policy.with(|p, _| p.paused()) {
-        return Err("XenoNet is paused here, so it starts nothing until it's resumed".into());
-    }
     let now = now_ms();
-    // Ten an hour from each machine, and from each asker here.
-    let bucket = from.map_or_else(|| starts::asker(id), str::to_string);
-    {
-        let mut h = w.starts.history.locked();
-        *h = starts::kept(&h, now);
-        if let Some(why) = starts::admit(&h, &bucket, now) {
-            return Err(why);
-        }
+    let bucket = bucket(from, id);
+    if let Some(why) = held(w, &bucket, now) {
+        return Err(why);
     }
     let (known, reported) = folders(w);
     let cwd = starts::folder(&r.folder, &w.setup.home, &known, &reported, cfg!(windows))?;
@@ -601,12 +636,7 @@ pub fn run_here(w: &Runtime, by: &Value, from: Option<&str>, kind: Kind, id: &st
     }
     // This machine's limits on messages hold for a start too: too fast
     // from one sender, a repeat of the same prompt.
-    use xenonet_engine::delivery::policy::Fail as Held;
-    match w.policy.with(|p, h| p.check_send(h, id, &[json!(TARGET)], prompt.read(), 0.0)) {
-        Ok(()) => {}
-        Err(Held::Refused { code: "duplicate", .. }) => return Err("the same start was asked for under a minute ago".into()),
-        Err(Held::Refused { why, .. } | Held::Error(why)) => return Err(format!("this machine's limits hold it: {why}")),
-    }
+    limits(w.policy.with(|p, h| p.check_send(h, id, &[json!(TARGET)], prompt.read(), 0.0)))?;
     // Anyone but the person starts a run at vendor: xenonet-authz decided
     // that at the door, and this holds it again, for whatever calls here.
     if r.confine == starts::ConfineAsk::Cell {
@@ -662,10 +692,10 @@ pub fn run_here(w: &Runtime, by: &Value, from: Option<&str>, kind: Kind, id: &st
         // (`sandbox::turn`), as for every later turn.
     }
     // The app has a sandbox to drive here, or the start says why not.
+    let imports = record.as_ref().map(|rec| sandbox::imports_for(w, rec)).unwrap_or_default();
     let sandbox_words = match &record {
         Some(rec) => {
             let (port, bin) = (w.setup.port.to_string(), crate::compose::connect::bin(&w.setup));
-            let imports = if rec.for_others.is_some() { crate::compose::runtime::instructions::import_paths(&rec.folder, &w.setup.home) } else { Vec::new() };
             let plan = xenonet_adapter::delivery::Plan {
                 folder: &rec.folder,
                 home: &w.setup.home,
@@ -734,7 +764,7 @@ pub fn run_here(w: &Runtime, by: &Value, from: Option<&str>, kind: Kind, id: &st
     let server = xenonet_engine::delivery::setup::mcp_server_name(f64::from(w.setup.port));
     let command = starts::command(r, &id, &cwd, resumes.settings.as_deref(), &server, prompt_file.as_deref());
     let sandboxed = command.and_then(|(app, args)| match &record {
-        Some(rec) => sandbox::turn(w, &r.app, rec, &id, args).map(|t| (app, t.args, t.env, t.temp)),
+        Some(rec) => sandbox::turn(w, &r.app, rec, &imports, &id, args).map(|t| (app, t.args, t.env, t.temp)),
         None => Ok((app, args, Vec::new(), None)),
     });
     let (app, args, own_env, temp) = match sandboxed {
@@ -802,6 +832,32 @@ pub fn run_here(w: &Runtime, by: &Value, from: Option<&str>, kind: Kind, id: &st
     let turn = Turn { key: &key, app: &app, args: &args, cwd: &cwd, env: &env, text: if prompt_file.is_some() { String::new() } else { text }, sign_in: sign_in.as_deref(), temp };
     let folder = record.as_ref().map_or("", |r| r.folder.as_str());
     let instructions = crate::compose::runtime::instructions::before(record.as_ref().is_some_and(|r| r.for_others.is_some()), &[folder, &cwd], &w.setup.home)?;
+    // The network it was asked for in, the session's agent and the delegation
+    // it runs under, before its process: a session may report on its intent,
+    // or ask a permission, as soon as it runs. An app that names its own
+    // session has a pending row from its start instead, which its process
+    // takes over once the app names it.
+    if from.is_some() {
+        w.starts.note_network(&key, xenonet_net::ground::current());
+    }
+    let db = w.store.0.db();
+    let unkept = |e: &xenonet_store::StoreError| w.log("warn", "start.agent", &format!("the started session's agent couldn't be kept: {}", e.message));
+    let known = session.as_ref().and_then(|s| db.agent_of(s, None, now as i64).inspect_err(unkept).ok());
+    if let (Some(i), Some(a)) = (&start.intent, &known) {
+        if let Err(e) = db.set_intent_agent(&i.id, a.as_str()) {
+            unkept(&e);
+        }
+    }
+    if let (Some(session), true) = (&session, delegation.is_some() || start.intent.is_some()) {
+        // Kept in the store, so its prompts are judged against the
+        // delegation after a restart too; a week on, its runs are over.
+        // One started for an intent keeps it, and the delegation it names.
+        let intent = start.intent.as_ref().map(|i| (i.id.clone(), i.delegation.clone()));
+        let d = Delegated { cwd: cwd.clone(), from: from.map(str::to_string), at: now, intent };
+        if let Err(e) = db.put_delegated(session, &d, xenonet_engine::delivery::runs::KEEP_MS) {
+            w.log("warn", "start.delegated", &format!("{session}'s delegation couldn't be kept: {}", e.message));
+        }
+    }
     let pid = match run_turn(w, &resumes.runner, turn) {
         Ok(pid) => {
             if let Some(snap) = instructions {
@@ -820,34 +876,8 @@ pub fn run_here(w: &Runtime, by: &Value, from: Option<&str>, kind: Kind, id: &st
         }
     };
     w.starts.history.locked().push((now, bucket));
-    if from.is_some() {
-        w.starts.note_network(&key, xenonet_net::ground::current());
-    }
-    // The session's agent, from the start: its own id when the app takes
-    // the one XenoNet gave it, else a pending row its process takes over
-    // once the app names it.
-    let db = w.store.0.db();
-    let agent = match &session {
-        Some(s) => db.agent_of(s, Some(i64::from(pid)), now as i64),
-        None => db.pending_agent(&r.app, Some(i64::from(pid)), Some(&asker), Some(&cwd), now as i64),
-    };
-    let agent = match agent {
-        Ok(a) => Some(a.as_str().to_string()),
-        Err(e) => {
-            w.log("warn", "start.agent", &format!("the started session's agent couldn't be kept: {}", e.message));
-            None
-        }
-    };
-    if let (Some(session), true) = (&session, delegation.is_some() || start.intent.is_some()) {
-        // Kept in the store, so its prompts are judged against the
-        // delegation after a restart too; a week on, its runs are over.
-        // One started for an intent keeps it, and the delegation it names.
-        let intent = start.intent.as_ref().map(|i| (i.id.clone(), i.delegation.clone()));
-        let d = Delegated { cwd: cwd.clone(), from: from.map(str::to_string), at: now, intent };
-        if let Err(e) = w.store.0.db().put_delegated(session, &d, xenonet_engine::delivery::runs::KEEP_MS) {
-            w.log("warn", "start.delegated", &format!("{session}'s delegation couldn't be kept: {}", e.message));
-        }
-    }
+    let agent = if session.is_some() { known } else { db.pending_agent(&r.app, Some(i64::from(pid)), Some(&asker), Some(&cwd), now as i64).inspect_err(unkept).ok() };
+    let agent = agent.map(|a| a.as_str().to_string());
     let folder = xenonet_os::paths::tilde(&cwd, &w.setup.home);
     w.log(
         "info",

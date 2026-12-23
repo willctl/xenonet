@@ -285,7 +285,15 @@ pub const BUSY: &str = "Codex's ChatGPT sign-in is in use (a run, a sign-in or a
 /// the person shares as it shares the credential store, so an installed
 /// service and a dev one can't use one refresh token at once. Released when
 /// dropped, and by the system if the process dies.
-pub struct SessionLock(#[expect(dead_code, reason = "held for its lock, which is released when it is closed")] std::fs::File);
+pub struct SessionLock(std::fs::File);
+
+impl Drop for SessionLock {
+    /// Closing the file isn't enough: a program this service was starting at
+    /// that moment has a copy of it until it runs, which would keep the lock.
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
 
 impl SessionLock {
     /// The lock file: in Adytum's own folder (where the cells are, the same for

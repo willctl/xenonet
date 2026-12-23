@@ -40,6 +40,8 @@ fn show(v: &Value) {
         print(format!("      {}", t(i, "goal").lines().next().unwrap_or("")));
         if let Some(o) = str(i, "outcome").or_else(|| str(i, "note")) {
             print(c::dim(format!("      {}", o.lines().next().unwrap_or(""))));
+        } else if let Some(why) = str(i, "held") {
+            print(c::dim(format!("      not started yet: {why}")));
         }
     }
 }
