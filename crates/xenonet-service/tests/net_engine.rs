@@ -996,8 +996,8 @@ impl xenonet_model::ops::Net for Recording {
     fn ack(&self, network: &str, host: &str, inc: u64, high: u64) {
         self.inner.ack(network, host, inc, high);
     }
-    fn want(&self, network: &str, host: &str, inc: u64, from: u64) {
-        self.inner.want(network, host, inc, from);
+    fn want(&self, network: &str, host: &str, inc: u64, from: u64, held: (u64, u64)) {
+        self.inner.want(network, host, inc, from, held);
     }
 }
 
@@ -5607,7 +5607,7 @@ async fn a_machine_back_after_its_presence_ended_shows_its_sessions_again() {
     until("its presence ends", 20, || async {
         // What is wanted of a feed has studio look at its clock again.
         a.ahead.fetch_add(31_000, Ordering::SeqCst);
-        a.svc.nodes().want(&a.svc.node().shared().network().unwrap().id, "laptop", 1, 1);
+        a.svc.nodes().want(&a.svc.node().shared().network().unwrap().id, "laptop", 1, 1, (1, 1));
         theirs().await == 0
     })
     .await;

@@ -372,8 +372,9 @@ stale incarnation, or serve a subset that hides a fork. So:
   member of it by its own chain, sealed again for that member, 256 an
   answer at most. Once those are applied, the receiver asks the same
   holder for the next ones, until it holds as much as the furthest hello
-  said (`Fetches::rest`). Entries signed before the requester was admitted go only
-  inside the author's own compaction (the live set), never as history the
+  said and the entry it holds behind the gap has applied
+  (`Fetches::rest`). Entries signed before the requester was admitted go
+  only inside the author's own compaction (the live set), never as history the
   new member wasn't there for: the holder reads on until the compact entry
   that covers them (`holder::gather`). Without one, or with some of the
   range itself held only as headers, it says it lacks them and the

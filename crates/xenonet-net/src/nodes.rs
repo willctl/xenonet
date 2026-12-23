@@ -930,9 +930,9 @@ impl Net for Nodes {
         }
     }
 
-    fn want(&self, network: &str, host: &str, inc: u64, from: u64) {
+    fn want(&self, network: &str, host: &str, inc: u64, from: u64, held: (u64, u64)) {
         if let Some(s) = self.common.shared_of(network) {
-            Net::want(s.as_ref(), network, host, inc, from);
+            Net::want(s.as_ref(), network, host, inc, from, held);
         }
     }
 }

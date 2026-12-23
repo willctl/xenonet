@@ -336,8 +336,9 @@ pub trait Net: Send + Sync {
     /// only what's after. An author has a feed of its own in each network.
     fn ack(&self, _network: &str, _host: &str, _inc: u64, _high: u64) {}
     /// Asks `host` for the kept entries of its feed in `network` from
-    /// `from` of incarnation `inc` on: one arrived past a gap.
-    fn want(&self, _network: &str, _host: &str, _inc: u64, _from: u64) {}
+    /// `from` of incarnation `inc` on: one arrived past a gap, and is held
+    /// at `held` (its incarnation and place), so they're wanted up to there.
+    fn want(&self, _network: &str, _host: &str, _inc: u64, _from: u64, _held: (u64, u64)) {}
 }
 
 /// What the network calls in the engine.
