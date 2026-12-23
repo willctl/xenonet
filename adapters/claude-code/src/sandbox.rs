@@ -51,7 +51,14 @@ fn unavailable(_: &Plan<'_>, windows: bool) -> Option<String> {
 
 fn words(p: &Plan<'_>) -> String {
     let net = if p.domains.is_empty() { "no network".to_string() } else { format!("the network only at {}", p.domains.join(", ")) };
-    format!("It runs in Claude Code's sandbox: its commands write only in {}, read none of the home folder but that folder, and reach {net}.", p.folder)
+    // Said to the run as well as the person: a hidden file reads as empty or
+    // refused, and `git diff` of the whole tree stops at a tracked one.
+    let secrets = if p.guarded {
+        " Files that hold secrets by habit (.env and .env.*, .envrc, .npmrc, .pypirc) are hidden from it, so git can't compare or add a tracked one: name the files to diff, add and commit."
+    } else {
+        ""
+    };
+    format!("It runs in Claude Code's sandbox: its commands write only in {}, read none of the home folder but that folder, and reach {net}.{secrets}", p.folder)
 }
 
 /// A turn of a sandboxed run loads XenoNet's settings and servers and none
@@ -234,7 +241,20 @@ fn files(p: &Plan<'_>, listen: Option<&Value>, server: &str) -> (Value, Value) {
         deny.push(json!("WebFetch"));
     }
     let mut deny_write = deny_write(p.folder);
+    let (mut deny_read, mut allow_read) = (deny_read(p.home), allow_read(p));
     if p.guarded {
+        // A run for others can pass on what it reads, and its folder is
+        // where a project keeps its tokens: those files are held back as a
+        // cell's copy leaves them out. The narrower denial wins over the
+        // folder's allowRead (sandbox-runtime 0.0.84), and the file tools,
+        // which the sandbox doesn't cover, get a rule each.
+        for path in xenonet_adapter::secrets::deny_paths(p.folder) {
+            deny.push(json!(format!("Read(/{path})")));
+            deny_read.push(path);
+        }
+        // The templates a project tracks hold no values, and git diff would
+        // stop at a hidden one: a command may read them.
+        allow_read.extend(xenonet_adapter::secrets::template_paths(p.folder));
         // The file tools aren't the sandbox's: they get rules of their own.
         // What the sandbox holds back from commands is held from the file tools too (git's hooks,
         // config, modules and worktrees, which a new folder there would otherwise get through).
@@ -283,7 +303,7 @@ fn files(p: &Plan<'_>, listen: Option<&Value>, server: &str) -> (Value, Value) {
             // Nor can one read the home folder, the temp folder other
             // sessions share or other runs' own: only the run's folder and
             // its own temp folder.
-            "filesystem": { "allowWrite": [p.folder], "denyWrite": deny_write, "denyRead": deny_read(p.home), "allowRead": allow_read(p) },
+            "filesystem": { "allowWrite": [p.folder], "denyWrite": deny_write, "denyRead": deny_read, "allowRead": allow_read },
             // No Unix socket (the SSH agent's, Docker's): on macOS none is
             // allowed by path, and on Linux the seccomp filter that blocks
             // them is not switched off.
@@ -491,6 +511,24 @@ mod tests {
         let (own, _) = files(&plan(&[]), None, "xenonet");
         let text = own.to_string();
         assert!(!text.contains("CLAUDE.md") && !text.contains("AGENTS.md") && !text.contains("copilot-instructions"), "{text}");
+    }
+
+    #[test]
+    fn a_run_for_others_cannot_read_the_projects_secrets_and_a_persons_own_can() {
+        let guarded = Plan { guarded: true, ..plan(&[]) };
+        let (s, _) = files(&guarded, None, "xenonet");
+        let deny: Vec<&str> = s["sandbox"]["filesystem"]["denyRead"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+        let rules: Vec<&str> = s["permissions"]["deny"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+        for name in [".env", ".env.*", ".envrc", ".npmrc", ".pypirc"] {
+            assert!(deny.contains(&format!("/home/me/atlas/**/{name}").as_str()), "{name} is denied to commands: {deny:?}");
+            assert!(rules.contains(&format!("Read(//home/me/atlas/**/{name})").as_str()), "and to the file tools: {rules:?}");
+        }
+        let allow: Vec<&str> = s["sandbox"]["filesystem"]["allowRead"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+        assert!(allow.contains(&"/home/me/atlas/**/.env.example"), "a template is not a secret: {allow:?}");
+        assert!(deny.contains(&"/home/me"), "the home folder still is: {deny:?}");
+        assert!(words(&guarded).contains("hidden from it"), "and the run is told: {}", words(&guarded));
+        let (own, _) = files(&plan(&[]), None, "xenonet");
+        assert!(!own.to_string().contains(".env") && !words(&plan(&[])).contains("hidden"), "a person's own run reads them: {own}");
     }
 
     #[test]
