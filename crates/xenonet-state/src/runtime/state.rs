@@ -15,7 +15,7 @@ use crate::runtime::blocks::{health_of, Blocks, Reported};
 use crate::runtime::config::MapConfig;
 use crate::runtime::demo::DemoWorld;
 use crate::runtime::gatherer::{Gather, Options};
-use crate::runtime::git::RepoWatch;
+use crate::runtime::git::{same_status, RepoWatch};
 use crate::runtime::identities::IdentityWatch;
 use crate::runtime::live::{Event, Live};
 use crate::runtime::projects::Projects;
@@ -864,7 +864,7 @@ impl MapState {
         let (pulses, changed) = {
             let mut g = lock(&self.inner);
             let pulses = g.memory.updated(&sessions);
-            let changed = g.memory.changed(&graph);
+            let changed = g.map.graph.as_ref().is_none_or(|before| decide::map_changed(before, &graph));
             let nodes = items(graph.get("nodes"));
             let index = index_of(nodes);
             for id in clashes.difference(&g.map.clashes) {
@@ -979,16 +979,14 @@ impl MapState {
     async fn repo_pass(&self) -> bool {
         let _one = self.repo_pass.lock().await;
         let projects = lock(&self.inner).map.projects.clone();
-        let sig = |r: &RepoWatch| {
-            xenonet_text::json::stringify(&Value::Array(r.status().into_iter().map(|(k, v)| json!([k, v.get("dirty"), v.get("branch"), v.get("ahead")])).collect()), 0)
-        };
-        let before = sig(&self.repos);
+        let before = self.repos.status();
         self.repos.refresh(&projects).await;
         let ids = match &self.identities {
             Some(w) => w.refresh_repos(&projects).await,
             None => false,
         };
-        before != sig(&self.repos) || ids
+        let now = self.repos.status();
+        ids || before.len() != now.len() || before.iter().zip(&now).any(|((a, was), (b, is))| a != b || !same_status(Some(was), Some(is)))
     }
 
     /// The repos' pass, and a refresh when it changed something.
