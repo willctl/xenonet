@@ -71,7 +71,7 @@ export const APPS = [
     // asked for.
     connect: {
       format: "claude-settings",
-      events: [["SessionStart"], ["UserPromptSubmit"], ["PreToolUse", "Edit|Write|MultiEdit|NotebookEdit"], ["PostToolUse"], ["Stop"], ["SessionEnd"], ["Notification", "permission_prompt|elicitation_dialog|elicitation_url_dialog"]],
+      events: [["SessionStart"], ["UserPromptSubmit"], ["PreToolUse", "Edit|Write|MultiEdit|NotebookEdit"], ["PostToolUse"], ["Stop"], ["SessionEnd"], ["Notification", "permission_prompt|elicitation_dialog|elicitation_url_dialog|agent_needs_input|quota_auto_resume_stale"]],
     },
     has: ["lines", "sessions", "connect", "delivery", "processes", "caller", "open"],
     counted: true,
