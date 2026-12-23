@@ -73,9 +73,9 @@ pub enum Event {
         paths: Vec<PathBuf>,
         reconcile: Option<String>,
     },
-    /// Other owners' watches that were asked for are up now: what changed
-    /// between their asking and this, no watch heard.
-    Watched,
+    /// Other owners' watches that were asked for are up now, with their
+    /// specs: what changed between their asking and this, no watch heard.
+    Watched(Vec<(String, Vec<WatchSpec>)>),
 }
 
 pub type Listener = Arc<dyn Fn(Vec<Event>) + Send + Sync>;
@@ -133,7 +133,7 @@ pub struct Live {
     /// How many changes the watcher was given for other owners; held while
     /// one is made, so a test that holds it is a system that's slow to.
     #[cfg(test)]
-    changes: Mutex<usize>,
+    pub(crate) changes: Mutex<usize>,
     // The reports', the reconcile's and the limits' tasks, stopped with it.
     tasks: Mutex<Vec<tokio::task::JoinHandle<()>>>,
     clock: Clock,
@@ -621,16 +621,16 @@ impl Live {
 
     // Brings the watcher from the owners it `has` to the ones wanted now, as
     // one change to what the system watches (`Watcher::change`), and gives
-    // what it has then, and whether any was added. On a Mac that starts an FSEvents stream again, which
-    // can take seconds: no lock of the tailer's is held meanwhile. Nothing
-    // before the watcher is up.
-    fn bring(&self, has: Wanted) -> (Wanted, bool) {
-        let Some(s) = lock(&self.sessions).clone() else { return (has, false) };
+    // what it has then, and the ones added. On a Mac that starts an FSEvents
+    // stream again, which can take seconds: no lock of the tailer's is held
+    // meanwhile. Nothing before the watcher is up.
+    fn bring(&self, has: Wanted) -> (Wanted, Vec<(String, Vec<WatchSpec>)>) {
+        let Some(s) = lock(&self.sessions).clone() else { return (has, Vec::new()) };
         let want = lock(&self.wanted).clone();
         let removes: Vec<String> = has.keys().filter(|k| !want.contains_key(*k)).cloned().collect();
         let adds: Vec<(String, Vec<WatchSpec>)> = want.iter().filter(|(k, specs)| has.get(*k) != Some(*specs)).map(|(k, specs)| (k.clone(), specs.clone())).collect();
-        let added = !adds.is_empty();
-        if added || !removes.is_empty() {
+        let added = adds.clone();
+        if !adds.is_empty() || !removes.is_empty() {
             #[cfg(test)]
             let mut changes = lock(&self.changes);
             s.watcher().change(&removes, adds);
@@ -722,8 +722,8 @@ impl Live {
                 let m = me.clone();
                 let added;
                 (has, added) = crate::runtime::util::blocking(move || m.bring(has)).await;
-                if added {
-                    me.tell(vec![Event::Watched]);
+                if !added.is_empty() {
+                    me.tell(vec![Event::Watched(added)]);
                 }
             }
         });
@@ -1162,7 +1162,7 @@ mod tests {
         let live = Live::new(&[], None, false, &home.to_string_lossy(), vendor());
         let up = Arc::new(Mutex::new(0));
         let said = up.clone();
-        live.listen(Arc::new(move |events| *lock(&said) += events.iter().filter(|e| matches!(e, Event::Watched)).count()));
+        live.listen(Arc::new(move |events| *lock(&said) += events.iter().filter(|e| matches!(e, Event::Watched(_))).count()));
         let told = |want: usize| {
             let since = std::time::Instant::now();
             while *lock(&up) < want {

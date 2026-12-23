@@ -33,7 +33,7 @@ use std::collections::{HashMap, HashSet};
 use std::convert::Infallible;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 use tokio::sync::watch;
 use xenonet_adapter::apps::{tailed_or_text, untailed, App};
 use xenonet_adapter::reader::{Lister, ListerEnv};
@@ -114,6 +114,8 @@ type Watches = Vec<(Arc<dyn Platform>, Vec<WatchSpec>)>;
 
 pub struct MapState {
     me: Weak<MapState>,
+    /// When it was made, before anything was read, by the files' clock.
+    made: SystemTime,
     pub cfg: MapConfig,
     store: Saved,
     vendor: Arc<Vendor>,
@@ -396,6 +398,7 @@ impl MapState {
             .collect();
         let state = Arc::new_cyclic(|me| MapState {
             me: me.clone(),
+            made: SystemTime::now(),
             store: store.clone(),
             vendor: vendor.clone(),
             emitter,
@@ -1108,6 +1111,25 @@ impl MapState {
         }
     }
 
+    // Watches just made miss what came before them. A repo's status and
+    // identity are read again. The wiki, the observed readers and the cells'
+    // runs are read with the whole map, every app's sessions listed too, so
+    // the map is made again only when something of theirs has changed since
+    // the start.
+    fn missed(&self, owners: Vec<(String, Vec<WatchSpec>)>) {
+        let Some(me) = self.arc() else { return };
+        let (repos, others): (Vec<_>, Vec<_>) = owners.into_iter().partition(|(k, _)| k.starts_with(REPO_WATCH));
+        tokio::spawn(async move {
+            let since = me.made;
+            if crate::runtime::util::blocking(move || others.iter().flat_map(|(_, specs)| specs).any(|w| changed_since(w, &w.root, since))).await {
+                me.refresh_in(Duration::ZERO);
+            }
+            if !repos.is_empty() {
+                me.refresh_repos().await;
+            }
+        });
+    }
+
     // A repo read again, and the map made again when that changed it.
     async fn repo_changed(&self, key: &str, config: bool) {
         let mut changed = self.repos.changed(key, config).await;
@@ -1222,14 +1244,11 @@ impl MapState {
                 // that changed or a session gone change the map: it's made
                 // again, a moment later.
                 Event::NewFile(_) | Event::Changed { .. } if listening => self.refresh_in(Duration::from_millis(SETTLE_MS)),
-                // The reconcile read what the watcher missed, or a watch
-                // just made misses what came before it: the repos' status
-                // and identities are read again too. A watch says nothing of
-                // the sessions, which aren't listed again for it.
-                Event::Reconciled { app: None, .. } | Event::Watched if listening => {
-                    if !matches!(e, Event::Watched) {
-                        self.refresh_in(Duration::ZERO);
-                    }
+                Event::Watched(owners) if listening => self.missed(owners),
+                // The reconcile read what the watcher missed: the repos'
+                // status and identities are read again too.
+                Event::Reconciled { app: None, .. } if listening => {
+                    self.refresh_in(Duration::ZERO);
                     if let Some(me) = self.arc() {
                         tokio::spawn(async move { me.refresh_repos().await });
                     }
@@ -1536,6 +1555,23 @@ impl MapState {
         }
         Some(out)
     }
+}
+
+// Whether something `spec` watches under `dir` was written since `since`: one
+// of its files, or a folder, which a file taken away or put in place changes.
+fn changed_since(spec: &WatchSpec, dir: &std::path::Path, since: SystemTime) -> bool {
+    let newer = |m: std::io::Result<std::fs::Metadata>| m.and_then(|m| m.modified()).is_ok_and(|at| at >= since);
+    let Ok(entries) = std::fs::read_dir(dir) else { return false };
+    if spec.recursive && newer(std::fs::metadata(dir)) {
+        return true;
+    }
+    entries.flatten().any(|e| {
+        let path = e.path();
+        if e.file_type().is_ok_and(|t| t.is_dir()) {
+            return spec.recursive && changed_since(spec, &path, since);
+        }
+        spec.matches(&path) && newer(std::fs::metadata(&path))
+    })
 }
 
 // Makes the map again when asked (`MapState::refresh_in`): the first ask
