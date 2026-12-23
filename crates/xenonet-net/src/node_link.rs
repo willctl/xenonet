@@ -624,14 +624,16 @@ impl Shared {
         }
     }
 
-    /// A gap in `author`'s feed in `network` at `from`: a Want to one
-    /// holder, unless one asked has time still.
-    pub(super) fn link2_fetch(&self, network: &str, author: &str, from: Pos) {
+    /// A gap in `author`'s feed in `network` at `from`, with more of it
+    /// known up to `upto`: a Want to one holder, unless one asked has time
+    /// still.
+    pub(super) fn link2_fetch(&self, network: &str, author: &str, from: Pos, upto: Pos) {
         let Some(t) = self.link2() else { return };
         let now = self.now().max(0.0) as u64;
         let ask = {
             let mut f = t.fetching.locked();
             let hs = self.holders_of(&t, &f, network, author);
+            f.fetches.upto(network, author, upto);
             f.fetches.want(network, author, from, &hs, now)
         };
         if let Some(a) = ask {
@@ -776,7 +778,7 @@ impl Machine for NodeMachine {
             let had = mine.iter().find(|(a, _)| a == author).map_or(Pos::ORIGIN, |(_, p)| *p);
             let from = n.link2().and_then(|t| t.fetching.locked().ahead(&net.id, author, peer, *at, had));
             if let Some(from) = from {
-                n.link2_fetch(&net.id, author, from);
+                n.link2_fetch(&net.id, author, from, *at);
             }
         }
         // As a mailbox: what it keeps for the peer, from the start of its

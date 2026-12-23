@@ -171,7 +171,7 @@ impl Net for FakeNet {
         self.hub.queue.lock().unwrap().push_back((self.host.clone(), out));
         Ok(())
     }
-    fn want(&self, _network: &str, host: &str, inc: u64, from: u64) {
+    fn want(&self, _network: &str, host: &str, inc: u64, from: u64, _held: (u64, u64)) {
         let at = xenonet_net::feed::Pos::new(inc, from.saturating_sub(1));
         for e in self.kept.lock().unwrap().iter().filter(|e| e.pos() > at) {
             let out = Outgoing { network: None, to: To::Host(host.into()), kind: Kind::Handoff, body: json!({ "entry": e.to_json() }), authority: None };

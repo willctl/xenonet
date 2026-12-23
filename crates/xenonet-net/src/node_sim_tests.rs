@@ -246,7 +246,7 @@ impl Taking {
                     net.ack(NET, host, at.inc, at.seq);
                 }
             }
-            Offer::Gap(want) => net.want(NET, host, want.inc, want.from),
+            Offer::Gap(want) => net.want(NET, host, want.inc, want.from, (at.inc, at.seq)),
             Offer::Fork(_) | Offer::Frozen(_) | Offer::Expired => {}
         }
     }

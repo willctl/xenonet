@@ -1388,13 +1388,13 @@ impl Net for Shared {
         }
     }
 
-    fn want(&self, network: &str, host: &str, inc: u64, from: u64) {
+    fn want(&self, network: &str, host: &str, inc: u64, from: u64, held: (u64, u64)) {
         let Some(net) = self.in_network(network) else { return };
         // On link/2, from one holder at a time: the author when it is
         // connected, else any member that holds the entries.
         let author = self.roster().view_ref().and_then(|v| v.member(host).map(|m| m.machine.id()));
         if let Some(author) = author {
-            self.link2_fetch(&net.id, &author, Pos::new(inc, from));
+            self.link2_fetch(&net.id, &author, Pos::new(inc, from), Pos::new(held.0, held.1));
         }
     }
 
