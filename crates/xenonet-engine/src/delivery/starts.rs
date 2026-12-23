@@ -105,7 +105,9 @@ fn domain(d: &str) -> Result<String, String> {
         return Err(format!("{d} is an address, and a sandboxed run is only let reach names: an address may be this machine's, its network's or a cloud's metadata service"));
     }
     let covers = |name: &str| host == name || d.starts_with("*.") && name.strip_suffix(host).is_some_and(|rest| rest.ends_with('.'));
-    if NEVER_REACHED.iter().any(|name| covers(name)) {
+    // The sandbox takes a name under `.localhost` for this machine and lets it
+    // through to it, where any other name that leads here is refused.
+    if NEVER_REACHED.iter().any(|name| covers(name)) || host.ends_with(".localhost") {
         return Err(format!(
             "{d} is, or holds, the name of this machine or of a cloud's metadata service, which hands out the machine's credentials, so no sandboxed run is let reach it"
         ));
@@ -116,8 +118,17 @@ fn domain(d: &str) -> Result<String, String> {
 /// The names no sandboxed run is let reach, whoever asks: the clouds'
 /// metadata services, and what VMs and containers call the machine they run
 /// on. A name that only resolves to such an address isn't known here.
-const NEVER_REACHED: [&str; 6] =
-    ["metadata.google.internal", "metadata.goog", "instance-data.ec2.internal", "host.lima.internal", "host.docker.internal", "host.containers.internal"];
+const NEVER_REACHED: [&str; 9] = [
+    "metadata.google.internal",
+    "metadata.goog",
+    "instance-data.ec2.internal",
+    "localhost.localdomain",
+    "host.lima.internal",
+    "host.docker.internal",
+    "gateway.docker.internal",
+    "kubernetes.docker.internal",
+    "host.containers.internal",
+];
 
 /// The domains the person lets runs they didn't start themselves reach, as
 /// they gave them: each a host name or `*.` and one, in lower case.
@@ -818,11 +829,22 @@ mod tests {
             let why = allowed_domains(&[d.to_string()]).unwrap_err();
             assert!(why.contains("is an address"), "{d}: {why}");
         }
-        for d in ["metadata.google.internal", "Metadata.Google.Internal", "*.google.internal", "metadata.goog", "*.ec2.internal", "host.lima.internal", "host.docker.internal"] {
+        for d in [
+            "metadata.google.internal",
+            "Metadata.Google.Internal",
+            "*.google.internal",
+            "metadata.goog",
+            "*.ec2.internal",
+            "host.lima.internal",
+            "host.docker.internal",
+            "atlas.localhost",
+            "*.atlas.localhost",
+            "localhost.localdomain",
+        ] {
             let why = allowed_domains(&[d.to_string()]).unwrap_err();
             assert!(why.contains("metadata service"), "{d}: {why}");
         }
-        for d in ["github.com", "*.npmjs.org", "1password.com", "3.example.org", "npm.atlas.internal", "xmetadata.goog"] {
+        for d in ["github.com", "*.npmjs.org", "1password.com", "3.example.org", "npm.atlas.internal", "xmetadata.goog", "localhost.example.org"] {
             assert_eq!(allowed_domains(&[d.to_string()]), Ok(vec![d.to_string()]));
         }
     }

@@ -298,8 +298,13 @@ pub fn turn(w: &Runtime, app: &str, rec: &Record, imports: &[String], run: &str,
     let port = w.setup.port.to_string();
     let bin = crate::compose::connect::bin(&w.setup);
     let reads = git_config_files(Path::new(&w.setup.home));
-    let given =
-        Plan { folder: &rec.folder, home: &w.setup.home, domains: &rec.domains, port: &port, bin: &bin, temp: None, reads: &reads, guarded: rec.for_others.is_some(), imports };
+    // A record kept before XenoNet refused a domain (an address, a metadata
+    // service) still names it: the session goes on without that one.
+    let (domains, not_now): (Vec<String>, Vec<String>) = rec.domains.iter().cloned().partition(|d| starts::allowed_domains(std::slice::from_ref(d)).is_ok());
+    if !not_now.is_empty() {
+        w.log("warn", "sandbox.domains", &format!("{run} was let reach {}, which no sandboxed run is now, so it goes without", not_now.join(", ")));
+    }
+    let given = Plan { folder: &rec.folder, home: &w.setup.home, domains: &domains, port: &port, bin: &bin, temp: None, reads: &reads, guarded: rec.for_others.is_some(), imports };
     if let Some(why) = (ways.unavailable)(&given, cfg!(windows)) {
         return Err(why);
     }
