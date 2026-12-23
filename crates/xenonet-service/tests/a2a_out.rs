@@ -170,6 +170,22 @@ async fn a_question_goes_back_and_its_answer_goes_on_in_the_task() {
 }
 
 #[tokio::test]
+async fn a_finished_tasks_context_goes_on_in_the_next_one() {
+    let f = fake();
+    let (o, _, _) = outbound();
+    register(&o, &f, None).await.unwrap();
+    let me = session("claude:fix", None);
+    // Tasks that stop with the first thing the agent says of them.
+    for words in ["plain", "message"] {
+        let a = o.delegate(&me, "actor:scout", Some(words), None).await.unwrap();
+        assert_eq!((a["state"].as_str(), a["context"].as_str()), (Some("done"), Some("ctx-1")), "{words}: {a}");
+        o.delegate(&me, "actor:scout", Some("hello"), a["delegation"].as_str()).await.unwrap();
+        let sent: Value = serde_json::from_str(f.seen.lock().unwrap().bodies.last().unwrap()).unwrap();
+        assert_eq!(sent["params"]["message"]["contextId"], "ctx-1", "{words}");
+    }
+}
+
+#[tokio::test]
 async fn the_bearer_is_never_in_what_a_session_gets() {
     let f = fake();
     let (o, _, _) = outbound();

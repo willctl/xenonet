@@ -11,7 +11,8 @@
 
 mod fake;
 
-use fake::{fake, roots, TOKEN};
+use fake::{fake, roots, task, TOKEN};
+use serde_json::json;
 use tokio::sync::mpsc;
 use xenonet_a2a::card::{self, Pinned};
 use xenonet_a2a::{Agent, Bearer, Ended, Private, Update};
@@ -47,6 +48,42 @@ async fn a_task_streams_to_its_result() {
     assert_eq!(seen.auth, vec![format!("Bearer {TOKEN}")], "the remote's bearer, and nothing of XenoNet's");
     assert_eq!(seen.methods, vec!["SendStreamingMessage"]);
     assert!(!seen.bodies[0].contains("ushNotification"), "no push config, ever");
+}
+
+#[tokio::test]
+async fn a_streamed_result_comes_back_whole() {
+    let f = fake();
+    let agent = f.agent().await;
+    let (_, u) = delegate(&agent, "chunks").await;
+    assert!(matches!(&u[2], Update::Artifact { text, .. } if text.read() == "The report is"), "the work so far, not its last piece: {:?}", u[2]);
+    let Some(Update::Done { text, .. }) = u.last() else { panic!("{u:?}") };
+    assert_eq!(text.read(), "Done\n\nThe report is whole.\n\nAnd a note.");
+}
+
+#[tokio::test]
+async fn a_task_picked_up_again_brings_its_artifacts() {
+    let f = fake();
+    let agent = f.agent().await;
+    let (_, u) = delegate(&agent, "drop half way").await;
+    assert!(matches!(u.last(), Some(Update::Done { text, .. }) if text.read() == "picked up\n\nhalf"), "what came before the drop: {u:?}");
+    // The agent keeps each piece it streamed as a part of the artifact.
+    let mut done = task("TASK_STATE_COMPLETED", None);
+    done["task"]["artifacts"] = json!([{ "artifactId": "a1", "parts": [{ "text": "half" }, { "text": " and half" }] }]);
+    f.seen.lock().unwrap().subscribe.push_back(vec![done]);
+    let (_, u) = delegate(&agent, "drop half way").await;
+    let Some(Update::Done { text, .. }) = u.last() else { panic!("{u:?}") };
+    assert_eq!(text.read(), "half and half");
+}
+
+#[tokio::test]
+async fn a_plain_answer_names_its_context() {
+    let f = fake();
+    let agent = f.agent().await;
+    for words in ["plain", "message"] {
+        let (r, u) = delegate(&agent, words).await;
+        assert_eq!(r.unwrap().context.as_deref(), Some("ctx-1"), "{words}");
+        assert_eq!(u.last().and_then(Update::context), Some("ctx-1"), "{words}");
+    }
 }
 
 #[tokio::test]

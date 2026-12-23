@@ -2,13 +2,15 @@
 //! threads and rustls's own stream) with a test CA and its key made for
 //! these tests (../fixtures). It serves a card, answers
 //! SendStreamingMessage with each state a task can reach by the words it's
-//! sent ("hello", "more", "sign in", "fail", "drop"), drops one stream half
-//! way and answers SubscribeToTask after, and echoes the bearer in its
-//! errors. The service's tests use it too.
+//! sent ("hello", "chunks", "more", "sign in", "fail", "drop"), drops one
+//! stream half way and answers SubscribeToTask after (as a test says, or
+//! with its own answer), and echoes the bearer in its errors. The service's
+//! tests use it too.
 
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use serde_json::{json, Value};
+use std::collections::VecDeque;
 use std::fmt::Write as _;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -27,6 +29,9 @@ pub struct Seen {
     pub version: String,
     /// The interface's host:port, when it isn't the card's.
     pub interface: Option<String>,
+    /// What each SubscribeToTask streams, the next one first; with none
+    /// left, a completed task.
+    pub subscribe: VecDeque<Vec<Value>>,
 }
 
 pub struct Fake {
@@ -87,7 +92,7 @@ fn rpc_result(id: &Value, result: Value) -> Value {
     json!({ "jsonrpc": "2.0", "id": id, "result": result })
 }
 
-fn task(state: &str, text: Option<&str>) -> Value {
+pub fn task(state: &str, text: Option<&str>) -> Value {
     let mut status = json!({ "state": state });
     if let Some(t) = text {
         status["message"] = json!({ "messageId": format!("m-{state}"), "role": "ROLE_AGENT", "parts": [{ "text": t }] });
@@ -95,12 +100,17 @@ fn task(state: &str, text: Option<&str>) -> Value {
     json!({ "task": { "id": "task-1", "contextId": "ctx-1", "status": status } })
 }
 
-fn status(state: &str, text: Option<&str>) -> Value {
+pub fn status(state: &str, text: Option<&str>) -> Value {
     let mut status = json!({ "state": state });
     if let Some(t) = text {
         status["message"] = json!({ "messageId": format!("s-{state}"), "role": "ROLE_AGENT", "parts": [{ "text": t }] });
     }
     json!({ "statusUpdate": { "taskId": "task-1", "contextId": "ctx-1", "status": status } })
+}
+
+/// A piece of artifact `id`, or all of it, as an event.
+pub fn artifact(id: &str, text: &str, append: bool) -> Value {
+    json!({ "artifactUpdate": { "taskId": "task-1", "contextId": "ctx-1", "artifact": { "artifactId": id, "parts": [{ "text": text }] }, "append": append } })
 }
 
 /// An event stream of `events`, then the connection closed (cut short
@@ -169,17 +179,44 @@ fn serve(port: u16, seen: &Arc<Mutex<Seen>>, mut s: Stream) {
                             status("TASK_STATE_COMPLETED", None),
                         ],
                     ),
+                    // One artifact in pieces, another whole, then a status
+                    // with words of its own.
+                    "chunks" => stream(
+                        &mut s,
+                        &id,
+                        &[
+                            task("TASK_STATE_WORKING", None),
+                            artifact("a1", "The re", false),
+                            artifact("a1", "port is", true),
+                            artifact("a1", " whole.", true),
+                            artifact("a2", "And a note.", false),
+                            status("TASK_STATE_COMPLETED", Some("Done")),
+                        ],
+                    ),
+                    // One plain JSON answer: the task, done, or a message.
+                    "plain" => {
+                        let t = task("TASK_STATE_COMPLETED", Some("at once"));
+                        answer(&mut s, "200 OK", &[json_type], rpc_result(&id, t).to_string().as_bytes());
+                    }
+                    "message" => {
+                        let m = json!({ "message": { "messageId": "m-1", "contextId": "ctx-1", "role": "ROLE_AGENT", "parts": [{ "text": "hi" }] } });
+                        answer(&mut s, "200 OK", &[json_type], rpc_result(&id, m).to_string().as_bytes());
+                    }
                     "more" => stream(&mut s, &id, &[task("TASK_STATE_SUBMITTED", None), status("TASK_STATE_INPUT_REQUIRED", Some("Which branch?"))]),
                     "sign in" => stream(&mut s, &id, &[task("TASK_STATE_AUTH_REQUIRED", Some("Sign in at https://agents.example.com/login"))]),
                     "fail" => stream(&mut s, &id, &[task("TASK_STATE_SUBMITTED", None), status("TASK_STATE_FAILED", Some(&format!("your token {TOKEN} can't do that")))]),
                     // Working, then the connection goes with no end.
                     "drop" => stream(&mut s, &id, &[task("TASK_STATE_WORKING", None)]),
+                    "drop half way" => stream(&mut s, &id, &[task("TASK_STATE_WORKING", None), artifact("a1", "half", false)]),
                     _ => {
                         let e = json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32602, "message": format!("bad request from {auth}") } });
                         answer(&mut s, "200 OK", &[json_type], e.to_string().as_bytes());
                     }
                 },
-                "SubscribeToTask" => stream(&mut s, &id, &[status("TASK_STATE_COMPLETED", Some("picked up"))]),
+                "SubscribeToTask" => {
+                    let next = seen.lock().unwrap().subscribe.pop_front();
+                    stream(&mut s, &id, &next.unwrap_or_else(|| vec![status("TASK_STATE_COMPLETED", Some("picked up"))]));
+                }
                 "CancelTask" => {
                     let t = task("TASK_STATE_CANCELED", None)["task"].clone();
                     answer(&mut s, "200 OK", &[json_type], rpc_result(&id, t).to_string().as_bytes());

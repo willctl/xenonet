@@ -254,10 +254,10 @@ fn row_of(u: &Update) -> (Option<String>, &'static str, Option<String>) {
     match u {
         Update::Working { task, note, .. } => (Some(task.clone()), "working", note.as_ref().map(|n| n.read().clone())),
         Update::Artifact { task, text, .. } => (Some(task.clone()), "working", Some(text.read().clone())),
-        Update::Done { task, text } => (task.clone(), "done", Some(text.read().clone())),
-        Update::AsksAgent { task, question } => (Some(task.clone()), "asks-you", Some(question.read().clone())),
-        Update::AsksPerson { task, question } => (Some(task.clone()), "asks-person", Some(question.read().clone())),
-        Update::Ended { task, how, why } => (Some(task.clone()), how.as_str(), Some(why.read().clone())),
+        Update::Done { task, text, .. } => (task.clone(), "done", Some(text.read().clone())),
+        Update::AsksAgent { task, question, .. } => (Some(task.clone()), "asks-you", Some(question.read().clone())),
+        Update::AsksPerson { task, question, .. } => (Some(task.clone()), "asks-person", Some(question.read().clone())),
+        Update::Ended { task, how, why, .. } => (Some(task.clone()), how.as_str(), Some(why.read().clone())),
     }
 }
 
@@ -506,15 +506,11 @@ impl Outbound {
             let mut said: Option<String> = None;
             while let Some(u) = rx.recv().await {
                 let (task, state, words) = row_of(&u);
-                let context = match &u {
-                    Update::Working { context, .. } => Some(context.clone()),
-                    _ => None,
-                };
                 // What it last said stays until it says more.
                 if words.is_some() {
                     said.clone_from(&words);
                 }
-                let _ = me.store.locked().set_delegation(&keeper, task.as_deref(), context.as_deref(), state, said.as_deref(), me.now());
+                let _ = me.store.locked().set_delegation(&keeper, task.as_deref(), u.context(), state, said.as_deref(), me.now());
                 me.changed.send_modify(|n| *n += 1);
             }
         });

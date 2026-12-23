@@ -10,7 +10,7 @@
 use crate::bearer::{self, Bearer};
 use crate::card::{self, Pinned};
 use crate::guard::{self, Private};
-use crate::outcome::{self, Update};
+use crate::outcome::{self, Artifacts, Update};
 use crate::A2aError;
 use ::a2a::{
     methods, CancelTaskRequest, JsonRpcId, JsonRpcRequest, JsonRpcResponse, Message, Part, Role, SendMessageConfiguration, SendMessageRequest, StreamResponse,
@@ -147,25 +147,20 @@ impl Agent {
 
     /// Reads one stream to its end, sending each update; whether the task
     /// stopped, and the task and context it named.
-    async fn follow(&self, r: reqwest::Response, artifacts: &mut Vec<String>, said: &mut Delegated, tx: &UnboundedSender<Update>) -> Result<bool, A2aError> {
+    async fn follow(&self, r: reqwest::Response, artifacts: &mut Artifacts, said: &mut Delegated, tx: &UnboundedSender<Update>) -> Result<bool, A2aError> {
         let is_stream = r.headers().get("content-type").and_then(|v| v.to_str().ok()).is_some_and(|c| c.to_ascii_lowercase().starts_with("text/event-stream"));
         let bearer = self.bearer.as_ref();
         let mut handle = |data: &str| -> Result<bool, A2aError> {
             let event: StreamResponse =
                 serde_json::from_value(result(data, bearer)?).map_err(|e| A2aError::new("protocol", format!("the agent sent an event A2A doesn't say: {e}")))?;
-            if let StreamResponse::Task(Task { id, context_id, .. }) = &event {
-                said.task.get_or_insert_with(|| id.clone());
-                said.context.get_or_insert_with(|| context_id.clone());
-            }
-            let update = outcome::of(event, &artifacts.join("\n\n"), bearer);
-            if let Update::Artifact { text, .. } = &update {
-                artifacts.push(text.read().clone());
-            }
-            if let (Some(t), None) = (update.task(), &said.task) {
+            let update = outcome::of(event, artifacts, bearer);
+            // The agent's word over what it was given: it may go on in
+            // another task or context than the one it was asked to.
+            if let Some(t) = update.task() {
                 said.task = Some(t.to_string());
             }
-            if let Update::Working { context, .. } = &update {
-                said.context.get_or_insert_with(|| context.clone());
+            if let Some(c) = update.context() {
+                said.context = Some(c.to_string());
             }
             let stops = update.stops();
             let _ = tx.send(update);
@@ -214,7 +209,7 @@ impl Agent {
         };
         let params = serde_json::to_value(SendMessageRequest { message, configuration: Some(config), metadata: None, tenant: None }).unwrap_or(Value::Null);
         let mut said = Delegated { task: task.map(str::to_string), context: context.map(str::to_string), stopped: false };
-        let mut artifacts = Vec::new();
+        let mut artifacts = Artifacts::default();
         let r = self.post(&client, &url, &rpc(methods::SEND_STREAMING_MESSAGE, params), true, None).await?;
         if self.follow(r, &mut artifacts, &mut said, tx).await? {
             said.stopped = true;
@@ -242,7 +237,7 @@ impl Agent {
         let text = card::body(r, EVENT_MAX, "the agent's answer").await?;
         let t: Task = serde_json::from_value(result(&String::from_utf8_lossy(&text), self.bearer.as_ref())?)
             .map_err(|e| A2aError::new("protocol", format!("the agent answered CancelTask with something that isn't a task: {e}")))?;
-        Ok(outcome::of(StreamResponse::Task(t), "", self.bearer.as_ref()))
+        Ok(outcome::of(StreamResponse::Task(t), &mut Artifacts::default(), self.bearer.as_ref()))
     }
 }
 
