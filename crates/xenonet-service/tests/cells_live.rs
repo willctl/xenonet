@@ -969,7 +969,7 @@ touch README.md
         for app in &prepared.apps {
             println!("  {}: {}", app.app, app.version);
         }
-        assert!(prepared.apps.iter().any(|a| a.app == "codex" && a.version.contains("0.171.0")), "{prepared:?}");
+        assert!(prepared.apps.iter().any(|a| a.app == "codex" && a.version.contains(xenonet_service::cells::codex::PIN.version)), "{prepared:?}");
         assert!(prepared.stale("claude").is_none() && prepared.stale("codex").is_none(), "{:?} {:?}", prepared.stale("claude"), prepared.stale("codex"));
     }
 
