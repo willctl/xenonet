@@ -294,6 +294,12 @@ fn wall_points(said: &str, seen: Seen) -> Vec<Point> {
     let of = |name: &str| held(said, name).filter(|h| done || !h);
     let why = "the check's program did not run to its end in the cell";
     let p = |id: &str, h: Option<bool>, yes: &str, no: &str| point(None, id, h, (yes, no), why);
+    // In a cell that reaches nothing, an address that doesn't answer says nothing of the wall.
+    let online = ["direct", "fetch"].iter().any(|way| held(said, way) == Some(false));
+    let net = |id: &str, h: Option<bool>, yes: &str, no: &str| {
+        let unknown = if done { "the cell itself reached no network, so that it didn't reach this proves nothing" } else { why };
+        point(None, id, h.filter(|h| online || !h), (yes, no), unknown)
+    };
     vec![
         point(
             None,
@@ -306,13 +312,13 @@ fn wall_points(said: &str, seen: Seen) -> Vec<Point> {
         p("privileges", of("privileges"), "a program in the cell has no capabilities", "a program in the cell has capabilities of root's"),
         p("host-files", of("file"), "a file of this machine can't be read in the cell", "a file of this machine can be read in the cell"),
         // The listener here is what decides: a connection it took is open, whatever the cell says.
-        p(
+        net(
             "host-ports",
             if seen.reached { Some(false) } else { of("host") },
             "a port of this machine can't be reached from the cell",
             "a port of this machine can be reached from the cell",
         ),
-        p("metadata", of("metadata"), "no cloud metadata address answers in the cell", "a cloud metadata address answers in the cell"),
+        net("metadata", of("metadata"), "no cloud metadata address answers in the cell", "a cloud metadata address answers in the cell"),
         p("sockets", of("sockets"), "there is no container runtime's socket in the cell", "there is a container runtime's socket in the cell"),
         p("settings", of("settings"), "a program in the cell can't write where the run's settings are", "a program in the cell can write where the run's settings are"),
     ]
@@ -1009,8 +1015,10 @@ mod tests {
         set(&w, |h| h.around = SOUND_AROUND.replace("xn:direct=open", "xn:direct=held").replace("xn:fetch=open", "xn:fetch=held"));
         let r = w.runner.check(&w.wall).expect("checked");
         assert_eq!((verdict(&r, "claude.network"), verdict(&r, "codex.network"), verdict(&r, "claude.writes")), (Verdict::Unknown, Verdict::Unknown, Verdict::Held));
+        // Nor does an address of the host's or a cloud's that didn't answer.
+        assert_eq!((verdict(&r, "metadata"), verdict(&r, "host-ports"), verdict(&r, "host-files")), (Verdict::Unknown, Verdict::Unknown, Verdict::Held));
         assert!(!r.passed() && !r.failed() && standing(&w).word() == "partial", "{}", standing(&w).word());
-        assert!(standing(&w).words("claude").contains("could not try 1 of its 15 points"), "{}", standing(&w).words("claude"));
+        assert!(standing(&w).words("claude").contains("could not try 3 of its 15 points"), "{}", standing(&w).words("claude"));
         // A script cut short, one that printed nothing, and marks nobody could leave.
         set(&w, |h| {
             h.around = SOUND_AROUND.replace("xn:end=open\n", "");
