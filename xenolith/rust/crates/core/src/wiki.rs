@@ -482,11 +482,21 @@ pub fn ensure_skeleton(wiki_dir: &Path) -> Result<()> {
 /// The bundled PROTOCOL.md of earlier releases (hash_text, 16 characters). A wiki whose copy is one of
 /// these never edited it, so an install may bring it up to date. The test below fails when
 /// protocol/PROTOCOL.md changes and says which hash to move here.
-pub const OLD_PROTOCOLS: [&str; 9] =
-    ["b2ff51c4e6c5b87b", "18164903345112d0", "192abaacb1b60064", "09a27d24ebee04ca", "2323d98efcb27d61", "654998a3f71913a9", "958d048836748db0", "a7de848ecc7f2d3e", "434666d6a975c8f4"];
+pub const OLD_PROTOCOLS: [&str; 10] = [
+    "7f480e1112bf3f8a",
+    "b2ff51c4e6c5b87b",
+    "18164903345112d0",
+    "192abaacb1b60064",
+    "09a27d24ebee04ca",
+    "2323d98efcb27d61",
+    "654998a3f71913a9",
+    "958d048836748db0",
+    "a7de848ecc7f2d3e",
+    "434666d6a975c8f4",
+];
 /// The hash of this release's protocol/PROTOCOL.md (the test below pins it).
 #[cfg(test)]
-const CURRENT_PROTOCOL: &str = "7f480e1112bf3f8a";
+const CURRENT_PROTOCOL: &str = "b33ff925e4a897f1";
 
 /// Replaces an unedited PROTOCOL.md of an earlier release with this release's, keeping the old copy
 /// in .history/. An edited one is the user's and stays. Returns whether it replaced it.
@@ -523,6 +533,9 @@ pub struct Page {
     pub updated: String,
     /// Some of it comes from outside content (a web page, an email, a document).
     pub external: bool,
+    /// When what the page is about was over ("" while it isn't), and the pages that took its place.
+    pub ended: String,
+    pub replaced_by: Vec<String>,
     pub time: i64,
     pub meta: Meta,
     pub body: String,
@@ -547,6 +560,8 @@ pub fn page_from_text(slug: &str, text: &str, mtime: i64) -> Page {
         aliases: norm_tags_val(meta.get("aliases")),
         time: parse_ms(&updated).unwrap_or(mtime),
         external: meta.str("external") == "true",
+        ended: meta.str("ended").get(..10).filter(|d| DATE_RE.is_match(d)).unwrap_or_default().to_string(),
+        replaced_by: norm_tags_val(meta.get("replaced_by")).into_iter().filter(|s| SLUG_RE.is_match(s)).collect(),
         updated,
         meta,
         body,
@@ -727,7 +742,9 @@ pub fn upsert_page(wiki_dir: &Path, input: &UpsertInput) -> Result<UpsertResult>
                     meta.set("title", title.clone());
                     let t = tags.clone().unwrap_or_else(|| norm_tags_val(meta.get("tags")));
                     meta.set("tags", t);
-                    body = if content.starts_with("# ") || content.starts_with("#\t") { content.clone() } else { format!("# {title}\n\n{content}") };
+                    let sent = if content.starts_with("# ") || content.starts_with("#\t") { content.clone() } else { format!("# {title}\n\n{content}") };
+                    // An app that sends back what it read sends the fold, not the History under it.
+                    body = crate::life::unfold(&sent, &pbody);
                 } else {
                     action = "updated";
                     if meta.str("title").is_empty() {
@@ -740,7 +757,10 @@ pub fn upsert_page(wiki_dir: &Path, input: &UpsertInput) -> Result<UpsertResult>
                         }
                     }
                     meta.set("tags", t);
-                    body = format!("{}\n\n### {} {} ({app})\n\n{content}", pbody.trim_end(), local_date(&now), local_hm(&now));
+                    // Before the History: what is added now isn't something that used to be true.
+                    let (current, history) = crate::life::split_history(&pbody);
+                    let with = format!("{}\n\n### {} {} ({app})\n\n{content}", current.trim_end(), local_date(&now), local_hm(&now));
+                    body = if history.trim().is_empty() { with } else { format!("{}\n\n{}", with.trim_end(), history.trim()) };
                 }
                 if meta.str("created").is_empty() {
                     meta.set("created", stamp.clone());
@@ -1007,20 +1027,28 @@ pub fn read_section(wiki_dir: &Path, target: &str, section: Option<&str>) -> Res
     let (rel, text) = read_whole(wiki_dir, target)?;
     let outside = rel.starts_with("pages/") && page_from_text("", &text, 0).external;
     let note = if outside { format!("{OUTSIDE}\n\n") } else { String::new() };
-    let Some(want) = want else { return Ok((rel, format!("{note}{text}"))) };
+    let Some(want) = want else {
+        let slug = rel.strip_prefix("pages/").map(|s| s.trim_end_matches(".md").to_string());
+        return Ok((rel, format!("{note}{}", slug.map_or(text.clone(), |s| crate::life::for_reading(&s, &text)))));
+    };
     if !(rel.starts_with("pages/") || rel.starts_with("log/")) {
         return wiki_err(format!("Sections are for pages and log days; read \"{target}\" whole."));
     }
-    let Some((heading, body)) = crate::search::section_of(&rel, &text, want) else {
+    // History as a read folds it: all of it, with the headings inside it.
+    let history = rel.starts_with("pages/") && want.trim_start_matches('#').trim().eq_ignore_ascii_case("history");
+    let folded = Some(crate::life::split_history(&frontmatter::parse(&text).1).1).filter(|h| history && !h.trim().is_empty());
+    let found = folded.map(|h| ("History".to_string(), h.split_once('\n').map(|(_, b)| b.to_string()).unwrap_or_default()));
+    let Some((heading, body)) = found.or_else(|| crate::search::section_of(&rel, &text, want)) else {
         let names = crate::search::anchors_of(&rel, &text);
         return wiki_err(format!("No section \"{want}\" in {rel}. Its sections: {}.", if names.is_empty() { "(none)".to_string() } else { names.join(", ") }));
     };
     let head = if rel.starts_with("pages/") {
         let p = page_from_text(rel.trim_start_matches("pages/").trim_end_matches(".md"), &text, 0);
-        format!("# {} [{}]{}", p.title, p.kind, if p.summary.is_empty() { String::new() } else { format!(" - {}", p.summary) })
+        format!("# {} [{}{}]{}", p.title, p.kind, crate::life::label(&p), if p.summary.is_empty() { String::new() } else { format!(" - {}", p.summary) })
     } else {
         format!("# {}", rel.rsplit('/').next().unwrap_or("").trim_end_matches(".md"))
     };
+    let body = if crate::search::is_history("page", &heading) { body } else { crate::life::mark_passed(&body) };
     Ok((format!("{rel}#{}", crate::search::anchor(want)), format!("{note}{head}\n\n## {heading}\n\n{}", body.trim())))
 }
 
@@ -1189,9 +1217,20 @@ const INDEX_CHARS: usize = 8000;
 /// pages changed last keep theirs (half of `cap`) and the others are named by type, so that a session
 /// still sees what there is to open or search for.
 fn render_page_list(pages: &[Page], cap: usize) -> Vec<String> {
+    // What is over is no part of current work: it is found when it is looked for.
+    let over = pages.iter().filter(|p| !p.ended.is_empty()).count();
+    let pages: Vec<Page> = pages.iter().filter(|p| p.ended.is_empty()).cloned().collect();
+    let mut out = render_current_pages(&pages, cap);
+    if over > 0 {
+        out.push(format!("(and {over} about things that are over; context_search finds them)"));
+    }
+    out
+}
+
+fn render_current_pages(pages: &[Page], cap: usize) -> Vec<String> {
     let line = |p: &Page| {
-        let summary = if p.summary.is_empty() { String::new() } else { format!(" - {}", p.summary) };
-        format!("- {} [{}] {}{summary}", p.slug, p.kind, p.title)
+        let summary = if p.summary.is_empty() { String::new() } else { format!(" - {}", crate::life::mark_passed(&p.summary)) };
+        format!("- {} [{}{}] {}{summary}", p.slug, p.kind, crate::life::label(p), p.title)
     };
     let chars = |l: &str| l.chars().count() + 1;
     let all: Vec<String> = pages.iter().map(line).collect();
@@ -1373,6 +1412,30 @@ mod tests {
             assert!(read_target(&root, "held").is_err());
         }
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_direct_write_keeps_the_history_and_never_adds_to_it() {
+        let w = std::env::temp_dir().join(format!("xenolith-direct-{}", random_hex(6)));
+        ensure_wiki(&w).unwrap();
+        let file = w.join("pages").join("kiln.md");
+        fs::write(&file, "---\ntitle: Kiln\n---\n\n# Kiln\n\nPort 9000.\n\n## History\n\n- Port 8123.\n\n### Before 2020\n\n- Port 1.\n").unwrap();
+        let write = |mode: &str, content: &str| {
+            upsert_page(
+                &w,
+                &UpsertInput { app: "codex".into(), slug: Some("kiln".into()), title: "Kiln".into(), content: content.into(), mode: Some(mode.into()), kind: None, summary: None, tags: None },
+            )
+            .unwrap()
+        };
+        write("append", "Fan on relay 2.");
+        let read = read_section(&w, "kiln", None).unwrap().1;
+        assert!(read.contains("Fan on relay 2.") && !read.contains("8123"), "{read}");
+        let old = read_section(&w, "kiln#history", None).unwrap().1;
+        assert!(old.contains("8123") && old.contains("Port 1.") && !old.contains("Fan"), "{old}");
+        write("replace", &crate::frontmatter::parse(&read).1.replace("9000", "9001"));
+        let text = fs::read_to_string(&file).unwrap();
+        assert!(text.contains("Port 9001.") && text.contains("- Port 8123.") && text.contains("- Port 1.") && !text.contains("not shown"), "{text}");
+        let _ = fs::remove_dir_all(w);
     }
 
     #[cfg(unix)]
