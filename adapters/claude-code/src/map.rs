@@ -76,8 +76,13 @@ fn dir_names(dir: &str) -> Option<Vec<(String, bool)>> {
     Some(ents.into_iter().map(|e| (e.file_name().to_string_lossy().into_owned(), e.file_type().is_ok_and(|t| t.is_dir()))).collect())
 }
 
+// The subagent a transcript's name is of (`agent-<id>.jsonl`).
+fn agent_of(name: &str) -> Option<&str> {
+    name.strip_prefix("agent-")?.strip_suffix(".jsonl")
+}
+
 /// A session's transcript in its project's folder, and its subagents' in
-/// `<session>/subagents`.
+/// `<session>/subagents`, a workflow's in folders below it.
 pub struct Files;
 
 impl SessionFiles for Files {
@@ -94,16 +99,19 @@ impl SessionFiles for Files {
                 }
                 let sub_dir = paths::join_all(&[root, &name, raw, "subagents"]);
                 let mut out = vec![(main, None)];
-                for (f, _) in dir_names(&sub_dir).unwrap_or_default() {
-                    if let Some(stem) = f.strip_suffix(".jsonl") {
-                        let agent = stem.strip_prefix("agent-").unwrap_or(stem).to_string();
-                        out.push((paths::join(&sub_dir, &f), Some(agent)));
-                    }
+                // As deep as the live tailer's walk goes.
+                for file in paths::list_files(&sub_dir, &mut |f| agent_of(f).is_some(), 3) {
+                    let agent = Path::new(&file).file_name().and_then(|f| agent_of(&f.to_string_lossy()).map(str::to_string));
+                    out.push((file, agent));
                 }
                 return out;
             }
         }
         Vec::new()
+    }
+
+    fn label(&self, file: &str) -> Option<String> {
+        crate::reader::description_of(file)
     }
 }
 
@@ -125,15 +133,20 @@ mod tests {
         let base = std::env::temp_dir().join(format!("xenonet-claude-files-{}", std::process::id()));
         let (a, b) = (base.join("a/projects"), base.join("b/projects"));
         std::fs::create_dir_all(a.join("-w-atlas")).unwrap();
-        std::fs::create_dir_all(b.join("-w-ledger/s2/subagents")).unwrap();
+        std::fs::create_dir_all(b.join("-w-ledger/s2/subagents/workflows/wf_1")).unwrap();
         std::fs::write(b.join("-w-ledger/s2.jsonl"), "").unwrap();
         std::fs::write(b.join("-w-ledger/s2/subagents/agent-x.jsonl"), "").unwrap();
+        let run = b.join("-w-ledger/s2/subagents/workflows/wf_1");
+        std::fs::write(run.join("agent-y.jsonl"), "").unwrap();
+        std::fs::write(run.join("agent-y.meta.json"), r#"{"agentType":"workflow-subagent","description":"scout:engine"}"#).unwrap();
+        std::fs::write(run.join("journal.jsonl"), "").unwrap();
         let dirs = vec![a.to_string_lossy().into_owned(), b.to_string_lossy().into_owned()];
         let found = Files.files(&dirs, "s2", 0.0);
-        assert_eq!(found.len(), 2, "{found:?}");
+        assert_eq!(found.len(), 3, "{found:?}");
         // The code joins with the platform's separator, so compare against the same form.
         let second = paths::join(&dirs[1], "");
-        assert!(found[0].0.starts_with(&second) && found[1].1.as_deref() == Some("x"));
+        assert!(found[0].0.starts_with(&second) && found[1].1.as_deref() == Some("x") && found[2].1.as_deref() == Some("y"));
+        assert_eq!((Files.label(&found[1].0), Files.label(&found[2].0)), (None, Some("scout:engine".into())));
         assert_eq!(Files.files(&dirs, "nope", 0.0), Vec::<(String, Option<String>)>::new());
         let _ = std::fs::remove_dir_all(base);
     }

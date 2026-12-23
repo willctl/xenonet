@@ -48,7 +48,7 @@ Those edits count in the warnings a session gets before an edit. XenoNet marks t
 
 Hermes's status is in XenoNet's words, such as "Running a command in atlas-api". The sessions it starts with `claude -p` or `codex exec` get a beam from it.
 
-XenoNet can start a Hermes session too, over ACP (`hermes acp`), with `xenonet start --app hermes-agent`. Messages to it arrive as its next turn, its permission prompts come to Needs you, and its tool calls go to the activity feed.
+XenoNet can start a Hermes session too, over ACP (`hermes acp`), with `xenonet start --app hermes-agent`. Messages to it arrive as its next turn (one that comes after XenoNet closed the session for being idle opens it again), its permission prompts come to Needs you, and its tool calls go to the activity feed.
 
 #### The XenoNet plugin for Hermes
 

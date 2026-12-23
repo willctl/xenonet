@@ -286,6 +286,12 @@ pub trait SessionFiles: Send {
     /// subagent it's from), by the run's own id (`raw`), under the app's
     /// transcript folders (`dirs`), as of `now`.
     fn files(&mut self, dirs: &[String], raw: &str, now: f64) -> Vec<(String, Option<String>)>;
+
+    /// What a subagent is for, by its transcript, for an app that writes it
+    /// down beside it.
+    fn label(&self, _file: &str) -> Option<String> {
+        None
+    }
 }
 
 /// Where an app keeps the account it's signed in to, and how XenoNet

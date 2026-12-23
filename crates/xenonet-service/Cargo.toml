@@ -11,6 +11,12 @@ authors.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+# Its fake agent is the test binary run again as one, over its standard
+# output, which libtest's main would print on.
+[[test]]
+name = "acp"
+harness = false
+
 # `xenonet serve` runs it; the binary of its own is for its tests.
 [[bin]]
 name = "xenonet-service"
