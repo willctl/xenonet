@@ -707,7 +707,7 @@ calls carry `Authorization: Bearer`, never `x-xenonet-agent`.
 
 ### `xenonet actor`
 
-`cli/commands/actor.js`, with `xenonet actors` as an alias of
+`crates/xenonet-cli/src/commands/actor.rs`, with `xenonet actors` as an alias of
 `xenonet actor list`.
 
 | Command | Who | Does |

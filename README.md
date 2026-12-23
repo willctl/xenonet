@@ -464,11 +464,10 @@ XenoNet's core is being rewritten in six phases.
 [goals.md](docs/design/goals.md) what it's for. Today a network's machines
 reach each other over [iroh](https://www.iroh.computer), with relays and
 mailboxes you choose, and a new machine joins straight from the machine
-that invited it. Here is what's next:
+that invited it. You can make an intent at your window on one machine, and a
+session on a machine your delegation names works it and reports what came of
+it. Here is what's next:
 
-- Intents. You make an intent at your window on one machine, and provider
-  sessions work it on any of your machines your delegation names, then
-  report what came of it.
 - Cost. XenoNet will show usage and spend across Claude, OpenAI and other
   model APIs, by project, session and provider.
 - More sources. Besides Claude Code, Codex and Grok Build, XenoNet reads

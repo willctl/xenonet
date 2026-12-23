@@ -1,7 +1,8 @@
 // What the docs say about the xenonet command and the assistant's MCP server
 // must agree with the binary: its command table
 // (crates/xenonet-cli/src/commands/mod.rs) and the assistant's tools, as
-// the MCP contract's golden file has them.
+// the MCP contract's golden file has them. And the paths and scripts the
+// docs send a reader to must be there.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -46,4 +47,42 @@ test("the remote actors' guide counts the tools the assistant server has", () =>
   assert.ok(counts.length >= 2);
   for (const n of counts) assert.equal(n, tools.length);
   for (const tool of tools) assert.ok(guide.includes(`\`${tool}\``), `${tool} isn't in the guide's table`);
+});
+
+// The docs that describe XenoNet as it is. docs/design/direction.md and
+// direction/ tell what was, so they name files that are gone. Xenolith's
+// guide, shared-context.md, is kept with Xenolith's own docs.
+const living = () => {
+  const under = (dir) => fs.readdirSync(path.join(root, dir), { recursive: true }).map((f) => `${dir}/${f.replaceAll(path.sep, "/")}`);
+  return [
+    "README.md",
+    "SECURITY.md",
+    "AGENTS.md",
+    ...under(".oss-scanner"),
+    ...under("docs/guide").filter((f) => f.endsWith(".md") && f !== "docs/guide/shared-context.md"),
+    ...under("docs/design").filter((f) => f.endsWith(".md") && !/^docs\/design\/direction[./]/.test(f)),
+  ];
+};
+
+test("the paths and scripts the docs name exist", () => {
+  const { scripts } = JSON.parse(read("package.json"));
+  const exists = (file) => fs.existsSync(path.join(root, file));
+  const gone = [];
+  let paths = 0;
+  for (const doc of living()) {
+    const text = read(doc);
+    for (const [, code] of text.matchAll(/`([^`\n]+)`/g)) {
+      for (const m of code.matchAll(/(?<![\w.~<>@/-])(?:crates|adapters|src|electron|scripts|test)\/[\w./-]*/g)) {
+        // A pattern (test/*.test.js, crates/<name>) isn't one path.
+        if (/[*<{[…]/.test(code[m.index + m[0].length] ?? "")) continue;
+        paths += 1;
+        const file = m[0].replace(/\.+$/, "");
+        if (!exists(file)) gone.push(`${doc}: ${file}`);
+      }
+    }
+    for (const [, name] of text.matchAll(/\bnpm run (?:-s )?([\w:-]+)/g)) if (!Object.hasOwn(scripts, name)) gone.push(`${doc}: npm run ${name}`);
+    for (const [, file] of text.matchAll(/\bnode (scripts\/[\w./-]+)/g)) if (!exists(file.replace(/\.+$/, ""))) gone.push(`${doc}: node ${file}`);
+  }
+  assert.ok(paths > 100, "the docs' paths were read");
+  assert.deepEqual([...new Set(gone)], []);
 });

@@ -55,7 +55,6 @@ XenoNet never adds a dot folder to your home folder. XDG variables win when they
 | The API credential each start writes for this account's programs, `api-<port>.cred`, new at every start | `%LOCALAPPDATA%\XenoNet\runtime\` | `~/Library/Application Support/XenoNet/runtime/` | `XENONET_RUNTIME_DIR`, `XDG_STATE_HOME` |
 | The search index, which can be rebuilt | `%LOCALAPPDATA%\XenoNet\Cache\search.sqlite` | `~/Library/Caches/XenoNet/search.sqlite` | `XENONET_CACHE_DIR`, `XDG_CACHE_HOME` |
 | [Drift](#drift), which is what differs in the apps' data from what XenoNet expects, kept as shapes | `%LOCALAPPDATA%\XenoNet\Cache\drift.json` | `~/Library/Caches/XenoNet/drift.json` | `XENONET_CACHE_DIR`, `XDG_CACHE_HOME` |
-| Each [network](network.md) machine's last map snapshot, so an offline machine stays on the map | `%LOCALAPPDATA%\XenoNet\Cache\hosts\` | `~/Library/Caches/XenoNet/hosts/` | `XENONET_CACHE_DIR`, `XDG_CACHE_HOME` |
 | Window settings, such as mute and terminal height | `%APPDATA%\XenoNet` | `~/Library/Application Support/XenoNet` | |
 | Posters | `Pictures\XenoNet` | `~/Pictures/XenoNet` | `XENONET_CAPTURES_DIR` |
 | Replay clips and films | `Videos\XenoNet` | `~/Movies/XenoNet` | `XENONET_CAPTURES_DIR` |
