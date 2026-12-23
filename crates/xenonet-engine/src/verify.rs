@@ -420,9 +420,14 @@ impl Verifier {
         }
         let signs = h.supported();
         let own_hook = hook && rules(app).is_some_and(|r| r.pins_by_hook);
+        let (pid, mut chain) = Self::see(h, false);
         // On Linux and Windows the table comes with each executable's path,
-        // so a program is told by that too, not by argv[0] alone.
-        let (pid, chain) = Self::see(h, !signs);
+        // so where no name says the app, the path may. The name comes first:
+        // an app starts helpers from its own executable (Codex's Linux
+        // sandbox), and the session is held by the app, not by one of them.
+        if let Some(pid) = pid.filter(|_| !signs && !chain.iter().any(|p| p.agent == Some(app))) {
+            chain = h.chain(pid, true, true);
+        }
         if pid.is_none() {
             // The app's own hooks bring no credential: with no process to
             // see, nothing at all says who sent this one.

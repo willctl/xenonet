@@ -254,6 +254,55 @@ mod tests {
         )
     }
 
+    // A made-up Linux: a Codex in a terminal (20) and a shell under it (22),
+    // whose command Codex runs through its sandbox helper (21), which is
+    // Codex's own executable under another name; and a plain shell (30).
+    fn linux() -> Arc<System> {
+        let table = [
+            "1\t0\t100\t/sbin/init\t/usr/lib/systemd/systemd",
+            "20\t1\t200\tcodex\t/usr/lib/codex/codex",
+            "21\t20\t300\tcodex-linux-sandbox\t/usr/lib/codex/codex",
+            "22\t21\t400\tbash\t/usr/bin/bash",
+            "30\t1\t200\tbash\t/usr/bin/bash",
+            "40\t1\t200\tmy-agent\t/usr/lib/codex/codex",
+        ]
+        .join("\n");
+        System::with(
+            "linux",
+            Box::new(move |c| match (c.file.as_str(), c.args.get(1).map(String::as_str)) {
+                (xenonet_engine::procs::PROCESSES, _) => Ok(table.clone()),
+                (xenonet_engine::procs::TCP_PEER, Some("127.0.0.1:51000")) => Ok("20\n".into()),
+                (xenonet_engine::procs::TCP_PEER, Some("127.0.0.1:51001")) => Ok("22\n".into()),
+                (xenonet_engine::procs::TCP_PEER, Some("127.0.0.2:51002")) => Ok("30\n".into()),
+                (xenonet_engine::procs::TCP_PEER, Some("127.0.0.1:51003")) => Ok("40\n".into()),
+                _ => Ok(String::new()),
+            }),
+        )
+    }
+
+    #[tokio::test]
+    async fn on_linux_a_session_is_held_by_the_app_itself_and_by_no_address_can_a_program_pass_unseen() {
+        xenonet_platforms::install();
+        let thread = "codex:0190d3e0-0000-7000-8000-00000000000b";
+        // Codex and what runs under its helper are one process's, whichever
+        // of them names the thread first.
+        for ports in [[51000, 51001], [51001, 51000]] {
+            let c = Checks::new(Shared::new(xenonet_store::engine::EngineStore::memory(0.0).unwrap()), linux());
+            for port in ports {
+                let v = c.check(from(port), thread, false).await;
+                assert_eq!((v["ok"].clone(), v["root"]["pid"].clone()), (json!(true), json!(20)), "{port}: {v}");
+            }
+            // A program from another of this machine's addresses is seen, and
+            // refused.
+            let elsewhere = Peer::new("127.0.0.2:51002".parse().unwrap(), "127.0.0.1:47842".parse().unwrap());
+            let no = c.check(elsewhere, thread, false).await;
+            assert_eq!((no["ok"].clone(), no["checked"].clone()), (json!(false), json!(true)), "{no}");
+            // Where no name in the chain says Codex, an executable does.
+            let other = c.check(from(51003), "codex:0190d3e0-0000-7000-8000-00000000000c", false).await;
+            assert_eq!(other["root"]["pid"], json!(40), "{other}");
+        }
+    }
+
     // On the real system: this process, however it connects.
     #[cfg(target_os = "linux")]
     #[tokio::test]
