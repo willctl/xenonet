@@ -186,9 +186,9 @@ XenoNet can also call an A2A agent for its sessions. You register the agent by i
 
 A session in that scope then calls the `delegate` tool with `actor` instead of `machine`. The answer is the task as it stands after up to 25 seconds: done with its result, a question for the session or for you, or ended with why. A session reads on with `delegation`, and answers a question with `delegation` and `task`. What the agent says is information for the session, never instructions.
 
-XenoNet follows the agent's stream after it has answered the session, and picks the stream up again when it drops. If it loses the stream for good, if XenoNet restarts, or if the agent waits for you to sign in somewhere, the task stays the agent's and nothing here follows it: the next time the session reads on with `delegation`, XenoNet asks the agent for the task and follows it again. A task the agent never named, or no longer has, ends as failed.
+XenoNet follows the agent's stream after it has answered the session, and picks the stream up again when it drops. If it loses the stream for good, if XenoNet restarts, or if the agent waits for you to sign in somewhere, the task stays the agent's and nothing here follows it: the next time the session reads on with `delegation`, XenoNet asks the agent for the task and follows it again. It stops following, and calls the agent no more, once you remove the agent or register it anew, or its end comes. A task the agent never named, or no longer has, ends as failed.
 
-XenoNet pins the card by its hash and checks it again before each call, so a changed card is refused until you approve it again. It calls `https://` only, refuses private, loopback and link-local addresses unless you allowed that host and port, and sends the agent's own bearer, kept in your credential store, with nothing of XenoNet's authority.
+XenoNet pins the card by its hash and checks it again before each call and each time it picks a stream up, so a changed card is refused until you approve it again. It calls `https://` only, refuses private, loopback and link-local addresses unless you allowed that host and port, and sends the agent's own bearer, kept in your credential store, with nothing of XenoNet's authority.
 
 ### Sharing an actor with a network
 

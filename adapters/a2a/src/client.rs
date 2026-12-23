@@ -5,10 +5,12 @@
 //! An agent refuses that for a task that ended meanwhile, so a refusal is
 //! followed by one GetTask, which reads how it ended. That's the only use
 //! of GetTask: nothing polls it, and no push-notification config is ever
-//! sent.
+//! sent. A task whose streams keep saying it's working is followed until
+//! the caller drops the future.
 //!
-//! Each call fetches the card again and checks it against its pin first,
-//! and goes only to the pinned interface, under the guard's rules.
+//! Each call, and each picking up of a stream, fetches the card again and
+//! checks it against its pin first, and goes only to the pinned interface,
+//! under the guard's rules.
 
 use crate::bearer::{self, Bearer};
 use crate::card::{self, Pinned};
@@ -244,7 +246,12 @@ impl Agent {
             Ok(true) => {}
             // It never took the text.
             Err(e) if heard.events == 0 => return Err(e),
-            _ => self.pick_up(&client, &url, &mut heard, AGAIN, tx).await?,
+            _ => match self.pick_up(&mut heard, AGAIN, tx).await {
+                // It has the text, so this is a stream lost, not a call
+                // that never went.
+                Err(e) if e.code == "changed" => heard.said.why = Some(e.message),
+                r => r?,
+            },
         }
         Ok(heard.said)
     }
@@ -253,23 +260,31 @@ impl Agent {
     /// follows, to where it stops: its state now, what its artifacts say,
     /// and each update from here on.
     pub async fn resume(&self, task: &str, tx: &Sender<Update>) -> Result<Delegated, A2aError> {
-        let (client, url) = self.checked().await?;
         let mut heard = Heard { said: Delegated { task: Some(task.to_string()), ..Delegated::default() }, ..Heard::default() };
-        self.pick_up(&client, &url, &mut heard, Duration::ZERO, tx).await?;
+        self.pick_up(&mut heard, Duration::ZERO, tx).await?;
         Ok(heard.said)
     }
 
     /// Follows the task `heard` names until it stops, or until the agent
     /// has nothing to say of it `RESUBSCRIBE` times in a row. Err only when
-    /// the agent doesn't know the task.
-    async fn pick_up(&self, client: &reqwest::Client, url: &Url, heard: &mut Heard, first: Duration, tx: &Sender<Update>) -> Result<(), A2aError> {
+    /// the agent doesn't know the task, or its card isn't the one pinned.
+    async fn pick_up(&self, heard: &mut Heard, first: Duration, tx: &Sender<Update>) -> Result<(), A2aError> {
         let (mut silent, mut wait) = (0, first);
         while silent < RESUBSCRIBE {
             let Some(task) = heard.said.task.clone() else { return Ok(()) };
             tokio::time::sleep(wait).await;
             wait = (wait * 2).clamp(AGAIN, AGAIN_MAX);
+            let (client, url) = match self.checked().await {
+                Ok(c) => c,
+                Err(e) if e.code == "changed" => return Err(e),
+                Err(e) => {
+                    heard.said.why = Some(e.message);
+                    silent += 1;
+                    continue;
+                }
+            };
             let (before, began) = (heard.events, Instant::now());
-            let ended = match self.subscribe(client, url, &task).await {
+            let ended = match self.subscribe(&client, &url, &task).await {
                 Ok(r) => self.follow(r, heard, tx).await,
                 Err(e) => Err(e),
             };
@@ -284,7 +299,7 @@ impl Agent {
                 }
                 // It isn't there to ask.
                 Err(e) if e.code == "transport" => heard.said.why = Some(e.message),
-                _ => match self.read(client, url, &task).await {
+                _ => match self.read(&client, &url, &task).await {
                     Ok(t) => {
                         if heard.take(StreamResponse::Task(t), self.bearer.as_ref(), tx).await {
                             return Ok(());

@@ -25,6 +25,9 @@
 //!   follows the task any more (its stream was lost, XenoNet restarted, or
 //!   it stopped for the person to sign in), reading on picks it up at the
 //!   agent first. What the agent said comes framed as information.
+//! - **Following ends with the registration**: once the person removes the
+//!   actor or registers it anew, or its days run out, the stream is
+//!   dropped and nothing more goes out with its bearer.
 
 use super::store::{A2aStore, DelegationRow, OutboundRow};
 use async_trait::async_trait;
@@ -56,6 +59,10 @@ const WRITE_EVERY: Duration = Duration::from_secs(1);
 /// How many updates wait to be written before the agent's stream is held
 /// back.
 const UPDATES: usize = 64;
+/// How long at most until a follower looks at the clock again for its
+/// registration's end: a timer set for then alone would run late by every
+/// sleep of the computer.
+const LOOK_EVERY: Duration = Duration::from_secs(60);
 /// The longest text handed to an agent.
 const TEXT_MAX: usize = 32 << 10;
 
@@ -389,6 +396,7 @@ impl Outbound {
             created_at: self.now(),
         };
         self.store.locked().put_outbound(&row).map_err(|e| e.to_string())?;
+        self.changed.send_modify(|n| *n += 1);
         Ok(self.status())
     }
 
@@ -396,7 +404,9 @@ impl Outbound {
     pub async fn remove(&self, actor: &str) -> Result<bool, String> {
         let slug = slug_of(actor)?;
         let _ = self.keep.remove(&target(&slug)).await;
-        self.store.locked().remove_outbound(&slug).map_err(|e| e.to_string())
+        let removed = self.store.locked().remove_outbound(&slug).map_err(|e| e.to_string());
+        self.changed.send_modify(|n| *n += 1);
+        removed
     }
 
     /// For the window: each outbound actor, what the person approved for
@@ -486,6 +496,30 @@ impl Outbound {
         self.changed.send_modify(|n| *n += 1);
     }
 
+    /// Waits for what ends the following of delegation `id` whatever its
+    /// task does: `row`, the registration it's followed under, isn't the
+    /// one there now or ran out, or the delegation is gone. Says which.
+    async fn over(&self, id: &str, row: &OutboundRow) -> &'static str {
+        let mut changes = self.changed.subscribe();
+        loop {
+            {
+                let s = self.store.locked();
+                if s.outbound(&row.slug).is_ok_and(|now| now.as_ref() != Some(row)) {
+                    return "its registration changed";
+                }
+                if s.delegation(id).is_ok_and(|d| d.is_none()) {
+                    return "the delegation is gone";
+                }
+            }
+            let left = row.until - self.now();
+            if left <= 0.0 {
+                return "its registration ran out";
+            }
+            let look = LOOK_EVERY.min(Duration::from_secs_f64(left / 1000.0));
+            let _ = tokio::time::timeout(look, changes.changed()).await;
+        }
+    }
+
     /// Waits up to `block` for delegation `id` to stop working.
     async fn settled(&self, id: &str) -> Result<DelegationRow, String> {
         let deadline = Instant::now() + self.block;
@@ -527,7 +561,7 @@ impl Outbound {
             if unfollowed {
                 let agent = self.agent(&row).await?;
                 if let Some(d) = self.take_up(&d.id)? {
-                    tokio::spawn(self.clone().run(agent, d, None));
+                    tokio::spawn(self.clone().run(agent, row.clone(), d, None));
                 }
             }
             let d = self.settled(&d.id).await?;
@@ -566,23 +600,42 @@ impl Outbound {
             }
         };
         let id = d.id.clone();
-        tokio::spawn(self.clone().run(agent, d, Some(text.to_string())));
+        tokio::spawn(self.clone().run(agent, row.clone(), d, Some(text.to_string())));
         let d = self.settled(&id).await?;
         Ok(answer(&d, &row.name))
     }
 
     /// Follows delegation `d` to where its task stops, each update kept as
     /// it comes: hands `text` over first, or picks up the task it has.
-    async fn run(self: Arc<Self>, agent: Agent, d: DelegationRow, text: Option<String>) {
+    /// `row` is the registration it does that under, and no longer than
+    /// that one holds.
+    async fn run(self: Arc<Self>, agent: Agent, row: OutboundRow, d: DelegationRow, text: Option<String>) {
         let DelegationRow { id, task, context, text: said, .. } = d;
         let (tx, rx) = mpsc::channel(UPDATES);
         let keeping = tokio::spawn(self.clone().keep_up(id.clone(), said, rx));
-        let ended = match (&text, &task) {
-            (None, Some(task)) => agent.resume(task, &tx).await,
-            _ => agent.delegate(text.as_deref().unwrap_or_default(), context.as_deref(), task.as_deref(), &tx).await,
+        let following = async {
+            match (&text, &task) {
+                (None, Some(task)) => agent.resume(task, &tx).await,
+                _ => agent.delegate(text.as_deref().unwrap_or_default(), context.as_deref(), task.as_deref(), &tx).await,
+            }
+        };
+        let ended = tokio::select! {
+            biased;
+            why = self.over(&id, &row) => Err(why),
+            ended = following => Ok(ended),
         };
         drop(tx);
         let _ = keeping.await;
+        let ended = match ended {
+            Ok(ended) => ended,
+            Err(why) => {
+                // Unless it stopped just before.
+                if self.following.locked().contains(&id) {
+                    self.stands(&id, None, None, "lost", Some(&format!("XenoNet stopped following the agent's task: {why}.")));
+                }
+                return;
+            }
+        };
         let (state, why) = match ended {
             Ok(d) if d.stopped => return,
             Ok(d) if d.task.is_none() => ("failed", UNNAMED.to_string()),
