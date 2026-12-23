@@ -1,9 +1,11 @@
 //! What XenoNet's catalog reads of a real MCP server: lists the one a
 //! configuration names, as an app's settings have it, and prints what the
-//! console would be given. integrations/mcp/interop.mjs runs it against
+//! console would be given. integrations/mcp/interop/run.mjs runs it against
 //! the official SDKs' servers.
 //!
-//!   cargo run -p xenonet-mcp-catalog --example discover -- '{"command":"npx","args":["-y","@modelcontextprotocol/server-everything"]}'
+//! ```sh
+//! cargo run -p xenonet-mcp-catalog --example discover -- '{"command":"npx","args":["-y","@modelcontextprotocol/server-everything"]}'
+//! ```
 #![expect(clippy::print_stdout, clippy::print_stderr, reason = "a developer's probe, run by hand: it prints what it saw")]
 
 #[tokio::main(flavor = "current_thread")]
