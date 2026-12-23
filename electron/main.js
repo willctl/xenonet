@@ -19,6 +19,7 @@ import { launchedAtLogin } from "./login.js";
 import { createBackground } from "./background.js";
 import { loadShellEnv } from "./shellenv.js";
 import { prefs } from "./prefs.js";
+import { createRaise } from "./notifications.js";
 import { serviceCommand, missingBinary, readyComponents, earlierNotice, installedRuntime, componentUpdates, updateComponent, refreshFirewall } from "./service-runtime.js";
 import { installMenu, offerMove, askAboutLogin, uninstall } from "./mac.js";
 import { themeMenuOf } from "./theme-menu.js";
@@ -125,6 +126,7 @@ let win = null;
 // anything thrown here that nothing caught. The demo instances keep none.
 const desktopLog = createLog({ dir: instance?.demo ? null : logDir(fromSource ? appDir("state", { name: instance.name }) : appDir("state")), component: "desktop", instance: instance?.id ?? "installed", version: app.getVersion() });
 process.on("uncaughtExceptionMonitor", (err) => desktopLog.error("desktop.uncaught", err?.message ?? String(err), { err }));
+const raise = createRaise({ failed: (error) => desktopLog.warn("desktop.notification-failed", `a notification wasn't shown: ${error}`, { fix: "Check that XenoNet may send notifications in your system's settings." }) });
 let pty = null;
 let quitting = false;
 // How long a loaded page has to start before it's loaded again.
@@ -284,7 +286,7 @@ function tellEarlier(ready) {
   if (offscreen) return;
   const note = new Notification({ title: notice.title, body: notice.body });
   note.on("click", () => showWindow());
-  note.show();
+  raise(note);
 }
 
 // On a Mac, once the service runs: asks macOS to let a new build of it
@@ -613,7 +615,7 @@ async function createWindow() {
     if (!p.get("trayHint")) {
       p.set("trayHint", true);
       const body = isMac ? "It keeps running in the menu bar. To quit, choose Quit XenoNet from its menu bar icon." : "It keeps running in the tray. To quit, use Quit XenoNet in the tray menu.";
-      new Notification({ title: "XenoNet is still running", body }).show();
+      raise(new Notification({ title: "XenoNet is still running", body }));
     }
   });
   tellWindow();
@@ -646,7 +648,7 @@ function wireDownloads() {
       const where = path.relative(app.getPath("home"), dir).startsWith("..") ? dir : path.relative(app.getPath("home"), dir);
       const n = new Notification({ title: `Saved to ${where}`, body: path.basename(file) });
       n.on("click", () => shell.showItemInFolder(file));
-      n.show();
+      raise(n);
     });
   });
 }
@@ -820,7 +822,7 @@ function notify({ key, id, command, title, subtitle, body, sound }) {
   });
   n.on("close", () => notes.get(key) === n && notes.delete(key));
   notes.set(key, n);
-  n.show();
+  raise(n);
   // The Dock icon bounces once; the taskbar button flashes until you look.
   if (isMac) app.dock?.bounce("informational");
   else if (win?.isVisible()) win.flashFrame(true);
@@ -946,12 +948,12 @@ if (iconsArg >= 0) {
       available: ({ version }) => {
         const note = new Notification({ title: `XenoNet ${version} is available`, body: "Open Updates for the new download." });
         note.on("click", () => { showWindow(); win?.webContents.send("app:command", "updates"); });
-        note.show();
+        raise(note);
       },
       ready: () => {
         const note = new Notification({ title: "XenoNet is ready to update", body: "Open Updates to restart Desktop. Your terminals keep running." });
         note.on("click", () => { showWindow(); win?.webContents.send("app:command", "updates"); });
-        note.show();
+        raise(note);
       },
       openRelease: () => shell.openExternal("https://github.com/willctl/xenonet/releases/latest"),
       confirmRestart: async () => {
