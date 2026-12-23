@@ -20,6 +20,13 @@
         "null"
       ]
     },
+    "titleSource": {
+      "description": "Who named it: auto, or user, which XenoNet writes with a rename so the desktop's own naming doesn't replace it",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "originCwd": {
       "description": "The folder it started in; a worktree session's repo",
       "type": [
