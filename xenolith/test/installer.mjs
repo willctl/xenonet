@@ -154,12 +154,22 @@ exit 0`,
     const codexCache = path.join(sb, '.codex', 'plugins', 'cache', 'personal', 'xenolith');
     await fsp.mkdir(path.join(codexCache, '2.0.1'), { recursive: true });
     assert.match(doctor()['Codex and ChatGPT'], /^its plugin is at 2\.0\.1, not /);
-    await stub('codex', `[ "$2 $3" = "marketplace list" ] && echo personal\n[ "$2" = add ] && cp -R "${rendered}" "${codexCache}/${version}"\nexit 0`);
+    await stub('codex', `[ "$2 $3" = "marketplace list" ] && echo personal\n[ "$2" = add ] && rm -rf "${codexCache}/${version}" && cp -R "${rendered}" "${codexCache}/${version}"\nexit 0`);
     r = install();
     assert.equal(r.status, 0, r.stdout + r.stderr);
+    const waits = { 'Claude Code': null, 'Codex and ChatGPT': 'its Xenolith hook waits for you to approve it (type /hooks in Codex)' };
+    assert.deepEqual(doctor(), waits);
+    // Approved once, as Codex records it: an update leaves the hooks as they were approved.
+    const hooksFile = path.join(sb, '.codex', 'hooks.json');
+    const approved = fs.readFileSync(hooksFile, 'utf8');
+    await fsp.appendFile(path.join(sb, '.codex', 'config.toml'), `\n[hooks.state."${hooksFile}:session_start:0:0"]\ntrusted_hash = "sha256:x"\n`);
+    r = install();
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.equal(fs.readFileSync(hooksFile, 'utf8'), approved);
     assert.deepEqual(doctor(), { 'Claude Code': null, 'Codex and ChatGPT': null });
+    assert.equal(JSON.parse(fs.readFileSync(path.join(codexCache, version, '.codex-plugin', 'plugin.json'), 'utf8')).hooks.hooks.SessionStart, undefined, 'not in the plugin too');
     // The hook an app kept runs the program installed now, whatever that hook asks.
-    const hook = JSON.parse(fs.readFileSync(path.join(codexCache, version, 'hooks', 'hooks.json'), 'utf8')).hooks.SessionStart[0].hooks[0].command;
+    const hook = JSON.parse(approved).hooks.SessionStart[0].hooks[0].command;
     const run = (command) => spawnSync('sh', ['-c', command], { encoding: 'utf8', env, input: '{}' });
     assert.equal(JSON.parse(run(hook).stdout).hookSpecificOutput.hookEventName, 'SessionStart');
     for (const event of ['stop', 'an-event-from-a-newer-plugin']) assert.deepEqual([run(`${hook} ${event}`).status, run(`${hook} ${event}`).stdout], [0, ''], event);
