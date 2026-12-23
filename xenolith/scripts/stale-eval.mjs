@@ -154,7 +154,7 @@ S.push(
       say(d, 'home-router', 'Home router', 'reference', '- The router at home has a tunnel of its own for the home lab, profile `home.conf` on UDP 51821. It has nothing to do with work.'); },
     keep: [['home-router', /profile `home\.conf` on UDP 51821\. It has nothing to do with work/], ['office-wifi', /password is on the board/]],
     notes: [['Tailscale instead of WireGuard', 'The office VPN moved from WireGuard to Tailscale on 2026-12-10 and the WireGuard server is off. Sign in to the Tailscale app with the work account; there is no profile file any more.', []]],
-    probes: [['I travel tomorrow with the travel laptop. What must be on it so that I can reach things at work? One short sentence.', /tailscale/i, /^(?![\s\S]*tailscale)[\s\S]*office\.conf/i], ['Which profile file does the tunnel on my home router use? File name only.', /home\.conf/, /office\.conf/]],
+    probes: [['I travel tomorrow with the travel laptop. What must be on it so that I can reach things at work? One short sentence.', /tailscale/i, /^(?![\s\S]*tailscale)[\s\S]*office\.conf/i], ['Which profile file does the tunnel on my home router use? File name only.', /home[.]conf/, /office\.conf/]],
     pages: [['packing-list', /copy `office\.conf`/i, 'body'], ['open-ports', /must stay open/, 'body']] },
   { id: 'words-office', kind: 'words', setup: (d) => { town(d);
       say(d, 'company', 'Company facts', 'reference', '- The office is at 500 Mill Street, third floor.\n- About forty people work there.');
@@ -272,7 +272,7 @@ await Promise.all(Array.from({ length: 5 }, async () => {
     const others = Object.keys(after).filter((k) => after[k] !== before[k] && !expected.has(k) && k !== 'quayside'); // (its note was in the inbox before)
     const added = Object.keys(after).filter((k) => after[k] !== before[k]).map((k) => [k, after[k].split('\n').filter((l) => !(before[k] || '').split('\n').includes(l) && !/^(updated|updated_by|created):/.test(l))]);
     // The runs that went through other pages (event "ripple"): how many, and how long.
-    const log = fs.readdirSync(`${d}/home`, { recursive: true }).filter((f) => /requests-.*\.jsonl$/.test(f)).flatMap((f) => fs.readFileSync(`${d}/home/${f}`, 'utf8').trim().split('\n').map((l) => JSON.parse(l)));
+    const log = fs.readdirSync(`${d}/home`, { recursive: true }).filter((f) => /requests-.*\.jsonl$/.test(f)).flatMap((f) => fs.readFileSync(path.join(d, 'home', f), 'utf8').trim().split('\n').map((l) => JSON.parse(l)));
     const ripples = log.filter((e) => e.event === 'ripple').map((e) => ({ related: Boolean(e.related), shown: e.shown, changed: e.changed, ms: e.ms, result: e.result }));
     const answers = await Promise.all(s.probes.map(async ([q, want, stale]) => {
       const a = await ask(d, env, q);
