@@ -191,9 +191,10 @@ pub trait Connect: Send + Sync {
     async fn remove(&self) -> R<Value> {
         pending(CONNECT)
     }
-    /// XenoNet's hooks out of the folder `root`, which she named for `app`
-    /// and has taken away. `{ app, root, hooks: "removed" }`.
-    async fn remove_root_hooks(&self, _app: &str, _root: &str) -> R<Value> {
+    /// XenoNet's hooks and its MCP server out of the folder `root`, which
+    /// she named for `app` and has taken away. `{ app, root, hooks:
+    /// "removed" }`.
+    async fn remove_root(&self, _app: &str, _root: &str) -> R<Value> {
         pending(CONNECT)
     }
     /// Whether connect's own Claude Code hook for `event` is in Claude

@@ -730,6 +730,28 @@ async fn one_session_id_in_two_named_folders_is_refused_a_turn_as_the_listers_fi
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_folders_named_are_told_as_saved_before_the_service_starts_again() {
+    let (home, home_s, cfg) = two_folders_world("named", &[".claude-work", ".claude-play"], "0190d3e0-0000-7000-8000-00000000cccc");
+    let at = |f: &str| std::path::Path::new(&home_s).join(f).to_string_lossy().into_owned();
+    let (work, play) = (at(".claude-work"), at(".claude-play"));
+    let store = crate::runtime::saved::in_memory();
+    store.set_app_roots(&std::collections::BTreeMap::from([("claude".to_string(), vec![work.clone(), play.clone()])])).expect("saved");
+    let s = real_state(cfg, store);
+    let named = |v: &Value| -> Vec<String> {
+        let claude = items(v.get("apps")).iter().find(|a| a["app"] == "claude").expect("claude");
+        items(claude.get("roots")).iter().filter(|r| r["named"] == true).filter_map(|r| r["root"].as_str().map(str::to_string)).collect()
+    };
+    let before = s.app_roots().expect("the folders");
+    assert_eq!((named(&before), before["restart"].clone()), (vec![work.clone(), play], json!(false)));
+    // One taken away is gone from the answer at once, so XenoNet's hooks
+    // come out of it (routes/workspace.rs).
+    let after = s.set_app_roots(json!("claude"), json!([work.clone()])).await.expect("saved");
+    assert_eq!((named(&after), after["restart"].clone()), (vec![work], json!(true)));
+    s.end();
+    std::fs::remove_dir_all(&home).expect("cleaned up");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_store_that_cannot_say_is_not_a_project_without_a_rule() {
     let (store, fails) = crate::runtime::saved::flaky();
     let w = world_with(store);

@@ -218,17 +218,17 @@ impl Format for ClaudeSettings {
             Shared::write_json(c, &self.settings_file, &merged)?;
         }
         if let Some(bin) = c.cli("claude") {
-            let _ = c.run(&bin, &["mcp".into(), "remove".into(), xenonet.clone(), "--scope".into(), "user".into()]);
+            let _ = k.run(c, &bin, &["mcp".into(), "remove".into(), xenonet.clone(), "--scope".into(), "user".into()]);
             if !plugin {
-                c.run(&bin, &["mcp".into(), "add-json".into(), xenonet.clone(), json_text(k.mcp()), "--scope".into(), "user".into()])?;
+                k.run(c, &bin, &["mcp".into(), "add-json".into(), xenonet.clone(), json_text(k.mcp()), "--scope".into(), "user".into()])?;
             }
             if k.options().console_mcp {
                 let mut console_mcp = k.mcp().clone();
                 if let Some(Value::Array(a)) = console_mcp.get_mut("args") {
                     a.push(json!("console"));
                 }
-                let _ = c.run(&bin, &["mcp".into(), "remove".into(), console.clone(), "--scope".into(), "user".into()]);
-                c.run(&bin, &["mcp".into(), "add-json".into(), console.clone(), json_text(&console_mcp), "--scope".into(), "user".into()])?;
+                let _ = k.run(c, &bin, &["mcp".into(), "remove".into(), console.clone(), "--scope".into(), "user".into()]);
+                k.run(c, &bin, &["mcp".into(), "add-json".into(), console.clone(), json_text(&console_mcp), "--scope".into(), "user".into()])?;
             }
         }
         Ok(())
@@ -238,9 +238,9 @@ impl Format for ClaudeSettings {
         k.take_hooks_out(c, &self.settings_file, &|h| self.is_xenonet(h))
     }
 
-    fn remove_server(&self, _k: &Shared, c: &mut dyn Machine, cli: Option<&str>, name: &str) {
+    fn remove_server(&self, k: &Shared, c: &mut dyn Machine, cli: Option<&str>, name: &str) {
         if let Some(cli) = cli {
-            let _ = c.run(cli, &["mcp".into(), "remove".into(), name.into(), "--scope".into(), "user".into()]);
+            let _ = k.run(c, cli, &["mcp".into(), "remove".into(), name.into(), "--scope".into(), "user".into()]);
         }
     }
 
@@ -283,15 +283,11 @@ mod tests {
     fn options(port: f64) -> Options {
         Options {
             port,
-            demo: false,
             bin: "/x/xenonet".into(),
             home: "/h".into(),
-            claude_config_dir: None,
-            codex_home: None,
-            grok_home: None,
-            console_mcp: false,
             platform: "darwin".into(),
             instances: vec![Instance { id: "installed".into(), name: "XenoNet".into(), port: 47840.0 }, Instance { id: "dev".into(), name: "XenoNet Dev".into(), port: 47842.0 }],
+            ..Options::default()
         }
     }
 

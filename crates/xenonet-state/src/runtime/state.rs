@@ -1894,9 +1894,17 @@ impl State for MapState {
             .iter()
             .filter(|p| p.root_paths("/").is_some())
             .map(|p| {
-                let roots: Vec<Value> =
-                    self.cfg.roots(p.id()).into_iter().map(|r| json!({ "root": r.root, "folder": r.folder, "signin": r.signin, "named": r.root.is_some() })).collect();
-                json!({ "app": p.id(), "name": p.app().name, "roots": roots, "candidates": self.cfg.root_candidates(p.id()) })
+                // The app's own folder, then those she named as they're saved
+                // now: what the service reads follows when it starts again
+                // (`restart`), and a folder just added or taken away is
+                // told from this list.
+                let own =
+                    self.cfg.roots(p.id()).into_iter().filter(|r| r.root.is_none()).map(|r| json!({ "root": r.root, "folder": r.folder, "signin": r.signin, "named": false }));
+                let named = saved.get(p.id()).map_or(&[][..], Vec::as_slice);
+                let theirs = named.iter().filter_map(|r| p.root_paths(r).map(|l| json!({ "root": r, "folder": l.folder, "signin": l.signin, "named": true })));
+                let roots: Vec<Value> = own.chain(theirs).collect();
+                let candidates: Vec<String> = self.cfg.root_candidates(p.id()).into_iter().filter(|c| !named.contains(c)).collect();
+                json!({ "app": p.id(), "name": p.app().name, "roots": roots, "candidates": candidates })
             })
             .collect();
         let running: std::collections::BTreeMap<String, Vec<String>> = self.cfg.named_roots.iter().fold(std::collections::BTreeMap::default(), |mut m, r| {
