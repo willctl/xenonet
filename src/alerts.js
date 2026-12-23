@@ -34,7 +34,10 @@ export function gist(text) {
 const keyOf = (it) => (it.kind === "review" || it.kind === "requests" ? it.kind : `${it.kind}:${it.id}`);
 
 // What waits on you: what sounds and notifies only where you are.
-const WAITS = new Set(["need", "actor-need", "remote-need"]);
+const WAITS = new Set(["need", "actor-need", "remote-need", "a2a-need"]);
+
+const A2A_ASKS = "asks you to sign in";
+const A2A_WHERE = "An agent outside XenoNet, handed work by a session here. Needs you has what it says.";
 
 // `requests` answers the request cards (see actor-requests.js): allow(id),
 // deny(id), open() for the Actors panel, and armed(id) / armsIn(id) for
@@ -68,6 +71,8 @@ export function createAlerts({ sfx, select, ack, openApp, collision, doctor = ()
   // Other machines' agents waiting on you or stuck, in a network (see
   // setRemote), after this machine's.
   let remoteItems = [];
+  // A2A agents asking you to sign in (see setA2a), after those.
+  let a2aItems = [];
   // Whether what waits sounds here (see setChime): always, on a machine on
   // its own.
   let chimeNow = () => true;
@@ -106,10 +111,10 @@ export function createAlerts({ sfx, select, ack, openApp, collision, doctor = ()
     const stamp = (it) => `${keyOf(it)}@${it.since ?? ""}`;
     const current = new Set(items.map(stamp));
     if (seen) {
-      const fresh = items.filter((it) => !seen.has(stamp(it)) && it.kind !== "review" && !it.stale && now - (it.since ?? it.at ?? now) < FRESH_MS);
+      const fresh = items.filter((it) => !seen.has(stamp(it)) && it.kind !== "review" && !it.stale && !it.again && now - (it.since ?? it.at ?? now) < FRESH_MS);
       const front = document.hasFocus();
       const notifies = !!native || ("Notification" in window && Notification.permission === "granted");
-      for (const kind of ["collision", "need", "stuck", "request", "actor-need", "remote-need"]) {
+      for (const kind of ["collision", "need", "stuck", "request", "actor-need", "remote-need", "a2a-need"]) {
         // Stuck sessions have no notification to carry a sound, and the
         // server's for a request goes up silent.
         // From where it happened on the map: the session (or actor)
@@ -117,18 +122,19 @@ export function createAlerts({ sfx, select, ack, openApp, collision, doctor = ()
         // the machine you're at (its chime), and another machine's from no
         // place on this map.
         const first = fresh.find((it) => it.kind === kind && (!WAITS.has(kind) || it.chime));
-        if ((front || !notifies || kind === "stuck" || kind === "request") && first) sfx(kind === "collision" || kind === "stuck" ? kind : "alert", kind === "collision" ? { id: first.a, to: first.b } : kind === "request" || kind === "remote-need" ? undefined : { id: first.id });
+        if ((front || !notifies || kind === "stuck" || kind === "request") && first) sfx(kind === "collision" || kind === "stuck" ? kind : "alert", kind === "collision" ? { id: first.a, to: first.b } : kind === "request" || kind === "remote-need" || kind === "a2a-need" ? undefined : { id: first.id });
       }
       for (const it of fresh) {
         if (WAITS.has(it.kind) && !it.chime) continue;
         if (it.kind === "need") notify({ key: keyOf(it), id: it.id, title: it.host ? `${it.host} · ${title(it.id)}` : title(it.id), subtitle: it.sub === "asks" ? "is waiting for you" : "needs permission", body: gist(alertText(it)), sound: !front });
         else if (it.kind === "actor-need") notify({ key: keyOf(it), id: it.id, title: it.name, subtitle: it.sub === "needs permission" ? "needs permission" : "is waiting for you", body: it.text, sound: !front });
         else if (it.kind === "remote-need") notify({ key: keyOf(it), id: it.id, title: `${it.host} · ${it.name}`, subtitle: it.sub, body: gist(it.text), sound: !front });
+        else if (it.kind === "a2a-need") notify({ key: keyOf(it), id: it.session, title: it.name, subtitle: A2A_ASKS, body: A2A_WHERE, sound: !front });
         else if (it.kind === "collision") notify({ key: keyOf(it), id: it.a, title: it.host ? `${it.host} · Two sessions edited the same file` : "Two sessions edited the same file", subtitle: it.files.join(", "), body: `${title(it.a)} and ${title(it.b)}`, sound: !front });
       }
       // Answered, dismissed or gone: take its notification back.
       const live = new Set(items.map(keyOf));
-      withdraw([...seen].map((s) => s.slice(0, s.lastIndexOf("@"))).filter((k) => !live.has(k) && (k.startsWith("need:") || k.startsWith("actor-need:") || k.startsWith("remote-need:") || k.startsWith("collision:"))));
+      withdraw([...seen].map((s) => s.slice(0, s.lastIndexOf("@"))).filter((k) => !live.has(k) && (k.startsWith("need:") || k.startsWith("actor-need:") || k.startsWith("remote-need:") || k.startsWith("a2a-need:") || k.startsWith("collision:"))));
     }
     seen = current;
   }
@@ -147,6 +153,7 @@ export function createAlerts({ sfx, select, ack, openApp, collision, doctor = ()
     for (const s of strong) items.push({ kind: "need", id: s.id, app: s.app, text: s.needsYou.text, sub: s.needsYou.kind === "permission" ? "needs permission" : "asks", since: s.needsYou.since, chime, ...alertFrom(s) });
     items.push(...actorItems.map((it) => ({ ...it, chime })));
     items.push(...remoteItems.map((it) => (it.kind === "remote-need" ? { ...it, chime } : it)));
+    items.push(...a2aItems.map((it) => ({ ...it, chime })));
     for (const c of snap.collisions ?? []) items.push({ kind: "collision", id: `${c.a}|${c.b}`, a: c.a, b: c.b, files: c.files, sameBranch: c.sameBranch, branches: c.branches, at: c.ts, ...collisionFrom(c) });
     for (const s of snap.sessions.filter((x) => x.stuck && index.has(x.id))) items.push({ kind: "stuck", id: s.id, app: s.app, text: s.stuck.reasons.join(" · "), ...alertFrom(s) });
     // Only this machine's can be dismissed from here: hosts are read-only.
@@ -209,6 +216,13 @@ export function createAlerts({ sfx, select, ack, openApp, collision, doctor = ()
       return `<div class="al need actor-need" data-al-goto="${h(it.id)}">
         <span class="al-icon">◉</span>
         <div class="al-body"><div class="al-title"><span class="al-actor" title="An actor">◇</span><span class="al-name">${h(it.name)}</span> <em>${h(it.sub)}</em><span class="al-time" data-since="${h(it.since)}">${timeAgo(it.since)}</span></div><div class="al-text">${h(it.text)}</div></div>
+      </div>`;
+    // An A2A agent asking you to sign in somewhere: Needs you has what it
+    // says, marked as its own words, and what answers it.
+    if (it.kind === "a2a-need")
+      return `<div class="al need a2a-need" data-al-queue>
+        <span class="al-icon">◉</span>
+        <div class="al-body"><div class="al-title"><span class="al-actor" title="An A2A agent">◇</span><span class="al-name">${h(it.name)}</span> <em>${A2A_ASKS}</em><span class="al-time" data-since="${h(it.since)}">${timeAgo(it.since)}</span></div><div class="al-text">${h(A2A_WHERE)}</div></div>
       </div>`;
     // Another machine's agent waiting on you: where it is, and what it
     // asks, as the network carries it. It has no node on this map yet, so
@@ -430,7 +444,7 @@ export function createAlerts({ sfx, select, ack, openApp, collision, doctor = ()
   return {
     update,
     get count() {
-      return lastItems.filter((i) => (i.kind === "need" && !i.stale) || i.kind === "actor-need").length;
+      return lastItems.filter((i) => (i.kind === "need" && !i.stale) || i.kind === "actor-need" || i.kind === "a2a-need").length;
     },
     // The registrations waiting (actor-requests.js's view): a card each
     // with Allow and Deny, or, in a window without the key, one that says
@@ -447,6 +461,12 @@ export function createAlerts({ sfx, select, ack, openApp, collision, doctor = ()
     // remoteWaits): a card each, with its machine.
     setRemote(list) {
       remoteItems = Array.isArray(list) ? list : [];
+      if (lastSnap) update(lastSnap, index);
+    },
+    // A2A agents that want you to sign in (a2a-out.js's waits): a card each,
+    // which opens Needs you. One the agent asks `again` is no news.
+    setA2a(waits) {
+      a2aItems = (waits ?? []).map((w) => ({ kind: "a2a-need", id: w.id, session: w.session, name: w.name, since: w.since, again: w.again }));
       if (lastSnap) update(lastSnap, index);
     },
     // Whether what waits sounds here, asked as each new item shows

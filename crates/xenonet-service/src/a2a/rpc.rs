@@ -82,7 +82,7 @@ impl RpcError {
     pub fn push_not_supported() -> RpcError {
         RpcError::new(
             code::PUSH_NOTIFICATION_NOT_SUPPORTED,
-            "Push Notification is not supported: XenoNet makes no outbound calls; poll GetTask or stream instead",
+            "Push Notification is not supported: XenoNet makes no calls to an agent that calls in; poll GetTask or stream instead",
             Some(info("PUSH_NOTIFICATION_NOT_SUPPORTED", &[])),
         )
     }

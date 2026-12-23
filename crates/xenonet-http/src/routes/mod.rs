@@ -1209,6 +1209,16 @@ fn simulate(ctx: &Arc<Ctx>, kind: &Value, body: &Value) -> Result<Option<Value>,
             None => Ok(None),
         };
     }
+    // An agent XenoNet calls over A2A, made up in the demo: a is the
+    // session that handed it work, the busiest by default.
+    if kind_s.starts_with("a2a-") {
+        let (Some(out), true) = (ctx.a2a_out.get(), cores.actors.as_ref().is_some_and(|a| a.is_demo())) else { return Ok(None) };
+        let session = match a {
+            Some(a) => a,
+            None => cores.state.live_snapshot()?["sessions"][0]["id"].as_str().unwrap_or("claude:none").to_string(),
+        };
+        return Ok(out.simulate(&kind_s, &session));
+    }
     // A made-up network across machines; a is the host you're at, and b
     // "titles-only" has the others share titles only; "networks" puts this
     // machine in a second network, work, too; "xenolith" has Xenolith here
@@ -1239,6 +1249,9 @@ fn simulate(ctx: &Arc<Ctx>, kind: &Value, body: &Value) -> Result<Option<Value>,
         // goes.
         if let Some(x) = &cores.actors {
             let _ = x.simulate("clear", None, None);
+            if let Some(out) = ctx.a2a_out.get().filter(|_| x.is_demo()) {
+                let _ = out.simulate("clear", "");
+            }
         }
         net_sim::clear(ctx);
     }

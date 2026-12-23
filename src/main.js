@@ -28,6 +28,7 @@ import { createAppFoldersPanel } from "./app-folders.js";
 import { createAlerts } from "./alerts.js";
 import { createNeedsYou } from "./needs-you.js";
 import { needsYouQueue, countOf } from "./shared/needs-you.js";
+import { createA2aOut, signedInWords } from "./a2a-out.js";
 import { createPalette } from "./palette.js";
 import { createReplay } from "./replay.js";
 import { createFilm } from "./film.js";
@@ -544,10 +545,21 @@ async function answerAsk(id, decision) {
 function identityWarnings() {
   return (fullGraph?.nodes ?? []).filter((n) => n.kind === "project" && n.identityRule?.mismatch).map((n) => ({ id: n.id, title: n.name ?? n.id, text: n.identityRule.words ?? null }));
 }
+// The A2A agents XenoNet calls for its sessions, read with the window's key
+// (a2a-out.js): the ones that want you to sign in are in Needs you and the
+// strip until they go on, or you dismiss them.
+const a2aOut = createA2aOut({
+  calls: windowCalls,
+  onChange: () => {
+    alerts.setA2a(a2aOut.waits());
+    actorsPanel?.refresh();
+    needsYou.refresh();
+  },
+});
 function needsYouNow() {
   const view = actorRequests.view();
   const sessions = (lastLive?.sessions ?? []).filter((s) => s.needsYou && hud.index.has(s.id)).map((s) => ({ id: s.id, app: s.app, title: hud.index.get(s.id)?.title ?? s.id, marked: hud.index.get(s.id)?.marked === true || s.marked === true, kind: s.needsYou.kind, text: s.needsYou.text, since: s.needsYou.since, host: s.host ?? null, stale: !!s.stale }));
-  return needsYouQueue({ sessions, actors: lastActors?.actors ?? [], requests: view.requests, gatewayAsks: view.gatewayAsks, canDecide: view.canDecide, waiting: view.off ? 0 : view.waiting, hints: [...signIns.values()], asks: runAsks, identities: identityWarnings() });
+  return needsYouQueue({ sessions, actors: lastActors?.actors ?? [], requests: view.requests, gatewayAsks: view.gatewayAsks, canDecide: view.canDecide, waiting: view.off ? 0 : view.waiting, hints: [...signIns.values()], a2a: a2aOut.waits(), asks: runAsks, identities: identityWarnings() });
 }
 // The Needs you panel (needs-you.js), which answers them: from the
 // palette, N, the strip's button and the tray's menu.
@@ -561,9 +573,10 @@ const needsYou = createNeedsYou({
   },
   select,
   openApp: openInApp,
-  // A sign-in hint goes when you dismiss it; a session's wait as the strip's ✓.
-  ack: (ids, it) => (it?.kind === "sign-in" ? void signIns.delete(it.id) : ack(ids)),
-  message: (id) => messageTo(id),
+  // A sign-in hint goes when you dismiss it, and what an A2A agent asks until
+  // it asks something else; a session's wait as the strip's ✓.
+  ack: (ids, it) => (it?.kind === "sign-in" ? void signIns.delete(it.id) : it?.kind === "a2a" ? a2aOut.dismiss(it.delegation) : ack(ids)),
+  message: (id, it) => messageTo(id, it?.kind === "a2a" ? { text: signedInWords({ id: it.delegation, actor: it.actor }) } : {}),
   // Go ahead and No: XenoNet sends them as you, at this console, to the
   // session (here or on another machine), which is told it was the owner.
   reply: async (it, which) => {
@@ -1226,6 +1239,11 @@ async function openActors({ gatewayToken = null } = {}) {
       requests: actorRequests,
       tokens: actorTokens,
       remote: remoteConnections,
+      outbound: a2aOut,
+      places: {
+        projects: () => [...new Set([...fullIndex.values()].filter((n) => !n.host && n.kind === "project").map((n) => n.name))].sort(),
+        title: (id) => fullIndex.get(id)?.title ?? id,
+      },
       decide: decideRequest,
       you,
       desktop,
@@ -1339,6 +1357,7 @@ function resync() {
   you.again();
   void network.refresh();
   void readAsks();
+  void a2aOut.refresh();
   void readForks();
   readSettings();
   void spotifyChip.refresh();
@@ -1409,6 +1428,10 @@ events.addEventListener("ask", (e) => {
 });
 events.addEventListener("ask-done", () => void readAsks());
 void readAsks();
+// An A2A agent XenoNet calls was added or removed, or work handed to one
+// moved on.
+events.addEventListener("a2a-out", () => void a2aOut.refresh());
+void a2aOut.refresh();
 events.addEventListener("sign-in", (e) => {
   const s = JSON.parse(e.data);
   if (typeof s.host !== "string") return;
@@ -1605,6 +1628,8 @@ if (import.meta.env.DEV || desktop) {
       view: () => actorsPanel?.scopeState() ?? null,
     },
     remoteConnections,
+    // The A2A agents XenoNet calls, and the form that adds one.
+    outboundAgents: { read: () => a2aOut.refresh(), open: async (fill) => (await openActors(), actorsPanel.openOutbound(fill)), view: () => actorsPanel?.outboundState() ?? null },
     needsYou,
     network,
     messageTo,
