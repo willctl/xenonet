@@ -691,7 +691,9 @@ impl Links {
         let hello = self.hello_for(&link);
         {
             let mut conns = self.conns.locked();
-            if conns.get(&peer).is_some_and(|c| Arc::ptr_eq(&c.link, &link)) {
+            // One that ended meanwhile: the peer's other dial took its
+            // place, and may be here already.
+            if link.is_closed() || conns.get(&peer).is_some_and(|c| Arc::ptr_eq(&c.link, &link)) {
                 return;
             }
             // The hello goes first, before anything sent from here on.
