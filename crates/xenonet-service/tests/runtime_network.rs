@@ -774,6 +774,42 @@ async fn a_handoff_is_offered_raced_and_taken_once() {
     assert_eq!(bad.status, Some(400));
 }
 
+/// A handoff to the repo on one machine tells that machine's sessions at
+/// work in it now, and no others; with none there, it says so.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_handoff_to_one_machine_tells_its_sessions_and_no_others() {
+    let n = net3("handoff-host");
+    n.link_up().await;
+    let studio = n.e("studio");
+    let texts = async |host: &str, who: &str| -> Vec<String> {
+        let got = n.e(host).inbox(who, Duration::ZERO).await.unwrap();
+        got.as_array().unwrap().iter().filter_map(|m| m["text"].as_str().map(str::to_string)).collect()
+    };
+    let offer = |host: &str| json!({ "goal": "Finish partial refunds", "host": host });
+    let away = studio.handoff(A, offer("laptop"), None).await.unwrap();
+    assert_eq!(away["toldNow"], json!([n.agt("laptop", B)]), "{away}");
+    assert_eq!(away.get("notTold"), None);
+    n.pump().await;
+    assert!(texts("laptop", B).await[0].contains(away["id"].as_str().unwrap()));
+    assert!(texts("studio", A2).await.is_empty(), "not even as what was said to the repo before it asked");
+    let here = studio.handoff(A, offer("studio"), None).await.unwrap();
+    assert_eq!(here["toldNow"], json!([A2]), "{here}");
+    n.pump().await;
+    assert_eq!((texts("studio", A2).await.len(), texts("laptop", B).await.len()), (1, 0));
+    // No session on vm1 is in the repo: the next to start there is offered it.
+    let none = studio.handoff(A, offer("vm1"), None).await.unwrap();
+    assert_eq!((none["toldNow"].clone(), none["notTold"].clone()), (json!([]), json!("no other session or actor has been at work in this repo on vm1 in the last two hours")));
+    n.pump().await;
+    assert!(n.w("vm1").store.with(|s| s.handoff(none["id"].as_str().unwrap()).unwrap()).is_some());
+    assert_eq!(texts("vm1", C).await.len(), 0);
+    // A second clone, not confirmed in its project: no machine but this one
+    // can tell whose work it is.
+    let copy = clone(&n.dir.join("studio/atlas-copy"), "git@github.com:acme/atlas.git", "main");
+    studio.touch("codex:aaaaaaaa-0003", json!({ "app": "codex", "cwd": copy, "via": "mcp" })).unwrap();
+    let refused = studio.handoff("codex:aaaaaaaa-0003", offer("laptop"), None).await.unwrap_err();
+    assert!(refused.status == Some(400) && refused.message.contains("confirmed on this machine"), "{}", refused.message);
+}
+
 /// A session that just started accepts before its machine's next presence
 /// lists it: the accept counts, and isn't another machine's to make.
 #[tokio::test(flavor = "multi_thread")]
