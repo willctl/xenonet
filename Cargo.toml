@@ -52,7 +52,7 @@ xenonet-adapter = { path = "crates/xenonet-adapter" }
 # What the adapters watch (xenonet_adapter::watch): FSEvents, inotify,
 # ReadDirectoryChangesW and kqueue behind one API, so sessions and repos are
 # pushed, not polled. CC0-1.0 (deny.toml says why that's allowed).
-notify = { version = "8", default-features = false, features = ["macos_fsevent"] }
+notify = { version = "9", default-features = false, features = ["macos_fsevent"] }
 # The adapters (adapters/*): one crate per platform, and all of them.
 xenonet-claude-code = { path = "adapters/claude-code" }
 xenonet-codex = { path = "adapters/codex" }

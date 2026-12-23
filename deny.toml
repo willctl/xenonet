@@ -65,6 +65,13 @@ crate = "notify"
 allow = ["CC0-1.0"]
 
 [[licenses.exceptions]]
+# xxhash-rust, which notify 9 hashes a polled file's contents with. The
+# Boost licence asks for its notice in the source alone, not beside a
+# binary, which is less than MIT does.
+crate = "xxhash-rust"
+allow = ["BSL-1.0"]
+
+[[licenses.exceptions]]
 # webpki-roots, Mozilla's root certificates as data, which iroh-relay
 # always builds in to check a relay's TLS certificate (not optional
 # there). CDLA-Permissive-2.0 is a data licence: share the data freely,
