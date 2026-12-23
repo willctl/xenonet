@@ -8,12 +8,15 @@
 
 use crate::compose::runtime::platform;
 use adytum::exec::{Command, Spawned};
+use std::collections::VecDeque;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use xenonet_adapter::dirs::{self, CliEnv, Look, Unreadable};
 use xenonet_engine::delivery::runs::{self, Run};
+use xenonet_engine::delivery::starts;
 use xenonet_os::process::Left;
 use xenonet_os::sync::Locked;
 use xenonet_store::delivery::RunRow;
@@ -72,45 +75,106 @@ fn private(o: &mut std::fs::OpenOptions) -> &mut std::fs::OpenOptions {
     o
 }
 
-/// A run's log, up to `LOG_MAX`, then a line that says the rest isn't
-/// kept.
+/// A run's log, in whole lines: the first `LOG_MAX` of what it prints, then
+/// a line that says so, then its ending. How a turn ended, what the session
+/// said last and what it was denied are read from this log, and they come
+/// last. So past the limit the newest lines are held (`TAIL_MAX` of them)
+/// and written when the run ends, or as soon as a line says a turn did,
+/// since a session can listen on for long after one.
 struct Log {
     file: std::fs::File,
+    app: String,
+    /// Bytes written, and whether the limit was reached.
     written: usize,
+    full: bool,
+    /// Past the limit: the newest lines, not written yet, and their size.
+    tail: VecDeque<Vec<u8>>,
+    held: usize,
 }
+
+/// What a log says where it leaves lines out: an event of XenoNet's own, so
+/// it is never read as words of the run.
+const LEFT_OUT: &[u8] = b"{\"type\":\"xenonet\",\"note\":\"XenoNet keeps the first 1 MB of a run's output, and the end of each turn past it\"}\n";
 
 impl Log {
-    fn open(path: &Path) -> Option<Log> {
+    fn open(path: &Path, app: &str) -> Option<Log> {
         std::fs::create_dir_all(path.parent()?).ok()?;
-        Some(Log { file: private(std::fs::OpenOptions::new().create(true).append(true)).open(path).ok()?, written: 0 })
+        let file = private(std::fs::OpenOptions::new().create(true).append(true)).open(path).ok()?;
+        Some(Log { file, app: app.to_string(), written: 0, full: false, tail: VecDeque::new(), held: 0 })
     }
 
-    fn write(&mut self, chunk: &[u8]) {
-        if self.written >= runs::LOG_MAX {
-            return;
+    fn put(&mut self, bytes: &[u8]) {
+        self.written += bytes.len();
+        let _ = self.file.write_all(bytes);
+    }
+
+    /// The limit is reached: said once, and lines are held from then on.
+    fn fill(&mut self) {
+        if !self.full {
+            self.full = true;
+            self.put(LEFT_OUT);
         }
-        let part = &chunk[..chunk.len().min(runs::LOG_MAX - self.written)];
-        self.written += part.len();
-        let _ = self.file.write_all(part);
-        if self.written >= runs::LOG_MAX {
-            let _ = self.file.write_all(b"\n[XenoNet keeps the first 1 MB of a run's output]\n");
+    }
+
+    /// One whole line, its line break included.
+    fn line(&mut self, line: Vec<u8>) {
+        if !self.full && self.written + line.len() <= runs::LOG_MAX {
+            return self.put(&line);
         }
+        self.fill();
+        self.held += line.len();
+        let text = String::from_utf8_lossy(&line);
+        let ends = starts::finish(&self.app, &text).is_some();
+        // That the session told someone itself is part of how its turn ended.
+        let told = starts::reported(&self.app, &text);
+        self.tail.push_back(line);
+        if (ends || told) && self.written < runs::LOG_MAX + runs::ENDS_MAX {
+            return self.flush();
+        }
+        while self.held > runs::TAIL_MAX && self.tail.len() > 1 {
+            self.held -= self.tail.pop_front().map_or(0, |l| l.len());
+        }
+    }
+
+    /// Writes the lines held, in one write, so a reader has them together.
+    fn flush(&mut self) {
+        self.held = 0;
+        let lines = std::mem::take(&mut self.tail).into_iter().flatten().collect::<Vec<u8>>();
+        self.put(&lines);
     }
 }
 
-/// Reads one of a run's outputs into its log to the end, the part past the
-/// log's limit read and let go, so the run never waits on a full pipe. With
-/// no log it is read and dropped.
-fn drain(mut from: impl Read + Send + 'static, log: Option<Arc<Mutex<Log>>>) {
+/// Reads one of a run's outputs into its log to the end, so the run never
+/// waits on a full pipe. A line too long for the log is read and let go, as
+/// all of it is with no log. `done` is dropped once it has all been read.
+fn drain(mut from: impl Read + Send + 'static, log: Option<Arc<Mutex<Log>>>, done: Sender<()>) {
     std::thread::spawn(move || {
+        let _done = done;
         let mut buf = [0u8; 8192];
+        // The line being read, and whether it's one to let go.
+        let (mut line, mut long) = (Vec::new(), false);
         while let Ok(n) = from.read(&mut buf) {
             if n == 0 {
                 break;
             }
-            if let Some(log) = &log {
-                log.locked().write(&buf[..n]);
+            let Some(log) = &log else { continue };
+            for part in buf[..n].split_inclusive(|b| *b == b'\n') {
+                if !long {
+                    line.extend_from_slice(part);
+                    long = line.len() > runs::LOG_MAX;
+                    if long {
+                        log.locked().fill();
+                        line = Vec::new();
+                    }
+                }
+                if part.ends_with(b"\n") && !std::mem::take(&mut long) {
+                    log.locked().line(std::mem::take(&mut line));
+                }
             }
+        }
+        if let (Some(log), false) = (log, line.is_empty()) {
+            line.push(b'\n');
+            log.locked().line(line);
         }
     });
 }
@@ -491,7 +555,7 @@ impl Runner {
             Self::sweep(l);
         }
         let log_path = logs.as_ref().map(|l| l.join(format!("{id}.log")));
-        let log = log_path.as_ref().and_then(|p| Log::open(p)).map(|l| Arc::new(Mutex::new(l)));
+        let log = log_path.as_ref().and_then(|p| Log::open(p, app)).map(|l| Arc::new(Mutex::new(l)));
         let at = now_ms();
         // Its own group, so stopping the turn stops what it started.
         let mut child = match spawn(&how, cwd, env, sign_in) {
@@ -515,12 +579,15 @@ impl Runner {
         let run = Run { id: id.clone(), key: key.to_string(), app: app.to_string(), pid: Some(f64::from(pid)), at, end: None, exit: None, ms: None, timed_out: false };
         self.state.locked().runs.push(run);
         self.save();
+        // Told, by its senders going, when both outputs have been read.
+        let (done, read) = channel();
         if let Some(o) = child.stdout() {
-            drain(o, log.clone());
+            drain(o, log.clone(), done.clone());
         }
         if let Some(e) = child.stderr() {
-            drain(e, log.clone());
+            drain(e, log.clone(), done.clone());
         }
+        drop(done);
         if let Some(mut stdin) = child.stdin() {
             std::thread::spawn(move || {
                 let _ = stdin.write_all(text.as_bytes());
@@ -568,6 +635,14 @@ impl Runner {
                 std::thread::sleep(Duration::from_millis(250));
             }
             drop(temp);
+            // Its log has its ending before its record has its end, which is
+            // when its watcher reads the log for the last time. A process
+            // that left the group can hold the pipes open, and isn't waited
+            // for.
+            let _ = read.recv_timeout(Duration::from_secs(2));
+            if let Some(log) = log {
+                log.locked().flush();
+            }
             me.over(&id, &key, code, timed_out);
         });
         Ok(pid)
@@ -637,6 +712,74 @@ mod tests {
         assert!(log.contains("out: hello") && log.contains("err"), "{log}");
         let again = Runner::new(Some(dir.clone()), Some(db));
         assert_eq!(again.list(), r.list(), "the records are read back");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_log_past_its_limit_keeps_the_end_of_each_turn_and_never_its_own_words_as_the_runs() {
+        xenonet_platforms::install();
+        let dir = std::env::temp_dir().join(format!("xenonet-runner-log-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let filler = format!("{{\"type\":\"item.completed\",\"item\":{{\"type\":\"command_execution\",\"text\":\"{}\"}}}}", "x".repeat(1000));
+        let read = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap();
+        let more = |log: &mut Log| (0..1500).for_each(|_| log.line(format!("{filler}\n").into_bytes()));
+
+        // Codex says its last words in one event and that the turn is over
+        // in the next: both are there as soon as the turn is, and the run
+        // may go on for as long as it likes.
+        let mut log = Log::open(&dir.join("codex.log"), "codex").unwrap();
+        log.line(b"{\"type\":\"thread.started\"}\n".to_vec());
+        more(&mut log);
+        assert!(read("codex.log").len() <= runs::LOG_MAX + LEFT_OUT.len(), "nothing past the limit yet");
+        log.line(b"{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"Tidied atlas.\"}}\n".to_vec());
+        log.line(b"{\"type\":\"turn.completed\"}\n".to_vec());
+        assert_eq!(starts::finish("codex", &read("codex.log")).unwrap().text, "Tidied atlas.");
+        // A second turn, and then what it printed as it went down.
+        more(&mut log);
+        log.line(b"{\"type\":\"turn.failed\",\"error\":{\"message\":\"out of credit\"}}\n".to_vec());
+        let end = starts::finish("codex", &read("codex.log")).unwrap();
+        assert_eq!((end.text.as_str(), end.error), ("out of credit", true));
+        more(&mut log);
+        log.line(b"stopped by a signal\n".to_vec());
+        assert!(!read("codex.log").contains("stopped"));
+        log.flush();
+        let text = read("codex.log");
+        assert!(text.starts_with("{\"type\":\"thread.started\"}\n") && text.ends_with("\nstopped by a signal\n"));
+        assert!(text.len() <= runs::LOG_MAX + LEFT_OUT.len() + 3 * (runs::TAIL_MAX + 100), "{}", text.len());
+        let plain: Vec<&str> = text.lines().filter(|l| serde_json::from_str::<serde_json::Value>(l).is_err()).collect();
+        assert_eq!(plain, ["stopped by a signal"], "XenoNet's own line is an event");
+
+        // Turn after turn can't fill the disk: past `ENDS_MAX` more, only the
+        // last is written, when the run ends.
+        let mut log = Log::open(&dir.join("turns.log"), "claude").unwrap();
+        for n in 0..9000 {
+            log.line(format!("{{\"type\":\"result\",\"result\":\"turn {n} {}\"}}\n", "x".repeat(1000)).into_bytes());
+        }
+        log.flush();
+        let text = read("turns.log");
+        assert!(text.len() <= runs::LOG_MAX + runs::ENDS_MAX + 2 * runs::TAIL_MAX, "{}", text.len());
+        assert!(starts::finish("claude", &text).unwrap().text.starts_with("turn 8999 "));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_line_longer_than_a_log_is_let_go_and_what_follows_it_is_kept() {
+        xenonet_platforms::install();
+        let dir = std::env::temp_dir().join(format!("xenonet-runner-long-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let log = Arc::new(Mutex::new(Log::open(&dir.join("a.log"), "claude").unwrap()));
+        let mut out = b"{\"type\":\"system\"}\n".to_vec();
+        out.extend(std::iter::repeat_n(b'x', 3 * runs::LOG_MAX));
+        out.extend_from_slice(b"\n{\"type\":\"result\",\"result\":\"Done.\"}\nand no line break");
+        let (done, read) = channel();
+        drain(std::io::Cursor::new(out), Some(log.clone()), done);
+        assert!(read.recv_timeout(Duration::from_secs(20)).is_err_and(|e| e == std::sync::mpsc::RecvTimeoutError::Disconnected), "it was all read");
+        log.locked().flush();
+        let left = String::from_utf8_lossy(LEFT_OUT);
+        assert_eq!(
+            std::fs::read_to_string(dir.join("a.log")).unwrap(),
+            format!("{{\"type\":\"system\"}}\n{left}{{\"type\":\"result\",\"result\":\"Done.\"}}\nand no line break\n")
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

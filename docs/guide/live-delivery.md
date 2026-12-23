@@ -114,8 +114,10 @@ everything it started, and the turns under way stop when XenoNet's
 service does.
 
 Each resumed turn's output goes to `runs/<id>.log` in XenoNet's state
-folder. A log keeps the first 1 MB, and logs older than a week are
-deleted. XenoNet's store records when each run started, its exit code and
+folder. A log keeps the first 1 MB, and past that the end of each turn: the
+last 64 KB before the session said its turn was over, or before the run
+ended. That is where a turn's last words and what it was denied are read, so
+a long turn still ends with them. Logs older than a week are deleted. XenoNet's store records when each run started, its exit code and
 how long it took, and `timedOut` for one stopped at its limit. At most 4
 turns run at once on a machine, one per session, and each is stopped after
 30 minutes. A message that comes while 4 are running waits for the
