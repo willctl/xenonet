@@ -334,7 +334,8 @@ async fn api_inner(ctx: &Arc<Ctx>, req: &mut Req) -> Answer {
     }
 
     // The doctor's last results (running it first if it hasn't run), or a
-    // new run; only yours counts as by hand.
+    // new run; only yours counts as by hand. With { only: [ids or groups] },
+    // just those checks, which leave the last results alone.
     if route == "/api/doctor" {
         if m == "GET" {
             return Ok(Reply::json(
@@ -347,7 +348,14 @@ async fn api_inner(ctx: &Arc<Ctx>, req: &mut Req) -> Answer {
         }
         if m == "POST" {
             let by_hand = ok(&cores.verify.person(req.peer).await);
-            return Ok(Reply::json(200, cores.doctor.check(false, by_hand).await?));
+            let only = req.json_body().await?.get("only").and_then(Value::as_array).map(|l| l.iter().filter_map(Value::as_str).map(str::to_string).collect());
+            return Ok(Reply::json(
+                200,
+                match only {
+                    Some(only) => cores.doctor.check_only(only, by_hand).await?,
+                    None => cores.doctor.check(false, by_hand).await?,
+                },
+            ));
         }
     }
 

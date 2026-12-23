@@ -78,7 +78,7 @@ A command exits 0 when it did what you asked, 1 when it failed or found a proble
 - for actors, tokens left in repos or expired, what the observers read, and that tokens are held to their processes
 - when the service starts at login, its registration with launchd, systemd or Task Scheduler
 
-Each problem comes with a fix, and a failed check exits 1. With no XenoNet running, `xenonet doctor` runs the checks itself, and skips the ones that need XenoNet.
+Each problem comes with a fix, and a failed check exits 1. With no XenoNet running, `xenonet doctor` runs the checks itself, and skips the ones that need XenoNet. `--only service,claude` runs just those groups, or a check by its id, and refuses a name it has no check for.
 
 XenoNet runs the same checks a minute after it starts, and every half hour. When they find a new problem, a chip appears in the alert strip. Unless XenoNet's window is in front, a notification appears too. Either one opens the results, and so does `Check XenoNet's setup` in the palette.
 

@@ -730,6 +730,17 @@ impl DoctorService {
         });
         finished(waiting).await
     }
+
+    /// The checks `only` keeps, of those this XenoNet runs, on their own:
+    /// never joined to a full run, nor kept as one.
+    pub async fn run_only(&self, only: &[String], by_hand: bool) -> Value {
+        // The demo's own checks are whole ids, so what's asked for keeps some of them.
+        let kept: Vec<String> = match &self.only {
+            Some(own) => own.iter().filter(|id| run::kept(id, only)).cloned().collect(),
+            None => only.to_vec(),
+        };
+        run_doctor(self.parts.clone(), Some(&kept), by_hand).await
+    }
 }
 
 /// The Doctor trait, for the routes.
@@ -743,6 +754,10 @@ impl Doctor for DoctorCore {
 
     async fn check(&self, fresh: bool, by_hand: bool) -> R<Value> {
         Ok(self.0.run(fresh, by_hand).await)
+    }
+
+    async fn check_only(&self, only: Vec<String>, by_hand: bool) -> R<Value> {
+        Ok(self.0.run_only(&only, by_hand).await)
     }
 
     fn report(&self, result: Value) -> R<()> {
@@ -933,6 +948,24 @@ mod tests {
         let c = d.run(true, false).await;
         assert_ne!(c["at"], a["at"], "a fresh one runs again");
         assert!(std::path::Path::new(&state).join("doctor.json").exists(), "the last run is kept");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_run_of_some_checks_runs_only_those_and_leaves_the_last_full_run_alone() {
+        let ids = |r: &Value| -> Vec<String> { r["results"].as_array().unwrap().iter().map(|x| x["id"].as_str().unwrap().to_string()).collect() };
+        let state = tmp("some");
+        let d = DoctorService::new(parts(false, &state));
+        let some = d.run_only(&["service".into(), "system.runtime".into()], false).await;
+        assert!(ids(&some).iter().all(|id| id.starts_with("service.") || id == "system.runtime") && ids(&some).len() > 1, "{:?}", ids(&some));
+        let core = DoctorCore(d.clone());
+        assert_eq!(core.last(), None, "it's no full run");
+        assert!(!std::path::Path::new(&state).join("doctor.json").exists());
+        let full = d.run(false, false).await;
+        d.run_only(&["system.runtime".into()], false).await;
+        assert_eq!(core.last(), Some(full));
+        // The demo still checks only itself.
+        let demo = DoctorService::new(parts(true, &tmp("some-demo")));
+        assert_eq!(ids(&demo.run_only(&["system".into(), "service".into()], false).await), ["system.projects", "system.runtime"]);
     }
 
     // A store this build doesn't read makes the state check say to set the
