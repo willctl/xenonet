@@ -33,6 +33,7 @@ pub enum App {
     Openhands,
     Crush,
     Junie,
+    MuseCode,
     Windsurf,
     Cowork,
 }
@@ -96,7 +97,7 @@ pub struct Usage {
 pub struct Session {
     /// <app>:<the app's own id>, the id the rest of XenoNet uses on this machine
     #[schemars(regex(
-        pattern = r"^(antigravity|gemini-cli|devin-cli|kimi-code|qwen-code|openhands|opencode|openclaw|windsurf|copilot|factory|claude|cursor|vscode|auggie|cowork|codex|cline|goose|crush|junie|grok|kiro|kilo|amp|pi):."
+        pattern = r"^(antigravity|gemini-cli|devin-cli|kimi-code|qwen-code|openhands|muse-code|opencode|openclaw|windsurf|copilot|factory|claude|cursor|vscode|auggie|cowork|codex|cline|goose|crush|junie|grok|kiro|kilo|amp|pi):."
     ))]
     pub id: String,
     pub app: App,
