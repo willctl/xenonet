@@ -1144,6 +1144,12 @@ in several.
   `join_tests.rs`, `svc2_tests.rs` and `forward_tests.rs`; `sim.rs`, a
   turmoil `Dial` behind `cfg(test)`, with a seed per `delivery.qnt`
   property; `tests/known_answers.rs` and `tests/svc_replay.rs`.
+- `crates/xenonet-service/tests/runtime_network.rs`: three engines joined
+  by a stand-in for the link. Its `coordination.rs` drives them on random
+  schedules (clocks apart, compactions, entries late, twice or out of
+  order) and checks that every machine ends with the same claims, the same
+  one standing and the same end of every intent. A schedule that fails is
+  cut down to the steps that matter. `XENONET_COORD_CASES` runs more.
 - `crates/xenonet-service/tests/`: three services in one process, each on
   its own iroh endpoint on loopback, joined by invites: `net.rs` (the
   routes), `net_engine.rs` (the real engine: presence, messages and

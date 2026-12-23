@@ -34,6 +34,9 @@ use xenonet_service::compose::runtime::network;
 use xenonet_service::compose::runtime::Runtime;
 use xenonet_service::compose::runtime::Setup;
 
+#[path = "runtime_network/coordination.rs"]
+mod coordination;
+
 const A: &str = "claude:aaaaaaaa-0001";
 const A2: &str = "codex:aaaaaaaa-0002";
 const B: &str = "claude:bbbbbbbb-0001";
