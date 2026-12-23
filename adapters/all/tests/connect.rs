@@ -92,7 +92,13 @@ fn a_named_folder_connects_through_the_apps_command_with_its_folder_set() {
     // of the app's own folder.
     m.asked.clear();
     let one = Connect::in_root(&options(47840.0), "claude", "/h/.claude-work").unwrap();
-    one.remove(&mut m, &one.ids()).unwrap();
+    // The made-up command leaves the server there, so taking it out says so.
+    let still = "Claude Code in ~/.claude-work: the xenonet MCP server is still in its settings";
+    assert_eq!(one.remove(&mut m, &one.ids()).unwrap_err().message, still);
+    m.clis.clear();
+    assert_eq!(one.remove(&mut m, &one.ids()).unwrap_err().message, format!("{still}: XenoNet can't find the claude command, which takes it out"));
+    m.clis = vec!["claude".into(), "codex".into()];
+    m.files.remove("/h/.claude-work/.claude.json");
     assert!(!m.files["/h/.claude-work/settings.json"].contains("SessionStart"));
     assert!(m.files["/h/.claude/settings.json"].contains("SessionStart"));
     let removed: Vec<&String> = m.asked.iter().filter(|a| a.contains("mcp remove")).collect();
@@ -105,12 +111,6 @@ fn a_named_folder_connects_through_the_apps_command_with_its_folder_set() {
 }
 
 #[test]
-fn disconnecting_one_app_leaves_the_others_as_they_are() {
-    xenonet_platforms::install();
-    let roots = vec![("codex".to_string(), "/h/.codex-work".to_string())];
-    let c = Connect::new(Options { roots, ..options(47840.0) });
-    let mut m = FakeMachine { clis: vec!["claude".into(), "codex".into()], ..FakeMachine::default() };
-#[test]
 fn a_named_folder_thats_gone_isnt_made_again_by_taking_it_away() {
     xenonet_platforms::install();
     let mut m = FakeMachine { clis: vec!["claude".into()], ..FakeMachine::default() };
@@ -119,6 +119,12 @@ fn a_named_folder_thats_gone_isnt_made_again_by_taking_it_away() {
     assert!(m.asked.iter().all(|a| !a.contains("mcp remove")), "{:?}", m.asked);
 }
 
+#[test]
+fn disconnecting_one_app_leaves_the_others_as_they_are() {
+    xenonet_platforms::install();
+    let roots = vec![("codex".to_string(), "/h/.codex-work".to_string())];
+    let c = Connect::new(Options { roots, ..options(47840.0) });
+    let mut m = FakeMachine { clis: vec!["claude".into(), "codex".into()], ..FakeMachine::default() };
     c.apply(&mut m, &c.ids()).unwrap();
     let claude = m.files["/h/.claude/settings.json"].clone();
     m.asked.clear();

@@ -238,10 +238,11 @@ impl Format for ClaudeSettings {
         k.take_hooks_out(c, &self.settings_file, &|h| self.is_xenonet(h))
     }
 
-    fn remove_server(&self, k: &Shared, c: &mut dyn Machine, cli: Option<&str>, name: &str) {
+    fn remove_server(&self, k: &Shared, c: &mut dyn Machine, cli: Option<&str>, name: &str) -> Result<()> {
         if let Some(cli) = cli {
-            let _ = k.run(c, cli, &["mcp".into(), "remove".into(), name.into(), "--scope".into(), "user".into()]);
+            k.run(c, cli, &["mcp".into(), "remove".into(), name.into(), "--scope".into(), "user".into()])?;
         }
+        Ok(())
     }
 
     fn used(&self, c: &mut dyn Machine) -> bool {
@@ -425,7 +426,10 @@ mod tests {
         let after = c.preview(&mut m);
         assert_eq!(after["apps"][0]["changes"][0]["state"], json!("present"));
         assert_eq!(after["apps"][0]["changes"][1]["state"], json!("present"));
-        c.remove(&mut m, &c.ids()).unwrap();
+        // The made-up command takes nothing out, so the server is still there,
+        // and disconnecting says so. The hooks come out all the same.
+        assert_eq!(c.remove(&mut m, &c.ids()).unwrap_err().message, "Claude Code: the xenonet MCP server is still in its settings");
+        m.files.remove(&cf.state_file);
         let left: Value = serde_json::from_str(&m.files[&cf.settings_file]).unwrap();
         assert_eq!(left, json!({}));
         assert!(m.files.contains_key(format!("{}.before-xenonet", cf.settings_file)), "a copy of the file as it was");
