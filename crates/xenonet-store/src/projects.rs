@@ -169,6 +169,7 @@ pub struct Checkout {
     /// folder.
     pub confirmed: bool,
     pub found_at: i64,
+    /// When it was last found with something changed, or back.
     pub seen_at: i64,
     pub gone_at: Option<i64>,
 }
@@ -630,8 +631,11 @@ fn upsert(c: &Connection, ids: &Ids, owner: &Owner, f: &Found, by_key: &mut std:
             } else if !rejoined && (h.branch != f.branch || h.head != f.head) {
                 fixes.push(Fix::Moved { checkout: h.id.clone(), path: f.path.clone(), branch: f.branch.clone() });
             }
+            // Written only when something of it differs: each refresh of the
+            // map finds every checkout, and a write waits for the disk.
             c.execute(
-                "UPDATE checkouts SET project = ?2, path = ?3, vcs = ?4, branch = ?5, head = ?6, common = ?7, parent = ?8, kind = ?9, confirmed = ?10, seen_at = ?11, gone_at = NULL WHERE id = ?1",
+                "UPDATE checkouts SET project = ?2, path = ?3, vcs = ?4, branch = ?5, head = ?6, common = ?7, parent = ?8, kind = ?9, confirmed = ?10, seen_at = ?11, gone_at = NULL
+                 WHERE id = ?1 AND (gone_at IS NOT NULL OR (project, path, vcs, branch, head, common, parent, kind, confirmed) IS NOT (?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10))",
                 params![h.id.as_str(), project.as_str(), f.path, f.vcs, f.branch, f.head, f.common, parent, f.kind.as_str(), confirmed, now],
             )?;
             h.id

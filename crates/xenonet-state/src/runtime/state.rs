@@ -731,7 +731,14 @@ impl MapState {
             }
         }
         phases.end("roots");
-        self.checkouts(&mut projects, &session_dirs, held);
+        // The store and the repos are read off the runtime's threads.
+        let Some(me) = self.arc() else { return Err("XenoNet is stopping".into()) };
+        let m = me.clone();
+        let projects = crate::runtime::util::blocking(move || {
+            m.checkouts(&mut projects, &session_dirs, held);
+            projects
+        })
+        .await;
         phases.end("checkouts");
         // Each of this machine's sessions is an agent, its id made the
         // first time the map lists it; a run in a cell is not one, since
@@ -741,7 +748,8 @@ impl MapState {
             .filter(|s| s.get("host").is_none() && s.get("observed").is_none() && s.get("runsIn") != Some(&json!("cell")))
             .filter_map(|s| s.get("id").and_then(Value::as_str).map(String::from))
             .collect();
-        let agents = self.store.agents_of(&mine);
+        let store = self.store.clone();
+        let agents = crate::runtime::util::blocking(move || store.agents_of(&mine)).await;
         for s in &mut sessions {
             if let Some(a) = s.get("id").and_then(Value::as_str).and_then(|id| agents.get(id)).cloned() {
                 if let Some(m) = s.as_object_mut() {
@@ -766,7 +774,8 @@ impl MapState {
             now
         };
         if !held {
-            self.sync_watches(&projects);
+            let list = projects.clone();
+            crate::runtime::util::blocking(move || me.sync_watches(&list)).await;
         }
         phases.end("watches");
         // Just after the projects folder changed, its repos' status and git
