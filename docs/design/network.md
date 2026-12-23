@@ -875,8 +875,12 @@ every machine, and the 25-agent fan-out cap counts the whole network.
 **Claims** are kept entries (`network/claim/v1`) naming a project and a
 path in it. The receiver refuses one naming another machine's agent or a
 path outside the project, and holds them to eight hours and 5,000 a
-machine. The earliest by (created, author) stands. An edit warning then
-says, for example: "An agent on laptop (branch `fix/login`) is changing
+machine. The earliest stands, by (created, author, agent) as its own
+machine wrote them, so every machine names the same one. A claim made again
+keeps the time it was first made. It counts while its agent is at work: a
+session that ended, or that its machine's presence stopped listing, is
+named and warned of no more, and has its place back when it's resumed. An
+edit warning says, for example: "An agent on laptop (branch `fix/login`) is changing
 this file in its checkout. Expect a merge conflict." Warnings never block.
 
 **Handoffs** are kept entries (`network/handoff/v1`) to an agent, a

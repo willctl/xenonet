@@ -369,6 +369,12 @@ impl Net3 {
         self.pump().await;
     }
 
+    /// acme/atlas's project, the same id on each machine.
+    fn project(&self) -> String {
+        let atlas = self.dir.join("studio/atlas").to_string_lossy().into_owned();
+        xenonet_service::compose::runtime::checkouts::project_of(self.w("studio").setup.db.as_ref().unwrap(), &atlas).unwrap()
+    }
+
     /// The agt_ `host` names its session or actor `local` by, as every
     /// other machine does.
     fn agt(&self, host: &str, local: &str) -> String {
@@ -684,6 +690,67 @@ async fn an_edit_warns_of_an_agent_changing_the_same_file_in_another_clone() {
     n.pump().await;
     let after = said(n.e("studio").hook("claude", Some("PreToolUse"), &edit("src/refunds.ts")).await.unwrap());
     assert!(!after.contains("claimed this file"), "{after}");
+}
+
+/// Which claim stands: the first made, by its own machine's clock, on every
+/// machine. Making it again keeps its place, and a holder that ended has
+/// none until it's resumed.
+#[tokio::test(flavor = "multi_thread")]
+async fn every_machine_names_the_same_claim_as_the_one_that_stands() {
+    let n = net3("claims-standing");
+    n.link_up().await;
+    let (studio, laptop) = (n.e("studio"), n.e("laptop"));
+    let first = async |host: &str, who: &str, path: &str| {
+        let c = n.e(host).claim(who, json!({ "paths": [path] })).await.unwrap();
+        n.pump().await;
+        c["first"].as_str().unwrap().to_string()
+    };
+    // Both that end below have been in touch, as a session's hooks are.
+    laptop.hook("claude", Some("UserPromptSubmit"), &prompt(B, json!({}))).await.unwrap();
+    studio.hook("codex", Some("UserPromptSubmit"), &prompt(A2, json!({}))).await.unwrap();
+    let (a, b) = (n.agt("studio", A), n.agt("laptop", B));
+    assert_eq!(first("laptop", B, "src/").await, B);
+    assert_eq!(first("studio", A, "src/refunds.ts").await, b);
+    // laptop's again: still the one that stands, on both.
+    assert_eq!(first("laptop", B, "src/").await, B);
+    assert_eq!(first("studio", A, "src/refunds.ts").await, b);
+    // It ends: studio neither warns of its claim nor names it.
+    let studio_atlas = n.dir.join("studio/atlas").to_string_lossy().into_owned();
+    let warned = async |file: &str| {
+        let edit = json!({ "session_id": "aaaaaaaa-0001", "hook_event_name": "PreToolUse", "cwd": studio_atlas, "tool_name": "Edit", "tool_input": { "file_path": format!("{studio_atlas}/{file}") } });
+        said(studio.hook("claude", Some("PreToolUse"), &edit).await.unwrap())
+    };
+    assert!(warned("src/one.ts").await.contains("claimed this file"));
+    laptop.hook("claude", Some("SessionEnd"), &json!({ "session_id": "bbbbbbbb-0001", "hook_event_name": "SessionEnd" })).await.unwrap();
+    n.on("laptop", network::tick).await;
+    n.pump().await;
+    assert_eq!(warned("src/two.ts").await, "");
+    assert_eq!(first("studio", A, "src/refunds.ts").await, A);
+    // Resumed, as a turn XenoNet runs for a message resumes it: it's back.
+    laptop.hook("claude", Some("UserPromptSubmit"), &prompt(B, json!({}))).await.unwrap();
+    n.on("laptop", network::tick).await;
+    n.pump().await;
+    assert!(warned("src/three.ts").await.contains("claimed this file"));
+    assert_eq!(first("studio", A, "src/refunds.ts").await, b);
+    // The same on one machine.
+    assert_eq!(first("studio", A2, "docs/").await, A2);
+    assert_eq!(first("studio", A, "docs/").await, A2);
+    studio.hook("codex", Some("SessionEnd"), &json!({ "session_id": "aaaaaaaa-0002", "hook_event_name": "SessionEnd" })).await.unwrap();
+    assert_eq!(first("studio", A, "docs/").await, A);
+    // laptop's clock is five minutes ahead when it claims, just before
+    // studio does: studio's was made earlier, on both.
+    let ahead = now() + 300_000.0;
+    let row = n.w("laptop").store.with(|s| s.claims_in(n.project().as_str(), now()).unwrap()).into_iter().find(|r| r.text("path") == Some("src/")).unwrap().to_json();
+    let (mut mine, mut wire) =
+        (row.clone(), json!({ "schema": "network/claim/v1", "op": "claim", "project": n.project(), "agent": b, "branch": null, "note": null, "expiresAt": null }));
+    for (c, at) in [(&mut mine, "created_at"), (&mut wire, "createdAt")] {
+        c["path"] = json!("lib/");
+        c[at] = json!(ahead);
+    }
+    n.w("laptop").store.with(|s| s.claim(&mine).unwrap());
+    n.deliver("laptop", "studio", Kind::Claims, wire).await;
+    assert_eq!(first("studio", A, "lib/").await, A);
+    assert_eq!(first("laptop", B, "lib/").await, a);
 }
 
 // A claim is a project's: a candidate checkout (a second clone of a repo

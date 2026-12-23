@@ -363,13 +363,22 @@ impl EngineStore {
         self.all("SELECT * FROM net_presence ORDER BY host", &[])
     }
     /// A host's presence, kept in place of the one before it. `agents` is
-    /// the JSON of its agents, merged already.
+    /// the JSON of its agents, merged already. One it listed and now doesn't,
+    /// or says has ended, is marked ended until it's listed at work again,
+    /// for its claims (`claims_in`); one it never listed, which a network
+    /// not shown everything doesn't hear of, isn't.
     pub fn set_net_presence(&self, host: &str, counter: f64, at: f64, you: bool, roster: &str, agents: &str) -> Result<()> {
-        self.run(
-            "INSERT INTO net_presence (host, counter, at, you, roster, agents) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(host) DO UPDATE SET counter = excluded.counter, at = excluded.at, you = excluded.you, roster = excluded.roster, agents = excluded.agents",
-            &[host.into(), n(counter), n(at), n(if you { 1.0 } else { 0.0 }), roster.into(), agents.into()],
-        )?;
-        Ok(())
+        self.transaction(|| {
+            const AT_WORK: &str = "SELECT json_extract(value, '$.id') FROM json_each(?) WHERE json_extract(value, '$.state') IS NOT 'ended'";
+            const LISTED: &str = "SELECT json_extract(value, '$.id') FROM json_each(?) UNION ALL SELECT json_extract(value, '$.id') FROM net_presence, json_each(net_presence.agents) WHERE net_presence.host = ?";
+            self.run(&format!("UPDATE agents SET ended_at = NULL WHERE ended_at IS NOT NULL AND id IN ({AT_WORK})"), &[agents.into()])?;
+            self.run(&format!("UPDATE agents SET ended_at = ? WHERE ended_at IS NULL AND id IN ({LISTED}) AND id NOT IN ({AT_WORK})"), &[n(at), agents.into(), host.into(), agents.into()])?;
+            self.run(
+                "INSERT INTO net_presence (host, counter, at, you, roster, agents) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(host) DO UPDATE SET counter = excluded.counter, at = excluded.at, you = excluded.you, roster = excluded.roster, agents = excluded.agents",
+                &[host.into(), n(counter), n(at), n(if you { 1.0 } else { 0.0 }), roster.into(), agents.into()],
+            )?;
+            Ok(())
+        })
     }
     /// A host removed from the network: its presence, its claims and the
     /// handoffs it made that wait.
@@ -712,9 +721,14 @@ impl EngineStore {
     pub fn claims(&self, now: f64) -> Result<Vec<Row>> {
         self.all("SELECT * FROM claims WHERE expires_at >= ? ORDER BY created_at, author", &[n(now)])
     }
-    /// The claims that hold in one project, in the same order.
+    /// The claims that hold in one project, in the same order. Another
+    /// machine's agent's hold only while it's at work there, as its
+    /// presence has it (`set_net_presence`).
     pub fn claims_in(&self, project: &str, now: f64) -> Result<Vec<Row>> {
-        self.all("SELECT * FROM claims WHERE project = ? AND expires_at >= ? ORDER BY created_at, author", &[project.into(), n(now)])
+        self.all(
+            "SELECT * FROM claims WHERE project = ? AND expires_at >= ? AND NOT EXISTS (SELECT 1 FROM agents WHERE agents.id = claims.agent AND agents.ended_at IS NOT NULL) ORDER BY created_at, author",
+            &[project.into(), n(now)],
+        )
     }
     /// How many claims another host has here.
     pub fn remote_claim_count(&self, host: &str) -> Result<f64> {
@@ -1278,6 +1292,21 @@ mod tests {
         let held: Vec<String> = s.claims_in("prj_a", 1000.0).unwrap().iter().map(|r| r.text("agent").unwrap().to_string()).collect();
         assert_eq!(held, ["agt_laptopsxaaaaaaaaaaaaaaaaaaaaaaaa", "claude:a"], "the earliest first");
         assert_eq!(s.remote_claim_count("laptop").unwrap(), 1.0);
+        // Its claim holds while its machine lists it at work; before it was
+        // ever listed, too.
+        let x = "agt_laptopsxaaaaaaaaaaaaaaaaaaaaaaaa";
+        s.db().remote_agent(&xenonet_model::ids::AgentId::parse(x).unwrap(), "xns1_laptop", None, 1000).unwrap();
+        for (counter, agents, holds) in [
+            (7.0, "[]".to_string(), true),
+            (8.0, json!([{ "id": x, "state": "idle" }]).to_string(), true),
+            (9.0, "[]".to_string(), false),
+            (10.0, json!([{ "id": x, "state": "working" }]).to_string(), true),
+            (11.0, json!([{ "id": x, "state": "ended" }]).to_string(), false),
+            (12.0, json!([{ "id": x }]).to_string(), true),
+        ] {
+            s.set_net_presence("laptop", counter, 1000.0, false, "", &agents).unwrap();
+            assert_eq!(s.claims_in("prj_a", 1000.0).unwrap().len(), if holds { 2 } else { 1 }, "after {agents}");
+        }
         assert_eq!(s.release("claude:a", Some(&["/w/a/other".into()])).unwrap().len(), 0, "a pattern it doesn't hold");
         assert_eq!(s.release("claude:a", None).unwrap()[0].text("path"), Some("src/"), "what went, for the network");
         s.claim(&mine).unwrap();
