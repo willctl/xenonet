@@ -89,6 +89,10 @@ impl State for Fake {
 /// The area's parts on the made-up map, with its files in a folder of the
 /// test's own and actors off.
 fn world(name: &str) -> (Arc<Runtime>, std::path::PathBuf) {
+    world_of(name, Arc::new(Fake { at: now() }))
+}
+
+fn world_of(name: &str, map: Arc<dyn State>) -> (Arc<Runtime>, std::path::PathBuf) {
     let dir = std::env::temp_dir().join(format!("xenonet-runtime-engine-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("a temp folder");
@@ -110,7 +114,7 @@ fn world(name: &str) -> (Arc<Runtime>, std::path::PathBuf) {
         db: Some(Arc::new(xenonet_store::Db::open(std::path::Path::new(&state)).expect("the test machine's store"))),
     };
     let mut cores = Cores::pending(false, false);
-    cores.state = Arc::new(Fake { at: now() });
+    cores.state = map;
     let env = WireEnv::new("0.0.0");
     // The real adapters, as the binary installs them at start.
     xenonet_platforms::install();
@@ -381,4 +385,90 @@ async fn a_channel_poll_waits_for_its_session_and_ends_empty_at_its_time() {
     assert_eq!(channels.poll(A, Duration::from_millis(200)).await.unwrap(), json!([]));
     assert!(started.elapsed() >= Duration::from_millis(150));
     let _ = std::fs::remove_dir_all(dir); // Windows keeps a folder whose files are still open.
+}
+
+/// Many sessions at work, in 20 projects.
+struct Many {
+    at: f64,
+    nodes: Vec<Value>,
+}
+
+impl Many {
+    fn new(n: usize) -> Many {
+        let at = now();
+        let mut nodes: Vec<Value> = (0..20).map(|p| json!({ "id": format!("project:p{p}"), "kind": "project", "name": format!("p{p}"), "path": format!("/w/p{p}") })).collect();
+        nodes.extend((0..n).map(|i| json!({ "id": Many::id(i), "kind": "session", "title": format!("Session {i}"), "cwd": format!("/w/p{}", i % 20), "updatedAt": at })));
+        Many { at, nodes }
+    }
+
+    fn id(i: usize) -> String {
+        format!("claude:{i:08x}-0001")
+    }
+}
+
+impl State for Many {
+    fn graph(&self) -> R<Option<Value>> {
+        Ok(Some(json!({})))
+    }
+    fn graph_version(&self) -> u64 {
+        1
+    }
+    fn nodes(&self) -> R<Vec<Value>> {
+        Ok(self.nodes.clone())
+    }
+    fn node(&self, id: &str) -> R<Option<Value>> {
+        Ok(self.nodes.iter().find(|n| n["id"] == id).cloned())
+    }
+    fn home_of(&self, id: &str) -> R<Value> {
+        Ok(self.nodes.iter().find(|n| n["id"] == id).and_then(|n| n["cwd"].as_str()).map_or(Value::Null, |cwd| json!(cwd.replace("/w/", "project:"))))
+    }
+    fn live_ids(&self) -> R<Vec<(String, Value)>> {
+        Ok(self.nodes[20..].iter().map(|n| (n["id"].as_str().unwrap_or_default().to_string(), json!(self.at))).collect())
+    }
+    fn live_info(&self, id: &str, _now: f64) -> R<Option<Value>> {
+        Ok(self.nodes.iter().any(|n| n["id"] == id).then(|| json!({ "lastEventAt": self.at, "endedAt": null, "status": "tool", "needsYou": null, "edits": [] })))
+    }
+    fn observed_live(&self, _id: &str) -> R<bool> {
+        Ok(false)
+    }
+    fn identities(&self) -> R<Vec<Value>> {
+        Ok(Vec::new())
+    }
+}
+
+/// What the hooks of a crowded machine cost, with 200 sessions at work,
+/// 1,000 claims and a week's 100,000 messages:
+/// `cargo test -p xenonet-service --test runtime_engine crowded -- --ignored --nocapture`.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "a measurement: prints its times"]
+async fn measure_a_crowded_machines_hooks() {
+    let (w, dir) = world_of("crowded", Arc::new(Many::new(200)));
+    let e = engine(&w);
+    let t = now();
+    w.store
+        .transaction(|| -> xenonet_store::sql::Result<()> {
+            for i in 0..100_000 {
+                let scope = (i % 2 == 0).then(|| format!("project:p{}", i % 20));
+                let m = json!({ "sender": Many::id(1), "target": "repo:x", "scope": scope, "body": "hi", "recipients": [Many::id(i % 200)] });
+                w.store.with(|s| s.send(&m, t - f64::from(i as u32) * 6048.0))?;
+            }
+            for i in 0..1000 {
+                let c = json!({ "project": "prj_x", "path": format!("src/{i}.rs"), "agent": Many::id(i % 200), "author": "xns1_me", "pattern": format!("/w/p1/src/{i}.rs"), "created_at": t, "expires_at": t + 3600e3 });
+                w.store.with(|s| s.claim(&c))?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    for (event, tool) in [("PostToolUse", json!({ "file_path": "/w/p2/src/a.rs" })), ("PreToolUse", json!({ "file_path": "/w/p2/src/a.rs" }))] {
+        let ask = json!({ "session_id": "00000002-0001", "cwd": "/w/p2", "tool_name": "Edit", "tool_input": tool });
+        // The first takes the session's mail and fills the caches.
+        e.hook("claude", Some(event), &ask).await.unwrap();
+        let runs = 20;
+        let from = Instant::now();
+        for _ in 0..runs {
+            e.hook("claude", Some(event), &ask).await.unwrap();
+        }
+        println!("{event}: {:?}", from.elapsed() / runs);
+    }
+    let _ = std::fs::remove_dir_all(dir);
 }

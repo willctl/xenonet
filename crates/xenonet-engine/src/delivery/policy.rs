@@ -93,7 +93,9 @@ pub fn actor_of(id: &str) -> Option<String> {
     id.strip_prefix("actor:").filter(|s| !s.is_empty()).map(str::to_string)
 }
 
-fn is_actor(id: &str) -> bool {
+/// Whether `id` is an actor of this machine's, whose grant scopes what it
+/// sees; anyone else sees everything.
+pub fn is_actor(id: &str) -> bool {
     actor_of(id).is_some()
 }
 
@@ -278,7 +280,8 @@ impl WakeAllowed {
 
 /// What the engine asks of the policy before a message goes.
 pub trait Guard {
-    /// Whether `caller` may see or reach an agent with these facts.
+    /// Whether `caller` may see or reach an agent with these facts: only its
+    /// `id`, for a caller with no scope (not `is_actor`).
     fn visible(&self, caller: &str, facts: &Value) -> Result<bool>;
     /// Whether `me` is held to what a network not shown everything allows
     /// (it may send to no scope, only to sessions it can see).
@@ -450,7 +453,7 @@ impl Policy {
     /// gave it, which that machine checked before the message left: here
     /// it's open, and what this machine lets it do is decided on its token.
     pub fn scope_of(&self, h: &mut dyn Host, id: &str) -> Scope {
-        if actor_of(id).is_none() {
+        if !is_actor(id) {
             return Scope::Free;
         }
         let g = h.sessions_of(id);

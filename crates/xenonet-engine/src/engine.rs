@@ -690,6 +690,8 @@ impl Engine {
             Session(Pending),
         }
         let mut stages = Vec::new();
+        // The claims are read once for all of them, not once each.
+        let mut claims = if ids.iter().any(|id| id != YOU) { Self::claims_by_agent(c)? } else { HashMap::new() };
         for id in ids {
             stages.push(if is_actor_agent(id) {
                 let now = c.clock.now();
@@ -697,7 +699,7 @@ impl Engine {
                     Some(actors) => actors.engine_view(id, now)?,
                     None => None,
                 };
-                let claims = Self::claims_of(c, id, now)?;
+                let claims = claims.remove(id).unwrap_or_default();
                 match a.filter(|a| truthy(Some(a))) {
                     None => Stage::Done(Self::gone_actor(id, claims)),
                     Some(a) => {
@@ -750,7 +752,8 @@ impl Engine {
                 Stage::Session(p) => {
                     let t = told.remove(&i).unwrap_or(Value::Null);
                     let cwd = cwds[i].clone().unwrap_or(Value::Null);
-                    self.view_end(c, p, &t, cwd, gone[&i], repos.remove(&i).flatten())?
+                    let claims = claims.remove(&p.id).unwrap_or_default();
+                    self.view_end(c, p, &t, cwd, claims, gone[&i], repos.remove(&i).flatten())?
                 }
             });
         }
@@ -774,13 +777,14 @@ impl Engine {
         ])
     }
 
-    fn claims_of(c: &Collaborators<'_>, id: &str, now: f64) -> Result<Vec<Value>> {
-        Ok(c.store
-            .claims(now)?
-            .into_iter()
-            .filter(|cl| as_str(get(cl, "agent")) == Some(id))
-            .map(|cl| obj_some(vec![("pattern", get(&cl, "pattern").cloned()), ("note", get(&cl, "note").cloned()), ("until", get(&cl, "expires_at").cloned())]))
-            .collect())
+    /// The claims that hold, each agent's as its view lists them.
+    fn claims_by_agent(c: &Collaborators<'_>) -> Result<HashMap<String, Vec<Value>>> {
+        let mut out: HashMap<String, Vec<Value>> = HashMap::new();
+        for cl in c.store.claims(c.clock.now())? {
+            let view = obj_some(vec![("pattern", get(&cl, "pattern").cloned()), ("note", get(&cl, "note").cloned()), ("until", get(&cl, "expires_at").cloned())]);
+            out.entry(text(get(&cl, "agent"))).or_default().push(view);
+        }
+        Ok(out)
     }
 
     fn gone_actor(id: &str, claims: Vec<Value>) -> Value {
@@ -854,7 +858,8 @@ impl Engine {
         Ok(Pending { id: id.to_string(), now, node, live, contact, describe })
     }
 
-    fn view_end(&self, c: &Collaborators<'_>, p: Pending, told: &Value, cwd: Value, gone: bool, repo: Option<Repo>) -> Result<Value> {
+    #[expect(clippy::too_many_arguments, reason = "what views() read of it, each its own")]
+    fn view_end(&self, c: &Collaborators<'_>, p: Pending, told: &Value, cwd: Value, claims: Vec<Value>, gone: bool, repo: Option<Repo>) -> Result<Value> {
         let Pending { id, now, node, live, contact, .. } = p;
         let observed = truthy(get(&live, "observed"));
         let app = id.split(':').next().unwrap_or("").to_string();
@@ -893,7 +898,6 @@ impl Engine {
             _ => string(short(&id)),
         };
         let focus = or_null(get(&row(c.store.focus(id.as_str()))?, "text"));
-        let claims = Self::claims_of(c, &id, now)?;
         let reachable = (truthy(Some(&contact)) && !truthy(ended_at) && now - num(get(&contact, "at")) < REACHABLE_MS) || c.delivery.is_some_and(|d| d.reaches(&id));
         // Its own id, the store's: made when it was first seen.
         let agent = c.store.agent_known(&id).ok().flatten().map_or(Value::Null, string);
@@ -1439,10 +1443,8 @@ impl Engine {
             return Ok(());
         }
         let since = c.clock.now() - RECENT_MS;
-        for m in c.store.scoped(&text(Some(&key)), since)? {
-            if as_str(get(&m, "sender")) != Some(me) {
-                c.store.deliver(num(Some(&m["id"])), me)?;
-            }
+        for m in c.store.missed(&text(Some(&key)), me, since)? {
+            c.store.deliver(num(Some(&m["id"])), me)?;
         }
         Ok(())
     }
@@ -1623,7 +1625,7 @@ impl Engine {
                 if !ok {
                     return Ok(None);
                 }
-                let taken = self.take(c, me, false)?;
+                let taken = self.take_waiting(c, me, false)?;
                 let text = Self::mail(c, &taken)?;
                 if !text.is_empty() {
                     return Ok(Some(obj(vec![("decision", string("block")), ("reason", string(text))])));
@@ -1639,13 +1641,22 @@ impl Engine {
         }
     }
 
+    /// What waits for `me`, what was said to its repo just before it came
+    /// too, which then counts as read.
+    fn take(&self, c: &Collaborators<'_>, me: &str, asked: bool) -> Result<Vec<Value>> {
+        self.catch_up(c, me)?;
+        self.take_waiting(c, me, asked)
+    }
+
     /// The messages waiting for `me`, which then count as read: only those
     /// this call took, since another hook or a push may take one between
     /// the read and the mark. `asked`: the session asked (its inbox), so
     /// what it holds comes too.
-    fn take(&self, c: &Collaborators<'_>, me: &str, asked: bool) -> Result<Vec<Value>> {
-        self.catch_up(c, me)?;
+    fn take_waiting(&self, c: &Collaborators<'_>, me: &str, asked: bool) -> Result<Vec<Value>> {
         let mut waiting: Vec<Value> = c.store.unseen(me)?.into_iter().filter(|m| !Self::guest(m) && (asked || !self.held(me, m))).collect();
+        if waiting.is_empty() {
+            return Ok(waiting);
+        }
         let found: Vec<f64> = waiting.iter().map(|m| num(get(m, "id"))).collect();
         let taken = c.store.mark_seen(me, &found, c.clock.now())?;
         waiting.retain(|m| taken.contains(&num(get(m, "id"))));
@@ -1974,7 +1985,9 @@ impl Engine {
         if !truthy(Some(a)) {
             return Ok(true);
         }
-        let f = self.facts(c, a)?;
+        // Only a scope reads more than whose facts they are, and a session
+        // has none: its hooks ask this of every agent at work.
+        let f = if policy::is_actor(me) { self.facts(c, a)? } else { obj_some(vec![("id", get(a, "id").cloned())]) };
         Ok(policy.visible(me, &f)?)
     }
 
