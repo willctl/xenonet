@@ -58,7 +58,7 @@ What a confined run did is kept by XenoNet, from what it reads itself, in its st
 
 | Run | What is kept | When |
 |---|---|---|
-| In its app's sandbox (a start, a resumed turn, a copy) | `runs/<run>.log`: the first 1 MB it printed and the end of each turn past it. `evidence/<run>.json`: the bytes and SHA-256 of all it printed and of the log, its signs, and how many lines were too long (over 1 MB) to read. | As it prints: at each new sign, and otherwise every two seconds. The log goes after 2 days at most, the record after 30. |
+| In its app's sandbox (a start, a resumed turn, a copy) | `runs/<run>.log`: the first 1 MB it printed and the end of each turn past it. `evidence/<run>.json`: the bytes and SHA-256 of all it printed and of the log, its signs, and how many lines were too long (over 1 MB) to read. | As it prints: at each new sign, and otherwise every two seconds. The log goes after 7 days, the record after 30. |
 | In a cell | `output.jsonl` (the first 1 MiB), with its bytes and SHA-256 and the run's signs in `record.json`. | Once, when the run ends. Adytum gives the output whole at the end, so a run XenoNet stopped in the middle of leaves none. |
 
 `xenonet runs signs` and `xenonet cells runs` work the hash out again and say when the kept output is not what was written. The hash is not signed: it shows an edit of the output alone, and a program of yours outside any sandbox can write both files.
