@@ -171,6 +171,25 @@ impl RolloutEntries {
     }
 }
 
+/// The thread a rollout's was forked from, as its first line (session_meta)
+/// says, or None when it wasn't. Only that line is read, up to a length no
+/// real one comes near; a compressed archive isn't, and is an error, like a
+/// first line that isn't whole yet.
+pub fn forked_from(file: &str) -> std::io::Result<Option<String>> {
+    use std::io::{BufRead, Read};
+    const LONGEST: u64 = 4 << 20;
+    if archive::is_archive(file) {
+        return Err(std::io::ErrorKind::Unsupported.into());
+    }
+    let mut line = String::new();
+    std::io::BufReader::new(std::fs::File::open(file)?.take(LONGEST)).read_line(&mut line)?;
+    if !line.ends_with('\n') {
+        return Err(std::io::ErrorKind::UnexpectedEof.into());
+    }
+    let Ok(meta) = serde_json::from_str::<Value>(&line) else { return Ok(None) };
+    Ok(meta.pointer("/payload/forked_from_id").and_then(Value::as_str).filter(|id| !id.is_empty()).map(str::to_string))
+}
+
 /// A page of `len` entries, newest first: the range to show, and the
 /// cursor further back. `cursor` ("`rollout:<n>`") counts the items already
 /// shown from the end.

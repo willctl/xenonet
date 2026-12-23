@@ -8,7 +8,7 @@
 
 use super::rollouts::Rollouts;
 use super::state_db;
-use super::threads::{normalize_items, thread_to_session};
+use super::threads::{may_be_a_fork, normalize_items, thread_to_session};
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, Weak};
@@ -251,6 +251,9 @@ pub struct Client {
     timeout: Duration,
     inner: Mutex<Inner>,
     starting: tokio::sync::Mutex<()>,
+    /// The thread each thread was forked from, or that it wasn't, as its
+    /// rollout's first line says once and for all.
+    forks: Mutex<HashMap<String, Option<String>>>,
 }
 
 fn fail_all(pending: &Waiting, why: &str) {
@@ -285,6 +288,7 @@ impl Client {
             timeout,
             inner: Mutex::new(Inner { life, proc: None, ready: false, silent: None, next_id: 1, serial: 0, stderr: Arc::default(), version: None, no_items: Vec::new() }),
             starting: tokio::sync::Mutex::new(()),
+            forks: Mutex::default(),
         })
     }
 
@@ -497,7 +501,13 @@ impl Client {
                     .map_err(|e| e.message)?;
                 let page = self.answered(vendor, "thread/list", res);
                 for t in page.get("data").and_then(Value::as_array).map_or(&[][..], Vec::as_slice) {
-                    sessions.push(obj_json(&thread_to_session(Some(t), archived).map_err(|e| e.0)?));
+                    let forked = self.forked_from(t);
+                    let with_fork = forked.map(|from| {
+                        let mut t = t.clone();
+                        t["forkedFromId"] = Value::String(from);
+                        t
+                    });
+                    sessions.push(obj_json(&thread_to_session(Some(with_fork.as_ref().unwrap_or(t)), archived).map_err(|e| e.0)?));
                 }
                 cursor = page.get("nextCursor").cloned().filter(|c| !c.is_null()).unwrap_or(Value::Null);
                 if !truthy(Some(&cursor)) {
@@ -506,6 +516,23 @@ impl Client {
             }
         }
         Ok(sessions)
+    }
+
+    // The thread a listed one was forked from, where the listing leaves it
+    // out: Codex answers thread/list with forkedFromId null (0.171 and 0.180
+    // both do) and says it only of a thread read on its own, so it's read
+    // from the rollout the thread names, once for each.
+    fn forked_from(&self, t: &Value) -> Option<String> {
+        if !may_be_a_fork(t) {
+            return None;
+        }
+        let (id, path) = (t.get("id")?.as_str()?, t.get("path")?.as_str()?);
+        if let Some(known) = lock(&self.forks).get(id) {
+            return known.clone();
+        }
+        let from = super::rollouts::forked_from(path).ok()?;
+        lock(&self.forks).insert(id.to_string(), from.clone());
+        from
     }
 
     /// Renames a thread, as the ChatGPT desktop app does.
@@ -763,6 +790,36 @@ exec sleep 600
         assert_eq!(c.threads(&Unchecked).map(|t| t.len()), Ok(1));
         c.stop();
         assert_eq!(noted(&dir), (2, Vec::new()));
+        std::fs::remove_dir_all(&dir).expect("cleaned up");
+    }
+
+    #[test]
+    fn a_fork_the_listing_leaves_out_is_read_from_its_rollout() {
+        let (dir, bin) = stand_in("forks", "#!/bin/sh\n");
+        let rollout = |name: &str, more: &str| {
+            let p = dir.join(name);
+            std::fs::write(&p, format!("{{\"type\":\"session_meta\",\"payload\":{{\"id\":\"b\"{more}}}}}\n{{\"type\":\"event_msg\"}}\n")).expect("a rollout");
+            p.to_string_lossy().into_owned()
+        };
+        let forked = rollout("rollout-b.jsonl", ",\"forked_from_id\":\"a\"");
+        let plain = rollout("rollout-c.jsonl", "");
+        let rt = tokio::runtime::Runtime::new().expect("a runtime");
+        let c = Client::new(bin.to_string_lossy().into_owned(), "0.3.0".into(), rt.handle().clone());
+        let thread = |id: &str, path: &str| json!({ "id": id, "path": path, "forkedFromId": null, "parentThreadId": null, "source": "vscode" });
+        assert_eq!(c.forked_from(&thread("b", &forked)).as_deref(), Some("a"));
+        assert_eq!(c.forked_from(&thread("c", &plain)), None);
+        // A subagent copies its parent's history, and isn't a fork of it.
+        let mut sub = thread("d", &forked);
+        sub["source"] = json!({ "subAgent": { "thread_spawn": { "parent_thread_id": "a" } } });
+        assert_eq!(c.forked_from(&sub), None);
+        // A first line still being written is asked for again.
+        let half = dir.join("rollout-e.jsonl");
+        std::fs::write(&half, "{\"type\":\"session_me").expect("half a line");
+        assert_eq!(c.forked_from(&thread("e", &half.to_string_lossy())), None);
+        std::fs::rename(dir.join("rollout-b.jsonl"), &half).expect("written whole");
+        assert_eq!(c.forked_from(&thread("e", &half.to_string_lossy())).as_deref(), Some("a"));
+        // And once is enough for one that was read.
+        assert_eq!(c.forked_from(&thread("b", &forked)).as_deref(), Some("a"), "its file is gone");
         std::fs::remove_dir_all(&dir).expect("cleaned up");
     }
 

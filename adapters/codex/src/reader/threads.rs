@@ -72,6 +72,13 @@ pub fn sub_agent_of(t: Js<'_>) -> Result<(Value, Value, Value), TypeError> {
     Ok((parent, nickname, kind))
 }
 
+/// Whether a listed thread may be a fork the listing doesn't say: it names
+/// none, and isn't a subagent's, which copies its parent's history too.
+pub fn may_be_a_fork(t: &Value) -> bool {
+    let none = |k: &str| nn(t.get(k)).is_none();
+    none("forkedFromId") && none("parentThreadId") && t.get("source").is_none_or(|s| s.get("subAgent").is_none())
+}
+
 /// A thread as a session (threadToSession).
 pub fn thread_to_session(t: Js<'_>, archived: bool) -> Result<Obj, TypeError> {
     let get = |k: &str| prop(t, k);
