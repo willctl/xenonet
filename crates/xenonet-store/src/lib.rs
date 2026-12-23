@@ -2,8 +2,10 @@
 //! in `<state>/xenonet.sqlite`, in place of the dozen files and databases
 //! each kept apart.
 //!
-//! - **One writer.** One connection, behind a lock, so every write is in
-//!   one order; in WAL mode, so a read never waits for a write to end.
+//! - **One connection.** Behind a lock that reads take too, so every write
+//!   is in one order and a read sees what was written before it. Each
+//!   commit outside a transaction is synced to disk with the lock held:
+//!   writes that belong together go in one (`Db::transaction`).
 //! - **No migrations.** The database's `user_version` is its schema's
 //!   hash (`schema::version`). A database with another version, or an
 //!   `engine.sqlite` from before the store, is left on disk as it is and
@@ -173,8 +175,9 @@ impl Db {
         private(&file);
         let conn = Connection::open(&file)?;
         let _ = xenonet_os::private_file::chmod_600(&file);
-        // WAL, so reads go on while the one writer writes; FULL, so an
-        // entry the store said it took survives the machine losing power.
+        // WAL, so a commit is one sync, and another process (the doctor)
+        // reads while this one writes; FULL, so an entry the store said it
+        // took survives the machine losing power.
         conn.query_row("PRAGMA journal_mode = WAL", [], |_| Ok(()))?;
         conn.execute_batch("PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;")?;
         Db::ready(conn, Some(file))

@@ -584,22 +584,24 @@ impl EngineStore {
 
     /// A message, delivered to its recipients: its id. `m` is `{ sender,
     /// target, scope, body, replyTo, recipients, envelope }`; an envelope
-    /// is kept as its JSON text.
+    /// is kept as its JSON text. Stored for all of them or not at all.
     pub fn send(&self, m: &Value, now: f64) -> Result<f64> {
         let envelope = match m.get("envelope") {
             Some(e) if xenonet_text::text::truthy(Some(e)) => Bind::Text(xenonet_text::json::stringify(e, 0)),
             _ => Bind::Null,
         };
-        let c = self.run(
-            "INSERT INTO messages (sender, target, scope, body, reply_to, created_at, envelope) VALUES (?, ?, ?, ?, ?, ?, ?)",
-            &[field(m, "sender", 1)?, field(m, "target", 2)?, field_or_null(m, "scope", 3)?, field(m, "body", 4)?, field_or_null(m, "replyTo", 5)?, n(now), envelope],
-        )?;
-        let id = c.last_insert_rowid as f64;
-        for r in recipients(m.get("recipients"))? {
-            let agent = Bind::scalar(&r).ok_or_else(|| sql::unbindable(2))?;
-            self.run("INSERT OR IGNORE INTO deliveries (message_id, agent) VALUES (?, ?)", &[n(id), agent])?;
-        }
-        Ok(id)
+        self.transaction(|| {
+            let c = self.run(
+                "INSERT INTO messages (sender, target, scope, body, reply_to, created_at, envelope) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                &[field(m, "sender", 1)?, field(m, "target", 2)?, field_or_null(m, "scope", 3)?, field(m, "body", 4)?, field_or_null(m, "replyTo", 5)?, n(now), envelope],
+            )?;
+            let id = c.last_insert_rowid as f64;
+            for r in recipients(m.get("recipients"))? {
+                let agent = Bind::scalar(&r).ok_or_else(|| sql::unbindable(2))?;
+                self.run("INSERT OR IGNORE INTO deliveries (message_id, agent) VALUES (?, ?)", &[n(id), agent])?;
+            }
+            Ok(id)
+        })
     }
     pub fn deliver(&self, id: f64, agent: &str) -> Result<()> {
         self.run("INSERT OR IGNORE INTO deliveries (message_id, agent) VALUES (?, ?)", &[n(id), agent.into()])?;
@@ -633,10 +635,12 @@ impl EngineStore {
     }
     /// Messages taken for a session that never got them wait for it again.
     pub fn mark_unseen(&self, agent: &str, ids: &[f64]) -> Result<()> {
-        for id in ids {
-            self.run("UPDATE deliveries SET seen_at = NULL WHERE agent = ? AND message_id = ?", &[agent.into(), n(*id)])?;
-        }
-        Ok(())
+        self.transaction(|| {
+            for id in ids {
+                self.run("UPDATE deliveries SET seen_at = NULL WHERE agent = ? AND message_id = ?", &[agent.into(), n(*id)])?;
+            }
+            Ok(())
+        })
     }
     /// Who a message went to, and who has seen it.
     pub fn deliveries(&self, id: f64) -> Result<Vec<Row>> {
@@ -654,41 +658,45 @@ impl EngineStore {
     /// machine's own.
     pub fn claim(&self, r: &Value) -> Result<()> {
         let f = |k: &str, at| field_or_null(r, k, at);
-        self.run(
-            "DELETE FROM claims WHERE project = ? AND path = ? AND agent = ? AND host IS ?",
-            &[field(r, "project", 1)?, field(r, "path", 2)?, field(r, "agent", 3)?, f("host", 4)?],
-        )?;
-        self.run(
-            "INSERT INTO claims (project, path, agent, author, host, checkout, pattern, branch, note, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            &[
-                field(r, "project", 1)?,
-                field(r, "path", 2)?,
-                field(r, "agent", 3)?,
-                field(r, "author", 4)?,
-                f("host", 5)?,
-                f("checkout", 6)?,
-                f("pattern", 7)?,
-                f("branch", 8)?,
-                f("note", 9)?,
-                field(r, "created_at", 10)?,
-                field(r, "expires_at", 11)?,
-            ],
-        )?;
-        Ok(())
+        self.transaction(|| {
+            self.run(
+                "DELETE FROM claims WHERE project = ? AND path = ? AND agent = ? AND host IS ?",
+                &[field(r, "project", 1)?, field(r, "path", 2)?, field(r, "agent", 3)?, f("host", 4)?],
+            )?;
+            self.run(
+                "INSERT INTO claims (project, path, agent, author, host, checkout, pattern, branch, note, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                &[
+                    field(r, "project", 1)?,
+                    field(r, "path", 2)?,
+                    field(r, "agent", 3)?,
+                    field(r, "author", 4)?,
+                    f("host", 5)?,
+                    f("checkout", 6)?,
+                    f("pattern", 7)?,
+                    f("branch", 8)?,
+                    f("note", 9)?,
+                    field(r, "created_at", 10)?,
+                    field(r, "expires_at", 11)?,
+                ],
+            )?;
+            Ok(())
+        })
     }
     /// This machine's claims let go: all of an agent's (`patterns` None), or
     /// those of `patterns`. The claims it let go, for the network.
     pub fn release(&self, agent: &str, patterns: Option<&[String]>) -> Result<Vec<Row>> {
-        let mut out = Vec::new();
-        let rows = self.all("SELECT * FROM claims WHERE agent = ? AND host IS NULL ORDER BY id", &[agent.into()])?;
-        for r in rows {
-            if patterns.is_some_and(|ps| !ps.iter().any(|p| r.text("pattern") == Some(p.as_str()))) {
-                continue;
+        self.transaction(|| {
+            let mut out = Vec::new();
+            let rows = self.all("SELECT * FROM claims WHERE agent = ? AND host IS NULL ORDER BY id", &[agent.into()])?;
+            for r in rows {
+                if patterns.is_some_and(|ps| !ps.iter().any(|p| r.text("pattern") == Some(p.as_str()))) {
+                    continue;
+                }
+                self.run("DELETE FROM claims WHERE id = ?", &[num(r.get("id"))])?;
+                out.push(r);
             }
-            self.run("DELETE FROM claims WHERE id = ?", &[num(r.get("id"))])?;
-            out.push(r);
-        }
-        Ok(out)
+            Ok(out)
+        })
     }
     /// Another host's claims let go: one path of one agent's in a project,
     /// or (`path` None) all that agent's there. How many went.
