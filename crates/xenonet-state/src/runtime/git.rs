@@ -161,6 +161,15 @@ async fn status_with(git: &dyn GitHost, dir: &str, args: Vec<String>, now: f64) 
     Some(v)
 }
 
+/// Whether two readings of a repo say the same: when each was made is no
+/// change to it.
+pub fn same_status(a: Option<&Value>, b: Option<&Value>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => crate::state::same_but(a, b, &["checkedAt"]),
+        _ => a.is_none() && b.is_none(),
+    }
+}
+
 /// A repo's status, or None when git can't give it: the filter drivers its
 /// config lists turned off first, so a status runs nothing of the repo's.
 pub async fn git_status(git: &dyn GitHost, dir: &str, clock: &Clock) -> Option<Value> {
@@ -277,7 +286,7 @@ impl RepoWatch {
             let now = self.clock.now();
             g.life.problem(&e, now);
         }
-        self.status_of(key) != before
+        !same_status(before.as_ref(), self.status_of(key).as_ref())
     }
 
     // A repo's status, with the drivers its config lists turned off (listed
@@ -336,8 +345,10 @@ mod tests {
 
     /// Every git run, as its arguments.
     pub static RAN: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    // A clock that moves on each time it's read, as a real one does.
     fn clock() -> f64 {
-        0.0
+        static NOW: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        f64::from(NOW.fetch_add(1, std::sync::atomic::Ordering::SeqCst))
     }
 
     #[tokio::test]
@@ -369,6 +380,9 @@ mod tests {
         let before = mine();
         assert!(!watch.changed("/seen", true).await, "nothing new");
         assert_eq!(mine() - before, 2, "its config changed: both");
+        git(&["commit", "-q", "-m", "second"]);
+        assert!(watch.changed("/seen", false).await, "committed");
+        assert!(!watch.changed("/seen", false).await, "read again, the same");
         assert!(!watch.changed("/elsewhere", false).await, "not a repo it read");
         std::fs::remove_dir_all(&dir).unwrap();
     }

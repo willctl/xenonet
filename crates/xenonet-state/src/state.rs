@@ -404,6 +404,13 @@ pub fn handoff_needs_transcript(notes: &Value) -> bool {
     !truthy(get(notes, "firstPrompt")) || items(get(notes, "messages")).is_empty()
 }
 
+/// Whether two objects hold the same, but for the fields named in `but`.
+pub fn same_but(a: &Value, b: &Value, but: &[&str]) -> bool {
+    let (Some(a), Some(b)) = (a.as_object(), b.as_object()) else { return a == b };
+    let kept = |k: &str| !but.contains(&k);
+    a.iter().filter(|(k, _)| kept(k)).all(|(k, v)| b.get(k) == Some(v)) && b.keys().filter(|k| kept(k)).all(|k| a.contains_key(k))
+}
+
 /// What state.js keeps from one refresh to the next: when each session
 /// was last written to, the map's signature, the last nudges to commit,
 /// and who was signed in.
