@@ -61,7 +61,7 @@ browser can stand in for Desktop. See [components](docs/guide/components.md#the-
 XenoNet runs on Windows 11 and on macOS 13 or later. It's tested on Windows
 11 and on macOS 26 with Apple silicon. Linux has no Desktop download yet.
 The Service and Tools run on Linux x64, and a browser shows the console the
-service serves. See [install without Desktop](docs/guide/components.md#install-without-desktop).
+service serves. See [Install](docs/guide/install.md#linux).
 CI runs XenoNet's tests on Ubuntu, but few people have used it there, so
 reports and fixes are welcome.
 
@@ -333,6 +333,13 @@ Choose the Windows Setup `.exe`, or the Mac `.dmg` for Apple silicon
 
 Windows installs for your account and adds XenoNet to the Start menu. On a
 Mac, open the disk image and drag XenoNet into Applications.
+
+On Linux x64, one command installs the background service and the `xenonet`
+command:
+
+```sh
+curl -fsSL https://github.com/willctl/xenonet/releases/latest/download/install.sh | sh
+```
 
 XenoNet checks for new releases itself. On Windows it downloads updates and
 waits for you to choose **Restart and update**. Mac builds link to the new

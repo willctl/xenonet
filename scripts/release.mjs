@@ -87,7 +87,9 @@ export function verifyArtifacts(dir, version, { components = false, versions = n
       }
     }
     fs.writeFileSync(path.join(dir, "components.json"), JSON.stringify({ format: 1, packages }, null, 2));
-    componentAssets.push("components.json");
+    // Linux's installer, which reads this release's checksums.
+    fs.copyFileSync(new URL("install.sh", import.meta.url), path.join(dir, "install.sh"));
+    componentAssets.push("components.json", "install.sh");
     if (!windows.files.some((f) => f.url === `XenoNet-Desktop-Setup-${version}.exe`)) throw new Error("Desktop updates must use the Desktop-only installer.");
   }
   const assets = [...componentAssets, ...expected, "latest.yml", "latest-mac.yml", ...fs.readdirSync(dir).filter((name) => /^XenoNet-.*\.dmg\.blockmap$/.test(name))].sort();

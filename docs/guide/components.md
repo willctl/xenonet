@@ -16,6 +16,8 @@ Closing or updating Desktop leaves the service, terminals and connected MCP proc
 
 ## Install without Desktop
 
+On Linux, [one command](install.md#linux) does what's below.
+
 Download and extract the Service and Tools archives for your operating system and CPU from the same GitHub release. Compare their SHA-256 hashes with `SHA256SUMS.txt`.
 
 From each extracted folder, run:
@@ -24,7 +26,7 @@ From each extracted folder, run:
 ./bin/xenonet setup
 ```
 
-On Windows, use `bin\xenonet.exe setup`. Either component can be installed first. Tools installs the `xenonet` command. Start the service with `xenonet service start`; `xenonet service status` reports its version and running terminals. `xenonet service stop` refuses while terminals are running. `--force` stops them too.
+On Windows, use `bin\xenonet.exe setup`. Install the Tools first, which have the `xenonet` command, then the Service. Each says what to do next, and `--json` prints its result as JSON. With only the Tools installed, `xenonet update service` downloads the Service. Start the service with `xenonet service start`; `xenonet service status` reports its version and running terminals. `xenonet service stop` refuses while terminals are running. `--force` stops them too.
 
 The service runs as your account, independently of Desktop. It stays running until stopped or you sign out. Opening Desktop starts it when needed. `xenonet service install` has it start at login instead, and start again if it stops unexpectedly, under launchd, systemd or Task Scheduler. `xenonet service uninstall` turns that off. See [Keeping the service running](always-on.md).
 

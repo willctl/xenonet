@@ -393,7 +393,7 @@ async fn activate(host: &dyn Lifecycle, env: &Env, m: &Machine) {
 /// can bring it back as it was.
 pub fn installed_runtime(env: &Env, ctx: &Ctx) -> Result<Value, Failure> {
     let m = &ctx.machine;
-    let Some(service) = current_component("service", env, m)? else { return Err(Failure::msg("XenoNet Service is not installed. Use the bundle installer.")) };
+    let Some(service) = current_component("service", env, m)? else { return Err(Failure::msg(format!("XenoNet Service isn't installed. {}", get_service(&m.platform)))) };
     let launcher = install_launcher(env, ctx)?;
     let root = display(&service["root"]);
     let mut run_env = env.clone();
@@ -420,6 +420,15 @@ pub fn installed_runtime(env: &Env, ctx: &Ctx) -> Result<Value, Failure> {
         "args": [NATIVE.join(&[&root, "server", "index.js"])],
         "env": run_env,
     }))
+}
+
+// Where a missing Service comes from: Linux has no Desktop to bring it.
+fn get_service(platform: &str) -> &'static str {
+    if platform == "linux" {
+        "Run xenonet update service to install it."
+    } else {
+        "Open XenoNet, or run xenonet update service, to install it."
+    }
 }
 
 fn journal_file(env: &Env, m: &Machine) -> String {
@@ -1036,6 +1045,15 @@ mod from_earlier {
 
     fn version(v: &Value) -> &str {
         v["version"].as_str().unwrap()
+    }
+
+    #[test]
+    fn a_missing_service_says_where_it_comes_from() {
+        let mut p = Place::new("missing");
+        let says = |p: &Place| installed_runtime(&p.env, &p.ctx).unwrap_err().message;
+        assert_eq!(says(&p), "XenoNet Service isn't installed. Run xenonet update service to install it.");
+        p.ctx.machine.platform = "darwin".into();
+        assert_eq!(says(&p), "XenoNet Service isn't installed. Open XenoNet, or run xenonet update service, to install it.");
     }
 
     #[test]
