@@ -101,7 +101,8 @@
   "unverified": [
     "Windows: that npx and other .cmd programs start from the catalog (adapters/mcp-catalog/src/catalog.rs, program). Configure a server started with npx there and open it on the map.",
     "Copilot CLI and Hermes Agent: their clients were not seen to connect. copilot mcp list only names the servers; ask it for a tool of xenonet's once signed in.",
-    "A remote server behind OAuth: the catalog never signs in, so it says authenticationRequired on a 401, which was checked against a made-up server only."
+    "A remote server behind OAuth: the catalog never signs in, so it says authenticationRequired on a 401, which was checked against a made-up server only.",
+    "The actor gateway's MCP over HTTP (crates/xenonet-service/src/gateway/actor_gateway.rs) against the official clients: only its own tests were run. With a gateway running, set GATEWAY_URL and GATEWAY_TOKEN and run integrations/mcp/interop/run.mjs; that part of the script has not been used yet."
   ],
   "notes": "rmcp, which the servers are built on, is recorded with the other crates. The catalog doesn't speak the 2024-11-05 HTTP+SSE transport (a server of type sse), which the specification dropped in 2025-03-26, nor run a headersHelper. It tries the handshake first and server/discover only when that is refused, since a probe before the handshake ends some older servers. Claude Code and Codex speak both revisions; Grok Build, OpenCode and Gemini CLI spoke only the 2025 handshake and could not connect to a server with none."
 }
