@@ -22,17 +22,23 @@ export const withoutSecrets = (env) => Object.fromEntries(Object.entries(env).fi
 // Windows starts nearly nothing without these.
 const SYSTEM = ["PATH", "Path", "SystemRoot", "SYSTEMROOT", "ComSpec", "PATHEXT", "WINDIR"];
 
+// Keys no provider ever gave out. A harness that has one uses it before it
+// looks for a sign-in on this computer, so what it sends the probe's
+// made-up API is this and not a person's.
+const MADE_UP = { ANTHROPIC_API_KEY: "sk-ant-made-up", OPENAI_API_KEY: "sk-made-up" };
+
 function cleanEnv(home) {
-  const env = { HOME: home, USERPROFILE: home, USER: "nova", LOGNAME: "nova", SHELL: "/bin/bash", TERM: "xterm-256color", LANG: "C.UTF-8", TMPDIR: os.tmpdir(), TEMP: os.tmpdir(), TMP: os.tmpdir() };
+  const env = { ...MADE_UP, HOME: home, USERPROFILE: home, USER: "nova", LOGNAME: "nova", SHELL: "/bin/bash", TERM: "xterm-256color", LANG: "C.UTF-8", TMPDIR: os.tmpdir(), TEMP: os.tmpdir(), TMP: os.tmpdir() };
   for (const k of SYSTEM) if (process.env[k]) env[k] = process.env[k];
   return env;
 }
 
 // The `run` a probe is given: a program and its arguments, never a shell
 // line. `clean` runs it with a home of its own, nothing of this
-// environment, and a network with only this computer in it (closed.mjs),
-// where the ports the probe listens on answer. Answers { code, stdout, stderr }, and `timedOut` when it was
-// stopped for taking too long; only a program that can't start throws.
+// environment but made-up keys, and a network with only this computer in it
+// (closed.mjs), where the ports the probe listens on answer. Answers
+// { code, stdout, stderr }, and `timedOut` when it was stopped for taking
+// too long; only a program that can't start throws.
 export function runner(dir) {
   return async function run(cmd, args = [], { env = {}, cwd = dir, home = path.join(dir, "home"), timeout = RUN_MS, clean = false, input } = {}) {
     if (clean) {
@@ -113,6 +119,10 @@ export async function probe({ id, dir, record }, versions, { keep = false } = {}
     });
     const unread = record.surfaces.map((s) => s.snapshot).filter((s) => s && !Object.hasOwn(got.files, s));
     return { id, versions, notes: (got.notes ?? []).map(String), files, unread: [...new Set(unread)], ...(keep && { scratch }) };
+  } catch (e) {
+    // The folder has another name every run, and the weekly issue tells a
+    // failure it has shown before by its words.
+    throw new Error(String(e?.message ?? e).replaceAll(scratch, "<dir>"), { cause: e });
   } finally {
     clearTimeout(timer);
     if (!keep) fs.rmSync(scratch, { recursive: true, force: true, maxRetries: 3 });
@@ -139,7 +149,9 @@ export function verify({ dir, record }, versions, surfaces, today = new Date().t
     const to = versions[u.name];
     if (!to) continue;
     const only = next.upstream.length === 1;
-    for (const s of next.surfaces) if (surfaces.includes(s.name) && (only || s.verified === u.verified)) s.verified = to;
+    // By what the record said before: a surface moved with one upstream may
+    // now be at the version another is moving from.
+    for (const [i, s] of next.surfaces.entries()) if (surfaces.includes(s.name) && (only || record.surfaces[i].verified === u.verified)) s.verified = to;
     if (u.verified === to && u.checked === today) continue;
     u.verified = to;
     u.checked = today;

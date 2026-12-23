@@ -15,7 +15,7 @@ import { fitter, ROOT, survey } from "../scripts/integrations.mjs";
 import { keep, render } from "../scripts/integrations/issue.mjs";
 import { checkRecords, readPins, readRecords } from "../scripts/integrations/records.mjs";
 import { diff } from "../scripts/integrations/diff.mjs";
-import { probe, runner, withoutSecrets, write } from "../scripts/integrations/probe.mjs";
+import { probe, runner, verify, withoutSecrets, write } from "../scripts/integrations/probe.mjs";
 import { compare, latestOf, newest, standing } from "../scripts/integrations/versions.mjs";
 
 const fits = await fitter();
@@ -143,6 +143,10 @@ test("versions compare by their numbers, and a prerelease comes before its relea
   assert.ok(compare("1.2.0-beta.2", "1.2.0") < 0);
   assert.ok(compare("1.2.0-beta.10", "1.2.0-beta.2") > 0);
   assert.equal(compare("latest", "1.0.0"), null);
+  assert.equal(compare("rust-v1.2.0", "nova_cli/v1.2.0"), 0, "a tag's own prefix is passed over");
+  const from = performance.now();
+  assert.equal(compare(`${"a_".repeat(5000)}!`, "1.0.0"), null);
+  assert.ok(performance.now() - from < 1000, "a long tag from outside is read in no time");
   assert.ok(compare("2026-07-28", "2025-11-25") > 0, "a protocol's versions may be days");
   assert.equal(newest(["2025-11-25", "2026-07-28", "2026-10-01-RC"]), "2026-07-28");
   assert.equal(newest(["1.9.0", "2.0.0-rc.1", "v1.10.1", "nightly"]), "v1.10.1");
@@ -190,9 +194,9 @@ test("a contract's diff names what came and went, whatever order it's written in
 test("a probe is held against the snapshots, and writing records the snapshot and its version", async (t) => {
   const root = repo(t, {}, {
     "integrations/nova/probe.mjs": `export async function probe({ dir, versions, run }) {
-      const r = await run(process.execPath, ["-p", "JSON.stringify([process.env.HOME, process.env.SECRET_TOKEN ?? null])"], { clean: true });
-      const [home, token] = JSON.parse(r.stdout);
-      return { files: { "contract/events.json": { events: ["start", "fork"] } }, notes: [versions["@nova/cli"], String(home.startsWith(dir)), String(token)] };
+      const r = await run(process.execPath, ["-p", "JSON.stringify([process.env.HOME, process.env.SECRET_TOKEN ?? null, process.env.ANTHROPIC_API_KEY])"], { clean: true });
+      const [home, token, key] = JSON.parse(r.stdout);
+      return { files: { "contract/events.json": { events: ["start", "fork"] } }, notes: [versions["@nova/cli"], String(home.startsWith(dir)), String(token), key] };
     }`,
   });
   process.env.SECRET_TOKEN = "made-up";
@@ -205,7 +209,7 @@ test("a probe is held against the snapshots, and writing records the snapshot an
     assert.match(e.message, /^a clean run needs a network of its own/);
     return t.skip("this machine gives no network of its own");
   }
-  assert.deepEqual(result.notes, ["1.3.0", "true", "null"], "its version, a home of its own and no credentials");
+  assert.deepEqual(result.notes, ["1.3.0", "true", "null", "sk-ant-made-up"], "its version, a home of its own, and a made-up key for its credentials");
   assert.deepEqual(result.files[0].changes, ["- events: stop", "+ events: fork"]);
   assert.deepEqual(result.files[0].surfaces[0].used, ["adapters/nova/src/events.rs"]);
   write(it, result, "2026-02-01");
@@ -213,6 +217,20 @@ test("a probe is held against the snapshots, and writing records the snapshot an
   assert.deepEqual(after.record.upstream[0], { ...RECORD.upstream[0], verified: "1.3.0", checked: "2026-02-01" });
   assert.equal(after.record.surfaces[0].verified, "1.3.0");
   assert.deepEqual((await probe(after, { "@nova/cli": "1.3.0" })).files[0].changes, []);
+});
+
+test("a surface moves with the upstream it was checked at, not with the next one too", (t) => {
+  const up = (name, verified) => ({ name, registry: "npm", verified, checked: "2026-01-02" });
+  const at = (name, verified) => ({ ...RECORD.surfaces[0], name, verified });
+  const [it] = readRecords(repo(t, { upstream: [up("a", "1.0.0"), up("b", "2.0.0")], surfaces: [at("of a", "1.0.0"), at("of b", "2.0.0")] }));
+  verify(it, { a: "2.0.0", b: "3.0.0" }, ["of a", "of b"], "2026-02-01");
+  const { surfaces } = JSON.parse(fs.readFileSync(path.join(it.dir, "integration.json"), "utf8"));
+  assert.deepEqual(surfaces.map((s) => s.verified), ["2.0.0", "3.0.0"]);
+});
+
+test("a probe that fails says so in the same words every time", async (t) => {
+  const root = repo(t, {}, { "integrations/nova/probe.mjs": 'export const probe = async ({ dir }) => { throw new Error(`no ${dir}/bin/nova`); };' });
+  await assert.rejects(probe(readRecords(root)[0], {}), { message: "no <dir>/bin/nova" });
 });
 
 test("a probe can't write outside its contract, and what it runs has no credentials and is stopped in time", async (t) => {
