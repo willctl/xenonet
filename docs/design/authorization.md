@@ -710,14 +710,14 @@ route can't ship unguarded. Callers:
 |---|---|
 | `Open` | no credential; the route checks for itself: `/api/health`, the Spotify sign-in's return (its state is its check), and Claude Code's HTTP hooks, which can't carry a header and are taken only from the process of the session they name |
 | `Tray` | the tray app's key, from your own process |
-| `Local` | any credential |
+| `Local` | the file's or the window's credential, never an actor's token |
 | `Program` | the file's or the window's credential; `Authorization` belongs to the service being called (`/api/svc/…`) |
 | `Hook` | a credential; the handler checks the process of the session the hook names |
 | `Checked(scope)` | a read that matters: the window, the service's own reads, a session in `x-xenonet-agent` whose process passes the check, or your own terminal, decided through authz with the process check as the agent's attestation. Never an actor's token: actors read through their grants |
 | `You` | the window, or your own terminal (not from under an agent or an actor product); never an actor |
 | `Window` | the window's credential from the window's own process; never an actor |
 | `Session` | a session named in `x-xenonet-agent`, its process checked |
-| `Actor` | an actor's token, decided by the handler as the actor, with the right the row's act names |
+| `Actor` | an actor's token, decided by the handler as the actor, with the right the row's act names. A token opens only the rows that list this, whatever else comes with it |
 
 Reads, messages and handoffs are decided at the local door for the caller
 found; starts, answers and claims by the engine, with the run, the prompt

@@ -1085,9 +1085,9 @@ The actor API adds no route that reads transcripts.
 
 ### Left open
 
-- **The map's reads take any local credential.** `/api/graph` and
-  `/api/live` take the API's credential, which any program of the account
-  can read from its file. Reads that matter (search, transcripts) are
+- **The map's reads take the API's credential.** An actor's token doesn't
+  open `/api/graph` and `/api/live`, but any program of the account can
+  read the credential from its file and send that instead. Reads that matter (search, transcripts) are
   checked: the window, your terminal or a session whose process passes
   ([authorization.md](../authorization.md), "The local API").
 - **The console's other write routes.** `/api/open`, `/api/handoff`,

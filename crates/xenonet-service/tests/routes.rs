@@ -635,6 +635,35 @@ async fn managing_actors_is_the_windows_or_yours_never_an_actors() {
     assert_eq!(go(&ctx, "POST", "/api/actors/%20not%20a%20slug/gateway/ask", &[], Some(json!({}))).await.status, 404);
 }
 
+/// A token opens no row that doesn't list actors, alone or beside another
+/// credential: not the map, nor your record, nor opening a session.
+#[tokio::test]
+async fn an_actors_token_opens_only_the_rows_that_list_actors() {
+    use xenonet_http::routes::rules::{Who, RULES};
+    let (ctx, f) = with_actors();
+    let wren = token('a');
+    let file = ctx.api_key.reveal().to_string();
+    let open = |w: &Who| matches!(w, Who::Open(_) | Who::Program | Who::Hook);
+    let mut seen = 0;
+    for row in RULES.iter().filter(|r| !r.who.contains(&Who::Actor) && !r.who.iter().any(open)) {
+        let method = if row.method == "*" { "GET" } else { row.method };
+        let path = row.path.replace("**", "x/y").replace('*', "x");
+        for with in [&[("authorization", wren.as_str())][..], &[("authorization", wren.as_str()), ("x-xenonet-credential", file.as_str())]] {
+            // Straight to the API: `go` would add the file's credential.
+            let r = answered(&ctx, method, &path, api(&ctx, Req::fake(method, &path, with, Some("{}"))).await);
+            // 503: a layer that's off here answers so to anyone.
+            assert!(r.status == 403 || r.status == 503, "{method} {path}: {} {}", r.status, r.body_json());
+        }
+        seen += 1;
+    }
+    assert!(seen > 100, "the table was walked: {seen}");
+    let r = go(&ctx, "GET", "/api/graph", &[("authorization", &wren)], None).await;
+    assert_eq!((r.status, r.body_json()["code"].clone()), (403, json!("not-allowed")));
+    // The control: its own route takes it.
+    assert_ne!(go(&ctx, "GET", "/api/actors/me", &[("authorization", &wren)], None).await.status, 403);
+    assert!(f.was("snapshot").is_empty());
+}
+
 #[tokio::test]
 async fn an_actor_reports_only_as_itself_from_its_own_process_and_within_its_rates() {
     let (ctx, f) = with_actors();
