@@ -35,5 +35,5 @@
   ],
   "minimum": "1.91",
   "unverified": [],
-  "notes": "minimum is the crates' rust-version. xenolith/rust/rust-toolchain.toml names the same release and moves with this one."
+  "notes": "minimum is the crates' rust-version. Two other places name a release of their own and are to follow this one: xenolith/rust/rust-toolchain.toml and the image in .oss-scanner/Dockerfile, both on 1.99.1."
 }

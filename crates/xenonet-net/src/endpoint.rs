@@ -595,7 +595,7 @@ pub struct IrohDial {
 const HOME_GRACE: Duration = Duration::from_secs(5);
 const HOME_AGAIN: Duration = Duration::from_secs(30);
 
-// iroh 1.4 picks a new home relay only in a full report on its relays,
+// iroh (1.4 to 1.7) picks a new home relay only in a full report on its relays,
 // five minutes apart, or when its relays change. So when the home relay
 // has gone and another is listed, the home's own entry goes in again:
 // that counts as a change, and the report that follows moves the home to
