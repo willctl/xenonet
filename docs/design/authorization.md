@@ -437,7 +437,10 @@ doesn't name or without that signature, and drops an assign that isn't
 the arbiter's. It's given once: a stuck one ends with the person's
 cancel. The run it starts keeps the delegation's id, so only that
 delegation answers its prompts, and revoking it stops what wasn't
-started yet.
+started yet. A machine can hear of a cancel, an assign or a report before
+the intent itself, since each comes in its own author's feed: it decides
+them when the intent comes, a cancel first, so work the person cancelled
+isn't started.
 
 ## `decide` and its rule table
 
