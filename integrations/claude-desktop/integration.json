@@ -45,7 +45,7 @@
   "unverified": [
     "Claude desktop itself: it wasn't run. To check: on a Mac or Windows machine with it, compare a claude-code-sessions/<account>/<organization>/local_*.json's keys with contract/session.json.",
     "claude://code/continue?session= and claude://resume?session=, which XenoNet opens sessions with: the documentation has only claude://code/new. To check: open one of each with the app installed.",
-    "claude://code/needs-input (crates/xenonet-api/src/cores/settings.rs), which isn't documented either.",
+    "claude://code/needs-input (adapters/claude-code/src/open.rs), which isn't documented either.",
     "plan-usage-history.json (version 2: samples of { t, u: { fh, sd } }): no public description. To check: read the file on a machine whose usage view has been open.",
     "isStarred, worktreePath, branch and spawnedFrom in a session's record: read when they're there, and not in the public report.",
     "Whether archiving in the desktop writes the archived.json beside the transcript that the Agent SDK reads, or only its own record."

@@ -5294,6 +5294,7 @@ dependencies = [
 name = "xenonet-opencode"
 version = "0.2.0"
 dependencies = [
+ "regex",
  "rusqlite",
  "serde_json",
  "xenonet-adapter",

@@ -39,7 +39,13 @@ fn handoff(folder: Option<&str>, text: &str) -> String {
 }
 
 pub fn opener() -> Opener {
-    Opener { action, url, new_session: Some(NewSession { id: "new-claude", label: "New Claude Code session here", url: new_session }), handoff }
+    Opener {
+        action,
+        url,
+        new_session: Some(NewSession { id: "new-claude", label: "New Claude Code session here", url: new_session }),
+        handoff,
+        needs_input: Some("claude://code/needs-input"),
+    }
 }
 
 #[cfg(test)]
