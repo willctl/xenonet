@@ -179,10 +179,12 @@ class Facts(unittest.TestCase):
         self.assertEqual(self.sent(on_session_finalize={"session_id": "s", "platform": "cli", "reason": "shutdown"}), [{"kind": "finished", "subject": "session"}])
 
     def test_paths_are_the_sessions_and_a_patchs_files_are_named(self):
-        self.assertEqual(plug.edited_paths("write_file", {"path": "src/a.py"}, "/work"), [os.path.join("/work", "src", "a.py")])
+        # As this system spells them: with backslashes on Windows.
+        def at(*parts): return os.path.normpath(os.path.join(*parts))
+        self.assertEqual(plug.edited_paths("write_file", {"path": "src/a.py"}, "/work"), [at("/work", "src", "a.py")])
         self.assertEqual(plug.edited_paths("write_file", {"path": "src/a.py"}), [])
         body = "*** Begin Patch\n*** Update File: a.py\n@@\n-SECRET\n+*** x\n*** Move to: b.py\n*** Add File: /p/c.py\n+SECRET\n*** End Patch"
-        self.assertEqual(plug.edited_paths("patch", {"patch": body}, "/work"), [os.path.join("/work", "a.py"), os.path.join("/work", "b.py"), "/p/c.py"])
+        self.assertEqual(plug.edited_paths("patch", {"patch": body}, "/work"), [at("/work", "a.py"), at("/work", "b.py"), at("/p/c.py")])
         self.assertEqual(plug.edited_paths("read_file", {"path": "/p/a.py"}), [])
 
     def test_the_folder_is_the_sessions_not_the_gateways(self):
