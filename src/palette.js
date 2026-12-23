@@ -94,7 +94,7 @@ export function createPalette({ sfx, nodes, commands, actions, onSearchResults }
   function render() {
     list.innerHTML = items
       .map(
-        (it, i) => `<li class="pal-item ${it.type} ${i === active ? "on" : ""}" data-i="${i}">
+        (it, i) => `<li class="pal-item ${it.type} ${i === active ? "on" : ""}" data-i="${i}" ${it.yours ? "data-yours" : ""}>
           <span class="pal-icon ${h(it.cls ?? "")}">${h(it.icon ?? "")}</span>
           <span class="pal-text"><span class="pal-label">${h(it.label)}</span>${it.sub ? `<span class="pal-sub">${h(it.sub)}</span>` : ""}${it.snippet ? `<span class="pal-snip">${h(it.snippet).replace(/⟦/g, "<b>").replace(/⟧/g, "</b>")}</span>` : ""}</span>
           ${it.key ? `<kbd>${h(keyLabel(it.key))}</kbd>` : ""}
@@ -102,6 +102,9 @@ export function createPalette({ sfx, nodes, commands, actions, onSearchResults }
       )
       .join("");
     const it = items[active];
+    // A command that's yours alone (electron/trust.js) is marked where a
+    // click runs it, on its row, and where Enter does, on the field.
+    input.toggleAttribute("data-yours-enter", !!it?.yours);
     const acts = it?.node ? actions(it.node) : [];
     foot.innerHTML = it?.node
       ? acts.map((a) => `<span><kbd>${h(keyLabel(a.key))}</kbd>${h(a.label)}</span>`).join("")

@@ -744,8 +744,9 @@ check that the window called, so no prompt starts from anywhere else.
 - **Reads that matter** (transcripts, the edits behind a collision, search,
   the engine's state, delivery, other machines' state) from an unchecked
   caller.
-- XenoNet's control channel never presses Allow, Deny or the buttons that
-  answer as you outside the demo.
+- XenoNet's control channel never presses Allow or anything else that's yours
+  outside the demo, nor pauses or resumes messages there
+  ([interface.md](actors/interface.md)).
 
 ## What stays weaker
 

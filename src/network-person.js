@@ -95,7 +95,7 @@ export function servicesHtml(services) {
 export function publishHtml(draft = {}, error = null) {
   const field = (k, attr, value, placeholder) => `<label class="ac-field"><span class="ac-k">${k}</span><input class="ac-input" ${attr} value="${h(value ?? "")}" placeholder="${h(placeholder)}" spellcheck="false" autocomplete="off"></label>`;
   return `<p class="ac-lead">Publish a service</p>
-      <div class="ac-form">
+      <div class="ac-form" data-yours-enter>
         ${field("Its name", "data-net-svc-name", draft.name, "notes")}
         ${field("Its address", "data-net-svc-target", draft.target, "http://127.0.0.1:8080")}
         ${field("Paths", "data-net-svc-paths", draft.paths, "/api/v1/")}
