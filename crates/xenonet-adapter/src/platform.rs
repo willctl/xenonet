@@ -16,6 +16,7 @@ use crate::delivery::Ways;
 use crate::dirs;
 use crate::observe::Observer;
 use crate::open::Opener;
+use crate::plan_usage::PlanUsage;
 use crate::processes::Rules;
 use crate::reader::{Lister, ListerEnv, Native, Tailed};
 use crate::watch::{Cursor, SessionEvent, WatchSpec};
@@ -278,6 +279,19 @@ pub trait Platform: Send + Sync {
         let windows = platform == "win32";
         let program = xenonet_os::paths::on_path(&acp.command, &env.path, env.pathext.as_deref(), windows, can_run).or_else(|| self.program(&env.dirs, platform, home, look))?;
         Some(AcpCommand { program, args: acp.args.clone() })
+    }
+
+    /// The remote connectors its desktop app has set up, under that app's
+    /// data folder `desktop_dir`, each by the id its tools' names carry and
+    /// the name the person knows it by.
+    fn connectors(&self, _desktop_dir: &str) -> Vec<(String, String)> {
+        Vec::new()
+    }
+
+    /// How much of the account's plan is used, for an app whose vendor
+    /// XenoNet can ask.
+    fn plan_usage(&self) -> Option<Box<dyn PlanUsage>> {
+        None
     }
 
     /// How XenoNet reads the account the app is signed in to, for an app

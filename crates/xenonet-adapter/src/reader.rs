@@ -133,6 +133,8 @@ pub trait VendorCheck: Sync {
     fn record(&self, _app: &str, raw: Value, _sampling: &mut Sampling) -> Option<Value> {
         Some(raw)
     }
+    /// A record of `source`'s that couldn't be read at all: drift.
+    fn unparsable(&self, _source: &str, _version: Option<&str>) {}
     /// A version of a source none of its schemas has: drift.
     fn pick(&self, _source: &str, _version: Option<&str>) {}
     /// A field a reader looks for and didn't find.
