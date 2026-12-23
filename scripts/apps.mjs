@@ -18,9 +18,10 @@ export function withVersions(apps, records) {
   const verified = new Map(records.map(({ id, record }) => [id, record?.upstream?.[0]?.verified]));
   return apps.map((app) => {
     if (!verified.has(integrationOf(app))) return app;
-    const { checked: _, ...rest } = app;
     const version = verified.get(integrationOf(app));
-    return /^\d+\.\d+\.\d+/.test(version ?? "") ? { ...rest, checked: version } : rest;
+    if (/^\d+\.\d+\.\d+/.test(version ?? "")) return { ...app, checked: version };
+    const { checked: _, ...rest } = app;
+    return rest;
   });
 }
 
