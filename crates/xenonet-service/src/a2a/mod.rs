@@ -162,6 +162,8 @@ pub struct A2aParts {
 pub struct A2a {
     cores: A2aCores,
     store: Mutex<A2aStore>,
+    /// The store under it, for `forget`.
+    db: Arc<Db>,
     problem: Option<String>,
     buckets: Mutex<Buckets>,
     watches: Mutex<HashMap<String, watch::Sender<u64>>>,
@@ -239,10 +241,11 @@ impl A2a {
             Some(db) => db,
             None => Arc::new(Db::memory().map_err(|e| e.message)?),
         };
-        let (store, problem) = (A2aStore::new(db), None);
+        let (store, problem) = (A2aStore::new(db.clone()), None);
         Ok(Arc::new(A2a {
             cores: parts.cores,
             store: Mutex::new(store),
+            db,
             problem,
             buckets: Mutex::new(Buckets::new(BUCKETS)),
             watches: Mutex::new(HashMap::new()),
@@ -284,9 +287,11 @@ impl A2a {
     }
 
     /// An actor was removed: its tasks, threads and default target go with
-    /// its record.
+    /// its record. It's asked inside the store transaction that removes the
+    /// actor, so it doesn't take `store`'s lock, which a call holds while it
+    /// waits for that transaction to end.
     pub fn forget(&self, actor: &str) {
-        let _ = self.store.locked().forget_agent(actor);
+        let _ = A2aStore::new(self.db.clone()).forget_agent(actor);
     }
 
     /// For the Actors panel: the switch, the card's and endpoint's
