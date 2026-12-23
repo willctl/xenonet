@@ -46,6 +46,7 @@ pub mod processes;
 pub mod products;
 pub mod reader;
 pub mod repo;
+pub mod secrets;
 pub mod watch;
 
 pub use check::{Check, CheckCtx, CheckRow, Slot, Stop, Verdict};

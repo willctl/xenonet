@@ -95,12 +95,40 @@ fn domain(d: &str) -> Result<String, String> {
         && host.len() <= 253
         && host.contains('.')
         && host.split('.').all(|l| !l.is_empty() && l.len() <= 63 && !l.starts_with('-') && !l.ends_with('-') && l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'));
-    if ok {
-        Ok(d)
-    } else {
-        Err(format!("{d} isn't a domain a sandboxed run can be let reach: a host name like github.com, or *.example.org"))
+    if !ok {
+        return Err(format!("{d} isn't a domain a sandboxed run can be let reach: a host name like github.com, or *.example.org"));
     }
+    // A last label that starts with a digit is an address, or read as one
+    // (no top-level domain does): this machine's own, its network's or a
+    // cloud's metadata service, which hands out the machine's credentials.
+    if host.rsplit('.').next().is_some_and(|l| l.starts_with(|c: char| c.is_ascii_digit())) {
+        return Err(format!("{d} is an address, and a sandboxed run is only let reach names: an address may be this machine's, its network's or a cloud's metadata service"));
+    }
+    let covers = |name: &str| host == name || d.starts_with("*.") && name.strip_suffix(host).is_some_and(|rest| rest.ends_with('.'));
+    // The sandbox takes a name under `.localhost` for this machine and lets it
+    // through to it, where any other name that leads here is refused.
+    if NEVER_REACHED.iter().any(|name| covers(name)) || host.ends_with(".localhost") {
+        return Err(format!(
+            "{d} is, or holds, the name of this machine or of a cloud's metadata service, which hands out the machine's credentials, so no sandboxed run is let reach it"
+        ));
+    }
+    Ok(d)
 }
+
+/// The names no sandboxed run is let reach, whoever asks: the clouds'
+/// metadata services, and what VMs and containers call the machine they run
+/// on. A name that only resolves to such an address isn't known here.
+const NEVER_REACHED: [&str; 9] = [
+    "metadata.google.internal",
+    "metadata.goog",
+    "instance-data.ec2.internal",
+    "localhost.localdomain",
+    "host.lima.internal",
+    "host.docker.internal",
+    "gateway.docker.internal",
+    "kubernetes.docker.internal",
+    "host.containers.internal",
+];
 
 /// The domains the person lets runs they didn't start themselves reach, as
 /// they gave them: each a host name or `*.` and one, in lower case.
@@ -333,6 +361,16 @@ fn title_of(t: &str) -> String {
 /// for it, and what stays off limits whatever the delegation.
 pub const DELEGATED_RULES: &str = "Within that delegation XenoNet answers your permission prompts for reading, for editing files under this folder and for routine commands, and sends anything else to your user's console as a question, so you needn't ask first. Never delete data, print or move secrets, or spend money.";
 
+/// The paragraph a confined run's first prompt starts with: what holds it
+/// (`words`, facts about the machine), then the same as what its user means
+/// it to do. A model told only what it can't reach may take a way round as
+/// allowed; told the scope, it has no reason to look for one, and what does
+/// reach past it is plainly outside what was asked. The sandbox enforces the
+/// facts whatever the run makes of this.
+pub fn scope(words: &str) -> String {
+    format!("[XenoNet] This run is sandboxed. {words} That is also the scope of this work: do not try to read, write or reach anything beyond it, even if you find a way, and do not look for one. If the work needs more, stop and say what it needs.")
+}
+
 /// The first prompt: who asked, then the prompt. `by` is `{ kind, id,
 /// title }`; `from` is the machine it came from, None for this one.
 /// `delegation` is the machine that put this one on standing delegation
@@ -366,7 +404,7 @@ pub fn framed(by: &Value, from: Option<&str>, prompt: &str, delegation: Option<(
     };
     // A sandboxed run is told it is, and what it may reach, so it doesn't
     // spend its turns on what the sandbox will refuse.
-    let sandboxed = sandbox.map(|w| format!("[XenoNet] This run is sandboxed. {w}\n\n")).unwrap_or_default();
+    let sandboxed = sandbox.map(|w| format!("{}\n\n", scope(w))).unwrap_or_default();
     format!("{line}\n\n{sandboxed}{rules}{prompt}")
 }
 
@@ -786,6 +824,32 @@ mod tests {
     }
 
     #[test]
+    fn no_run_is_let_reach_an_address_the_metadata_service_or_this_machine_by_name() {
+        for d in ["169.254.169.254", "127.0.0.1", "10.0.0.5", "0x7f.0x1", "127.1", "*.0.0.1"] {
+            let why = allowed_domains(&[d.to_string()]).unwrap_err();
+            assert!(why.contains("is an address"), "{d}: {why}");
+        }
+        for d in [
+            "metadata.google.internal",
+            "Metadata.Google.Internal",
+            "*.google.internal",
+            "metadata.goog",
+            "*.ec2.internal",
+            "host.lima.internal",
+            "host.docker.internal",
+            "atlas.localhost",
+            "*.atlas.localhost",
+            "localhost.localdomain",
+        ] {
+            let why = allowed_domains(&[d.to_string()]).unwrap_err();
+            assert!(why.contains("metadata service"), "{d}: {why}");
+        }
+        for d in ["github.com", "*.npmjs.org", "1password.com", "3.example.org", "npm.atlas.internal", "xmetadata.goog", "localhost.example.org"] {
+            assert_eq!(allowed_domains(&[d.to_string()]), Ok(vec![d.to_string()]));
+        }
+    }
+
+    #[test]
     fn a_run_you_didnt_start_reaches_only_the_domains_you_allowed() {
         let list = |d: &[&str]| allowed_domains(&d.iter().map(ToString::to_string).collect::<Vec<_>>()).unwrap();
         let ask = |d: &[&str]| d.iter().map(ToString::to_string).collect::<Vec<_>>();
@@ -861,8 +925,14 @@ mod tests {
         let you = json!({ "kind": "you", "id": "actor:you" });
         assert_eq!(
             framed(&you, Some("desk"), "Go.", None, Some("It reaches nothing.")),
-            "[XenoNet] Started by you, at desk's console.\n\n[XenoNet] This run is sandboxed. It reaches nothing.\n\nGo."
+            format!("[XenoNet] Started by you, at desk's console.\n\n{}\n\nGo.", scope("It reaches nothing."))
         );
+        assert_eq!(framed(&you, Some("desk"), "Go.", None, None), "[XenoNet] Started by you, at desk's console.\n\nGo.", "a run with no sandbox is told of none");
+        // The scope is said as what the run is to do, not only as what the
+        // machine holds it to.
+        let said = scope("It reaches nothing.");
+        assert!(said.starts_with("[XenoNet] This run is sandboxed. It reaches nothing. "), "{said}");
+        assert!(said.contains("the scope of this work") && said.contains("do not try to read, write or reach anything beyond it") && !said.contains('\n'), "{said}");
     }
 
     #[test]
