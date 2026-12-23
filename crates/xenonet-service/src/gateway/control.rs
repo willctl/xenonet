@@ -321,6 +321,7 @@ impl GatewayControl {
 
     async fn apply(self: &Arc<Self>, s: &Saved, take_over: bool) {
         self.gateway().set_host(s.host.as_deref());
+        self.gateway().set_tunnel(s.tunnel.as_ref().map(|(k, _, _)| k.as_str()));
         let had = self.problem.locked().take();
         let result = if s.on {
             self.gateway().start().await.map(|_| ())
