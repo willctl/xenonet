@@ -649,6 +649,9 @@ mod tests {
         async fn list(&self) -> adytum::Result<Vec<adytum::Listed>> {
             self.0.list().await
         }
+        async fn clone_cell(&self, from: &CellName, to: &CellSpec, id: &adytum::CellId) -> adytum::Result<()> {
+            self.0.clone_cell(from, to, id).await
+        }
     }
 
     impl adytum::Drivers for Hangs {
@@ -676,7 +679,7 @@ mod tests {
             let ran = s.spawn(|| run(&name));
             let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
             while !execs(&w).iter().any(|e| e.cell == name && e.argv.iter().take(2).eq(["env", "-i"])) {
-                assert!(std::time::Instant::now() < end, "the program began");
+                assert!(!ran.is_finished() && std::time::Instant::now() < end, "the program began");
                 std::thread::sleep(std::time::Duration::from_millis(20));
             }
             // Another cell's stop is not this one's.
