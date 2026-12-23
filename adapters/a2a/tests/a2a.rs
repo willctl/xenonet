@@ -305,4 +305,7 @@ async fn an_answered_task_isnt_asking_again_until_it_does() {
     };
     assert!(matches!(last("main, as asked").await, Update::Done { text, .. } if text.read() == "on main"), "the task as it was, then its end");
     assert!(matches!(last("hm").await, Update::AsksAgent { question, .. } if question.read() == "Which branch?"), "nothing followed: it still asks");
+    // Its stream breaks after that first event: the agent has the answer, so
+    // the task is picked up again.
+    assert!(matches!(last("main, then nothing").await, Update::Done { text, .. } if text.read() == "picked up"));
 }
