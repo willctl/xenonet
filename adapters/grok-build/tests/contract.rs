@@ -170,7 +170,7 @@ fn a_real_sessions_lines_are_its_context_its_turn_and_its_tokens_once() {
     assert!(active, "under way until its end is written");
     let (active, s) = read(MAIN, None);
     assert!(!active, "turn_completed ends it, with no hook heard");
-    assert_eq!((&s["context"]["used"], &s["context"]["window"]), (&json!(1020), &json!(100000)), "{s}");
+    assert_eq!((&s["context"]["used"], &s["context"]["window"]), (&json!(1077), &json!(100000)), "as its signals.json has them: {s}");
     let usage: Value = serde_json::from_str(&text("tests/fixtures/1.0.116/main/usage.json")).unwrap();
     assert_eq!(s["tokens"]["processed"].as_f64(), usage["session"]["totalTokens"].as_f64());
     // Its subagent's call is in that ledger already.
