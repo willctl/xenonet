@@ -14,6 +14,7 @@ use crate::js::{have, num, on, str, t};
 use crate::out::{c, now, print, write, write_bytes, Done, Fail};
 use crate::sys;
 use serde_json::{json, Map, Value};
+use xenonet_adapter::reader::Tailed;
 use xenonet_text::json::stringify;
 
 pub const HELP: &str = include_str!("help/refusals.txt");
@@ -37,15 +38,16 @@ fn may_hold(text: &str) -> bool {
     text.contains("refusal") || text.contains("codex_error_info") || text.contains("model_reroute")
 }
 
-// A transcript's session: its app and the uuid its file is named by
-// (/([0-9a-f-]{36})\.jsonl$/i), or else the file's name.
-#[expect(clippy::case_sensitive_file_extension_comparisons, reason = "as the JS's pattern, which reads .jsonl")]
-fn session_of(app: &str, file: &str) -> String {
-    let stem = file.strip_suffix(".jsonl").unwrap_or(file);
-    let tail: Vec<char> = stem.chars().rev().take(36).collect();
-    let id = (file.ends_with(".jsonl") && tail.len() == 36 && tail.iter().all(|c| c.is_ascii_hexdigit() || *c == '-')).then(|| tail.iter().rev().collect::<String>());
+// A transcript's session, and its subagent when it's one's, as the live
+// reader of its app tells them (`Tailed::classify`), so a refusal found
+// here is the one XenoNet would have kept as it happened. A file that
+// reader doesn't know is named by its name.
+fn session_of(reader: Option<&dyn Tailed>, app: &str, root: &str, file: &str) -> (String, Option<String>) {
+    if let Some(c) = reader.and_then(|r| r.classify(&file.replace('\\', "/"), Some(root))) {
+        return (format!("{app}:{}", c.id), c.agent);
+    }
     let name = sys::base_name(file);
-    format!("{app}:{}", id.unwrap_or_else(|| name.strip_suffix(".jsonl").unwrap_or(&name).to_string()))
+    (format!("{app}:{}", name.strip_suffix(".jsonl").unwrap_or(&name)), None)
 }
 
 #[expect(clippy::case_sensitive_file_extension_comparisons, reason = "as the JS's endsWith, which reads .jsonl")]
@@ -54,6 +56,7 @@ fn scan(dir: &str, flags: &Flags) -> Done {
     let roots = [("claude", config::claude_projects_dir()), ("codex", sys::join(&config::codex_home(), "sessions"))];
     let (mut files, mut found) = (0usize, 0usize);
     for (app, root) in &roots {
+        let reader = xenonet_adapter::platforms().get(app).and_then(|p| p.tailed());
         for file in xenonet_os::paths::list_files(root, &mut |n: &str| n.ends_with(".jsonl"), 6) {
             let Ok(st) = std::fs::metadata(&file) else { continue };
             if xenonet_os::fs::mtime_ms_of(&st).unwrap_or(0.0) < from {
@@ -72,9 +75,9 @@ fn scan(dir: &str, flags: &Flags) -> Done {
                 if on(&sig, "at") && num(&sig, "at") < from {
                     continue;
                 }
-                let agent = if file.contains("subagents") { json!(sys::base_name(&file).trim_end_matches(".jsonl")) } else { Value::Null };
+                let (session, agent) = session_of(reader.as_deref(), app, root, &file);
                 let cwd = raw.get("cwd").filter(|c| c.is_string()).cloned().unwrap_or(Value::Null);
-                let at = json!({ "sessionId": session_of(app, &file), "app": app, "agentId": agent, "file": file, "cwd": cwd });
+                let at = json!({ "sessionId": session, "app": app, "agentId": agent, "file": file, "cwd": cwd });
                 if cores::refusals_record(dir, &sig, &at)?.is_some_and(|r| !r.is_null()) {
                     found += 1;
                 }
@@ -210,9 +213,19 @@ pub fn run(args: &[String], flags: &Flags) -> Done {
 
 #[cfg(test)]
 mod tests {
+    use super::session_of;
+
     #[test]
     fn sessions_by_their_files() {
-        assert_eq!(super::session_of("claude", "/p/-w-atlas/0190d3e0-0000-7000-8000-00000000aa01.jsonl"), "claude:0190d3e0-0000-7000-8000-00000000aa01");
-        assert_eq!(super::session_of("codex", "/s/2026/10/rollout-x.jsonl"), "codex:rollout-x");
+        xenonet_platforms::install();
+        let of = |app: &str, file: &str| session_of(xenonet_adapter::platforms().get(app).and_then(|p| p.tailed()).as_deref(), app, "/r", file);
+        let id = "0190d3e0-0000-7000-8000-00000000aa01";
+        assert_eq!(of("claude", &format!("/r/-w-atlas/{id}.jsonl")), (format!("claude:{id}"), None));
+        let sub = (format!("claude:{id}"), Some("a1b2".to_string()));
+        assert_eq!(of("claude", &format!("/r/-w-atlas/{id}/subagents/agent-a1b2.jsonl")), sub, "a subagent's is its session's");
+        assert_eq!(of("claude", &format!("/r/-w-atlas/{id}/subagents/workflows/wf_1/agent-a1b2.jsonl")), sub);
+        assert_eq!(of("claude", &format!("C:\\r\\-w-atlas\\{id}\\subagents\\agent-a1b2.jsonl")), sub);
+        assert_eq!(of("codex", &format!("/r/2026/10/rollout-2026-10-07T12-00-00-{id}.jsonl")), (format!("codex:{id}"), None));
+        assert_eq!(of("codex", "/r/2026/10/rollout-x.jsonl"), ("codex:rollout-x".into(), None));
     }
 }
