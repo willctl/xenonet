@@ -143,12 +143,12 @@ pub fn checkup_here(flags: &crate::args::Flags, only: Option<&[String]>) -> Res<
         "stateDir": state_dir,
         "cacheDir": cache_dir,
     });
-    Ok(doctor_here::checkup_here(&paths, only))
+    doctor_here::checkup_here(&paths, demo, only).map_err(Fail::error)
 }
 
 /// machine().launcher()
 pub fn machine_launcher() -> Res<Value> {
-    doctor_here::launcher().map(|l| l.unwrap_or(Value::Null)).map_err(Fail::error)
+    doctor_here::launcher().map_err(Fail::error)
 }
 
 /// writeListenSettings({ dir, port }): the file's path.

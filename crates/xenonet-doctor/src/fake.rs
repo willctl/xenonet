@@ -82,6 +82,9 @@ impl DoctorHost for Fake {
     async fn statfs(&self, _dir: &str) -> Option<Value> {
         unreachable!("statfs")
     }
+    async fn store(&self, _dir: &str) -> Option<String> {
+        unreachable!("store")
+    }
     async fn command(&self) -> Value {
         unreachable!("command")
     }

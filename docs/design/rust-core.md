@@ -104,7 +104,7 @@ Each crate has one job. "Depends on" lists the XenoNet crates it uses
 | `xenonet-components` | XenoNet's install: the command on PATH, the service's settings, the version, the Service and Tools packages (checked, unpacked, switched, rolled back), starting the service at login, and the launcher | os, text |
 | `xenonet-saved` | What XenoNet saves for you, as the routes and the map ask it (the Store core): the store's `state` domain with what each change does to it, and the checkouts it keeps, as the registry's version control finds them. Its own crate because it joins the api's trait, the store's tables and the registry, none of which the store depends on, and the map's tests run on it | adapter, api, model, os, store, text |
 | `xenonet-door` | This machine's local door (`LocalDoor`, which the rules table asks before a route's handler runs), decided through `xenonet-authz` with no network. Its own crate because the api can't take authz within its limit and authz can't see the api | api, authz, id |
-| `xenonet-doctor` | Each check's verdict and wording, the summary, new problems, the diagnostics bundle; and the Doctor and Diagnostics cores | components, adapter, os, text, schema, api, engine, net, sources |
+| `xenonet-doctor` | Each check's verdict and wording, the summary, new problems, the diagnostics bundle; the run on this machine (`machine`), which the service and an `xenonet doctor` with no XenoNet to ask share, so they can't differ; and the Doctor and Diagnostics cores. What it asks of the store, the keys and the process lookups, the root gives it (`compose::doctor`) | components, adapter, os, text, schema, api, net, sources |
 
 **The runtime.** What runs the domains on this machine: tokio tasks,
 timers, child processes, files and the waits between them. Most of it is a
@@ -195,7 +195,7 @@ The rules, from goal 6. Every crate in `crates/` is in one class:
   crates.
 - **Composition crates**: `xenonet-state` and `xenonet-doctor` each hold
   a domain's runtime and wire several domains together. Each has a
-  ceiling of 7, its count when the ceilings were set, tagged with phase 7
+  ceiling, 7 and 6, its count when it last came down, tagged with phase 7
   of [direction.md](direction.md#order-of-work), the next one, and why it
   needs that many.
 - **Surfaces**: `xenonet-http`, `xenonet-mcp` and `xenonet-console`
