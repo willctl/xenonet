@@ -221,6 +221,29 @@ test("the palette opens with Mod+K and runs a command with Enter", { timeout: li
   assert.equal(st.overlays.wallpaper, false);
 }));
 
+test("wallpaper turned off again at once lets go of the camera and the selection", { timeout: limit(60000) }, shoot("wallpaper", async () => {
+  await home();
+  await s.eval(`const { setWallpaper } = window.__xenonet; setWallpaper(true); setWallpaper(false); return true`);
+  // Past the moment wallpaper mode takes the camera's distance to keep.
+  await sleep(3000);
+  const project = await findOne("atlas-api", "project");
+  await s.driver("select", project.id);
+  const look = () => s.eval(`return (() => {
+    const { graph } = window.__xenonet.scene;
+    const reticle = graph.scene().children.find((o) => o.isSprite && o.renderOrder === 20);
+    return { reticle: reticle.visible, distance: graph.camera().position.distanceTo(graph.controls().target) };
+  })()`);
+  assert.equal((await look()).reticle, true, "what's selected has its reticle");
+  // Backed off to twice as far, the camera stays there.
+  await s.eval(`const { graph } = window.__xenonet.scene, at = graph.controls().target; graph.cameraPosition(graph.camera().position.clone().sub(at).multiplyScalar(2).add(at), at, 0); return true`);
+  await s.driver("settled");
+  const before = (await look()).distance;
+  await sleep(limit(1500));
+  const { distance } = await look();
+  assert.ok(Math.abs(distance / before - 1) < 0.005, `the camera went from ${before} to ${distance}`);
+  await home();
+}));
+
 test("simulated states reach the alert strip, and clear undoes them", { timeout: limit(60000) }, shoot("simulate", async () => {
   await home();
   const before = await s.driver("state");

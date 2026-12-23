@@ -63,7 +63,7 @@ export function createScene(el, { onSelect, onHover, onPreview, onSonar, onPin, 
   let lastClick = { id: null, t: 0 };
   let lastPointer = null;
   let liveData = null;
-  let wallpaper = null;
+  let wallpaper = null, wallpaperTimer = null;
   let labelFade = 1;
   // While a film plays or a poster renders: { id: star name }, and the map's
   // own labels follow it (export-labels.js). Null the rest of the time.
@@ -1857,11 +1857,12 @@ export function createScene(el, { onSelect, onHover, onPreview, onSonar, onPin, 
     // Wallpaper: no reticle, faded labels, slower orbit and a breathing dolly.
     setWallpaper(on) {
       wake();
+      clearTimeout(wallpaperTimer);
       if (on) {
         release();
         fit(2400);
         cameraUntil = Math.max(cameraUntil, performance.now() + 2500);
-        setTimeout(() => (wallpaper = { distance: camera.position.distanceTo(controls.target) }), 2500);
+        wallpaperTimer = setTimeout(() => (wallpaper = { distance: camera.position.distanceTo(controls.target) }), 2500);
         controls.autoRotate = !still;
         controls.autoRotateSpeed = 0.16;
         labelFade = 0.25;
