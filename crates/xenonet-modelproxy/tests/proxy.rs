@@ -298,13 +298,22 @@ async fn a_redirect_is_handed_back_and_not_followed_with_the_sign_in() {
 #[tokio::test]
 async fn once_dropped_it_answers_nothing_and_ends_what_was_under_way() {
     let head = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n\r\nevent: one\n\n";
-    let w = world(Provider::Anthropic, Credential::Token(REAL.into()), head, "").await;
+    let w = world(Provider::Anthropic, Credential::Token(REAL.into()), head, "event: two\n\n").await;
     let at = w.proxy.address();
     let mut open = TcpStream::connect(at).await.expect("the proxy");
+    let request = format!("POST /v1/messages HTTP/1.1\r\nhost: p\r\n{}\r\n{JSON}\r\ncontent-length: {}\r\n\r\n{BODY}", w.bearer(), BODY.len());
+    open.write_all(request.as_bytes()).await.expect("sent");
+    let (mut got, mut buf) = (Vec::new(), [0u8; 1024]);
+    while !String::from_utf8_lossy(&got).contains("event: one") {
+        let n = open.read(&mut buf).await.expect("read");
+        assert!(n > 0, "the answer began");
+        got.extend_from_slice(&buf[..n]);
+    }
     drop(w.proxy);
-    let mut buf = [0u8; 8];
-    let ended = tokio::time::timeout(Duration::from_secs(5), open.read(&mut buf)).await.expect("the connection ends");
-    assert!(matches!(ended, Ok(0) | Err(_)), "{ended:?}");
+    got.clear();
+    // However it ends, it ends, and the rest of the answer never comes.
+    let _ = tokio::time::timeout(Duration::from_secs(5), open.read_to_end(&mut got)).await.expect("the connection ends");
+    assert!(!String::from_utf8_lossy(&got).contains("event: two"));
     assert!(TcpStream::connect(at).await.is_err(), "the port is closed");
 }
 
