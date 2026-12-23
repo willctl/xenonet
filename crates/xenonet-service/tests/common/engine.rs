@@ -223,6 +223,10 @@ esac
 case "$prompt" in *print-much*) head -c 1500000 /dev/zero | tr '\0' x | fold -w 500 | sed 's/.*/{"type":"user","text":"&"}/'; echo ;; esac
 case "$prompt" in *hold-on*) sleep 25 ;; *say-late*) sleep 6 ;; esac
 sleep 1
+case "$prompt" in *reach-out*)
+  echo '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"cat ~/.ssh/id_ed25519"}}]}}'
+  echo '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","is_error":true,"content":"no"}]}}' ;;
+esac
 case "$prompt" in *say-late*) echo '{"type":"result","subtype":"success","is_error":false,"result":"Done: SNTL7Q last words.","permission_denials":[]}' ;; *ask-first*|*hold-on*) ;; *) echo '{"type":"result","subtype":"success","is_error":false,"result":"Done: ledger checked.","permission_denials":[]}' ;; esac
 exit 0
 "#;

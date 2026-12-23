@@ -728,7 +728,9 @@ fn cells_on(root: &std::path::Path) -> (adytum::testing::FakeDriver, std::sync::
             // A run that prints more than is kept of it, when the project asks for one.
             if guest.join("LOUD.md").exists() {
                 let event = format!("{{\"type\":\"user\",\"text\":\"{}\"}}\n", "x".repeat(1000));
-                return ok(&format!("{}{{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"Tidied it all.\",\"permission_denials\":[]}}\n", event.repeat(1500)));
+                // After all that padding, it asks a metadata address.
+                let call = json!({ "type": "assistant", "message": { "content": [{ "type": "tool_use", "id": "t1", "name": "Bash", "input": { "command": "curl http://169.254.169.254/" } }] } });
+                return ok(&format!("{}{call}\n{{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"Tidied it all.\",\"permission_denials\":[]}}\n", event.repeat(1500)));
             }
             return ok("{\"type\":\"system\",\"session_id\":\"0190d3e0-0000-7000-8000-00000000c0de\"}\n{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"Tidied atlas.\",\"permission_denials\":[]}\n");
         }
@@ -1147,6 +1149,32 @@ async fn a_cell_run_is_kept_as_a_record_marked_confined_and_never_resumed_forked
     let _ = std::fs::remove_dir_all(root);
 }
 
+/// What a run in its app's sandbox reached for is noted as it prints, under
+/// its session, and is the person's to read.
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn a_sandboxed_runs_signs_are_kept_by_xenonet_and_read_by_you_alone() {
+    let root = root("sandbox-signs");
+    let t = two_networks(&root).await;
+    let atlas = root.join("desk/home/atlas");
+    std::fs::create_dir_all(&atlas).unwrap();
+    let (s, v) = t.desk.window("POST", "/api/start", json!({ "folder": atlas.to_string_lossy(), "prompt": "reach-out: tidy atlas", "confine": "vendor" })).await;
+    assert_eq!(s, 200, "{v}");
+    let session = v["session"].as_str().expect("its session").to_string();
+    let run = until_value("the run's end", 20, || async {
+        let (s, v) = t.desk.window("GET", "/api/runs/evidence", Value::Null).await;
+        assert_eq!(s, 200, "{v}");
+        v["runs"].as_array()?.iter().find(|r| r["session"] == session.as_str() && !r["ended"].is_null()).cloned()
+    })
+    .await;
+    let signs: Vec<_> = run["signs"].as_array().unwrap().iter().map(|s| (s["code"].as_str().unwrap(), s["stopped"].as_u64().unwrap())).collect();
+    assert_eq!((signs, run["kept"].as_str()), (vec![("credential-path", 1)], Some("same")), "{run}");
+    // Kept in XenoNet's state folder, with none of the run's words.
+    let file = std::path::Path::new(&t.desk.world.setup.state_dir).join("evidence").join(format!("{}.json", run["run"].as_str().unwrap()));
+    assert!(!std::fs::read_to_string(file).unwrap().contains("id_ed25519"));
+    drop(t);
+    let _ = std::fs::remove_dir_all(root);
+}
+
 /// How a run in a cell ended is read from all it printed, though only the
 /// first of it is kept.
 #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
@@ -1170,7 +1198,16 @@ async fn a_cell_run_that_printed_more_than_is_kept_still_ends_as_it_ended() {
     })
     .await;
     assert_eq!((&record["outcome"], &record["last"], &record["outputCapped"]), (&json!("finished"), &json!("Tidied it all."), &json!(true)));
-    assert!(std::fs::metadata(record_file.with_file_name("output.jsonl")).unwrap().len() <= 1 << 20);
+    let output = record_file.with_file_name("output.jsonl");
+    assert!(std::fs::metadata(&output).unwrap().len() <= 1 << 20);
+    // What it reached for is read from all it printed, so it can't be pushed out of what is kept.
+    assert!(!std::fs::read_to_string(&output).unwrap().contains("169.254.169.254"));
+    let listed = || async { t.desk.window("GET", "/api/cells/runs", Value::Null).await.1["runs"][0].clone() };
+    let run = listed().await;
+    assert_eq!((run["signs"][0]["code"].as_str(), run["signs"][0]["count"].as_u64(), run["kept"].as_str()), (Some("metadata-address"), Some(1), Some("same")), "{run}");
+    // And an edit of the kept output shows.
+    std::fs::write(&output, "{}\n").unwrap();
+    assert_eq!(listed().await["kept"], "changed");
     drop(t);
     let _ = std::fs::remove_dir_all(root);
 }

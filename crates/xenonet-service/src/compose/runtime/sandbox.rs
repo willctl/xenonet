@@ -350,6 +350,12 @@ pub fn turn(w: &Runtime, app: &str, rec: &Record, imports: &[String], run: &str,
     Ok(Turn { args, words, env, temp })
 }
 
+/// What a turn of a sandboxed run is watched for as it prints
+/// (evidence.rs): its folder and its temp folder, which it may write.
+pub fn watch(w: &Runtime, rec: &Record, temp: Option<&OwnTemp>) -> crate::evidence::Watch {
+    crate::evidence::Watch { state_dir: PathBuf::from(&w.setup.state_dir), folder: rec.folder.clone(), home: w.setup.home.clone(), temp: temp.map(|t| t.path().to_owned()) }
+}
+
 /// The temp folders of runs are named so.
 const TEMP_PREFIX: &str = "xenonet-run-";
 

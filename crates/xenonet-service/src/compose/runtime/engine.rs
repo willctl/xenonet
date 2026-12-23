@@ -767,6 +767,11 @@ impl Engine for EngineDriver {
             tokio::task::spawn_blocking(move || crate::compose::runtime::starts::sandbox_domains_for(&w, &action, &domains)).await.map_err(|e| CoreError::new(e.to_string()))?;
         out.map_err(|(status, why)| CoreError::status(status, why))
     }
+    async fn run_evidence(&self) -> R<Value> {
+        let w = self.0.clone();
+        let list = tokio::task::spawn_blocking(move || crate::evidence::list(std::path::Path::new(&w.setup.state_dir))).await.map_err(|e| CoreError::new(e.to_string()))?;
+        Ok(serde_json::json!({ "runs": list }))
+    }
     async fn cells(&self) -> R<Value> {
         let w = self.0.clone();
         let out = tokio::task::spawn_blocking(move || crate::compose::runtime::cellruns::status(&w)).await.map_err(|e| CoreError::new(e.to_string()))?;

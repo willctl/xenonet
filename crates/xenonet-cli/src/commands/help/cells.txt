@@ -9,7 +9,8 @@ with Claude Code and what its sandbox needs installed, and with no sign-in.
                            It takes a few minutes: it makes the VM, installs
                            bubblewrap, socat, git and Claude Code in it, and
                            stops it. A run waits while it works
-  xenonet cells runs       the runs kept, each one a Claude Code run in a cell
+  xenonet cells runs       the runs kept, each one a Claude Code run in a cell,
+                           with what it reached for past its walls, if anything
   xenonet cells diff <run>   what a run changed, and the digest of that
                            listing
   xenonet cells apply <run> --seen <digest>

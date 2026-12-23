@@ -6,7 +6,7 @@ import { fileManager } from "./platform.js";
 import { whereHtml, hostRows, tipText, hostTag, sameHost, alertText } from "./hosts.js";
 import { stoppedWords, turnEndWords } from "./live-words.js";
 import { cleanTitle, renamable, MAX_TITLE } from "./shared/rename.js";
-import { drawRun } from "./cell-run.js";
+import { drawRun, signLine, SIGNS_NOTE } from "./cell-run.js";
 import { write, patch, forget, unlessPressed } from "./reconcile.js";
 
 const $ = (sel) => document.querySelector(sel);
@@ -631,6 +631,7 @@ export function createHud({ onSelect, onBack, onStep, onFilters, onLayout, onPre
       <div class="insp-sub">${h(sub)}</div>
       ${whereHtml(node, index)}
       ${actions ? `<div class="actions">${actions}</div>` : ""}
+      ${isSession && !inCell && node.signs?.length ? `<div class="panel-title sub"><span>Worth a look</span></div><ul class="cell-signs" data-signs>${node.signs.map((x) => `<li>${h(signLine(x))}</li>`).join("")}</ul><p class="pj-note">${h(SIGNS_NOTE)}</p>` : ""}
       ${inCell ? `<div class="panel-title sub"><span>Run in a cell</span></div><div id="insp-cell" class="insp-cell" data-keep></div>` : ""}
       ${isSession && !inCell ? `<div class="panel-title sub"><span>${node.network === true ? "Presence" : "Live"}</span><span class="tick live-tick">● live</span></div><div id="insp-live" class="insp-live" data-keep></div>` : ""}
       <div class="panel-title sub"><span>Details</span></div>
