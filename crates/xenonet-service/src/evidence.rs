@@ -370,7 +370,7 @@ mod tests {
         let d = dir_of("list");
         std::fs::create_dir_all(dir(&d)).expect("made");
         std::fs::write(dir(&d).join("x.json"), json!({ "run": "../../etc/passwd", "at": 1 }).to_string()).expect("written");
-        assert!(list(&d).is_empty());
+        assert_eq!(list(&d), [] as [Value; 0]);
         sweep(&dir(&d), now_ms());
         assert!(dir(&d).join("x.json").exists());
         sweep(&dir(&d), now_ms() + KEEP_MS + 60e3);
