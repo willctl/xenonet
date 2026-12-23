@@ -10,12 +10,13 @@
 use libfuzzer_sys::fuzz_target;
 use serde_json::{json, Value};
 use xenonet_claude_code::reader::{desktop, listing, transcript};
+use xenonet_claude_code::usage as claude_usage;
 use xenonet_codex::reader::app_server::{self, Stderr, Stdout};
 use xenonet_codex::reader::rollouts::{self, RolloutEntries};
 use xenonet_codex::reader::{state_db, threads};
 use xenonet_sources::refusals::query;
 use xenonet_sources::reported_runs::{self, ReportedRuns};
-use xenonet_sources::{claude_usage, git, live, openrouter_usage, xenolith};
+use xenonet_sources::{git, live, openrouter_usage, xenolith};
 use xenonet_text::json;
 
 const NOW: f64 = 1_791_230_000_000.0;
@@ -87,7 +88,6 @@ fuzz_target!(|data: &[u8]| {
             let _ = claude_usage::reading(va.as_ref(), NOW);
             let _ = claude_usage::sign_in_problem(va.as_ref(), NOW);
             let _ = claude_usage::status_problem(va.as_ref(), pick & 16 != 0, vb.as_ref());
-            let _ = claude_usage::next_in(va.as_ref());
             let _ = claude_usage::desktop_version(va.as_ref());
             let _ = claude_usage::desktop_samples(va.as_ref(), va.as_ref());
             let _ = claude_usage::unreachable(va.as_ref(), vb.as_ref());

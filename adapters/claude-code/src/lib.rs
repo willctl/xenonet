@@ -169,7 +169,7 @@ pub mod map;
 mod open;
 pub mod reader;
 pub mod sandbox;
-mod usage;
+pub mod usage;
 pub mod watch;
 
 /// The adapter.
