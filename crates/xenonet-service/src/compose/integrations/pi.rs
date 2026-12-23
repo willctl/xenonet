@@ -301,9 +301,13 @@ mod tests {
     const ENTRIES: &str = include_str!("../../../../../integrations/pi/contract/entries.json");
     const CLI: &str = include_str!("../../../../../integrations/pi/contract/cli.json");
 
+    // The lines as Pi writes them, each with its end.
+    fn written(lines: &[Value]) -> String {
+        lines.iter().flat_map(|l| [l.to_string(), "\n".into()]).collect()
+    }
+
     fn read(lines: &[Value]) -> Value {
-        let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
-        session_metadata(&text, "s.jsonl").unwrap()
+        session_metadata(&written(lines), "s.jsonl").unwrap()
     }
 
     fn lines() -> Vec<Value> {
@@ -359,8 +363,7 @@ mod tests {
     fn a_newer_session_format_is_refused() {
         let mut l = lines();
         l[0]["version"] = json!(4);
-        let text: String = l.iter().map(|l| format!("{l}\n")).collect();
-        assert_eq!(session_metadata(&text, "s").unwrap_err().message, "This Pi session version is newer than XenoNet supports.");
+        assert_eq!(session_metadata(&written(&l), "s").unwrap_err().message, "This Pi session version is newer than XenoNet supports.");
         assert_eq!(session_metadata("{\"type\":\"message\"}\n", "s").unwrap_err().message, "Not a Pi session.");
     }
 

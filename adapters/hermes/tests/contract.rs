@@ -2,6 +2,7 @@
 //! contract the probe took from its source (integrations/hermes/contract),
 //! and the state files Hermes Agent 1.0.8 left in a clean home on Linux
 //! (tests/fixtures, sanitised).
+#![expect(clippy::unwrap_used, clippy::panic, reason = "the helpers of tests, which clippy.toml's test allowances don't reach: a failing test says where")]
 
 use rusqlite::types::Value as Sql;
 use serde_json::{json, Map, Value};
@@ -80,7 +81,7 @@ impl Db for Host {
     fn all(&self, q: &str, args: &[Value]) -> Result<Vec<Value>> {
         let db = self.db.lock().unwrap();
         let mut st = db.as_ref().expect("an open database").prepare(q).map_err(sql)?;
-        let names: Vec<String> = st.column_names().into_iter().map(str::to_string).collect();
+        let names: Vec<String> = st.column_names().map(str::to_string).collect();
         let args: Vec<Sql> = args
             .iter()
             .map(|a| match a {
