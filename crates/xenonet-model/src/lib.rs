@@ -29,6 +29,7 @@ pub mod engine;
 pub mod graph;
 pub mod identity;
 pub mod ids;
+pub mod integration;
 pub mod live;
 pub mod network;
 pub mod num;
@@ -56,6 +57,7 @@ pub const DOCUMENTS: &[&[schema::Writer]] = &[
     engine::DOCUMENTS,
     graph::DOCUMENTS,
     identity::DOCUMENTS,
+    integration::DOCUMENTS,
     live::DOCUMENTS,
     network::DOCUMENTS,
     project::DOCUMENTS,
