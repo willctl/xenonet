@@ -172,6 +172,17 @@ pub(crate) const TABLES: &[&str] = &[
 /// agent.
 const NET_PRESENCE: &str = "host, counter, at, you, roster, iif(agents LIKE '[%', agents, '[]') AS agents";
 
+/// Indexes made as a store opens, and no part of the schema's hash: they
+/// change what a read costs, never what it answers, so a store made before
+/// one keeps its version.
+pub(crate) const INDEXES: &[&str] = &[
+    // Every hook that takes mail asks what was said to its repo lately.
+    "CREATE INDEX IF NOT EXISTS messages_by_scope ON messages (scope, created_at) WHERE scope IS NOT NULL",
+];
+
+const MISSED: &str = "SELECT * FROM messages m WHERE scope = ? AND created_at >= ? AND sender <> ?
+    AND NOT EXISTS (SELECT 1 FROM deliveries d WHERE d.message_id = m.id AND d.agent = ?) ORDER BY id";
+
 // The contacts, as the engine has always read them, from the agents
 // heard from directly.
 const CONTACT: &str =
@@ -624,31 +635,33 @@ impl EngineStore {
 
     /// A message, delivered to its recipients: its id. `m` is `{ sender,
     /// target, scope, body, replyTo, recipients, envelope }`; an envelope
-    /// is kept as its JSON text.
+    /// is kept as its JSON text. Stored for all of them or not at all.
     pub fn send(&self, m: &Value, now: f64) -> Result<f64> {
         let envelope = match m.get("envelope") {
             Some(e) if xenonet_text::text::truthy(Some(e)) => Bind::Text(xenonet_text::json::stringify(e, 0)),
             _ => Bind::Null,
         };
-        let c = self.run(
-            "INSERT INTO messages (sender, target, scope, body, reply_to, created_at, envelope) VALUES (?, ?, ?, ?, ?, ?, ?)",
-            &[field(m, "sender", 1)?, field(m, "target", 2)?, field_or_null(m, "scope", 3)?, field(m, "body", 4)?, field_or_null(m, "replyTo", 5)?, n(now), envelope],
-        )?;
-        let id = c.last_insert_rowid as f64;
-        for r in recipients(m.get("recipients"))? {
-            let agent = Bind::scalar(&r).ok_or_else(|| sql::unbindable(2))?;
-            self.run("INSERT OR IGNORE INTO deliveries (message_id, agent) VALUES (?, ?)", &[n(id), agent])?;
-        }
-        Ok(id)
+        self.transaction(|| {
+            let c = self.run(
+                "INSERT INTO messages (sender, target, scope, body, reply_to, created_at, envelope) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                &[field(m, "sender", 1)?, field(m, "target", 2)?, field_or_null(m, "scope", 3)?, field(m, "body", 4)?, field_or_null(m, "replyTo", 5)?, n(now), envelope],
+            )?;
+            let id = c.last_insert_rowid as f64;
+            for r in recipients(m.get("recipients"))? {
+                let agent = Bind::scalar(&r).ok_or_else(|| sql::unbindable(2))?;
+                self.run("INSERT OR IGNORE INTO deliveries (message_id, agent) VALUES (?, ?)", &[n(id), agent])?;
+            }
+            Ok(id)
+        })
     }
     pub fn deliver(&self, id: f64, agent: &str) -> Result<()> {
         self.run("INSERT OR IGNORE INTO deliveries (message_id, agent) VALUES (?, ?)", &[n(id), agent.into()])?;
         Ok(())
     }
-    /// Messages to everyone in a repo since `since`, for an agent that
-    /// joins it.
-    pub fn scoped(&self, scope: &str, since: f64) -> Result<Vec<Row>> {
-        self.all("SELECT * FROM messages WHERE scope = ? AND created_at >= ? ORDER BY id", &[scope.into(), n(since)])
+    /// Messages to everyone in a repo since `since` that didn't go to
+    /// `agent` and aren't its own: what it missed by joining later.
+    pub fn missed(&self, scope: &str, agent: &str, since: f64) -> Result<Vec<Row>> {
+        self.all(MISSED, &[scope.into(), n(since), agent.into(), agent.into()])
     }
     pub fn message(&self, id: f64) -> Result<Option<Row>> {
         self.get("SELECT * FROM messages WHERE id = ?", &[n(id)])
@@ -656,19 +669,29 @@ impl EngineStore {
     pub fn unseen(&self, agent: &str) -> Result<Vec<Row>> {
         self.all("SELECT m.* FROM deliveries d JOIN messages m ON m.id = d.message_id WHERE d.agent = ? AND d.seen_at IS NULL ORDER BY m.id", &[agent.into()])
     }
-    pub fn mark_seen(&self, agent: &str, ids: &[f64], now: f64) -> Result<()> {
-        for id in ids {
-            self.run("UPDATE deliveries SET seen_at = ? WHERE agent = ? AND message_id = ? AND seen_at IS NULL", &[n(now), agent.into(), n(*id)])?;
-        }
-        Ok(())
+    /// The messages an agent takes, marked seen: the ids that were still
+    /// unseen, which are this caller's alone. Two hooks, or a hook and a
+    /// push, may ask for the same one at once.
+    pub fn mark_seen(&self, agent: &str, ids: &[f64], now: f64) -> Result<Vec<f64>> {
+        self.transaction(|| {
+            let mut taken = Vec::new();
+            for id in ids {
+                let c = self.run("UPDATE deliveries SET seen_at = ? WHERE agent = ? AND message_id = ? AND seen_at IS NULL", &[n(now), agent.into(), n(*id)])?;
+                if c.changes > 0 {
+                    taken.push(*id);
+                }
+            }
+            Ok(taken)
+        })
     }
-    /// A message pushed into a session that never showed it got there waits
-    /// for the session's hooks again.
+    /// Messages taken for a session that never got them wait for it again.
     pub fn mark_unseen(&self, agent: &str, ids: &[f64]) -> Result<()> {
-        for id in ids {
-            self.run("UPDATE deliveries SET seen_at = NULL WHERE agent = ? AND message_id = ?", &[agent.into(), n(*id)])?;
-        }
-        Ok(())
+        self.transaction(|| {
+            for id in ids {
+                self.run("UPDATE deliveries SET seen_at = NULL WHERE agent = ? AND message_id = ?", &[agent.into(), n(*id)])?;
+            }
+            Ok(())
+        })
     }
     /// Who a message went to, and who has seen it.
     pub fn deliveries(&self, id: f64) -> Result<Vec<Row>> {
@@ -686,41 +709,45 @@ impl EngineStore {
     /// machine's own.
     pub fn claim(&self, r: &Value) -> Result<()> {
         let f = |k: &str, at| field_or_null(r, k, at);
-        self.run(
-            "DELETE FROM claims WHERE project = ? AND path = ? AND agent = ? AND host IS ?",
-            &[field(r, "project", 1)?, field(r, "path", 2)?, field(r, "agent", 3)?, f("host", 4)?],
-        )?;
-        self.run(
-            "INSERT INTO claims (project, path, agent, author, host, checkout, pattern, branch, note, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            &[
-                field(r, "project", 1)?,
-                field(r, "path", 2)?,
-                field(r, "agent", 3)?,
-                field(r, "author", 4)?,
-                f("host", 5)?,
-                f("checkout", 6)?,
-                f("pattern", 7)?,
-                f("branch", 8)?,
-                f("note", 9)?,
-                field(r, "created_at", 10)?,
-                field(r, "expires_at", 11)?,
-            ],
-        )?;
-        Ok(())
+        self.transaction(|| {
+            self.run(
+                "DELETE FROM claims WHERE project = ? AND path = ? AND agent = ? AND host IS ?",
+                &[field(r, "project", 1)?, field(r, "path", 2)?, field(r, "agent", 3)?, f("host", 4)?],
+            )?;
+            self.run(
+                "INSERT INTO claims (project, path, agent, author, host, checkout, pattern, branch, note, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                &[
+                    field(r, "project", 1)?,
+                    field(r, "path", 2)?,
+                    field(r, "agent", 3)?,
+                    field(r, "author", 4)?,
+                    f("host", 5)?,
+                    f("checkout", 6)?,
+                    f("pattern", 7)?,
+                    f("branch", 8)?,
+                    f("note", 9)?,
+                    field(r, "created_at", 10)?,
+                    field(r, "expires_at", 11)?,
+                ],
+            )?;
+            Ok(())
+        })
     }
     /// This machine's claims let go: all of an agent's (`patterns` None), or
     /// those of `patterns`. The claims it let go, for the network.
     pub fn release(&self, agent: &str, patterns: Option<&[String]>) -> Result<Vec<Row>> {
-        let mut out = Vec::new();
-        let rows = self.all("SELECT * FROM claims WHERE agent = ? AND host IS NULL ORDER BY id", &[agent.into()])?;
-        for r in rows {
-            if patterns.is_some_and(|ps| !ps.iter().any(|p| r.text("pattern") == Some(p.as_str()))) {
-                continue;
+        self.transaction(|| {
+            let mut out = Vec::new();
+            let rows = self.all("SELECT * FROM claims WHERE agent = ? AND host IS NULL ORDER BY id", &[agent.into()])?;
+            for r in rows {
+                if patterns.is_some_and(|ps| !ps.iter().any(|p| r.text("pattern") == Some(p.as_str()))) {
+                    continue;
+                }
+                self.run("DELETE FROM claims WHERE id = ?", &[num(r.get("id"))])?;
+                out.push(r);
             }
-            self.run("DELETE FROM claims WHERE id = ?", &[num(r.get("id"))])?;
-            out.push(r);
-        }
-        Ok(out)
+            Ok(out)
+        })
     }
     /// Another host's claims let go: one path of one agent's in a project,
     /// or (`path` None) all that agent's there. How many went.
@@ -1269,6 +1296,43 @@ mod tests {
         s.touch("claude:a", &json!({ "app": "claude", "via": "mcp" }), 5.0).unwrap();
         assert_eq!(s.contact("claude:a").unwrap().unwrap().get("pid"), &Cell::Null);
         assert!(matches!(s.touch("claude:a", &json!({ "via": "mcp" }), 5.0), Err(SqlError::Bind(_))));
+    }
+
+    #[test]
+    fn what_a_later_agent_missed_is_found_by_its_index() {
+        let s = EngineStore::memory(1000.0).unwrap();
+        let said =
+            |sender: &str, scope: &str, to: &str, at: f64| s.send(&json!({ "sender": sender, "target": "repo:x", "scope": scope, "body": "hi", "recipients": [to] }), at).unwrap();
+        said("claude:a", "/w/x/.git", "claude:c", 10.0);
+        let missed = said("claude:a", "/w/x/.git", "claude:c", 1000.0);
+        said("claude:a", "/w/x/.git", "codex:b", 1000.0);
+        said("codex:b", "/w/x/.git", "claude:a", 1000.0);
+        said("claude:a", "/w/y/.git", "claude:c", 1000.0);
+        let ids: Vec<Option<f64>> = s.missed("/w/x/.git", "codex:b", 500.0).unwrap().iter().map(|m| m.num("id")).collect();
+        assert_eq!(ids, [Some(missed)], "not one from before, one it has, its own, or another repo's");
+        let plan = s.all(&format!("EXPLAIN QUERY PLAN {MISSED}"), &["/w/x/.git".into(), n(0.0), "codex:b".into(), "codex:b".into()]).unwrap();
+        let plan: Vec<&str> = plan.iter().filter_map(|r| r.text("detail")).collect();
+        assert!(plan.iter().any(|d| d.contains("messages_by_scope")) && !plan.iter().any(|d| d.starts_with("SCAN")), "{plan:?}");
+    }
+
+    #[test]
+    fn a_message_is_taken_once_however_many_ask() {
+        let s = EngineStore::memory(1000.0).unwrap();
+        let ids: Vec<f64> =
+            (0..200).map(|i| s.send(&json!({ "sender": "claude:a", "target": "codex:b", "body": format!("{i}"), "recipients": ["codex:b"] }), 1000.0).unwrap()).collect();
+        let start = std::sync::Barrier::new(2);
+        let taker = || {
+            start.wait();
+            ids.iter().flat_map(|id| s.mark_seen("codex:b", &[*id], 1001.0).unwrap()).collect::<Vec<f64>>()
+        };
+        let mut got = std::thread::scope(|t| {
+            let (a, b) = (t.spawn(taker), t.spawn(taker));
+            [a.join().unwrap(), b.join().unwrap()].concat()
+        });
+        got.sort_by(f64::total_cmp);
+        assert_eq!(got, ids, "each once");
+        s.mark_unseen("codex:b", &ids[..1]).unwrap();
+        assert_eq!(s.mark_seen("codex:b", &ids, 1002.0).unwrap(), ids[..1], "only what was put back");
     }
 
     #[test]

@@ -33,11 +33,14 @@ pub trait Store: Send + Sync {
     fn send(&self, m: &Value, now: f64) -> Kept<f64>;
     fn deliver(&self, id: f64, agent: &str) -> Kept<()>;
     fn message(&self, id: f64) -> Kept<Option<Value>>;
-    /// Messages to everyone in a repo since `since`, oldest first.
-    fn scoped(&self, scope: &str, since: f64) -> Kept<Vec<Value>>;
+    /// Messages to everyone in a repo since `since` that didn't go to
+    /// `agent` and aren't its own, oldest first.
+    fn missed(&self, scope: &str, agent: &str, since: f64) -> Kept<Vec<Value>>;
     /// The messages to `agent` it hasn't seen, oldest first.
     fn unseen(&self, agent: &str) -> Kept<Vec<Value>>;
-    fn mark_seen(&self, agent: &str, ids: &[f64], now: f64) -> Kept<()>;
+    /// Marks messages seen by `agent`: the ids this call took, leaving out
+    /// any that another reader took first.
+    fn mark_seen(&self, agent: &str, ids: &[f64], now: f64) -> Kept<Vec<f64>>;
     /// Who a message went to, and who has seen it: `{ agent, seen_at }`.
     fn deliveries(&self, id: f64) -> Kept<Vec<Value>>;
     /// The messages since `since`, oldest first.

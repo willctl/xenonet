@@ -44,13 +44,13 @@ impl Store for Tables {
     fn message(&self, id: f64) -> Kept<Option<Value>> {
         one(self.0.with(|s| s.message(id)))
     }
-    fn scoped(&self, scope: &str, since: f64) -> Kept<Vec<Value>> {
-        all(self.0.with(|s| s.scoped(scope, since)))
+    fn missed(&self, scope: &str, agent: &str, since: f64) -> Kept<Vec<Value>> {
+        all(self.0.with(|s| s.missed(scope, agent, since)))
     }
     fn unseen(&self, agent: &str) -> Kept<Vec<Value>> {
         all(self.0.with(|s| s.unseen(agent)))
     }
-    fn mark_seen(&self, agent: &str, ids: &[f64], now: f64) -> Kept<()> {
+    fn mark_seen(&self, agent: &str, ids: &[f64], now: f64) -> Kept<Vec<f64>> {
         self.0.with(|s| s.mark_seen(agent, ids, now)).map_err(thrown)
     }
     fn deliveries(&self, id: f64) -> Kept<Vec<Value>> {

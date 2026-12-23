@@ -833,23 +833,8 @@ async fn api_inner(ctx: &Arc<Ctx>, req: &mut Req) -> Answer {
             }
             let seconds = num_param(req, "seconds");
             let seconds = (if seconds.is_nan() || seconds == 0.0 { 300.0 } else { seconds }).clamp(5.0, 3600.0);
-            // The hook going away (this answer dropped) tells the engine to
-            // stop waiting; a message it found by then stays unread for the
-            // session's next turn.
-            let (gone_tx, gone_rx) = tokio::sync::watch::channel(false);
-            let (tx, rx) = tokio::sync::oneshot::channel::<Value>();
-            let engine = cores.engine.clone();
-            let who = me.clone();
-            tokio::spawn(async move {
-                if let Ok(Some(out)) = engine.listen(&who, Duration::from_secs_f64(seconds), gone_rx).await {
-                    if let Err(out) = tx.send(out) {
-                        let _ = engine.mark_unseen(&who, &out["ids"]);
-                    }
-                }
-            });
-            let _gone = Gone(gone_tx);
-            if let Ok(out) = rx.await {
-                return Ok(Reply::json(200, json!({ "decision": out["decision"], "reason": out["reason"] })));
+            if let Ok(Some(out)) = cores.engine.listen(&me, Duration::from_secs_f64(seconds)).await {
+                return Ok(Reply::json(200, out));
             }
         }
         return Ok(Reply::empty(204));
@@ -910,15 +895,6 @@ async fn api_inner(ctx: &Arc<Ctx>, req: &mut Req) -> Answer {
     }
 
     Ok(Reply::error(404, "not found"))
-}
-
-/// Tells the engine the listen hook went, when its answer is dropped.
-struct Gone(tokio::sync::watch::Sender<bool>);
-
-impl Drop for Gone {
-    fn drop(&mut self) {
-        let _ = self.0.send(true);
-    }
 }
 
 /// ^[0-9a-f-]{36}$, any case.
