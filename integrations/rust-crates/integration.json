@@ -293,6 +293,10 @@
       "verified": "9.0.1"
     }
   ],
-  "unverified": [],
+  "unverified": [
+    "notify 9 on macOS (FSEvents, and its limit on watched folders) and on Windows was compiled, not run: run xenonet-adapter's watch tests there.",
+    "A machine on iroh 1.4 linking with one on 1.7: run the lab with an older XenoNet on one side.",
+    "iroh-relay's relay_urls and min_protocol_version were set through its library, not through the program's config file: start iroh-relay 1.7.0 with the file docs/guide/own-relay.md shows."
+  ],
   "notes": "rmcp, a2a-lf and agent-client-protocol have records of their own (mcp, a2a, acp). Every other crate in the root Cargo.toml's [workspace.dependencies] is here. A new version: change it in Cargo.toml, `npm run cargo -- update -p <crate>`, `node scripts/xenolith-lock.mjs --fix`, the same crate in fuzz/Cargo.lock, then `npm run lint:rust` and the tests."
 }

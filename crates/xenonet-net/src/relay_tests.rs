@@ -441,7 +441,7 @@ async fn a_relay_going_down_moves_relay_only_machines_to_another_listed_one() {
     gone.server.shutdown().await.unwrap();
     // The endpoint has iroh look for a home again once its home has been
     // gone a few seconds (`keep_home`), and takes the one that answers;
-    // left to itself, iroh 1.4 would wait for its next full report, up to
+    // left to itself, iroh would wait for its next full report, up to
     // five minutes.
     tokio::time::timeout(Duration::from_secs(20), async {
         while home(&b).as_ref() != Some(&url(&left.url)) {
