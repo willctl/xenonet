@@ -5,10 +5,10 @@
   "kind": "tool",
   "owner": ["adapters/git"],
   "upstream": [
-    { "name": "git/git", "registry": "github", "channel": "latest", "verified": "v2.56.1", "checked": "2026-12-23" }
+    { "name": "git/git", "registry": "github", "channel": "latest", "verified": "v2.98.0", "checked": "2026-12-23" }
   ],
   "surfaces": [
-    { "name": "the files of .git", "how": "live", "used": ["adapters/git/src/lib.rs"], "snapshot": "contract/layout.json", "source": "git 2.56.1 (dugite-native's build), in repos of both ref formats", "verified": "v2.56.1" }
+    { "name": "the files of .git", "how": "live", "used": ["adapters/git/src/lib.rs"], "snapshot": "contract/layout.json", "source": "git 2.98.0, built from its tag, and 2.56.1 (the same files), in repos of both ref formats", "verified": "v2.98.0" }
   ],
   "minimum": null,
   "unverified": [
