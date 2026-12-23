@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
-import yaml from "js-yaml";
+import * as yaml from "js-yaml";
 import { checkVersion, checkPlugin, pluginWithVersion, verifyArtifacts, signingEnvironment, PLUGIN_MANIFEST } from "../scripts/release.mjs";
 
 test("unsigned builds ignore inherited signing credentials and empty secrets", () => {
