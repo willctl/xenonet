@@ -1,0 +1,150 @@
+{
+  "three": {
+    "ACESFilmicToneMapping": "4",
+    "AdditiveBlending": "2",
+    "BackSide": "1",
+    "BoxGeometry": "class",
+    "BufferAttribute": "class",
+    "BufferGeometry": "class",
+    "CanvasTexture": "class",
+    "CircleGeometry": "class",
+    "Color": "class",
+    "ConeGeometry": "class",
+    "Curve": "class",
+    "CylinderGeometry": "class",
+    "DodecahedronGeometry": "class",
+    "DoubleSide": "2",
+    "EdgesGeometry": "class",
+    "Euler": "class",
+    "Float32BufferAttribute": "class",
+    "FogExp2": "class",
+    "Group": "class",
+    "HalfFloatType": "1016",
+    "IcosahedronGeometry": "class",
+    "LineBasicMaterial": "class",
+    "LineSegments": "class",
+    "Mesh": "class",
+    "MeshBasicMaterial": "class",
+    "NormalBlending": "1",
+    "OctahedronGeometry": "class",
+    "PerspectiveCamera": "class",
+    "Plane": "class",
+    "PlaneGeometry": "class",
+    "Points": "class",
+    "PointsMaterial": "class",
+    "PolarGridHelper": "class",
+    "Raycaster": "class",
+    "RingGeometry": "class",
+    "SRGBColorSpace": "\"srgb\"",
+    "ShaderMaterial": "class",
+    "Sphere": "class",
+    "SphereGeometry": "class",
+    "Sprite": "class",
+    "SpriteMaterial": "class",
+    "TetrahedronGeometry": "class",
+    "Timer": "class",
+    "TorusGeometry": "class",
+    "TubeGeometry": "class",
+    "Vector2": "class",
+    "Vector3": "class",
+    "WebGLRenderTarget": "class"
+  },
+  "imports": {
+    "three/addons/lines/Line2.js": {
+      "Line2": "exported"
+    },
+    "three/addons/lines/LineGeometry.js": {
+      "LineGeometry": "exported"
+    },
+    "three/addons/lines/LineMaterial.js": {
+      "LineMaterial": "exported"
+    },
+    "three/addons/lines/LineSegments2.js": {
+      "LineSegments2": "exported"
+    },
+    "three/addons/lines/LineSegmentsGeometry.js": {
+      "LineSegmentsGeometry": "exported"
+    },
+    "three/addons/postprocessing/OutputPass.js": {
+      "OutputPass": "exported"
+    },
+    "three/addons/postprocessing/ShaderPass.js": {
+      "ShaderPass": "exported"
+    },
+    "three/addons/postprocessing/UnrealBloomPass.js": {
+      "UnrealBloomPass": "exported"
+    },
+    "3d-force-graph": {
+      "default": "exported"
+    },
+    "three-spritetext": {
+      "default": "exported"
+    },
+    "js-yaml": {
+      "dump": "exported",
+      "load": "exported"
+    },
+    "tar": {
+      "c": "exported"
+    },
+    "vite": {
+      "createServer": "exported",
+      "defineConfig": "exported",
+      "searchForWorkspaceRoot": "exported"
+    }
+  },
+  "passes": {
+    "bloom._fsQuad.render": "function",
+    "bloom.blendMaterial": {
+      "additive": true,
+      "premultipliedAlpha": true
+    },
+    "bloom.copyUniforms.opacity": "number",
+    "bloom.renderTargetsHorizontal[0]": true,
+    "output reads the frame once": true,
+    "output varying": true
+  },
+  "layout": {
+    "isObject3D": true,
+    "resetCountdown": "function",
+    "tickFrame": "function"
+  },
+  "forceGraph": {
+    "_animationCycle": "untyped",
+    "backgroundColor": "typed",
+    "camera": "typed",
+    "cameraPosition": "typed",
+    "controls": "typed",
+    "cooldownTime": "typed",
+    "d3Force": "typed",
+    "d3ReheatSimulation": "typed",
+    "d3VelocityDecay": "typed",
+    "dagLevelDistance": "typed",
+    "dagMode": "typed",
+    "dagNodeFilter": "typed",
+    "enableNodeDrag": "typed",
+    "graphData": "typed",
+    "height": "typed",
+    "linkDirectionalParticles": "typed",
+    "linkPositionUpdate": "typed",
+    "linkThreeObject": "typed",
+    "linkThreeObjectExtend": "typed",
+    "linkVisibility": "typed",
+    "nodeLabel": "typed",
+    "nodeThreeObject": "typed",
+    "nodeThreeObjectExtend": "typed",
+    "nodeVisibility": "typed",
+    "onDagError": "typed",
+    "onEngineStop": "typed",
+    "onEngineTick": "typed",
+    "onNodeClick": "typed",
+    "onNodeHover": "typed",
+    "pauseAnimation": "typed",
+    "postProcessingComposer": "typed",
+    "renderer": "typed",
+    "scene": "typed",
+    "showNavInfo": "typed",
+    "warmupTicks": "typed",
+    "width": "typed"
+  }
+}
