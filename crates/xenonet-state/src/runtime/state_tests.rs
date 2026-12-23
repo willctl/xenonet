@@ -515,6 +515,46 @@ async fn a_turn_that_ends_with_uncommitted_work_is_nudged_once() {
     assert_eq!(sent(s, "activity").len(), 1, "not a turn you stopped");
 }
 
+// What a push from a terminal and Confirm change of a project, which no
+// session's writing goes with.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_push_and_a_confirmed_checkout_reach_the_page() {
+    if !crate::runtime::git::git_available() {
+        return;
+    }
+    let w = world();
+    let s = &w.state;
+    s.refresh_map().await.expect("a map");
+    s.refresh_repos().await;
+    let of = |g: &Value, name: &str| items(g.get("nodes")).iter().find(|n| s_of(n, "kind") == Some("project") && s_of(n, "name") == Some(name)).cloned();
+    let atlas = of(&s.graph().expect("graph").expect("a map"), "atlas-api").expect("atlas-api");
+    let path = s_of(&atlas, "path").expect("its folder").to_string();
+    let git = |dir: &str, args: &[&str]| {
+        use xenonet_os::process::Background as _;
+        let out = std::process::Command::new("git").no_window().args(xenonet_demo::GIT).args(args).current_dir(dir).output().expect("git");
+        assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+    let copy = std::path::Path::new(&path).with_file_name("atlas-api-copy").to_string_lossy().into_owned();
+    git(&path, &["clone", "-q", ".", &copy]);
+    git(&copy, &["commit", "-q", "--allow-empty", "-m", "to push"]);
+    let upstream = format!("refs/remotes/origin/{}", git(&copy, &["branch", "--show-current"]));
+    git(&copy, &["remote", "set-url", "origin", atlas["git"]["origin"].as_str().expect("its remote")]);
+    let _ = s.rescan_projects().await.expect("scanned");
+    s.refresh_repos().await;
+    let node = of(&s.graph().expect("graph").expect("a map"), "atlas-api-copy").expect("the copy");
+    assert_eq!((node["repo"]["ahead"].as_u64(), node["confirmed"].as_bool()), (Some(1), Some(false)), "{node}");
+    // As a push leaves the repo: its upstream where its branch is.
+    clear(s);
+    git(&copy, &["update-ref", &upstream, "HEAD"]);
+    s.refresh_repos().await;
+    assert_eq!(sent(s, "graph").first().and_then(|g| of(g, "atlas-api-copy")).map(|n| n["repo"]["ahead"].clone()), Some(json!(0)));
+    clear(s);
+    s.store.core().confirm_checkout(s_of(&node, "checkout").expect("its checkout")).expect("confirmed");
+    s.refresh_after().await.expect("a map");
+    assert_eq!(sent(s, "graph").first().and_then(|g| of(g, "atlas-api-copy")).map(|n| n["confirmed"].clone()), Some(json!(true)));
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn runs_actors_report_are_sessions_on_the_map() {
     let w = world();
