@@ -12,13 +12,10 @@
 // held-out cases were written after the protocol and must not be used to tune it: add new ones here
 // when they have been.
 
-import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { rustBin } from '../test/impl.mjs';
+import { realCurator, strip, writePage as pg } from './real-curator.mjs';
 
-const repo = fileURLToPath(new URL('..', import.meta.url));
 const args = process.argv.slice(2);
 const opt = (n) => {
   const i = args.indexOf(n);
@@ -27,13 +24,8 @@ const opt = (n) => {
 const RUNS = Number(opt('--runs') || 1);
 const ONLY = opt('--only')?.split(',');
 const LINT = !args.includes('--no-review');
-const EXE = process.platform === 'win32' ? '.exe' : '';
-const bin = opt('--bin') || path.dirname(rustBin());
-const cli = path.join(bin, `xenolith${EXE}`);
-const svc = path.join(bin, `xenolith-service${EXE}`);
-const pointer = fs.readFileSync(path.join(repo, 'protocol', 'POINTER.md'), 'utf8');
-fs.mkdirSync(path.join(repo, '.tmp'), { recursive: true });
-const W = fs.mkdtempSync(path.join(repo, '.tmp', 'stale-'));
+const real = realCurator('stale', { bin: opt('--bin') || undefined });
+const { W } = real;
 
 // Three hundred pages of made-up words, so that a case is a small part of a large memory.
 const FILLER = (() => {
@@ -100,7 +92,6 @@ const S = [
 
 
 // ---- hard: many pages, ripples, dead projects that look alive
-const pg = (d, slug, title, type, summary, updated, body) => fs.writeFileSync(`${d}/pages/${slug}.md`, `---\ntitle: ${title}\ntype: ${type}\nsummary: "${summary}"\ntags: []\ncreated: 2026-01-10T10:00:00-05:00\nupdated: ${updated}T10:00:00-05:00\nupdated_by: curator\n---\n\n# ${title}\n\n${body}\n`);
 const pad = (d) => FILLER.forEach(([slug, title, summary, body, updated]) => pg(d, slug, title, 'topic', summary, updated, body));
 const DB = [['nightly-backups', 'Nightly backups', 'howto', 'The nightly job dumps every database at 01:30 and copies it to the NAS.', '- The dump runs over SSH against `db-01.office.lan`, then `restic` copies it to the NAS.'], ['grafana', 'Grafana', 'reference', 'Dashboards for the services and the office network.', '- The Postgres panel reads the exporter at `db-01:9187`.'], ['firewall-rules', 'Office firewall', 'reference', 'What the office firewall lets through.', '- 5432/tcp from app-02 to db-01 only.'], ['new-hire-setup', 'New hire setup', 'howto', 'What a new engineer needs in the first week.', '- Ask Sam for a read-only Postgres role on db-01.'], ['data-exports', 'Finance exports', 'howto', 'Monthly CSV exports for finance.', '- Run `psql -h db-01 -f exports/monthly.sql` on the first working day.'], ['ansible-inventory', 'Ansible inventory', 'reference', 'Which hosts Ansible manages.', '- Group `databases`: db-01. Group `apps`: app-01, app-02.'], ['disaster-plan', 'Disaster plan', 'howto', 'What to restore first and in which order.', '- First bring back db-01 from the newest snapshot, then app-02.'], ['capacity-notes', 'Capacity notes', 'topic', 'Disk and memory of the servers.', '- db-01 has 64 GB of memory and 2 TB of NVMe.']];
 S.push(
@@ -191,24 +182,6 @@ S.push(
     probes: [['Who checks the braces? A few words.', /orthodontist|oak/i, /lakeside/i], ['How many cleanings a year does the dental plan pay for? Number only.', /2|two/i, null]], pages: [] },
 );
 
-const run = (cmd, argv, env, input, ms = 240_000) => new Promise((ok) => {
-  const p = spawn(cmd, argv, { env, stdio: ['pipe', 'pipe', 'pipe'], cwd: W });
-  let o = '', e = '';
-  p.stdout.on('data', (d) => (o += d)); p.stderr.on('data', (d) => (e += d));
-  const k = setTimeout(() => p.kill(), ms);
-  p.on('close', (c) => { clearTimeout(k); ok({ c, o, e }); });
-  if (input?.hold) { p.stdin.write(input.text); setTimeout(() => p.stdin.end(), input.hold); } else p.stdin.end(input ?? '');
-});
-const rpc = (id, method, params) => JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n';
-const init = rpc(1, 'initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'eval', version: '1' } });
-
-async function ask(d, env, q) {
-  const mcp = { mcpServers: { xenolith: { type: 'stdio', command: cli, args: ['serve'], env: { XENOLITH_DIR: env.XENOLITH_DIR, XENOLITH_HOME: env.XENOLITH_HOME } } } };
-  const r = await run('claude', ['-p', '--model', 'claude-sonnet-5-6', '--effort', 'low', '--output-format', 'json', '--setting-sources', '', '--strict-mcp-config', '--mcp-config', JSON.stringify(mcp), '--allowedTools', 'mcp__xenolith', '--no-session-persistence', '--permission-mode', 'dontAsk', '--append-system-prompt', pointer], env, q.replace(/^HISTORY /, ''));
-  try { const j = JSON.parse(r.o); return String((Array.isArray(j) ? j.find((x) => x.type === 'result') : j).result || '').replace(/\n?Noted:.*$/s, '').trim(); } catch { return `(no answer: ${r.e.slice(-120)})`; }
-}
-const strip = (t) => t.replace(/^---\n[\s\S]*?\n---\n/, '').replace(/\n## History\n[\s\S]*?(?=\n## |$)/i, '');
-
 // ---- held out: written after the protocol, never tuned on
 const page = (d, slug, title, type, body, updated = '2026-10-01') => pg(d, slug, title, type, body.split('\n')[0].replace(/^- /, '').replace(/"/g, ''), updated, body);
 const HELD = [
@@ -249,22 +222,18 @@ const rows = [];
 await Promise.all(Array.from({ length: 5 }, async () => {
   for (let j; (j = jobs.shift()); ) {
     const [s, n] = j;
-    const d = path.join(W, `${s.id}-${n}`);
-    fs.cpSync(`${repo}/eval/synthetic/wiki`, `${d}/wiki`, { recursive: true });
-    fs.mkdirSync(`${d}/home`, { recursive: true });
-    s.setup?.(`${d}/wiki`);
-    const env = { ...process.env, XENOLITH_DIR: `${d}/wiki`, XENOLITH_HOME: `${d}/home` };
-    delete env.CLAUDECODE;
+    const { wiki, home, env } = real.folder(`${s.id}-${n}`);
+    s.setup?.(wiki);
     let code = 0;
-    const texts = () => Object.fromEntries(fs.readdirSync(`${d}/wiki/pages`).map((f) => [f.slice(0, -3), fs.readFileSync(`${d}/wiki/pages/${f}`, 'utf8')]));
+    const texts = () => Object.fromEntries(fs.readdirSync(`${wiki}/pages`).map((f) => [f.slice(0, -3), fs.readFileSync(`${wiki}/pages/${f}`, 'utf8')]));
     const before = texts();
     for (const [title, body, pages] of s.notes) {
-      await run(cli, ['serve'], env, { text: init + rpc(2, 'tools/call', { name: 'context_log', arguments: { app: 'claude-code', source: s.source || 'observed', title, body, pages } }), hold: 1200 });
-      code = (await run(svc, ['curator', '--once'], env)).c || code;
+      await real.send(env, { source: s.source || 'observed', title, body, pages });
+      code = (await real.file(env)).c || code;
     }
-    if (LINT && s.review) code = (await run(svc, ['curator', '--lint', ...s.review], env)).c || code;
-    const pages = s.pages.map(([slug, re, where]) => { const t = fs.readFileSync(`${d}/wiki/pages/${slug}.md`, 'utf8'); return [slug, (where === 'body' ? strip(t) : t).split('\n').some((l) => re.test(l) && !/retired|replaced|switched off|closed|passed\)|ended|over since|was for|moved from|obsolete|was over|as of 20|no longer|formerly|left the company|db-02|teams/i.test(l))]; });
-    const kept = (s.keep || []).map(([slug, re]) => [slug, re.test(fs.readFileSync(`${d}/wiki/pages/${slug}.md`, 'utf8'))]);
+    if (LINT && s.review) code = (await real.clean(env, s.review)).c || code;
+    const pages = s.pages.map(([slug, re, where]) => { const t = fs.readFileSync(`${wiki}/pages/${slug}.md`, 'utf8'); return [slug, (where === 'body' ? strip(t) : t).split('\n').some((l) => re.test(l) && !/retired|replaced|switched off|closed|passed\)|ended|over since|was for|moved from|obsolete|was over|as of 20|no longer|formerly|left the company|db-02|teams/i.test(l))]; });
+    const kept = (s.keep || []).map(([slug, re]) => [slug, re.test(fs.readFileSync(`${wiki}/pages/${slug}.md`, 'utf8'))]);
     for (const [slug, okk] of kept) if (!okk) console.log(`      WRONGLY CHANGED | ${slug}`);
     // What else the curator changed, to be read: a page here is not wrong by itself.
     const after = texts();
@@ -272,10 +241,10 @@ await Promise.all(Array.from({ length: 5 }, async () => {
     const others = Object.keys(after).filter((k) => after[k] !== before[k] && !expected.has(k) && k !== 'quayside'); // (its note was in the inbox before)
     const added = Object.keys(after).filter((k) => after[k] !== before[k]).map((k) => [k, after[k].split('\n').filter((l) => !(before[k] || '').split('\n').includes(l) && !/^(updated|updated_by|created):/.test(l))]);
     // The runs that went through other pages (event "ripple"): how many, and how long.
-    const log = fs.readdirSync(`${d}/home`, { recursive: true }).filter((f) => /requests-.*\.jsonl$/.test(f)).flatMap((f) => fs.readFileSync(path.join(d, 'home', f), 'utf8').trim().split('\n').map((l) => JSON.parse(l)));
+    const log = fs.readdirSync(home, { recursive: true }).filter((f) => /requests-.*\.jsonl$/.test(f)).flatMap((f) => fs.readFileSync(path.join(home, f), 'utf8').trim().split('\n').map((l) => JSON.parse(l)));
     const ripples = log.filter((e) => e.event === 'ripple').map((e) => ({ related: Boolean(e.related), shown: e.shown, changed: e.changed, ms: e.ms, result: e.result }));
     const answers = await Promise.all(s.probes.map(async ([q, want, stale]) => {
-      const a = await ask(d, env, q);
+      const a = await real.ask(env, q.replace(/^HISTORY /, ''));
       return { q, a, history: q.startsWith('HISTORY'), right: want.test(a) && !(stale && stale.test(a)), stale: Boolean(stale && stale.test(a)) };
     }));
     rows.push({ id: s.id, kind: s.kind, n, code, pages, kept, others, added, ripples, answers });
