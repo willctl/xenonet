@@ -178,7 +178,7 @@ pub fn start(env: &Value, place: &Place) -> Result<(), Fail> {
         }
         std::thread::sleep(std::time::Duration::from_millis(200));
     }
-    Err(Fail::error("XenoNet Service did not start. See its service log."))
+    Err(super::components::did_not_start(env))
 }
 
 // ---------- xenonet service run ----------

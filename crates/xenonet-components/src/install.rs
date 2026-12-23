@@ -1002,7 +1002,7 @@ mod from_earlier {
             s.order.push("start");
             let version = current_component("service", &self.env, &self.m).unwrap().unwrap()["version"].clone();
             if version == self.failing.as_str() {
-                return Err(Failure::msg("XenoNet Service exited (1). See its service log."));
+                return Err(Failure::msg("XenoNet Service exited (1)."));
             }
             s.state = Some(json!({ "version": version, "terminals": [] }));
             Ok(json!("started"))

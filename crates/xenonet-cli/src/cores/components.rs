@@ -171,8 +171,8 @@ async fn pause(ms: f64) {
 /// ensureService's: whether a service answers, spawning one (or the
 /// supervisor's start, for a service registered to start at login), and
 /// the failure of the child it started, if it failed.
-#[derive(Default)]
 struct Ensure {
+    env: Env,
     child: RefCell<Option<std::process::Child>>,
 }
 
@@ -195,7 +195,9 @@ impl host::Starter for Ensure {
     }
     async fn failed(&self) -> Result<(), Failure> {
         match self.child.borrow_mut().as_mut().map(std::process::Child::try_wait) {
-            Some(Ok(Some(st))) => Err(Failure::msg(format!("XenoNet Service exited ({}). See its service log.", st.code().map_or_else(|| "null".into(), |c| c.to_string())))),
+            Some(Ok(Some(st))) => {
+                Err(runtime::start_failed(&format!("XenoNet Service exited ({}).", st.code().map_or_else(|| "null".into(), |c| c.to_string())), &self.env, &machine()))
+            }
             Some(Err(e)) => Err(Failure::msg(e.to_string())),
             _ => Ok(()),
         }
@@ -211,7 +213,7 @@ async fn ensure(runtime: &Value) -> Result<Value, Failure> {
     let exec = runtime.get("exec").map(xenonet_text::text::display).unwrap_or_default();
     let args = runtime::service_args(runtime.get("args"));
     let env: Env = runtime.get("env").and_then(Value::as_object).cloned().unwrap_or_default();
-    runtime::ensure_service(&Ensure::default(), &root, &exec, &args, &env, START_MS, &machine()).await
+    runtime::ensure_service(&Ensure { env: env.clone(), child: RefCell::default() }, &root, &exec, &args, &env, START_MS, &machine()).await
 }
 
 /// The service's connections, by the handle each was given.
@@ -300,7 +302,7 @@ impl host::Lifecycle for Updater {
                         return Ok(json!("started"));
                     }
                     Err(_) if super::native::now() < until => pause(200.0).await,
-                    Err(_) => return Err(Failure::msg("XenoNet Service did not start. See its service log.")),
+                    Err(_) => return Err(runtime::start_failed("XenoNet Service did not start.", &self.env, &machine())),
                 }
             }
         }
@@ -386,6 +388,11 @@ pub fn installed_runtime(env: &Value) -> Result<Value, Fail> {
 /// ensureService(runtime): the service's status.
 pub fn ensure_service(runtime: &Value) -> Result<Value, Fail> {
     block_on(ensure(runtime)).map_err(Fail::error)?.map_err(failed)
+}
+
+/// The registered service, asked to start, that never answered.
+pub fn did_not_start(env: &Value) -> Fail {
+    failed(runtime::start_failed("XenoNet Service did not start.", &env_with(env), &machine()))
 }
 
 /// stopFile(env): what `xenonet service stop` leaves for a supervisor
