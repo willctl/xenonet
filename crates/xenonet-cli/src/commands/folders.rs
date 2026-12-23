@@ -17,9 +17,14 @@ fn show(found: &Value, home: &str) {
     for app in list(found, "apps") {
         print(c::bold(t(app, "name")));
         for r in list(app, "roots") {
-            let named = r.get("named") == Some(&Value::Bool(true));
-            let what = if named { "named" } else { "its own" };
-            print(format!("  {} {} {}", c::green("●"), shown(home, &t(r, "folder")), c::dim(what)));
+            let is = |k: &str| r.get(k) == Some(&Value::Bool(true));
+            let (mark, what) = match (str(r, "root").is_some(), is("named"), is("read")) {
+                (false, ..) => (c::green("●"), "its own"),
+                (true, true, true) => (c::green("●"), "named"),
+                (true, true, false) => (c::dim("○"), "named, read once the service starts again"),
+                (true, false, _) => (c::green("●"), "taken away, read until the service starts again"),
+            };
+            print(format!("  {mark} {} {}", shown(home, &t(r, "folder")), c::dim(what)));
         }
         for cand in list(app, "candidates") {
             let path = cand.as_str().unwrap_or_default();

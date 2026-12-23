@@ -4,6 +4,7 @@
 //! handoffs, the live snapshot's throttle and the nudge to commit.
 
 use super::*;
+use crate::runtime::blocks::Block as _;
 use crate::runtime::config::{process_env, MapConfig};
 use crate::runtime::util::now_ms;
 use std::sync::atomic::AtomicU16;
@@ -30,6 +31,11 @@ fn world() -> World {
 
 // The same, over a store of the test's making.
 fn world_with(store: Saved) -> World {
+    world_on(store, crate::runtime::git::Git::default())
+}
+
+// The same, with its repos read through `git`.
+fn world_on(store: Saved, git: crate::runtime::git::Git) -> World {
     let port = 52000 + (std::process::id() % 900) as u16 * 10 + PORTS.fetch_add(1, Ordering::SeqCst);
     let demo = Arc::new(DemoWorld::new(port));
     let w = demo.create().expect("the demo's world");
@@ -39,7 +45,8 @@ fn world_with(store: Saved) -> World {
     let mut env = process_env();
     env.insert("XENONET_CODEX_BIN".into(), json!("/nonexistent/codex"));
     xenonet_platforms::install();
-    let cfg = MapConfig::new(true, false, env, &home, Some(&w));
+    let mut cfg = MapConfig::new(true, false, env, &home, Some(&w));
+    cfg.git = git;
     let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../schemas");
     let vendor = Vendor::new(dir, Arc::new(Mutex::new(xenonet_schema::drift::DriftLog::default())));
     // What the service saves as it starts the demo: Nova's identities.
@@ -55,6 +62,31 @@ fn world_with(store: Saved) -> World {
     let state = MapState::new(cfg, store, vendor, &WireEnv::new("0.0.0"), Readers::Demo(demo), live);
     let root = w["root"].as_str().unwrap_or_default().to_string();
     World { state, root, home: w["home"].as_str().unwrap_or_default().to_string() }
+}
+
+// This machine's git, with something in the way of its first run: a phase
+// of a refresh to hold up, or to panic in.
+struct Hindered(AtomicBool, fn());
+
+#[async_trait]
+impl crate::runtime::git::GitHost for Hindered {
+    fn available(&self) -> bool {
+        crate::runtime::git::git_available()
+    }
+    async fn run(&self, args: &[String], env: &[(String, String)], clear: bool, timeout: Duration) -> crate::runtime::git::Ran {
+        if !self.0.swap(true, Ordering::SeqCst) {
+            crate::runtime::util::blocking(self.1).await;
+        }
+        crate::runtime::git::run_git(args, env, clear, timeout).await
+    }
+}
+
+fn hindered(by: fn()) -> World {
+    let w = world_on(crate::runtime::saved::in_memory(), crate::runtime::git::Git::new(Hindered(AtomicBool::new(false), by)));
+    // The next refresh reads the repos, as the first after a start does.
+    let root = w.state.projects_dir();
+    lock(&w.state.inner).repo_pass_for = path_key(&root);
+    w
 }
 
 const SESSION1: &str = "claude:0190d3e0-0000-7000-8000-000000000001";
@@ -97,6 +129,39 @@ async fn a_refresh_maps_the_world_and_says_so_once() {
     assert_eq!(s.node_of(SESSION1).and_then(|n| n.get("title").cloned()), Some(json!("Add partial refunds to the orders API")));
     assert!(s.home(SESSION1).is_some_and(|h| h.starts_with("project:")), "a session lives in its project");
     let _ = &w.home;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_slow_refresh_says_which_phase_took_the_time() {
+    if !crate::runtime::git::git_available() {
+        return;
+    }
+    let w = hindered(|| std::thread::sleep(Duration::from_secs(2)));
+    let asked = std::time::Instant::now();
+    w.state.refresh_map().await.expect("a map");
+    let took = asked.elapsed().as_secs_f64() * 1e3;
+    let map = items(Some(&w.state.blocks().expect("the blocks"))).iter().find(|b| b["name"] == "map").cloned().expect("the map's block");
+    let ms = map["last"]["ms"].as_f64().expect("its time");
+    let phases: Vec<(&str, f64)> = map["last"]["phases"].as_object().expect("phases").iter().map(|(k, v)| (k.as_str(), v.as_f64().unwrap())).collect();
+    let longest = phases.iter().max_by(|a, b| a.1.total_cmp(&b.1)).expect("a phase");
+    assert!(longest.0 == "repos" && longest.1 >= 2000.0, "{map}");
+    assert!((phases.iter().map(|(_, d)| d).sum::<f64>() - ms).abs() < 2.0 && ms <= took, "the phases are the whole refresh ({took}): {map}");
+    assert_eq!(map["slowest"], map["last"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refresh_that_panics_fails_and_the_next_one_makes_the_map() {
+    if !crate::runtime::git::git_available() {
+        return;
+    }
+    let w = hindered(|| panic!("a repo it can't read"));
+    let s = &w.state;
+    let (a, b) = tokio::join!(s.refresh_map(), s.refresh_map());
+    assert_eq!((a.err().as_deref(), b.err().as_deref()), (Some("it panicked: a repo it can't read"), Some("it panicked: a repo it can't read")), "each who waited hears why");
+    assert_eq!(s.refreshes.health()["state"], "degraded");
+    let g = s.refresh_after().await.expect("a map");
+    assert!(items(g.get("nodes")).iter().any(|n| s_of(n, "id") == Some(SESSION1)));
+    assert_eq!(s.refreshes.health()["state"], "running");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -450,6 +515,46 @@ async fn a_turn_that_ends_with_uncommitted_work_is_nudged_once() {
     assert_eq!(sent(s, "activity").len(), 1, "not a turn you stopped");
 }
 
+// What a push from a terminal and Confirm change of a project, which no
+// session's writing goes with.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_push_and_a_confirmed_checkout_reach_the_page() {
+    if !crate::runtime::git::git_available() {
+        return;
+    }
+    let w = world();
+    let s = &w.state;
+    s.refresh_map().await.expect("a map");
+    s.refresh_repos().await;
+    let of = |g: &Value, name: &str| items(g.get("nodes")).iter().find(|n| s_of(n, "kind") == Some("project") && s_of(n, "name") == Some(name)).cloned();
+    let atlas = of(&s.graph().expect("graph").expect("a map"), "atlas-api").expect("atlas-api");
+    let path = s_of(&atlas, "path").expect("its folder").to_string();
+    let git = |dir: &str, args: &[&str]| {
+        use xenonet_os::process::Background as _;
+        let out = std::process::Command::new("git").no_window().args(xenonet_demo::GIT).args(args).current_dir(dir).output().expect("git");
+        assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+    let copy = std::path::Path::new(&path).with_file_name("atlas-api-copy").to_string_lossy().into_owned();
+    git(&path, &["clone", "-q", ".", &copy]);
+    git(&copy, &["commit", "-q", "--allow-empty", "-m", "to push"]);
+    let upstream = format!("refs/remotes/origin/{}", git(&copy, &["branch", "--show-current"]));
+    git(&copy, &["remote", "set-url", "origin", atlas["git"]["origin"].as_str().expect("its remote")]);
+    let _ = s.rescan_projects().await.expect("scanned");
+    s.refresh_repos().await;
+    let node = of(&s.graph().expect("graph").expect("a map"), "atlas-api-copy").expect("the copy");
+    assert_eq!((node["repo"]["ahead"].as_u64(), node["confirmed"].as_bool()), (Some(1), Some(false)), "{node}");
+    // As a push leaves the repo: its upstream where its branch is.
+    clear(s);
+    git(&copy, &["update-ref", &upstream, "HEAD"]);
+    s.refresh_repos().await;
+    assert_eq!(sent(s, "graph").first().and_then(|g| of(g, "atlas-api-copy")).map(|n| n["repo"]["ahead"].clone()), Some(json!(0)));
+    clear(s);
+    s.store.core().confirm_checkout(s_of(&node, "checkout").expect("its checkout")).expect("confirmed");
+    s.refresh_after().await.expect("a map");
+    assert_eq!(sent(s, "graph").first().and_then(|g| of(g, "atlas-api-copy")).map(|n| n["confirmed"].clone()), Some(json!(true)));
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn runs_actors_report_are_sessions_on_the_map() {
     let w = world();
@@ -792,7 +897,7 @@ async fn a_session_folder_below_a_ruled_project_is_placed_by_the_projects_rule()
     let (notes_s, sub_s) = (notes.to_string_lossy().into_owned(), notes.join("sub").to_string_lossy().into_owned());
     // Outside git the store keeps the folder a session ran in at the
     // subfolder itself, deeper than the project it is in.
-    let by_key = s.store.reconcile_checkouts(vec![json!({ "path": notes_s, "why": "folder" }), json!({ "path": sub_s, "why": "session" })]).expect("kept");
+    let by_key = s.store.reconcile_checkouts(vec![json!({ "path": notes_s, "why": "folder" }), json!({ "path": sub_s, "why": "session" })], &[]).expect("kept");
     let notes_ch = by_key.get(&path_key(&notes_s).expect("a key")).expect("notes").clone();
     let id = format!("project:{}", notes_ch["id"].as_str().expect("an id"));
     s.store.set_identity_rule(&id, Some(&json!({ "claude": "nova@example.com", "mode": "refuse" })));
@@ -801,4 +906,166 @@ async fn a_session_folder_below_a_ruled_project_is_placed_by_the_projects_rule()
     // And a store that can't say is no answer, not "no rule".
     fails.store(true, Ordering::SeqCst);
     assert!(s.identity_project(&format!("{sub_s}/deep")).is_err());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn folders_named_and_taken_away_before_a_restart_are_in_the_answer() {
+    let (home, home_s, mut cfg) = two_folders_world("named", &[".claude-work", ".claude-play"], "0190d3e0-0000-7000-8000-00000000cccc");
+    let at = |f: &str| std::path::Path::new(&home_s).join(f).to_string_lossy().into_owned();
+    let (work, play) = (at(".claude-work"), at(".claude-play"));
+    // The service started with the first one named.
+    let store = crate::runtime::saved::in_memory();
+    let started = std::collections::BTreeMap::from([("claude".to_string(), vec![work.clone()])]);
+    store.set_app_roots(&started).expect("saved");
+    cfg.name_roots(&started);
+    let s = real_state(cfg, store);
+    let of = |v: &Value| {
+        let claude = items(v.get("apps")).iter().find(|a| a["app"] == "claude").cloned().expect("claude");
+        let roots: Vec<(Option<String>, bool, bool)> =
+            items(claude.get("roots")).iter().map(|r| (r["root"].as_str().map(str::to_string), r["named"] == true, r["read"] == true)).collect();
+        (roots, claude["candidates"].clone(), v["restart"] == true)
+    };
+    let own = (None, false, true);
+    assert_eq!(of(&s.app_roots().expect("the folders")), (vec![own.clone(), (Some(work.clone()), true, true)], json!([play]), false));
+    // One more named: it's in the list the next change is made to.
+    let more = s.set_app_roots(json!("claude"), json!([work, play])).await.expect("named");
+    assert_eq!(of(&more), (vec![own.clone(), (Some(work.clone()), true, true), (Some(play.clone()), true, false)], json!([]), true));
+    assert_eq!(s.app_roots().expect("the folders"), more);
+    // The first taken away: no longer named, though it's read until the
+    // service starts again.
+    let less = s.set_app_roots(json!("claude"), json!([play])).await.expect("taken away");
+    assert_eq!(of(&less), (vec![own, (Some(work), false, true), (Some(play), true, false)], json!([]), true));
+    s.end();
+    std::fs::remove_dir_all(&home).expect("cleaned up");
+}
+
+// A drive that went and came back: the folder is away, then something that
+// isn't a folder is in its place, then it's back. An empty one is empty.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_projects_folder_that_cant_be_read_keeps_its_projects() {
+    let w = world();
+    let s = &w.state;
+    let projects = |g: &Value| -> Vec<(String, Value, Value)> {
+        let nodes = items(g.get("nodes")).iter().filter(|n| s_of(n, "kind") == Some("project"));
+        nodes.map(|n| (s_of(n, "id").unwrap_or_default().to_string(), n["projectId"].clone(), n["confirmed"].clone())).collect()
+    };
+    let source = |g: &Value| items(g.get("sources")).iter().find(|x| s_of(x, "name") == Some("projects")).cloned().expect("the source");
+    let kept = || s.store.kept_checkouts().expect("the checkouts").len();
+    let first = s.refresh_map().await.expect("a map");
+    let (had, checkouts) = (projects(&first), kept());
+    let path = items(first.get("nodes")).iter().find(|n| s_of(n, "name") == Some("atlas-api")).and_then(|n| s_of(n, "path")).expect("atlas-api").to_string();
+    let id = s.identity_project(&path).expect("its project")["project"]["id"].clone();
+    s.set_identity_rule(id, json!({ "claude": "nova@example.com", "mode": "refuse" })).await.expect("a rule");
+    let root = std::path::PathBuf::from(s.projects_dir());
+    let away = root.with_extension("away");
+    std::fs::rename(&root, &away).expect("away");
+    for file in [false, true] {
+        if file {
+            std::fs::write(&root, "").expect("a file");
+        }
+        let g = s.refresh_map().await.expect("a map");
+        assert_eq!(projects(&g), had);
+        let st = source(&g);
+        assert!(st["ok"] == false && s_of(&st, "error").is_some_and(|e| e.contains("couldn't read")), "{st}");
+        assert_eq!(kept(), checkouts, "none is gone");
+        assert_eq!(s.identity_project(&path).expect("its project")["rule"]["mode"], "refuse");
+    }
+    std::fs::remove_file(&root).expect("the file away");
+    std::fs::create_dir(&root).expect("an empty folder");
+    let g = s.refresh_map().await.expect("a map");
+    assert!(source(&g)["ok"] == true && projects(&g).len() < had.len() && kept() < checkouts, "read, and empty");
+    std::fs::remove_dir(&root).expect("the empty one away");
+    std::fs::rename(&away, &root).expect("back");
+    assert_eq!(projects(&s.refresh_map().await.expect("a map")), had);
+}
+
+// The same for one root of two, on a drive: the other's repos are found,
+// placed and watched as ever, and what the store holds of the one that's
+// out waits for it, over a start of the service too.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_root_on_a_drive_thats_out_holds_up_no_other_root() {
+    let id = "0190d3e0-0000-7000-8000-00000000dddd";
+    let (home, home_s, cfg) = two_folders_world("drive", &[".claude"], id);
+    let home_at = std::path::PathBuf::from(&home_s);
+    let git = |dir: &std::path::Path, args: &[&str]| {
+        let ran = std::process::Command::new("git").args(xenonet_demo::GIT).args(args).current_dir(dir).output().expect("git");
+        assert!(ran.status.success(), "{ran:?}");
+    };
+    let repo = |dir: std::path::PathBuf, origin: &str| {
+        std::fs::create_dir_all(dir.join("src")).expect("a folder");
+        git(&dir, &["init", "-q", "-b", "main"]);
+        git(&dir, &["remote", "add", "origin", origin]);
+    };
+    let (drive, out) = (home_at.join("drive"), home_at.join("out"));
+    for clone in ["ledger", "ledger-copy"] {
+        repo(drive.join("work").join(clone), "https://github.com/nova/ledger.git");
+    }
+    // The root is a link to the drive where one can be made, and a session
+    // records the folder it leads to.
+    #[cfg(unix)]
+    let ext = {
+        std::os::unix::fs::symlink(drive.join("work"), home_at.join("ext")).expect("a link");
+        home_at.join("ext")
+    };
+    #[cfg(not(unix))]
+    let ext = drive.join("work");
+    let ran_in = drive.join("work").join("ledger").join("src").to_string_lossy().into_owned();
+    let line = json!({ "type": "user", "uuid": "u2", "parentUuid": null, "sessionId": "0190d3e0-0000-7000-8000-00000000eeee", "cwd": ran_in, "version": "2.0.1", "timestamp": xenonet_text::time::iso(now_ms() - 50e3), "message": { "role": "user", "content": "Close the month" } });
+    let at = home_at.join(".claude").join("projects").join("-ledger");
+    std::fs::create_dir_all(&at).expect("its folder");
+    std::fs::write(at.join("0190d3e0-0000-7000-8000-00000000eeee.jsonl"), xenonet_text::json::stringify(&line, 0) + "\n").expect("a transcript");
+
+    let store = crate::runtime::saved::in_memory();
+    store.set_roots(&[ext.to_string_lossy().into_owned()]).expect("named");
+    let on_drive = || -> Vec<Value> {
+        let all = store.kept_checkouts().expect("the checkouts");
+        all.into_iter().filter(|c| s_of(c, "path").is_some_and(|p| std::path::Path::new(p).starts_with(&ext) || std::path::Path::new(p).starts_with(&drive))).collect()
+    };
+    let source = |g: &Value| items(g.get("sources")).iter().find(|x| s_of(x, "name") == Some("projects")).cloned().expect("the source");
+    let watched = |s: &MapState, dir: &std::path::Path| lock(&s.repo_watches).contains_key(&path_key(&dir.to_string_lossy()).expect("a key"));
+    let first = real_state(cfg.clone(), store.clone());
+    first.refresh_map().await.expect("a map");
+    for c in on_drive().iter().filter(|c| c["confirmed"] == false) {
+        store.core().confirm_checkout(s_of(c, "id").expect("an id")).expect("confirmed");
+    }
+    let had = on_drive();
+    assert!(had.len() >= 2 && had.iter().all(|c| c["confirmed"] == true && s_of(c, "kind") == Some("repo")), "{had:?}");
+    assert!(watched(&first, &ext.join("ledger")));
+
+    std::fs::rename(&drive, &out).expect("out");
+    let second = real_state(cfg, store.clone());
+    for (s, clone) in [(&first, "one"), (&second, "two")] {
+        let dir = home_at.join("Projects").join(clone);
+        repo(dir.clone(), &format!("https://github.com/nova/{clone}.git"));
+        if clone == "one" {
+            s.refresh_map().await.expect("a map");
+        } else {
+            s.begin().await.expect("started");
+        }
+        let g = s.graph().expect("a map").expect("made");
+        let st = source(&g);
+        assert!(st["ok"] == false && s_of(&st, "error").is_some_and(|e| e.contains(&*ext.to_string_lossy())), "{st}");
+        assert_eq!(on_drive(), had, "as it was");
+        let node = items(g.get("nodes")).iter().find(|n| s_of(n, "name") == Some(clone)).cloned().expect("the new clone");
+        assert!(node["confirmed"] == true && node["projectId"].is_string(), "{node}");
+        assert!(watched(s, &dir) && !watched(s, &ext.join("ledger")), "what's there");
+    }
+    first.end();
+
+    // Back, on another branch: watched anew, and read once it is.
+    git(&out.join("work").join("ledger"), &["symbolic-ref", "HEAD", "refs/heads/april"]);
+    std::fs::rename(&out, &drive).expect("back");
+    let g = second.refresh_after().await.expect("a map");
+    assert_eq!(source(&g)["ok"], true);
+    assert_eq!(on_drive().len(), had.len());
+    assert!(on_drive().iter().zip(&had).all(|(is, was)| is["id"] == was["id"] && is["project"] == was["project"] && is["confirmed"] == true));
+    assert!(watched(&second, &ext.join("ledger")));
+    let key = path_key(&ext.join("ledger").to_string_lossy()).expect("a key");
+    let since = std::time::Instant::now();
+    while second.repos.status_of(&key).is_none_or(|v| v["branch"] != "april") {
+        assert!(since.elapsed() < Duration::from_secs(30), "{:?}", second.repo_status());
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    second.end();
+    std::fs::remove_dir_all(&home).expect("cleaned up");
 }

@@ -14,8 +14,9 @@ use xenonet_blocks::scanner::{Limits, Rules, Scanner};
 use xenonet_blocks::Halt;
 use xenonet_os::fs::{DirEntry, Fs, StdFs};
 
-/// What a scan found: the projects, the scan's status, and the folders
-/// it looked at (for Codex's outline).
+/// What a scan found: the projects, the scan's status (`ok` false, with an
+/// `error`, when the root itself couldn't be read), and the folders it looked
+/// at (for Codex's outline).
 #[derive(Clone, Debug, Default)]
 pub struct Scanned {
     pub projects: Vec<Value>,
@@ -98,6 +99,7 @@ impl Projects {
         };
         let aborted = || stop.is_some_and(|s| s.load(Ordering::SeqCst));
         let mut now = || self.clock.now();
+        let mut unread = None;
         let mut w = scanner.begin_breadth(root, Limits { depth, folders: max_dirs, ms: f64::INFINITY }, &mut now);
         while w.more() {
             let level = w.n;
@@ -110,6 +112,9 @@ impl Projects {
                 let ents: Vec<DirEntry> = match StdFs.read_dir(&read.dir) {
                     Ok(e) => e,
                     Err(e) => {
+                        if level == 0 {
+                            unread = Some(format!("couldn't read {} ({})", read.dir, e.code_or_message()));
+                        }
                         if !scanner.read_failed(&mut w, &read.dir, &e) {
                             scanner.skip(&mut w, read.slot);
                             continue;
@@ -128,17 +133,17 @@ impl Projects {
             return Err("This operation was aborted".into());
         }
         if !scan.root_read {
-            return Ok(Scanned { projects: Vec::new(), scan: json!({ "ok": false, "ms": num(self.clock.now() - started) }), folders: Vec::new() });
+            return Ok(Scanned { projects: Vec::new(), scan: json!({ "ok": false, "error": unread, "ms": num(self.clock.now() - started) }), folders: Vec::new() });
         }
         let last = scanner.last.clone();
         let (dirs_read, truncated) = last.map_or((0, false), |l| (l.read, l.truncated.is_some()));
         let found = scan.finish(session_dirs, Some(&max_submodules), &mut lock(&self.facts), self.clock.now()).map_err(|e| e.0)?;
         let at = self.clock.now();
-        Ok(Scanned {
-            projects: found.projects,
-            scan: json!({ "ok": true, "at": num(at), "ms": num(at - started), "dirsRead": dirs_read, "truncated": truncated, "depth": num(depth), "maxDirs": num(max_dirs), "groups": found.groups, "projects": found.count }),
-            folders: found.folders,
-        })
+        let mut scan = json!({ "ok": unread.is_none(), "at": num(at), "ms": num(at - started), "dirsRead": dirs_read, "truncated": truncated, "depth": num(depth), "maxDirs": num(max_dirs), "groups": found.groups, "projects": found.count });
+        if let Some(why) = unread {
+            scan["error"] = json!(why);
+        }
+        Ok(Scanned { projects: found.projects, scan, folders: found.folders })
     }
 }
 
@@ -176,7 +181,10 @@ mod tests {
         assert!(found.scan["groups"].as_u64().unwrap() >= 1);
         assert_eq!(p.health()["state"], "running");
         let gone = p.scan("/nowhere/at/all", vec![], json!({}), json!({}), true, None).await.unwrap();
-        assert_eq!(gone.scan["ok"], false);
+        assert_eq!((gone.scan["ok"].as_bool(), gone.scan["error"].as_str()), (Some(false), Some("couldn't read /nowhere/at/all (ENOENT)")));
+        // Any other error leaves it unread too, not empty.
+        let file = p.scan(&format!("{r}/notes/todo.md"), vec![], json!({}), json!({}), true, None).await.unwrap();
+        assert_eq!(file.scan["ok"], false, "{}", file.scan);
         let stop = Arc::new(AtomicBool::new(true));
         assert!(p.scan(&r, vec![], json!({}), json!({}), true, Some(stop)).await.is_err(), "no longer wanted");
         std::fs::remove_dir_all(&root).unwrap();

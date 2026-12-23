@@ -149,9 +149,10 @@ impl Saved {
 
     /// What the map found (`[{ path, why }]`) diffed into the store's
     /// checkouts, each change logged: this machine's checkouts by path key.
-    /// None without a store.
-    pub fn reconcile_checkouts(&self, found: Vec<Value>) -> Option<std::collections::HashMap<String, Value>> {
-        let out = self.store.reconcile_checkouts(&Value::Array(found));
+    /// Those in a root that couldn't be read (`unread`, path keys) stay as
+    /// they were. None without a store.
+    pub fn reconcile_checkouts(&self, found: Vec<Value>, unread: &[String]) -> Option<std::collections::HashMap<String, Value>> {
+        let out = self.store.reconcile_checkouts(&Value::Array(found), unread);
         let out = match out {
             Ok(v) => v,
             Err(e) => {
@@ -307,8 +308,8 @@ impl Store for Flaky {
     fn set_app_roots(&self, roots: &Value) -> xenonet_api::cores::R<()> {
         self.0.set_app_roots(roots)
     }
-    fn reconcile_checkouts(&self, found: &Value) -> xenonet_api::cores::R<Value> {
-        self.0.reconcile_checkouts(found)
+    fn reconcile_checkouts(&self, found: &Value, unread: &[String]) -> xenonet_api::cores::R<Value> {
+        self.0.reconcile_checkouts(found, unread)
     }
     fn agents_of(&self, sessions: &[String]) -> xenonet_api::cores::R<Value> {
         self.0.agents_of(sessions)

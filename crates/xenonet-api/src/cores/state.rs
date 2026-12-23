@@ -178,9 +178,10 @@ pub trait State: Send + Sync {
         Vec::new()
     }
     /// The folders each app is read from: its default one, those you named
-    /// (`xenonet apps folders`), and the ones its adapter proposes, which
-    /// nothing reads until you name them. `restart` says the saved folders
-    /// are not the ones this service started with.
+    /// (`named`, as they are saved now), and the ones its adapter proposes,
+    /// which nothing reads until you name them. A folder this service
+    /// started with has `read`: one named since hasn't, and one taken away
+    /// since has it without `named`. `restart` says there is either.
     fn app_roots(&self) -> R<Value> {
         pending(M)
     }

@@ -49,6 +49,11 @@ the system drops events.
   went wrong just now is a note, since it's tried again by itself. A
   block whose source `xenonet.sources` already reports as failed is left
   to that check, so a source that fails is said once.
+- The map's own block, `map`, is the refresh that makes it. Beside the
+  rest of its health it has `last` and `slowest`: when that refresh ended,
+  its `ms`, and the `phases` it spent them in, which add up to it. A
+  refresh that takes a second or more also leaves a `state.slow` line in
+  the service's log with its phases, longest first.
 - Health is about the machinery, not the news it brings: a source that
   answers "nothing to report" (plan usage without a sign-in) is fine. An
   idle block isn't a problem: the Codex client stays idle until something
