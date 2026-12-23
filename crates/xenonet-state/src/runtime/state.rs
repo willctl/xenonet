@@ -1224,9 +1224,12 @@ impl MapState {
                 Event::NewFile(_) | Event::Changed { .. } if listening => self.refresh_in(Duration::from_millis(SETTLE_MS)),
                 // The reconcile read what the watcher missed, or a watch
                 // just made misses what came before it: the repos' status
-                // and identities are read again too.
+                // and identities are read again too. A watch says nothing of
+                // the sessions, which aren't listed again for it.
                 Event::Reconciled { app: None, .. } | Event::Watched if listening => {
-                    self.refresh_in(Duration::ZERO);
+                    if !matches!(e, Event::Watched) {
+                        self.refresh_in(Duration::ZERO);
+                    }
                     if let Some(me) = self.arc() {
                         tokio::spawn(async move { me.refresh_repos().await });
                     }
