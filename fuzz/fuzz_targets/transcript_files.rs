@@ -9,7 +9,9 @@
 // transcript in pieces that can end anywhere and must find the same lines
 // as one read of it. The first byte picks Claude Code or Codex and where
 // the tailer's pieces end; a NUL splits the transcript from its
-// custom-title.json sidecar.
+// custom-title.json sidecar, and another the sidecar from what a subagent
+// of a Claude Code session is for: with one, stats reads the transcript's
+// second half as that subagent's file.
 
 use libfuzzer_sys::fuzz_target;
 use std::path::PathBuf;
@@ -57,6 +59,9 @@ fuzz_target!(|data: &[u8]| {
     let Some((&how, body)) = data.split_first() else { return };
     let codex = how & 1 != 0;
     let (transcript, sidecar) = xenonet_fuzz::split(body, 0);
+    let (sidecar, label) = xenonet_fuzz::split(sidecar, 0);
+    // Only Claude Code says what a subagent is for, and never in blanks.
+    let label = Some(xenonet_fuzz::text(label)).filter(|l| !codex && !l.trim().is_empty());
     let root = dir();
     let file = root.join("demo-atlas").join(format!("{ID}.jsonl"));
     let title = root.join("demo-atlas").join(ID).join("custom-title.json");
@@ -89,8 +94,10 @@ fuzz_target!(|data: &[u8]| {
         assert_eq!(found, at_once, "the same lines, however the reads were cut");
         let vendor = vendor();
         let app = if codex { "codex" } else { "claude" };
-        if let Ok(lines) = stats::read_lines(&vendor, &file, app) {
-            let _ = session_stats(&format!("{app}:{ID}"), vec![File { agent: None, lines }], GrokFiles::default());
+        if let Ok(mut lines) = stats::read_lines(&vendor, &file, app) {
+            let sub = label.as_ref().map(|l| File { agent: Some("a1".into()), label: Some(l.clone()), lines: lines.split_off(lines.len() / 2) });
+            let files = std::iter::once(File { agent: None, label: None, lines }).chain(sub).collect();
+            let _ = session_stats(&format!("{app}:{ID}"), files, GrokFiles::default());
         }
         if codex {
             let rollouts = Rollouts::default();
