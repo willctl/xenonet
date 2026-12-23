@@ -7,13 +7,11 @@ use crate::cores;
 use crate::js::{list, num, on, str, t};
 use crate::out::{c, json, plural, print, table, Done, Fail, Layout};
 use crate::reach::find;
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 use xenonet_api::client::name_of;
 use xenonet_text::units::to_fixed;
 
 pub const HELP: &str = include_str!("help/doctor.txt");
-
-const STATUSES: [&str; 5] = ["ok", "info", "warn", "fail", "skip"];
 
 // The first Claude Code with channels, and how long a session listens
 // after its turns (core/delivery/setup.js's CHANNELS_FROM and
@@ -42,35 +40,36 @@ fn paint(status: &str) -> &'static str {
     }
 }
 
-/// How many results have each status (core/doctor/index.js's summarize).
-pub fn summarize(results: &[Value]) -> Value {
-    let mut m = Map::new();
-    for s in STATUSES {
-        m.insert(s.into(), json!(results.iter().filter(|r| str(r, "status") == Some(s)).count()));
-    }
-    Value::Object(m)
-}
-
 /// The doctor, wherever it's asked for (core/doctor/checkup.js): a running
 /// XenoNet runs it, since it knows its own sources and connections; with
 /// none running, it runs here, and the checks that need XenoNet are
-/// skipped. `only` keeps the checks whose id starts with one of its
-/// entries.
+/// skipped. `only` runs just the checks whose id is one of its entries, or
+/// in one of its groups.
 pub fn checkup(flags: &Flags, only: Option<&[String]>) -> Result<Value, Fail> {
     let Some(s) = find(flags) else { return cores::checkup_here(flags, only) };
-    let result = s.post("/api/doctor", &json!({}), &[])?;
-    let all = list(&result, "results");
-    let results: Vec<Value> = match only {
-        Some(only) => all.iter().filter(|r| only.iter().any(|o| t(r, "id") == *o || t(r, "id").starts_with(&format!("{o}.")))).cloned().collect(),
-        None => all.to_vec(),
-    };
-    // As {...result, results, summary, by}: a key the answer has keeps its place.
-    let summary = summarize(&results);
-    let mut out = result.as_object().cloned().unwrap_or_default();
-    out.insert("results".into(), Value::Array(results));
-    out.insert("summary".into(), summary);
-    out.insert("by".into(), json!(name_of(&s)));
-    Ok(Value::Object(out))
+    let mut result = s.post("/api/doctor", &only.map_or_else(|| json!({}), |o| json!({ "only": o })), &[])?;
+    result["by"] = json!(name_of(&s));
+    Ok(result)
+}
+
+/// The checks `--only` names, or None without it: each entry a check or a
+/// group of them, since a misspelled one would run nothing and pass.
+fn only(flags: &Flags) -> Result<Option<Vec<String>>, Fail> {
+    if !flags.has("only") {
+        return Ok(None);
+    }
+    let named: Vec<String> = flags.str("only").unwrap_or_default().split(',').map(|x| xenonet_text::text::trim(x).to_string()).filter(|x| !x.is_empty()).collect();
+    let groups = super::words::groups().join(", ");
+    let all = xenonet_doctor::checks::all();
+    // A machine's network has checks of its own, which only it knows.
+    let known = |x: &String| x.starts_with("network.") || all.iter().any(|(id, ..)| xenonet_doctor::run::kept(id, std::slice::from_ref(x)));
+    if let Some(x) = named.iter().find(|x| !known(x)) {
+        return Err(Fail::new(format!("the doctor has no check called {x}. --only takes {groups}, or one check's id"), 2));
+    }
+    if named.is_empty() {
+        return Err(Fail::new(format!("--only needs the checks to run: {groups}, or one check's id"), 2));
+    }
+    Ok(Some(named))
 }
 
 fn live(flags: &Flags) -> Done {
@@ -127,9 +126,13 @@ pub fn run(_args: &[String], flags: &Flags) -> Done {
     if flags.on("live") {
         return live(flags);
     }
-    let only: Option<Vec<String>> = flags.str("only").map(|o| o.split(',').map(|x| xenonet_text::text::trim(x).to_string()).filter(|x| !x.is_empty()).collect());
+    let only = only(flags)?;
     let result = checkup(flags, only.as_deref())?;
     let results = list(&result, "results");
+    // No check run is no word that things are fine.
+    if let Some(only) = only.as_ref().filter(|_| results.is_empty()) {
+        return Err(Fail::new(format!("nothing to check here for {}: this XenoNet has no such check", only.join(", ")), 1));
+    }
     let count = |status: &str| results.iter().filter(|r| str(r, "status") == Some(status)).count();
     let fails = count("fail");
     if flags.on("json") {
@@ -171,9 +174,28 @@ pub fn run(_args: &[String], flags: &Flags) -> Done {
         }
         said.join(" and ")
     } else {
-        c::green("Everything XenoNet needs is in place")
+        c::green(if only.is_some() { "Nothing is wrong in these checks" } else { "Everything XenoNet needs is in place" })
     };
     let by = if on(&result, "by") { format!(", run by {}", t(&result, "by")) } else { String::new() };
     print(format!("{verdict} {}", c::dim(format!("· {} in {} s{by}", plural(results.len() as f64, "check"), to_fixed(num(&result, "ms") / 1000.0, 1)))));
     Ok(i32::from(fails > 0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::only;
+    use crate::args::parse;
+
+    #[test]
+    fn only_takes_the_doctors_checks_and_refuses_a_name_it_has_no_check_for() {
+        xenonet_platforms::install();
+        let of = |a: &[&str]| only(&parse(&a.iter().map(ToString::to_string).collect::<Vec<_>>()).flags).map_err(|f| (f.code, f.message));
+        assert_eq!(of(&["doctor"]), Ok(None));
+        assert_eq!(of(&["doctor", "--only", "service, system.git,network.relay.x"]), Ok(Some(vec!["service".into(), "system.git".into(), "network.relay.x".into()])));
+        let (code, why) = of(&["doctor", "--only", "service,servce"]).expect_err("a misspelled group");
+        assert!(code == 2 && why.contains("no check called servce") && why.contains("contracts, claude"), "{why}");
+        for none in [&["doctor", "--only"][..], &["doctor", "--only="], &["doctor", "--only", ","]] {
+            assert_eq!(of(none).expect_err("nothing named").0, 2);
+        }
+    }
 }
