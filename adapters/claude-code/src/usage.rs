@@ -108,7 +108,7 @@ async fn ask_at(url: &str, token: &str, vendor: &dyn VendorCheck, now: f64) -> V
 /// Claude Code's sign-in in a credentials text (the keychain item's or
 /// .credentials.json's): its token and when it expires. Other tokens the
 /// same text holds (MCP servers') are left alone.
-fn token_of(text: Option<&str>) -> Option<(String, Option<f64>)> {
+pub fn token_of(text: Option<&str>) -> Option<(String, Option<f64>)> {
     let v = json::parse(text.unwrap_or("null")).ok()?;
     let oauth = opt_prop(Some(&v), "claudeAiOauth");
     let token = opt_prop(oauth, "accessToken").and_then(Value::as_str).filter(|t| !t.is_empty())?;
@@ -137,7 +137,7 @@ fn window(w: Option<&Value>) -> (Value, Value) {
 /// The windows XenoNet shows, as percentages, with when each resets: {
 /// fiveHour, sevenDay, resets: { fiveHour, sevenDay }, observedAt, source },
 /// or None when the answer has neither.
-fn parse_usage(body: Option<&Value>, now: f64) -> Option<Value> {
+pub fn parse_usage(body: Option<&Value>, now: f64) -> Option<Value> {
     let (five, five_at) = window(opt_prop(body, "five_hour"));
     let (seven, seven_at) = window(opt_prop(body, "seven_day"));
     if five.is_null() && seven.is_null() {
@@ -153,7 +153,7 @@ fn reason(text: &str) -> Value {
 /// Why a sign-in can't be used now ({ reason }), or None when it can: none
 /// found, or one that has expired (Claude Code refreshes it on its next
 /// request; XenoNet never does).
-fn sign_in_problem(cred: Option<&Value>, now: f64) -> Option<Value> {
+pub fn sign_in_problem(cred: Option<&Value>, now: f64) -> Option<Value> {
     if !truthy(cred) {
         return Some(reason("no Claude Code sign-in found"));
     }
@@ -165,7 +165,7 @@ fn sign_in_problem(cred: Option<&Value>, now: f64) -> Option<Value> {
 }
 
 /// Why the request got no answer: `name` and `message` are the error's.
-fn unreachable(name: Option<&Value>, message: Option<&Value>) -> Value {
+pub fn unreachable(name: Option<&Value>, message: Option<&Value>) -> Value {
     let why = if name.and_then(Value::as_str) == Some("TimeoutError") { "timed out".to_string() } else { message.map_or_else(|| "undefined".to_string(), display) };
     reason(&format!("couldn't reach Anthropic ({why})"))
 }
@@ -174,7 +174,7 @@ fn unreachable(name: Option<&Value>, message: Option<&Value>) -> Value {
 /// for (429, 403), with how long (its retry-after, else 15 minutes); a
 /// refused sign-in (401); another status that isn't a success. None to read
 /// the body.
-fn status_problem(status: Option<&Value>, ok: bool, retry_after: Option<&Value>) -> Option<Value> {
+pub fn status_problem(status: Option<&Value>, ok: bool, retry_after: Option<&Value>) -> Option<Value> {
     let code = status.and_then(Value::as_f64);
     let shown = status.map_or_else(|| "undefined".to_string(), display);
     if code == Some(429.0) || code == Some(403.0) {
@@ -193,7 +193,7 @@ fn status_problem(status: Option<&Value>, ok: bool, retry_after: Option<&Value>)
 
 /// A reading from an answer's body (as its schema let it through): {
 /// usage }, or { reason } when it has no windows.
-fn reading(body: Option<&Value>, now: f64) -> Value {
+pub fn reading(body: Option<&Value>, now: f64) -> Value {
     match parse_usage(body, now) {
         Some(u) => json!({ "usage": u }),
         None => reason("Anthropic's answer had no usage windows"),
@@ -201,14 +201,14 @@ fn reading(body: Option<&Value>, now: f64) -> Value {
 }
 
 /// The version a desktop file says its format is, which picks the schema.
-fn desktop_version(raw: Option<&Value>) -> Option<String> {
+pub fn desktop_version(raw: Option<&Value>) -> Option<String> {
     opt_prop(raw, "version").filter(|v| !v.is_null()).map(display)
 }
 
 /// Why a desktop file's samples can't be read: a file with nothing to read
 /// (`Plain`), or one JS would have thrown a TypeError on (`Type`).
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum DesktopError {
+pub enum DesktopError {
     Plain(String),
     Type(String),
 }
@@ -219,7 +219,7 @@ enum DesktopError {
 /// `checked` what its schema let through; a file with nothing to read (not
 /// an object, or samples of another sort) is an error, so the samples there
 /// were are kept.
-fn desktop_samples(raw: Option<&Value>, checked: Option<&Value>) -> Result<Value, DesktopError> {
+pub fn desktop_samples(raw: Option<&Value>, checked: Option<&Value>) -> Result<Value, DesktopError> {
     let none = || DesktopError::Plain("plan-usage-history.json has no samples XenoNet can read".into());
     if !truthy(checked) {
         return Err(none());
