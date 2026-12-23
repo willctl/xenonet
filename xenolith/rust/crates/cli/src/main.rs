@@ -18,6 +18,7 @@
 //!   xenolith models [...]               which models the curator and Ask use, and the agents behind them
 //!   xenolith sign-in claude|codex       sign in the program the curator uses
 //!   xenolith root [...]                 where this machine's memory is curated (see root_cli.rs)
+//!   xenolith update [--check]           install the newest release (see update_cli.rs)
 //!   xenolith upgrade [--run | --undo]   the upgrade from 1.x: a dry run, doing it, taking it back
 //!                                       (see upgrade_cli.rs)
 //!   xenolith doctor [--json]            where the upgrade stands, and what 1.x left
@@ -40,6 +41,7 @@ mod root_cli;
 mod status_cli;
 mod stdio;
 mod sync_cli;
+mod update_cli;
 mod upgrade_cli;
 
 // The MCP server, shared with xenolith-service.
@@ -56,7 +58,7 @@ fn set_if_unset(k: &str, v: &str) {
 
 fn usage() -> ! {
     eprintln!(
-        "usage: xenolith serve [--read-only | --init] | xenolith hook | xenolith forget \"<text>\" [--ignore-case] [--yes] | xenolith embeddings status|sync | xenolith models [set curator|ask <model> [--effort <level>] | reset curator|ask | check] | xenolith sign-in claude|codex | xenolith root [follow [<space>] | here] [--json] | xenolith spaces [add <space> | bind <space> [--project prj_…] [--run]] | xenolith grant <subject> <scope> | xenolith revoke <subject> [<scope>] | xenolith access | xenolith token create|revoke ... | xenolith audit [verify | tail] | xenolith held [...] | xenolith note \"<title>\" [--body <text>] | xenolith migrate agent-wiki [--dry-run | --run | --resume | --rollback | --finish [--move-wiki] | --update-protocol] [--json] | xenolith status [--port N] [--json] | xenolith upgrade [--run | --undo] [--json] | xenolith doctor [--json] | xenolith sync [status | grant] | xenolith invite <space>... [--level read|append|write] | xenolith join <invite> [--at <ip:port>]... | xenolith --version\n(the HTTP service, the curator and the Windows service: xenolith-service)"
+        "usage: xenolith serve [--read-only | --init] | xenolith hook | xenolith forget \"<text>\" [--ignore-case] [--yes] | xenolith embeddings status|sync | xenolith models [set curator|ask <model> [--effort <level>] | reset curator|ask | check] | xenolith sign-in claude|codex | xenolith root [follow [<space>] | here] [--json] | xenolith spaces [add <space> | bind <space> [--project prj_…] [--run]] | xenolith grant <subject> <scope> | xenolith revoke <subject> [<scope>] | xenolith access | xenolith token create|revoke ... | xenolith audit [verify | tail] | xenolith held [...] | xenolith note \"<title>\" [--body <text>] | xenolith migrate agent-wiki [--dry-run | --run | --resume | --rollback | --finish [--move-wiki] | --update-protocol] [--json] | xenolith status [--port N] [--json] | xenolith update [--check] [--json] | xenolith upgrade [--run | --undo] [--json] | xenolith doctor [--json] | xenolith sync [status | grant] | xenolith invite <space>... [--level read|append|write] | xenolith join <invite> [--at <ip:port>]... | xenolith --version\n(the HTTP service, the curator and the Windows service: xenolith-service)"
     );
     std::process::exit(2)
 }
@@ -97,7 +99,10 @@ fn main() {
     }
     match args.first().map(String::as_str) {
         Some("hook") if args.get(1).map(String::as_str) == Some("stop") => hook::run_stop(),
-        Some("hook") => hook::run(),
+        Some("hook") if args.len() == 1 => hook::run(),
+        // A newer plugin's hook, met by an older program (a downgrade): an answer for another event
+        // would be wrong, and an error would show in every session.
+        Some("hook") => std::process::exit(0),
         Some(cmd @ ("service" | "curator")) => moved(cmd),
         Some(cmd @ ("install" | "uninstall" | "install-service" | "uninstall-service")) => install::main(cmd, &args[1..]),
         Some("forget") => forget::run(&args[1..]),
@@ -109,6 +114,7 @@ fn main() {
         Some("held") => held_cli::run(&args[1..]),
         Some("note") => note_cli::run(&args[1..]),
         Some("status") => status_cli::run(&args[1..]),
+        Some("update") => update_cli::run(&args[1..]),
         Some("upgrade") => upgrade_cli::run(&args[1..]),
         Some("doctor") => doctor_cli::run(&args[1..]),
         Some(cmd @ ("spaces" | "grant" | "revoke" | "access" | "token" | "audit")) => access_cli::run(cmd, &args[1..]),

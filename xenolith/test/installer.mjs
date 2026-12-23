@@ -109,3 +109,64 @@ test('the installer: a sandboxed install merges into your files, re-runs as a no
     await fsp.rm(sb, { recursive: true, force: true, maxRetries: 5 });
   }
 });
+
+test('an app that says no, or never answers, does not keep the others from being connected', { timeout: 120_000, skip: process.platform === 'win32' && 'the stand-ins for the apps are shell scripts' }, async () => {
+  const repo = fileURLToPath(new URL('..', import.meta.url));
+  const sb = fs.realpathSync.native(await fsp.mkdtemp(path.join(os.tmpdir(), 'xenolith-apps-')));
+  const from = path.join(sb, 'payload');
+  const bin = path.join(sb, 'bin');
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(XENOLITH_|XDG_|CODEX_HOME)/.test(k)));
+  // The folders a --sandbox install uses, on every system (install::environment).
+  Object.assign(env, { HOME: sb, XDG_CONFIG_HOME: path.join(sb, '.config'), XDG_DATA_HOME: path.join(sb, '.local', 'share'), XDG_STATE_HOME: path.join(sb, '.local', 'state'), XDG_CACHE_HOME: path.join(sb, '.cache') });
+  try {
+    for (const d of [from, bin, path.join(sb, '.claude'), path.join(sb, '.codex')]) await fsp.mkdir(d);
+    for (const name of ['xenolith', 'xenolith-service', 'xenolith-tray']) await fsp.copyFile(path.join(path.dirname(rustBin()), name), path.join(from, name));
+    await fsp.cp(path.join(repo, 'dist', 'runtime', 'ui'), path.join(from, 'ui'), { recursive: true });
+    await fsp.cp(path.join(repo, 'dist', 'icons'), path.join(from, 'icons'), { recursive: true });
+    const stub = (name, script) => fsp.writeFile(path.join(bin, name), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+    const install = () => spawnSync(path.join(from, 'xenolith'), ['install', '--sandbox', sb], { encoding: 'utf8', timeout: 100_000, env });
+    const rendered = path.join(sb, '.local', 'share', 'xenolith', 'marketplace', 'plugins', 'xenolith');
+    const program = path.join(rendered, '..', '..', '..', 'runtime', 'xenolith');
+    const version = JSON.parse(fs.readFileSync(path.join(repo, 'package.json'), 'utf8')).version;
+
+    // Codex refuses the plugin; Claude Code takes it, as its own CLI does, into its cache.
+    const cache = path.join(sb, '.claude', 'plugins', 'cache');
+    const list = path.join(sb, '.claude', 'plugins', 'installed_plugins.json');
+    await stub('codex', '[ "$2 $3" = "marketplace list" ] && echo personal && exit 0\n[ "$2" = add ] && echo "no such plugin" >&2 && exit 1\nexit 0');
+    await stub(
+      'claude',
+      `case "$2" in
+  install) mkdir -p "${cache}" && rm -rf "${cache}/x" && cp -R "${rendered}" "${cache}/x" && printf '%s' '{"plugins":{"xenolith@xenolith-local":[{"installPath":"${cache}/x"}]}}' > "${list}" ;;
+  list) [ -f "${list}" ] && echo '[{"id":"xenolith@xenolith-local","installPath":"${cache}/x"}]' || echo '[]' ;;
+esac
+exit 0`,
+    );
+    let r = install();
+    assert.equal(r.status, 1, r.stdout);
+    assert.match(r.stdout, /hook OK under sh/, 'the self-test still ran');
+    assert.match(r.stdout, /Installed, but not connected to every app/);
+    assert.match(r.stderr, /1 app\(s\) could not be connected[^]*codex plugin add xenolith@personal failed:\nno such plugin/);
+    assert.match(fs.readFileSync(path.join(sb, '.claude', 'CLAUDE.md'), 'utf8'), /XENOLITH:START/);
+    const doctor = () => Object.fromEntries(JSON.parse(spawnSync(program, ['doctor', '--json'], { encoding: 'utf8', env }).stdout).apps.map((a) => [a.name, a.problem]));
+    assert.deepEqual(doctor(), { 'Claude Code': null, 'Codex and ChatGPT': 'it has no xenolith plugin' });
+
+    // Codex answers again, and keeps its own copy of an older version: doctor says so until the next install.
+    const codexCache = path.join(sb, '.codex', 'plugins', 'cache', 'personal', 'xenolith');
+    await fsp.mkdir(path.join(codexCache, '2.0.1'), { recursive: true });
+    assert.match(doctor()['Codex and ChatGPT'], /^its plugin is at 2\.0\.1, not /);
+    await stub('codex', `[ "$2 $3" = "marketplace list" ] && echo personal\n[ "$2" = add ] && cp -R "${rendered}" "${codexCache}/${version}"\nexit 0`);
+    r = install();
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.deepEqual(doctor(), { 'Claude Code': null, 'Codex and ChatGPT': null });
+    // The hook an app kept runs the program installed now, whatever that hook asks.
+    const hook = JSON.parse(fs.readFileSync(path.join(codexCache, version, 'hooks', 'hooks.json'), 'utf8')).hooks.SessionStart[0].hooks[0].command;
+    const run = (command) => spawnSync('sh', ['-c', command], { encoding: 'utf8', env, input: '{}' });
+    assert.equal(JSON.parse(run(hook).stdout).hookSpecificOutput.hookEventName, 'SessionStart');
+    for (const event of ['stop', 'an-event-from-a-newer-plugin']) assert.deepEqual([run(`${hook} ${event}`).status, run(`${hook} ${event}`).stdout], [0, ''], event);
+    // Turned off by the person: said, and left to them.
+    await fsp.writeFile(path.join(sb, '.claude', 'settings.json'), JSON.stringify({ enabledPlugins: { 'xenolith@xenolith-local': false } }));
+    assert.equal(doctor()['Claude Code'], 'its Xenolith plugin is turned off');
+  } finally {
+    await fsp.rm(sb, { recursive: true, force: true, maxRetries: 5 });
+  }
+});

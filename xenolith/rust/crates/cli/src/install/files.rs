@@ -351,6 +351,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_hooks_are_the_commands_older_plugins_run() {
+        // An app that kept an older copy of the plugin still runs that copy's commands against the
+        // program installed now. So these stay as they have been since 1.9: `xenolith hook` and
+        // `xenolith hook stop`, at one path. If they have to change, keep the old commands working.
+        let hooks = PLUGIN_FILES.iter().find(|(f, _)| *f == "hooks/hooks.json").unwrap().1.replace("\r\n", "\n");
+        assert_eq!(xenolith_core::text::sha256_hex(hooks.as_bytes()), "c19da2d1a008e2d59ff5528bded3cc7e0b09d929b2d3ad86ed5684286412b5bb");
+    }
+
+    #[test]
     fn managed_block_append_replace_remove() {
         let user = "# My rules\n\nBe terse.\n";
         let once = upsert_block(Some(user), "v1 text");
