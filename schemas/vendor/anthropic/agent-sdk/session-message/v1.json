@@ -3,7 +3,7 @@
   "$id": "https://xenonet.dev/schemas/vendor/anthropic/agent-sdk/session-message/v1.json",
   "$comment": "Kept by hand: this file is the definition. docs/design/schemas.md says how vendor schemas change.",
   "title": "A message as the Agent SDK reads it from a transcript",
-  "description": "One of the messages getSessionMessages() returns (SessionMessage), as the console's transcript view reads it. The version is the installed SDK's own.",
+  "description": "One of the messages getSessionMessages() returns (SessionMessage), as the console's transcript view reads it. XenoNet reads the files as the SDK does; the version is the SDK release its reader follows.",
   "oneOf": [
     {
       "type": "object",

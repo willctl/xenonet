@@ -3,7 +3,7 @@
   "$id": "https://xenonet.dev/schemas/vendor/anthropic/agent-sdk/session-listing/v1.json",
   "$comment": "Kept by hand: this file is the definition. docs/design/schemas.md says how vendor schemas change.",
   "title": "A session as the Agent SDK lists it",
-  "description": "One of the sessions listSessions() returns (SDKSessionInfo). The version is the installed SDK's own (its package.json).",
+  "description": "One of the sessions listSessions() returns (SDKSessionInfo). XenoNet reads the files as the SDK does; the version is the SDK release its reader follows.",
   "type": "object",
   "properties": {
     "sessionId": {
@@ -42,6 +42,10 @@
     "createdAt": {
       "description": "Epoch milliseconds",
       "type": "number"
+    },
+    "archived": {
+      "description": "Whether it's archived: false when it was, and was unarchived or sent a prompt since; left out when it never was",
+      "type": "boolean"
     }
   },
   "required": [
