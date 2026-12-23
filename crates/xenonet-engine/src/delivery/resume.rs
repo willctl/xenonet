@@ -5,7 +5,7 @@
 //!
 //! ```text
 //! claude -p --resume <id> [--settings <listen file>]
-//! codex exec resume <id> -
+//! codex exec resume --skip-git-repo-check <id> -
 //! grok -r <id> --output-format streaming-messages-json --prompt-file <file>
 //! ```
 //!

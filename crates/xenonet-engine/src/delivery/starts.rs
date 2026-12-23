@@ -926,7 +926,7 @@ mod tests {
             command(&r("claude", None), id, "/w", None, "xenonet-dev", None).unwrap().1,
             ["-p", "--session-id", id, "--output-format", "stream-json", "--verbose", "--permission-prompt-tool", "mcp__xenonet-dev__permission"]
         );
-        assert_eq!(command(&r("codex", None), id, "/w/atlas", None, "xenonet", None).unwrap().1, ["exec", "--json", "-C", "/w/atlas", "-"]);
+        assert_eq!(command(&r("codex", None), id, "/w/atlas", None, "xenonet", None).unwrap().1, ["exec", "--json", "--skip-git-repo-check", "-C", "/w/atlas", "-"]);
         assert_eq!(
             command(&r("grok", Some("manual")), id, "/w", None, "xenonet", Some("/s/runs/p.txt")).unwrap().1,
             ["--prompt-file", "/s/runs/p.txt", "-s", id, "--output-format", "streaming-messages-json", "--permission-mode", "default"]
