@@ -460,9 +460,7 @@ async fn a_stream_follows_the_task_to_its_reply() {
     let id = ev[0]["result"]["task"]["id"].clone();
     assert_eq!(ev[3]["result"]["statusUpdate"]["taskId"], id);
     // A task that's done can't be subscribed to.
-    let r = a.handle(&wren(), post(&rpc("SubscribeToTask", json!({ "id": id })))).await;
-    let ev = events(r).await;
-    assert_eq!(ev[0]["error"]["code"], -32004);
+    assert_eq!(ask(&a, "SubscribeToTask", json!({ "id": id })).await["error"]["code"], -32004);
 }
 
 #[tokio::test]
@@ -472,11 +470,16 @@ async fn a_refused_stream_ends_at_its_refusal() {
     let ev = events(r).await;
     assert_eq!(ev.len(), 2);
     assert_eq!(ev[1]["result"]["statusUpdate"]["status"]["state"], "TASK_STATE_REJECTED");
-    // A bad request to a streaming method is an error event.
+    assert_eq!(ev[0]["result"]["task"]["history"][0]["messageId"], "m1");
+    // A stream shows no more history than it was asked for.
+    let params = json!({ "message": message("m2", "hi", json!({ "target": "claude:nope" })), "configuration": { "historyLength": 0 } });
+    let ev = events(a.handle(&wren(), post(&rpc("SendStreamingMessage", params))).await).await;
+    assert_eq!(ev[0]["result"]["task"].get("history"), None);
+    // A bad request to a streaming method begins no stream: its answer is
+    // JSON, from which the SDKs' clients read which error it was.
     let mut req = post(&rpc("SendStreamingMessage", json!({})));
     req.headers.retain(|(k, _)| k != "a2a-version");
-    let ev = events(a.handle(&wren(), req).await).await;
-    assert_eq!(ev[0]["error"]["code"], -32009);
+    assert_eq!(call(&a, &wren(), req).await.1["error"]["code"], -32009);
 }
 
 #[tokio::test]
@@ -531,4 +534,66 @@ fn an_actor_is_forgotten_while_a_call_waits_for_the_store() {
     });
     a.forget("actor:wren");
     a.db.commit().unwrap();
+}
+
+/// Each call as the official SDKs' clients send it
+/// (integrations/a2a/probe.mjs records them).
+const CLIENTS: &str = include_str!("../../../../integrations/a2a/contract/clients.json");
+
+/// Every recorded call of both SDKs is one XenoNet takes: read, and
+/// answered with a result, or with the refusal A2A has for it, never as a
+/// request that isn't right.
+#[tokio::test]
+async fn the_official_sdks_calls_are_taken() {
+    let clients: serde_json::Map<String, Value> = serde_json::from_str(CLIENTS).unwrap();
+    assert_eq!(clients.keys().collect::<Vec<_>>(), ["@a2a-js/sdk", "a2a-sdk"]);
+    for (sdk, calls) in &clients {
+        let (a, fake) = setup();
+        let answering = tokio::spawn(async move {
+            let mut answered = 0;
+            loop {
+                if fake.sent().len() > answered {
+                    answered += 1;
+                    fake.reply("claude:x", "It's green.", None);
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        });
+        let (mut task, mut seen) = (String::from("task-1"), HashSet::new());
+        for (n, c) in calls.as_array().unwrap().iter().enumerate() {
+            let method = c["method"].as_str().unwrap();
+            // The task the recorded client was told of is this one's here.
+            let params: Value = serde_json::from_str(&c["params"].to_string().replace("task-1", &task)).unwrap();
+            let id = if c["id"] == "string" { json!(format!("call-{n}")) } else { json!(n) };
+            let mut req = post(&json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }));
+            req.headers = c["headers"].as_object().unwrap().iter().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string()))).collect();
+            let r = a.handle(&wren(), req).await;
+            assert_eq!(r.status, 200, "{sdk} {method}");
+            let answer = match r.body {
+                ReplyBody::Full(b) => serde_json::from_slice::<Value>(&b).unwrap(),
+                ReplyBody::Stream(_) => events(r).await[0].clone(),
+            };
+            assert_eq!(answer["id"], id, "{sdk} {method}: the id comes back as it was sent");
+            seen.insert(method.to_string());
+            let said = c.to_string();
+            let expected = match method {
+                _ if said.contains("a.pdf") => Some(-32005),
+                _ if said.contains("example.com/hook") => Some(-32003),
+                "GetTask" if said.contains("nope") => Some(-32001),
+                // The last task sent ended at once: claude:slow and
+                // claude:never aren't here to take it.
+                "SubscribeToTask" => Some(-32004),
+                "CancelTask" => Some(-32002),
+                _ => None,
+            };
+            assert_eq!(answer["error"]["code"].as_i64(), expected, "{sdk} {method}: {answer}");
+            if let Some(t) = answer["result"]["task"]["id"].as_str() {
+                task = t.to_string();
+            }
+        }
+        answering.abort();
+        for m in ["SendMessage", "SendStreamingMessage", "GetTask", "ListTasks", "CancelTask", "SubscribeToTask"] {
+            assert!(seen.contains(m), "{sdk} was recorded calling {m}");
+        }
+    }
 }
