@@ -295,6 +295,23 @@ pub struct Ways {
     pub server_alias: Option<&'static str>,
     /// How the app's own sandbox is driven, if XenoNet can drive one.
     pub sandbox: Option<SandboxWays>,
+    /// How a run's steps (the answers its model gave) are held to a limit.
+    /// None for an app with neither a switch nor output that shows them,
+    /// whose runs have their time limit alone.
+    pub steps: Option<StepWays>,
+}
+
+/// How an app's runs are held to a number of steps: by the app itself where
+/// it takes a limit, and by XenoNet, which counts what the run prints.
+#[derive(Clone, Copy)]
+pub struct StepWays {
+    /// The arguments that have the app end its turn after so many.
+    pub args: Option<fn(u32) -> Vec<String>>,
+    /// The step a line of a run's output belongs to, by the app's own id: a
+    /// step can take more than one line.
+    pub step: fn(&str) -> Option<String>,
+    /// Whether the output says the app ended the turn at that limit.
+    pub reached: Says,
 }
 
 /// Whether lines of a run's output say something.
@@ -368,6 +385,18 @@ pub fn finish_claude_style(log: &str, bare: bool) -> Option<Finish> {
         }
     }
     out
+}
+
+/// Whether a run's output says that the app ended its turn at the number of
+/// steps it was given: Claude Code's and Grok Build's result, or the line
+/// either prints when it answers in text (nothing else is on that line).
+pub fn reached_max_turns(log: &str) -> bool {
+    log.lines().map(str::trim).any(|line| {
+        if line.starts_with('{') {
+            return serde_json::from_str::<Value>(line).is_ok_and(|v| v["type"] == "result" && v["subtype"] == "error_max_turns");
+        }
+        line == "Error: max turns reached" || line.strip_prefix("Error: Reached max turns (").and_then(|n| n.strip_suffix(')')).is_some_and(|n| n.parse::<u32>().is_ok())
+    })
 }
 
 /// Whether a run's output in Claude Code's shape has the session call

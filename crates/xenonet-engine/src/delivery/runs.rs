@@ -5,16 +5,16 @@
 //! kept are here; starting the process, writing its log and watching it
 //! are the runner's (the service's `compose::runtime::runs`).
 //!
-//! At most `CAP` runs go at once on a machine, one per session, and a turn
-//! runs `TURN_MS` at most. Each run's output goes to `runs/<id>.log` in
-//! XenoNet's state folder (its start and its ending, kept a week), and its
+//! At most `CAP` runs go at once on a machine, one per session, and each is
+//! held to the limits it started with (`limits`): so long, and so many steps.
+//! Each run's output goes to `runs/<id>.log` in XenoNet's state folder (its start and its ending, kept a week), and its
 //! record (when it started, its exit, how long it took) to the store (the
 //! runner's), so a restart keeps counting the runs still under way.
 
+use super::limits::{Ended, Limits};
+
 /// Runs at once on one machine.
 pub const CAP: usize = 4;
-/// One turn, at most.
-pub const TURN_MS: f64 = 30.0 * 60e3;
 /// What a run's log keeps of the start of its output, in bytes. Past it come
 /// the ends of its turns alone.
 pub const LOG_MAX: usize = 1 << 20;
@@ -91,16 +91,20 @@ pub struct Run {
     /// Its exit code: none for one killed by a signal, or still going.
     pub exit: Option<f64>,
     pub ms: Option<f64>,
-    /// Whether the turn's cap stopped it (`TURN_MS`).
+    /// Whether its time limit ended it.
     pub timed_out: bool,
+    /// What it was held to from its start.
+    pub limits: Limits,
+    /// What ended it, when it didn't end by itself.
+    pub ended: Option<Ended>,
 }
 
 impl Run {
-    /// Whether it counts as under way: not ended, within its turn, and its
+    /// Whether it counts as under way: not ended, within its time, and its
     /// process alive (one a XenoNet before a restart started may still run,
     /// before the runner takes it up again).
     pub fn live(&self, now: f64, alive: &mut dyn FnMut(f64) -> bool) -> bool {
-        self.end.is_none() && now - self.at < TURN_MS && self.pid.is_some_and(&mut *alive)
+        self.end.is_none() && now - self.at < self.limits.ms() && self.pid.is_some_and(&mut *alive)
     }
 }
 
@@ -179,7 +183,7 @@ mod tests {
     }
 
     fn run(id: &str, key: &str, at: f64, end: Option<f64>) -> Run {
-        Run { id: id.into(), key: key.into(), app: "claude".into(), pid: Some(10.0), at, end, exit: None, ms: None, timed_out: false }
+        Run { id: id.into(), key: key.into(), app: "claude".into(), pid: Some(10.0), at, end, exit: None, ms: None, timed_out: false, limits: Limits::default(), ended: None }
     }
 
     #[test]
@@ -193,7 +197,7 @@ mod tests {
             runs.push(run(k, &format!("claude:{k}"), now - 5.0, None));
         }
         assert_eq!(admit(&runs, "claude:f", now, CAP, &mut alive).as_deref(), Some("XenoNet runs at most 4 turns at once on this machine"));
-        assert_eq!(admit(&runs, "claude:f", now + TURN_MS, CAP, &mut alive), None, "past their turn they don't count");
+        assert_eq!(admit(&runs, "claude:f", now + Limits::default().ms(), CAP, &mut alive), None, "past their time they don't count");
         assert_eq!(admit(&runs, "claude:f", now, CAP, &mut |pid| pid != 10.0), None, "nor once their processes are gone");
         // A runner's own runs under way count once, record or not.
         let mine = s(&["claude:a", "claude:g"]);

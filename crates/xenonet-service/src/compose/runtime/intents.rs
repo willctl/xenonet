@@ -1081,7 +1081,9 @@ fn ran(w: &Runtime, id: &str, state: &str, a: &Value) {
         return;
     }
     let kind = a.get("outcome").and_then(Value::as_str).unwrap_or("silent");
-    let words = text(a, "last").or_else(|| text(a, "reason")).unwrap_or_else(|| format!("its session ended ({kind}) without saying what came of it"));
+    // A run a limit or a stop ended says so, not what it said last.
+    let ended = a.get("limit").and_then(|_| text(a, "reason"));
+    let words = ended.or_else(|| text(a, "last")).or_else(|| text(a, "reason")).unwrap_or_else(|| format!("its session ended ({kind}) without saying what came of it"));
     let state = if kind == "failed" { "failed" } else { "done" };
     report_here(w, id, IntentStep::Done, &json!({ "state": state, "outcome": words }));
 }

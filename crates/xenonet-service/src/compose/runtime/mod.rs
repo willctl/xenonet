@@ -21,6 +21,7 @@ pub mod accounts;
 pub mod acp;
 pub mod actors;
 pub mod asks;
+pub mod bounds;
 pub mod cellruns;
 pub mod chatgpt;
 pub mod checkouts;

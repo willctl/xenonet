@@ -37,6 +37,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use xenonet_api::From;
 use xenonet_authz::Information;
+use xenonet_engine::delivery::limits::{Ended, Limits};
 use xenonet_engine::delivery::starts::{self, Request, TARGET};
 use xenonet_model::ids::YOU;
 use xenonet_model::ops::{Kind as FrameKind, To};
@@ -437,11 +438,29 @@ impl StartSide {
 
 /// One turn: of XENONET_RUNS_BIN's program when it names one (the tests'
 /// fake), else of the app's CLI as the runner finds it.
+///
+/// Every run of XenoNet's goes through here, so here it gets its limits: the
+/// ones the person set, read now, or no run at all when they can't be read.
+/// An app that ends its own turn after so many steps is told how many.
 pub fn run_turn(w: &Runtime, runner: &Arc<Runner>, t: Turn<'_>) -> Result<u32, String> {
-    match &w.setup.runs_bin {
+    let limits = crate::compose::runtime::bounds::limits(w)?;
+    let mut args = t.args.to_vec();
+    if let Some(own) = xenonet_engine::delivery::apps::of(t.app).and_then(|w| w.steps).and_then(|s| s.args) {
+        args.extend(own(limits.steps));
+    }
+    let key = t.key;
+    let t = Turn { args: &args, limits, ..t };
+    let pid = match &w.setup.runs_bin {
         Some(bin) => runner.run_program(t, bin),
         None => runner.run(t, &w.setup.home),
+    }?;
+    // Everything was stopped while this was being started: stopping pauses
+    // XenoNet first, so a run it couldn't see yet sees that here.
+    if w.policy.with(|p, _| p.paused()) {
+        runner.stop(key);
+        return Err("XenoNet was paused as this started, so it was stopped".into());
     }
+    Ok(pid)
 }
 
 /// This machine as answers name it: its host id in a network, else "this
@@ -829,7 +848,17 @@ pub fn run_here(w: &Runtime, by: &Value, from: Option<&str>, kind: Kind, id: &st
             return Err(why);
         }
     }
-    let turn = Turn { key: &key, app: &app, args: &args, cwd: &cwd, env: &env, text: if prompt_file.is_some() { String::new() } else { text }, sign_in: sign_in.as_deref(), temp };
+    let turn = Turn {
+        key: &key,
+        app: &app,
+        args: &args,
+        cwd: &cwd,
+        env: &env,
+        text: if prompt_file.is_some() { String::new() } else { text },
+        sign_in: sign_in.as_deref(),
+        temp,
+        limits: Limits::default(),
+    };
     let folder = record.as_ref().map_or("", |r| r.folder.as_str());
     let instructions = crate::compose::runtime::instructions::before(record.as_ref().is_some_and(|r| r.for_others.is_some()), &[folder, &cwd], &w.setup.home)?;
     // The network it was asked for in, the session's agent and the delegation
@@ -1284,6 +1313,7 @@ pub fn after_resume(w: &Runtime, runner: &Arc<Runner>, app: &str, key: &str, pid
             if !named {
                 if let (Some(child), Some(parent)) = (starts::session_of(&app, &new), parent.as_deref()) {
                     named = true;
+                    runner.names(&key, &child);
                     // The copy of a marked session is marked in the store
                     // before anything else, or its run is stopped.
                     if let Err(why) = crate::compose::runtime::taint::inherit(&world, &child, parent) {
@@ -1408,6 +1438,8 @@ fn watch(
     let mut turns = 0;
     // Whether the last turn told was told while the process still ran.
     let mut open = false;
+    // Whether it was told that the app ended its own turn at the step limit.
+    let mut limited = false;
     // What the run printed that wasn't an event: an error before the
     // session could say anything.
     let mut plain = String::new();
@@ -1424,6 +1456,7 @@ fn watch(
         if session.is_none() {
             if let Some(found) = starts::session_of(app, &new) {
                 session = Some(found.clone());
+                runner.names(key, &found);
                 // An app that names its session once it runs (Codex) is
                 // kept as placed from then on, as well as sandboxed.
                 if let Err(why) = crate::compose::runtime::accounts::keep(w, &found, &placed) {
@@ -1447,7 +1480,12 @@ fn watch(
             turns += 1;
             open = rec.end.is_none();
             let minutes = (rec.ms.unwrap_or_else(|| now_ms() - rec.at) / 60e3).round();
-            answer(w, "ended", end_body(w, app, session.as_ref(), Some(&f), "", said, out, minutes, open));
+            let mut body = end_body(w, app, session.as_ref(), Some(&f), "", said, out, minutes, open);
+            limited = f.error && starts::reached_steps(app, &new);
+            if limited {
+                crate::compose::runtime::bounds::tell(&mut body, Ended::Steps, rec.limits);
+            }
+            answer(w, "ended", body);
             said = false;
         }
         if rec.end.is_some() {
@@ -1459,6 +1497,14 @@ fn watch(
     }
     let Some(rec) = ended else { return };
     let minutes = (rec.ms.unwrap_or(0.0) / 60e3).round();
+    // Ended by a limit or a stop, whatever it said before then: told as that.
+    if let Some(why) = rec.ended.filter(|why| !(limited && *why == Ended::Steps)) {
+        let mut body = end_body(w, app, session.as_ref(), None, "", said, false, minutes, false);
+        crate::compose::runtime::bounds::tell(&mut body, why, rec.limits);
+        body["exit"] = json!(rec.exit);
+        answer(w, "ended", body);
+        return;
+    }
     if turns > 0 {
         // Every turn was told as it ended. If the last was told while the
         // process listened on, this lets the answer go.
@@ -1469,10 +1515,7 @@ fn watch(
     }
     let mut body = end_body(w, app, session.as_ref(), None, &plain, said, out, minutes, false);
     body["exit"] = json!(rec.exit);
-    if rec.timed_out {
-        body["outcome"] = json!("failed");
-        body["reason"] = json!("it ran half an hour, the most a turn runs");
-    } else if rec.exit.is_some_and(|e| e != 0.0) && body["outcome"] == "silent" {
+    if rec.exit.is_some_and(|e| e != 0.0) && body["outcome"] == "silent" {
         body["outcome"] = json!("failed");
     }
     answer(w, "ended", body);

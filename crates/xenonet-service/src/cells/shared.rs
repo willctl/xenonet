@@ -139,6 +139,12 @@ impl std::fmt::Debug for Hidden {
     }
 }
 
+/// How often a run in a cell is looked at for a stop.
+const STOP_LOOK: Duration = Duration::from_millis(250);
+
+/// What a run that was stopped before its program began says.
+const STOPPED_BEFORE: &str = "it was stopped before its program began";
+
 /// The cell's unprivileged user.
 pub(super) const CELL_USER: &str = "cell";
 
@@ -477,9 +483,25 @@ impl CellRunner {
         let opts = Hidden(ExecOpts { stdin: Some(job.stdin()), deadline: Some(plan.deadline.unwrap_or(super::DEFAULT_DEADLINE)), ..ExecOpts::default() });
         // On its own task, so a panic in it is an end like any other: whatever happened, what comes
         // next is done, and only then is the end reported.
-        let ran = {
+        let mut task = {
             let (driver, name, opts) = (driver.clone(), name.clone(), opts.0);
-            tokio::spawn(async move { driver.exec(&name, &argv, opts).await }).await
+            // Asked to stop before it began: it doesn't.
+            if self.stopped(name.as_str()) {
+                return Err(ConfineError::Host(STOPPED_BEFORE.into()));
+            }
+            tokio::spawn(async move { driver.exec(&name, &argv, opts).await })
+        };
+        // Until it ends, or it is asked to: then what waits on it here is let
+        // go, and the cell's programs are killed below, as after any run.
+        let ran = loop {
+            match tokio::time::timeout(STOP_LOOK, &mut task).await {
+                Ok(ran) => break Some(ran),
+                Err(_) if self.stopped(name.as_str()) => {
+                    task.abort();
+                    break None;
+                }
+                Err(_) => {}
+            }
         };
 
         // Nothing of the cell's user runs from here, and nothing it left
@@ -516,9 +538,11 @@ impl CellRunner {
             mounted.store(false, Ordering::SeqCst);
         }
         let out = match ran {
-            Ok(Ok(out)) => out,
-            Ok(Err(e)) => return Err(host(e)),
-            Err(_) => return Err(ConfineError::Host("the run stopped unexpectedly; its cell was removed".into())),
+            // Stopped: nothing it printed was handed over, and it has no status.
+            None => Output { status: None, stdout: Vec::new(), stderr: Vec::new(), timed_out: false },
+            Some(Ok(Ok(out))) => out,
+            Some(Ok(Err(e))) => return Err(host(e)),
+            Some(Err(_)) => return Err(ConfineError::Host("the run stopped unexpectedly; its cell was removed".into())),
         };
         stopped?;
         unmounted?;

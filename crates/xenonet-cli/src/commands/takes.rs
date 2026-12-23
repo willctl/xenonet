@@ -81,7 +81,7 @@ pub fn takes(command: &str) -> Takes {
         ),
         "refusals" => (&["list", "show", "export", "capture", "context", "scan"], &["all", "context", "out", "provider", "scrub", "since", "with-context"]),
         "root" => (&[], &["check", "reset"]),
-        "runs" => (&["status", "sign-in", "forget", "domains"], &["app", "api-key"]),
+        "runs" => (&["status", "sign-in", "forget", "domains", "list", "stop", "limits"], &["app", "api-key", "all", "minutes", "steps"]),
         "script" => (&["record", "run"], &["instance", "last", "clear", "hidden"]),
         "search" => (&[], &["limit"]),
         "service" => (&["start", "status", "stop", "install", "uninstall"], &["force"]),
