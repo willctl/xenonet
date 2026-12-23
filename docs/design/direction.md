@@ -914,9 +914,10 @@ Left:
   record says what to check there;
 - the wait came after the versions did. Seven dependencies had been out for
   less than three days when they were taken: agent-client-protocol 5.10.0,
-  biscuit-auth 7.1.0, tokio 1.55.0, three 0.188.0, 3d-force-graph 1.81.7,
-  vite 8.4.5 and tar 8.1.12. So had Codex 0.180.0, which a prepared cell
-  installs by its digest;
+  rmcp 3.17.0, tokio 1.55.0, three 0.188.0, 3d-force-graph 1.81.7, vite
+  8.4.5 and tar 8.1.12. So had Codex 0.180.0, which a prepared cell
+  installs by its digest. biscuit-auth, which every grant rests on, was put
+  back to 7.0.0;
 - the wait doesn't cover what the dependencies bring in turn;
 - OpenCode 2 wasn't run.
 
