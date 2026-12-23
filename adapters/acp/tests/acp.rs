@@ -9,7 +9,7 @@
 //! option it got, `fs` asks for a file and a terminal, `wait` waits to be
 //! cancelled, `child` leaves a process running, `exit` ends the agent
 //! itself, and `ask-exit` asks for permission and then ends. A session opened in a folder named `needs-sign-in` asks to
-//! be signed in.
+//! be signed in. It says it opens earlier sessions, and has one, `kept`.
 #![expect(clippy::unwrap_used, clippy::panic, reason = "test code with a main of its own, which clippy.toml's test allowances don't reach: a failing test says where")]
 
 use futures::future::BoxFuture;
@@ -55,6 +55,7 @@ fn main() {
         ("sign_in_is_the_persons", || sign_in_is_the_persons().boxed()),
         ("a_missing_agent_doesnt_start", || a_missing_agent_doesnt_start().boxed()),
         ("an_agent_that_goes_closes_its_session", || an_agent_that_goes_closes_its_session().boxed()),
+        ("an_earlier_session_is_loaded_without_its_history", || an_earlier_session_is_loaded_without_its_history().boxed()),
         ("close_stops_the_agent_and_what_it_started", || close_stops_the_agent_and_what_it_started().boxed()),
     ];
     let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("a runtime");
@@ -427,6 +428,21 @@ async fn an_agent_that_goes_closes_its_session() {
     answer.closed().await;
 }
 
+/// A session the agent kept: what it says of it while it loads isn't heard
+/// as new, and the next turn goes to it. One it doesn't have isn't opened.
+async fn an_earlier_session_is_loaded_without_its_history() {
+    let host = Arc::new(TestHost::default());
+    let client = Client::start(&fake_launch(), host.clone()).await.expect("the fake agent starts");
+    assert!(client.loads());
+    let cwd = std::env::temp_dir();
+    let session = client.load(&SessionId::new("kept"), &cwd, None).await.expect("the session it kept");
+    assert_eq!(session.prompt(turn("echo")).await.unwrap(), StopReason::EndTurn);
+    host.said("echo:").await;
+    assert_eq!(host.texts().len(), 1, "{:?}", host.texts());
+    assert!(matches!(client.load(&SessionId::new("lost"), &cwd, None).await, Err(AcpError::Agent { .. })));
+    client.close().await;
+}
+
 /// Closing the client stops the agent and what it started, which it leaves
 /// running when it exits by itself: its process group, or on Windows (CI's
 /// Windows job runs this) its job object. The agent starts with
@@ -457,9 +473,9 @@ async fn close_stops_the_agent_and_what_it_started() {
 mod fake {
     use super::*;
     use agent_client_protocol::v1::schema::{
-        AgentCapabilities, CancelNotification, ContentChunk, CreateTerminalRequest, InitializeRequest, InitializeResponse, McpServer, NewSessionRequest, NewSessionResponse,
-        PermissionOption, PermissionOptionKind, PromptRequest, PromptResponse, ReadTextFileRequest, RequestPermissionOutcome, RequestPermissionRequest, SessionNotification,
-        TextContent, ToolCallUpdate, ToolCallUpdateFields, ToolKind, WriteTextFileRequest,
+        AgentCapabilities, CancelNotification, ContentChunk, CreateTerminalRequest, InitializeRequest, InitializeResponse, LoadSessionRequest, McpServer, NewSessionRequest,
+        NewSessionResponse, PermissionOption, PermissionOptionKind, PromptRequest, PromptResponse, ReadTextFileRequest, RequestPermissionOutcome, RequestPermissionRequest,
+        SessionNotification, TextContent, ToolCallUpdate, ToolCallUpdateFields, ToolKind, WriteTextFileRequest,
     };
     use agent_client_protocol::v1::ConnectionTo;
     use agent_client_protocol::{Agent, Lines};
@@ -583,7 +599,7 @@ mod fake {
                         state().lock().unwrap().caps = json!({ "fs_read": c.fs.read_text_file, "fs_write": c.fs.write_text_file, "terminal": c.terminal });
                         responder.respond(
                             InitializeResponse::new(req.protocol_version)
-                                .agent_capabilities(AgentCapabilities::default())
+                                .agent_capabilities(AgentCapabilities::default().load_session(true))
                                 .agent_info(agent_client_protocol::v1::schema::Implementation::new("fake-agent", "1.0")),
                         )
                     },
@@ -600,6 +616,18 @@ mod fake {
                         let names = req.mcp_servers.iter().map(|m| if let McpServer::Stdio(s) = m { s.name.clone() } else { "other".into() }).collect();
                         st.mcp.insert(id.clone(), names);
                         responder.respond(NewSessionResponse::new(id))
+                    },
+                    agent_client_protocol::on_receive_request!(),
+                )
+                .on_receive_request(
+                    // The history first, then the answer.
+                    async move |req: LoadSessionRequest, responder, cx: ConnectionTo<agent_client_protocol::Client>| {
+                        if &*req.session_id.0 != "kept" {
+                            return responder.respond_with_error(agent_client_protocol::Error::invalid_params());
+                        }
+                        say(&cx, &req.session_id, "an old question".into())?;
+                        say(&cx, &req.session_id, "an old answer".into())?;
+                        responder.respond(agent_client_protocol::v1::schema::LoadSessionResponse::new())
                     },
                     agent_client_protocol::on_receive_request!(),
                 )

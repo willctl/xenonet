@@ -6,14 +6,14 @@
 use crate::launch::{self, Launch, Mcp};
 use crate::permission::{self, Answer, Prompt};
 use crate::schema::{
-    CancelNotification, ClientCapabilities, ContentBlock, CreateTerminalRequest, Implementation, InitializeRequest, InitializeResponse, KillTerminalRequest, McpServer,
-    McpServerStdio, NewSessionRequest, PromptRequest, ReadTextFileRequest, ReleaseTerminalRequest, RequestPermissionOutcome, RequestPermissionRequest, RequestPermissionResponse,
-    SessionId, SessionNotification, SessionUpdate, StopReason, TerminalOutputRequest, TextContent, WaitForTerminalExitRequest, WriteTextFileRequest,
+    CancelNotification, ClientCapabilities, ContentBlock, CreateTerminalRequest, Implementation, InitializeRequest, InitializeResponse, KillTerminalRequest, LoadSessionRequest,
+    McpServer, McpServerStdio, NewSessionRequest, PromptRequest, ReadTextFileRequest, ReleaseTerminalRequest, RequestPermissionOutcome, RequestPermissionRequest,
+    RequestPermissionResponse, SessionId, SessionNotification, SessionUpdate, StopReason, TerminalOutputRequest, TextContent, WaitForTerminalExitRequest, WriteTextFileRequest,
 };
 use adytum::exec::{Spawned, StderrTail};
 use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::v1::ConnectionTo;
-use agent_client_protocol::{is_connection_terminated, is_incoming_transport_closed, Agent, ErrorCode};
+use agent_client_protocol::{is_connection_terminated, is_incoming_transport_closed, Agent, ErrorCode, UntypedMessage};
 use futures::future::BoxFuture;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -308,11 +308,37 @@ impl Client {
     /// Opens a session in `cwd`, told of XenoNet's own MCP server (`mcp`)
     /// and no other.
     pub async fn open(&self, cwd: &Path, mcp: Option<&Mcp>) -> Result<Session, AcpError> {
-        let servers = mcp.map(|m| McpServer::Stdio(McpServerStdio::new(m.name.clone(), m.command.clone()).args(m.args.clone()))).into_iter().collect();
-        let req = NewSessionRequest::new(cwd).mcp_servers(servers);
+        let req = NewSessionRequest::new(cwd).mcp_servers(servers(mcp));
         let id = self.cx.send_request(req).block_task().await.map_err(agent_error)?.session_id;
+        Ok(self.session(id))
+    }
+
+    /// Whether the agent opens a session it kept from an earlier process.
+    pub fn loads(&self) -> bool {
+        self.info.agent_capabilities.load_session
+    }
+
+    /// Opens a session the agent kept from an earlier process, by its id.
+    /// The agent sends what was said in it first, as updates, which the
+    /// host doesn't hear: it's XenoNet's session only once it's loaded.
+    pub async fn load(&self, id: &SessionId, cwd: &Path, mcp: Option<&Mcp>) -> Result<Session, AcpError> {
+        if !self.loads() {
+            return Err(AcpError::Agent { code: 0, message: "it doesn't open earlier sessions".into() });
+        }
+        // Asked untyped, to see an empty answer: that's how Hermes says it
+        // has no such session, and the typed answer reads it as loaded.
+        let req = UntypedMessage::new("session/load", LoadSessionRequest::new(id.clone(), cwd).mcp_servers(servers(mcp))).map_err(agent_error)?;
+        if self.cx.send_request(req).block_task().await.map_err(agent_error)?.is_null() {
+            return Err(AcpError::Agent { code: 0, message: "it has no such session".into() });
+        }
+        Ok(self.session(id.clone()))
+    }
+
+    /// A session the agent opened, whose updates and permission requests
+    /// the host hears from now on.
+    fn session(&self, id: SessionId) -> Session {
         self.shared.sessions.locked().insert(id.clone(), watch::channel(0).0);
-        Ok(Session { id, cx: self.cx.clone(), shared: self.shared.clone() })
+        Session { id, cx: self.cx.clone(), shared: self.shared.clone() }
     }
 
     /// Closes the connection: the agent's input closes, it has a second to
@@ -344,6 +370,11 @@ impl Drop for Client {
             p.stop();
         }
     }
+}
+
+/// The MCP servers a session is told of: XenoNet's own, or none.
+fn servers(mcp: Option<&Mcp>) -> Vec<McpServer> {
+    mcp.map(|m| McpServer::Stdio(McpServerStdio::new(m.name.clone(), m.command.clone()).args(m.args.clone()))).into_iter().collect()
 }
 
 fn with_stderr(why: String, stderr: &StderrTail) -> String {
