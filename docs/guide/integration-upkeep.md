@@ -31,7 +31,7 @@ The Integrations workflow (`.github/workflows/integrations.yml`) runs `outdated`
 
 ## What the doctor says
 
-The version in a harness's record is the one the doctor compares with what's installed: "XenoNet's reader was last checked against Codex 0.180.0; 0.181.0 is installed". `node scripts/apps.mjs` copies it into `crates/xenonet-adapter/src/apps.json`, and `probe --write` and `bump` run that for you.
+The version in a harness's record is the one the doctor compares with what's installed: "XenoNet's reader was last checked against Codex 0.180.0; 0.181.0 is installed". `node scripts/apps.mjs` copies it into `crates/xenonet-adapter/src/apps.json`, and `probe --write` and `bump` run that for you. A harness gets the row by naming its command in its adapter (`Platform::command`, and a `check::Release` among its `checks`). Gemini CLI has none: its `--version` takes seconds and leaves a temporary file in `~/.gemini` each time.
 
 ## A record
 
