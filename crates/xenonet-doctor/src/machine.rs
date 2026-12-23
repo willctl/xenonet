@@ -38,6 +38,18 @@ pub struct Asks {
     /// The process lookups' self-test (`{ supported, peer, chain, exe }`).
     /// It waits on programs, so it's called off the runtime's threads.
     pub procs: fn() -> Value,
+    /// Whether the git on PATH, on this platform, is the stub that needs
+    /// the Command Line Tools (`xenonet_sources::git::needs_dev_tools`).
+    pub git_needs_tools: fn(&str, Option<&str>) -> bool,
+}
+
+/// The networks across machines, as this machine keeps them.
+pub trait Network: Send + Sync {
+    /// What the firewall's check reads: null when this machine is in none,
+    /// else that it's in one (`inNetwork`).
+    fn standing(&self) -> Value;
+    /// The network's own checks; none when this machine is in none.
+    fn rows(&self) -> Vec<NetworkRow>;
 }
 
 /// A check of the network across machines: its id, its title, and its
@@ -208,10 +220,10 @@ async fn run_program(file: &str, args: &[String], ms: f64) -> Value {
 
 /// gitAvailable() (core/git.js): git on PATH, and on a Mac, the Command
 /// Line Tools it needs.
-async fn git_available() -> bool {
+async fn git_available(needs_tools: fn(&str, Option<&str>) -> bool) -> bool {
     let git = fx::on_path("git");
     let mut ok = git.is_some();
-    if xenonet_sources::git::needs_dev_tools(xenonet_os::platform(), git.as_deref()) {
+    if needs_tools(xenonet_os::platform(), git.as_deref()) {
         let r = fx::exec_file("/usr/bin/xcode-select", &["-p".into()], 3000, RunOptions::default()).await;
         if !r.ok() {
             ok = false;
@@ -400,7 +412,7 @@ impl DoctorHost for Here {
         self.on(async move { tokio::task::spawn_blocking(ask).await.unwrap_or_else(|_| unsupported()) }, unsupported()).await
     }
     async fn git_available(&self) -> bool {
-        self.on(git_available(), false).await
+        self.on(git_available(self.m.asks.git_needs_tools), false).await
     }
     async fn launcher(&self) -> Result<Value, Failure> {
         self.on(async { launcher().await.map_err(|e| Failure::from_value(&e)) }, Ok(Value::Null)).await
@@ -430,7 +442,7 @@ impl DoctorHost for Here {
     // The network's gateway, for the firewall's check: whether it's this
     // machine, and its address.
     async fn network(&self) -> Option<Value> {
-        self.m.service.as_ref().map(|p| p.network().map_or(Value::Null, |d| xenonet_net::doctor::standing(&d)))
+        self.m.service.as_ref().map(|p| p.net.as_ref().map_or(Value::Null, |n| n.standing()))
     }
     async fn restart_exe(&self) -> Option<Value> {
         Some(restart_exe())

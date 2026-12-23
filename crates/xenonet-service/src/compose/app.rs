@@ -133,7 +133,7 @@ pub fn wire(cores: &mut Cores, config: &Settings, env: &WireEnv) {
         emitter: env.emitter.clone(),
         gateway: env.gateway.clone(),
         asks: super::doctor::asks(config.instance.as_deref(), demo),
-        net: crate::serve::kept_network(cores),
+        net: crate::serve::kept_network(cores).map(|kept| super::doctor::network(&state_dir, kept)),
     });
     let service = doctor::DoctorService::new(parts.clone());
     cores.doctor = Arc::new(doctor::DoctorCore(service.clone()));

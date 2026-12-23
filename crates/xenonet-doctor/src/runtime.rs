@@ -8,7 +8,7 @@
 //! each result go out as the doctor's events. The demo checks only itself,
 //! never your machine.
 
-use crate::machine::{launcher, Asks, Machine, NetworkRow, DAY_MS};
+use crate::machine::{launcher, Asks, Machine, Network, DAY_MS};
 use crate::run;
 use async_trait::async_trait;
 use serde_json::{json, Map, Value};
@@ -71,17 +71,9 @@ pub struct Parts {
     /// The actor gateway, once the service has made it.
     pub gateway: Slot<Arc<dyn GatewayStatus>>,
     pub asks: Asks,
-    /// Where the network and the person are kept, while the store is open.
-    pub net: Option<Arc<dyn xenonet_net::persist::Persist>>,
-}
-
-impl Parts {
-    // The network as this machine keeps it, with its folder's key; None
-    // with no store, where there's no network either.
-    pub(crate) fn network(&self) -> Option<xenonet_net::files::Dir> {
-        let kept = self.net.clone()?;
-        Some(xenonet_net::files::Dir::new(std::path::Path::new(&self.config.state_dir).join("network"), kept))
-    }
+    /// The networks across machines; None with no store, where there's
+    /// no network either.
+    pub net: Option<Arc<dyn Network>>,
 }
 
 /// What the checks read of the service as data (factsOf): of the live
@@ -116,16 +108,7 @@ async fn facts(parts: &Parts, by_hand: bool) -> Value {
 /// runDoctor(ctx, { only }): every check (or those `only` keeps), on this
 /// machine and this service.
 pub async fn run_doctor(parts: Arc<Parts>, only: Option<&[String]>, by_hand: bool) -> Value {
-    let mut network = Vec::new();
-    if let Some(d) = parts.network() {
-        // The network across machines, as this machine keeps it, when it's
-        // in one: each verdict is ready. How this machine asks the person
-        // and keeps their root key, once an identity was set up here.
-        let ready = xenonet_net::doctor::checks(&d, now_ms()).into_iter().chain(xenonet_net::doctor::identity_checks(&d));
-        network.extend(ready.map(|(id, title, verdict)| NetworkRow::ready(id, title, verdict)));
-        // Each relay this machine has, asked as its endpoint would reach it.
-        network.extend(xenonet_net::doctor::relays(&d).into_iter().map(|p| NetworkRow { id: p.id(), title: p.title(), verdict: Box::pin(p.check()) }));
-    }
+    let network = parts.net.as_ref().map_or_else(Vec::new, |n| n.rows());
     let m = Arc::new(Machine { paths: parts.paths.clone(), home: parts.config.home.clone(), version: parts.version.clone(), asks: parts.asks, service: Some(parts.clone()) });
     let facts = m.facts(&facts(&parts, by_hand).await);
     m.run(facts, network, only).await
@@ -413,7 +396,7 @@ mod tests {
             drift: Arc::new(Mutex::new(DriftLog::default())),
             emitter: Emitter::new(),
             gateway: Slot::default(),
-            asks: Asks { standing: |_| None, machine_key: |_| None, procs: || json!({ "supported": false }) },
+            asks: Asks { standing: |_| None, machine_key: |_| None, procs: || json!({ "supported": false }), git_needs_tools: |_, _| false },
             net: None,
         })
     }
