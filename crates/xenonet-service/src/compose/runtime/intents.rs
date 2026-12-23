@@ -1027,9 +1027,9 @@ fn work_now(w: &Runtime, id: &str) -> Result<(), Worked> {
             let agent = v.get("agent").and_then(Value::as_str).map(str::to_string);
             w.log("info", "intent", &format!("{id} runs here, for {}", from.unwrap_or("this machine")));
             report_here(w, id, IntentStep::Start, &json!({ "agent": agent }));
-            // One cancelled while its run was being started had no run to
-            // stop yet.
-            if db.intent(id).ok().flatten().is_some_and(|i| i.state == "cancelled") {
+            // One cancelled, or past its time, while its run was being
+            // started had no run to stop yet.
+            if db.intent(id).ok().flatten().is_some_and(|i| matches!(i.state.as_str(), "cancelled" | "expired")) {
                 stop_run(w, id);
             }
             Ok(())
