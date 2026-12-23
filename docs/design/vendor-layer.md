@@ -83,6 +83,7 @@ sign-in, are said in `platform.rs`:
 | `native` | `native` | An experimental reader of the app's own records |
 | `connect` | `connect` | Preview, apply and remove XenoNet's entries in its config format |
 | `delivery` | `delivery` | Resume a turn, or reach a running session |
+| `delivery` | `server` | Its own server, for an app whose server takes messages: finding the ones running, what one says of a session, and handing it a message |
 | `processes` | `processes` | Tell its processes apart |
 | `caller` | `decode_hook` | Find the calling session in a hook or MCP request |
 | `open` | `opener` | The URLs that open a session or project in its app |
@@ -92,6 +93,7 @@ sign-in, are said in `platform.rs`:
 | (`sorts`) | `own_turn` | How XenoNet runs a turn of its own with it (the narration, a pass over the projects folder), sharing the sign-in and nothing else |
 | (a command) | `command` | Where its own command is on this machine and how it says its version, for the doctor |
 | (actor product) | `observer` | What its product does, for an actor XenoNet observes |
+| (its CLI) | `cli` | Which of its programs a session is started with, where that isn't just the PATH's |
 | (ACP) | `acp`, `program` | How XenoNet starts it as an ACP agent here |
 
 Every adapter also brings its doctor rows (`checks`, with the facts they

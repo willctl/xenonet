@@ -32,7 +32,7 @@
     {
       "name": "settings XenoNet writes",
       "how": "live",
-      "used": ["adapters/claude-code/src/sandbox.rs", "adapters/claude-code/src/connect.rs", "crates/xenonet-engine/src/delivery/setup.rs"],
+      "used": ["adapters/claude-code/src/sandbox.rs", "adapters/claude-code/src/connect.rs", "adapters/claude-code/src/lib.rs"],
       "snapshot": "contract/settings.json",
       "source": "what claude doctor says of each key when its value has the wrong type (it says nothing of a key it doesn't know)",
       "verified": "2.1.357"

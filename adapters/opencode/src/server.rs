@@ -1,80 +1,63 @@
-//! OpenCode: core/delivery/opencode.js. `opencode serve` runs an HTTP
-//! server, and a TUI does when it's started with --hostname or --port.
-//! XenoNet finds the running opencode processes and the ports they listen
-//! on, asks each which sessions it has, and posts the message to the session
-//! with prompt_async, which starts a turn in the live TUI.
-//!
-//! The commands and files that find the servers are `System`'s; the clock,
-//! the servers' processes and ports, and HTTP to them are `Host`'s.
+//! OpenCode's server. `opencode serve` runs an HTTP server, and a TUI does
+//! when it's started with --hostname or --port. XenoNet finds the running
+//! opencode processes and the ports they listen on, asks each which
+//! sessions it has, and posts the message to the session with
+//! prompt_async, which starts a turn in the live TUI.
 
-use super::{number_text, template, truthy, Delivered, Result};
 use serde_json::{json, Value};
-use std::fmt::Write as _;
 use std::sync::Mutex;
+use xenonet_adapter::formats::opencode::open_code_id;
+use xenonet_adapter::server::{Delivered, Machine, Server};
 use xenonet_os::sync::Locked;
+use xenonet_text::json::number_string;
+use xenonet_text::text::{display, truthy};
+use xenonet_text::url::component;
 
-/// Commands and files, as finding OpenCode's servers reads them.
-pub trait System {
-    /// A command's output, or "" when it failed.
-    fn run(&mut self, cmd: &str, args: &[&str]) -> String;
-    /// A file's text, or None when it can't be read.
-    fn read_file(&mut self, path: &str) -> Option<String>;
-    /// A folder's entries' names, or None when it can't be read.
-    fn readdir(&mut self, path: &str) -> Option<Vec<String>>;
-    /// Where a link points, or None when it can't be read.
-    fn readlink(&mut self, path: &str) -> Option<String>;
+/// How long what was found and answered is kept, in ms.
+const CACHE_MS: f64 = 10e3;
+
+/// A pattern compiled once. White space is trim()'s
+/// (`[\s\x{FEFF}--\x{85}]`), as the engine's patterns have it.
+macro_rules! re {
+    ($p:expr) => {{
+        static R: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+        R.get_or_init(|| regex::Regex::new($p).expect("a fixed pattern"))
+    }};
 }
 
-/// What a POST to prompt_async answered.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Posted {
-    pub status: f64,
+/// A GET's JSON, when it answered ok within `ms`; None otherwise.
+fn get(m: &mut dyn Machine, url: &str, ms: f64) -> Option<Value> {
+    let a = m.fetch("GET", url, None, ms).ok().filter(xenonet_adapter::server::Answer::ok)?;
+    xenonet_text::json::parse(&String::from_utf8_lossy(&a.body)).ok()
 }
 
-/// The clock, the opencode processes and their ports, and HTTP to a
-/// server.
-pub trait Host {
-    fn now(&mut self) -> f64;
-    /// The opencode processes running (`open_code_processes`).
-    fn processes(&mut self) -> Vec<Proc>;
-    /// The TCP ports a process listens on (`listening_ports`).
-    fn ports(&mut self, pid: f64) -> Vec<f64>;
-    /// A GET's JSON, when it answered ok within `ms`; None otherwise.
-    fn get(&mut self, url: &str, ms: f64) -> Option<Value>;
-    /// Whether a GET is answered 401: a server that wants a password.
-    fn locked(&mut self, url: &str, ms: f64) -> bool;
-    /// A POST of JSON: what it answered, or why it couldn't be made.
-    fn post(&mut self, url: &str, body: &str) -> std::result::Result<Posted, String>;
+/// Whether a GET is answered 401: a server that wants a password.
+fn wants_password(m: &mut dyn Machine, url: &str, ms: f64) -> bool {
+    m.fetch("GET", url, None, ms).is_ok_and(|a| a.status == 401)
 }
-
-/// OpenCode's own id for XenoNet's (xenonet_adapter::formats::opencode, as its reader
-/// wrote it).
-pub fn open_code_id(id: &str) -> String {
-    xenonet_adapter::formats::opencode::open_code_id(id)
-}
-
-// XenoNet's id for a session named the way OpenCode shows it is the
-// registry's reading of OpenCode's ids.
-pub use xenonet_adapter::formats::opencode::xenonet_id;
 
 /// A process: its pid and command line.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Proc {
-    pub pid: f64,
-    pub args: String,
+struct Proc {
+    pid: f64,
+    args: String,
 }
 
-pub fn parse_ps(out: &str) -> Vec<Proc> {
+fn parse_ps(out: &str) -> Vec<Proc> {
     out.split('\n')
-        .filter_map(|l| crate::re!(r"^[\s\x{FEFF}--\x{85}]*([0-9]+)[\s\x{FEFF}--\x{85}]+([^\n\r\x{2028}\x{2029}]*)$").captures(l))
+        .filter_map(|l| re!(r"^[\s\x{FEFF}--\x{85}]*([0-9]+)[\s\x{FEFF}--\x{85}]+([^\n\r\x{2028}\x{2029}]*)$").captures(l))
         .map(|m| Proc { pid: number(&m[1]), args: m[2].to_string() })
         .collect()
 }
 
+fn windows(m: &dyn Machine) -> bool {
+    m.platform() == "win32"
+}
+
 /// opencode processes: the command itself, not a shell or tmux that names
 /// it in its arguments.
-pub fn open_code_processes(sys: &mut dyn System, windows: bool) -> Vec<Proc> {
-    if windows {
+fn open_code_processes(sys: &mut dyn Machine) -> Vec<Proc> {
+    if windows(sys) {
         let out = sys.run(
             "powershell.exe",
             &["-NoProfile", "-Command", "Get-CimInstance Win32_Process -Filter \"Name like 'opencode%'\" | ForEach-Object { \"$($_.ProcessId) $($_.CommandLine)\" }"],
@@ -85,8 +68,8 @@ pub fn open_code_processes(sys: &mut dyn System, windows: bool) -> Vec<Proc> {
     parse_ps(&out)
         .into_iter()
         .filter(|p| {
-            crate::re!(r"^([^\s\x{FEFF}--\x{85}]*[/\\])?opencode(\.exe)?([\s\x{FEFF}--\x{85}]|$)").is_match(&p.args)
-                || crate::re!(r"^[^\s\x{FEFF}--\x{85}]*node[^\s\x{FEFF}--\x{85}]*[\s\x{FEFF}--\x{85}]+[^\s\x{FEFF}--\x{85}]*opencode-ai").is_match(&p.args)
+            re!(r"^([^\s\x{FEFF}--\x{85}]*[/\\])?opencode(\.exe)?([\s\x{FEFF}--\x{85}]|$)").is_match(&p.args)
+                || re!(r"^[^\s\x{FEFF}--\x{85}]*node[^\s\x{FEFF}--\x{85}]*[\s\x{FEFF}--\x{85}]+[^\s\x{FEFF}--\x{85}]*opencode-ai").is_match(&p.args)
         })
         .collect()
 }
@@ -102,7 +85,7 @@ fn unique(v: Vec<f64>) -> Vec<f64> {
 }
 
 fn words(s: &str) -> Vec<&str> {
-    crate::re!(r"[\s\x{FEFF}--\x{85}]+").split(xenonet_text::text::trim(s)).collect()
+    re!(r"[\s\x{FEFF}--\x{85}]+").split(xenonet_text::text::trim(s)).collect()
 }
 
 fn number(s: &str) -> f64 {
@@ -121,10 +104,9 @@ fn parse_hex(s: &str) -> f64 {
 }
 
 /// The TCP ports a process listens on, on loopback or any address.
-/// `platform` is the system as Node names it (darwin, linux, win32).
-pub fn listening_ports(sys: &mut dyn System, pid: f64, platform: &str) -> Vec<f64> {
-    let pid_text = number_text(pid);
-    if platform == "win32" {
+fn listening_ports(sys: &mut dyn Machine, pid: f64) -> Vec<f64> {
+    let pid_text = number_string(pid);
+    if windows(sys) {
         let out = sys.run("netstat", &["-ano", "-p", "tcp"]);
         let mut ports = Vec::new();
         for l in out.split('\n') {
@@ -135,12 +117,12 @@ pub fn listening_ports(sys: &mut dyn System, pid: f64, platform: &str) -> Vec<f6
         }
         return unique(ports);
     }
-    if platform == "linux" {
+    if sys.platform() == "linux" {
         if let Some(fds) = sys.readdir(&format!("/proc/{pid_text}/fd")) {
             let mut inodes: Vec<String> = Vec::new();
             for fd in fds {
                 if let Some(link) = sys.readlink(&format!("/proc/{pid_text}/fd/{fd}")) {
-                    if let Some(m) = crate::re!(r"^socket:\[([0-9]+)\]$").captures(&link) {
+                    if let Some(m) = re!(r"^socket:\[([0-9]+)\]$").captures(&link) {
                         inodes.push(m[1].to_string());
                     }
                 }
@@ -172,7 +154,7 @@ fn regex_lsof() -> &'static regex::Regex {
 
 /// One folder, as OpenCode spells it in two places: the same once a
 /// trailing slash goes, and on Windows whatever the case or the slashes.
-pub fn same_path(a: &str, b: &str, windows: bool) -> bool {
+fn same_path(a: &str, b: &str, windows: bool) -> bool {
     let norm = |p: &str| {
         let s = p.trim_end_matches(['\\', '/']).to_string();
         if windows {
@@ -184,36 +166,19 @@ pub fn same_path(a: &str, b: &str, windows: bool) -> bool {
     norm(a) == norm(b)
 }
 
-/// encodeURIComponent.
-pub fn encode_uri_component(s: &str) -> String {
-    let mut out = String::new();
-    for ch in s.chars() {
-        if ch.is_ascii_alphanumeric() || "-_.!~*'()".contains(ch) {
-            out.push(ch);
-        } else {
-            let mut buf = [0u8; 4];
-            for b in ch.encode_utf8(&mut buf).bytes() {
-                let _ = write!(out, "%{b:02X}");
-            }
-        }
-    }
-    out
-}
-
-/// A server: its process, where it answers, and the folder it was started
-/// in, as it says.
+/// A server: where it answers, and the folder it was started in, as it
+/// says.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Server {
-    pub pid: f64,
-    pub base: String,
-    pub dir: Option<String>,
+struct Found {
+    base: String,
+    dir: Option<String>,
 }
 
 /// Where a server says which sessions it runs a turn of. It answers for one
 /// folder: the one it was started in, unless `dir` names another.
 fn status_url(base: &str, dir: Option<&str>) -> String {
     match dir {
-        Some(d) => format!("{base}/session/status?directory={}", encode_uri_component(d)),
+        Some(d) => format!("{base}/session/status?directory={}", component(d)),
         None => format!("{base}/session/status"),
     }
 }
@@ -226,13 +191,13 @@ fn runs(status: &Value, ses: &str) -> bool {
 
 // The folder a session belongs to, as its server says.
 fn folder(session: &Value) -> Option<String> {
-    session.get("directory").filter(|d| truthy(Some(d))).map(template)
+    session.get("directory").filter(|d| truthy(Some(d))).map(display)
 }
 
 #[derive(Default)]
 struct Inner {
     cache_at: f64,
-    servers: Vec<Server>,
+    servers: Vec<Found>,
     /// The servers found that want a password (OPENCODE_SERVER_PASSWORD).
     locked: Vec<String>,
     /// ses_… → (when, what OpenCode said), the oldest first.
@@ -245,12 +210,16 @@ pub struct OpenCode {
 }
 
 impl OpenCode {
-    pub fn new(cache_ms: f64) -> Self {
+    pub fn new() -> Self {
+        Self::keeping(CACHE_MS)
+    }
+
+    fn keeping(cache_ms: f64) -> Self {
         OpenCode { cache_ms, inner: Mutex::new(Inner { cache_at: f64::NEG_INFINITY, ..Inner::default() }) }
     }
 
     /// The OpenCode servers running now.
-    pub fn servers(&self, h: &mut dyn Host) -> Vec<Server> {
+    fn found(&self, h: &mut dyn Machine) -> Vec<Found> {
         let t = h.now();
         {
             let i = self.inner.locked();
@@ -258,22 +227,22 @@ impl OpenCode {
                 return i.servers.clone();
             }
         }
-        let mut found: Vec<Server> = Vec::new();
+        let mut found: Vec<Found> = Vec::new();
         let mut locked: Vec<String> = Vec::new();
-        for p in h.processes() {
+        for p in open_code_processes(h) {
             // --port 0 is OpenCode's own way to say any port.
-            let ports = match crate::re!(r"--port[= ]([0-9]+)").captures(&p.args).map(|m| number(&m[1])).filter(|n| *n > 0.0) {
+            let ports = match re!(r"--port[= ]([0-9]+)").captures(&p.args).map(|m| number(&m[1])).filter(|n| *n > 0.0) {
                 Some(n) => vec![n],
-                None => h.ports(p.pid),
+                None => listening_ports(h, p.pid),
             };
             for port in ports {
-                let base = format!("http://127.0.0.1:{}", number_text(port));
+                let base = format!("http://127.0.0.1:{}", number_string(port));
                 if found.iter().any(|f| f.base == base) || locked.contains(&base) {
                     continue;
                 }
                 let health = format!("{base}/global/health");
-                let Some(health) = h.get(&health, 800.0) else {
-                    if h.locked(&health, 800.0) {
+                let Some(health) = get(h, &health, 800.0) else {
+                    if wants_password(h, &health, 800.0) {
                         locked.push(base);
                     }
                     continue;
@@ -281,8 +250,8 @@ impl OpenCode {
                 if !truthy(health.get("healthy")) {
                     continue;
                 }
-                let dir = h.get(&format!("{base}/path"), 800.0).and_then(|x| x.get("directory").and_then(Value::as_str).map(str::to_string));
-                found.push(Server { pid: p.pid, base, dir });
+                let dir = get(h, &format!("{base}/path"), 800.0).and_then(|x| x.get("directory").and_then(Value::as_str).map(str::to_string));
+                found.push(Found { base, dir });
             }
         }
         let at = h.now();
@@ -300,19 +269,19 @@ impl OpenCode {
     /// Asking a server for a session has it load that session's project, so
     /// once one started in the session's folder is found, the rest are only
     /// asked for the status they have at hand.
-    pub fn server_for(&self, h: &mut dyn Host, id: &str, windows: bool) -> Option<Server> {
+    fn server_for(&self, h: &mut dyn Machine, id: &str) -> Option<Found> {
         let ses = open_code_id(id);
         let (mut here, mut known) = (None, None);
-        for s in self.servers(h) {
-            let Some(status) = h.get(&status_url(&s.base, None), 1500.0) else { continue };
+        for s in self.found(h) {
+            let Some(status) = get(h, &status_url(&s.base, None), 1500.0) else { continue };
             if runs(&status, &ses) {
                 return Some(s);
             }
             if here.is_none() {
-                let Some(info) = h.get(&format!("{}/session/{}", s.base, encode_uri_component(&ses)), 1500.0) else { continue };
+                let Some(info) = get(h, &format!("{}/session/{}", s.base, component(&ses)), 1500.0) else { continue };
                 let dir = folder(&info);
                 if let (Some(dir), Some(sdir)) = (&dir, s.dir.as_deref().filter(|d| !d.is_empty())) {
-                    if same_path(dir, sdir, windows) {
+                    if same_path(dir, sdir, windows(h)) {
                         here = Some(s);
                         continue;
                     }
@@ -320,7 +289,7 @@ impl OpenCode {
                 // One server runs sessions of any folder (opencode serve, or
                 // a TUI that opened another project's), and says so only
                 // when asked for that folder.
-                if dir.is_some_and(|d| h.get(&status_url(&s.base, Some(&d)), 1500.0).is_some_and(|st| runs(&st, &ses))) {
+                if dir.is_some_and(|d| get(h, &status_url(&s.base, Some(&d)), 1500.0).is_some_and(|st| runs(&st, &ses))) {
                     return Some(s);
                 }
                 known.get_or_insert(s);
@@ -328,11 +297,23 @@ impl OpenCode {
         }
         here.or(known)
     }
+}
+
+impl Default for OpenCode {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Server for OpenCode {
+    fn servers(&self, h: &mut dyn Machine) -> Vec<String> {
+        self.found(h).into_iter().map(|s| s.base).collect()
+    }
 
     /// What OpenCode says of a session: its title, its folder, when it last
     /// changed, and whether a turn is under way; None when no running
     /// OpenCode knows it. Each answer is kept for the cache's while.
-    pub fn info(&self, h: &mut dyn Host, id: &str, windows: bool) -> Option<Value> {
+    fn info(&self, h: &mut dyn Machine, id: &str) -> Option<Value> {
         let ses = open_code_id(id);
         let hit = self.inner.locked().infos.iter().find(|(k, _, _)| *k == ses).map(|(_, at, v)| (*at, v.clone()));
         if let Some((at, v)) = hit {
@@ -341,9 +322,9 @@ impl OpenCode {
             }
         }
         let mut value = None;
-        if let Some(s) = self.server_for(h, id, windows) {
-            let session = h.get(&format!("{}/session/{}", s.base, encode_uri_component(&ses)), 1500.0);
-            let status = h.get(&status_url(&s.base, session.as_ref().and_then(folder).as_deref()), 1500.0);
+        if let Some(s) = self.server_for(h, id) {
+            let session = get(h, &format!("{}/session/{}", s.base, component(&ses)), 1500.0);
+            let status = get(h, &status_url(&s.base, session.as_ref().and_then(folder).as_deref()), 1500.0);
             if let (Some(session), Some(status)) = (session, status) {
                 let st = status.get(&ses).and_then(|s| s.get("type"));
                 let updated = session.get("time").and_then(|t| t.get("updated"));
@@ -376,47 +357,32 @@ impl OpenCode {
         value
     }
 
-    pub fn forget(&self) {
-        let mut i = self.inner.locked();
-        i.cache_at = f64::NEG_INFINITY;
-        i.servers.clear();
-        i.locked.clear();
-        i.infos.clear();
-    }
-
     /// The message posted to the session's server: where, or why not.
-    pub fn deliver(&self, h: &mut dyn Host, id: &str, text: &str, windows: bool) -> Result<Delivered> {
-        let Some(s) = self.server_for(h, id, windows) else {
+    fn deliver(&self, h: &mut dyn Machine, id: &str, text: &str) -> Delivered {
+        let Some(s) = self.server_for(h, id) else {
             let locked = self.inner.locked().locked.join(", ");
-            return Ok(Err(if locked.is_empty() {
+            return Err(if locked.is_empty() {
                 "no running OpenCode has this session".into()
             } else {
                 format!("no running OpenCode XenoNet can ask has this session; the one at {locked} wants a password, which XenoNet doesn't have")
-            }));
+            });
         };
-        let url = format!("{}/session/{}/prompt_async", s.base, encode_uri_component(&open_code_id(id)));
+        let url = format!("{}/session/{}/prompt_async", s.base, component(&open_code_id(id)));
         let body = xenonet_text::json::stringify(&json!({ "parts": [{ "type": "text", "text": text }] }), 0);
-        let r = h.post(&url, &body)?;
+        let r = h.fetch("POST", &url, Some(&body), 3000.0)?;
         // Only the 204 it documents: a server that doesn't know the route may
         // answer it with its web page and a 200, and the message would be lost.
-        if r.status == 204.0 {
-            return Ok(Ok(s.base));
+        if r.status == 204 {
+            return Ok(s.base);
         }
-        Ok(Err(format!("OpenCode answered {}", number_text(r.status))))
+        Err(format!("OpenCode answered {}", r.status))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn ids_go_both_ways() {
-        assert_eq!(open_code_id("opencode:ses-abc123"), "ses_abc123");
-        assert_eq!(xenonet_id(" ses_abc123 "), "opencode:ses-abc123");
-        assert_eq!(xenonet_id("claude:x"), "claude:x");
-        assert_eq!(xenonet_id(""), "");
-    }
+    use xenonet_adapter::server::Answer;
 
     #[test]
     fn processes_and_ports_read_as_the_js_read_them() {
@@ -426,7 +392,7 @@ mod tests {
         assert_eq!(ports, vec![4096.0, 5000.0]);
         assert_eq!(parse_hex("1F90"), 8080.0);
         assert!(same_path("C:\\X\\", "c:/x", true));
-        assert_eq!(encode_uri_component("ses_a b/é"), "ses_a%20b%2F%C3%A9");
+        assert_eq!(component("ses_a b/é"), "ses_a%20b%2F%C3%A9");
     }
 
     /// Pairs of a session and a folder.
@@ -443,23 +409,13 @@ mod tests {
         /// Session → its folder.
         sessions: Folders,
         /// What prompt_async answers.
-        answers: f64,
+        answers: u16,
         posts: Vec<(String, String)>,
         asked: Vec<String>,
     }
 
-    impl Host for Fake {
-        fn now(&mut self) -> f64 {
-            1e12
-        }
-        fn processes(&mut self) -> Vec<Proc> {
-            vec![Proc { pid: 7.0, args: "opencode --port 0".into() }]
-        }
-        fn ports(&mut self, _: f64) -> Vec<f64> {
-            self.locked.iter().chain(self.servers.iter().map(|s| &s.0)).map(|p| f64::from(*p)).collect()
-        }
-        fn get(&mut self, url: &str, _: f64) -> Option<Value> {
-            self.asked.push(url.to_string());
+    impl Fake {
+        fn answer(&self, url: &str) -> Option<Value> {
             let rest = url.strip_prefix("http://127.0.0.1:")?;
             let (port, path) = rest.split_once('/')?;
             let (_, home, running) = self.servers.iter().find(|s| s.0.to_string() == port)?;
@@ -477,12 +433,45 @@ mod tests {
                     .map(|(_, d)| json!({ "title": "Docs", "directory": d, "time": { "updated": 5 } })),
             }
         }
-        fn locked(&mut self, url: &str, _: f64) -> bool {
-            self.locked.iter().any(|p| url.starts_with(&format!("http://127.0.0.1:{p}/")))
+    }
+
+    impl Machine for Fake {
+        fn platform(&self) -> &'static str {
+            "darwin"
         }
-        fn post(&mut self, url: &str, body: &str) -> std::result::Result<Posted, String> {
-            self.posts.push((url.into(), body.into()));
-            Ok(Posted { status: self.answers })
+        fn now(&mut self) -> f64 {
+            1e12
+        }
+        fn run(&mut self, cmd: &str, args: &[&str]) -> String {
+            match cmd {
+                "ps" => "    7 opencode --port 0\n   8 /bin/zsh -c opencode\n".into(),
+                "lsof" if args.contains(&"7") => {
+                    let ports: Vec<String> = self.locked.iter().chain(self.servers.iter().map(|s| &s.0)).map(|p| format!("n127.0.0.1:{p}\n")).collect();
+                    format!("p7\n{}", ports.concat())
+                }
+                _ => String::new(),
+            }
+        }
+        fn read_file(&mut self, _: &str) -> Option<String> {
+            None
+        }
+        fn readdir(&mut self, _: &str) -> Option<Vec<String>> {
+            None
+        }
+        fn readlink(&mut self, _: &str) -> Option<String> {
+            None
+        }
+        fn fetch(&mut self, method: &str, url: &str, body: Option<&str>, _: f64) -> Result<Answer, String> {
+            if method == "POST" {
+                self.posts.push((url.into(), body.unwrap_or("").into()));
+                return Ok(Answer { status: self.answers, body: Vec::new() });
+            }
+            if self.locked.iter().any(|p| url.starts_with(&format!("http://127.0.0.1:{p}/"))) {
+                return Ok(Answer { status: 401, body: Vec::new() });
+            }
+            self.asked.push(url.to_string());
+            let v = self.answer(url).ok_or("fetch failed")?;
+            Ok(Answer { status: 200, body: v.to_string().into_bytes() })
         }
     }
 
@@ -495,37 +484,37 @@ mod tests {
         let mut h = Fake {
             servers: vec![(1, "/w/atlas", vec![]), (2, "/w/borealis", vec![("ses_abc123", "/w/cirrus")])],
             sessions: vec![("ses_abc123", "/w/cirrus")],
-            answers: 204.0,
+            answers: 204,
             ..Fake::default()
         };
-        let oc = OpenCode::new(0.0);
-        assert_eq!(oc.server_for(&mut h, ID, false).unwrap().base, "http://127.0.0.1:2");
-        assert_eq!(oc.info(&mut h, ID, false).unwrap(), json!({ "title": "Docs", "directory": "/w/cirrus", "updated": 5, "busy": true }));
-        assert_eq!(oc.deliver(&mut h, ID, "hi", false).unwrap(), Ok("http://127.0.0.1:2".into()));
+        let oc = OpenCode::keeping(0.0);
+        assert_eq!(oc.server_for(&mut h, ID).unwrap().base, "http://127.0.0.1:2");
+        assert_eq!(oc.info(&mut h, ID).unwrap(), json!({ "title": "Docs", "directory": "/w/cirrus", "updated": 5, "busy": true }));
+        assert_eq!(oc.deliver(&mut h, ID, "hi"), Ok("http://127.0.0.1:2".into()));
         assert_eq!(h.posts, [("http://127.0.0.1:2/session/ses_abc123/prompt_async".to_string(), r#"{"parts":[{"type":"text","text":"hi"}]}"#.to_string())]);
         // Idle everywhere: the one started in the session's folder has it,
         // and the servers after it aren't made to load that project.
         h.servers = vec![(1, "/w/atlas", vec![]), (3, "/w/cirrus", vec![]), (2, "/w/borealis", vec![])];
         h.asked.clear();
-        assert_eq!(oc.server_for(&mut h, ID, false).unwrap().base, "http://127.0.0.1:3");
+        assert_eq!(oc.server_for(&mut h, ID).unwrap().base, "http://127.0.0.1:3");
         assert!(h.asked.iter().all(|u| !u.starts_with("http://127.0.0.1:2/session/ses_") && !u.starts_with("http://127.0.0.1:2/session/status?")), "{:?}", h.asked);
     }
 
     #[test]
     fn a_server_that_wants_a_password_is_named_and_a_web_page_is_no_delivery() {
-        let oc = OpenCode::new(0.0);
+        let oc = OpenCode::keeping(0.0);
         let mut h = Fake { locked: vec![9], ..Fake::default() };
-        let why = oc.deliver(&mut h, ID, "hi", false).unwrap().unwrap_err();
+        let why = oc.deliver(&mut h, ID, "hi").unwrap_err();
         assert!(why.contains("http://127.0.0.1:9") && why.contains("password"), "{why}");
-        let why = oc.deliver(&mut Fake::default(), ID, "hi", false).unwrap().unwrap_err();
+        let why = oc.deliver(&mut Fake::default(), ID, "hi").unwrap_err();
         assert_eq!(why, "no running OpenCode has this session");
-        let mut h = Fake { servers: vec![(1, "/w/atlas", vec![])], sessions: vec![("ses_abc123", "/w/atlas")], answers: 200.0, ..Fake::default() };
-        assert_eq!(oc.deliver(&mut h, ID, "hi", false).unwrap(), Err("OpenCode answered 200".into()));
+        let mut h = Fake { servers: vec![(1, "/w/atlas", vec![])], sessions: vec![("ses_abc123", "/w/atlas")], answers: 200, ..Fake::default() };
+        assert_eq!(oc.deliver(&mut h, ID, "hi"), Err("OpenCode answered 200".into()));
     }
 
     #[test]
     fn what_a_server_is_asked_is_in_its_contract() {
-        let c: Value = serde_json::from_str(include_str!("../../../../integrations/opencode/contract/server.json")).unwrap();
+        let c: Value = serde_json::from_str(include_str!("../../../integrations/opencode/contract/server.json")).unwrap();
         let r = &c["routes"];
         assert_eq!(r["GET /global/health"]["answer"]["healthy"], "true");
         assert_eq!(r["GET /path"]["answer"]["directory"], "string");

@@ -35,6 +35,10 @@ impl Opener for Open {
         xenonet_adapter::open::handoff_url(target, folder.as_deref(), brief).ok_or_else(|| CoreError::status(400, "bad handoff"))
     }
 
+    fn needs_input_url(&self) -> R<Option<String>> {
+        Ok(xenonet_adapter::open::needs_input_url().map(str::to_string))
+    }
+
     fn launch(&self, target: &str) -> R<()> {
         start(xenonet_os::open::launch_command(target, platform()));
         Ok(())
@@ -101,6 +105,7 @@ mod tests {
         assert_eq!(o.url_for(&node, "open-folder").unwrap().is_some(), xenonet_adapter::open::url_for(&pick(&node), "open-folder").is_some());
         assert_eq!(o.url_for(&node, "no-such-action").unwrap(), None);
         assert!(o.handoff_url("claude", &json!("/w/atlas"), "go on").unwrap().starts_with("claude://"));
+        assert_eq!(o.needs_input_url().unwrap().as_deref(), Some("claude://code/needs-input"));
     }
 
     #[cfg(unix)]

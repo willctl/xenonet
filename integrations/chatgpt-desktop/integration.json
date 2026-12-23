@@ -5,7 +5,7 @@
   "kind": "desktop",
   "owner": [
     "adapters/codex/src/open.rs",
-    "crates/xenonet-adapter/src/dirs.rs"
+    "adapters/codex/src/bundled.rs"
   ],
   "upstream": [
     {
@@ -30,7 +30,7 @@
       "how": "package",
       "used": [
         "adapters/codex/src/open.rs",
-        "crates/xenonet-adapter/src/dirs.rs",
+        "adapters/codex/src/bundled.rs",
         "src/shared/apps.js"
       ],
       "snapshot": "contract/desktop.json",

@@ -92,6 +92,13 @@ pub trait Platform: Send + Sync {
         None
     }
 
+    /// The app's own server that takes messages for its sessions, for an app
+    /// whose ways in say it has one (`Ways::server`). Each keeps what it
+    /// found, so the caller holds on to it.
+    fn server(&self) -> Option<Box<dyn crate::server::Server>> {
+        None
+    }
+
     /// The app's connect, through its config format (the registry's
     /// `connect`).
     fn connect(&self, _app: &App, _shared: &Shared) -> Option<Box<dyn Format>> {
@@ -266,6 +273,13 @@ pub trait Platform: Send + Sync {
     /// ACP (`acp`), when the adapter finds one where its installer puts it;
     /// the app's id, or its ACP command, on the PATH otherwise.
     fn program(&self, _env: &dirs::Env, _platform: &str, _home: &str, _look: &mut dyn dirs::Look) -> Option<String> {
+        None
+    }
+
+    /// The app's CLI to start sessions of it with, for an app whose adapter
+    /// looks further than the PATH: `dirs::find_cli` asks. None when there
+    /// is none, or its adapter has no order of its own.
+    fn cli(&self, _env: &dirs::CliEnv, _platform: &str, _home: &str, _look: &mut dyn dirs::Look, _can_run: &mut dyn FnMut(&str) -> bool) -> Option<String> {
         None
     }
 
