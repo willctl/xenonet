@@ -23,8 +23,8 @@ fn by_session(state_dir: &str) -> HashMap<String, Vec<Value>> {
         .filter(|p| p.extension().is_some_and(|x| x == "json"))
         .map(|p| (std::fs::metadata(&p).and_then(|m| m.modified()).ok(), p))
         .collect();
-    files.sort_unstable_by(|a, b| b.cmp(a));
-    for (_, file) in files.into_iter().take(MAX) {
+    files.sort_unstable();
+    for (_, file) in files.into_iter().rev().take(MAX) {
         let Some(r) = std::fs::read_to_string(file).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) else { continue };
         let Some(session) = r["session"].as_str() else { continue };
         kept.entry(session.to_owned()).or_default().extend(signs::shown(&r["signs"]));
