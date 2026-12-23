@@ -1,5 +1,6 @@
 import { escapeHtml as h, renderText, clock, stamp, timeAgo } from "./format.js";
 import { APP_LABEL } from "./theme.js";
+import { dialog } from "./dialog.js";
 
 const ROLE = {
   user: { tag: "USER", cls: "user" },
@@ -24,6 +25,8 @@ export function createPreview({ onOpenApp, read = (url) => fetch(url) }) {
   // unless another opened before then.
   let shown = 0;
   let hiding = null;
+  // Gives the focus back to what had it before the panel (src/dialog.js).
+  let leave = null;
 
   function entryHtml(e, i) {
     const r = ROLE[e.role] ?? ROLE.system;
@@ -90,6 +93,7 @@ export function createPreview({ onOpenApp, read = (url) => fetch(url) }) {
     entries = [];
     cursor = null;
     root.style.setProperty("--accent", n.app === "codex" || n.app === "grok" ? `var(--${n.app})` : "var(--claude)");
+    leave?.();
     root.innerHTML = `
       <div class="p-backdrop" data-pclose></div>
       <section class="p-panel">
@@ -106,17 +110,22 @@ export function createPreview({ onOpenApp, read = (url) => fetch(url) }) {
         </header>
         <div class="p-body">
           <nav class="p-strip" title="Jump to a message"></nav>
-          <div class="p-list"><div class="origin">Loading the transcript…</div></div>
+          <div class="p-list" tabindex="0"><div class="origin">Loading the transcript…</div></div>
         </div>
         <div class="p-scan"></div>
       </section>`;
     root.hidden = false;
     requestAnimationFrame(() => root.classList.add("open"));
+    leave = dialog(root.querySelector(".p-panel"));
+    // The messages have the focus, so the keys scroll them.
+    root.querySelector(".p-list").focus({ preventScroll: true });
     load();
   }
 
   function close() {
     root.classList.remove("open");
+    leave?.();
+    leave = null;
     clearTimeout(hiding);
     hiding = setTimeout(() => (root.hidden = true), 220);
     shown++;

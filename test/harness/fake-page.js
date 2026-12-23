@@ -22,7 +22,7 @@ export function element() {
     fire: (type, e = {}) => Promise.all((heard[type] ?? []).map((fn) => fn({ preventDefault() {}, stopPropagation() {}, stopImmediatePropagation() {}, target: el, ...e }))),
     // A click on what `sel` finds, with its data attributes.
     click: (sel, dataset = {}) => el.fire("click", { target: { closest: (s) => (s === sel ? { dataset } : null) } }),
-    closest: () => null, focus() {}, blur() {}, scrollIntoView() {}, append() {}, getContext: () => new Proxy({}, { get: () => () => ({ addColorStop() {} }) }), getBoundingClientRect: () => ({ left: 0, width: 1 }),
+    closest: () => null, setAttribute() {}, contains: () => false, focus() {}, blur() {}, scrollIntoView() {}, append() {}, getContext: () => new Proxy({}, { get: () => () => ({ addColorStop() {} }) }), getBoundingClientRect: () => ({ left: 0, width: 1 }),
   };
   return el;
 }
