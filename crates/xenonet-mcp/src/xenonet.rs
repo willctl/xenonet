@@ -747,7 +747,14 @@ impl ServerHandler for Sessions {
             "peers" => ctx.call("peers", &meta, body(&[("scope", "scope")])).await,
             "who_has" => ctx.call("who-has", &meta, body(&[("path", "path")])).await,
             "send" => ctx.call("send", &meta, body(&[("to", "to"), ("text", "text"), ("reply_to", "replyTo")])).await,
-            "inbox" => ctx.call("inbox", &meta, body(&[("wait_seconds", "waitSeconds")])).await,
+            // Its wait stopped (Esc): the call to XenoNet is dropped with it,
+            // which closes its connection, so XenoNet takes no message for an
+            // answer nobody reads. The other calls run to their end: a send
+            // or a claim that was asked for should finish.
+            "inbox" => tokio::select! {
+                answer = ctx.call("inbox", &meta, body(&[("wait_seconds", "waitSeconds")])) => answer,
+                () = context.ct.cancelled() => Err("cancelled".into()),
+            },
             "claim" => ctx.call("claim", &meta, body(&[("paths", "paths"), ("note", "note"), ("minutes", "minutes")])).await,
             "release" => ctx.call("release", &meta, body(&[("paths", "paths")])).await,
             "focus" => ctx.call("focus", &meta, body(&[("text", "text")])).await,
