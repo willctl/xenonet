@@ -61,7 +61,7 @@ This prints the same summary as Markdown, ready to paste into an issue (`--json`
 
 **An app's sessions "took more than 5s to list".** The app, or the disk its sessions are on, is slow to answer. The map keeps that app's sessions as they last were, shows every other app's as usual, and is made again when the list comes. If it says so all the time for Codex, run `codex app-server` in a terminal to see what it says.
 
-**The doctor says XenoNet's reader was last checked against an older version than the one installed.** Nothing is broken yet. Watch the map for that app's sessions; if one looks wrong, run `xenonet drift` to see what changed in the data and which version it was first seen with. The reader is checked against a new version when XenoNet's maintainers update it.
+**The doctor says XenoNet's reader was last checked against an older version than the one installed.** Nothing is broken yet. Watch the map for that app's sessions; if one looks wrong, run `xenonet drift` to see what changed in the data and which version it was first seen with. The reader is checked against a new version when XenoNet's maintainers [take it](integration-upkeep.md).
 
 **The doctor says "connected, but … is gone".** XenoNet's hooks run files that aren't there any more, often from a checkout that was moved or deleted. Run `xenonet connect`. Each XenoNet on the computer (the installed one, XenoNet Dev) keeps its own hooks and MCP server, so connecting one never removes the other's.
 
