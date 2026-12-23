@@ -146,12 +146,12 @@ The policy still reads a `gateway` op, which nothing writes
   sign the same entry (`xenonet net approve`, `POST /api/net/approve`).
 - **How it travels** (`node_chain.rs`). Each link/2 hello names the
   chain's head; a peer with another head asks for what it lacks
-  (`ChainWant`), and the one that holds more answers in batches. An entry
-  a machine appends, or takes from a member, goes on to every member it's
-  connected to, with the owner's person chain beside it, so it reaches
-  each member from any other. Proposals go the same way, and a machine
-  keeps one only when its own chain would take it but for the second
-  signer. Before drafting an entry, a machine asks the members it's
+  (`ChainWant`), and the one that holds more answers in batches, the last
+  marked `done`. An entry a machine appends, or takes from a member, goes
+  on to every member it's connected to, with the owner's person chain
+  beside it, so it reaches each member from any other. Proposals go the
+  same way, and a machine keeps one only when its own chain would take it
+  but for the second signer. Before drafting an entry, a machine asks the members it's
   connected to for anything past its own head and waits 1.5 s for them.
   Every entry is decided by the receiver's own copy under the policy,
   whoever passed it on: a member can withhold an entry, never forge or

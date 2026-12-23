@@ -750,7 +750,7 @@ impl Machine for NodeMachine {
             out.extend(t.waited(peer, &net.id));
         }
         // The chain, where the heads differ, and what waits for approval.
-        out.extend(n.chain_hello(hello.chain.as_deref()));
+        out.extend(n.chain_hello(peer, hello.chain.as_deref()));
         if !n.proposals().is_empty() {
             out.extend(n.chain_since(u64::MAX));
         }
@@ -934,6 +934,7 @@ impl Machine for NodeMachine {
         if let Some(c) = self.0.upgrade() {
             for s in c.shareds() {
                 if let Some(m) = s.member_at(peer) {
+                    s.chain_asks_anew(peer);
                     s.peer_up(&m.id, up);
                 }
             }

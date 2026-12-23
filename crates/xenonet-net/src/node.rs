@@ -183,9 +183,9 @@ pub struct Shared {
     /// What this machine's networks share: its person, link/2, its HLC,
     /// and the list of them.
     pub(crate) common: Arc<Common>,
-    /// Chain records heard from members on link/2, counted, and the wake
-    /// for a machine bringing its chain up to date before it drafts.
-    chain_heard: Mutex<u64>,
+    /// What members connected on link/2 were asked of their chains, and the
+    /// wake for a machine bringing its chain up to date before it drafts.
+    chain_asked: Mutex<chain2::Asked>,
     chain_wake: Notify,
 }
 
@@ -1443,7 +1443,7 @@ impl Node {
             me_you: Mutex::new((false, None)),
             me_agents: Mutex::new(BTreeMap::new()),
             common,
-            chain_heard: Mutex::new(0),
+            chain_asked: Mutex::default(),
             chain_wake: Notify::new(),
         });
         Ok(Arc::new(Node { shared, invites: join2::Invites::default() }))
