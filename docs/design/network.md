@@ -209,7 +209,7 @@ The endpoint (`endpoint.rs`) is built from iroh's `Builder::empty()`,
 never its `N0` preset, so nothing reaches anyone's infrastructure unless
 the person named it: relays are none or the list the person gave, the
 address lookup is memory alone (with mDNS where it's on), and `online`
-never waits on a relay when there's none. iroh is pinned at 1.4.1 with
+never waits on a relay when there's none. iroh is at 1.7.0 with
 `tls-ring` only, and `iroh-mdns-address-lookup` at `=0.6.1`.
 
 ## link/2
