@@ -284,3 +284,25 @@ async fn an_error_with_a_status_of_its_own_keeps_its_words() {
     let e = delegate(&agent, "broken").await.0.unwrap_err();
     assert_eq!((e.code, e.message.as_str()), ("remote", "the agent answered 502"));
 }
+
+#[tokio::test]
+async fn an_answered_task_isnt_asking_again_until_it_does() {
+    let f = fake();
+    let agent = f.agent().await;
+    let last = |text: &'static str| {
+        let agent = &agent;
+        async move {
+            let (tx, mut rx) = mpsc::channel(64);
+            let r = agent.delegate(text, Some("ctx-1"), Some("task-1"), &tx).await.unwrap();
+            drop(tx);
+            let mut all = Vec::new();
+            while let Some(u) = rx.recv().await {
+                all.push(u);
+            }
+            assert!(r.stopped && all.len() == 1, "{r:?} {all:?}");
+            all.remove(0)
+        }
+    };
+    assert!(matches!(last("main").await, Update::Done { text, .. } if text.read() == "on main"), "the task as it was, then its end");
+    assert!(matches!(last("hm").await, Update::AsksAgent { question, .. } if question.read() == "Which branch?"), "nothing followed: it still asks");
+}

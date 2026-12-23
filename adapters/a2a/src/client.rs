@@ -19,7 +19,7 @@ use crate::outcome::{self, Artifacts, Update};
 use crate::{wire, A2aError};
 use ::a2a::{
     error_code, methods, CancelTaskRequest, GetTaskRequest, JsonRpcId, JsonRpcRequest, JsonRpcResponse, Message, Part, Role, SendMessageConfiguration, SendMessageRequest,
-    StreamResponse, SubscribeToTaskRequest, Task,
+    StreamResponse, SubscribeToTaskRequest, Task, TaskState,
 };
 use serde_json::Value;
 use std::time::{Duration, Instant};
@@ -84,6 +84,11 @@ impl Heard {
     /// Takes in one event and sends its update; whether the task stops.
     async fn take(&mut self, event: StreamResponse, bearer: Option<&Bearer>, tx: &Sender<Update>) -> bool {
         let update = outcome::of(event, &mut self.artifacts, bearer);
+        self.pass(update, tx).await
+    }
+
+    /// Sends `update`; whether the task stops.
+    async fn pass(&mut self, update: Update, tx: &Sender<Update>) -> bool {
         // The agent's word over what it was given: it may go on in another
         // task or context than the one it was asked to.
         if let Some(t) = update.task() {
@@ -208,8 +213,10 @@ impl Agent {
     }
 
     /// Reads one stream to its end, sending each update; whether the task
-    /// stopped.
-    async fn follow(&self, r: reqwest::Response, heard: &mut Heard, tx: &Sender<Update>) -> Result<bool, A2aError> {
+    /// stopped. When it `answers` a question, the stream may begin with the
+    /// task as it was, still asking: that isn't the task asking again unless
+    /// nothing follows it.
+    async fn follow(&self, r: reqwest::Response, answers: bool, heard: &mut Heard, tx: &Sender<Update>) -> Result<bool, A2aError> {
         let is_stream = r.headers().get("content-type").and_then(|v| v.to_str().ok()).is_some_and(|c| c.to_ascii_lowercase().starts_with("text/event-stream"));
         let bearer = self.bearer.as_ref();
         let read = |data: &str| -> Result<Option<StreamResponse>, A2aError> {
@@ -226,20 +233,25 @@ impl Agent {
         }
         let mut sse = Sse::default();
         let mut r = r;
-        loop {
-            let chunk = match tokio::time::timeout(QUIET, r.chunk()).await {
-                Err(_) => return Ok(false),
-                Ok(Err(_)) => return Ok(false),
-                Ok(Ok(None)) => return Ok(false),
-                Ok(Ok(Some(c))) => c,
-            };
+        let mut asked = None;
+        // Until it's quiet for too long, drops, or ends.
+        while let Ok(Ok(Some(chunk))) = tokio::time::timeout(QUIET, r.chunk()).await {
             for data in sse.feed(&chunk)? {
-                if let Some(event) = read(&data)? {
-                    if heard.take(event, bearer, tx).await {
-                        return Ok(true);
-                    }
+                let Some(event) = read(&data)? else { continue };
+                let asks = matches!(&event, StreamResponse::Task(t) if matches!(t.status.state, TaskState::InputRequired | TaskState::AuthRequired));
+                if answers && asks && heard.events == 0 && asked.is_none() {
+                    asked = Some(outcome::of(event, &mut heard.artifacts, bearer));
+                    continue;
+                }
+                asked = None;
+                if heard.take(event, bearer, tx).await {
+                    return Ok(true);
                 }
             }
+        }
+        match asked {
+            Some(update) => Ok(heard.pass(update, tx).await),
+            None => Ok(false),
         }
     }
 
@@ -265,7 +277,7 @@ impl Agent {
         let params = serde_json::to_value(SendMessageRequest { message, configuration: Some(config), metadata: None, tenant: line.tenant.clone() }).unwrap_or(Value::Null);
         let mut heard = Heard { said: Delegated { task: task.map(str::to_string), context: context.map(str::to_string), ..Delegated::default() }, ..Heard::default() };
         let r = self.post(&line, &rpc(methods::SEND_STREAMING_MESSAGE, params), true, None).await?;
-        match self.follow(r, &mut heard, tx).await {
+        match self.follow(r, task.is_some(), &mut heard, tx).await {
             Ok(true) => {}
             // It never took the text.
             Err(e) if heard.events == 0 => return Err(e),
@@ -308,7 +320,7 @@ impl Agent {
             };
             let (before, began) = (heard.events, Instant::now());
             let ended = match self.subscribe(&line, &task).await {
-                Ok(r) => self.follow(r, heard, tx).await,
+                Ok(r) => self.follow(r, false, heard, tx).await,
                 Err(e) => Err(e),
             };
             match ended {

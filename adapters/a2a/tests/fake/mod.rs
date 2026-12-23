@@ -181,6 +181,14 @@ fn serve(port: u16, seen: &Arc<Mutex<Seen>>, mut s: Stream) {
             }
             let text = req["params"]["message"]["parts"][0]["text"].as_str().unwrap_or("").to_string();
             match req["method"].as_str().unwrap_or("") {
+                // The same, on a stream that begins with the task as it was.
+                "SendStreamingMessage" if req["params"]["message"]["taskId"] == "task-1" && text == "main" => {
+                    stream(&mut s, &id, &[task("TASK_STATE_INPUT_REQUIRED", Some("Which branch?")), status("TASK_STATE_COMPLETED", Some("on main"))]);
+                }
+                // An answer that isn't enough: the task still asks.
+                "SendStreamingMessage" if req["params"]["message"]["taskId"] == "task-1" && text == "hm" => {
+                    stream(&mut s, &id, &[task("TASK_STATE_INPUT_REQUIRED", Some("Which branch?"))]);
+                }
                 // More for a task that asked for it: it completes.
                 "SendStreamingMessage" if req["params"]["message"]["taskId"] == "task-1" => {
                     stream(&mut s, &id, &[status("TASK_STATE_WORKING", None), status("TASK_STATE_COMPLETED", Some(&format!("went on with {text}")))]);
