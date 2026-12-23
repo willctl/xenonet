@@ -148,10 +148,11 @@ pub struct Live {
     clock: Clock,
 }
 
-// The folders that are there, as canonical long paths: an 8.3 short name
-// on Windows names the same folder another way than the watcher does.
-fn there(roots: &[(String, String)]) -> Vec<(String, String)> {
-    roots.iter().filter(|(d, _)| !d.is_empty() && Path::new(d).exists()).map(|(d, app)| (xenonet_os::fs::realpath_native(d).unwrap_or_else(|_| d.clone()), app.clone())).collect()
+// The folders as the watcher names them: an 8.3 short name on Windows names
+// the same folder another way. One that isn't there yet is kept, and has no
+// transcripts until it is: an app makes its folder with its first session.
+fn folders(roots: &[(String, String)]) -> Vec<(String, String)> {
+    roots.iter().filter(|(d, _)| !d.is_empty()).map(|(d, app)| (watch::canonical(Path::new(d)).to_string_lossy().into_owned(), app.clone())).collect()
 }
 
 fn scanner(dir: &str, now: f64) -> Scanner {
@@ -167,6 +168,11 @@ fn usage_gather(clock: &Clock) -> Arc<Gather> {
 }
 
 impl Tail {
+    // Whether any of the folders it reads is there to be read.
+    fn any_there(&self) -> bool {
+        self.roots.iter().any(|(d, _)| Path::new(d).exists())
+    }
+
     // Whether a file is in a folder that was taken away, and in none it reads.
     fn left(&self, file: &str) -> bool {
         let file = Path::new(file);
@@ -209,7 +215,7 @@ impl Live {
 
     /// The same, reading `clock`.
     pub fn with_clock(roots: &[(String, String)], claude_desktop_dir: Option<&str>, usage: bool, home: &str, vendor: Arc<Vendor>, clock: Clock) -> Arc<Live> {
-        let roots = there(roots);
+        let roots = folders(roots);
         let now = clock.now();
         let scanners = roots.iter().map(|(dir, _)| scanner(dir, now)).collect();
         let telemetry = Telemetry::new(Some(home.to_string()).filter(|h| !h.is_empty()), roots.clone());
@@ -264,7 +270,7 @@ impl Live {
             t.left.extend(gone.iter().map(|d| watch::canonical(Path::new(d))));
             t.left.retain(|d| !named.contains(d));
             let mut had: HashMap<String, Scanner> = std::mem::take(&mut t.scanners).into_iter().map(|s| (s.root.clone(), s)).collect();
-            t.roots = there(roots);
+            t.roots = folders(roots);
             let new: Vec<String> = t.roots.iter().map(|(d, _)| d.clone()).filter(|d| !had.contains_key(d)).collect();
             t.scanners = t.roots.iter().map(|(d, _)| had.remove(d).unwrap_or_else(|| scanner(d, now))).collect();
             let files: Vec<String> = t.tailer.files.iter().map(|(f, _)| f).chain(t.tailer.dormant.iter().map(|(f, _)| f)).filter(|f| t.left(f)).map(str::to_string).collect();
@@ -282,7 +288,7 @@ impl Live {
                 let found = self.walk(&mut t, |dir| new.iter().any(|d| d == dir));
                 self.read_history(&mut t, found, &mut out);
                 let mut st = lock(&self.status);
-                st.watching = !t.roots.is_empty();
+                st.watching = t.any_there();
                 st.files = t.tailer.files.len();
             }
         }
@@ -448,7 +454,7 @@ impl Live {
             t.tailer.life.ok(now);
         }
         t.started = true;
-        lock(&self.status).watching = !t.roots.is_empty();
+        lock(&self.status).watching = t.any_there();
         out
     }
 
@@ -518,6 +524,7 @@ impl Live {
                 }
             }
             if walk {
+                lock(&self.status).watching = t.any_there();
                 for file in self.walk(&mut t, |_| true) {
                     if !t.tailer.may_discover(&file) || self.classify(&t, &file).is_none() {
                         continue;
