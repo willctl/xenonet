@@ -114,9 +114,11 @@ export function createTerminalDrawer({ api, sfx, toast, folderOf }) {
   // printed meanwhile went unread. A new one has none of them, and numbers
   // its own from 1, so a tab whose shell went gives up its number.
   let gone = 0;
+  let restored = false;
   async function again() {
     const list = (await api.list().catch(() => null)) ?? null;
     if (!list) return;
+    if (!restored) return restore(list);
     for (const t of tabs) {
       if (t.id < 0) continue;
       if (list.some((x) => x.id === t.id && x.pid === t.pid)) {
@@ -129,6 +131,13 @@ export function createTerminalDrawer({ api, sfx, toast, folderOf }) {
       if (!t.exited) ended(t, "the shell ended as XenoNet's service restarted");
     }
     renderTabs();
+  }
+
+  // The shells the service has, shown as tabs: once, when the drawer is made,
+  // or when the service first answers after that.
+  async function restore(list) {
+    restored = true;
+    for (const shell of list) if (!tabs.some((t) => t.id === shell.id)) await newTab({ profile: shell.profile, cwd: shell.cwd, restored: shell });
   }
 
   function renderTabs() {
@@ -399,9 +408,7 @@ export function createTerminalDrawer({ api, sfx, toast, folderOf }) {
     true,
   );
 
-  api.list?.().then(async (list) => {
-    for (const restored of list || []) await newTab({ profile: restored.profile, cwd: restored.cwd, restored });
-  }).catch((err) => toast(`Could not restore terminals: ${err.message}`));
+  api.list?.().then((list) => restored || restore(list || [])).catch((err) => toast(`Could not restore terminals: ${err.message}`));
 
   return {
     show,

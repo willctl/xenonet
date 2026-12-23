@@ -60,6 +60,16 @@ import "./hosts.css";
 const params = new URLSearchParams(location.search);
 const desktop = window.xenonetDesktop ?? null;
 
+// Desktop says once that the service is back. The page may still be loading
+// then, with what it read so far failed: the stream, made once it has the
+// map, is told so.
+let events = null;
+let cameBack = false;
+desktop?.onServiceBack?.(() => {
+  if (events) events.restart();
+  else cameBack = true;
+});
+
 // Dev builds keep the page's uncaught errors for scripts and tests (see
 // driver.js), from the start, so ones raised while booting count too.
 const pageErrors = [];
@@ -1327,8 +1337,7 @@ function resync() {
   void actorsPanel?.tunnelsChanged();
   void terminal?.again();
 }
-const events = eventStream("/api/events", { state: (s) => hud.setLink(s), resync });
-desktop?.onServiceBack?.(() => events.restart());
+events = eventStream("/api/events", { state: (s) => hud.setLink(s), resync, behind: cameBack });
 events.addEventListener("graph", (e) => applyGraph(JSON.parse(e.data)));
 events.addEventListener("live", (e) => applyLive(JSON.parse(e.data)));
 events.addEventListener("activity", (e) => {

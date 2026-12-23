@@ -8,15 +8,18 @@
 // answer that isn't a stream (Desktop's 503 while the service starts, a 401
 // before the page has the new service's key) ends it for good. So a stream
 // that fails is let go here and another made, a moment later each time.
+//
+// `behind` says the service came back while the page was still loading: what
+// it had read by then may have failed, so the first open catches up too.
 const FIRST_MS = 500;
 const LAST_MS = 4000;
 
-export function eventStream(url, { state, resync, make = (u) => new EventSource(u), later = (fn, ms) => setTimeout(fn, ms), cancel = (t) => clearTimeout(t) }) {
+export function eventStream(url, { state, resync, behind = false, make = (u) => new EventSource(u), later = (fn, ms) => setTimeout(fn, ms), cancel = (t) => clearTimeout(t) }) {
   const listeners = [];
   let source = null;
   let timer = null;
   let wait = FIRST_MS;
-  let down = false;
+  let down = behind;
 
   function connect() {
     cancel(timer);
