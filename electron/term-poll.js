@@ -40,17 +40,20 @@ export function createTermPoll({ read, deliver, ready = () => true, later = setT
     kicked = false;
     let printed = false;
     try {
-      for (const [id, { cursor, replay }] of watching) {
+      for (const [id, at] of watching) {
         if (!ready()) break;
+        const { cursor, replay } = at;
         try {
           const got = await read(id, cursor);
-          if (!watching.has(id)) continue;
+          // Let go meanwhile, or watched afresh: the page then waits for its
+          // output from the start, which the next read brings.
+          if (watching.get(id) !== at) continue;
           watching.set(id, { cursor: got.cursor, replay: false });
           if (got.data) printed = true;
           deliver(id, got, { replay });
           if (got.exited) watching.delete(id);
         } catch {
-          watching.delete(id);
+          if (watching.get(id) === at) watching.delete(id);
         }
       }
     } finally {
