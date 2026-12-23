@@ -143,6 +143,10 @@ test("versions compare by their numbers, and a prerelease comes before its relea
   assert.ok(compare("1.2.0-beta.2", "1.2.0") < 0);
   assert.ok(compare("1.2.0-beta.10", "1.2.0-beta.2") > 0);
   assert.equal(compare("latest", "1.0.0"), null);
+  assert.equal(compare("rust-v1.2.0", "nova_cli/v1.2.0"), 0, "a tag's own prefix is passed over");
+  const from = performance.now();
+  assert.equal(compare(`${"a_".repeat(5000)}!`, "1.0.0"), null);
+  assert.ok(performance.now() - from < 1000, "a long tag from outside is read in no time");
   assert.ok(compare("2026-07-28", "2025-11-25") > 0, "a protocol's versions may be days");
   assert.equal(newest(["2025-11-25", "2026-07-28", "2026-10-01-RC"]), "2026-07-28");
   assert.equal(newest(["1.9.0", "2.0.0-rc.1", "v1.10.1", "nightly"]), "v1.10.1");
