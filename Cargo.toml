@@ -88,7 +88,8 @@ a2a-lf = "=0.4.2"
 # (the log's key patterns); lookarounds are written out by hand.
 regex = "1"
 # engine.sqlite and search.sqlite. Bundled, so FTS5 and VACUUM INTO are
-# there whatever SQLite the system has.
+# there whatever SQLite the system has. At Adytum's version: a program links
+# one SQLite, so this moves when its pin above does (0.44 is out).
 rusqlite = { version = "0.41", features = ["bundled"] }
 # Names are compared after NFKC and NFD (core/actors/names.js), which std
 # doesn't do.

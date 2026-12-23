@@ -46,6 +46,7 @@ pub struct Fake {
 pub fn tls() -> Arc<rustls::ServerConfig> {
     let certs: Vec<CertificateDer<'static>> = CertificateDer::pem_slice_iter(include_bytes!("../fixtures/localhost.pem")).map(Result::unwrap).collect();
     let key = PrivateKeyDer::from_pem_slice(include_bytes!("../fixtures/localhost.key")).unwrap();
+    #[expect(deprecated, reason = "ring, as xenonet_os::net::tls_provider says")]
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let config = rustls::ServerConfig::builder_with_provider(provider).with_safe_default_protocol_versions().unwrap().with_no_client_auth().with_single_cert(certs, key).unwrap();
     Arc::new(config)

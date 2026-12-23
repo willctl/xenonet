@@ -53,7 +53,7 @@ impl Ca {
         p.distinguished_name.push(rcgen::DnType::CommonName, "relay.test");
         let cert = p.signed_by(&key, &self.issuer).unwrap();
         let key = rustls::pki_types::PrivateKeyDer::from(rustls::pki_types::PrivatePkcs8KeyDer::from(key.serialize_der()));
-        rustls::ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+        rustls::ServerConfig::builder_with_provider(Arc::new(xenonet_os::net::tls_provider()))
             .with_safe_default_protocol_versions()
             .unwrap()
             .with_no_client_auth()

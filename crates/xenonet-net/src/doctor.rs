@@ -341,7 +341,7 @@ enum Asked {
 /// The relay's answer over TLS, and whose CA vouched for it: "public" or
 /// "added".
 fn https(tcp: TcpStream, host: &str, roots: &[CertificateDer<'static>], ask: &[u8]) -> Result<(Vec<u8>, &'static str), Asked> {
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = Arc::new(xenonet_os::net::tls_provider());
     let other = |e: std::io::Error| Asked::Other(e.to_string());
     let public = relay_tls(&[]).server_cert_verifier(provider.clone()).map_err(other)?;
     let added = if roots.is_empty() { None } else { Some(iroh::tls::CaTlsConfig::custom_roots(roots.to_vec()).server_cert_verifier(provider.clone()).map_err(other)?) };
