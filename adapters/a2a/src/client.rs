@@ -215,7 +215,8 @@ impl Agent {
     /// Reads one stream to its end, sending each update; whether the task
     /// stopped. When it `answers` a question, the stream may begin with the
     /// task as it was, still asking: that isn't the task asking again unless
-    /// nothing follows it.
+    /// the agent ends the stream there. One that's lost there is picked up
+    /// again, which says how the task is by then.
     async fn follow(&self, r: reqwest::Response, answers: bool, heard: &mut Heard, tx: &Sender<Update>) -> Result<bool, A2aError> {
         let is_stream = r.headers().get("content-type").and_then(|v| v.to_str().ok()).is_some_and(|c| c.to_ascii_lowercase().starts_with("text/event-stream"));
         let bearer = self.bearer.as_ref();
@@ -235,12 +236,19 @@ impl Agent {
         let mut r = r;
         let mut asked = None;
         // Until it's quiet for too long, drops, or ends.
-        while let Ok(Ok(Some(chunk))) = tokio::time::timeout(QUIET, r.chunk()).await {
+        let ended = loop {
+            let chunk = match tokio::time::timeout(QUIET, r.chunk()).await {
+                Ok(Ok(Some(chunk))) => chunk,
+                Ok(Ok(None)) => break true,
+                _ => break false,
+            };
             for data in sse.feed(&chunk)? {
                 let Some(event) = read(&data)? else { continue };
                 let asks = matches!(&event, StreamResponse::Task(t) if matches!(t.status.state, TaskState::InputRequired | TaskState::AuthRequired));
                 if answers && asks && heard.events == 0 && asked.is_none() {
                     asked = Some(outcome::of(event, &mut heard.artifacts, bearer));
+                    // The agent has the answer, whatever comes next.
+                    heard.events += 1;
                     continue;
                 }
                 asked = None;
@@ -248,10 +256,10 @@ impl Agent {
                     return Ok(true);
                 }
             }
-        }
+        };
         match asked {
-            Some(update) => Ok(heard.pass(update, tx).await),
-            None => Ok(false),
+            Some(update) if ended => Ok(heard.pass(update, tx).await),
+            _ => Ok(false),
         }
     }
 
