@@ -59,6 +59,13 @@ impl Heard {
     fn texts(&self, kind: &str) -> Vec<String> {
         self.all().into_iter().filter(|h| h.2 == kind).map(|h| h.3["body"].as_str().unwrap_or("").to_string()).collect()
     }
+    /// Each presence from `host`: its version, whether it's the whole of it,
+    /// and the agents it listed.
+    fn presences_from(&self, host: &str) -> Vec<(u64, bool, Vec<String>)> {
+        let of = |b: &Value| (b["counter"].as_u64().unwrap_or(0), b["full"] == json!(true));
+        let heard = self.all().into_iter().filter(|h| h.1 == host && h.2 == "presence").map(|h| of(&h.3));
+        heard.zip(self.agents_from(host)).map(|((version, full), agents)| (version, full, agents)).collect()
+    }
     /// The agents each presence from `host` listed.
     fn agents_from(&self, host: &str) -> Vec<Vec<String>> {
         self.all()
@@ -601,7 +608,9 @@ async fn a_change_while_a_connection_says_hello_comes_after_the_whole_presence()
     network(&studio, &laptop, "home", "studio", "laptop").await;
     let (s, l) = (linked(&studio).await, linked(&laptop).await);
     let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let (svc, stopped) = (laptop.svc.clone(), stop.clone());
+    // The last change made: its number is its presence's version.
+    let made = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let (svc, stopped, said) = (laptop.svc.clone(), stop.clone(), made.clone());
     let changes = std::thread::spawn(move || {
         let mut n = 1;
         svc.net().send(Outgoing::new(To::All, Kind::Presence, presence(n))).unwrap();
@@ -611,6 +620,7 @@ async fn a_change_while_a_connection_says_hello_comes_after_the_whole_presence()
             change["full"] = json!(false);
             change["agents"].as_array_mut().unwrap().truncate(1);
             svc.net().send(Outgoing::new(To::All, Kind::Presence, change)).unwrap();
+            said.store(n, std::sync::atomic::Ordering::SeqCst);
             std::thread::sleep(Duration::from_millis(20));
         }
     });
@@ -633,11 +643,18 @@ async fn a_change_while_a_connection_says_hello_comes_after_the_whole_presence()
             c.close(xenonet_net::dial::Close::Done);
         }
         until("the connection goes", 20, || !s.links.is_connected(l.dial.me()) && !l.links.is_connected(s.dial.me())).await;
-        tokio::time::sleep(Duration::from_millis(50)).await;
-        let had = studio.heard.agents_from("laptop").len();
+        // One change may be on its way still. Those after it are made with
+        // no connection, so studio hears of them on the next one alone, and
+        // the whole presence comes at a version past what it holds: at the
+        // same one it would be dropped, rightly, and a change heard first.
+        let last = made.load(std::sync::atomic::Ordering::SeqCst) + 1;
+        until("a change with no connection", 20, || made.load(std::sync::atomic::Ordering::SeqCst) > last).await;
         s.links.keep([l.dial.me()]);
-        until("its presence again", 20, || studio.heard.agents_from("laptop").len() > had).await;
-        assert_eq!(studio.heard.agents_from("laptop")[had], ["claude:api", "claude:web"], "round {round}: the whole of it first");
+        let first = || studio.heard.presences_from("laptop").into_iter().find(|(version, ..)| *version > last);
+        until("its presence again", 20, || first().is_some()).await;
+        let (version, full, agents) = first().unwrap();
+        assert!(full, "round {round}: the whole of it first, not the change to version {version} alone");
+        assert_eq!(agents, ["claude:api", "claude:web"], "round {round}");
     }
     stop.store(true, std::sync::atomic::Ordering::SeqCst);
     changes.join().unwrap();
