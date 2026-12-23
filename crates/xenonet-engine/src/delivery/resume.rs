@@ -167,7 +167,8 @@ mod tests {
     fn only_a_sessions_own_id_resumes() {
         xenonet_platforms::install();
         let id = "0190d3e0-0000-7000-8000-00000000ab01";
-        assert_eq!(resume_command(&format!("codex:{id}"), None).unwrap().1.len(), 4);
+        // A session's folder needn't be a repo: Codex refuses to run outside one unless told.
+        assert_eq!(resume_command(&format!("codex:{id}"), None).unwrap().1, ["exec", "resume", "--skip-git-repo-check", id, "-"]);
         assert_eq!(resume_command(&format!("claude:{id}"), Some("/s")).unwrap().1.len(), 5);
         assert!(resume_command("claude:abc", None).is_none());
         assert!(resume_command(&format!("opencode:{id}"), None).is_none());
