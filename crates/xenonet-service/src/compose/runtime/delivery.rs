@@ -461,7 +461,8 @@ fn resume_deliver(w: &Runtime, agent: &str, cwd: Option<&str>, input: &str, fork
                 rec.for_others = Some("a guest network".into());
             }
             guarded = rec.for_others.is_some();
-            let turn = crate::compose::runtime::sandbox::turn(w, &app, &rec, &crate::compose::runtime::starts::uuid()?, args)?;
+            let imports = crate::compose::runtime::sandbox::imports_for(w, &rec);
+            let turn = crate::compose::runtime::sandbox::turn(w, &app, &rec, &imports, &crate::compose::runtime::starts::uuid()?, args)?;
             (turn.args, turn.env, turn.temp)
         }
         None => (args, Vec::new(), None),

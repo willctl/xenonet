@@ -114,14 +114,31 @@ everything it started, and the turns under way stop when XenoNet's
 service does.
 
 Each resumed turn's output goes to `runs/<id>.log` in XenoNet's state
-folder. A log keeps the first 1 MB, and logs older than a week are
-deleted. XenoNet's store records when each run started, its exit code and
-how long it took, and `timedOut` for one stopped at its limit. At most 4 turns run at once on a machine, one per session, and
-each is stopped after 30 minutes. A message that comes while 4 are running
-waits for the session's next turn. The records survive a restart, so a
-turn the previous XenoNet started still counts while its process runs. It
-goes by the process's id: if the system has given that id to another
-process, the turn still counts until its 30 minutes are up.
+folder. A log keeps the first 1 MB, and past that the end of each turn: the
+last 64 KB before the session said its turn was over, or before the run
+ended. That is where a turn's last words and what it was denied are read, so
+a long turn still ends with them. Logs older than a week are deleted. XenoNet's store records when each run started, its exit code and
+how long it took, and `timedOut` for one stopped at its limit. At most 4
+turns run at once on a machine, one per session, and each is stopped after
+30 minutes. A message that comes while 4 are running waits for the
+session's next turn.
+
+An intent given to a machine that can't start it yet waits there until it
+can, or until it expires: while 4 turns run, XenoNet is paused, another run
+for others is in that folder, or a limit on starts holds it. That machine's
+Intents window and `xenonet intent list` say what it waits for. One that can
+never start there, such as one for a project with no checkout you confirmed,
+fails at once.
+
+The records survive a restart. When the service starts, it looks at each
+turn the previous one didn't see end. A turn whose process still runs is
+watched again: it counts, its 30 minutes hold, and cancelling its intent
+stops it. What it prints from then on is lost. Any other turn is recorded
+as ended, and the intent it worked fails, saying XenoNet restarted while it
+ran. XenoNet knows the process by its id and when it started, so another
+program that has been given the id since isn't taken for the turn. As a
+service on Linux, XenoNet's turns stop with it (systemd ends them
+together).
 
 ### Delivering at once: wake
 
@@ -179,9 +196,10 @@ start and wake sessions](network.md#who-may-start-and-wake-sessions)),
 that's anyone the setting lets in, so keep a token only on a machine whose
 settings you'd trust with it.
 
-A run whose output says Claude Code isn't signed in ends saying so, and
-Needs you shows "Claude Code on tower needs a sign-in for XenoNet's
-runs", with what to run there.
+When Claude Code itself says it isn't signed in, its run ends saying so,
+and Needs you shows "Claude Code on tower needs a sign-in for XenoNet's
+runs", with what to run there. The same words in a file the session reads,
+or in its own, don't count.
 
 ### OpenCode
 

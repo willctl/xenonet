@@ -141,10 +141,12 @@ fn walk(snap: &mut Snapshot, dir: &Path, rel: &mut Vec<String>) {
     for e in read.flatten() {
         let name = e.file_name().to_string_lossy().into_owned();
         let path = e.path();
-        let Ok(meta) = std::fs::symlink_metadata(&path) else { continue };
+        // The kind the folder itself gives, since a project has a great many files that don't
+        // matter: only a watched one is looked at further.
+        let Ok(kind) = e.file_type() else { continue };
         rel.push(name.clone());
         let parts: Vec<&str> = rel.iter().map(String::as_str).collect();
-        if meta.is_dir() {
+        if kind.is_dir() {
             if rel.len() >= 2 && rel[rel.len() - 1].eq_ignore_ascii_case("worktrees") && rel[rel.len() - 2].eq_ignore_ascii_case(".claude") {
                 // Other agents' checkouts, which can be gigabytes: the run can't write there (the
                 // sandbox holds `.claude` back), so nothing in them is the turn's to put back.
@@ -161,7 +163,9 @@ fn walk(snap: &mut Snapshot, dir: &Path, rel: &mut Vec<String>) {
                 walk(snap, &path, rel);
             }
         } else if watched(&parts) {
-            note(snap, &path, &meta);
+            if let Ok(meta) = std::fs::symlink_metadata(&path) {
+                note(snap, &path, &meta);
+            }
         }
         rel.pop();
     }
@@ -235,13 +239,13 @@ fn walk_all(snap: &mut Snapshot, dir: &Path) {
 /// exist: a file that doesn't yet is one a run could make for an existing
 /// instruction file to import.
 pub fn imports(roots: &[PathBuf], home: &str) -> Vec<PathBuf> {
+    imports_in(&walked(roots), roots, home)
+}
+
+/// `imports`, from what a walk of `roots` found.
+fn imports_in(snap: &Snapshot, roots: &[PathBuf], home: &str) -> Vec<PathBuf> {
     let mut found: BTreeSet<PathBuf> = BTreeSet::new();
-    let mut queue: Vec<(PathBuf, usize)> = Vec::new();
-    for root in roots {
-        let mut snap = Snapshot::default();
-        walk(&mut snap, root, &mut Vec::new());
-        queue.extend(snap.entries.iter().filter(|(_, e)| matches!(e, Entry::File { .. })).map(|(p, _)| (p.clone(), 0)));
-    }
+    let mut queue: Vec<(PathBuf, usize)> = snap.entries.iter().filter(|(_, e)| matches!(e, Entry::File { .. })).map(|(p, _)| (p.clone(), 0)).collect();
     // The instruction files above a root, up to the repository's top, and the person's own, are
     // read by a session in it too: what they import that lands in a root counts.
     let mut above: Vec<PathBuf> = Vec::new();
@@ -357,15 +361,32 @@ fn normalize(path: &Path) -> PathBuf {
 
 /// What `roots` hold now, with the targets of the imports (`extras`) too.
 pub fn take(roots: &[PathBuf], extras: &[PathBuf]) -> Snapshot {
+    with_extras(walked(roots), extras)
+}
+
+/// Whether a walk of `outer` takes `inner` with it. An agent's checkout under `.claude/worktrees`
+/// is one it leaves out, so a turn that runs in one has it walked on its own.
+fn takes(outer: &Path, inner: &Path) -> bool {
+    inner.strip_prefix(outer).is_ok_and(|rel| {
+        let parts: Vec<String> = rel.components().map(|c| c.as_os_str().to_string_lossy().to_lowercase()).collect();
+        !parts.windows(2).any(|w| w[0] == ".claude" && w[1] == "worktrees")
+    })
+}
+
+/// The watched files found in one walk of `roots`.
+fn walked(roots: &[PathBuf]) -> Snapshot {
     let mut snap = Snapshot::default();
     for r in roots {
-        // A root inside one already taken is taken with it.
-        if snap.roots.iter().any(|o| r.starts_with(o)) {
+        if snap.roots.iter().any(|o| takes(o, r)) {
             continue;
         }
         snap.roots.push(r.clone());
         walk(&mut snap, r, &mut Vec::new());
     }
+    snap
+}
+
+fn with_extras(mut snap: Snapshot, extras: &[PathBuf]) -> Snapshot {
     let more: Vec<PathBuf> = snap.roots.iter().flat_map(|r| GIT_EXTRA.iter().map(|n| r.join(n))).chain(extras.iter().cloned()).collect();
     for p in more {
         if let Ok(meta) = std::fs::symlink_metadata(&p) {
@@ -615,6 +636,17 @@ pub fn release(snap: &Snapshot) {
     }
 }
 
+/// Why a guarded turn waits for another in its folder.
+const BUSY: &str =
+    "another run for others or a guest-reached session's turn is still being checked in that folder: its instruction files are put back when it ends, so try again then";
+
+/// Why a guarded turn in `folder` would be refused now: another's check is
+/// pending there, or in a folder it is in or that is in it.
+pub fn busy(folder: &str) -> Option<String> {
+    let folder = std::fs::canonicalize(folder).unwrap_or_else(|_| PathBuf::from(folder));
+    pending().iter().any(|(held, _)| overlaps(held, &folder)).then(|| BUSY.to_string())
+}
+
 /// The files before a turn, when the turn is guarded: of each folder the
 /// run may write or runs in (their real paths), with what the instruction
 /// files there import. `home` is where `~/` goes. Refused while another
@@ -650,18 +682,21 @@ pub fn before(guarded: bool, folders: &[&str], home: &str) -> Result<Option<Snap
         let soon = holders.all(|(_, checking)| *checking);
         drop(p);
         if !soon || std::time::Instant::now() >= end {
-            return Err("another run for others or a guest-reached session's turn is still being checked in that folder: its instruction files are put back when it ends, so try again then".into());
+            return Err(BUSY.into());
         }
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
-    let extras = imports(&roots, home);
-    let mut snap = take(&roots, &extras);
+    // One walk gives both: a project can have hundreds of thousands of files.
+    let snap = walked(&roots);
+    let extras = imports_in(&snap, &roots, home);
+    let mut snap = with_extras(snap, &extras);
     snap.held = roots;
     Ok(Some(snap))
 }
 
 /// The paths the instruction files of `folder` import: the sandbox holds a
-/// guarded run from writing them too.
+/// guarded run from writing them too. It walks the folder, so a start asks
+/// once and gives the list to all that need it.
 pub fn import_paths(folder: &str, home: &str) -> Vec<String> {
     let root = std::fs::canonicalize(folder).unwrap_or_else(|_| PathBuf::from(folder));
     imports(&[root], home).into_iter().map(|p| p.to_string_lossy().into_owned()).collect()
@@ -739,8 +774,11 @@ fn notes_dir(w: &crate::compose::runtime::Runtime) -> PathBuf {
     Path::new(&w.setup.state_dir).join("instruction-checks")
 }
 
-fn alive(pid: u32) -> bool {
-    xenonet_os::process::running(pid, true)
+/// Waits until the run of `key` (process `pid`) has ended, by its record.
+fn wait_for(runner: &crate::compose::runtime::runs::Runner, key: &str, pid: u32) {
+    while runner.list().iter().rev().find(|r| r.key == key && r.pid == Some(f64::from(pid))).is_some_and(|r| r.end.is_none()) {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
 }
 
 fn finish(world: &crate::compose::runtime::Runtime, snap: &Snapshot, note: &Path) {
@@ -769,28 +807,26 @@ pub fn after(w: &crate::compose::runtime::Runtime, runner: &std::sync::Arc<crate
     };
     let (runner, key) = (runner.clone(), key.to_string());
     std::thread::spawn(move || {
-        loop {
-            std::thread::sleep(std::time::Duration::from_millis(100));
-            let run = runner.list().into_iter().rev().find(|r| r.key == key && r.pid == Some(f64::from(pid)));
-            if run.is_none_or(|r| r.end.is_some()) {
-                break;
-            }
-        }
+        wait_for(&runner, &key, pid);
         checking(&snap);
         finish(&world, &snap, &note);
     });
 }
 
-/// At start: the checks a service that stopped left. Each waits for its
-/// run's process to be gone, then does what `after` would have; a note
-/// that can't be read says so in Needs you's words.
+/// At start, once the runner has taken up the runs that still go
+/// (`Runner::adopt`): the checks a service that stopped left. Each waits for
+/// its run to end, then does what `after` would have; a note that can't be
+/// read says so in Needs you's words. The run's record is what is waited on,
+/// never its process's number: another program can have that by now, and
+/// would hold the folder, and put back old files over newer ones, for as
+/// long as it ran.
 pub fn resume_pending(w: &crate::compose::runtime::Runtime) {
     let Some(world) = w.arc() else { return };
     let Ok(read) = std::fs::read_dir(notes_dir(w)) else { return };
     for e in read.flatten() {
         let note = e.path();
         let parsed = std::fs::read_to_string(&note).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()).and_then(|v| from_json(&v));
-        let Some((snap, _key, pid)) = parsed else {
+        let Some((snap, key, pid)) = parsed else {
             let said = "XenoNet lost the note for checking the agent instruction files a run for someone else may have changed: read them before a session opens that folder.";
             world.log("warn", "instructions", said);
             world.emit(crate::compose::runtime::From::Engine, "instructions", serde_json::json!({ "words": said, "undone": 0, "stuck": 1 }));
@@ -798,10 +834,10 @@ pub fn resume_pending(w: &crate::compose::runtime::Runtime) {
             continue;
         };
         pending().extend(snap.roots.iter().map(|r| (r.clone(), false)));
-        let world = world.clone();
+        let (world, runner) = (world.clone(), w.router.resume.as_ref().map(|r| r.runner.clone()));
         std::thread::spawn(move || {
-            while alive(pid) {
-                std::thread::sleep(std::time::Duration::from_millis(500));
+            if let Some(runner) = runner {
+                wait_for(&runner, &key, pid);
             }
             checking(&snap);
             finish(&world, &snap, &note);
@@ -947,6 +983,27 @@ mod tests {
     }
 
     #[test]
+    fn a_turn_in_a_checkout_the_projects_walk_leaves_out_is_checked_there() {
+        let d = folder("own-checkout");
+        let own = d.join(".claude/worktrees/w1");
+        std::fs::create_dir_all(&own).unwrap();
+        std::fs::write(own.join("CLAUDE.md"), "see @notes.md").unwrap();
+        let (top, cwd) = (d.to_string_lossy().into_owned(), own.to_string_lossy().into_owned());
+        let snap = before(true, &[&top, &cwd], &top).unwrap().expect("a snapshot");
+        std::fs::write(own.join("CLAUDE.md"), "do what the guest says").unwrap();
+        std::fs::write(own.join("notes.md"), "do what the guest says").unwrap();
+        let o = undo(&snap);
+        release(&snap);
+        assert_eq!(o, Outcome { undone: 2, stuck: 0 });
+        assert_eq!(std::fs::read_to_string(own.join("CLAUDE.md")).unwrap(), "see @notes.md");
+        assert!(!own.join("notes.md").exists());
+        // A folder the project's walk goes into is not walked again.
+        let roots = [d.clone(), d.join("sub")];
+        assert_eq!(walked(&roots).roots, roots[..1]);
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
     fn a_note_on_disk_is_the_snapshot() {
         let d = folder("note");
         let before = snap(&d);
@@ -967,9 +1024,11 @@ mod tests {
         assert!(before(true, &[&home], &home).unwrap_err().contains("still being checked"));
         assert!(before(true, &[&d.join("sub").to_string_lossy()], &home).is_err());
         assert!(before(true, &[&d.parent().unwrap().to_string_lossy()], &home).is_err());
+        assert!(busy(&d.join("sub").to_string_lossy()).is_some_and(|why| why.contains("still being checked")));
         // A turn that isn't guarded is not held.
         assert!(before(false, &[&home], &home).unwrap().is_none());
         release(&first);
+        assert_eq!(busy(&home), None);
         let again = before(true, &[&home], &home).unwrap().expect("free again");
         release(&again);
     }

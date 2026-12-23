@@ -82,9 +82,9 @@ impl CellRunner {
     /// Runs the plan in a clone of the prepared cell: the program is the
     /// wrapper, the sign-in goes in first on standard input and then the
     /// prompt, and what comes back is the result folder, the manifest and
-    /// the changes. The cell is removed however this ends.
-    pub fn run_claude(&self, run: &ClaudeRun<'_>) -> Result<ClaudeOutcome, ConfineError> {
-        self.run_job(run)
+    /// the changes. The cell, called `cell`, is removed however this ends.
+    pub fn run_claude(&self, run: &ClaudeRun<'_>, cell: &adytum::CellName) -> Result<ClaudeOutcome, ConfineError> {
+        self.run_job(run, cell)
     }
 }
 
@@ -228,7 +228,7 @@ mod tests {
     fn go(w: &World, domains: &[String]) -> Result<ClaudeOutcome, ConfineError> {
         let token = RunSecret::new(TOKEN.into());
         let plan = make_plan(w, "claude", "tidy atlas");
-        w.runner.run_claude(&ClaudeRun { plan: &plan, token: &token, domains })
+        w.runner.run_claude(&ClaudeRun { plan: &plan, token: &token, domains }, &w.runner.new_name().expect("a name"))
     }
 
     fn execs(w: &World) -> Vec<Exec> {
@@ -281,7 +281,7 @@ mod tests {
         let token = RunSecret::new(TOKEN.into());
         let plan = make_plan(&w, "claude", "tidy atlas");
         let before = w.driver.calls().len();
-        let out = w.runner.run_claude(&ClaudeRun { plan: &plan, token: &token, domains: &[] }).expect("runs");
+        let out = w.runner.run_claude(&ClaudeRun { plan: &plan, token: &token, domains: &[] }, &w.runner.new_name().expect("a name")).expect("runs");
         assert!(!format!("{plan:?}").contains("made-up") && !format!("{token:?}").contains("made-up") && !format!("{out:?}").contains("made-up"));
         assert_eq!(plan.stdin.as_deref(), Some(b"tidy atlas".as_slice()), "the plan holds the prompt alone");
         let mut with_token = 0;
@@ -329,7 +329,7 @@ mod tests {
         let before = w.driver.calls().len();
         let token = RunSecret::new(TOKEN.into());
         let plan = make_plan(&w, "fake-agent", "tidy atlas");
-        let err = w.runner.run_claude(&ClaudeRun { plan: &plan, token: &token, domains: &[] }).expect_err("refused");
+        let err = w.runner.run_claude(&ClaudeRun { plan: &plan, token: &token, domains: &[] }, &w.runner.new_name().expect("a name")).expect_err("refused");
         assert!(matches!(err, ConfineError::ProgramRefused { ref program } if program == "/bin/sh"), "{err}");
         assert_eq!(w.driver.calls().len(), before, "nothing was made");
         cleanup(&w);

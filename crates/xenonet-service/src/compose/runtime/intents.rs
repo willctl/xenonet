@@ -49,6 +49,9 @@
 //! - The target starts one when it has room for it, and it stays assigned
 //!   until then (`starts::waits`).
 //! - An open intent past its `until` expires here, and its run stops.
+//! - One whose run a restart of XenoNet cut short fails on the next tick,
+//!   and the network is told. One whose run outlived the restart waits for
+//!   it: its session may still say what came of it.
 //!
 //! An intent's goal, notes and outcome are information: shown and stored,
 //! never decided on.
@@ -57,7 +60,7 @@ use crate::compose::runtime::ground::{self, Carried};
 use crate::compose::runtime::network::{net, send};
 use crate::compose::runtime::Runtime;
 use serde_json::{json, Value};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use xenonet_api::cores::{CoreError, Reporter, R};
 use xenonet_authz::{Act, AppId, DelegationId, Information, IntentId, IntentStep, MachineId, NetworkId, Principal, ProjectId, Resource};
@@ -79,10 +82,26 @@ const DEFAULT_HOURS: f64 = 24.0;
 const MAX_HOURS: f64 = 30.0 * 24.0;
 const HOUR_MS: f64 = 3600e3;
 
-/// The intents being started here now, so two ticks never start one twice.
-#[derive(Default)]
+/// The intents being started here now, so two ticks never start one twice,
+/// and those a restart cut short.
 pub struct IntentSide {
     working: Mutex<HashSet<String>>,
+    /// Held while one is started, from the look for room to its run, so two
+    /// given at once don't both take the last place.
+    starting: Mutex<()>,
+    /// Why each intent given to this machine isn't started yet, as last said.
+    waiting: Mutex<HashMap<String, String>>,
+    /// The intents that were running when this XenoNet started: the one
+    /// that would have heard their runs end is gone, so the tick ends each
+    /// once no run works it (`settle`).
+    left: Mutex<Vec<String>>,
+}
+
+impl IntentSide {
+    pub fn open(db: Option<&Db>) -> Self {
+        let left = db.and_then(|d| d.intents().ok()).unwrap_or_default().into_iter().filter(|i| i.state == "running").map(|i| i.id).collect();
+        Self { working: Mutex::default(), starting: Mutex::default(), waiting: Mutex::default(), left: Mutex::new(left) }
+    }
 }
 
 /// What a run started for an intent carries: the intent, the delegation it
@@ -394,6 +413,12 @@ pub fn list(w: &Runtime) -> R<Value> {
             if i.state == "made" {
                 let there = here.as_deref() == Some(i.arbiter.as_str()) || online.contains(&i.arbiter);
                 v["waiting"] = json!({ "on": i.arbiter, "online": there });
+            }
+            // Given to this machine, which can't start it yet: why.
+            if i.state == "assigned" {
+                if let Some(why) = w.intents.waiting.locked().get(&i.id) {
+                    v["held"] = json!(why);
+                }
             }
             v
         })
@@ -905,7 +930,9 @@ fn work_soon(w: &Runtime, id: &str) {
 /// Works an intent given to this machine: decided under the delegation it
 /// names, then a provider session started in a checkout of its project
 /// the person confirmed here, delegated from the maker. A decision held
-/// on stale governance leaves it assigned, for the next tick.
+/// on stale governance leaves it assigned, for the next tick, and so does
+/// a machine that can't start it now but could later (it's paused, or full,
+/// or another run is in that folder).
 pub fn work(w: &Runtime, id: &str) {
     if !w.intents.working.locked().insert(id.to_string()) {
         return;
@@ -917,9 +944,23 @@ pub fn work(w: &Runtime, id: &str) {
         None => Ok(()),
     };
     w.intents.working.locked().remove(id);
+    // It is tried again on every tick, so why it waits is said once, until
+    // it changes.
+    let (now, before) = {
+        let mut waiting = w.intents.waiting.locked();
+        match &outcome {
+            Err(Worked::Held(why)) => (Some(why.clone()), waiting.insert(id.to_string(), why.clone())),
+            _ => (None, waiting.remove(id)),
+        }
+    };
+    if now != before {
+        if let Some(why) = now {
+            w.log("info", "intent", &format!("{id} waits: {why}"));
+        }
+        changed(w);
+    }
     match outcome {
-        Ok(()) => {}
-        Err(Worked::Held(why)) => w.log("info", "intent", &format!("{id} waits: {why}")),
+        Ok(()) | Err(Worked::Held(_)) => {}
         Err(Worked::Failed(why)) => {
             w.log("warn", "intent", &format!("{id} wasn't started: {why}"));
             report_here(w, id, IntentStep::Done, &json!({ "state": "failed", "outcome": why }));
@@ -962,11 +1003,16 @@ fn work_now(w: &Runtime, id: &str) -> Result<(), Worked> {
         .filter(|c| c.machine == xenonet_store::projects::LOCAL && c.project == project && c.confirmed && c.gone_at.is_none())
         .find_map(|c| c.path)
         .ok_or_else(|| Worked::Failed(format!("{here} has no checkout of {} you confirmed, so it starts nothing there", i.project)))?;
+    let goal = Information::new(i.goal.clone());
+    let _one = w.intents.starting.locked();
+    if let Some(why) = crate::compose::runtime::starts::waits(w, from, xenonet_model::ids::YOU, &folder, &goal) {
+        return Err(Worked::Held(why));
+    }
     if !db.move_intent(id, &["assigned"], "running", now_ms() as i64).map_err(|e| Worked::Failed(e.message))? {
         return Ok(());
     }
     let request = xenonet_engine::delivery::starts::Request {
-        folder,
+        folder: folder.clone(),
         app: i.app.clone(),
         mode: None,
         prompt: String::new(),
@@ -975,7 +1021,7 @@ fn work_now(w: &Runtime, id: &str) -> Result<(), Worked> {
     };
     let start = crate::compose::runtime::starts::Apart {
         request,
-        prompt: Information::new(i.goal.clone()),
+        prompt: goal,
         intent: Some(Intended { id: i.id.clone(), delegation: i.delegation.clone(), from: from.map(str::to_string) }),
         defaulted: false,
     };
@@ -987,14 +1033,22 @@ fn work_now(w: &Runtime, id: &str) -> Result<(), Worked> {
             let agent = v.get("agent").and_then(Value::as_str).map(str::to_string);
             w.log("info", "intent", &format!("{id} runs here, for {}", from.unwrap_or("this machine")));
             report_here(w, id, IntentStep::Start, &json!({ "agent": agent }));
-            // One cancelled while its run was being started had no run to
-            // stop yet.
-            if db.intent(id).ok().flatten().is_some_and(|i| i.state == "cancelled") {
+            // One cancelled, or past its time, while its run was being
+            // started had no run to stop yet.
+            if db.intent(id).ok().flatten().is_some_and(|i| matches!(i.state.as_str(), "cancelled" | "expired")) {
                 stop_run(w, id);
             }
             Ok(())
         }
-        Err(why) => Err(Worked::Failed(why)),
+        Err(why) => match crate::compose::runtime::starts::no_room(w, from, xenonet_model::ids::YOU, &folder) {
+            // Something else took the room meanwhile. No machine was told it
+            // runs, so it waits here as it did.
+            Some(later) => {
+                db.move_intent(id, &["running"], "assigned", now_ms() as i64).map_err(|e| Worked::Failed(e.message))?;
+                Err(Worked::Held(later))
+            }
+            None => Err(Worked::Failed(why)),
+        },
     }
 }
 
@@ -1120,8 +1174,9 @@ pub fn report(w: &Runtime, by: Reporter, id: &str, step: &str, body: &Value) -> 
 // ---------- the timer ----------
 
 /// On the network's tick: open intents past their time expire (a run here
-/// stops), and intents given to this machine that weren't started yet (a
-/// decision held, or a restart) are worked again.
+/// stops), intents given to this machine that weren't started yet (a
+/// decision held, no room for them, or a restart) are worked again, and those whose run a
+/// restart cut short fail.
 pub fn tick(w: &Runtime) {
     let Ok(db) = db(w) else { return };
     let now = now_ms() as i64;
@@ -1139,7 +1194,9 @@ pub fn tick(w: &Runtime) {
             }
         });
     }
-    for i in db.intents().unwrap_or_default() {
+    let intents = db.intents().unwrap_or_default();
+    w.intents.waiting.locked().retain(|id, _| intents.iter().any(|i| i.id == *id && i.state == "assigned"));
+    for i in intents {
         xenonet_net::ground::within(&i.network, || {
             let Some(here) = me(w) else { return };
             // A project this machine no longer shares into the network the
@@ -1157,6 +1214,9 @@ pub fn tick(w: &Runtime) {
                 changed(w);
                 return;
             }
+            if i.state == "running" && i.worked_on() == Some(here.as_str()) {
+                settle(w, &db, &i);
+            }
             if i.state == "assigned" && i.worked_on() == Some(here.as_str()) && !w.intents.working.locked().contains(&i.id) {
                 work_soon(w, &i.id);
             }
@@ -1169,6 +1229,23 @@ pub fn tick(w: &Runtime) {
             }
         });
     }
+}
+
+/// An intent worked here that was running when this XenoNet started, with no
+/// run left to work it: failed, and the network told. A run that outlived
+/// the restart may still say what came of it, so it is waited for. Never one
+/// started since, whose own watcher hears its end.
+fn settle(w: &Runtime, db: &Db, i: &IntentRow) {
+    if !w.intents.left.locked().contains(&i.id) {
+        return;
+    }
+    let session = db.intent_run(&i.id).ok().flatten();
+    if session.is_some_and(|s| w.router.resume.as_ref().is_some_and(|r| r.runner.running(&s))) {
+        return;
+    }
+    w.intents.left.locked().retain(|id| *id != i.id);
+    w.log("warn", "intent", &format!("{} failed: XenoNet restarted while it ran", i.id));
+    report_here(w, &i.id, IntentStep::Done, &json!({ "state": "failed", "outcome": "XenoNet restarted while it ran, and its run ended without saying what came of it" }));
 }
 
 /// The first prompt of an intent's run: whose intent it is, made where,
