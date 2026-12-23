@@ -19,6 +19,7 @@ use std::time::Duration;
 use xenonet_components::host::{self, Connected, Got, Spawn};
 use xenonet_components::install::{self, Ctx, Life};
 use xenonet_components::runtime::{self, Env, Machine};
+use xenonet_components::updates::Published;
 use xenonet_components::{firewall, protocol, supervisor, updates};
 use xenonet_os::error::Failure;
 use xenonet_service::rpc::{Handler, Rpc, MAX_LINE};
@@ -405,11 +406,18 @@ pub fn service_request(env: &Value, action: &str, body: &Value) -> Result<Value,
     .map_err(Fail::error)?
 }
 
-/// componentUpdates()
-pub fn component_updates() -> Result<Vec<Value>, Fail> {
+/// What the latest release has for this machine.
+pub fn published() -> Result<Published, Fail> {
     let (env, m) = (super::env_map(), machine());
-    let list = block_on(updates::component_updates(&Releases, &env, &m)).map_err(Fail::error)?.map_err(failed)?;
-    Ok(list.as_array().cloned().unwrap_or_default())
+    block_on(updates::component_updates(&Releases, &env, &m)).map_err(Fail::error)?.map_err(failed)
+}
+
+/// componentUpdates(): the packages for this machine, if there are any.
+pub fn component_updates() -> Result<Vec<Value>, Fail> {
+    Ok(match published()? {
+        Published::Here(list) => list,
+        Published::Nothing | Published::NotHere => Vec::new(),
+    })
 }
 
 /// downloadComponent(item): the package, from the release's own address,

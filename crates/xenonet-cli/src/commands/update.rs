@@ -11,6 +11,7 @@ use crate::js::str;
 use crate::out::{c, print, Done, Fail};
 use crate::prompt::confirm;
 use serde_json::Value;
+use xenonet_components::updates::Published;
 use xenonet_text::json::stringify;
 
 pub const HELP: &str = include_str!("help/update.txt");
@@ -50,13 +51,42 @@ pub fn changes(items: &[Value]) -> Vec<String> {
         .collect()
 }
 
+/// Why there's no package of `component` to compare with what's installed,
+/// or None when there's one. That isn't being up to date.
+fn nothing(published: &Published, items: &[Value], component: &str, machine: &str) -> Option<String> {
+    let what = match component {
+        "tools" => "Tools",
+        "service" => "Service",
+        _ => "Service or Tools",
+    };
+    match published {
+        Published::Nothing => Some(format!("the latest XenoNet release has no {what} to download")),
+        _ if items.is_empty() => Some(format!("the latest XenoNet release has no {what} for {machine}")),
+        _ => None,
+    }
+}
+
 pub fn run(args: &[String], flags: &Flags) -> Done {
     let named = args.first().map(String::as_str).filter(|a| !a.is_empty());
     let component = named.unwrap_or("all");
     if !["service", "tools", "all"].contains(&component) {
         return Err(Fail::error(HELP));
     }
-    let items = in_order(&cores::component_updates()?, component);
+    let published = cores::published()?;
+    let items = match &published {
+        Published::Here(list) => in_order(list, component),
+        Published::Nothing | Published::NotHere => Vec::new(),
+    };
+    let m = cores::machine();
+    if let Some(why) = nothing(&published, &items, component, &format!("{} {}", m.platform, m.arch)) {
+        if !flags.on("check") {
+            return Err(Fail::new(why, 1));
+        }
+        if !flags.on("json") {
+            print(format!("Nothing to update to: {why}."));
+        }
+        return Ok(0);
+    }
     if !flags.on("check") && named.is_none() {
         let lines = changes(&items);
         if !lines.is_empty() {
@@ -122,6 +152,13 @@ mod tests {
         assert_eq!(changes(&all), ["Tools 0.5.0 → 0.5.3", "Service 0.5.2 → 0.5.3"]);
         let current = json!({ "component": "tools", "version": "0.5.3", "current": "0.5.3", "available": false });
         let missing = json!({ "component": "service", "version": "0.5.3", "current": null, "available": true });
-        assert_eq!(changes(&[current, missing]), ["Service (not installed) → 0.5.3"]);
+        assert_eq!(changes(&[current.clone(), missing]), ["Service (not installed) → 0.5.3"]);
+        // A release without this machine's packages isn't one that's current.
+        let why = |p: &Published, items: &[Value], c: &str| nothing(p, items, c, "linux arm64").unwrap_or_default();
+        assert_eq!(why(&Published::Nothing, &[], "all"), "the latest XenoNet release has no Service or Tools to download");
+        assert_eq!(why(&Published::NotHere, &[], "tools"), "the latest XenoNet release has no Tools for linux arm64");
+        let here = Published::Here(vec![current.clone()]);
+        assert_eq!(why(&here, &[current], "tools"), "");
+        assert_eq!(why(&here, &[], "service"), "the latest XenoNet release has no Service for linux arm64");
     }
 }
