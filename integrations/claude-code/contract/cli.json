@@ -1,0 +1,31 @@
+{
+  "flags": {
+    "--add-dir": true,
+    "--dangerously-load-development-channels": true,
+    "--disable-slash-commands": true,
+    "--disallowedTools": true,
+    "--fork-session": true,
+    "--mcp-config": true,
+    "--model": true,
+    "--output-format": true,
+    "--permission-mode": true,
+    "--permission-prompt-tool": true,
+    "--resume": true,
+    "--session-id": true,
+    "--setting-sources": true,
+    "--settings": true,
+    "--strict-mcp-config": true,
+    "--verbose": true,
+    "--version": true,
+    "-p": true
+  },
+  "defaultMode": "default",
+  "permissionModes": [
+    "acceptEdits",
+    "auto",
+    "bypassPermissions",
+    "dontAsk",
+    "manual",
+    "plan"
+  ]
+}

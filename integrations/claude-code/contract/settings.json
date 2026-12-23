@@ -1,0 +1,22 @@
+{
+  "enabledPlugins": "Expected record",
+  "env": "Expected record",
+  "permissions.allow": "Expected array",
+  "permissions.blockReadsOutsideWorkingDirectories": "Expected boolean",
+  "permissions.blockWritesOutsideWorkingDirectories": "Expected boolean",
+  "permissions.deny": "Expected array",
+  "sandbox.allowUnsandboxedCommands": "Expected boolean",
+  "sandbox.autoAllowBashIfSandboxed": "Expected boolean",
+  "sandbox.credentials.envVars.0.mode": "Invalid value. Expected one of: \"deny\", \"mask\"",
+  "sandbox.credentials.envVars.0.name": "Expected string",
+  "sandbox.enabled": "Expected boolean",
+  "sandbox.failIfUnavailable": "Expected boolean",
+  "sandbox.filesystem.allowRead": "Expected array",
+  "sandbox.filesystem.allowWrite": "Expected array",
+  "sandbox.filesystem.denyRead": "Expected array",
+  "sandbox.filesystem.denyWrite": "Expected array",
+  "sandbox.network.allowAllUnixSockets": "Expected boolean",
+  "sandbox.network.allowUnixSockets": "Expected array",
+  "sandbox.network.allowedDomains": "Expected array",
+  "sandbox.network.strictAllowlist": "Expected boolean"
+}

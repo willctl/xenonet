@@ -1,0 +1,120 @@
+{
+  "events": [
+    "ConfigChange",
+    "CwdChanged",
+    "DirectoryAdded",
+    "Elicitation",
+    "ElicitationResult",
+    "FileChanged",
+    "InstructionsLoaded",
+    "Interrupt",
+    "MessageDisplay",
+    "Notification",
+    "PermissionDenied",
+    "PermissionRequest",
+    "PostCompact",
+    "PostModelSwitch",
+    "PostToolBatch",
+    "PostToolUse",
+    "PostToolUseFailure",
+    "PreCompact",
+    "PreModelSwitch",
+    "PreSkillShellCommand",
+    "PreToolUse",
+    "SessionEnd",
+    "SessionStart",
+    "Setup",
+    "Stop",
+    "StopFailure",
+    "SubagentStart",
+    "SubagentStop",
+    "TaskCompleted",
+    "TaskCreated",
+    "TeammateIdle",
+    "UserPromptExpansion",
+    "UserPromptSubmit",
+    "WorktreeCreate",
+    "WorktreeRemove"
+  ],
+  "overHttp": {
+    "MessageDisplay": [
+      "cwd",
+      "hook_event_name",
+      "session_id",
+      "transcript_path"
+    ],
+    "PostCompact": [
+      "cwd",
+      "hook_event_name",
+      "session_id",
+      "transcript_path"
+    ],
+    "PostToolBatch": [
+      "cwd",
+      "hook_event_name",
+      "permission_mode",
+      "session_id",
+      "transcript_path"
+    ],
+    "PostToolUse": [
+      "cwd",
+      "hook_event_name",
+      "permission_mode",
+      "session_id",
+      "tool_input",
+      "tool_name",
+      "transcript_path"
+    ],
+    "PreCompact": [
+      "cwd",
+      "hook_event_name",
+      "session_id",
+      "transcript_path"
+    ],
+    "PreToolUse": [
+      "cwd",
+      "hook_event_name",
+      "permission_mode",
+      "session_id",
+      "tool_input",
+      "tool_name",
+      "transcript_path"
+    ],
+    "SessionEnd": [
+      "cwd",
+      "hook_event_name",
+      "session_id",
+      "transcript_path"
+    ],
+    "Stop": [
+      "cwd",
+      "hook_event_name",
+      "permission_mode",
+      "session_id",
+      "stop_hook_active",
+      "transcript_path"
+    ],
+    "StopFailure": [
+      "cwd",
+      "hook_event_name",
+      "session_id",
+      "transcript_path"
+    ],
+    "SubagentStop": [
+      "agent_id",
+      "cwd",
+      "hook_event_name",
+      "permission_mode",
+      "session_id",
+      "stop_hook_active",
+      "transcript_path"
+    ],
+    "UserPromptSubmit": [
+      "cwd",
+      "hook_event_name",
+      "permission_mode",
+      "session_id",
+      "transcript_path"
+    ]
+  }
+}
