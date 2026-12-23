@@ -95,6 +95,8 @@ const tokenShown = () =>
     return box.querySelector(".secret-plain")?.textContent ?? null;
   })()`);
 const onPage = (text) => s.eval(`return document.documentElement.outerHTML.includes(${JSON.stringify(text)})`);
+// Where Wren is on the map, apart from its bobbing.
+const wrenAt = () => s.eval(`return (({ x, y, z }) => [x, y, z])(window.__xenonet.scene.actor("actor:wren"))`);
 const panelClosed = async () => !(await s.driver("state")).overlays.modal;
 // An actor's token tried from this test's process.
 async function asActor(token) {
@@ -178,32 +180,23 @@ test("selecting an actor frames it with what it acts on, and the inspector shows
 }));
 
 test("a click on an actor selects it, over whatever glows behind it", { timeout: limit(120000) }, shoot("actors-click", async () => {
-  await s.driver("still", true);
   try {
     // As a person would, the pointer looks around Wren's middle for where
-    // hovering shows it (a node's body may be drawn in front of it), and
-    // clicks there. Wren's script moves it now and then, so a click that
-    // finds it gone looks again; drawn in software, looking and clicking
-    // take seconds, long enough for a move.
+    // hovering shows it, and clicks there. Still holds Wren where it is
+    // meanwhile, which a machine that draws in software takes seconds over.
+    // Where a node's body hides it, or it's off screen, it's let go and
+    // framed (selecting it does), and looked for again.
     const tipAt = async (p) => (await s.input({ move: p }), s.eval(`return document.querySelector("#tooltip").hidden ? "" : document.querySelector("#tooltip").textContent`));
     let found = false, st = null;
     for (let tries = 0; tries < 3 && st?.selection?.id !== "actor:wren"; tries++) {
-      if (st?.selection) await s.driver("select", null);
-      // A move can take Wren off screen for a moment: wait for it to come
-      // back rather than fail on the first look. Drawn in software, the
-      // camera's slow turn can keep it out of the frame for longer, so then
-      // select it and let go, as a person would, which frames it.
-      let at = await s.driver("screenPos", "actor:wren");
-      for (const end = Date.now() + 15000; !at?.onScreen && Date.now() < end; ) {
-        await sleep(500);
-        at = await s.driver("screenPos", "actor:wren");
-      }
-      if (!at?.onScreen) {
+      if (tries) {
+        await s.driver("still", false);
         await s.driver("select", "actor:wren");
         await s.driver("select", null);
-        at = await s.driver("screenPos", "actor:wren");
       }
-      assert.ok(at?.onScreen, "Wren is on screen");
+      await s.driver("still", true);
+      const at = await s.driver("screenPos", "actor:wren");
+      if (!at?.onScreen) continue;
       let spot = null;
       for (const [dx, dy] of [[0, 0], [0, -8], [8, 0], [-8, 0], [0, 8], [6, -6], [-6, -6], [6, 6], [-6, 6], [0, -14], [14, 0], [-14, 0], [0, 14]]) {
         const p = { x: at.x + dx, y: at.y + dy };
@@ -215,7 +208,7 @@ test("a click on an actor selects it, over whatever glows behind it", { timeout:
       if (!spot) continue;
       found = true;
       await s.input({ click: spot });
-      const end = Date.now() + 5000;
+      const end = Date.now() + limit(5000);
       while (Date.now() < end && (st = await s.driver("state")).selection?.id !== "actor:wren") await sleep(150);
     }
     assert.ok(found, "hovering shows it");
@@ -226,20 +219,39 @@ test("a click on an actor selects it, over whatever glows behind it", { timeout:
   }
 }));
 
+test("still holds the actors where they are while they act, and lets them go on after", { timeout: limit(60000) }, shoot("actors-still", async () => {
+  await s.driver("still", true);
+  try {
+    const before = await wrenAt();
+    // Work somewhere it isn't yet, which moves where it belongs.
+    const beams = byId(await s.driver("actors"), "actor:wren").beams;
+    const { nodes } = await s.driver("find", { kind: "session", limit: 40 });
+    const session = nodes.find((n) => !beams.includes(n.id));
+    assert.ok(session, "a session it isn't at");
+    await s.simulate("actor-spawn", { a: "actor:wren", b: session.id });
+    await untilActors((l) => byId(l, "actor:wren")?.beams.includes(session.id), limit(5000));
+    await sleep(limit(1500));
+    assert.deepEqual(await wrenAt(), before, "held");
+    await s.driver("still", false);
+    assert.ok(await until(async () => (await wrenAt()).some((v, i) => Math.abs(v - before[i]) > 2), limit(10000)), "and then it goes to its new work");
+  } finally {
+    await s.driver("still", false);
+  }
+}));
+
 test("the pointer takes whatever is drawn in front: Wren before a node's body, and the body before Wren", { timeout: limit(120000) }, shoot("actors-front", async () => {
   await s.driver("still", true);
   try {
     await untilActors((l) => byId(l, "actor:wren")?.beams.length > 0);
     // The camera on the line through Wren and a node it beams into, `from`
     // ("wren" or "node") the near one, so one is drawn right in front of
-    // the other at the middle of the screen. Wren's script gives it new
-    // work every ten seconds or so (crates/xenonet-actors/src/demo.rs), and
-    // it moves to it: it can hover right on a node it beams into, whose
-    // body then can't be in front of it, or beside another node that gets
-    // in the way. So each node it beams into is tried for a view in which
-    // the near one's body is in front of everything else on that line,
-    // with the bodies the pointer weighs (a node's 1.3 times its size, in
-    // scene.js, and an actor's 1.7 times, in actors.js) taken at their
+    // the other at the middle of the screen. Wren can hover right on a node
+    // it beams into, whose body then can't be in front of it, or beside
+    // another node that gets in the way. So each node it beams into is
+    // tried for a view in which the near one's body is in front of
+    // everything else on that line, with the bodies the pointer weighs (a
+    // node's 1.3 times its size, in scene.js, and an actor's 1.7 times, in
+    // actors.js) taken at their
     // smallest for the near one and their largest for the rest. Gives the
     // node, or null while no node gives such a view.
     const look = (from) =>
@@ -276,11 +288,11 @@ test("the pointer takes whatever is drawn in front: Wren before a node's body, a
         return null;
       })()`);
     // Where Wren, the node and the camera are. Drawn in software, a try
-    // takes seconds, long enough for Wren to move, or for a flight of the
-    // camera that was under way to take it from where the look put it. So
-    // a try counts only if Wren and the node stayed put until the click
-    // was taken, and the camera until it was made (a selection flies it
-    // after); one in which anything moved is made again.
+    // takes seconds, long enough for the map to move the node, or for a
+    // flight of the camera that was under way to take it from where the look
+    // put it. So a try counts only if Wren and the node stayed put until
+    // the click was taken, and the camera until it was made (a selection
+    // flies it after); one in which anything moved is made again.
     const places = (node) =>
       s.eval(`return (() => {
         const sc = window.__xenonet.scene, n = sc.getNode(${JSON.stringify(node)});
@@ -292,7 +304,13 @@ test("the pointer takes whatever is drawn in front: Wren before a node's body, a
       for (const end = Date.now() + limit(50000); Date.now() < end; ) {
         const node = await look(from);
         if (!node) {
-          await sleep(1000);
+          // Still holds Wren here: it's let go until its script gives it new
+          // work, every ten seconds or so (crates/xenonet-actors/src/demo.rs),
+          // and it moves there.
+          const was = await wrenAt();
+          await s.driver("still", false);
+          await until(async () => moved(was, await wrenAt()), limit(12000));
+          await s.driver("still", true);
           continue;
         }
         const before = await places(node);

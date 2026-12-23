@@ -214,7 +214,7 @@ The control channel operates the console. The engine that connects sessions to e
 
 Every action waits until the view has settled, then returns the new state, so nothing sleeps for a fixed time. The view has settled once the layout has cooled, the camera has stopped and any gathering has arrived.
 
-A screenshot waits the same way. It also holds every ambient animation still, including the sky, the sonar, the sweep, sparks and CSS animations, so two shots of the same state match. Screenshots work while the window is covered, unfocused or hidden. They land in `.xenonet/`, which git ignores.
+A screenshot waits the same way. It also holds every ambient animation still, including the sky, the sonar, the sweep, sparks and CSS animations, and keeps the actors where they are, so two shots of the same state match. Screenshots work while the window is covered, unfocused or hidden. They land in `.xenonet/`, which git ignores.
 
 The map draws at a pace, not at the display's rate (`src/render-budget.js`): 60 frames a second while something moves, 30 at rest, 20 at rest behind another app, and none while nobody can see the window, unless a recording needs every frame. While the control channel has a request in hand, and for two seconds after, the window counts as driven and draws even while hidden or covered, so the view settles and screenshots show it. `state` says how the map is drawing (`render`), and the driver's `render` counts the frames it draws over a second or more. `npm run bench:gpu` measures what that costs the machine in each window state, and `npm run bench:gpu -- --plain` with plain panels, the palette's setting that draws the panels without their glass blur.
 

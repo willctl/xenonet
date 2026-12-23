@@ -820,7 +820,10 @@ export function createDriver(app) {
     async still(on = true) {
       scene.setStill(on);
       document.body.classList.toggle("still", !!on);
-      await frame();
+      // Until the map has drawn a frame that way, which takes a second or
+      // two in software: where things are on screen comes from it.
+      scene.wake();
+      await drawn();
       await frame();
       return scene.still;
     },
