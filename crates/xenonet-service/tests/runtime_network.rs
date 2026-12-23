@@ -875,6 +875,28 @@ async fn a_gap_sends_again_what_has_no_receipt_and_a_repeat_lands_once() {
     assert_eq!(n.sent("studio", Kind::Message).len(), before);
 }
 
+/// A message's entry that comes twice, its first receipt lost: the receipt
+/// goes again, saying what the first did, and the sender waits no more.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_entry_that_comes_twice_gets_its_receipt_again() {
+    let n = net3("receipt-again");
+    n.link_up().await;
+    for (state, extra) in [("stored", json!({})), ("held", json!({ "permission_mode": "bypassPermissions" }))] {
+        n.e("laptop").hook("claude", Some("UserPromptSubmit"), &prompt(B, extra)).await.unwrap();
+        n.e("studio").send(A, json!({ "to": n.agt("laptop", B), "text": format!("this one is {state}") }), None).await.unwrap();
+        let entry = n.hub.queue.lock().unwrap().back().unwrap().clone();
+        // The message is on its way: what's lost is the receipt.
+        *n.hub.drop.lock().unwrap() = 1;
+        n.pump().await;
+        assert_eq!(receipts(&n, "studio").iter().filter(|r| r.1.is_none()).count(), 1);
+        n.hub.queue.lock().unwrap().push_back(entry);
+        n.pump().await;
+        let got = receipts(&n, "studio");
+        assert!(got.iter().all(|r| r.1.is_some()) && got.iter().any(|r| r.1.as_deref() == Some(state)), "{got:?}");
+    }
+    assert_eq!(n.e("laptop").inbox(B, Duration::ZERO).await.unwrap().as_array().unwrap().len(), 2, "each once");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn you_reach_a_session_on_another_machine_from_your_console() {
     let n = net3("you");

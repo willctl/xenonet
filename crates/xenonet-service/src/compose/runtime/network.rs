@@ -714,8 +714,20 @@ fn again(w: &Runtime, host: &str, b: &Value) {
     let (Some(mid), Some(target)) = (s(b, "mid"), s(b, "target")) else { return };
     let Ok(Some(m)) = store(w, |st| st.message_by_mid(&mid, Some(host))) else { return };
     let id = m.num("id").unwrap_or(f64::NAN);
-    if let Ok(Some(_)) = store(w, |st| st.delivery(id, &target)) {
-        receipt(w, host, &mid, &target, "stored", None);
+    // The delivery is to the session as this machine names it.
+    let local = here_id(w, &target);
+    if let Ok(Some(_)) = store(w, |st| st.delivery(id, &local)) {
+        receipt(w, host, &mid, &target, stored_as(w, &local), None);
+    }
+}
+
+/// The receipt for a message kept here for `local`: held while the session
+/// bypasses its permission checks, which gets it when it asks.
+fn stored_as(w: &Runtime, local: &str) -> &'static str {
+    if w.engine.bypassed(local) {
+        "held"
+    } else {
+        "stored"
     }
 }
 
@@ -1694,7 +1706,7 @@ fn message_in(w: &Runtime, from: &str, b: &Value, authority: &Value, at: f64) ->
     if let Some(m) = &had {
         let id = m.num("id").unwrap_or(f64::NAN);
         if store(w, |s| s.delivery(id, &local))?.is_some() {
-            receipt(w, from, &mid, &target, "stored", None);
+            receipt(w, from, &mid, &target, stored_as(w, &local), None);
             return Ok(());
         }
     }
@@ -1757,8 +1769,9 @@ fn message_in(w: &Runtime, from: &str, b: &Value, authority: &Value, at: f64) ->
         }
     };
     // A session that bypasses its permission checks holds it until it asks.
-    let held = w.engine.bypassed(&local);
-    receipt(w, from, &mid, &target, if held { "held" } else { "stored" }, None);
+    let state = stored_as(w, &local);
+    let held = state == "held";
+    receipt(w, from, &mid, &target, state, None);
     w.mail.wake(&local);
     // How it reads when it's pushed into the session: its framing first.
     let framing = if kind == "person" { xenonet_engine::network::from_you_line(from) } else { xenonet_engine::network::from_host_line(from) };
