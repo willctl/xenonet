@@ -17,7 +17,7 @@ export function createConnectPanel({ modals, toast, sfx }) {
   function render(d) {
     shown = d.apps.filter((a) => a.installed !== false);
     const changes = shown.flatMap((a) => a.changes);
-    const done = changes.every((c) => c.state === "present");
+    const done = changes.every((c) => c.state === "present") && shown.every((a) => !a.broken.length);
     // What XenoNet's plugin for Claude Code carries isn't connect's to take out.
     const any = changes.some((c) => c.state !== "missing" && c.via !== "plugin");
     const app = (a) => `
@@ -28,7 +28,7 @@ export function createConnectPanel({ modals, toast, sfx }) {
           return `<li class="cx-${c.state}"><span class="cx-state" title="${label}">${glyph}</span><span class="cx-what">${h(c.what)}<span class="dim">${h(c.where)}</span><code>${h(c.detail)}</code></span></li>`;
         })
         .join("")}</ol>
-      ${a.notes.map((n) => `<p class="cx-note">${h(n)}</p>`).join("")}`;
+      ${[...a.broken, ...a.notes].map((n) => `<p class="cx-note">${h(n)}</p>`).join("")}`;
     panel.querySelector(".m-body").innerHTML = `
       <p class="cx-intro">Once connected, each session can see which others work in its repo and on what. It gets a warning before it edits a file another session is working on, and it can message the others. XenoNet adds only these entries, and keeps a copy of each settings file the first time it changes one. Sessions already running pick it up when they restart.</p>
       ${shown.map(app).join("")}

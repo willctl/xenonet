@@ -28,6 +28,9 @@ impl Machine for Here {
     fn exists(&mut self, path: &str) -> bool {
         fs::exists(path)
     }
+    fn real(&mut self, path: &str) -> String {
+        fs::real(path)
+    }
     fn make_dir(&mut self, dir: &str) -> Result<(), Problem> {
         fs::mkdir_all(dir).map_err(problem)
     }
@@ -80,7 +83,7 @@ fn fail(p: Problem) -> Fail {
 }
 
 pub fn preview(opts: &Value) -> Result<Value, Fail> {
-    core(opts).preview(&mut Here).map_err(fail)
+    Ok(core(opts).preview(&mut Here))
 }
 
 pub fn apply(opts: &Value, apps: &[String]) -> Result<Value, Fail> {

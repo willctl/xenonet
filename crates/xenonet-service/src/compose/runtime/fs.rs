@@ -25,6 +25,13 @@ pub fn exists(path: &str) -> bool {
     !path.is_empty() && Path::new(path).exists()
 }
 
+/// The file a link leads to; the same path for one that's no link, or that
+/// leads nowhere.
+pub fn real(path: &str) -> String {
+    let link = std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink());
+    link.then(|| std::fs::canonicalize(path).ok()).flatten().map_or_else(|| path.to_string(), |p| p.to_string_lossy().into_owned())
+}
+
 /// A file as text, with U+FFFD for bytes that aren't UTF-8.
 pub fn read_text(path: &str) -> Result<String, FsError> {
     std::fs::read(path).map(|b| String::from_utf8_lossy(&b).into_owned()).map_err(|e| of(e, "open", path))

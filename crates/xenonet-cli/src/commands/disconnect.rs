@@ -53,7 +53,10 @@ pub fn run(args: &[String], flags: &Flags) -> Done {
     // connect's, so it stays.
     let ours = |ch: &&Value| str(ch, "state") != Some("missing") && str(ch, "via") != Some("plugin");
     let plugin = list(&preview, "apps").iter().any(|a| list(a, "changes").iter().any(|ch| str(ch, "via") == Some("plugin")));
-    let there: Vec<&Value> = list(&preview, "apps").iter().filter(|a| list(a, "changes").iter().any(|ch| ours(&ch))).collect();
+    // An app whose settings can't be read may have XenoNet in them: it's
+    // shown with why, and its server comes out all the same.
+    let unread = |a: &Value| list(a, "changes").is_empty() && !list(a, "broken").is_empty();
+    let there: Vec<&Value> = list(&preview, "apps").iter().filter(|a| unread(a) || list(a, "changes").iter().any(|ch| ours(&ch))).collect();
     if there.is_empty() {
         let settings: Vec<String> = words::names("connect").iter().map(|n| format!("{n}'s")).collect();
         print(c::dim(format!("XenoNet isn't in {} settings; nothing to take out.", words::listed(&settings, "or"))));
@@ -66,8 +69,6 @@ pub fn run(args: &[String], flags: &Flags) -> Done {
         .iter()
         .map(|a| {
             let mut a = a.as_object().cloned().unwrap_or_default();
-            a.insert("notes".into(), json!([]));
-            a.insert("broken".into(), json!([]));
             let changes: Vec<Value> = list(&Value::Object(a.clone()), "changes")
                 .iter()
                 .filter(|ch| ours(ch))
@@ -77,6 +78,10 @@ pub fn run(args: &[String], flags: &Flags) -> Done {
                     Value::Object(ch)
                 })
                 .collect();
+            a.insert("notes".into(), json!([]));
+            if !changes.is_empty() {
+                a.insert("broken".into(), json!([]));
+            }
             a.insert("changes".into(), Value::Array(changes));
             Value::Object(a)
         })

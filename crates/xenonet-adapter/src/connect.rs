@@ -79,6 +79,8 @@ pub trait Machine {
     fn read_text(&mut self, file: &str) -> Result<String>;
     fn write_text(&mut self, file: &str, text: &str) -> Result<()>;
     fn exists(&mut self, path: &str) -> bool;
+    /// The file a link leads to, or the same path for one that's no link.
+    fn real(&mut self, path: &str) -> String;
     /// A folder and the folders above it.
     fn make_dir(&mut self, dir: &str) -> Result<()>;
     fn copy(&mut self, from: &str, to: &str) -> Result<()>;
@@ -485,17 +487,48 @@ impl Shared {
         }
     }
 
-    /// A settings file written whole: through a temporary file, with a
-    /// copy of it as it was the first time XenoNet changes it.
-    pub fn write_json(c: &mut dyn Machine, file: &str, data: &Value) -> Result<()> {
+    /// A settings file written whole, with a copy of it as it was the first
+    /// time XenoNet changes it. A file that's a link (into a dotfiles repo,
+    /// say) stays one, and the file it leads to is written. It goes through
+    /// a temporary file made as a copy, so the file keeps its mode: settings
+    /// can hold tokens nobody else on the machine may read.
+    pub fn replace(c: &mut dyn Machine, file: &str, text: &str) -> Result<()> {
         c.make_dir(&NATIVE.dirname(file))?;
         let before = format!("{file}.before-xenonet");
         if c.exists(file) && !c.exists(&before) {
             c.copy(file, &before)?;
         }
-        let tmp = format!("{file}.tmp-xenonet");
-        c.write_text(&tmp, &format!("{}\n", stringify(&normalized(data), 2)))?;
-        c.rename(&tmp, file)?;
+        let target = c.real(file);
+        let tmp = format!("{target}.tmp-xenonet");
+        if c.exists(&target) {
+            c.copy(&target, &tmp)?;
+        }
+        let done = c.write_text(&tmp, text).and_then(|()| c.rename(&tmp, &target));
+        if done.is_err() {
+            let _ = c.remove(&tmp);
+        }
+        done
+    }
+
+    /// A settings file of JSON, written as `replace` writes it.
+    pub fn write_json(c: &mut dyn Machine, file: &str, data: &Value) -> Result<()> {
+        Self::replace(c, file, &format!("{}\n", stringify(&normalized(data), 2)))
+    }
+
+    /// This XenoNet's hooks (by `is`) out of a settings file. A file with
+    /// none of them, or that isn't there, is left as it is.
+    pub fn take_hooks_out(&self, c: &mut dyn Machine, file: &str, is: &dyn Fn(&Value) -> bool) -> Result<()> {
+        let settings = self.read_json(c, file)?;
+        let mut any = false;
+        let mut ours = |c: &mut dyn Machine, h: &Value| {
+            let mine = self.mine(c, is, h);
+            any |= mine;
+            mine
+        };
+        let merged = merge_hooks(c, &settings, &mut ours, None)?;
+        if any {
+            Self::write_json(c, file, &merged)?;
+        }
         Ok(())
     }
 
@@ -765,30 +798,46 @@ impl Connect {
         Ok(out)
     }
 
-    fn clis(&self, c: &mut dyn Machine) -> Vec<Option<String>> {
-        self.apps.iter().map(|(_, f)| c.cli(f.cli())).collect()
+    /// Each app's part, in the registry's order. An app whose settings
+    /// can't be read has no changes to show and says why in `broken`, so
+    /// the others still show theirs.
+    pub fn preview(&self, c: &mut dyn Machine) -> Value {
+        let apps: Vec<Value> = self.apps.iter().map(|(app, f)| self.entry(c, app, f.as_ref())).collect();
+        json!({ "port": number(self.k.o.port), "demo": self.k.o.demo, "apps": apps })
     }
 
-    /// Each app's command first, then its xenonet server, then its
-    /// console's, then its part of the preview, in the registry's order.
-    pub fn preview(&self, c: &mut dyn Machine) -> Result<Value> {
-        let clis = self.clis(c);
-        let (xenonet, console) = self.k.names.clone();
-        let mut servers = Vec::new();
-        for ((_, f), cli) in self.apps.iter().zip(&clis) {
-            servers.push(f.server(&self.k, c, cli.as_deref(), &xenonet)?);
-        }
-        let mut consoles = Vec::new();
-        if self.k.o.console_mcp {
-            for ((_, f), cli) in self.apps.iter().zip(&clis) {
-                consoles.push(f.server(&self.k, c, cli.as_deref(), &console)?);
+    /// An app's part of the preview: its command first, then its xenonet
+    /// server, then its console's, then what its format says.
+    fn entry(&self, c: &mut dyn Machine, app: &App, f: &dyn Format) -> Value {
+        let cli = c.cli(f.cli());
+        let (xenonet, console) = self.k.names();
+        let found = (|| {
+            let server = f.server(&self.k, c, cli.as_deref(), xenonet)?;
+            let console = if self.k.o.console_mcp { f.server(&self.k, c, cli.as_deref(), console)? } else { None };
+            f.entry(&self.k, c, Found { cli: cli.as_deref(), server: server.as_ref(), console: console.as_ref() })
+        })();
+        found.unwrap_or_else(|e: Problem| json!({ "app": app.id, "name": app.name, "cli": cli_json(cli.as_deref()), "changes": [], "notes": [], "broken": [e.message] }))
+    }
+
+    /// Takes a step for each app named and goes on when one fails, so one
+    /// settings file that can't be read doesn't stop the others. What went
+    /// wrong comes back together, each under its app's name.
+    fn each(&self, c: &mut dyn Machine, apps: &[String], step: &dyn Fn(&dyn Format, &mut dyn Machine) -> Result<()>) -> Result<()> {
+        let (mut done, mut wrong, mut code) = (0, Vec::new(), None);
+        for (app, f) in self.apps.iter().filter(|(a, _)| apps.contains(&a.id)) {
+            match step(f.as_ref(), c) {
+                Ok(()) => done += 1,
+                Err(e) => {
+                    wrong.push(format!("{}: {}", app.name, e.message));
+                    code = code.or(e.code);
+                }
             }
         }
-        let mut apps = Vec::new();
-        for (i, ((_, f), cli)) in self.apps.iter().zip(&clis).enumerate() {
-            apps.push(f.entry(&self.k, c, Found { cli: cli.as_deref(), server: servers[i].as_ref(), console: consoles.get(i).and_then(Option::as_ref) })?);
+        if wrong.is_empty() {
+            return Ok(());
         }
-        Ok(json!({ "port": number(self.k.o.port), "demo": self.k.o.demo, "apps": apps }))
+        let rest = if done > 0 { ". The rest is done" } else { "" };
+        Err(Problem { message: format!("{}{rest}", wrong.join("; ")), code })
     }
 
     pub fn apply(&self, c: &mut dyn Machine, apps: &[String]) -> Result<Value> {
@@ -797,12 +846,8 @@ impl Connect {
             let names: Vec<&str> = self.apps.iter().map(|(a, _)| a.name.as_str()).collect();
             return Err(Problem::new(format!("this is the demo, so connect {} from XenoNet, with your own sessions", and_list(&names))));
         }
-        for (app, f) in &self.apps {
-            if apps.contains(&app.id) {
-                f.apply(&self.k, c)?;
-            }
-        }
-        self.preview(c)
+        self.each(c, apps, &|f, c| f.apply(&self.k, c))?;
+        Ok(self.preview(c))
     }
 
     /// XenoNet's hooks out of one app's settings, and nothing else of it or
@@ -816,22 +861,20 @@ impl Connect {
         Ok(())
     }
 
-    /// Each app's hooks first, then its server, then its console's.
+    /// Each app's hooks, then its server, then its console's. The servers
+    /// come out even when the hooks can't.
     pub fn remove(&self, c: &mut dyn Machine) -> Result<Value> {
-        for (_, f) in &self.apps {
-            f.remove_hooks(&self.k, c)?;
-        }
-        let clis = self.clis(c);
-        let (xenonet, console) = self.k.names.clone();
-        for ((_, f), cli) in self.apps.iter().zip(&clis) {
-            f.remove_server(&self.k, c, cli.as_deref(), &xenonet);
-        }
-        if self.k.o.console_mcp {
-            for ((_, f), cli) in self.apps.iter().zip(&clis) {
-                f.remove_server(&self.k, c, cli.as_deref(), &console);
+        let (xenonet, console) = self.k.names();
+        self.each(c, &self.ids(), &|f, c| {
+            let hooks = f.remove_hooks(&self.k, c);
+            let cli = c.cli(f.cli());
+            f.remove_server(&self.k, c, cli.as_deref(), xenonet);
+            if self.k.o.console_mcp {
+                f.remove_server(&self.k, c, cli.as_deref(), console);
             }
-        }
-        self.preview(c)
+            hooks
+        })?;
+        Ok(self.preview(c))
     }
 
     /// Whether connect's own hook for `event` is in place where XenoNet's
@@ -911,6 +954,9 @@ impl Machine for FakeMachine {
     }
     fn exists(&mut self, path: &str) -> bool {
         self.files.contains_key(path)
+    }
+    fn real(&mut self, path: &str) -> String {
+        path.into()
     }
     fn make_dir(&mut self, _dir: &str) -> Result<()> {
         Ok(())
@@ -1050,6 +1096,9 @@ mod tests {
             fn exists(&mut self, _: &str) -> bool {
                 false
             }
+            fn real(&mut self, path: &str) -> String {
+                path.into()
+            }
             fn make_dir(&mut self, _: &str) -> Result<()> {
                 Ok(())
             }
@@ -1150,7 +1199,7 @@ mod tests {
         assert_eq!(c.ids(), ["wren"]);
         let mut m = FakeMachine { clis: vec!["wren".into()], ..FakeMachine::default() };
 
-        let before = c.preview(&mut m).unwrap();
+        let before = c.preview(&mut m);
         assert_eq!(before["port"], json!(47840));
         assert_eq!(before["demo"], json!(false));
         assert_eq!(before["apps"], json!([{ "app": "wren", "name": "Wren", "cli": "/bin/wren", "changes": [{ "id": "hooks", "state": "missing" }], "notes": [], "broken": [] }]));

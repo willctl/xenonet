@@ -35,6 +35,8 @@ On Windows, command hooks run through PowerShell. Codex's hook definitions inclu
 
 `Disconnect`, in the same panel, takes it all out again.
 
+XenoNet changes only its own entries. A settings file that is a link, into a dotfiles repo say, stays a link, and every file keeps its permissions. When XenoNet can't read one app's settings (a JSON file with a mistake in it), it leaves that file alone, names it, and does the other apps.
+
 ## Grok Build
 
 Grok Build reads a hook's answer only at some events, so a Grok Build session hears XenoNet at other moments:

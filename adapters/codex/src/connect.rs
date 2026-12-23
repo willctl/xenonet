@@ -118,12 +118,7 @@ impl Format for CodexHooks {
     }
 
     fn remove_hooks(&self, k: &Shared, c: &mut dyn Machine) -> Result<()> {
-        if c.exists(&self.hooks_file) {
-            let hooks = k.read_json(c, &self.hooks_file)?;
-            let merged = k.merge(c, &hooks, &|h| self.is_xenonet(h), None)?;
-            Shared::write_json(c, &self.hooks_file, &merged)?;
-        }
-        Ok(())
+        k.take_hooks_out(c, &self.hooks_file, &|h| self.is_xenonet(h))
     }
 
     fn remove_server(&self, _k: &Shared, c: &mut dyn Machine, cli: Option<&str>, name: &str) {
@@ -163,7 +158,7 @@ mod tests {
         assert_eq!(f.hooks_file, xenonet_os::nodepath::join(&["/h", ".codex", "hooks.json"]));
         assert_eq!(f.hooks["SessionEnd"]["hooks"][0]["timeout"], json!(3));
         let mut m = FakeMachine { clis: vec!["codex".into()], ..FakeMachine::default() };
-        let before = c.preview(&mut m).unwrap();
+        let before = c.preview(&mut m);
         assert_eq!(before["apps"][0]["changes"][1]["state"], json!("missing"));
         assert_eq!(before["apps"][0]["notes"], json!(["Codex runs new hooks only once you trust them: run /hooks in Codex and trust XenoNet's."]));
         assert_eq!(m.asked, ["cli codex", "/bin/codex mcp get xenonet --json"]);
@@ -173,7 +168,7 @@ mod tests {
         assert_eq!(m.asked[2], "/bin/codex mcp add xenonet --env XENONET_PORT=47840 -- /x/xenonet mcp");
         let written: Value = serde_json::from_str(&m.files["/h/.codex/hooks.json"]).unwrap();
         assert_eq!(written["hooks"]["SessionStart"][0]["hooks"][0]["command"], json!("XENONET_PORT=47840 '/x/xenonet' hook codex"));
-        assert_eq!(c.preview(&mut m).unwrap()["apps"][0]["changes"][1]["state"], json!("present"));
+        assert_eq!(c.preview(&mut m)["apps"][0]["changes"][1]["state"], json!("present"));
         c.remove(&mut m).unwrap();
         assert_eq!(serde_json::from_str::<Value>(&m.files["/h/.codex/hooks.json"]).unwrap(), json!({}));
         assert!(m.asked.iter().any(|a| a == "/bin/codex mcp remove xenonet"));
