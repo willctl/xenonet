@@ -838,6 +838,8 @@ fn took(db: &Db, i: &IntentRow, step: IntentStep, b: &Value) -> Result<(), Strin
         }
         IntentStep::Done => {
             let to = if b.get("state").and_then(Value::as_str) == Some("failed") { "failed" } else { "done" };
+            // Nobody reads it ended with no outcome yet.
+            let _turn = db.hold();
             if db.move_intent(&i.id, &["made", "assigned", "running"], to, now).map_err(e)? {
                 if let Some(o) = text(b, "outcome") {
                     db.set_intent_outcome(&i.id, &clip(&o, OUTCOME_MAX)).map_err(e)?;
