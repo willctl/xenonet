@@ -2002,7 +2002,7 @@
      "grok-build",
      "ollama/gpt-oss-20b"
     ],
-    "checked": "2026-10-03"
+    "checked": "<prices checked>"
    },
    "collab": [
     {
@@ -6493,7 +6493,7 @@
     "grok-build",
     "ollama/gpt-oss-20b"
    ],
-   "checked": "2026-10-03"
+   "checked": "<prices checked>"
   },
   "collab": [
    {
