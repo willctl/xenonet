@@ -75,6 +75,8 @@ struct Host {
     ctx: Arc<Ctx>,
     svc: Arc<NetService>,
     heard: Arc<Heard>,
+    /// What this machine's node keeps, as it writes it.
+    kept: Arc<dyn xenonet_net::persist::Persist>,
     dir: PathBuf,
 }
 
@@ -122,12 +124,14 @@ impl Host {
         cores.verify = Arc::new(You);
         let ctx = Arc::new(Ctx::new(config, "0.0.0-test".into(), cores, Log::new(None, "service", None, None, "/home/nova", 1 << 20)));
         let offset = Arc::new(std::sync::atomic::AtomicI64::new(0));
-        let svc = NetService::open(options(&dir, &offset, compact_after)).unwrap();
+        let options = options(&dir, &offset, compact_after);
+        let kept = options.persist.clone();
+        let svc = NetService::open(options).unwrap();
         let heard = Arc::new(Heard::default());
         svc.sinks().set(heard.clone());
         let _ = ctx.net.set(svc.clone());
         svc.start().await.unwrap();
-        Host { offset, ctx, svc, heard, dir }
+        Host { offset, ctx, svc, heard, kept, dir }
     }
 
     async fn call(&self, method: &str, path: &str, body: Value) -> (u16, Value) {
@@ -490,6 +494,37 @@ async fn a_machine_a_week_behind_catches_up_from_a_compaction_made_on_its_own() 
     // Caught up: the next entry applies at once.
     studio.send(None, To::All, Kind::Claims, claim("claim", "docs/")).unwrap();
     until("the next claim", 15, || claims() == ["src/", "docs/"]).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_send_made_while_an_entry_is_applied_and_one_beside_it_both_go() {
+    // What another machine's entry brings is applied in the store's
+    // transaction, which can write this machine's feed; another thread
+    // writing the feed then waits for the store before the feed's writer.
+    let studio = Host::new("order", "studio").await;
+    let (s, v) = studio.call("POST", "/api/net/create", json!({ "name": "home", "host": "studio" })).await;
+    assert_eq!(s, 200, "{v}");
+    let (done, both) = std::sync::mpsc::channel();
+    let (began, begun) = std::sync::mpsc::channel();
+    let write = |n: &xenonet_net::node::Shared, path: &str| n.write_entry(xenonet_net::feed::Kind::Claim, claim("claim", path)).map(|e| e.seq);
+    let (n, kept, d) = (studio.svc.node().shared().clone(), studio.kept.clone(), done.clone());
+    std::thread::spawn(move || {
+        let mut seq = 0;
+        kept.turn(&mut || {
+            began.send(()).unwrap();
+            std::thread::sleep(Duration::from_millis(300));
+            seq = write(&n, "applying.rs")?;
+            Ok(())
+        })
+        .unwrap();
+        d.send(seq).unwrap();
+    });
+    begun.recv().unwrap();
+    let n = studio.svc.node().shared().clone();
+    std::thread::spawn(move || done.send(write(&n, "beside.rs").unwrap()).unwrap());
+    let mut got: Vec<u64> = (0..2).map(|_| both.recv_timeout(Duration::from_secs(10)).expect("neither waits for the other")).collect();
+    got.sort_unstable();
+    assert_eq!(got, [1, 2]);
 }
 
 // mDNS on the LAN is asked at the network's setup and kept as the

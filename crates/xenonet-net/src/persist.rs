@@ -79,6 +79,15 @@ pub trait Persist: Send + Sync {
     fn token_roots(&self) -> R<Vec<Value>>;
     fn put_token_roots(&self, certificates: &[Value]) -> R<()>;
 
+    /// Runs `f` on the store's turn, what it writes there kept together or
+    /// not at all: part of the transaction this thread has open, if it has
+    /// one. Whatever holds a lock of the network's across calls here takes
+    /// that lock inside, since a send made while an entry is applied has
+    /// the store already.
+    fn turn(&self, f: &mut dyn FnMut() -> R<()>) -> R<()> {
+        f()
+    }
+
     /// Where this machine writes its feed in the network, once it has begun.
     fn feed_writer(&self, network: &str) -> R<Option<WriterAt>>;
     /// Keeps where it writes, and the kept entry it just wrote: both or
@@ -167,6 +176,18 @@ pub trait Persist: Send + Sync {
     fn put_lan(&self, _on: bool) -> R<()> {
         Err(crate::NetError::new(501, "not-kept", "this machine doesn't keep its LAN setting"))
     }
+}
+
+/// `f` on `kept`'s turn (`Persist::turn`), with what it returns.
+pub(crate) fn on_turn<T>(kept: &dyn Persist, f: impl FnOnce() -> R<T>) -> R<T> {
+    let (mut f, mut out) = (Some(f), None);
+    kept.turn(&mut || {
+        if let Some(f) = f.take() {
+            out = Some(f()?);
+        }
+        Ok(())
+    })?;
+    out.ok_or_else(|| crate::NetError::internal("the store's turn didn't come"))
 }
 
 /// Everything kept in memory, gone with it: for tests, and the doctor's

@@ -98,6 +98,15 @@ impl Persist for StorePersist {
         self.0.put_token_roots(certificates).map_err(store)
     }
 
+    fn turn(&self, f: &mut dyn FnMut() -> R<()>) -> R<()> {
+        struct Failed(NetError);
+        impl From<xenonet_store::sql::SqlError> for Failed {
+            fn from(e: xenonet_store::sql::SqlError) -> Failed {
+                Failed(NetError::internal(e.to_string()))
+            }
+        }
+        self.0.transaction(|| f().map_err(Failed)).map_err(|e| e.0)
+    }
     fn feed_writer(&self, network: &str) -> R<Option<WriterAt>> {
         Ok(self.0.feed_writer(network).map_err(store)?.map(|w| WriterAt { inc: w.inc, kept: w.kept, loose: w.loose, link: w.link, head: w.head }))
     }

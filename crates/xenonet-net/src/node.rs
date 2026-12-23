@@ -40,6 +40,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, RwLock, RwLockReadGuard, Weak};
 use tokio::sync::Notify;
+use xenonet_id::sign::Signer;
 use xenonet_id::vault::Vault;
 use xenonet_log::feed::{Class, FeedEntry, Pos, Writer};
 use xenonet_model::ids::is_host_id;
@@ -897,22 +898,34 @@ impl Shared {
         slot.as_mut().ok_or_else(not_in)
     }
 
+    /// `f` with the writer of this machine's feed in `net`, on the store's
+    /// turn. The store comes first: a send made while another machine's
+    /// entry is applied has the store already and waits for the writer, so
+    /// a writer that waited for the store would wait for good. When `f`
+    /// fails, the writer is read from the store again, which has only what
+    /// was kept.
+    fn with_writer<T>(&self, net: &NetFile, f: impl FnOnce(&mut Writer, &dyn Signer) -> R<T>) -> R<T> {
+        let key = self.identity.machine_key()?;
+        let done = crate::persist::on_turn(self.opts.persist.as_ref(), || self.writer_in(&mut self.writer.locked(), net).and_then(|w| f(w, key.as_ref())));
+        if done.is_err() {
+            *self.writer.locked() = None;
+        }
+        done
+    }
+
     /// The next entry of this machine's feed, signed by its machine signing
     /// key, and kept (the writer's place, and a kept entry itself) before
     /// it goes.
     pub fn write_entry(&self, kind: xenonet_log::feed::Kind, body: Value) -> R<FeedEntry> {
         let net = self.network().ok_or_else(not_in)?;
-        let key = self.identity.machine_key()?;
-        let mut slot = self.writer.locked();
-        let w = self.writer_in(&mut slot, &net)?;
-        let before = w.clone();
-        let e = w.write(key.as_ref(), kind, self.now().max(0.0) as u64, body)?;
-        let kept = (e.class() == Class::Kept).then_some(&e);
-        let done = e.well_formed().map_err(|err| NetError::bad(err.message)).and_then(|()| self.opts.persist.put_feed_writer(&net.id, &e.author, writer_at(w), kept));
-        if let Err(err) = done {
-            *w = before;
-            return Err(err);
-        }
+        self.with_writer(&net, |w, key| self.write_with(&net, w, key, kind, self.now().max(0.0) as u64, body))
+    }
+
+    /// The entry after `w`'s last, made at `at`, signed and kept.
+    fn write_with(&self, net: &NetFile, w: &mut Writer, key: &dyn Signer, kind: xenonet_log::feed::Kind, at: u64, body: Value) -> R<FeedEntry> {
+        let e = w.write(key, kind, at, body)?;
+        e.well_formed().map_err(|err| NetError::bad(err.message))?;
+        self.opts.persist.put_feed_writer(&net.id, &e.author, writer_at(w), (e.class() == Class::Kept).then_some(&e))?;
         Ok(e)
     }
 
@@ -923,18 +936,15 @@ impl Shared {
     /// `write_entry` keeps an entry; when the link writes them is link/2's.
     pub fn compact_entry(&self, open: impl Fn(&FeedEntry) -> bool) -> R<FeedEntry> {
         let net = self.network().ok_or_else(not_in)?;
-        let key = self.identity.machine_key()?;
-        let mut slot = self.writer.locked();
-        let w = self.writer_in(&mut slot, &net)?;
+        self.with_writer(&net, |w, key| self.compact_with(&net, w, key, open))
+    }
+
+    fn compact_with(&self, net: &NetFile, w: &mut Writer, key: &dyn Signer, open: impl Fn(&FeedEntry) -> bool) -> R<FeedEntry> {
         let now = self.now().max(0.0) as u64;
         let held = self.opts.persist.feed_out_after(&net.id, Pos::new(w.inc(), 0), usize::MAX)?;
         let live = xenonet_log::feed::live_set(&held, w.inc(), now, open).map_err(|e| NetError::bad(e.message))?;
-        let before = w.clone();
-        let e = w.compact(key.as_ref(), now, &live)?;
-        if let Err(err) = self.opts.persist.put_feed_writer(&net.id, &e.author, writer_at(w), Some(&e)) {
-            *w = before;
-            return Err(err);
-        }
+        let e = w.compact(key, now, &live)?;
+        self.opts.persist.put_feed_writer(&net.id, &e.author, writer_at(w), Some(&e))?;
         Ok(e)
     }
 
@@ -949,11 +959,7 @@ impl Shared {
         if self.is_removed() {
             return None;
         }
-        let (inc, kept) = {
-            let mut slot = self.writer.locked();
-            let w = self.writer_in(&mut slot, &net).ok()?;
-            (w.inc(), w.kept())
-        };
+        let (inc, kept) = self.with_writer(&net, |w, _| Ok((w.inc(), w.kept()))).ok()?;
         if kept == 0 {
             return None;
         }
@@ -1033,19 +1039,19 @@ impl Shared {
             self.log("net.feed", &format!("{from}'s ack wasn't kept: {}", e.message));
         }
         self.link2_acked(net, from, at);
-        let mut slot = self.writer.locked();
-        let Ok(w) = self.writer_in(&mut slot, net) else { return };
-        if at.inc < w.inc() || (at.inc == w.inc() && at.seq <= w.kept()) {
-            return;
-        }
-        let Ok(key) = self.identity.machine_key() else { return };
-        let author = key.public().id();
-        let fresh = Writer::restore(author.clone(), net.id.as_str(), w.head(), at.inc.max(w.inc()), self.now() as u64);
-        match self.opts.persist.put_feed_writer(&net.id, &author, writer_at(&fresh), None) {
-            Ok(()) => {
-                self.log("net.feed", &format!("{from} holds more of this machine's feed than it has: its store was restored, so it writes from a new incarnation"));
-                *w = fresh;
+        let restored = self.with_writer(net, |w, key| {
+            if at.inc < w.inc() || (at.inc == w.inc() && at.seq <= w.kept()) {
+                return Ok(false);
             }
+            let author = key.public().id();
+            let fresh = Writer::restore(author.clone(), net.id.as_str(), w.head(), at.inc.max(w.inc()), self.now() as u64);
+            self.opts.persist.put_feed_writer(&net.id, &author, writer_at(&fresh), None)?;
+            *w = fresh;
+            Ok(true)
+        });
+        match restored {
+            Ok(true) => self.log("net.feed", &format!("{from} holds more of this machine's feed than it has: its store was restored, so it writes from a new incarnation")),
+            Ok(false) => {}
             Err(e) => self.log("net.feed", &format!("a new incarnation wasn't kept: {}", e.message)),
         }
     }
