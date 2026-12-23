@@ -63,8 +63,11 @@ export async function connectService({ env = process.env, role = "tools", handle
 }
 
 // `exec` is the xenonet binary, run in `root` with `args`, or `serve`
-// when they aren't given.
-export async function ensureService({ root, exec, args = null, env = process.env, timeout = 60000 }) {
+// when they aren't given. One that hasn't answered in `timeout` ms is
+// stopped when it's the caller's `own` (XenoNet Dev's), since no one would
+// stop it later; an installed one may only be slow, and is left for the next
+// start to find.
+export async function ensureService({ root, exec, args = null, env = process.env, timeout = 60000, own = false }) {
   try { const c = await connectService({ env }); c.close(); return "reused"; } catch (err) {
     if (/incompatible/.test(err.message)) throw err;
   }
@@ -85,5 +88,6 @@ export async function ensureService({ root, exec, args = null, env = process.env
     if (failure) throw failure;
     await new Promise((r) => setTimeout(r, 200));
   }
+  if (own) child.kill();
   throw new Error("XenoNet Service did not start. See its service log.");
 }
