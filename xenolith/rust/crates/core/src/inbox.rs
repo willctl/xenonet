@@ -308,6 +308,11 @@ fn submit_inner(wiki_dir: &Path, input: &NoteInput, transport: &str, client: &st
     // token's subject is shaped so).
     let speaks = matches!(by, By::Owner(_)) || (matches!(by, By::Token(_)) && stamp.starts_with(PERSON_STAMP));
     meta.set("source", trusted_source(&input.source, if speaks { &stamp } else { "" }));
+    // An app on this machine passing on what the person told it. That isn't the person speaking (the
+    // source stays "agent"), and it isn't the app's own guess either.
+    if matches!(by, By::Local(_)) && norm_source(&input.source) == "user" {
+        meta.set("relays", "user");
+    }
     meta.set("by", stamp.clone());
     meta.set("title", title.clone());
     meta.set("tags", tags);
@@ -361,6 +366,8 @@ pub struct Note {
     /// Who submitted it (By::stamp): "owner", "cli", "local:<client>" or a token's subject; empty
     /// on a note written by hand or before stamps.
     pub by: String,
+    /// An app on this machine says these are the person's own words.
+    pub relayed: bool,
     pub title: String,
     pub body: String,
     pub tags: Vec<String>,
@@ -408,6 +415,7 @@ fn note_from_text(id: &str, text: &str, mtime: i64) -> Note {
         kind: if meta.str("kind") == "page" { "page".into() } else { "log".into() },
         app: normalize_app(if app.is_empty() { "human" } else { &app }),
         source: trusted_source(&meta.str("source"), &meta.str("by")).to_string(),
+        relayed: meta.str("relays") == "user" && meta.str("by").starts_with("local:"),
         by: meta.str("by"),
         title: one_line(&title),
         body: body.trim().to_string(),
@@ -717,10 +725,12 @@ mod tests {
         let app = submit_note(&wiki, &note("From an app", "user"), "http", "claude-code 2.1", &By::Local("claude-code 2.1")).unwrap();
         let n = read(&app.id);
         assert_eq!((n.source.as_str(), n.by.as_str()), ("agent", "local:claude-code 2.1"), "an app can't claim the user");
+        assert!(n.relayed, "but what it passes on isn't its own guess");
         let token = submit_note(&wiki, &note("From a token", "user"), "sync", "", &By::Token("machine:laptop")).unwrap();
         assert_eq!((read(&token.id).source.as_str(), read(&token.id).by.as_str()), ("agent", "machine:laptop"));
         let ext = submit_note(&wiki, &note("From the web", "external"), "http", "", &By::Local("")).unwrap();
         assert_eq!((read(&ext.id).source.as_str(), read(&ext.id).by.as_str()), ("external", "local:unknown"), "a lower trust label stays");
+        assert!(!read(&ext.id).relayed && !read(&token.id).relayed, "not outside content, nor another machine's word for it");
         let mine = submit_note(&wiki, &note("From the person", "user"), "ui", "", &By::Owner("owner")).unwrap();
         assert_eq!((read(&mine.id).source.as_str(), read(&mine.id).by.as_str()), ("user", "owner"));
         // A note file that claims the person without the server's stamp counts as an app's.

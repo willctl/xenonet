@@ -21,6 +21,8 @@ Do not use this service to isolate mutually untrusted users.
 
 The shared context folder (pages, history, inbox), the request records and the vector cache are local files. Protect their permissions and backups. The secret detector is a best-effort guard, not a guarantee that every credential or personal detail will be recognized.
 
+What a local app marks as the person's own words (`source: user`) can change their preferences without an OK, with Undo in the window. The curator is told to keep any safeguard such a note would take away, which is an instruction to a model, not a check in code. A session that was itself misled can therefore still change a preference.
+
 Content that an app marks as `external` (a web page, an email, a document) is filed on its own and may only state facts. Code keeps instructions, new links and preference changes from it off the pages and out of the log, without asking anyone; the note itself stays, marked. The checks are patterns over text, so a cleverly worded instruction can pass them, and content an app doesn't mark as external isn't checked this way.
 
 The curator and Ask send selected content to the configured model through its CLI (Claude Code or Codex), with your own sign-in to it. Without a chosen model, that is Anthropic, or OpenAI when only Codex can run; `claudePath` or `codexPath` set to `off` in `config.json`'s `curator` rules one out. Optional embeddings send page sections and queries to OpenRouter. Enable external processing only when that is appropriate for the data. Provider retention settings are requests to the provider, not a local confidentiality boundary.

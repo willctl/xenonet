@@ -486,7 +486,7 @@ pub const OLD_PROTOCOLS: [&str; 9] =
     ["b2ff51c4e6c5b87b", "18164903345112d0", "192abaacb1b60064", "09a27d24ebee04ca", "2323d98efcb27d61", "654998a3f71913a9", "958d048836748db0", "a7de848ecc7f2d3e", "434666d6a975c8f4"];
 /// The hash of this release's protocol/PROTOCOL.md (the test below pins it).
 #[cfg(test)]
-const CURRENT_PROTOCOL: &str = "7f480e1112bf3f8a";
+const CURRENT_PROTOCOL: &str = "b33ff925e4a897f1";
 
 /// Replaces an unedited PROTOCOL.md of an earlier release with this release's, keeping the old copy
 /// in .history/. An edited one is the user's and stays. Returns whether it replaced it.
@@ -523,6 +523,9 @@ pub struct Page {
     pub updated: String,
     /// Some of it comes from outside content (a web page, an email, a document).
     pub external: bool,
+    /// When what the page is about was over ("" while it isn't), and the pages that took its place.
+    pub ended: String,
+    pub replaced_by: Vec<String>,
     pub time: i64,
     pub meta: Meta,
     pub body: String,
@@ -547,6 +550,8 @@ pub fn page_from_text(slug: &str, text: &str, mtime: i64) -> Page {
         aliases: norm_tags_val(meta.get("aliases")),
         time: parse_ms(&updated).unwrap_or(mtime),
         external: meta.str("external") == "true",
+        ended: meta.str("ended").get(..10).filter(|d| DATE_RE.is_match(d)).unwrap_or_default().to_string(),
+        replaced_by: norm_tags_val(meta.get("replaced_by")),
         updated,
         meta,
         body,
@@ -1007,7 +1012,10 @@ pub fn read_section(wiki_dir: &Path, target: &str, section: Option<&str>) -> Res
     let (rel, text) = read_whole(wiki_dir, target)?;
     let outside = rel.starts_with("pages/") && page_from_text("", &text, 0).external;
     let note = if outside { format!("{OUTSIDE}\n\n") } else { String::new() };
-    let Some(want) = want else { return Ok((rel, format!("{note}{text}"))) };
+    let Some(want) = want else {
+        let slug = rel.strip_prefix("pages/").map(|s| s.trim_end_matches(".md").to_string());
+        return Ok((rel, format!("{note}{}", slug.map_or(text.clone(), |s| crate::life::for_reading(&s, &text)))));
+    };
     if !(rel.starts_with("pages/") || rel.starts_with("log/")) {
         return wiki_err(format!("Sections are for pages and log days; read \"{target}\" whole."));
     }
@@ -1017,10 +1025,11 @@ pub fn read_section(wiki_dir: &Path, target: &str, section: Option<&str>) -> Res
     };
     let head = if rel.starts_with("pages/") {
         let p = page_from_text(rel.trim_start_matches("pages/").trim_end_matches(".md"), &text, 0);
-        format!("# {} [{}]{}", p.title, p.kind, if p.summary.is_empty() { String::new() } else { format!(" - {}", p.summary) })
+        format!("# {} [{}{}]{}", p.title, p.kind, crate::life::label(&p), if p.summary.is_empty() { String::new() } else { format!(" - {}", p.summary) })
     } else {
         format!("# {}", rel.rsplit('/').next().unwrap_or("").trim_end_matches(".md"))
     };
+    let body = if crate::search::is_history("page", &heading) { body } else { crate::life::mark_passed(&body) };
     Ok((format!("{rel}#{}", crate::search::anchor(want)), format!("{note}{head}\n\n## {heading}\n\n{}", body.trim())))
 }
 
@@ -1189,9 +1198,20 @@ const INDEX_CHARS: usize = 8000;
 /// pages changed last keep theirs (half of `cap`) and the others are named by type, so that a session
 /// still sees what there is to open or search for.
 fn render_page_list(pages: &[Page], cap: usize) -> Vec<String> {
+    // What is over is no part of current work: it is found when it is looked for.
+    let over = pages.iter().filter(|p| !p.ended.is_empty()).count();
+    let pages: Vec<Page> = pages.iter().filter(|p| p.ended.is_empty()).cloned().collect();
+    let mut out = render_current_pages(&pages, cap);
+    if over > 0 {
+        out.push(format!("(and {over} about things that are over; context_search finds them)"));
+    }
+    out
+}
+
+fn render_current_pages(pages: &[Page], cap: usize) -> Vec<String> {
     let line = |p: &Page| {
-        let summary = if p.summary.is_empty() { String::new() } else { format!(" - {}", p.summary) };
-        format!("- {} [{}] {}{summary}", p.slug, p.kind, p.title)
+        let summary = if p.summary.is_empty() { String::new() } else { format!(" - {}", crate::life::mark_passed(&p.summary)) };
+        format!("- {} [{}{}] {}{summary}", p.slug, p.kind, crate::life::label(p), p.title)
     };
     let chars = |l: &str| l.chars().count() + 1;
     let all: Vec<String> = pages.iter().map(line).collect();

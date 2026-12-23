@@ -176,6 +176,8 @@ Postgres 17, logical replication to the reporting box. See [[db]].
 | `created`, `updated` | times |
 | `updated_by` | `curator`, or the app that wrote the page directly |
 | `external` | `true` when some of the page comes from outside content (a web page, an email, a document); absent otherwise |
+| `ended` | the date (YYYY-MM-DD) that what the page is about was over: a finished project, a retired system. Absent while it is current |
+| `replaced_by` | with `ended`: the slugs of the pages that took its place |
 
 Other keys may appear; keep what you don't know. A missing `title` is the
 first `#` heading, else the slug; a missing `type` is `topic`.
