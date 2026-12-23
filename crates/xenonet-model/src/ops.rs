@@ -348,6 +348,12 @@ pub trait Sink: Send + Sync {
     /// link/2 listens), or no longer does. On the way up the engine sends
     /// its full presence and claims.
     fn linked(&self, up: bool);
+    /// `host` is connected in `network`: it said where it stands there, and
+    /// what waited for it went, once a connection. The engine sends again
+    /// what still has no receipt from it.
+    fn peer_up(&self, host: &str, network: &str) {
+        let _ = (host, network);
+    }
     /// A host was removed from the roster: its agents, claims and waiting
     /// handoffs go.
     fn removed(&self, host: &str);

@@ -898,7 +898,7 @@ pub const LINK_IDLE: Duration = Duration::from_secs(30);
 /// Loose envelopes remembered as written, at most (and their bodies' bytes),
 /// and for how long: the idle timeout, which is how long a dead connection
 /// can go unnoticed, and a keep-alive interval's margin.
-const RECENT: usize = 32;
+const RECENT: usize = 1000;
 const RECENT_BYTES: usize = 4 << 20;
 const RECENT_FOR: Duration = Duration::from_secs(LINK_IDLE.as_secs() + 15);
 

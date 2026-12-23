@@ -929,9 +929,11 @@ async fn a_call_with_no_frame_and_two_networks_decides_in_neither() {
     let _ = std::fs::remove_dir_all(root);
 }
 
-/// A `Net` that keeps what is sent through it, and passes it on.
+/// A `Net` that keeps what is sent through it, and passes it on, unless it
+/// `loses` it.
 struct Recording {
     inner: Arc<dyn xenonet_model::ops::Net>,
+    loses: bool,
     sent: std::sync::Mutex<Vec<xenonet_model::ops::Outgoing>>,
 }
 
@@ -968,6 +970,9 @@ impl xenonet_model::ops::Net for Recording {
     }
     fn send(&self, out: xenonet_model::ops::Outgoing) -> Result<(), String> {
         self.sent.lock().unwrap().push(out.clone());
+        if self.loses {
+            return Ok(());
+        }
         self.inner.send(out)
     }
     fn roster_head(&self) -> Option<String> {
@@ -1012,7 +1017,7 @@ async fn a_runs_prompt_goes_only_to_the_window_hosts_of_the_network_its_start_ca
         ["tower", "contractor-vm"].iter().all(|n| hosts.iter().any(|h| h.id == *n && h.window && h.online))
     })
     .await;
-    let recording = Arc::new(Recording { inner: t.desk.world.engine.net.get(), sent: std::sync::Mutex::new(Vec::new()) });
+    let recording = Arc::new(Recording { inner: t.desk.world.engine.net.get(), loses: false, sent: std::sync::Mutex::new(Vec::new()) });
     t.desk.world.engine.net.set(recording.clone());
     until("tower knows desk takes starts", 20, || async {
         let hosts = t.tower.state().await["hosts"].clone();
@@ -2310,6 +2315,35 @@ async fn machines_that_send_to_each_other_over_a_link_that_drops_never_stop() {
     let _ = std::fs::remove_dir_all(root);
 }
 
+/// Messages that were lost on the way (written to a connection that was
+/// dead, or let go by a mailbox) go again when their recipient connects,
+/// with no restart here: each is taken once, in order, and answered.
+#[tokio::test(flavor = "multi_thread", worker_threads = 6)]
+async fn messages_with_no_receipt_go_again_when_their_recipient_comes_back() {
+    let root = std::env::temp_dir().join(format!("xenonet-net-back-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let (a, b, c) = three(&root, [vec![], vec![sess(L1, "Fix the login form", "/tmp")], vec![sess(D2, "Refunds", "/tmp")]]).await;
+    until("laptop knows desk's session", 20, || async { b.peers(L1).await.contains(&c.agt(D2)) }).await;
+    // Past the look laptop takes for the connection made just now.
+    tokio::time::sleep(Duration::from_millis(7500)).await;
+    let net = b.world.engine.net.get();
+    b.world.engine.net.set(Arc::new(Recording { inner: net.clone(), loses: true, sent: std::sync::Mutex::new(Vec::new()) }));
+    let words: Vec<String> = (1..=12).map(|i| format!("lost message {i}")).collect();
+    for text in &words {
+        b.agent(L1, "send", json!({ "to": c.agt(D2), "text": text })).await;
+    }
+    b.world.engine.net.set(net);
+    let answered = || b.receipts().iter().filter(|(_, r)| r.is_some()).count();
+    assert_eq!(answered(), 0);
+    close_links(&c);
+    until("a receipt for each", 30, || async { answered() == words.len() }).await;
+    assert_eq!(stored_for(&c, D2), words, "each once, in order");
+    drop((a, b, c));
+    let _ = std::fs::remove_dir_all(root);
+}
+
 /// A claim made again is kept while its later entry is open: a compaction
 /// that drops the entry it was first made with ends that entry, not the
 /// claim, at a member that heard every entry and at one that gets the
@@ -3311,7 +3345,7 @@ async fn a_message_goes_through_a_network_shown_both_projects_and_never_the_firs
     let root = root.canonicalize().unwrap();
     let t = two_networks(&root).await;
     until("desk knows contractor-vm's session", 20, || async { t.desk.peers(DESK_ATLAS).await.contains(&t.contractor.agt(VM_ATLAS)) }).await;
-    let recording = Arc::new(Recording { inner: t.desk.world.engine.net.get(), sent: std::sync::Mutex::new(Vec::new()) });
+    let recording = Arc::new(Recording { inner: t.desk.world.engine.net.get(), loses: false, sent: std::sync::Mutex::new(Vec::new()) });
     t.desk.world.engine.net.set(recording.clone());
     let mut receipts = Stream::of(&t.desk);
     let heard = |c: &Host, who: &'static str| {
@@ -3499,7 +3533,7 @@ async fn an_answer_to_a_prompt_goes_into_the_network_the_prompt_came_in() {
     std::fs::create_dir_all(&root).unwrap();
     let root = root.canonicalize().unwrap();
     let t = two_networks_with(&root, true).await;
-    let recording = Arc::new(Recording { inner: t.contractor.world.engine.net.get(), sent: std::sync::Mutex::new(Vec::new()) });
+    let recording = Arc::new(Recording { inner: t.contractor.world.engine.net.get(), loses: false, sent: std::sync::Mutex::new(Vec::new()) });
     t.contractor.world.engine.net.set(recording.clone());
     let ask = json!({ "op": "ask", "id": "ask_answer_network", "session": "claude:ffffffff-0001", "run": "run_1", "title": "a run", "tool": "Bash", "input": "npm test", "at": now_ms(), "until": now_ms() + 60e3 });
     xenonet_net::ground::within(&t.n2, || xenonet_service::compose::runtime::asks::take_ask(&t.contractor.world, "desk", &ask));
@@ -3619,7 +3653,7 @@ async fn desk_with_a_message_waiting(root: &Path) -> (TwoNetworks, Arc<Recording
     let agent = t.contractor.agt(VM_ATLAS);
     let sent = t.desk.agent(DESK_ATLAS, "send", json!({ "to": agent, "text": "Waiting for you." })).await;
     let id = sent["id"].as_f64().unwrap();
-    let recording = Arc::new(Recording { inner: t.desk.world.engine.net.get(), sent: std::sync::Mutex::new(Vec::new()) });
+    let recording = Arc::new(Recording { inner: t.desk.world.engine.net.get(), loses: false, sent: std::sync::Mutex::new(Vec::new()) });
     t.desk.world.engine.net.set(recording.clone());
     (t, recording, id, agent)
 }

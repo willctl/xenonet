@@ -12,8 +12,9 @@
 //!   never carries it.
 //! - **Messages.** A message to an agent on another host is stored here as
 //!   sent, with its id across the network (its envelope's mid), and goes
-//!   as an entry of this machine's feed, again each time the link comes
-//!   back, until a stored receipt comes back. One from another host is
+//!   as an entry of this machine's feed, again when this machine's node
+//!   starts and each time the other host connects, until a stored receipt
+//!   comes back. One from another host is
 //!   stored with its sender named by its agt_ and an envelope
 //!   that says how it came, then delivered as local mail. Receipts go
 //!   back: stored at once, then delivered, seen or held. One stored there
@@ -68,6 +69,10 @@ use xenonet_text::time::now_ms;
 
 /// How often presence and claims go out when they changed.
 pub const PRESENCE_MS: f64 = 2000.0;
+/// How long after a host connects its receipts get to come, before what
+/// still has none is sent again: what waited for it went on its hello, and
+/// what was on the way goes again by itself.
+const SETTLE_MS: f64 = 5000.0;
 /// How long a message is sent again until its receipt comes: a week.
 const OUTBOX_MS: f64 = 7.0 * 24.0 * 3600e3;
 /// A handoff no one takes lapses after a week.
@@ -103,6 +108,9 @@ pub struct NetState {
     /// Held while a body from another host is taken, one at a time, so a
     /// repeat that arrives beside its first copy is still seen as one.
     taking: Mutex<()>,
+    /// The hosts that connected, by network and host, and when: each is sent
+    /// again what it has no receipt for (`resend_due`).
+    back: Mutex<BTreeMap<(String, String), f64>>,
     /// The network's governance: its chains and the person here, which
     /// every act from another machine is decided on.
     pub(crate) governance: std::sync::RwLock<Option<Arc<dyn xenonet_net::ground::Governance>>>,
@@ -216,6 +224,11 @@ impl Sink for EngineSink {
     }
     fn linked(&self, up: bool) {
         self.run(move |w| linked(w, up));
+    }
+    fn peer_up(&self, host: &str, network: &str) {
+        if let Some(w) = self.w.upgrade() {
+            w.net.back.locked().insert((network.to_string(), host.to_string()), now_ms());
+        }
     }
     fn removed(&self, host: &str) {
         let host = host.to_string();
@@ -431,8 +444,9 @@ pub fn removed(w: &Runtime, host: &str) {
 }
 
 /// What this host tells the others now, if it changed: presence; and
-/// handoffs made here that lapsed, and messages no one read; and the
-/// intents that expired or wait to be started here.
+/// handoffs made here that lapsed, and messages no one read, or with no
+/// receipt from a host that came back; and the intents that expired or
+/// wait to be started here.
 pub fn tick(w: &Runtime) {
     if net(w).me().is_none() {
         return;
@@ -440,6 +454,7 @@ pub fn tick(w: &Runtime) {
     presence(w, false);
     lapse(w);
     unread(w);
+    resend_due(w);
     crate::compose::runtime::intents::tick(w);
 }
 
@@ -1381,17 +1396,51 @@ fn actor_authority(w: &Runtime, slug: &str) -> Value {
     })
 }
 
+/// Sends again to each host that connected `SETTLE_MS` ago, and is still
+/// there, what it has no receipt for: written to a connection that was
+/// dead already, or let go by a mailbox. Once a connection.
+fn resend_due(w: &Runtime) {
+    let now = now_ms();
+    let mut due = Vec::new();
+    w.net.back.locked().retain(|k, at| {
+        let wait = now - *at < SETTLE_MS;
+        if !wait {
+            due.push(k.clone());
+        }
+        wait
+    });
+    for (network, host) in due {
+        if net(w).hosts_in(&network).iter().any(|h| h.id == host && h.online) {
+            resend_for(w, Some((&network, &host)));
+        }
+    }
+}
+
+/// Sends again everything that has no stored receipt (`resend_for`).
+pub fn resend(w: &Runtime) {
+    resend_for(w, None);
+}
+
 /// Sends again what has no stored receipt, oldest first. A message is held
 /// to what is shared now, as when it was first sent: the sender's project
 /// is routed again, and one that no network fits any more (or whose own
 /// network doesn't) is refused here, not sent because it once could be.
-/// One kept before its network was recorded is routed as a new one.
-pub fn resend(w: &Runtime) {
-    let rows = store(w, |s| s.outbox(now_ms() - OUTBOX_MS)).unwrap_or_default();
+/// One kept before its network was recorded is routed as a new one. With
+/// `only` (a network and a host), what went to that host through that
+/// network and isn't on its way right now.
+fn resend_for(w: &Runtime, only: Option<(&str, &str)>) {
+    let now = now_ms();
+    let rows = store(w, |s| s.outbox(now - OUTBOX_MS)).unwrap_or_default();
     for r in rows {
         let (Some(host), Some(frame), Some(id), Some(rid)) = (r.text("host"), r.text("frame"), r.num("message_id"), r.text("agent")) else { continue };
         let Ok(mut kept) = serde_json::from_str::<Value>(frame) else { continue };
         let kept_in = s(&kept, "network");
+        if let Some((network, to)) = only {
+            let on_its_way = || store(w, |s| s.message(id)).ok().flatten().and_then(|m| m.num("created_at")).is_none_or(|at| now - at < SETTLE_MS);
+            if host != to || kept_in.as_deref().is_some_and(|n| n != network) || on_its_way() {
+                continue;
+            }
+        }
         let me = s(&kept["body"], "sender").unwrap_or_default();
         let sender = if me == YOU { Sender::You } else { Sender::Placed(project_of_session(w, &me).map(|p| p.as_str().to_string())) };
         // Where it went first is preferred, and the only place it may go
