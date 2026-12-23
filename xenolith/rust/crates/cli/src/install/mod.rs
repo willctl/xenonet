@@ -361,6 +361,8 @@ fn install(o: &Opts) -> Result<(), InstallError> {
     } else if sandbox {
         info("sandbox: agents not checked");
     } else {
+        // The way to sign in names the program that stays, not this one in its temporary folder.
+        agents::installed_at(&p.agent);
         let states = cfg.agents.look(0);
         for h in agents::HARNESSES {
             let s = agents::state(&states, h);
