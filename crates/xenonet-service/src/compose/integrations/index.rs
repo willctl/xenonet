@@ -26,7 +26,7 @@ pub fn set_pi(settings_file: Option<&str>, on: &Value) -> Result<Value, Fail> {
 }
 
 pub fn pi_root(home: &str) -> String {
-    NATIVE.join(&[home, ".pi", "agent", "sessions"])
+    crate::compose::integrations::pi::root(home, xenonet_os::fx::env_set)
 }
 
 pub fn pi_root_shown(home: &str) -> String {
