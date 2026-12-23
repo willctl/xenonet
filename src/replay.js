@@ -136,16 +136,27 @@ export function createReplay({ scene, hud, sfx, onEnter, onExit, getCanvas }) {
     return list.filter((e) => e?.actor && Number.isFinite(e.at)).sort((a, b) => a.at - b.at);
   }
 
+  // The entry still loading, if any: the last one asked for is the one that
+  // plays, and leaving before it does cancels it.
+  let entering = null;
   async function enter({ seconds = null } = {}) {
     if (active) return;
-    fixedSeconds = seconds;
-    const res = await fetch("/api/history").then((r) => r.json());
+    const mine = (entering = {});
+    const res = await fetch("/api/history").then((r) => (r.ok ? r.json() : null)).catch(() => null);
+    if (entering !== mine) return;
+    if (!res?.events?.length) {
+      entering = null;
+      return res ? hud.toast?.("Nothing to replay yet") : hud.toast?.("Couldn't read the last 24 hours", true);
+    }
     events = res.events;
-    if (!events.length) return hud.toast?.("Nothing to replay yet");
-    active = true;
     start = Math.min(events[0].ts, ...scene.nodes().filter((n) => n.kind === "session" && n.createdAt > res.now - 24 * 3600e3).map((n) => n.createdAt));
     end = res.now;
-    actorEvents = await loadActorEvents(start);
+    const acted = await loadActorEvents(start);
+    if (entering !== mine) return;
+    entering = null;
+    active = true;
+    fixedSeconds = seconds;
+    actorEvents = acted;
     // The actors' beams follow the replay's clock while it plays.
     scene.actorLayer.setClock(() => cursor);
     bar.hidden = false;
@@ -161,6 +172,7 @@ export function createReplay({ scene, hud, sfx, onEnter, onExit, getCanvas }) {
   }
 
   function exit() {
+    entering = null;
     if (!active) return;
     if (recorder) stopRecording();
     active = false;

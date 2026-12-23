@@ -38,7 +38,14 @@ export function createPalette({ sfx, nodes, commands, actions, onSearchResults }
   const foot = root.querySelector(".pal-foot");
   let items = [];
   let active = 0;
+  // Moves with each change of what's asked for, and as the palette closes: a
+  // search that answers after that is dropped.
   let searchSeq = 0;
+  // The panel stays in the page while it fades out, so whether it's open is
+  // kept apart from whether it's hidden.
+  let opened = false;
+  let hiding = null;
+  let debounce = null;
 
   function nodeItem(n) {
     const label = n.title ?? n.name;
@@ -69,11 +76,15 @@ export function createPalette({ sfx, nodes, commands, actions, onSearchResults }
   }
 
   async function searchTranscripts(q) {
-    const seq = ++searchSeq;
+    const seq = searchSeq;
     if (!q) return [{ type: "hint", label: "Type words to search every Claude Code, Codex and Grok Build transcript", icon: "⌕" }];
     list.innerHTML = `<li class="pal-hint">Searching…</li>`;
-    const res = await fetch(`/api/search?q=${encodeURIComponent(q)}`).then((r) => r.json()).catch(() => ({ results: [] }));
+    const res = await fetch(`/api/search?q=${encodeURIComponent(q)}`).then((r) => (r.ok ? r.json() : null)).catch(() => null);
     if (seq !== searchSeq) return null;
+    if (!Array.isArray(res?.results)) {
+      sfx("error");
+      return [{ type: "hint", label: "The search failed: XenoNet didn't answer. Change a word or reopen this to try again.", icon: "⚠" }];
+    }
     onSearchResults?.(res.results);
     sfx(res.results.length ? "select" : "error");
     const all = nodes();
@@ -110,6 +121,7 @@ export function createPalette({ sfx, nodes, commands, actions, onSearchResults }
   }
 
   async function refresh() {
+    searchSeq++;
     const next = await build(input.value);
     if (next === null) return;
     items = next;
@@ -138,6 +150,8 @@ export function createPalette({ sfx, nodes, commands, actions, onSearchResults }
   }
 
   function open(prefill = "") {
+    opened = true;
+    clearTimeout(hiding);
     root.hidden = false;
     requestAnimationFrame(() => root.classList.add("open"));
     input.value = prefill;
@@ -148,13 +162,16 @@ export function createPalette({ sfx, nodes, commands, actions, onSearchResults }
   }
 
   function close(sound = true) {
+    opened = false;
+    searchSeq++;
+    clearTimeout(debounce);
+    clearTimeout(hiding);
     root.classList.remove("open");
-    setTimeout(() => (root.hidden = true), 160);
+    hiding = setTimeout(() => (root.hidden = true), 160);
     input.blur();
     if (sound) sfx("close");
   }
 
-  let debounce;
   input.addEventListener("input", () => {
     active = 0;
     clearTimeout(debounce);
@@ -200,11 +217,11 @@ export function createPalette({ sfx, nodes, commands, actions, onSearchResults }
       if (hit && e.key.toLowerCase() === "k") {
         e.preventDefault();
         e.stopPropagation();
-        root.hidden ? open() : close();
+        opened ? close() : open();
       }
     },
     true,
   );
 
-  return { open, close, get isOpen() { return !root.hidden; } };
+  return { open, close, get isOpen() { return opened; } };
 }
