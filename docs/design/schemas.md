@@ -171,7 +171,8 @@ the sources, the drift record and the rules; this is how they're built.
 
 Not covered, since the contracts don't list them: the Remote Control
 owner line the identities reader finds in a transcript's first 64 KB, the
-settings files and `codex mcp get` that connecting reads, hook payloads,
+settings files and `codex mcp get` that connecting reads, hook payloads
+(Claude Code's are in `integrations/claude-code/contract/hooks.json`),
 the CLIs' version and sign-in outputs, git's files and output, project
 manifests and context pages. Of Hermes's sources in
 [actors/hermes.md](actors/hermes.md), the

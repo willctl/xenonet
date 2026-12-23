@@ -65,11 +65,14 @@ export const APPS = [
     identity: "claude",
     limits: "claude",
     team: "Q6L2SF6YDW",
-    // The sandbox settings and the sign-in descriptor are written for this version.
-    checked: "2.1.327",
+    // integrations/claude-code/integration.json says what was checked.
+    checked: "2.1.357",
+    // Its notifications also say that it's been idle a minute, that it
+    // signed in, that a form was answered: only those that wait on you are
+    // asked for.
     connect: {
       format: "claude-settings",
-      events: [["SessionStart"], ["UserPromptSubmit"], ["PreToolUse", "Edit|Write|MultiEdit|NotebookEdit"], ["PostToolUse"], ["Stop"], ["SessionEnd"], ["Notification"]],
+      events: [["SessionStart"], ["UserPromptSubmit"], ["PreToolUse", "Edit|Write|MultiEdit|NotebookEdit"], ["PostToolUse"], ["Stop"], ["SessionEnd"], ["Notification", "permission_prompt|elicitation_dialog|elicitation_url_dialog|agent_needs_input|quota_auto_resume_stale"]],
     },
     has: ["lines", "sessions", "connect", "delivery", "processes", "caller", "open"],
     counted: true,
