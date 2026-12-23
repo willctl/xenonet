@@ -21,7 +21,7 @@
   "surfaces": [
     {
       "name": "tunnel-client",
-      "how": "live",
+      "how": "package",
       "used": [
         "crates/xenonet-actors/src/assistant/tunnel_client.rs",
         "crates/xenonet-actors/src/assistant/tunnels.rs",
