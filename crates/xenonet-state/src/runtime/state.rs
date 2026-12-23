@@ -1208,9 +1208,10 @@ impl MapState {
                 // that changed or a session gone change the map: it's made
                 // again, a moment later.
                 Event::NewFile(_) | Event::Changed { .. } if listening => self.refresh_in(Duration::from_millis(SETTLE_MS)),
-                // The reconcile read what the watcher missed: the repos'
-                // status and identities are read again too.
-                Event::Reconciled { app: None, .. } if listening => {
+                // The reconcile read what the watcher missed, or a watch
+                // just made misses what came before it: the repos' status
+                // and identities are read again too.
+                Event::Reconciled { app: None, .. } | Event::Watched if listening => {
                     self.refresh_in(Duration::ZERO);
                     if let Some(me) = self.arc() {
                         tokio::spawn(async move { me.refresh_repos().await });
