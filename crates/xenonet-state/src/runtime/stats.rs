@@ -57,7 +57,11 @@ impl Stats {
         let Some(app) = xenonet_adapter::apps::tailed_or_text(Some(app), None) else { return Err(xenonet_adapter::apps::untailed(app)) };
         let read: Vec<File> = files
             .iter()
-            .map(|(f, agent)| File { agent: Some(agent.clone().map_or(Value::Null, Value::String)), lines: read_lines(&self.vendor, f, app).unwrap_or_default() })
+            .map(|(f, agent)| File {
+                agent: Some(agent.clone().map_or(Value::Null, Value::String)),
+                label: agent.as_ref().and_then(|_| lock(&self.transcripts).label(app, f)),
+                lines: read_lines(&self.vendor, f, app).unwrap_or_default(),
+            })
             .collect();
         // Its usage.json through its own schema, leniently, so a change in
         // Grok's format shows as drift.
