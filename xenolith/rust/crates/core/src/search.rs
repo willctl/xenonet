@@ -16,7 +16,6 @@ use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex};
-use std::time::Instant;
 
 const K1: f64 = 1.2;
 const B: f64 = 0.75;
@@ -295,7 +294,7 @@ type Docs = Arc<Vec<Doc>>;
 struct Indexed {
     len: u64,
     mtime: i128,
-    at: Instant,
+    read: crate::readcache::Read,
     bytes: usize,
     docs: Docs,
 }
@@ -345,9 +344,10 @@ fn doc(unit: Unit) -> Doc {
 
 /// A file's sections: from the index, or read and worked out now.
 fn docs_of(path: PathBuf, len: u64, mtime: i128, sections: impl FnOnce(&str) -> Vec<Unit>) -> Option<Docs> {
-    if let Some(f) = index().files.get(&path).filter(|f| f.len == len && f.mtime == mtime && f.at.elapsed() < crate::readcache::RECHECK) {
+    if let Some(f) = index().files.get(&path).filter(|f| f.len == len && f.mtime == mtime && f.read.stands()) {
         return Some(f.docs.clone());
     }
+    let read = crate::readcache::Read::now(mtime);
     let text = crate::readcache::read(&path, len, mtime)?;
     let docs: Docs = Arc::new(sections(&text).into_iter().map(doc).collect());
     let bytes = text.len() + docs.iter().map(|d| d.terms.len() * 8 + 256).sum::<usize>();
@@ -357,7 +357,7 @@ fn docs_of(path: PathBuf, len: u64, mtime: i128, sections: impl FnOnce(&str) -> 
         ix.bytes = 0;
     }
     ix.bytes += bytes;
-    if let Some(old) = ix.files.insert(path, Indexed { len, mtime, at: Instant::now(), bytes, docs: docs.clone() }) {
+    if let Some(old) = ix.files.insert(path, Indexed { len, mtime, read, bytes, docs: docs.clone() }) {
         ix.bytes = ix.bytes.saturating_sub(old.bytes);
     }
     Some(docs)

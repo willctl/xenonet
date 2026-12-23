@@ -1,9 +1,11 @@
 //! File contents for reads that only display or search (pages, log days, inbox notes), cached by what
 //! the directory listing says: size and modification time, which Windows reports without opening the
 //! file (opening is the slow part there, with the virus scanner looking at each one). An entry is
-//! re-read when either changes, at least every ten minutes, and as soon as this process writes the
-//! file. (It was every 30 seconds, and calls come minutes apart: nearly every search on a real folder
-//! read everything again.)
+//! re-read when either changes, and as soon as this process writes the file. As git does with its
+//! index: a file that had been left alone for two seconds when it was read is the same file while
+//! both stay the same, however long; one read sooner could have changed again within the clock's
+//! tick, so that copy is good for 30 seconds. (Every copy used to be. Calls come minutes apart, so
+//! nearly every search on a real folder read everything again.)
 //! Writes and conflict checks always read the file itself.
 
 use std::collections::HashMap;
@@ -13,12 +15,31 @@ use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
 const MAX_BYTES: usize = 64 << 20;
-pub const RECHECK: Duration = Duration::from_secs(600);
+const RECHECK: Duration = Duration::from_secs(30);
+const SETTLED_NS: i128 = 2_000_000_000;
+
+/// When something was read from a file, and whether the file had settled by then.
+pub struct Read {
+    at: Instant,
+    settled: bool,
+}
+
+impl Read {
+    pub fn now(mtime: i128) -> Read {
+        let now = std::time::SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos() as i128).unwrap_or(0);
+        Read { at: Instant::now(), settled: now - mtime > SETTLED_NS }
+    }
+
+    /// Whether what was read still stands, when the file's size and time are unchanged.
+    pub fn stands(&self) -> bool {
+        self.settled || self.at.elapsed() < RECHECK
+    }
+}
 
 struct Entry {
     len: u64,
     mtime: i128,
-    at: Instant,
+    read: Read,
     text: Arc<str>,
 }
 
@@ -39,10 +60,11 @@ pub fn stamp(e: &DirEntry) -> Option<(u64, i128)> {
 pub fn read(path: &Path, len: u64, mtime: i128) -> Option<Arc<str>> {
     {
         let c = CACHE.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(e) = c.0.get(path).filter(|e| e.len == len && e.mtime == mtime && e.at.elapsed() < RECHECK) {
+        if let Some(e) = c.0.get(path).filter(|e| e.len == len && e.mtime == mtime && e.read.stands()) {
             return Some(e.text.clone());
         }
     }
+    let read = Read::now(mtime);
     let bytes = std::fs::read(path).ok()?;
     let text: Arc<str> = Arc::from(String::from_utf8_lossy(&bytes).as_ref());
     let mut c = CACHE.lock().unwrap_or_else(|e| e.into_inner());
@@ -51,7 +73,7 @@ pub fn read(path: &Path, len: u64, mtime: i128) -> Option<Arc<str>> {
         c.1 = 0;
     }
     let size = text.len();
-    if let Some(old) = c.0.insert(path.to_path_buf(), Entry { len, mtime, at: Instant::now(), text: text.clone() }) {
+    if let Some(old) = c.0.insert(path.to_path_buf(), Entry { len, mtime, read, text: text.clone() }) {
         c.1 = c.1.saturating_sub(old.text.len());
     }
     c.1 += size;
