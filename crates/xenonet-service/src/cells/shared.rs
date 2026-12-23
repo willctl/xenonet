@@ -397,7 +397,7 @@ impl CellRunner {
     }
 
     /// The cell's whole life, as `run_cell`'s, but from a clone.
-    async fn job_cell(&self, job: &dyn Job, from: &CellName, name: &CellName, stage: &Path, lock: std::fs::File) -> Result<Outcome, ConfineError> {
+    async fn job_cell(&self, job: &dyn Job, from: &CellName, name: &CellName, stage: &Path, lock: super::prepare::PrepareLock) -> Result<Outcome, ConfineError> {
         let cells = self.cells()?;
         cells.reconcile().await.map_err(host)?;
         cells.create(&self.run_spec(name, &job.plan().wall, from)).await.map_err(host)?;
