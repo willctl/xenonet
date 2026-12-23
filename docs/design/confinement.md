@@ -223,5 +223,5 @@ For a `vendor` run the proxy would take the token out of the run's process too, 
 **Alignment** ([goals](goals.md)):
 - It serves goal 3: a run's authority to call a model becomes one thing, made for it, that ends with it. It gives nobody new authority.
 - It is one proxy per run, with no shared one, and it waits on its sockets: nothing is polled.
-- Goal 6 is not fully met. Each provider's rules are in a file of their own, but in a crate of the core and not in the adapters. When it is wired in, the adapters should say which provider and which settings their app needs.
+- Goal 6 is not fully met. Each provider's rules are in a file of their own, in a crate beside the adapters and not in each app's. When it is wired in, the adapters should say which provider and which settings their app needs.
 - Existing proxies (Envoy, mitmproxy, LiteLLM) add a credential, but these rules about a body would still be ours to write, in a program that isn't part of XenoNet.
