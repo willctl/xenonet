@@ -69,7 +69,7 @@ function one(id) {
 export async function survey(records, { offline = false } = {}) {
   const asked = new Map();
   const ask = (u) => {
-    const key = JSON.stringify([u.registry, u.name, u.channel ?? null, u.verified]);
+    const key = JSON.stringify([u.registry, u.name, u.repo ?? null, u.channel ?? null, u.verified]);
     if (!asked.has(key)) asked.set(key, offline ? Promise.resolve({ error: "not asked" }) : latestOf(u));
     return asked.get(key);
   };

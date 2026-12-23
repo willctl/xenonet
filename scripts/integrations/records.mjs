@@ -60,7 +60,8 @@ export function readPins(root) {
   const lock = text("package-lock.json") ? JSON.parse(text("package-lock.json")).packages : {};
   const toolchain = /^channel\s*=\s*"([^"]+)"/m.exec(text("rust-toolchain.toml"))?.[1];
 
-  return function pin({ name, registry }) {
+  return function pin({ name: called, repo: at, registry }) {
+    const name = registry === "github" ? (at ?? called) : called;
     if (registry === "crates" && cargo.get(name)?.req) {
       const { req } = cargo.get(name);
       const versions = (locked.get(name) ?? []).filter((v) => meets(req, v));
@@ -134,7 +135,7 @@ export function checkRecords({ root, records, apps, fits, today = new Date().toI
       for (const p of s.used) if (!inside(root, p) || !fs.existsSync(inside(root, p))) say(`surface "${s.name}": used path ${p} doesn't exist`);
       if (!s.snapshot) continue;
       named.add(s.snapshot);
-      if (!s.snapshot.startsWith("contract/") || !inside(dir, s.snapshot)) say(`surface "${s.name}": its snapshot ${s.snapshot} isn't under contract/`);
+      if (!inside(dir, s.snapshot)) say(`surface "${s.name}": its snapshot ${s.snapshot} isn't in the integration's folder`);
       else if (!fs.existsSync(path.join(dir, s.snapshot))) say(`surface "${s.name}": its snapshot ${s.snapshot} doesn't exist${fs.existsSync(path.join(dir, "probe.mjs")) ? ` (npm run integrations -- probe ${id} --write records it)` : ""}`);
     }
     for (const f of contractFiles(dir)) {

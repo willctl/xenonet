@@ -63,6 +63,9 @@ pub struct Upstream {
     /// Its name in the registry: a package, a crate, owner/repo on GitHub, or a git URL
     #[schemars(length(min = 1))]
     pub name: String,
+    /// The GitHub repository, owner/repo, when the name isn't it
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repo: Option<String>,
     /// Where its newest version is read from; manual has no feed, so a person looks at the page
     pub registry: Registry,
     /// The release channel XenoNet follows: latest unless the registry names others (an npm dist-tag, a git branch), or a line of versions such as 5.x
