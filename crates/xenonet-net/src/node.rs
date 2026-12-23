@@ -164,6 +164,10 @@ pub struct Shared {
     kept_order: Mutex<()>,
     /// This machine's feed in its network, as its author.
     writer: Mutex<Option<Writer>>,
+    /// The place in it up to which it was last looked at for a compaction:
+    /// the compact entry, or where one would have dropped nothing. None
+    /// until the first look since this machine started.
+    looked: Mutex<Option<Pos>>,
     sink: Arc<SinkSlot>,
     status: Mutex<Status>,
     peers: Mutex<BTreeMap<String, Peer>>,
@@ -962,17 +966,31 @@ impl Shared {
         // Read and written on one turn: an entry written in between would
         // be one the compact entry covers and doesn't name as open.
         let done = self.with_writer(&net, |w, key| {
+            // Reading the feed for every entry written would cost more the
+            // longer it is, so where it was compacted last is remembered.
+            let mut looked = self.looked.locked();
+            let due = |looked: Pos| looked.inc != w.inc() || w.kept().saturating_sub(looked.seq) >= self.opts.compact_after;
+            if !tick && !looked.is_none_or(due) {
+                return Ok(None);
+            }
             let held = self.opts.persist.feed_out_after(&net.id, Pos::new(w.inc(), 0), usize::MAX)?;
-            if held.is_empty() || (!tick && crate::compaction::since_last(&held, w.kept()) < self.opts.compact_after) {
+            let since = crate::compaction::since_last(&held, w.kept());
+            if held.is_empty() || (!tick && since < self.opts.compact_after) {
+                *looked = Some(Pos::new(w.inc(), w.kept() - since));
                 return Ok(None);
             }
             let now = self.now().max(0.0) as u64;
             let open = crate::compaction::open_set(&held, now);
             let live = xenonet_log::feed::live_set(&held, w.inc(), now, |e| open.contains(&e.seq)).map_err(|e| NetError::bad(e.message))?;
+            // Where a compaction would drop nothing, it's looked at again
+            // after as many entries more.
+            *looked = Some(Pos::new(w.inc(), w.kept()));
             if !crate::compaction::drops(&held, &live) {
                 return Ok(None);
             }
-            self.compact_with(&net, w, key, |e| open.contains(&e.seq)).map(Some)
+            let e = self.compact_with(&net, w, key, |e| open.contains(&e.seq))?;
+            *looked = Some(e.pos());
+            Ok(Some(e))
         });
         let e = match done {
             Ok(e) => e?,
@@ -1433,6 +1451,7 @@ impl Node {
             roster: RwLock::new(roster),
             kept_order: Mutex::new(()),
             writer: Mutex::new(None),
+            looked: Mutex::new(None),
             sink,
             status: Mutex::new(Status::default()),
             peers: Mutex::new(BTreeMap::new()),
