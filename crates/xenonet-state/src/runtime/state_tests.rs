@@ -51,6 +51,7 @@ fn world_on(store: Saved, git: crate::runtime::git::Git) -> World {
     let vendor = Vendor::new(dir, Arc::new(Mutex::new(xenonet_schema::drift::DriftLog::default())));
     // What the service saves as it starts the demo: Nova's identities.
     crate::runtime::saved::seed(&store, &demo.remembered().expect("the demo's world"));
+    cfg.name_roots(&store.app_roots());
     let codex_sessions = std::path::Path::new(&cfg.codex_home).join("sessions").to_string_lossy().into_owned();
     let live = Live::new(
         &[(cfg.claude_projects_dir.clone(), "claude".into()), (codex_sessions.clone(), "codex".into())],
@@ -369,8 +370,11 @@ async fn the_demos_rule_doesnt_match_and_a_folder_finds_its_project() {
     s.refresh_repos().await;
     s.refresh_map().await.expect("a map with the repos read");
     let warned = s.summary().expect("a summary");
-    assert_eq!(items(warned.get("identityWarnings")).len(), 1, "{warned}");
-    let id = warned["identityWarnings"][0]["id"].as_str().unwrap().to_string();
+    // The ledger's session ran in the folder named for work, as another
+    // account than the ledger's rule names; pathfinder commits as another.
+    let warnings = items(warned.get("identityWarnings"));
+    assert_eq!(warnings.len(), 2, "{warned}");
+    let id = warnings.iter().find(|w| w["title"] == "pathfinder").expect("pathfinder")["id"].as_str().unwrap().to_string();
     let path = s.node_of(&id).expect("the project")["path"].as_str().unwrap().to_string();
     // The project's folder and a folder inside it both find it, with the rule and its check.
     for folder in [path.clone(), format!("{path}/src/deeper")] {
@@ -383,6 +387,11 @@ async fn the_demos_rule_doesnt_match_and_a_folder_finds_its_project() {
     }
     let outside = s.identity_project("/nowhere/at/all").expect("an answer");
     assert!(outside["project"].is_null() && outside["rule"].is_null(), "{outside}");
+    // The work folder taken away takes its made-up session with it.
+    let rooted = || s.all_nodes().iter().filter(|n| n.get("root").is_some_and(Value::is_string)).count();
+    assert_eq!(rooted(), 1);
+    s.set_app_roots(json!("claude"), json!([])).await.expect("taken away");
+    assert_eq!(rooted(), 0);
 }
 
 /// A service just restarted has no map yet, but the store still holds the
@@ -802,7 +811,7 @@ fn two_folders_world(tag: &str, named: &[&str], id: &str) -> (std::path::PathBuf
         env.shift_remove(k);
     }
     xenonet_platforms::install();
-    let mut cfg = MapConfig::new(false, false, env, &home_s, None);
+    let cfg = MapConfig::new(false, false, env, &home_s, None);
     let paths = named.iter().map(|f| std::path::Path::new(&home_s).join(f).to_string_lossy().into_owned()).collect();
     cfg.name_roots(&std::collections::BTreeMap::from([("claude".to_string(), paths)]));
     (home, home_s, cfg)
@@ -811,7 +820,7 @@ fn two_folders_world(tag: &str, named: &[&str], id: &str) -> (std::path::PathBuf
 fn real_state(cfg: MapConfig, store: Saved) -> Arc<MapState> {
     let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../schemas");
     let vendor = Vendor::new(dir, Arc::new(Mutex::new(xenonet_schema::drift::DriftLog::default())));
-    let live = Live::new(&[(cfg.claude_projects_dir.clone(), "claude".into())], None, false, &cfg.home_dir, vendor.clone());
+    let live = Live::new(&tailed_dirs(&cfg), None, false, &cfg.home_dir, vendor.clone());
     MapState::new(cfg, store, vendor, &WireEnv::new("0.0.0"), Readers::Real, live)
 }
 
@@ -834,26 +843,109 @@ async fn one_session_id_in_two_named_folders_is_refused_a_turn_as_the_listers_fi
     std::fs::remove_dir_all(&home).expect("cleaned up");
 }
 
+// Within half a minute: what a task of its own does next.
+async fn soon(what: &str, mut done: impl AsyncFnMut() -> bool) {
+    let since = std::time::Instant::now();
+    while !done().await {
+        assert!(since.elapsed() < Duration::from_secs(30), "{what}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
-async fn the_folders_named_are_told_as_saved_before_the_service_starts_again() {
-    let (home, home_s, cfg) = two_folders_world("named", &[".claude-work", ".claude-play"], "0190d3e0-0000-7000-8000-00000000cccc");
-    // As they're saved: without the \\?\ that canonicalize puts in front on Windows.
-    let plain = home_s.strip_prefix(r"\\?\").unwrap_or(&home_s);
-    let at = |f: &str| std::path::Path::new(plain).join(f).to_string_lossy().into_owned();
+async fn a_folder_is_read_once_its_named_and_no_more_once_its_taken_away() {
+    let raw = "0190d3e0-0000-7000-8000-00000000cccc";
+    let id = format!("claude:{raw}");
+    let (home, home_s, cfg) = two_folders_world("named", &[".claude", ".claude-work", ".claude-play"], raw);
+    cfg.name_roots(&std::collections::BTreeMap::new());
+    // As it's saved: without the \\?\ that canonicalize puts in front on Windows.
+    let plain = std::path::PathBuf::from(home_s.strip_prefix(r"\\?\").unwrap_or(&home_s));
+    let at = |f: &str| plain.join(f).to_string_lossy().into_owned();
     let (work, play) = (at(".claude-work"), at(".claude-play"));
-    let store = crate::runtime::saved::in_memory();
-    store.set_app_roots(&std::collections::BTreeMap::from([("claude".to_string(), vec![work.clone(), play.clone()])])).expect("saved");
-    let s = real_state(cfg, store);
-    let named = |v: &Value| -> Vec<String> {
-        let claude = items(v.get("apps")).iter().find(|a| a["app"] == "claude").expect("claude");
-        items(claude.get("roots")).iter().filter(|r| r["named"] == true).filter_map(|r| r["root"].as_str().map(str::to_string)).collect()
+    // The session is in her work folder alone, signed in there.
+    let file_in = |f: &str| {
+        let project = std::fs::read_dir(plain.join(f).join("projects")).expect("the projects").next().expect("one").expect("one").path();
+        project.join(format!("{raw}.jsonl"))
     };
-    let before = s.app_roots().expect("the folders");
-    assert_eq!((named(&before), before["restart"].clone()), (vec![work.clone(), play], json!(false)));
-    // One taken away is gone from the answer at once, so XenoNet's hooks
-    // come out of it (routes/workspace.rs).
-    let after = s.set_app_roots(json!("claude"), json!([work.clone()])).await.expect("saved");
-    assert_eq!((named(&after), after["restart"].clone()), (vec![work], json!(true)));
+    for f in [".claude", ".claude-play"] {
+        std::fs::remove_file(file_in(f)).expect("not here");
+    }
+    let file = std::path::PathBuf::from(xenonet_os::fs::realpath_native(&file_in(".claude-work").to_string_lossy()).expect("the transcript"));
+    std::fs::write(
+        plain.join(".claude-work").join(".claude.json"),
+        json!({ "oauthAccount": { "accountUuid": "u-work", "organizationUuid": "o-work", "emailAddress": "nova-work@example.com" } }).to_string(),
+    )
+    .expect("a sign-in");
+    let store = crate::runtime::saved::in_memory();
+    let s = real_state(cfg, store.clone());
+    s.begin().await.expect("started");
+    let folders = |v: &Value| {
+        let claude = items(v.get("apps")).iter().find(|a| a["app"] == "claude").cloned().expect("claude");
+        let named: Vec<String> = items(claude.get("roots")).iter().filter(|r| r["named"] == true).filter_map(|r| r["root"].as_str().map(str::to_string)).collect();
+        (named, claude["candidates"].clone())
+    };
+    let live = |s: &MapState| items(s.live.snapshot().get("sessions")).iter().any(|x| s_of(x, "id") == Some(&id));
+    // Proposed, and nothing of it read.
+    assert_eq!(folders(&s.app_roots().expect("the folders")), (vec![], json!([play, work])));
+    assert!(!s.has(&id) && !live(&s) && s.stats.files(&id).is_empty());
+
+    let named = s.set_app_roots(json!("claude"), json!([work])).await.expect("named");
+    assert_eq!(folders(&named), (vec![work.clone()], json!([play])));
+    assert_eq!(s.app_roots().expect("the folders"), named);
+    // On the map by the time it's answered, with its folder and its account,
+    // and its history read but not told as it happens.
+    let node = s.node_of(&id).expect("its session");
+    assert_eq!(s_of(&node, "root"), Some(work.as_str()));
+    assert_eq!(node["ranAs"]["id"], "claude:u-work:o-work", "{node}");
+    assert_eq!(s.app_account_roots("claude")[1], (Some(work.clone()), Some("nova-work@example.com".into())));
+    assert!(live(&s) && s.stats.files(&id).len() == 1);
+    assert!(sent(&s, "activity").iter().all(|a| s_of(a, "sessionId") != Some(&id)));
+    soon("search finds it", async || !s.search.search("health check", 30.0).await.expect("a search").is_empty()).await;
+    // Its next line is live. (Handed to the watcher, as its folder's watch
+    // would say it: until that's up, it isn't heard.)
+    let line = |text: &str| {
+        xenonet_text::json::stringify(&json!({ "type": "user", "timestamp": xenonet_text::time::iso(now_ms()), "message": { "role": "user", "content": text } }), 0) + "\n"
+    };
+    let append = |text: &str| std::io::Write::write_all(&mut std::fs::OpenOptions::new().append(true).open(&file).expect("its transcript"), line(text).as_bytes()).expect("a line");
+    append("And a readiness one");
+    soon("its line is heard", async || {
+        s.live.inject(std::slice::from_ref(&file));
+        sent(&s, "activity").iter().any(|a| s_of(a, "sessionId") == Some(&id))
+    })
+    .await;
+
+    // Taken away for another: gone from all of it, and a line still on its
+    // way brings none of it back.
+    let other = s.set_app_roots(json!("claude"), json!([play])).await.expect("taken away");
+    assert_eq!(folders(&other), (vec![play.clone()], json!([work])));
+    let nothing = async || {
+        assert!(!s.has(&id) && !live(&s) && s.stats.files(&id).is_empty());
+        assert_eq!(s.search.search("health check", 30.0).await, Ok(Vec::new()));
+        assert!(items(Some(&s.live.history_since(0.0))).iter().all(|e| s_of(e, "sessionId") != Some(&id)));
+    };
+    nothing().await;
+    assert!(s.app_account_roots("claude").iter().all(|(r, _)| r.as_deref() != Some(&work)), "a turn for it is refused");
+    append("One more");
+    let len = std::fs::metadata(&file).expect("its transcript").len();
+    let late = xenonet_adapter::watch::Lines {
+        session: raw.into(),
+        agent: None,
+        file: file.clone(),
+        from: 0,
+        to: len,
+        read: xenonet_adapter::watch::Read::New,
+        lines: vec![line("One more").trim_end().into()],
+    };
+    s.live.report(xenonet_adapter::watch::Report::Events { app: "claude".into(), events: vec![xenonet_adapter::watch::SessionEvent::Lines(late)] }).await;
+    s.live.reconcile("a test").await;
+    s.search.index().await;
+    s.refresh_after().await.expect("a map");
+    nothing().await;
+
+    // Named again, it's read again.
+    s.set_app_roots(json!("claude"), json!([play, work])).await.expect("named");
+    assert!(s.has(&id) && live(&s));
+    assert_eq!(store.app_roots().get("claude"), Some(&vec![play, work]));
     s.end();
     std::fs::remove_dir_all(&home).expect("cleaned up");
 }
@@ -929,37 +1021,6 @@ async fn a_session_folder_below_a_ruled_project_is_placed_by_the_projects_rule()
     // And a store that can't say is no answer, not "no rule".
     fails.store(true, Ordering::SeqCst);
     assert!(s.identity_project(&format!("{sub_s}/deep")).is_err());
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn folders_named_and_taken_away_before_a_restart_are_in_the_answer() {
-    let (home, home_s, mut cfg) = two_folders_world("named", &[".claude-work", ".claude-play"], "0190d3e0-0000-7000-8000-00000000cccc");
-    let at = |f: &str| std::path::Path::new(&home_s).join(f).to_string_lossy().into_owned();
-    let (work, play) = (at(".claude-work"), at(".claude-play"));
-    // The service started with the first one named.
-    let store = crate::runtime::saved::in_memory();
-    let started = std::collections::BTreeMap::from([("claude".to_string(), vec![work.clone()])]);
-    store.set_app_roots(&started).expect("saved");
-    cfg.name_roots(&started);
-    let s = real_state(cfg, store);
-    let of = |v: &Value| {
-        let claude = items(v.get("apps")).iter().find(|a| a["app"] == "claude").cloned().expect("claude");
-        let roots: Vec<(Option<String>, bool, bool)> =
-            items(claude.get("roots")).iter().map(|r| (r["root"].as_str().map(str::to_string), r["named"] == true, r["read"] == true)).collect();
-        (roots, claude["candidates"].clone(), v["restart"] == true)
-    };
-    let own = (None, false, true);
-    assert_eq!(of(&s.app_roots().expect("the folders")), (vec![own.clone(), (Some(work.clone()), true, true)], json!([play]), false));
-    // One more named: it's in the list the next change is made to.
-    let more = s.set_app_roots(json!("claude"), json!([work, play])).await.expect("named");
-    assert_eq!(of(&more), (vec![own.clone(), (Some(work.clone()), true, true), (Some(play.clone()), true, false)], json!([]), true));
-    assert_eq!(s.app_roots().expect("the folders"), more);
-    // The first taken away: no longer named, though it's read until the
-    // service starts again.
-    let less = s.set_app_roots(json!("claude"), json!([play])).await.expect("taken away");
-    assert_eq!(of(&less), (vec![own, (Some(work), false, true), (Some(play), true, false)], json!([]), true));
-    s.end();
-    std::fs::remove_dir_all(&home).expect("cleaned up");
 }
 
 // A drive that went and came back: the folder is away, then something that

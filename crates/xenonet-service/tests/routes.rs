@@ -220,7 +220,7 @@ impl cores::State for Fake {
         let roots: Vec<Value> = std::iter::once(json!({ "root": null, "folder": "/h/.claude", "named": false }))
             .chain(named.iter().map(|r| json!({ "root": r, "folder": r, "named": true })))
             .collect();
-        Ok(json!({ "apps": [{ "app": "claude", "name": "Claude Code", "roots": roots, "candidates": [] }], "restart": false }))
+        Ok(json!({ "apps": [{ "app": "claude", "name": "Claude Code", "roots": roots, "candidates": [] }] }))
     }
     async fn set_app_roots(&self, _app: Value, roots: Value) -> R<Value> {
         *self.named_roots.lock().unwrap() = roots.as_array().into_iter().flatten().filter_map(|r| r.as_str().map(str::to_string)).collect();

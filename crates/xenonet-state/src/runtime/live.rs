@@ -101,16 +101,23 @@ struct Entry {
 
 type Wanted = std::collections::BTreeMap<String, Vec<WatchSpec>>;
 
+/// An app, and what is watched for it.
+type AppWatch = (Arc<dyn Platform>, Vec<WatchSpec>);
+
 struct Tail {
+    /// The folders it reads, as real paths, with their app.
+    roots: Vec<(String, String)>,
+    /// The folders taken away since it started, whose transcripts it reads
+    /// no more: a line of theirs may still be on its way.
+    left: Vec<PathBuf>,
     tailer: Tailer,
+    /// One for each of `roots`.
     scanners: Vec<Scanner>,
     entries: HashMap<String, Entry>,
     started: bool,
 }
 
 pub struct Live {
-    /// The folders it reads, as real paths, with their app.
-    pub roots: Vec<(String, String)>,
     tail: Mutex<Tail>,
     pub telemetry: Mutex<Telemetry>,
     pub status: Mutex<TailStatus>,
@@ -128,6 +135,8 @@ pub struct Live {
     /// Other owners' specs, by key: what they want watched, which the
     /// watcher is brought to by a task of its own (`rewatch`).
     wanted: Mutex<Wanted>,
+    /// The apps whose folders changed, to be watched anew (`read_from`).
+    moved: Mutex<Vec<AppWatch>>,
     /// Told when what's wanted changed, or the watcher came up.
     rewatch: tokio::sync::Notify,
     /// How many changes the watcher was given for other owners; held while
@@ -137,6 +146,32 @@ pub struct Live {
     // The reports', the reconcile's and the limits' tasks, stopped with it.
     tasks: Mutex<Vec<tokio::task::JoinHandle<()>>>,
     clock: Clock,
+}
+
+// The folders that are there, as canonical long paths: an 8.3 short name
+// on Windows names the same folder another way than the watcher does.
+fn there(roots: &[(String, String)]) -> Vec<(String, String)> {
+    roots.iter().filter(|(d, _)| !d.is_empty() && Path::new(d).exists()).map(|(d, app)| (xenonet_os::fs::realpath_native(d).unwrap_or_else(|_| d.clone()), app.clone())).collect()
+}
+
+fn scanner(dir: &str, now: f64) -> Scanner {
+    Scanner::new(&format!("transcripts:{dir}"), dir, Limits { depth: DEPTH, ..Limits::default() }, true, now)
+}
+
+// A Claude folder's plan usage, asked for with its own sign-in.
+fn usage_gather(clock: &Clock) -> Arc<Gather> {
+    Arc::new(Gather::new(
+        "claude-usage",
+        Options { every_ms: Some(claude_usage::USAGE_EVERY_MS), next_in: true, fallback: Value::Null, clock: clock.clone(), ..Default::default() },
+    ))
+}
+
+impl Tail {
+    // Whether a file is in a folder that was taken away, and in none it reads.
+    fn left(&self, file: &str) -> bool {
+        let file = Path::new(file);
+        self.left.iter().any(|d| file.starts_with(d)) && !self.roots.iter().any(|(d, _)| file.starts_with(d))
+    }
 }
 
 fn emits(out: Vec<Emit>) -> Vec<Event> {
@@ -174,28 +209,16 @@ impl Live {
 
     /// The same, reading `clock`.
     pub fn with_clock(roots: &[(String, String)], claude_desktop_dir: Option<&str>, usage: bool, home: &str, vendor: Arc<Vendor>, clock: Clock) -> Arc<Live> {
-        // Watch canonical long paths: an 8.3 short name on Windows names
-        // the same folder another way.
-        let roots: Vec<(String, String)> = roots
-            .iter()
-            .filter(|(d, _)| !d.is_empty() && Path::new(d).exists())
-            .map(|(d, app)| (xenonet_os::fs::realpath_native(d).unwrap_or_else(|_| d.clone()), app.clone()))
-            .collect();
+        let roots = there(roots);
         let now = clock.now();
-        let scanners = roots.iter().map(|(dir, _)| Scanner::new(&format!("transcripts:{dir}"), dir, Limits { depth: DEPTH, ..Limits::default() }, true, now)).collect();
+        let scanners = roots.iter().map(|(dir, _)| scanner(dir, now)).collect();
         let telemetry = Telemetry::new(Some(home.to_string()).filter(|h| !h.is_empty()), roots.clone());
-        let anthropic = usage.then(|| {
-            Arc::new(Gather::new(
-                "claude-usage",
-                Options { every_ms: Some(claude_usage::USAGE_EVERY_MS), next_in: true, fallback: Value::Null, clock: clock.clone(), ..Default::default() },
-            ))
-        });
+        let anthropic = usage.then(|| usage_gather(&clock));
         let desktop = claude_desktop_dir
             .map(|d| (Arc::new(Gather::new("claude-desktop-usage", Options { keep: true, fallback: Value::Null, clock: clock.clone(), ..Default::default() })), d.to_string()));
         Arc::new(Live {
             connectors: Mutex::new(Connectors::new(claude_desktop_dir)),
-            roots,
-            tail: Mutex::new(Tail { tailer: Tailer::new("transcripts", PRIME_WINDOW_MS, now), scanners, entries: HashMap::new(), started: false }),
+            tail: Mutex::new(Tail { roots, left: Vec::new(), tailer: Tailer::new("transcripts", PRIME_WINDOW_MS, now), scanners, entries: HashMap::new(), started: false }),
             telemetry: Mutex::new(telemetry),
             status: Mutex::new(TailStatus::default()),
             vendor,
@@ -205,6 +228,7 @@ impl Live {
             listener: OnceLock::new(),
             sessions: Mutex::new(None),
             wanted: Mutex::new(Wanted::new()),
+            moved: Mutex::new(Vec::new()),
             rewatch: tokio::sync::Notify::new(),
             #[cfg(test)]
             changes: Mutex::new(0),
@@ -215,24 +239,56 @@ impl Live {
 
     /// The Claude folders she named, whose plan usage is asked for each with
     /// its own sign-in (its `.credentials.json`; the keychain entry of a
-    /// folder is not read). Nothing when usage is off.
+    /// folder is not read). One asked for already keeps its reading and its
+    /// pause. Nothing when usage is off.
     pub fn usage_roots(&self, dirs: &[String]) {
         if self.anthropic.is_none() {
             return;
         }
-        let gathers = dirs
-            .iter()
-            .map(|d| {
-                (
-                    d.clone(),
-                    Arc::new(Gather::new(
-                        "claude-usage",
-                        Options { every_ms: Some(claude_usage::USAGE_EVERY_MS), next_in: true, fallback: Value::Null, clock: self.clock.clone(), ..Default::default() },
-                    )),
-                )
-            })
-            .collect();
-        *lock(&self.usage_roots) = gathers;
+        let mut have = lock(&self.usage_roots);
+        let gathers = dirs.iter().map(|d| (d.clone(), have.iter().find(|(h, _)| h == d).map_or_else(|| usage_gather(&self.clock), |(_, g)| g.clone()))).collect();
+        *have = gathers;
+    }
+
+    /// Reads these folders (`with_clock`'s `roots`) from now on, in place of
+    /// those before: the last day's transcripts of a new one as history, and
+    /// nothing more of those under `gone`, whose sessions it forgets.
+    /// `watch` is all that is watched for the app they are of now, which the
+    /// watcher follows in a moment, or once it's up.
+    pub fn read_from(&self, roots: &[(String, String)], gone: &[String], watch: AppWatch) {
+        let mut out = Vec::new();
+        {
+            let mut t = lock(&self.tail);
+            let now = self.clock.now();
+            let named: Vec<PathBuf> = roots.iter().map(|(d, _)| watch::canonical(Path::new(d))).collect();
+            t.left.extend(gone.iter().map(|d| watch::canonical(Path::new(d))));
+            t.left.retain(|d| !named.contains(d));
+            let mut had: HashMap<String, Scanner> = std::mem::take(&mut t.scanners).into_iter().map(|s| (s.root.clone(), s)).collect();
+            t.roots = there(roots);
+            let new: Vec<String> = t.roots.iter().map(|(d, _)| d.clone()).filter(|d| !had.contains_key(d)).collect();
+            t.scanners = t.roots.iter().map(|(d, _)| had.remove(d).unwrap_or_else(|| scanner(d, now))).collect();
+            let files: Vec<String> = t.tailer.files.iter().map(|(f, _)| f).chain(t.tailer.dormant.iter().map(|(f, _)| f)).filter(|f| t.left(f)).map(str::to_string).collect();
+            let mut ids = Vec::new();
+            for f in &files {
+                t.tailer.files.remove(f);
+                t.tailer.dormant.remove(f);
+                ids.extend(t.entries.remove(f).map(|e| e.session_id));
+            }
+            // A session copied to a folder that stays is still read there.
+            ids.retain(|id| !t.entries.values().any(|e| e.session_id == *id));
+            lock(&self.telemetry).read_from(t.roots.clone(), &ids);
+            // Before the start, its walk reads them.
+            if t.started {
+                let found = self.walk(&mut t, |dir| new.iter().any(|d| d == dir));
+                self.read_history(&mut t, found, &mut out);
+                let mut st = lock(&self.status);
+                st.watching = !t.roots.is_empty();
+                st.files = t.tailer.files.len();
+            }
+        }
+        lock(&self.moved).push(watch);
+        self.rewatch.notify_one();
+        self.tell(out);
     }
 
     /// Who hears what the lines say.
@@ -274,7 +330,7 @@ impl Live {
 
     // A read that worked makes the tailer fine again.
     fn read_ok(&self, t: &mut Tail) {
-        if t.tailer.ok_after_read(self.roots.len(), self.roots.len()) {
+        if t.tailer.ok_after_read(t.roots.len(), t.roots.len()) {
             t.tailer.life.ok(self.clock.now());
         }
     }
@@ -316,12 +372,21 @@ impl Live {
         Ok(())
     }
 
+    // What a transcript is, None to leave it alone: one no app's reader
+    // knows, or in a folder that was taken away.
+    fn classify(&self, t: &Tail, file: &str) -> Option<Value> {
+        if t.left(file) {
+            return None;
+        }
+        lock(&self.telemetry).classify(file)
+    }
+
     // Reads what's new in a transcript: one it reads for the first time
     // is classified, and what it held while dormant is read as history
     // before its new lines.
     fn read(&self, t: &mut Tail, file: &str, prime: bool, out: &mut Vec<Event>) -> std::io::Result<()> {
         if !t.tailer.files.contains(file) {
-            let Some(kind) = lock(&self.telemetry).classify(file) else { return Ok(()) };
+            let Some(kind) = self.classify(t, file) else { return Ok(()) };
             let entry = Entry {
                 // Any app that isn't tailed is read as the one whose reader
                 // reads the others (Claude Code).
@@ -360,10 +425,11 @@ impl Live {
         t.tailer.life.problem(&e.to_string(), self.clock.now());
     }
 
-    fn walk(&self, t: &mut Tail) -> Vec<String> {
+    // The transcripts under the folders it reads that `which` takes.
+    fn walk(&self, t: &mut Tail, which: impl Fn(&str) -> bool) -> Vec<String> {
         let mut files = Vec::new();
         let mut rules = FnRules(|name: &str, _: &str| transcript(name), |_: &str, _: &str, _: u32| true);
-        for s in &mut t.scanners {
+        for s in t.scanners.iter_mut().filter(|s| which(&s.root)) {
             if let Ok(found) = s.scan(&mut StdFs, &mut rules, &mut || self.clock.now()) {
                 files.extend(found);
             }
@@ -377,8 +443,21 @@ impl Live {
         let mut t = lock(&self.tail);
         let now = self.clock.now();
         let Some(_run) = t.tailer.life.begin_start(now) else { return out };
-        let mut failed = false;
-        for file in self.walk(&mut t) {
+        let found = self.walk(&mut t, |_| true);
+        if self.read_history(&mut t, found, &mut out) {
+            t.tailer.life.ok(now);
+        }
+        t.started = true;
+        lock(&self.status).watching = !t.roots.is_empty();
+        out
+    }
+
+    // Reads the files a walk found as history, those of the last day; the
+    // others wait, dormant. Whether all of them could be read.
+    fn read_history(&self, t: &mut Tail, found: Vec<String>, out: &mut Vec<Event>) -> bool {
+        let now = self.clock.now();
+        let mut ok = true;
+        for file in found {
             if !t.tailer.listed_at_start(&file) {
                 continue;
             }
@@ -386,20 +465,15 @@ impl Live {
             if t.tailer.at_start(&file, st, now) != Listed::Track {
                 continue;
             }
-            if let Err(e) = self.read(&mut t, &file, true, &mut out) {
-                failed = true;
-                self.park(&mut t, &file, st.map_or(0, |s| s.1));
-                self.error(&mut t, &e);
+            if let Err(e) = self.read(t, &file, true, out) {
+                ok = false;
+                self.park(t, &file, st.map_or(0, |s| s.1));
+                self.error(t, &e);
             }
         }
         // History is read file by file, so it's put in time order once.
         lock(&self.telemetry).primed(self.clock.now());
-        if !failed {
-            t.tailer.life.ok(now);
-        }
-        t.started = true;
-        lock(&self.status).watching = !self.roots.is_empty();
-        out
+        ok
     }
 
     /// The reconcile: what `catch_up` reads, and a walk for new files.
@@ -444,8 +518,8 @@ impl Live {
                 }
             }
             if walk {
-                for file in self.walk(&mut t) {
-                    if !t.tailer.may_discover(&file) || lock(&self.telemetry).classify(&file).is_none() {
+                for file in self.walk(&mut t, |_| true) {
+                    if !t.tailer.may_discover(&file) || self.classify(&t, &file).is_none() {
                         continue;
                     }
                     if t.tailer.discovered(&file, stat(&file), || self.clock.now()) == Listed::Track {
@@ -461,11 +535,6 @@ impl Live {
         out
     }
 
-    // The app whose folder a file is in.
-    fn app_of(&self, file: &str) -> Option<&str> {
-        self.roots.iter().find(|(d, _)| Path::new(file).starts_with(d)).map(|(_, app)| app.as_str())
-    }
-
     // Tells the watcher's cursor where the tailer read a file to, so the
     // lines it reads next start there.
     fn seed(&self, app: &str, file: &str, at: u64) {
@@ -476,14 +545,14 @@ impl Live {
 
     // Every file the tailer follows or keeps dormant, seeded.
     fn seed_all(&self) {
-        let marks: Vec<(String, u64)> = {
+        let marks: Vec<(String, String, u64)> = {
             let t = lock(&self.tail);
-            t.tailer.files.iter().map(|(f, at)| (f.to_string(), line_start(at))).chain(t.tailer.dormant.iter().map(|(f, held)| (f.to_string(), *held))).collect()
+            let files = t.tailer.files.iter().map(|(f, at)| (f, line_start(at))).chain(t.tailer.dormant.iter().map(|(f, held)| (f, *held)));
+            // Each with the app whose folder it is in.
+            files.filter_map(|(f, at)| Some((t.roots.iter().find(|(d, _)| Path::new(f).starts_with(d))?.1.clone(), f.to_string(), at))).collect()
         };
-        for (file, at) in marks {
-            if let Some(app) = self.app_of(&file) {
-                self.seed(app, &file, at);
-            }
+        for (app, file, at) in marks {
+            self.seed(&app, &file, at);
         }
     }
 
@@ -579,7 +648,7 @@ impl Live {
                 }
             }
             None => {
-                if lock(&self.telemetry).classify(&file).is_none() {
+                if self.classify(&t, &file).is_none() {
                     return false;
                 }
                 // Copied in, not written: it waits, dormant, like one too
@@ -617,6 +686,21 @@ impl Live {
             wanted.extend(adds);
         }
         self.rewatch.notify_one();
+    }
+
+    // Watches the apps anew whose folders changed (`read_from`), each in
+    // place of what was watched for it, and reads what was written before
+    // the watch was up. Nothing before the watcher is.
+    fn watch_moved(&self) -> Vec<Event> {
+        let Some(s) = lock(&self.sessions).clone() else { return Vec::new() };
+        let moved = std::mem::take(&mut *lock(&self.moved));
+        if moved.is_empty() {
+            return Vec::new();
+        }
+        for (p, specs) in moved {
+            s.add(p, specs);
+        }
+        self.reconcile_now()
     }
 
     // Brings the watcher from the owners it `has` to the ones wanted now, as
@@ -663,7 +747,7 @@ impl Live {
     /// gives them), reads the transcripts written lately as history, then
     /// tells what the watcher hears, one report at a time, with the
     /// reconcile every 10 minutes.
-    pub async fn start(self: &Arc<Self>, watches: Vec<(Arc<dyn Platform>, Vec<WatchSpec>)>) {
+    pub async fn start(self: &Arc<Self>, watches: Vec<AppWatch>) {
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Report>();
         let me = self.clone();
         let events = crate::runtime::util::blocking(move || me.prime()).await;
@@ -719,6 +803,8 @@ impl Live {
             let mut has = Wanted::new();
             loop {
                 me.rewatch.notified().await;
+                let m = me.clone();
+                me.tell(crate::runtime::util::blocking(move || m.watch_moved()).await);
                 let m = me.clone();
                 let added;
                 (has, added) = crate::runtime::util::blocking(move || m.bring(has)).await;

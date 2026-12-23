@@ -82,11 +82,27 @@ impl TranscriptSearch {
         core.prepare().map_err(message)
     }
 
+    /// Indexes the transcripts under these folders from now on, in place of
+    /// those before, and forgets what was said in those under `gone`.
+    pub fn read_from(&self, roots: &[(String, String)], gone: &[String]) -> Result<(), String> {
+        let mut core = lock(&self.core);
+        core.read_from(roots);
+        if gone.is_empty() {
+            return Ok(());
+        }
+        Self::open(&mut core)?;
+        gone.iter().try_for_each(|dir| core.drop_under(dir).map_err(message))
+    }
+
     // Indexes a file's new lines; how many documents went in.
-    fn index_file(&self, file: &str, app: &str) -> Result<f64, String> {
+    fn index_file(&self, dir: &str, file: &str, app: &str) -> Result<f64, String> {
         // Nothing of an app XenoNet doesn't tail is indexed.
         let Some(tailed) = xenonet_adapter::apps::tailed_or_text(Some(app), None) else { return Ok(0.0) };
         let core = lock(&self.core);
+        // Its folder was taken away since this index began.
+        if !core.roots.iter().any(|r| r.dir == dir) {
+            return Ok(0.0);
+        }
         let Some(mut plan): Option<Plan> = core.plan(file, app).map_err(message)? else { return Ok(0.0) };
         // What isn't compressed and isn't a Codex rollout is read a piece at
         // a time: a transcript can be hundreds of megabytes, and held whole
@@ -189,7 +205,7 @@ impl TranscriptSearch {
         lock(&self.status).indexing = true;
         for r in &roots {
             for f in crate::search::list_transcripts(&r.dir) {
-                match self.index_file(&f, &r.app) {
+                match self.index_file(&r.dir, &f, &r.app) {
                     Ok(n) => lock(&self.status).docs += n,
                     Err(_) => {
                         let mut st = lock(&self.status);
