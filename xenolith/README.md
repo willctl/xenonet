@@ -35,6 +35,35 @@ the programs are built and checked.
 
 ## Install, upgrade, uninstall
 
+### With one command
+
+It asks nothing and builds nothing, so an agent can run it for you. macOS and Linux:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/willctl/xenonet/main/xenolith/install.sh | sh
+```
+
+Windows, in a normal terminal (not one inside the Claude or ChatGPT desktop app):
+
+```powershell
+irm https://raw.githubusercontent.com/willctl/xenonet/main/xenolith/install.ps1 | iex
+```
+
+Either one gets the newest published release over HTTPS, checks it against the release's
+`SHA256SUMS`, and installs it. Windows asks for permission once, the first time, to register the
+service. After that, on any system:
+
+```bash
+xenolith update            # --check only says whether there is a newer one
+```
+
+An update keeps your settings, and a `--no-approve` you installed with, until you install with
+`--approve`. It never goes back to an older version. The apps keep working through it: their
+hooks call one program at one path, which is replaced in place, and a session that is open keeps
+the plugin it started with. If an app can't be connected, the others still are, and the installer
+says which one and why. `xenolith doctor` says whether each app still has Xenolith, and
+`xenolith update --reinstall` connects them again.
+
 ### From a release archive
 
 Releases are tagged `xenolith-v<version>`, such as `xenolith-v1.9.0`, on
@@ -86,7 +115,7 @@ payload, built as [AGENTS.md](AGENTS.md#releases) describes.
 
 The install is idempotent. Running it again, or a later release's installer,
 upgrades in place and never touches what the shared context holds. The options
-are `--wiki-dir <path>`, `--port N` and `--no-approve` (after `--` with
+are `--wiki-dir <path>`, `--port N`, `--no-approve` and `--approve` (after `--` with
 `npm run install-local`). With `--no-approve`, Codex, ChatGPT and Claude Code
 ask before each Xenolith tool call.
 
