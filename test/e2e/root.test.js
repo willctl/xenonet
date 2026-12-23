@@ -104,7 +104,7 @@ test("the palette's panel checks a folder as you type, and Use this folder reads
 
 test("going back to a folder brings its layout back", { timeout: limit(90000) }, shoot("root-layout", async () => {
   const atlas = (await s.driver("find", { query: "atlas-api", kind: "project", limit: 1 })).nodes[0].id;
-  await api("/api/layout", "POST", { positions: { [atlas]: { x: 40, y: -20, z: 10 } } });
+  await fromWindow("/api/layout", "POST", { positions: { [atlas]: { x: 40, y: -20, z: 10 } } });
   const away = await s.driver("setRoot", "~/Clients");
   assert.equal(away.root.changed, true);
   assert.ok(!(await api("/api/graph")).nodes.some((n) => n.id === atlas));
@@ -113,7 +113,7 @@ test("going back to a folder brings its layout back", { timeout: limit(90000) },
   const node = (await api("/api/graph")).nodes.find((n) => n.id === atlas);
   assert.deepEqual([node.fx, node.fy, node.fz, node.pinned], [40, -20, 10, true]);
   assert.deepEqual(await s.eval(`return (() => { const n = window.__xenonet.scene.getNode(${JSON.stringify(atlas)}); return n && [Math.round(n.x), Math.round(n.y), Math.round(n.z)]; })()`), [40, -20, 10], "drawn where it was");
-  await api("/api/layout", "POST", { positions: { [atlas]: null } });
+  await fromWindow("/api/layout", "POST", { positions: { [atlas]: null } });
 }));
 
 test("your rules and Codex's picks stay with their folder", { timeout: limit(120000) }, shoot("root-rules", async () => {

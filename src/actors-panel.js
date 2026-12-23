@@ -388,13 +388,13 @@ export function createActorsPanel({ modals, sfx, toast, calls, requests, decide,
     const caps = CAPABILITIES.map((c) => `<button class="toggle ${draft.capabilities.includes(c) ? "on" : ""}" data-ac-cap="${c}" aria-pressed="${draft.capabilities.includes(c)}">${h(CAPABILITY_WORDS[c])}</button>`).join("");
     return `
       <div class="ac-form">
-        <label class="ac-field"><span class="ac-k">name</span><input class="ac-input" data-ac-name maxlength="64" placeholder="Nightly backup" spellcheck="false" autocomplete="off" value="${h(draft.name)}" /></label>
+        <label class="ac-field"><span class="ac-k">name</span><input class="ac-input" data-ac-name data-yours-enter maxlength="64" placeholder="Nightly backup" spellcheck="false" autocomplete="off" value="${h(draft.name)}" /></label>
         <div class="ac-field"><span class="ac-k">it may</span><div class="ac-caps">${caps}</div></div>
       </div>
       <details class="ac-more"><summary>More options</summary>
         <div class="ac-form">
-          <label class="ac-field"><span class="ac-k">id</span><input class="ac-input" data-ac-slug maxlength="32" placeholder="from the name" spellcheck="false" autocomplete="off" value="${h(draft.slug)}" /><small class="dim">actor:&lt;id&gt;, in lowercase letters, digits and dashes</small></label>
-          <label class="ac-field"><span class="ac-k">heartbeat</span><input class="ac-input ac-beat" data-ac-beat type="number" min="5" max="3600" step="1" value="${h(draft.beat)}" /><small class="dim">seconds between its reports</small></label>
+          <label class="ac-field"><span class="ac-k">id</span><input class="ac-input" data-ac-slug data-yours-enter maxlength="32" placeholder="from the name" spellcheck="false" autocomplete="off" value="${h(draft.slug)}" /><small class="dim">actor:&lt;id&gt;, in lowercase letters, digits and dashes</small></label>
+          <label class="ac-field"><span class="ac-k">heartbeat</span><input class="ac-input ac-beat" data-ac-beat data-yours-enter type="number" min="5" max="3600" step="1" value="${h(draft.beat)}" /><small class="dim">seconds between its reports</small></label>
         </div>
         <p class="pj-note">A program can also ask to join by itself: <code>xenonet actor register</code>.</p>
       </details>
@@ -814,8 +814,9 @@ export function createActorsPanel({ modals, sfx, toast, calls, requests, decide,
     // A shown token masks itself again as you switch to another app.
     const unblur = hideOnBlur(panel);
     panel.addEventListener("click", onClick);
+    // Enter in a field so marked presses Add, which is yours (electron/trust.js).
     panel.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" && e.target.matches?.("[data-ac-name], [data-ac-slug], [data-ac-beat]")) panel.querySelector("[data-ac-add]")?.click();
+      if (e.key === "Enter" && e.target.matches?.("[data-yours-enter]")) panel.querySelector("[data-ac-add]")?.click();
     });
     clearInterval(ticker);
     // Ages and time left tick on their own.

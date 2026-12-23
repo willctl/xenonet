@@ -4925,6 +4925,10 @@ async fn a_session_reading_the_engine_is_not_shown_a_guests_messages_or_a_marked
     assert_eq!((s, v["code"].as_str()), (403, Some("marked")), "{v}");
     let (s, v) = t.desk.window("GET", &path, Value::Null).await;
     assert_ne!(v["code"].as_str(), Some("marked"), "{s} {v}");
+    // So are its edits, behind a collision with another session.
+    let path = format!("/api/collision?a={}&b={}", DESK_LEDGER.replace(':', "%3A"), DESK_ATLAS.replace(':', "%3A"));
+    let (s, v) = t.desk.call("GET", &path, Value::Null, &[("x-xenonet-agent", DESK_LEDGER)]).await;
+    assert_eq!((s, v["code"].as_str()), (403, Some("marked")), "{v}");
     // And its deliveries are not listed to a session.
     let (_, v) = t.desk.call("GET", "/api/delivery", Value::Null, &[("x-xenonet-agent", DESK_LEDGER)]).await;
     assert!(!v["recent"].as_array().into_iter().flatten().any(|r| r["agent"] == DESK_ATLAS), "{v}");

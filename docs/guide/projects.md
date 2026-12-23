@@ -61,7 +61,7 @@ A repo goes as just its path. Codex gets no other file names, nothing from insid
 
 Codex's picks can make a folder a project or a group, but they never hide anything, and your rules win over them. XenoNet keeps the picks with a fingerprint of the folders they were based on. It tells you when those folders have changed since, and it never asks Codex again by itself.
 
-Asking Codex spends your Codex usage. Like your rules and the folder itself, asking Codex and `Forget Codex's picks` are yours to do. XenoNet refuses them from under a session on macOS, Linux and Windows, and from under an [actor product](actors.md) on macOS. [Telling sessions apart on macOS](privacy.md#telling-sessions-apart-on-macos) says how XenoNet knows.
+Asking Codex spends your Codex usage. Like your rules and the folder itself, asking Codex and `Forget Codex's picks` are yours to do. XenoNet refuses them from under a session on macOS, Linux and Windows, and from under an [actor product](actors.md) on macOS. [Telling sessions apart](privacy.md#telling-sessions-apart) says how XenoNet knows.
 
 ## Changing the projects folder
 

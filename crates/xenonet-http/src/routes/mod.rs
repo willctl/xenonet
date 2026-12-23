@@ -482,6 +482,11 @@ async fn api_inner(ctx: &Arc<Ctx>, req: &mut Req) -> Answer {
     }
     if m == "GET" && route == "/api/collision" {
         let (a, b) = (req.param("a").map(str::to_string), req.param("b").map(str::to_string));
+        // The edits of a session a guest network reached are the window's
+        // to read, as its transcript is.
+        if rules::agent_caller(req) && [&a, &b].into_iter().flatten().any(|id| cores.engine.marked(id)) {
+            return Ok(Reply::coded(403, "marked", rules::MARKED_WORDS));
+        }
         let side = |id: &Option<String>| -> Result<Value, CoreError> {
             let node = match id {
                 Some(i) => cores.state.node(i)?,

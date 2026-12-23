@@ -49,16 +49,19 @@ test("devtoolsPort: XENONET_CDP_PORT opens the DevTools port in XenoNet Dev only
 });
 
 // A made-up page for the control channel's guard: boxes on the screen, each
-// an element with its parent, and the one with focus. The guard's questions
-// run against it as they would in the page.
+// an element with its parent (a label has the control it's for), the one with
+// focus, and the palette's commands as the page's driver lists them. The
+// guard's questions run against it as they would in the page.
 function madeUpPage() {
-  const el = (box, attrs = {}, parent = null) => ({
+  // A list of [attribute] and tag selectors is all the guard asks about.
+  const el = (box, attrs = {}, parent = null, tag = "div") => ({
     box,
     attrs,
     parent,
+    tag,
     closest(selector) {
-      assert.equal(selector, "[data-yours]");
-      for (let e = this; e; e = e.parent) if ("data-yours" in e.attrs) return e;
+      const any = selector.split(", ").map((x) => (/^\[[\w-]+\]$/.test(x) ? (e) => x.slice(1, -1) in e.attrs : (assert.match(x, /^\w+$/), (e) => e.tag === x)));
+      for (let e = this; e; e = e.parent) if (any.some((is) => is(e))) return e;
       return null;
     },
   });
@@ -67,17 +70,25 @@ function madeUpPage() {
   const allow = el([1480, 100, 1560, 128], { "data-yours": "" }, card);
   const label = el([1490, 104, 1550, 124], {}, allow);
   const deny = el([1400, 100, 1470, 128], {}, card);
-  const order = [label, allow, deny, card, body];
+  // A form: a box that's yours in its label, a box that isn't in its own, and
+  // a field where Enter presses a button that's yours.
+  const shareLabel = el([100, 100, 400, 120], {}, body, "label");
+  const share = (shareLabel.control = el([100, 100, 120, 120], { "data-yours": "" }, shareLabel, "input"));
+  const plainLabel = el([100, 140, 400, 160], {}, body, "label");
+  const plain = (plainLabel.control = el([100, 140, 120, 160], {}, plainLabel, "input"));
+  const field = el([100, 180, 400, 200], {}, el([90, 170, 410, 210], { "data-yours-enter": "" }, body), "input");
+  const order = [label, allow, deny, card, share, shareLabel, plain, plainLabel, field, body];
   const document = {
     activeElement: body,
     elementFromPoint: (x, y) => order.find((e) => x >= e.box[0] && x <= e.box[2] && y >= e.box[1] && y <= e.box[3]) ?? null,
   };
+  const window = { __xenonet: { driver: { commands: () => [{ id: "wallpaper", label: "Wallpaper mode" }, { id: "pause-messages", label: "Pause or resume messages", yours: true }] } } };
   const asked = [];
-  const ask = async (code) => (asked.push(code), new Function("document", code)(document));
-  return { document, ask, asked, allow, deny, body };
+  const ask = async (code) => (asked.push(code), new Function("document", "window", code)(document, window));
+  return { document, ask, asked, allow, deny, field };
 }
 
-test("the control channel's guard: no click, drag or Enter lands on what's yours, except in the demo and test instances", async () => {
+test("the control channel's guard: no click, drag, Enter or command presses what's yours, except in the demo and test instances", async () => {
   const page = madeUpPage();
   const guard = createYoursGuard({ guarded: true, ask: page.ask });
   await assert.rejects(guard.point({ x: 1520, y: 114 }), /yours alone/, "Allow, under its label");
@@ -93,10 +104,23 @@ test("the control channel's guard: no click, drag or Enter lands on what's yours
   page.document.activeElement = page.deny;
   await guard.key({ key: "Enter" });
 
+  await assert.rejects(guard.point({ x: 110, y: 110 }), /yours alone/, "a box that's yours");
+  await assert.rejects(guard.point({ x: 300, y: 110 }), /yours alone/, "its label's words, which toggle it too");
+  await guard.point({ x: 300, y: 150 });
+  page.document.activeElement = page.field;
+  await assert.rejects(guard.key({ key: "Enter" }), /yours alone/, "Enter in a field where it presses what's yours");
+  await guard.key({ key: " " });
+  await guard.key({ key: "a" });
+
+  await assert.rejects(guard.command("pause-messages"), /yours alone/, "a command that's yours, by its id");
+  await guard.command("wallpaper");
+  await guard.command("no-such-command");
+
   const demo = madeUpPage();
   const open = createYoursGuard({ guarded: false, ask: demo.ask });
   demo.document.activeElement = demo.allow;
   await open.point({ x: 1520, y: 114 });
   await open.key({ key: "Enter" });
+  await open.command("pause-messages");
   assert.deepEqual(demo.asked, [], "the demo and test instances aren't asked about at all");
 });

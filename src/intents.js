@@ -143,7 +143,7 @@ export function createIntentsPanel({ modals, calls }) {
     if (panel) return state();
     panel = modals.open(`<header class="m-head"><div><div class="m-chip">Intents</div><h2>Your intents</h2><div class="m-sub">Ask for work here, done on the machine you name, under your delegation.</div></div><button class="act" data-mclose>Close ✕</button></header>
       <div class="m-body in-body">
-        <form class="in-form" data-in-form>
+        <form class="in-form" data-in-form data-yours-enter>
           <label class="in-wide">Goal<textarea data-in-goal rows="3" placeholder="What should be done, and what done looks like"></textarea></label>
           <label>Machine<select data-in-target aria-label="Machine"></select></label>
           <label data-in-network-field hidden>Network<select data-in-network aria-label="Network"></select></label>
