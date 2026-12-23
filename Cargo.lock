@@ -5925,6 +5925,7 @@ dependencies = [
 name = "xenonet-git"
 version = "0.2.0"
 dependencies = [
+ "serde_json",
  "xenonet-adapter",
  "xenonet-model",
  "xenonet-os",
