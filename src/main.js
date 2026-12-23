@@ -667,14 +667,17 @@ async function makeFilm({ seconds, reveal = {} } = {}) {
       return hud.toast(`Couldn't record the film: ${err.message}`, true);
     }
   }
+  let failed = false;
   try {
     await film.play({ seconds: play, reveal });
   } catch (err) {
-    hud.toast(err.message, true);
+    failed = true;
+    hud.toast(`Couldn't make the film: ${err.message}`, true);
   }
   if (!recording) return;
   try {
     const done = await desktop.record({ action: "stop" });
+    if (failed) return;
     sfx("success");
     hud.toast(`Saved the film: ${tildePath(done.file)}`);
   } catch (err) {

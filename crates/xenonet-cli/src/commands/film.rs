@@ -37,6 +37,13 @@ pub fn frame(size: Option<&Value>) -> Option<(f64, f64)> {
     (w >= 320.0 && h >= 240.0).then_some((w, h))
 }
 
+/// Why the film asked for at `since` failed, from the page's errors
+/// (src/driver.js film): the window has nobody to show a toast to.
+fn failed(errors: &Value, since: f64) -> Option<String> {
+    let mine = |e: &&Value| t(e, "source") == "film" && e["ts"].as_f64().is_some_and(|ts| ts >= since);
+    errors.as_array()?.iter().rev().find(mine).map(|e| t(e, "message").trim_start_matches("film: ").to_owned())
+}
+
 pub fn run(_args: &[String], flags: &Flags) -> Done {
     let id = flags.text("instance").unwrap_or_else(|| "film".into());
     let total = film_seconds(flags.get("seconds"));
@@ -73,6 +80,7 @@ pub fn run(_args: &[String], flags: &Flags) -> Done {
     }
     let started = cores::control_record(&id, &Value::Object(start))?;
     print(c::dim(format!("Recording {} seconds…", xenonet_text::json::number_string(total))));
+    let since = now();
     let filmed = (|| -> Result<(), Fail> {
         cores::control_driver(&id, "film", &json!({ "seconds": seconds, "reveal": reveal }))?;
         // Until the end card has come and gone.
@@ -82,6 +90,8 @@ pub fn run(_args: &[String], flags: &Flags) -> Done {
             let st = cores::control_driver(&id, "state", &Value::Null)?;
             if st.get("overlays").is_some_and(|o| on(o, "film")) {
                 seen = true;
+            } else if let Some(why) = failed(&cores::control_driver(&id, "errors", &Value::Null)?, since) {
+                return Err(Fail::error(format!("the film failed: {why}")));
             } else if seen {
                 return Ok(());
             }
@@ -116,6 +126,18 @@ pub fn run(_args: &[String], flags: &Flags) -> Done {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_film_that_failed_says_why() {
+        let errors = json!([
+            { "message": "film: an older one", "source": "film", "ts": 5.0 },
+            { "message": "film: couldn't read the last 24 hours", "source": "film", "ts": 20.0 },
+            { "message": "ReferenceError", "source": null, "ts": 21.0 },
+        ]);
+        assert_eq!(failed(&errors, 10.0).as_deref(), Some("couldn't read the last 24 hours"));
+        assert_eq!(failed(&errors, 21.0), None);
+        assert_eq!(failed(&json!([]), 0.0), None);
+    }
 
     #[test]
     fn lengths_and_frames() {

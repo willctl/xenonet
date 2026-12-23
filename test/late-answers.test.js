@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { fakePage } from "./harness/fake-page.js";
 import { createPreview } from "../src/preview.js";
 import { createPalette } from "../src/palette.js";
+import { createFilm } from "../src/film.js";
 import { createReplay } from "../src/replay.js";
 
 afterEach(() => mock.timers.reset());
@@ -95,6 +96,36 @@ test("Enter runs nothing while a search has no answer, and the field's mark says
   assert.equal(marked, true);
   await key("Enter");
   assert.deepEqual(ran, ["pause"]);
+});
+
+test("a film whose replay can't read the day fails, and one stopped meanwhile just ends", async () => {
+  const p = fakePage();
+  const redactions = [];
+  const scene = { nodes: () => [], reset() {}, setRedaction: (r) => redactions.push(r) };
+  let entered = 0, answer;
+  const replay = { active: false, cursor: 0, range: { start: 0, end: 1 }, enter: () => (entered++, new Promise((r) => (answer = r))), exit() {} };
+  const film = createFilm({ scene, replay });
+  const settle = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
+  // Into the replay's own read of the day, past the title card.
+  const start = async () => {
+    const playing = film.play({ seconds: 7, reveal: { names: true } });
+    await p.take("/api/constellation").answer({ date: "Friday, October 3", archetype: "pulsar", totals: { sessions: 1, turns: 1, toolCalls: 1, files: 0 }, tokens: 0, stars: [] });
+    await p.take("/api/history").answer({ now: T, events: [{ ts: T - 1000, kind: "tool" }] });
+    p.wait(3300);
+    await settle();
+    return { playing };
+  };
+  const failed = await start();
+  assert.deepEqual([film.state, entered], ["playing", 1]);
+  answer();
+  await assert.rejects(failed.playing, /couldn't read the last 24 hours/);
+  assert.deepEqual([film.state, redactions.at(-1)], ["idle", null], "and the map is as it was");
+
+  const stopped = await start();
+  film.stop();
+  answer();
+  await stopped.playing;
+  assert.equal(film.state, "idle");
 });
 
 test("the replay asked for twice plays once, and leaving while it loads cancels it", async () => {
