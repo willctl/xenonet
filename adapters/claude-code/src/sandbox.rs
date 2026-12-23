@@ -4,7 +4,9 @@
 //! alone. The sandbox wraps shell commands only, so the same file carries
 //! the permission rules that hold the file and web tools.
 //!
-//! Keys, as Claude Code 2.1.327 has them: sandbox.enabled,
+//! Keys, which Claude Code 2.1.357 knows (it passes over one it doesn't
+//! without a word; tests/contract.rs holds them to its own answer):
+//! sandbox.enabled,
 //! sandbox.failIfUnavailable, sandbox.allowUnsandboxedCommands,
 //! sandbox.autoAllowBashIfSandboxed, sandbox.credentials.envVars (deny: the
 //! variable is unset for sandboxed commands; CLAUDE_CODE_SUBPROCESS_ENV_SCRUB
@@ -61,16 +63,18 @@ fn words(p: &Plan<'_>) -> String {
 /// local settings and every other MCP server are left out.
 ///
 /// `--disable-slash-commands` leaves out the folder's skills and commands
-/// too (checked on 2.1.327: no skill and no slash command loads, and the
-/// settings' hooks and the MCP server still do). Its agents still load, so
-/// the walk of `.claude` stays. `--safe-mode` would leave all of it out but
+/// too (checked on 2.1.357: no skill and no slash command loads, and the
+/// settings' hooks and the MCP server still do). Its agents loaded all the
+/// same on 2.1.327 and no longer do on 2.1.357; the walk of `.claude` stays,
+/// for the older ones. `--safe-mode` would leave all of it out but
 /// XenoNet's own hooks and server with it, and `--bare` takes no OAuth
 /// sign-in.
 ///
 /// A run that isn't the person's own never takes a permission mode from the
 /// session it resumes or copies: Claude Code keeps one in the transcript
 /// (a `permission-mode` entry, as of 2.1.327), and `default` asks for every
-/// edit, which the delegation's rules answer.
+/// edit, which the delegation's rules answer. 2.1.357 lists that mode as
+/// `manual`, and still takes `default` and calls it that itself.
 fn turn(f: &SandboxFiles<'_>, args: Vec<String>) -> Vec<String> {
     let mut out = Vec::new();
     let mut it = args.into_iter();
@@ -304,6 +308,9 @@ fn files(p: &Plan<'_>, listen: Option<&Value>, server: &str) -> (Value, Value) {
                 list.extend(add);
             }
         }
+    }
+    if let Some(env) = listen.and_then(|l| l.get("env")) {
+        settings["env"] = env.clone();
     }
     let mcp = json!({ "mcpServers": { server: { "type": "stdio", "command": p.bin, "args": ["mcp"], "env": { "XENONET_PORT": p.port } } } });
     (settings, mcp)
