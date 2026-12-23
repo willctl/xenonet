@@ -10,6 +10,9 @@ const TIMEOUT_MS = 15_000;
 // { n: [1, 2, 3], pre: "beta.1" }. Null for what isn't one. A tag's own
 // prefix ("rust-v1.2.3") is passed over.
 export function parse(text) {
+  // A protocol whose versions are days ("2026-07-28").
+  const day = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(text ?? "").trim());
+  if (day) return { n: day.slice(1).map(Number), pre: "" };
   const m = /^(?:[a-z][a-z0-9_]*[-_/@])*v?(\d+(?:\.\d+)*)(?:[-.+]?([0-9a-z][0-9a-z.+-]*))?$/i.exec(String(text ?? "").trim());
   if (!m) return null;
   // Build metadata ("+abc") doesn't order a version.
@@ -96,7 +99,7 @@ async function fromGit(url, channel, verified) {
   const out = await git(["ls-remote", "--tags", "--refs", "--", url]);
   // A channel that is no branch is a prefix of the tags: a repository with
   // several packages tags each by its name.
-  const tags = [...out.matchAll(/\trefs\/tags\/(.+)$/gm)].map((m) => m[1]).filter((t) => (branch ? t.startsWith(branch) : /^v?\d+\./.test(t)));
+  const tags = [...out.matchAll(/\trefs\/tags\/(.+)$/gm)].map((m) => m[1]).filter((t) => (branch ? t.startsWith(branch) : /^v?\d+[.-]/.test(t)));
   const tag = newest(branch ? tags.map((t) => t.slice(branch.length)) : tags, channel);
   if (!tag) throw new Error("no tag of it is a released version");
   return tag;
@@ -119,9 +122,9 @@ const SOURCES = {
     if (lineOf(channel)) return newest(info.versions.filter((v) => !v.yanked).map((v) => v.num), channel);
     return info.crate.max_stable_version ?? info.crate.max_version;
   },
-  async github({ name, channel = "latest", verified }) {
-    const repo = name.replace(/^https:\/\/github\.com\//, "").replace(/\.git$/, "");
-    if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) throw new Error("a GitHub upstream is named owner/repo");
+  async github({ name, repo: at = name, channel = "latest", verified }) {
+    const repo = at.replace(/^https:\/\/github\.com\//, "").replace(/\.git$/, "");
+    if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) throw new Error("a GitHub upstream is named owner/repo, or says its repo");
     if (channel === "latest" && !isRevision(verified)) {
       try {
         const token = process.env.GITHUB_TOKEN;

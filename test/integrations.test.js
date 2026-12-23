@@ -6,9 +6,11 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { load } from "js-yaml";
 import { APPS } from "../src/shared/apps.js";
 import { withVersions } from "../scripts/apps.mjs";
 import { fitter, ROOT, survey } from "../scripts/integrations.mjs";
+import { keep, render } from "../scripts/integrations/issue.mjs";
 import { checkRecords, readPins, readRecords } from "../scripts/integrations/records.mjs";
 import { diff } from "../scripts/integrations/diff.mjs";
 import { probe, runner, withoutSecrets, write } from "../scripts/integrations/probe.mjs";
@@ -136,6 +138,8 @@ test("versions compare by their numbers, and a prerelease comes before its relea
   assert.ok(compare("1.2.0-beta.2", "1.2.0") < 0);
   assert.ok(compare("1.2.0-beta.10", "1.2.0-beta.2") > 0);
   assert.equal(compare("latest", "1.0.0"), null);
+  assert.ok(compare("2026-07-28", "2025-11-25") > 0, "a protocol's versions may be days");
+  assert.equal(newest(["2025-11-25", "2026-07-28", "2026-10-01-RC"]), "2026-07-28");
   assert.equal(newest(["1.9.0", "2.0.0-rc.1", "v1.10.1", "nightly"]), "v1.10.1");
   assert.equal(newest(["5.1.0", "5.4.0", "6.0.0"], "5.x"), "5.4.0");
   assert.deepEqual(
@@ -215,4 +219,67 @@ test("the doctor's version of an app is its record's", () => {
   const apps = [{ id: "n", products: ["acme/nova"], checked: "1.0.0" }, { id: "c", products: ["acme/comet"], checked: "2.0.0" }, { id: "vega", has: ["native"] }];
   const records = [{ id: "nova", record: RECORD }, { id: "vega", record: { ...RECORD, upstream: [{ ...RECORD.upstream[0], verified: null }] } }];
   assert.deepEqual(withVersions(apps, records).map((a) => a.checked), ["1.2.0", "2.0.0", undefined]);
+});
+
+const REPORT = {
+  upstreams: [
+    { id: "nova", name: "@nova/cli", registry: "npm", verified: "1.2.0", checked: "2026-01-02", latest: "1.3.0", state: "behind" },
+    { id: "orion", name: "orion", registry: "npm", verified: "1.0.0", checked: "2026-01-02", latest: "1.0.0", state: "current" },
+    { id: "vega", name: "Vega", registry: "manual", verified: null, checked: null, latest: null, state: "unverified", page: "https://example.com/vega" },
+  ],
+  probes: [{ id: "nova", versions: {}, files: [{ file: "contract/events.json", changes: ["+ events: @someone ``` <b>", "- events: stop"], surfaces: [{ name: "events", used: ["adapters/nova/src/events.rs"] }] }] }],
+};
+
+test("the weekly issue says what moved and the code it touches, and what was downloaded can only be text in it", () => {
+  const { moved, body } = render(REPORT, "2026-02-01");
+  assert.equal(moved, true);
+  assert.match(body, /\| `nova` \| `@nova\/cli` \| `1\.2\.0` \| `1\.3\.0` \|/);
+  assert.match(body, /code that uses it: adapters\/nova\/src\/events\.rs/);
+  assert.match(body, /vega \(Vega\), last never: https:\/\/example\.com\/vega/);
+  const fenced = /\n(`{4,})text\n([\s\S]*?)\n\1\n/.exec(body);
+  assert.ok(fenced[2].includes("@someone ``` <b>"), "a fence longer than any it holds");
+  assert.equal(render({ upstreams: [REPORT.upstreams[1]], probes: [] }, "2026-02-01").moved, false);
+  const many = { upstreams: [], probes: Array.from({ length: 400 }, (_, i) => ({ id: `p${i}`, files: [{ file: "contract/a.txt", changes: Array(40).fill("+ x".padEnd(200, "y")), surfaces: [] }] })) };
+  const long = render(many, "2026-02-01").body;
+  assert.ok(long.length < 65_536, "GitHub's limit for an issue");
+  assert.equal(long.match(/^```/gm).length % 2, 0, "every block is closed");
+});
+
+test("the workflow keeps one issue, and leaves alone one that a person closed or that isn't its own", async () => {
+  const bot = { login: "github-actions[bot]" };
+  const github = (issues) => {
+    const calls = [];
+    return { calls, api: async (method, at, body) => (method === "GET" ? issues : (calls.push([method, at, body.state]), { number: 7 })) };
+  };
+  const day = "2026-02-01";
+  const { body } = render(REPORT, day);
+  const none = { upstreams: [], probes: [] };
+  const cases = [
+    [[], REPORT, [["POST", "/issues", undefined]]],
+    [[], none, []],
+    [[{ number: 3, state: "open", body, user: { login: "someone" } }, { number: 4, state: "open", body: "mine", user: bot }], REPORT, [["POST", "/issues", undefined]]],
+    [[{ number: 3, state: "open", body, user: bot }], REPORT, [["PATCH", "/issues/3", "open"]]],
+    [[{ number: 3, state: "closed", body, user: bot }], REPORT, [["PATCH", "/issues/3", "closed"]]],
+    [[{ number: 3, state: "closed", body: render(none, day).body, user: bot }], REPORT, [["PATCH", "/issues/3", "open"]]],
+    [[{ number: 3, state: "open", body, user: bot }], none, [["PATCH", "/issues/3", "closed"]]],
+  ];
+  for (const [issues, report, want] of cases) {
+    const { api, calls } = github(issues);
+    await keep(report, api, "2026-02-08");
+    assert.deepEqual(calls, want);
+  }
+});
+
+test("the weekly workflow can write one issue and nothing else", () => {
+  const file = fs.readFileSync(path.join(ROOT, ".github/workflows/integrations.yml"), "utf8");
+  const flow = load(file);
+  assert.deepEqual(flow.permissions, { contents: "read" });
+  assert.equal(flow.jobs.look.permissions, undefined, "the job that runs what it downloads can only read");
+  assert.deepEqual(flow.jobs.issue.permissions, { contents: "read", issues: "write" });
+  assert.ok(!file.includes("secrets."), "no secret");
+  for (const step of Object.values(flow.jobs).flatMap((j) => j.steps)) {
+    if (step.uses) assert.match(step.uses, /@[0-9a-f]{40}$/, "pinned by commit");
+    if (step.uses?.startsWith("actions/checkout@")) assert.equal(step.with["persist-credentials"], false);
+    if (step.run) assert.ok(!step.run.includes("${{"), "nothing is written into a shell line");
+  }
 });

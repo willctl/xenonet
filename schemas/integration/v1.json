@@ -47,6 +47,13 @@
             "description": "Its name in the registry: a package, a crate, owner/repo on GitHub, or a git URL",
             "minLength": 1
           },
+          "repo": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The GitHub repository, owner/repo, when the name isn't it"
+          },
           "registry": {
             "type": "string",
             "enum": [
