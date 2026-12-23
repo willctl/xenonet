@@ -1,10 +1,10 @@
 //! The agents the curator and Ask can run: the person's own Codex CLI and Claude Code.
 //!
-//! The model's name says which one runs it (`claude-…` or a Claude alias: Claude Code; anything
-//! else: Codex), so choosing a model is the whole choice. This module finds the programs, works out
-//! whether each is signed in, picks the default when nobody chose, and runs one with nothing of the
-//! person's setup in it (codex.rs, claude.rs). It reads no credential file: it looks at whether one
-//! is there and when it changed, and asks the program itself for the rest.
+//! The model's name says which one runs it, so choosing a model is the whole choice. Finding the
+//! programs, asking whether each is signed in and running one with nothing of the person's setup in
+//! it is xenonet-harness's, which knows how each is called. This module is what Xenolith adds: where
+//! config.json says they are, the default when nobody chose, what is wrong and the way out in the
+//! person's words, and what the curator last found.
 //!
 //! `<cli> login status` says a sign-in is there, not that it still works. So a run that is refused
 //! is remembered (`Refused`) until the sign-in changes, someone asks to look again, or a quarter of
@@ -16,15 +16,12 @@
 use crate::reqlog::clip_str;
 use crate::text::now_ms;
 use crate::wiki::{atomic_write, read_if_exists};
-use crate::{claude, codex};
-use regex::Regex;
 use serde_json::{Value, json};
-use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, LazyLock, Mutex, mpsc};
-use std::time::{Duration, Instant};
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, LazyLock, Mutex};
+use std::time::Duration;
+use xenonet_harness::{Call, Event, Failure, Kind, McpServer, Place, Program};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Harness {
@@ -36,10 +33,15 @@ pub enum Harness {
 pub const HARNESSES: [Harness; 2] = [Harness::Claude, Harness::Codex];
 
 impl Harness {
-    /// Which program runs a model.
+    /// Which program a model is for. One that neither runs counts as Codex's, so that it can still be
+    /// shown; `run_model` refuses it.
     pub fn of_model(model: &str) -> Harness {
-        let m = model.to_ascii_lowercase();
-        if m.starts_with("claude") || ["opus", "sonnet", "haiku", "fable"].contains(&m.as_str()) { Harness::Claude } else { Harness::Codex }
+        xenonet_harness::of_model(model).and_then(|p| Harness::parse(p.id())).unwrap_or(Harness::Codex)
+    }
+
+    /// The program itself, as xenonet-harness knows it.
+    fn program(self) -> &'static dyn Program {
+        xenonet_harness::by_id(self.as_str()).expect("xenonet-harness knows both")
     }
 
     pub fn as_str(self) -> &'static str {
@@ -55,18 +57,12 @@ impl Harness {
 
     /// The program's name, for the person.
     pub fn name(self) -> &'static str {
-        match self {
-            Harness::Claude => "Claude Code",
-            Harness::Codex => "Codex",
-        }
+        self.program().name()
     }
 
     /// The account its sign-in is for.
     pub fn account(self) -> &'static str {
-        match self {
-            Harness::Claude => "Claude",
-            Harness::Codex => "ChatGPT",
-        }
+        self.program().account()
     }
 
     /// The model used when nobody chose one and this program is the one that can run.
@@ -137,90 +133,40 @@ impl AgentCfg {
         self.configured(h).eq_ignore_ascii_case("off")
     }
 
-    /// The program: where config.json says, else on the PATH, else in the usual places. A path that
-    /// went away (a Node upgrade moves npm's programs) is looked for again, not reported as broken.
+    /// The program: where config.json says, else on the PATH, else in the usual places.
     pub fn program(&self, h: Harness) -> Option<PathBuf> {
-        if self.off(h) {
-            return None;
-        }
-        let configured = Path::new(self.configured(h));
-        if configured.components().count() > 1 && configured.is_file() {
-            return Some(configured.to_path_buf());
-        }
-        find_program(h.as_str(), &crate::paths::home_dir(&crate::paths::process_env()), std::env::var_os("PATH"))
+        if self.off(h) { None } else { h.program().find(&self.place(h)) }
     }
 
-    /// The file whose change means someone signed in (or out). Only its time is looked at.
-    fn credentials(&self, h: Harness) -> Vec<PathBuf> {
-        match h {
-            Harness::Codex => vec![self.codex_home.join("auth.json"), self.codex_user_home.join("auth.json")],
-            Harness::Claude => {
-                let dir = self.claude_config_dir.clone().unwrap_or_else(|| crate::paths::home_dir(&crate::paths::process_env()).join(".claude"));
-                vec![dir.join(".credentials.json")]
-            }
+    /// Where a program is and whose folders it uses, for xenonet-harness.
+    fn place(&self, h: Harness) -> Place {
+        let (config_dir, persons_dir) = match h {
+            Harness::Claude => (self.claude_config_dir.clone(), None),
+            Harness::Codex => (Some(self.codex_home.clone()), Some(self.codex_user_home.clone())),
+        };
+        Place {
+            path: Some(self.configured(h).into()),
+            home: crate::paths::home_dir(&crate::paths::process_env()),
+            config_dir,
+            persons_dir,
+            node: std::env::var_os("XENOLITH_NODE").filter(|n| !n.is_empty()).map(PathBuf::from),
+            env: vec![],
         }
+    }
+
+    /// Signs in to a program, on this terminal.
+    pub fn sign_in(&self, h: Harness, program: &Path) -> std::io::Result<std::process::ExitStatus> {
+        h.program().sign_in(&self.place(h), program)
     }
 
     fn stamp(&self, h: Harness) -> String {
-        self.credentials(h).iter().map(|f| file_stamp(f)).collect::<Vec<_>>().join("|")
+        h.program().credentials(&self.place(h)).iter().map(|f| file_stamp(f)).collect::<Vec<_>>().join("|")
     }
 }
 
 /// When a file last changed, as a signature ("" when it is not there).
 pub fn file_stamp(p: &Path) -> String {
     std::fs::metadata(p).ok().and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_nanos().to_string()).unwrap_or_default()
-}
-
-/// The folders programs like these are installed in, which a service's PATH often leaves out.
-fn usual_dirs(home: &Path) -> Vec<PathBuf> {
-    let mut dirs: Vec<PathBuf> = vec![];
-    if cfg!(windows) {
-        for (var, rest) in [("APPDATA", "npm"), ("LOCALAPPDATA", "Programs\\claude"), ("LOCALAPPDATA", "Microsoft\\WinGet\\Links"), ("ProgramFiles", "nodejs")] {
-            if let Some(d) = std::env::var_os(var) {
-                dirs.push(PathBuf::from(d).join(rest));
-            }
-        }
-        dirs.push(home.join(".local").join("bin"));
-        dirs.push(home.join(".bun").join("bin"));
-        return dirs;
-    }
-    dirs.extend(
-        [".local/bin", ".claude/local", ".npm-global/bin", ".bun/bin", ".volta/bin", ".local/share/mise/shims", ".asdf/shims", ".local/share/pnpm", "Library/pnpm", ".cargo/bin", ".nix-profile/bin"]
-            .iter()
-            .map(|d| home.join(d)),
-    );
-    // A Node version manager keeps npm's programs per version: the newest first.
-    for versions in [".nvm/versions/node", ".local/share/fnm/node-versions", ".fnm/node-versions"] {
-        let mut found: Vec<(std::time::SystemTime, PathBuf)> =
-            std::fs::read_dir(home.join(versions)).into_iter().flatten().flatten().filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path()))).collect();
-        found.sort_by_key(|(when, _)| std::cmp::Reverse(*when));
-        for (_, d) in found {
-            dirs.push(d.join("bin"));
-            dirs.push(d.join("installation").join("bin"));
-        }
-    }
-    if let Some(user) = home.file_name() {
-        dirs.push(Path::new("/etc/profiles/per-user").join(user).join("bin"));
-    }
-    dirs.extend(["/opt/homebrew/bin", "/home/linuxbrew/.linuxbrew/bin", "/usr/local/bin", "/usr/bin", "/run/current-system/sw/bin", "/snap/bin"].map(PathBuf::from));
-    dirs
-}
-
-pub fn find_program(name: &str, home: &Path, path: Option<std::ffi::OsString>) -> Option<PathBuf> {
-    let exts: &[&str] = if cfg!(windows) { &[".exe", ".cmd", ".bat"] } else { &[""] };
-    let on_path: Vec<PathBuf> = path.map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
-    on_path.into_iter().chain(usual_dirs(home)).filter(|d| d.is_absolute()).flat_map(|d| exts.iter().map(move |e| d.join(format!("{name}{e}")))).find(|p| runnable(p))
-}
-
-fn runnable(p: &Path) -> bool {
-    let Ok(m) = std::fs::metadata(p) else { return false };
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        m.is_file() && m.permissions().mode() & 0o111 != 0
-    }
-    #[cfg(not(unix))]
-    m.is_file()
 }
 
 // ---------------------------------------------------------------- what each program can do now
@@ -420,15 +366,11 @@ impl Agents {
         let Some(program) = self.cfg.program(h) else {
             return AgentState { trouble: Some(Trouble::Missing), ..Default::default() };
         };
-        let mut signed_in = match h {
-            Harness::Claude => claude::signed_in(&self.cfg, &program),
-            Harness::Codex => {
-                codex::use_persons_sign_in(&self.cfg, false);
-                codex::signed_in(&self.cfg, &program)
-            }
-        };
-        if h == Harness::Codex && !signed_in && codex::use_persons_sign_in(&self.cfg, true) {
-            signed_in = codex::signed_in(&self.cfg, &program);
+        let (kit, place) = (h.program(), self.cfg.place(h));
+        kit.share_sign_in(&place, false);
+        let mut signed_in = kit.signed_in(&place, &program);
+        if !signed_in && kit.share_sign_in(&place, true) {
+            signed_in = kit.signed_in(&place, &program);
         }
         let trouble = if !signed_in {
             Some(Trouble::SignedOut)
@@ -437,7 +379,7 @@ impl Agents {
         } else {
             None
         };
-        AgentState { path: Some(crate::wiki::disp(&program)), trouble, shared: h == Harness::Codex && codex::shares_sign_in(&self.cfg) }
+        AgentState { path: Some(crate::wiki::disp(&program)), trouble, shared: kit.shares_sign_in(&place) }
     }
 
     /// A run was refused for its sign-in: don't believe the program about it for a while.
@@ -450,8 +392,8 @@ impl Agents {
         }
     }
 
-    /// The Claude account's models (claude::models), when Claude Code can run and was not asked in
-    /// the last ten minutes. The caller keeps the list.
+    /// The Claude account's models in models.rs's shape, when Claude Code can run and was not asked
+    /// in the last ten minutes. The caller keeps the list.
     pub fn claude_models(&self) -> Option<Vec<Value>> {
         {
             let mut g = self.inner.lock().unwrap();
@@ -460,7 +402,11 @@ impl Agents {
             }
             g.listed_at = now_ms();
         }
-        claude::models(&self.cfg, &self.cfg.program(Harness::Claude)?)
+        let program = self.cfg.program(Harness::Claude)?;
+        let list = Harness::Claude.program().models(&self.cfg.place(Harness::Claude), &program)?;
+        let model =
+            |m: xenonet_harness::Model| json!({ "slug": m.slug, "alias": m.alias, "name": m.name, "description": m.description, "defaultEffort": null, "efforts": m.efforts, "listed": m.listed });
+        Some(list.into_iter().map(model).collect())
     }
 
     /// The model used when nobody chose one: Claude's, unless only Codex can run (or only Codex is
@@ -578,6 +524,22 @@ impl ModelError {
     }
 }
 
+impl From<Failure> for ModelError {
+    fn from(f: Failure) -> Self {
+        let kind = match f.kind {
+            Kind::SignedOut => "signed_out",
+            Kind::RateLimited => "rate_limited",
+            Kind::ModelNotFound => "model_unavailable",
+            Kind::NotInstalled | Kind::Config => "config",
+            Kind::TimedOut => "timeout",
+            Kind::BadOutput => "bad_output",
+            Kind::Aborted => "aborted",
+            Kind::Crashed | Kind::Other => "model_error",
+        };
+        ModelError { retry_at: f.retry_at, ..ModelError::new(kind, clip_str(&f.message, 300), f.ms) }
+    }
+}
+
 impl std::fmt::Display for ModelError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.message)
@@ -593,6 +555,12 @@ pub struct WikiTools {
 
 /// The tools it may call.
 pub const WIKI_TOOLS: [&str; 2] = ["context_search", "context_read"];
+
+impl WikiTools {
+    fn server(&self) -> McpServer {
+        McpServer { name: "wiki".into(), command: self.server.clone(), args: vec!["serve".into(), "--read-only".into()], env: self.env.clone(), tools: WIKI_TOOLS.map(String::from).to_vec() }
+    }
+}
 
 pub struct RunOpts<'a> {
     pub run_dir: &'a Path,
@@ -611,294 +579,65 @@ pub struct ModelOut {
 }
 
 /// Runs a model once, isolated: the final message as JSON, the token usage, how long it took. A
-/// Codex whose own sign-in is refused gets the person's, if there is one, and one more try.
+/// program whose own sign-in is refused gets the person's, if it can have that, and one more try.
 pub fn run_model(cfg: &ModelCfg, prompt: &str, mut o: RunOpts<'_>) -> Result<ModelOut, ModelError> {
+    if xenonet_harness::of_model(&cfg.model).is_none() {
+        return Err(ModelError::new("config", format!("neither {} nor {} runs the model {}: choose another (window > Status > Models)", Harness::Claude.name(), Harness::Codex.name(), cfg.model), 0));
+    }
     let h = Harness::of_model(&cfg.model);
     let agents = &cfg.agents;
+    let (kit, place, server) = (h.program(), agents.cfg.place(h), o.tools.map(WikiTools::server));
+    let call = Call {
+        model: &cfg.model,
+        effort: &cfg.reasoning_effort,
+        prompt,
+        schema: o.schema,
+        schema_name: o.schema_name,
+        run_dir: o.run_dir,
+        server: server.as_ref(),
+        timeout: Duration::from_secs_f64(cfg.timeout_seconds.max(1.0)),
+        abort: o.abort,
+    };
     let mut again = true;
     loop {
         let Some(program) = agents.cfg.program(h) else {
             agents.note_refusal(h);
             return Err(ModelError::new("signed_out", (if agents.cfg.off(h) { Trouble::Off } else { Trouble::Missing }).describe(h), 0));
         };
-        std::fs::create_dir_all(o.run_dir.join("work")).map_err(|e| ModelError::new("model_error", e.to_string(), 0))?;
-        let r = match h {
-            Harness::Claude => claude::run(cfg, &program, prompt, &mut o),
-            Harness::Codex => codex::run(cfg, &program, prompt, &mut o),
-        };
-        if let Err(e) = &r
-            && e.kind == "signed_out"
-        {
-            if h == Harness::Codex && std::mem::take(&mut again) && codex::use_persons_sign_in(&agents.cfg, true) {
+        let r = kit.run(&place, &program, &call, &mut |e| {
+            if let (Some(f), Some(step)) = (o.on_event.as_mut(), step(e)) {
+                f(&step);
+            }
+        });
+        if r.as_ref().is_err_and(|f| f.kind == Kind::SignedOut) {
+            if std::mem::take(&mut again) && kit.share_sign_in(&place, true) {
                 continue;
             }
             agents.note_refusal(h);
         }
-        return r;
+        return r.map(|a| ModelOut { output: a.output, usage: a.usage, ms: a.ms }).map_err(ModelError::from);
     }
 }
 
-/// Tells a run's listener of a step. A listener that panics must not break the run.
-pub(crate) fn tell(listener: &mut Option<&mut dyn FnMut(&Value)>, e: &Value) {
-    if let Some(f) = listener.as_mut() {
-        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(e)));
-    }
+/// An event as `RunOpts::on_event` promises it. The program's own tools and what xenonet-harness has
+/// no name for are nothing the window shows.
+fn step(e: &Event) -> Option<Value> {
+    Some(match e {
+        Event::ToolStarted(c) if c.server.is_some() => {
+            json!({ "type": "item.started", "item": { "id": c.id, "type": "mcp_tool_call", "tool": c.tool, "arguments": c.arguments } })
+        }
+        Event::ToolDone { call: c, content, error } if c.server.is_some() => {
+            let words = error.as_ref().filter(|w| !w.is_empty()).map(|w| json!({ "message": w }));
+            let result = json!({ "content": content, "isError": error.is_some() });
+            json!({ "type": "item.completed", "item": { "id": c.id, "type": "mcp_tool_call", "tool": c.tool, "arguments": c.arguments, "result": result, "error": words } })
+        }
+        Event::Said { id, text } => json!({ "type": "item.completed", "item": { "id": id, "type": "agent_message", "text": text } }),
+        _ => return None,
+    })
 }
 
 fn exe(name: &str) -> String {
     if cfg!(windows) { format!("{name}.exe") } else { name.to_string() }
-}
-
-/// `node`, for a program that is a JavaScript entry point (npm's `codex` on Linux and macOS, or a
-/// test double): XENOLITH_NODE, a node next to the program's link (npm puts both in one bin folder),
-/// PATH, then the usual install places.
-fn find_node(link: &Path) -> PathBuf {
-    if let Some(n) = std::env::var_os("XENOLITH_NODE").filter(|n| !n.is_empty()) {
-        return PathBuf::from(n);
-    }
-    let beside = link.parent().map(|d| d.join(exe("node"))).filter(|p| p.is_file());
-    beside.or_else(|| find_program("node", &crate::paths::home_dir(&crate::paths::process_env()), std::env::var_os("PATH"))).unwrap_or_else(|| PathBuf::from(exe("node")))
-}
-
-/// How to start a program: (program, leading args). A JavaScript entry point runs with node.
-pub fn start_with(link: &Path) -> (PathBuf, Vec<String>) {
-    let target = std::fs::canonicalize(link).unwrap_or_else(|_| link.to_path_buf());
-    let t = target.to_string_lossy();
-    let shown = crate::text::display_path(t.strip_prefix(r"\\?\").unwrap_or(&t));
-    static JS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\.[cm]?js$").unwrap());
-    if JS.is_match(&shown) {
-        return (find_node(link), vec![shown]);
-    }
-    if !cfg!(windows) {
-        let mut head = [0u8; 128];
-        if let Ok(n) = std::fs::File::open(&target).and_then(|mut f| f.read(&mut head)) {
-            let line = String::from_utf8_lossy(&head[..n]).split('\n').next().unwrap_or("").to_string();
-            static NODE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^#!.*\bnode\b").unwrap());
-            if NODE.is_match(&line) {
-                return (find_node(link), vec![shown]);
-            }
-        }
-    }
-    (link.to_path_buf(), vec![])
-}
-
-/// The program as a child of its own: no window, and its own process group, so `kill_tree` stops it
-/// and what it started.
-pub(crate) fn command(program: &Path, args: &[String]) -> Command {
-    let (program, lead) = start_with(program);
-    let mut cmd = Command::new(program);
-    cmd.args(lead).args(args);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        cmd.process_group(0);
-    }
-    cmd
-}
-
-/// Stops a child and everything it started: taskkill /T on Windows, the process group elsewhere.
-pub fn kill_tree(child: &mut Child) {
-    if matches!(child.try_wait(), Ok(Some(_))) {
-        return;
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        let ok = Command::new("taskkill.exe")
-            .args(["/PID", &child.id().to_string(), "/T", "/F"])
-            .creation_flags(0x0800_0000)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .is_ok_and(|s| s.success());
-        if !ok {
-            let _ = child.kill();
-        }
-    }
-    #[cfg(unix)]
-    {
-        // SAFETY: plain syscall on our own child's process group.
-        let r = unsafe { libc::kill(-(child.id() as i32), libc::SIGTERM) };
-        if r != 0 {
-            let _ = child.kill();
-        }
-    }
-}
-
-/// How a child ended.
-pub(crate) struct Ran {
-    /// -2: the program could not be found; -1: it could not be started, or was killed.
-    pub code: i32,
-    pub timed_out: bool,
-    pub stderr: String,
-}
-
-/// Runs `cmd` with `input` on its stdin, handing each JSON line of its output to `on_line`, until it
-/// ends, `abort` is set, `on_line` returns false (stop: it has what it wanted) or time runs out.
-pub(crate) fn run_child(mut cmd: Command, input: &str, timeout: Duration, abort: &AtomicBool, mut on_line: impl FnMut(Value) -> bool) -> Ran {
-    cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
-    let mut child = match cmd.spawn() {
-        Ok(c) => c,
-        Err(e) => return Ran { code: if e.kind() == std::io::ErrorKind::NotFound { -2 } else { -1 }, timed_out: false, stderr: e.to_string() },
-    };
-    let (tx, rx) = mpsc::channel::<Value>();
-    let out = child.stdout.take().unwrap();
-    let reader = std::thread::spawn(move || {
-        for line in BufReader::new(out).lines() {
-            let Ok(line) = line else { break };
-            if let Ok(e) = serde_json::from_str::<Value>(line.trim()) {
-                let _ = tx.send(e);
-            }
-        }
-    });
-    let mut err = child.stderr.take().unwrap();
-    let stderr = Arc::new(Mutex::new(String::new()));
-    let err_buf = stderr.clone();
-    let err_reader = std::thread::spawn(move || {
-        let mut chunk = [0u8; 8192];
-        while let Ok(n) = err.read(&mut chunk) {
-            if n == 0 {
-                break;
-            }
-            let mut b = err_buf.lock().unwrap();
-            if b.len() < 64_000 {
-                b.push_str(&String::from_utf8_lossy(&chunk[..n]));
-            }
-        }
-    });
-    let mut stdin = child.stdin.take().unwrap();
-    let input = input.to_string();
-    let writer = std::thread::spawn(move || {
-        let _ = stdin.write_all(input.as_bytes());
-    });
-    let deadline = Instant::now() + timeout;
-    let (mut timed_out, mut killed, mut done) = (false, false, false);
-    let status = loop {
-        match rx.recv_timeout(Duration::from_millis(50)) {
-            Ok(e) => {
-                if !killed && !on_line(e) {
-                    killed = true;
-                    kill_tree(&mut child);
-                }
-                continue;
-            }
-            Err(mpsc::RecvTimeoutError::Disconnected) => done = true,
-            Err(mpsc::RecvTimeoutError::Timeout) => {}
-        }
-        if !killed && (abort.load(Ordering::SeqCst) || Instant::now() > deadline) {
-            timed_out = !abort.load(Ordering::SeqCst);
-            killed = true;
-            kill_tree(&mut child);
-        }
-        if done && let Ok(Some(s)) = child.try_wait() {
-            break s;
-        }
-        if done {
-            std::thread::sleep(Duration::from_millis(20));
-        }
-    };
-    let _ = reader.join();
-    let _ = err_reader.join();
-    let _ = writer.join();
-    let stderr = std::mem::take(&mut *stderr.lock().unwrap());
-    Ran { code: status.code().unwrap_or(-1), timed_out, stderr }
-}
-
-/// Runs a short question to a program (`login status`): (exit code, what it printed). Half a minute.
-pub(crate) fn ask_program(mut cmd: Command) -> (Option<i32>, String) {
-    cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
-    let mut child = match cmd.spawn() {
-        Ok(c) => c,
-        Err(e) => return (None, e.to_string()),
-    };
-    let out = Arc::new(Mutex::new(String::new()));
-    let readers: Vec<_> = [child.stdout.take().map(|s| Box::new(s) as Box<dyn Read + Send>), child.stderr.take().map(|s| Box::new(s) as Box<dyn Read + Send>)]
-        .into_iter()
-        .flatten()
-        .map(|mut r| {
-            let out = out.clone();
-            std::thread::spawn(move || {
-                let mut s = String::new();
-                let _ = r.read_to_string(&mut s);
-                out.lock().unwrap().push_str(&s);
-            })
-        })
-        .collect();
-    let t0 = Instant::now();
-    let code = loop {
-        match child.try_wait() {
-            Ok(Some(s)) => break s.code(),
-            Ok(None) if t0.elapsed() > Duration::from_secs(30) => {
-                kill_tree(&mut child);
-                let _ = child.wait();
-                break None;
-            }
-            Ok(None) => std::thread::sleep(Duration::from_millis(25)),
-            Err(_) => break None,
-        }
-    };
-    for r in readers {
-        let _ = r.join();
-    }
-    let text = out.lock().unwrap().clone();
-    (code, text)
-}
-
-/// The kind of failure a program's own words describe.
-pub fn classify(text: &str) -> &'static str {
-    static SIGNED_OUT: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?i)not logged in|log ?in again|sign in again|could not be refreshed|unauthori[sz]ed|\b401\b|login required|no auth|run /login|invalid api key|failed to authenticate|oauth token|authentication_error").unwrap()
-    });
-    static RATE: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"(?i)usage limit|rate.?limit|\b429\b|quota exceeded|too many requests|hit your [a-z0-9 -]{0,30}limit|limit reached|credit balance").unwrap());
-    static MODEL: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?i)model[^\n]{0,80}(is not supported|not supported when|does not exist|not found|not available|is unavailable|unsupported|may not exist)|(unknown|invalid|unsupported) model|unsupported value[^\n]{0,80}(reasoning|effort)|is not supported with the [^\n]{0,60}model").unwrap()
-    });
-    static CONFIG: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?i)unknown configuration field|unknown feature|unexpected argument|error parsing -c|invalid value for|unknown option|argument missing|is invalid\. (allowed|must)").unwrap()
-    });
-    if SIGNED_OUT.is_match(text) {
-        "signed_out"
-    } else if RATE.is_match(text) {
-        "rate_limited"
-    } else if MODEL.is_match(text) {
-        "model_unavailable"
-    } else if CONFIG.is_match(text) {
-        "config"
-    } else {
-        "model_error"
-    }
-}
-
-/// "try again at 3:45 PM", "resets 3:45pm", "resets 3pm" -> epoch ms, if the message says when.
-pub fn retry_at(text: &str) -> Option<i64> {
-    use chrono::{Local, TimeZone};
-    static AT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)(?:try again (?:at|after)|resets(?: at)?) ([^.\n]+)").unwrap());
-    static HM: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)([0-9]{1,2}):([0-9]{2})\s*(am|pm)?|([0-9]{1,2})\s*(am|pm)").unwrap());
-    let when = AT.captures(text)?.get(1)?.as_str().trim().to_string();
-    if let Some(t) = crate::text::parse_ms(&when).or_else(|| chrono::DateTime::parse_from_rfc2822(&when).ok().map(|d| d.timestamp_millis())) {
-        return Some(t);
-    }
-    let c = HM.captures(&when)?;
-    let mut h: u32 = c.get(1).or(c.get(4))?.as_str().parse().ok()?;
-    let m: u32 = c.get(2).map_or(Ok(0), |m| m.as_str().parse()).ok()?;
-    match c.get(3).or(c.get(5)).map(|a| a.as_str().to_lowercase()).as_deref() {
-        Some("pm") if h < 12 => h += 12,
-        Some("am") if h == 12 => h = 0,
-        _ => {}
-    }
-    let today = Local::now().date_naive();
-    let mut t = Local.from_local_datetime(&today.and_hms_opt(h, m, 0)?).earliest()?;
-    if t.timestamp_millis() < now_ms() {
-        t += chrono::Duration::days(1);
-    }
-    Some(t.timestamp_millis())
 }
 
 #[cfg(test)]
@@ -918,7 +657,7 @@ mod tests {
         for m in ["claude-sonnet-5-6", "claude-haiku-4-5-20251001", "sonnet", "Opus"] {
             assert_eq!(Harness::of_model(m), Harness::Claude, "{m}");
         }
-        for m in ["gpt-6.1-sol", "o9", "codex-mini"] {
+        for m in ["gpt-6.1-sol", "o9", "codex-mini", "grok-5"] {
             assert_eq!(Harness::of_model(m), Harness::Codex, "{m}");
         }
         for h in HARNESSES {
@@ -942,27 +681,50 @@ mod tests {
     }
 
     #[test]
-    fn classifies_failures() {
-        assert_eq!(classify("{\"detail\":\"The 'gpt-x' model is not supported when using Codex with a ChatGPT account.\"}"), "model_unavailable");
-        assert_eq!(classify("Unsupported value: 'ultra' is not supported with the 'gpt-5.5' model. Supported values are: 'low', 'medium'."), "model_unavailable");
-        assert_eq!(classify("The model `nope` does not exist or you do not have access to it."), "model_unavailable");
-        assert_eq!(classify("There's an issue with the selected model (claude-nope-9). It may not exist or you may not have access to it."), "model_unavailable");
-        assert_eq!(classify("Error: 401 Unauthorized"), "signed_out");
-        assert_eq!(classify("Invalid API key · Please run /login"), "signed_out");
-        assert_eq!(classify("You've hit your usage limit."), "rate_limited");
-        assert_eq!(classify("You've hit your weekly limit · resets 3pm"), "rate_limited");
-        assert_eq!(classify("error: unexpected argument '--foo'"), "config");
-        assert_eq!(classify("error: unknown option '--foo'"), "config");
-        assert_eq!(classify("something else"), "model_error");
+    fn a_model_neither_program_runs_is_said_to_be_so() {
+        let cfg = AgentCfg { codex_path: "off".into(), codex_home: "h".into(), codex_user_home: "p".into(), claude_path: "off".into(), claude_config_dir: None };
+        let run = |model: &str| {
+            let cfg = ModelCfg { model: model.into(), reasoning_effort: "low".into(), agents: Agents::new(cfg.clone(), None), timeout_seconds: 1.0 };
+            let (schema, abort) = (json!({}), AtomicBool::new(false));
+            run_model(&cfg, "hi", RunOpts { run_dir: Path::new("nowhere"), abort: &abort, schema: &schema, schema_name: "s", tools: None, on_event: None }).err().unwrap()
+        };
+        let e = run("grok-5");
+        assert_eq!((e.kind.as_str(), e.message.as_str()), ("config", "neither Claude Code nor Codex runs the model grok-5: choose another (window > Status > Models)"));
+        assert_eq!(run("gpt-6.1-sol").kind, "signed_out", "Codex's, which is off here");
     }
 
     #[test]
-    fn retry_time() {
-        for text in ["Usage limit reached. Try again at 3:45 PM.", "You've hit your limit · resets 3pm", "resets at 15:45"] {
-            let t = retry_at(text).unwrap_or_else(|| panic!("{text}"));
-            assert!(t > now_ms() && t - now_ms() <= 86_400_000 + 3_600_000, "{text}");
+    fn failures_keep_the_kinds_callers_know() {
+        for (kind, name) in [
+            (Kind::SignedOut, "signed_out"),
+            (Kind::RateLimited, "rate_limited"),
+            (Kind::ModelNotFound, "model_unavailable"),
+            (Kind::NotInstalled, "config"),
+            (Kind::Config, "config"),
+            (Kind::TimedOut, "timeout"),
+            (Kind::BadOutput, "bad_output"),
+            (Kind::Aborted, "aborted"),
+            (Kind::Crashed, "model_error"),
+            (Kind::Other, "model_error"),
+        ] {
+            let e = ModelError::from(Failure { kind, message: "x".repeat(400), retry_at: Some(5), ms: 3 });
+            assert_eq!((e.kind.as_str(), e.message.len(), e.retry_at, e.ms), (name, 300, Some(5), 3));
         }
-        assert!(retry_at("no time here").is_none());
+    }
+
+    #[test]
+    fn events_are_steps_the_window_can_show() {
+        let shown = |e: &Event| step(e).and_then(|s| crate::askworker::step_from_event(&s));
+        let call = |server: Option<&str>| xenonet_harness::ToolCall { id: "t".into(), server: server.map(String::from), tool: "context_read".into(), arguments: json!({ "target": "harbor" }) };
+        let status = |e: &Event| shown(e).map(|s| (s["status"].as_str().unwrap_or("").to_string(), s["error"].as_str().unwrap_or("").to_string()));
+        let done = |content: Value, error: Option<&str>| Event::ToolDone { call: call(Some("wiki")), content, error: error.map(String::from) };
+        let text = json!([{ "type": "text", "text": "no such page" }]);
+        assert_eq!(status(&Event::ToolStarted(call(Some("wiki")))), Some(("running".into(), String::new())));
+        assert_eq!(status(&done(json!([]), None)), Some(("done".into(), String::new())));
+        assert_eq!(status(&done(text, Some(""))), Some(("error".into(), "no such page".into())));
+        assert_eq!(status(&done(Value::Null, Some("refused"))), Some(("error".into(), "refused".into())));
+        assert_eq!(shown(&Event::Said { id: "s".into(), text: "Looking.".into() }).map(|s| s["text"].clone()), Some(json!("Looking.")));
+        assert!(step(&Event::ToolStarted(call(None))).is_none() && step(&Event::Unknown { kind: "x".into() }).is_none());
     }
 
     #[test]
@@ -987,23 +749,5 @@ mod tests {
         assert_eq!(of("/home/w/.local/share/xenolith/runtime/xenolith"), "~/.local/share/xenolith/runtime/xenolith");
         assert_eq!(of("/home/w/Library/Application Support/Xenolith/xenolith"), "\"$HOME/Library/Application Support/Xenolith/xenolith\"");
         assert_eq!(of("/opt/xenolith/xenolith"), "/opt/xenolith/xenolith");
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_program_is_found_where_it_moved_to() {
-        use std::os::unix::fs::PermissionsExt;
-        let home = std::env::temp_dir().join(format!("xenolith-find-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&home);
-        let bin = home.join(".nvm/versions/node/v24.1.0/bin");
-        std::fs::create_dir_all(&bin).unwrap();
-        // A name no computer has, so the machine's own PATH and /usr/bin can't answer.
-        let name = "xenolith-test-agent";
-        std::fs::write(bin.join(name), "#!/bin/sh\n").unwrap();
-        assert_eq!(find_program(name, &home, None), None, "not executable");
-        std::fs::set_permissions(bin.join(name), std::fs::Permissions::from_mode(0o755)).unwrap();
-        assert_eq!(find_program(name, &home, None), Some(bin.join(name)));
-        assert_eq!(find_program(name, &home, Some("relative/bin".into())), Some(bin.join(name)), "a relative PATH entry is skipped");
-        let _ = std::fs::remove_dir_all(&home);
     }
 }

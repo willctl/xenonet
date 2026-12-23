@@ -21,6 +21,8 @@ unicode-normalization.workspace = true
 xenonet-id.workspace = true
 xenonet-log.workspace = true
 xenonet-authz.workspace = true
+# Claude Code and Codex: found, asked whether they are signed in, and run for the curator and Ask.
+xenonet-harness.workspace = true
 # Files only their owner may read, from the moment they exist (private_file).
 xenonet-os.workspace = true
 # What a space is about (EntityRef) and the ids it's bound to (chains.rs).

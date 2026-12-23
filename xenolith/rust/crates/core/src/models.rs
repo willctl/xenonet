@@ -6,7 +6,7 @@
 //! the curator; for Ask the curator's model with low reasoning. Both read it before each run, so a
 //! change needs no restart.
 //!
-//! The offer: Claude Code lists the account's models when asked (claude::models), and Codex keeps
+//! The offer: Claude Code lists the account's models when asked (Agents::claude_models), and Codex keeps
 //! its list in models_cache.json in its CODEX_HOME. The curator, which runs as the person, copies
 //! the useful part of both into the folder (.curator/models.json), so the service (another account
 //! on Windows) can show them and check a choice against them.
