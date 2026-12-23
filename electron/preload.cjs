@@ -56,6 +56,9 @@ contextBridge.exposeInMainWorld("xenonetDesktop", {
   // the desktop app gives it to this page alone, and null when it didn't
   // start the server. Kept in memory by the page, never in a URL.
   windowKey: () => ipcRenderer.invoke("app:window-key"),
+  // The service answers again after it went away: the page's key and cookie
+  // are in place, for it to read what it missed (src/link-resync.js).
+  onServiceBack: (fn) => ipcRenderer.on("app:service-back", () => fn()),
   // Whether XenoNet's window shows, "shown" or "hidden" (minimized counts),
   // for the page's word on you (src/you.js): the page keeps drawing while
   // the window is hidden, so it never sees itself hidden. Asked once, then

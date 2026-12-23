@@ -348,7 +348,14 @@ async function startServer() {
   // A --prod run stands in for an installed XenoNet, whose service outlives it.
   if (dev && how === "started") ownService = serviceClient.info.pid;
   serviceClient.on("notification", notify);
-  serviceClient.on("connected", async (info) => { windowKey = info.windowKey; await setWindowCookie(windowKey); if (win && !win.isDestroyed()) win.webContents.reload(); });
+  // The page stays as it is, with what you had open and typed, and reads
+  // what it missed (src/main.js, resync) once it has this service's key.
+  serviceClient.on("connected", async (info) => {
+    windowKey = info.windowKey;
+    await setWindowCookie(windowKey);
+    tellWindow();
+    if (win && !win.isDestroyed()) win.webContents.send("app:service-back");
+  });
   serviceClient.on("disconnect", () => { windowKey = null; setWindowCookie(null); control?.log("service", "warning", "XenoNet Service disconnected."); });
   // Only the window's own API requests carry this through Desktop, which
   // the service takes for the window's (electron/desktop-server.js).
