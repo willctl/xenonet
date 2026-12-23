@@ -30,6 +30,8 @@ pub const SOURCE: &str = "anthropic/claude-code/transcript-line";
 // Claude plan usage is asked of Anthropic every 5 minutes; a reading this
 // old says nothing about the windows now.
 const LIMITS_FRESH_MS: f64 = 45.0 * 60e3;
+/// The model a reply names when Claude Code wrote it itself.
+const NO_MODEL: &str = "<synthetic>";
 // The most read of a subagent's meta.json, which is a few hundred bytes.
 const META_MOST: u64 = 64 << 10;
 
@@ -143,7 +145,28 @@ impl Tailed for Reader {
         let o = ClaudeLine { raw };
         let events = line_events::claude(&o, &LineFile::new(Some(at.agent_id.clone())));
         refusals(t, "claude", at, &o.raw, &events, live, out);
-        claude_line(t, at, "claude", o.ts(), &events, live, now, out)
+        copied(t, at, &o.raw, &events);
+        claude_line(t, at, "claude", o.ts(), &events, live, now, out)?;
+        // The API gave an error Claude Code stopped trying on: it writes a
+        // reply of its own that says so, whose stop_reason ("stop_sequence")
+        // ends no turn, runs StopFailure in place of Stop, and waits for
+        // you. A refusal written so has ended the turn already.
+        let failed = truthy(o.raw.get("isApiErrorMessage")) && !events.iter().any(|e| matches!(e.kind, Kind::TurnEnd(_)));
+        // What a turn begins with says whose it is (turnOrigin). One you
+        // didn't ask for, such as a background task that ended, isn't a
+        // prompt of yours, and the session is at work on it all the same.
+        let begins = !truthy(Some(&at.agent_id)) && truthy(o.raw.get("turnOrigin"));
+        if failed || begins {
+            let i = t.session(&at.session_id, "claude");
+            let written = o.ts()?;
+            let ts = if written != 0.0 && !written.is_nan() { written } else { now };
+            if failed {
+                ended(t, i, &at.agent_id, ts, live, now, out);
+            } else if !t.turn_active(i) {
+                t.begin_turn(i, ts);
+            }
+        }
+        Ok(())
     }
 
     fn limits(&self, now: f64) -> Option<Value> {
@@ -212,6 +235,31 @@ impl Tailed for Reader {
             self.limits = obj_opt(vec![("fiveHour", l("fiveHour")), ("sevenDay", l("sevenDay")), ("resets", Some(resets)), ("observedAt", l("ts")), ("source", l("source"))]);
         }
         self.samples = samples;
+    }
+}
+
+/// A copy of a session (--fork-session) starts with the replies of the one
+/// it was copied from, each naming the session that asked for it
+/// (requestSessionId). Their tokens were spent there, and are counted there:
+/// here they say only how full the context is.
+fn copied(t: &mut dyn Tail, at: &Where, raw: &Value, events: &[LineEvent<'_>]) {
+    let Some(asked) = raw.get("requestSessionId").and_then(Value::as_str) else { return };
+    if raw.get("sessionId").and_then(Value::as_str).is_none_or(|own| own == asked) {
+        return;
+    }
+    let Some(c) = events.iter().find_map(|e| match &e.kind {
+        Kind::Call(c) => Some(c),
+        _ => None,
+    }) else {
+        return;
+    };
+    let i = t.session(&at.session_id, "claude");
+    if truthy(c.message_id) {
+        t.mark_seen(i, c.message_id);
+    }
+    if let (Ok(Some(u)), false) = (usage_of(events, c), truthy(Some(&at.agent_id))) {
+        let tk = &u.tokens;
+        t.set_context_used(i, number(tk.input.number() + tk.cache_read.number() + to_number(Some(&u.cache_write)) + tk.output.number()));
     }
 }
 
@@ -314,7 +362,8 @@ fn claude_assistant(t: &mut dyn Tail, i: usize, agent: &Value, events: &[LineEve
     };
     let model = c.model.cloned();
     if !has_agent {
-        if let Some(m) = model.as_ref().filter(|m| truthy(Some(m))) {
+        // A reply Claude Code wrote itself (an API error's) names no model.
+        if let Some(m) = model.as_ref().filter(|m| truthy(Some(m)) && m.as_str() != Some(NO_MODEL)) {
             t.set_model(i, m.clone());
         }
     }
@@ -387,7 +436,13 @@ fn claude_assistant(t: &mut dyn Tail, i: usize, agent: &Value, events: &[LineEve
         let why = nn(opt_prop(*details, "explanation")).or(nn(opt_prop(*details, "category"))).cloned().unwrap_or_else(|| "the provider refused".into());
         t.activity(i, ev(vec![("kind", sv("refusal")), ("detail", Some(Value::String(clip_value(Some(&why), 160)))), ("ts", nv(ts))]), live, now, out);
     }
-    if has_agent {
+    ended(t, i, agent, ts, live, now, out);
+    Ok(())
+}
+
+// The end of a subagent's work, or of the turn, when one is under way.
+fn ended(t: &mut dyn Tail, i: usize, agent: &Value, ts: f64, live: bool, now: f64, out: &mut Vec<Emit>) {
+    if truthy(Some(agent)) {
         let a = t.subagent(i, Some(agent)).expect("a subagent is added when the first line that names it is read");
         a.insert("done".into(), Value::Bool(true));
         let label = a.get("label").cloned();
@@ -401,7 +456,6 @@ fn claude_assistant(t: &mut dyn Tail, i: usize, agent: &Value, events: &[LineEve
         t.activity(i, ev(vec![("kind", sv("turn-end")), ("duration", Some(duration)), ("ts", nv(ts))]), live, now, out);
         t.ask_if_question(i, ts, live, now, out);
     }
-    Ok(())
 }
 
 #[expect(clippy::too_many_arguments, reason = "a tool_use block and what claude_line worked out about its line (session, subagent, time)")]
