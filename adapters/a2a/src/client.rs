@@ -1,8 +1,11 @@
 //! Calling an outside agent: a small JSON-RPC and SSE client on a2a-lf's
 //! types. A delegation is one SendStreamingMessage; its events come as
 //! they happen, and when the connection drops before the task stops,
-//! SubscribeToTask picks it up again (three times at most). Nothing polls
-//! GetTask, and no push-notification config is ever sent.
+//! SubscribeToTask picks it up again, until three in a row bring nothing.
+//! An agent refuses that for a task that ended meanwhile, so a refusal is
+//! followed by one GetTask, which reads how it ended. That's the only use
+//! of GetTask: nothing polls it, and no push-notification config is ever
+//! sent.
 //!
 //! Each call fetches the card again and checks it against its pin first,
 //! and goes only to the pinned interface, under the guard's rules.
@@ -13,11 +16,11 @@ use crate::guard::{self, Private};
 use crate::outcome::{self, Artifacts, Update};
 use crate::A2aError;
 use ::a2a::{
-    methods, CancelTaskRequest, JsonRpcId, JsonRpcRequest, JsonRpcResponse, Message, Part, Role, SendMessageConfiguration, SendMessageRequest, StreamResponse,
-    SubscribeToTaskRequest, Task,
+    error_code, methods, CancelTaskRequest, GetTaskRequest, JsonRpcId, JsonRpcRequest, JsonRpcResponse, Message, Part, Role, SendMessageConfiguration, SendMessageRequest,
+    StreamResponse, SubscribeToTaskRequest, Task,
 };
 use serde_json::Value;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::sync::mpsc::UnboundedSender;
 use url::Url;
 
@@ -26,10 +29,19 @@ pub const EVENT_MAX: usize = 256 << 10;
 /// How long a stream may go without a byte before XenoNet takes it as
 /// dropped.
 pub const QUIET: Duration = Duration::from_secs(120);
-/// How long a plain call (CancelTask) may take.
+/// How long a plain call (CancelTask, GetTask) may take.
 pub const CALL: Duration = Duration::from_secs(30);
-/// How many times a dropped stream is picked up again.
+/// How many times in a row a dropped stream is picked up again with
+/// nothing to show for it. An agent may end its streams on a timer
+/// (XenoNet's own server does), so one that brought an event starts the
+/// count again.
 pub const RESUBSCRIBE: u32 = 3;
+/// How long XenoNet waits before it picks a dropped stream up again. The
+/// wait doubles, up to `AGAIN_MAX`, for as long as the streams end sooner
+/// than `HELD`, so an agent that closes each one at once isn't hammered.
+const AGAIN: Duration = Duration::from_millis(500);
+const AGAIN_MAX: Duration = Duration::from_secs(30);
+const HELD: Duration = Duration::from_secs(10);
 
 /// An outbound actor, ready to call: what was pinned at registration, the
 /// bearer from its secret card (or none, when its card asks for none),
@@ -42,12 +54,41 @@ pub struct Agent {
 
 /// How a delegation ended: the task's id and context, when it had one,
 /// and whether it stopped (done, ended or waiting on someone) or its
-/// stream was lost.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// stream was lost, with why when XenoNet knows.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Delegated {
     pub task: Option<String>,
     pub context: Option<String>,
     pub stopped: bool,
+    pub why: Option<String>,
+}
+
+/// What's been heard of one task, over all its streams.
+#[derive(Default)]
+struct Heard {
+    said: Delegated,
+    artifacts: Artifacts,
+    events: usize,
+}
+
+impl Heard {
+    /// Takes in one event and sends its update; whether the task stops.
+    fn take(&mut self, event: StreamResponse, bearer: Option<&Bearer>, tx: &UnboundedSender<Update>) -> bool {
+        let update = outcome::of(event, &mut self.artifacts, bearer);
+        // The agent's word over what it was given: it may go on in another
+        // task or context than the one it was asked to.
+        if let Some(t) = update.task() {
+            self.said.task = Some(t.to_string());
+        }
+        if let Some(c) = update.context() {
+            self.said.context = Some(c.to_string());
+        }
+        self.events += 1;
+        self.said.why = None;
+        self.said.stopped = update.stops();
+        let _ = tx.send(update);
+        self.said.stopped
+    }
 }
 
 /// The events of one stream, as they're cut from its bytes.
@@ -83,7 +124,8 @@ impl Sse {
 fn result(text: &str, bearer: Option<&Bearer>) -> Result<Value, A2aError> {
     let r: JsonRpcResponse = serde_json::from_str(text).map_err(|e| A2aError::new("protocol", format!("the agent answered something that isn't JSON-RPC: {e}")))?;
     if let Some(e) = r.error {
-        return Err(A2aError::new("remote", format!("the agent answered error {}: {}", e.code, bearer::redact(bearer, &e.message))));
+        let code = if e.code == error_code::TASK_NOT_FOUND { "gone" } else { "remote" };
+        return Err(A2aError::new(code, format!("the agent answered error {}: {}", e.code, bearer::redact(bearer, &e.message))));
     }
     r.result.ok_or_else(|| A2aError::new("protocol", "the agent's answer has neither a result nor an error"))
 }
@@ -146,25 +188,14 @@ impl Agent {
     }
 
     /// Reads one stream to its end, sending each update; whether the task
-    /// stopped, and the task and context it named.
-    async fn follow(&self, r: reqwest::Response, artifacts: &mut Artifacts, said: &mut Delegated, tx: &UnboundedSender<Update>) -> Result<bool, A2aError> {
+    /// stopped.
+    async fn follow(&self, r: reqwest::Response, heard: &mut Heard, tx: &UnboundedSender<Update>) -> Result<bool, A2aError> {
         let is_stream = r.headers().get("content-type").and_then(|v| v.to_str().ok()).is_some_and(|c| c.to_ascii_lowercase().starts_with("text/event-stream"));
         let bearer = self.bearer.as_ref();
         let mut handle = |data: &str| -> Result<bool, A2aError> {
             let event: StreamResponse =
                 serde_json::from_value(result(data, bearer)?).map_err(|e| A2aError::new("protocol", format!("the agent sent an event A2A doesn't say: {e}")))?;
-            let update = outcome::of(event, artifacts, bearer);
-            // The agent's word over what it was given: it may go on in
-            // another task or context than the one it was asked to.
-            if let Some(t) = update.task() {
-                said.task = Some(t.to_string());
-            }
-            if let Some(c) = update.context() {
-                said.context = Some(c.to_string());
-            }
-            let stops = update.stops();
-            let _ = tx.send(update);
-            Ok(stops)
+            Ok(heard.take(event, bearer, tx))
         };
         if !is_stream {
             // An agent may answer a streaming call with one JSON answer: its
@@ -208,35 +239,94 @@ impl Agent {
             return_immediately: None,
         };
         let params = serde_json::to_value(SendMessageRequest { message, configuration: Some(config), metadata: None, tenant: None }).unwrap_or(Value::Null);
-        let mut said = Delegated { task: task.map(str::to_string), context: context.map(str::to_string), stopped: false };
-        let mut artifacts = Artifacts::default();
+        let mut heard = Heard { said: Delegated { task: task.map(str::to_string), context: context.map(str::to_string), ..Delegated::default() }, ..Heard::default() };
         let r = self.post(&client, &url, &rpc(methods::SEND_STREAMING_MESSAGE, params), true, None).await?;
-        if self.follow(r, &mut artifacts, &mut said, tx).await? {
-            said.stopped = true;
-            return Ok(said);
+        match self.follow(r, &mut heard, tx).await {
+            Ok(true) => {}
+            // It never took the text.
+            Err(e) if heard.events == 0 => return Err(e),
+            _ => self.pick_up(&client, &url, &mut heard, AGAIN, tx).await?,
         }
-        // The stream dropped before the task stopped: pick it up again.
-        for n in 0..RESUBSCRIBE {
-            let Some(task) = said.task.clone() else { break };
-            tokio::time::sleep(Duration::from_millis(500 << n)).await;
-            let params = serde_json::to_value(SubscribeToTaskRequest { id: task, tenant: None }).unwrap_or(Value::Null);
-            let Ok(r) = self.post(&client, &url, &rpc(methods::SUBSCRIBE_TO_TASK, params), true, None).await else { continue };
-            if self.follow(r, &mut artifacts, &mut said, tx).await? {
-                said.stopped = true;
-                return Ok(said);
+        Ok(heard.said)
+    }
+
+    /// Goes on with `task`, which an earlier call handed over and no longer
+    /// follows, to where it stops: its state now, what its artifacts say,
+    /// and each update from here on.
+    pub async fn resume(&self, task: &str, tx: &UnboundedSender<Update>) -> Result<Delegated, A2aError> {
+        let (client, url) = self.checked().await?;
+        let mut heard = Heard { said: Delegated { task: Some(task.to_string()), ..Delegated::default() }, ..Heard::default() };
+        self.pick_up(&client, &url, &mut heard, Duration::ZERO, tx).await?;
+        Ok(heard.said)
+    }
+
+    /// Follows the task `heard` names until it stops, or until the agent
+    /// has nothing to say of it `RESUBSCRIBE` times in a row. Err only when
+    /// the agent doesn't know the task.
+    async fn pick_up(&self, client: &reqwest::Client, url: &Url, heard: &mut Heard, first: Duration, tx: &UnboundedSender<Update>) -> Result<(), A2aError> {
+        let (mut silent, mut wait) = (0, first);
+        while silent < RESUBSCRIBE {
+            let Some(task) = heard.said.task.clone() else { return Ok(()) };
+            tokio::time::sleep(wait).await;
+            wait = (wait * 2).clamp(AGAIN, AGAIN_MAX);
+            let (before, began) = (heard.events, Instant::now());
+            let ended = match self.subscribe(client, url, &task).await {
+                Ok(r) => self.follow(r, heard, tx).await,
+                Err(e) => Err(e),
+            };
+            match ended {
+                Ok(true) => return Ok(()),
+                Ok(false) if heard.events > before => {
+                    silent = 0;
+                    if began.elapsed() >= HELD {
+                        wait = AGAIN;
+                    }
+                    continue;
+                }
+                // It isn't there to ask.
+                Err(e) if e.code == "transport" => heard.said.why = Some(e.message),
+                _ => match self.read(client, url, &task).await {
+                    Ok(t) => {
+                        if heard.take(StreamResponse::Task(t), self.bearer.as_ref(), tx) {
+                            return Ok(());
+                        }
+                    }
+                    Err(e) if e.code == "gone" => return Err(e),
+                    Err(e) => heard.said.why = Some(e.message),
+                },
             }
+            silent += 1;
         }
-        Ok(said)
+        Ok(())
+    }
+
+    /// The stream of `task`'s events from now on.
+    async fn subscribe(&self, client: &reqwest::Client, url: &Url, task: &str) -> Result<reqwest::Response, A2aError> {
+        let params = serde_json::to_value(SubscribeToTaskRequest { id: task.to_string(), tenant: None }).unwrap_or(Value::Null);
+        let request = rpc(methods::SUBSCRIBE_TO_TASK, params);
+        let answer = tokio::time::timeout(QUIET, self.post(client, url, &request, true, None));
+        answer.await.unwrap_or_else(|_| Err(A2aError::new("transport", "the agent didn't answer in time")))
+    }
+
+    /// `task` as the agent has it now.
+    async fn read(&self, client: &reqwest::Client, url: &Url, task: &str) -> Result<Task, A2aError> {
+        let params = serde_json::to_value(GetTaskRequest { id: task.to_string(), history_length: Some(0), tenant: None }).unwrap_or(Value::Null);
+        self.task(client, url, methods::GET_TASK, params).await
+    }
+
+    /// A plain call whose answer is a task.
+    async fn task(&self, client: &reqwest::Client, url: &Url, method: &str, params: Value) -> Result<Task, A2aError> {
+        let r = self.post(client, url, &rpc(method, params), false, Some(CALL)).await?;
+        let text = card::body(r, EVENT_MAX, "the agent's answer").await?;
+        serde_json::from_value(result(&String::from_utf8_lossy(&text), self.bearer.as_ref())?)
+            .map_err(|e| A2aError::new("protocol", format!("the agent answered {method} with something that isn't a task: {e}")))
     }
 
     /// Cancels `task` there: the task as the agent answers it.
     pub async fn cancel(&self, task: &str) -> Result<Update, A2aError> {
         let (client, url) = self.checked().await?;
         let params = serde_json::to_value(CancelTaskRequest { id: task.to_string(), metadata: None, tenant: None }).unwrap_or(Value::Null);
-        let r = self.post(&client, &url, &rpc(methods::CANCEL_TASK, params), false, Some(CALL)).await?;
-        let text = card::body(r, EVENT_MAX, "the agent's answer").await?;
-        let t: Task = serde_json::from_value(result(&String::from_utf8_lossy(&text), self.bearer.as_ref())?)
-            .map_err(|e| A2aError::new("protocol", format!("the agent answered CancelTask with something that isn't a task: {e}")))?;
+        let t = self.task(&client, &url, methods::CANCEL_TASK, params).await?;
         Ok(outcome::of(StreamResponse::Task(t), &mut Artifacts::default(), self.bearer.as_ref()))
     }
 }
@@ -256,9 +346,15 @@ mod tests {
     }
 
     #[test]
+    fn a_task_the_agent_doesnt_know_is_gone() {
+        let e = |code: i32| result(&format!(r#"{{"jsonrpc":"2.0","id":"1","error":{{"code":{code},"message":"no"}}}}"#), None).unwrap_err().code;
+        assert_eq!((e(-32001), e(-32004)), ("gone", "remote"));
+    }
+
+    #[test]
     fn a_remote_error_keeps_its_words_without_the_token() {
         let b = Bearer::new("tok-0123456789abcdef".into()).unwrap();
-        let e = result(r#"{"jsonrpc":"2.0","id":"1","error":{"code":-32001,"message":"no task for tok-0123456789abcdef"}}"#, Some(&b)).unwrap_err();
+        let e = result(r#"{"jsonrpc":"2.0","id":"1","error":{"code":-32602,"message":"no task for tok-0123456789abcdef"}}"#, Some(&b)).unwrap_err();
         assert_eq!(e.code, "remote");
         assert!(!e.message.contains("tok-0123"), "{}", e.message);
     }

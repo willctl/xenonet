@@ -11,7 +11,7 @@
 
 mod fake;
 
-use fake::{fake, roots, task, TOKEN};
+use fake::{artifact, fake, roots, task, TOKEN};
 use serde_json::json;
 use tokio::sync::mpsc;
 use xenonet_a2a::card::{self, Pinned};
@@ -69,7 +69,7 @@ async fn a_task_picked_up_again_brings_its_artifacts() {
     // The agent keeps each piece it streamed as a part of the artifact.
     let mut done = task("TASK_STATE_COMPLETED", None);
     done["task"]["artifacts"] = json!([{ "artifactId": "a1", "parts": [{ "text": "half" }, { "text": " and half" }] }]);
-    f.seen.lock().unwrap().subscribe.push_back(vec![done]);
+    f.seen.lock().unwrap().subscribe.push_back(Some(vec![done]));
     let (_, u) = delegate(&agent, "drop half way").await;
     let Some(Update::Done { text, .. }) = u.last() else { panic!("{u:?}") };
     assert_eq!(text.read(), "half and half");
@@ -111,6 +111,58 @@ async fn a_dropped_stream_is_picked_up_again_not_polled() {
     assert!(r.unwrap().stopped);
     assert!(matches!(u.last(), Some(Update::Done { text, .. }) if text.read() == "picked up"));
     assert_eq!(f.seen.lock().unwrap().methods, vec!["SendStreamingMessage", "SubscribeToTask"], "never GetTask");
+}
+
+#[tokio::test]
+async fn a_task_that_ended_while_its_stream_was_down_is_read_once() {
+    let f = fake();
+    let agent = f.agent().await;
+    {
+        let mut seen = f.seen.lock().unwrap();
+        seen.subscribe.push_back(None);
+        seen.task = Some(task("TASK_STATE_COMPLETED", Some("finished meanwhile")));
+    }
+    let (r, u) = delegate(&agent, "drop").await;
+    assert!(r.unwrap().stopped);
+    assert!(matches!(u.last(), Some(Update::Done { text, .. }) if text.read() == "finished meanwhile"), "{u:?}");
+    assert_eq!(f.seen.lock().unwrap().methods, vec!["SendStreamingMessage", "SubscribeToTask", "GetTask"]);
+    // One the agent doesn't have any more isn't asked for again.
+    {
+        let mut seen = f.seen.lock().unwrap();
+        seen.subscribe.push_back(None);
+        seen.task = None;
+    }
+    let (r, _) = delegate(&agent, "drop").await;
+    assert_eq!(r.unwrap_err().code, "gone");
+}
+
+#[tokio::test]
+async fn streams_that_say_something_dont_use_up_the_tries() {
+    let f = fake();
+    let agent = f.agent().await;
+    // An agent that ends each of its streams with the task still going.
+    for n in 0..3 {
+        f.seen.lock().unwrap().subscribe.push_back(Some(vec![task("TASK_STATE_WORKING", None), artifact("a1", &format!("{n}"), n > 0)]));
+    }
+    let (r, u) = delegate(&agent, "drop").await;
+    assert!(r.unwrap().stopped);
+    assert!(matches!(u.last(), Some(Update::Done { text, .. }) if text.read() == "picked up\n\n012"), "{u:?}");
+}
+
+#[tokio::test]
+async fn a_task_is_resumed_from_its_id() {
+    let f = fake();
+    let agent = f.agent().await;
+    f.seen.lock().unwrap().subscribe.push_back(Some(vec![task("TASK_STATE_WORKING", None), artifact("a1", "the rest", false)]));
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let r = agent.resume("task-1", &tx).await.unwrap();
+    assert!(r.stopped);
+    assert_eq!(r.context.as_deref(), Some("ctx-1"));
+    assert!(matches!(rx.recv().await, Some(Update::Working { .. })));
+    assert!(!f.seen.lock().unwrap().methods.contains(&"SendStreamingMessage".to_string()), "nothing is handed over again");
+    // The card's pin holds here too.
+    f.seen.lock().unwrap().version = "2.0.0".into();
+    assert_eq!(agent.resume("task-1", &tx).await.unwrap_err().code, "changed");
 }
 
 #[tokio::test]
