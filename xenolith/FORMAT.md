@@ -232,7 +232,8 @@ Logical replication to the reporting box; cut over on Friday.
 
 - Heading: `## HH:MM · <app> · <title>`.
 - Head lines, each optional, in this order, before any body text:
-  `tags: a, b`, `pages: [[slug]], [[slug]]`, and `sources: note:<id>, ...`
+  `tags: a, b`, `pages: [[slug]], [[slug]]`, `from: outside content` when a note behind it
+  was marked `external`, and `sources: note:<id>, ...`
   (the notes the curator wrote the entry from). Each ends with two spaces
   when another follows.
 - Body: Markdown, up to the next entry, day heading or comment line. Links in
