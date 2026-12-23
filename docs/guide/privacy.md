@@ -24,6 +24,8 @@
 
 - XenoNet's [error log](troubleshooting.md) stays in its state folder, with home folders as `~` and anything like a key taken out. It never holds transcripts, prompts or titles. `xenonet diagnose` and Copy diagnostics make a summary for you to share, and send nothing themselves. Ask Codex or Claude Code starts a session on this computer, which talks to its provider as any session of yours does. That session reads the summary and XenoNet's code, and its instructions tell it never to file or send anything.
 
+- The transcript search index (`search.sqlite` in the cache folder) holds the text of your prompts and the replies. Only you can read it, and it can be deleted: XenoNet builds it again.
+
 - [Provider refusals](refusals.md) XenoNet notices are kept in its state folder until you delete them: the refusal itself always, and the transcript up to it only if you turn keeping context on. They never leave this computer; `xenonet refusals export` writes them to a file for you, scrubbed of home folders and keys with `--scrub`.
 
 - If you [connect Spotify](spotify.md), XenoNet talks to Spotify to sign in, to read what's playing every few seconds while a window is open, and to send the commands you give or turn on. Nothing of your sessions goes to Spotify, and what's playing goes nowhere else.
