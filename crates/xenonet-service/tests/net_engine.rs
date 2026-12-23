@@ -945,6 +945,12 @@ enum Sends {
     /// The thread ends at the first handoff that says it was taken, as when
     /// XenoNet stops there.
     StopsAtTaken,
+    /// What says a handoff was taken fails for this network, as when its
+    /// entry can't be kept, and for the one this machine is no longer in.
+    FailsTaken {
+        network: String,
+        left: String,
+    },
 }
 
 impl xenonet_model::ops::Net for Recording {
@@ -982,6 +988,11 @@ impl xenonet_model::ops::Net for Recording {
         self.sent.lock().unwrap().push(out.clone());
         if self.sends == Sends::Lost {
             return Ok(());
+        }
+        if let Sends::FailsTaken { network, left } = &self.sends {
+            if out.body["op"] == "taken" && out.network.as_ref().is_some_and(|n| n == network || n == left) {
+                return Err("the test fails this send".into());
+            }
         }
         assert!(self.sends != Sends::StopsAtTaken || out.body["op"] != "taken", "the test stops this thread here");
         self.inner.send(out)
@@ -4193,6 +4204,37 @@ async fn a_handoff_taken_as_xenonet_stopped_is_still_told() {
     assert_eq!((settled(&t.n1)[0]["by"].clone(), settled(&t.n2)[0]["by"].clone()), (Value::Null, json!(t.contractor.agt(VM_ATLAS))), "who took it, only where they're known");
     tokio::time::sleep(Duration::from_millis(3000)).await;
     assert_eq!((settled(&t.n1).len(), settled(&t.n2).len()), (1, 1), "told once");
+    drop(t);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// A network whose send failed is told on a later tick that a handoff made
+/// here was taken, and the one that was told isn't told again. One this
+/// machine has left isn't kept to be told.
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn a_network_whose_send_failed_is_told_later_that_a_handoff_was_taken() {
+    let root = std::env::temp_dir().join(format!("xenonet-settled-failed-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let t = two_networks(&root).await;
+    let mine = t.desk.agent(DESK_ATLAS, "handoff", json!({ "goal": "Finish refunds", "done": "The form", "next": "The rest" })).await["id"].as_str().unwrap().to_string();
+    let db = t.desk.world.setup.db.as_ref().unwrap();
+    let kept = || db.setting(&format!("handoff-nets:{mine}")).unwrap();
+    let left = "net_left".to_string();
+    db.set_setting(&format!("handoff-nets:{mine}"), Some(&json!([t.n1, t.n2, left]))).unwrap();
+    let net = t.desk.world.engine.net.get();
+    t.desk.world.engine.net.set(Arc::new(Recording { inner: net.clone(), sends: Sends::FailsTaken { network: t.n2.clone(), left }, sent: std::sync::Mutex::new(Vec::new()) }));
+    // Another session of desk's takes it.
+    let v = t.desk.agent(DESK_LEDGER, "handoff", json!({ "accept": mine })).await;
+    assert_eq!(v["taken"], json!(true), "{v}");
+    let settled = |network: &str| ops_of(&t.desk, network, &mine).into_iter().filter(|b| b["op"] == "taken").count();
+    assert_eq!((settled(&t.n1), settled(&t.n2)), (1, 0), "N2's failed");
+    assert_eq!(kept(), json!([t.n2]), "only N2 is still to be told");
+    t.desk.world.engine.net.set(net);
+    until("N2 is told", 20, || async { settled(&t.n2) == 1 }).await;
+    until("nothing is left to tell", 5, || async { kept().is_null() }).await;
+    assert_eq!((settled(&t.n1), settled(&t.n2)), (1, 1), "each told once");
     drop(t);
     let _ = std::fs::remove_dir_all(root);
 }
