@@ -158,7 +158,7 @@ fn listen_command(file: &str) -> String {
 pub(crate) const SIGN_IN_VARIABLE: &str = "CLAUDE_CODE_OAUTH_TOKEN";
 
 /// The variable that makes Claude Code read that token from a descriptor
-/// (up to a newline) and delete the variable, as of 2.1.327.
+/// (up to a newline) and delete the variable, as of 2.1.357.
 pub(crate) const SIGN_IN_FD_VARIABLE: &str = "CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR";
 
 mod asked;
@@ -263,6 +263,8 @@ impl Platform for Adapter {
     }
 
     fn sign_in_vars(&self) -> Vec<&'static str> {
+        // `claude auth status` names each USE_ provider and the API key rather
+        // than its folder's sign-in when they're set (2.1.357).
         [
             "ANTHROPIC_API_KEY",
             "ANTHROPIC_AUTH_TOKEN",
@@ -272,6 +274,8 @@ impl Platform for Adapter {
             "CLAUDE_CODE_USE_BEDROCK",
             "CLAUDE_CODE_USE_VERTEX",
             "CLAUDE_CODE_USE_FOUNDRY",
+            "CLAUDE_CODE_USE_MANTLE",
+            "CLAUDE_CODE_USE_ANTHROPIC_AWS",
         ]
         .to_vec()
     }
