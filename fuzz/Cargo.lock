@@ -252,7 +252,6 @@ checksum = "b2af5e4349ff8bcacbe251d3bb4e803f43dc8c57d008cd595cc5971bf74c1fac"
 dependencies = [
  "base64 0.22.1",
  "biscuit-parser",
- "biscuit-quote",
  "ed25519-dalek",
  "hex",
  "nom",
@@ -280,19 +279,6 @@ dependencies = [
  "quote",
  "thiserror 2.0.24",
  "time",
-]
-
-[[package]]
-name = "biscuit-quote"
-version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "56ce98ad951e9772f63f7ab7c9ed736030848129122e499f2fe5e5fe8518bf89"
-dependencies = [
- "biscuit-parser",
- "manyhow",
- "proc-macro2",
- "quote",
- "syn 3.0.10",
 ]
 
 [[package]]

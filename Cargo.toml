@@ -165,9 +165,8 @@ xenonet-store = { path = "crates/xenonet-store" }
 # root alone, and fakes of them.
 xenonet-keys = { path = "crates/xenonet-keys" }
 # Authority as Biscuit tokens (xenonet-authz): offline attenuation and a
-# Datalog authorizer. No PEM or full regex; 6.0.0 doesn't build without
-# its datalog-macro feature.
-biscuit-auth = { version = "7", default-features = false, features = ["datalog-macro"] }
+# Datalog authorizer. No PEM, full regex or Datalog macros.
+biscuit-auth = { version = "7", default-features = false }
 # The network's Ed25519 signatures, HKDF-SHA256, ChaCha20-Poly1305, HMAC
 # and SHA-256: ring, which rustls already builds on.
 ring = "0.17"

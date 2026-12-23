@@ -266,7 +266,9 @@ machine signing key) and written as `xenolith_grant_…`. Both go through
 the same parser, roots and revocations (`Token::parse_with`).
 
 Rights are read from the authority block alone, so a block a holder
-appends can only narrow. XenoNet keeps a token's revocation id and the
+appends can only narrow. One with a regular expression or a closure is
+refused, and a decision stops at a fixed count of steps, so none can make
+it slow. XenoNet keeps a token's revocation id and the
 capability words it was minted for, never the token. A token is shown
 once, travels as `Authorization: Bearer`, and never goes in a URL.
 
