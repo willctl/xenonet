@@ -979,6 +979,36 @@ async fn a_folder_named_before_its_first_session_is_read_once_it_has_one() {
     std::fs::remove_dir_all(&home).expect("cleaned up");
 }
 
+struct Broken;
+impl Lister for Broken {
+    fn sessions(&self, _: &dyn xenonet_adapter::reader::VendorCheck) -> Result<Vec<Value>, String> {
+        Err("its settings can't be read".into())
+    }
+    fn transcript(&self, _: &dyn xenonet_adapter::reader::VendorCheck, _: &str, _: Option<&str>, _: f64, _: &dyn Fn() -> Vec<String>) -> Result<Value, String> {
+        Err("its settings can't be read".into())
+    }
+}
+
+// A listing that fails keeps the sessions on the map, but not those of a
+// folder she took away.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_folder_taken_away_leaves_the_map_when_the_folder_left_cant_be_listed() {
+    let raw = "0190d3e0-0000-7000-8000-00000000eeee";
+    let id = format!("claude:{raw}");
+    let (home, _, cfg) = two_folders_world("broken", &[".claude-work"], raw);
+    let s = real_state(cfg, crate::runtime::saved::in_memory());
+    let claude = s.lister("claude").expect("its lister");
+    let mut parts = claude.parts();
+    parts[0].1 = Arc::new(Broken);
+    claude.set(parts);
+    s.refresh_map().await.expect("a map");
+    assert!(s.has(&id));
+    s.set_app_roots(json!("claude"), json!([])).await.expect("taken away");
+    assert!(!s.has(&id));
+    s.end();
+    std::fs::remove_dir_all(&home).expect("cleaned up");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_named_folder_thats_gone_from_the_disk_can_be_taken_away() {
     let (home, home_s, cfg) = two_folders_world("deleted", &[".claude-work", ".claude-play"], "0190d3e0-0000-7000-8000-00000000abab");
