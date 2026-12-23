@@ -89,6 +89,7 @@ impl Proxy {
     fn make(provider: Provider, origin: String, credential: &Credential, log: Log, stand_in: bool) -> Result<Proxy, String> {
         let signed = provider.sign(credential).ok_or("the sign-in isn't one that can be sent")?;
         // Another part of the process may have put the same provider in place.
+        #[expect(deprecated, reason = "ring, as xenonet_os::net::tls_provider says")]
         let _ = rustls::crypto::ring::default_provider().install_default();
         // No redirect: the credential goes to the one host.
         let mut client = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).connect_timeout(Duration::from_secs(30)).read_timeout(SILENCE);
