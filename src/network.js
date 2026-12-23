@@ -401,7 +401,7 @@ export function createNetwork({ modals, calls, sfx = () => {}, toast = () => {},
   function startHtml() {
     const lead = view.from === "add" ? `<p class="pj-note">A machine joins a network, so adding one starts with a network here.</p>` : "";
     return `<p class="ac-lead">Start a network here</p>${lead}
-      <div class="ac-form">
+      <div class="ac-form" data-yours-enter>
         <label class="ac-field"><span class="ac-k">Its name</span><input class="ac-input" data-net-name value="home" maxlength="64" spellcheck="false" autocomplete="off"></label>
         <label class="ac-field"><span class="ac-k">This machine's id</span><input class="ac-input" data-net-self placeholder="studio" maxlength="32" spellcheck="false" autocomplete="off"></label>
         <label class="ac-field"><span class="ac-k">Relay</span><select class="ac-input" data-net-relay-kind><option value="">None: the LAN and direct paths only</option><option value="own">Your own iroh-relay</option><option value="n0">n0's public relays (rate-limited, run by n0)</option></select></label>
@@ -419,7 +419,7 @@ export function createNetwork({ modals, calls, sfx = () => {}, toast = () => {},
       <p class="pj-note">On a machine that's in the network, choose Add a machine. It shows one line to run here, in a terminal:</p>
       <pre class="ac-message">xenonet net join &lt;invite&gt; &lt;code&gt;</pre>
       <p class="pj-note">Or paste that line, or its invite and code, here. The invite works once, for ten minutes.</p>
-      <div class="ac-form">
+      <div class="ac-form" data-yours-enter>
         <label class="ac-field"><span class="ac-k">Invite</span><input class="ac-input" data-net-join-invite placeholder="xni2_…" spellcheck="false" autocomplete="off"></label>
         <label class="ac-field"><span class="ac-k">Code</span><input class="ac-input" type="password" data-net-join-code data-yours placeholder="KX7Q-49MZ-T2" spellcheck="false" autocomplete="off"></label>
         <label class="ac-field"><span class="ac-k">Its address</span><input class="ac-input" data-net-join-at placeholder="192.168.1.20:47861, when the invite names no relay" spellcheck="false" autocomplete="off"></label>
@@ -430,7 +430,7 @@ export function createNetwork({ modals, calls, sfx = () => {}, toast = () => {},
 
   function addHtml() {
     return `<p class="ac-lead">Add a machine</p>
-      <div class="ac-form">
+      <div class="ac-form" data-yours-enter>
         <label class="ac-field"><span class="ac-k">Its id</span><input class="ac-input" data-net-add-host value="${h(view.host ?? "")}" placeholder="laptop" maxlength="32" spellcheck="false" autocomplete="off"></label>
       </div>
       <label class="net-check"><input type="checkbox" data-net-add-window ${view.window ? "checked" : ""}> I'll use a XenoNet window on it</label>
@@ -1100,8 +1100,10 @@ export function createNetwork({ modals, calls, sfx = () => {}, toast = () => {},
         if (e.target.matches("[data-net-mdns]")) void lan(e.target.checked);
         if (e.target.matches("[data-net-share], [data-net-share-actor], [data-net-share-all]")) void share();
       });
+      // Enter in a form so marked presses its button, which is yours
+      // (electron/trust.js).
       panel.addEventListener("keydown", (e) => {
-        if (e.key !== "Enter" || !e.target.matches?.("input")) return;
+        if (e.key !== "Enter" || !e.target.matches?.("[data-yours-enter] input")) return;
         panel.querySelector("[data-net-make], [data-net-create], [data-net-join], [data-net-publish]")?.click();
       });
     }

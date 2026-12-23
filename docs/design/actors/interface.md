@@ -1071,17 +1071,23 @@ The actor API adds no route that reads transcripts.
     with cua-driver installed, or a Bot's driver.
   - To XenoNet that looks like you. It's the same exposure connecting agents
     has today ([dots.md](dots.md) and [muse.md](muse.md) raised it).
-- **XenoNet Dev's control channel is a developer's tool, and any local
-  program on a development machine can drive it.** It clicks, types and
-  evaluates in XenoNet Dev's window, and runs only in XenoNet Dev, never in
-  the installed XenoNet.
+- **Any program of your account can drive XenoNet's window through its
+  control channel.** It clicks, types and runs palette commands, in the
+  installed XenoNet as in XenoNet Dev, so what it does the window does.
   - Outside the demo and test instances, whose data is made up, it refuses
-    input aimed at what's yours alone (`data-yours`: Allow, Connect, New
-    token, Add): a click or either end of a drag on one, and Enter or Space
-    while one has focus. That keeps an agent checking its work from
-    pressing them in passing.
-  - It isn't a wall. Its `eval` and `cdp` reach anything the page can, the
-    window key included, so whatever drives XenoNet Dev can act as you there.
+    what's yours alone (`data-yours`: Allow, Connect, New token, Add, what
+    the network sees): a click or either end of a drag on one or on its
+    label, Enter or Space while one has focus, and Enter in a field where it
+    presses one (`data-yours-enter`). Two palette commands act at once, with
+    no button after them, and are refused by their id, their row and Enter
+    alike (`yours`): pausing and resuming messages, and keeping refusals'
+    full context. That keeps an agent checking its work from pressing them
+    in passing.
+  - The standing settings the console's tools change (the projects folder
+    and its rules, identities, the theme) aren't among them.
+  - It isn't a wall. In XenoNet Dev, `eval` and `cdp` reach anything the page
+    can, the window key included, so whatever drives it can act as you there.
+    The installed XenoNet has neither.
 
 ### Left open
 

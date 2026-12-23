@@ -632,7 +632,9 @@ export function createDriver(app) {
       return { ...st, message: app.message() };
     },
     message: () => app.message?.() ?? null,
-    commands: () => app.commands.map(({ id, label, key }) => ({ id, label, ...(key ? { key } : {}) })),
+    // The palette's commands; `yours` marks one the control channel runs only
+    // in the demo and test instances (electron/trust.js).
+    commands: () => app.commands.map(({ id, label, key, yours }) => ({ id, label, ...(key ? { key } : {}), ...(yours ? { yours } : {}) })),
     async refusals(action = "open", value, opts) {
       const st = await act(() => app.refusals.action(action, value), opts);
       return { ...st, refusals: app.refusals.state };
