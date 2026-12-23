@@ -114,7 +114,7 @@ fn a_session_whose_agent_has_gone_is_let_go() {
     let (w, dir) = world("gone");
     let side = AcpSide::new(Duration::from_mins(30));
     let (session, heard) = started(&side, &w, &dir, "hello");
-    soon("its first turn ends", || side.holds(&session));
+    soon("its first turn ends", || side.holds(&session) && !heard.lock().unwrap().is_empty());
     assert_eq!(heard.lock().unwrap()[0]["live"], json!(true));
     std::fs::write(dir.join("stop"), "").unwrap();
     soon("it's no longer held", || !side.holds(&session));
@@ -197,8 +197,8 @@ mod fake {
             let result = match m["method"].as_str() {
                 Some("initialize") => json!({ "protocolVersion": 1, "agentCapabilities": { "loadSession": Path::new("keeps").exists() } }),
                 // As Hermes answers for a session it doesn't have.
-                Some("session/load") if Path::new("lost").exists() => Value::Null,
-                Some("session/load") => json!({}),
+                Some("session/load") if Path::new("lost").exists() => json!({}),
+                Some("session/load") => json!({ "modes": { "currentModeId": "default", "availableModes": [{ "id": "default", "name": "Default" }] } }),
                 Some("session/new") => json!({ "sessionId": "s1" }),
                 Some("session/prompt") => {
                     if said == "ask" {

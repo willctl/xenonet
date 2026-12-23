@@ -440,6 +440,7 @@ async fn an_earlier_session_is_loaded_without_its_history() {
     host.said("echo:").await;
     assert_eq!(host.texts().len(), 1, "{:?}", host.texts());
     assert!(matches!(client.load(&SessionId::new("lost"), &cwd, None).await, Err(AcpError::Agent { .. })));
+    assert!(matches!(client.load(&SessionId::new("forgotten"), &cwd, None).await, Err(AcpError::Agent { .. })));
     client.close().await;
 }
 
@@ -473,9 +474,9 @@ async fn close_stops_the_agent_and_what_it_started() {
 mod fake {
     use super::*;
     use agent_client_protocol::v1::schema::{
-        AgentCapabilities, CancelNotification, ContentChunk, CreateTerminalRequest, InitializeRequest, InitializeResponse, LoadSessionRequest, McpServer, NewSessionRequest,
-        NewSessionResponse, PermissionOption, PermissionOptionKind, PromptRequest, PromptResponse, ReadTextFileRequest, RequestPermissionOutcome, RequestPermissionRequest,
-        SessionNotification, TextContent, ToolCallUpdate, ToolCallUpdateFields, ToolKind, WriteTextFileRequest,
+        AgentCapabilities, CancelNotification, ContentChunk, CreateTerminalRequest, InitializeRequest, InitializeResponse, LoadSessionRequest, LoadSessionResponse, McpServer,
+        NewSessionRequest, NewSessionResponse, PermissionOption, PermissionOptionKind, PromptRequest, PromptResponse, ReadTextFileRequest, RequestPermissionOutcome,
+        RequestPermissionRequest, SessionMode, SessionModeState, SessionNotification, TextContent, ToolCallUpdate, ToolCallUpdateFields, ToolKind, WriteTextFileRequest,
     };
     use agent_client_protocol::v1::ConnectionTo;
     use agent_client_protocol::{Agent, Lines};
@@ -622,12 +623,15 @@ mod fake {
                 .on_receive_request(
                     // The history first, then the answer.
                     async move |req: LoadSessionRequest, responder, cx: ConnectionTo<agent_client_protocol::Client>| {
-                        if &*req.session_id.0 != "kept" {
-                            return responder.respond_with_error(agent_client_protocol::Error::invalid_params());
+                        match &*req.session_id.0 {
+                            "kept" => {}
+                            // As Hermes answers for a session it doesn't have.
+                            "forgotten" => return responder.respond(LoadSessionResponse::new()),
+                            _ => return responder.respond_with_error(agent_client_protocol::Error::invalid_params()),
                         }
                         say(&cx, &req.session_id, "an old question".into())?;
                         say(&cx, &req.session_id, "an old answer".into())?;
-                        responder.respond(agent_client_protocol::v1::schema::LoadSessionResponse::new())
+                        responder.respond(LoadSessionResponse::new().modes(SessionModeState::new("default", vec![SessionMode::new("default", "Default")])))
                     },
                     agent_client_protocol::on_receive_request!(),
                 )
