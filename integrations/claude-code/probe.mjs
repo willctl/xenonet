@@ -15,6 +15,7 @@ import { fileURLToPath } from "node:url";
 const CLI = "@anthropic-ai/claude-code";
 const KEY = "sk-ant-made-up";
 const SESSION = "11111111-1111-4111-8111-111111111111";
+const COPY = "22222222-2222-4222-8222-222222222222";
 
 // The flags XenoNet passes (adapters/claude-code/src/{lib,sandbox,asked}.rs).
 const FLAGS = [
@@ -39,8 +40,8 @@ const WRONG = {
 
 // The fields XenoNet reads of a transcript's lines, by the line's type.
 const LINE_FIELDS = {
-  assistant: ["effort", "isApiErrorMessage", "isSidechain", "message.content", "message.id", "message.model", "message.stop_reason", "message.usage.cache_creation", "message.usage.input_tokens", "timestamp", "uuid", "version"],
-  user: ["isCompactSummary", "isMeta", "isSidechain", "message.content", "timestamp", "uuid", "version"],
+  assistant: ["effort", "isApiErrorMessage", "isSidechain", "message.content", "message.id", "message.model", "message.stop_reason", "message.usage.cache_creation", "message.usage.input_tokens", "requestSessionId", "sessionId", "timestamp", "uuid", "version"],
+  user: ["isCompactSummary", "isMeta", "isSidechain", "message.content", "sessionId", "timestamp", "turnOrigin", "uuid", "version"],
 };
 
 // The fields XenoNet reads of a hook's input.
@@ -127,6 +128,9 @@ export async function probe({ dir, versions, run }) {
     const own = path.join(dir, "settings.json");
     fs.writeFileSync(own, JSON.stringify({ hooks }));
     const told = await claude("-p", "--session-id", SESSION, "--output-format", "stream-json", "--verbose", "--settings", own, "--setting-sources=", "--permission-mode", "default", "--allowedTools", "Bash", "--", "take a turn");
+    // A copy, made while there are replies to copy: each names the session
+    // that asked for it.
+    await claude("-p", "--resume", SESSION, "--fork-session", "--session-id", COPY, "--settings", own, "--", "carry on");
     // Compacted before it fails, since the failed prompt stays in the
     // conversation.
     await claude("-p", "--resume", SESSION, "--settings", own, "/compact");
@@ -136,7 +140,9 @@ export async function probe({ dir, versions, run }) {
     const heardOf = {};
     for (const h of lines(heard)) heardOf[h.hook_event_name] = HOOK_FIELDS.filter((k) => k in h || heardOf[h.hook_event_name]?.includes(k));
     const projects = path.join(home, ".claude/projects");
-    const transcript = fs.readdirSync(projects).flatMap((p) => lines(path.join(projects, p, `${SESSION}.jsonl`)));
+    const read = (id) => fs.readdirSync(projects).flatMap((p) => lines(path.join(projects, p, `${id}.jsonl`)));
+    const copy = read(COPY);
+    const transcript = [...read(SESSION), ...copy];
     const fields = Object.fromEntries(Object.entries(LINE_FIELDS).map(([type, ks]) => [type, ks.filter((k) => transcript.some((l) => l.type === type && at(l, k) !== undefined))]));
     const failed = transcript.find((l) => l.isApiErrorMessage);
     return {
@@ -146,6 +152,7 @@ export async function probe({ dir, versions, run }) {
         "contract/hooks.json": { events: [...events].sort(), overHttp: Object.fromEntries(Object.entries(heardOf).sort()) },
         "contract/transcript.json": {
           fields,
+          copied: copy.some((l) => l.type === "assistant" && l.sessionId === COPY && l.requestSessionId === SESSION),
           apiError: failed && { model: failed.message.model, stop_reason: failed.message.stop_reason },
           result: Object.keys(stream.find((e) => e.type === "result") ?? {}).filter((k) => ["is_error", "permission_denials", "result", "session_id", "subtype", "total_cost_usd", "usage"].includes(k)).sort(),
           types: [...new Set(transcript.map((l) => l.type))].sort(),
