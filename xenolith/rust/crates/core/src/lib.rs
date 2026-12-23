@@ -24,6 +24,7 @@ pub mod grants;
 pub mod held;
 pub mod inbox;
 pub mod keys;
+pub mod life;
 pub mod lint;
 pub mod lock;
 pub mod models;
