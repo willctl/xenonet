@@ -910,7 +910,17 @@ impl Shared {
     /// was kept.
     fn with_writer<T>(&self, net: &NetFile, f: impl FnOnce(&mut Writer, &dyn Signer) -> R<T>) -> R<T> {
         let key = self.identity.machine_key()?;
-        let done = crate::persist::on_turn(self.opts.persist.as_ref(), || self.writer_in(&mut self.writer.locked(), net).and_then(|w| f(w, key.as_ref())));
+        let done = crate::persist::on_turn(self.opts.persist.as_ref(), || {
+            let mut slot = self.writer.locked();
+            let done = self.writer_in(&mut slot, net).and_then(|w| f(w, key.as_ref()));
+            // Before the turn ends: the next to write would go on from a
+            // place that wasn't kept.
+            if done.is_err() {
+                *slot = None;
+            }
+            done
+        });
+        // The turn itself may not have been kept.
         if done.is_err() {
             *self.writer.locked() = None;
         }

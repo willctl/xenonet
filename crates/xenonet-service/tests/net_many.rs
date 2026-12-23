@@ -535,6 +535,27 @@ async fn a_send_made_while_an_entry_is_applied_and_one_beside_it_both_go() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_entry_after_one_that_failed_takes_the_place_it_left() {
+    // One thread's entries are refused once they're numbered, and another
+    // writes beside it: no place is left out, which nobody could ever fill.
+    let studio = Host::new("failed", "studio").await;
+    let (s, v) = studio.call("POST", "/api/net/create", json!({ "name": "home", "host": "studio" })).await;
+    assert_eq!(s, 200, "{v}");
+    let n = studio.svc.node().shared().clone();
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (beside, stopped) = (n.clone(), stop.clone());
+    let refused = std::thread::spawn(move || {
+        while !stopped.load(std::sync::atomic::Ordering::SeqCst) {
+            beside.write_entry(xenonet_net::feed::Kind::Claim, json!("no object")).unwrap_err();
+        }
+    });
+    let seqs: Vec<u64> = (0..300).map(|i| n.write_entry(xenonet_net::feed::Kind::Claim, claim("claim", &format!("{i}.rs"))).unwrap().seq).collect();
+    stop.store(true, std::sync::atomic::Ordering::SeqCst);
+    refused.join().unwrap();
+    assert_eq!(seqs, (1..=300).collect::<Vec<u64>>());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn settings_changed_while_presence_has_the_store_wait_for_it() {
     // This machine's presence reads the network while it has the store's
     // turn; settings changed beside it wait for the store before the
