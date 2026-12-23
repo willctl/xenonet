@@ -6,6 +6,7 @@ pub mod app;
 pub mod assistant;
 pub mod connect;
 pub mod context;
+pub mod doctor;
 pub mod forward;
 pub mod integrations;
 pub mod keys;

@@ -18,13 +18,11 @@ xenonet-adapter.workspace = true
 xenonet-os.workspace = true
 xenonet-text.workspace = true
 xenonet-schema.workspace = true
-# The runtime (src/runtime.rs): the Doctor and Diagnostics cores over the
-# other cores, the engine's process self-test, the network's
-# checks, whether git needs the developer tools, and the checks'
-# processes and timers.
+# The machine and the runtime (src/machine.rs, runtime.rs): the Doctor and
+# Diagnostics cores over the other cores, the network's checks, whether git
+# needs the developer tools, and the checks' processes and timers.
 tokio.workspace = true
 xenonet-api.workspace = true
-xenonet-engine.workspace = true
 xenonet-net.workspace = true
 xenonet-sources.workspace = true
 # The cells group runs Adytum's own checks in this process, not its binary

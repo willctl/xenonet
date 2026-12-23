@@ -66,7 +66,7 @@ const BASE = new Set(["xenonet-text", "xenonet-os", "xenonet-model"]);
 // why it needs that many now.
 const COMPOSITION = {
   "xenonet-state": { ceiling: 7, phase: 7, why: "the map's runtime drives the readers, the store, the saved state, the blocks, the components and the demo's world beside the map's data" },
-  "xenonet-doctor": { ceiling: 7, phase: 7, why: "its verdicts read the components, the engine, the network, the sources and the registry's checks" },
+  "xenonet-doctor": { ceiling: 6, phase: 7, why: "its verdicts read the components, the network, the sources and the registry's checks" },
 };
 // The surfaces: xenonet-api and the base crates alone.
 const SURFACES = {

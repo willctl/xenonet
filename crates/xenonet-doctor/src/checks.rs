@@ -167,9 +167,7 @@ pub trait DoctorHost {
     async fn statfs(&self, dir: &str) -> Option<Value>;
     /// Why the store in a folder can't be used (data from an earlier
     /// build, or another version's store), or None when it can.
-    async fn store(&self, _dir: &str) -> Option<String> {
-        None
-    }
+    async fn store(&self, dir: &str) -> Option<String>;
     /// The xenonet command on PATH: its file, whether it's installed and
     /// ours, what it runs, and whether that's gone.
     async fn command(&self) -> Value;
