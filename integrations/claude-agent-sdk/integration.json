@@ -47,8 +47,7 @@
   ],
   "minimum": null,
   "unverified": [
-    "The body api.anthropic.com/api/oauth/usage answers with: it needs a real sign-in. The path is in the CLI this SDK ships (2.1.357), and the window's fields are the SDK's own types for it. To check: watch the drift log's row for anthropic/oauth/usage on a signed-in machine.",
-    "Transcripts over 5 MiB, which the SDK reads only from the last compaction on. To check: add a case that long to cases.mjs."
+    "The body api.anthropic.com/api/oauth/usage answers with: it needs a real sign-in. The path is in the CLI this SDK ships (2.1.357), and the window's fields are the SDK's own types for it. To check: watch the drift log's row for anthropic/oauth/usage on a signed-in machine."
   ],
-  "notes": "XenoNet doesn't install the SDK: it reads the same files the same way in Rust, and is held to the SDK's answers. For a wider check, the probe makes cases up by a seed (its first lines say how)."
+  "notes": "XenoNet doesn't install the SDK: it reads the same files the same way in Rust, and is held to the SDK's answers. For a wider check, the probe makes cases up by a seed (its first lines say how). Two differences are left as they are. In a transcript over 5 MiB the SDK skips what precedes the last compaction, so when the conversation went back to before it, XenoNet shows earlier messages the SDK leaves out. And XenoNet shows the calls a host program hid (hostHiddenToolUseIds)."
 }

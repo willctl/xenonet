@@ -77,10 +77,11 @@ fn differences(name: &str, cases: &[Value]) -> Vec<String> {
         for (id, want) in case["messages"].as_object().expect("its messages") {
             let want = want.as_array().expect("a list");
             let messages = sdk::messages(&projects, id);
-            check("message", &messages.all(), want);
+            let all = messages.all();
+            check("message", &all, want);
             // A page is the same messages, wherever it's cut.
-            let (n, third) = (want.len(), want.len() / 3);
-            check("message of a page,", &messages.page(third, n + 5), &want[third..]);
+            let (n, third) = (all.len(), all.len() / 3);
+            check("message of a page,", &messages.page(third, n + 5), &all[third..]);
             assert!(messages.page(n + 1, n + 2).is_empty() && messages.page(n, third).is_empty());
         }
     }
