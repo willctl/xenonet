@@ -1,0 +1,18 @@
+{
+  "subagent_id": "0190d3e0-0000-7000-8000-000000000003",
+  "attempt_id": "at1.00000000000000000000000000000000",
+  "parent_session_id": "0190d3e0-0000-7000-8000-000000000001",
+  "child_session_id": "0190d3e0-0000-7000-8000-000000000003",
+  "subagent_type": "explore",
+  "description": "Say hi",
+  "prompt": "SAY hi",
+  "status": "completed",
+  "started_at": "2026-12-23T17:22:12.893808331Z",
+  "completed_at": "2026-12-23T17:22:13.352639597Z",
+  "duration_ms": 467,
+  "tool_calls": 0,
+  "turns": 1,
+  "effective_context_source": "new",
+  "child_cwd": "/home/ada/atlas",
+  "effective_model_id": "mock"
+}

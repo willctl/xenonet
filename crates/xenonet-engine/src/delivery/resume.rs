@@ -6,7 +6,7 @@
 //! ```text
 //! claude -p --resume <id> [--settings <listen file>]
 //! codex exec resume <id> -
-//! grok -r <id> --output-format json --prompt-file <file>
+//! grok -r <id> --output-format streaming-messages-json --prompt-file <file>
 //! ```
 //!
 //! The router uses this only for a session you allowed (or any, under
@@ -177,7 +177,7 @@ mod tests {
         assert_eq!(env.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>(), ["CODEX_HOME", "CODEXX", "OPENCODE_X", "HOME"]);
         // Grok Build reads its prompt from a file the deliverer adds.
         let (grok, args) = resume_command(&format!("grok:{id}"), None).unwrap();
-        assert_eq!((grok.as_str(), args), ("grok", vec!["-r".into(), id.to_string(), "--output-format".into(), "json".into(), "--prompt-file".to_string()]));
+        assert_eq!((grok.as_str(), args), ("grok", vec!["-r".into(), id.to_string(), "--output-format".into(), "streaming-messages-json".into(), "--prompt-file".to_string()]));
         let env = resume_env(vec![("GROK_SESSION_ID".into(), "x"), ("GROK_HOME".into(), "/g")]);
         assert_eq!(env.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>(), ["GROK_HOME"]);
     }

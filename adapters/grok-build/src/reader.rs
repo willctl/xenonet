@@ -22,6 +22,7 @@ use xenonet_claude_code::reader::claude_line;
 use xenonet_model::usage::{Speed, TokenUsage};
 use xenonet_sources::line_events::{self, LineFile, OpenRun};
 use xenonet_sources::lines::{grok_kind_of, GrokLine};
+use xenonet_sources::live::js::{ev, nv, sv};
 use xenonet_sources::live::telemetry::refusals;
 
 pub const SOURCE: &str = "spacexai/grok-build/update-line";
@@ -45,6 +46,7 @@ struct Counted {
 struct Session {
     run: Option<OpenRun>,
     usage_stamp: Option<String>,
+    window_stamp: Option<String>,
     counted: HashMap<String, Counted>,
 }
 
@@ -71,8 +73,7 @@ impl Reader {
     /// it's asked after each of a session's lines.
     fn usage(&mut self, t: &mut dyn Tail, vendor: &dyn VendorCheck, at: &Where, live: bool, out: &mut Vec<Emit>) {
         let Some(dir) = at.file.as_str().and_then(|f| Path::new(f).parent()) else { return };
-        let Ok(m) = std::fs::metadata(dir.join("usage.json")) else { return };
-        let stamp = format!("{}:{}", m.len(), xenonet_os::fs::mtime_ms_of(&m).unwrap_or(f64::NAN));
+        let Some(stamp) = stamp_of(&dir.join("usage.json")) else { return };
         let Some(i) = t.find(&at.session_id) else { return };
         let s = self.sessions.entry(at.session_id.clone()).or_default();
         if s.usage_stamp.as_deref() == Some(stamp.as_str()) {
@@ -116,6 +117,46 @@ impl Reader {
     }
 }
 
+/// How full the context is as an update says it: Grok puts the running
+/// count in the notification's own _meta (`params._meta.totalTokens`), and
+/// writes no usage_update to the file.
+fn context_used(raw: &Value) -> Option<Value> {
+    let n = &raw["params"]["_meta"]["totalTokens"];
+    (raw["method"] == "session/update" && n.as_f64().is_some_and(|n| n > 0.0)).then(|| n.clone())
+}
+
+/// Why a turn ended, on the line that ends one: end_turn, cancelled,
+/// error, …
+fn turn_completed(raw: &Value) -> Option<String> {
+    let u = &raw["params"]["update"];
+    (raw["method"] == "_x.ai/session/update" && u["sessionUpdate"] == "turn_completed").then(|| u["stop_reason"].as_str().unwrap_or_default().to_string())
+}
+
+/// A file's stamp, to read it again only when it was written since.
+fn stamp_of(file: &Path) -> Option<String> {
+    let m = std::fs::metadata(file).ok()?;
+    Some(format!("{}:{}", m.len(), xenonet_os::fs::mtime_ms_of(&m).unwrap_or(f64::NAN)))
+}
+
+impl Reader {
+    /// The model's context window, which no line says: signals.json, beside
+    /// the updates, has it from the first turn's end. One number, checked
+    /// here, so the file has no schema of its own.
+    fn window(&mut self, t: &mut dyn Tail, at: &Where) {
+        let Some(file) = at.file.as_str().and_then(|f| Path::new(f).parent()).map(|d| d.join("signals.json")) else { return };
+        let (Some(stamp), Some(i)) = (stamp_of(&file), t.find(&at.session_id)) else { return };
+        let s = self.sessions.entry(at.session_id.clone()).or_default();
+        if s.window_stamp.as_ref() == Some(&stamp) {
+            return;
+        }
+        s.window_stamp = Some(stamp);
+        let said = std::fs::read_to_string(file).ok().and_then(|t| xenonet_text::json::parse(&t).ok());
+        if let Some(w) = said.as_ref().and_then(|v| v.get("contextWindowTokens")).filter(|w| w.as_f64().is_some_and(|w| w > 0.0)) {
+            t.set_context_window(i, w.clone());
+        }
+    }
+}
+
 impl Tailed for Reader {
     fn id(&self) -> &'static str {
         "grok"
@@ -153,6 +194,7 @@ impl Tailed for Reader {
         // (its runs of chunks).
         t.session(&at.session_id, "grok");
         t.observe_servers(&raw);
+        let (used, ended) = (context_used(&raw), turn_completed(&raw));
         let o = GrokLine::new(raw);
         let s = self.sessions.entry(at.session_id.clone()).or_default();
         let file = LineFile { run: RefCell::new(s.run.take()), ..LineFile::new(Some(at.agent_id.clone())) };
@@ -161,10 +203,28 @@ impl Tailed for Reader {
         refusals(t, "grok", at, &o.raw, &events, live, out);
         let read = claude_line(t, at, "grok", o.ts(), &events, live, now, out);
         self.usage(t, vendor, at, live, out);
+        self.window(t, at);
+        if let (Some(used), Some(i)) = (used, t.find(&at.session_id)) {
+            t.set_context_used(i, used);
+        }
+        // The turn's end, unless a hook said it first.
+        if let (Some(why), Some(i)) = (ended, t.find(&at.session_id)) {
+            let ts = o.ts().ok().filter(|t| t.is_finite()).unwrap_or(now);
+            if t.turn_active(i) {
+                let duration = t.duration(i, ts);
+                t.end_turn(i, ts, false);
+                t.activity(i, ev(vec![("kind", sv("turn-end")), ("duration", Some(duration)), ("ts", nv(ts))]), live, now, out);
+            }
+            if why == "end_turn" {
+                t.ask_if_question(i, ts, live, now, out);
+            }
+        }
         read
     }
 
-    /// Grok Build's lines don't say when a turn ends; its hooks do.
+    /// A turn's end is a line of its own (turn_completed), but its hooks
+    /// say it too, sooner, and a turn whose process died writes neither:
+    /// so its hooks are heard, and a turn gone quiet still settles.
     fn lines_end_turns(&self) -> bool {
         false
     }

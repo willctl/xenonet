@@ -9,6 +9,10 @@
 //! finds its tables by their headers, takes out the lines from each header
 //! to the next, and writes its own at the end. A server of that name
 //! written another way is one XenoNet doesn't edit.
+//!
+//! Grok writes the same values its own way whenever it saves the file: a
+//! list of more than one over several lines, and a string with a quote or a
+//! backslash in it (a path on Windows) in single quotes. Both are read.
 
 use serde_json::{Map, Value};
 use xenonet_text::json::stringify;
@@ -87,13 +91,15 @@ pub struct Line {
 }
 
 /// The file's lines. A line inside a multi-line string (""" or ''') is one
-/// of its value's.
+/// of its value's, and so is one inside a list, whose first line has the
+/// whole list as its value.
 pub fn toml_lines(text: &str) -> Vec<Line> {
     let header = re!(format!(r"^[{SPACE}]*\[\[?([^\[\]#]+)\]\]?[{SPACE}]*(#{DOT}*)?$"));
     let pair = re!(format!(r"^[{SPACE}]*([^=#{SPACE}][^=#]*?)[{SPACE}]*=[{SPACE}]*({DOT}*)$"));
     let mut out = Vec::new();
     let mut path: Vec<String> = Vec::new();
     let mut open: Option<&str> = None;
+    let mut list: Option<usize> = None;
     for line in text.split('\n') {
         let bare = line.strip_suffix('\r').unwrap_or(line);
         if let Some(q) = open {
@@ -101,6 +107,16 @@ pub fn toml_lines(text: &str) -> Vec<Line> {
             if bare.matches(q).count() % 2 == 1 {
                 open = None;
             }
+            continue;
+        }
+        if let Some(at) = list {
+            let whole = out[at].value.get_or_insert_with(String::new);
+            whole.push('\n');
+            whole.push_str(bare);
+            if !list_open(whole) {
+                list = None;
+            }
+            out.push(Line { text: line.into(), header: false, path: path.clone(), key: None, value: None });
             continue;
         }
         let parts = header.captures(bare).and_then(|h| key_parts(&h[1]));
@@ -112,7 +128,10 @@ pub fn toml_lines(text: &str) -> Vec<Line> {
         let m = pair.captures(bare);
         let key = m.as_ref().and_then(|m| key_parts(&m[1]));
         let value = key.as_ref().and_then(|_| m.as_ref().map(|m| m[2].to_string()));
-        if let Some(v) = &value {
+        if let Some(v) = value.as_ref().filter(|v| list_open(v)) {
+            debug_assert!(v.starts_with('['));
+            list = Some(out.len());
+        } else if let Some(v) = &value {
             for q in ["\"\"\"", "'''"] {
                 if v.matches(q).count() % 2 == 1 {
                     open = Some(q);
@@ -122,6 +141,69 @@ pub fn toml_lines(text: &str) -> Vec<Line> {
         out.push(Line { text: line.into(), header: false, path: path.clone(), key, value });
     }
     out
+}
+
+// The string text begins with, and what comes after it: in double quotes, as
+// JSON reads it, or in single quotes (one or three), as it is. None for
+// anything else, a """ string among them, which nothing here writes.
+fn string(text: &str) -> Option<(String, &str)> {
+    for q in ["'''", "'"] {
+        if let Some(rest) = text.strip_prefix(q) {
+            let end = rest.find(q)?;
+            // Up to two quotes of the string's own can touch the closing three.
+            let own = if q.len() == 3 { rest[end + 3..].bytes().take(2).take_while(|b| *b == b'\'').count() } else { 0 };
+            return Some((rest[..end + own].to_string(), &rest[end + own + q.len()..]));
+        }
+    }
+    if text.starts_with("\"\"\"") {
+        return None;
+    }
+    let mut escaped = false;
+    let end = text.strip_prefix('"')?.bytes().position(|b| {
+        let ends = b == b'"' && !escaped;
+        escaped = b == b'\\' && !escaped;
+        ends
+    })? + 2;
+    match xenonet_text::json::parse(&text[..end]).ok()? {
+        Value::String(s) => Some((s, &text[end..])),
+        _ => None,
+    }
+}
+
+// Text without the white space, line ends and comments it begins with.
+fn past(text: &str) -> &str {
+    let mut t = text.trim_start_matches(is_space);
+    while t.starts_with('#') {
+        t = t.find('\n').map_or("", |n| &t[n..]).trim_start_matches(is_space);
+    }
+    t
+}
+
+// Whether a value is a list whose end hasn't come yet: brackets still open,
+// outside its strings and comments.
+fn list_open(value: &str) -> bool {
+    let mut t = trim(value);
+    if !t.starts_with('[') {
+        return false;
+    }
+    let mut depth = 0;
+    while let Some(c) = past(t).chars().next() {
+        t = past(t);
+        if let Some((_, rest)) = string(t) {
+            t = rest;
+            continue;
+        }
+        match c {
+            '[' => depth += 1,
+            ']' => depth -= 1,
+            _ => {}
+        }
+        if depth == 0 {
+            return false;
+        }
+        t = &t[c.len_utf8()..];
+    }
+    true
 }
 
 fn is_server(path: &[String], name: &str) -> bool {
@@ -191,13 +273,29 @@ pub fn with_server(text: &str, name: &str, command: &str, args: &[String], env: 
     Ok(format!("{gap}{}\n", server_toml(name, command, args, env)))
 }
 
-// A value as XenoNet writes them: a string, or a list of strings, as JSON
-// reads them; None for any other.
+// A value as XenoNet or Grok writes them: a string, or a list of strings;
+// None for any other.
 fn value(text: &str) -> Option<Value> {
-    match xenonet_text::json::parse(trim(text)).ok()? {
-        v @ Value::String(_) => Some(v),
-        Value::Array(a) if a.iter().all(Value::is_string) => Some(Value::Array(a)),
-        _ => None,
+    let t = trim(text);
+    let Some(mut t) = t.strip_prefix('[') else {
+        let (s, rest) = string(t)?;
+        return past(rest).is_empty().then_some(Value::String(s));
+    };
+    let mut list = Vec::new();
+    loop {
+        t = past(t);
+        if let Some(rest) = t.strip_prefix(']') {
+            return past(rest).is_empty().then_some(Value::Array(list));
+        }
+        let (s, rest) = string(t)?;
+        list.push(Value::String(s));
+        t = past(rest);
+        // A comma, which the last one can have too.
+        t = match t.strip_prefix(',') {
+            Some(rest) => rest,
+            None if t.starts_with(']') => t,
+            None => return None,
+        };
     }
 }
 
@@ -205,7 +303,7 @@ fn value(text: &str) -> Option<Value> {
 /// (`[mcp_servers.<name>]` and `[mcp_servers.<name>.env]`), as JSON has
 /// them: `{ mcp_servers: { <name>: { command, args, url, enabled, env } } }`,
 /// each part only when it's written in a form XenoNet reads (a string, or a
-/// list of strings, as JSON writes them; true or false). What the MCP-info
+/// list of strings, as it or Grok writes them; true or false). What the MCP-info
 /// catalog reads of Grok Build's settings.
 pub fn mcp_servers(text: &str) -> Value {
     let mut servers = Map::new();
@@ -338,7 +436,11 @@ mod tests {
             with_server("", "xenonet-dev", "/x", &["mcp".into(), "console".into()], &[]).unwrap(),
             "[mcp_servers.xenonet-dev]\ncommand = \"/x\"\nargs = [\"mcp\", \"console\"]\n\n[mcp_servers.xenonet-dev.env]\n"
         );
-        assert_eq!(read_server("[mcp_servers.xenonet]\ncommand = 'literal'\nenv = { A = \"b\" }", "xenonet"), Some(json!({ "args": null })));
+        assert_eq!(
+            read_server("[mcp_servers.xenonet]\ncommand = \"\"\"long\"\"\"\nenv = { A = \"b\" }", "xenonet"),
+            Some(json!({ "args": null })),
+            "a form it doesn't read is left out"
+        );
     }
 
     #[test]
@@ -357,6 +459,36 @@ mod tests {
             assert!(with_server(text, "xenonet", "/x", &[], &[]).is_err());
         }
         assert!(!foreign_server(MINE, "xenonet") && !foreign_server("[mcp_servers]\nother = {}", "xenonet"));
+    }
+
+    // What Grok Build 1.0.116 made of the file when it saved it (grok mcp
+    // add), with XenoNet's server on Windows in it.
+    const SAVED_BY_GROK: &str = "[mcp_servers.xenonet]\ncommand = 'C:\\Program Files\\XenoNet\\xenonet.exe'\nargs = [\n    \"mcp\",\n    \"console\",\n]\n\n[mcp_servers.xenonet.env]\nXENONET_PORT = \"47840\"\n\n[mcp_servers.one]\ncommand = \"node\"\nargs = [\n    'say \"hi\"',\n    '''it's \"\\''',\n    \"#a, ]\",\n    \"[mcp_servers.x]\",\n]\nenabled = true\n";
+
+    #[test]
+    fn values_as_grok_saves_them() {
+        let server = read_server(SAVED_BY_GROK, "xenonet").unwrap();
+        assert_eq!(server["command"], serde_json::json!("C:\\Program Files\\XenoNet\\xenonet.exe"));
+        assert_eq!((&server["args"], &server["env"]), (&serde_json::json!(["mcp", "console"]), &serde_json::json!({ "XENONET_PORT": "47840" })));
+        let one = &mcp_servers(SAVED_BY_GROK)["mcp_servers"]["one"];
+        assert_eq!(one, &serde_json::json!({ "command": "node", "args": ["say \"hi\"", "it's \"\\", "#a, ]", "[mcp_servers.x]"], "enabled": true }));
+        // Taking a server out takes the whole of its list.
+        let left = without_server(SAVED_BY_GROK, "one");
+        assert!(left.ends_with("XENONET_PORT = \"47840\"\n"), "{left}");
+        // Writing it again puts XenoNet's in place of what Grok saved.
+        let again = with_server(SAVED_BY_GROK, "xenonet", "/x", &["mcp".into()], &[]).unwrap();
+        assert!(again.starts_with("[mcp_servers.one]") && again.ends_with("[mcp_servers.xenonet]\ncommand = \"/x\"\nargs = [\"mcp\"]\n\n[mcp_servers.xenonet.env]\n"), "{again}");
+    }
+
+    #[test]
+    fn a_list_goes_on_until_its_end() {
+        assert_eq!(value("[ # none\n\"a\", # one ]\n 'b' ]  # done"), Some(serde_json::json!(["a", "b"])));
+        assert!(list_open("[") && list_open("[\"]\",") && list_open("[ # ]") && list_open("[[1, 2],"));
+        assert!(!list_open("[]") && !list_open("[[1], [2]]") && !list_open("\"[\"") && !list_open("'['"));
+        for bad in ["[\"a\" \"b\"]", "[1]", "\"a\" b", "\"\"\"a\"\"\"", "'a", "{ a = 1 }", ""] {
+            assert_eq!(value(bad), None, "{bad}");
+        }
+        assert_eq!(value("'''a''''"), Some(serde_json::json!("a'")));
     }
 
     #[test]
