@@ -31,6 +31,13 @@ test("a folder you named shows under its app, and is one more thing to connect",
   assert.match(await shown({ apps: [claude], roots: [work("present")] }), /disabled>Connected</);
 });
 
+test("with no app on this computer, it says which it works with, and there's nothing to connect", async () => {
+  const absent = (app, name) => entry(app, name, [change("hooks", "missing")], { cli: null, installed: false });
+  const html = await shown({ apps: [absent("claude", "Claude Code"), absent("codex", "Codex"), absent("grok", "Grok Build")] });
+  assert.match(html, /works with Claude Code, Codex and Grok Build, and none of them is on this computer yet/);
+  assert.match(html, /disabled>Connect</);
+});
+
 test("what needs a command that isn't here doesn't hold Connected back; settings that can't be read do", async () => {
   const codex = entry("codex", "Codex", [change("mcp", "missing", { needs: "codex" }), change("hooks", "present")], { cli: null });
   const html = await shown({ apps: [codex] });
