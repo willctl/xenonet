@@ -447,7 +447,10 @@ impl Shared {
     }
 
     /// An address record from `from`, taken when this machine's copy of
-    /// the chain says it is `from`'s own and holds now.
+    /// the chain says the member it's of signed it, and it's newer than the
+    /// one held. One past its time is taken as a hint where to dial, as the
+    /// kept ones are (`load_records`): what a member passes on of another is
+    /// as old as that one's last connection to it.
     pub(super) fn address_in(&self, from: &str, record: &Value, how: &'static str) {
         let Some(t) = self.link2() else { return };
         let r = match AddressRecord::parse(record) {
@@ -457,11 +460,23 @@ impl Shared {
                 return;
             }
         };
+        let how = if r.host == from { how } else { "forwarded" };
+        let key = (r.network.clone(), r.host.clone());
+        // Held already, as most are on a connect: one more way it was
+        // found, and nothing to check or pass on. Nor is an older one.
+        let held = t.records.locked().get(&key).map(|(at, v)| (*at, v == record));
+        if let Some((at, same)) = held.filter(|(at, _)| *at >= r.at) {
+            if at == r.at && same {
+                t.found.locked().entry(key).or_default().insert(how);
+            }
+            return;
+        }
         let now = self.now().max(0.0) as u64;
         let checked = {
             let roster = self.roster();
             match roster.view_ref() {
-                Some(v) => r.verify(v, now).map_err(|e| e.message),
+                // As of when it was made, unless that's ahead of the clock.
+                Some(v) => r.verify(v, r.at.min(now)).map_err(|e| e.message),
                 None => Err("this machine's chain is empty".into()),
             }
         };
@@ -469,33 +484,24 @@ impl Shared {
         // machine key, which `verify` checked, so whoever passes it on can
         // withhold it but not change it. Never one of this machine's.
         let me = self.network().map(|n| n.host);
-        let how = if r.host == from { how } else { "forwarded" };
         if let Err(why) = checked.and_then(|()| if me.as_deref() == Some(r.host.as_str()) { Err(format!("{from} sent this machine's own address record")) } else { Ok(()) }) {
             self.log("net.link2", &format!("an address record from {from} was refused: {why} (made at {}, for {} s; now {now})", r.at, r.ttl));
             return;
         }
         {
             let mut held = t.records.locked();
-            let key = (r.network.clone(), r.host.clone());
-            if let Some((at, _)) = held.get(&key) {
-                if *at > r.at {
-                    return;
-                }
-                if *at == r.at {
-                    // Held already: one more way it was found, and nothing
-                    // to pass on.
-                    t.found.locked().entry(key).or_default().insert(how);
-                    return;
-                }
+            if held.get(&key).is_some_and(|(at, _)| *at >= r.at) {
+                return;
             }
-            held.insert(key, (r.at, record.clone()));
+            held.insert(key.clone(), (r.at, record.clone()));
         }
         self.keep_records(&r.network);
-        // A record this machine hadn't held goes on to the other members
-        // it's connected to now, so a machine that just joined, or moved,
-        // is found by members it hasn't reached yet.
+        // One that holds now, which this machine hadn't, goes on to the
+        // other members it's connected to, so a machine that just joined,
+        // or moved, is found by members it hasn't reached yet.
+        let left = r.until().saturating_sub(now);
         let skip = [Some(from), Some(r.host.as_str())];
-        if let Some(view) = self.roster().view_ref() {
+        if let Some(view) = self.roster().view_ref().filter(|_| left > 0) {
             for (host, m) in &view.members {
                 let p = peer_id(&m.keys);
                 if !skip.contains(&Some(host.as_str())) && t.links.is_connected(p) {
@@ -504,10 +510,10 @@ impl Shared {
             }
         }
         let direct: Vec<std::net::SocketAddr> = r.addrs.iter().filter_map(|a| a.parse().ok()).collect();
-        let ttl = Duration::from_millis(r.until().saturating_sub(now));
+        let ttl = if left > 0 { Duration::from_millis(left) } else { Duration::from_secs(ADDRESS_TTL_S) };
         let peer = PeerId(r.endpoint);
         if t.dial.addresses().put(peer, &direct, r.relay.as_deref(), ttl).is_ok() {
-            t.found.locked().entry((r.network.clone(), r.host.clone())).or_default().insert(how);
+            t.found.locked().entry(key).or_default().insert(how);
             t.links.nudge(peer);
         }
     }
