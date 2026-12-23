@@ -1,0 +1,729 @@
+{
+  "@a2a-js/sdk": [
+    {
+      "headers": {
+        "a2a-version": "1.0",
+        "accept": "application/json",
+        "content-type": "application/json"
+      },
+      "id": "number",
+      "method": "SendMessage",
+      "params": {
+        "configuration": {
+          "acceptedOutputModes": [
+            "text/plain"
+          ]
+        },
+        "message": {
+          "messageId": "js-1",
+          "metadata": {
+            "target": "claude:x"
+          },
+          "parts": [
+            {
+              "text": "Is the build green?"
+            }
+          ],
+          "role": "ROLE_USER"
+        }
+      }
+    },
+    {
+      "headers": {
+        "a2a-version": "1.0",
+        "accept": "application/json",
+        "content-type": "application/json"
+      },
+      "id": "number",
+      "method": "GetTask",
+      "params": {
+        "historyLength": 1,
+        "id": "task-1"
+      }
+    },
+    {
+      "headers": {
+        "a2a-version": "1.0",
+        "accept": "application/json",
+        "content-type": "application/json"
+      },
+      "id": "number",
+      "method": "SendMessage",
+      "params": {
+        "configuration": {
+          "acceptedOutputModes": [
+            "text/plain"
+          ]
+        },
+        "message": {
+          "contextId": "ctx-1",
+          "messageId": "js-2",
+          "parts": [
+            {
+              "text": "And the tests?"
+            }
+          ],
+          "role": "ROLE_USER"
+        }
+      }
+    },
+    {
+      "headers": {
+        "a2a-version": "1.0",
+        "accept": "application/json",
+        "content-type": "application/json"
+      },
+      "id": "number",
+      "method": "SendMessage",
+      "params": {
+        "configuration": {
+          "acceptedOutputModes": [
+            "text/plain"
+          ]
+        },
+        "message": {
+          "messageId": "js-3",
+          "metadata": {
+            "target": "claude:elsewhere"
+          },
+          "parts": [
+            {
+              "text": "hi"
+            }
+          ],
+          "role": "ROLE_USER"
+        }
+      }
+    },
+    {
+      "headers": {
+        "a2a-version": "1.0",
+        "accept": "text/event-stream",
+        "content-type": "application/json"
+      },
+      "id": "number",
+      "method": "SendStreamingMessage",
+      "params": {
+        "configuration": {
+          "acceptedOutputModes": [
+            "text/plain"
+          ]
+        },
+        "message": {
+          "messageId": "js-4",
+          "metadata": {
+            "target": "claude:x"
+          },
+          "parts": [
+            {
+              "text": "Is the build green?"
+            }
+          ],
+          "role": "ROLE_USER"
+        }
+      }
+    },
+    {
+      "headers": {
+        "a2a-version": "1.0",
+        "accept": "text/event-stream",
+        "content-type": "application/json"
+      },
+      "id": "number",
+      "method": "SendStreamingMessage",
+      "params": {
+        "configuration": {
+          "acceptedOutputModes": [
+            "text/plain"
+          ]
+        },
+        "message": {
+          "messageId": "js-5",
+          "metadata": {
+            "target": "claude:x"
+          },
+          "parts": [
+            {
+              "url": "https://example.com/a.pdf"
+            }
+          ],
+          "role": "ROLE_USER"
+        }
+      }
+    },
+    {
+      "headers": {
+        "a2a-version": "1.0",
+        "accept": "application/json",
+        "content-type": "application/json"
+      },
+      "id": "number",
+      "method": "SendMessage",
+      "params": {
+        "configuration": {
+          "acceptedOutputModes": [
+            "text/plain"
+          ],
+          "returnImmediately": true
+        },
+        "message": {
+          "messageId": "js-6",
+          "metadata": {
+            "target": "claude:slow"
+          },
+          "parts": [
+            {
+              "text": "Take your time"
+            }
+          ],
+          "role": "ROLE_USER"
+        }
+      }
+    },
+    {
+      "headers": {
+        "a2a-version": "1.0",
+        "accept": "text/event-stream",
+        "content-type": "application/json"
+      },
+      "id": "number",
+      "method": "SubscribeToTask",
+      "params": {
+        "id": "task-1"
+      }
+    },
+    {
+      "headers": {
+        "a2a-version": "1.0",
+        "accept": "text/event-stream",
+        "content-type": "application/json"
+      },
+      "id": "number",
+      "method": "SubscribeToTask",
+      "params": {
+        "id": "task-1"
+      }
+    },
+    {
+      "headers": {
+        "a2a-version": "1.0",
+        "accept": "application/json",
+        "content-type": "application/json"
+      },
+      "id": "number",
+      "method": "SendMessage",
+      "params": {
+        "configuration": {
+          "acceptedOutputModes": [
+            "text/plain"
+          ],
+          "returnImmediately": true
+        },
+        "message": {
+          "messageId": "js-7",
+          "metadata": {
+            "target": "claude:never"
+          },
+          "parts": [
+            {
+              "text": "Never mind"
+            }
+          ],
+          "role": "ROLE_USER"
+        }
+      }
+    },
+    {
+      "headers": {
+        "a2a-version": "1.0",
+        "accept": "application/json",
+        "content-type": "application/json"
+      },
+      "id": "number",
+      "method": "CancelTask",
+      "params": {
+        "id": "task-1"
+      }
+    },
+    {
+      "headers": {
+        "a2a-version": "1.0",
+        "accept": "application/json",
+        "content-type": "application/json"
+      },
+      "id": "number",
+      "method": "CancelTask",
+      "params": {
+        "id": "task-1"
+      }
+    },
+    {
+      "headers": {
+        "a2a-version": "1.0",
+        "accept": "application/json",
+        "content-type": "application/json"
+      },
+      "id": "number",
+      "method": "ListTasks",
+      "params": {
+        "pageSize": 2
+      }
+    },
+    {
+      "headers": {
+        "a2a-version": "1.0",
+        "accept": "application/json",
+        "content-type": "application/json"
+      },
+      "id": "number",
+      "method": "ListTasks",
+      "params": {
+        "pageSize": 2,
+        "pageToken": "313a31",
+        "status": "TASK_STATE_COMPLETED"
+      }
+    },
+    {
+      "headers": {
+        "a2a-version": "1.0",
+        "accept": "application/json",
+        "content-type": "application/json"
+      },
+      "id": "number",
+      "method": "GetTask",
+      "params": {
+        "id": "nope"
+      }
+    },
+    {
+      "headers": {
+        "a2a-version": "1.0",
+        "accept": "application/json",
+        "content-type": "application/json"
+      },
+      "id": "number",
+      "method": "SendMessage",
+      "params": {
+        "configuration": {
+          "acceptedOutputModes": [
+            "text/plain"
+          ],
+          "taskPushNotificationConfig": {
+            "taskId": "task-1",
+            "url": "https://example.com/hook"
+          }
+        },
+        "message": {
+          "messageId": "js-8",
+          "metadata": {
+            "target": "claude:x"
+          },
+          "parts": [
+            {
+              "text": "hi"
+            }
+          ],
+          "role": "ROLE_USER"
+        }
+      }
+    },
+    {
+      "headers": {
+        "a2a-version": "1.0",
+        "accept": "text/event-stream",
+        "content-type": "application/json"
+      },
+      "id": "number",
+      "method": "SendStreamingMessage",
+      "params": {
+        "configuration": {
+          "acceptedOutputModes": [
+            "text/plain"
+          ]
+        },
+        "message": {
+          "messageId": "js-9",
+          "metadata": {
+            "target": "claude:x"
+          },
+          "parts": [
+            {
+              "text": "hi"
+            }
+          ],
+          "role": "ROLE_USER"
+        }
+      }
+    }
+  ],
+  "a2a-sdk": [
+    {
+      "headers": {
+        "a2a-version": "1.0",
+        "accept": "*/*",
+        "content-type": "application/json"
+      },
+      "id": "string",
+      "method": "SendMessage",
+      "params": {
+        "configuration": {
+          "acceptedOutputModes": [
+            "text/plain"
+          ]
+        },
+        "message": {
+          "messageId": "py-1",
+          "metadata": {
+            "target": "claude:x"
+          },
+          "parts": [
+            {
+              "text": "Is the build green?"
+            }
+          ],
+          "role": "ROLE_USER"
+        }
+      }
+    },
+    {
+      "headers": {
+        "a2a-version": "1.0",
+        "accept": "*/*",
+        "content-type": "application/json"
+      },
+      "id": "string",
+      "method": "GetTask",
+      "params": {
+        "historyLength": 1,
+        "id": "task-1"
+      }
+    },
+    {
+      "headers": {
+        "a2a-version": "1.0",
+        "accept": "*/*",
+        "content-type": "application/json"
+      },
+      "id": "string",
+      "method": "SendMessage",
+      "params": {
+        "configuration": {
+          "acceptedOutputModes": [
+            "text/plain"
+          ]
+        },
+        "message": {
+          "contextId": "ctx-1",
+          "messageId": "py-2",
+          "parts": [
+            {
+              "text": "And the tests?"
+            }
+          ],
+          "role": "ROLE_USER"
+        }
+      }
+    },
+    {
+      "headers": {
+        "a2a-version": "1.0",
+        "accept": "*/*",
+        "content-type": "application/json"
+      },
+      "id": "string",
+      "method": "SendMessage",
+      "params": {
+        "configuration": {
+          "acceptedOutputModes": [
+            "text/plain"
+          ]
+        },
+        "message": {
+          "messageId": "py-3",
+          "metadata": {
+            "target": "claude:elsewhere"
+          },
+          "parts": [
+            {
+              "text": "hi"
+            }
+          ],
+          "role": "ROLE_USER"
+        }
+      }
+    },
+    {
+      "headers": {
+        "a2a-version": "1.0",
+        "accept": "text/event-stream",
+        "content-type": "application/json"
+      },
+      "id": "string",
+      "method": "SendStreamingMessage",
+      "params": {
+        "configuration": {
+          "acceptedOutputModes": [
+            "text/plain"
+          ]
+        },
+        "message": {
+          "messageId": "py-4",
+          "metadata": {
+            "target": "claude:x"
+          },
+          "parts": [
+            {
+              "text": "Is the build green?"
+            }
+          ],
+          "role": "ROLE_USER"
+        }
+      }
+    },
+    {
+      "headers": {
+        "a2a-version": "1.0",
+        "accept": "text/event-stream",
+        "content-type": "application/json"
+      },
+      "id": "string",
+      "method": "SendStreamingMessage",
+      "params": {
+        "configuration": {
+          "acceptedOutputModes": [
+            "text/plain"
+          ]
+        },
+        "message": {
+          "messageId": "py-5",
+          "metadata": {
+            "target": "claude:x"
+          },
+          "parts": [
+            {
+              "url": "https://example.com/a.pdf"
+            }
+          ],
+          "role": "ROLE_USER"
+        }
+      }
+    },
+    {
+      "headers": {
+        "a2a-version": "1.0",
+        "accept": "*/*",
+        "content-type": "application/json"
+      },
+      "id": "string",
+      "method": "SendMessage",
+      "params": {
+        "configuration": {
+          "acceptedOutputModes": [
+            "text/plain"
+          ],
+          "returnImmediately": true
+        },
+        "message": {
+          "messageId": "py-6",
+          "metadata": {
+            "target": "claude:slow"
+          },
+          "parts": [
+            {
+              "text": "Take your time"
+            }
+          ],
+          "role": "ROLE_USER"
+        }
+      }
+    },
+    {
+      "headers": {
+        "a2a-version": "1.0",
+        "accept": "text/event-stream",
+        "content-type": "application/json"
+      },
+      "id": "string",
+      "method": "SubscribeToTask",
+      "params": {
+        "id": "task-1"
+      }
+    },
+    {
+      "headers": {
+        "a2a-version": "1.0",
+        "accept": "text/event-stream",
+        "content-type": "application/json"
+      },
+      "id": "string",
+      "method": "SubscribeToTask",
+      "params": {
+        "id": "task-1"
+      }
+    },
+    {
+      "headers": {
+        "a2a-version": "1.0",
+        "accept": "*/*",
+        "content-type": "application/json"
+      },
+      "id": "string",
+      "method": "SendMessage",
+      "params": {
+        "configuration": {
+          "acceptedOutputModes": [
+            "text/plain"
+          ],
+          "returnImmediately": true
+        },
+        "message": {
+          "messageId": "py-7",
+          "metadata": {
+            "target": "claude:never"
+          },
+          "parts": [
+            {
+              "text": "Never mind"
+            }
+          ],
+          "role": "ROLE_USER"
+        }
+      }
+    },
+    {
+      "headers": {
+        "a2a-version": "1.0",
+        "accept": "*/*",
+        "content-type": "application/json"
+      },
+      "id": "string",
+      "method": "CancelTask",
+      "params": {
+        "id": "task-1"
+      }
+    },
+    {
+      "headers": {
+        "a2a-version": "1.0",
+        "accept": "*/*",
+        "content-type": "application/json"
+      },
+      "id": "string",
+      "method": "CancelTask",
+      "params": {
+        "id": "task-1"
+      }
+    },
+    {
+      "headers": {
+        "a2a-version": "1.0",
+        "accept": "*/*",
+        "content-type": "application/json"
+      },
+      "id": "string",
+      "method": "ListTasks",
+      "params": {
+        "pageSize": 2
+      }
+    },
+    {
+      "headers": {
+        "a2a-version": "1.0",
+        "accept": "*/*",
+        "content-type": "application/json"
+      },
+      "id": "string",
+      "method": "ListTasks",
+      "params": {
+        "pageSize": 2,
+        "pageToken": "313a31",
+        "status": "TASK_STATE_COMPLETED"
+      }
+    },
+    {
+      "headers": {
+        "a2a-version": "1.0",
+        "accept": "*/*",
+        "content-type": "application/json"
+      },
+      "id": "string",
+      "method": "GetTask",
+      "params": {
+        "id": "nope"
+      }
+    },
+    {
+      "headers": {
+        "a2a-version": "1.0",
+        "accept": "*/*",
+        "content-type": "application/json"
+      },
+      "id": "string",
+      "method": "CreateTaskPushNotificationConfig",
+      "params": {
+        "taskId": "task-1",
+        "url": "https://example.com/hook"
+      }
+    },
+    {
+      "headers": {
+        "a2a-version": "1.0",
+        "accept": "*/*",
+        "content-type": "application/json"
+      },
+      "id": "string",
+      "method": "SendMessage",
+      "params": {
+        "configuration": {
+          "acceptedOutputModes": [
+            "text/plain"
+          ],
+          "taskPushNotificationConfig": {
+            "taskId": "task-1",
+            "url": "https://example.com/hook"
+          }
+        },
+        "message": {
+          "messageId": "py-8",
+          "metadata": {
+            "target": "claude:x"
+          },
+          "parts": [
+            {
+              "text": "hi"
+            }
+          ],
+          "role": "ROLE_USER"
+        }
+      }
+    },
+    {
+      "headers": {
+        "a2a-version": "1.0",
+        "accept": "text/event-stream",
+        "content-type": "application/json"
+      },
+      "id": "string",
+      "method": "SendStreamingMessage",
+      "params": {
+        "configuration": {
+          "acceptedOutputModes": [
+            "text/plain"
+          ]
+        },
+        "message": {
+          "messageId": "py-9",
+          "metadata": {
+            "target": "claude:x"
+          },
+          "parts": [
+            {
+              "text": "hi"
+            }
+          ],
+          "role": "ROLE_USER"
+        }
+      }
+    }
+  ]
+}
