@@ -170,7 +170,8 @@ impl Process {
     /// Stops the agent and everything it started. One that has exited can
     /// have left what it started running: its process group lasts as long as
     /// any of it does, and on Windows its job object ends the rest when it's
-    /// let go.
+    /// let go. A command it started in a group of its own is found below it,
+    /// so only while the agent is there.
     fn stop(&mut self) {
         if self.exited() && !self.spawned.group_running() {
             return;
@@ -180,7 +181,12 @@ impl Process {
             self.tree.kill(self.spawned.child_mut());
         }
         #[cfg(not(windows))]
-        self.spawned.kill_group();
+        {
+            if !self.exited() {
+                xenonet_os::tree::kill_tree(self.spawned.pid());
+            }
+            self.spawned.kill_group();
+        }
     }
 }
 
@@ -342,6 +348,16 @@ impl Client {
     fn session(&self, id: SessionId) -> Session {
         self.shared.sessions.locked().insert(id.clone(), watch::channel(0).0);
         Session { id, cx: self.cx.clone(), shared: self.shared.clone() }
+    }
+
+    /// Ends the agent where it is, mid-command too, with all it started: for
+    /// one that was stopped or is out of time. `close` lets it exit by itself
+    /// first, and a command in a group of its own would outlive that.
+    pub async fn end(mut self) {
+        if let Some(p) = &mut self.process {
+            p.stop();
+        }
+        self.close().await;
     }
 
     /// Closes the connection: the agent's input closes, it has a second to

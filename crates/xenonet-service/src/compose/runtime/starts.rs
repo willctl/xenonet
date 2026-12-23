@@ -444,6 +444,10 @@ impl StartSide {
 /// An app that ends its own turn after so many steps is told how many.
 pub fn run_turn(w: &Runtime, runner: &Arc<Runner>, t: Turn<'_>) -> Result<u32, String> {
     let limits = crate::compose::runtime::bounds::limits(w)?;
+    let paused = || w.policy.with(|p, _| p.paused());
+    if paused() {
+        return Err("XenoNet is paused here, so it starts nothing until it's resumed".into());
+    }
     let mut args = t.args.to_vec();
     if let Some(own) = xenonet_engine::delivery::apps::of(t.app).and_then(|w| w.steps).and_then(|s| s.args) {
         args.extend(own(limits.steps));
@@ -456,7 +460,7 @@ pub fn run_turn(w: &Runtime, runner: &Arc<Runner>, t: Turn<'_>) -> Result<u32, S
     }?;
     // Everything was stopped while this was being started: stopping pauses
     // XenoNet first, so a run it couldn't see yet sees that here.
-    if w.policy.with(|p, _| p.paused()) {
+    if paused() {
         runner.stop(key);
         return Err("XenoNet was paused as this started, so it was stopped".into());
     }

@@ -295,6 +295,18 @@ fn reopens(app: &str) -> bool {
     xenonet_engine::delivery::apps::of(app).is_none_or(|w| w.resume.is_none())
 }
 
+/// Whether a session may take a turn now, looked at once it can be seen
+/// among the open ones: stopping everything pauses XenoNet and then ends what
+/// is open, so it saw this session, or this sees the pause. And no turn runs
+/// with limits that can't be read.
+fn may_run(w: &Runtime) -> Result<(), String> {
+    crate::compose::runtime::bounds::limits(w)?;
+    if w.policy.with(|p, _| p.paused()) {
+        return Err("XenoNet is paused here, so it starts nothing until it's resumed".into());
+    }
+    Ok(())
+}
+
 impl AcpSide {
     /// `idle` is how long a session is held open after its last turn.
     pub fn new(idle: Duration) -> AcpSide {
@@ -311,6 +323,10 @@ impl AcpSide {
         };
         let Rested { known, id } = rested.ok_or("XenoNet holds no such session open")?;
         let w = known.w.upgrade().ok_or("XenoNet is stopping")?;
+        if let Err(why) = may_run(&w) {
+            self.sessions.rest(Rested { known, id });
+            return Err(why);
+        }
         let host = Hears::new(&w, &known.app);
         match open(&w, known.launch.clone(), host.clone(), Some(id.clone()), REOPENS) {
             Ok((client, session)) => {
@@ -346,13 +362,17 @@ impl AcpSide {
                 // Its time is up: the session ends with its agent, and isn't
                 // among the ones a message opens again.
                 let Known { app, agent, told, w, .. } = &held.known;
+                // Kept as ended before it is let go, so no message finds it
+                // closed and free to resume.
+                if let Some(w) = w.upgrade() {
+                    crate::compose::runtime::bounds::for_good(&w, agent, xenonet_engine::delivery::limits::Ended::Time);
+                }
                 sessions.open.locked().remove(agent);
                 if let Some(client) = held.client.lock().await.take() {
-                    client.close().await;
+                    client.end().await;
                 }
                 if let Some(w) = w.upgrade() {
                     let why = xenonet_engine::delivery::limits::Ended::Time;
-                    crate::compose::runtime::bounds::for_good(&w, agent, why);
                     let mut body = json!({ "session": agent, "minutes": limits.minutes, "app": app, "live": false });
                     crate::compose::runtime::bounds::tell(&mut body, why, limits);
                     w.log("warn", "acp", &format!("{agent}: {}", why.words(limits)));
@@ -432,6 +452,12 @@ impl Acp for AcpSide {
         let pid = client.pid();
         let held = Held::new(Known { app: s.app, agent: agent.clone(), launch, told: s.answer, w: Arc::downgrade(w) }, client, session, host);
         self.sessions.open.locked().insert(agent.clone(), held.clone());
+        // Opening took a while, in which everything may have been stopped. Let
+        // go, its client is dropped, which ends its agent.
+        if let Err(why) = may_run(w) {
+            self.sessions.open.locked().remove(&agent);
+            return Err(Failed::Unproven(why));
+        }
         let delegation = s.delegation.as_ref().map(|(by, on)| (by.as_str(), on.as_str()));
         let turn = Turn::started(&s.by, s.from.as_deref(), &s.prompt, delegation);
         self.run(held, turn);
@@ -447,6 +473,7 @@ impl Acp for AcpSide {
 
     fn deliver(&self, agent: &str, m: Message<'_>) -> Result<String, String> {
         let held = self.sessions.open.locked().get(agent).cloned();
+        let reopened = held.is_none();
         let held = if let Some(held) = held {
             // One turn at a time: a second message waits for the hooks.
             if !held.take_turn() {
@@ -462,7 +489,13 @@ impl Acp for AcpSide {
         } else {
             self.reopen(agent)?
         };
-        if let Some(Err(why)) = held.known.w.upgrade().map(|w| crate::compose::runtime::bounds::limits(&w)) {
+        if let Err(why) = held.known.w.upgrade().ok_or_else(|| "XenoNet is stopping".to_string()).and_then(|w| may_run(&w)) {
+            // One opened for this message alone is closed again, and kept for
+            // the next as it was.
+            if reopened {
+                self.sessions.open.locked().remove(agent);
+                self.sessions.rest(Rested { known: held.known.clone(), id: held.session.id().clone() });
+            }
             held.busy.store(false, Ordering::SeqCst);
             return Err(why);
         }
@@ -482,7 +515,7 @@ impl Acp for AcpSide {
         if let Some(w) = held.known.w.upgrade() {
             w.rt.clone().spawn(async move {
                 if let Some(client) = held.client.lock().await.take() {
-                    client.close().await;
+                    client.end().await;
                 }
                 let Known { app, agent, told, .. } = &held.known;
                 let mut body = json!({ "session": agent, "minutes": 0, "app": app, "live": false, "closed": true });
