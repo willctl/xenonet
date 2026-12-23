@@ -258,7 +258,8 @@
   ],
   "has": [
    "native"
-  ]
+  ],
+  "checked": "0.74.1"
  },
  {
   "id": "cursor",
@@ -271,7 +272,8 @@
   ],
   "has": [
    "native"
-  ]
+  ],
+  "checked": "1.7.0"
  },
  {
   "id": "copilot",
@@ -291,7 +293,8 @@
   ],
   "has": [
    "native"
-  ]
+  ],
+  "checked": "1.0.129"
  },
  {
   "id": "vscode",
@@ -319,7 +322,8 @@
    "delivery",
    "processes"
   ],
-  "reportsSpend": true
+  "reportsSpend": true,
+  "checked": "1.19.6"
  },
  {
   "id": "openclaw",
@@ -364,7 +368,8 @@
   ],
   "headless": [
    "--print"
-  ]
+  ],
+  "checked": "1.11.0"
  },
  {
   "id": "qwen-code",
