@@ -861,6 +861,46 @@ async fn the_folders_named_are_told_as_saved_before_the_service_starts_again() {
     std::fs::remove_dir_all(&home).expect("cleaned up");
 }
 
+// On a busy Mac a watch can take seconds to come up. A run in a cell that
+// ended in between, which no watch heard, is still told.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_changed_before_its_watch_was_up_is_on_the_map() {
+    let (home, _, cfg) = two_folders_world("gap", &[".claude"], "0190d3e0-0000-7000-8000-00000000ffff");
+    let runs = crate::runtime::cell_runs::dir(&cfg.state_dir);
+    let record = |state: &str| {
+        std::fs::create_dir_all(runs.join("cell_a")).expect("its folder");
+        let r = json!({ "id": "cell_a", "app": "claude", "state": state, "prompt": "Tidy atlas", "at": now_ms() });
+        std::fs::write(runs.join("cell_a").join("record.json"), r.to_string()).expect("a record");
+    };
+    record("running");
+    let s = real_state(cfg, crate::runtime::saved::in_memory());
+    let state = || s.node_of("claude:cell_a").map(|n| n["cell"]["state"].clone());
+    let spec = WatchSpec::tree("cell-runs", &runs, &["*/record.json"]);
+    assert!(!changed_since(&spec, &runs, SystemTime::now() + Duration::from_secs(60)), "nothing yet");
+    // The system is slow to take the watch, held up here.
+    let (go, held) = std::sync::mpsc::channel::<()>();
+    let (tx, holding) = std::sync::mpsc::channel();
+    let live = s.live.clone();
+    let holder = std::thread::spawn(move || {
+        let _slow = lock(&live.changes);
+        tx.send(()).expect("held");
+        let _ = held.recv();
+    });
+    holding.recv().expect("held");
+    s.begin().await.expect("started");
+    assert_eq!(state(), Some(json!("running")));
+    record("finished");
+    go.send(()).expect("let go");
+    holder.join().expect("let go");
+    let since = std::time::Instant::now();
+    while state() != Some(json!("finished")) {
+        assert!(since.elapsed() < Duration::from_secs(30), "still {:?}", state());
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    s.end();
+    std::fs::remove_dir_all(&home).expect("cleaned up");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_store_that_cannot_say_is_not_a_project_without_a_rule() {
     let (store, fails) = crate::runtime::saved::flaky();
