@@ -24,9 +24,9 @@ fn root(name: &str) -> std::path::PathBuf {
     root.canonicalize().unwrap()
 }
 
-/// The person's own start at `h`'s window.
+/// The person's own start at `h`'s window, in a project on its map (atlas or
+/// ledger): one in any other folder is refused before its limits are read.
 async fn start(h: &Host, folder: &std::path::Path, prompt: &str) -> (u16, Value) {
-    std::fs::create_dir_all(folder).unwrap();
     h.window("POST", "/api/start", json!({ "folder": folder.to_string_lossy(), "prompt": prompt, "confine": "off" })).await
 }
 
@@ -59,7 +59,7 @@ async fn a_run_starts_with_the_persons_limits_and_none_starts_when_they_cannot_b
     let db = desk.world.store.0.db();
     for bad in [json!({ "minutes": 30 }), json!("unlimited"), json!({ "minutes": 0, "steps": 0 })] {
         db.set_setting(limits::SETTING, Some(&bad)).unwrap();
-        let (s, v) = start(desk, &root.join("desk/home/other"), &format!("tidy {bad}")).await;
+        let (s, v) = start(desk, &root.join("desk/home/ledger"), &format!("tidy {bad}")).await;
         assert!(s >= 400 && v["error"].as_str().is_some_and(|e| e.contains("can't be read") && e.contains("starts nothing")), "{bad}: {s} {v}");
         let (s, _) = desk.window("GET", "/api/runs/limits", Value::Null).await;
         assert_eq!(s, 409);
@@ -68,7 +68,7 @@ async fn a_run_starts_with_the_persons_limits_and_none_starts_when_they_cannot_b
     assert_eq!(fake_runs(desk).len(), 1, "nothing ran without them");
     let (s, v) = desk.window("DELETE", "/api/runs/limits", Value::Null).await;
     assert_eq!((s, v), (200, json!({ "minutes": 30, "steps": 200 })));
-    let (s, v) = start(desk, &root.join("desk/home/other"), "tidy it now").await;
+    let (s, v) = start(desk, &root.join("desk/home/ledger"), "tidy it now").await;
     assert_eq!(s, 200, "{v}");
     end_runs(desk).await;
     drop(t);
@@ -81,8 +81,8 @@ async fn one_run_is_stopped_without_the_others_and_a_stop_of_everything_pauses_w
     let t = two_networks(&root).await;
     let desk = &t.desk;
     let mut sessions = Vec::new();
-    for name in ["one", "two", "three"] {
-        let (s, v) = start(desk, &root.join("desk/home").join(name), &format!("hold-on: tidy {name}")).await;
+    for (name, project) in [("one", "atlas"), ("two", "ledger"), ("three", "atlas")] {
+        let (s, v) = start(desk, &root.join("desk/home").join(project), &format!("hold-on: tidy {name}")).await;
         assert_eq!(s, 200, "{v}");
         sessions.push(v["session"].as_str().unwrap().to_string());
     }
@@ -106,11 +106,11 @@ async fn one_run_is_stopped_without_the_others_and_a_stop_of_everything_pauses_w
     let how: Vec<Option<&str>> = sessions.iter().map(|s| runner.list().iter().find(|r| &r.key == s).unwrap().ended.map(limits::Ended::as_str)).collect();
     assert_eq!(how, [Some("stopped"), Some("stopped-all"), Some("stopped-all")], "the record says which");
     // Nothing starts behind it until the person resumes.
-    let (s, v) = start(desk, &root.join("desk/home/four"), "tidy four").await;
+    let (s, v) = start(desk, &root.join("desk/home/ledger"), "tidy four").await;
     assert!(s >= 400 && v["error"].as_str().is_some_and(|e| e.contains("paused")), "{s} {v}");
     let (s, _) = desk.window("POST", "/api/delivery/pause", json!({ "paused": false })).await;
     assert_eq!(s, 200);
-    let (s, v) = start(desk, &root.join("desk/home/four"), "tidy four again").await;
+    let (s, v) = start(desk, &root.join("desk/home/ledger"), "tidy four again").await;
     assert_eq!(s, 200, "{v}");
     // Neither stopped session is taken up again by itself.
     for s in &sessions {
