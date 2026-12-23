@@ -17,7 +17,7 @@
 //! install lock.
 
 use crate::host::Lifecycle;
-use crate::packages::{current_component, lock, newer, select_component, stage_package, unlock};
+use crate::packages::{current_component, lock, newer, select_component, stage_package, tidy, unlock};
 use crate::runtime::{bin_name, launcher_bin, runtime_dir, Env, Machine};
 use serde_json::{json, Value};
 use std::time::Duration;
@@ -562,6 +562,7 @@ async fn recover(host: &dyn Lifecycle, env: &Env, ctx: &Ctx, life: &Life) -> Res
     if truthy(Some(&state)) && state.get("version") == next.get("version") {
         select_component("service", next, env, m)?;
         clear_journal(env, m)?;
+        tidy("service", previous, None, env, m);
         return Ok(json!("completed"));
     }
     if truthy(Some(&state)) && state.get("version") != previous.and_then(|p| p.get("version")) {
@@ -627,6 +628,7 @@ async fn install_bundle_locked(host: &dyn Lifecycle, bundle: &str, env: &Env, co
                 let file = NATIVE.join(&[bundle, &item.get("file").map(display).unwrap_or_default()]);
                 let staged = stage_package(host, &file, item, env, m).await?;
                 select_component(&component, &staged, env, m)?;
+                tidy(&component, old.as_ref(), None, env, m);
             }
             continue;
         }
@@ -641,8 +643,9 @@ async fn install_bundle_locked(host: &dyn Lifecycle, bundle: &str, env: &Env, co
         // in place.
         match old {
             Some(o) if component == "service" => earlier = Some((o, staged)),
-            _ => {
+            old => {
                 select_component(&component, &staged, env, m)?;
+                tidy(&component, old.as_ref(), None, env, m);
                 // A first Service: nothing of it runs yet.
                 if component == "service" {
                     activate(host, env, m).await;
@@ -656,7 +659,7 @@ async fn install_bundle_locked(host: &dyn Lifecycle, bundle: &str, env: &Env, co
         crate::command::install_command(&dir, bin, false, crate::runtime::var(env, "PATH"), &m.platform)?;
     }
     if let Some((old, staged)) = earlier {
-        switch_service(host, env, ctx, life, Some(&old), &staged).await?;
+        switch_service(host, env, ctx, life, Some(&old), &staged, None).await?;
     }
     installed_runtime(env, ctx)
 }
@@ -686,6 +689,7 @@ async fn activate_locked(host: &dyn Lifecycle, file: &str, item: &Value, env: &E
     host.check(&staged).await?;
     if component == "tools" {
         select_component("tools", &staged, env, m)?;
+        tidy("tools", old.as_ref(), Some(file), env, m);
         let pending = install_launcher(env, ctx)?.and_then(|l| l["pending"].as_str().map(str::to_string));
         let detail = match pending {
             Some(why) => format!("New commands use this version once the launcher is replaced: {why}. Connected MCP processes keep running."),
@@ -693,14 +697,15 @@ async fn activate_locked(host: &dyn Lifecycle, file: &str, item: &Value, env: &E
         };
         return Ok(json!({ "component": "tools", "version": staged["version"], "status": "updated", "detail": detail }));
     }
-    switch_service(host, env, ctx, life, old.as_ref(), &staged).await
+    switch_service(host, env, ctx, life, old.as_ref(), &staged, Some(file)).await
 }
 
 /// Switches the selected service from `old` (or none) to `staged`, as an
 /// update does: never while a terminal is open in the running service,
 /// which leaves the new version staged; with a record of the switch until
-/// the new version answers; and back to the old one when it doesn't.
-async fn switch_service(host: &dyn Lifecycle, env: &Env, ctx: &Ctx, life: &Life, old: Option<&Value>, staged: &Value) -> Result<Value, Failure> {
+/// the new version answers; and back to the old one when it doesn't. `file`
+/// is the download it came in, if one was.
+async fn switch_service(host: &dyn Lifecycle, env: &Env, ctx: &Ctx, life: &Life, old: Option<&Value>, staged: &Value, file: Option<&str>) -> Result<Value, Failure> {
     let m = &ctx.machine;
     let state = running(host, env).await?;
     if truthy(Some(&state)) && open_terminals(&state)? {
@@ -740,6 +745,7 @@ async fn switch_service(host: &dyn Lifecycle, env: &Env, ctx: &Ctx, life: &Life,
         }
         return Err(Failure::msg(format!("The service update failed. {}{why}", if old.is_some() { "The previous version was restored. " } else { "" })));
     }
+    tidy("service", old, file, env, m);
     Ok(json!({ "component": "service", "version": staged["version"], "status": "updated" }))
 }
 
@@ -1161,5 +1167,54 @@ mod from_earlier {
             std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).filter(|n| !n.starts_with(char::is_numeric)).collect();
         left.sort();
         assert_eq!(left, ["active", "current.json"]);
+    }
+
+    #[test]
+    fn updates_leave_the_version_before_and_nothing_else_behind() {
+        let p = Place::new("tidy");
+        let svc = Rc::new(RefCell::new(Service { state: Some(json!({ "version": "0.4.0", "terminals": [] })), ..Service::default() }));
+        let downloads = p.runtime().join("downloads");
+        std::fs::create_dir_all(&downloads).unwrap();
+        let update = |component: &str, version: &str, failing: &str| {
+            let (from, item) = p.package(component, version);
+            let file = downloads.join(format!("{}.tar.gz", display(&item["sha256"])));
+            std::fs::rename(from, &file).unwrap();
+            activate_one(&p, &svc, failing, &file.to_string_lossy(), &item)
+        };
+        let names = |dir: PathBuf| {
+            let mut l: Vec<String> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+            l.sort();
+            l
+        };
+        let versions = |component: &str| -> Vec<String> {
+            names(p.runtime().join("components").join(component)).iter().filter_map(|n| n.split_once('-')).map(|(v, _)| v.to_string()).collect()
+        };
+        for component in ["tools", "service"] {
+            for v in ["0.4.0", "0.5.0", "0.6.0"] {
+                // An unpacking that was cut short, and a download given up on.
+                std::fs::create_dir_all(p.runtime().join("components").join(component).join(".stage-abc/bin")).unwrap();
+                let given_up = downloads.join("old.tar.gz.tmp");
+                std::fs::write(&given_up, "x").unwrap();
+                std::fs::File::options().write(true).open(&given_up).unwrap().set_modified(std::time::SystemTime::now() - Duration::from_secs(3 * 86400)).unwrap();
+                assert_eq!(update(component, v, "").unwrap()["status"], json!("updated"));
+            }
+            assert_eq!(versions(component), ["0.5.0", "0.6.0"], "{component}");
+        }
+        // One another process is making stays.
+        std::fs::write(downloads.join("other.tar.gz.tmp"), "x").unwrap();
+        // One that fails goes back, and takes nothing it might need.
+        update("service", "0.7.0", "0.7.0").unwrap_err();
+        assert_eq!(versions("service"), ["0.5.0", "0.6.0", "0.7.0"]);
+        // One waiting on a terminal keeps its folder, past a Tools update too.
+        svc.borrow_mut().state = Some(json!({ "version": "0.6.0", "terminals": [{ "id": 1, "exited": false }] }));
+        assert_eq!(update("service", "0.8.0", "").unwrap()["status"], json!("staged"));
+        update("tools", "0.8.0", "").unwrap();
+        assert!(versions("service").contains(&"0.8.0".to_string()));
+        assert_eq!(versions("tools"), ["0.6.0", "0.8.0"]);
+        svc.borrow_mut().state = Some(json!({ "version": "0.6.0", "terminals": [] }));
+        update("service", "0.8.0", "").unwrap();
+        assert_eq!(versions("service"), ["0.6.0", "0.8.0"], "0.7.0, which never ran, went too");
+        let left = names(downloads);
+        assert_eq!(left.len(), 2, "the failed update's, for a day, and the one being made: {left:?}");
     }
 }
