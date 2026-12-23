@@ -1,0 +1,382 @@
+{
+  "latest": "2026-07-28",
+  "revisions": {
+    "2025-11-25": {
+      "methods": [
+        "initialize",
+        "notifications/cancelled",
+        "notifications/initialized",
+        "ping",
+        "resources/list",
+        "resources/templates/list",
+        "tools/call",
+        "tools/list"
+      ],
+      "types": {
+        "CallToolResult": {
+          "properties": [
+            "_meta",
+            "content",
+            "isError",
+            "structuredContent"
+          ],
+          "required": [
+            "content"
+          ]
+        },
+        "Implementation": {
+          "properties": [
+            "description",
+            "icons",
+            "name",
+            "title",
+            "version",
+            "websiteUrl"
+          ],
+          "required": [
+            "name",
+            "version"
+          ]
+        },
+        "InitializeResult": {
+          "properties": [
+            "_meta",
+            "capabilities",
+            "instructions",
+            "protocolVersion",
+            "serverInfo"
+          ],
+          "required": [
+            "capabilities",
+            "protocolVersion",
+            "serverInfo"
+          ]
+        },
+        "ListResourceTemplatesResult": {
+          "properties": [
+            "_meta",
+            "nextCursor",
+            "resourceTemplates"
+          ],
+          "required": [
+            "resourceTemplates"
+          ]
+        },
+        "ListResourcesResult": {
+          "properties": [
+            "_meta",
+            "nextCursor",
+            "resources"
+          ],
+          "required": [
+            "resources"
+          ]
+        },
+        "ListToolsResult": {
+          "properties": [
+            "_meta",
+            "nextCursor",
+            "tools"
+          ],
+          "required": [
+            "tools"
+          ]
+        },
+        "Resource": {
+          "properties": [
+            "_meta",
+            "annotations",
+            "description",
+            "icons",
+            "mimeType",
+            "name",
+            "size",
+            "title",
+            "uri"
+          ],
+          "required": [
+            "name",
+            "uri"
+          ]
+        },
+        "ResourceTemplate": {
+          "properties": [
+            "_meta",
+            "annotations",
+            "description",
+            "icons",
+            "mimeType",
+            "name",
+            "title",
+            "uriTemplate"
+          ],
+          "required": [
+            "name",
+            "uriTemplate"
+          ]
+        },
+        "ServerCapabilities": {
+          "properties": [
+            "completions",
+            "experimental",
+            "logging",
+            "prompts",
+            "resources",
+            "tasks",
+            "tools"
+          ],
+          "required": []
+        },
+        "TextContent": {
+          "properties": [
+            "_meta",
+            "annotations",
+            "text",
+            "type"
+          ],
+          "required": [
+            "text",
+            "type"
+          ]
+        },
+        "Tool": {
+          "properties": [
+            "_meta",
+            "annotations",
+            "description",
+            "execution",
+            "icons",
+            "inputSchema",
+            "name",
+            "outputSchema",
+            "title"
+          ],
+          "required": [
+            "inputSchema",
+            "name"
+          ]
+        },
+        "ToolAnnotations": {
+          "properties": [
+            "destructiveHint",
+            "idempotentHint",
+            "openWorldHint",
+            "readOnlyHint",
+            "title"
+          ],
+          "required": []
+        }
+      },
+      "metaKeys": [],
+      "errorCodes": [
+        -32042
+      ]
+    },
+    "2026-07-28": {
+      "methods": [
+        "notifications/cancelled",
+        "resources/list",
+        "resources/templates/list",
+        "server/discover",
+        "subscriptions/listen",
+        "tools/call",
+        "tools/list"
+      ],
+      "types": {
+        "CallToolResult": {
+          "properties": [
+            "_meta",
+            "content",
+            "isError",
+            "resultType",
+            "structuredContent"
+          ],
+          "required": [
+            "content",
+            "resultType"
+          ]
+        },
+        "DiscoverResult": {
+          "properties": [
+            "_meta",
+            "cacheScope",
+            "capabilities",
+            "instructions",
+            "resultType",
+            "supportedVersions",
+            "ttlMs"
+          ],
+          "required": [
+            "cacheScope",
+            "capabilities",
+            "resultType",
+            "supportedVersions",
+            "ttlMs"
+          ]
+        },
+        "Implementation": {
+          "properties": [
+            "description",
+            "icons",
+            "name",
+            "title",
+            "version",
+            "websiteUrl"
+          ],
+          "required": [
+            "name",
+            "version"
+          ]
+        },
+        "ListResourceTemplatesResult": {
+          "properties": [
+            "_meta",
+            "cacheScope",
+            "nextCursor",
+            "resourceTemplates",
+            "resultType",
+            "ttlMs"
+          ],
+          "required": [
+            "cacheScope",
+            "resourceTemplates",
+            "resultType",
+            "ttlMs"
+          ]
+        },
+        "ListResourcesResult": {
+          "properties": [
+            "_meta",
+            "cacheScope",
+            "nextCursor",
+            "resources",
+            "resultType",
+            "ttlMs"
+          ],
+          "required": [
+            "cacheScope",
+            "resources",
+            "resultType",
+            "ttlMs"
+          ]
+        },
+        "ListToolsResult": {
+          "properties": [
+            "_meta",
+            "cacheScope",
+            "nextCursor",
+            "resultType",
+            "tools",
+            "ttlMs"
+          ],
+          "required": [
+            "cacheScope",
+            "resultType",
+            "tools",
+            "ttlMs"
+          ]
+        },
+        "Resource": {
+          "properties": [
+            "_meta",
+            "annotations",
+            "description",
+            "icons",
+            "mimeType",
+            "name",
+            "size",
+            "title",
+            "uri"
+          ],
+          "required": [
+            "name",
+            "uri"
+          ]
+        },
+        "ResourceTemplate": {
+          "properties": [
+            "_meta",
+            "annotations",
+            "description",
+            "icons",
+            "mimeType",
+            "name",
+            "title",
+            "uriTemplate"
+          ],
+          "required": [
+            "name",
+            "uriTemplate"
+          ]
+        },
+        "ServerCapabilities": {
+          "properties": [
+            "completions",
+            "experimental",
+            "extensions",
+            "logging",
+            "prompts",
+            "resources",
+            "tools"
+          ],
+          "required": []
+        },
+        "TextContent": {
+          "properties": [
+            "_meta",
+            "annotations",
+            "text",
+            "type"
+          ],
+          "required": [
+            "text",
+            "type"
+          ]
+        },
+        "Tool": {
+          "properties": [
+            "_meta",
+            "annotations",
+            "description",
+            "icons",
+            "inputSchema",
+            "name",
+            "outputSchema",
+            "title"
+          ],
+          "required": [
+            "inputSchema",
+            "name"
+          ]
+        },
+        "ToolAnnotations": {
+          "properties": [
+            "destructiveHint",
+            "idempotentHint",
+            "openWorldHint",
+            "readOnlyHint",
+            "title"
+          ],
+          "required": []
+        }
+      },
+      "metaKeys": [
+        "io.modelcontextprotocol/clientCapabilities",
+        "io.modelcontextprotocol/clientInfo",
+        "io.modelcontextprotocol/protocolVersion",
+        "io.modelcontextprotocol/serverInfo",
+        "io.modelcontextprotocol/subscriptionId"
+      ],
+      "errorCodes": [
+        -32020,
+        -32021,
+        -32022,
+        -32600,
+        -32601,
+        -32602,
+        -32603,
+        -32700
+      ]
+    }
+  }
+}
