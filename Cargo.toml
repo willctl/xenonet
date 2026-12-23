@@ -69,7 +69,7 @@ xenonet-acp = { path = "adapters/acp" }
 xenonet-mcp-catalog = { path = "adapters/mcp-catalog" }
 # ACP's SDK, for the generic ACP client (adapters/acp): v1 only, pinned
 # exactly, since its majors move in weeks.
-agent-client-protocol = "=5.2.0"
+agent-client-protocol = "=5.10.0"
 # ACP's connection runs over a futures Sink and Stream (in the lock already
 # through it).
 futures = { version = "0.3", default-features = false, features = ["std", "async-await"] }
