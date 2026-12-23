@@ -739,8 +739,9 @@ fn step7(ctx: &Ctx, out: &Out, j: &mut Journal) -> Result<(), String> {
         v.insert("curatorSignedIn".into(), json!(signed));
         match signed {
             Some(true) => out.info("curator: signed in"),
-            Some(false) => warned.push("the curator is not signed in: tray icon > Curator > Sign in to ChatGPT for the curator".into()),
-            None => warned.push("the codex CLI is not installed, so the curator cannot run; notes wait in the inbox".into()),
+            Some(false) => warned.push("the curator's Codex is not signed in: `xenolith sign-in codex`, unless Claude Code is (`xenolith models` says)".into()),
+            None if ctx.sys.which("claude").is_some() => out.info("curator: runs on Claude Code (`xenolith models` says whether it is signed in)"),
+            None => warned.push("neither Claude Code nor Codex is installed, so the curator cannot run; notes wait in the inbox".into()),
         }
     }
 

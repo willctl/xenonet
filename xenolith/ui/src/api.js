@@ -63,6 +63,8 @@ export const api = {
   decideForget: (batch, index, action) => post('/api/forget', { batch, index, action }),
   note: (id) => get(`/api/note?id=${encodeURIComponent(id)}`),
   setPaused: (paused) => post('/api/curator', { paused }),
+  retryNotes: () => post('/api/curator', { retry: true }),
+  checkAgents: () => post('/api/agents', {}),
   asks: () => get('/api/asks'),
   ask: (id, after = 0, thread = false) => get(`/api/ask?id=${encodeURIComponent(id)}&after=${after}${thread ? '&thread=1' : ''}`),
   startAsk: (question, parent) => post('/api/ask', { question, ...(parent ? { parent } : {}) }),

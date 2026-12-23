@@ -1,10 +1,10 @@
 //! Ask, the curator's side: answers the window's questions with an agent that searches
-//! and reads the wiki. The agent is the curator's isolated `codex exec` (codex.rs) with no shell and
-//! exactly one MCP server: this program's `serve --read-only`, which offers context_search and context_read
+//! and reads the wiki. The agent runs as the curator's does (agents.rs), with no shell and exactly
+//! one MCP server: this program's `serve --read-only`, which offers context_search and context_read
 //! and nothing that writes. Questions, claims, events and results are files (see asks.rs).
 
+use crate::agents::{self, AgentCfg, Agents, Harness, ModelCfg, ModelError, RunOpts, WikiTools};
 use crate::asks::{asks_dir, is_ask_id};
-use crate::codex::{self, ModelCfg, ModelError, RunOpts};
 use crate::curator::CuratorCfg;
 use crate::frontmatter;
 use crate::paths::AppPaths;
@@ -29,65 +29,56 @@ fn log(msg: &str) {
 
 #[derive(Clone, Debug)]
 pub struct AskCfg {
-    pub model: String,
-    /// No ask.model in config.json: Ask uses the curator's model, including one chosen in the window.
-    pub follows_curator: bool,
+    /// config.json's ask.model. None: Ask uses the curator's model, including one chosen in the window.
+    pub model: Option<String>,
     pub reasoning_effort: String,
     pub timeout_seconds: f64,
     pub max_concurrent: usize,
     pub queue_seconds: f64,
     pub keep_days: i64,
     pub keep_max: usize,
-    pub codex_path: String,
-    pub codex_home: PathBuf,
+    pub agents: Arc<Agents>,
+    curator: CuratorCfg,
+}
+
+/// The model and reasoning effort the next question gets.
+pub struct AskModel {
+    pub model: String,
+    pub reasoning_effort: String,
 }
 
 impl AskCfg {
-    /// config.json `ask` over the defaults; model, Codex path and home come from the curator's settings.
+    /// config.json `ask` over the defaults; the model and the programs come from the curator's settings.
     pub fn from_config(config: &Value, c: &CuratorCfg) -> Self {
         let a = &config["ask"];
         let n = |k: &str, d: f64| a[k].as_f64().unwrap_or(d);
+        let own = AgentCfg::from_config(config, "ask", &AppPaths::current(), Some(&c.agents.cfg));
         AskCfg {
-            model: a["model"].as_str().unwrap_or(&c.model).to_string(),
-            follows_curator: a["model"].as_str().is_none(),
+            model: a["model"].as_str().filter(|m| !m.is_empty()).map(String::from),
             reasoning_effort: a["reasoningEffort"].as_str().unwrap_or("low").to_string(),
             timeout_seconds: n("timeoutSeconds", 180.0),
             max_concurrent: n("maxConcurrent", 2.0).max(1.0) as usize,
             queue_seconds: n("queueSeconds", 600.0),
             keep_days: n("keepDays", 14.0) as i64,
             keep_max: n("keepMax", 200.0) as usize,
-            codex_path: a["codexPath"].as_str().unwrap_or(&c.codex_path).to_string(),
-            codex_home: a["codexHome"].as_str().map(PathBuf::from).unwrap_or_else(|| c.codex_home.clone()),
+            // The curator's, so both know what either finds out, unless config.json sets Ask's apart.
+            agents: if own == c.agents.cfg { c.agents.clone() } else { Agents::new(own, None) },
+            curator: c.clone(),
         }
     }
 
     /// With the window's choices (.curator/settings.json): Ask's own model and effort, else the
     /// curator's chosen model when Ask follows it. Read before each question.
-    pub fn with_choice(&self, wiki_dir: &Path) -> AskCfg {
-        let mut out = self.clone();
-        if self.follows_curator
-            && let Some(m) = crate::settings::model_choice(wiki_dir, "curator").model
-        {
-            out.model = m;
-        }
+    pub fn with_choice(&self, wiki_dir: &Path) -> AskModel {
         let c = crate::settings::model_choice(wiki_dir, "ask");
-        if let Some(m) = c.model {
-            out.model = m;
+        AskModel {
+            model: c.model.or_else(|| self.model.clone()).unwrap_or_else(|| self.curator.with_choice(wiki_dir).model),
+            reasoning_effort: c.reasoning_effort.unwrap_or_else(|| self.reasoning_effort.clone()),
         }
-        if let Some(e) = c.reasoning_effort {
-            out.reasoning_effort = e;
-        }
-        out
     }
 
-    fn model_cfg(&self) -> ModelCfg {
-        ModelCfg {
-            model: self.model.clone(),
-            reasoning_effort: self.reasoning_effort.clone(),
-            codex_path: self.codex_path.clone(),
-            codex_home: self.codex_home.clone(),
-            timeout_seconds: self.timeout_seconds,
-        }
+    fn model_cfg(&self, m: &AskModel) -> ModelCfg {
+        ModelCfg { model: m.model.clone(), reasoning_effort: m.reasoning_effort.clone(), agents: self.agents.clone(), timeout_seconds: self.timeout_seconds }
     }
 }
 
@@ -170,28 +161,13 @@ pub fn build_ask_prompt(question: &str, thread: &[(String, String)], pages: &[wi
     format!("{ASK_INSTRUCTIONS}\n\nNow: {now}\n\nPages in the wiki (slug [type] title - summary):\n{index}{earlier}\n\n<question>\n{question}\n</question>\n")
 }
 
-/// A TOML basic string: JSON's escapes are TOML's.
-fn toml_str(s: &str) -> String {
-    Value::String(display_path(s)).to_string()
-}
-
 /// The agent's only tools: this program's `serve --read-only` over stdio, offering context_search and context_read.
-pub fn mcp_args(server: &Path, wiki_dir: &Path, paths: &AppPaths, ask_id: &str) -> Vec<String> {
-    let s = |p: &Path| toml_str(&p.to_string_lossy());
-    let env: String = paths.env_vars().iter().fold(String::new(), |mut out, (k, v)| {
-        out.push_str(&format!("{k}={}, ", s(v)));
-        out
-    });
-    [
-        format!("mcp_servers.wiki.command={}", s(server)),
-        "mcp_servers.wiki.args=[\"serve\", \"--read-only\"]".to_string(),
-        format!("mcp_servers.wiki.env={{XENOLITH_DIR={}, {env}XENOLITH_PROCESS=\"ask\", XENOLITH_ASK={}}}", s(wiki_dir), toml_str(ask_id)),
-        "mcp_servers.wiki.enabled_tools=[\"context_search\", \"context_read\"]".to_string(),
-        "mcp_servers.wiki.default_tools_approval_mode=\"approve\"".to_string(),
-    ]
-    .into_iter()
-    .flat_map(|kv| ["-c".to_string(), kv])
-    .collect()
+pub fn wiki_tools(server: &Path, wiki_dir: &Path, paths: &AppPaths, ask_id: &str) -> WikiTools {
+    let s = |p: &Path| p.to_string_lossy().into_owned();
+    let mut env = vec![("XENOLITH_DIR".to_string(), s(wiki_dir))];
+    env.extend(paths.env_vars().iter().map(|(k, v)| (k.to_string(), s(v))));
+    env.extend([("XENOLITH_PROCESS".into(), "ask".into()), ("XENOLITH_ASK".into(), ask_id.into())]);
+    WikiTools { server: server.to_path_buf(), env }
 }
 
 // ---------------------------------------------------------------- what the agent did, for the window
@@ -338,7 +314,7 @@ fn truthy(v: &Value) -> bool {
     }
 }
 
-/// A codex JSONL event -> a step the window shows (a search, a read, a remark), or None.
+/// An agent's event (Codex's JSONL; claude.rs says the same in its words) -> a step the window shows (a search, a read, a remark), or None.
 pub fn step_from_event(e: &Value) -> Option<Value> {
     let item = e.get("item").filter(|i| i.is_object())?;
     let id = item["id"].as_str().map(String::from).unwrap_or_else(|| if truthy(&item["id"]) { frontmatter::js_string(&item["id"]) } else { String::new() });
@@ -428,13 +404,21 @@ fn resolve_sources(wiki_dir: &Path, sources: &Value) -> Vec<Value> {
     out
 }
 
-fn explain(kind: &str, message: &str, cfg: &AskCfg) -> String {
+/// A failure in words, for the person who asked `m` (None: nothing ran).
+fn explain(kind: &str, message: &str, cfg: &AskCfg, m: Option<&AskModel>) -> String {
+    let h = Harness::of_model(m.map(|m| m.model.as_str()).unwrap_or_default());
     match kind {
-        "signed_out" => "The curator is signed out of ChatGPT. Sign in from the tray (Curator > Sign in), then ask again.".into(),
-        "rate_limited" => format!("ChatGPT usage limit reached: {message}"),
+        "signed_out" => {
+            let why = cfg.agents.known().and_then(|s| agents::advice(&s, h)).unwrap_or_else(|| message.to_string());
+            format!("No agent could answer: {why}. Then ask again.")
+        }
+        "rate_limited" => format!("{} usage limit reached: {message}", h.account()),
         "timeout" => format!("No answer within {} s. Try a narrower question.", wiki::js_number(cfg.timeout_seconds)),
-        "config" => format!("Codex rejected how it was started: {message}"),
-        "model_unavailable" => format!("Codex refused the model {} with {} reasoning: {message}. Choose another in the window: Status > Models.", cfg.model, cfg.reasoning_effort),
+        "config" => format!("{} could not be started as Xenolith does it: {message}", h.name()),
+        "model_unavailable" => match m {
+            Some(m) => format!("{} refused the model {} with {} reasoning: {message}. Choose another in the window: Status > Models.", h.name(), m.model, m.reasoning_effort),
+            None => message.to_string(),
+        },
         "bad_output" => format!("The answer came back unusable ({message}). Ask again."),
         "aborted" => "Stopped.".into(),
         "interrupted" => "The curator stopped (restart or quit) before it finished. Ask again.".into(),
@@ -460,29 +444,14 @@ pub struct AskWorker {
     runs: PathBuf,
     active: Mutex<HashMap<String, Running>>,
     finished: Mutex<HashSet<String>>,
-    signed_in: Mutex<Option<bool>>,
-    login_checked_at: Mutex<i64>,
     started_at: String,
     pub waker: Arc<Waker>,
 }
 
 impl AskWorker {
     pub fn new(wiki_dir: &Path, cfg: AskCfg, reqlog: Arc<RequestLog>, server: PathBuf, paths: AppPaths, waker: Arc<Waker>) -> Self {
-        let runs = cfg.codex_home.parent().unwrap_or(&cfg.codex_home).join("runs").join("asks");
-        AskWorker {
-            wiki_dir: wiki_dir.to_path_buf(),
-            cfg,
-            reqlog,
-            server,
-            paths,
-            runs,
-            active: Mutex::new(HashMap::new()),
-            finished: Mutex::new(HashSet::new()),
-            signed_in: Mutex::new(None),
-            login_checked_at: Mutex::new(0),
-            started_at: local_iso(&now()),
-            waker,
-        }
+        let runs = cfg.curator.runs_dir().join("asks");
+        AskWorker { wiki_dir: wiki_dir.to_path_buf(), cfg, reqlog, server, paths, runs, active: Mutex::new(HashMap::new()), finished: Mutex::new(HashSet::new()), started_at: local_iso(&now()), waker }
     }
 
     fn stopping(&self) -> bool {
@@ -504,20 +473,21 @@ impl AskWorker {
             a.sort();
             a
         };
+        let states = self.cfg.agents.known();
+        let h = Harness::of_model(&cfg.model);
         let v = json!({
             "pid": std::process::id(), "version": crate::VERSION, "state": state, "startedAt": self.started_at,
-            "heartbeatAt": local_iso(&now()), "model": cfg.model, "reasoningEffort": cfg.reasoning_effort,
-            "signedIn": *self.signed_in.lock().unwrap(), "active": active, "maxConcurrent": self.cfg.max_concurrent,
+            "heartbeatAt": local_iso(&now()), "model": cfg.model, "harness": h.as_str(), "reasoningEffort": cfg.reasoning_effort,
+            "signedIn": states.as_ref().map(|s| agents::state(s, h).ready()), "problem": states.as_ref().and_then(|s| agents::advice(s, h)), "active": active, "maxConcurrent": self.cfg.max_concurrent,
         });
         if let Err(e) = write_json(&self.wiki_dir, &asks_dir(&self.wiki_dir).join("worker.json"), &v) {
             log(&format!("heartbeat failed: {e}"));
         }
     }
 
-    fn check_login(&self) {
-        let (ok, _) = codex::login_status(&self.cfg.model_cfg());
-        *self.signed_in.lock().unwrap() = Some(ok);
-        *self.login_checked_at.lock().unwrap() = now_ms();
+    fn ready(&self) -> bool {
+        let h = Harness::of_model(&self.cfg.with_choice(&self.wiki_dir).model);
+        self.cfg.agents.known().is_some_and(|s| agents::state(&s, h).ready())
     }
 
     pub fn run(self: &Arc<Self>) {
@@ -528,7 +498,7 @@ impl AskWorker {
             let dir = dir.clone();
             self.waker.watch(move || dir_signature(&dir, &["worker.json"]))
         };
-        self.check_login();
+        self.cfg.agents.look(60_000);
         self.heartbeat("ready");
         let finished = Arc::new(AtomicBool::new(false));
         let hb = {
@@ -555,9 +525,8 @@ impl AskWorker {
                 self.cleanup();
             }
             let idle = self.active.lock().unwrap().is_empty();
-            let signed = *self.signed_in.lock().unwrap();
-            if idle && now_ms() - *self.login_checked_at.lock().unwrap() > if signed == Some(true) { 10 } else { 2 } * 60_000 {
-                self.check_login();
+            if idle {
+                self.cfg.agents.look(if self.ready() { 10 } else { 2 } * 60_000);
             }
             self.waker.nap(if idle { 4000 } else { 1000 });
             std::thread::sleep(Duration::from_millis(150)); // let a burst of file events settle
@@ -616,7 +585,7 @@ impl AskWorker {
             if let Some(age) = mtime_age_ms(&f.claim) {
                 // Another worker's: if its heartbeat stopped, that worker died mid-answer.
                 if age > 90_000 {
-                    self.settle(&f, json!({ "status": "error", "errorKind": "interrupted", "error": explain("interrupted", "", &self.cfg) }))?;
+                    self.settle(&f, json!({ "status": "error", "errorKind": "interrupted", "error": explain("interrupted", "", &self.cfg, None) }))?;
                 }
                 continue;
             }
@@ -668,7 +637,7 @@ impl AskWorker {
     }
 
     fn answer(&self, id: &str, ask: &Value, abort: &Arc<AtomicBool>) {
-        let cfg = self.cfg.with_choice(&self.wiki_dir);
+        let mut cfg = self.cfg.with_choice(&self.wiki_dir);
         let f = files(&self.wiki_dir, id);
         let t0 = now_ms();
         let started_at = local_iso(&now());
@@ -710,7 +679,7 @@ impl AskWorker {
             ("follows", ask["parent"].as_str().filter(|p| !p.is_empty()).map(|p| json!(p)).unwrap_or(Value::Null)),
             ("model", json!(cfg.model)),
         ]);
-        let base = |o: &mut Map<String, Value>| {
+        let base = |o: &mut Map<String, Value>, cfg: &AskModel| {
             o.insert("model".into(), json!(cfg.model));
             o.insert("reasoningEffort".into(), json!(cfg.reasoning_effort));
             o.insert("startedAt".into(), json!(started_at));
@@ -732,11 +701,24 @@ impl AskWorker {
                 emit(step);
             };
             let schema = ask_schema();
-            let r = codex::run_model(
-                &cfg.model_cfg(),
-                &prompt,
-                RunOpts { run_dir: &self.runs, abort, schema: &schema, schema_name: "ask", extra: mcp_args(&self.server, &self.wiki_dir, &self.paths, id), on_event: Some(&mut on_event) },
-            )?;
+            let tools = wiki_tools(&self.server, &self.wiki_dir, &self.paths, id);
+            let mut ask_model = |cfg: &AskModel| {
+                agents::run_model(&self.cfg.model_cfg(cfg), &prompt, RunOpts { run_dir: &self.runs, abort, schema: &schema, schema_name: "ask", tools: Some(&tools), on_event: Some(&mut on_event) })
+            };
+            let r = match ask_model(&cfg) {
+                Err(e) if e.kind == "signed_out" => {
+                    // When nobody chose the model, a refused sign-in moves the default to the other
+                    // program, if that one can run: ask it rather than the person.
+                    self.cfg.agents.look(0);
+                    let next = self.cfg.with_choice(&self.wiki_dir);
+                    if Harness::of_model(&next.model) == Harness::of_model(&cfg.model) || !self.ready() {
+                        return Err(e);
+                    }
+                    cfg = next;
+                    ask_model(&cfg)?
+                }
+                r => r?,
+            };
             let answer_text = if r.output["answer"].is_null() { String::new() } else { frontmatter::js_string(&r.output["answer"]) };
             let units: Vec<u16> = redact_secrets(to_lf(&answer_text).trim()).encode_utf16().take(20_000).collect();
             let answer = String::from_utf16_lossy(&units);
@@ -755,7 +737,7 @@ impl AskWorker {
                 o.insert("answer".into(), json!(answer));
                 o.insert("found".into(), json!(found));
                 o.insert("sources".into(), json!(sources));
-                base(&mut o);
+                base(&mut o, &cfg);
                 o.insert("ms".into(), json!(ms));
                 o.insert("searches".into(), json!(searches));
                 o.insert("reads".into(), json!(reads));
@@ -787,15 +769,12 @@ impl AskWorker {
                 if e.kind == "aborted" && self.stopping() {
                     e.kind = "interrupted".into();
                 }
-                if e.kind == "signed_out" {
-                    *self.signed_in.lock().unwrap() = Some(false);
-                }
                 let status = if e.kind == "aborted" { "cancelled" } else { "error" };
                 let mut o = Map::new();
                 o.insert("status".into(), json!(status));
                 o.insert("errorKind".into(), json!(e.kind));
-                o.insert("error".into(), json!(explain(&e.kind, &e.message, &cfg)));
-                base(&mut o);
+                o.insert("error".into(), json!(explain(&e.kind, &e.message, &self.cfg, Some(&cfg))));
+                base(&mut o, &cfg);
                 o.insert("ms".into(), json!(ms));
                 o.insert("searches".into(), json!(searches));
                 o.insert("reads".into(), json!(reads));
@@ -858,12 +837,11 @@ mod tests {
     }
 
     #[test]
-    fn mcp_args_name_this_program_read_only() {
+    fn the_agent_gets_this_folder_and_says_it_is_ask() {
         let env: crate::paths::Env = [("XENOLITH_HOME".to_string(), "/h".to_string())].into_iter().collect();
-        let a = mcp_args(Path::new("/bin/xenolith"), Path::new("/w"), &AppPaths::from_env(&env), "id1").join(" ");
-        assert!(a.contains("mcp_servers.wiki.command=\"/bin/xenolith\""), "{a}");
-        assert!(a.contains("mcp_servers.wiki.args=[\"serve\", \"--read-only\"]"));
-        assert!(a.contains("XENOLITH_DIR=\"/w\", XENOLITH_CONFIG_DIR="));
-        assert!(a.contains("XENOLITH_PROCESS=\"ask\", XENOLITH_ASK=\"id1\"}"));
+        let t = wiki_tools(Path::new("/bin/xenolith"), Path::new("/w"), &AppPaths::from_env(&env), "id1");
+        let get = |k: &str| t.env.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
+        assert_eq!((get("XENOLITH_DIR"), get("XENOLITH_PROCESS"), get("XENOLITH_ASK")), (Some("/w"), Some("ask"), Some("id1")));
+        assert!(get("XENOLITH_CONFIG_DIR").is_some());
     }
 }

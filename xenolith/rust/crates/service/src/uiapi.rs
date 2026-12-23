@@ -2,7 +2,8 @@
 //! machine's own processes reach it (http.rs). What a caller may do:
 //!
 //! - read (GET), and ask a question: what access.json gives local callers (read), or the owner key;
-//! - pause the curator, choose models, set the cleanup schedule: local admin, or the owner key;
+//! - pause the curator, choose models, look at the agents again, retry failed notes, set the
+//!   cleanup schedule: local admin, or the owner key;
 //! - decide held changes and proposals, revert or undo a change, change the approvals setting,
 //!   forget text, leave a note as the person, bind a space, make a token, run the upgrade from
 //!   1.x: the owner key only (owner.rs), audited with who.
@@ -344,14 +345,33 @@ pub fn handle(app: &App, st: &State, req: &Request, method: &str, path: &str, qu
             return json_reply(405, &json!({ "error": "Use POST" }));
         }
         let body: Option<Value> = read_body(req).ok().and_then(|b| serde_json::from_str(&b).ok());
+        if body.as_ref().is_some_and(|b| b["retry"] == true) {
+            return match inbox::retry_notes(wiki_dir, true) {
+                Ok(n) => {
+                    entry.result = Some(format!("{n} failed note(s) queued again"));
+                    json_reply(200, &json!({ "retried": n }))
+                }
+                Err(e) => json_reply(500, &json!({ "error": e.to_string() })),
+            };
+        }
         let Some(paused) = body.as_ref().and_then(|b| b.get("paused")).and_then(Value::as_bool) else {
-            return json_reply(400, &json!({ "error": "Send JSON: {\"paused\": true|false}" }));
+            return json_reply(400, &json!({ "error": "Send JSON: {\"paused\": true|false} or {\"retry\": true}" }));
         };
         if let Err(e) = inbox::set_paused(wiki_dir, paused) {
             return json_reply(500, &json!({ "error": e.to_string() }));
         }
         entry.result = Some(if paused { "curator paused" } else { "curator resumed" }.into());
         return json_reply(200, &json!({ "paused": inbox::is_paused(wiki_dir) }));
+    }
+    if path == "/api/agents" && method == "POST" {
+        // The curator runs as the person, so it is the one that can look.
+        return match xenolith_core::agents::ask_to_look(wiki_dir) {
+            Ok(()) => {
+                entry.result = Some("asked the curator to look at its agents".into());
+                json_reply(200, &json!({ "asked": true }))
+            }
+            Err(e) => json_reply(500, &json!({ "error": e.to_string() })),
+        };
     }
     if path == "/api/forget" && method == "POST" {
         let body: Value = read_body(req).ok().and_then(|b| serde_json::from_str(&b).ok()).unwrap_or(Value::Null);

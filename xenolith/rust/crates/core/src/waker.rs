@@ -32,11 +32,21 @@ impl Waker {
         self.stop.load(Ordering::SeqCst)
     }
 
+    /// Where the wakes are now, for nap_since.
+    pub fn mark(&self) -> u64 {
+        *self.generation.lock().unwrap()
+    }
+
     /// Sleeps up to `ms` (at least 10), returning early on wake() or stop().
     pub fn nap(&self, ms: i64) {
+        self.nap_since(self.mark(), ms)
+    }
+
+    /// nap, but a wake since `start` ends it too: for a loop that reads what it waits for, then
+    /// naps, so that a change in between is not slept through.
+    pub fn nap_since(&self, start: u64, ms: i64) {
         let deadline = Instant::now() + Duration::from_millis(ms.max(10) as u64);
         let mut g = self.generation.lock().unwrap();
-        let start = *g;
         while !self.stopped() && *g == start {
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {

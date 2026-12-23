@@ -136,3 +136,24 @@ chains and each peer's signed hello.
 
 On Windows, XenoNet's side of this is a named pipe that isn't built yet, so
 a Windows machine syncs its spaces by Xenolith's own invite instead.
+
+### One memory for your machines
+
+To have one machine hold your memory and another read it and send it notes, make
+the first the root of `machine:local`:
+
+1. On both machines, **Allow** Xenolith in **Network settings › Shared context**,
+   for the network they share.
+2. On the root, **Make it yours** on `machine:local`, then **Share into** that
+   network. Only the root's window can: its Xenolith is the one that curates it.
+3. On the other machine, run `xenolith root follow`.
+
+The other machine keeps a synced copy to read. Its sessions' notes go to the
+root's inbox, where the root's curator files them; it runs no curator for them,
+and can't write the root's pages. Neither Xenolith opens a port to the network:
+the HTTP service stays on loopback, and XenoNet's encrypted connections carry
+the rest.
+
+A share covers every machine of the network, now and later. To give one machine
+the memory and no other, or when either is a Windows machine, use an invite: `xenolith invite
+machine:local` on the root, then the `xenolith join` line it prints on the other.

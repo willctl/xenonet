@@ -40,7 +40,7 @@ function makeWiki(name) {
   page('beta', 'Beta', 'reference', 'Request logs live in ~/.xenolith/logs.');
   fs.writeFileSync(
     path.join(home, 'config.json'),
-    JSON.stringify({ writeMode: 'curated', curator: { codexPath: fakeCodex, lint: 'off', pollSeconds: 1, timeoutSeconds: 20 }, ask: { timeoutSeconds: 20, queueSeconds: 600 } }),
+    JSON.stringify({ writeMode: 'curated', curator: { claudePath: 'off', codexPath: fakeCodex, lint: 'off', pollSeconds: 1, timeoutSeconds: 20 }, ask: { timeoutSeconds: 20, queueSeconds: 600 } }),
   );
   const modeFile = path.join(dir, 'fake-mode.txt');
   const env = {
