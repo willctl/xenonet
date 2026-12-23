@@ -154,8 +154,11 @@ impl TunnelHost for Fake {
 
 /// What a line a kind's tool wrote says.
 fn read(kind_id: &str, line: &str) -> Option<Line> {
-    let Run::Child(child) = &kind(kind_id).unwrap().run else { panic!("{kind_id} isn't XenoNet's child") };
-    read_line(child, line)
+    let child = match &kind(kind_id).unwrap().run {
+        Run::Child(child) => Some(child),
+        _ => None,
+    };
+    read_line(child.expect("one XenoNet runs as its child"), line)
 }
 
 /// The command line XenoNet runs for a kind.
@@ -332,7 +335,7 @@ async fn what_a_tool_wrote_before_it_took_too_long_is_kept() {
     let quick = SystemHost.run("/bin/sh", &ask("echo out; exit 3"), Duration::from_secs(10)).await;
     assert_eq!((quick.ok, quick.timed_out, quick.stdout.as_str()), (false, false, "out\n"));
     assert!(SystemHost.run("/bin/true", &[], Duration::from_secs(10)).await.ok || !std::path::Path::new("/bin/true").exists());
-    assert!(!SystemHost.run("/nowhere/tool", &[], Duration::from_secs(10)).await.stderr.is_empty());
+    assert_ne!(SystemHost.run("/nowhere/tool", &[], Duration::from_secs(10)).await.stderr, "");
 }
 
 #[tokio::test]
