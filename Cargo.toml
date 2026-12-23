@@ -141,6 +141,8 @@ rmcp = { version = "3.17", default-features = false, features = ["server", "tran
 # The service's cores are traits the routes call through, async where the
 # JS awaits (crates/xenonet-service/src/cores).
 async-trait = "0.1"
+# A confined run's one way to its model: holds the credential, checks calls.
+xenonet-modelproxy = { path = "crates/xenonet-modelproxy" }
 # This machine's local door, decided through xenonet-authz.
 xenonet-door = { path = "crates/xenonet-door" }
 # What XenoNet saves for you (the Store core).

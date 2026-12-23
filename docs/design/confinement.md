@@ -125,3 +125,54 @@ What it doesn't do: it doesn't run by itself (a check is two clones and a few mi
 Today every cell shares one Adytum home and one Lima SSH key, so a wall separates cells by name, ledger and network, not by key. Separate homes or keys per wall come before guests use the `cell` level.
 
 Lima named networks join cells behind one wall over Lima's `user-v2` switch. UDP crosses within a wall's network, and nothing crosses between walls. Multicast doesn't cross, so the lab's mDNS checks still need `socket_vmnet`.
+
+## Model calls and the sign-in of a run
+
+A run needs a model, so something of it must hold a sign-in and reach the provider. Anthropic's containment guidance keeps both outside the wall, for two reasons. A sign-in in the run can be taken. And a model call is itself a way out: the provider connects to what a request names (a server for its MCP connector, a web search or fetch, an image or document by address), and no wall around the run sees that connection.
+
+### Where the sign-in is today
+
+Read from the code, 2026-12-23:
+
+| Run | What the run gets | Who in the run can read it | What the run reaches |
+|---|---|---|---|
+| Claude Code, `vendor` | The long-lived token `xenonet runs sign-in` keeps, on descriptor 3 (`runs.rs`, `spawn_held`) | Claude Code's own process, as the person's user. Its commands have neither the variable nor the descriptor. | Claude Code itself: what the machine reaches. Its commands: the run's domains, none unless named. |
+| Claude Code, `cell` | The same token, on descriptor 3 (`cells/wrapper.rs`) | Claude Code's process, as the cell's user | Claude Code itself: the whole public internet. Adytum's guard drops only this machine and private ranges. Its commands: the run's domains. |
+| Codex, `cell`, key | The OpenAI API key, as `CODEX_API_KEY` in Codex's environment | Codex's process (its binary can't be read, so its environment can't be either) | Codex itself: the whole public internet. Its commands: nothing. |
+| Codex, `cell`, ChatGPT | The session, refresh token included, on a tmpfs | Codex's process. The profile masks the folder from commands. | The same. |
+
+So the app's own sandbox is what stands between a run's commands and the sign-in, and between them and the internet. What gets past that inner sandbox in a cell has a sign-in that works anywhere and an open way to send it out: the cell still protects this machine, not the sign-in. Server-side tools are held off by settings alone (`WebSearch` denied, `web_search` off, no MCP servers), which bind the app and not a request a program makes itself. Take the sign-in away (`xenonet runs forget`, and revoke it at the provider) after a run that looks wrong.
+
+### The proxy
+
+`crates/xenonet-modelproxy` is the guidance's first control, built and tested, and **used by nothing yet**. It runs on the trusted side, one proxy for one run and one provider:
+
+- **It holds the sign-in.** The run gets an address and a random placeholder, made for this proxy, which is good nowhere else and for nothing once the proxy is dropped. A request with another credential, with one beside the placeholder or with none is refused, so a run can't call on an account of someone else's to send data to.
+- **It passes model calls only**: `POST /v1/messages` and `/v1/messages/count_tokens` for Anthropic, `POST /v1/responses` for OpenAI, compared whole. Files, batches, sessions, WebSockets and every other path are refused. The provider's address is in the code, never from the environment; HTTPS only, and no redirect is followed.
+- **It reads every body and lets through what it knows.** Refused, with a code in the log: `mcp_servers` (an empty list too) and MCP tools; any tool the provider runs; an image or document by address, wherever it is, a tool's result included; a stored file, container, prompt or earlier response, whose content it can't see; a field, tool or kind of content on none of its lists. Codex declares its tools inside `input`, so they are checked there too. An address in a tool call's input or a schema is only text to the model, and passes.
+- **It refuses a body that reads two ways**: compressed, not plain JSON, or with a key given twice at any depth. A body over 32 MB, or one of more than 250,000 values, is refused too: small values take far more memory read than sent. The bytes it checked are the bytes it sends.
+- **It passes listed headers only**, both ways, and logs one line a request: method, path, status, sizes and the refusal. No header or body, and of the run's own words only a path and a plain field name.
+
+Its lists are of what is allowed, so an update of Claude Code or Codex that sends something new is refused by name until someone has looked. That is the cost of it: a new version is tried first against a stand-in (`cargo run -p xenonet-modelproxy --example before_a_stand_in`).
+
+**Checked** with the real programs on loopback, a stand-in for the provider behind the proxy and made-up sign-ins: Claude Code 2.1.357 and Codex 0.180.0 each finish a turn holding only the placeholder; Claude Code's image and PDF reads and its subagents pass; and its own `WebSearch` is refused (`server-tool`) while its turn goes on. **Not checked**: a real provider, a session long enough to be compacted, or a proxy reached from a cell.
+
+What it can't do: be the only way out, which is the wall's part; hold back text a run sends to the model under your own account; or cap what a run spends.
+
+### Left, and for Will to decide
+
+Wiring it in changes the security model, so nothing is wired and there is no setting for it: one that didn't close the other ways out would promise what it doesn't hold. In this order:
+
+1. **Close the cell's other ways out.** A run's cell would reach nothing but the proxy. Either Adytum refuses all egress for a Lima cell (outside the guest is stronger), or root adds a rule to the guest's own guard at setup, as strong as the guard is now. Without this the proxy hides the sign-in and nothing more.
+2. **A way from the cell to the proxy.** The guard drops this machine's address and should keep doing so. `Proxy::serve` takes any byte stream, so the calls can go over Adytum's `Driver::stream`, with the cell's `socat` listening on the guest's loopback. One stream carries one connection, so several are kept waiting.
+3. **Point the app at it.** Claude Code: `ANTHROPIC_BASE_URL`, with the placeholder in the token's place on descriptor 3 (tried here with the variable `CLAUDE_CODE_OAUTH_TOKEN`). Codex with a key: a provider with the proxy's `base_url` and `supports_websockets = false`, since on its built-in provider with only an address changed it tried a WebSocket seven times before it posted. The way Codex is held to its settings in a cell changes with it (`adapters/codex/src/sandbox.rs`).
+4. **Decide the ChatGPT session.** Codex refreshes it itself, against another host, and compresses its requests, so the proxy would have to hold and refresh it. Until then a ChatGPT run keeps its session in the cell, or doesn't run there.
+5. **`cells prepare` tries it**: a call by address, a web search and an MCP server from inside the cell, each refused, and the provider's host unreachable any other way.
+
+For a `vendor` run the proxy would take the token out of the run's process too, but the run's own process reaches the internet as any program of yours does, so the gain is smaller and it comes after the cell.
+
+**Alignment** ([goals](goals.md)):
+- It serves goal 3: a run's authority to call a model becomes one thing, made for it, that ends with it. It gives nobody new authority.
+- It is one proxy per run, with no shared one, and it waits on its sockets: nothing is polled.
+- Goal 6 is not fully met. Each provider's rules are in a file of their own, but in a crate of the core and not in the adapters. When it is wired in, the adapters should say which provider and which settings their app needs.
+- Existing proxies (Envoy, mitmproxy, LiteLLM) add a credential, but these rules about a body would still be ours to write, in a program that isn't part of XenoNet.
