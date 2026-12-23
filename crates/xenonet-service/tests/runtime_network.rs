@@ -39,6 +39,7 @@ const A2: &str = "codex:aaaaaaaa-0002";
 const B: &str = "claude:bbbbbbbb-0001";
 const C: &str = "codex:cccccccc-0001";
 const NET: &str = "net_0123456789abcdef0123456789abcdef";
+const NET2: &str = "net_abcdef0123456789abcdef0123456789";
 
 fn now() -> f64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_millis() as f64)
@@ -55,6 +56,19 @@ struct Hub {
     drop: Mutex<usize>,
     /// The hosts that share titles only.
     titles: Mutex<Vec<String>>,
+    /// The hosts studio has in a second network instead, `NET2`.
+    second: Mutex<Vec<String>>,
+}
+
+impl Hub {
+    /// The network studio and `host` share.
+    fn network_of(&self, host: &str) -> &'static str {
+        if self.second.lock().unwrap().iter().any(|h| h == host) {
+            NET2
+        } else {
+            NET
+        }
+    }
 }
 
 /// A machine's side of the stand-in: what it sends as messages,
@@ -91,7 +105,11 @@ impl Net for FakeNet {
         Ok(())
     }
     fn networks(&self) -> Vec<Me> {
-        vec![Me { network: "net_0123456789abcdef0123456789abcdef".into(), name: "home".into(), host: self.host.clone() }]
+        let mut nets = vec![Me { network: NET.into(), name: "home".into(), host: self.host.clone() }];
+        if self.host == "studio" && !self.hub.second.lock().unwrap().is_empty() {
+            nets.push(Me { network: NET2.into(), name: "work".into(), host: self.host.clone() });
+        }
+        nets
     }
     fn live_networks(&self) -> Vec<Me> {
         self.networks()
@@ -109,8 +127,15 @@ impl Net for FakeNet {
     fn hosts(&self) -> Vec<Host> {
         self.hub.hosts.lock().unwrap().iter().filter(|(h, _)| *h != self.host).map(|(h, on)| Host { id: h.clone(), window: true, online: *on, seen: Some(now()) }).collect()
     }
-    fn hosts_in(&self, _network: &str) -> Vec<Host> {
-        self.hosts()
+    fn hosts_in(&self, network: &str) -> Vec<Host> {
+        self.hosts().into_iter().filter(|h| self.hub.network_of(&h.id) == network).collect()
+    }
+    /// A network's own: with two, a call in no network has none.
+    fn roster_head(&self) -> Option<String> {
+        if self.networks().len() < 2 {
+            return None;
+        }
+        xenonet_net::ground::current().map(|n| format!("the head of {n}"))
     }
     fn titles_only(&self) -> bool {
         self.hub.titles.lock().unwrap().contains(&self.host)
@@ -330,8 +355,9 @@ impl Net3 {
                     tokio::task::spawn_blocking(move || xenonet_net::ground::within("net_00000000", || network::entry_in(&w, a))).await.unwrap();
                     continue;
                 }
-                let inc = Incoming { network: String::new(), from: from.clone(), kind: out.kind, body: out.body.clone(), at: now(), from_window_host: true };
-                tokio::task::spawn_blocking(move || network::receive(&w, inc)).await.unwrap();
+                let net = self.hub.network_of(&from);
+                let inc = Incoming { network: net.into(), from: from.clone(), kind: out.kind, body: out.body.clone(), at: now(), from_window_host: true };
+                tokio::task::spawn_blocking(move || xenonet_net::ground::within(net, || network::receive(&w, inc))).await.unwrap();
             }
         }
     }
@@ -1038,6 +1064,37 @@ async fn the_console_hears_when_the_network_changes_and_only_then() {
     assert_eq!(pages.net().len(), 1);
     n.hub.hosts.lock().unwrap().retain(|(h, _)| h != "vm1");
     n.on("studio", |w| network::removed(w, "vm1")).await;
+    assert_eq!(pages.net().len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_machine_in_two_networks_tells_its_console_only_of_changes_too() {
+    let n = net3("told-two");
+    // laptop is in one of studio's networks, and vm1 in the other.
+    n.hub.second.lock().unwrap().push("vm1".into());
+    let pages = Arc::new(Pages::default());
+    n.w("studio").env.emitter.bind(&pages);
+    n.link_up().await;
+    n.on("studio", network::tick).await;
+    assert!(!pages.net().is_empty(), "both networks came up");
+
+    // A presence of each lands, in its own network, with new last words
+    // alone; studio's own tick is in no network.
+    for (host, id) in [("laptop", B), ("vm1", C)] {
+        n.detail.lock().unwrap().insert(id.into(), json!({ "lastMessage": "Looking." }));
+        let sent = n.sent(host, Kind::Presence).len();
+        n.on(host, network::tick).await;
+        assert_eq!(n.sent(host, Kind::Presence).len(), sent + 1);
+        n.pump().await;
+        n.on("studio", network::tick).await;
+        assert_eq!(pages.net().len(), 0, "{host}'s last words are no change");
+    }
+
+    // One that says more is told once.
+    n.detail.lock().unwrap().insert(C.into(), json!({ "needsYou": "question", "question": "Drop the old fixtures?" }));
+    n.on("vm1", network::tick).await;
+    n.pump().await;
+    n.on("studio", network::tick).await;
     assert_eq!(pages.net().len(), 1);
 }
 

@@ -381,14 +381,21 @@ pub fn linked(w: &Runtime, up: bool) {
 /// or settings, or another machine's agents. The event carries only when:
 /// a page reads what changed with its key. How long ago a session worked and
 /// its last words change all the time while it works, and wait for the page's
-/// own next read.
+/// own next read. Each network is read in a frame of its own, so what is
+/// compared is the same whichever network the caller is in, if any.
 fn tell(w: &Runtime) {
     let net = net(w);
     let networks = net.networks();
     let now = if networks.is_empty() {
         String::new()
     } else {
-        let hosts: Vec<_> = net.hosts().into_iter().map(|h| (h.id, h.window, h.online)).collect();
+        let each: Vec<_> = networks
+            .iter()
+            .map(|n| {
+                let hosts: Vec<_> = net.hosts_in(&n.network).into_iter().map(|h| (h.id, h.window, h.online)).collect();
+                xenonet_net::ground::within(&n.network, || (hosts, net.roster_head(), net.reach(), net.titles_only(), net.share_load()))
+            })
+            .collect();
         let said: Vec<_> = store(w, EngineStore::net_presences)
             .unwrap_or_default()
             .iter()
@@ -401,7 +408,7 @@ fn tell(w: &Runtime) {
                 (r.text("host").map(str::to_string), r.num("you"), r.text("roster").map(str::to_string), Value::Array(agents).to_string())
             })
             .collect();
-        format!("{networks:?} {hosts:?} {said:?} {:?} {:?} {} {}", net.roster_head(), net.reach(), net.titles_only(), net.share_load())
+        format!("{networks:?} {each:?} {said:?}")
     };
     if std::mem::replace(&mut *w.net.told.locked(), now.clone()) != now {
         w.emit(From::Engine, "net", json!({ "at": ms(now_ms()) }));
