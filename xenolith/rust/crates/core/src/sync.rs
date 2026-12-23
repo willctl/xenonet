@@ -888,7 +888,12 @@ pub fn take(dir: &Path, kind: Kind, body: &Value, text: &str, who: &str, level: 
         let s = |k: &str| body[k].as_str().unwrap_or("").to_string();
         let input = NoteInput {
             kind: if is_page { "page".into() } else { "log".into() },
-            source: if person.is_some() && body["source"] == "user" { "user".into() } else { "agent".into() },
+            // What another machine says is from outside stays so: the curator here is the one that files it.
+            source: match body["source"].as_str() {
+                Some("user") if person.is_some() => "user".into(),
+                Some("external") => "external".into(),
+                _ => "agent".into(),
+            },
             app: if kind == Kind::CtxPropose { "sync".into() } else { s("app") },
             title: if title.trim().is_empty() { slug.clone() } else { title },
             body: if content.trim().is_empty() { format!("# {slug}") } else { content },
@@ -1109,6 +1114,13 @@ mod tests {
         assert!(text.contains("transport: sync"));
         assert_eq!(take(&dir, Kind::CtxNote, &note, "Logical replication.", who, Level::Append, "e1", None), Taken::Duplicate);
         assert!(matches!(take(&dir, Kind::CtxNote, &note, "x", who, Level::Read, "e2", None), Taken::Refused(_)), "a reader leaves no notes");
+        // Content from outside is still that on the machine that files it, whoever passes it on.
+        let mut web = note.clone();
+        web["source"] = json!("external");
+        for (e, person) in [("e7", None), ("e8", Some("laptop"))] {
+            let Taken::Note(id) = take(&dir, Kind::CtxNote, &web, "A web page says so.", who, Level::Append, e, person) else { panic!() };
+            assert!(fs::read_to_string(dir.join("inbox").join(format!("{id}.md"))).unwrap().contains("source: external"));
+        }
         // From a Xenolith bound to the person's own device on another machine: the person's, named
         // by that machine (review revision 35).
         let Taken::Note(id) = take(&dir, Kind::CtxNote, &note, "Logical replication.", who, Level::Append, "e9", Some("laptop")) else { panic!() };

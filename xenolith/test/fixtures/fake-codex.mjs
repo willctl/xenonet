@@ -118,6 +118,14 @@ process.stdin.on('end', async () => {
     process.exit(0);
   }
 
+  if (input.change) {
+    // Pages that still say what a change replaced (life.rs): the old text becomes the new in each line listed.
+    const { old, new: now } = input.change;
+    const pages = input.pages.map((p) => ({ slug: p.slug, action: 'patch', base_hash: p.hash, title: null, type: null, summary: null, tags: null, aliases: null, ended: null, replaced_by: null, content: null, edits: p.says.filter((l) => p.body.includes(l)).map((l) => ({ find: l, replace: l.replaceAll(old, now) })), note_ids: [], reason: 'it still said the old one' }));
+    fs.writeFileSync(out, JSON.stringify({ notes: [], pages, log: [], superseded: [], forget: [], summary: 'Corrected.' }));
+    event({ type: 'turn.completed', usage: { input_tokens: prompt.length, output_tokens: 20 } });
+    process.exit(0);
+  }
   if (input.page && !input.notes) {
     // A page review (the lint): tidy a "LINTME" marker if the page has one, else change nothing.
     const p = input.page;
@@ -189,7 +197,9 @@ process.stdin.on('end', async () => {
   const log = input.notes
     .filter((n) => !/IGNORE/.test(n.title))
     .map((n) => (/^FORGET\b/.test(n.title) ? { note_ids: [n.id], title: 'Asked to forget something', body: '', tags: [], pages: [] } : { note_ids: [n.id], title: n.title, body: n.body, tags: n.tags, pages: [n.page?.slug || n.pages[0] || 'misc-notes'] }));
-  const plan = { notes, pages, log, forget, summary: `Filed ${input.notes.length} note(s).` };
+  // "REPLACED <old> -> <new>" notes say what else is no longer true (plan.superseded).
+  const superseded = input.notes.map((n) => n.title.match(/^REPLACED (\S+) -> (\S+)$/)).filter(Boolean).map((r) => ({ old: r[1], new: r[2], what: `${r[2]} replaced ${r[1]}` }));
+  const plan = { notes, pages, log, superseded, forget, summary: `Filed ${input.notes.length} note(s).` };
   fs.writeFileSync(out, JSON.stringify(plan));
   event({ type: 'item.completed', item: { id: 'item_0', type: 'agent_message', text: JSON.stringify(plan) } });
   event({ type: 'turn.completed', usage: { input_tokens: prompt.length, cached_input_tokens: 0, output_tokens: 100, reasoning_output_tokens: 0 } });

@@ -19,6 +19,7 @@ Xenolith stores notes durably, files them into Markdown pages, and lets connecte
 - Add authenticated local transport before claiming isolation between OS accounts.
 - Review native UI dependencies and remove obsolete transitive packages as upstream support permits.
 - Expand synthetic retrieval and poisoning cases without adding private user data.
+- The gaps listed in [stale and conflicting facts](stale-facts.md#known-gaps).
 - What the [context review](context-research.md#next-in-order) puts next.
 - What the [sync design](sync-design.md#not-built-yet) lists as not built yet.
 

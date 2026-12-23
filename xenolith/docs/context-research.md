@@ -38,7 +38,7 @@ The last four rows aside, the changes were tried together: 20 questions from the
 
 ## Next, in order
 
-1. **Measure first.** The request log now has how many results a search had and how many characters each call returned. Add repeated-curation survival (the same facts after 1, 10 and 50 passes), outdated-fact and delayed-poisoning cases to the eval.
+1. **Measure first.** The request log now has how many results a search had and how many characters each call returned. Add repeated-curation survival (the same facts after 1, 10 and 50 passes) and delayed-poisoning cases to the eval. (Outdated and conflicting facts have theirs: [stale-facts.md](stale-facts.md).)
 2. **Notice outside content an app didn't mark.** The protection above rests on the app saying `external`. The service could mark a note itself when its session has just read the web or email, which needs a hook that sees the session's tools. Asking the person instead was considered and rejected: approvals for every such change would be too much friction.
 3. **Bring up a page when it matters.** A `UserPromptSubmit` hook could add up to three strong matches to a prompt, and nothing otherwise. Models rarely look on their own (excerpts), but irrelevant memory also makes answers worse (excerpt), so it needs a threshold and a comparison with it off.
 4. **A small local embedding model**, so that hybrid search needs no API key and sends nothing out. On the hard eval set plain search finds 58% of the answers by the question's own words, and that is where embeddings help.

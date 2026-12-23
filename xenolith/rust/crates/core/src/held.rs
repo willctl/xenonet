@@ -197,7 +197,12 @@ fn body_of(text: &str) -> String {
 /// The page's header fields that a change touches, as "field: value" lines (for the diff).
 fn header_lines(text: &str) -> Vec<String> {
     let (meta, _) = frontmatter::parse(text);
-    ["title", "type", "summary"].iter().map(|k| format!("{k}: {}", meta.str(k))).chain(["tags", "aliases"].iter().map(|k| format!("{k}: {}", wiki::norm_tags_val(meta.get(k)).join(", ")))).collect()
+    ["title", "type", "summary", "ended"]
+        .iter()
+        .filter(|k| **k != "ended" || meta.has(k))
+        .map(|k| format!("{k}: {}", meta.str(k)))
+        .chain(["tags", "aliases", "replaced_by"].iter().filter(|k| **k != "replaced_by" || meta.has(k)).map(|k| format!("{k}: {}", wiki::norm_tags_val(meta.get(k)).join(", "))))
+        .collect()
 }
 
 /// A change as the window shows it: what, why it waits, the notes behind it, and a line diff.
@@ -312,7 +317,8 @@ pub fn apply_auto_locked(wiki_dir: &Path, batch: &str) -> wiki::Result<Vec<Strin
             // told so (curator::hold_reasons gives a second reason) is set aside, not applied and not
             // asked about. Its note stays where it is, to be searched and read as what it is.
             let r = &f.changes[i].held.reasons;
-            let aside = r.len() > 1 && r[0].contains("external content");
+            // So is a change that takes away one of the person's safeguards (safeguard.rs).
+            let aside = (r.len() > 1 && r[0].contains("external content")) || r.iter().any(|x| crate::safeguard::sets_aside(x));
             match decide_locked(wiki_dir, batch, i, if aside { "set-aside" } else { "approve" }, None) {
                 Ok(v) => applied.extend(v["slug"].as_str().map(String::from).filter(|_| v["changed"].as_bool() == Some(true))),
                 Err(Error::Wiki(e)) => return Err(e),
@@ -546,8 +552,13 @@ fn decide_locked(wiki_dir: &Path, batch: &str, index: usize, action: &str, by: O
             }
         }
         "set-aside" => {
-            log_line(wiki_dir, "curator", &format!("Outside content kept off a page: {title} [[{}]]", w.slug))?;
-            "set aside: content from outside that reads as an instruction".to_string()
+            let (what, why) = if e.held.reasons.iter().any(|r| crate::safeguard::sets_aside(r)) {
+                ("Change to your preferences set aside, you didn't ask for it yourself", "it changes a preference or a safeguard the person set")
+            } else {
+                ("Outside content kept off a page", "content from outside that reads as an instruction")
+            };
+            log_line(wiki_dir, "curator", &format!("{what}: {title} [[{}]]", w.slug))?;
+            format!("set aside: {why}")
         }
         "reject" => {
             log_line(wiki_dir, "curator", &format!("Change rejected: {title} [[{}]]", w.slug))?;

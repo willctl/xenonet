@@ -802,6 +802,14 @@ What a run gets:
   content to fit. It names any page that does not fit in the model's context
   (`contextChars`) in the audit record and in `/status`, and never skips a page
   silently.
+- **What is no longer true.** A replaced fact is corrected on every page that
+  states it, not only the one the note names. A finished project or a retired
+  system is marked `ended`, and leaves session starts and most searches. "until
+  2026-11-15" reads "(passed)" once it has. A page's `## History` is folded when
+  the page is read (`context_read("slug#history")` opens it). A hint changes
+  nothing: it is noted beside the fact. Nothing of this waits for you, and
+  nothing is deleted. [docs/stale-facts.md](docs/stale-facts.md) has the rules
+  and how well they work.
 - **Trust gate.** Code, not only the prompt, flags a page change in two cases:
   - any note behind it is `external`;
   - its notes are not all yours (`user`, stamped by the server, not claimed by
