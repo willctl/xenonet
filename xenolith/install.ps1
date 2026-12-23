@@ -31,7 +31,9 @@
     Invoke-WebRequest -UseBasicParsing -Uri "$downloads/xenolith-v$version/SHA256SUMS" -OutFile "$tmp\SHA256SUMS"
     Invoke-WebRequest -UseBasicParsing -Uri "$downloads/xenolith-v$version/$folder.zip" -OutFile "$tmp\$folder.zip"
     $want = Get-Content "$tmp\SHA256SUMS" | ForEach-Object { $sum, $name = $_ -split '\s+\*?', 2; if ($name -eq "$folder.zip") { $sum } }
-    $got = (Get-FileHash -Algorithm SHA256 "$tmp\$folder.zip").Hash
+    # Not Get-FileHash: Windows PowerShell started from PowerShell 7 can't find it.
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { $got = [BitConverter]::ToString($sha.ComputeHash([IO.File]::ReadAllBytes("$tmp\$folder.zip"))).Replace('-', '') } finally { $sha.Dispose() }
     if (-not $want -or $got -ne $want) { throw "$folder.zip is not what the release's SHA256SUMS says: nothing was installed." }
     # Windows' own tar reads a zip; a Git tar earlier on PATH would not.
     & "$env:SystemRoot\System32\tar.exe" -xf "$tmp\$folder.zip" -C $tmp
