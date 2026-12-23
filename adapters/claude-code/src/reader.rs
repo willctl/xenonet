@@ -145,7 +145,9 @@ impl Tailed for Reader {
         let o = ClaudeLine { raw };
         let events = line_events::claude(&o, &LineFile::new(Some(at.agent_id.clone())));
         refusals(t, "claude", at, &o.raw, &events, live, out);
-        copied(t, at, &o.raw, &events);
+        if o.copied() {
+            copied(t, at, &events);
+        }
         claude_line(t, at, "claude", o.ts(), &events, live, now, out)?;
         // What a turn begins with says whose it is (turnOrigin). One you
         // didn't ask for, such as a background task that ended, isn't a
@@ -230,15 +232,10 @@ impl Tailed for Reader {
     }
 }
 
-/// A copy of a session (--fork-session) starts with the replies of the one
-/// it was copied from, each naming the session that asked for it
-/// (requestSessionId). Their tokens were spent there, and are counted there:
-/// here they say only how full the context is.
-fn copied(t: &mut dyn Tail, at: &Where, raw: &Value, events: &[LineEvent<'_>]) {
-    let Some(asked) = raw.get("requestSessionId").and_then(Value::as_str) else { return };
-    if raw.get("sessionId").and_then(Value::as_str).is_none_or(|own| own == asked) {
-        return;
-    }
+/// A reply copied from the session this one was forked from
+/// (ClaudeLine::copied). Its tokens are counted there: here they say only
+/// how full the context is.
+fn copied(t: &mut dyn Tail, at: &Where, events: &[LineEvent<'_>]) {
     let Some(c) = events.iter().find_map(|e| match &e.kind {
         Kind::Call(c) => Some(c),
         _ => None,

@@ -435,7 +435,9 @@ pub fn session_events(app: &str, files: Vec<File>, ids: &mut EventIds) -> Result
         // with none at all, its user_message events (see lines.rs).
         let file = LineFile { items: le::items_of(&lines)?, ..LineFile::new(f.agent) };
         let from = events.len();
-        for o in &lines {
+        // A fork's copied replies are counted in the session that asked for
+        // them.
+        for o in lines.iter().filter(|o| !o.copied()) {
             line_events(&o.events(&file), &agent, &mut seen, &mut said, ids, &mut events)?;
         }
         if let (Some(label), Some(first)) = (f.label, events.get(from)) {
@@ -1296,6 +1298,16 @@ mod tests {
         let ends = |name: &str| session_events("claude", main(name), &mut EventIds::default()).unwrap().iter().filter(|e| e.kind == Kind::End).count();
         assert_eq!(ends("api-error.jsonl"), 1);
         assert_eq!(ends("interrupted.jsonl"), 2, "one that finished and one that failed; the one you stopped isn't counted");
+    }
+
+    #[test]
+    fn a_fork_counts_only_what_it_asked_for() {
+        let s = session_stats("claude:x", vec![File { agent: None, label: None, lines: recorded("fork.jsonl") }], GrokFiles::default()).unwrap();
+        let totals = field(&s, "totals");
+        assert_eq!((field(totals, "calls"), field(totals, "tokens")), (&Out::Num(1.0), &Out::Num(26.0)), "nine of its ten replies are its original's");
+        assert_eq!(field(&s, "tools"), &Out::Arr(Vec::new()), "and so are their tool calls");
+        let Out::Arr(turns) = field(&s, "turns") else { panic!() };
+        assert_eq!(turns.iter().map(|t| field(t, "tokens")).collect::<Vec<_>>(), [&Out::Num(0.0), &Out::Num(0.0), &Out::Num(26.0)], "the prompts copied with them stay");
     }
 
     #[test]

@@ -757,6 +757,12 @@ impl Line {
         }
     }
 
+    /// Whether it's a reply copied from the session this one was forked
+    /// from (ClaudeLine::copied), which history counts and finds there.
+    pub fn copied(&self) -> bool {
+        matches!(self, Line::Claude(o) if o.copied())
+    }
+
     /// Fails where a reader that reads the line's shape first would: a
     /// Claude Code record that isn't an object, a rollout line without a
     /// payload.
