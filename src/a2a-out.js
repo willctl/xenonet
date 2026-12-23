@@ -22,6 +22,10 @@ export function createA2aOut({ calls, onChange = () => {}, storage = globalThis.
     dismissed = JSON.parse(storage.getItem(DISMISSED) ?? "{}") ?? {};
   } catch {}
 
+  // Each question as it was first seen here, by delegation. A session that
+  // reads on before you've signed in sets its delegation working, and the
+  // agent asks the same again: that's the one question, waiting since then.
+  const asked = new Map();
   // Answers can come out of order: one that was asked for before what's here
   // is older than it.
   let calledFor = 0;
@@ -35,17 +39,27 @@ export function createA2aOut({ calls, onChange = () => {}, storage = globalThis.
     if (mine < shown || r.code === "unreachable" || (!r.ok && call[0] !== "GET")) return r;
     shown = mine;
     agents = r.ok && Array.isArray(r.data?.outbound) ? r.data.outbound : null;
+    const listed = (agents ?? []).flatMap((a) => a.delegations);
+    for (const id of asked.keys()) if (!listed.some((d) => d.id === id)) asked.delete(id);
+    for (const d of listed) {
+      const was = asked.get(d.id);
+      if (d.state === "asks-person") {
+        if (was?.question !== d.question) asked.set(d.id, { question: d.question, since: d.at, again: false });
+      } else if (d.state === "working" && was) was.again = true;
+      else asked.delete(d.id);
+    }
     onChange();
     return r;
   }
   const refresh = async () => (await read("GET", "/api/a2a/outbound"), agents);
 
   // The delegations that wait for you to sign in. One whose agent's time
-  // ran out isn't: nothing here could read on once you had.
+  // ran out isn't: nothing here could read on once you had. `again` is one
+  // you've been told of already, asked anew.
   const waits = () =>
     (agents ?? [])
       .filter((a) => a.until > now())
-      .flatMap((a) => a.delegations.filter((d) => d.state === "asks-person" && dismissed[d.id] !== d.question).map((d) => ({ id: d.id, actor: a.id, name: a.name, session: d.agent, text: d.question ?? "", since: d.at })));
+      .flatMap((a) => a.delegations.filter((d) => d.state === "asks-person" && dismissed[d.id] !== d.question).map((d) => ({ id: d.id, actor: a.id, name: a.name, session: d.agent, text: d.question ?? "", since: asked.get(d.id).since, again: asked.get(d.id).again })));
 
   function dismiss(id) {
     const waiting = (agents ?? []).flatMap((a) => a.delegations).filter((d) => d.state === "asks-person");
