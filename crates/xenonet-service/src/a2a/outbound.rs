@@ -50,6 +50,12 @@ const DAY_MS: f64 = 24.0 * 3600e3;
 /// What a delegation ends with when nothing follows it and its agent never
 /// named its task.
 const UNNAMED: &str = "The connection went before the agent named a task, so XenoNet can't tell whether the agent got it.";
+/// How often at most a working task's words are written, each time all of
+/// them: an agent may stream a long result a few characters at a time.
+const WRITE_EVERY: Duration = Duration::from_secs(1);
+/// How many updates wait to be written before the agent's stream is held
+/// back.
+const UPDATES: usize = 64;
 /// The longest text handed to an agent.
 const TEXT_MAX: usize = 32 << 10;
 
@@ -568,20 +574,9 @@ impl Outbound {
     /// Follows delegation `d` to where its task stops, each update kept as
     /// it comes: hands `text` over first, or picks up the task it has.
     async fn run(self: Arc<Self>, agent: Agent, d: DelegationRow, text: Option<String>) {
-        let DelegationRow { id, task, context, text: mut said, .. } = d;
-        let (tx, mut rx) = mpsc::unbounded_channel();
-        let me = self.clone();
-        let keeper = id.clone();
-        let keeping = tokio::spawn(async move {
-            while let Some(u) = rx.recv().await {
-                let (task, state, words) = row_of(&u);
-                // What it last said stays until it says more.
-                if words.is_some() {
-                    said.clone_from(&words);
-                }
-                me.stands(&keeper, task.as_deref(), u.context(), state, said.as_deref());
-            }
-        });
+        let DelegationRow { id, task, context, text: said, .. } = d;
+        let (tx, rx) = mpsc::channel(UPDATES);
+        let keeping = tokio::spawn(self.clone().keep_up(id.clone(), said, rx));
         let ended = match (&text, &task) {
             (None, Some(task)) => agent.resume(task, &tx).await,
             _ => agent.delegate(text.as_deref().unwrap_or_default(), context.as_deref(), task.as_deref(), &tx).await,
@@ -599,6 +594,40 @@ impl Outbound {
         };
         self.stands(&id, None, None, state, Some(&why));
     }
+
+    /// Keeps delegation `id`'s row at its latest update: the first one and
+    /// the one that stops it at once, the ones between every `WRITE_EVERY`.
+    /// `said` is what it last said, which stays until it says more.
+    async fn keep_up(self: Arc<Self>, id: String, mut said: Option<String>, mut rx: mpsc::Receiver<Update>) {
+        let (mut named, mut context) = (None, None);
+        let mut next = Instant::now();
+        let mut unwritten = false;
+        loop {
+            let update = tokio::select! {
+                u = rx.recv() => u,
+                () = tokio::time::sleep_until(next.into()), if unwritten => {
+                    self.stands(&id, named.as_deref(), context.as_deref(), "working", said.as_deref());
+                    (unwritten, next) = (false, Instant::now() + WRITE_EVERY);
+                    continue;
+                }
+            };
+            let Some(u) = update else { break };
+            let (task, state, words) = row_of(&u);
+            if words.is_some() {
+                said = words;
+            }
+            context = u.context().map(str::to_string).or(context);
+            named = task.or(named);
+            unwritten = !u.stops() && Instant::now() < next;
+            if !unwritten {
+                self.stands(&id, named.as_deref(), context.as_deref(), state, said.as_deref());
+                next = Instant::now() + WRITE_EVERY;
+            }
+        }
+        if unwritten {
+            self.stands(&id, named.as_deref(), context.as_deref(), "working", said.as_deref());
+        }
+    }
 }
 
 /// The credential store, as the service keeps secrets.
@@ -614,5 +643,52 @@ impl Keep for Credentials {
     }
     async fn remove(&self, target: &str) -> Result<(), String> {
         self.0.remove(target).await.map(|_| ())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use xenonet_authz::Information;
+
+    #[tokio::test]
+    async fn a_result_streamed_in_small_pieces_is_written_few_times() {
+        let o = Outbound::new(OutboundParts {
+            db: None,
+            keep: Arc::new(Credentials(Arc::new(xenonet_actors::secrets::Secrets::memory()))),
+            present: Arc::new(|_, _, _| Ok(())),
+            now: Arc::new(|| 1000.0),
+            block: BLOCK,
+            roots: None,
+        })
+        .unwrap();
+        let row = DelegationRow {
+            id: "dlg_1".into(),
+            slug: "scout".into(),
+            agent: "claude:fix".into(),
+            task: None,
+            context: None,
+            state: "working".into(),
+            text: None,
+            created_at: 1000.0,
+            updated_at: 1000.0,
+        };
+        o.store.locked().insert_delegation(&row).unwrap();
+        let (tx, rx) = mpsc::channel(UPDATES);
+        let keeping = tokio::spawn(o.clone().keep_up("dlg_1".into(), None, rx));
+        let began = Instant::now();
+        let mut text = String::new();
+        for _ in 0..2000 {
+            text.push('x');
+            tx.send(Update::Artifact { task: "t1".into(), context: "c1".into(), text: Information::new(text.clone()) }).await.unwrap();
+        }
+        tx.send(Update::Working { task: "t1".into(), context: String::new(), note: None }).await.unwrap();
+        drop(tx);
+        keeping.await.unwrap();
+        let d = o.store.locked().delegation("dlg_1").unwrap().unwrap();
+        assert_eq!((d.state.as_str(), d.task.as_deref(), d.context.as_deref()), ("working", Some("t1"), Some("c1")));
+        assert_eq!(d.text.as_deref(), Some(text.as_str()), "the last of it is there, though its stream ended with no more");
+        let writes = *o.changed.borrow();
+        assert!(writes <= 2 + began.elapsed().as_secs(), "{writes} writes");
     }
 }

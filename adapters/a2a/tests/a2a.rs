@@ -18,7 +18,7 @@ use xenonet_a2a::card::{self, Pinned};
 use xenonet_a2a::{Agent, Bearer, Ended, Private, Update};
 
 async fn delegate(agent: &Agent, text: &str) -> (Result<xenonet_a2a::Delegated, xenonet_a2a::A2aError>, Vec<Update>) {
-    let (tx, mut rx) = mpsc::unbounded_channel();
+    let (tx, mut rx) = mpsc::channel(64);
     let r = agent.delegate(text, None, None, &tx).await;
     drop(tx);
     let mut updates = Vec::new();
@@ -154,7 +154,7 @@ async fn a_task_is_resumed_from_its_id() {
     let f = fake();
     let agent = f.agent().await;
     f.seen.lock().unwrap().subscribe.push_back(Some(vec![task("TASK_STATE_WORKING", None), artifact("a1", "the rest", false)]));
-    let (tx, mut rx) = mpsc::unbounded_channel();
+    let (tx, mut rx) = mpsc::channel(64);
     let r = agent.resume("task-1", &tx).await.unwrap();
     assert!(r.stopped);
     assert_eq!(r.context.as_deref(), Some("ctx-1"));

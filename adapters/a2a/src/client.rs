@@ -21,7 +21,7 @@ use ::a2a::{
 };
 use serde_json::Value;
 use std::time::{Duration, Instant};
-use tokio::sync::mpsc::UnboundedSender;
+use tokio::sync::mpsc::Sender;
 use url::Url;
 
 /// The most of one event, or of a plain JSON answer, XenoNet reads.
@@ -73,7 +73,7 @@ struct Heard {
 
 impl Heard {
     /// Takes in one event and sends its update; whether the task stops.
-    fn take(&mut self, event: StreamResponse, bearer: Option<&Bearer>, tx: &UnboundedSender<Update>) -> bool {
+    async fn take(&mut self, event: StreamResponse, bearer: Option<&Bearer>, tx: &Sender<Update>) -> bool {
         let update = outcome::of(event, &mut self.artifacts, bearer);
         // The agent's word over what it was given: it may go on in another
         // task or context than the one it was asked to.
@@ -86,7 +86,7 @@ impl Heard {
         self.events += 1;
         self.said.why = None;
         self.said.stopped = update.stops();
-        let _ = tx.send(update);
+        let _ = tx.send(update).await;
         self.said.stopped
     }
 }
@@ -189,19 +189,17 @@ impl Agent {
 
     /// Reads one stream to its end, sending each update; whether the task
     /// stopped.
-    async fn follow(&self, r: reqwest::Response, heard: &mut Heard, tx: &UnboundedSender<Update>) -> Result<bool, A2aError> {
+    async fn follow(&self, r: reqwest::Response, heard: &mut Heard, tx: &Sender<Update>) -> Result<bool, A2aError> {
         let is_stream = r.headers().get("content-type").and_then(|v| v.to_str().ok()).is_some_and(|c| c.to_ascii_lowercase().starts_with("text/event-stream"));
         let bearer = self.bearer.as_ref();
-        let mut handle = |data: &str| -> Result<bool, A2aError> {
-            let event: StreamResponse =
-                serde_json::from_value(result(data, bearer)?).map_err(|e| A2aError::new("protocol", format!("the agent sent an event A2A doesn't say: {e}")))?;
-            Ok(heard.take(event, bearer, tx))
+        let read = |data: &str| -> Result<StreamResponse, A2aError> {
+            serde_json::from_value(result(data, bearer)?).map_err(|e| A2aError::new("protocol", format!("the agent sent an event A2A doesn't say: {e}")))
         };
         if !is_stream {
             // An agent may answer a streaming call with one JSON answer: its
             // error, or the task or message as it is.
             let text = card::body(r, EVENT_MAX, "the agent's answer").await?;
-            return handle(&String::from_utf8_lossy(&text));
+            return Ok(heard.take(read(&String::from_utf8_lossy(&text))?, bearer, tx).await);
         }
         let mut sse = Sse::default();
         let mut r = r;
@@ -213,7 +211,7 @@ impl Agent {
                 Ok(Ok(Some(c))) => c,
             };
             for data in sse.feed(&chunk)? {
-                if handle(&data)? {
+                if heard.take(read(&data)?, bearer, tx).await {
                     return Ok(true);
                 }
             }
@@ -222,10 +220,11 @@ impl Agent {
 
     /// Hands `text` to the agent, in `context` when it goes on from an
     /// earlier task, as more for `task` when that one waits for it
-    /// (input-required), and sends each update to `tx` as it comes. The
-    /// text is the delegating agent's own: XenoNet adds none of its
-    /// authority, only the remote's bearer.
-    pub async fn delegate(&self, text: &str, context: Option<&str>, task: Option<&str>, tx: &UnboundedSender<Update>) -> Result<Delegated, A2aError> {
+    /// (input-required), and sends each update to `tx` as it comes. A full
+    /// `tx` holds the stream back, since each update of a result carries
+    /// all of it so far. The text is the delegating agent's own: XenoNet
+    /// adds none of its authority, only the remote's bearer.
+    pub async fn delegate(&self, text: &str, context: Option<&str>, task: Option<&str>, tx: &Sender<Update>) -> Result<Delegated, A2aError> {
         let (client, url) = self.checked().await?;
         let message = Message {
             context_id: context.map(str::to_string),
@@ -253,7 +252,7 @@ impl Agent {
     /// Goes on with `task`, which an earlier call handed over and no longer
     /// follows, to where it stops: its state now, what its artifacts say,
     /// and each update from here on.
-    pub async fn resume(&self, task: &str, tx: &UnboundedSender<Update>) -> Result<Delegated, A2aError> {
+    pub async fn resume(&self, task: &str, tx: &Sender<Update>) -> Result<Delegated, A2aError> {
         let (client, url) = self.checked().await?;
         let mut heard = Heard { said: Delegated { task: Some(task.to_string()), ..Delegated::default() }, ..Heard::default() };
         self.pick_up(&client, &url, &mut heard, Duration::ZERO, tx).await?;
@@ -263,7 +262,7 @@ impl Agent {
     /// Follows the task `heard` names until it stops, or until the agent
     /// has nothing to say of it `RESUBSCRIBE` times in a row. Err only when
     /// the agent doesn't know the task.
-    async fn pick_up(&self, client: &reqwest::Client, url: &Url, heard: &mut Heard, first: Duration, tx: &UnboundedSender<Update>) -> Result<(), A2aError> {
+    async fn pick_up(&self, client: &reqwest::Client, url: &Url, heard: &mut Heard, first: Duration, tx: &Sender<Update>) -> Result<(), A2aError> {
         let (mut silent, mut wait) = (0, first);
         while silent < RESUBSCRIBE {
             let Some(task) = heard.said.task.clone() else { return Ok(()) };
@@ -287,7 +286,7 @@ impl Agent {
                 Err(e) if e.code == "transport" => heard.said.why = Some(e.message),
                 _ => match self.read(client, url, &task).await {
                     Ok(t) => {
-                        if heard.take(StreamResponse::Task(t), self.bearer.as_ref(), tx) {
+                        if heard.take(StreamResponse::Task(t), self.bearer.as_ref(), tx).await {
                             return Ok(());
                         }
                     }
