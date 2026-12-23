@@ -2733,6 +2733,61 @@ async fn a_cancel_or_a_report_that_comes_before_its_intent_counts_once_the_inten
     let _ = std::fs::remove_dir_all(root);
 }
 
+/// An intent that is cancelled, or passes its time, while its run is being
+/// started has no run to stop yet: the run is stopped once it is there.
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn an_intent_that_ends_while_its_run_is_being_started_stops_the_run() {
+    use std::io::Write as _;
+    use std::os::unix::fs::OpenOptionsExt as _;
+    let root = std::env::temp_dir().join(format!("xenonet-net-ends-starting-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let (a, b, c, project) = three_in_atlas(&root).await;
+    delegate(&b, DLG, vec![device(&b).await, device(&c).await], [&a, &b, &c]).await;
+    // A start reads these settings after its intent is running and before its
+    // process is there. As a pipe, they hold it there until they are written.
+    let resumes = c.world.router.resume.as_ref().unwrap();
+    let settings = resumes.settings.clone().unwrap();
+    let text = std::fs::read(&settings).unwrap();
+    std::fs::remove_file(&settings).unwrap();
+    assert!(std::process::Command::new("mkfifo").arg(&settings).status().unwrap().success());
+    for (n, state) in ["cancelled", "expired"].into_iter().enumerate() {
+        let made = json!({ "goal": format!("hold-on: the {state} one"), "target": "desk", "project": project, "delegation": DLG, "hours": 1 });
+        let (s, v) = b.window("POST", "/api/intents", made).await;
+        assert_eq!(s, 200, "{v}");
+        let id = v["id"].as_str().unwrap();
+        let mut pipe = None;
+        until("desk is starting its run", 20, || {
+            // Opens only once the start reads it.
+            pipe = std::fs::OpenOptions::new().write(true).custom_flags(libc::O_NONBLOCK).open(&settings).ok();
+            let open = pipe.is_some();
+            async move { open }
+        })
+        .await;
+        assert_eq!((intent(&c, id).await["state"].clone(), resumes.runner.list().len()), (json!("running"), n));
+        if state == "cancelled" {
+            let (s, v) = b.window("POST", &format!("/api/intents/{id}/cancel"), json!({})).await;
+            assert_eq!(s, 200, "{v}");
+        } else {
+            // As the tick does once its time is past.
+            assert!(c.world.store.0.db().move_intent(id, &["running"], state, now_ms() as i64).unwrap());
+        }
+        intent_is(&c, id, state).await;
+        pipe.take().unwrap().write_all(&text).unwrap();
+        // Left alone, it would go on for 25 seconds.
+        until(&format!("the run of the {state} intent was stopped"), 10, || async {
+            let runs = resumes.runner.list();
+            runs.len() == n + 1 && runs.iter().all(|r| r.end.is_some())
+        })
+        .await;
+        assert_eq!(intent(&c, id).await["state"], state);
+        end_runs(&c).await;
+    }
+    drop((a, b, c));
+    let _ = std::fs::remove_dir_all(root);
+}
+
 /// An intent whose machine can't start it now, but could later, waits there
 /// and is started once it can: while as many runs as go at once do, while
 /// XenoNet is paused, while another run is in its folder, and when its words
