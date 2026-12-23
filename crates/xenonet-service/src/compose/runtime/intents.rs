@@ -357,11 +357,27 @@ pub fn make_body(i: &IntentRow, authority: &Value) -> Value {
 /// worked when the target is this machine.
 fn give(w: &Runtime, db: &Db, i: &IntentRow, target: &str) {
     let Some(here) = me(w) else { return };
-    send(w, To::All, Kind::Assign, json!({ "schema": SCHEMA, "op": "assign", "intent": i.id, "target": target, "until": i.until }));
+    send_assign(w, i, target);
     let _ = db.move_intent(&i.id, &["made"], "assigned", now_ms() as i64);
     if target == here {
         work_soon(w, &i.id);
     }
+}
+
+fn send_assign(w: &Runtime, i: &IntentRow, target: &str) {
+    send(w, To::All, Kind::Assign, json!({ "schema": SCHEMA, "op": "assign", "intent": i.id, "target": target, "until": i.until }));
+}
+
+fn send_take(w: &Runtime, i: &IntentRow, evidence: &Value) {
+    send(w, To::All, Kind::Assign, json!({ "schema": SCHEMA, "op": "take", "intent": i.id, "until": i.until, "evidence": evidence }));
+}
+
+/// Whether this machine's feed says its `op` (a take, an assign) of `i`.
+/// What applying an entry sends is written after the state it announces is
+/// kept (`network::send_in`), so a stop between the two leaves the state
+/// alone. The tick then sends it, and one sent twice is taken once.
+fn told(db: &Db, i: &IntentRow, op: &str) -> bool {
+    db.feed_out_on_intent(&i.network, xenonet_net::feed::Kind::Assign, &i.id).map_or(true, |l| l.iter().any(|e| e.body["op"] == op))
 }
 
 /// The person's cancel of an intent, from this machine's window: kept,
@@ -732,13 +748,17 @@ fn check_take(w: &Runtime, i: &IntentRow, host: &str, evidence: &Value) -> Resul
 
 /// This machine takes the intent for any machine `id` when it may: its
 /// device is one the delegation names, and it holds a checkout of the
-/// project the person confirmed here, with their signature. Once.
+/// project the person confirmed here, with their signature. Once, and
+/// told again only when its feed doesn't say it.
 fn offer(w: &Runtime, db: &Db, id: &str) {
     let (Some(here), Ok(Some(i))) = (me(w), db.intent(id)) else { return };
     if !i.any() || i.state != "made" || i.assigned.is_some() || !shown_in(w, &i.network, &i.project) {
         return;
     }
-    if db.takes(id).unwrap_or_default().iter().any(|t| t.machine == here) {
+    if let Some(mine) = db.takes(id).unwrap_or_default().into_iter().find(|t| t.machine == here) {
+        if !told(db, &i, "take") {
+            send_take(w, &i, &serde_json::from_str(&mine.evidence).unwrap_or(Value::Null));
+        }
         return;
     }
     let Some(gov) = ground::governance(w) else { return };
@@ -757,7 +777,7 @@ fn offer(w: &Runtime, db: &Db, id: &str) {
     if !db.add_take(id, &here, &evidence.to_string(), now_ms() as i64).unwrap_or(false) {
         return;
     }
-    send(w, To::All, Kind::Assign, json!({ "schema": SCHEMA, "op": "take", "intent": id, "until": i.until, "evidence": evidence }));
+    send_take(w, &i, &evidence);
     w.log("info", "intent", &format!("{here} took {id}"));
 }
 
@@ -815,9 +835,7 @@ fn arbitrate(w: &Runtime, db: &Db, id: &str) {
             return;
         }
         // In the intent's network, whichever network the take came in.
-        xenonet_net::ground::within(&i.network, || {
-            send(w, To::All, Kind::Assign, json!({ "schema": SCHEMA, "op": "assign", "intent": id, "target": t.machine, "until": i.until }));
-        });
+        xenonet_net::ground::within(&i.network, || send_assign(w, &i, &t.machine));
         w.log("info", "intent", &format!("{here} gave {id} to {}", t.machine));
         changed(w);
         if t.machine == here {
@@ -1175,8 +1193,9 @@ pub fn report(w: &Runtime, by: Reporter, id: &str, step: &str, body: &Value) -> 
 
 /// On the network's tick: open intents past their time expire (a run here
 /// stops), intents given to this machine that weren't started yet (a
-/// decision held, no room for them, or a restart) are worked again, and those whose run a
-/// restart cut short fail.
+/// decision held, no room for them, or a restart) are worked again, those whose run a
+/// restart cut short fail, and a take or an assign of this machine's that a
+/// stop kept out of its feed is sent.
 pub fn tick(w: &Runtime) {
     let Ok(db) = db(w) else { return };
     let now = now_ms() as i64;
@@ -1219,6 +1238,13 @@ pub fn tick(w: &Runtime) {
             }
             if i.state == "assigned" && i.worked_on() == Some(here.as_str()) && !w.intents.working.locked().contains(&i.id) {
                 work_soon(w, &i.id);
+            }
+            // One this machine gave out, as its arbiter, with no word of it
+            // in its feed: every other machine still holds it as made.
+            if i.open() && i.state != "made" && i.arbiter == here && shown_in(w, &i.network, &i.project) && !told(&db, &i, "assign") {
+                if let Some(target) = i.worked_on() {
+                    send_assign(w, &i, target);
+                }
             }
             // One for any machine not given out yet: a checkout confirmed
             // since may let this machine take it, and as its arbiter, a take

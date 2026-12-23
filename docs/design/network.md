@@ -349,7 +349,13 @@ header. Entries are 64 KiB at most.
   the store takes the store, then its lock (`Db::hold`,
   `Persist::in_turn`). What the entry sends, a receipt or an answer, goes
   once the transaction is committed, in order, and not at all if it's
-  rolled back (`once_committed`).
+  rolled back (`once_committed`). A stop between the two keeps the state
+  and loses what announces it, so the next tick looks for that and sends
+  it: an intent taken or given out here with no entry in this machine's
+  feed (`intents::tick`), and a handoff taken or lapsed whose networks
+  weren't all told (`settle_left`). A send that fails is looked for in the
+  same way: the handoff keeps the networks still to be told, without those
+  this machine is no longer in.
 
 ## Holders
 

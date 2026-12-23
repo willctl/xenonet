@@ -577,7 +577,13 @@ impl Outbound {
         let d = match earlier {
             Some(d) if d.state == "asks-you" => {
                 let mut following = self.following.locked();
-                self.store.locked().set_delegation(&d.id, None, None, "working", None, now).map_err(|e| e.to_string())?;
+                let store = self.store.locked();
+                // Another call may have answered it while the bearer was
+                // read: a question gets one answer, and a task one follower.
+                if store.delegation(&d.id).map_err(|e| e.to_string())?.is_none_or(|d| d.state != "asks-you") {
+                    return Err(format!("{} doesn't wait for an answer any more, so this one wasn't handed over: read on with the delegation alone to see where it stands", d.id));
+                }
+                store.set_delegation(&d.id, None, None, "working", None, now).map_err(|e| e.to_string())?;
                 following.insert(d.id.clone());
                 DelegationRow { state: "working".into(), text: None, ..d }
             }

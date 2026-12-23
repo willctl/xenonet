@@ -16,6 +16,7 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use tokio::sync::Barrier;
 use xenonet_authz::Attestation;
 use xenonet_service::a2a::outbound::{Caller, Keep, Outbound, OutboundParts, Register};
 use xenonet_service::a2a::store::{A2aStore, DelegationRow};
@@ -23,12 +24,17 @@ use xenonet_store::Db;
 
 const NOW: f64 = 1_800_000_000_000.0;
 
+/// The bearers, and what each read of one waits at, if anything.
 #[derive(Default)]
-struct Memory(Mutex<HashMap<String, String>>);
+struct Memory(Mutex<HashMap<String, String>>, Mutex<Option<Arc<Barrier>>>);
 
 #[async_trait]
 impl Keep for Memory {
     async fn get(&self, target: &str) -> Result<Option<String>, String> {
+        let gate = self.1.lock().unwrap().clone();
+        if let Some(gate) = gate {
+            gate.wait().await;
+        }
         Ok(self.0.lock().unwrap().get(target).cloned())
     }
     async fn set(&self, target: &str, secret: &str) -> Result<(), String> {
@@ -183,6 +189,27 @@ async fn a_question_goes_back_and_its_answer_goes_on_in_the_task() {
     // Another session can't read or answer it.
     let e = o.delegate(&session("codex:other", Some("atlas")), "actor:scout", None, Some(&id)).await.unwrap_err();
     assert!(e.contains("isn't a delegation of yours"), "{e}");
+}
+
+#[tokio::test]
+async fn a_question_gets_one_answer_when_two_come_at_once() {
+    let f = fake();
+    let (o, _, keep) = outbound();
+    register(&o, &f, None).await.unwrap();
+    let me = session("claude:fix", None);
+    let a = o.delegate(&me, "actor:scout", Some("more"), None).await.unwrap();
+    assert_eq!(a["state"], "asks-you");
+    let id = a["delegation"].as_str().unwrap();
+    // Both have seen the question before either has the bearer.
+    *keep.1.lock().unwrap() = Some(Arc::new(Barrier::new(2)));
+    let before = f.seen.lock().unwrap().methods.len();
+    let (x, y) = tokio::join!(o.delegate(&me, "actor:scout", Some("main"), Some(id)), o.delegate(&me, "actor:scout", Some("main"), Some(id)));
+    let (went, not) = if x.is_ok() { (x, y) } else { (y, x) };
+    let went = went.unwrap();
+    assert_eq!((went["state"].as_str(), went["text"].as_str()), (Some("done"), Some("went on with main")));
+    let e = not.unwrap_err();
+    assert!(e.contains("wasn't handed over"), "{e}");
+    assert_eq!(f.seen.lock().unwrap().methods.len(), before + 1, "the agent got one answer");
 }
 
 #[tokio::test]

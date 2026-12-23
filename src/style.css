@@ -3036,13 +3036,6 @@ ol.d-list li .sw { margin-top: 4px; }
   color: var(--gold);
   font-weight: 600;
 }
-.pal-hint {
-  padding: 12px;
-  color: var(--dim);
-  font-size: 11px;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-}
 .pal-foot {
   display: flex;
   flex-wrap: wrap;

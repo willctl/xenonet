@@ -428,7 +428,6 @@ pub fn begin(runner: Arc<CellRunner>, wall: adytum::Wall, secrets: Arc<Secrets>,
     let flow = Arc::new(DeviceFlow::default());
     let thread_flow = flow.clone();
     std::thread::spawn(move || {
-        let _held = lock;
         // Whatever happens in it, the flow ends in words and the lock is let go: a panic is a sign-in that stopped.
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let old = match read(&secrets, target) {
@@ -453,6 +452,8 @@ pub fn begin(runner: Arc<CellRunner>, wall: adytum::Wall, secrets: Arc<Secrets>,
             }
         }))
         .unwrap_or_else(|_| Err("the sign-in stopped unexpectedly: what was kept before is as it was, so sign in again if Codex says it is signed out".to_owned()));
+        // Before the outcome is told: who hears it may sign in again at once.
+        drop(lock);
         thread_flow.finished(outcome);
     });
     flow
