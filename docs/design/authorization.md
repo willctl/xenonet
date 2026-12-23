@@ -739,8 +739,11 @@ check that the window called, so no prompt starts from anywhere else.
   leaving a network, removing and replacing machines, approving, a
   machine's settings, the projects a network sees, taking a relay out, taking a service off, revoking and
   removing actors, connecting your agents, and `xenonet service install`.
-- **Reads that matter** (transcripts, search, the engine's state, delivery,
-  other machines' state) from an unchecked caller.
+- **The console's own writes:** opening a session in its app, handing one
+  off to an app, clearing an alert, and moving the map about.
+- **Reads that matter** (transcripts, the edits behind a collision, search,
+  the engine's state, delivery, other machines' state) from an unchecked
+  caller.
 - XenoNet's control channel never presses Allow, Deny or the buttons that
   answer as you outside the demo.
 
