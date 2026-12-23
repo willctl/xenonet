@@ -35,6 +35,7 @@ const NAMED = {
   contextBridge: ["ContextBridge"],
   commandLine: ["CommandLine"],
   dock: ["Dock"],
+  defaultSession: ["Session"],
   cookies: ["Cookies"],
   webRequest: ["WebRequest"],
 };

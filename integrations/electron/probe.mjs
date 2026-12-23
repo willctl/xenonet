@@ -16,7 +16,7 @@ export const API = {
   WebPreferences: ["backgroundThrottling", "contextIsolation", "preload", "sandbox", "spellcheck"],
   WebContents: ["beginFrameSubscription", "capturePage", "debugger", "endFrameSubscription", "executeJavaScript", "getURL", "invalidate", "isLoading", "reloadIgnoringCache", "send", "setAudioMuted", "setBackgroundThrottling", "setWindowOpenHandler", "@did-fail-load", "@did-finish-load", "@render-process-gone", "@unresponsive", "@will-navigate"],
   Debugger: ["attach", "isAttached", "sendCommand"],
-  Session: ["cookies", "webRequest", "@will-download"],
+  Session: ["cookies", "setSpellCheckerLanguages", "webRequest", "@will-download"],
   Cookies: ["remove", "set"],
   WebRequest: ["onBeforeSendHeaders"],
   DownloadItem: ["getFilename", "setSavePath", "@done"],

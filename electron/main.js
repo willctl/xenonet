@@ -99,6 +99,12 @@ app.setAppUserModelId(APP_ID);
 const toastActivator = app.isPackaged ? "{81884AE8-79A6-4872-94B9-FB16A2E97AC9}" : "{C7A8A779-18B8-4DF9-BAF8-7BF6C86845EC}";
 if (process.platform === "win32") app.setToastActivatorCLSID(toastActivator);
 
+// XenoNet checks no spelling, but Chromium's checker is on in every session,
+// and on Windows and Linux it asks Google for its dictionary at each start
+// until it has one. With no language it asks for none, where turning the
+// checker off still does. macOS has a checker of its own and ignores this.
+app.whenReady().then(() => session.defaultSession.setSpellCheckerLanguages([]));
+
 // One-shot tool modes that do their job and exit:
 //   --make-icons <dir>     icon.png (1024), icon.ico (16-256), a preview sheet and
 //                          the installer's sidebar and header bitmaps

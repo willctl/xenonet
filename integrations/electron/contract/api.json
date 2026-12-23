@@ -184,6 +184,7 @@
   "Session": {
     "@will-download": "on(event: 'will-download', listener: (event: Event, item: DownloadItem, webContents: WebContents, frame: (WebFrameMain) | (null)) => void): this",
     "cookies": "readonly cookies: Cookies",
+    "setSpellCheckerLanguages": "setSpellCheckerLanguages(languages: string[]): void",
     "webRequest": "readonly webRequest: WebRequest"
   },
   "Shell": {
