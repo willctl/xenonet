@@ -307,7 +307,7 @@ pub struct Ways {
 
 /// How an app's runs are held to a number of steps: by the app itself where
 /// it takes a limit, and by XenoNet, which counts what the run prints.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub struct StepWays {
     /// The arguments that have the app end its turn after so many.
     pub args: Option<fn(u32) -> Vec<String>>,
