@@ -63,6 +63,11 @@ fn words(app: &str, chatgpt: bool) -> &'static str {
     }
 }
 
+/// What the run itself is told holds it. Not `words`, which speak to the
+/// person: a run is not told of a bill, nor that the cell beside its commands
+/// reaches the internet.
+const HOLDS: &str = "It runs in a cell of its own, on a copy of the project: its commands write only in the current folder and reach no network.";
+
 /// Where the records are.
 pub fn dir(w: &Runtime) -> PathBuf {
     Path::new(&w.setup.state_dir).join("cells").join("runs")
@@ -150,6 +155,9 @@ pub fn start(w: &Runtime, by: &Value, cwd: &str, prompt: &str, app: &str, answer
         return Err(no_sign_in());
     }
     let protected = [adytum::home().unwrap_or_default(), PathBuf::from(&w.setup.state_dir)];
+    // The run is told its scope, as a vendor run is; the record keeps the
+    // person's own words.
+    let told = format!("{}\n\n{prompt}", starts::scope(HOLDS));
     let planned = plan(
         &*runner,
         &CellRequest {
@@ -157,7 +165,7 @@ pub fn start(w: &Runtime, by: &Value, cwd: &str, prompt: &str, app: &str, answer
             signer_id: &person,
             app,
             args: &[],
-            stdin: Some(prompt.as_bytes()),
+            stdin: Some(told.as_bytes()),
             project: Path::new(cwd),
             protected: &protected,
             offered_env: &[],

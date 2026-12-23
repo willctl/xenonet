@@ -2,7 +2,7 @@
 
 XenoNet confines work through [Adytum](https://github.com/willctl/adytum), a Rust library in its own repository (one crate, `adytum`) that makes sealed cells (Lima VMs, OpenShell sandboxes) and enforces walls between them. XenoNet decides who may run what. Adytum makes the cell and keeps the wall. Adytum depends on nothing of XenoNet's.
 
-Related: [authorization](authorization.md), [rust-core](rust-core.md) (the layering), [integrations](../guide/integrations.md) (OpenShell jobs).
+Related: [containment](containment.md) (Anthropic's guidance held against this design, and the gaps), [authorization](authorization.md), [rust-core](rust-core.md) (the layering), [integrations](../guide/integrations.md) (OpenShell jobs).
 
 ## What uses Adytum
 

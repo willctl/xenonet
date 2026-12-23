@@ -170,6 +170,7 @@ async fn a_sandboxed_start_from_another_machine_runs_in_the_folder_and_nowhere_e
     assert!(first.to_lowercase().contains("sandbox") && first.contains("github.com"), "the answer says the run is sandboxed and what it reaches: {first}");
     let (args, prompt) = ran(&t.desk, 1).await;
     assert!(prompt.to_lowercase().contains("sandbox") && prompt.contains("github.com"), "the first prompt says so too: {prompt}");
+    assert!(prompt.contains("the scope of this work"), "and says it as the scope the run is to keep to: {prompt}");
     assert!(args.iter().any(|a| a == "--strict-mcp-config") && args.iter().any(|a| a == "--setting-sources="), "the repo's own settings and servers aren't loaded: {args:?}");
     let (settings, names) = files_ready(&t.desk, 1).await;
     let settings: Value = serde_json::from_str(&settings.expect("a settings file")).unwrap();
@@ -181,6 +182,9 @@ async fn a_sandboxed_start_from_another_machine_runs_in_the_folder_and_nowhere_e
     assert_eq!(sandbox["filesystem"]["allowWrite"], json!([atlas]), "it writes only in the folder");
     assert_eq!(sandbox["filesystem"]["denyRead"][0], json!(desk_home.to_string_lossy()), "it reads none of the home folder");
     assert!(sandbox["filesystem"]["allowRead"].as_array().unwrap().contains(&json!(atlas)), "but the folder");
+    let secret = format!("{atlas}/**/.env");
+    assert!(sandbox["filesystem"]["denyRead"].as_array().unwrap().contains(&json!(secret)), "less the files of it that hold secrets: {sandbox}");
+    assert!(settings["permissions"]["deny"].as_array().unwrap().contains(&json!(format!("Read(/{secret})"))), "{settings}");
     assert_eq!(sandbox["network"]["allowedDomains"], json!(["github.com"]));
     assert_eq!(settings["permissions"]["blockReadsOutsideWorkingDirectories"], true);
     assert_eq!(settings["permissions"]["blockWritesOutsideWorkingDirectories"], true);
@@ -393,6 +397,52 @@ async fn a_sandboxed_runs_rules_name_its_folders_real_path_and_a_pattern_in_it_i
     let record = sandbox::Record { folder: odd.to_string_lossy().into_owned(), domains: Vec::new(), for_others: None };
     let why = sandbox::turn(w, "claude", &record, &[], &format!("run-odd-{}", std::process::id()), Vec::new()).unwrap_err();
     assert!(why.contains("pattern"), "a folder with a pattern character isn't sandboxed, in words: {why}");
+    drop(t);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// git needs its config, so a run can read it: with a remote's token in it,
+/// a run for someone else isn't made, and the person's own still is.
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn a_run_for_others_is_refused_where_gits_config_holds_a_sign_in_and_the_persons_own_is_not() {
+    use xenonet_service::compose::runtime::sandbox;
+    let root = root("sandbox-git-token");
+    let t = two_networks(&root).await;
+    let w = &t.desk.world;
+    let atlas = root.join("desk/home/atlas");
+    let config = atlas.join(".git/config");
+    std::fs::create_dir_all(atlas.join(".git")).unwrap();
+    std::fs::write(&config, "[remote \"origin\"]\n\turl = https://x-access-token:made-up@git.example/atlas.git\n").unwrap();
+    let record = |who: Option<&str>| sandbox::Record { folder: atlas.to_string_lossy().into_owned(), domains: Vec::new(), for_others: who.map(str::to_string) };
+    let turn = |who, n| sandbox::turn(w, "claude", &record(who), &[], &format!("run-git-{n}-{}", std::process::id()), Vec::new());
+    let why = turn(Some("a session on contractor-vm"), 1).unwrap_err();
+    assert!(why.contains(".git/config") && why.contains("git remote set-url") && !why.contains("made-up"), "{why}");
+    assert!(turn(None, 2).is_ok(), "the person's own run reads their own folder");
+    std::fs::write(&config, "[remote \"origin\"]\n\turl = https://git.example/atlas.git\n").unwrap();
+    assert!(turn(Some("a session on contractor-vm"), 3).is_ok(), "and with a plain address it is made");
+    drop(t);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// A session kept with a domain no run is let reach now (its record is older
+/// than the rule) goes on without it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn a_kept_sessions_turn_loses_the_domains_no_run_is_let_reach_now() {
+    use xenonet_service::compose::runtime::sandbox;
+    let root = root("sandbox-old-domains");
+    let t = two_networks(&root).await;
+    let w = &t.desk.world;
+    let atlas = root.join("desk/home/atlas");
+    std::fs::create_dir_all(&atlas).unwrap();
+    let record =
+        sandbox::Record { folder: atlas.to_string_lossy().into_owned(), domains: ["127.0.0.1", "169.254.169.254", "github.com"].map(String::from).to_vec(), for_others: None };
+    let run = format!("run-old-domains-{}", std::process::id());
+    let turn = sandbox::turn(w, "claude", &record, &[], &run, Vec::new()).unwrap();
+    let settings = turn.args.iter().skip_while(|a| *a != "--settings").nth(1).expect("a settings file");
+    let settings: Value = serde_json::from_str(&std::fs::read_to_string(settings).unwrap()).unwrap();
+    assert_eq!(settings["sandbox"]["network"]["allowedDomains"], json!(["github.com"]));
+    assert!(!settings.to_string().contains("169.254") && !turn.words.contains("169.254"), "{settings}");
+    drop(turn);
     drop(t);
     let _ = std::fs::remove_dir_all(root);
 }
@@ -1128,6 +1178,17 @@ async fn a_cell_run_is_kept_as_a_record_marked_confined_and_never_resumed_forked
     assert_eq!(record["last"], "Tidied atlas.", "{record}");
     assert_eq!(record["changes"], json!({ "added": ["notes.md"], "changed": [], "removed": [] }), "{record}");
     assert_eq!(record["confined"], "cell", "{record}");
+    // The run is told its scope before the person's words, which the record keeps as they were.
+    assert_eq!(record["prompt"], "tidy atlas", "{record}");
+    let told = driver
+        .calls()
+        .into_iter()
+        .find_map(|c| match c {
+            adytum::testing::DriverCall::Exec(e) => Some(String::from_utf8_lossy(&e.stdin).into_owned()).filter(|text| text.contains("tidy atlas")),
+            _ => None,
+        })
+        .expect("the run");
+    assert!(told.contains("the scope of this work") && told.ends_with("\n\ntidy atlas"), "the run is told its scope");
     assert!(std::fs::read_to_string(record_file.with_file_name("output.jsonl")).unwrap().contains("Tidied atlas."), "the text of the run is its stream-json");
     assert!(!std::fs::read_to_string(&record_file).unwrap().contains("made-up-token"), "the token is in no record");
     assert!(driver.cells().iter().all(|(n, _)| n.as_str().contains("ready")), "the run's cell is gone");

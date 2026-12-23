@@ -28,6 +28,7 @@ pub mod delivery;
 pub mod engine;
 pub mod exec;
 pub mod fs;
+pub mod gitsecrets;
 pub mod grants;
 pub mod ground;
 pub mod instructions;

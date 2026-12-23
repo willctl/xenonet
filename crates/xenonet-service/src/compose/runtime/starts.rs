@@ -746,7 +746,7 @@ pub fn run_here(w: &Runtime, by: &Value, from: Option<&str>, kind: Kind, id: &st
             let framed = crate::compose::runtime::intents::framed(i, prompt.read());
             // After the line that says who asked, as any run's is.
             match (&sandbox_words, framed.split_once("\n\n")) {
-                (Some(words), Some((head, rest))) => format!("{head}\n\n[XenoNet] This run is sandboxed. {words}\n\n{rest}"),
+                (Some(words), Some((head, rest))) => format!("{head}\n\n{}\n\n{rest}", starts::scope(words)),
                 _ => framed,
             }
         }

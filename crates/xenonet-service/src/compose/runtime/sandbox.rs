@@ -298,8 +298,13 @@ pub fn turn(w: &Runtime, app: &str, rec: &Record, imports: &[String], run: &str,
     let port = w.setup.port.to_string();
     let bin = crate::compose::connect::bin(&w.setup);
     let reads = git_config_files(Path::new(&w.setup.home));
-    let given =
-        Plan { folder: &rec.folder, home: &w.setup.home, domains: &rec.domains, port: &port, bin: &bin, temp: None, reads: &reads, guarded: rec.for_others.is_some(), imports };
+    // A record kept before XenoNet refused a domain (an address, a metadata
+    // service) still names it: the session goes on without that one.
+    let (domains, not_now): (Vec<String>, Vec<String>) = rec.domains.iter().cloned().partition(|d| starts::allowed_domains(std::slice::from_ref(d)).is_ok());
+    if !not_now.is_empty() {
+        w.log("warn", "sandbox.domains", &format!("{run} was let reach {}, which no sandboxed run is now, so it goes without", not_now.join(", ")));
+    }
+    let given = Plan { folder: &rec.folder, home: &w.setup.home, domains: &domains, port: &port, bin: &bin, temp: None, reads: &reads, guarded: rec.for_others.is_some(), imports };
     if let Some(why) = (ways.unavailable)(&given, cfg!(windows)) {
         return Err(why);
     }
@@ -311,6 +316,12 @@ pub fn turn(w: &Runtime, app: &str, rec: &Record, imports: &[String], run: &str,
         return Err(format!("{real} has a character the sandbox reads as a pattern (* ? [ ] {{ }}), so a sandboxed run isn't made there"));
     }
     let unmade = Plan { folder: &real, ..given };
+    // Looked for on every turn too: a remote may have been added since.
+    if rec.for_others.is_some() {
+        if let Some(why) = crate::compose::runtime::gitsecrets::refusal(Path::new(&real), &reads, &w.setup.home) {
+            return Err(why);
+        }
+    }
     // Claude Code loads the folder's own skills, agents and commands
     // whatever settings sources it is given, and their hooks run outside its
     // sandbox: looked for on every turn, since the folder may have changed
