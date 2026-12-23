@@ -1088,6 +1088,9 @@ The actor API adds no route that reads transcripts.
   - It isn't a wall. In XenoNet Dev, `eval` and `cdp` reach anything the page
     can, the window key included, so whatever drives it can act as you there.
     The installed XenoNet has neither.
+  - It writes to XenoNet's terminals too, in the installed XenoNet as well, and
+    the process check takes those as your own terminal. So a command an agent
+    types there, such as `xenonet live resume`, passes as yours.
 
 ### Left open
 
