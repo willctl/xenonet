@@ -1818,11 +1818,11 @@ async fn under_wake_network_a_message_from_another_machine_is_delivered_at_once(
     until("desk's wake is network", 10, || async { c.state().await["wake"] == "network" }).await;
     until("desk's ended session among its agents at laptop", 15, || async { b.peers(L1).await.contains(&c.agt(ENDED)) }).await;
     // The one that ended is resumed for the message, at once.
-    b.agent(L1, "send", json!({ "to": c.agt(ENDED), "text": "The fixtures moved." })).await;
+    b.agent(L1, "send", json!({ "to": c.agt(ENDED), "text": "The fixtures moved: quote-sign-in." })).await;
     let (args, prompt) = ran(&c, 1).await;
     assert_eq!(&args[..3], ["-p", "--resume", ENDED.trim_start_matches("claude:")], "{args:?}");
     assert!(!args.contains(&"--fork-session".to_string()), "{args:?}");
-    assert!(prompt.contains("The fixtures moved."), "{prompt}");
+    assert!(prompt.contains("The fixtures moved: quote-sign-in."), "{prompt}");
     // It asks its permission prompts of you, as a start does, and Claude
     // Code waits on the tool a minute past the hold.
     let asks = |args: &[String]| args.windows(2).any(|w| w[0] == "--permission-prompt-tool" && w[1] == "mcp__xenonet-47997__permission");
@@ -1859,6 +1859,18 @@ async fn under_wake_network_a_message_from_another_machine_is_delivered_at_once(
     assert_eq!((fork["parent"].as_str(), fork["child"].as_str()), (Some(OPEN), Some("claude:0190d3e0-0000-7000-8000-0000000f0f01")), "{fork}");
     let (_, forks) = c.call("GET", "/api/runs/forks", Value::Null, &[]).await;
     assert_eq!(forks["forks"], json!([{ "child": "claude:0190d3e0-0000-7000-8000-0000000f0f01", "parent": OPEN }]));
+    // A turn Claude Code can't sign in for gives desk's console a hint. The
+    // first turn's didn't: its answer only held the same words. What it
+    // printed is read every 400 ms, so its hint would have come by then.
+    let runner = c.world.router.resume.as_ref().unwrap().runner.clone();
+    until("the first turn ended", 10, || async { runner.list().iter().any(|r| r.key == ENDED && r.end.is_some()) }).await;
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    let sent = now_ms();
+    b.agent(L1, "send", json!({ "to": c.agt(ENDED), "text": "Once more: signed-out." })).await;
+    let (_, prompt) = ran(&c, 3).await;
+    assert!(prompt.contains("signed-out"), "{prompt}");
+    let hint = desk.next("sign-in", 10, |_| true).await;
+    assert!(hint["at"].as_f64().is_some_and(|at| at >= sent), "the first hint is this turn's: {hint}");
     drop((a, b, c));
     let _ = std::fs::remove_dir_all(root);
 }
