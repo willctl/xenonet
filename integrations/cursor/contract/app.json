@@ -1,0 +1,13 @@
+{
+  "cask": "grok-build-app",
+  "apps": [
+    "Grok Build.app"
+  ],
+  "bundleIds": [
+    "com.todesktop.230313mzl4w4u92"
+  ],
+  "macos": [
+    "monterey"
+  ],
+  "disabled": false
+}
