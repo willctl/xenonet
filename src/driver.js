@@ -82,6 +82,9 @@ export function createDriver(app) {
       if (n.archived) out.archived = true;
       // A run in a cell: where it ran, and how it stands.
       if (n.runsIn === "cell") Object.assign(out, { runsIn: "cell", cell: { state: n.cell?.state ?? null, applied: !!n.cell?.applied } });
+      // What XenoNet saw a confined run reach for, by its codes.
+      const signs = n.cell?.signs ?? n.signs;
+      if (signs?.length) out.signs = signs.map((x) => x.code);
       if (live?.needsYou) out.needsYou = live.needsYou.kind;
       if (n.ranAs && app.identities) out.ranAs = app.identities.label(n.ranAs.id);
       if (live?.stuck) out.stuck = live.stuck.reasons;

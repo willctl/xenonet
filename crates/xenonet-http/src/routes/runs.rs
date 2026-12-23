@@ -37,6 +37,8 @@
 //!   them, and pauses XenoNet so that nothing starts behind them. Yours alone.
 //! - `GET /api/cells`: the person's wall and whether a cell is prepared for
 //!   it (`xenonet cells`). Yours alone.
+//! - `GET /api/runs/evidence`: the runs in an app's sandbox, each with its
+//!   signs and whether its log is still as it was written.
 //! - `GET /api/cells/runs`, `GET /api/cells/runs/<id>/diff`, `POST
 //!   /api/cells/runs/<id>/apply` and `POST /api/cells/runs/<id>/discard`: what
 //!   runs in a cell brought back, to look at, take in or throw away
@@ -64,6 +66,15 @@ pub async fn route(ctx: &Arc<Ctx>, req: &mut Req) -> Option<Answer> {
     // The copies XenoNet forked, each with its session: for the console.
     if req.method == "GET" && req.path == "/api/runs/forks" {
         return Some(Ok(match ctx.cores.engine.forks().await {
+            Ok(v) => Reply::json(200, v),
+            Err(e) if e.is_pending() => pending_reply(&e),
+            Err(e) => Reply::error(500, e.message),
+        }));
+    }
+    // What was noted of the runs in a sandbox: the person's to read, since a
+    // run that knew what is looked for could go around it.
+    if req.method == "GET" && req.path == "/api/runs/evidence" {
+        return Some(Ok(match ctx.cores.engine.run_evidence().await {
             Ok(v) => Reply::json(200, v),
             Err(e) if e.is_pending() => pending_reply(&e),
             Err(e) => Reply::error(500, e.message),

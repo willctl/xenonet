@@ -498,8 +498,9 @@ fn resume_deliver(w: &Runtime, agent: &str, cwd: Option<&str>, input: &str, fork
     } else {
         None
     };
-    let turn =
-        Turn { key: &key, app: &app, args: &args, cwd, env: &env, text: input, sign_in: sign_in.as_deref(), temp, limits: xenonet_engine::delivery::limits::Limits::default() };
+    let watch = sandboxed.as_ref().map(|r| crate::compose::runtime::sandbox::watch(w, r, temp.as_ref()));
+    let limits = xenonet_engine::delivery::limits::Limits::default();
+    let turn = Turn { key: &key, app: &app, args: &args, cwd, env: &env, text: input, sign_in: sign_in.as_deref(), temp, limits, watch };
     let folder = sandboxed.as_ref().map_or("", |r| r.folder.as_str());
     let instructions = crate::compose::runtime::instructions::before(guarded, &[folder, cwd], &w.setup.home)?;
     match crate::compose::runtime::starts::run_turn(w, &r.runner, turn) {

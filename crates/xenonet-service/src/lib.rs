@@ -17,6 +17,7 @@ pub mod assistant_endpoint;
 pub mod cells;
 pub mod component;
 pub mod compose;
+pub mod evidence;
 pub mod gateway;
 pub mod parts;
 pub mod rpc;

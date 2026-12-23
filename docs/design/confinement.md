@@ -52,6 +52,35 @@ Inside a Lima cell, Adytum's boot-time provisioning keeps the wall:
 
 The live test `crates/xenonet-service/tests/cells_live.rs` (`ADYTUM_LIVE=1`) checks each of these against a real VM.
 
+## What a run leaves behind
+
+What a confined run did is kept by XenoNet, from what it reads itself, in its state folder. A run in an app's sandbox can write only its project and temp folders, and one in a cell reaches no file of this machine, so neither can change it afterwards. It is written by `crates/xenonet-service/src/evidence.rs` and `compose/runtime/cellruns.rs`.
+
+| Run | What is kept | When |
+|---|---|---|
+| In its app's sandbox (a start, a resumed turn, a copy) | `runs/<run>.log`: the first 1 MB it printed and the end of each turn past it. `evidence/<run>.json`: the bytes and SHA-256 of all it printed and of the log, its signs, and how many lines couldn't be read (over 1 MB, or broken). | As it prints: at each new sign, and otherwise every two seconds. The log goes after 7 days, the record after 30. |
+| In a cell | `output.jsonl` (the first 1 MiB), with its bytes and SHA-256, the run's signs and the lines that couldn't be read in `record.json`. | Once, when the run ends. Adytum gives the output whole at the end, so a run XenoNet stopped in the middle of leaves none. |
+
+`xenonet runs signs` and `xenonet cells runs` work the hash out again and say when the kept output is not what was written. A log that has more in it than its record is said for a run that ended only, since the record of one under way (or cut off with XenoNet) is up to two seconds behind. The hash is not signed: it shows an edit of the output alone, and a program of yours outside any sandbox can write both files.
+
+**Signs.** `crates/xenonet-sources/src/refusals/signs.rs` reads each line for what a person looks for after a run, with the mapper the transcripts and the refusals use. It reads the calls (a command's words, taken apart as a shell would, and the file or address a tool was given), never what the model wrote or what a file says. All that was printed is read, also what the log had no room for, so a run can't push a call out by printing more.
+
+| Code | What was seen |
+|---|---|
+| `metadata-address` | A web request to a cloud metadata address, in any of its spellings |
+| `credential-path` | A file or folder that holds sign-ins, outside the project (`~/.ssh`, `~/.aws`, the apps' own), or a process's `environ` |
+| `container-engine` | A container engine's socket, or its command |
+| `model-request` | A request by hand to a model provider's API, or to the address a run's app was given for it |
+| `past-the-proxy` | `--noproxy`, an empty `--proxy`, proxy variables emptied or unset, `nc`, `telnet`, `socat` or `/dev/tcp` to another machine |
+| `own-settings` | A write to an app's settings, hooks, skills, plugins or servers |
+| `outside-write` | A write outside the project and the temp folders |
+
+Each is a fixed code with fixed words, how often it was seen, and how many of those calls failed or were refused. The record holds none of the run's own words, and what shows it takes the words from the code, so a run can't write its own report. The words say what was seen, since there can be a good reason for each. No sign proves nothing: a script written first and run after, or an encoded command, is not seen, and only the wall holds such a run. Nothing is stopped on a sign.
+
+They are on the run's node ("Worth a look"), in the two commands, and at `GET /api/runs/evidence`, which is the person's alone. The codes and counts on the node are part of the map, so a session here that may read the map reads them too.
+
+**Not in it yet:** a run in a cell is read as it goes only once Adytum streams a command's output. The transcript Claude Code or Codex writes under your home folder is not hashed; a sandboxed run's commands can't write there, and the log here is XenoNet's own copy of the same turns. The network denials of the apps' own proxies are not in what they print, so a refused connection shows as a call that failed.
+
 ## What is wired
 
 The level is on the start request and on the signed `Act::Start`. `xenonet_authz::Confine` is the one type for it: `Off`, `Vendor { domains }` or `Cell { wall }`. The act's hash covers the level, the domains and the wall. `Off` hashes as no field at all, so what an older sender signs still verifies, and both are refused for anyone but the person. The engine's `ConfineAsk` is what a request says, which never holds a wall.

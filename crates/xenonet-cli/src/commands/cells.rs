@@ -89,7 +89,7 @@ fn check(flags: &Flags) -> Done {
 /// Text the cell made, as lines that can't act on this terminal: control
 /// characters and invisible formatting ones (an escape sequence, a bidi
 /// override) are shown as `\x1b` or `\u{202e}`, never sent as they are.
-fn plain(text: &str) -> String {
+pub(crate) fn plain(text: &str) -> String {
     use std::fmt::Write as _;
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
@@ -176,6 +176,7 @@ fn runs_list(flags: &Flags) -> Done {
         let applied = if r["applied"].is_null() { "" } else { " (applied)" };
         print(format!("{}  {state}{applied}{changes}", plain(&t(r, "id"))));
         print(format!("    {}", plain(&crate::out::clip(&t(r, "prompt").replace('\n', " "), 100))));
+        crate::commands::runs::print_signs(r);
     }
     Ok(0)
 }
