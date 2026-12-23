@@ -286,7 +286,7 @@ default and isn't an error.
   `feed` tool; `simulate` has `actor-spawn`, `actor-edit`,
   `actor-message`, `actor-online`, `actor-offline`, and in the demo and
   test instances only `actor-request`, `actor-needs-you`, `actor-tunnel`,
-  `actor-tunnel-down` and `actor-read`.
+  `actor-tunnel-down`, `actor-read`, `a2a-agent` and `a2a-sign-in`.
 - The demo world has `actor:you` and three made-up agents with scripted
   activity: a local agent that works on projects and spawns sessions, a
   cloud agent that works through an app on this machine, and a custom

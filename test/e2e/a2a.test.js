@@ -4,7 +4,10 @@
 // once the gateway has an address the panel shows the Agent Card's; and
 // Connect… on an actor gives an A2A agent the card's address and its token
 // as a bearer. The protocol itself is tested in Rust
-// (crates/xenonet-service/src/a2a). The window stays hidden;
+// (crates/xenonet-service/src/a2a). And the agents XenoNet calls: one of them
+// in the panel, the card preview's refusals in its form, and its ask that
+// you sign in, in Needs you; registering one needs your presence, so
+// crates/xenonet-service/tests/a2a_out.rs has that. The window stays hidden;
 // XENONET_E2E_SHOW=inactive shows it to watch.
 //
 //   npm run test:e2e
@@ -108,5 +111,49 @@ test("A2A is off until the window turns it on; the card's address comes with the
   assert.equal((await fromWindow(`return await call("POST", "/api/a2a", { on: false });`)).body.on, false);
   await fromWindow(`return await call("POST", "/api/actors/gateway", { on: false, tunnel: null });`);
   await fromWindow(`return await call("DELETE", "/api/actors/plover");`);
+  assert.equal((await s.driver("state")).errors, 0, JSON.stringify(await s.driver("errors")));
+}));
+
+test("an agent XenoNet calls is in the Actors panel, and one that wants you to sign in waits in Needs you until you dismiss it", { timeout: limit(90000) }, shoot("a2a-out", async () => {
+  const visible = (sel) => s.eval(`return document.querySelector(${JSON.stringify(sel)})?.offsetParent != null`);
+  assert.deepEqual(await s.driver("outboundAgents"), { canSee: true, agents: [] });
+  const made = await s.simulate("a2a-sign-in");
+  const key = `a2a:${made.delegation}`;
+  // Its card in the strip opens Needs you, with the agent's words as text.
+  assert.ok(await until(() => click("#alerts .a2a-need")), "a card in the strip");
+  const waits = (await s.driver("needsYou")).items.find((it) => it.key === key);
+  assert.deepEqual([waits.kind, waits.id, waits.title, waits.waitsWords, waits.row, waits.actions], ["a2a", made.a, "Scout", "asks you to sign in", true, ["show", "message", "dismiss"]]);
+  assert.match((await text(`[data-key="${key}"]`)) ?? "", /An agent outside XenoNet[\s\S]*It says:[\s\S]*sign in at https:\/\/scout\.example\.com\/device/);
+  assert.equal(await s.eval(`return document.querySelectorAll(".ny a").length`), 0);
+  // I've signed in… writes to the session that handed it the work.
+  assert.equal(await click(`[data-ny-message="${key}"]`), true);
+  assert.equal((await s.driver("message")).to, made.a);
+  assert.equal(await s.eval(`return document.querySelector("[data-msg-text]")?.value`), `I've signed in where actor:scout asked. Call delegate with actor actor:scout and delegation ${made.delegation} to read on.`);
+  await s.input({ keys: "Escape" });
+  // Its row in the panel, with its work.
+  await s.driver("command", "actors");
+  const row = await until(async () => (await s.driver("outboundAgents")).agents[0]?.row);
+  assert.match(row ?? "", /Scout.*called at scout\.example\.com.*may hand it work.*30 days left.*waits for you to sign in/);
+  // Adding one: a plain http address is refused with why, a private one
+  // with a way to allow it, and nothing is approved by looking.
+  const form = async () => (await s.driver("outboundAgents", "view")).view;
+  const refused = async (address, why) => {
+    const opened = await s.driver("outboundAgents", "open", { card: address });
+    assert.deepEqual([opened.view.step, opened.view.typed.card, opened.view.error], ["card", address, null]);
+    await s.input({ click: opened.view.at.look });
+    const v = await until(async () => ((await form())?.error ? form() : null));
+    assert.match(v?.error ?? "", why);
+    return v;
+  };
+  assert.equal((await refused("http://scout.example.com", /https only/)).at.allowHost, null);
+  assert.ok((await refused("https://127.0.0.1:9", /private or link-local/)).at.allowHost, "a host of your own can be allowed");
+  assert.equal((await s.driver("outboundAgents")).agents.length, 1);
+  await s.input({ keys: "Escape" });
+  // Dismissed, it's out of both; and clear takes the agent away.
+  await s.driver("needsYou", "dismiss", key);
+  assert.ok(!(await s.driver("needsYou")).items.some((it) => it.key === key));
+  assert.ok(await until(async () => !(await visible("#alerts .a2a-need"))), "and its card goes");
+  await s.simulate("clear");
+  assert.deepEqual((await s.driver("outboundAgents")).agents, []);
   assert.equal((await s.driver("state")).errors, 0, JSON.stringify(await s.driver("errors")));
 }));

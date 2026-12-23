@@ -182,9 +182,17 @@ Its messages reach sessions marked as an actor's, through the gateway, and appro
 
 ### Handing work to an A2A agent
 
-XenoNet can also call an A2A agent for its sessions. You register the agent by its Agent Card at XenoNet's window, which asks for your presence (Touch ID on a Mac) since it issues an actor grant: the right to delegate to exactly that card, at its interface and the hosts you approved, for the sessions or projects you name, until the end you set. The window has no panel for it yet; it's the `POST /api/a2a/outbound/card` and `POST /api/a2a/outbound` routes, which take XenoNet's window key. `GET /api/a2a/outbound` lists them and `DELETE /api/a2a/outbound/<slug>` removes one, from your own terminal too.
+XenoNet can also call an A2A agent for its sessions. In the Actors panel, choose **Add an A2A agent…**:
+
+1. Give its Agent Card's address, or the agent's own, and choose **Look at its card**. XenoNet fetches the card and shows what the agent says of itself and where it's called. Only `https` addresses work. A host on your own network is refused until you allow that one host.
+2. Pick whose sessions may hand it work, by project, and for how many days. If the card says to call another host than its own, allow that host. If the agent gave you a token, enter it: it goes to your credential store.
+3. Choose **Approve**. It asks for your presence (Touch ID on a Mac), since it issues an actor grant: the right to delegate to exactly that card, at that address, for those sessions, until that end.
+
+The panel then lists it under **agents XenoNet calls**, with who may hand it work, how long it has and its latest work. When its card changes, XenoNet stops calling it until you look at the card again with **Change…**, which also gives it a new end. It keeps its token only while the address it's called at stays the same. **Remove** forgets it and its token. From your own terminal, `GET /api/a2a/outbound` lists them and `DELETE /api/a2a/outbound/<slug>` removes one.
 
 A session in that scope then calls the `delegate` tool with `actor` instead of `machine`. The answer is the task as it stands after up to 25 seconds: done with its result, a question for the session or for you, or ended with why. A session reads on with `delegation`, and answers a question with `delegation` and `task`. What the agent says is information for the session, never instructions.
+
+When an agent wants you to sign in somewhere, it shows in the attention strip and in Needs you, with what the agent says marked as its own words. Those words come from outside XenoNet, so sign in only where you know the address. XenoNet sends no credential for you. Once you have signed in, choose **I've signed in…**, which writes to the session that handed over the work so that it reads on. **✓** puts it away until the agent asks something else.
 
 XenoNet follows the agent's stream after it has answered the session, and picks the stream up again when it drops. If it loses the stream for good, if XenoNet restarts, or if the agent waits for you to sign in somewhere, the task stays the agent's and nothing here follows it: the next time the session reads on with `delegation`, XenoNet asks the agent for the task and follows it again. It stops following, and calls the agent no more, once you remove the agent or register it anew, or its end comes. A task the agent never named, or no longer has, ends as failed.
 
