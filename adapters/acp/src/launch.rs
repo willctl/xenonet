@@ -15,14 +15,20 @@ const STDERR_KEPT: usize = 8 * 1024;
 
 /// Words in a variable's name that mark it as holding a secret. The
 /// agent signs in with what it keeps itself; XenoNet hands it no key.
-const SECRET_WORDS: &[&str] = &["TOKEN", "SECRET", "PASSWORD", "PASSWD", "CREDENTIAL", "API_KEY", "APIKEY", "PRIVATE_KEY", "ACCESS_KEY", "AUTH_KEY", "SESSION_KEY", "COOKIE"];
+const SECRET_WORDS: &[&str] =
+    &["TOKEN", "SECRET", "PASSWORD", "PASSWD", "CREDENTIAL", "API_KEY", "APIKEY", "PRIVATE_KEY", "ACCESS_KEY", "AUTH_KEY", "SESSION_KEY", "COOKIE", "PASSPHRASE", "BEARER"];
+
+/// And the ends of names that do: a key by whatever it opens (OPENAI_KEY,
+/// GROK_DEPLOYMENT_KEY), and a sign-in given whole (npm's `_auth`,
+/// GROK_AUTH). Only at the end, so SSH_AUTH_SOCK and a KEYBOARD stay.
+const SECRET_ENDS: &[&str] = &["_KEY", "_KEYS", "_AUTH"];
 
 /// Whether a variable of this name is kept from the agent: every one of
 /// XenoNet's own (its credential, its actor tokens, its port and folders),
 /// and every name that says it holds a secret.
 pub fn holds_secret(name: &str) -> bool {
     let up = name.to_ascii_uppercase();
-    up.starts_with("XENONET_") || SECRET_WORDS.iter().any(|w| up.contains(w))
+    up.starts_with("XENONET_") || SECRET_WORDS.iter().any(|w| up.contains(w)) || SECRET_ENDS.iter().any(|e| up.ends_with(e))
 }
 
 /// The environment the agent runs with: `base` (the service's, as a rule)
@@ -104,7 +110,10 @@ pub(crate) struct Running {
 }
 
 /// The agent's standard input and output as the newline-delimited JSON
-/// ACP's stdio transport is: one message a line each way.
+/// ACP's stdio transport is: one message a line each way. Bytes that aren't
+/// UTF-8 (a tool's raw output, say) become U+FFFD, as the SDK's own
+/// transport reads them: a read error would end the connection, and the
+/// session with it, over one message.
 pub(crate) fn lines(
     stdin: tokio::process::ChildStdin,
     stdout: tokio::process::ChildStdout,
@@ -115,10 +124,17 @@ pub(crate) fn lines(
         w.flush().await?;
         Ok::<_, std::io::Error>(w)
     }));
-    let input = Box::pin(futures::stream::unfold(BufReader::new(stdout).lines(), async |mut l| match l.next_line().await {
-        Ok(Some(line)) => Some((Ok(line), l)),
-        Ok(None) => None,
-        Err(e) => Some((Err(e), l)),
+    let input = Box::pin(futures::stream::unfold(BufReader::new(stdout), async |mut r| {
+        let mut line = Vec::new();
+        match r.read_until(b'\n', &mut line).await {
+            Ok(0) => None,
+            Ok(_) => {
+                let text = String::from_utf8_lossy(&line);
+                let text = text.trim_end_matches(['\r', '\n']).to_string();
+                Some((Ok(text), r))
+            }
+            Err(e) => Some((Err(e), r)),
+        }
     }));
     Lines::new(out, input)
 }
@@ -137,13 +153,17 @@ mod tests {
             ("GITHUB_TOKEN", "ghp_x"),
             ("OpenAI_Api_Key", "sk"),
             ("AWS_SECRET_ACCESS_KEY", "k"),
+            ("OPENAI_KEY", "k"),
+            ("npm_config__auth", "bm8="),
+            ("GROK_AUTH", "{}"),
+            ("SSH_AUTH_SOCK", "/s"),
             ("CLAUDECODE", "1"),
             ("GROK_HOME", "/h/.grok"),
         ]
         .map(|(k, v)| (k.to_string(), v.to_string()));
         let env = agent_env(base, &["CLAUDECODE"]);
         let names: Vec<&str> = env.iter().map(|(k, _)| k.as_str()).collect();
-        assert_eq!(names, ["PATH", "HOME", "GROK_HOME"]);
+        assert_eq!(names, ["PATH", "HOME", "SSH_AUTH_SOCK", "GROK_HOME"]);
         let l = Launch::new("agent", vec![], "/w", [("XENONET_UPSTREAM".into(), "x".into()), ("LANG".into(), "C".into())], &[]);
         assert_eq!(l.env(), [("LANG".to_string(), "C".to_string())]);
     }

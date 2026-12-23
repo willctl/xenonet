@@ -6,8 +6,11 @@
 //! Each turn's last line says what the fake agent does: `echo` says the
 //! turn's text back, `caps` what XenoNet offered it, `env` the names of
 //! its environment, `permission` asks to run a command and says the
-//! option it got, `fs` asks for a file and a terminal, `wait` waits to be
-//! cancelled, `child` leaves a process running, `exit` ends the agent
+//! option it got, `take-back` asks and then takes the request back, `walk-off`
+//! ends its turn without waiting for its answer, `late` asks once it's been
+//! cancelled, `fs` asks for a file, a terminal and an elicitation, `newer`
+//! sends what a later ACP might, `raw` sends a line that isn't UTF-8, `wait`
+//! waits to be cancelled, `child` leaves a process running, `exit` ends the agent
 //! itself, and `ask-exit` asks for permission and then ends. A session opened in a folder named `needs-sign-in` asks to
 //! be signed in. It says it opens earlier sessions, and has one, `kept`.
 #![expect(clippy::unwrap_used, clippy::panic, reason = "test code with a main of its own, which clippy.toml's test allowances don't reach: a failing test says where")]
@@ -52,6 +55,9 @@ fn main() {
         ("a_deny_rejects_once", || a_deny_rejects_once().boxed()),
         ("an_allow_for_another_act_rejects", || an_allow_for_another_act_rejects().boxed()),
         ("cancel_ends_the_turn_and_its_held_prompt", || cancel_ends_the_turn_and_its_held_prompt().boxed()),
+        ("a_prompt_the_agent_stopped_waiting_on_is_let_go", || a_prompt_the_agent_stopped_waiting_on_is_let_go().boxed()),
+        ("a_cancelled_turn_asks_nothing_more", || a_cancelled_turn_asks_nothing_more().boxed()),
+        ("what_a_line_holds_doesnt_end_the_session", || what_a_line_holds_doesnt_end_the_session().boxed()),
         ("sign_in_is_the_persons", || sign_in_is_the_persons().boxed()),
         ("a_missing_agent_doesnt_start", || a_missing_agent_doesnt_start().boxed()),
         ("an_agent_that_goes_closes_its_session", || an_agent_that_goes_closes_its_session().boxed()),
@@ -187,11 +193,13 @@ async fn no_file_system_or_terminal_is_offered() {
     let (client, session) = started(host.clone()).await;
     session.prompt(turn("caps")).await.unwrap();
     let caps: Value = serde_json::from_str(host.said("{").await.as_str()).unwrap();
-    assert_eq!(caps, json!({ "fs_read": false, "fs_write": false, "terminal": false, "mcp": ["xenonet"] }));
+    // Every capability there is, not only the two: a later SDK that offered
+    // one by default would show here.
+    assert_eq!(caps, json!({ "offered": { "fs": { "readTextFile": false, "writeTextFile": false }, "terminal": false, "auth": { "terminal": false } }, "mcp": ["xenonet"] }));
     // Asked anyway: each refused, and the host told.
     session.prompt(turn("fs")).await.unwrap();
     let said = host.said("fs:").await;
-    assert_eq!(said, "fs:read refused -32601, write refused -32601, terminal refused -32601");
+    assert_eq!(said, "fs:read refused -32601, write refused -32601, terminal refused -32601, elicitation refused -32601");
     assert_eq!(*host.refused.lock().unwrap(), ["fs/read_text_file", "fs/write_text_file", "terminal/create"]);
     client.close().await;
 }
@@ -284,6 +292,61 @@ async fn cancel_ends_the_turn_and_its_held_prompt() {
     assert_eq!(turn_done.await.unwrap().unwrap(), StopReason::Cancelled);
     assert_eq!(host.said("outcome:").await, "outcome:cancelled");
     assert!(answer.is_closed(), "the prompt's wait was dropped");
+    client.close().await;
+}
+
+/// The agent takes its request back (`$/cancel_request`), or ends its turn
+/// without the answer, as Hermes does after a minute: the prompt leaves
+/// Needs you, since an answer to it would do nothing.
+async fn a_prompt_the_agent_stopped_waiting_on_is_let_go() {
+    let (host, mut rx) = TestHost::asking();
+    let (client, session) = started(host.clone()).await;
+    let session = Arc::new(session);
+    for (what, said) in [("take-back", Some("outcome:cancelled")), ("walk-off", None)] {
+        let s = session.clone();
+        let turn_done = tokio::spawn(async move { s.prompt(turn(what)).await });
+        let (_, mut answer) = rx.recv().await.expect("a prompt");
+        answer.closed().await;
+        assert_eq!(turn_done.await.unwrap().unwrap(), StopReason::EndTurn, "{what}");
+        if let Some(said) = said {
+            assert_eq!(host.said("outcome:").await, said);
+        }
+    }
+    client.close().await;
+}
+
+/// A request the agent sent after the cancel (before it heard of it, or
+/// anyway) is answered cancelled and never shown; the next turn asks again.
+async fn a_cancelled_turn_asks_nothing_more() {
+    let (host, mut rx) = TestHost::asking();
+    let (client, session) = started(host.clone()).await;
+    let session = Arc::new(session);
+    let s = session.clone();
+    let turn_done = tokio::spawn(async move { s.prompt(turn("late")).await });
+    host.said("waiting").await;
+    session.cancel().unwrap();
+    assert_eq!(turn_done.await.unwrap().unwrap(), StopReason::Cancelled);
+    assert_eq!(host.said("outcome:").await, "outcome:cancelled");
+    assert!(rx.try_recv().is_err(), "nobody was asked");
+    host.texts.lock().unwrap().clear();
+    let (_, answer, turn_done) = held(&host, &mut rx, session).await;
+    answer.send(Answer::Deny).unwrap();
+    turn_done.await.unwrap().unwrap();
+    assert_eq!(host.said("outcome:").await, "outcome:reject-once");
+    client.close().await;
+}
+
+/// An update of a kind this ACP doesn't know, a permission option of
+/// another, and bytes that aren't UTF-8 cost that message, not the session.
+async fn what_a_line_holds_doesnt_end_the_session() {
+    let (host, _rx) = TestHost::asking();
+    let (client, session) = started(host.clone()).await;
+    session.prompt(turn("newer")).await.unwrap();
+    assert_eq!(host.said("newer:").await, "newer:refused -32602");
+    session.prompt(turn("raw")).await.unwrap();
+    assert_eq!(host.said("raw:").await, "raw:\u{fffd}");
+    session.prompt(turn("echo")).await.unwrap();
+    host.said("echo:").await;
     client.close().await;
 }
 
@@ -479,7 +542,7 @@ mod fake {
         RequestPermissionRequest, SessionMode, SessionModeState, SessionNotification, TextContent, ToolCallUpdate, ToolCallUpdateFields, ToolKind, WriteTextFileRequest,
     };
     use agent_client_protocol::v1::ConnectionTo;
-    use agent_client_protocol::{Agent, Lines};
+    use agent_client_protocol::{Agent, Lines, UntypedMessage};
     use std::sync::OnceLock;
     use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _};
     use tokio::sync::watch;
@@ -513,6 +576,27 @@ mod fake {
         }
     }
 
+    /// A request to run `ls`, with every kind of option, the lasting first.
+    fn asks(s: &SessionId) -> RequestPermissionRequest {
+        let fields = ToolCallUpdateFields::new().kind(ToolKind::Execute).title("run ls".to_string()).raw_input(json!({ "command": "ls" }));
+        let options = [
+            ("allow-always", PermissionOptionKind::AllowAlways),
+            ("reject-always", PermissionOptionKind::RejectAlways),
+            ("allow-once", PermissionOptionKind::AllowOnce),
+            ("reject-once", PermissionOptionKind::RejectOnce),
+        ]
+        .map(|(id, k)| PermissionOption::new(id, id, k))
+        .to_vec();
+        RequestPermissionRequest::new(s.clone(), ToolCallUpdate::new("t1", fields), options)
+    }
+
+    fn outcome(o: RequestPermissionOutcome) -> (String, StopReason) {
+        match o {
+            RequestPermissionOutcome::Selected(o) => (o.option_id.0.to_string(), StopReason::EndTurn),
+            _ => ("cancelled".to_string(), StopReason::Cancelled),
+        }
+    }
+
     async fn turn(cx: ConnectionTo<agent_client_protocol::Client>, req: PromptRequest) -> Result<StopReason, agent_client_protocol::Error> {
         let text: String = req.prompt.iter().filter_map(|b| if let ContentBlock::Text(t) = b { Some(t.text.clone()) } else { None }).collect();
         let s = req.session_id;
@@ -529,26 +613,47 @@ mod fake {
                 let read = refused(cx.send_request(ReadTextFileRequest::new(s.clone(), "/etc/hosts")).block_task().await);
                 let write = refused(cx.send_request(WriteTextFileRequest::new(s.clone(), "/tmp/x", "x")).block_task().await);
                 let term = refused(cx.send_request(CreateTerminalRequest::new(s.clone(), "ls")).block_task().await);
-                say(&cx, &s, format!("fs:read {read}, write {write}, terminal {term}"))?;
+                let ask = json!({ "sessionId": s, "mode": "form", "message": "Which?", "requestedSchema": { "type": "object", "properties": {} } });
+                let elicit = refused(cx.send_request(UntypedMessage::new("elicitation/create", ask)?).block_task().await);
+                say(&cx, &s, format!("fs:read {read}, write {write}, terminal {term}, elicitation {elicit}"))?;
             }
             "permission" => {
-                let fields = ToolCallUpdateFields::new().kind(ToolKind::Execute).title("run ls".to_string()).raw_input(json!({ "command": "ls" }));
-                let options = [
-                    ("allow-always", PermissionOptionKind::AllowAlways),
-                    ("reject-always", PermissionOptionKind::RejectAlways),
-                    ("allow-once", PermissionOptionKind::AllowOnce),
-                    ("reject-once", PermissionOptionKind::RejectOnce),
-                ]
-                .map(|(id, k)| PermissionOption::new(id, id, k))
-                .to_vec();
-                let req = RequestPermissionRequest::new(s.clone(), ToolCallUpdate::new("t1", fields), options);
-                let outcome = cx.send_request(req).block_task().await?.outcome;
-                let (said, end) = match outcome {
-                    RequestPermissionOutcome::Selected(o) => (o.option_id.0.to_string(), StopReason::EndTurn),
-                    _ => ("cancelled".to_string(), StopReason::Cancelled),
-                };
+                let (said, end) = outcome(cx.send_request(asks(&s)).block_task().await?.outcome);
                 say(&cx, &s, format!("outcome:{said}"))?;
                 return Ok(end);
+            }
+            "take-back" => {
+                let asked = cx.send_request(asks(&s));
+                // Once the client holds it.
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                asked.cancel()?;
+                let (said, _) = outcome(asked.block_task().await?.outcome);
+                say(&cx, &s, format!("outcome:{said}"))?;
+            }
+            "walk-off" => {
+                let _asked = cx.send_request(asks(&s));
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+            "late" => {
+                let mut c = cancels().subscribe();
+                say(&cx, &s, "waiting".into())?;
+                let _ = c.changed().await;
+                let (said, end) = outcome(cx.send_request(asks(&s)).block_task().await?.outcome);
+                say(&cx, &s, format!("outcome:{said}"))?;
+                return Ok(end);
+            }
+            "newer" => {
+                cx.send_notification(UntypedMessage::new("session/update", json!({ "sessionId": s, "update": { "sessionUpdate": "from_a_later_acp", "x": 1 } }))?)?;
+                cx.send_notification(UntypedMessage::new("session/later", json!({ "sessionId": s }))?)?;
+                let ask = json!({ "sessionId": s, "toolCall": { "toolCallId": "t1" }, "options": [{ "optionId": "a", "name": "a", "kind": "allow_for_now" }] });
+                let said = refused(cx.send_request(UntypedMessage::new("session/request_permission", ask)?).block_task().await);
+                say(&cx, &s, format!("newer:{said}"))?;
+            }
+            "raw" => {
+                let mut line = format!(r#"{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"{}","update":{{"sessionUpdate":"agent_message_chunk","content":{{"type":"text","text":"raw:"#, s.0).into_bytes();
+                line.push(0xff);
+                line.extend_from_slice(b"\"}}}}\r\n");
+                std::io::Write::write_all(&mut std::io::stdout(), &line).unwrap();
             }
             "exit" => std::process::exit(3),
             "ask-exit" => {
@@ -597,7 +702,7 @@ mod fake {
                 .on_receive_request(
                     async move |req: InitializeRequest, responder, _cx: ConnectionTo<agent_client_protocol::Client>| {
                         let c = &req.client_capabilities;
-                        state().lock().unwrap().caps = json!({ "fs_read": c.fs.read_text_file, "fs_write": c.fs.write_text_file, "terminal": c.terminal });
+                        state().lock().unwrap().caps = json!({ "offered": c });
                         responder.respond(
                             InitializeResponse::new(req.protocol_version)
                                 .agent_capabilities(AgentCapabilities::default().load_session(true))
