@@ -37,11 +37,12 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, watch};
 use xenonet_a2a::card::{self, Pinned};
-use xenonet_a2a::{Agent, Bearer, Private, Update};
+use xenonet_a2a::{A2aError, Agent, Bearer, Private, Update};
 use xenonet_authz::{
     decide, Act, ActorSlug, AgentId, AllowScope, AskId, Asked, Attestation, Consent, Decision, Device, DeviceId, Door, Ground, MachineId, NetworkId, OutboundScope, PersonId,
     Principal, ProjectId, Request, Resource, Role, RootCertificate, SessionId, Set, Settings, StandingGrant,
 };
+use xenonet_id::codec::{b64, sha256};
 use xenonet_os::sync::Locked;
 use xenonet_store::Db;
 
@@ -65,6 +66,11 @@ const UPDATES: usize = 64;
 const LOOK_EVERY: Duration = Duration::from_secs(60);
 /// The longest text handed to an agent.
 const TEXT_MAX: usize = 32 << 10;
+/// How many of an agent's latest delegations the window lists.
+const LISTED: usize = 10;
+/// The most of a question for the person the window gets, in characters:
+/// where to sign in, not a page of it.
+const QUESTION_MAX: usize = 1200;
 
 /// Where the bearers are kept: the person's credential store (the
 /// service's), or memory (the demo, tests).
@@ -136,8 +142,12 @@ pub struct Register {
     pub token: Option<String>,
 }
 
-fn target(slug: &str) -> String {
-    format!("XenoNet/A2A agent/{slug}")
+/// Where a bearer is kept: under its agent's name and the address it was
+/// given for, so it can't be read for another address, even when the store
+/// kept one it was asked to forget (a locked keyring says nothing of it).
+fn target(slug: &str, interface_url: &str) -> String {
+    let address = b64(&sha256(interface_url.as_bytes())[..9]);
+    format!("XenoNet/A2A agent/{slug}/{address}")
 }
 
 fn slug_of(actor: &str) -> Result<String, String> {
@@ -280,6 +290,22 @@ fn adrift(d: &DelegationRow, following: &HashSet<String>) -> bool {
     matches!(d.state.as_str(), "working" | "lost" | "asks-person") && !following.contains(&d.id)
 }
 
+/// The agent's question as the window shows it: cut to `QUESTION_MAX`, and
+/// with no control character, or one that writes the text around it
+/// backwards or can't be seen, since it says where to sign in.
+fn question(text: &str) -> String {
+    let hidden = |c: char| {
+        (c.is_control() && c != '\n' && c != '\t')
+            || matches!(c, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}' | '\u{e0000}'..='\u{e007f}')
+    };
+    let mut shown: String = text.chars().filter(|c| !hidden(*c)).take(QUESTION_MAX + 1).collect();
+    if shown.chars().count() > QUESTION_MAX {
+        shown.pop();
+        shown.push('…');
+    }
+    shown
+}
+
 /// An update's state and words, for the row.
 fn row_of(u: &Update) -> (Option<String>, &'static str, Option<String>) {
     match u {
@@ -327,9 +353,9 @@ impl Outbound {
     /// The card at `card`, for the window to show before the person
     /// approves it: its name, what it says it does, the host it's called
     /// at and whether that's the card's own, and its pin.
-    pub async fn preview(&self, card: &str, private_host: Option<&str>) -> Result<Value, String> {
+    pub async fn preview(&self, card: &str, private_host: Option<&str>) -> Result<Value, A2aError> {
         let private = Private { host: private_host.map(str::to_ascii_lowercase) };
-        let c = card::fetch(card, &private, self.roots.as_deref()).await.map_err(|e| e.message)?;
+        let c = card::fetch(card, &private, self.roots.as_deref()).await?;
         let skills: Vec<&str> = c.card.skills.iter().map(|s| s.name.as_str()).collect();
         Ok(json!({
             "card": c.url.as_str(),
@@ -379,8 +405,17 @@ impl Outbound {
         });
         let reason = format!("let XenoNet call {} at {} for your sessions", c.card.name, c.interface.host);
         (self.present)(&slug, &scopes, &reason)?;
-        if let Some(t) = &token {
-            self.keep.set(&target(&slug), t).await?;
+        let kept = target(&slug, &pinned.interface_url);
+        let had = self.row(&slug).ok().map(|had| target(&slug, &had.interface_url));
+        match &token {
+            Some(t) => self.keep.set(&kept, t).await?,
+            // Registered again with no token, it keeps the one it has only
+            // at the address that one was given for.
+            None if had.as_ref() == Some(&kept) => {}
+            None => self.keep.remove(&kept).await?,
+        }
+        if let Some(old) = had.filter(|old| *old != kept) {
+            self.keep.remove(&old).await?;
         }
         let row = OutboundRow {
             slug: slug.clone(),
@@ -403,14 +438,17 @@ impl Outbound {
     /// An outbound actor removed: its row, its delegations and its bearer.
     pub async fn remove(&self, actor: &str) -> Result<bool, String> {
         let slug = slug_of(actor)?;
-        let _ = self.keep.remove(&target(&slug)).await;
+        if let Ok(row) = self.row(&slug) {
+            let _ = self.keep.remove(&target(&slug, &row.interface_url)).await;
+        }
         let removed = self.store.locked().remove_outbound(&slug).map_err(|e| e.to_string());
         self.changed.send_modify(|n| *n += 1);
         removed
     }
 
     /// For the window: each outbound actor, what the person approved for
-    /// it, and its latest delegations. Never its bearer.
+    /// it, and its latest delegations, with every one that waits for the
+    /// person to sign in and what the agent asks there. Never its bearer.
     pub fn status(&self) -> Value {
         let s = self.store.locked();
         let list: Vec<Value> = s
@@ -418,8 +456,20 @@ impl Outbound {
             .unwrap_or_default()
             .into_iter()
             .map(|o| {
-                let recent: Vec<Value> =
-                    s.delegations(&o.slug).unwrap_or_default().iter().take(10).map(|d| json!({ "id": d.id, "agent": d.agent, "state": d.state, "at": d.updated_at })).collect();
+                let recent: Vec<Value> = s
+                    .delegations(&o.slug)
+                    .unwrap_or_default()
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, d)| *i < LISTED || d.state == "asks-person")
+                    .map(|(_, d)| {
+                        let mut v = json!({ "id": d.id, "agent": d.agent, "state": d.state, "at": d.updated_at });
+                        if d.state == "asks-person" {
+                            v["question"] = json!(question(d.text.as_deref().unwrap_or_default()));
+                        }
+                        v
+                    })
+                    .collect();
                 json!({
                     "id": format!("actor:{}", o.slug),
                     "name": o.name,
@@ -435,6 +485,99 @@ impl Outbound {
             })
             .collect();
         json!({ "outbound": list })
+    }
+
+    /// Calls `tell` each time what `status` says changes, other than when
+    /// and so in what order: a working task's words, which it leaves out,
+    /// come every second.
+    /// Ends with this, or once `tell` answers false.
+    pub fn watch(self: &Arc<Self>, tell: impl Fn() -> bool + Send + 'static) {
+        let stands = |o: &Outbound| {
+            let mut v = o.status();
+            for list in v["outbound"].as_array_mut().into_iter().flatten().filter_map(|a| a["delegations"].as_array_mut()) {
+                for d in list.iter_mut() {
+                    d["at"] = Value::Null;
+                }
+                list.sort_by(|a, b| a["id"].as_str().cmp(&b["id"].as_str()));
+            }
+            v
+        };
+        let mut changes = self.changed.subscribe();
+        let (me, mut said) = (self.me.clone(), stands(self));
+        tokio::spawn(async move {
+            while changes.changed().await.is_ok() {
+                let Some(now) = me.upgrade().map(|o| stands(&o)) else { return };
+                if now != said {
+                    said = now;
+                    if !tell() {
+                        return;
+                    }
+                }
+            }
+        });
+    }
+
+    /// Rows made up for the demo, whose store is in memory: an agent that
+    /// finished one task of `session`'s and works on another
+    /// (`a2a-agent`), or that waits for the person to sign in
+    /// (`a2a-sign-in`), until `clear`. None for another kind.
+    pub fn simulate(&self, kind: &str, session: &str) -> Option<Value> {
+        const SLUG: &str = "scout";
+        let waits = match kind {
+            "a2a-agent" => false,
+            "a2a-sign-in" => true,
+            "clear" => {
+                let _ = self.store.locked().remove_outbound(SLUG);
+                self.changed.send_modify(|n| *n += 1);
+                return Some(json!({ "ok": true, "kind": kind }));
+            }
+            _ => return None,
+        };
+        let now = self.now();
+        let row = OutboundRow {
+            slug: SLUG.into(),
+            name: "Scout".into(),
+            card_url: "https://scout.example.com/.well-known/agent-card.json".into(),
+            hash: "0".repeat(64),
+            interface_url: "https://scout.example.com/a2a".into(),
+            approved_host: None,
+            private_host: None,
+            agents: json!([session]),
+            projects: json!(["atlas-api"]),
+            until: now + 30.0 * DAY_MS,
+            created_at: now,
+        };
+        let task = |id: &str, state: &str, text: &str, ago: f64| DelegationRow {
+            id: id.into(),
+            slug: SLUG.into(),
+            agent: session.into(),
+            task: Some(format!("task-{id}")),
+            context: None,
+            state: state.into(),
+            text: Some(text.into()),
+            created_at: now - ago,
+            updated_at: now - ago,
+        };
+        let mut tasks =
+            vec![task("dlg_simulated_done", "done", "Two suppliers have it in stock.", 9.0 * 60e3), task("dlg_simulated_working", "working", "Reading the price lists", 60e3)];
+        if waits {
+            tasks.push(task(
+                "dlg_simulated_sign_in",
+                "asks-person",
+                "To read the supplier's price list I need you to sign in at https://scout.example.com/device and enter the code WXYZ-1234.",
+                0.0,
+            ));
+        }
+        {
+            let s = self.store.locked();
+            s.remove_outbound(SLUG).ok()?;
+            s.put_outbound(&row).ok()?;
+            for t in &tasks {
+                s.insert_delegation(t).ok()?;
+            }
+        }
+        self.changed.send_modify(|n| *n += 1);
+        Some(json!({ "ok": true, "kind": kind, "a": session, "actor": format!("actor:{SLUG}"), "delegation": tasks.last().map(|t| &t.id) }))
     }
 
     /// Decides whether `caller` may hand work to `slug`: xenonet-authz's
@@ -455,7 +598,7 @@ impl Outbound {
 
     /// The outbound actor `row` is, ready to call.
     async fn agent(&self, row: &OutboundRow) -> Result<Agent, String> {
-        let agent = Agent::new(pinned_of(row), self.keep.get(&target(&row.slug)).await?.and_then(Bearer::new));
+        let agent = Agent::new(pinned_of(row), self.keep.get(&target(&row.slug, &row.interface_url)).await?.and_then(Bearer::new));
         Ok(match &self.roots {
             Some(r) => agent.trusting(r.clone()),
             None => agent,
@@ -616,6 +759,8 @@ impl Outbound {
     /// `row` is the registration it does that under, and no longer than
     /// that one holds.
     async fn run(self: Arc<Self>, agent: Agent, row: OutboundRow, d: DelegationRow, text: Option<String>) {
+        // It's working now, for whoever watches.
+        self.changed.send_modify(|n| *n += 1);
         let DelegationRow { id, task, context, text: said, .. } = d;
         let (tx, rx) = mpsc::channel(UPDATES);
         let keeping = tokio::spawn(self.clone().keep_up(id.clone(), said, rx));
@@ -701,7 +846,11 @@ impl Keep for Credentials {
         self.0.set(target, secret, "an A2A agent's bearer, for XenoNet to call it").await.map(|_| ())
     }
     async fn remove(&self, target: &str) -> Result<(), String> {
-        self.0.remove(target).await.map(|_| ())
+        // A store that didn't delete it answers as one that never had it.
+        if !self.0.remove(target).await? && self.0.has(target).await? {
+            return Err(format!("{} didn't forget the agent's old token: unlock it, then try again", self.0.kind()));
+        }
+        Ok(())
     }
 }
 
@@ -709,6 +858,49 @@ impl Keep for Credentials {
 mod tests {
     use super::*;
     use xenonet_authz::Information;
+
+    #[tokio::test]
+    async fn a_store_that_doesnt_forget_a_bearer_says_so() {
+        let s = Arc::new(xenonet_actors::secrets::Secrets::memory());
+        let keep = Credentials(s.clone());
+        keep.set("XenoNet/A2A agent/scout/1", "made-up-secret-1234").await.unwrap();
+        keep.remove("XenoNet/A2A agent/wren/1").await.unwrap();
+        let xenonet_actors::secrets::Secrets::Memory(m) = &*s else { unreachable!() };
+        m.locked().refuse("scout");
+        assert!(keep.remove("XenoNet/A2A agent/scout/1").await.unwrap_err().contains("didn't forget"));
+        m.locked().accept_all();
+        keep.remove("XenoNet/A2A agent/scout/1").await.unwrap();
+        assert_eq!(keep.get("XenoNet/A2A agent/scout/1").await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn tasks_that_work_side_by_side_are_no_change_for_the_window() {
+        let ticks = std::sync::atomic::AtomicU32::new(0);
+        let o = Outbound::new(OutboundParts {
+            db: None,
+            keep: Arc::new(Credentials(Arc::new(xenonet_actors::secrets::Secrets::memory()))),
+            present: Arc::new(|_, _, _| Ok(())),
+            now: Arc::new(move || 1000.0 + f64::from(ticks.fetch_add(1, std::sync::atomic::Ordering::Relaxed))),
+            block: BLOCK,
+            roots: None,
+        })
+        .unwrap();
+        // Its made-up agent, with one task working; and another beside it.
+        o.simulate("a2a-agent", "claude:fix").unwrap();
+        let first = o.store.locked().delegation("dlg_simulated_working").unwrap().unwrap();
+        o.store.locked().insert_delegation(&DelegationRow { id: "dlg_other".into(), ..first }).unwrap();
+        let (told, mut heard) = mpsc::unbounded_channel();
+        o.watch(move || told.send(()).is_ok());
+        for _ in 0..3 {
+            for id in ["dlg_simulated_working", "dlg_other"] {
+                o.stands(id, None, None, "working", Some("a few more words"));
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        }
+        assert!(heard.try_recv().is_err(), "each is the latest in turn, and nothing else changed");
+        o.stands("dlg_other", None, None, "done", Some("all of it"));
+        tokio::time::timeout(Duration::from_secs(5), heard.recv()).await.unwrap().unwrap();
+    }
 
     #[tokio::test]
     async fn a_result_streamed_in_small_pieces_is_written_few_times() {

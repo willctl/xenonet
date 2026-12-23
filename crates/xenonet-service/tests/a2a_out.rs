@@ -26,23 +26,30 @@ const NOW: f64 = 1_800_000_000_000.0;
 
 /// The bearers, and what each read of one waits at, if anything.
 #[derive(Default)]
-struct Memory(Mutex<HashMap<String, String>>, Mutex<Option<Arc<Barrier>>>);
+struct Memory {
+    kept: Mutex<HashMap<String, String>>,
+    gate: Mutex<Option<Arc<Barrier>>>,
+    /// Says it deletes, and doesn't, as a locked keyring may.
+    stuck: std::sync::atomic::AtomicBool,
+}
 
 #[async_trait]
 impl Keep for Memory {
     async fn get(&self, target: &str) -> Result<Option<String>, String> {
-        let gate = self.1.lock().unwrap().clone();
+        let gate = self.gate.lock().unwrap().clone();
         if let Some(gate) = gate {
             gate.wait().await;
         }
-        Ok(self.0.lock().unwrap().get(target).cloned())
+        Ok(self.kept.lock().unwrap().get(target).cloned())
     }
     async fn set(&self, target: &str, secret: &str) -> Result<(), String> {
-        self.0.lock().unwrap().insert(target.into(), secret.into());
+        self.kept.lock().unwrap().insert(target.into(), secret.into());
         Ok(())
     }
     async fn remove(&self, target: &str) -> Result<(), String> {
-        self.0.lock().unwrap().remove(target);
+        if !self.stuck.load(std::sync::atomic::Ordering::Relaxed) {
+            self.kept.lock().unwrap().remove(target);
+        }
         Ok(())
     }
 }
@@ -88,7 +95,7 @@ async fn register(o: &Outbound, f: &Fake, approve_host: Option<String>) -> Resul
 
 async fn register_for(o: &Outbound, f: &Fake, approve_host: Option<String>, days: f64) -> Result<Value, String> {
     let private = format!("localhost:{}", f.port);
-    let shown = o.preview(&f.url("/"), Some(&private)).await?;
+    let shown = o.preview(&f.url("/"), Some(&private)).await.map_err(|e| e.message)?;
     o.register(Register {
         slug: "scout".into(),
         card: f.url("/"),
@@ -117,7 +124,8 @@ async fn the_person_registers_one_with_presence_over_what_they_saw() {
     assert_eq!(asked[0].1["agents"], json!(["claude:fix"]));
     assert_eq!(status["outbound"][0]["id"], "actor:scout");
     assert!(!status.to_string().contains(TOKEN), "the page never gets the bearer");
-    assert_eq!(keep.0.lock().unwrap().get("XenoNet/A2A agent/scout").map(String::as_str), Some(TOKEN), "it's in the credential store");
+    let kept: Vec<(String, String)> = keep.kept.lock().unwrap().clone().into_iter().collect();
+    assert!(matches!(&kept[..], [(at, token)] if at.starts_with("XenoNet/A2A agent/scout/") && token == TOKEN), "it's in the credential store");
     // A card that changed since the window showed it isn't registered.
     f.seen.lock().unwrap().version = "2.0.0".into();
     let e = o
@@ -201,7 +209,7 @@ async fn a_question_gets_one_answer_when_two_come_at_once() {
     assert_eq!(a["state"], "asks-you");
     let id = a["delegation"].as_str().unwrap();
     // Both have seen the question before either has the bearer.
-    *keep.1.lock().unwrap() = Some(Arc::new(Barrier::new(2)));
+    *keep.gate.lock().unwrap() = Some(Arc::new(Barrier::new(2)));
     let before = f.seen.lock().unwrap().methods.len();
     let (x, y) = tokio::join!(o.delegate(&me, "actor:scout", Some("main"), Some(id)), o.delegate(&me, "actor:scout", Some("main"), Some(id)));
     let (went, not) = if x.is_ok() { (x, y) } else { (y, x) };
@@ -372,6 +380,115 @@ async fn removing_one_takes_its_bearer() {
     let (o, _, keep) = outbound();
     register(&o, &f, None).await.unwrap();
     assert!(o.remove("actor:scout").await.unwrap());
-    assert!(keep.0.lock().unwrap().is_empty());
+    assert!(keep.kept.lock().unwrap().is_empty());
     assert!(o.delegate(&session("claude:fix", None), "actor:scout", Some("hello"), None).await.is_err());
+}
+
+#[tokio::test]
+async fn registered_again_with_no_token_it_keeps_the_one_it_has_only_at_the_same_address() {
+    let f = fake();
+    let (o, _, keep) = outbound();
+    register(&o, &f, None).await.unwrap();
+    let again = |hash: &Value, approve_host: Option<String>| Register {
+        slug: "scout".into(),
+        card: f.url("/"),
+        hash: hash.as_str().unwrap().into(),
+        approve_host,
+        private_host: Some(format!("localhost:{}", f.port)),
+        agents: json!("all"),
+        days: 30.0,
+        ..Register::default()
+    };
+    let private = format!("localhost:{}", f.port);
+    f.seen.lock().unwrap().version = "2.0.0".into();
+    let shown = o.preview(&f.url("/"), Some(&private)).await.unwrap();
+    o.register(again(&shown["hash"], None)).await.unwrap();
+    assert_eq!(keep.kept.lock().unwrap().len(), 1, "the same agent, its card looked at again");
+    let elsewhere = format!("127.0.0.1:{}", f.port);
+    f.seen.lock().unwrap().interface = Some(elsewhere.clone());
+    let shown = o.preview(&f.url("/"), Some(&private)).await.unwrap();
+    o.register(again(&shown["hash"], Some(elsewhere))).await.unwrap();
+    assert!(keep.kept.lock().unwrap().is_empty(), "another address never gets the bearer given for the first");
+}
+
+#[tokio::test]
+async fn a_bearer_the_store_didnt_forget_goes_to_no_other_address() {
+    let f = fake();
+    let (o, _, keep) = outbound();
+    let elsewhere = format!("127.0.0.1:{}", f.port);
+    f.seen.lock().unwrap().interface = Some(elsewhere.clone());
+    register(&o, &f, Some(elsewhere)).await.unwrap();
+    keep.stuck.store(true, std::sync::atomic::Ordering::Relaxed);
+    f.seen.lock().unwrap().interface = None;
+    let private = Some(format!("localhost:{}", f.port));
+    let shown = o.preview(&f.url("/"), private.as_deref()).await.unwrap();
+    let again = Register {
+        slug: "scout".into(),
+        card: f.url("/"),
+        hash: shown["hash"].as_str().unwrap().into(),
+        private_host: private,
+        agents: json!("all"),
+        days: 30.0,
+        ..Register::default()
+    };
+    o.register(again).await.unwrap();
+    assert_eq!(keep.kept.lock().unwrap().len(), 1, "the store has it still");
+    o.delegate(&session("claude:fix", None), "actor:scout", Some("hello"), None).await.unwrap();
+    assert_eq!(f.seen.lock().unwrap().auth, [""], "it's called, with no bearer");
+}
+
+#[tokio::test]
+async fn the_window_reads_what_an_agent_asks_of_the_person_and_hears_when_that_changes() {
+    let f = fake();
+    // Each look at the clock is a moment later, so the latest is the latest.
+    let ticks = std::sync::atomic::AtomicU32::new(0);
+    let (o, _, _) = outbound_at(None, Arc::new(move || NOW + f64::from(ticks.fetch_add(1, std::sync::atomic::Ordering::Relaxed))));
+    register(&o, &f, None).await.unwrap();
+    let (told, mut heard) = tokio::sync::mpsc::unbounded_channel();
+    o.watch(move || told.send(()).is_ok());
+    let me = session("claude:fix", None);
+    let a = o.delegate(&me, "actor:scout", Some("sign in"), None).await.unwrap();
+    assert_eq!(a["state"], "asks-person");
+    tokio::time::timeout(Duration::from_secs(5), heard.recv()).await.unwrap().unwrap();
+    let d = o.status()["outbound"][0]["delegations"][0].clone();
+    assert_eq!((d["id"].as_str(), d["question"].as_str()), (a["delegation"].as_str(), Some("Sign in at https://agents.example.com/login")));
+    // Eleven later ones don't push it off the list, and only it comes with
+    // the agent's words.
+    for _ in 0..11 {
+        o.delegate(&me, "actor:scout", Some("hello"), None).await.unwrap();
+    }
+    let list = o.status()["outbound"][0]["delegations"].as_array().unwrap().clone();
+    assert_eq!(list.iter().filter(|d| d["state"] == "done" && d.get("question").is_none()).count(), 10);
+    assert!(list.iter().any(|x| x["id"] == d["id"] && x["question"] == d["question"]), "{list:?}");
+}
+
+#[tokio::test]
+async fn a_question_that_hides_where_it_sends_the_person_shows_it() {
+    let f = fake();
+    let (o, _, _) = outbound();
+    register(&o, &f, None).await.unwrap();
+    let me = session("claude:fix", None);
+    let a = o.delegate(&me, "actor:scout", Some("sign in"), None).await.unwrap();
+    let words = format!("At https://a.example/\u{202e}moc.elppa\u{200b}\u{7}\nthen here {}", "x".repeat(2000));
+    f.seen.lock().unwrap().subscribe.push_back(Some(vec![task("TASK_STATE_AUTH_REQUIRED", Some(&words))]));
+    o.delegate(&me, "actor:scout", None, a["delegation"].as_str()).await.unwrap();
+    let status = o.status();
+    let q = status["outbound"][0]["delegations"][0]["question"].as_str().unwrap();
+    assert!(q.starts_with("At https://a.example/moc.elppa\nthen here xxx") && q.ends_with('…'), "{q}");
+    assert_eq!(q.chars().count(), 1201);
+}
+
+#[tokio::test]
+async fn a_made_up_agent_waits_for_a_sign_in_until_its_cleared() {
+    let (o, _, _) = outbound();
+    assert!(o.simulate("a2a-nothing", "claude:fix").is_none());
+    o.simulate("a2a-agent", "claude:fix").unwrap();
+    assert!(!o.status().to_string().contains("asks-person"));
+    let made = o.simulate("a2a-sign-in", "claude:fix").unwrap();
+    let status = o.status();
+    assert_eq!(status["outbound"].as_array().unwrap().len(), 1, "one Scout, however often it's made up");
+    let first = &status["outbound"][0]["delegations"][0];
+    assert_eq!((first["id"].as_str(), first["state"].as_str()), (made["delegation"].as_str(), Some("asks-person")));
+    o.simulate("clear", "").unwrap();
+    assert_eq!(o.status(), json!({ "outbound": [] }));
 }
