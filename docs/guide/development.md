@@ -117,7 +117,7 @@ It needs cargo-llvm-cov and the pinned toolchain's llvm-tools:
 
 ```sh
 cargo install --locked cargo-llvm-cov
-rustup component add llvm-tools --toolchain 1.99.1  # the channel rust-toolchain.toml pins
+rustup component add llvm-tools --toolchain 1.100.1  # the channel rust-toolchain.toml pins
 ```
 
 The instrumented builds go to `target/llvm-cov-target`, apart from the usual ones, so `cargo test` and `npm run lint:rust` don't build again after a run. From nothing, a run took about two and a half minutes on a 16-core Mac. llvm-cov counts the `#[cfg(test)]` modules in a crate's own files among its lines. The table has a row for each crate in `crates/`, and one row for all of `adapters/`.

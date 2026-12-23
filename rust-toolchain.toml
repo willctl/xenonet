@@ -3,5 +3,5 @@
 # this toolchain for the checkout without changing anyone's default. The
 # crates still declare the oldest Rust each builds on (rmcp needs 1.88).
 [toolchain]
-channel = "1.99.1"
+channel = "1.100.1"
 components = ["rustfmt", "clippy"]
