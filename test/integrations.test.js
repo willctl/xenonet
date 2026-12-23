@@ -15,7 +15,7 @@ import { fitter, ROOT, survey } from "../scripts/integrations.mjs";
 import { keep, render } from "../scripts/integrations/issue.mjs";
 import { checkRecords, readPins, readRecords } from "../scripts/integrations/records.mjs";
 import { diff } from "../scripts/integrations/diff.mjs";
-import { probe, runner, withoutSecrets, write } from "../scripts/integrations/probe.mjs";
+import { probe, runner, verify, withoutSecrets, write } from "../scripts/integrations/probe.mjs";
 import { compare, latestOf, newest, standing } from "../scripts/integrations/versions.mjs";
 
 const fits = await fitter();
@@ -217,6 +217,20 @@ test("a probe is held against the snapshots, and writing records the snapshot an
   assert.deepEqual(after.record.upstream[0], { ...RECORD.upstream[0], verified: "1.3.0", checked: "2026-02-01" });
   assert.equal(after.record.surfaces[0].verified, "1.3.0");
   assert.deepEqual((await probe(after, { "@nova/cli": "1.3.0" })).files[0].changes, []);
+});
+
+test("a surface moves with the upstream it was checked at, not with the next one too", (t) => {
+  const up = (name, verified) => ({ name, registry: "npm", verified, checked: "2026-01-02" });
+  const at = (name, verified) => ({ ...RECORD.surfaces[0], name, verified });
+  const [it] = readRecords(repo(t, { upstream: [up("a", "1.0.0"), up("b", "2.0.0")], surfaces: [at("of a", "1.0.0"), at("of b", "2.0.0")] }));
+  verify(it, { a: "2.0.0", b: "3.0.0" }, ["of a", "of b"], "2026-02-01");
+  const { surfaces } = JSON.parse(fs.readFileSync(path.join(it.dir, "integration.json"), "utf8"));
+  assert.deepEqual(surfaces.map((s) => s.verified), ["2.0.0", "3.0.0"]);
+});
+
+test("a probe that fails says so in the same words every time", async (t) => {
+  const root = repo(t, {}, { "integrations/nova/probe.mjs": 'export const probe = async ({ dir }) => { throw new Error(`no ${dir}/bin/nova`); };' });
+  await assert.rejects(probe(readRecords(root)[0], {}), { message: "no <dir>/bin/nova" });
 });
 
 test("a probe can't write outside its contract, and what it runs has no credentials and is stopped in time", async (t) => {

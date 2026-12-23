@@ -119,6 +119,10 @@ export async function probe({ id, dir, record }, versions, { keep = false } = {}
     });
     const unread = record.surfaces.map((s) => s.snapshot).filter((s) => s && !Object.hasOwn(got.files, s));
     return { id, versions, notes: (got.notes ?? []).map(String), files, unread: [...new Set(unread)], ...(keep && { scratch }) };
+  } catch (e) {
+    // The folder has another name every run, and the weekly issue tells a
+    // failure it has shown before by its words.
+    throw new Error(String(e?.message ?? e).replaceAll(scratch, "<dir>"), { cause: e });
   } finally {
     clearTimeout(timer);
     if (!keep) fs.rmSync(scratch, { recursive: true, force: true, maxRetries: 3 });
@@ -145,7 +149,9 @@ export function verify({ dir, record }, versions, surfaces, today = new Date().t
     const to = versions[u.name];
     if (!to) continue;
     const only = next.upstream.length === 1;
-    for (const s of next.surfaces) if (surfaces.includes(s.name) && (only || s.verified === u.verified)) s.verified = to;
+    // By what the record said before: a surface moved with one upstream may
+    // now be at the version another is moving from.
+    for (const [i, s] of next.surfaces.entries()) if (surfaces.includes(s.name) && (only || record.surfaces[i].verified === u.verified)) s.verified = to;
     if (u.verified === to && u.checked === today) continue;
     u.verified = to;
     u.checked = today;
