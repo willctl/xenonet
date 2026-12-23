@@ -450,6 +450,7 @@ async fn each_of_an_agents_tools_reaches_the_engine_with_what_it_needs() {
         ("who-has", json!({ "path": "src/a.js" })),
         ("send", json!({ "to": "repo", "text": "hi", "replyTo": 3 })),
         ("inbox", json!({ "waitSeconds": 500 })),
+        ("inbox", json!({})),
         ("claim", json!({ "paths": ["src/"], "note": "refactor", "minutes": 30 })),
         ("release", json!({ "paths": [] })),
         ("release", json!({ "paths": ["src/"] })),
@@ -463,6 +464,7 @@ async fn each_of_an_agents_tools_reaches_the_engine_with_what_it_needs() {
     // The envelope says how XenoNet knew: the session's own process.
     assert_eq!(f.was("send")[0][2]["method"], json!("session"));
     assert_eq!(f.was("inbox")[0][1], json!({ "waitMs": 120000 }), "two minutes at most");
+    assert_eq!(f.was("inbox")[1][1], json!({ "waitMs": 0 }), "no wait unless it asks for one");
     assert_eq!(f.was("claim")[0][1], json!({ "paths": ["src/"], "note": "refactor", "minutes": 30 }));
     let released: Vec<Value> = f.was("release").iter().map(|c| c[1].clone()).collect();
     assert_eq!(released, vec![json!({ "paths": null }), json!({ "paths": ["src/"] })]);
