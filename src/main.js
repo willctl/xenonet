@@ -1282,7 +1282,7 @@ applyGraph(graph);
 applyLive(live);
 fetch("/api/actors").then(async (r) => (r.status === 503 ? actorsAreOff() : applyActors(await r.json())), () => {});
 actorRequests.refresh();
-network.refresh().catch(() => {});
+void network.refresh();
 document.getElementById("boot").classList.add("done");
 if (params.has("wallpaper")) setWallpaper(true);
 
@@ -1293,7 +1293,7 @@ const link = linkWatcher({
     boot().then(([g, l]) => (applyGraph(g), applyLive(l)));
     fetch("/api/actors").then(async (r) => (r.status === 503 ? actorsAreOff() : applyActors(await r.json())), () => {});
     actorRequests.refresh();
-    network.refresh().catch(() => {});
+    void network.refresh();
     void readAsks();
   },
 });
