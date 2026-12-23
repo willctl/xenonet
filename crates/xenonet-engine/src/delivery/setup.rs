@@ -50,10 +50,13 @@ pub fn mcp_server_name(port: f64) -> String {
 
 /// Listening after each turn: a Claude Code session started with these
 /// settings has a Stop hook that waits for a message for up to `seconds`
-/// once a turn ends, and hands it over.
+/// once a turn ends, and hands it over. Claude Code ends a turn its Stop
+/// hooks have carried on eight times in a row without a tool call, and drops
+/// what the hook answered then, a message XenoNet counts as handed over: the
+/// cap is raised past what the wake budget lets through in an hour.
 pub fn listen_settings(port: f64, seconds: f64) -> Value {
     let url = format!("http://127.0.0.1:{}/api/hook/claude/listen?seconds={}", number_text(port), number_text(seconds));
-    json!({ "hooks": { "Stop": [{ "hooks": [{ "type": "http", "url": url, "timeout": xenonet_text::json::number(seconds + 30.0) }] }] } })
+    json!({ "env": { "CLAUDE_CODE_STOP_HOOK_BLOCK_CAP": "100" }, "hooks": { "Stop": [{ "hooks": [{ "type": "http", "url": url, "timeout": xenonet_text::json::number(seconds + 30.0) }] }] } })
 }
 
 /// The settings file for this XenoNet, written into `dir` when it's
