@@ -410,9 +410,8 @@ pub trait Native: Send + Sync {
 pub struct PluginState {
     pub last_event_at: f64,
     pub working: bool,
-    /// What it waits on you for: its kind (permission, question), the words
-    /// and when it began.
-    pub needs: Option<(&'static str, String, f64)>,
+    /// What it waits on: the words and when it began.
+    pub needs: Option<(String, f64)>,
     /// Each edited file's last edit: path and time.
     pub edits: Vec<(String, f64)>,
     pub model: Option<String>,

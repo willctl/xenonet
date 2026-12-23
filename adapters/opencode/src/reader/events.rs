@@ -48,19 +48,22 @@ fn num(v: Option<&Value>) -> Option<f64> {
 }
 
 struct Wait {
-    /// permission or question, as needs-you kinds are named.
-    kind: &'static str,
+    /// Whether it's a question, not a permission.
+    question: bool,
     id: String,
     tool: Option<String>,
     since: f64,
 }
 
 impl Wait {
-    // A question's own words stay in OpenCode, as the rest of what is said.
+    // A question's own words stay in OpenCode, as the rest of what is said,
+    // and only OpenCode takes its answer: a message to the session waits
+    // behind the question (1.19.6). So XenoNet shows it as a permission, the
+    // kind that is answered in its own app, never with a reply from here.
     fn words(&self) -> String {
         match &self.tool {
             Some(t) => format!("Permission to use {t}"),
-            None if self.kind == "question" => "Has a question for you".into(),
+            None if self.question => "Has a question for you: answer it in OpenCode".into(),
             None => "Permission needed".into(),
         }
     }
@@ -152,7 +155,7 @@ impl PluginEvents for OpenCodeEvents {
         Some(PluginState {
             last_event_at: s.at,
             working: s.working && now - s.working_at < WORKING_MS,
-            needs: wait.map(|w| (w.kind, w.words(), w.since)),
+            needs: wait.map(|w| (w.words(), w.since)),
             edits: s.edits.iter().filter_map(|(_, list)| list.last().map(|e| (e.path.clone(), e.ts))).collect(),
             model: s.model.clone(),
             usage,
@@ -167,7 +170,7 @@ impl PluginEvents for OpenCodeEvents {
             "observed": false,
             "lastEventAt": st.last_event_at,
             "status": if st.working { "working" } else { "idle" },
-            "needsYou": st.needs.as_ref().map(|n| n.0),
+            "needsYou": if st.needs.is_some() { json!("permission") } else { Value::Null },
             "edits": st.edits.iter().map(|(p, t)| json!({ "path": p, "ts": t })).collect::<Vec<_>>(),
         }))
     }
@@ -201,7 +204,7 @@ impl PluginEvents for OpenCodeEvents {
                 "subagents": [],
                 "files": files.iter().take(10).map(|(p, t)| json!({ "path": p, "ts": t })).collect::<Vec<_>>(),
                 "mcp": [],
-                "needsYou": st.needs.as_ref().map_or(Value::Null, |(kind, text, since)| json!({ "kind": kind, "text": text, "since": since })),
+                "needsYou": st.needs.as_ref().map_or(Value::Null, |(text, since)| json!({ "kind": "permission", "text": text, "since": since })),
                 "stuck": null,
                 "lastMessage": null,
                 "lastTurnEndAt": null,
@@ -234,7 +237,7 @@ fn take(s: &mut Session, e: &Value, now: f64) -> bool {
             true
         }
         Some(asks @ ("permission" | "question")) => {
-            let kind = if asks == "question" { "question" } else { "permission" };
+            let question = asks == "question";
             let Some(id) = text(e, "id").filter(|i| id_ok(i)) else { return false };
             match text(e, "state") {
                 Some("asked") => {
@@ -242,8 +245,8 @@ fn take(s: &mut Session, e: &Value, now: f64) -> bool {
                     if s.waits.len() >= WAITS_MAX {
                         s.waits.remove(0);
                     }
-                    let tool = text(e, "tool").filter(|t| kind == "permission" && name_ok(t)).map(str::to_string);
-                    s.waits.push(Wait { kind, id: id.to_string(), tool, since: now });
+                    let tool = text(e, "tool").filter(|t| !question && name_ok(t)).map(str::to_string);
+                    s.waits.push(Wait { question, id: id.to_string(), tool, since: now });
                     true
                 }
                 Some("replied") => {
@@ -305,11 +308,11 @@ mod tests {
         ev.ingest(ID, &json!([{ "type": "status", "state": "busy" }]), None, t0);
         assert!(ev.state(ID, t0 + 1000.0).unwrap().working);
         ev.ingest(ID, &json!([{ "type": "permission", "state": "asked", "id": "per_1", "tool": "edit" }]), None, t0 + 2000.0);
-        assert_eq!(ev.state(ID, t0 + 3000.0).unwrap().needs, Some(("permission", "Permission to use edit".into(), t0 + 2000.0)));
+        assert_eq!(ev.state(ID, t0 + 3000.0).unwrap().needs, Some(("Permission to use edit".into(), t0 + 2000.0)));
         ev.ingest(ID, &json!([{ "type": "permission", "state": "replied", "id": "per_1" }]), None, t0 + 4000.0);
         assert!(ev.state(ID, t0 + 5000.0).unwrap().needs.is_none());
         ev.ingest(ID, &json!([{ "type": "permission", "state": "asked", "id": "per_2" }]), None, t0 + 6000.0);
-        assert_eq!(ev.state(ID, t0 + 7000.0).unwrap().needs.unwrap().1, "Permission needed");
+        assert_eq!(ev.state(ID, t0 + 7000.0).unwrap().needs.unwrap().0, "Permission needed");
         ev.ingest(ID, &json!([{ "type": "status", "state": "idle" }]), None, t0 + 8000.0);
         let idle = ev.state(ID, t0 + 9000.0).unwrap();
         assert!(!idle.working && idle.needs.is_none(), "a turn that ended asks nothing");
@@ -365,12 +368,14 @@ mod tests {
     }
 
     #[test]
-    fn a_question_waits_on_you_until_it_is_answered() {
+    fn a_question_waits_on_you_until_opencode_has_its_answer() {
         let mut ev = OpenCodeEvents::new();
         let now = 5e12;
         ev.ingest(ID, &json!([{ "type": "status", "state": "busy" }, { "type": "question", "state": "asked", "id": "que_1", "tool": "not a question's" }]), None, now);
-        assert_eq!(ev.live(ID, now).unwrap()["needsYou"], "question");
-        assert_eq!(ev.snapshot(now, &|_| true)[0]["needsYou"], json!({ "kind": "question", "text": "Has a question for you", "since": now }));
+        // A question kind would offer Go ahead and No, which OpenCode only
+        // reads once the question is answered.
+        assert_eq!(ev.live(ID, now).unwrap()["needsYou"], "permission");
+        assert_eq!(ev.snapshot(now, &|_| true)[0]["needsYou"], json!({ "kind": "permission", "text": "Has a question for you: answer it in OpenCode", "since": now }));
         ev.ingest(ID, &json!([{ "type": "question", "state": "replied", "id": "que_1" }]), None, now + 1.0);
         assert!(ev.live(ID, now + 1.0).unwrap()["needsYou"].is_null());
     }
