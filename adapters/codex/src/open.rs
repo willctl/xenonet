@@ -51,7 +51,8 @@ mod tests {
         let codex = xenonet_adapter::apps::app("codex").expect("the registry has codex");
         assert_eq!(codex.team.as_deref(), desktop["macos"]["teamId"].as_str());
         for bundle in desktop["macos"]["bundles"].as_array().expect("bundles") {
-            let inside = format!("/Applications/{}/Contents/Resources/codex", bundle.as_str().expect("a name"));
+            // Joined as this system joins paths, which is how they are looked for.
+            let inside = xenonet_os::paths::join_all(&["/Applications", bundle.as_str().expect("a name"), "Contents", "Resources", "codex"]);
             struct Only(String);
             impl xenonet_adapter::dirs::Look for Only {
                 fn exists(&mut self, f: &str) -> bool {
