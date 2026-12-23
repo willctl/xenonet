@@ -353,7 +353,8 @@ pub struct DeviceFlow {
 }
 
 /// What the person is told when ChatGPT's device code setting is off. The
-/// setting isn't quoted by its label, which ChatGPT has changed.
+/// setting isn't quoted by its label: guides give it more than one, and
+/// OpenAI's own page couldn't be read to say which holds now.
 pub const NOT_ENABLED: &str = "ChatGPT says device code login is not enabled for this account: turn on device code sign-in in ChatGPT's security settings (chatgpt.com, Settings, Security; in a workspace its admin may have to), then run xenonet runs sign-in --app codex again";
 
 impl DeviceFlow {
