@@ -226,7 +226,7 @@ fn int(v: &Value) -> Option<i64> {
 }
 
 /// The messages an inbox answered: a list, or `{ messages }`.
-fn messages_of(v: &Value) -> Vec<Value> {
+pub(crate) fn messages_of(v: &Value) -> Vec<Value> {
     match v {
         Value::Array(l) => l.clone(),
         Value::Object(o) => o.get("messages").and_then(Value::as_array).cloned().unwrap_or_default(),
@@ -765,6 +765,17 @@ impl A2a {
     }
 
     // ---------- replies coming in ----------
+
+    /// How many messages are kept aside for the actor: none of its tasks
+    /// was theirs to answer, so A2A has no way to give them to it.
+    pub fn aside(&self, actor: &str) -> i64 {
+        self.store.locked().loose_count(actor).unwrap_or(0)
+    }
+
+    /// Those messages, for the actor's MCP inbox, which gives each once.
+    pub fn take_aside(&self, actor: &str) -> Vec<Value> {
+        self.store.locked().take_loose(actor).unwrap_or_default()
+    }
 
     fn watch(&self, actor: &str) -> watch::Receiver<u64> {
         self.watches.locked().entry(actor.to_string()).or_insert_with(|| watch::channel(0).0).subscribe()

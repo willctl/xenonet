@@ -558,6 +558,11 @@ impl Actors for ActorsDriver {
         if let Some(a) = &self.0.actors {
             a.start(&self.0);
         }
+        self.0.spawn_blocking(|w| {
+            if let Some(wakes) = &w.wakes {
+                wakes.start(w);
+            }
+        });
         crate::compose::runtime::observers::start(&self.0);
     }
     fn stop(&self) {

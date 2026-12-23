@@ -104,6 +104,14 @@ the internet.
    - **Muse's** message never carries the token: Muse asks for the key in
      its connector card's own field.
    - **Any other MCP host** gets the URL and the header.
+10. **A stranger's tokens hold off strangers alone.** The address is
+    public, so anyone can send made-up tokens to it. Past 20 in a minute
+    from one source, or 200 from everywhere, unknown tokens are answered
+    429 for a minute. The token is read first, so an actor whose token is
+    good is let in all the while. The source is Cloudflare's
+    `cf-connecting-ip` behind a Cloudflare tunnel, and behind any other the
+    last `X-Forwarded-For` entry, since the other tunnels pass on a
+    `cf-connecting-ip` the caller made up.
 
 ## What stays the owner's
 

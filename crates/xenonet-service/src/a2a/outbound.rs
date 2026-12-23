@@ -21,12 +21,18 @@
 //!   one for the person (auth-required, with no credential ever sent), or
 //!   ended with why; still working, and the session reads on with the
 //!   delegation's id. A stream runs on after the answer; its states are
-//!   kept here, so reading on reads XenoNet's own row, never the remote.
-//!   What the agent said comes framed as information.
+//!   kept here, so reading on reads XenoNet's own row. When nothing here
+//!   follows the task any more (its stream was lost, XenoNet restarted, or
+//!   it stopped for the person to sign in), reading on picks it up at the
+//!   agent first. What the agent said comes framed as information.
+//! - **Following ends with the registration**: once the person removes the
+//!   actor or registers it anew, or its days run out, the stream is
+//!   dropped and nothing more goes out with its bearer.
 
 use super::store::{A2aStore, DelegationRow, OutboundRow};
 use async_trait::async_trait;
 use serde_json::{json, Value};
+use std::collections::HashSet;
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, watch};
@@ -44,6 +50,19 @@ pub const BLOCK: Duration = Duration::from_secs(25);
 /// The longest a registration lasts.
 const DAYS_MAX: f64 = 365.0;
 const DAY_MS: f64 = 24.0 * 3600e3;
+/// What a delegation ends with when nothing follows it and its agent never
+/// named its task.
+const UNNAMED: &str = "The connection went before the agent named a task, so XenoNet can't tell whether the agent got it.";
+/// How often at most a working task's words are written, each time all of
+/// them: an agent may stream a long result a few characters at a time.
+const WRITE_EVERY: Duration = Duration::from_secs(1);
+/// How many updates wait to be written before the agent's stream is held
+/// back.
+const UPDATES: usize = 64;
+/// How long at most until a follower looks at the clock again for its
+/// registration's end: a timer set for then alone would run late by every
+/// sleep of the computer.
+const LOOK_EVERY: Duration = Duration::from_secs(60);
 /// The longest text handed to an agent.
 const TEXT_MAX: usize = 32 << 10;
 
@@ -80,6 +99,9 @@ pub struct Outbound {
     block: Duration,
     roots: Option<Vec<reqwest::Certificate>>,
     changed: watch::Sender<u64>,
+    /// The delegations whose task is being followed here, by id. Held while
+    /// a row is given a follower or loses it, so a task never has two.
+    following: Mutex<HashSet<String>>,
     me: Weak<Outbound>,
 }
 
@@ -230,10 +252,13 @@ impl Ground for Here {
 fn answer(d: &DelegationRow, name: &str) -> Value {
     let actor = format!("actor:{}", d.slug);
     let next = match d.state.as_str() {
-        "working" => format!("It's still working: call delegate with actor {actor} and task {} to read on.", d.id),
-        "asks-you" => format!("It needs more from you: answer with delegate, actor {actor}, task {} and your text.", d.id),
-        "asks-person" => "It asks your person to sign in where it says. XenoNet sends no credential for it: tell your person.".to_string(),
-        "lost" => format!("Its stream was lost before the task stopped. Call delegate with actor {actor} and task {} to try to pick it up again.", d.id),
+        "working" => format!("It's still working: call delegate with actor {actor} and delegation {} to read on.", d.id),
+        "asks-you" => format!("It needs more from you: answer with delegate, actor {actor}, delegation {} and your answer as task.", d.id),
+        "asks-person" => format!(
+            "It asks your person to sign in where it says. XenoNet sends no credential for it: tell your person. Once they have, call delegate with actor {actor} and delegation {} to read on.",
+            d.id
+        ),
+        "lost" => format!("Its stream was lost before the task stopped. Call delegate with actor {actor} and delegation {} to pick it up again.", d.id),
         _ => String::new(),
     };
     json!({
@@ -249,15 +274,21 @@ fn answer(d: &DelegationRow, name: &str) -> Value {
     })
 }
 
+/// Whether `d`'s task may have gone on at the agent with nothing here
+/// following it.
+fn adrift(d: &DelegationRow, following: &HashSet<String>) -> bool {
+    matches!(d.state.as_str(), "working" | "lost" | "asks-person") && !following.contains(&d.id)
+}
+
 /// An update's state and words, for the row.
 fn row_of(u: &Update) -> (Option<String>, &'static str, Option<String>) {
     match u {
         Update::Working { task, note, .. } => (Some(task.clone()), "working", note.as_ref().map(|n| n.read().clone())),
         Update::Artifact { task, text, .. } => (Some(task.clone()), "working", Some(text.read().clone())),
-        Update::Done { task, text } => (task.clone(), "done", Some(text.read().clone())),
-        Update::AsksAgent { task, question } => (Some(task.clone()), "asks-you", Some(question.read().clone())),
-        Update::AsksPerson { task, question } => (Some(task.clone()), "asks-person", Some(question.read().clone())),
-        Update::Ended { task, how, why } => (Some(task.clone()), how.as_str(), Some(why.read().clone())),
+        Update::Done { task, text, .. } => (task.clone(), "done", Some(text.read().clone())),
+        Update::AsksAgent { task, question, .. } => (Some(task.clone()), "asks-you", Some(question.read().clone())),
+        Update::AsksPerson { task, question, .. } => (Some(task.clone()), "asks-person", Some(question.read().clone())),
+        Update::Ended { task, how, why, .. } => (Some(task.clone()), how.as_str(), Some(why.read().clone())),
     }
 }
 
@@ -275,6 +306,7 @@ impl Outbound {
             block: parts.block,
             roots: parts.roots,
             changed: watch::channel(0).0,
+            following: Mutex::default(),
             me: me.clone(),
         }))
     }
@@ -364,6 +396,7 @@ impl Outbound {
             created_at: self.now(),
         };
         self.store.locked().put_outbound(&row).map_err(|e| e.to_string())?;
+        self.changed.send_modify(|n| *n += 1);
         Ok(self.status())
     }
 
@@ -371,7 +404,9 @@ impl Outbound {
     pub async fn remove(&self, actor: &str) -> Result<bool, String> {
         let slug = slug_of(actor)?;
         let _ = self.keep.remove(&target(&slug)).await;
-        self.store.locked().remove_outbound(&slug).map_err(|e| e.to_string())
+        let removed = self.store.locked().remove_outbound(&slug).map_err(|e| e.to_string());
+        self.changed.send_modify(|n| *n += 1);
+        removed
     }
 
     /// For the window: each outbound actor, what the person approved for
@@ -418,6 +453,73 @@ impl Outbound {
         }
     }
 
+    /// The outbound actor `row` is, ready to call.
+    async fn agent(&self, row: &OutboundRow) -> Result<Agent, String> {
+        let agent = Agent::new(pinned_of(row), self.keep.get(&target(&row.slug)).await?.and_then(Bearer::new));
+        Ok(match &self.roots {
+            Some(r) => agent.trusting(r.clone()),
+            None => agent,
+        })
+    }
+
+    /// Takes delegation `id` up again, for the caller to follow, when
+    /// nothing does: its row, now working. One whose task the agent never
+    /// named can't be, so it ends there.
+    fn take_up(&self, id: &str) -> Result<Option<DelegationRow>, String> {
+        let mut following = self.following.locked();
+        let store = self.store.locked();
+        let Some(mut d) = store.delegation(id).map_err(|e| e.to_string())?.filter(|d| adrift(d, &following)) else { return Ok(None) };
+        if d.task.is_none() {
+            store.set_delegation(id, None, None, "failed", Some(UNNAMED), self.now()).map_err(|e| e.to_string())?;
+            return Ok(None);
+        }
+        // What it last said stays, unless that's XenoNet's own words, or a
+        // question that may be settled by now.
+        if d.state != "working" {
+            d.text = None;
+        }
+        d.state = "working".into();
+        store.set_delegation(id, None, None, "working", d.text.as_deref(), self.now()).map_err(|e| e.to_string())?;
+        following.insert(id.to_string());
+        Ok(Some(d))
+    }
+
+    /// Keeps where delegation `id` stands. Once it stops working nothing
+    /// follows it.
+    fn stands(&self, id: &str, task: Option<&str>, context: Option<&str>, state: &str, text: Option<&str>) {
+        let mut following = self.following.locked();
+        let _ = self.store.locked().set_delegation(id, task, context, state, text, self.now());
+        if state != "working" {
+            following.remove(id);
+        }
+        drop(following);
+        self.changed.send_modify(|n| *n += 1);
+    }
+
+    /// Waits for what ends the following of delegation `id` whatever its
+    /// task does: `row`, the registration it's followed under, isn't the
+    /// one there now or ran out, or the delegation is gone. Says which.
+    async fn over(&self, id: &str, row: &OutboundRow) -> &'static str {
+        let mut changes = self.changed.subscribe();
+        loop {
+            {
+                let s = self.store.locked();
+                if s.outbound(&row.slug).is_ok_and(|now| now.as_ref() != Some(row)) {
+                    return "its registration changed";
+                }
+                if s.delegation(id).is_ok_and(|d| d.is_none()) {
+                    return "the delegation is gone";
+                }
+            }
+            let left = row.until - self.now();
+            if left <= 0.0 {
+                return "its registration ran out";
+            }
+            let look = LOOK_EVERY.min(Duration::from_secs_f64(left / 1000.0));
+            let _ = tokio::time::timeout(look, changes.changed()).await;
+        }
+    }
+
     /// Waits up to `block` for delegation `id` to stop working.
     async fn settled(&self, id: &str) -> Result<DelegationRow, String> {
         let deadline = Instant::now() + self.block;
@@ -455,24 +557,29 @@ impl Outbound {
         let Some(text) = text else {
             // Reading on: XenoNet's own row, which the stream keeps.
             let d = earlier.ok_or("say what to hand over (text), or which delegation to read on (task)")?;
+            let unfollowed = adrift(&d, &self.following.locked());
+            if unfollowed {
+                let agent = self.agent(&row).await?;
+                if let Some(d) = self.take_up(&d.id)? {
+                    tokio::spawn(self.clone().run(agent, row.clone(), d, None));
+                }
+            }
             let d = self.settled(&d.id).await?;
             return Ok(answer(&d, &row.name));
         };
         if text.len() > TEXT_MAX {
             return Err(format!("that's over {} KiB; hand over less at a time", TEXT_MAX >> 10));
         }
-        let bearer = self.keep.get(&target(&slug)).await?.and_then(Bearer::new);
-        let mut agent = Agent::new(pinned_of(&row), bearer);
-        if let Some(r) = &self.roots {
-            agent = agent.trusting(r.clone());
-        }
+        let agent = self.agent(&row).await?;
         let now = self.now();
         // More for a task that asked for it goes on in that task; anything
         // else is a new one, in the same context when it follows one.
-        let (id, context, remote_task) = match &earlier {
+        let d = match earlier {
             Some(d) if d.state == "asks-you" => {
+                let mut following = self.following.locked();
                 self.store.locked().set_delegation(&d.id, None, None, "working", None, now).map_err(|e| e.to_string())?;
-                (d.id.clone(), d.context.clone(), d.task.clone())
+                following.insert(d.id.clone());
+                DelegationRow { state: "working".into(), text: None, ..d }
             }
             _ => {
                 let d = DelegationRow {
@@ -480,55 +587,98 @@ impl Outbound {
                     slug: slug.clone(),
                     agent: caller.agent.clone(),
                     task: None,
-                    context: earlier.as_ref().and_then(|d| d.context.clone()),
+                    context: earlier.and_then(|d| d.context),
                     state: "working".into(),
                     text: None,
                     created_at: now,
                     updated_at: now,
                 };
+                let mut following = self.following.locked();
                 self.store.locked().insert_delegation(&d).map_err(|e| e.to_string())?;
-                (d.id, d.context, None)
+                following.insert(d.id.clone());
+                d
             }
         };
-        let me = self.clone();
-        let (dlg, words) = (id.clone(), text.to_string());
-        tokio::spawn(async move { me.run(agent, dlg, words, context, remote_task).await });
+        let id = d.id.clone();
+        tokio::spawn(self.clone().run(agent, row.clone(), d, Some(text.to_string())));
         let d = self.settled(&id).await?;
         Ok(answer(&d, &row.name))
     }
 
-    /// One delegation's stream, to its end, each update kept as it comes.
-    async fn run(self: Arc<Self>, agent: Agent, id: String, text: String, context: Option<String>, task: Option<String>) {
-        let (tx, mut rx) = mpsc::unbounded_channel();
-        let me = self.clone();
-        let keeper = id.clone();
-        let keeping = tokio::spawn(async move {
-            let mut said: Option<String> = None;
-            while let Some(u) = rx.recv().await {
-                let (task, state, words) = row_of(&u);
-                let context = match &u {
-                    Update::Working { context, .. } => Some(context.clone()),
-                    _ => None,
-                };
-                // What it last said stays until it says more.
-                if words.is_some() {
-                    said.clone_from(&words);
-                }
-                let _ = me.store.locked().set_delegation(&keeper, task.as_deref(), context.as_deref(), state, said.as_deref(), me.now());
-                me.changed.send_modify(|n| *n += 1);
+    /// Follows delegation `d` to where its task stops, each update kept as
+    /// it comes: hands `text` over first, or picks up the task it has.
+    /// `row` is the registration it does that under, and no longer than
+    /// that one holds.
+    async fn run(self: Arc<Self>, agent: Agent, row: OutboundRow, d: DelegationRow, text: Option<String>) {
+        let DelegationRow { id, task, context, text: said, .. } = d;
+        let (tx, rx) = mpsc::channel(UPDATES);
+        let keeping = tokio::spawn(self.clone().keep_up(id.clone(), said, rx));
+        let following = async {
+            match (&text, &task) {
+                (None, Some(task)) => agent.resume(task, &tx).await,
+                _ => agent.delegate(text.as_deref().unwrap_or_default(), context.as_deref(), task.as_deref(), &tx).await,
             }
-        });
-        let ended = agent.delegate(&text, context.as_deref(), task.as_deref(), &tx).await;
+        };
+        let ended = tokio::select! {
+            biased;
+            why = self.over(&id, &row) => Err(why),
+            ended = following => Ok(ended),
+        };
         drop(tx);
         let _ = keeping.await;
-        let lost = match ended {
-            Ok(d) if d.stopped => None,
-            Ok(_) => Some(("lost", "The agent's stream was lost before its task stopped.".to_string())),
-            Err(e) => Some(("failed", format!("XenoNet couldn't hand it over: {}", e.message))),
+        let ended = match ended {
+            Ok(ended) => ended,
+            Err(why) => {
+                // Unless it stopped just before.
+                if self.following.locked().contains(&id) {
+                    self.stands(&id, None, None, "lost", Some(&format!("XenoNet stopped following the agent's task: {why}.")));
+                }
+                return;
+            }
         };
-        if let Some((state, why)) = lost {
-            let _ = self.store.locked().set_delegation(&id, None, None, state, Some(&why), self.now());
-            self.changed.send_modify(|n| *n += 1);
+        let (state, why) = match ended {
+            Ok(d) if d.stopped => return,
+            Ok(d) if d.task.is_none() => ("failed", UNNAMED.to_string()),
+            Ok(d) => ("lost", format!("The agent's stream was lost before its task stopped{}.", d.why.map(|w| format!(": {w}")).unwrap_or_default())),
+            Err(e) if text.is_some() && e.code != "gone" => ("failed", format!("XenoNet couldn't hand it over: {}", e.message)),
+            Err(e) if e.code == "gone" => ("failed", format!("The agent doesn't have the task any more: {}", e.message)),
+            // The task may still be going on there.
+            Err(e) => ("lost", format!("XenoNet couldn't pick the task up again: {}", e.message)),
+        };
+        self.stands(&id, None, None, state, Some(&why));
+    }
+
+    /// Keeps delegation `id`'s row at its latest update: the first one and
+    /// the one that stops it at once, the ones between every `WRITE_EVERY`.
+    /// `said` is what it last said, which stays until it says more.
+    async fn keep_up(self: Arc<Self>, id: String, mut said: Option<String>, mut rx: mpsc::Receiver<Update>) {
+        let (mut named, mut context) = (None, None);
+        let mut next = Instant::now();
+        let mut unwritten = false;
+        loop {
+            let update = tokio::select! {
+                u = rx.recv() => u,
+                () = tokio::time::sleep_until(next.into()), if unwritten => {
+                    self.stands(&id, named.as_deref(), context.as_deref(), "working", said.as_deref());
+                    (unwritten, next) = (false, Instant::now() + WRITE_EVERY);
+                    continue;
+                }
+            };
+            let Some(u) = update else { break };
+            let (task, state, words) = row_of(&u);
+            if words.is_some() {
+                said = words;
+            }
+            context = u.context().map(str::to_string).or(context);
+            named = task.or(named);
+            unwritten = !u.stops() && Instant::now() < next;
+            if !unwritten {
+                self.stands(&id, named.as_deref(), context.as_deref(), state, said.as_deref());
+                next = Instant::now() + WRITE_EVERY;
+            }
+        }
+        if unwritten {
+            self.stands(&id, named.as_deref(), context.as_deref(), "working", said.as_deref());
         }
     }
 }
@@ -546,5 +696,52 @@ impl Keep for Credentials {
     }
     async fn remove(&self, target: &str) -> Result<(), String> {
         self.0.remove(target).await.map(|_| ())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use xenonet_authz::Information;
+
+    #[tokio::test]
+    async fn a_result_streamed_in_small_pieces_is_written_few_times() {
+        let o = Outbound::new(OutboundParts {
+            db: None,
+            keep: Arc::new(Credentials(Arc::new(xenonet_actors::secrets::Secrets::memory()))),
+            present: Arc::new(|_, _, _| Ok(())),
+            now: Arc::new(|| 1000.0),
+            block: BLOCK,
+            roots: None,
+        })
+        .unwrap();
+        let row = DelegationRow {
+            id: "dlg_1".into(),
+            slug: "scout".into(),
+            agent: "claude:fix".into(),
+            task: None,
+            context: None,
+            state: "working".into(),
+            text: None,
+            created_at: 1000.0,
+            updated_at: 1000.0,
+        };
+        o.store.locked().insert_delegation(&row).unwrap();
+        let (tx, rx) = mpsc::channel(UPDATES);
+        let keeping = tokio::spawn(o.clone().keep_up("dlg_1".into(), None, rx));
+        let began = Instant::now();
+        let mut text = String::new();
+        for _ in 0..2000 {
+            text.push('x');
+            tx.send(Update::Artifact { task: "t1".into(), context: "c1".into(), text: Information::new(text.clone()) }).await.unwrap();
+        }
+        tx.send(Update::Working { task: "t1".into(), context: String::new(), note: None }).await.unwrap();
+        drop(tx);
+        keeping.await.unwrap();
+        let d = o.store.locked().delegation("dlg_1").unwrap().unwrap();
+        assert_eq!((d.state.as_str(), d.task.as_deref(), d.context.as_deref()), ("working", Some("t1"), Some("c1")));
+        assert_eq!(d.text.as_deref(), Some(text.as_str()), "the last of it is there, though its stream ended with no more");
+        let writes = *o.changed.borrow();
+        assert!(writes <= 2 + began.elapsed().as_secs(), "{writes} writes");
     }
 }

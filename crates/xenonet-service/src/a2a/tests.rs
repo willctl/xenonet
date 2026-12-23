@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::cores::{CoreError, R};
+use crate::gateway::actor_gateway::{ActorGateway, GatewayCores, GatewayHooks};
 use async_trait::async_trait;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::sync::Notify;
@@ -365,7 +366,26 @@ async fn a_reply_without_reply_to_answers_the_oldest_open_task_to_its_sender() {
     // A message from someone it never wrote to is kept aside.
     fake.reply("codex:z", "Unasked.", None);
     ask(&a, "ListTasks", json!({})).await;
-    assert_eq!(a.store.locked().loose_count("actor:wren").unwrap(), 1);
+    a.store.locked().called("actor:wren", 5.0).unwrap();
+    assert_eq!(a.status(None)["agents"][0]["aside"], 1, "and the panel says so");
+}
+
+#[tokio::test]
+async fn a_message_kept_aside_is_in_the_actors_mcp_inbox_once() {
+    let (a, fake) = setup();
+    let cores = GatewayCores { engine: fake.clone(), registration: Arc::new(crate::cores::Pending), actors: fake.clone(), reports: Arc::new(crate::cores::Pending), runs: None };
+    let g = ActorGateway::new(cores, GatewayHooks::default(), 47993, None, "test");
+    g.set_a2a(a.clone());
+    fake.reply("codex:z", "Unasked.", None);
+    ask(&a, "ListTasks", json!({})).await;
+    fake.reply("claude:x", "New.", None);
+    let auth = json!({ "id": "actor:wren", "slug": "wren" });
+    let inbox = async |secs: u64| -> Vec<String> {
+        let got = g.call("inbox", &json!({ "wait_seconds": secs }), &auth, None, None).await.unwrap();
+        messages_of(&got).iter().map(|m| format!("{} {}", m["from"]["id"].as_str().unwrap(), m["text"].as_str().unwrap())).collect()
+    };
+    assert_eq!(inbox(20).await, ["codex:z Unasked.", "claude:x New."]);
+    assert_eq!(inbox(0).await.len(), 0);
 }
 
 #[tokio::test]
