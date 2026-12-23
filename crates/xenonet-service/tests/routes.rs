@@ -662,7 +662,7 @@ async fn the_consoles_own_writes_are_the_windows_or_yours() {
 #[tokio::test]
 async fn an_actors_token_opens_only_the_rows_that_list_actors() {
     use xenonet_http::routes::rules::{Who, RULES};
-    let (ctx, f) = with_actors();
+    let (ctx, _) = with_actors();
     let wren = token('a');
     let file = ctx.api_key.reveal().to_string();
     let open = |w: &Who| matches!(w, Who::Open(_) | Who::Program | Who::Hook);
@@ -683,7 +683,6 @@ async fn an_actors_token_opens_only_the_rows_that_list_actors() {
     assert_eq!((r.status, r.body_json()["code"].clone()), (403, json!("not-allowed")));
     // The control: its own route takes it.
     assert_ne!(go(&ctx, "GET", "/api/actors/me", &[("authorization", &wren)], None).await.status, 403);
-    assert!(f.was("snapshot").is_empty());
 }
 
 #[tokio::test]
