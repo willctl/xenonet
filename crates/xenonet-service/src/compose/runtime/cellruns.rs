@@ -428,7 +428,8 @@ fn end(w: &Runtime, dir: &Path, mut record: Value, id: &str, folder: &str, app: 
             // of it is cut.
             let printed = String::from_utf8_lossy(&out.stdout);
             let finish = starts::finish(app, &printed);
-            let signed_out = starts::cell_signed_out(app, &printed);
+            // Codex says it has no sign-in at all on standard error alone.
+            let signed_out = starts::cell_signed_out(app, &printed) || (app == "codex" && starts::cell_signed_out(app, &out.stderr));
             let named = starts::session_of(app, &printed);
             let (text, capped) = capped(&out.stdout);
             // The session Claude Code named in the cell is marked too, so
