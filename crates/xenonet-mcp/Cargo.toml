@@ -3,9 +3,7 @@ name = "xenonet-mcp"
 description = "XenoNet's MCP servers, on rmcp: the engine's tools for sessions and actors, live messages for a Claude Code channel session, and the assistant's read-only tools."
 version.workspace = true
 edition.workspace = true
-# rmcp needs Rust 1.88 or later (rust-toolchain.toml pins the checkout's).
-# iroh, through xenonet-net, needs Rust 1.91.
-rust-version = "1.91"
+rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true

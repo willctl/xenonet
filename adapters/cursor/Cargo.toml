@@ -3,8 +3,7 @@ name = "xenonet-cursor"
 description = "Cursor's adapter: the reader of the runs its XenoNet hook reports."
 version.workspace = true
 edition.workspace = true
-# iroh, through xenonet-net, needs Rust 1.91.
-rust-version = "1.91"
+rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
