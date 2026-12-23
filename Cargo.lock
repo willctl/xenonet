@@ -5745,6 +5745,7 @@ dependencies = [
  "tokio",
  "xenonet-adapter",
  "xenonet-os",
+ "xenonet-schema",
  "xenonet-sources",
  "xenonet-text",
 ]
