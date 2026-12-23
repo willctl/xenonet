@@ -95,7 +95,7 @@
           }
         ],
         "toolCall": {
-          "toolCallId": "run_shell_command__run_shell_command_1798046572036_0",
+          "toolCallId": "call_1",
           "status": "pending",
           "title": "rm -rf ./probe-made-up",
           "content": [
