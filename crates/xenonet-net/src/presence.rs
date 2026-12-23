@@ -18,7 +18,9 @@
 //! - **Valid while connected.** A machine's presence holds while its
 //!   link/2 connection is up (QUIC's keep-alives say it is), and a peer
 //!   drops it 30 s after the connection goes (`Theirs`), unless it comes
-//!   back first. Presence is never stored and never relayed: a live
+//!   back first. What comes after that is taken at any version: a peer
+//!   where nothing changed meanwhile sends the one it sent before.
+//!   Presence is never stored and never relayed: a live
 //!   envelope is taken only from its author's own connection.
 //! - **Connections kept.** A machine keeps a connection to every member of
 //!   the networks it is in, up to 50 machines (`keep`); past that, the
@@ -144,12 +146,11 @@ impl Sent {
 struct Their {
     host: String,
     network: String,
-    counter: u64,
     down_since: Option<u64>,
 }
 
-/// The peers' presence as this machine took it: the last version, and
-/// when the peer's connection went, so it is dropped 30 s later.
+/// The peers whose presence this machine took, and when each one's
+/// connection went, so it is dropped 30 s later.
 #[derive(Debug, Default)]
 pub struct Theirs {
     by: HashMap<PeerId, Their>,
@@ -164,10 +165,9 @@ pub struct Ended {
 }
 
 impl Theirs {
-    /// A presence `peer` (`host` in `network`) sent, at `counter`.
-    pub fn took(&mut self, peer: PeerId, host: &str, network: &str, counter: u64) {
-        let t = self.by.entry(peer).or_insert_with(|| Their { host: host.into(), network: network.into(), counter, down_since: None });
-        t.counter = t.counter.max(counter);
+    /// A presence `peer` (`host` in `network`) sent.
+    pub fn took(&mut self, peer: PeerId, host: &str, network: &str) {
+        let t = self.by.entry(peer).or_insert_with(|| Their { host: host.into(), network: network.into(), down_since: None });
         t.down_since = None;
     }
 
@@ -184,14 +184,15 @@ impl Theirs {
     }
 
     /// The peers whose connection has been gone `GONE_MS`: each with the
-    /// body that ends its presence here, an empty full set past the last
-    /// version taken.
+    /// body that ends its presence here, an empty full set at version 0:
+    /// the peer's next is taken whatever its version, which hasn't moved
+    /// when nothing changed there.
     pub fn expired(&mut self, now: u64) -> Vec<Ended> {
         let gone: Vec<PeerId> = self.by.iter().filter(|(_, t)| t.down_since.is_some_and(|d| now >= d.saturating_add(GONE_MS))).map(|(p, _)| *p).collect();
         gone.into_iter()
             .filter_map(|p| self.by.remove(&p))
             .map(|t| Ended {
-                body: json!({ "schema": SCHEMA, "counter": t.counter + 1, "full": true, "agents": [], "removed": [], "you": false, "gone": true }),
+                body: json!({ "schema": SCHEMA, "counter": 0, "full": true, "agents": [], "removed": [], "you": false, "gone": true }),
                 host: t.host,
                 network: t.network,
             })
@@ -325,7 +326,7 @@ mod tests {
     fn a_peers_presence_holds_while_connected_and_goes_thirty_seconds_after() {
         let mut t = Theirs::default();
         let p = PeerId([1; 32]);
-        t.took(p, "desk", "net_x", 7);
+        t.took(p, "desk", "net_x");
         t.down(p, 1000);
         assert_eq!(t.next_due(), Some(1000 + GONE_MS));
         assert!(t.expired(1000 + GONE_MS - 1).is_empty(), "not yet");
@@ -334,7 +335,7 @@ mod tests {
         t.down(p, 5000);
         let ended = t.expired(5000 + GONE_MS);
         assert_eq!(ended.len(), 1);
-        assert_eq!((ended[0].host.as_str(), ended[0].body["counter"].clone(), ended[0].body["agents"].clone()), ("desk", json!(8), json!([])));
+        assert_eq!((ended[0].host.as_str(), ended[0].body["counter"].clone(), ended[0].body["agents"].clone()), ("desk", json!(0), json!([])));
         assert!(t.expired(u64::MAX).is_empty(), "once");
     }
 

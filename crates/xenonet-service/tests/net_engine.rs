@@ -4991,3 +4991,50 @@ async fn a_machine_restored_from_a_backup_that_wrote_before_it_met_anyone_is_tak
     drop((a, b, c));
     let _ = std::fs::remove_dir_all(root);
 }
+
+/// laptop is out of studio's reach past the 30 s its presence holds, and
+/// nothing changes on it meanwhile. Back, studio shows all of its sessions
+/// again, not only the ones that change next.
+#[tokio::test(flavor = "multi_thread", worker_threads = 6)]
+async fn a_machine_back_after_its_presence_ended_shows_its_sessions_again() {
+    use std::sync::atomic::Ordering;
+    use xenonet_model::ops::Net as _;
+    let root = std::env::temp_dir().join(format!("xenonet-net-back-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let cwd = clone(&root.join("laptop/home/atlas"), "https://github.com/nova/atlas.git", "main");
+    let a = Host::open("studio", root.join("studio"), Vec::new(), None).await;
+    let (s, v) = a.window("POST", "/api/net/create", json!({ "name": "home", "host": "studio" })).await;
+    assert_eq!(s, 200, "{v}");
+    let inv = invite(&a, "laptop", false).await;
+    let b = Host::open("laptop", root.join("laptop"), vec![sess("claude:bbbbbbbb-0001", "Login", &cwd), sess("claude:bbbbbbbb-0002", "Billing", &cwd)], None).await;
+    join(&b, &inv).await;
+    live(&a, 2).await;
+    let theirs = || async { a.engine_state().await["agents"].as_array().unwrap().iter().filter(|x| x["host"].is_string()).count() };
+    until("studio shows laptop's sessions", 20, || async { theirs().await == 2 }).await;
+
+    use xenonet_net::dial::Dial as _;
+    let link = |h: &Host| h.svc.node().shared().link2().unwrap();
+    for h in [&a, &b] {
+        link(h).links.keep([]);
+    }
+    for h in [&a, &b] {
+        for l in link(h).mesh.links() {
+            l.close(xenonet_net::dial::Close::Done);
+        }
+    }
+    until("the connection goes", 20, || async { link(&a).links.peers().is_empty() && link(&b).links.peers().is_empty() }).await;
+    until("its presence ends", 20, || async {
+        // What is wanted of a feed has studio look at its clock again.
+        a.ahead.fetch_add(31_000, Ordering::SeqCst);
+        a.svc.nodes().want(&a.svc.node().shared().network().unwrap().id, "laptop", 1, 1);
+        theirs().await == 0
+    })
+    .await;
+
+    link(&a).links.keep([link(&b).dial.me()]);
+    until("studio shows both again", 10, || async { theirs().await == 2 }).await;
+    drop((a, b));
+    let _ = std::fs::remove_dir_all(root);
+}
