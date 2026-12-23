@@ -264,7 +264,7 @@ netstate() {
 # It runs as `claude`, since XenoNet takes a request in a Claude Code
 # session's name only from under a program of that name.
 standin() {
-  (exec -a claude node -) <<'EOF'
+  (exec -a claude node - <<'EOF'
 const { spawn, spawnSync } = require("child_process");
 const fs = require("fs");
 const path = require("path");
@@ -336,6 +336,7 @@ main().catch((e) => {
   process.exit(1);
 });
 EOF
+  )
 }
 
 # The lab's own relays for the relay checks: iroh-relay, built at the
