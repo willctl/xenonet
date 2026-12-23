@@ -30,6 +30,11 @@ fn world() -> World {
 
 // The same, over a store of the test's making.
 fn world_with(store: Saved) -> World {
+    world_on(store, crate::runtime::git::Git::default())
+}
+
+// The same, with its repos read through `git`.
+fn world_on(store: Saved, git: crate::runtime::git::Git) -> World {
     let port = 52000 + (std::process::id() % 900) as u16 * 10 + PORTS.fetch_add(1, Ordering::SeqCst);
     let demo = Arc::new(DemoWorld::new(port));
     let w = demo.create().expect("the demo's world");
@@ -39,7 +44,8 @@ fn world_with(store: Saved) -> World {
     let mut env = process_env();
     env.insert("XENONET_CODEX_BIN".into(), json!("/nonexistent/codex"));
     xenonet_platforms::install();
-    let cfg = MapConfig::new(true, false, env, &home, Some(&w));
+    let mut cfg = MapConfig::new(true, false, env, &home, Some(&w));
+    cfg.git = git;
     let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../schemas");
     let vendor = Vendor::new(dir, Arc::new(Mutex::new(xenonet_schema::drift::DriftLog::default())));
     // What the service saves as it starts the demo: Nova's identities.
@@ -55,6 +61,31 @@ fn world_with(store: Saved) -> World {
     let state = MapState::new(cfg, store, vendor, &WireEnv::new("0.0.0"), Readers::Demo(demo), live);
     let root = w["root"].as_str().unwrap_or_default().to_string();
     World { state, root, home: w["home"].as_str().unwrap_or_default().to_string() }
+}
+
+// This machine's git, with something in the way of its first run: a phase
+// of a refresh to hold up, or to panic in.
+struct Hindered(AtomicBool, fn());
+
+#[async_trait]
+impl crate::runtime::git::GitHost for Hindered {
+    fn available(&self) -> bool {
+        crate::runtime::git::git_available()
+    }
+    async fn run(&self, args: &[String], env: &[(String, String)], clear: bool, timeout: Duration) -> crate::runtime::git::Ran {
+        if !self.0.swap(true, Ordering::SeqCst) {
+            crate::runtime::util::blocking(self.1).await;
+        }
+        crate::runtime::git::run_git(args, env, clear, timeout).await
+    }
+}
+
+fn hindered(by: fn()) -> World {
+    let w = world_on(crate::runtime::saved::in_memory(), crate::runtime::git::Git::new(Hindered(AtomicBool::new(false), by)));
+    // The next refresh reads the repos, as the first after a start does.
+    let root = w.state.projects_dir();
+    lock(&w.state.inner).repo_pass_for = path_key(&root);
+    w
 }
 
 const SESSION1: &str = "claude:0190d3e0-0000-7000-8000-000000000001";
@@ -97,6 +128,24 @@ async fn a_refresh_maps_the_world_and_says_so_once() {
     assert_eq!(s.node_of(SESSION1).and_then(|n| n.get("title").cloned()), Some(json!("Add partial refunds to the orders API")));
     assert!(s.home(SESSION1).is_some_and(|h| h.starts_with("project:")), "a session lives in its project");
     let _ = &w.home;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_slow_refresh_says_which_phase_took_the_time() {
+    if !crate::runtime::git::git_available() {
+        return;
+    }
+    let w = hindered(|| std::thread::sleep(Duration::from_secs(2)));
+    let asked = std::time::Instant::now();
+    w.state.refresh_map().await.expect("a map");
+    let took = asked.elapsed().as_secs_f64() * 1e3;
+    let map = items(Some(&w.state.blocks().expect("the blocks"))).iter().find(|b| b["name"] == "map").cloned().expect("the map's block");
+    let ms = map["last"]["ms"].as_f64().expect("its time");
+    let phases: Vec<(&str, f64)> = map["last"]["phases"].as_object().expect("phases").iter().map(|(k, v)| (k.as_str(), v.as_f64().unwrap())).collect();
+    let longest = phases.iter().max_by(|a, b| a.1.total_cmp(&b.1)).expect("a phase");
+    assert!(longest.0 == "repos" && longest.1 >= 2000.0, "{map}");
+    assert!((phases.iter().map(|(_, d)| d).sum::<f64>() - ms).abs() < 2.0 && ms <= took, "the phases are the whole refresh ({took}): {map}");
+    assert_eq!(map["slowest"], map["last"]);
 }
 
 #[tokio::test(flavor = "multi_thread")]
