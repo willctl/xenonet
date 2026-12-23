@@ -299,7 +299,7 @@ impl Shared {
     /// An entry of this machine's feed on link/2 as well, to each of `to`
     /// that is connected, with what its act rests on (`authority`) sealed
     /// beside it for its recipient.
-    pub(super) fn link2_entry(&self, net: &NetFile, e: &FeedEntry, to: &[String], authority: Option<&Value>) {
+    pub(crate) fn link2_entry(&self, net: &NetFile, e: &FeedEntry, to: &[String], authority: Option<&Value>) {
         let Some(t) = self.link2() else { return };
         let members: Vec<Member> = {
             let r = self.roster();
@@ -313,7 +313,12 @@ impl Shared {
         // brings the peer all it lacks (`hello_in`), this one with it, and a
         // member that's away fetches it from one that has it.
         let kept = e.class() == xenonet_log::feed::Class::Kept;
-        let takes = |p: PeerId| if kept { t.links.is_heard(p) } else { t.links.is_connected(p) };
+        // Nor once such a hello began the feed again, which can happen on
+        // another thread while this goes round the members: looked at after
+        // the hello, which is taken only when the new incarnation is kept.
+        // What this entry says was written again there.
+        let current = || self.opts.persist.feed_writer(&net.id).ok().flatten().is_some_and(|w| w.inc == e.inc);
+        let takes = |p: PeerId| if kept { t.links.is_heard(p) && current() } else { t.links.is_connected(p) };
         for m in members {
             let env = match Envelope::seal_act(e, &m.machine.id(), &m.keys, None, authority) {
                 Ok(env) => env,
