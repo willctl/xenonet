@@ -16,6 +16,7 @@
 //! stream of its own whose hello names the connection.
 
 use crate::dial::{Alpn, Close, Dial, Fut, PeerId, Reader, Wire, Writer};
+use crate::node::link2n::NodeDial;
 use crate::persist;
 use crate::{NetError, R};
 use std::collections::{BTreeMap, VecDeque};
@@ -373,6 +374,30 @@ impl Dial for SimDial {
                 w.close(Close::Done);
             }
         })
+    }
+}
+
+/// Where a machine is on the simulated network is `hosts`, so a node on it
+/// says no address in its record and finds the others without theirs.
+impl NodeDial for SimDial {
+    fn home_relay(&self, _listed: &[String]) -> Option<String> {
+        None
+    }
+
+    fn direct_addrs(&self) -> Vec<std::net::SocketAddr> {
+        Vec::new()
+    }
+
+    fn port(&self) -> Option<u16> {
+        Some(PORT)
+    }
+
+    fn put_address(&self, _peer: PeerId, _direct: &[std::net::SocketAddr], _relay: Option<&str>, _ttl: std::time::Duration) -> R<()> {
+        Ok(())
+    }
+
+    fn set_relays(&self, _relays: crate::endpoint::Relays) -> Fut<'_, R<()>> {
+        Box::pin(async { Ok(()) })
     }
 }
 
