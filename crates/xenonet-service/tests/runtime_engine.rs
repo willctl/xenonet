@@ -200,6 +200,37 @@ async fn a_listening_stop_hook_hands_mail_over_and_stops_when_the_hook_goes() {
     let _ = std::fs::remove_dir_all(dir); // Windows keeps a folder whose files are still open.
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn hooks_that_come_together_hand_a_message_over_once() {
+    let (w, dir) = world("together");
+    let e = Arc::new(engine(&w));
+    let heard = |out: R<Option<Value>>, text: &str| usize::from(out.unwrap().is_some_and(|v| v.to_string().contains(text)));
+    // Tools run in parallel, whose hooks end at the same moment.
+    for round in 0..15 {
+        let text = format!("round {round} moved");
+        e.send(A, json!({ "to": C, "text": text }), None).await.unwrap();
+        let hooks: Vec<_> = (0..4)
+            .map(|_| {
+                let e = e.clone();
+                tokio::spawn(async move { e.hook("claude", Some("PostToolUse"), &json!({ "session_id": "cccccccc-0003", "tool_name": "Read" })).await })
+            })
+            .collect();
+        let mut times = 0;
+        for h in hooks {
+            times += heard(h.await.unwrap(), &text);
+        }
+        assert_eq!(times, 1, "{text}");
+    }
+    // A turn's end fires both Stop hooks: the main one and the one that
+    // listens.
+    e.send(A, json!({ "to": C, "text": "the last one" }), None).await.unwrap();
+    let (_keep, gone_rx) = tokio::sync::watch::channel(false);
+    let stop = json!({ "session_id": "cccccccc-0003", "hook_event_name": "Stop" });
+    let (main, listening) = tokio::join!(e.hook("claude", Some("Stop"), &stop), e.listen(C, Duration::from_secs(2), gone_rx));
+    assert_eq!(heard(main, "the last one") + heard(listening, "the last one"), 1);
+    let _ = std::fs::remove_dir_all(dir); // Windows keeps a folder whose files are still open.
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn delivery_records_a_message_handed_to_a_listening_hook_and_the_pause_switch_holds_the_rest() {
     let (w, dir) = world("delivery");

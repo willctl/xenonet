@@ -616,14 +616,22 @@ impl EngineStore {
     pub fn unseen(&self, agent: &str) -> Result<Vec<Row>> {
         self.all("SELECT m.* FROM deliveries d JOIN messages m ON m.id = d.message_id WHERE d.agent = ? AND d.seen_at IS NULL ORDER BY m.id", &[agent.into()])
     }
-    pub fn mark_seen(&self, agent: &str, ids: &[f64], now: f64) -> Result<()> {
-        for id in ids {
-            self.run("UPDATE deliveries SET seen_at = ? WHERE agent = ? AND message_id = ? AND seen_at IS NULL", &[n(now), agent.into(), n(*id)])?;
-        }
-        Ok(())
+    /// The messages an agent takes, marked seen: the ids that were still
+    /// unseen, which are this caller's alone. Two hooks, or a hook and a
+    /// push, may ask for the same one at once.
+    pub fn mark_seen(&self, agent: &str, ids: &[f64], now: f64) -> Result<Vec<f64>> {
+        self.transaction(|| {
+            let mut taken = Vec::new();
+            for id in ids {
+                let c = self.run("UPDATE deliveries SET seen_at = ? WHERE agent = ? AND message_id = ? AND seen_at IS NULL", &[n(now), agent.into(), n(*id)])?;
+                if c.changes > 0 {
+                    taken.push(*id);
+                }
+            }
+            Ok(taken)
+        })
     }
-    /// A message pushed into a session that never showed it got there waits
-    /// for the session's hooks again.
+    /// Messages taken for a session that never got them wait for it again.
     pub fn mark_unseen(&self, agent: &str, ids: &[f64]) -> Result<()> {
         for id in ids {
             self.run("UPDATE deliveries SET seen_at = NULL WHERE agent = ? AND message_id = ?", &[agent.into(), n(*id)])?;
@@ -1224,6 +1232,26 @@ mod tests {
         s.touch("claude:a", &json!({ "app": "claude", "via": "mcp" }), 5.0).unwrap();
         assert_eq!(s.contact("claude:a").unwrap().unwrap().get("pid"), &Cell::Null);
         assert!(matches!(s.touch("claude:a", &json!({ "via": "mcp" }), 5.0), Err(SqlError::Bind(_))));
+    }
+
+    #[test]
+    fn a_message_is_taken_once_however_many_ask() {
+        let s = EngineStore::memory(1000.0).unwrap();
+        let ids: Vec<f64> =
+            (0..200).map(|i| s.send(&json!({ "sender": "claude:a", "target": "codex:b", "body": format!("{i}"), "recipients": ["codex:b"] }), 1000.0).unwrap()).collect();
+        let start = std::sync::Barrier::new(2);
+        let taker = || {
+            start.wait();
+            ids.iter().flat_map(|id| s.mark_seen("codex:b", &[*id], 1001.0).unwrap()).collect::<Vec<f64>>()
+        };
+        let mut got = std::thread::scope(|t| {
+            let (a, b) = (t.spawn(taker), t.spawn(taker));
+            [a.join().unwrap(), b.join().unwrap()].concat()
+        });
+        got.sort_by(f64::total_cmp);
+        assert_eq!(got, ids, "each once");
+        s.mark_unseen("codex:b", &ids[..1]).unwrap();
+        assert_eq!(s.mark_seen("codex:b", &ids, 1002.0).unwrap(), ids[..1], "only what was put back");
     }
 
     #[test]
