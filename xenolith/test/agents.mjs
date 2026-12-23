@@ -57,6 +57,8 @@ async function start(name, { claude = 'normal', codex = 'normal', curator = {} }
     // What a session of the person's would leave in the environment.
     CLAUDECODE: '1',
     ANTHROPIC_API_KEY: 'not-a-key',
+    ANTHROPIC_BASE_URL: 'http://127.0.0.1:9',
+    CLAUDE_CODE_USE_BEDROCK: '1',
   };
   for (const k of ['XENOLITH_WRITE_MODE', 'XENOLITH_FAULT', 'FAKE_CODEX_MODE', 'FAKE_CLAUDE_MODE']) delete env[k];
   const server = spawn(...srv('--http', '--port', '0', '--parent-stdin'), { env, stdio: ['pipe', 'pipe', 'pipe'] });
@@ -123,7 +125,7 @@ describe('agents', { concurrency: 3 }, () => {
       assert.deepEqual([opt(run.args, '--model'), opt(run.args, '--effort'), opt(run.args, '--setting-sources'), opt(run.args, '--tools')], ['claude-sonnet-5-6', 'medium', '', '']);
       for (const f of ['--strict-mcp-config', '--no-session-persistence', '--disable-slash-commands']) assert.ok(run.args.includes(f), f);
       assert.ok(!run.args.includes('--mcp-config'), 'the curator gets no tools');
-      assert.deepEqual([run.claudecode, run.apiKey], [false, false], 'the sign-in is the account’s, never an API key left in the environment');
+      assert.deepEqual([run.claudecode, run.apiKey, run.elsewhere], [false, false, false], 'the sign-in is the account’s, never an API key, a gateway or a cloud provider left in the environment');
 
       const { json } = await E.req('POST', '/api/ask', { question: 'What was done to the shed roof?' });
       const a = await waitFor(async () => {

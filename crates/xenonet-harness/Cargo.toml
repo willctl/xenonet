@@ -1,0 +1,26 @@
+[package]
+name = "xenonet-harness"
+description = "The agent programs on this machine (Claude Code, Codex): where each is, whether it is signed in, a clean environment for it, one isolated call with a prompt and a JSON schema, and what kind of failure it was. Synchronous, and usable alone."
+version.workspace = true
+edition.workspace = true
+# Xenolith's core and hook take it, and they build on 1.88.
+rust-version = "1.88"
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+# A program's words for why it failed, and when to try again.
+regex.workspace = true
+# "resets 3pm" is a time in the person's own zone.
+chrono.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+# Stopping a program with everything it started: a signal to its group.
+libc.workspace = true
+
+[lints]
+workspace = true

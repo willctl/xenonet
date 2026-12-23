@@ -66,6 +66,7 @@ Each crate has one job. "Depends on" lists the XenoNet crates it uses
 | Crate | Its job | Depends on |
 | --- | --- | --- |
 | `xenonet-os` | Files, paths, processes started with no window, locks that outlive a panic (`sync`), the error log, XenoNet's own folders, the home folder and platform, random ids, `fetch()` over HTTPS, a program's output lines, the programs that open things, the system panel's numbers, and `Failure`, why something didn't give its value | text |
+| `xenonet-harness` | The agent programs on the machine, Claude Code and Codex, one module each: found, asked whether they are signed in, given a clean environment, and called once in isolation (a prompt and a JSON schema in, the answer, its usage or the kind of failure out). Synchronous; Xenolith's curator and Ask run on it | nothing |
 | `xenonet-blocks` | The building blocks the subsystems are made of ([blocks.md](blocks.md)): lifecycle and health, scanners, tailers, normalizers and JSON stores | os, text |
 
 **Trust.** Who signed what, who may do what, and where the keys live
@@ -217,8 +218,9 @@ And for every crate but the surfaces and the root:
   Build, Hermes and the rest comes through `xenonet_adapter::platforms()`,
   the adapters the binary installed at its start
   (`xenonet_platforms::install()`, the first thing each `main` does).
-  `xenonet-adapter`, which is the registry, and `xenonet-demo`, which makes
-  sessions for named apps, are exempt, and each adapter may name its own
+  `xenonet-adapter`, which is the registry, `xenonet-demo`, which makes
+  sessions for named apps, and `xenonet-harness`, whose job is the programs
+  themselves, are exempt, and each adapter may name its own
   platform.
 
 `scripts/rust-layers.mjs` checks them, and `npm run lint:rust` runs it

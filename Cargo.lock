@@ -5898,6 +5898,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "xenonet-harness"
+version = "0.2.0"
+dependencies = [
+ "chrono",
+ "libc",
+ "regex",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "xenonet-hermes"
 version = "0.2.0"
 dependencies = [

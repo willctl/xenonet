@@ -9,7 +9,7 @@
 //   refused            `auth status` says signed in, but a run fails with 401 (an expired sign-in)
 //   rate-limit         a run fails like a usage limit
 // `auth login` sets the mode to normal.
-// FAKE_CLAUDE_LOG      append {args, claudecode, apiKey} per call (JSON lines)
+// FAKE_CLAUDE_LOG      append {args, claudecode, apiKey, elsewhere} per call (JSON lines)
 
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -28,7 +28,7 @@ const mode = (() => {
 const opt = (n) => (args.includes(n) ? args[args.indexOf(n) + 1] : undefined);
 const say = (e) => process.stdout.write(`${JSON.stringify(e)}\n`);
 if (process.env.FAKE_CLAUDE_LOG) {
-  fs.appendFileSync(process.env.FAKE_CLAUDE_LOG, `${JSON.stringify({ args, claudecode: Boolean(process.env.CLAUDECODE), apiKey: Boolean(process.env.ANTHROPIC_API_KEY) })}\n`);
+  fs.appendFileSync(process.env.FAKE_CLAUDE_LOG, `${JSON.stringify({ args, claudecode: Boolean(process.env.CLAUDECODE), apiKey: Boolean(process.env.ANTHROPIC_API_KEY), elsewhere: Boolean(process.env.ANTHROPIC_BASE_URL || process.env.CLAUDE_CODE_USE_BEDROCK) })}\n`);
 }
 
 if (args[0] === 'auth' && args[1] === 'status') {
