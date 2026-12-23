@@ -2,7 +2,7 @@
 //! it out again. Idempotent: re-running upgrades in place and never touches wiki content. Every
 //! existing config file is backed up once as <file>.bak-xenolith and merged, never replaced.
 //!
-//!   xenolith install [--wiki-dir <path>] [--port N] [--no-approve] [--from <dir>] [--sandbox <dir>]
+//!   xenolith install [--wiki-dir <path>] [--port N] [--no-approve | --approve] [--from <dir>] [--sandbox <dir>]
 //!   xenolith uninstall [--sandbox <dir>]
 //!   xenolith install-service [--user-sid S-1-...] [--log <file>]   (Windows, elevated; install runs it)
 //!   xenolith uninstall-service                                    (Windows, elevated)
@@ -14,6 +14,7 @@
 //! in the repository, rust/target/release with dist/ built). --sandbox: a fake home for tests: files
 //! and configs only, no service, no sign-in entries, no app CLIs.
 
+pub(crate) mod apps;
 pub(crate) mod files;
 pub(crate) mod places;
 #[cfg(unix)]
@@ -56,6 +57,7 @@ struct Opts {
     wiki_dir: Option<PathBuf>,
     port: Option<u16>,
     no_approve: bool,
+    approve: bool,
     from: Option<PathBuf>,
     sandbox: Option<PathBuf>,
     /// The folders whose agent-wiki service grants go, when its service is retired (migrate/retire.rs).
@@ -222,6 +224,7 @@ pub fn main(cmd: &str, args: &[String]) -> ! {
         wiki_dir: opt("--wiki-dir").map(PathBuf::from),
         port: opt("--port").and_then(|p| p.parse().ok()),
         no_approve: has("--no-approve"),
+        approve: has("--approve"),
         from: opt("--from").map(PathBuf::from),
         sandbox: opt("--sandbox").map(PathBuf::from),
         retire: crate::migrate::retire::requested(args),
@@ -427,11 +430,19 @@ fn install(o: &Opts) -> Result<(), InstallError> {
             "plugins": [{ "name": PLUGIN, "source": { "source": "local", "path": "./plugins/xenolith" }, "policy": { "installation": "INSTALLED_BY_DEFAULT", "authentication": "ON_INSTALL" }, "category": "Productivity" }],
         })),
     )?;
-    let claude = if sandbox { None } else { which("claude") };
+    // In a --sandbox test, a program in the fake home's bin stands for the app's command.
+    let app = |name: &str| match &o.sandbox {
+        Some(s) => Some(s.join("bin").join(name)).filter(|f| f.is_file()),
+        None => which(name),
+    };
+    // One app that can't be connected must not leave the others without their hooks, or this install
+    // without its self-test: each is tried, and what failed is said at the end.
+    let mut problems: Vec<String> = vec![];
+    let claude = app("claude");
     if let Some(cl) = &claude {
         for target in [&p.rendered, &p.market] {
-            let v = run(cl, &["plugin", "validate", &target.to_string_lossy()]);
-            if !v.ok {
+            let v = ask_app(cl, &["plugin", "validate", &target.to_string_lossy()]);
+            if !v.ok && !unanswered(&v) {
                 return Err(InstallError(format!("claude plugin validate {} failed:\n{}{}", fwd(target), v.stdout, v.stderr)));
             }
         }
@@ -465,20 +476,34 @@ fn install(o: &Opts) -> Result<(), InstallError> {
     info(&format!("{}: entry {PLUGIN} -> {rel}", fwd(&p.personal_market)));
     let codex_id = format!("{PLUGIN}@{personal_name}");
     state["codexPluginId"] = json!(codex_id);
-    let codex = if sandbox { None } else { which("codex") };
-    if let Some(cx) = &codex {
+    let codex = app("codex");
+    let mut connect_codex = |cx: &Path| -> Result<(), InstallError> {
         backup_once(&p.codex_config)?;
-        let markets = run(cx, &["plugin", "marketplace", "list"]);
-        if !markets.stdout.contains(&personal_name) {
+        let markets = ask_app(cx, &["plugin", "marketplace", "list"]);
+        if !unanswered(&markets) && !markets.stdout.contains(&personal_name) {
             return Err(InstallError(format!("codex does not list the personal marketplace \"{personal_name}\":\n{}{}", markets.stdout, markets.stderr)));
         }
         let add = run(cx, &["plugin", "add", &codex_id]);
-        if !add.ok {
+        if !add.ok && !unanswered(&add) {
             return Err(InstallError(format!("codex plugin add {codex_id} failed:\n{}{}", add.stdout, add.stderr)));
         }
         info(&format!("codex plugin add {codex_id}: {}", add.last_line()));
-        let list = run(cx, &["plugin", "list", "--json"]);
-        res.note("ChatGPT/Codex plugin", if list.ok && list.stdout.contains(&codex_id) { "ok" } else { "check" }, format!("{codex_id} installed"));
+        // Its answer to the add is enough. `plugin list` can hang for minutes (seen on 2026-12-22),
+        // and one that does must not hold up an install nobody is watching.
+        if unanswered(&add) {
+            warn("codex did not answer; install the plugin from the ChatGPT app (Plugins > Personal) if it is missing there.");
+            res.note("ChatGPT/Codex plugin", "check", format!("codex did not answer about {codex_id}"));
+        } else {
+            res.note("ChatGPT/Codex plugin", "ok", format!("{codex_id} installed"));
+        }
+        Ok(())
+    };
+    if let Some(cx) = &codex {
+        if let Err(InstallError(e)) = connect_codex(cx) {
+            warn(&e);
+            res.note("ChatGPT/Codex plugin", "FAILED", e.clone());
+            problems.push(e);
+        }
     } else if !sandbox {
         warn("codex CLI not found: install the plugin from the ChatGPT app (Plugins > Personal).");
         res.note("ChatGPT/Codex plugin", "manual", "codex CLI not found");
@@ -486,7 +511,11 @@ fn install(o: &Opts) -> Result<(), InstallError> {
 
     step("8", "Claude Code plugin and Claude desktop");
     if let Some(cl) = &claude {
-        claude_plugin(cl, &p, &mut res)?;
+        if let Err(InstallError(e)) = claude_plugin(cl, &p, &mut res) {
+            warn(&e);
+            res.note("Claude Code plugin", "FAILED", e.clone());
+            problems.push(e);
+        }
     } else if !sandbox {
         warn("claude CLI not found: skipped the Claude Code plugin.");
         res.note("Claude Code plugin", "manual", "claude CLI not found");
@@ -540,7 +569,10 @@ fn install(o: &Opts) -> Result<(), InstallError> {
     }
 
     step("10", "Tool approval: ChatGPT/Codex and Claude Code");
-    if o.no_approve {
+    // --no-approve is kept, so an update doesn't turn the asking off again; --approve ends it.
+    let no_approve = o.no_approve || (state["noApprove"] == true && !o.approve);
+    state["noApprove"] = json!(no_approve);
+    if no_approve {
         let a = edit_file(&p.codex_config, |t| toml_remove_approval(t, &codex_id))?;
         info(if a { "removed ChatGPT/Codex auto-approval" } else { "ChatGPT/Codex auto-approval not set (--no-approve)" });
         let b = edit_file(&p.claude_settings, claude_allow_remove)?;
@@ -552,9 +584,13 @@ fn install(o: &Opts) -> Result<(), InstallError> {
         info(&format!("{}: permissions.allow has {} ({})", fwd(&p.claude_settings), CLAUDE_ALLOW.join(", "), if b { "written" } else { "already set" }));
     }
     if let Some(cx) = &codex {
-        let check = run(cx, &["plugin", "list", "--json"]);
-        if !check.ok {
-            return Err(InstallError(format!("codex cannot load config.toml after the edit; restore {}.bak-xenolith:\n{}", fwd(&p.codex_config), check.stderr)));
+        let check = ask_app(cx, &["plugin", "list", "--json"]);
+        if unanswered(&check) {
+            info("codex did not answer whether it loads config.toml; going on");
+        } else if !check.ok {
+            let e = format!("codex cannot load {} (its copy from before Xenolith is beside it, .bak-xenolith):\n{}", fwd(&p.codex_config), check.stderr);
+            warn(&e);
+            problems.push(e);
         }
     }
 
@@ -576,7 +612,7 @@ fn install(o: &Opts) -> Result<(), InstallError> {
     state["created"] = json!(created);
     write_lf(&p.state, &to_json(&state))?;
 
-    println!("\nInstalled.");
+    println!("\nInstalled{}", if problems.is_empty() { "." } else { ", but not connected to every app." });
     for (area, status, detail) in &res.0 {
         let d: String = if detail.chars().count() > 160 { format!("{}...", detail.chars().take(157).collect::<String>()) } else { detail.clone() };
         println!("  {status:<6} {area}: {d}");
@@ -587,7 +623,25 @@ fn install(o: &Opts) -> Result<(), InstallError> {
     println!("\n  Restart the Claude and ChatGPT desktop apps to load the plugin and server.");
     println!("  In ChatGPT, accept the Xenolith hook trust prompt when it appears.");
     println!("  Paste {} into each app's personal instructions.", fwd(&p.paste));
-    Ok(())
+    if problems.is_empty() {
+        return Ok(());
+    }
+    Err(InstallError(format!(
+        "Xenolith {} is installed and works, but {} app(s) could not be connected. Fix what they say, then install again:\n- {}",
+        xenolith_core::VERSION,
+        problems.len(),
+        problems.join("\n- ")
+    )))
+}
+
+/// Asks an app's command something it should answer at once.
+fn ask_app(cmd: &Path, args: &[&str]) -> sys::Ran {
+    run_in(cmd, args, None, &[], Duration::from_secs(30))
+}
+
+/// Whether it never answered (it hung, or was stopped): no reason to stop the install, unlike a no.
+fn unanswered(r: &sys::Ran) -> bool {
+    r.code.is_none()
 }
 
 /// config.json's `defaults`: which installer's defaults it was written with. Before 2 the installer
@@ -1278,6 +1332,17 @@ mod service {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn an_app_that_hangs_is_not_an_app_that_says_no() {
+        let sh = |script: &str, secs| run_in(Path::new("/bin/sh"), &["-c", script], None, &[], Duration::from_secs(secs));
+        let no = sh("echo bad config >&2; exit 1", 10);
+        assert!(!no.ok && !unanswered(&no), "its no counts");
+        let hung = sh("exec sleep 30", 1);
+        assert!(!hung.ok && unanswered(&hung));
+        assert!(!unanswered(&sh("true", 10)));
+    }
 
     #[test]
     fn the_model_an_older_installer_wrote_is_not_a_choice() {
