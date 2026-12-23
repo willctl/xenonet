@@ -257,8 +257,9 @@ jobs:
           XENONET_SOFTWARE_RENDERING: "1"
           XENONET_E2E_SHARD: ${{ matrix.shard }}/4
       # A failing test saves what the window showed (the test instance's
-      # made-up data only), and Desktop's log is beside it. Both are in
-      # .xenonet, which the upload would otherwise pass over as hidden.
+      # made-up data only), and Desktop's log and its service's are beside it.
+      # All are in .xenonet, which the upload would otherwise pass over as
+      # hidden.
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
