@@ -140,6 +140,9 @@ pub struct Repos {
     cache: Mutex<Vec<(String, f64, Option<Repo>)>>,
 }
 
+/// A folder no one asked about in the last minute.
+struct Unread;
+
 const REPO_TTL_MS: f64 = 60e3;
 const REPOS_KEPT: usize = 512;
 
@@ -149,13 +152,18 @@ impl Repos {
         Some(Repo { top: ch.top.to_string_lossy().into_owned(), common: ch.common.to_string_lossy().into_owned(), branch: ch.branch.filter(|_| !ch.detached) })
     }
 
-    pub fn of(&self, cwd: &str) -> Option<Repo> {
+    /// What was read of a folder in the last minute.
+    fn kept(&self, cwd: &str) -> Result<Option<Repo>, Unread> {
         if cwd.is_empty() {
-            return None;
+            return Ok(None);
         }
         let now = now_ms();
-        if let Some((_, _, v)) = self.cache.locked().iter().find(|(k, at, _)| k == cwd && now - at < REPO_TTL_MS) {
-            return v.clone();
+        self.cache.locked().iter().find(|(k, at, _)| k == cwd && now - at < REPO_TTL_MS).map(|(_, _, v)| v.clone()).ok_or(Unread)
+    }
+
+    pub fn of(&self, cwd: &str) -> Option<Repo> {
+        if let Ok(v) = self.kept(cwd) {
+            return v;
         }
         let v = Self::read(cwd);
         let mut c = self.cache.locked();
@@ -382,16 +390,31 @@ impl host::Repos for Side<'_> {
     fn of(&self, dir: &str) -> xenonet_engine::engine::Result<Option<Repo>> {
         Ok(self.w.repos.of(dir))
     }
-    /// Git for several folders at once.
+    /// Each folder once, and those to be read at once.
     fn of_each(&self, dirs: &[String]) -> Vec<xenonet_engine::engine::Result<Option<Repo>>> {
-        if dirs.len() < 2 {
-            return dirs.iter().map(|d| Ok(self.w.repos.of(d))).collect();
-        }
         let repos = &self.w.repos;
-        std::thread::scope(|s| {
-            let hs: Vec<_> = dirs.iter().map(|d| s.spawn(move || repos.of(d))).collect();
-            hs.into_iter().map(|h| Ok(h.join().unwrap_or(None))).collect()
-        })
+        let mut found: HashMap<&str, Option<Repo>> = HashMap::new();
+        let mut unread = Vec::new();
+        for d in dirs {
+            if !found.contains_key(d.as_str()) {
+                found.insert(
+                    d,
+                    repos.kept(d).unwrap_or_else(|Unread| {
+                        unread.push(d.as_str());
+                        None
+                    }),
+                );
+            }
+        }
+        if let [one] = unread[..] {
+            found.insert(one, repos.of(one));
+        } else {
+            std::thread::scope(|s| {
+                let hs: Vec<_> = unread.into_iter().map(|d| (d, s.spawn(move || repos.of(d)))).collect();
+                found.extend(hs.into_iter().map(|(d, h)| (d, h.join().unwrap_or(None))));
+            });
+        }
+        dirs.iter().map(|d| Ok(found[d.as_str()].clone())).collect()
     }
 }
 

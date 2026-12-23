@@ -201,6 +201,9 @@ impl Db {
             tx.pragma_update(None, "user_version", schema::version())?;
             tx.commit()?;
         }
+        for i in engine::INDEXES {
+            conn.execute_batch(i)?;
+        }
         // The statements the domains run often stay prepared.
         conn.set_prepared_statement_cache_capacity(256);
         Ok(Db {

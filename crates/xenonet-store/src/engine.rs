@@ -168,6 +168,17 @@ pub(crate) const TABLES: &[&str] = &[
         asked_by TEXT, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL)",
 ];
 
+/// Indexes made as a store opens, and no part of the schema's hash: they
+/// change what a read costs, never what it answers, so a store made before
+/// one keeps its version.
+pub(crate) const INDEXES: &[&str] = &[
+    // Every hook that takes mail asks what was said to its repo lately.
+    "CREATE INDEX IF NOT EXISTS messages_by_scope ON messages (scope, created_at) WHERE scope IS NOT NULL",
+];
+
+const MISSED: &str = "SELECT * FROM messages m WHERE scope = ? AND created_at >= ? AND sender <> ?
+    AND NOT EXISTS (SELECT 1 FROM deliveries d WHERE d.message_id = m.id AND d.agent = ?) ORDER BY id";
+
 // The contacts, as the engine has always read them, from the agents
 // heard from directly.
 const CONTACT: &str =
@@ -607,10 +618,10 @@ impl EngineStore {
         self.run("INSERT OR IGNORE INTO deliveries (message_id, agent) VALUES (?, ?)", &[n(id), agent.into()])?;
         Ok(())
     }
-    /// Messages to everyone in a repo since `since`, for an agent that
-    /// joins it.
-    pub fn scoped(&self, scope: &str, since: f64) -> Result<Vec<Row>> {
-        self.all("SELECT * FROM messages WHERE scope = ? AND created_at >= ? ORDER BY id", &[scope.into(), n(since)])
+    /// Messages to everyone in a repo since `since` that didn't go to
+    /// `agent` and aren't its own: what it missed by joining later.
+    pub fn missed(&self, scope: &str, agent: &str, since: f64) -> Result<Vec<Row>> {
+        self.all(MISSED, &[scope.into(), n(since), agent.into(), agent.into()])
     }
     pub fn message(&self, id: f64) -> Result<Option<Row>> {
         self.get("SELECT * FROM messages WHERE id = ?", &[n(id)])
@@ -1240,6 +1251,23 @@ mod tests {
         s.touch("claude:a", &json!({ "app": "claude", "via": "mcp" }), 5.0).unwrap();
         assert_eq!(s.contact("claude:a").unwrap().unwrap().get("pid"), &Cell::Null);
         assert!(matches!(s.touch("claude:a", &json!({ "via": "mcp" }), 5.0), Err(SqlError::Bind(_))));
+    }
+
+    #[test]
+    fn what_a_later_agent_missed_is_found_by_its_index() {
+        let s = EngineStore::memory(1000.0).unwrap();
+        let said =
+            |sender: &str, scope: &str, to: &str, at: f64| s.send(&json!({ "sender": sender, "target": "repo:x", "scope": scope, "body": "hi", "recipients": [to] }), at).unwrap();
+        said("claude:a", "/w/x/.git", "claude:c", 10.0);
+        let missed = said("claude:a", "/w/x/.git", "claude:c", 1000.0);
+        said("claude:a", "/w/x/.git", "codex:b", 1000.0);
+        said("codex:b", "/w/x/.git", "claude:a", 1000.0);
+        said("claude:a", "/w/y/.git", "claude:c", 1000.0);
+        let ids: Vec<Option<f64>> = s.missed("/w/x/.git", "codex:b", 500.0).unwrap().iter().map(|m| m.num("id")).collect();
+        assert_eq!(ids, [Some(missed)], "not one from before, one it has, its own, or another repo's");
+        let plan = s.all(&format!("EXPLAIN QUERY PLAN {MISSED}"), &["/w/x/.git".into(), n(0.0), "codex:b".into(), "codex:b".into()]).unwrap();
+        let plan: Vec<&str> = plan.iter().filter_map(|r| r.text("detail")).collect();
+        assert!(plan.iter().any(|d| d.contains("messages_by_scope")) && !plan.iter().any(|d| d.starts_with("SCAN")), "{plan:?}");
     }
 
     #[test]
