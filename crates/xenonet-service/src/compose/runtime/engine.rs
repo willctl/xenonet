@@ -14,7 +14,6 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
-use tokio::sync::watch;
 use xenonet_api::cores::{CoreError, Engine, Kind, R};
 use xenonet_api::From;
 use xenonet_engine::engine::{Fail, ACTIVE_MS};
@@ -55,7 +54,8 @@ impl Waiter {
     }
 }
 
-/// A listening hook's request: aborted once the hook stops waiting.
+/// The request of a hook or an inbox: aborted once its caller stops
+/// waiting.
 #[derive(Default)]
 pub struct Signal {
     aborted: AtomicBool,
@@ -172,8 +172,8 @@ impl Repos {
     }
 }
 
-/// The engine's collaborators for one call, over the world. `signal`: a
-/// listening hook's request.
+/// The engine's collaborators for one call, over the world. `signal`: the
+/// request of a call that takes mail.
 pub struct Side<'a> {
     w: &'a Runtime,
     signal: Option<Arc<Signal>>,
@@ -183,11 +183,14 @@ pub struct Side<'a> {
     /// The token an actor called with, for the decisions taken with it
     /// (a claim in each project its paths are in).
     token: Option<String>,
+    /// The mail the call took (its `seen` events), told on once its caller
+    /// has the answer (`Handover`).
+    taken: Mutex<Vec<Value>>,
 }
 
 impl<'a> Side<'a> {
     pub fn new(w: &'a Runtime, signal: Option<Arc<Signal>>) -> Side<'a> {
-        Side { w, signal, router: w.arc().map(RouterDriver), token: None }
+        Side { w, signal, router: w.arc().map(RouterDriver), token: None, taken: Mutex::default() }
     }
 
     pub fn collaborators(&self) -> Collaborators<'_> {
@@ -208,19 +211,19 @@ impl<'a> Side<'a> {
         }
     }
 
-    fn wait(&self, me: &str, ms: f64, listen: bool) {
+    fn wait(&self, me: &str, ms: f64, listen: bool, ready: &dyn Fn() -> bool) {
         let waiter = Arc::new(Waiter { listen, ..Waiter::default() });
         self.w.mail.add(me, &waiter);
-        if listen {
-            if let Some(s) = &self.signal {
-                *s.waiting.locked() = Some(waiter.clone());
-                if s.aborted.load(Ordering::SeqCst) {
-                    waiter.wake();
-                }
+        if let Some(s) = &self.signal {
+            *s.waiting.locked() = Some(waiter.clone());
+            if s.aborted.load(Ordering::SeqCst) {
+                waiter.wake();
             }
         }
-        waiter.wait(ms);
-        if let (true, Some(s)) = (listen, &self.signal) {
+        if !ready() {
+            waiter.wait(ms);
+        }
+        if let Some(s) = &self.signal {
             *s.waiting.locked() = None;
         }
         self.w.mail.drop_waiter(me, &waiter);
@@ -408,11 +411,11 @@ impl host::Waits for Side<'_> {
     fn wake_waiters(&self, id: &str) {
         self.w.mail.wake(id);
     }
-    fn wait(&self, me: &str, ms: f64) {
-        Side::wait(self, me, ms, false);
+    fn wait(&self, me: &str, ms: f64, ready: &dyn Fn() -> bool) {
+        Side::wait(self, me, ms, false, ready);
     }
-    fn listen_wait(&self, me: &str, ms: f64) {
-        Side::wait(self, me, ms, true);
+    fn listen_wait(&self, me: &str, ms: f64, ready: &dyn Fn() -> bool) {
+        Side::wait(self, me, ms, true, ready);
     }
     fn aborted(&self) -> bool {
         self.signal.as_ref().is_some_and(|s| s.aborted.load(Ordering::SeqCst))
@@ -421,6 +424,10 @@ impl host::Waits for Side<'_> {
 
 impl host::Events for Side<'_> {
     fn emit(&self, name: &str, payload: Value) {
+        if name == "seen" {
+            self.taken.locked().push(payload);
+            return;
+        }
         event(self.w, name, &payload);
     }
 }
@@ -522,23 +529,78 @@ pub fn put_back(w: &Runtime, agent: &str, ids: &[Value]) -> xenonet_store::sql::
     Ok(())
 }
 
+/// The mail a call took, until its caller has the answer. Dropped before
+/// that (the hook timed out, the turn was stopped, the call failed after
+/// taking it), it puts the mail back, and no one is told it was seen: a
+/// sender on another machine can't be told otherwise later.
+struct Handover {
+    w: Arc<Runtime>,
+    /// The `seen` events: { agent, ids }.
+    taken: Vec<Value>,
+}
+
+impl Handover {
+    fn done(mut self) {
+        for seen in std::mem::take(&mut self.taken) {
+            event(&self.w, "seen", &seen);
+        }
+    }
+}
+
+impl Drop for Handover {
+    fn drop(&mut self) {
+        for seen in &self.taken {
+            if let Some(ids) = seen["ids"].as_array() {
+                let _ = put_back(&self.w, &display(&seen["agent"]), ids);
+            }
+        }
+    }
+}
+
+/// Ends a call's wait when the request it's for is dropped.
+struct Gone(Arc<Signal>);
+
+impl Drop for Gone {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
 /// The engine, as the routes call it.
 pub struct EngineDriver(pub Arc<Runtime>);
 
 impl EngineDriver {
     /// An engine call on a blocking thread.
-    async fn run<T: Send + 'static>(
-        &self,
-        signal: Option<Arc<Signal>>,
-        f: impl FnOnce(&xenonet_engine::engine::Engine, &Collaborators<'_>) -> Result<T, Fail> + Send + 'static,
-    ) -> R<T> {
+    async fn run<T: Send + 'static>(&self, f: impl FnOnce(&xenonet_engine::engine::Engine, &Collaborators<'_>) -> Result<T, Fail> + Send + 'static) -> R<T> {
         let w = self.0.clone();
         let out = tokio::task::spawn_blocking(move || {
-            let side = Side::new(&w, signal);
+            let side = Side::new(&w, None);
             f(&w.engine, &side.collaborators()).map_err(error)
         })
         .await;
         out.map_err(|e| CoreError::new(e.to_string()))?
+    }
+
+    /// An engine call that may take its caller's mail. Dropped before it
+    /// answers (hyper drops a request whose connection closed), its wait
+    /// ends, and what its thread took, then or later, goes back with the
+    /// answer nobody has.
+    async fn run_taking<T: Send + 'static>(&self, f: impl FnOnce(&xenonet_engine::engine::Engine, &Collaborators<'_>) -> Result<T, Fail> + Send + 'static) -> R<T> {
+        let w = self.0.clone();
+        let signal = Arc::new(Signal::default());
+        let _gone = Gone(signal.clone());
+        let (out, mail) = tokio::task::spawn_blocking(move || {
+            let side = Side::new(&w, Some(signal));
+            let out = f(&w.engine, &side.collaborators()).map_err(error);
+            let taken = std::mem::take(&mut *side.taken.locked());
+            (out, Handover { w: w.clone(), taken })
+        })
+        .await
+        .map_err(|e| CoreError::new(e.to_string()))?;
+        if out.is_ok() {
+            mail.done();
+        }
+        out
     }
 
     fn now<T>(&self, f: impl FnOnce(&xenonet_engine::engine::Engine, &Collaborators<'_>) -> Result<T, Fail>) -> R<T> {
@@ -565,7 +627,7 @@ impl Engine for EngineDriver {
         let (app, event, input) = (app.to_string(), event.map(str::to_string), body.clone());
         let me = input.get("session_id").and_then(Value::as_str).map(|s| format!("{app}:{s}"));
         let starting = event.as_deref() == Some("SessionStart");
-        let out = self.run(None, move |e, c| e.hook(c, &app, event.as_deref(), &input)).await?;
+        let out = self.run_taking(move |e, c| e.hook(c, &app, event.as_deref(), &input)).await?;
         // A session a guest network reached, opened anywhere but in the
         // sandboxed turn XenoNet runs for it (a plain `claude --resume`),
         // is told so: what the guest said is in its context and nothing
@@ -578,34 +640,34 @@ impl Engine for EngineDriver {
         Ok(if outside { Some(with_context(out, MARKED_OUTSIDE)) } else { out })
     }
     async fn snapshot(&self) -> R<Value> {
-        self.run(None, xenonet_engine::engine::Engine::snapshot).await
+        self.run(xenonet_engine::engine::Engine::snapshot).await
     }
     async fn agents(&self) -> R<Value> {
-        self.run(None, |e, c| e.agents(c, ACTIVE_MS)).await.map(Value::Array)
+        self.run(|e, c| e.agents(c, ACTIVE_MS)).await.map(Value::Array)
     }
     async fn who_has(&self, me: Option<&str>, path: &str) -> R<Value> {
         let (me, path) = (me.map(str::to_string), path.to_string());
-        self.run(None, move |e, c| e.who_has(c, me.as_deref(), &path)).await.map(Value::Array)
+        self.run(move |e, c| e.who_has(c, me.as_deref(), &path)).await.map(Value::Array)
     }
     async fn whoami(&self, me: &str) -> R<Value> {
         let me = me.to_string();
-        self.run(None, move |e, c| e.whoami(c, &me)).await
+        self.run(move |e, c| e.whoami(c, &me)).await
     }
     async fn peers(&self, me: &str, scope: &str) -> R<Value> {
         let (me, scope) = (me.to_string(), scope.to_string());
-        self.run(None, move |e, c| e.peers(c, &me, &scope, ACTIVE_MS)).await.map(Value::Array)
+        self.run(move |e, c| e.peers(c, &me, &scope, ACTIVE_MS)).await.map(Value::Array)
     }
     async fn send(&self, me: &str, msg: Value, extra: Option<Value>) -> R<Value> {
         let me = me.to_string();
         // { to, text, replyTo = null }, and { envelope = null }.
         let ask = fields(vec![("to", msg.get("to").cloned()), ("text", msg.get("text").cloned()), ("replyTo", Some(or_null(msg.get("replyTo"))))]);
         let envelope = extra.as_ref().and_then(|e| e.get("envelope")).cloned().unwrap_or(Value::Null);
-        self.run(None, move |e, c| e.send(c, &me, &ask, &envelope)).await
+        self.run(move |e, c| e.send(c, &me, &ask, &envelope)).await
     }
     async fn inbox(&self, me: &str, wait: Duration) -> R<Value> {
         let me = me.to_string();
         let ms = wait.as_secs_f64() * 1000.0;
-        self.run(None, move |e, c| e.inbox(c, &me, ms)).await.map(Value::Array)
+        self.run_taking(move |e, c| e.inbox(c, &me, ms)).await.map(Value::Array)
     }
     async fn claim(&self, me: &str, args: Value) -> R<Value> {
         let me = me.to_string();
@@ -625,11 +687,11 @@ impl Engine for EngineDriver {
     }
     async fn release(&self, me: &str, paths: Value) -> R<Value> {
         let me = me.to_string();
-        self.run(None, move |e, c| e.release(c, &me, &paths)).await
+        self.run(move |e, c| e.release(c, &me, &paths)).await
     }
     async fn set_focus(&self, me: &str, text: Value) -> R<Value> {
         let me = me.to_string();
-        self.run(None, move |e, c| e.set_focus(c, &me, &text)).await
+        self.run(move |e, c| e.set_focus(c, &me, &text)).await
     }
     fn touch(&self, me: &str, info: Value) -> R<()> {
         let ask = fields(vec![("app", info.get("app").cloned()), ("cwd", info.get("cwd").cloned()), ("via", info.get("via").cloned()), ("pid", Some(or_null(info.get("pid"))))]);
@@ -647,27 +709,12 @@ impl Engine for EngineDriver {
     }
     async fn view(&self, me: &str) -> R<Option<Value>> {
         let me = me.to_string();
-        self.run(None, move |e, c| e.view(c, &me)).await.map(Some)
+        self.run(move |e, c| e.view(c, &me)).await.map(Some)
     }
-    async fn listen(&self, me: &str, wait: Duration, mut gone: watch::Receiver<bool>) -> R<Option<Value>> {
-        let signal = Arc::new(Signal::default());
-        let watching = {
-            let s = signal.clone();
-            tokio::spawn(async move {
-                // The hook's request went: changed to true, or its sender gone.
-                while !*gone.borrow_and_update() {
-                    if gone.changed().await.is_err() {
-                        break;
-                    }
-                }
-                s.abort();
-            })
-        };
+    async fn listen(&self, me: &str, wait: Duration) -> R<Option<Value>> {
         let me = me.to_string();
         let ms = wait.as_secs_f64() * 1000.0;
-        let out = self.run(Some(signal), move |e, c| e.listen(c, &me, ms)).await;
-        watching.abort();
-        out
+        self.run_taking(move |e, c| e.listen(c, &me, ms)).await
     }
     async fn handoff(&self, me: &str, args: Value, extra: Option<Value>) -> R<Value> {
         let me = me.to_string();
@@ -736,15 +783,6 @@ impl Engine for EngineDriver {
         Ok(
             serde_json::json!({ "forks": crate::compose::runtime::starts::forks(&self.0).into_iter().map(|(child, parent)| serde_json::json!({ "child": child, "parent": parent })).collect::<Vec<_>>() }),
         )
-    }
-    fn mark_unseen(&self, me: &str, ids: &Value) -> R<()> {
-        // The ids listed, or a text's characters.
-        let ids: Vec<f64> = match ids {
-            Value::Array(a) => a.iter().map(|id| to_number(Some(id))).collect(),
-            Value::String(s) => s.chars().map(|c| to_number(Some(&Value::String(c.to_string())))).collect(),
-            _ => return Err(CoreError::new("that isn't a list")),
-        };
-        self.0.store.with(|s| s.mark_unseen(me, &ids)).map_err(|e| CoreError::new(e.message().to_string()))
     }
     fn listening(&self) -> R<Vec<(String, Value)>> {
         Ok(self.0.mail.listening())

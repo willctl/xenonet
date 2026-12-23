@@ -193,8 +193,8 @@ impl Listening for Fake {
 
 impl Waits for Fake {
     fn wake_waiters(&self, _id: &str) {}
-    fn wait(&self, _me: &str, _ms: f64) {}
-    fn listen_wait(&self, _me: &str, _ms: f64) {}
+    fn wait(&self, _me: &str, _ms: f64, _ready: &dyn Fn() -> bool) {}
+    fn listen_wait(&self, _me: &str, _ms: f64, _ready: &dyn Fn() -> bool) {}
     fn aborted(&self) -> bool {
         false
     }

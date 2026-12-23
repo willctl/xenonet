@@ -8,7 +8,6 @@ use crate::peer::Peer;
 use async_trait::async_trait;
 use serde_json::Value;
 use std::time::Duration;
-use tokio::sync::watch;
 
 const ENGINE: &str = "core/engine/engine.js";
 const CONNECT: &str = "core/engine/connect.js";
@@ -17,7 +16,9 @@ const CHANNEL: &str = "core/delivery/channel.js";
 
 #[async_trait]
 pub trait Engine: Send + Sync {
-    /// What the engine wants a hook's agent to hear, or None.
+    /// What the engine wants a hook's agent to hear, or None. `hook`,
+    /// `inbox` and `listen` may take the caller's messages: one dropped
+    /// before it answers stops waiting, and what it took is unread again.
     async fn hook(&self, _app: &str, _event: Option<&str>, _body: &Value) -> R<Option<Value>> {
         pending(ENGINE)
     }
@@ -87,10 +88,9 @@ pub trait Engine: Send + Sync {
     async fn view(&self, _me: &str) -> R<Option<Value>> {
         pending(ENGINE)
     }
-    /// `engine.listen(me, { ms, signal })`: a message for a session's Stop
-    /// hook, waiting up to `wait`; `gone` turns true when the hook stops
-    /// waiting. `{ decision, reason, ids }`, or None.
-    async fn listen(&self, _me: &str, _wait: Duration, _gone: watch::Receiver<bool>) -> R<Option<Value>> {
+    /// `engine.listen(me, { ms })`: a message for a session's Stop hook,
+    /// waiting up to `wait`. `{ decision, reason }`, or None.
+    async fn listen(&self, _me: &str, _wait: Duration) -> R<Option<Value>> {
         pending(ENGINE)
     }
     /// A handoff (docs/design/network.md, section 11): offered with
@@ -167,10 +167,6 @@ pub trait Engine: Send + Sync {
     /// The copies of sessions XenoNet forked to answer messages, each with
     /// the session it came from: { forks: [{ child, parent }] }.
     async fn forks(&self) -> R<Value> {
-        pending(ENGINE)
-    }
-    /// `engine.store.markUnseen(me, ids)`.
-    fn mark_unseen(&self, _me: &str, _ids: &Value) -> R<()> {
         pending(ENGINE)
     }
     /// `engine.listening`, the sessions listening after a turn, as

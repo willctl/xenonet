@@ -169,34 +169,30 @@ async fn a_listening_stop_hook_hands_mail_over_and_stops_when_the_hook_goes() {
     let (w, dir) = world("listen");
     let e = engine(&w);
     // The hook goes away: the wait ends at once, with nothing taken.
-    let (gone_tx, gone_rx) = tokio::sync::watch::channel(false);
     let listening = {
         let e = engine(&w);
-        tokio::spawn(async move { e.listen(C, Duration::from_secs(30), gone_rx).await })
+        tokio::spawn(async move { e.listen(C, Duration::from_secs(30)).await })
     };
     tokio::time::sleep(Duration::from_millis(150)).await;
     assert_eq!(e.listening().unwrap().iter().map(|(a, _)| a.as_str()).collect::<Vec<_>>(), vec![C]);
     let started = Instant::now();
-    drop(gone_tx);
-    assert_eq!(listening.await.unwrap().unwrap(), None);
-    assert!(started.elapsed() < Duration::from_secs(2));
-    assert_eq!(e.listening().unwrap(), [] as [(String, Value); 0]);
+    listening.abort();
+    while !e.listening().unwrap().is_empty() {
+        assert!(started.elapsed() < Duration::from_secs(2), "the wait ends with its request");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
     // A message while it listens: handed over as a block, the session's
     // turn going on.
-    let (_keep, gone_rx) = tokio::sync::watch::channel(false);
     let listening = {
         let e = engine(&w);
-        tokio::spawn(async move { e.listen(C, Duration::from_secs(10), gone_rx).await })
+        tokio::spawn(async move { e.listen(C, Duration::from_secs(10)).await })
     };
     tokio::time::sleep(Duration::from_millis(150)).await;
     e.send(A, json!({ "to": C, "text": "the fixture moved" }), None).await.unwrap();
     let out = listening.await.unwrap().unwrap().expect("the message");
     assert_eq!(out["decision"], "block");
     assert!(out["reason"].as_str().unwrap().contains("the fixture moved"));
-    assert_eq!(out["ids"].as_array().unwrap().len(), 1);
-    // A hook that went before the answer leaves the message unread.
-    e.mark_unseen(C, &out["ids"]).unwrap();
-    assert_eq!(e.inbox(C, Duration::ZERO).await.unwrap().as_array().unwrap().len(), 1);
+    assert_eq!(e.inbox(C, Duration::ZERO).await.unwrap(), json!([]), "read");
     let _ = std::fs::remove_dir_all(dir); // Windows keeps a folder whose files are still open.
 }
 
@@ -224,10 +220,69 @@ async fn hooks_that_come_together_hand_a_message_over_once() {
     // A turn's end fires both Stop hooks: the main one and the one that
     // listens.
     e.send(A, json!({ "to": C, "text": "the last one" }), None).await.unwrap();
-    let (_keep, gone_rx) = tokio::sync::watch::channel(false);
     let stop = json!({ "session_id": "cccccccc-0003", "hook_event_name": "Stop" });
-    let (main, listening) = tokio::join!(e.hook("claude", Some("Stop"), &stop), e.listen(C, Duration::from_secs(2), gone_rx));
+    let (main, listening) = tokio::join!(e.hook("claude", Some("Stop"), &stop), e.listen(C, Duration::from_secs(2)));
     assert_eq!(heard(main, "the last one") + heard(listening, "the last one"), 1);
+    let _ = std::fs::remove_dir_all(dir); // Windows keeps a folder whose files are still open.
+}
+
+/// When the router heard that its newest message was seen, null until then.
+fn acked(w: &Arc<Runtime>) -> Value {
+    use xenonet_api::cores::Router;
+    let recent = xenonet_service::compose::runtime::delivery::RouterDriver(w.clone()).list(1).expect("the router's records");
+    recent[0]["ackedAt"].clone()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reader_that_went_before_its_answer_takes_no_mail() {
+    let (w, dir) = world("went");
+    let e = Arc::new(engine(&w));
+    // An inbox that waits, stopped, then a message: the wait takes nothing.
+    let waiting = {
+        let e = e.clone();
+        tokio::spawn(async move { e.inbox(C, Duration::from_secs(60)).await })
+    };
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    waiting.abort();
+    assert!(waiting.await.unwrap_err().is_cancelled());
+    e.send(A, json!({ "to": C, "text": "the fixture moved" }), None).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(w.store.with(|s| s.unseen(C)).unwrap().len(), 1, "still unread");
+    // A hook that timed out while its answer was made: the message it took
+    // goes back, and wakes whoever waits for it now.
+    let prompt = json!({ "session_id": "cccccccc-0003", "hook_event_name": "UserPromptSubmit" });
+    // The store is held meanwhile, so the hook is at work when it's dropped.
+    w.store.with(xenonet_store::engine::EngineStore::begin).expect("the store held");
+    tokio::select! {
+        biased;
+        out = e.hook("claude", Some("UserPromptSubmit"), &prompt) => panic!("answered without the store: {out:?}"),
+        () = std::future::ready(()) => {}
+    }
+    w.store.with(xenonet_store::engine::EngineStore::commit).expect("the store let go");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(acked(&w), Value::Null, "its sender isn't told it was seen");
+    let got = e.inbox(C, Duration::from_secs(5)).await.unwrap();
+    assert_eq!(got[0]["text"], "the fixture moved");
+    assert!(acked(&w).is_number(), "seen, once it was handed over");
+    let _ = std::fs::remove_dir_all(dir); // Windows keeps a folder whose files are still open.
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_that_comes_as_a_wait_begins_ends_it() {
+    use xenonet_engine::host::Waits;
+    let (w, dir) = world("begins");
+    let side = xenonet_service::compose::runtime::engine::Side::new(&w, None);
+    let started = Instant::now();
+    // Between the look for mail and the wait, where its wake-up was lost.
+    let comes = || {
+        w.mail.wake(C);
+        false
+    };
+    Waits::wait(&side, C, 10e3, &comes);
+    Waits::listen_wait(&side, C, 10e3, &comes);
+    // One that came before the wait was in place.
+    Waits::wait(&side, C, 10e3, &|| true);
+    assert!(started.elapsed() < Duration::from_secs(5));
     let _ = std::fs::remove_dir_all(dir); // Windows keeps a folder whose files are still open.
 }
 
@@ -237,10 +292,9 @@ async fn delivery_records_a_message_handed_to_a_listening_hook_and_the_pause_swi
     let e = engine(&w);
     let router = xenonet_service::compose::runtime::delivery::RouterDriver(w.clone());
     let policy = xenonet_service::compose::runtime::delivery::PolicyDriver(w.clone());
-    let (_keep, gone_rx) = tokio::sync::watch::channel(false);
     let listening = {
         let e = engine(&w);
-        tokio::spawn(async move { e.listen(C, Duration::from_secs(10), gone_rx).await })
+        tokio::spawn(async move { e.listen(C, Duration::from_secs(10)).await })
     };
     tokio::time::sleep(Duration::from_millis(150)).await;
     let sent = e.send(A, json!({ "to": C, "text": "ping" }), None).await.unwrap();
