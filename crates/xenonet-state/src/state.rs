@@ -7,7 +7,7 @@
 use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
 use xenonet_os::paths::{is_under, path_key};
-use xenonet_text::json::{number, stringify};
+use xenonet_text::json::number;
 use xenonet_text::text::{display, to_number, truthy};
 
 fn get<'a>(v: &'a Value, k: &str) -> Option<&'a Value> {
@@ -404,13 +404,42 @@ pub fn handoff_needs_transcript(notes: &Value) -> bool {
     !truthy(get(notes, "firstPrompt")) || items(get(notes, "messages")).is_empty()
 }
 
+/// Whether two objects hold the same, but for the fields named in `but`.
+pub fn same_but(a: &Value, b: &Value, but: &[&str]) -> bool {
+    let (Some(a), Some(b)) = (a.as_object(), b.as_object()) else { return a == b };
+    let kept = |k: &str| !but.contains(&k);
+    a.iter().filter(|(k, _)| kept(k)).all(|(k, v)| b.get(k) == Some(v)) && b.keys().filter(|k| kept(k)).all(|k| a.contains_key(k))
+}
+
+/// Whether the map differs from the one before it, but for what moves by
+/// itself: when it was made, when its repos and identities were last read,
+/// and how each source's reading went beyond whether it did (its time, how
+/// much there was). Everything else counts, so nothing the page shows can
+/// change without it hearing.
+pub fn map_changed(before: &Value, now: &Value) -> bool {
+    let same_list = |k: &str, same: &dyn Fn(&Value, &Value) -> bool| {
+        let (a, b) = (items(get(before, k)), items(get(now, k)));
+        a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same(a, b))
+    };
+    let same_node = |a: &Value, b: &Value| {
+        same_but(a, b, &["repo"])
+            && match (get(a, "repo"), get(b, "repo")) {
+                (Some(a), Some(b)) => same_but(a, b, &["checkedAt"]),
+                (a, b) => a == b,
+            }
+    };
+    let same_source = |a: &Value, b: &Value| ["name", "ok", "error"].iter().all(|k| get(a, k) == get(b, k));
+    !(same_but(before, now, &["generatedAt", "nodes", "identities", "sources"])
+        && same_list("nodes", &same_node)
+        && same_list("identities", &|a, b| same_but(a, b, &["seenAt"]))
+        && same_list("sources", &same_source))
+}
+
 /// What state.js keeps from one refresh to the next: when each session
-/// was last written to, the map's signature, the last nudges to commit,
-/// and who was signed in.
+/// was last written to, the last nudges to commit, and who was signed in.
 #[derive(Default)]
 pub struct Memory {
     last_seen: HashMap<String, Option<Value>>,
-    signature: Option<String>,
     ship_it_at: HashMap<String, f64>,
     signed_in: Option<Map<String, Value>>,
 }
@@ -437,60 +466,6 @@ impl Memory {
             self.last_seen.insert(id, now);
         }
         out
-    }
-
-    /// Whether the map differs from the last one in anything the page
-    /// shows.
-    pub fn changed(&mut self, graph: &Value) -> bool {
-        let f = |n: &Value, k: &str| get(n, k).cloned().unwrap_or(Value::Null);
-        let sub = |n: &Value, a: &str, b: &str| get(n, a).and_then(|x| get(x, b)).cloned().unwrap_or(Value::Null);
-        let nodes: Vec<Value> = items(get(graph, "nodes"))
-            .iter()
-            .map(|n| {
-                let ids = get(n, "identities").and_then(Value::as_array).map(|l| {
-                    Value::String(
-                        l.iter()
-                            .map(|x| {
-                                format!(
-                                    "{}:{}:{}",
-                                    get(x, "role").map_or("undefined".into(), display),
-                                    get(x, "id").map_or("undefined".into(), display),
-                                    get(x, "confidence").map_or("undefined".into(), display)
-                                )
-                            })
-                            .collect::<Vec<_>>()
-                            .join(","),
-                    )
-                });
-                json!([
-                    f(n, "id"),
-                    f(n, "updatedAt"),
-                    f(n, "archived"),
-                    f(n, "title"),
-                    f(n, "activity"),
-                    f(n, "active"),
-                    f(n, "sessionCount"),
-                    sub(n, "repo", "dirty"),
-                    sub(n, "repo", "branch"),
-                    f(n, "pinned"),
-                    get(n, "inbox").and_then(Value::as_array).map_or(Value::Null, |a| Value::from(a.len())),
-                    f(n, "updated"),
-                    f(n, "role"),
-                    f(n, "parent"),
-                    f(n, "detected"),
-                    sub(n, "rule", "as"),
-                    sub(n, "ranAs", "id"),
-                    sub(n, "ranAs", "confidence"),
-                    ids.unwrap_or(Value::Null),
-                ])
-            })
-            .collect();
-        let ids: Vec<Value> =
-            items(get(graph, "identities")).iter().map(|i| json!([f(i, "id"), f(i, "handle"), f(i, "name"), f(i, "hidden"), f(i, "signedIn"), f(i, "active")])).collect();
-        let signature = stringify(&json!([nodes, items(get(graph, "relations")).len(), ids]), 0);
-        let changed = self.signature.as_deref() != Some(&signature);
-        self.signature = Some(signature);
-        changed
     }
 
     /// The sign-ins now (Claude Code's, Codex's, each gh host's active
@@ -603,6 +578,44 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_map_changed_when_anything_but_its_times_did() {
+        let map = json!({
+            "generatedAt": 1,
+            "nodes": [{ "id": "core" }, { "id": "project:a", "confirmed": false, "identityRule": { "mismatch": false }, "repo": { "dirty": 0, "ahead": 3, "behind": 0, "staged": 0, "checkedAt": 1 } }],
+            "links": [{ "source": "core", "target": "project:a", "kind": "contains" }],
+            "identities": [{ "id": "github:x", "seenAt": 1 }],
+            "sources": [{ "name": "claude", "ok": true, "ms": 4, "count": 2 }],
+        });
+        let with = |at: &str, v: Value| {
+            let mut m = map.clone();
+            *m.pointer_mut(at).expect("a field") = v;
+            m
+        };
+        assert!(!map_changed(&map, &map.clone()));
+        for (at, v) in
+            [("/generatedAt", json!(2)), ("/nodes/1/repo/checkedAt", json!(2)), ("/identities/0/seenAt", json!(2)), ("/sources/0/ms", json!(9)), ("/sources/0/count", json!(9))]
+        {
+            assert!(!map_changed(&map, &with(at, v)), "{at} moves by itself");
+        }
+        for (at, v) in [
+            ("/nodes/1/repo/ahead", json!(0)),
+            ("/nodes/1/repo/behind", json!(1)),
+            ("/nodes/1/repo/staged", json!(1)),
+            ("/nodes/1/repo", Value::Null),
+            ("/nodes/1/confirmed", json!(true)),
+            ("/nodes/1/identityRule/mismatch", json!(true)),
+            ("/nodes", json!([])),
+            ("/links/0/kind", json!("nested")),
+            ("/sources/0/ok", json!(false)),
+        ] {
+            assert!(map_changed(&map, &with(at, v)), "{at} is on the page");
+        }
+        let mut more = map.clone();
+        more["nodes"][1]["rule"] = json!({ "as": "project" });
+        assert!(map_changed(&map, &more) && map_changed(&more, &map), "a field come or gone");
+    }
+
+    #[test]
     fn what_a_refresh_decides() {
         let prev = vec![json!({ "id": "claude:a", "app": "claude" }), json!({ "id": "codex:x", "app": "codex" })];
         let fresh = vec![json!({ "id": "codex:b", "app": "codex" })];
@@ -616,8 +629,6 @@ mod tests {
         let mut m = Memory::new();
         assert_eq!(m.updated(&[json!({ "id": "a", "updatedAt": 1 })]), Vec::<Value>::new());
         assert_eq!(m.updated(&[json!({ "id": "a", "updatedAt": 2 })]), [json!("a")]);
-        let g = json!({ "nodes": [{ "id": "a" }], "relations": [], "identities": [] });
-        assert!(m.changed(&g) && !m.changed(&g));
         assert_eq!(m.note_signins(&json!({ "claude": { "id": "claude:x:y" }, "gh": [] }), 1.0), Vec::<Value>::new());
         assert_eq!(m.note_signins(&json!({ "claude": null, "gh": [] }), 2.0)[0]["before"], "claude:x:y");
         let ev = json!({ "kind": "turn-end", "sessionId": "s" });

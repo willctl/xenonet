@@ -231,10 +231,15 @@ impl MapConfig {
         self.setting(xenonet_adapter::platforms().get(app).and_then(|p| p.folder_setting()))
     }
 
-    /// Takes the folders the person named (app to paths): each a root its
-    /// adapter lays out, except one that is the app's default folder, a
-    /// repeat, or for an app with one folder only.
+    /// Reads the folders the person named (`laid_out`) from now on.
     pub fn name_roots(&mut self, named: &std::collections::BTreeMap<String, Vec<String>>) {
+        self.named_roots = self.laid_out(named);
+    }
+
+    /// The folders the person named (app to paths): each a root its adapter
+    /// lays out, except one that is the app's default folder, a repeat, or
+    /// for an app with one folder only.
+    pub fn laid_out(&self, named: &std::collections::BTreeMap<String, Vec<String>>) -> Vec<AppRoot> {
         let mut out: Vec<AppRoot> = Vec::new();
         for (app, paths) in named {
             let Some(p) = xenonet_adapter::platforms().get(app) else { continue };
@@ -246,7 +251,7 @@ impl MapConfig {
                 out.push(AppRoot { app: app.clone(), root: Some(path.clone()), folder: laid.folder, signin: Some(laid.signin) });
             }
         }
-        self.named_roots = out;
+        out
     }
 
     /// Every folder an app is read from: its default one, then those the

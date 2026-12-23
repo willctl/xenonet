@@ -66,13 +66,16 @@ pub enum Event {
         app: Option<String>,
         why: String,
     },
-    /// Another owner's watch (`Live::watch`): its changed paths, or that
+    /// Another owner's watch (`Live::watch_many`): its changed paths, or that
     /// it should be read again whole (`reconcile`).
     Other {
         key: String,
         paths: Vec<PathBuf>,
         reconcile: Option<String>,
     },
+    /// Other owners' watches that were asked for are up now: what changed
+    /// between their asking and this, no watch heard.
+    Watched,
 }
 
 pub type Listener = Arc<dyn Fn(Vec<Event>) + Send + Sync>;
@@ -95,6 +98,8 @@ struct Entry {
     agent_id: Value,
     sampling: Sampling,
 }
+
+type Wanted = std::collections::BTreeMap<String, Vec<WatchSpec>>;
 
 struct Tail {
     tailer: Tailer,
@@ -119,9 +124,16 @@ pub struct Live {
     connectors: Mutex<Connectors>,
     listener: OnceLock<Listener>,
     /// The watcher, once started: the apps' watches and other owners'.
-    sessions: Mutex<Option<Sessions>>,
-    /// Other owners' specs, by key, watched once the watcher is up.
-    wanted: Mutex<std::collections::BTreeMap<String, Vec<WatchSpec>>>,
+    sessions: Mutex<Option<Arc<Sessions>>>,
+    /// Other owners' specs, by key: what they want watched, which the
+    /// watcher is brought to by a task of its own (`rewatch`).
+    wanted: Mutex<Wanted>,
+    /// Told when what's wanted changed, or the watcher came up.
+    rewatch: tokio::sync::Notify,
+    /// How many changes the watcher was given for other owners; held while
+    /// one is made, so a test that holds it is a system that's slow to.
+    #[cfg(test)]
+    changes: Mutex<usize>,
     // The reports', the reconcile's and the limits' tasks, stopped with it.
     tasks: Mutex<Vec<tokio::task::JoinHandle<()>>>,
     clock: Clock,
@@ -192,7 +204,10 @@ impl Live {
             usage_roots: Mutex::new(Vec::new()),
             listener: OnceLock::new(),
             sessions: Mutex::new(None),
-            wanted: Mutex::new(std::collections::BTreeMap::new()),
+            wanted: Mutex::new(Wanted::new()),
+            rewatch: tokio::sync::Notify::new(),
+            #[cfg(test)]
+            changes: Mutex::new(0),
             tasks: Mutex::new(Vec::new()),
             clock,
         })
@@ -588,41 +603,43 @@ impl Live {
 
     // ---------- other owners' watches ----------
 
-    /// Watches an owner's specs (a repo's, the wiki's) on the same
-    /// watcher, in place of any it had: what changes comes as
-    /// `Event::Other` under `key`. Asked before the watcher is up, they're
-    /// watched once it is.
-    pub fn watch(&self, key: &str, specs: Vec<WatchSpec>) {
-        lock(&self.wanted).insert(key.to_string(), specs.clone());
-        if let Some(s) = lock(&self.sessions).as_ref() {
-            s.watcher().add(key, specs);
-        }
-    }
-
-    /// Stops watching some owners and watches others' specs as one change
-    /// to what the system watches (`Watcher::change`): a projects folder
-    /// changed touches a watch per repo.
+    /// Stops watching some owners and watches others' specs (a repo's, the
+    /// wiki's) on the same watcher, in place of any they had: what changes
+    /// comes as `Event::Other` under the owner's key. It only says what is
+    /// wanted, and never waits: the watcher follows in a moment, or once
+    /// it's up.
     pub fn watch_many(&self, removes: &[String], adds: Vec<(String, Vec<WatchSpec>)>) {
         {
             let mut wanted = lock(&self.wanted);
             for k in removes {
                 wanted.remove(k);
             }
-            for (k, specs) in &adds {
-                wanted.insert(k.clone(), specs.clone());
-            }
+            wanted.extend(adds);
         }
-        if let Some(s) = lock(&self.sessions).as_ref() {
-            s.watcher().change(removes, adds);
-        }
+        self.rewatch.notify_one();
     }
 
-    /// Stops watching an owner's specs.
-    pub fn unwatch(&self, key: &str) {
-        lock(&self.wanted).remove(key);
-        if let Some(s) = lock(&self.sessions).as_ref() {
-            s.watcher().remove(key);
+    // Brings the watcher from the owners it `has` to the ones wanted now, as
+    // one change to what the system watches (`Watcher::change`), and gives
+    // what it has then, and whether any was added. On a Mac that starts an FSEvents stream again, which
+    // can take seconds: no lock of the tailer's is held meanwhile. Nothing
+    // before the watcher is up.
+    fn bring(&self, has: Wanted) -> (Wanted, bool) {
+        let Some(s) = lock(&self.sessions).clone() else { return (has, false) };
+        let want = lock(&self.wanted).clone();
+        let removes: Vec<String> = has.keys().filter(|k| !want.contains_key(*k)).cloned().collect();
+        let adds: Vec<(String, Vec<WatchSpec>)> = want.iter().filter(|(k, specs)| has.get(*k) != Some(*specs)).map(|(k, specs)| (k.clone(), specs.clone())).collect();
+        let added = !adds.is_empty();
+        if added || !removes.is_empty() {
+            #[cfg(test)]
+            let mut changes = lock(&self.changes);
+            s.watcher().change(&removes, adds);
+            #[cfg(test)]
+            {
+                *changes += 1;
+            }
         }
+        (want, added)
     }
 
     /// The owners watched now, the apps' included (`app:<id>`).
@@ -664,10 +681,8 @@ impl Live {
                     let _ = heard.send(r);
                 }) {
                     Ok(s) => {
-                        for (key, specs) in lock(&m.wanted).iter() {
-                            s.watcher().add(key, specs.clone());
-                        }
-                        *lock(&m.sessions) = Some(s);
+                        *lock(&m.sessions) = Some(Arc::new(s));
+                        m.rewatch.notify_one();
                     }
                     Err(e) => {
                         let why = format!("can't watch the transcripts: {e}");
@@ -697,6 +712,21 @@ impl Live {
                 me.report(r).await;
             }
         });
+        // The other owners' watches, one change at a time and in order: what
+        // was asked for while one is made goes in the next.
+        let me = self.clone();
+        let rewatch = tokio::spawn(async move {
+            let mut has = Wanted::new();
+            loop {
+                me.rewatch.notified().await;
+                let m = me.clone();
+                let added;
+                (has, added) = crate::runtime::util::blocking(move || m.bring(has)).await;
+                if added {
+                    me.tell(vec![Event::Watched]);
+                }
+            }
+        });
         let reconcile = tokio::spawn(async move {
             let mut every = tokio::time::interval(Duration::from_millis(RECONCILE_MS));
             every.tick().await;
@@ -716,7 +746,7 @@ impl Live {
                 me.read_claude_limits().await;
             }
         });
-        lock(&self.tasks).extend([reports, reconcile, limits]);
+        lock(&self.tasks).extend([reports, rewatch, reconcile, limits]);
         self.read_claude_limits().await;
     }
 
@@ -1117,6 +1147,56 @@ mod tests {
         live.report(Report::Events { app: "claude".into(), events: vec![gone] }).await;
         assert!(!lock(&live.tail).tailer.files.contains(&old.to_string_lossy()));
         assert!(lock(&heard).iter().any(|e| matches!(e, Event::Changed { .. })));
+        live.stop();
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    // The change the system is slow to make (an FSEvents restart on a busy
+    // Mac) is one the test holds up.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn other_owners_watches_never_hold_up_who_asks_and_go_in_together() {
+        let home = std::env::temp_dir().join(format!("xenonet-state-live-owners-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(&home).unwrap();
+        let spec = |k: &str| (k.to_string(), vec![WatchSpec::tree("t", &home, &["*.txt"])]);
+        let live = Live::new(&[], None, false, &home.to_string_lossy(), vendor());
+        let up = Arc::new(Mutex::new(0));
+        let said = up.clone();
+        live.listen(Arc::new(move |events| *lock(&said) += events.iter().filter(|e| matches!(e, Event::Watched)).count()));
+        let told = |want: usize| {
+            let since = std::time::Instant::now();
+            while *lock(&up) < want {
+                assert!(since.elapsed() < Duration::from_secs(30), "told the watches are up");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        let watched = |want: &[&str]| {
+            let up = std::time::Instant::now();
+            while live.watched() != want {
+                assert!(up.elapsed() < Duration::from_secs(30), "{:?}, not {want:?}", live.watched());
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        // Asked for before the watcher is up, one let go again: the rest go
+        // in as one change.
+        live.watch_many(&[], ["a", "b", "c", "d"].map(spec).to_vec());
+        live.watch_many(&["d".into()], Vec::new());
+        live.start(Vec::new()).await;
+        watched(&["a", "b", "c"]);
+        assert_eq!(*lock(&live.changes), 1);
+        told(1);
+        // While one change is being made, others are asked for without
+        // waiting for it, and go in after it as one.
+        let slow = lock(&live.changes);
+        live.watch_many(&["a".into()], Vec::new());
+        live.watch_many(&[], vec![spec("a"), spec("e")]);
+        live.watch_many(&["b".into(), "e".into()], vec![spec("f")]);
+        assert_eq!(live.watched(), ["a", "b", "c"], "not yet");
+        assert_eq!(*lock(&up), 1, "nor said to be");
+        drop(slow);
+        watched(&["a", "c", "f"]);
+        told(2);
+        assert!(*lock(&live.changes) <= 3, "the first of them, and the rest");
         live.stop();
         std::fs::remove_dir_all(&home).unwrap();
     }

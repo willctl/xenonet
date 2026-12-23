@@ -297,29 +297,24 @@ fn wordish(c: u8) -> bool {
     c.is_ascii_alphanumeric() || c == b'_' || c == b'-'
 }
 
-// /(?<![\w.-])<needle>(?![\w-]|\.[\w-])/ on the text.
-fn named_in(hay: &str, needle: &str) -> bool {
+// What follows each `folder` ("projects/") in the text, where it starts a
+// path: /(?<![\w.-])<folder>/. Found once a page, since a map has a hundred
+// projects to look for in each of hundreds of pages.
+fn after_folder<'a>(hay: &'a str, folder: &str) -> Vec<&'a str> {
     let b = hay.as_bytes();
-    let mut from = 0;
-    while let Some(k) = hay[from..].find(needle) {
-        let i = from + k;
-        let before = i == 0 || !(wordish(b[i - 1]) || b[i - 1] == b'.');
-        let j = i + needle.len();
-        let after = match b.get(j) {
-            None => true,
-            Some(&c) if wordish(c) => false,
-            Some(&b'.') => !b.get(j + 1).copied().is_some_and(wordish),
-            _ => true,
-        };
-        if before && after {
-            return true;
+    hay.match_indices(folder).filter(|&(i, _)| i == 0 || !(wordish(b[i - 1]) || b[i - 1] == b'.')).map(|(i, _)| &hay[i + folder.len()..]).collect()
+}
+
+// Whether one of the paths goes on with `name` whole:
+// /^<name>(?![\w-]|\.[\w-])/.
+fn one_names(paths: &[&str], name: &str) -> bool {
+    paths.iter().filter_map(|p| p.strip_prefix(name)).any(|rest| {
+        let b = rest.as_bytes();
+        match b.first() {
+            Some(&b'.') => !b.get(1).copied().is_some_and(wordish),
+            c => !c.copied().is_some_and(wordish),
         }
-        from = i + 1;
-        while !hay.is_char_boundary(from) {
-            from += 1;
-        }
-    }
-    false
+    })
 }
 
 // `v.toLowerCase()` on a value: a string's, or the TypeError JS throws.
@@ -356,13 +351,14 @@ pub fn mentioned_projects(text: &str, tags: Option<&Value>, projects: Option<&Va
     }
     let root = to_str_or_empty(root)?;
     let folder = root.split(['\\', '/']).rfind(|s| !s.is_empty()).unwrap_or("projects").to_lowercase();
+    let paths = after_folder(&hay, &format!("{folder}/"));
     let list = items(projects, "filter")?;
     let mut hits: Vec<usize> = Vec::new();
     for (i, p) in list.iter().enumerate() {
         let (rel, name) = (prop(Some(p), "rel")?, prop(Some(p), "name")?);
         let mut named = false;
         for r in [rel, name].into_iter().filter(|r| truthy(*r)) {
-            if named_in(&hay, &format!("{folder}/{}", lower(r, "r")?)) {
+            if one_names(&paths, &lower(r, "r")?) {
                 named = true;
                 break;
             }
@@ -813,6 +809,35 @@ mod tests {
         assert_eq!(parse_frontmatter("---\n---\n").1, "---\n---\n", "no lines between");
         assert_eq!(parse_frontmatter("---\n\n---").1, "");
         assert_eq!(parse_frontmatter("no front").0.len(), 0);
+    }
+
+    // Whether a page names a project's path, as each path was once looked for
+    // in the whole of it: /(?<![\w.-])<needle>(?![\w-]|\.[\w-])/.
+    fn named_in(hay: &str, needle: &str) -> bool {
+        let b = hay.as_bytes();
+        hay.match_indices(needle).any(|(i, _)| {
+            let j = i + needle.len();
+            let end = b.get(j).is_none_or(|&c| !wordish(c) && (c != b'.' || !b.get(j + 1).copied().is_some_and(wordish)));
+            (i == 0 || !(wordish(b[i - 1]) || b[i - 1] == b'.')) && end
+        })
+    }
+
+    #[test]
+    fn paths_found_once_a_page_name_the_projects_each_looked_for_alone_does() {
+        let names = ["atlas", "atlas-api", "group/atlas", "group"];
+        let parts = ["code/", "code", "group/", "atlas", "-api", "/", ".", "s", " ", "é"];
+        let mut named = [0; 4];
+        for n in 0..parts.len().pow(5) {
+            // Every five parts in a row.
+            let text: String = (0..5).map(|k| parts[n / parts.len().pow(k) % parts.len()]).collect();
+            let paths = after_folder(&text, "code/");
+            for (k, name) in names.iter().enumerate() {
+                let is = one_names(&paths, name);
+                assert_eq!(is, named_in(&text, &format!("code/{name}")), "{name} in {text:?}");
+                named[k] += u32::from(is);
+            }
+        }
+        assert!(named.iter().all(|n| *n > 100), "{named:?}");
     }
 
     // A store that ties nothing by id: every space by its name.
