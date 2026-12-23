@@ -363,7 +363,7 @@ impl GatewayControl {
         if let Err(e) = self.tunnel().up(&k, name.as_deref(), host.as_deref(), take_over).await {
             (self.log)("gateway.tunnel", &e);
         }
-        self.soon(if kind(&k).is_some_and(|k| k.starts_slowly()) { 10_000 } else { 1500 });
+        self.soon(if kind(&k).is_some_and(super::tunnel::Kind::starts_slowly) { 10_000 } else { 1500 });
     }
 
     // The actors with a gateway token, or refused one lately, each with how
