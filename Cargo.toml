@@ -96,8 +96,8 @@ rusqlite = { version = "0.41", features = ["bundled"] }
 unicode-normalization = "0.1"
 # Tokens: a SHA-256 of each is all XenoNet keeps, and 32 random bytes from
 # the system make one.
-sha2 = "0.10"
-getrandom = "0.3"
+sha2 = "0.11"
+getrandom = "0.4"
 # The local time zone, as JS's dates read it, on unix; and O_NOFOLLOW as
 # each system defines it, for reading a review's files without following
 # a link.
