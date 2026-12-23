@@ -33,6 +33,15 @@ fn store(e: StoreError) -> NetError {
     NetError::internal(format!("the store: {}", e.message))
 }
 
+/// The network's failure, as a store transaction ends with it.
+struct Failed(NetError);
+
+impl From<xenonet_store::sql::SqlError> for Failed {
+    fn from(e: xenonet_store::sql::SqlError) -> Failed {
+        Failed(NetError::internal(format!("the store: {e}")))
+    }
+}
+
 fn network_of(n: &NetFile) -> Network {
     Network { id: n.id.clone(), name: n.name.clone(), host: n.host.clone(), founder: n.founder.clone(), titles_only: n.titles_only, share_load: n.share_load, joined: n.joined }
 }
@@ -80,6 +89,9 @@ impl Persist for StorePersist {
     fn put_person(&self, id: &str, own: bool, entries: &[person::Entry]) -> R<()> {
         self.0.put_person(id, own, entries).map_err(store)
     }
+    fn in_turn(&self, f: &mut dyn FnMut() -> R<()>) -> R<()> {
+        self.0.transaction(|| f().map_err(Failed)).map_err(|e| e.0)
+    }
     fn forget_others(&self) -> R<()> {
         self.0.forget_others().map_err(store)
     }
@@ -98,15 +110,6 @@ impl Persist for StorePersist {
         self.0.put_token_roots(certificates).map_err(store)
     }
 
-    fn turn(&self, f: &mut dyn FnMut() -> R<()>) -> R<()> {
-        struct Failed(NetError);
-        impl From<xenonet_store::sql::SqlError> for Failed {
-            fn from(e: xenonet_store::sql::SqlError) -> Failed {
-                Failed(NetError::internal(e.to_string()))
-            }
-        }
-        self.0.transaction(|| f().map_err(Failed)).map_err(|e| e.0)
-    }
     fn feed_writer(&self, network: &str) -> R<Option<WriterAt>> {
         Ok(self.0.feed_writer(network).map_err(store)?.map(|w| WriterAt { inc: w.inc, kept: w.kept, loose: w.loose, link: w.link, head: w.head }))
     }

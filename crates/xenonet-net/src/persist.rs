@@ -70,6 +70,14 @@ pub trait Persist: Send + Sync {
     /// Keeps a person's chain; `own` makes them this machine's own person,
     /// in place of the one before.
     fn put_person(&self, id: &str, own: bool, entries: &[person::Entry]) -> R<()>;
+    /// Runs `f` with the store's turn taken before the lock `f` takes: for a
+    /// lock held while something is kept, which code inside a store
+    /// transaction takes too (the people's chains, the presence taken).
+    /// What `f` kept goes again when it fails. A store with no transactions
+    /// just runs it.
+    fn in_turn(&self, f: &mut dyn FnMut() -> R<()>) -> R<()> {
+        f()
+    }
     /// The other people's chains go; the machine's own person stays.
     fn forget_others(&self) -> R<()>;
     fn presence_seen(&self) -> R<Vec<Seen>>;
@@ -78,15 +86,6 @@ pub trait Persist: Send + Sync {
     /// The token roots' certificates, in the order they were made.
     fn token_roots(&self) -> R<Vec<Value>>;
     fn put_token_roots(&self, certificates: &[Value]) -> R<()>;
-
-    /// Runs `f` on the store's turn, what it writes there kept together or
-    /// not at all: part of the transaction this thread has open, if it has
-    /// one. Whatever holds a lock of the network's across calls here takes
-    /// that lock inside, since a send made while an entry is applied has
-    /// the store already.
-    fn turn(&self, f: &mut dyn FnMut() -> R<()>) -> R<()> {
-        f()
-    }
 
     /// Where this machine writes its feed in the network, once it has begun.
     fn feed_writer(&self, network: &str) -> R<Option<WriterAt>>;
@@ -189,10 +188,10 @@ pub trait Persist: Send + Sync {
     }
 }
 
-/// `f` on `kept`'s turn (`Persist::turn`), with what it returns.
+/// `f` on `kept`'s turn (`Persist::in_turn`), with what it returns.
 pub(crate) fn on_turn<T>(kept: &dyn Persist, f: impl FnOnce() -> R<T>) -> R<T> {
     let (mut f, mut out) = (Some(f), None);
-    kept.turn(&mut || {
+    kept.in_turn(&mut || {
         if let Some(f) = f.take() {
             out = Some(f()?);
         }

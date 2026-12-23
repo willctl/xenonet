@@ -510,7 +510,7 @@ async fn a_send_made_while_an_entry_is_applied_and_one_beside_it_both_go() {
     let (n, kept, d) = (studio.svc.node().shared().clone(), studio.kept.clone(), done.clone());
     std::thread::spawn(move || {
         let mut seq = 0;
-        kept.turn(&mut || {
+        kept.in_turn(&mut || {
             began.send(()).unwrap();
             std::thread::sleep(Duration::from_millis(300));
             seq = write(&n, "applying.rs")?;
@@ -550,7 +550,7 @@ async fn a_machine_joins_a_member_whose_compacted_range_is_past_one_record() {
     let l = laptop.svc.node().shared().clone();
     laptop
         .kept
-        .turn(&mut || {
+        .in_turn(&mut || {
             for i in 0..4_000 {
                 l.write_entry(xenonet_net::feed::Kind::Claim, claim("claim", &format!("{i}.rs")))?;
             }
