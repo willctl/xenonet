@@ -321,8 +321,12 @@ header. Entries are 64 KiB at most.
   once. To one that's away it goes to the network's mailboxes that are
   connected; a loose entry no mailbox took waits in memory here, 1,000 a
   member and a week at most, and goes when the member connects. A kept
-  entry goes again from the next hello in any case. The engine sends a
-  message again until its `stored` receipt comes back.
+  entry goes again from the next hello in any case. What was
+  written to a connection in its last 45 s goes again when it ends (1,000
+  entries and 4 MiB at most), since it may have been dead a while. Past
+  that the engine sends a message again until its `stored` receipt comes
+  back: when this machine's node starts, and 5 s after its recipient
+  connects (`Sink::peer_up`, `resend_due`).
 - **Applying.** What an entry does here is written in one store
   transaction with the entry (`compose/runtime/network.rs`, `applying`),
   which reads the roster, the people and the connections on the way. So the

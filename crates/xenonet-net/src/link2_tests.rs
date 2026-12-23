@@ -1380,15 +1380,15 @@ fn the_envelope_written_moves_from_flight_to_recent_and_only_a_loose_one_does() 
 }
 
 #[test]
-fn recent_holds_at_most_32_envelopes_and_4_mib_of_bodies_the_oldest_going_first() {
+fn recent_holds_at_most_1000_envelopes_and_4_mib_of_bodies_the_oldest_going_first() {
     let mut w = Written::default();
-    for i in 0..40 {
+    for i in 0..RECENT + 8 {
         w.start(&loose_or_kept(Class::Loose, &i.to_string()));
         w.done();
     }
     let ids: Vec<String> = w.recent.iter().map(|(_, e)| e.id.clone()).collect();
     assert_eq!(ids.len(), RECENT);
-    assert_eq!((ids.first().unwrap().as_str(), ids.last().unwrap().as_str()), ("8", "39"));
+    assert_eq!((ids.first().unwrap().as_str(), ids.last().unwrap().as_str()), ("8", "1007"));
     // Five of 1 MiB leave the last four.
     let mut w = Written::default();
     for i in 0..5 {

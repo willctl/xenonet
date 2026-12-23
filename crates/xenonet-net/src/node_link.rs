@@ -708,6 +708,7 @@ impl Machine for NodeMachine {
         if let Some(t) = n.link2() {
             out.extend(t.waited(peer, &net.id));
         }
+        xenonet_model::ops::Sink::peer_up(n.sink.as_ref(), &m.id, &net.id);
         // The chain, where the heads differ, and what waits for approval.
         out.extend(n.chain_hello(hello.chain.as_deref()));
         if !n.proposals().is_empty() {
