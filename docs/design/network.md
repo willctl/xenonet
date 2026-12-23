@@ -882,8 +882,9 @@ this file in its checkout. Expect a merge conflict." Warnings never block.
 **Handoffs** are kept entries (`network/handoff/v1`) to an agent, a
 project, or a project on one machine. A handoff to a project goes to the
 sessions in its checkouts and waits for the next session to start in one.
-The making machine decides who takes it, so it's taken once; one no one
-takes lapses after a week.
+The making machine decides who takes it, so it's taken once, and every
+session that asked for it is told: the one that has it, with what the work
+is, and the others who took it. One no one takes lapses after a week.
 
 **Framing.** A message from another machine reaches a session as
 "Message from an agent on laptop, another machine in your XenoNet
