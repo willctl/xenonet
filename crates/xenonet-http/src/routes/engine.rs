@@ -265,13 +265,11 @@ impl EngineRoutes<'_> {
                 return Ok(Reply::json(200, self.connect.preview().await?));
             }
             // Changing Claude Code's and Codex's settings is yours to do
-            // (rules.rs), not an agent's, and never an actor's.
-            if req.method == "POST" {
+            // (rules.rs), not an agent's, and never an actor's. `{ apps }`
+            // names some of them; without it, or with no body, it's all.
+            if req.method == "POST" || req.method == "DELETE" {
                 let apps = req.json_body().await?.get("apps").cloned().unwrap_or(Value::Null);
-                return Ok(Reply::json(200, self.connect.apply(apps).await?));
-            }
-            if req.method == "DELETE" {
-                return Ok(Reply::json(200, self.connect.remove().await?));
+                return Ok(Reply::json(200, if req.method == "POST" { self.connect.apply(apps).await? } else { self.connect.remove(apps).await? }));
             }
         }
         let name = route.strip_prefix("/api/engine/").unwrap_or("").to_string();

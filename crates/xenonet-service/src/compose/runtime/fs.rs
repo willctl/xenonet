@@ -25,6 +25,13 @@ pub fn exists(path: &str) -> bool {
     !path.is_empty() && Path::new(path).exists()
 }
 
+/// The file a link leads to; the same path for one that's no link, or that
+/// leads nowhere.
+pub fn real(path: &str) -> String {
+    let link = std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink());
+    link.then(|| std::fs::canonicalize(path).ok()).flatten().map_or_else(|| path.to_string(), |p| p.to_string_lossy().into_owned())
+}
+
 /// A file as text, with U+FFFD for bytes that aren't UTF-8.
 pub fn read_text(path: &str) -> Result<String, FsError> {
     std::fs::read(path).map(|b| String::from_utf8_lossy(&b).into_owned()).map_err(|e| of(e, "open", path))
@@ -56,6 +63,17 @@ fn put(path: &str, data: &[u8], append: bool, mode: Option<u32>) -> Result<(), F
 /// A file written whole; `mode` only for one it makes.
 pub fn write_file(path: &str, data: &[u8], mode: Option<u32>) -> Result<(), FsError> {
     put(path, data, false, mode)
+}
+
+/// A new file to rename over `like`, with that file's mode. The mode goes on
+/// once the text is in, since one that's read-only couldn't be written, and
+/// until then the file is private. With no file at `like`, it's made as any
+/// file is.
+pub fn write_like(path: &str, data: &[u8], like: &str) -> Result<(), FsError> {
+    remove_if_there(path)?;
+    let Ok(mode) = std::fs::metadata(like).map(|m| m.permissions()) else { return write_file(path, data, None) };
+    write_file(path, data, Some(0o600))?;
+    std::fs::set_permissions(path, mode).map_err(|e| of(e, "chmod", path))
 }
 
 /// Added to the end of a file, made if it isn't there (with `mode`).

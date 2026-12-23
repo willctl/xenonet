@@ -111,9 +111,9 @@ pub fn connect_apply(opts: &Value, apps: &[String]) -> Res<Value> {
     connect::apply(opts, apps)
 }
 
-/// createConnect({ port, root, exec }).remove()
-pub fn connect_remove(opts: &Value) -> Res<Value> {
-    connect::remove(opts)
+/// createConnect({ port, root, exec }).remove(apps)
+pub fn connect_remove(opts: &Value, apps: &[String]) -> Res<Value> {
+    connect::remove(opts, apps)
 }
 
 // ---------- the doctor ----------
