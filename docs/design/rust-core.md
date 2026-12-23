@@ -177,7 +177,7 @@ one needs a reason too.
 | `reqwest`, `rustls` (on ring) | HTTPS to the APIs XenoNet calls, with the system's certificates and proxy |
 | `ring`, `x25519-dalek`, `base64` | The network's signatures, sealing, HMAC and hashes, and its keys on disk |
 | `sha2`, `getrandom` | Hashes and random values: ids, nonces and the keys made at each start |
-| `biscuit-auth` (6) | Actors' grants and their page cursors, in `xenonet-authz` |
+| `biscuit-auth` (7) | Actors' grants and their page cursors, in `xenonet-authz` |
 | `ruzstd`, `flate2` | Codex's archived rollouts, in Rust alone so no build needs a C compiler; the refusals' gzip context and the component packages |
 | `regex`, `url`, `unicode-normalization`, `icu_normalizer` | Patterns without lookaround, URLs as the WHATWG standard reads them, names compared after NFKC and NFD, labels in NFC |
 | `portable-pty` | The terminal drawer's shells, in the service (a pty, ConPTY on Windows) |

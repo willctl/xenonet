@@ -41,7 +41,7 @@ use crate::vocab::{Act, Action, ActorSlug, MachineId, NetworkId, ReadScope, Requ
 use crate::{AuthzError, Door, Ground, R};
 use biscuit_auth::builder::{date, fact, int, string, Algorithm, Term};
 use biscuit_auth::error::{FailedCheck, Logic, Token as BiscuitError};
-use biscuit_auth::{AuthorizerBuilder, AuthorizerLimits, Biscuit, BlockBuilder, KeyPair, PublicKey, UnverifiedBiscuit};
+use biscuit_auth::{AuthorizerBuilder, AuthorizerLimits, Biscuit, BlockBuilder, PrivateKey, PublicKey, UnverifiedBiscuit};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::fmt;
@@ -67,12 +67,13 @@ const FACTS: [&str; 7] = ["actor", "machine", "network", "right", "expires", "ke
 const EXPIRY: &str = "check if time($time), expires($until), $time <= $until";
 
 // Datalog that a token can't make slow: a decision is on a hot path. The
-// fact and iteration caps are what bound the work, since a token holds only
-// the facts above and one check. The time cap is wall-clock, so on a loaded
-// machine a small one refused tokens it should allow; it stays as a backstop
-// well above what a real decision takes.
+// step cap bounds the work whatever a holder appends (each fact tried against
+// a rule is a step), and the same on every machine: a grant with every right,
+// narrowed as often as its text can hold, stays far below it. The time cap is
+// wall-clock, so on a loaded machine a small one refused tokens it should
+// allow; it stays as a backstop well above what a real decision takes.
 fn limits() -> AuthorizerLimits {
-    AuthorizerLimits { max_facts: 1000, max_iterations: 100, max_time: Duration::from_secs(2) }
+    AuthorizerLimits { max_facts: 1000, max_iterations: 100, max_time: Duration::from_secs(2), max_steps: 50_000 }
 }
 
 fn refused(message: impl Into<String>) -> AuthzError {
@@ -237,7 +238,7 @@ impl Binding {
 
 /// The key a machine mints tokens with, made fresh in memory at each start.
 pub struct TokenRoot {
-    pair: KeyPair,
+    pair: PrivateKey,
     cert: RootCertificate,
 }
 
@@ -262,7 +263,7 @@ impl TokenRoot {
     /// A new root for `machine`, certified by `signer`, the machine's
     /// signing key, from `from` to `until`.
     pub fn new(machine: MachineId, signer: &dyn Signer, from: i64, until: i64) -> R<TokenRoot> {
-        let pair = KeyPair::new();
+        let pair = PrivateKey::new();
         let bytes: [u8; 32] = pair.public().to_bytes().try_into().map_err(|_| AuthzError::new("internal", "a token root isn't an Ed25519 key"))?;
         let root = VerifyingKey::Ed25519(bytes);
         let sig = signer.sign(Purpose::TOKEN_ROOT, &RootCertificate::message(&machine, &root, from, until))?;
@@ -805,5 +806,35 @@ mod tests {
         assert!(parsed.authorize(&r).is_err());
         let r = Request::new(actor, crate::Resource::Machine(MachineId::new("m1").unwrap()), Act::Message, Door::Gateway, NOW, None);
         assert!(parsed.authorize(&r).is_err(), "no gateway right from a holder's block");
+    }
+
+    // The step cap: what bounds a decision, the same on every machine.
+    #[test]
+    fn a_decisions_work_is_bounded_by_steps_not_time() {
+        let (root, one) = world();
+        let actor = ActorSlug::new("muse").unwrap();
+        let mut token = root.mint_actor(&ActorGrant { actor: actor.clone(), network: None, rights: Action::ALL.to_vec(), until: NOW + 1000 }).unwrap();
+        let ask = |t: &Token| {
+            let who = crate::Principal::Actor { slug: actor.clone(), machine: MachineId::new("m1").unwrap() };
+            t.authorize(&Request::new(who, crate::Resource::Machine(MachineId::new("m1").unwrap()), Act::Message, Door::Local, NOW, None))
+        };
+        // A block a holder appended whose check tries every four of its facts:
+        // refused at the cap, not after the seconds the time cap allows.
+        let facts = (0..60).map(|n| format!("n({n});")).collect::<Vec<_>>().join(" ");
+        let slow = BlockBuilder::new().code(format!("{facts} check if n($a), n($b), n($c), n($d), $a + $b + $c + $d < 0;")).unwrap();
+        let slow = format!("{ACTOR_PREFIX}{}", b64(&token.biscuit.append(slow).unwrap().to_vec().unwrap()));
+        let why = ask(&Token::parse(&slow, ACTOR_PREFIX, &one, NOW).unwrap()).unwrap_err();
+        assert!(why.contains("steps"), "{why}");
+        // A grant with every right, narrowed until its text is as long as one
+        // may be, is far below it.
+        loop {
+            let next = token.attenuate(&Narrowing::Actions(Action::ALL.to_vec())).unwrap();
+            if next.encode(ACTOR_PREFIX).unwrap().len() > TEXT_MAX {
+                break;
+            }
+            token = next;
+        }
+        let long = Token::parse(&token.encode(ACTOR_PREFIX).unwrap(), ACTOR_PREFIX, &one, NOW).unwrap();
+        assert_eq!(ask(&long), Ok(()));
     }
 }
