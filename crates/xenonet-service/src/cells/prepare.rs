@@ -266,13 +266,14 @@ fn install_steps(arch: &str) -> Vec<Step> {
 /// Where the Codex release is unpacked, then removed.
 const CODEX_DOWNLOAD_DIR: &str = "/var/tmp/xn-codex-dl";
 
-/// A lock let go when this is dropped, and not only when its file is closed:
-/// a program this process is starting at that moment has a copy of the file
-/// until it runs, which would keep the lock a little longer, and a run that
-/// begins just then would be told that a prepare is at work.
-struct LetGo(File);
+/// The prepare lock, let go when this is dropped, and not only when its file
+/// is closed: a program this process is starting at that moment has a copy of
+/// the file until it runs, which would keep the lock a little longer, and a
+/// run or a prepare that begins just then would be told another is at work.
+#[derive(Debug)]
+pub struct PrepareLock(File);
 
-impl Drop for LetGo {
+impl Drop for PrepareLock {
     fn drop(&mut self) {
         let _ = self.0.unlock();
     }
@@ -311,10 +312,10 @@ impl CellRunner {
 
     /// Takes the lock that keeps runs from cloning (what `prepare` holds
     /// while it works), or says it is taken.
-    pub fn hold_prepare_lock(&self) -> Result<File, ConfineError> {
+    pub fn hold_prepare_lock(&self) -> Result<PrepareLock, ConfineError> {
         let file = self.open_lock()?;
         file.try_lock().map_err(|_| ConfineError::Host("a prepare or a run's clone is working on the prepared cell; try again in a minute".into()))?;
-        Ok(file)
+        Ok(PrepareLock(file))
     }
 
     /// The prepared cell for `wall`, if there is one: its record, and the
@@ -333,7 +334,7 @@ impl CellRunner {
     /// A cell whose check failed for the app is refused (`check.rs`): the
     /// check itself, which has to begin from that cell to say otherwise, goes
     /// through `prepared_to_clone`.
-    pub fn prepared_for_run(&self, wall: &Wall, app: &str) -> Result<(Prepared, File), ConfineError> {
+    pub fn prepared_for_run(&self, wall: &Wall, app: &str) -> Result<(Prepared, PrepareLock), ConfineError> {
         let found = self.prepared_to_clone(wall, app)?;
         match self.standing(wall, &found.0).refusal(app) {
             Some(why) => Err(ConfineError::Host(why)),
@@ -342,11 +343,12 @@ impl CellRunner {
     }
 
     /// The same, whatever its check says.
-    pub(super) fn prepared_to_clone(&self, wall: &Wall, app: &str) -> Result<(Prepared, File), ConfineError> {
+    pub(super) fn prepared_to_clone(&self, wall: &Wall, app: &str) -> Result<(Prepared, PrepareLock), ConfineError> {
         let lock = self.open_lock()?;
         lock.try_lock_shared().map_err(|_| {
             ConfineError::Host("`xenonet cells prepare` is working on the prepared cell, so nothing can be cloned from it now: try again when it has finished".into())
         })?;
+        let lock = PrepareLock(lock);
         let prepared = self.prepared(wall)?.ok_or_else(|| ConfineError::NotPrepared { wall: wall.to_string() })?;
         if let Some(why) = prepared.stale(app) {
             return Err(ConfineError::Host(why));
@@ -378,7 +380,7 @@ impl CellRunner {
             }
             tokio::time::sleep(Duration::from_millis(250)).await;
         }
-        let lock = LetGo(lock);
+        let lock = PrepareLock(lock);
         // Nothing says the old cell is ready from here on.
         let _ = std::fs::remove_file(self.record_file(wall));
         // What was found out about the old cell says nothing of the new one.
@@ -838,6 +840,26 @@ mod tests {
         let second_create = lines.iter().rposition(|l| l == &format!("create {}", first.cell)).expect("and made again");
         assert!(removed < second_create, "{lines:?}");
         assert_eq!(driver.cells().len(), 1);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// A program being started has a copy of every open file until it runs.
+    /// The copy here is one that lasts.
+    #[cfg(unix)]
+    #[test]
+    fn the_prepare_lock_is_free_once_let_go_whoever_has_a_copy_of_its_file() {
+        let (root, _, runner, _) = setup("lock-copy", "1\n");
+        let open = || runner.open_lock().expect("opened");
+        for shared in [true, false] {
+            let file = open();
+            if shared { file.try_lock_shared() } else { file.try_lock() }.expect("free");
+            let copy = file.try_clone().expect("a copy");
+            let held = PrepareLock(file);
+            assert!(open().try_lock().is_err(), "held");
+            drop(held);
+            open().try_lock().expect("free once let go");
+            drop(copy);
+        }
         let _ = std::fs::remove_dir_all(root);
     }
 
