@@ -244,6 +244,11 @@ impl ActorGateway {
         self.inner.cloudflare.store(matches!(kind, Some("cloudflare" | "cloudflare-quick")), Ordering::Relaxed);
     }
 
+    /// A line for the log.
+    pub(super) fn log(&self, code: &str, words: &str) {
+        (self.inner.hooks.log)(code, words);
+    }
+
     pub fn listening(&self) -> bool {
         self.inner.server.locked().is_some()
     }

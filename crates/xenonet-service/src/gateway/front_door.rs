@@ -14,6 +14,7 @@
 
 use super::actor_gateway::{ActorGateway, CONNECTION_SECS};
 use crate::a2a::{A2aActor, A2aRequest};
+use crate::accept::Accept;
 use crate::http::{node_headers, parse_target, Reply, ReplyBody};
 use crate::server::{to_response, OutBody};
 use http_body_util::BodyExt;
@@ -92,8 +93,10 @@ impl Door {
     /// the connections it holds.
     pub async fn listen(self, listener: TcpListener) {
         let mut conns = tokio::task::JoinSet::new();
+        let actor = self.actor.clone();
+        let mut accept = Accept::new("the actor gateway", move |w| actor.log("gateway.accept", w));
         loop {
-            let Ok((stream, _)) = listener.accept().await else { continue };
+            let (stream, _) = accept.next(|| listener.accept()).await;
             while conns.try_join_next().is_some() {}
             conns.spawn(self.clone().serve(stream));
         }
