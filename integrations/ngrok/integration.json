@@ -1,0 +1,20 @@
+{
+  "schema": "integration/v1",
+  "id": "ngrok",
+  "name": "ngrok",
+  "kind": "tool",
+  "owner": ["crates/xenonet-service/src/gateway/tunnel/ngrok.rs"],
+  "upstream": [
+    { "name": "ngrok", "registry": "manual", "channel": "stable", "verified": "3.39.16", "checked": "2026-12-23", "page": "https://ngrok.com/docs/agent/changelog" }
+  ],
+  "surfaces": [
+    { "name": "command line", "how": "docs", "used": ["crates/xenonet-service/src/gateway/tunnel/ngrok.rs"], "snapshot": "contract/flags.json", "source": "data/generated/cli.json of github.com/ngrok/ngrok-docs", "verified": "3.39.16" },
+    { "name": "JSON log lines", "how": "docs", "used": ["crates/xenonet-service/src/gateway/tunnel/ngrok.rs"], "source": "other people's logs and pyngrok; ngrok doesn't document them", "verified": "3.39.16" }
+  ],
+  "minimum": "3.16.0",
+  "unverified": [
+    "The agent itself: it's closed source and its download host isn't reachable here. Run the command XenoNet runs (`ngrok http 127.0.0.1:<port> --inspect=false --log stdout --log-format json`) signed in, and look for lvl, msg \"started tunnel\", url and err.",
+    "That `ngrok http` takes the log flags: the docs list them under `ngrok api` alone. pyngrok 9.1.5 passes `--log stdout` to `ngrok start`."
+  ],
+  "notes": "minimum: the first agent with --url, which the changelog gives; check it when it changes. A free endpoint shows browsers a warning page first; apps that call /mcp aren't browsers."
+}
