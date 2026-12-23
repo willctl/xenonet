@@ -185,7 +185,7 @@ Its messages reach sessions marked as an actor's, through the gateway, and appro
 XenoNet can also call an A2A agent for its sessions. In the Actors panel, choose **Add an A2A agent…**:
 
 1. Give its Agent Card's address, or the agent's own, and choose **Look at its card**. XenoNet fetches the card and shows what the agent says of itself and where it's called. Only `https` addresses work. A host on your own network is refused until you allow that one host.
-2. Pick whose sessions may hand it work, by project, and for how many days. If the card says to call another host than its own, allow that host. If the agent gave you a token, enter it: it goes to your credential store.
+2. Pick whose sessions may hand it work, by project, and for how many days. A project whose name has a space or an accent can't be picked: give its sessions by id under **More options**. If the card says to call another host than its own, allow that host. If the agent gave you a token, enter it: it goes to your credential store.
 3. Choose **Approve**. It asks for your presence (Touch ID on a Mac), since it issues an actor grant: the right to delegate to exactly that card, at that address, for those sessions, until that end.
 
 The panel then lists it under **agents XenoNet calls**, with who may hand it work, how long it has and its latest work. When its card changes, XenoNet stops calling it until you look at the card again with **Change…**, which also gives it a new end. It keeps its token only while the address it's called at stays the same. **Remove** forgets it and its token. From your own terminal, `GET /api/a2a/outbound` lists them and `DELETE /api/a2a/outbound/<slug>` removes one.
