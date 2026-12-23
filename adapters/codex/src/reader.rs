@@ -19,7 +19,6 @@ use std::collections::HashMap;
 use xenonet_adapter::reader::{Call, Classified, Emit, LineFormat, Tail, Tailed, ToolCall, TypeError, VendorCheck, Where};
 use xenonet_model::usage::pricing;
 use xenonet_model::usage::{Speed, TokenUsage};
-use xenonet_os::nodepath::style_of;
 use xenonet_os::paths;
 use xenonet_sources::line_events::{self, broken_at, user_text, End, Field, Kind, LineEvent, LineFile};
 use xenonet_sources::lines::{codex_kind_of, opt_prop, prop, CodexLine};
@@ -36,13 +35,12 @@ pub const SOURCE: &str = "openai/codex/rollout-line";
 /// user_message event made (its sequence number, and the turn it came
 /// in), which the first completed user message may repeat. A subagent's
 /// rollout opens with a copy of its parent's history: `own` is the ordinal
-/// of the first line that's its own. `cwd` is the folder its turns run in.
+/// of the first line that's its own.
 #[derive(Default)]
 struct Rollout {
     items: bool,
     event_prompt: Option<(u64, f64)>,
     own: f64,
-    cwd: String,
 }
 
 /// The reader: Codex's rate limits in XenoNet's shape, their samples, and
@@ -87,15 +85,6 @@ impl Reader {
     // lines come.
     fn file(&self, id: &str) -> LineFile {
         LineFile { items: self.rollouts.get(id).is_some_and(|r| r.items), follow: true, ..LineFile::default() }
-    }
-
-    // A file a patch names, from the folder its turn runs in: Codex 0.180's
-    // patches name them from there, and its finished file changes in full.
-    fn at_work(&self, id: &str, file: String) -> String {
-        match self.rollouts.get(id).map(|r| r.cwd.as_str()).filter(|c| !c.is_empty()) {
-            Some(cwd) => style_of(cwd).resolve_from(&[&file], cwd),
-            None => file,
-        }
     }
 
     // Whether a line is one of its parent's, copied into a subagent's
@@ -193,8 +182,7 @@ impl Reader {
                     t.inflight_add(i, *id, *name, ts);
                     t.touch(i, ts);
                     if is_str(*name, "apply_patch") {
-                        let id = t.session_id(i).to_string();
-                        let files = patch_files(*input).into_iter().map(|f| self.at_work(&id, f)).collect();
+                        let files = patch_files(*input);
                         t.note_tool(i, ToolCall { name: sv("apply_patch"), files, ts, ..ToolCall::default() }, live, now, out);
                     }
                 }
@@ -514,11 +502,6 @@ impl Tailed for Reader {
     fn line(&mut self, t: &mut dyn Tail, _vendor: &dyn VendorCheck, at: &Where, raw: Value, live: bool, now: f64, out: &mut Vec<Emit>) -> Result<(), TypeError> {
         if self.copied(&at.session_id, &raw) {
             return Ok(());
-        }
-        if matches!(raw.get("type").and_then(Value::as_str), Some("session_meta" | "turn_context")) {
-            if let Some(cwd) = raw.pointer("/payload/cwd").and_then(Value::as_str) {
-                self.rollout(&at.session_id).cwd = cwd.to_string();
-            }
         }
         let o = CodexLine { raw };
         let events = line_events::codex(&o, &self.file(&at.session_id));
