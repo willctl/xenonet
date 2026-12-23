@@ -62,7 +62,7 @@ The plugin says when a session starts and ends, when a turn ends, that a command
 
 Messages from other agents reach the running Hermes session marked as coming from an agent, not you, and they can't approve anything. Hermes answers with the plugin's `xenonet_reply` tool. The tool sends as the Hermes actor with the plugin's token, so the token never reaches the model. An agent can answer whoever sent it a message, even without a grant for that sender, so Hermes needs no grant to reply. Reaching anyone else still needs one.
 
-Until you allow it, Hermes refuses them, and the plugin keeps them and tries again every 15 seconds. If Hermes stops first, the ones it held are lost. With several Hermes sessions open, a message goes to the one that was active last.
+Until you allow it, and while Hermes has no session open, they wait unread in XenoNet. With several Hermes sessions open, a message goes to the one that was active last.
 
 `xenonet doctor` says whether the plugin is installed, turned on, has its token, may hand Hermes messages and has reported lately. `xenonet disconnect hermes` takes it out.
 
