@@ -9,14 +9,23 @@ use std::collections::HashMap;
 use std::path::Path;
 use xenonet_sources::refusals::signs;
 
-/// The most records read: a session's node shows its recent runs.
+/// The most records read, the newest: a session's node shows its recent runs.
 const MAX: usize = 500;
 
 /// Each session's signs, its runs' added up.
 fn by_session(state_dir: &str) -> HashMap<String, Vec<Value>> {
     let mut kept: HashMap<String, Vec<Value>> = HashMap::new();
-    for e in std::fs::read_dir(Path::new(state_dir).join("evidence")).into_iter().flatten().flatten().filter(|e| e.path().extension().is_some_and(|x| x == "json")).take(MAX) {
-        let Some(r) = std::fs::read_to_string(e.path()).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) else { continue };
+    let mut files: Vec<_> = std::fs::read_dir(Path::new(state_dir).join("evidence"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "json"))
+        .map(|p| (std::fs::metadata(&p).and_then(|m| m.modified()).ok(), p))
+        .collect();
+    files.sort_unstable_by(|a, b| b.cmp(a));
+    for (_, file) in files.into_iter().take(MAX) {
+        let Some(r) = std::fs::read_to_string(file).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) else { continue };
         let Some(session) = r["session"].as_str() else { continue };
         kept.entry(session.to_owned()).or_default().extend(signs::shown(&r["signs"]));
     }
@@ -77,6 +86,13 @@ mod tests {
         );
         assert!(!all[0].to_string().contains("all good"));
         assert_eq!((&all[1], &all[2]), (&json!({ "id": "some-app:b" }), &json!({ "id": "some-app:a", "host": "elsewhere" })));
+        // Past the most that are read it is the oldest that are left out, however they are called.
+        let old = std::time::SystemTime::now() - std::time::Duration::from_mins(1);
+        for n in 0..MAX {
+            write(&format!("old_{n}.json"), json!({ "session": "some-app:old", "signs": [] }));
+            std::fs::File::options().write(true).open(d.join("evidence").join(format!("old_{n}.json"))).and_then(|f| f.set_modified(old)).expect("aged");
+        }
+        assert_eq!(by_session(&d.to_string_lossy()).get("some-app:a").map(Vec::len), Some(2));
         let _ = std::fs::remove_dir_all(d);
     }
 }
