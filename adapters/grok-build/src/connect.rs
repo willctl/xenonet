@@ -99,8 +99,13 @@ impl Format for GrokHooks {
         "grok"
     }
 
-    fn installed(&self, _k: &Shared, c: &mut dyn Machine) -> Result<bool> {
-        Ok(c.cli("grok").is_some() || c.exists(&self.grok_home))
+    fn used(&self, c: &mut dyn Machine) -> bool {
+        c.exists(&self.grok_home)
+    }
+
+    // XenoNet writes config.toml itself.
+    fn through_cli(&self) -> bool {
+        false
     }
 
     fn server(&self, k: &Shared, c: &mut dyn Machine, _cli: Option<&str>, name: &str) -> Result<Option<Value>> {
@@ -114,7 +119,6 @@ impl Format for GrokHooks {
         let command = k.command();
         let text = k.read_text(c, &self.config_file)?;
         let hooks = k.read_json(c, &self.hooks_file)?;
-        let installed = self.installed(k, c)?;
         let foreign = toml::foreign_server(&text, xenonet);
         let mut changes = k.console_change(&self.id, found.console);
         changes.push(json!({
@@ -138,7 +142,7 @@ impl Format for GrokHooks {
         let others = k.others(c, hooks.get("hooks"), &is);
         notes.extend(k.besides(&others));
         let broken = k.broken(c, found.server, hooks.get("hooks"), &is);
-        Ok(json!({ "app": self.id, "name": self.name, "cli": cli_json(found.cli), "installed": installed, "changes": changes, "notes": notes, "broken": broken }))
+        Ok(json!({ "app": self.id, "name": self.name, "cli": cli_json(found.cli), "changes": changes, "notes": notes, "broken": broken }))
     }
 
     fn apply(&self, k: &Shared, c: &mut dyn Machine) -> Result<()> {
@@ -200,7 +204,7 @@ mod tests {
         let mut m = FakeMachine::default();
         // Grok Build isn't here: connecting every app leaves it out, but
         // the preview still says what connecting would do.
-        assert_eq!(c.installed_ids(&mut m).unwrap(), Vec::<String>::new());
+        assert_eq!(c.installed_ids(&mut m), Vec::<String>::new());
         let before = c.preview(&mut m);
         let entry = &before["apps"][0];
         assert_eq!((entry["installed"].as_bool(), entry["cli"].as_str()), (Some(false), None));
@@ -210,7 +214,7 @@ mod tests {
         // Its folder is here (the fake machine knows paths, folders too).
         m.files.insert("/h/.grok".into(), String::new());
         m.files.insert("/h/.grok/config.toml".into(), "# mine\n[cli]\ninstaller = \"internal\"\n".into());
-        assert_eq!(c.installed_ids(&mut m).unwrap(), ["grok"]);
+        assert_eq!(c.installed_ids(&mut m), ["grok"]);
         c.apply(&mut m, &["grok".to_string()]).unwrap();
         let config = &m.files["/h/.grok/config.toml"];
         assert!(config.starts_with("# mine\n[cli]\ninstaller = \"internal\"\n\n[mcp_servers.xenonet]\n"), "{config}");
