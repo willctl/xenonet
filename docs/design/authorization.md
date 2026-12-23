@@ -829,7 +829,7 @@ check that the window called, so no prompt starts from anywhere else.
   append, and asked for by head when an act names a newer one.
 - **Vendor or surface knowledge in a core crate.** None: capabilities are
   actions, and the platform keys sit in `xenonet-keys`, outside the core.
-- **Reuse.** biscuit-auth 6, ring, trybuild and proptest. The chain is
+- **Reuse.** biscuit-auth 7, ring, trybuild and proptest. The chain is
   XenoNet's own, as the direction says, since nothing small fits.
 - **Properties.** A narrowed token never allows more; a revocation holds;
   a presence block counts once, for one act, for a minute; no message
