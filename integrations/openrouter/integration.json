@@ -1,0 +1,49 @@
+{
+  "schema": "integration/v1",
+  "id": "openrouter",
+  "name": "OpenRouter",
+  "kind": "provider",
+  "owner": [
+    "crates/xenonet-state/src/decide.rs",
+    "crates/xenonet-sources/src/openrouter_usage.rs",
+    "src/openrouter-view.js"
+  ],
+  "upstream": [
+    {
+      "name": "@openrouter/sdk",
+      "registry": "npm",
+      "channel": "latest",
+      "verified": "1.5.285",
+      "checked": "2026-12-23"
+    }
+  ],
+  "surfaces": [
+    {
+      "name": "Decisions API",
+      "how": "package",
+      "used": [
+        "crates/xenonet-state/src/decide.rs",
+        "crates/xenonet-service/src/compose/integrations/decide.rs"
+      ],
+      "snapshot": "contract/api.json",
+      "source": "the schemas and paths in @openrouter/sdk, generated from OpenRouter's OpenAPI document",
+      "verified": "1.5.285"
+    },
+    {
+      "name": "key usage",
+      "how": "package",
+      "used": [
+        "crates/xenonet-sources/src/openrouter_usage.rs"
+      ],
+      "snapshot": "contract/api.json",
+      "source": "the schemas and paths in @openrouter/sdk",
+      "verified": "1.5.285"
+    }
+  ],
+  "minimum": null,
+  "unverified": [
+    "A real decision and a real reading of a key, which need an OpenRouter key: store one and run \"Show what would be sent\" in the projects panel, then look at Token use.",
+    "That ~typesafe/jev-latest is still an alias OpenRouter answers. Its docs name it."
+  ],
+  "notes": "XenoNet moved from /api/alpha/decisions to /api/v1/decisions on 2026-12-23. OpenRouter's client says every alpha body works there unchanged, and the fields XenoNet reads are the same in both answers. A question can now be answered with the type `refusal`."
+}

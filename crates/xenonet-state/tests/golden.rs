@@ -50,6 +50,7 @@ use xenonet_api::cores::State as _;
 use xenonet_blocks::scanner::{FnRules, Limits, Rules, Scanner};
 use xenonet_blocks::tailer::{Listed, Tailer};
 use xenonet_blocks::Halt;
+use xenonet_model::usage::pricing::PRICES_CHECKED;
 use xenonet_os::fs::{DirEntry, Fs, StdFs};
 use xenonet_schema::drift::DriftLog;
 use xenonet_schema::vendor::Sampling;
@@ -272,7 +273,9 @@ impl Check {
 
     fn golden(&mut self, name: &str, actual: &Value) {
         let got = canon(actual, &self.forms);
-        let text = std::fs::read_to_string(Path::new(GOLDEN).join(format!("{name}.json"))).expect("the golden");
+        // The day the prices were checked moves each time they are, and
+        // nothing else a golden holds does.
+        let text = std::fs::read_to_string(Path::new(GOLDEN).join(format!("{name}.json"))).expect("the golden").replace("<prices checked>", PRICES_CHECKED);
         // As JSON.parse reads it: serde_json's own parse can be a bit off in
         // a double's last digit.
         let want = canon(&xenonet_text::json::parse(&text).expect("the golden's JSON"), &self.forms);
