@@ -171,16 +171,22 @@ test("a window nobody can see draws nothing, and draws again once it can", { tim
   // lands in the middle; then put back as the desktop app says.
   const r = await s.eval(`return await (async () => {
     const scene = window.__xenonet.scene;
+    // What the page is told meanwhile: a word from the desktop app, or the
+    // window gaining focus, would have it draw, and the failure says so.
+    const told = [], setDrawing = scene.setDrawing;
+    scene.setDrawing = (patch) => (told.push(patch), setDrawing(patch));
     scene.setDrawing({ seen: false, driven: false });
     const from = scene.drawingState().frames;
     await new Promise((go) => setTimeout(go, 1200));
     const unseen = scene.drawingState().frames - from;
+    const meanwhile = told.slice(1);
+    scene.setDrawing = setDrawing;
     scene.setDrawing({ seen: true, driven: true });
     const back = scene.drawingState().frames;
     await new Promise((go) => setTimeout(go, ${software ? 3000 : 600}));
-    return { unseen, seen: scene.drawingState().frames - back };
+    return { unseen, meanwhile, seen: scene.drawingState().frames - back };
   })()`);
-  assert.equal(r.unseen, 0, "no frames while unseen");
+  assert.equal(r.unseen, 0, `no frames while unseen; the page was told meanwhile: ${JSON.stringify(r.meanwhile)}`);
   assert.ok(r.seen >= (software ? 1 : 8), `frames again once seen: ${r.seen}`);
   await s.driver("settled", { timeout: 30000 });
 }));
