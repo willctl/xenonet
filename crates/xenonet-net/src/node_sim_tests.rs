@@ -557,8 +557,9 @@ impl Lab {
 
 static DIRS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
-/// How the schedule ended, and all the machines logged meanwhile.
-fn run(case: &Case) -> (Result<(), String>, Vec<String>) {
+/// The machines of `case` in one network, each with a claim of its own and
+/// a copy of its store, and the folder they're in.
+fn started(case: &Case) -> (PathBuf, Lab) {
     let n = DIRS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     let dir = std::env::temp_dir().join(format!("xenonet-node-sim-{}-{n}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -574,6 +575,12 @@ fn run(case: &Case) -> (Result<(), String>, Vec<String>) {
     for m in &lab.machines {
         *m.copy.locked() = Arc::new(m.kept().copy());
     }
+    (dir, lab)
+}
+
+/// How the schedule ended, and all the machines logged meanwhile.
+fn run(case: &Case) -> (Result<(), String>, Vec<String>) {
+    let (dir, mut lab) = started(case);
     for step in &case.steps {
         lab.step(*step);
     }
@@ -619,6 +626,38 @@ fn every_member_ends_with_every_feed_whole_whatever_happened_to_them() {
             panic!("seed {seed}, {} machines: {}\n{:?}\n{}", case.hosts, ended.unwrap_err(), case.steps, log.join("\n"));
         }
     }
+}
+
+/// A hello can begin a restored machine's feed again on one thread while
+/// another is still sending an entry of the old incarnation. The simulation
+/// has one thread, so the entry is sent once the feed has begun again.
+#[test]
+fn an_entry_of_an_incarnation_that_ended_goes_to_no_one() {
+    let (dir, mut lab) = started(&Case { seed: 1, hosts: 3, steps: Vec::new() });
+    // The others hold an entry at the place the restored machine writes at.
+    lab.step(Step::Claim { host: 0, path: 1 });
+    lab.wait(500);
+    lab.step(Step::Part { a: 0, b: 1 });
+    lab.step(Step::Part { a: 0, b: 2 });
+    lab.step(Step::Restore { host: 0 });
+    lab.step(Step::Claim { host: 0, path: 2 });
+    let kept = lab.machines[0].kept();
+    let old = kept.feed_out_after(NET, Pos::ORIGIN, usize::MAX).unwrap().pop().unwrap();
+    assert!(lab.machines[1].kept().feed_heads(NET).unwrap().contains(&(author(0), old.pos())), "laptop holds another entry there");
+    lab.quiet().unwrap();
+    assert!(kept.feed_writer(NET).unwrap().unwrap().inc > old.inc, "the feed began again");
+    lab.log.locked().clear();
+    let sent = old.clone();
+    lab.machines[0].do_on(move |nodes, _| {
+        let n = nodes.first();
+        n.shared().link2_entry(&n.shared().network().unwrap(), &sent, &[HOSTS[1].into(), HOSTS[2].into()], None);
+    });
+    lab.wait(1000);
+    let came = format!("{}.{} of {}'s feed", old.inc, old.seq, HOSTS[0]);
+    let log = lab.log.locked().join("\n");
+    assert!(!log.contains(&came), "{log}");
+    drop(lab);
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
