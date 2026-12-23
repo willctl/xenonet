@@ -53,7 +53,7 @@ pub struct Prepared {
 }
 
 /// The hex SHA-256 of some text.
-fn sha256_hex(text: &str) -> String {
+pub(super) fn sha256_hex(text: &str) -> String {
     use sha2::{Digest, Sha256};
     use std::fmt::Write as _;
     Sha256::digest(text.as_bytes()).iter().fold(String::new(), |mut h, b| {
@@ -112,7 +112,7 @@ fn codex_settings_sha(app: &str, pin: &super::codex::Pin) -> String {
 }
 
 /// An app's name as a person reads it.
-fn name_of(app: &str) -> &str {
+pub(super) fn name_of(app: &str) -> &str {
     match app {
         "claude" => "Claude Code",
         "codex" => "Codex",
@@ -317,7 +317,20 @@ impl CellRunner {
     /// The prepared cell a run clones, with the lock that keeps a prepare
     /// from replacing it meanwhile (held until the guard is dropped). While
     /// a prepare works, there is nothing to clone.
+    ///
+    /// A cell whose check failed for the app is refused (`check.rs`): the
+    /// check itself, which has to begin from that cell to say otherwise, goes
+    /// through [`CellRunner::prepared_to_clone`].
     pub fn prepared_for_run(&self, wall: &Wall, app: &str) -> Result<(Prepared, File), ConfineError> {
+        let found = self.prepared_to_clone(wall, app)?;
+        match self.standing(wall, &found.0).refusal(app) {
+            Some(why) => Err(ConfineError::Host(why)),
+            None => Ok(found),
+        }
+    }
+
+    /// The same, whatever its check says.
+    pub(super) fn prepared_to_clone(&self, wall: &Wall, app: &str) -> Result<(Prepared, File), ConfineError> {
         let lock = self.open_lock()?;
         lock.try_lock_shared().map_err(|_| {
             ConfineError::Host("`xenonet cells prepare` is working on the prepared cell, so nothing can be cloned from it now: try again when it has finished".into())
@@ -354,6 +367,8 @@ impl CellRunner {
         }
         // Nothing says the old cell is ready from here on.
         let _ = std::fs::remove_file(self.record_file(wall));
+        // What was found out about the old cell says nothing of the new one.
+        self.forget_check(wall)?;
         let cells = self.cells()?;
         if cells.get(&name).is_ok() {
             cells.remove(&name).await.map_err(host)?;
@@ -574,6 +589,11 @@ fn codex_env(dir: &str) -> Vec<String> {
 /// built-in workspace profile for a key's run, and under the ChatGPT run's
 /// own profile (which the requirements define, so they are asked for).
 pub(super) fn sandbox_probe(dir: &str, chatgpt: bool) -> Vec<String> {
+    in_sandbox(dir, chatgpt, &["/bin/sh", "-c", PROC_LISTING])
+}
+
+/// `command` in Codex's sandbox, in `dir`.
+pub(super) fn in_sandbox(dir: &str, chatgpt: bool, command: &[&str]) -> Vec<String> {
     let mut a = codex_env(dir);
     a.extend(argv(&[wrapper::CODEX_PATH, "sandbox", "-P"]));
     if chatgpt {
@@ -581,7 +601,8 @@ pub(super) fn sandbox_probe(dir: &str, chatgpt: bool) -> Vec<String> {
     } else {
         a.push(":workspace".into());
     }
-    a.extend(argv(&["-C", dir, "--", "/bin/sh", "-c", PROC_LISTING]));
+    a.extend(argv(&["-C", dir, "--"]));
+    a.extend(argv(command));
     a
 }
 
