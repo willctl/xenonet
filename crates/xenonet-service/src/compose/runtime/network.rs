@@ -47,6 +47,7 @@
 use crate::compose::runtime::engine::{event, Side};
 use crate::compose::runtime::Runtime;
 use serde_json::{json, Map, Value};
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, Weak};
 use xenonet_adapter::apps::is_session_id;
@@ -263,10 +264,53 @@ pub(crate) fn send_with(w: &Runtime, to: To, kind: Kind, body: Value, authority:
 /// A body into `network`, named: the network a request came in, for an
 /// answer made on another thread; or the one a request was sent through.
 /// None is the network of the frame in hand, else the only one.
+///
+/// What applying an entry sends goes once its transaction is committed
+/// (`once_committed`): the thread that sends takes the network's locks,
+/// which other threads hold while they wait for the store.
 pub(crate) fn send_in(w: &Runtime, network: Option<String>, to: To, kind: Kind, body: Value, authority: Option<Value>) {
-    if let Err(e) = net(w).send(Outgoing { network, to, kind, body, authority }) {
-        w.log("warn", "net.send", &format!("a {} for the network wasn't queued: {e}", kind.as_str()));
+    once_committed(w, move |w| {
+        debug_assert!(w.setup.db.as_ref().is_none_or(|d| !d.in_transaction()), "a {} sent inside a store transaction", kind.as_str());
+        if let Err(e) = net(w).send(Outgoing { network, to, kind, body, authority }) {
+            w.log("warn", "net.send", &format!("a {} for the network wasn't queued: {e}", kind.as_str()));
+        }
+    });
+}
+
+type Later = Box<dyn FnOnce(&Runtime)>;
+
+thread_local! {
+    /// What this thread's transaction puts off until it's committed, in
+    /// order; None outside `applying`.
+    static LATER: RefCell<Option<Vec<Later>>> = const { RefCell::new(None) };
+}
+
+/// Runs `job` once the entries this thread is applying are committed, and
+/// not at all if they're rolled back; now, when it's applying none.
+pub(crate) fn once_committed(w: &Runtime, job: impl FnOnce(&Runtime) + 'static) {
+    if LATER.with_borrow(Option::is_some) {
+        LATER.with_borrow_mut(|l| l.get_or_insert_default().push(Box::new(job)));
+    } else {
+        job(w);
     }
+}
+
+/// `f`, which applies entries, in one transaction, then what it put off, in
+/// the network the entries came in and before the next is taken.
+fn applying<T>(
+    w: &Runtime,
+    db: &xenonet_store::Db,
+    f: impl FnOnce() -> std::result::Result<T, xenonet_store::sql::SqlError>,
+) -> std::result::Result<T, xenonet_store::sql::SqlError> {
+    LATER.set(Some(Vec::new()));
+    let out = db.transaction(f);
+    let later = LATER.take().unwrap_or_default();
+    if out.is_ok() {
+        for job in later {
+            job(w);
+        }
+    }
+    out
 }
 
 fn store<T>(w: &Runtime, f: impl FnOnce(&EngineStore) -> xenonet_store::sql::Result<T>) -> Result<T> {
@@ -450,7 +494,7 @@ pub fn entry_in(w: &Runtime, a: Arrived) {
     // (the run it starts, the prompt it holds): it's taken in the
     // transaction, and acted on once that's committed, at most once.
     let mut after = None;
-    let offered = db.transaction(|| -> std::result::Result<Offer, xenonet_store::sql::SqlError> {
+    let offered = applying(w, &db, || {
         let offer = Feed::new(db.feeds()).offer(entry).map_err(kept_error)?;
         if let Offer::New(entries) = &offer {
             for (i, e) in entries.iter().enumerate() {
@@ -521,7 +565,7 @@ pub fn compacted_in(w: &Runtime, a: CompactedIn) {
     let CompactedIn { host, compacted, .. } = a;
     let (author, network) = (compacted.compact().author.clone(), compacted.compact().group.clone());
     let mut after = Vec::new();
-    let offered = db.transaction(|| -> std::result::Result<Offer, xenonet_store::sql::SqlError> {
+    let offered = applying(w, &db, || {
         let offer = Feed::new(db.feeds()).offer_compacted(compacted).map_err(kept_error)?;
         if let Offer::New(entries) = &offer {
             for e in entries {
@@ -670,15 +714,14 @@ pub fn unfreeze(w: &Runtime, author: &str, network: &str) -> std::result::Result
         .ok_or_else(|| format!("{author} isn't a member of the network"))?;
     let _one = w.net.taking.locked();
     let none = json!({});
-    let released = db
-        .transaction(|| -> std::result::Result<usize, xenonet_store::sql::SqlError> {
-            let entries = Feed::new(db.feeds()).unfreeze(author, network).map_err(kept_error)?;
-            for e in &entries {
-                apply(w, &host, e, &none);
-            }
-            Ok(entries.len())
-        })
-        .map_err(|e| e.to_string())?;
+    let released = applying(w, &db, || {
+        let entries = Feed::new(db.feeds()).unfreeze(author, network).map_err(kept_error)?;
+        for e in &entries {
+            apply(w, &host, e, &none);
+        }
+        Ok(entries.len())
+    })
+    .map_err(|e| e.to_string())?;
     if let Ok(Some(a)) = Feed::new(db.feeds()).ack(author, network) {
         net(w).ack(network, &host, a.inc, a.high);
     }

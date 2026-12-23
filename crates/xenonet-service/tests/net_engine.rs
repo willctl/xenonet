@@ -2163,6 +2163,153 @@ async fn a_compaction_ends_what_its_live_set_no_longer_holds() {
     let _ = std::fs::remove_dir_all(root);
 }
 
+/// Waits for `n` threads to say they're done. The runtime's threads are
+/// stuck on the locks too when they don't, so the test can't unwind: it
+/// ends here.
+async fn all_done(finished: std::sync::mpsc::Receiver<&'static str>, n: usize, secs: u64) {
+    let waited = tokio::task::spawn_blocking(move || {
+        let end = std::time::Instant::now() + Duration::from_secs(secs);
+        let mut done = Vec::new();
+        while done.len() < n {
+            match finished.recv_timeout(end.saturating_duration_since(std::time::Instant::now())) {
+                Ok(what) => done.push(what),
+                Err(_) => return Err(done),
+            }
+        }
+        Ok(())
+    });
+    if let Err(done) = waited.await.unwrap() {
+        eprintln!("only {done:?} were done after {secs} s, of {n}: a deadlock");
+        std::process::exit(101);
+    }
+}
+
+fn close_links(h: &Host) {
+    for l in h.svc.node().shared().link2().unwrap().links.mesh().links() {
+        l.close(xenonet_net::dial::Close::Done);
+    }
+}
+
+/// An entry is applied in a store transaction that reads the roster, the
+/// connections, the people, the policy and the runs named. Threads that
+/// keep one of those in the store meanwhile wait for the store before they
+/// lock it, so the transaction never waits for them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn nothing_waits_for_the_store_while_it_holds_what_a_transaction_reads() {
+    use xenonet_engine::delivery::policy::Guard;
+    use xenonet_net::feed::Kind as EntryKind;
+    let root = std::env::temp_dir().join(format!("xenonet-net-store-order-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let (a, b, c) = three(&root, [vec![], vec![], vec![]]).await;
+    let network = c.svc.node().shared().network().unwrap().id.clone();
+    let (done, finished) = std::sync::mpsc::channel();
+    let (entered, inside) = std::sync::mpsc::channel();
+    {
+        let (world, done, network) = (c.world.clone(), done.clone(), network.clone());
+        std::thread::spawn(move || {
+            let db = world.setup.db.clone().unwrap();
+            let r: Result<(), xenonet_store::sql::SqlError> = db.transaction(|| {
+                entered.send(()).unwrap();
+                // The threads below are waiting for the store by now.
+                std::thread::sleep(Duration::from_millis(1500));
+                let g = xenonet_service::compose::runtime::ground::governance(&world).unwrap();
+                let facts = xenonet_net::ground::within(&network, || g.facts());
+                assert!(facts.view.is_some());
+                let _ = g.identity().person_id();
+                g.identity().with_seen(|_| Ok(())).unwrap();
+                world.policy.visible("claude:none", &json!({})).unwrap();
+                assert!(!world.starts.names_run("laptop", &network, "claude:none", None));
+                let _ = world.starts.network_of("claude:none", None);
+                Ok(())
+            });
+            r.unwrap();
+            done.send("the transaction").unwrap();
+        });
+    }
+    tokio::task::spawn_blocking(move || inside.recv().unwrap()).await.unwrap();
+    close_links(&c);
+    let run = |what: &'static str, f: Box<dyn FnOnce() + Send>| {
+        let done = done.clone();
+        std::thread::spawn(move || {
+            f();
+            done.send(what).unwrap();
+        });
+    };
+    let (node, world) = (c.svc.node().shared().clone(), c.world.clone());
+    let n = node.clone();
+    run("an entry written", Box::new(move || drop(n.write_entry(EntryKind::Handoff, offer(1)).unwrap())));
+    run("the presence taken", Box::new(move || node.identity().with_seen(|_| Ok(())).unwrap()));
+    let w = world.clone();
+    run("an audit", Box::new(move || drop(w.policy.audit(json!({ "what": "test" })).unwrap())));
+    let w = world.clone();
+    run("a run's network", Box::new(move || w.starts.note_network("claude:run", Some("net_x".into()))));
+    all_done(finished, 5, 15).await;
+    for h in [&a, &b, &c] {
+        live(h, 3).await;
+    }
+    drop((a, b, c));
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// Two machines that send each other messages and claims from several
+/// threads, over a connection that keeps dropping: each message taken is
+/// answered with a receipt, and nobody waits for good.
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn machines_that_send_to_each_other_over_a_link_that_drops_never_stop() {
+    use xenonet_engine::delivery::policy::Guard;
+    use xenonet_model::ops::{Kind, Outgoing, To};
+    const THREADS: usize = 3;
+    const EACH: usize = 150;
+    let root = std::env::temp_dir().join(format!("xenonet-net-both-ways-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let (a, b, c) = three(&root, [vec![], vec![sess(L1, "Fix the login form", "/tmp")], vec![sess(D2, "Refunds", "/tmp")]]).await;
+    let project = "prj_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    let (done, finished) = std::sync::mpsc::channel();
+    let ways = [(&b, L1, &c, D2), (&c, D2, &b, L1)];
+    for (way, (from, sender, to, target)) in ways.iter().enumerate() {
+        for t in 0..THREADS {
+            let (net, world, done) = (from.svc.net(), from.world.clone(), done.clone());
+            let (agent, target, sender, to) = (from.agt(sender), to.agt(target), sender.to_string(), to.name.to_string());
+            std::thread::spawn(move || {
+                for i in 0..EACH {
+                    let mid = format!("msg_00000000-0000-4000-8{way}{t:02}-{i:012}");
+                    let message = json!({
+                        "schema": "network/send/v1", "mid": mid, "sender": sender, "senderKind": "agent", "agent": agent, "target": target,
+                        "body": format!("{way} {t} {i}"), "replyTo": null, "scope": null, "kind": "message", "hops": 0, "at": now_ms() as i64,
+                    });
+                    net.send(Outgoing { network: None, authority: None, to: To::Host(to.clone()), kind: Kind::Message, body: message }).unwrap();
+                    if i % 5 == 0 {
+                        let claim = json!({ "schema": "network/claim/v1", "op": "claim", "project": project, "path": format!("src/{t}/"), "agent": agent });
+                        net.send(Outgoing { network: None, authority: None, to: To::All, kind: Kind::Claims, body: claim }).unwrap();
+                        let _ = world.policy.audit(json!({ "what": "test" }));
+                    }
+                }
+                done.send("a sender").unwrap();
+            });
+        }
+    }
+    for _ in 0..12 {
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        close_links(&c);
+    }
+    all_done(finished, ways.len() * THREADS, 30).await;
+    // Both still take what the other sends.
+    for (from, sender, to, _) in ways {
+        let claim = json!({ "schema": "network/claim/v1", "op": "claim", "project": project, "path": "last/", "agent": from.agt(sender) });
+        from.svc.net().send(Outgoing { network: None, authority: None, to: To::All, kind: Kind::Claims, body: claim }).unwrap();
+        until("the last claim", 30, || async {
+            to.world.store.with(|s| s.claims_in(project, now_ms()).unwrap().iter().any(|r| r.text("host") == Some(from.name) && r.text("path") == Some("last/")))
+        })
+        .await;
+    }
+    drop((a, b, c));
+    let _ = std::fs::remove_dir_all(root);
+}
+
 /// A claim made again is kept while its later entry is open: a compaction
 /// that drops the entry it was first made with ends that entry, not the
 /// claim, at a member that heard every entry and at one that gets the
