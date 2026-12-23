@@ -635,6 +635,28 @@ async fn managing_actors_is_the_windows_or_yours_never_an_actors() {
     assert_eq!(go(&ctx, "POST", "/api/actors/%20not%20a%20slug/gateway/ask", &[], Some(json!({}))).await.status, 404);
 }
 
+/// What the console writes: clearing an alert, opening a session in its app,
+/// handing one off, moving the map about. An agent that reads the file's
+/// credential does none of it.
+#[tokio::test]
+async fn the_consoles_own_writes_are_the_windows_or_yours() {
+    let (ctx, f) = service();
+    let key = ctx.window_key.reveal().to_string();
+    let writes = [("POST", "/api/ack"), ("POST", "/api/open"), ("POST", "/api/handoff"), ("POST", "/api/layout"), ("DELETE", "/api/layout")];
+    *f.person.lock().unwrap() = json!({ "ok": false, "reason": "it came from under a Claude Code process" });
+    for (m, p) in writes {
+        for with in [&[][..], &[AGENT][..]] {
+            let r = go(&ctx, m, p, with, Some(json!({}))).await;
+            assert_eq!((r.status, r.body_json()["code"].clone()), (403, json!("yours")), "{m} {p}: {}", r.body_json());
+        }
+        assert_ne!(go(&ctx, m, p, &[("x-xenonet-window", &key)], Some(json!({}))).await.status, 403, "{m} {p}: the window");
+    }
+    *f.person.lock().unwrap() = json!({ "ok": true });
+    for (m, p) in writes {
+        assert_ne!(go(&ctx, m, p, &[], Some(json!({}))).await.status, 403, "{m} {p}: from your terminal");
+    }
+}
+
 /// A token opens no row that doesn't list actors, alone or beside another
 /// credential: not the map, nor your record, nor opening a session.
 #[tokio::test]
@@ -1194,7 +1216,7 @@ async fn reads_that_matter_take_the_window_a_checked_session_or_you() {
     let (ctx, f) = service();
     let key = ctx.window_key.reveal().to_string();
     *f.person.lock().unwrap() = json!({ "ok": false, "reason": "this is yours to do, and it came from under a Claude Code process; run it in your own terminal or in XenoNet" });
-    for p in ["/api/engine/state", "/api/delivery", "/api/search?q=refunds", "/api/handoff?nodeId=x"] {
+    for p in ["/api/engine/state", "/api/delivery", "/api/search?q=refunds", "/api/handoff?nodeId=x", "/api/collision?a=claude:x&b=claude:y"] {
         // The file's credential alone, from under an agent: refused, as an
         // unchecked caller authz doesn't let read it.
         let r = go(&ctx, "GET", p, &[], None).await;

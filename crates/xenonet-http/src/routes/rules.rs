@@ -176,7 +176,6 @@ pub const RULES: &[Rule] = &[
     r("GET",    "/api/constellation/labels", LOCAL, Read(Map)),
     r("GET",    "/api/sessions", LOCAL, Read(Map)),
     far("GET",  "/api/session/*/stats", LOCAL, Read(Map)),
-    far("GET",  "/api/collision", LOCAL, Read(Map)),
     far("GET",  "/api/mcp", LOCAL, Read(Map)),
     r("GET",    "/api/system", LOCAL, Read(Map)),
     r("GET",    "/api/spend", LOCAL, Read(Map)),
@@ -188,18 +187,20 @@ pub const RULES: &[Rule] = &[
 
     // ---- reads that matter ----
     far("GET",  "/api/session/*/transcript", &[Checked(Transcripts)], Read(Transcripts)),
+    // The edits of two sessions, with their text.
+    far("GET",  "/api/collision", &[Checked(Transcripts)], Read(Transcripts)),
     r("GET",    "/api/search", &[Checked(Search)], Read(Search)),
     r("GET",    "/api/handoff", &[Checked(Transcripts)], Read(Transcripts)),
     r("GET",    "/api/engine/state", &[Checked(State)], Read(State)),
     r("GET",    "/api/delivery", &[Checked(State)], Read(State)),
 
     // ---- the window's console and its settings ----
-    r("POST",   "/api/ack", LOCAL, Nothing),
-    r("POST",   "/api/open", LOCAL, Nothing),
-    r("POST",   "/api/handoff", LOCAL, Doing::Act(Action::Handoff)),
+    r("POST",   "/api/ack", YOU, Nothing),
+    r("POST",   "/api/open", YOU, Nothing),
+    r("POST",   "/api/handoff", YOU, Doing::Act(Action::Handoff)),
     r("GET",    "/api/layout", LOCAL, Nothing),
-    r("POST",   "/api/layout", LOCAL, Nothing),
-    r("DELETE", "/api/layout", LOCAL, Nothing),
+    r("POST",   "/api/layout", YOU, Nothing),
+    r("DELETE", "/api/layout", YOU, Nothing),
     r("POST",   "/api/logs/page", LOCAL, Nothing),
     r("GET",    "/api/logs", YOU, Nothing),
     r("GET",    "/api/themes", LOCAL, Nothing),

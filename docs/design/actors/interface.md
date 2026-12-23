@@ -1090,9 +1090,6 @@ The actor API adds no route that reads transcripts.
   read the credential from its file and send that instead. Reads that matter (search, transcripts) are
   checked: the window, your terminal or a session whose process passes
   ([authorization.md](../authorization.md), "The local API").
-- **The console's other write routes.** `/api/open`, `/api/handoff`,
-  `/api/ack` and `/api/layout` take any local credential. The window's
-  key, or the `You` rule, would suit them.
 - **Telling a hardware click from a posted one.**
   - Apple documents an event field that "contains the event source Unix
     process ID" ([Apple][cg-source-pid]).
