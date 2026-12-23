@@ -154,8 +154,19 @@ function fix() {
   cargo(["metadata", "--format-version", "1"], xenolith);
 }
 
+// --locked refuses a lock its Cargo.toml has moved past, as Xenolith's is once a library's own
+// requirement moves (a new major in the root's Cargo.toml): that is what --fix is for.
+function settled() {
+  try {
+    return compare();
+  } catch (err) {
+    if (!fixing || !/--locked was passed/.test(err.message)) throw err;
+    return { problems: [], versions: 1, shared: 0 };
+  }
+}
+
 const fixing = process.argv.includes("--fix");
-let result = compare();
+let result = settled();
 if (fixing && result.versions) {
   process.stderr.write("Moving xenolith/rust/Cargo.lock to the root's versions of the packages both hold\n");
   fix();
