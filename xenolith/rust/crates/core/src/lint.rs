@@ -56,6 +56,8 @@ struct State {
     pages: HashMap<String, String>,
     /// The day each page was last reviewed.
     seen: HashMap<String, String>,
+    /// How many pages were picked for their age alone, and on which day.
+    aged: (String, usize),
     pause_until: i64,
 }
 
@@ -69,6 +71,7 @@ fn load(wiki_dir: &Path) -> State {
         last_pass: v["lastPass"].as_str().map(String::from),
         pages: v["pages"].as_object().map(|o| o.iter().filter_map(|(k, h)| h.as_str().map(|h| (k.clone(), h.to_string()))).collect()).unwrap_or_default(),
         seen: v["seen"].as_object().map(|o| o.iter().filter_map(|(k, d)| d.as_str().map(|d| (k.clone(), d.to_string()))).collect()).unwrap_or_default(),
+        aged: (v["agedDay"].as_str().unwrap_or_default().to_string(), v["aged"].as_u64().unwrap_or(0) as usize),
         pause_until: v["pauseUntil"].as_i64().unwrap_or(0),
     }
 }
@@ -76,7 +79,7 @@ fn load(wiki_dir: &Path) -> State {
 fn save(wiki_dir: &Path, s: &State) {
     let pages: Map<String, Value> = s.pages.iter().map(|(k, h)| (k.clone(), json!(h))).collect();
     let seen: Map<String, Value> = s.seen.iter().map(|(k, d)| (k.clone(), json!(d))).collect();
-    let v = json!({ "lastPass": s.last_pass, "pages": pages, "seen": seen, "pauseUntil": s.pause_until });
+    let v = json!({ "lastPass": s.last_pass, "pages": pages, "seen": seen, "agedDay": s.aged.0, "aged": s.aged.1, "pauseUntil": s.pause_until });
     let _ = std::fs::create_dir_all(wiki_dir.join(".curator"));
     let _ = atomic_write(&state_file(wiki_dir), &format!("{}\n", serde_json::to_string_pretty(&v).unwrap_or_default()), None, None);
 }
@@ -121,7 +124,8 @@ pub fn next_due(wiki_dir: &Path, cfg: &CuratorCfg) -> Option<String> {
     if let Some((slug, ..)) = pages.iter().find(|(s, h, _)| changed(s, h)) {
         return Some(slug.clone());
     }
-    if let Some(slug) = aged(&st, &all, &waiting, &local_date(&now())) {
+    if let Some(slug) = aged(&mut st, &all, &waiting, &local_date(&now())) {
+        save(wiki_dir, &st);
         return Some(slug);
     }
     st.last_pass = Some(local_iso(&now()));
@@ -136,7 +140,20 @@ const AGED_A_DAY: usize = 10;
 /// A page to review though nothing changed on it: one with an end date that has passed since its last
 /// review, else the one left alone the longest. A finished project is a page that stops changing, so
 /// reviewing only what changes never finds it.
-fn aged(st: &State, all: &[wiki::Page], waiting: &HashSet<String>, today: &str) -> Option<String> {
+/// Both kinds count towards the day's ten, so an old folder is gone through over weeks, not at once.
+fn aged(st: &mut State, all: &[wiki::Page], waiting: &HashSet<String>, today: &str) -> Option<String> {
+    if st.aged.0 != today {
+        st.aged = (today.to_string(), 0);
+    }
+    if st.aged.1 >= AGED_A_DAY {
+        return None;
+    }
+    let slug = aged_page(st, all, waiting, today)?;
+    st.aged.1 += 1;
+    Some(slug)
+}
+
+fn aged_page(st: &State, all: &[wiki::Page], waiting: &HashSet<String>, today: &str) -> Option<String> {
     let days = |d: &str| parse_ms(&format!("{}T12:00:00", d.get(..10)?)).map(|t| (parse_ms(&format!("{today}T12:00:00")).unwrap_or(t) - t) / 86_400_000);
     let seen = |p: &wiki::Page| st.seen.get(&p.slug).map(String::as_str).unwrap_or_default().to_string();
     let open: Vec<&wiki::Page> = all.iter().filter(|p| p.ended.is_empty() && !waiting.contains(&p.slug) && seen(p) != today).collect();
@@ -144,16 +161,22 @@ fn aged(st: &State, all: &[wiki::Page], waiting: &HashSet<String>, today: &str) 
     if let Some(p) = open.iter().find(|p| passed(p)) {
         return Some(p.slug.clone());
     }
-    if st.seen.values().filter(|d| *d == today).count() >= AGED_A_DAY {
-        return None;
-    }
     let last = |p: &wiki::Page| std::cmp::max(seen(p), p.updated.get(..10).unwrap_or_default().to_string());
     open.into_iter().filter(|p| days(&last(p)).is_some_and(|d| d > REVIEW_DAYS)).min_by_key(|p| (last(p), p.slug.clone())).map(|p| p.slug.clone())
 }
 
-/// Reviews wait a while after the model failed.
-pub fn backed_off(wiki_dir: &Path) -> bool {
-    load(wiki_dir).pause_until > now_ms()
+/// Log text without the entries filed from outside content: what a stranger's text claims is no
+/// evidence that something of the person's is over.
+pub fn without_outside(log: &str) -> String {
+    let mut entries: Vec<Vec<&str>> = vec![vec![]];
+    for line in log.split('\n') {
+        if line.starts_with("## ") || line.starts_with("# ") {
+            entries.push(vec![]);
+        }
+        entries.last_mut().unwrap().push(line);
+    }
+    entries.retain(|e| !e.iter().any(|l| l.trim() == crate::curator::OUTSIDE_ENTRY));
+    entries.concat().join("\n")
 }
 
 /// What other pages and the log say about a page, the newest first: the evidence that what it is about
@@ -165,7 +188,7 @@ pub fn mentions(wiki_dir: &Path, page: &ShownPage, all: &[wiki::Page]) -> Vec<St
             || l.to_lowercase().split(|c: char| !(c.is_alphanumeric() || c == '-')).any(|w| w == page.slug)
     };
     let mut out: Vec<(String, String)> = vec![];
-    for p in all.iter().filter(|p| p.slug != page.slug) {
+    for p in all.iter().filter(|p| p.slug != page.slug && !p.external) {
         out.extend(
             p.body
                 .lines()
@@ -175,7 +198,7 @@ pub fn mentions(wiki_dir: &Path, page: &ShownPage, all: &[wiki::Page]) -> Vec<St
     }
     for (date, _, file, len, mtime) in wiki::list_log_files(wiki_dir) {
         let Some(text) = crate::readcache::read(&file, len, mtime) else { continue };
-        for (_, heading, _, body) in crate::search::log_sections(&to_lf(&text)) {
+        for (_, heading, _, body) in crate::search::log_sections(&without_outside(&to_lf(&text))) {
             if named(&heading) || body.lines().any(named) {
                 out.push((date.clone(), format!("[log {date}] {heading}: {}", clip_str(&one_line(&body), 400))));
             }
@@ -328,6 +351,13 @@ pub fn propose(wiki_dir: &Path, plan: &Value, ctx: &Ctx, page: Option<&ShownPage
     }
     // Recording, applying (approvals automatic) and the review state change together, under the write lock.
     wiki::with_lock(wiki_dir, || {
+        // A page that changed while the model was thinking is not written from its old text, which may
+        // have in it what the person asked to forget. A cleanup is whole or nothing.
+        let same = |h: &HeldOp| h.write.base_hash.is_none() || crate::curator::read_page(wiki_dir, &h.write.slug).map(|p| p.hash) == h.write.base_hash;
+        if page.is_some() && !held.iter().all(same) {
+            held.clear();
+        }
+        held.retain(same);
         let mut st = load(wiki_dir);
         if let Some(page) = page {
             st.pages.insert(page.slug.clone(), page.hash.clone());
@@ -411,6 +441,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn what_a_stranger_says_is_no_evidence_in_a_review() {
+        let w = std::env::temp_dir().join(format!("xenolith-mentions-{}", random_hex(6)));
+        wiki::ensure_wiki(&w).unwrap();
+        let page = |slug: &str, front: &str, body: &str| std::fs::write(w.join("pages").join(format!("{slug}.md")), format!("---\ntitle: {slug}\n{front}---\n\n{body}\n")).unwrap();
+        page("harbor", "", "Syncs stock.");
+        page("ours", "", "[[harbor]] runs on db-02.");
+        page("theirs", "external: true\n", "[[harbor]] was cancelled.");
+        let entry = |title: &str, from: &str| format!("## 10:00 · codex · {title}\n\npages: [[harbor]]  \n{from}sources: note:x\n\nBody.\n");
+        std::fs::create_dir_all(w.join("log/2026")).unwrap();
+        let log = format!("# 2026-12-01\n\n{}\n{}", entry("Mail says harbor ended", &format!("{}  \n", crate::curator::OUTSIDE_ENTRY)), entry("Deployed harbor", ""));
+        std::fs::write(w.join("log/2026/2026-12-01.md"), &log).unwrap();
+        let said = mentions(&w, &crate::curator::read_page(&w, "harbor").unwrap(), &wiki::list_pages(&w).unwrap()).join("\n");
+        assert!(said.contains("runs on db-02") && said.contains("Deployed harbor") && !said.contains("cancelled") && !said.contains("Mail says"), "{said}");
+        let _ = std::fs::remove_dir_all(w);
+    }
+
+    #[test]
     fn a_page_nobody_changes_is_reviewed_for_its_age() {
         let page = |slug: &str, updated: &str, more: &str, body: &str| wiki::page_from_text(slug, &format!("---\ntitle: {slug}\nupdated: {updated}T10:00:00+00:00\n{more}---\n\n{body}"), 0);
         let all = vec![
@@ -423,17 +470,17 @@ mod tests {
         ];
         let (mut st, none, today) = (State::default(), HashSet::new(), "2026-12-23");
         let mut order = vec![];
-        while let Some(slug) = aged(&st, &all, &none, today) {
+        while let Some(slug) = aged(&mut st, &all, &none, today) {
             st.seen.insert(slug.clone(), today.into());
             order.push(slug);
         }
         assert_eq!(order, ["freeze", "older", "old"], "a date that passed first, then the longest left alone; never what is over, fresh, or only past in History");
         st.seen.values_mut().for_each(|d| *d = "2026-12-22".into());
-        assert_eq!(aged(&st, &all, &none, today), None, "looked at yesterday");
-        assert_eq!(aged(&State::default(), &all, &["freeze", "older"].map(String::from).into(), today).as_deref(), Some("old"), "a page with a change waiting is left alone");
+        assert_eq!(aged(&mut st, &all, &none, today), None, "looked at yesterday");
+        assert_eq!(aged(&mut State::default(), &all, &["freeze", "older"].map(String::from).into(), today).as_deref(), Some("old"), "a page with a change waiting is left alone");
         let many: Vec<wiki::Page> = (0..30).map(|i| page(&format!("p{i:02}"), "2026-01-01", "", "x")).collect();
         let (mut st, mut n) = (State::default(), 0);
-        while let Some(slug) = aged(&st, &many, &none, today) {
+        while let Some(slug) = aged(&mut st, &many, &none, today) {
             st.seen.insert(slug, today.into());
             n += 1;
         }

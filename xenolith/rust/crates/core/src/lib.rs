@@ -32,6 +32,7 @@ pub mod owner;
 pub mod paths;
 pub mod readcache;
 pub mod reqlog;
+pub mod safeguard;
 pub mod search;
 pub mod secrets;
 pub mod settings;

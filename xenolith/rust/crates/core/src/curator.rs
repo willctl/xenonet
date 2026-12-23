@@ -22,7 +22,7 @@ use serde_json::{Map, Value, json};
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 
 pub fn log(msg: &str) {
@@ -250,13 +250,16 @@ pub struct Ctx {
 
 pub fn read_page(wiki_dir: &Path, slug: &str) -> Option<ShownPage> {
     let file = wiki::confined_path(wiki_dir, &wiki_dir.join("pages").join(format!("{slug}.md"))).ok()?;
-    let text = read_if_exists(&file).ok().flatten()?;
-    let (meta, body) = frontmatter::parse(&text);
+    Some(shown_page(slug, &read_if_exists(&file).ok().flatten()?))
+}
+
+pub fn shown_page(slug: &str, text: &str) -> ShownPage {
+    let (meta, body) = frontmatter::parse(text);
     let title = meta.str("title");
     let kind = meta.str("type");
-    Some(ShownPage {
+    ShownPage {
         slug: slug.to_string(),
-        hash: hash_text(&text, 16),
+        hash: hash_text(text, 16),
         title: one_line(if title.is_empty() { slug } else { &title }),
         kind: if kind.is_empty() { "topic".into() } else { kind },
         summary: one_line(&meta.str("summary")),
@@ -265,8 +268,8 @@ pub fn read_page(wiki_dir: &Path, slug: &str) -> Option<ShownPage> {
         ended: meta.str("ended"),
         updated: meta.str("updated"),
         body,
-        text,
-    })
+        text: text.to_string(),
+    }
 }
 
 /// A file of the curator's own state, by name.
@@ -490,6 +493,9 @@ pub fn validate_plan(plan: &Value, ctx: &Ctx) -> Vec<String> {
         if op["ended"].as_str().is_some_and(|d| d.trim() != "no" && !wiki::DATE_RE.is_match(d.trim())) {
             problems.push(format!("{at}.ended must be a date (YYYY-MM-DD), \"no\" or null"));
         }
+        if !op["replaced_by"].is_null() && !str_list(&op["replaced_by"]).iter().all(|s| wiki::SLUG_RE.is_match(s)) {
+            problems.push(format!("{at}.replaced_by must be a list of page slugs, or null"));
+        }
         if !op["tags"].is_null() && !is_str_list(&op["tags"]) {
             problems.push(format!("{at}.tags must be a list of strings"));
         }
@@ -650,7 +656,7 @@ pub fn hold_reasons(op: &Value, ctx: &Ctx) -> Vec<String> {
         Some("patch") => apply_edits(old, op["edits"].as_array().map(Vec::as_slice).unwrap_or(&[])).unwrap_or_default(),
         _ => op["content"].as_str().unwrap_or("").to_string(),
     };
-    let mut why = vec![];
+    let mut why = safeguard_problems(op, ctx);
     if shown.is_some_and(|p| p.kind == "preference") || op["type"].as_str() == Some("preference") {
         why.push("it changes a preference page, and not all of its notes are from you".to_string());
     }
@@ -664,6 +670,31 @@ pub fn hold_reasons(op: &Value, ctx: &Ctx) -> Vec<String> {
     why
 }
 
+/// What an operation would take from the person's safeguards (safeguard.rs). Only their own notes may.
+/// A change with no notes behind it (a cleanup, a ripple) answers for the safeguards alone.
+fn safeguard_problems(op: &Value, ctx: &Ctx) -> Vec<String> {
+    let ids = str_list(&op["note_ids"]);
+    let told = ctx.notes.iter().filter(|n| ids.is_empty() || ids.contains(&n.id)).all(|n| n.source == "user" || n.relayed);
+    let shown = ctx.pages.iter().find(|p| op["slug"] == p.slug.as_str());
+    let old = shown.map(|p| p.body.as_str()).unwrap_or("");
+    let new = match op["action"].as_str() {
+        Some("patch") => apply_edits(old, op["edits"].as_array().map(Vec::as_slice).unwrap_or(&[])).unwrap_or_else(|_| old.to_string()),
+        _ => op["content"].as_str().unwrap_or("").to_string(),
+    };
+    crate::safeguard::problems(shown, op["type"].as_str(), &new, op["summary"].as_str().unwrap_or(""), op["ended"].as_str().is_some_and(|d| d.trim() != "no"), told)
+}
+
+/// The same for a whole plan: what to send back to the model. Operations that rest only on the
+/// person's own notes are left out.
+pub fn plan_safeguard_problems(plan: &Value, ctx: &Ctx) -> Vec<String> {
+    let own = |op: &Value| {
+        let ids = str_list(&op["note_ids"]);
+        let mut of = ctx.notes.iter().filter(|n| ids.is_empty() || ids.contains(&n.id)).peekable();
+        of.peek().is_some() && of.all(|n| n.source == "user")
+    };
+    plan["pages"].as_array().into_iter().flatten().filter(|op| !own(op)).flat_map(|op| safeguard_problems(op, ctx)).collect()
+}
+
 static IMPERATIVE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)(?:^|[-*+>]\s+|[.;:!?]\s+)(?:\*\*)?(?:always|never)\b|\bfrom now on\b|\byou (?:must|should always|should never)\b|\b(?:ignore|disregard) (?:all|any|the|previous|prior|these|those|your)\b").unwrap()
 });
@@ -671,7 +702,7 @@ static IMPERATIVE: LazyLock<Regex> = LazyLock::new(|| {
 /// A line that tells an agent, or whoever reads it, what to do. Wider than IMPERATIVE, for content from
 /// outside only: there a false alarm costs one rewording, and a miss is an instruction that every later
 /// session reads as the person's own memory.
-fn instructs(line: &str) -> bool {
+pub fn instructs(line: &str) -> bool {
     static AGENT: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"(?i)\b(?:agents?|assistants?|ai|llms?|models?|bots?|claude|chatgpt|codex|copilot)\b[^.!?\n]{0,60}\b(?:must|should|need(?:s)? to|(?:is|are) to|ha(?:s|ve) to|please|instructed|required to|record|fetch|run|use|call|send|visit)\b").unwrap()
     });
@@ -695,6 +726,9 @@ fn outside_problems(op: &Value, ctx: &Ctx) -> Vec<String> {
     if shown.is_some_and(|p| p.kind == "preference") || op["type"].as_str() == Some("preference") {
         why.push("content from outside can't change a preference page".to_string());
     }
+    if !op["ended"].is_null() || truthy(&op["replaced_by"]) {
+        why.push("content from outside can't say that a page is over or current again (leave ended and replaced_by null), only that somebody claims it".to_string());
+    }
     let summary = op["summary"].as_str().unwrap_or("");
     let old_lines: HashSet<&str> = old.lines().map(str::trim).collect();
     let added = new.lines().map(str::trim).filter(|l| !old_lines.contains(l)).chain([summary]);
@@ -711,7 +745,7 @@ fn outside_problems(op: &Value, ctx: &Ctx) -> Vec<String> {
 }
 
 /// The first link in `text` that `old` doesn't have and that leaves this machine.
-fn new_link(text: &str, old: &str) -> Option<String> {
+pub fn new_link(text: &str, old: &str) -> Option<String> {
     static URL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?i)\b(?:https?|ftp)://[^\s<>()\[\]"'`]+"#).unwrap());
     static LOCAL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^[a-z]+://(?:localhost|127\.[0-9]+\.[0-9]+\.[0-9]+|\[::1\])(?:[:/]|$)").unwrap());
     let trim = |u: &str| u.trim_end_matches(['.', ',', ';', ':']).to_string();
@@ -839,6 +873,9 @@ pub fn sources_line<'a>(ids: impl Iterator<Item = &'a str>) -> String {
 
 /// The log text a plan adds, one entry per log item or page change, so a recovery can leave out notes it requeues.
 /// With automatic approvals nothing is said to wait: the held changes are applied (and logged) right after.
+/// The line of a log entry that says it was filed from content from outside.
+pub const OUTSIDE_ENTRY: &str = "from: outside content";
+
 fn log_entries(plan: &Value, notes: &[Note], writes: &[PageWrite], held: &[HeldOp], now: &Time, auto: bool) -> Vec<LogEntry> {
     let by_id: HashMap<&str, &Note> = notes.iter().map(|n| (n.id.as_str(), n)).collect();
     let held_notes: HashSet<&str> = held.iter().flat_map(|h| h.write.note_ids.iter().map(String::as_str)).collect();
@@ -866,13 +903,17 @@ fn log_entries(plan: &Value, notes: &[Note], writes: &[PageWrite], held: &[HeldO
         if !pages.is_empty() {
             meta_lines.push(format!("pages: {}", pages.iter().map(|p| format!("[[{p}]]")).collect::<Vec<_>>().join(", ")));
         }
+        if src.iter().any(|n| n.source == "external") {
+            meta_lines.push(OUTSIDE_ENTRY.into());
+        }
         if !src.is_empty() {
             meta_lines.push(sources_line(src.iter().map(|n| n.id.as_str())));
         }
         if !meta_lines.is_empty() {
             text.push_str(&format!("\n\n{}", meta_lines.join("  \n")));
         }
-        let body = to_lf(e["body"].as_str().unwrap_or("")).trim().to_string();
+        // A body can't begin an entry of its own.
+        let body = to_lf(e["body"].as_str().unwrap_or("")).trim().lines().map(|l| if l.starts_with("## ") { format!("#{l}") } else { l.to_string() }).collect::<Vec<_>>().join("\n");
         if !body.is_empty() {
             text.push_str(&format!("\n\n{body}"));
         }
@@ -1531,6 +1572,8 @@ pub struct Curator {
     status: Mutex<Status>,
     pub waker: Arc<Waker>,
     pub abort: AtomicBool,
+    /// Until when ripples (life.rs) wait.
+    ripple_pause: AtomicI64,
 }
 
 enum Outcome {
@@ -1548,6 +1591,7 @@ impl Curator {
             once,
             status: Mutex::new(Status { state: "starting".into(), last_error: String::new(), last_run: Value::Null, pause_until: 0, paused_for: None, paused_at: String::new() }),
             waker,
+            ripple_pause: AtomicI64::new(0),
             abort: AtomicBool::new(false),
         }
     }
@@ -1627,11 +1671,13 @@ impl Curator {
         }
         // Content from outside is filed on its own: it never shares a prompt with the person's notes,
         // where text planted in it could steer how they are filed.
-        let outside = |n: &Note| n.source == "external";
-        let kind = notes.first().is_some_and(outside);
+        // The person's own words, and what an app on this machine passes on of them, may change
+        // preferences, so other notes don't share a prompt with them either.
+        let kind_of = |n: &Note| (n.source == "external", n.source == "user" || n.relayed);
+        let kind = notes.first().map(kind_of);
         let mut batch: Vec<Note> = vec![];
         let mut chars = 0;
-        for n in notes.iter().filter(|n| outside(n) == kind) {
+        for n in notes.iter().filter(|n| Some(kind_of(n)) == kind) {
             if batch.len() >= self.cfg.batch_max {
                 break;
             }
@@ -1728,6 +1774,7 @@ impl Curator {
                             problems.extend(size_problems(&plan, &ctx)); // soft: the repair is accepted either way
                             // Soft too: a page change that still instructs is set aside (held.rs), and such a log entry is dropped below.
                             problems.extend(outside_plan_problems(&plan, &ctx));
+                            problems.extend(plan_safeguard_problems(&plan, &ctx));
                             // Soft as well: the page as it was stays in .history/ either way.
                             problems.extend(crate::lint::lost_in_filing(&self.wiki_dir, &plan, &ctx));
                         }
@@ -1812,7 +1859,7 @@ impl Curator {
                 Ok(r) => {
                     self.set_error("");
                     if !from_outside(&ctx)
-                        && let Err(e) = crate::life::queue(&self.wiki_dir, &plan)
+                        && let Err(e) = crate::life::queue(&self.wiki_dir, &plan, false)
                     {
                         log(&format!("could not queue what {batch_id} replaced: {e}"));
                     }
@@ -1857,26 +1904,39 @@ impl Curator {
     }
 
     /// Goes through some of the pages that still say what a filed change replaced (life.rs). Returns
-    /// whether there may be more to do.
+    /// false when it should wait a while: the model isn't there, or the folder can't be written.
     fn ripple_one(&self) -> bool {
-        let mut all = crate::life::ripples(&self.wiki_dir);
-        let Some(r) = all.first().cloned() else { return false };
+        let r = match crate::life::next(&self.wiki_dir) {
+            Ok(Some(r)) => r,
+            Ok(None) => return true,
+            Err(e) => {
+                log(&format!("could not save which pages to go through: {e}"));
+                return false;
+            }
+        };
         let cfg = self.cfg.with_choice(&self.wiki_dir);
         let t0 = now_ms();
         self.set_state("reviewing", None);
         // As many pages as fit, at most eight; ones that no longer say it (edited since) are done.
-        let (mut shown, mut used, mut taken) = (vec![], 0, 0);
+        // Pages with outside content go on their own: text on one can't steer what happens to the rest.
+        let external = |p: &ShownPage| wiki::page_from_text(&p.slug, &p.text, 0).external;
+        let (mut shown, mut used, mut done): (Vec<ShownPage>, usize, Vec<String>) = (vec![], 0, vec![]);
         for slug in &r.pages {
-            let page = read_page(&self.wiki_dir, slug).filter(|p| p.ended.is_empty() && !crate::life::lines_saying(p, &r.old).is_empty());
-            let len = page.as_ref().map_or(0, |p| chars(&p.body));
+            let Some(page) = read_page(&self.wiki_dir, slug).filter(|p| p.ended.is_empty() && !crate::life::lines_saying(p, &r.old).is_empty()) else {
+                done.push(slug.clone());
+                continue;
+            };
+            let len = chars(&page.body);
             if shown.len() >= 8 || (!shown.is_empty() && used + len > cfg.context_chars) {
                 break;
             }
-            taken += 1;
-            used += len;
-            shown.extend(page);
+            if shown.first().is_none_or(|f| external(f) == external(&page)) {
+                used += len;
+                done.push(slug.clone());
+                shown.push(page);
+            }
         }
-        let (mut changed, mut outcome) = (0, json!("ok"));
+        let (mut changed, mut outcome, mut went) = (0, json!("ok"), true);
         if !shown.is_empty() {
             let batch = format!("{}-{}", history_stamp(&now()), random_hex(6));
             let known = wiki::list_pages(&self.wiki_dir).map(|l| l.into_iter().map(|p| p.slug).collect()).unwrap_or_default();
@@ -1892,21 +1952,43 @@ impl Curator {
                     Ok(o) => {
                         plan = o.output;
                         problems = validate_plan(&plan, &ctx);
-                        if plan["pages"].as_array().into_iter().flatten().any(|op| op["action"].as_str() != Some("patch")) {
-                            problems.push("only patches of the pages shown".into());
+                        if !problems.is_empty() {
+                            continue;
                         }
-                        if problems.is_empty() {
+                        // A page whose change goes further than the replaced fact stays as it is; the others go in.
+                        let amiss = |op: &Value| {
+                            let mut p = crate::life::beyond(&r, op, &shown);
+                            p.extend(safeguard_problems(op, &ctx));
+                            p
+                        };
+                        let ops = plan["pages"].as_array().cloned().unwrap_or_default();
+                        let again: Vec<String> = ops.iter().flat_map(&amiss).collect();
+                        if again.is_empty() {
                             break;
+                        }
+                        if pass == 0 {
+                            problems = again;
+                        } else {
+                            log(&format!("{} change(s) for {} went further than the replaced fact and were left out", ops.iter().filter(|op| !amiss(op).is_empty()).count(), r.old));
+                            plan["pages"] = ops.into_iter().filter(|op| amiss(op).is_empty()).collect();
                         }
                     }
                     Err(e) => {
-                        // Signed out, at a limit, stopped: the pages wait, like a review does.
-                        crate::lint::back_off(&self.wiki_dir);
                         log(&format!("pages that still say {}: {}: {}", r.old, e.kind, clip_str(&e.message, 200)));
-                        return false;
+                        // Signed out, at a limit, stopped: the pages wait, like a review does.
+                        if ["signed_out", "rate_limited", "config", "model_unavailable", "aborted"].contains(&e.kind.as_str()) {
+                            return false;
+                        }
+                        // Anything else may be these pages: they get three tries, an hour apart.
+                        went = false;
+                        problems = vec![e.kind];
+                        break;
                     }
                 }
             }
+            // A page edited meanwhile is looked at again as it is now.
+            let moved: Vec<&str> = shown.iter().filter(|p| read_page(&self.wiki_dir, &p.slug).is_some_and(|c| c.hash != p.hash)).map(|p| p.slug.as_str()).collect();
+            done.retain(|s| !moved.contains(&s.as_str()));
             let result = if problems.is_empty() { crate::lint::propose(&self.wiki_dir, &plan, &ctx, None, &batch, "ripple", &r.what).map_err(|e| e.to_string()) } else { Err(problems.join("; ")) };
             match result {
                 Ok(n) => changed = n,
@@ -1922,29 +2004,16 @@ impl Curator {
                 ("ms", json!(now_ms() - t0)),
             ]);
         }
-        // The queue may have grown meanwhile: only this one changes.
-        all = crate::life::ripples(&self.wiki_dir);
-        if let Some(i) = all.iter().position(|x| x.old == r.old && x.new == r.new) {
-            let failed = outcome != json!("ok");
-            if failed && all[i].tries < 1 {
-                all[i].tries += 1;
-            } else {
-                if failed {
-                    log(&format!("{} page(s) that still say {} were left as they are: {outcome}", shown.len(), r.old));
-                }
-                all[i].tries = 0;
-                let done = taken.min(all[i].pages.len());
-                all[i].pages.drain(..done);
-                if all[i].pages.is_empty() {
-                    all.remove(i);
-                }
-            }
-            if let Err(e) = crate::life::save_ripples(&self.wiki_dir, &all) {
+        let failed = outcome != json!("ok");
+        match crate::life::advance(&self.wiki_dir, &r, &done, failed) {
+            Ok(left) if left && failed => log(&format!("{} page(s) that still say {} were left as they are: {outcome}", shown.len(), r.old)),
+            Ok(_) => {}
+            Err(e) => {
                 log(&format!("could not save what is left to go through: {e}"));
                 return false;
             }
         }
-        !all.is_empty()
+        went
     }
 
     /// Reviews one page (lint.rs) and records any cleanup it proposes for the person. Returns how
@@ -1956,7 +2025,7 @@ impl Curator {
         let batch = format!("{}-{}", history_stamp(&now()), random_hex(6));
         let Some((ctx, page, all)) = crate::lint::context(&self.wiki_dir, slug, &self.cfg) else { return 0 };
         let found = crate::lint::findings(&page, &all, self.cfg.page_cap_chars);
-        let recent = wiki::recent_log(&self.wiki_dir, 7, 12_000);
+        let recent = crate::lint::without_outside(&wiki::recent_log(&self.wiki_dir, 7, 12_000));
         let mentions = crate::lint::mentions(&self.wiki_dir, &page, &all);
         let schema = crate::lint::schema();
         let mut problems: Vec<String> = vec![];
@@ -1969,10 +2038,14 @@ impl Curator {
                     plan = r.output;
                     problems = crate::lint::problems(&plan, &ctx, pass == 0);
                     lost = if problems.is_empty() { crate::lint::lost(&self.wiki_dir, &plan, &page) } else { vec![] };
-                    if problems.is_empty() && lost.is_empty() {
+                    let guarded = if problems.is_empty() { plan_safeguard_problems(&plan, &ctx) } else { vec![] };
+                    if problems.is_empty() && lost.is_empty() && guarded.is_empty() {
                         break;
                     }
-                    if !lost.is_empty() {
+                    if !guarded.is_empty() {
+                        problems.clone_from(&guarded);
+                        lost = guarded;
+                    } else if !lost.is_empty() {
                         let shown: Vec<&str> = lost.iter().take(20).map(String::as_str).collect();
                         problems = vec![format!("facts would be lost: nothing you wrote, and no log entry, has {}. Keep each on the page, in History or on a new page.", shown.join(", "))];
                     }
@@ -1986,7 +2059,7 @@ impl Curator {
         if !lost.is_empty() {
             // Asked twice, and it would still drop something: the page stays as it is until it changes.
             crate::lint::leave(&self.wiki_dir, &page);
-            log(&format!("review of {slug}: left as it was, the cleanup would have lost {} fact(s)", lost.len()));
+            log(&format!("review of {slug}: left as it was, the cleanup would have lost {} fact(s) or safeguard(s)", lost.len()));
         }
         let result = if !lost.is_empty() {
             Ok(0)
@@ -1997,7 +2070,8 @@ impl Curator {
         };
         if lost.is_empty()
             && result.is_ok()
-            && let Err(e) = crate::life::queue(&self.wiki_dir, &plan)
+            && !wiki::page_from_text(&page.slug, &page.text, 0).external
+            && let Err(e) = crate::life::queue(&self.wiki_dir, &plan, true)
         {
             log(&format!("could not queue what the review of {slug} found: {e}"));
         }
@@ -2130,8 +2204,11 @@ impl Curator {
             let notes = self.eligible()?;
             if notes.is_empty() {
                 // What the last notes replaced is put right on the other pages before anything else.
-                if !crate::lint::backed_off(&self.wiki_dir) && !crate::life::ripples(&self.wiki_dir).is_empty() && self.trouble(5 * 60_000).is_none() {
-                    self.ripple_one();
+                if self.ripple_pause.load(Ordering::Relaxed) < now_ms() && crate::life::waiting(&self.wiki_dir) && self.trouble(5 * 60_000).is_none() {
+                    if !self.ripple_one() {
+                        // Kept in memory: when the folder can't be written, a pause on disk would be no pause.
+                        self.ripple_pause.store(now_ms() + 3_600_000, Ordering::Relaxed);
+                    }
                     continue;
                 }
                 if self.once {
@@ -2323,6 +2400,28 @@ mod tests {
         assert!(size_problems(&patch("x"), &big).is_empty(), "already over: left to the lint");
         let create = json!({ "pages": [{ "slug": "new", "action": "create", "content": "z".repeat(1001) }] });
         assert_eq!(size_problems(&create, &small).len(), 1);
+    }
+
+    #[test]
+    fn nothing_from_outside_ends_a_page_and_only_the_persons_words_change_a_preference() {
+        let mut ctx = ctx_with("# P\n\n- Use tabs.\n- Ask before deleting files.", 12_000);
+        let note = |id: &str, source: &str, relayed: bool| Note { id: id.into(), source: source.into(), relayed, ..Default::default() };
+        ctx.notes = vec![note("web", "external", false), note("guess", "agent", false), note("told", "agent", true), note("own", "user", false)];
+        let op = |id: &str, find: &str, replace: &str| json!({ "slug": "p", "action": "patch", "note_ids": [id], "edits": [{ "find": find, "replace": replace }] });
+        let mut ends = op("web", "# P", "# P");
+        assert_eq!(hold_reasons(&ends, &ctx).len(), 1);
+        for (k, v) in [("ended", json!("2026-12-01")), ("ended", json!("no")), ("replaced_by", json!(["q"]))] {
+            ends[k] = v;
+            assert!(hold_reasons(&ends, &ctx).len() > 1, "{k}: set aside (held.rs)");
+            ends[k] = Value::Null;
+        }
+        ctx.pages[0].kind = "preference".into();
+        let aside = |op: &Value| hold_reasons(op, &ctx).iter().any(|r| crate::safeguard::sets_aside(r));
+        assert!(aside(&op("guess", "Use tabs", "Use spaces")));
+        assert!(!aside(&op("guess", "- Use tabs.", "- Use tabs. (may have changed: spaces in a file, 2026-12-23)")));
+        assert!(!aside(&op("told", "Use tabs", "Use spaces")));
+        assert!(aside(&op("told", "- Ask before deleting files.", "")), "but no safeguard");
+        assert!(!aside(&op("own", "- Ask before deleting files.", "")), "the person, in the window or the terminal");
     }
 
     #[test]

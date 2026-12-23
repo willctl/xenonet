@@ -1153,7 +1153,7 @@ describe('the trust gate (M2)', () => {
       }
       assert.match(text('other'), /db-011/);
       assert.match(text('oldsync'), /db-01/, 'a page that is over is left as it was');
-      assert.deepEqual(JSON.parse(fs.readFileSync(path.join(E.wikiDir, '.curator', 'ripples.json'), 'utf8')), [], 'nothing is left to go through');
+      assert.deepEqual(JSON.parse(fs.readFileSync(path.join(E.wikiDir, '.curator', 'ripples.json'), 'utf8')).map((r) => r.pages), [[]], 'nothing is left to go through');
       assert.equal((await getJson(server.port, '/api/status')).json.held, 0, 'and nothing waits for the person');
 
       const start = await ok(c, 'context_start', { app: 'codex', topic: '' });

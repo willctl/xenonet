@@ -63,10 +63,13 @@ pub fn is_history(kind: &str, heading: &str) -> bool {
 }
 
 /// Whether a query has every word of a page's title or of its slug (`title`: both, as a Unit has them).
-fn names(terms: &[String], title: &str) -> bool {
+fn names(query: &str, title: &str) -> bool {
+    static SMALL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^(?:a|an|the|to|of|and|or|for|in|on|at|with|by|from|is)$").unwrap());
+    let split = |t: &str| -> Vec<String> { PART.find_iter(&t.to_lowercase()).filter(|p| !SMALL.is_match(p.as_str())).map(|p| norm_term(p.as_str())).collect() };
+    let terms = split(query);
     let (name, slug) = title.rsplit_once(' ').unwrap_or((title, ""));
     let all = |t: &str| {
-        let words: Vec<String> = PART.find_iter(&t.to_lowercase()).map(|p| norm_term(p.as_str())).collect();
+        let words = split(t);
         !words.is_empty() && words.iter().all(|w| terms.contains(w))
     };
     all(name) || all(slug)
@@ -704,7 +707,7 @@ fn search_in(wiki_dir: &Path, files: &[Docs], query: &str, limit: i64, filters: 
         if !past && is_history(u.kind, &u.heading) {
             score *= history;
         }
-        if u.over && !past && !names(&terms, &u.title) {
+        if u.over && !past && !names(query, &u.title) {
             score *= over;
         }
         // A section that has more of the question's words beats one with a single rare word.
@@ -795,6 +798,13 @@ mod tests {
         let day = |n: i64| (now() - chrono::Duration::days(n)).format("%Y-%m-%d").to_string();
         assert_eq!(query_dates("what did I do yesterday"), [day(1)]);
         assert_eq!(query_dates("the call 3 days ago, and today"), [day(3), day(0)]);
+    }
+
+    #[test]
+    fn a_page_is_named_by_its_title_or_its_slug() {
+        for (q, yes) in [("old-sync", true), ("the old-sync config", true), ("Moving to Postgres", true), ("moving postgres", true), ("sync config", false), ("postgres", false)] {
+            assert_eq!(names(q, "Moving to Postgres old-sync"), yes, "{q}");
+        }
     }
 
     #[test]
