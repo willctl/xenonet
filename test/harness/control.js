@@ -286,8 +286,9 @@ export function xenonet(id = "demo", { port = INSTANCES[id]?.port, userData, log
     // would be thrown from the process instead of reported here.
     child.on("error", (err) => (exited ??= err.message));
     const until = Date.now() + timeout;
+    let last = null;
     while (Date.now() < until) {
-      const p = await ping();
+      const p = (last = await ping());
       if (p?.page?.ready) return done(p);
       if (exited !== null && !p) {
         // It handed off to a copy that took the lock in the meantime.
@@ -298,7 +299,7 @@ export function xenonet(id = "demo", { port = INSTANCES[id]?.port, userData, log
       }
       await sleep(500);
     }
-    throw new Error(`${name} wasn't ready after ${timeout / 1000}s; see ${path.relative(root, logFile)}`);
+    throw new Error(`${name} wasn't ready after ${timeout / 1000}s: ${last ? `its service answers, and its page: ${JSON.stringify(last.page ?? last.error)}` : "its service doesn't answer"}; see ${path.relative(root, logFile)}`);
   }
 
   // Before a new copy starts, the port has to be free and the instance's

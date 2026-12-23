@@ -624,9 +624,14 @@ mod tests {
             assert_eq!(project_hooks(&b.join("missing")), None, "a missing folder holds nothing to load");
             write(&b, "shut/x/a.txt", "x");
             std::fs::set_permissions(b.join("shut"), std::fs::Permissions::from_mode(0o000)).unwrap();
+            // Root reads a folder whatever its mode (a container an agent works
+            // in runs as root), so there the folder can't be shut to it.
+            let shut = std::fs::read_dir(b.join("shut")).is_err();
             let why = project_hooks(&b.join("shut/x"));
             std::fs::set_permissions(b.join("shut"), std::fs::Permissions::from_mode(0o755)).unwrap();
-            assert!(why.is_some_and(|w| w.contains("couldn't be read")), "a folder under one that can't be read");
+            if shut {
+                assert!(why.is_some_and(|w| w.contains("couldn't be read")), "a folder under one that can't be read");
+            }
             let _ = std::fs::remove_dir_all(&b);
         }
     }
