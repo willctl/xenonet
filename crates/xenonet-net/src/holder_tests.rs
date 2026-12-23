@@ -204,6 +204,61 @@ fn a_new_member_is_served_the_live_set_of_what_came_before_it() {
     assert_eq!(paths, [json!("src/2.rs")], "the open claim, never the released one");
 }
 
+/// `a` writes 900 kept entries (compacting at 601 if `compact`), which c
+/// takes, and goes; b meets c, and holds them all on that one connection.
+fn nine_hundred_from_a_holder(seed: u64, compact: bool) -> (Arc<Party>, Arc<Party>) {
+    let (mut s, [a, b, c, _d]) = four(seed, |_, _, _, _| {});
+    serve(&mut s, &b);
+    serve(&mut s, &c);
+    let (a2, b2, c2) = (a.clone(), b.clone(), c.clone());
+    s.client("a", async move {
+        a2.start().await?;
+        settled(&a2, &c2).await?;
+        for i in 0..600 {
+            let e = a2.claim(N1, i);
+            a2.send(&e, C);
+        }
+        if compact {
+            let c = a2.writers.locked().get_mut(N1).unwrap().compact(&a2.signer, a2.now_ms(), &[7]).unwrap();
+            a2.kept.locked().get_mut(N1).unwrap().push(c.clone());
+            a2.send(&c, C);
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            c2.admitted.locked().insert((N1.into(), "b".into()), a2.now_ms());
+        }
+        let so_far = a2.kept.locked()[N1].len();
+        for i in so_far..900 {
+            let e = a2.claim(N1, i);
+            a2.send(&e, C);
+        }
+        until("c holds them", || c2.kept_from(A, N1).len() == 900).await?;
+        turmoil::partition("a", "c");
+        turmoil::repair("b", "c");
+        settled(&b2, &c2).await?;
+        until("b stands where a does", || b2.head(&author(A), N1).seq == 900).await?;
+        assert_eq!(b2.hellos.locked().len(), 1, "on one connection");
+        Ok(())
+    });
+    cut(&s, &[("a", "b"), ("b", "c")]);
+    s.run().unwrap();
+    assert!(b.asked.locked().iter().all(|(to, _)| *to == C) && b.fetching.locked().fetches.is_empty());
+    (b, c)
+}
+
+#[test]
+fn a_holder_is_asked_again_until_its_whole_feed_came() {
+    let (b, c) = nine_hundred_from_a_holder(28, false);
+    let got = b.kept_from(A, N1);
+    assert!(in_order(&got) && got.len() == 900, "{}", got.len());
+    assert_eq!(c.served.load(Ordering::SeqCst), 900, "each once");
+}
+
+#[test]
+fn a_member_admitted_late_is_served_from_a_compact_entry_past_one_answer() {
+    let (b, _) = nine_hundred_from_a_holder(29, true);
+    let claims = b.applied.locked().iter().filter(|e| e.kind == Kind::Claim).map(|e| e.seq).collect::<Vec<_>>();
+    assert_eq!(claims, std::iter::once(7).chain(602..=900).collect::<Vec<_>>(), "what was open when it came, and all since");
+}
+
 #[test]
 fn a_fork_split_across_two_holders_is_detected() {
     let (mut s, [a, b, c, d]) = four(26, |_, _, _, _| {});

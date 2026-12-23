@@ -600,10 +600,14 @@ impl Shared {
         }
     }
 
-    /// This machine holds `author`'s feed in `network` up to `head`.
+    /// This machine holds `author`'s feed in `network` up to `head`: what a
+    /// holder has past its last answer is wanted next.
     pub(super) fn link2_filled(&self, network: &str, author: &str, head: Pos) {
-        if let Some(t) = self.link2() {
-            t.fetching.locked().fetches.filled(network, author, head);
+        let Some(t) = self.link2() else { return };
+        let by_author = self.roster().view_ref().and_then(|v| v.by_machine(author).map(|m| peer_id(&m.keys)));
+        let ask = t.fetching.locked().fetches.rest(network, author, head, by_author, self.now().max(0.0) as u64);
+        if let Some(a) = ask {
+            self.link2_ask(&t, a);
         }
     }
 
@@ -806,16 +810,21 @@ impl Machine for NodeMachine {
         // Another member's feed, served as a holder.
         let Some(t) = n.link2() else { return Vec::new() };
         let now = n.now().max(0.0) as u64;
-        let held = |from: Pos| {
+        let read = |from: Pos| {
             n.opts.persist.held(&net.id, author, from, holder::SERVE).unwrap_or_else(|e| {
                 n.log("net.link2", &format!("what this machine holds of a feed couldn't be read: {}", e.message));
                 Vec::new()
             })
         };
-        let roster = n.roster();
-        let Some(view) = roster.view_ref() else { return Vec::new() };
+        // Everything is read before the fetches' lock is taken, which the
+        // roster and the store are never waited for under.
+        let (view, admitted) = {
+            let roster = n.roster();
+            (roster.view(), holder::admitted_at(&roster, &m))
+        };
+        let held = holder::gather(from, admitted, read);
         let mut f = t.fetching.locked();
-        holder::serve(view, |mm| holder::admitted_at(&roster, mm), peer, (&net.id, author, from), held, &mut f.limits, now)
+        holder::serve(&view, |_| admitted, peer, (&net.id, author, from), |_| held, &mut f.limits, now)
     }
 
     fn ack_in(&self, peer: PeerId, network: &str, author: &str, at: Pos) {
@@ -846,6 +855,7 @@ impl Machine for NodeMachine {
                     n.log("net.link2", &format!("{} sent a compacted range of a feed whose author isn't a member", m.id));
                     return;
                 };
+                let Some(body) = n.link2().and_then(|t| t.parts.locked().take(peer, &network, &author, body)) else { return };
                 let checked = holder::compacted_of(&body).ok_or_else(|| "it doesn't read".to_string()).and_then(|c| c.verify(&by.machine).map_err(|e| e.message)).and_then(|c| {
                     if c.compact().group == network && c.compact().author == author {
                         Ok(c)
@@ -854,8 +864,12 @@ impl Machine for NodeMachine {
                     }
                 });
                 match checked {
-                    Ok(c) => n.sink.compacted(crate::sink::CompactedIn { host: by.id.clone(), compacted: c, window: view.is_window(&by.id) }),
-                let Some(body) = n.link2().and_then(|t| t.parts.locked().take(peer, &network, &author, body)) else { return };
+                    Ok(c) => {
+                        if let Some(t) = n.link2() {
+                            t.fetching.locked().fetches.compacted(&network, &author, c.compact().pos());
+                        }
+                        n.sink.compacted(crate::sink::CompactedIn { host: by.id.clone(), compacted: c, window: view.is_window(&by.id) });
+                    }
                     Err(why) => {
                         n.log("net.link2", &format!("a compacted range from {} was refused: {why}", m.id));
                         n.link2_lacks(&network, &author, peer);
@@ -898,6 +912,7 @@ impl Machine for NodeMachine {
                 t.presence.locked().theirs.up(peer);
             } else {
                 t.presence.locked().disconnected(peer, n.now().max(0.0) as u64);
+                t.parts.locked().ended(peer);
                 t.fetch_due.notify_one();
             }
         }
@@ -912,7 +927,6 @@ impl Machine for NodeMachine {
         let left = not_sent(loose, |e| t.links.send(peer, Out::Envelope(e.clone())).is_ok());
         if !left.is_empty() {
             t.keep_waiting(peer, left);
-                t.parts.locked().ended(peer);
         }
     }
 
@@ -1169,6 +1183,7 @@ pub async fn run(c: Weak<Common>, relays: Vec<String>, lan: crate::endpoint::Lan
         found: std::sync::Mutex::default(),
         record: std::sync::Mutex::default(),
         fetching: std::sync::Mutex::default(),
+        parts: std::sync::Mutex::default(),
         fetch_due: tokio::sync::Notify::new(),
         post: std::sync::Mutex::default(),
         presence: std::sync::Mutex::default(),
@@ -1183,7 +1198,6 @@ pub async fn run(c: Weak<Common>, relays: Vec<String>, lan: crate::endpoint::Lan
         n.members_changed();
     }
     // The engine says its presence whole again now there's an endpoint to
-        parts: std::sync::Mutex::default(),
     // carry it: what it said before, while none ran (a machine that just
     // joined its first network), went nowhere, and a connection sends a
     // peer only what was said.
