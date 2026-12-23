@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 // A Cursor hook that tells XenoNet's experimental Cursor reader
-// (crates/xenonet-sources/src/native/cursor.rs) about Cursor's agent sessions: which conversation
-// ran where, which files it edited, and when it ended. Cursor runs it for
-// sessionStart, afterFileEdit and sessionEnd (docs/guide/related-work.md),
-// with the hook's input on stdin; it appends one line to the file named on
-// its command line, and answers {}.
+// (adapters/cursor) about Cursor's agent sessions: which conversation ran
+// where, which files it edited, which subagents it ran, and when it ended.
+// Cursor runs it for sessionStart, afterFileEdit, subagentStop and
+// sessionEnd (docs/guide/related-work.md), with the hook's input on stdin;
+// it appends one line to the file named on its command line, and answers {}.
 //
 // From each input it keeps only the fields named in KEEP, under Cursor's own
 // names: never the prompt, the edits' text, a file's content, the model or
@@ -13,8 +13,8 @@
 import fs from "node:fs";
 import path from "node:path";
 
-const EVENTS = new Set(["sessionStart", "afterFileEdit", "sessionEnd", "stop"]);
-const KEEP = ["hook_event_name", "conversation_id", "session_id", "cursor_version", "workspace_roots", "file_path", "reason", "status"];
+const EVENTS = new Set(["sessionStart", "afterFileEdit", "subagentStop", "sessionEnd", "stop"]);
+const KEEP = ["hook_event_name", "conversation_id", "session_id", "parent_conversation_id", "child_conversation_id", "cursor_version", "workspace_roots", "file_path", "reason", "status"];
 const LINE_MAX = 16 << 10;
 
 async function main() {
@@ -24,7 +24,8 @@ async function main() {
     text += chunk;
     if (text.length > 4 << 20) break;
   }
-  const input = JSON.parse(text);
+  // On Windows the input can start with a byte order mark.
+  const input = JSON.parse(text.replace(/^\uFEFF/, ""));
   if (!out || !input || !EVENTS.has(input.hook_event_name)) return;
   const line = { at: new Date().toISOString() };
   for (const k of KEEP) if (input[k] !== undefined) line[k] = input[k];

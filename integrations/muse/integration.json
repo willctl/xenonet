@@ -1,0 +1,46 @@
+{
+  "schema": "integration/v1",
+  "id": "muse",
+  "name": "Muse",
+  "kind": "desktop",
+  "owner": [
+    "adapters/muse"
+  ],
+  "upstream": [
+    {
+      "name": "muse",
+      "registry": "manual",
+      "verified": "7.0",
+      "checked": "2026-10-08",
+      "page": "https://www.facebook.com/endo/release/appcast.xml?channel=production"
+    }
+  ],
+  "surfaces": [
+    {
+      "name": "Mac app",
+      "how": "docs",
+      "used": [
+        "adapters/muse/src/observer.rs",
+        "crates/xenonet-adapter/src/products.rs"
+      ],
+      "snapshot": "contract/app.json",
+      "source": "Homebrew's cask muse, disabled since 2026-10-01",
+      "verified": "4.0"
+    },
+    {
+      "name": "process and Info.plist",
+      "how": "recorded",
+      "used": [
+        "adapters/muse/src/observer.rs"
+      ],
+      "source": "docs/design/actors/muse.md, section 8: an install on a Mac",
+      "verified": "7.0"
+    }
+  ],
+  "minimum": null,
+  "unverified": [
+    "The current version, and anything about the app since 7.0: its feed can't be reached from here. Read the page above, then check the bundle id and team on a Mac (codesign -dv /Applications/Muse.app).",
+    "The team id V9WTTPBFK9 in crates/xenonet-adapter/src/products.rs rests on that install alone."
+  ],
+  "notes": "XenoNet sees only whether the app runs."
+}

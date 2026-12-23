@@ -287,6 +287,7 @@ export const VENDOR = {
     fits: [
       { at: "2026-10-16T12:00:00.000Z", hook_event_name: "sessionStart", conversation_id: "6b0e5f1c-0000-4000-8000-000000000001", session_id: "6b0e5f1c-0000-4000-8000-000000000001", cursor_version: "2.4.1", workspace_roots: ["/Users/ada/atlas"] },
       { at: "2026-10-16T12:00:05.000Z", hook_event_name: "afterFileEdit", conversation_id: "6b0e5f1c-0000-4000-8000-000000000001", cursor_version: "2.4.1", workspace_roots: ["/Users/ada/atlas"], file_path: "/Users/ada/atlas/notes.txt" },
+      { at: "2026-10-16T12:00:08.000Z", hook_event_name: "subagentStop", conversation_id: "6b0e5f1c-0000-4000-8000-000000000001", parent_conversation_id: "6b0e5f1c-0000-4000-8000-000000000001", child_conversation_id: "6b0e5f1c-0000-4000-8000-000000000002", status: "completed" },
       { at: "2026-10-16T12:00:09.000Z", hook_event_name: "sessionEnd", session_id: "6b0e5f1c-0000-4000-8000-000000000001", reason: "completed" },
     ],
     odd: [
