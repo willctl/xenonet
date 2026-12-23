@@ -268,9 +268,9 @@ mod tests {
     fn gh_is_read_where_gh_keeps_it() {
         let dir = |pairs: &[(&str, &str)], platform: &str| json_of(&config(&[], &env(pairs), "/home/me", platform, &mut Fake { asked: vec![] }), "ghConfigDir").clone();
         assert_eq!(dir(&[("GH_CONFIG_DIR", "/gh"), ("XDG_CONFIG_HOME", "/xdg")], "linux"), "/gh");
-        assert_eq!(dir(&[("GH_CONFIG_DIR", ""), ("XDG_CONFIG_HOME", "/xdg")], "linux"), "/xdg/gh");
-        assert_eq!(dir(&[("GH_CONFIG_DIR", ""), ("XDG_CONFIG_HOME", "")], "darwin"), "/home/me/.config/gh");
-        assert_eq!(dir(&[("GH_CONFIG_DIR", ""), ("APPDATA", "C:\\a")], "win32"), "C:\\a\\GitHub CLI");
+        assert_eq!(dir(&[("GH_CONFIG_DIR", ""), ("XDG_CONFIG_HOME", "/xdg")], "linux"), nodepath::NATIVE.join(&["/xdg", "gh"]));
+        assert_eq!(dir(&[("GH_CONFIG_DIR", ""), ("XDG_CONFIG_HOME", "")], "darwin"), nodepath::NATIVE.join(&["/home/me", ".config", "gh"]));
+        assert_eq!(dir(&[("GH_CONFIG_DIR", ""), ("APPDATA", "C:\\a")], "win32"), nodepath::NATIVE.join(&["C:\\a", "GitHub CLI"]));
     }
 
     #[test]
