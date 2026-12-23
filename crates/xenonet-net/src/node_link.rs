@@ -70,6 +70,7 @@ use crate::envelope::{Class as EnvClass, Envelope, Me as Recipient};
 use crate::holder::{self, Ask, Fetching};
 use crate::link2::{Control, Links, Machine, NetHello, Out};
 use crate::mailbox::{self, Post};
+use crate::persist::on_turn;
 use crate::presence::{self as live, Live};
 use crate::roster::Member;
 use std::collections::{HashMap, VecDeque};
@@ -334,7 +335,8 @@ impl Shared {
             });
         }
         if let Some(r) = view.by_machine(&to).map(|m| peer_id(&m.keys)).filter(|p| t.links.is_connected(*p)) {
-            let out = t.post.locked().handing.start(self.opts.persist.as_ref(), &env.network, &to, false).unwrap_or_default();
+            let kept = self.opts.persist.as_ref();
+            let out = on_turn(kept, || t.post.locked().handing.start(kept, &env.network, &to, false)).unwrap_or_default();
             for e in out {
                 let _ = t.links.send(r, Out::Envelope(e));
             }
@@ -695,7 +697,8 @@ impl Machine for NodeMachine {
         // queue, since what was on the way before may not have come.
         let mut out = Vec::new();
         if let Some(t) = n.link2() {
-            let mail = t.post.locked().handing.start(n.opts.persist.as_ref(), &net.id, &peer_machine, true);
+            let kept = n.opts.persist.as_ref();
+            let mail = on_turn(kept, || t.post.locked().handing.start(kept, &net.id, &peer_machine, true));
             out.extend(mail.unwrap_or_default().into_iter().map(Out::Envelope));
         }
         // This machine's presence, whole, on every new connection: once,
@@ -866,7 +869,8 @@ impl Machine for NodeMachine {
             }
             Control::Took { network, ids } => {
                 let Some(t) = n.link2() else { return };
-                let next = t.post.locked().handing.took(n.opts.persist.as_ref(), &network, &m.machine.id(), &ids);
+                let kept = n.opts.persist.as_ref();
+                let next = on_turn(kept, || t.post.locked().handing.took(kept, &network, &m.machine.id(), &ids));
                 for e in next.unwrap_or_default() {
                     let _ = t.links.send(peer, Out::Envelope(e));
                 }
