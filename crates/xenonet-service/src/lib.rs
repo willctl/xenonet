@@ -12,6 +12,7 @@
 #![expect(clippy::type_complexity, reason = "hooks are closures shared between tasks, typed where they're kept")]
 
 pub mod a2a;
+mod accept;
 pub mod assistant_endpoint;
 pub mod cells;
 pub mod component;

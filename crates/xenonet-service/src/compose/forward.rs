@@ -183,8 +183,12 @@ pub fn listen(forwards: Arc<Forwards>, path: &Path, log: impl Fn(&str) + Send + 
     let listener = tokio::net::UnixListener::bind(path)?;
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
     let me = xenonet_os::paths::own_uid();
+    let log = Arc::new(log);
+    let said = log.clone();
+    let mut accept = crate::accept::Accept::new("the forward socket", move |w| said(w));
     Ok(tokio::spawn(async move {
-        while let Ok((stream, _)) = listener.accept().await {
+        loop {
+            let (stream, _) = accept.next(|| listener.accept()).await;
             if !stream.peer_cred().is_ok_and(|c| c.uid() == me) {
                 log("a connection to the forward socket from another account was refused");
                 continue;

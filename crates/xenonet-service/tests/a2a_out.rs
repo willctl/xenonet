@@ -11,13 +11,15 @@
 mod fake;
 
 use async_trait::async_trait;
-use fake::{fake, roots, Fake, TOKEN};
+use fake::{artifact, fake, roots, task, Fake, TOKEN};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use xenonet_authz::Attestation;
 use xenonet_service::a2a::outbound::{Caller, Keep, Outbound, OutboundParts, Register};
+use xenonet_service::a2a::store::{A2aStore, DelegationRow};
+use xenonet_store::Db;
 
 const NOW: f64 = 1_800_000_000_000.0;
 
@@ -42,18 +44,28 @@ impl Keep for Memory {
 type Asked = Arc<Mutex<Vec<(String, Value)>>>;
 
 fn outbound() -> (Arc<Outbound>, Asked, Arc<Memory>) {
+    outbound_on(None)
+}
+
+fn outbound_on(db: Option<Arc<Db>>) -> (Arc<Outbound>, Asked, Arc<Memory>) {
+    outbound_at(db, Arc::new(|| NOW))
+}
+
+fn outbound_at(db: Option<Arc<Db>>, now: Arc<dyn Fn() -> f64 + Send + Sync>) -> (Arc<Outbound>, Asked, Arc<Memory>) {
     let asked: Asked = Arc::default();
     let a = asked.clone();
     let keep = Arc::new(Memory::default());
     let o = Outbound::new(OutboundParts {
-        db: None,
+        db,
         keep: keep.clone(),
         present: Arc::new(move |slug: &str, scopes: &Value, _reason: &str| {
             a.lock().unwrap().push((slug.to_string(), scopes.clone()));
             Ok(())
         }),
-        now: Arc::new(|| NOW),
-        block: Duration::from_secs(5),
+        now,
+        // Well past what any of these takes: an answer comes as soon as
+        // its task stops.
+        block: Duration::from_secs(30),
         roots: Some(roots()),
     })
     .unwrap();
@@ -65,6 +77,10 @@ fn session(id: &str, project: Option<&str>) -> Caller {
 }
 
 async fn register(o: &Outbound, f: &Fake, approve_host: Option<String>) -> Result<Value, String> {
+    register_for(o, f, approve_host, 30.0).await
+}
+
+async fn register_for(o: &Outbound, f: &Fake, approve_host: Option<String>, days: f64) -> Result<Value, String> {
     let private = format!("localhost:{}", f.port);
     let shown = o.preview(&f.url("/"), Some(&private)).await?;
     o.register(Register {
@@ -75,7 +91,7 @@ async fn register(o: &Outbound, f: &Fake, approve_host: Option<String>) -> Resul
         private_host: Some(private),
         agents: json!(["claude:fix"]),
         projects: json!(["atlas"]),
-        days: 30.0,
+        days,
         token: Some(TOKEN.into()),
     })
     .await
@@ -170,6 +186,22 @@ async fn a_question_goes_back_and_its_answer_goes_on_in_the_task() {
 }
 
 #[tokio::test]
+async fn a_finished_tasks_context_goes_on_in_the_next_one() {
+    let f = fake();
+    let (o, _, _) = outbound();
+    register(&o, &f, None).await.unwrap();
+    let me = session("claude:fix", None);
+    // Tasks that stop with the first thing the agent says of them.
+    for words in ["plain", "message"] {
+        let a = o.delegate(&me, "actor:scout", Some(words), None).await.unwrap();
+        assert_eq!((a["state"].as_str(), a["context"].as_str()), (Some("done"), Some("ctx-1")), "{words}: {a}");
+        o.delegate(&me, "actor:scout", Some("hello"), a["delegation"].as_str()).await.unwrap();
+        let sent: Value = serde_json::from_str(f.seen.lock().unwrap().bodies.last().unwrap()).unwrap();
+        assert_eq!(sent["params"]["message"]["contextId"], "ctx-1", "{words}");
+    }
+}
+
+#[tokio::test]
 async fn the_bearer_is_never_in_what_a_session_gets() {
     let f = fake();
     let (o, _, _) = outbound();
@@ -185,6 +217,126 @@ async fn the_bearer_is_never_in_what_a_session_gets() {
     assert_eq!(a["state"], "asks-person");
     assert!(a["next"].as_str().unwrap().contains("sends no credential"));
     assert!(!o.status().to_string().contains(TOKEN));
+}
+
+#[tokio::test]
+async fn a_lost_delegation_is_picked_up_by_reading_on() {
+    let f = fake();
+    let (o, _, _) = outbound();
+    register(&o, &f, None).await.unwrap();
+    let me = session("claude:fix", None);
+    {
+        let mut seen = f.seen.lock().unwrap();
+        seen.subscribe.extend([None, None, None]);
+        seen.task = Some(task("TASK_STATE_WORKING", None));
+    }
+    let a = o.delegate(&me, "actor:scout", Some("drop"), None).await.unwrap();
+    assert_eq!(a["state"], "lost", "{a}");
+    let id = a["delegation"].as_str().unwrap();
+    assert!(a["next"].as_str().unwrap().contains(&format!("delegation {id}")), "in the delegate tool's own words: {a}");
+    let a = o.delegate(&me, "actor:scout", None, Some(id)).await.unwrap();
+    assert_eq!((a["state"].as_str(), a["text"].as_str()), (Some("done"), Some("picked up")));
+}
+
+#[tokio::test]
+async fn a_delegation_goes_on_after_xenonet_restarts() {
+    let f = fake();
+    let db = Arc::new(Db::memory().unwrap());
+    // The rows an earlier service left: one whose task the agent named,
+    // one it hadn't yet.
+    let store = A2aStore::new(db.clone());
+    let left = |id: &str, task: Option<&str>| DelegationRow {
+        id: id.into(),
+        slug: "scout".into(),
+        agent: "claude:fix".into(),
+        task: task.map(str::to_string),
+        context: None,
+        state: "working".into(),
+        text: Some("reading".into()),
+        created_at: NOW,
+        updated_at: NOW,
+    };
+    store.insert_delegation(&left("dlg_named", Some("task-1"))).unwrap();
+    store.insert_delegation(&left("dlg_unnamed", None)).unwrap();
+    let (o, _, _) = outbound_on(Some(db));
+    register(&o, &f, None).await.unwrap();
+    let me = session("claude:fix", None);
+    let mut done = task("TASK_STATE_COMPLETED", None);
+    done["task"]["artifacts"] = json!([{ "artifactId": "a1", "parts": [{ "text": "the report" }] }]);
+    f.seen.lock().unwrap().subscribe.push_back(Some(vec![task("TASK_STATE_WORKING", None), artifact("a1", "the", false), done]));
+    let (a, b) = tokio::join!(o.delegate(&me, "actor:scout", None, Some("dlg_named")), o.delegate(&me, "actor:scout", None, Some("dlg_named")));
+    for a in [a.unwrap(), b.unwrap()] {
+        assert_eq!((a["state"].as_str(), a["text"].as_str()), (Some("done"), Some("the report")), "{a}");
+    }
+    assert_eq!(f.seen.lock().unwrap().methods, vec!["SubscribeToTask"], "one follower for both");
+    let a = o.delegate(&me, "actor:scout", None, Some("dlg_unnamed")).await.unwrap();
+    assert_eq!(a["state"], "failed");
+    assert!(a["text"].as_str().unwrap().contains("can't tell whether"), "{a}");
+    assert_eq!(f.seen.lock().unwrap().methods.len(), 1, "there's nothing to ask the agent for");
+}
+
+#[tokio::test]
+async fn a_task_the_person_signed_in_for_is_heard_of() {
+    let f = fake();
+    let (o, _, _) = outbound();
+    register(&o, &f, None).await.unwrap();
+    let me = session("claude:fix", None);
+    let a = o.delegate(&me, "actor:scout", Some("sign in"), None).await.unwrap();
+    assert_eq!(a["state"], "asks-person");
+    let id = a["delegation"].as_str().unwrap();
+    // Not yet: the question again.
+    f.seen.lock().unwrap().subscribe.push_back(Some(vec![task("TASK_STATE_AUTH_REQUIRED", Some("Still waiting"))]));
+    let a = o.delegate(&me, "actor:scout", None, Some(id)).await.unwrap();
+    assert_eq!((a["state"].as_str(), a["text"].as_str()), (Some("asks-person"), Some("Still waiting")));
+    let a = o.delegate(&me, "actor:scout", None, Some(id)).await.unwrap();
+    assert_eq!((a["state"].as_str(), a["text"].as_str()), (Some("done"), Some("picked up")));
+    // A finished one is read here, without asking the agent.
+    let asked = f.seen.lock().unwrap().methods.len();
+    assert_eq!(o.delegate(&me, "actor:scout", None, Some(id)).await.unwrap()["state"], "done");
+    assert_eq!(f.seen.lock().unwrap().methods.len(), asked);
+}
+
+/// An agent whose task goes on, each of its streams ending with it
+/// working.
+fn never_done(f: &Fake) {
+    f.seen.lock().unwrap().subscribe.extend((0..50).map(|_| Some(vec![task("TASK_STATE_WORKING", None)])));
+}
+
+fn resubscribed(f: &Fake) -> usize {
+    f.seen.lock().unwrap().methods.iter().filter(|m| *m == "SubscribeToTask").count()
+}
+
+#[tokio::test]
+async fn removing_one_ends_the_following_of_its_tasks() {
+    let f = fake();
+    let (o, _, _) = outbound();
+    register(&o, &f, None).await.unwrap();
+    never_done(&f);
+    let handed = tokio::spawn({
+        let o = o.clone();
+        async move { o.delegate(&session("claude:fix", None), "actor:scout", Some("drop"), None).await }
+    });
+    while resubscribed(&f) == 0 {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert!(o.remove("actor:scout").await.unwrap());
+    let e = tokio::time::timeout(Duration::from_secs(5), handed).await.unwrap().unwrap().unwrap_err();
+    assert!(e.contains("gone"), "{e}");
+    // The next would have been a second after the first.
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert_eq!(resubscribed(&f), 1, "nothing more goes out with its bearer");
+}
+
+#[tokio::test]
+async fn a_registration_that_runs_out_ends_the_following_of_its_tasks() {
+    let f = fake();
+    let began = std::time::Instant::now();
+    let (o, _, _) = outbound_at(None, Arc::new(move || NOW + began.elapsed().as_secs_f64() * 1000.0));
+    register_for(&o, &f, None, 3.0 / 86400.0).await.unwrap();
+    never_done(&f);
+    let a = o.delegate(&session("claude:fix", None), "actor:scout", Some("drop"), None).await.unwrap();
+    assert_eq!(a["state"], "lost", "{a}");
+    assert!(a["text"].as_str().unwrap().contains("ran out"), "{a}");
 }
 
 #[tokio::test]

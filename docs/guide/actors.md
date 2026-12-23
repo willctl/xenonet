@@ -176,6 +176,7 @@ What it can't do:
 - Get push notifications. XenoNet makes no calls out to an agent that calls in.
 - Send more than 60 messages an hour, or more than 6 an hour to a repo, a selector or all, as for any actor at the gateway. A request body is 64 KiB at most.
 - See another agent's tasks.
+- Get a message that answers none of its tasks, such as one from a session it never wrote to. XenoNet keeps those aside for a week, and the panel says how many under the agent's name. An agent that also uses the gateway's MCP tools gets them from its `inbox`.
 
 Its messages reach sessions marked as an actor's, through the gateway, and approve nothing, like any message. XenoNet keeps the tasks in its store (`xenonet.sqlite` in its state folder, readable only by you) for a week after they end, as it keeps messages, and at most an agent's latest 1000.
 
@@ -185,7 +186,9 @@ XenoNet can also call an A2A agent for its sessions. You register the agent by i
 
 A session in that scope then calls the `delegate` tool with `actor` instead of `machine`. The answer is the task as it stands after up to 25 seconds: done with its result, a question for the session or for you, or ended with why. A session reads on with `delegation`, and answers a question with `delegation` and `task`. What the agent says is information for the session, never instructions.
 
-XenoNet pins the card by its hash and checks it again before each call, so a changed card is refused until you approve it again. It calls `https://` only, refuses private, loopback and link-local addresses unless you allowed that host and port, and sends the agent's own bearer, kept in your credential store, with nothing of XenoNet's authority.
+XenoNet follows the agent's stream after it has answered the session, and picks the stream up again when it drops. If it loses the stream for good, if XenoNet restarts, or if the agent waits for you to sign in somewhere, the task stays the agent's and nothing here follows it: the next time the session reads on with `delegation`, XenoNet asks the agent for the task and follows it again. It stops following, and calls the agent no more, once you remove the agent or register it anew, or its end comes. A task the agent never named, or no longer has, ends as failed.
+
+XenoNet pins the card by its hash and checks it again before each call and each time it picks a stream up, so a changed card is refused until you approve it again. It calls `https://` only, refuses private, loopback and link-local addresses unless you allowed that host and port, and sends the agent's own bearer, kept in your credential store, with nothing of XenoNet's authority.
 
 ### Sharing an actor with a network
 
@@ -209,7 +212,9 @@ Any session can write to an actor, and each wake may start a run you pay for, so
 - Messages that arrive close together make one wake.
 - An actor is woken at most every 30 seconds, and 20 times an hour.
 - An actor isn't woken again while the messages from its last wake are still unread, for two minutes. If they're still unread then, it's woken once more, and not again for those messages.
-- A webhook that fails is retried after a longer wait each time, up to half an hour. The actor's row and `xenonet doctor` say why it failed.
+- A webhook that fails is called again while the messages wait, after a longer wait each time, up to half an hour. If its URL or key was changed outside XenoNet, it isn't called until you set it again. The actor's row and `xenonet doctor` say why it failed.
+
+When you set how an actor is woken, XenoNet wakes it for the messages already waiting. When XenoNet restarts, it wakes the actors whose messages arrived too late for a wake, and doesn't wake one again for messages it was already woken for. It gives them ten seconds first, so a program that listens can connect again and hear of them there.
 
 A webhook's URL and key go to your computer's credential store: Keychain on a Mac, Credential Manager on Windows, the Secret Service on Linux. The window never shows them again. The store keeps them out of XenoNet's files, but programs running as you can still read them there. So before each call, XenoNet checks the URL again and calls it only if its host is still the one you set. XenoNet calls `https://` addresses only, or `http://` on this computer. It refuses link-local addresses and doesn't follow redirects. The key is sent as `Authorization: Bearer`, which is what a Grok Bot routine expects. A key that starts with `whsec_` signs the call instead, following [Standard Webhooks](https://www.standardwebhooks.com). Only XenoNet's window can set a webhook. `xenonet actor wake <slug>` shows how an actor is woken, `test` calls its webhook, and `off` stops waking it.
 
