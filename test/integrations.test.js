@@ -11,11 +11,12 @@ import path from "node:path";
 import { load } from "js-yaml";
 import { APPS } from "../src/shared/apps.js";
 import { withVersions } from "../scripts/apps.mjs";
-import { fitter, ROOT, survey, versionsFor } from "../scripts/integrations.mjs";
+import { current, fitter, ROOT, survey, versionsFor } from "../scripts/integrations.mjs";
 import { keep, render } from "../scripts/integrations/issue.mjs";
 import { checkRecords, readPins, readRecords } from "../scripts/integrations/records.mjs";
 import { diff } from "../scripts/integrations/diff.mjs";
 import { probe, runner, verify, withoutSecrets, write } from "../scripts/integrations/probe.mjs";
+import { place, supported, TABLE_IN } from "../scripts/integrations/table.mjs";
 import { compare, latestOf, newest, publishedOf, standing } from "../scripts/integrations/versions.mjs";
 
 const fits = await fitter();
@@ -64,6 +65,25 @@ const checked = (root, apps = []) => checkRecords({ root, records: readRecords(r
 test("the repository's records hold: npm run integrations -- check says what doesn't", () => {
   const { problems } = checkRecords({ root: ROOT, records: readRecords(ROOT), apps: APPS, fits });
   assert.deepEqual(problems, []);
+});
+
+test("the guide's table of what is supported is what the records say: npm run integrations -- table", () => {
+  assert.ok(current(), `${TABLE_IN}: npm run integrations -- table`);
+});
+
+test("the table has a row for each record, with what was run and what wasn't checked", () => {
+  const nova = { ...RECORD, unverified: ["A | session (signed in): sign in, then look.", "Windows. Nothing was run there."] };
+  const many = { ...RECORD, kind: "library", upstream: ["a", "b", "c", "d", "e"].map((name) => ({ name, registry: "npm", verified: "1.0.0" })), surfaces: [{ ...RECORD.surfaces[0], how: "recorded", verified: "0.9.0" }, { ...RECORD.surfaces[0], how: "package", verified: null }] };
+  const table = supported([{ id: "nova", record: nova }, { id: "many", record: many }]);
+  assert.deepEqual(table.split("\n").slice(2), [
+    "| [nova](../../integrations/nova/integration.json) | harness | @nova/cli 1.2.0 | run | A \\| session; Windows |",
+    "| [many](../../integrations/many/integration.json) | library | a 1.0.0, and 4 more | package read, real sample (0.9.0) | - |",
+  ]);
+  const doc = "before\n<!-- supported: written by npm run integrations -- table -->\nold\n<!-- /supported -->\nafter\n";
+  const placed = place(doc, table);
+  assert.ok(placed.startsWith("before\n") && placed.endsWith("<!-- /supported -->\nafter\n") && placed.includes(table) && !placed.includes("old"));
+  assert.equal(place(placed, table), placed, "written twice, it's the same");
+  assert.throws(() => place("no table here", table), /has no place for the table/);
 });
 
 test("a record that holds has nothing to fix", (t) => {
