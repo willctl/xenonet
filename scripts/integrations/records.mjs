@@ -183,7 +183,12 @@ export function checkRecords({ root, records, apps, fits, today = new Date().toI
     if (seen.has(id)) problems.push(`src/shared/apps.js: ${app.id} and ${seen.get(id)} are both integrations/${id}`);
     seen.set(id, app.id);
     const record = good.find((r) => r.id === id);
-    if (record && app.checked) problems.push(`src/shared/apps.js: ${app.id} says checked ${app.checked}; its record says ${record.upstream[0].verified ?? "none"} and is what's used: delete that line, then run node scripts/apps.mjs`);
+    if (record && app.checked) {
+      const says = record.upstream[0].verified;
+      const line = `src/shared/apps.js: ${app.id} says checked ${app.checked}`;
+      if (says === app.checked) notes.push(`${line}, as its record does: that line can go`);
+      else problems.push(`${line}; its record says ${says ?? "none"} and is what's used: delete that line, then run node scripts/apps.mjs`);
+    }
   }
   return { problems, notes };
 }

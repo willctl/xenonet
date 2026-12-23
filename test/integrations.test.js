@@ -247,6 +247,12 @@ test("a clean run reaches the probe's own servers and nothing outside this compu
   assert.ok(["ENETUNREACH", "EPERM", "EACCES"].includes(away), `refused by the network, not timed out: ${away}`);
 });
 
+test("a version written in the app registry too is told apart from its record's", (t) => {
+  const app = (version) => checked(repo(t), [{ id: "nova", has: ["native"], checked: version }]);
+  assert.deepEqual(app("1.2.0"), { problems: [], notes: ["src/shared/apps.js: nova says checked 1.2.0, as its record does: that line can go"] });
+  assert.match(app("1.1.0").problems[0], /nova says checked 1\.1\.0; its record says 1\.2\.0/);
+});
+
 test("the doctor's version of an app is its record's", () => {
   const apps = [{ id: "n", products: ["acme/nova"], checked: "1.0.0" }, { id: "c", products: ["acme/comet"], checked: "2.0.0" }, { id: "vega", has: ["native"] }];
   const records = [{ id: "nova", record: RECORD }, { id: "vega", record: { ...RECORD, upstream: [{ ...RECORD.upstream[0], verified: null }] } }];
