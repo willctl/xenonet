@@ -38,7 +38,7 @@ import { filmPlaySeconds } from "./shared/frames.js";
 import { createIdentities } from "./identities.js";
 import { keyLabel } from "./platform.js";
 import { WINDOWS, loadScope, saveScope, scopeGraph, scopeCounts } from "./scope.js";
-import { syncTheme, themeFonts, APP_LABEL } from "./theme.js";
+import { syncTheme, themeFonts, APP_LABEL, APP_DESKTOP } from "./theme.js";
 import { createThemes } from "./themes-ui.js";
 import { createMcpUi } from "./mcp-ui.js";
 import { createEnvironments } from "./environments-ui.js";
@@ -223,7 +223,7 @@ async function openInApp(nodeOrId) {
   const res = await post("/api/open", { nodeId: node.id, action: "open-app" });
   if (res.ok) you.did("opened", node.id);
   sfx(res.ok ? "success" : "error");
-  hud.toast(res.ok ? `Opening in ${node.app === "codex" ? "Codex" : "Claude"}` : "Couldn't open the desktop app", !res.ok);
+  hud.toast(res.ok ? `Opening in ${APP_DESKTOP[node.app] ?? "its app"}` : "Couldn't open the desktop app", !res.ok);
   return { ok: res.ok, error: res.ok ? null : ((await res.json().catch(() => ({}))).error ?? "Couldn't open the desktop app") };
 }
 
