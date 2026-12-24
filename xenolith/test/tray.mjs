@@ -180,7 +180,7 @@ describe('tray app', { timeout: 180_000 }, () => {
       /^item=Curator > Retry failed notes \(0\)$/m,
       new RegExp(`^item=Copy MCP URL \\(http://127\\.0\\.0\\.1:${port}/mcp\\)$`, 'm'),
       /^item=Restart service$/m,
-      /^item=Quit$/m,
+      /^item=Quit this icon \(Xenolith keeps running\)$/m, // (the ini has curator=0)
     ]) {
       assert.match(out, item);
     }

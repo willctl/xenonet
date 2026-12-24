@@ -157,8 +157,8 @@ pub fn plan_schema() -> Value {
                 "properties": { "note_ids": list, "title": s, "body": s, "tags": list, "pages": list },
             } },
             "superseded": { "type": "array", "items": {
-                "type": "object", "additionalProperties": false, "required": ["old", "new", "what"],
-                "properties": { "old": s, "new": s, "what": s },
+                "type": "object", "additionalProperties": false, "required": ["old", "new", "what", "also"],
+                "properties": { "old": s, "new": s, "what": s, "also": list },
             } },
             "forget": { "type": "array", "items": {
                 "type": "object", "additionalProperties": false, "required": ["text", "note_ids"],
@@ -189,7 +189,7 @@ Pages hold the current state
 - A fact that was never true is corrected in place, with "corrected" in its History line.
 - What is only true for a while is written with its dates: "(since 2026-12-01, until 2026-12-20)", or "(as of 2026-12-01)" when no end is known. Never "currently", "this week" or "for now" on their own.
 - When what a page is about is over (a project finished or cancelled, a system retired, a service replaced by another), set "ended" to the date it was over and "replaced_by" to the page that took its place, if there is one. Say so in the page's first sentence and its summary, and take open items that no longer need doing off their list, with a History line that they were left. The page then stays out of current work, and stays findable. "ended": "no" makes it current again.
-- "superseded": what this batch made untrue beyond the pages you change. Whenever a name, host, path, tool, version or person that other pages may mention no longer holds, give "old" (the shortest distinctive text other pages would use for it, such as "db-01" or "Slack"), "new" (what holds now, or "" if nothing does) and "what" (one sentence, with the date). Code finds the other pages that still say it, and you are shown them next. Not for a value that only this page has, nor for a hint.
+- "superseded": what this batch made untrue beyond the pages you change. Whenever a name, host, path, tool, version or person that other pages may mention no longer holds, give "old" (the shortest distinctive text other pages would use for it, such as "db-01" or "Slack"), "new" (what holds now, or "" if nothing does) and "what" (one sentence, with the date). Code finds the other pages that still say it, and you are shown them next. Not for a value that only this page has, nor for a hint. "also": up to 12 words or short phrases that a page would have which relies on the old thing without naming it: what people call it, its place and parts, and above all the chores, supplies, commands and habits that came with it and that the new thing doesn't need or does differently. For a printer that was given away: "the copier", "toner", "paper tray", "print queue". Code searches the pages for them.
 - Pages hold facts, not the story of the work: verification steps, test counts, timings and statuses like "as of 15:58" go in the log entry, not the page. When a note resolves an open item, record the outcome where it belongs and take the item off the open list.
 - Size: each page shown has its size in "chars", and pageCap in the input is the soft cap. When a change would take a page over the cap, do not just grow it: move a self-contained section, with all its facts, to a new page (a create in this plan), and leave a one-line summary with a [[link]] in its place. Never drop facts to save space; move them to History, a new page or the log.
 
@@ -1926,7 +1926,7 @@ impl Curator {
         let external = |p: &ShownPage| wiki::page_from_text(&p.slug, &p.text, 0).external;
         let (mut shown, mut used, mut done): (Vec<ShownPage>, usize, Vec<String>) = (vec![], 0, vec![]);
         for slug in &r.pages {
-            let Some(page) = read_page(&self.wiki_dir, slug).filter(|p| p.ended.is_empty() && !crate::life::lines_saying(p, &r.old).is_empty()) else {
+            let Some(page) = read_page(&self.wiki_dir, slug).filter(|p| r.concerns(p)) else {
                 done.push(slug.clone());
                 continue;
             };
@@ -1978,7 +1978,7 @@ impl Curator {
                         }
                     }
                     Err(e) => {
-                        log(&format!("pages that still say {}: {}: {}", r.old, e.kind, clip_str(&e.message, 200)));
+                        log(&format!("pages to correct for {}: {}: {}", r.old, e.kind, clip_str(&e.message, 200)));
                         // Signed out, at a limit, stopped: the pages wait, like a review does.
                         if ["signed_out", "rate_limited", "config", "model_unavailable", "aborted"].contains(&e.kind.as_str()) {
                             return false;
@@ -2002,6 +2002,7 @@ impl Curator {
                 ("kind", json!("curator")),
                 ("event", json!("ripple")),
                 ("batch", json!(batch)),
+                ("related", if r.related { json!(true) } else { Value::Null }),
                 ("shown", json!(shown.len())),
                 ("changed", json!(changed)),
                 ("result", outcome.clone()),
@@ -2010,7 +2011,7 @@ impl Curator {
         }
         let failed = outcome != json!("ok");
         match crate::life::advance(&self.wiki_dir, &r, &done, failed) {
-            Ok(left) if left && failed => log(&format!("{} page(s) that still say {} were left as they are: {outcome}", shown.len(), r.old)),
+            Ok(left) if left && failed => log(&format!("{} page(s) to correct for {} were left as they are: {outcome}", shown.len(), r.old)),
             Ok(_) => {}
             Err(e) => {
                 log(&format!("could not save what is left to go through: {e}"));

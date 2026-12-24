@@ -181,10 +181,7 @@ pub struct ModelChoice {
     pub reasoning_effort: Option<String>,
 }
 
-/// A model name as Codex (`-m`) and Claude Code (`--model`) take it: the file is untrusted, and only these characters pass.
-pub fn valid_model(s: &str) -> bool {
-    !s.is_empty() && s.len() <= 64 && s.starts_with(|c: char| c.is_ascii_alphanumeric()) && s.chars().all(|c| c.is_ascii_alphanumeric() || "._:-".contains(c))
-}
+pub use xenonet_harness::valid_model;
 
 /// A reasoning effort ("low", "xhigh"): it goes into a `-c` TOML value, so letters only.
 pub fn valid_effort(s: &str) -> bool {
