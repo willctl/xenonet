@@ -14,11 +14,11 @@ A design for two things that belong together: one layer that runs agent programs
 
 `xenonet_adapter::Platform` is already most of a harness layer: it finds sessions, reads transcripts, connects hooks, resumes and accounts. Each platform is a crate in `adapters/`, and the core names none of them. It has no typed result for a call, no list of models, no typed failures, and its runner lives in the service's composition root. Xenolith can't use it, since it brings an async runtime and Xenolith's programs must stay small.
 
-So Xenolith has its own, about 1,600 lines for Claude Code and Codex, and XenoNet has a third for its own model calls (`state/digest.rs`, `narrate.rs`). They have drifted:
+So Xenolith has its own, about 1,600 lines for Claude Code and Codex, and XenoNet has a third for its own model calls (`adapters/codex/src/own_turn.rs`). They have drifted:
 
 | Where they disagree | What it does |
 | --- | --- |
-| Which variables a call runs with | Xenolith's Claude calls kept a gateway address or a cloud provider's switches, and XenoNet's `narrate` kept `OPENAI_API_KEY`. A call meant for the person's plan could be billed elsewhere. Fixed with this design |
+| Which variables a call runs with | Xenolith's Claude calls kept a gateway address or a cloud provider's switches, and XenoNet's own Codex runs kept `OPENAI_API_KEY`. A call meant for the person's plan could be billed elsewhere. Fixed with this design |
 | Where a program is looked for | One product can say Codex is missing while the other runs it, or the two run different versions against one sign-in |
 | A call that hangs | Xenolith asked it to stop and then waited. XenoNet kills the group. Fixed with this design |
 | Codex's feature switches | One list is kept twice, and Xenolith's way of passing it refuses a name that Codex drops |
@@ -63,7 +63,7 @@ Five nouns and five verbs. Everything else people name in agent systems reduces 
 
 Three layers, each useful without the next.
 
-**1. `crates/xenonet-harness`, now.** A small synchronous library: find the program, tell whether it is signed in, build its environment, make one isolated call with a schema, classify what went wrong. Per program, one module. No async runtime, and nothing of XenoNet's but base crates, so Xenolith's hook stays small. Xenolith moves first, and XenoNet's own model calls (`digest`, `narrate`) follow.
+**1. `crates/xenonet-harness`, now.** A small synchronous library: find the program, tell whether it is signed in, build its environment, make one isolated call with a schema, classify what went wrong. Per program, one module. No async runtime, and nothing of XenoNet's but base crates, so Xenolith's hook stays small. Xenolith moves first, and XenoNet's own model calls (`own_turn.rs`) follow.
 
 **2. Sessions behind one interface, next.** `Ways` in the adapter crate becomes a driver, one per native protocol:
 
@@ -119,7 +119,7 @@ pub enum Delivery { No, Yes, Ambiguous }
 | Goes, over time | Stays where it is |
 | --- | --- |
 | Xenolith's finders, environments, runners and failure rules for both programs | Consent, budgets, routing and process checks in the engine: these decide authority |
-| `digest.rs` and `narrate.rs`'s own way to call Codex | Cells and sandbox records: security code tied to Adytum |
+| `own_turn.rs`'s own way to call Codex | Cells and sandbox records: security code tied to Adytum |
 | Two sets of fake programs for tests | Transcript readers: heavy, and only XenoNet needs them |
 | `Ways` as loose function pointers | The curator's and Ask's prompts and plans: that is the product |
 
@@ -196,7 +196,7 @@ What it taught, which the design above has to answer before the service takes th
 
 1. **`xenonet-harness` with single calls**, used by Xenolith. Built with this design: a `Program` trait, a module each for Claude Code and Codex, and Xenolith's curator and Ask on it. It fixed three of the disagreements above for Xenolith: who pays, a call that hangs, and a model that no program here runs.
 2. **Runs in the service**: id, numbered events, result, usage. After [PR 150](https://github.com/willctl/xenonet/pull/150), which changes the same files.
-3. **`digest` and `narrate` on the crate.** Who pays for them is fixed already. They need an answer without a schema, and a thread of their own, since they run on tokio.
+3. **XenoNet's own Codex runs on the crate.** Who pays for them is fixed already. They need an answer without a schema, and a thread of their own, since they run on tokio.
 4. **The SDK on the service** in place of its own journal and drivers. Types generated from `schemas/`, which first needs typed requests in `xenonet-api`.
 5. **Drivers for sessions**: Claude Code `stream-json`, then Codex's app-server, with ACP behind the same interface. Each with recorded transcripts as tests and a live check of what it can do.
 6. **Triggers**: scripts that start on an event or a time.
