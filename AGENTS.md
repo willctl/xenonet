@@ -127,6 +127,9 @@ tree. If XenoNet is connected (the `xenonet` MCP tools are there), use them:
 
 - Commit messages are Conventional Commits (`feat:`, `fix:`, `docs:`), one
   per logical change: a plain subject, then a body saying why.
+- No AI credit in commits or pull requests: no `Co-Authored-By` for a
+  model, no session link, no "Generated with" line. The author and committer
+  are Will, as in `main`'s own commits, whatever the machine's git config says.
 - Comments are plain and explain why, like the code around them.
 - No new dependencies without a reason.
 - Paths under the home folder show as `~` in the UI. Keep personal paths,
