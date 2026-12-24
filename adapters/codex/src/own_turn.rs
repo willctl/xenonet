@@ -163,6 +163,21 @@ impl OwnTurn for Exec {
     }
 }
 
+/// What would have a run billed to a key, or sent to a gateway, that the
+/// service's environment happens to have, and not to your sign-in.
+pub(crate) const KEYS: [&str; 5] = ["OPENAI_API_KEY", "CODEX_API_KEY", "OPENAI_BASE_URL", "OPENAI_ORG_ID", "OPENAI_ORGANIZATION"];
+
+/// The run in its own home, on the sign-in linked there. With no sign-in
+/// in it, a key is the only way in there is, and stays.
+fn in_home(cmd: &mut std::process::Command, home: &str) {
+    cmd.env("CODEX_HOME", home);
+    if Path::new(home).join("auth.json").exists() {
+        for k in KEYS {
+            cmd.env_remove(k);
+        }
+    }
+}
+
 async fn ask_codex(bin: &str, prompt: &str, schema: Option<Value>, codex_home: &str) -> Result<String, String> {
     let dir = std::env::temp_dir().join(format!("xenonet-codex-{}-{}", std::process::id(), xenonet_text::time::now_ms() as u64));
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -190,9 +205,9 @@ async fn ask_codex(bin: &str, prompt: &str, schema: Option<Value>, codex_home: &
     let ran = async {
         let mut cmd = Command::new(bin);
         xenonet_os::process::Background::no_window(cmd.as_std_mut());
+        in_home(cmd.as_std_mut(), &home);
         let mut child = cmd
             .args(&args)
-            .env("CODEX_HOME", &home)
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::piped())
@@ -222,6 +237,21 @@ async fn ask_codex(bin: &str, prompt: &str, schema: Option<Value>, codex_home: &
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn your_sign_in_pays_and_no_key_from_the_environment() {
+        let dir = std::env::temp_dir().join(format!("xenonet-own-turn-keys-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let taken_out = || {
+            let mut cmd = std::process::Command::new("codex");
+            in_home(&mut cmd, &dir.to_string_lossy());
+            cmd.get_envs().filter(|(_, v)| v.is_none()).count()
+        };
+        assert_eq!(taken_out(), 0, "signed in with a key alone: it stays");
+        std::fs::write(dir.join("auth.json"), "{}").unwrap();
+        assert_eq!(taken_out(), KEYS.len());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[cfg(unix)]
     #[tokio::test]

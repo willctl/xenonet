@@ -312,7 +312,7 @@ impl Platform for Adapter {
     }
 
     fn sign_in_vars(&self) -> Vec<&'static str> {
-        ["OPENAI_API_KEY", "CODEX_API_KEY", "OPENAI_BASE_URL", "OPENAI_ORG_ID", "OPENAI_ORGANIZATION"].to_vec()
+        own_turn::KEYS.to_vec()
     }
 
     fn root_paths(&self, root: &str) -> Option<xenonet_adapter::platform::RootPaths> {
