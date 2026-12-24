@@ -1,15 +1,18 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { after, test } from "node:test";
 import type { Act } from "../acts.ts";
 import { type Driver, type Program, type Turn, claudeCode, fake } from "../drivers.ts";
 import { ActFailed, type Context, Denied, type FailureKind, type Grant, HarnessFailure, OverBudget, WaitTimeout, t } from "../index.ts";
 import { type RunOptions, run, send } from "../host.ts";
 
 const wide: Grant = { harnesses: ["fake"], tokens: 1_000_000, minutes: 5, acts: ["note"], edits: true };
-const folder = () => mkdtempSync(join(tmpdir(), "xeno-test-"));
+// Every test's folders in one, which goes when they are done.
+const root = mkdtempSync(join(tmpdir(), "xeno-test-"));
+after(() => rmSync(root, { recursive: true, force: true, maxRetries: 5 }));
+const folder = () => mkdtempSync(join(root, "t-"));
 const go = (body: (x: Context, input: any) => unknown, more: Partial<RunOptions> & { grant?: Partial<Grant>; answer?: (t: Turn) => unknown; cost?: number } = {}) =>
   run({
     dir: folder(), source: "v1", acts: { note: (v) => v },

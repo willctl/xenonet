@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -145,33 +145,39 @@ export function codex(program: Program = "codex"): Driver {
   return {
     probe: () => version(program),
     async *run(turn) {
+      let dir = "";
       const args = ["exec", ...(turn.thread ? ["resume", turn.thread] : []), "--json", "--skip-git-repo-check", "-c", `sandbox_mode="${turn.tools === "edit" ? "workspace-write" : "read-only"}"`];
       if (turn.model) args.push("--model", turn.model);
       if (turn.schema) {
-        const file = join(mkdtempSync(join(tmpdir(), "xeno-schema-")), "schema.json");
+        dir = mkdtempSync(join(tmpdir(), "xeno-schema-"));
+        const file = join(dir, "schema.json");
         writeFileSync(file, JSON.stringify(turn.schema));
         args.push("--output-schema", file);
       }
       const end = { stderr: "" };
       let text = "", thread = turn.thread;
       const prompt = turn.instructions ? `${turn.instructions}\n\n${turn.prompt}` : turn.prompt;
-      for await (const m of jsonLines(program, [...args, "-"], { ...turn, prompt }, end)) {
-        if (m.type === "thread.started") thread = m.thread_id;
-        if (m.type === "item.completed" && m.item.type === "agent_message") yield { type: "text", text: (text = m.item.text) };
-        if (m.type === "turn.failed") {
-          const said = String(m.error?.message);
-          yield { type: "ended", ok: false, kind: classify(said), message: said, usage: none, thread };
-          return;
+      try {
+        for await (const m of jsonLines(program, [...args, "-"], { ...turn, prompt }, end)) {
+          if (m.type === "thread.started") thread = m.thread_id;
+          if (m.type === "item.completed" && m.item.type === "agent_message") yield { type: "text", text: (text = m.item.text) };
+          if (m.type === "turn.failed") {
+            const said = String(m.error?.message);
+            yield { type: "ended", ok: false, kind: classify(said), message: said, usage: none, thread };
+            return;
+          }
+          if (m.type === "turn.completed") {
+            const u = m.usage;
+            let value: unknown;
+            if (turn.schema) try { value = JSON.parse(text); } catch { /* the host asks for a repair */ }
+            yield { type: "ended", ok: true, text, value, usage: { input: u.input_tokens - u.cached_input_tokens, output: u.output_tokens, cached: u.cached_input_tokens }, thread };
+            return;
+          }
         }
-        if (m.type === "turn.completed") {
-          const u = m.usage;
-          let value: unknown;
-          if (turn.schema) try { value = JSON.parse(text); } catch { /* the host asks for a repair */ }
-          yield { type: "ended", ok: true, text, value, usage: { input: u.input_tokens - u.cached_input_tokens, output: u.output_tokens, cached: u.cached_input_tokens }, thread };
-          return;
-        }
+        yield broke(program, turn, end, none);
+      } finally {
+        if (dir) rmSync(dir, { recursive: true, force: true });
       }
-      yield broke(program, turn, end, none);
     },
   };
 }
