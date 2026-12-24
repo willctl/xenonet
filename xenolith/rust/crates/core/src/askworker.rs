@@ -314,7 +314,7 @@ fn truthy(v: &Value) -> bool {
     }
 }
 
-/// An agent's event (Codex's JSONL; claude.rs says the same in its words) -> a step the window shows (a search, a read, a remark), or None.
+/// An agent's event (agents.rs: Codex's JSONL, whichever program runs) -> a step the window shows (a search, a read, a remark), or None.
 pub fn step_from_event(e: &Value) -> Option<Value> {
     let item = e.get("item").filter(|i| i.is_object())?;
     let id = item["id"].as_str().map(String::from).unwrap_or_else(|| if truthy(&item["id"]) { frontmatter::js_string(&item["id"]) } else { String::new() });

@@ -5850,6 +5850,7 @@ dependencies = [
  "unicode-normalization",
  "windows-sys 0.61.2",
  "xenonet-authz",
+ "xenonet-harness",
  "xenonet-id",
  "xenonet-log",
  "xenonet-model",
@@ -5917,6 +5918,17 @@ dependencies = [
  "biscuit-auth",
  "serde_json",
  "xenonet-id",
+]
+
+[[package]]
+name = "xenonet-harness"
+version = "0.2.0"
+dependencies = [
+ "chrono",
+ "libc",
+ "regex",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

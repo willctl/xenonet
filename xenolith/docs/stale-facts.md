@@ -11,6 +11,7 @@ How the shared context keeps what is true now apart from what used to be true. T
 | --- | --- | --- |
 | A fact changed | It is changed in place, with a dated line under `## History` that has the old value. A plan whose old value would be nowhere is sent back once | curator, code |
 | It is said on other pages too | The curator names what was replaced (`superseded`: old, new, what). Code finds every current page that still says the old text, and the curator goes through them, eight at a time (a *ripple*). It may correct the lines that say it and the summary, and nothing else | code finds, curator decides |
+| Another page rests on it without saying it | With the replaced text the curator gives words that such a page would have (`also`: for a sold printer, "toner", "print queue"). Code searches for them, and the curator reads up to eight more pages, once, told that most need nothing. It may correct two lines a page, each in its place, and no summary, heading or History. Preference pages, pages with outside content and pages that are over are left out | code finds, curator decides |
 | Something is only a hint, a guess or a trial | The fact stays. If the doubt is worth knowing, "(may have changed: why, date)" goes after it | curator |
 | Sources disagree | Preferences, plans and decisions: what the person said. Code, machines and versions: the newest direct observation. An app's conclusion replaces neither. Between outside sources, both stay under "Contested", dated | curator |
 | An old value turns up again | It comes back only if the note says the change was undone. An old notebook copied in changes nothing | curator |
@@ -40,6 +41,16 @@ The held-out set (30 of the 102 questions) was written after the protocol and no
 
 Read the second row with care. In most of the twelve misses the session worked out the right answer and said that a page contradicted it. It could, because the change was in the last seven days of activity, which every session sees. Three answers were plainly wrong. The first row is the better measure: the page is what is left after that week.
 
+**Pages that say it in other words.** Ten more cases (`words-*`; four are held out, written before the search was built) have pages such as "keep the tank at least half full" after the car became electric, among 28 others in plain English. Two runs each:
+
+| | Without the search | With it |
+| --- | --- | --- |
+| Stale pages left, main | 12 of 18 | 0 of 18 |
+| Stale pages left, held out | 4 of 8 | 0 of 8 |
+| Look-alikes left alone, both | 42 of 42 | 42 of 42 |
+
+"Without" is 2.4.0. An easier first version of these cases, with the old fact in the page's summary, left none stale: the curator reads every summary as it files. Searching for the change's own words, without the curator's, left 9 of 18. The questions don't tell the two apart (all right either way), since a session also sees last week's log. It costs one more model run for most replaced facts, about 7 seconds each (14 at most), and shows about five pages.
+
 The sets are small, one model filed and answered, and the cases are ours. Zero wrongful changes in 26 traps still allows a true rate of about one in ten.
 
 What published work adds (mostly 2026 preprints seen as excerpts, not opened):
@@ -52,13 +63,13 @@ What published work adds (mostly 2026 preprints seen as excerpts, not opened):
 
 - **Expiry and decay.** A fact nobody uses may be the one that matters once a year. Age is shown, never acted on alone.
 - **Dates, confidence and sources on every line.** Only exceptions are marked. Everything else has its page's date, and the log and the notes have the rest.
-- **A graph of what depends on what.** Finding the old text found the pages in our cases, and needs nobody to maintain links.
+- **A graph of what depends on what.** Finding the old text, and the words that went with it, found the pages in our cases, and needs nobody to maintain links.
 - **Asking the person.** Approvals for this would be constant.
 
 ## Known gaps
 
-- A ripple finds pages by the old text. A page that says it in other words ("the office database server") is found only when its review comes round.
-- A conclusion that rested on the old fact without naming it isn't found at all.
+- A page that says the old fact in other words, or rests on it, is found only by the words the curator thinks of, among the best eight. One it doesn't think of waits for its review, which may not see it either. In a large folder of similar pages eight may be too few: ours had 28 neighbours.
+- Such a page's summary isn't corrected, and neither is a preference page or one with outside content.
 - A term on more than 60 pages is taken for a common word, and none of them is corrected.
 - Reviews by age take ten pages a day, so a folder of 300 quiet pages takes a month to go through once.
 - With "Ask me first", ripples wait for an OK like other changes.

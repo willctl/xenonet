@@ -1141,9 +1141,12 @@ describe('the trust gate (M2)', () => {
       write('harbor', '', 'Postgres on db-01.');
       for (let i = 0; i < 10; i++) write(`runbook-${i}`, '', `Step ${i}: connect to db-01.\n\n## History\n\n- 2026-01-0${(i % 9) + 1}: moved from db-00 to db-01.`);
       write('other', '', 'Uses db-011, another host.');
+      write('power-cut', '', 'Shut the database server down first. RESTS');
+      write('acme', '', 'Acme has a database server of its own.');
+      write('storage', '', 'Fine.\n\n## History\n\n- RESTS: the database server had two disks.');
       write('oldsync', 'ended: 2026-03-10\nreplaced_by: ["harbor"]\n', 'The sync service reads /etc/oldsync.yaml from db-01.');
       // The fake model says what a note replaced when its title is "REPLACED old -> new".
-      await ok(c, 'context_log', { app: 'codex', title: 'REPLACED db-01 -> db-02', body: 'db-01 is off; db-02 took over.', pages: ['harbor'] });
+      await ok(c, 'context_log', { app: 'codex', title: 'REPLACED db-01 -> db-02', body: 'db-01 is off; db-02 took over.\nalso: database server, big box', pages: ['harbor'] });
       const run = await runCurator(E.env).done;
       assert.equal(run.code, 0, run.stderr);
       const text = (s) => fs.readFileSync(path.join(pages, `${s}.md`), 'utf8');
@@ -1151,10 +1154,20 @@ describe('the trust gate (M2)', () => {
         assert.match(text(`runbook-${i}`), new RegExp(`Step ${i}: connect to db-02\\.`), 'more pages than one prompt shows');
         assert.match(text(`runbook-${i}`), /moved from db-00 to db-01/, 'what happened then stays');
       }
+      assert.match(text('power-cut'), /down first\. settled/, 'a page that rests on it without saying it');
+      assert.match(text('acme'), /Acme has a database server of its own\./);
+      assert.match(text('storage'), /RESTS: the database server had two disks/, 'what happened then is not looked at');
+      const ripples = () => requestLines(E.logs).filter((l) => l.event === 'ripple').map((l) => [Boolean(l.related), l.shown, l.changed]);
+      assert.deepEqual(ripples(), [[false, 8, 8], [false, 3, 3], [true, 2, 1]], 'one more run, for the pages that rest on it');
       assert.match(text('other'), /db-011/);
       assert.match(text('oldsync'), /db-01/, 'a page that is over is left as it was');
-      assert.deepEqual(JSON.parse(fs.readFileSync(path.join(E.wikiDir, '.curator', 'ripples.json'), 'utf8')).map((r) => r.pages), [[]], 'nothing is left to go through');
+      assert.deepEqual(JSON.parse(fs.readFileSync(path.join(E.wikiDir, '.curator', 'ripples.json'), 'utf8')).map((r) => r.pages), [[], []], 'nothing is left to go through');
       assert.equal((await getJson(server.port, '/api/status')).json.held, 0, 'and nothing waits for the person');
+      write('fire-drill', '', 'Leave the database server on. RESTS');
+      await ok(c, 'context_log', { app: 'codex', source: 'external', title: 'REPLACED db-02 -> db-03', body: 'A web page says so.\nalso: database server', pages: ['harbor'] });
+      assert.equal((await runCurator(E.env).done).code, 0);
+      assert.match(text('fire-drill'), /RESTS/, 'content from outside sends the curator to no other page');
+      assert.equal(ripples().length, 3);
 
       const start = await ok(c, 'context_start', { app: 'codex', topic: '' });
       assert.match(start, /- harbor \[project\]/);

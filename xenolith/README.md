@@ -1045,7 +1045,9 @@ the curator does: the service account must not have your model sign-in.
 
 `xenolith-tray` runs one instance per session, on Windows (notification area),
 macOS (menu bar) and Linux (StatusNotifierItem). It talks to the service only
-over HTTP (`GET /status`) and shows healthy, degraded (backlog, failed notes,
+over HTTP (`GET /status`), so closing the window or quitting the icon stops
+neither the service nor, on macOS and Linux, the curator. On macOS it is only in
+the menu bar, never in the Dock or the app switcher. It shows healthy, degraded (backlog, failed notes,
 curator signed out or erroring, server errors) or down. **Left click** opens the
 Xenolith window (below). **Right click** shows the menu:
 

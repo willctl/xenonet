@@ -1,5 +1,5 @@
 // Xenolith (xenolith/rust) has its own workspace and Cargo.lock, and takes XenoNet's libraries
-// (xenonet-id, -log, -authz, -net and the base crates they bring) as path dependencies. Their tests
+// (xenonet-id, -log, -authz, -net, -harness and the base crates they bring) as path dependencies. Their tests
 // run only here, under the root's lock, so Xenolith must build them on the same packages. For every
 // package either workspace reaches from those libraries (normal and build dependencies, every
 // target), this checks:
@@ -26,7 +26,7 @@ import { cargoCommand } from "./cargo.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const xenolith = path.join(root, "xenolith", "rust");
-const LIBS = ["xenonet-id", "xenonet-log", "xenonet-authz", "xenonet-net"];
+const LIBS = ["xenonet-id", "xenonet-log", "xenonet-authz", "xenonet-net", "xenonet-harness"];
 
 // Features Xenolith's own crates turn on in a package the libraries reach, and the root's build
 // doesn't, each with why the libraries behave the same with it. Another feature of the same package

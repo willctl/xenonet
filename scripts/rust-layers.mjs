@@ -39,6 +39,8 @@
 //
 // xenonet-adapter is the registry itself, and adapters (adapters/*) may
 // name their own platform; the demo names the apps it makes sessions for.
+// xenonet-harness is a library of the programs themselves, a module each,
+// which Xenolith takes without the registry.
 // A generic adapter (GENERIC: one protocol, for whichever apps the
 // registry names, as xenonet-acp, xenonet-a2a and xenonet-mcp-catalog
 // are) may not: it's held
@@ -59,8 +61,8 @@
 //
 // Xenolith (XENOLITH: xenolith/rust, its own workspace) takes XenoNet's
 // libraries, never its app: its crates, and its workspace's dependency
-// table, name no XenoNet crate but xenonet-id, -log, -authz and -net and the
-// base crates. No crate of XenoNet's depends on a crate of Xenolith's.
+// table, name no XenoNet crate but xenonet-id, -log, -authz, -net and -harness
+// and the base crates. No crate of XenoNet's depends on a crate of Xenolith's.
 import fs from "node:fs";
 import path from "node:path";
 import { workspaceBreaches } from "./throwaway-rule.mjs";
@@ -84,13 +86,14 @@ const ROOT = new Set(["xenonet-service", "xenonet-cli"]);
 // What may depend on the demo besides the surfaces and the root: the map's
 // demo driver.
 const DEMO_USERS = new Set([...Object.keys(SURFACES), ...ROOT, "xenonet-state"]);
-// Crates whose literals aren't the core's: the registry and the demo.
-const NAMING = new Set(["xenonet-adapter", "xenonet-demo"]);
+// Crates whose literals aren't the core's: the registry, the demo, and the
+// library that runs the agent programs.
+const NAMING = new Set(["xenonet-adapter", "xenonet-demo", "xenonet-harness"]);
 // The generic adapters, by package name.
 const GENERIC = new Set(["xenonet-acp", "xenonet-a2a", "xenonet-mcp-catalog"]);
 // What Xenolith may take of XenoNet's: the libraries, and the base crates
 // they bring.
-const XENOLITH = { dir: "xenolith/rust", may: new Set(["xenonet-id", "xenonet-log", "xenonet-authz", "xenonet-net", ...BASE]) };
+const XENOLITH = { dir: "xenolith/rust", may: new Set(["xenonet-id", "xenonet-log", "xenonet-authz", "xenonet-net", "xenonet-harness", ...BASE]) };
 
 // Words that are an app's id and also something else: a literal the check
 // would count, kept because there it isn't an app. Each entry is a file, the

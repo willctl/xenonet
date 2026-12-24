@@ -4,6 +4,8 @@ The evaluation checks retrieval, Ask and curation with a fictional shared contex
 
 Run npm run eval for deterministic search and fake-model checks. Use --set synthetic-hard --tier search for harder retrieval questions. Live Ask and curator runs use --live and consume model calls. scripts/eval-compare.mjs compares per-question results.
 
+Two more use the real curator and fresh sessions: node scripts/stale-eval.mjs for facts that changed (docs/stale-facts.md), and node scripts/drift-eval.mjs for facts that repeated filing should leave alone and for planted ones (docs/context-research.md). Both need Claude Code signed in, take --runs and --only, and write under .tmp/.
+
 Search reports evidence recall and reciprocal rank. Ask checks facts, source reads, citations and abstention. Curation checks updates, history, duplicate notes, source trust, injected instructions and refusal of secrets. The fake model checks plumbing; it does not prove the real model resists poisoning.
 
 Every run uses a temporary copy of the folder. Reports go to .tmp/eval/. Optional private questions belong in eval/local/, which Git ignores. Do not commit snapshots of a private folder, answers, account identifiers, provider receipts, or machine-specific reports.

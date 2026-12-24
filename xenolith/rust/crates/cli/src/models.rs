@@ -33,11 +33,7 @@ pub fn sign_in(args: &[String]) -> ! {
     let agents = &cfg.agents;
     let Some(program) = agents.cfg.program(h) else { fail(&format!("{} is not installed, or not where Xenolith looks (config.json curator.{}Path says where).", h.name(), h.as_str())) };
     println!("Signing {} in ({}). The curator and Ask use this sign-in.\n", h.name(), wiki::disp(&program));
-    let r = match h {
-        Harness::Claude => xenolith_core::claude::sign_in(&agents.cfg, &program),
-        Harness::Codex => xenolith_core::codex::sign_in(&agents.cfg, &program),
-    };
-    if let Err(e) = r {
+    if let Err(e) = agents.cfg.sign_in(h, &program) {
         fail(&format!("{} did not start: {e}", wiki::disp(&program)));
     }
     let _ = agents::ask_to_look(&root);

@@ -1660,7 +1660,15 @@ impl Worker {
                 }
                 let head = feeds.head_of(&author.id());
                 self.feeds.insert(group.clone(), feeds);
-                self.fetching.fetches.filled(&group, &author.id(), head);
+                if relayed {
+                    // A holder answers a Want with so many entries: the next ones are asked for as
+                    // soon as these are in.
+                    if let Some(ask) = self.fetching.fetches.rest(&group, &author.id(), head, None, now()) {
+                        self.ask(ask);
+                    }
+                } else {
+                    self.fetching.fetches.filled(&group, &author.id(), head);
+                }
                 if relayed {
                     self.log(&format!("took {} of {group}'s curator entries from a holder ({})", applied.entries.len(), key.id()));
                 }

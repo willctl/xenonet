@@ -43,7 +43,7 @@ Rules
 - A page that is fine needs no change: return an empty pages list.
 
 Output: JSON matching the schema.
-- notes: [] (there are no notes). log: []. forget: []. superseded: what you found is no longer true and other pages may still say, as {old, new, what}: "old" is the shortest distinctive text they would use for it; otherwise [].
+- notes: [] (there are no notes). log: []. forget: []. superseded: what you found is no longer true and other pages may still say, as {old, new, what, also}: "old" is the shortest distinctive text they would use for it, "also" up to 12 words that a page would have which relies on it without naming it; otherwise [].
 - pages: operations on this page (patch or replace, with its hash as base_hash) and creates for split-off pages. note_ids: []. reason: one line naming the finding the change fixes.
   - patch: edits [{find, replace}], each find copied exactly from the current body and occurring exactly once.
   - create: a new slug, title, type, summary, tags, and the full body in content.

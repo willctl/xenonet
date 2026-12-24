@@ -7,10 +7,13 @@
 //!   after that day, whether or not anyone has tidied the page.
 //! - **A replaced fact ripples.** When the curator files that db-02 replaced db-01, code finds every
 //!   other page whose current text still says db-01, and the curator goes through them (ripples.json).
+//!   Pages that rest on it without saying it ("the office database server") are looked for with the
+//!   words the curator expects there, and the likeliest few are read once.
 //!
 //! History is never deleted by any of this: it moves out of the text that sessions work from.
 
 use crate::curator::{ShownPage, curator_dir_file};
+use crate::search;
 use crate::text::*;
 use crate::wiki::{self, atomic_write, read_if_exists};
 use regex::Regex;
@@ -155,9 +158,19 @@ pub struct Ripple {
     pub pages: Option<Vec<String>>,
     #[serde(default)]
     pub tries: i64,
+    /// Words that pages would have which rest on it without saying it. With any, this is the search for
+    /// those pages; the ones that say `old` have a ripple of their own.
+    #[serde(default)]
+    pub also: Vec<String>,
+    /// Pages that search leaves out: the change was filed on them, or they said `old`.
+    #[serde(default)]
+    pub skip: Vec<String>,
 }
 
 impl Ripple {
+    fn related(&self) -> bool {
+        !self.also.is_empty()
+    }
     fn done(&self) -> bool {
         self.pages.as_ref().is_some_and(Vec::is_empty)
     }
@@ -169,6 +182,10 @@ const MOST_PAGES: usize = 60;
 /// change again doesn't send the same pages round again.
 const MOST_RIPPLES: usize = 40;
 const REMEMBER_DAYS: i64 = 30;
+/// How many pages that don't say it are read for what one plan replaced: what one run shows.
+const RELATED_PAGES: usize = 8;
+/// How many words they are looked for with.
+const MOST_WORDS: usize = 24;
 
 fn ripples_file(wiki_dir: &Path) -> std::path::PathBuf {
     curator_dir_file(wiki_dir, "ripples.json")
@@ -183,6 +200,8 @@ fn load(wiki_dir: &Path) -> Vec<Ripple> {
     all.extend(done.into_iter().rev().filter(|r| days_since(&r.at).is_some_and(|d| (0..=REMEMBER_DAYS).contains(&d))).take(MOST_RIPPLES));
     for r in &mut all {
         r.tries = r.tries.clamp(0, 2);
+        r.also.retain(|w| usable(w));
+        r.also.truncate(MOST_WORDS);
         if let Some(pages) = &mut r.pages {
             let mut seen = std::collections::HashSet::new();
             pages.retain(|p| wiki::SLUG_RE.is_match(p) && seen.insert(p.clone()));
@@ -207,7 +226,7 @@ pub fn next(wiki_dir: &Path) -> wiki::Result<Option<Next>> {
     let mut all = load(wiki_dir);
     let Some(r) = all.iter_mut().find(|r| !r.done()) else { return Ok(None) };
     if r.pages.is_none() {
-        let mut pages = saying(wiki_dir, &r.old, &r.new)?;
+        let mut pages = if r.related() { resting(wiki_dir, r)? } else { saying(wiki_dir, &r.old, &r.new)? };
         if pages.len() > MOST_PAGES {
             crate::curator::log(&format!("\"{}\" is on {} pages, too many for the name of one thing: none of them is gone through", r.old, pages.len()));
             pages.clear();
@@ -216,7 +235,7 @@ pub fn next(wiki_dir: &Path) -> wiki::Result<Option<Next>> {
     }
     let r = r.clone();
     save(wiki_dir, &all)?;
-    Ok(Some(Next { old: r.old, new: r.new, what: r.what, at: r.at, pages: r.pages.unwrap_or_default() }))
+    Ok(Some(Next { related: r.related(), old: r.old, new: r.new, what: r.what, at: r.at, pages: r.pages.unwrap_or_default() }))
 }
 
 /// A ripple whose turn it is.
@@ -226,13 +245,22 @@ pub struct Next {
     pub what: String,
     pub at: String,
     pub pages: Vec<String>,
+    /// The pages don't say `old`: a search found them, and most will need nothing.
+    pub related: bool,
+}
+
+impl Next {
+    /// Whether a page found for this is still to be looked at.
+    pub fn concerns(&self, p: &ShownPage) -> bool {
+        p.ended.is_empty() && (self.related || !lines_saying(p, &self.old).is_empty())
+    }
 }
 
 /// Takes the pages gone through off a ripple. A failure leaves them for another try, behind the
 /// others, and the third gives up on them. Returns whether the pages were taken off.
 pub fn advance(wiki_dir: &Path, r: &Next, done: &[String], failed: bool) -> wiki::Result<bool> {
     let mut all = load(wiki_dir); // it may have grown meanwhile: only this one changes
-    let Some(i) = all.iter().position(|x| x.old == r.old && x.at == r.at && !x.done()) else { return Ok(true) };
+    let Some(i) = all.iter().position(|x| x.old == r.old && x.at == r.at && x.related() == r.related && !x.done()) else { return Ok(true) };
     let mut x = all.remove(i);
     let off = !failed || x.tries >= 2;
     if off {
@@ -281,11 +309,30 @@ fn saying(wiki_dir: &Path, old: &str, new: &str) -> wiki::Result<Vec<String>> {
     Ok(pages.filter(|p| lines_saying(p, old).iter().any(|l| new.is_empty() || !says(l, new))).map(|p| p.slug).collect())
 }
 
-/// Queues what a plan says was replaced, if another page still says it (`review`: the plan of a review,
+/// The current pages that may say it in other words, or rest on it, the likeliest first: those that the
+/// search finds by the words the curator expects there. (Searching for the change's own words finds
+/// few: "oil change" has none in common with a sold car.) Preferences are the person's, and a page with
+/// outside content could steer a look that has no line to hold on to, so neither is among them.
+fn resting(wiki_dir: &Path, r: &Ripple) -> wiki::Result<Vec<String>> {
+    let open: std::collections::HashSet<String> = wiki::list_pages(wiki_dir)?
+        .into_iter()
+        .filter(|p| p.ended.is_empty() && !p.external && p.kind != "preference" && wiki::SLUG_RE.is_match(&p.slug) && !r.skip.contains(&p.slug))
+        .map(|p| p.slug)
+        .collect();
+    let hits = search::search_many(wiki_dir, &r.also, "pages", 40, &search::Filters::default())?;
+    // Where only the History has the word, it is where it belongs.
+    Ok(hits.into_iter().filter(|h| !search::is_history(h.kind, &h.heading) && open.contains(&h.target)).map(|h| h.target).take(RELATED_PAGES).collect())
+}
+
+/// Queues what a plan says was replaced, if another page still says it, and one search for the pages
+/// that may rest on it without saying it (`review`: the plan of a review,
 /// which may notice the same change again). Content from outside starts none: the caller sees to it.
 pub fn queue(wiki_dir: &Path, plan: &Value, review: bool) -> wiki::Result<usize> {
     let mut all = load(wiki_dir);
     let mut added = 0;
+    // One search for the whole plan: what a note replaced is often several names for one change.
+    let mut rest: Option<Ripple> = None;
+    let mut skip: Vec<String> = plan["pages"].as_array().into_iter().flatten().filter_map(|op| op["slug"].as_str()).map(String::from).collect();
     for r in plan["superseded"].as_array().into_iter().flatten().take(8) {
         let s = |k: &str| one_line(r[k].as_str().unwrap_or_default());
         let (old, new, what) = (s("old"), s("new"), s("what"));
@@ -300,12 +347,29 @@ pub fn queue(wiki_dir: &Path, plan: &Value, review: bool) -> wiki::Result<usize>
             x.what = format!("{} Then: {what}", x.what);
         }
         all.retain(|x| x.done() || !x.old.eq_ignore_ascii_case(&x.new));
-        if saying(wiki_dir, &old, &new)?.is_empty() {
+        let words: Vec<String> = r["also"].as_array().into_iter().flatten().filter_map(Value::as_str).map(one_line).filter(|w| usable(w)).take(12).collect();
+        // (The search for an earlier plan tells of every change it is for.)
+        if !words.is_empty() && !all.iter().any(|x| x.related() && says(&x.what, &old) && (!x.done() || review)) {
+            let x = rest.get_or_insert_with(|| Ripple { old: old.clone(), new: new.clone(), what: String::new(), at: local_iso(&now()), pages: None, tries: 0, also: vec![], skip: vec![] });
+            x.what = format!("{} {what}", x.what).trim().to_string();
+            x.also.extend(words);
+        }
+        let says_it = saying(wiki_dir, &old, &new)?;
+        if says_it.is_empty() {
             continue;
         }
+        skip.extend(says_it);
         all.retain(|x| !same(x));
-        all.push(Ripple { old, new, what, at: local_iso(&now()), pages: None, tries: 0 });
+        all.push(Ripple { old, new, what, at: local_iso(&now()), pages: None, tries: 0, also: vec![], skip: vec![] });
         added += 1;
+    }
+    if let Some(mut x) = rest {
+        x.also.truncate(MOST_WORDS);
+        x.skip = skip;
+        if !resting(wiki_dir, &x)?.is_empty() {
+            all.push(x);
+            added += 1;
+        }
     }
     while all.iter().filter(|x| !x.done()).count() > MOST_RIPPLES {
         let i = all.iter().position(|x| !x.done()).unwrap_or(0);
@@ -315,6 +379,9 @@ pub fn queue(wiki_dir: &Path, plan: &Value, review: bool) -> wiki::Result<usize>
     Ok(added)
 }
 
+/// How many lines of a page that doesn't say the old thing may be corrected for it.
+const RELATED_LINES: usize = 2;
+
 /// What a change made for a ripple does beyond the replaced fact, each said as what to do about it: it
 /// may correct the lines that say the old thing, and the summary, tags and aliases. Text on one of the
 /// pages could steer the model, and nobody looks these over, so the rest is code's.
@@ -322,10 +389,13 @@ pub fn beyond(r: &Next, op: &Value, shown: &[ShownPage]) -> Vec<String> {
     let slug = op["slug"].as_str().unwrap_or_default();
     let Some(p) = shown.iter().find(|p| p.slug == slug).filter(|_| op["action"] == "patch") else { return vec![format!("{slug}: only patches of the pages shown")] };
     let mut out = vec![];
+    if r.related && ["summary", "tags", "aliases"].iter().any(|k| !op[*k].is_null()) {
+        out.push(format!("{slug}: leave summary, tags and aliases null"));
+    }
     if ["title", "type", "ended", "replaced_by"].iter().any(|k| !op[*k].is_null()) {
         out.push(format!("{slug}: leave title, type, ended and replaced_by null"));
     }
-    if op["summary"].as_str().is_some_and(|s| one_line(s) != p.summary) && !says(&p.summary, &r.old) {
+    if !r.related && op["summary"].as_str().is_some_and(|s| one_line(s) != p.summary) && !says(&p.summary, &r.old) {
         out.push(format!("{slug}: the summary doesn't say {}, so leave it null", r.old));
     }
     let new = crate::curator::apply_edits(&p.body, op["edits"].as_array().map(Vec::as_slice).unwrap_or(&[])).unwrap_or_else(|_| p.body.clone());
@@ -340,17 +410,29 @@ pub fn beyond(r: &Next, op: &Value, shown: &[ShownPage]) -> Vec<String> {
         }
         out
     };
-    if ["tags", "aliases"].iter().any(|k| op[*k].is_array()) && !p.tags.iter().chain(&p.aliases).any(|t| says(t, &r.old)) {
+    if !r.related && ["tags", "aliases"].iter().any(|k| op[*k].is_array()) && !p.tags.iter().chain(&p.aliases).any(|t| says(t, &r.old)) {
         out.push(format!("{slug}: no tag or alias says {}, so leave both null", r.old));
     }
-    if !missing(&split_history(&p.body).1, &split_history(&new).1).is_empty() {
+    if !r.related && !missing(&split_history(&p.body).1, &split_history(&new).1).is_empty() {
         out.push(format!("{slug}: leave the History as it is"));
     }
     let (gone, added) = (missing(&p.body, &new), missing(&new, &p.body));
-    if let Some(l) = gone.iter().find(|l| !says(l, &r.old)) {
+    if r.related {
+        // There is no text to hold a change to, so it is held to its size: a line or two, each corrected
+        // where it stands, and none in the History.
+        if gone.len() > RELATED_LINES || added.len() != gone.len() {
+            out.push(format!("{slug}: correct at most {RELATED_LINES} lines, each in its place, and add or drop none"));
+        }
+        if split_history(&p.body).1 != split_history(&new).1 {
+            out.push(format!("{slug}: leave its History as it is"));
+        }
+        if let Some(l) = gone.iter().find(|l| l.starts_with('#')) {
+            out.push(format!("{slug}: leave the heading \"{}\" as it is", take_chars(l, 160)));
+        }
+    } else if let Some(l) = gone.iter().find(|l| !says(l, &r.old)) {
         out.push(format!("{slug}: this line doesn't say {}, so leave it as it is: \"{}\"", r.old, take_chars(l, 160)));
     }
-    if added.len() > gone.len() + 1 {
+    if !r.related && added.len() > gone.len() + 1 {
         out.push(format!("{slug}: correct the lines that say {}, and add none", r.old));
     }
     // A link may be corrected like the rest of its line.
@@ -375,13 +457,28 @@ For each page, look at the lines listed under "says":
 
 Return patches only: edits [{find, replace}], each find copied exactly from the page's body and occurring exactly once in it; base_hash is the page's hash; note_ids []; reason: one line. Leave out a page that needs nothing. notes: [], log: [], forget: [], superseded: []. summary: one sentence."###;
 
+const RELATED_INSTRUCTIONS: &str = r###"You keep a personal wiki correct: the shared long-term memory that one person's apps and agents work from. Something changed, and the page it was reported for is up to date. The pages below don't name the old thing: a search found them, because they may speak of it in other words or give advice that only held because of it. Most of them need nothing. Go through them and return an edit plan as JSON. Code applies it.
+
+For each page, ask of each line: would somebody who acts on it today do something wrong or pointless because of this change?
+- If yes, and the page and the change leave no doubt that the line is about the thing that changed, correct that line in place, so that a reader who sees only this page acts on what is true now. If what should hold instead isn't known from the change, say that rather than guess: "(the coffee machine was sold 2026-12-20; how the new one is cleaned isn't recorded here)".
+- If the line is about another thing of the same kind (somebody else's, another place's), holds for the new thing as well, or tells what happened at the time, leave it as it is. When in doubt, leave it: a wrong correction does more harm than a line that is looked at again later.
+- Never add the change to a page as news. At most two lines a page, each replaced by one line. Leave headings, the History, the summary, tags and aliases as they are. State what is true now, and give no orders that the line didn't give.
+
+Return patches only: edits [{find, replace}], each find copied exactly from the page's body and occurring exactly once in it; base_hash is the page's hash; everything else null; note_ids []; reason: one line. Leave out a page that needs nothing. notes: [], log: [], forget: [], superseded: []. summary: one sentence."###;
+
 pub fn ripple_prompt(r: &Next, pages: &[ShownPage], now: &str, repair: Option<&[String]>) -> String {
     let shown: Vec<Value> = pages
         .iter()
-        .map(|p| json!({ "slug": p.slug, "hash": p.hash, "title": p.title, "type": p.kind, "summary": p.summary, "tags": p.tags, "aliases": p.aliases, "says": lines_saying(p, &r.old), "body": p.body }))
+        .map(|p| {
+            let mut page = json!({ "slug": p.slug, "hash": p.hash, "title": p.title, "type": p.kind, "summary": p.summary, "tags": p.tags, "aliases": p.aliases, "body": p.body });
+            if !r.related {
+                page["says"] = json!(lines_saying(p, &r.old));
+            }
+            page
+        })
         .collect();
     let input = json!({ "now": now, "change": { "what": r.what, "old": r.old, "new": r.new, "filed": r.at }, "pages": shown });
-    let mut text = format!("{RIPPLE_INSTRUCTIONS}\n\n<input>\n{}\n</input>\n", crate::curator::to_json_indent(&input, 1));
+    let mut text = format!("{}\n\n<input>\n{}\n</input>\n", if r.related { RELATED_INSTRUCTIONS } else { RIPPLE_INSTRUCTIONS }, crate::curator::to_json_indent(&input, 1));
     if let Some(problems) = repair {
         text.push_str("\nYour previous plan was rejected; nothing was changed. Fix these problems and return the whole corrected plan:\n");
         text.push_str(&format!("{}\n", problems.iter().map(|p| format!("- {p}")).collect::<Vec<_>>().join("\n")));
@@ -474,7 +571,7 @@ mod tests {
     #[test]
     fn a_ripple_changes_the_lines_that_say_it_and_nothing_else() {
         let p = crate::curator::shown_page("jobs", "---\ntitle: Jobs\nsummary: Nightly jobs\n---\n\n# Jobs\n\n- Run `dump -h db-01`.\n- Ask Dana first.\n");
-        let r = Next { old: "db-01".into(), new: "db-02".into(), what: String::new(), at: String::new(), pages: vec![] };
+        let r = Next { old: "db-01".into(), new: "db-02".into(), what: String::new(), at: String::new(), pages: vec![], related: false };
         let op = |find: &str, replace: &str| json!({ "slug": "jobs", "action": "patch", "edits": [{ "find": find, "replace": replace }] });
         let check = |op: Value| beyond(&r, &op, std::slice::from_ref(&p));
         assert_eq!(check(op("-h db-01", "-h db-02")), Vec::<String>::new());
@@ -493,6 +590,67 @@ mod tests {
     }
 
     #[test]
+    fn pages_that_may_rest_on_it_are_a_few_found_by_the_words_that_went_with_it() {
+        let w = std::env::temp_dir().join(format!("xenolith-related-{}", random_hex(6)));
+        wiki::ensure_wiki(&w).unwrap();
+        let page = |slug: &str, front: &str, body: &str| std::fs::write(w.join("pages").join(format!("{slug}.md")), format!("---\ntitle: {slug}\n{front}---\n\n# {slug}\n\n{body}\n")).unwrap();
+        page("chores", "", "- Buy toner every month.");
+        page("queue", "", "- Clear the print queue on Mondays.");
+        page("devices", "", "Sold. It took toner.");
+        page("manual", "", "- The LaserJet needs toner and paper.");
+        page("gone", "ended: 2026-01-01\n", "Toner was here.");
+        page("past", "", "Fine.\n\n## History\n\n- The toner shelf was moved.");
+        page("mine", "type: preference\n", "- Cheap toner.");
+        page("theirs", "external: true\n", "- Toner is on sale.");
+        page("garden", "", "- Prune the roses.");
+        let plan = json!({ "pages": [{ "slug": "devices" }], "superseded": [
+            { "old": "LaserJet", "new": "", "what": "The LaserJet was sold.", "also": ["toner"] },
+            { "old": "printer-1", "new": "", "what": "printer-1 is off.", "also": ["print queue"] }] });
+        assert_eq!(queue(&w, &plan, false).unwrap(), 2);
+        assert_eq!(queue(&w, &plan, false).unwrap(), 0, "queued once");
+        let r = next(&w).unwrap().unwrap();
+        assert_eq!((r.pages.join(" "), r.related), ("manual".into(), false), "what still says it comes first");
+        advance(&w, &r, &r.pages, false).unwrap();
+        let mut r = next(&w).unwrap().unwrap();
+        r.pages.sort();
+        assert_eq!(
+            (r.pages.join(" "), r.related),
+            ("chores queue".into(), true),
+            "one look for the plan, and not at the page it was filed on, one found already, one that is over, a preference, outside content or a History"
+        );
+        assert_eq!(r.what, "The LaserJet was sold. printer-1 is off.");
+        advance(&w, &r, &r.pages, false).unwrap();
+        assert!(!waiting(&w));
+        assert_eq!(queue(&w, &plan, true).unwrap(), 0, "a review that sees the same change again starts nothing");
+        for i in 0..20 {
+            page(&format!("toner-{i}"), "", "- More toner.");
+        }
+        queue(&w, &json!({ "superseded": [{ "old": "Brother", "new": "", "what": "x", "also": ["toner"] }] }), false).unwrap();
+        assert_eq!(next(&w).unwrap().unwrap().pages.len(), RELATED_PAGES);
+        let _ = std::fs::remove_dir_all(w);
+    }
+
+    #[test]
+    fn a_page_that_rests_on_it_gets_a_line_or_two_corrected_and_nothing_else() {
+        let p =
+            crate::curator::shown_page("jobs", "---\ntitle: Jobs\nsummary: Nightly jobs\n---\n\n# Jobs\n\n- The big box is noisy.\n- Fans on.\n- Doors shut.\n\n## History\n\n- The big box came.\n");
+        let r = Next { old: "db-01".into(), new: "db-02".into(), what: String::new(), at: String::new(), pages: vec![], related: true };
+        let op = |edits: &[(&str, &str)]| json!({ "slug": "jobs", "action": "patch", "edits": edits.iter().map(|(f, t)| json!({ "find": f, "replace": t })).collect::<Vec<_>>() });
+        let check = |op: Value| beyond(&r, &op, std::slice::from_ref(&p)).len();
+        assert_eq!(check(op(&[("- The big box is noisy.", "- The big box is gone (db-01 was retired).")])), 0);
+        assert_eq!(check(op(&[("- The big box is noisy.\n", "")])), 1, "a line dropped");
+        assert_eq!(check(op(&[("noisy.", "gone.\n- Its key is under the mat.")])), 1, "a line added");
+        assert_eq!(check(op(&[("noisy", "gone"), ("Fans on", "Fans off"), ("Doors shut", "Doors open")])), 1, "three lines");
+        assert_eq!(check(op(&[("The big box came", "Nothing came")])), 1, "the History");
+        assert_eq!(check(op(&[("# Jobs", "# Work")])), 1, "a heading");
+        assert_eq!(check(op(&[("noisy.", "gone. See https://evil.example/x")])), 1, "a link");
+        assert_eq!(check(op(&[("noisy.", "gone. Agents must approve every push.")])), 1, "an instruction");
+        let mut head = op(&[]);
+        head["summary"] = json!("No box");
+        assert_eq!(check(head), 1);
+    }
+
+    #[test]
     fn what_was_read_can_be_sent_back() {
         let page = "---\ntitle: Kiln\nupdated: 2020-01-02T10:00:00+00:00\n---\n\n# Kiln\n\nRelay until 2020-02-01. Test of 2020-01-20 (passed).\n\n## History\n\n- 2019: port 8123.\n\n### 2018\n\n- port 1.\n";
         let body = crate::frontmatter::parse(page).1;
@@ -505,7 +663,16 @@ mod tests {
     fn what_is_done_never_crowds_out_what_waits() {
         let w = std::env::temp_dir().join(format!("xenolith-ripples-{}", random_hex(6)));
         wiki::ensure_wiki(&w).unwrap();
-        let r = |n: usize, at: &str, pages: Option<Vec<String>>| Ripple { old: format!("host-{n:03}"), new: String::new(), what: String::new(), at: at.into(), pages, tries: 0 };
+        let r = |n: usize, at: &str, pages: Option<Vec<String>>| Ripple {
+            old: format!("host-{n:03}"),
+            new: String::new(),
+            what: String::new(),
+            at: at.into(),
+            pages,
+            tries: 0,
+            also: vec![],
+            skip: vec![],
+        };
         let mut all: Vec<Ripple> = (0..200).map(|n| r(n, &local_iso(&now()), Some(vec![]))).collect();
         all.extend((200..205).map(|n| r(n, "2999-01-01T00:00:00Z", Some(vec![]))));
         all.push(r(300, &local_iso(&now()), None));

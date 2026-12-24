@@ -327,6 +327,38 @@ fn with_the_curator_away_a_member_fills_another_and_a_withholding_holder_is_skip
 }
 
 #[test]
+fn a_member_far_behind_gets_everything_from_a_holder_with_the_curator_away() {
+    // More than one answer's worth: a holder sends 256 entries (holder::SERVE) to a Want.
+    const PAGES: usize = 300;
+    let (mut a, mut b, mut c) = (X::new("curator-far"), X::new("holder-far"), X::new("reader-far"));
+    a.curate(&["project:atlas"]);
+    a.start();
+    b.start();
+    c.start();
+    fs::write(a.page("project:atlas", "db"), page("Atlas database", "Postgres 16.")).unwrap();
+    a.invite_in(&b, &["project:atlas"], Level::Append);
+    a.invite_in(&c, &["project:atlas"], Level::Read);
+    until("both got the first page", 20, || [&b, &c].iter().all(|x| x.page("project:atlas", "db").exists()));
+    until("b connected to c", 20, || b.engine().status()["endpoint"]["peers"].as_array().is_some_and(|p| p.iter().any(|x| x["endpoint"] == c.endpoint())));
+
+    c.engine = None;
+    for i in 0..PAGES {
+        fs::write(a.page("project:atlas", &format!("p{i:03}")), page(&format!("Page {i}"), "made while c was away")).unwrap();
+    }
+    let has = |x: &X| (0..PAGES).filter(|i| x.page("project:atlas", &format!("p{i:03}")).exists()).count();
+    until("b got them all", 60, || has(&b) == PAGES);
+    a.engine = None;
+
+    c.start();
+    let t = Instant::now();
+    while has(&c) < PAGES && t.elapsed() < Duration::from_secs(45) {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(has(&c), PAGES, "after {:?}", t.elapsed());
+    eprintln!("c caught up in {:?}", t.elapsed());
+}
+
+#[test]
 fn a_holder_serves_no_one_it_holds_an_unshare_of_no_note_feed_and_no_space_its_asker_isnt_in() {
     let mut a = X::new("curator");
     let mut b = X::new("holder");
