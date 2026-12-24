@@ -12,7 +12,6 @@ pub const SERVER_LABEL: &str = "dev.xenolith.server";
 pub const CURATOR_LABEL: &str = "dev.xenolith.curator";
 /// The tray's login item on macOS, which the tray writes itself (`--do repair-autostart`). Linux
 /// starts the tray from an autostart file instead.
-#[cfg(target_os = "macos")]
 pub const TRAY_LABEL: &str = "dev.xenolith.tray";
 /// The labels Xenolith used before it had its own, tray first: retiring the tray's before anything
 /// new is loaded means two trays never start.
@@ -147,6 +146,22 @@ fn load_launch_agents(dir: &Path, domain: &str, jobs: &[(&str, Vec<String>, Path
     Ok(done)
 }
 
+/// Has launchd start the tray (macOS) from the login item just written. It keeps the signature of the
+/// program it loaded, so after an update it refuses the new one ("Launch Constraint Violation") until
+/// the job is loaded again. False when there is nothing to load, or launchd says no.
+pub fn start_tray(p: &Places) -> bool {
+    cfg!(target_os = "macos") && reload(&launch_agents(p), &format!("gui/{}", uid()), TRAY_LABEL, &mut |args| run(Path::new("launchctl"), args))
+}
+
+fn reload(dir: &Path, domain: &str, label: &str, launchctl: Launchctl) -> bool {
+    let file = dir.join(format!("{label}.plist"));
+    if !file.exists() {
+        return false;
+    }
+    let _ = launchctl(&["bootout", &format!("{domain}/{label}")]); // fails when it isn't loaded
+    launchctl(&["bootstrap", domain, &file.to_string_lossy()]).ok
+}
+
 pub fn uninstall_services(p: &Places) -> Vec<String> {
     let mut done = vec![];
     if cfg!(target_os = "macos") {
@@ -194,6 +209,20 @@ mod tests {
             };
             Ran { ok, code: Some(if ok { 0 } else { 3 }), stdout: String::new(), stderr: String::new() }
         }
+    }
+
+    #[test]
+    fn the_tray_is_loaded_again_and_only_from_a_login_item_that_is_there() {
+        let dir = std::env::temp_dir().join(format!("xenolith-tray-agent-{}", xenolith_core::text::random_hex(8)));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut calls = vec![];
+        assert!(!reload(&dir, "gui/501", TRAY_LABEL, &mut fake(&mut calls, &[])), "no login item: the caller starts the tray itself");
+        assert!(calls.is_empty());
+        let file = dir.join(format!("{TRAY_LABEL}.plist"));
+        std::fs::write(&file, "x").unwrap();
+        assert!(reload(&dir, "gui/501", TRAY_LABEL, &mut fake(&mut calls, &[])), "one that wasn't loaded is no failure");
+        assert_eq!(calls, [format!("bootout gui/501/{TRAY_LABEL}"), format!("bootstrap gui/501 {}", file.display())]);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

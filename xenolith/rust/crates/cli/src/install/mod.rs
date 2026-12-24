@@ -877,7 +877,13 @@ fn tray_step(p: &Places, state: &mut Value, res: &mut Results) -> Result<(), Ins
             true
         }
     };
-    if show {
+    #[cfg(unix)]
+    let loaded = show && posix::start_tray(p);
+    #[cfg(windows)]
+    let loaded = false;
+    if loaded {
+        std::thread::sleep(Duration::from_millis(1500));
+    } else if show {
         let mut c = std::process::Command::new(&p.tray_exe);
         c.args(["--from", "install", "--config"]).arg(&p.tray_ini).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
         let _ = c.spawn();
