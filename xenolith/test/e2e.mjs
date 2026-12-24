@@ -131,7 +131,7 @@ for (const mode of ['stdio', 'http']) {
     test('the agent-wiki names (wiki_*) still answer for one release, unlisted', async () => {
       const { tools } = await claude.listTools();
       assert.ok(!tools.some((t) => t.name.startsWith('wiki_')), 'old names are not listed');
-      assert.match(await ok(claude, 'wiki_start', { app: 'claude-desktop', topic: 'anything' }), /# Xenolith protocol/);
+      assert.match(await ok(claude, 'wiki_start', { app: 'claude-desktop', topic: 'anything' }), /Look before you ask/);
       assert.match(await ok(claude, 'wiki_search', { query: 'anything' }), /^No results|result\(s\)/);
     });
 
@@ -151,9 +151,9 @@ for (const mode of ['stdio', 'http']) {
     test('context_start works on an empty wiki', async () => {
       const text = await ok(claude, 'context_start', { app: 'claude-desktop', topic: 'anything' });
       assert.match(text, /\(no pages yet\)/);
-      assert.match(text, /# Xenolith protocol/);
+      assert.match(text, /\*\*Look before you ask\.\*\*[\s\S]*context_read\("PROTOCOL\.md"\)/, 'the rules in short, and where the rest is');
+      assert.ok(!text.includes('# Xenolith protocol'));
       assert.match(text, /Now: \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}/);
-      assert.match(text, /\(no activity logged yet\)/);
     });
 
     test('page creation writes frontmatter and LF only, even from CRLF input', async () => {
@@ -258,10 +258,10 @@ for (const mode of ['stdio', 'http']) {
 
     test("context_start shows the index, related hits and both apps' activity", async () => {
       const text = await ok(chatgpt, 'context_start', { app: 'chatgpt-desktop', topic: 'docker networking' });
-      assert.match(text, /## Page index \(1\)\n\n- atlas \[project\] Atlas - Audit app/);
-      assert.match(text, /## Related to "docker networking"\n\n1\. /);
-      assert.match(text, /chatgpt-desktop · Fixed Atlas docker networking/);
-      assert.match(text, /claude-desktop · Page created: Atlas/);
+      assert.match(text, /## Pages \(1\)\n\n- atlas \[project\] Atlas - Audit app/);
+      assert.match(text, /## Related to "docker networking"\n\n- /);
+      assert.match(text, /chatgpt-desktop: Fixed Atlas docker networking/);
+      assert.match(text, /claude-desktop: Page created: Atlas/);
       assert.match(text, /You are: chatgpt-desktop\./);
     });
 
@@ -435,7 +435,7 @@ describe('the Stop hook nudge (M7, opt-in)', () => {
 });
 
 function describeHookTests({ env, getClient }) {
-  test('the hook emits valid JSON with pages and headlines', async () => {
+  test('the hook emits valid JSON: the call to make and the preferences, and little else', async () => {
     // Newest event: a compact page-change line, after the 20 full entries above.
     await ok(getClient(), 'context_upsert_page', { app: 'claude-code', title: 'Hook check', type: 'reference', content: 'x' });
     const payload = JSON.stringify({ session_id: 'test', hook_event_name: 'SessionStart', source: 'startup' });
@@ -444,12 +444,15 @@ function describeHookTests({ env, getClient }) {
     const json = JSON.parse(r.out);
     assert.equal(json.hookSpecificOutput.hookEventName, 'SessionStart');
     const ctx = json.hookSpecificOutput.additionalContext;
-    assert.match(ctx, /Call context_start once before your first substantive reply/);
-    assert.match(ctx, /Pages \(2\): atlas, hook-check/);
-    const headlines = ctx.split('\n').filter((l) => l.startsWith('- '));
-    assert.equal(headlines.length, 15, 'capped at 15 headlines');
-    assert.match(headlines[0], /^- \d{4}-\d{2}-\d{2} \d{2}:\d{2} · claude-code · Page created: Hook check \[\[hook-check\]\]$/);
-    for (const h of headlines.slice(1)) assert.match(h, /· (claude|chatgpt)-desktop · Concurrent entry \d\d$/);
+    assert.match(ctx, /call context_start once before your first reply/);
+    assert.match(ctx, /It has 2 page\(s\)\./);
+    assert.ok(ctx.length < 900, `every session pays for it: ${ctx.length} characters`);
+    assert.ok(!ctx.includes('Concurrent entry') && !ctx.includes('hook-check'), 'names and headlines come with context_start, once');
+    assert.ok(!ctx.includes('How the user wants'), 'no preferences yet');
+    fs.writeFileSync(path.join(env.XENOLITH_DIR, 'pages', 'my-preferences.md'), '---\ntitle: My preferences\ntype: preference\nsummary: Conventional Commits\n---\n\n# My preferences\n');
+    const again = JSON.parse((await runHook(env, { payload })).out).hookSpecificOutput.additionalContext;
+    fs.rmSync(path.join(env.XENOLITH_DIR, 'pages', 'my-preferences.md'));
+    assert.match(again, /How the user wants things done, in this conversation too \(context_read opens one\):\n- my-preferences: Conventional Commits$/);
     assert.ok(r.ms < 8000, `took ${r.ms} ms`);
   });
 

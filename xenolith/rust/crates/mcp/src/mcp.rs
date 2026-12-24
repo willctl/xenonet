@@ -437,14 +437,8 @@ pub fn call_tool(st: &State, ctx: &Ctx, called: &str, args: &Value) -> Value {
                 // A space chosen by default shows the rules this machine's own folder carries (the
                 // install keeps them current), not a copy made when the space was first held.
                 let rules = if by_default && ctx.principal == Principal::Local { root } else { dir };
-                let mut text = wiki::start_context_with(dir, rules, &s(args, "app"), &s(args, "topic"))?;
-                if let Principal::Token { .. } = ctx.principal {
-                    // No folder of this machine's for a token's holder, who may be elsewhere.
-                    text = text.replacen(&format!(" Folder: {}.", wiki::disp(dir)), "", 1);
-                }
-                if let (Some(line), Some(i)) = (start_spaces_line(root, &ctx.principal, &space), text.find("\n\n---")) {
-                    text.insert_str(i, &format!("\n{line}"));
-                }
+                let spaces = start_spaces_line(root, &ctx.principal, &space);
+                let text = xenolith_core::start::session(dir, rules, &s(args, "app"), &s(args, "topic"), spaces.as_deref())?;
                 Ok(defang_remote_images(&text).into_owned())
             }
             "context_search" => {

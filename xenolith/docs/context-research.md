@@ -30,6 +30,29 @@ The sample is small: 24 searches and 28 reads.
 
 The last four rows aside, the changes were tried together: 20 questions from the eval sets, asked of Claude Sonnet 5.6 at low effort on the eval's folder padded to 300 more pages, once with 2.2.0 and once with this version. Both answered all 20. The mean time went from 9.1 s to 4.5 s, and the tokens read per question from 129,000 to 83,000, most of them cached. It is one run on easy questions: it shows that the shorter start lost nothing there, not that it never will.
 
+## What changed in 2.4.0: a start of 1,200 tokens
+
+A real session on 187 pages began with 9,500 tokens: 7,800 from `context_start` and 1,600 from the hook that runs before it, which had page names and headlines too (measured). 42% was a list of page names, 22% the protocol, 19% the bodies of log entries about other projects. The part about the session's own topic was 15%.
+
+Now the start has what a session needs before it knows what it will need, and names the rest with the call that opens it (`start.rs`): the rules in short, preferences, five related pages by their summaries, notes not yet filed by title, the last six things that happened, and how many pages there are of what. The hook has the call to make and the preferences, and nothing twice. The same session begins with 1,260 tokens.
+
+`scripts/start-eval.mjs` opens fresh sessions both ways, on the eval's folder with 300 more pages and three busy days of log (Claude Sonnet 5.6, low effort, 21 tasks three times over: questions from pages, what happened lately, a preference nobody mentions, notes that should and shouldn't be sent, and small talk):
+
+| | Before | Now |
+| --- | --- | --- |
+| Right | 62 of 63 | 63 of 63 |
+| Called `context_start` | 62 | 63 |
+| Searched, read | 7, 11 | 13, 11 |
+| Tokens new to the model, a session | 16,850 | 5,740 |
+| Cost, a session | 7.6 cents | 3.1 cents |
+| Time | 5.0 s | 3.9 s |
+
+About 5,000 of the tokens are Claude Code's own. Three things were learned on the way:
+
+- **The matching line is the wrong thing to show for a page.** With it, sessions answered from the fragment: a vendor's limit of 120 calls a minute, 4 times of 4, where the page's summary has the lower one that holds. With the summary: none of 5.
+- **The hook decides whether a session starts at all.** Worded more softly, 47 of 54 sessions called `context_start` instead of 53, and those that didn't missed the person's commit style.
+- **Preferences belong in the hook**, since it is the one text that every session sees.
+
 ## What the evidence supports already
 
 - Plain files with raw notes kept beside curated pages. Keeping the raw record matters: summaries alone lose facts.

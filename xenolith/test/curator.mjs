@@ -179,7 +179,7 @@ describe('curated writes over both transports', () => {
 
     const start = await ok(claude, 'context_start', { app: 'claude-code', topic: 'atlas' });
     assert.match(start, /## Pending notes \(4, sent by apps, not yet organized into pages\)/);
-    assert.match(start, /claude-code · Moved Atlas dev to Staging \[pending\](?: \(note:[\w-]+\))?: Dev host is now staging\.example/);
+    assert.match(start, /claude-code: Moved Atlas dev to Staging \[pending\] \(note:[\w-]+\)$/m);
     const hits = await ok(chatgpt, 'context_search', { query: 'logical replication' });
     assert.match(hits, /inbox\/\S+\.md - pending note from chatgpt-desktop/);
     const read = await ok(chatgpt, 'context_read', { target: hits.match(/(inbox\/\S+\.md)/)[1] });

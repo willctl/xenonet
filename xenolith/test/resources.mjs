@@ -142,8 +142,7 @@ describe('pages as resources, and the start prompt', { timeout: 60_000 }, () => 
       const p = await c.getPrompt({ name: 'start', arguments: { app: 'claude-code', space: 'project:atlas' } });
       assert.equal(p.messages[0].role, 'user');
       const text = p.messages[0].content.text;
-      assert.match(text, /# Xenolith protocol/);
-      assert.match(text, /## 1\. Start every conversation with `context_start`/);
+      assert.match(text, /\*\*Look before you ask\.\*\*/);
       assert.match(text, /^Space: project:atlas\. Other spaces you can use: machine:local \(admin\)\./m);
       assert.match(text, /- db \[project\] Atlas database - Postgres 17/);
       await assert.rejects(c.getPrompt({ name: 'other' }), /Unknown prompt/);

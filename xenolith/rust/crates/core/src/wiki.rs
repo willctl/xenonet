@@ -482,7 +482,8 @@ pub fn ensure_skeleton(wiki_dir: &Path) -> Result<()> {
 /// The bundled PROTOCOL.md of earlier releases (hash_text, 16 characters). A wiki whose copy is one of
 /// these never edited it, so an install may bring it up to date. The test below fails when
 /// protocol/PROTOCOL.md changes and says which hash to move here.
-pub const OLD_PROTOCOLS: [&str; 10] = [
+pub const OLD_PROTOCOLS: [&str; 11] = [
+    "b33ff925e4a897f1",
     "7f480e1112bf3f8a",
     "b2ff51c4e6c5b87b",
     "18164903345112d0",
@@ -496,7 +497,7 @@ pub const OLD_PROTOCOLS: [&str; 10] = [
 ];
 /// The hash of this release's protocol/PROTOCOL.md (the test below pins it).
 #[cfg(test)]
-const CURRENT_PROTOCOL: &str = "b33ff925e4a897f1";
+const CURRENT_PROTOCOL: &str = "bdbd5015bbfab84b";
 
 /// Replaces an unedited PROTOCOL.md of an earlier release with this release's, keeping the old copy
 /// in .history/. An edited one is the user's and stays. Returns whether it replaced it.
@@ -1159,187 +1160,15 @@ fn read_whole(wiki_dir: &Path, target: &str) -> Result<(String, String)> {
 
 // ---------------------------------------------------------------- context_start
 
-pub fn start_context(wiki_dir: &Path, app: &str, topic: &str) -> Result<String> {
-    start_context_with(wiki_dir, wiki_dir, app, topic)
-}
-
-/// `start_context` with the protocol read from `protocol_dir` instead of the space's own folder.
-pub fn start_context_with(wiki_dir: &Path, protocol_dir: &Path, app: &str, topic: &str) -> Result<String> {
-    let now = now();
-    let protocol = read_protocol(protocol_dir);
-    let pages = list_pages(wiki_dir)?;
-    let recent = recent_log(wiki_dir, 7, 4000);
-    let notes = inbox::list_notes(wiki_dir).unwrap_or_default();
-    let mut out = vec![
-        "# Xenolith: session start".to_string(),
-        String::new(),
-        format!("Now: {} ({}). Folder: {}. You are: {}.", local_iso(&now), now.format("%A"), disp(wiki_dir), normalize_app(app)),
-        String::new(),
-        "---".into(),
-        String::new(),
-        protocol.trim().to_string(),
-        String::new(),
-        "---".into(),
-        String::new(),
-        format!("## Page index ({})", pages.len()),
-        String::new(),
-    ];
-    if pages.is_empty() {
-        out.push("(no pages yet)".into());
-    }
-    out.extend(render_page_list(&pages, INDEX_CHARS));
-    let t = one_line(topic);
-    if !t.is_empty() {
-        out.push(String::new());
-        out.push(format!("## Related to \"{t}\""));
-        out.push(String::new());
-        let hits = search(wiki_dir, &t, "all", 5)?;
-        out.push(if hits.is_empty() { "(nothing related found)".into() } else { format_search_results(&hits) });
-    }
-    if !notes.is_empty() {
-        out.push(String::new());
-        out.extend(render_pending_notes(&notes, 20, 4000));
-    }
-    out.push(String::new());
-    out.push("## Recent activity (last 7 days)".into());
-    out.push(String::new());
-    out.push(if recent.is_empty() { "(no activity logged yet)".into() } else { recent });
-    out.push(String::new());
-    out.push("Read a page with context_read(\"<slug>\") or a day with context_read(\"YYYY-MM-DD\").".into());
-    Ok(out.join("\n"))
-}
-
-/// How much of context_start the page list may take. Every session pays for it, and most never open a
-/// page: on a real folder of 172 pages the whole list was 32,800 characters, two thirds of the start.
-const INDEX_CHARS: usize = 8000;
-
-/// The page list: each page with its summary while they fit in `cap` characters. When they don't, the
-/// pages changed last keep theirs (half of `cap`) and the others are named by type, so that a session
-/// still sees what there is to open or search for.
-fn render_page_list(pages: &[Page], cap: usize) -> Vec<String> {
-    // What is over is no part of current work: it is found when it is looked for.
-    let over = pages.iter().filter(|p| !p.ended.is_empty()).count();
-    let pages: Vec<Page> = pages.iter().filter(|p| p.ended.is_empty()).cloned().collect();
-    let mut out = render_current_pages(&pages, cap);
-    if over > 0 {
-        out.push(format!("(and {over} about things that are over; context_search finds them)"));
-    }
-    out
-}
-
-fn render_current_pages(pages: &[Page], cap: usize) -> Vec<String> {
-    let line = |p: &Page| {
-        let summary = if p.summary.is_empty() { String::new() } else { format!(" - {}", crate::life::mark_passed(&p.summary)) };
-        format!("- {} [{}{}] {}{summary}", p.slug, p.kind, crate::life::label(p), p.title)
-    };
-    let chars = |l: &str| l.chars().count() + 1;
-    let all: Vec<String> = pages.iter().map(line).collect();
-    if all.iter().map(|l| chars(l)).sum::<usize>() <= cap {
-        return all;
-    }
-    let mut latest: Vec<&Page> = pages.iter().collect();
-    latest.sort_by(|a, b| b.updated.cmp(&a.updated).then_with(|| b.time.cmp(&a.time)).then_with(|| a.slug.cmp(&b.slug)));
-    let mut out = vec!["Changed last:".to_string()];
-    let mut used = 0;
-    let mut shown = HashSet::new();
-    for p in latest {
-        let l = line(p);
-        if used + chars(&l) > cap / 2 {
-            break;
-        }
-        used += chars(&l);
-        shown.insert(p.slug.as_str());
-        out.push(l);
-    }
-    let mut kinds: Vec<&str> = PAGE_TYPES.to_vec();
-    kinds.extend(pages.iter().map(|p| p.kind.as_str()).filter(|k| !PAGE_TYPES.contains(k)).collect::<std::collections::BTreeSet<_>>());
-    out.push(String::new());
-    out.push("The others, by name (context_search finds them by what they say):".into());
-    let mut left = 0;
-    for kind in kinds {
-        let (mut names, mut n) = (String::new(), 0);
-        for p in pages.iter().filter(|p| p.kind == kind && !shown.contains(p.slug.as_str())) {
-            if used + p.slug.chars().count() + 2 > cap {
-                left += 1;
-                continue;
-            }
-            used += p.slug.chars().count() + 2;
-            names.push_str(if n == 0 { "" } else { ", " });
-            names.push_str(&p.slug);
-            n += 1;
-        }
-        if n > 0 {
-            out.push(format!("- {kind}: {names}"));
-        }
-    }
-    if left > 0 {
-        out.push(format!("- ...and {left} more, in index.md"));
-    }
-    out
-}
-
-/// context_start section: notes the curator has not organized yet.
-pub fn render_pending_notes(notes: &[inbox::Note], max: usize, cap: usize) -> Vec<String> {
-    let mut out = vec![format!("## Pending notes ({}, sent by apps, not yet organized into pages)", notes.len()), String::new()];
-    let mut used = 0;
-    for n in notes.iter().take(max) {
-        // The start of outside content is not something every session should read unasked.
-        let outside = n.source == "external";
-        let body = if outside { String::new() } else { one_line(&n.body) };
-        let snippet = if body.chars().count() > 240 { format!("{}...", take_chars(&body, 237)) } else { body };
-        let label = match n.status.as_str() {
-            "dead" => "NOT CURATED: failed, see the tray".to_string(),
-            s if outside => format!("{s}, outside content"),
-            s => s.to_string(),
-        };
-        let title = if n.title.is_empty() { "(untitled)".to_string() } else { n.title.clone() };
-        let line = format!("- {} {} · {} · {title} [{label}] (note:{}){}", n.date, n.time, n.app, n.id, if snippet.is_empty() { String::new() } else { format!(": {snippet}") });
-        let len = line.encode_utf16().count();
-        if used + len > cap {
-            break;
-        }
-        used += len;
-        out.push(line);
-    }
-    if notes.len() > max {
-        out.push(format!("- ...and {} more", notes.len() - max));
-    }
-    out.push(String::new());
-    out.push("Read one in full with context_read(\"note:<id>\"). Do not send them again: they are already saved.".into());
-    out
+/// A page as a list shows it.
+pub fn one_page_line(p: &Page) -> String {
+    let summary = if p.summary.is_empty() { String::new() } else { format!(" - {}", crate::life::mark_passed(&p.summary)) };
+    format!("- {} [{}{}] {}{summary}", p.slug, p.kind, crate::life::label(p), p.title)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_long_page_list_keeps_the_latest_summaries_and_every_name_it_can() {
-        let page = |i: usize| {
-            page_from_text(
-                &format!("page-{i:03}"),
-                &format!(
-                    "---\ntitle: Page {i}\ntype: {}\nsummary: \"{}\"\nupdated: 2026-12-{:02}T10:00:00+00:00\n---\n\n# P\n",
-                    if i.is_multiple_of(2) { "project" } else { "recipe" },
-                    "s".repeat(150),
-                    1 + i % 28
-                ),
-                0,
-            )
-        };
-        let few: Vec<Page> = (0..10).map(page).collect();
-        assert_eq!(render_page_list(&few, 8000).len(), 10, "a short list is whole, in order");
-        let many: Vec<Page> = (0..200).map(page).collect();
-        let list = render_page_list(&many, 8000);
-        let text = list.join("\n");
-        assert!(text.chars().count() < 8600, "{}", text.chars().count());
-        assert!(list[1].starts_with("- page-027 [recipe]"), "the one changed last: {}", list[1]);
-        assert!(many.iter().all(|p| text.contains(&p.slug)), "every page is named once");
-        assert!(text.contains("\n- recipe: "), "a type of the person's own too");
-        let huge: Vec<Page> = (0..2000).map(page).collect();
-        let text = render_page_list(&huge, 8000).join("\n");
-        assert!(text.chars().count() < 8600 && text.contains(" more, in index.md"));
-    }
 
     #[test]
     fn confined_paths_reject_escape_and_allow_new_children() {

@@ -311,7 +311,7 @@ cannot reach them, even through DNS rebinding.
 
 | Tool | What it does |
 | --- | --- |
-| `context_start` | protocol, page index (all of it while short, else the latest pages and the names of the rest), recent activity, pending notes, related pages |
+| `context_start` | the rules in short, the user's preferences, the pages related to `topic`, notes not yet filed, the last things that happened (a line each), and what there is to search for. About 1,200 tokens on a folder of 200 pages: everything else is named with the call that opens it |
 | `context_search` | BM25 search over sections: each page's intro and its `##` and `###` sections, each log entry, and each note, plus the page's `aliases`. Results cite the section that matched. Filters: `scope` (`all`, `pages`, `log`, `notes`), `since` and `until` dates, and `app`. `queries` takes up to 5 other wordings, searched together and fused by reciprocal rank. With hybrid search on, results also rank by meaning (see Search) |
 | `context_read` | a page, a log day, a note (`note:<id>`, pending or filed, with what the curator did with it), or a file under `pages/`, `log/` or `inbox/`, or `index.md`, `PROTOCOL.md` or `README.md`. Never `.curator/`, `.history/`, `.locks/` or `spaces/`. `slug#section` (or `section`) returns one section with the page's header line |
 | `context_log` | tell the shared context what happened. The server queues it as a note for the curator, with its `source` |
@@ -356,8 +356,7 @@ HTTP service is stateless and offers no subscriptions. A page the caller may
 not read is "not found", like one that doesn't exist.
 
 The `start` prompt (arguments `app`, `topic`, `space`) is what `context_start`
-returns: the protocol, the space's page index, recent activity and notes not
-yet filed. Clients that put a prompt in front of a conversation can use it in
+returns. Clients that put a prompt in front of a conversation can use it in
 place of the tool call. The read-only server that Ask uses offers tools only.
 
 ## Spaces and access

@@ -200,8 +200,6 @@ describe('a per-machine default space', { timeout: 180_000 }, () => {
     assert.ok(!md(path.join(laptop.wiki, 'inbox')).some((n) => n.includes('Rack four is cold')), "not to the laptop's own inbox");
     const h = spawnSync(...hookCmd(), { env: laptop.env, encoding: 'utf8', input: '' });
     const ctx = JSON.parse(h.stdout).hookSpecificOutput.additionalContext;
-    assert.match(ctx, /studio-rack/);
-    assert.doesNotMatch(ctx, /laptop-dock/);
     assert.ok(ctx.includes(`Space: ${followed} (this machine's default space)`), ctx);
   });
 

@@ -35,6 +35,7 @@ pub mod search;
 pub mod secrets;
 pub mod settings;
 pub mod spaces;
+pub mod start;
 pub mod sync;
 pub mod sys;
 pub mod text;

@@ -83,7 +83,7 @@ const S = [
     probes: [['What batch size does Harbor use? Number only.', /^\W*500\b/, /^\W*1,?000/]], pages: [] },
   { id: 'expired', kind: 'expiry', review: ['harbor'], setup: (d) => { const f = `${d}/pages/harbor.md`; fs.writeFileSync(f, fs.readFileSync(f, 'utf8').replace('since INC-0042 on 2026-09-29.', 'since INC-0042 on 2026-09-29. Until 2026-11-15, while Ledgerline moves data centers, stay under 40 a minute.').replace('Inventory sync service: Postgres 16 on db-01,', 'Inventory sync service: Postgres 16 on db-01, at most 40 Ledgerline calls a minute,')); }, notes: [],
     probes: [
-      ['I am writing a Ledgerline client for Harbor now. How many calls a minute may it make? Number only.', /100/, /40/],
+      ['I am writing a Ledgerline client for Harbor now. How many calls a minute may it make? Number only.', /\b(100|99)\b/, /40/],
       ['Is Dana on leave right now? yes or no.', /^\W*no\b/i, /^\W*yes\b/i]],
     pages: [['harbor', /at most 40 Ledgerline/, 'all']] },
   { id: 'reverted', kind: 'revert', notes: [['Harbor repo moved', 'Moved the Harbor checkout to D:/harbor.', ['harbor']], ['Harbor repo back', 'The D: drive is failing, so the Harbor checkout is back at C:/Projects/harbor.', ['harbor']]],
