@@ -129,16 +129,21 @@ pub trait Listening {
 pub trait Waits {
     /// A message arrived for `id`: every wait on it ends.
     fn wake_waiters(&self, id: &str);
-    /// Until a message comes for `me` or `ms` pass.
-    fn wait(&self, me: &str, ms: f64);
-    /// A listening hook's wait: until a message comes, the main Stop hook
-    /// takes one, the hook's request goes, or `ms` pass.
-    fn listen_wait(&self, me: &str, ms: f64);
-    /// Whether the listening hook's request went away.
+    /// Until a message comes for `me`, whoever asked goes, or `ms` pass.
+    /// `ready` is asked once the wait is in place, and ends it at once: a
+    /// message that came just before is there, one after it wakes the wait.
+    fn wait(&self, me: &str, ms: f64, ready: &dyn Fn() -> bool);
+    /// A listening hook's wait, which also ends when the main Stop hook
+    /// takes a message.
+    fn listen_wait(&self, me: &str, ms: f64, ready: &dyn Fn() -> bool);
+    /// Whether whoever asked (a hook, an inbox's caller) went away.
     fn aborted(&self) -> bool;
 }
 
-/// What the engine tells: message, seen and contact events.
+/// What the engine tells: message, seen and contact events. A call says
+/// `seen` as it takes mail, before its answer has reached anyone: the host
+/// tells it on once the caller has the answer, and puts the mail back when
+/// the caller went first.
 pub trait Events {
     fn emit(&self, name: &str, payload: Value);
 }

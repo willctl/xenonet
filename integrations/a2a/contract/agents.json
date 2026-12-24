@@ -1,0 +1,1274 @@
+{
+  "@a2a-js/sdk": {
+    "card": {
+      "capabilities": {
+        "extensions": [],
+        "pushNotifications": false,
+        "streaming": true
+      },
+      "defaultInputModes": [
+        "text/plain"
+      ],
+      "defaultOutputModes": [
+        "text/plain"
+      ],
+      "description": "Answers by what it's asked",
+      "name": "Scout",
+      "securityRequirements": [
+        {
+          "schemes": {
+            "key": {
+              "list": []
+            }
+          }
+        }
+      ],
+      "securitySchemes": {
+        "key": {
+          "scheme": {
+            "$case": "httpAuthSecurityScheme",
+            "value": {
+              "bearerFormat": "",
+              "description": "",
+              "scheme": "Bearer"
+            }
+          }
+        },
+        "old": {
+          "scheme": {
+            "$case": "oauth2SecurityScheme",
+            "value": {
+              "description": "",
+              "flows": {
+                "flow": {
+                  "$case": "implicit",
+                  "value": {
+                    "authorizationUrl": "http://agent.example.com/authorize",
+                    "refreshUrl": "",
+                    "scopes": {}
+                  }
+                }
+              },
+              "oauth2MetadataUrl": ""
+            }
+          }
+        }
+      },
+      "signatures": [],
+      "skills": [
+        {
+          "description": "Scouts",
+          "examples": [],
+          "id": "scout",
+          "inputModes": [],
+          "name": "Scout",
+          "outputModes": [],
+          "securityRequirements": [],
+          "tags": []
+        }
+      ],
+      "supportedInterfaces": [
+        {
+          "protocolBinding": "JSONRPC",
+          "protocolVersion": "0.3",
+          "tenant": "",
+          "url": "http://agent.example.com/rpc"
+        },
+        {
+          "protocolBinding": "JSONRPC",
+          "protocolVersion": "1.0",
+          "tenant": "",
+          "url": "http://agent.example.com/rpc"
+        }
+      ],
+      "version": "1.0.0"
+    },
+    "events": {
+      "bare": [
+        {
+          "task": {
+            "contextId": "id-2",
+            "history": [
+              {
+                "contextId": "id-2",
+                "messageId": "m-1",
+                "parts": [
+                  {
+                    "text": "bare"
+                  }
+                ],
+                "role": "ROLE_USER",
+                "taskId": "id-1"
+              }
+            ],
+            "id": "id-1",
+            "status": {
+              "state": "TASK_STATE_SUBMITTED"
+            }
+          }
+        },
+        {
+          "statusUpdate": {
+            "contextId": "id-2",
+            "status": {
+              "message": {
+                "contextId": "id-2",
+                "messageId": "id-3",
+                "parts": [
+                  {
+                    "text": "reading"
+                  }
+                ],
+                "role": "ROLE_AGENT",
+                "taskId": "id-1"
+              },
+              "state": "TASK_STATE_WORKING",
+              "timestamp": "2026-01-01T00:00:00Z"
+            },
+            "taskId": "id-1"
+          }
+        },
+        {
+          "statusUpdate": {
+            "contextId": "id-2",
+            "status": {
+              "message": {
+                "role": "ROLE_AGENT"
+              },
+              "state": "TASK_STATE_WORKING",
+              "timestamp": "2026-01-01T00:00:00Z"
+            },
+            "taskId": "id-1"
+          }
+        },
+        {
+          "artifactUpdate": {
+            "artifact": {
+              "artifactId": "a1",
+              "parts": [
+                {},
+                {
+                  "text": "still here"
+                }
+              ]
+            },
+            "contextId": "id-2",
+            "lastChunk": true,
+            "taskId": "id-1"
+          }
+        },
+        {
+          "statusUpdate": {
+            "contextId": "id-2",
+            "status": {
+              "state": "TASK_STATE_COMPLETED",
+              "timestamp": "2026-01-01T00:00:00Z"
+            },
+            "taskId": "id-1"
+          }
+        }
+      ],
+      "chunks": [
+        {
+          "task": {
+            "contextId": "id-2",
+            "history": [
+              {
+                "contextId": "id-2",
+                "messageId": "m-1",
+                "parts": [
+                  {
+                    "text": "chunks"
+                  }
+                ],
+                "role": "ROLE_USER",
+                "taskId": "id-1"
+              }
+            ],
+            "id": "id-1",
+            "status": {
+              "state": "TASK_STATE_SUBMITTED"
+            }
+          }
+        },
+        {
+          "statusUpdate": {
+            "contextId": "id-2",
+            "status": {
+              "message": {
+                "contextId": "id-2",
+                "messageId": "id-3",
+                "parts": [
+                  {
+                    "text": "reading"
+                  }
+                ],
+                "role": "ROLE_AGENT",
+                "taskId": "id-1"
+              },
+              "state": "TASK_STATE_WORKING",
+              "timestamp": "2026-01-01T00:00:00Z"
+            },
+            "taskId": "id-1"
+          }
+        },
+        {
+          "artifactUpdate": {
+            "artifact": {
+              "artifactId": "a1",
+              "parts": [
+                {
+                  "text": "The report"
+                }
+              ]
+            },
+            "contextId": "id-2",
+            "taskId": "id-1"
+          }
+        },
+        {
+          "artifactUpdate": {
+            "append": true,
+            "artifact": {
+              "artifactId": "a1",
+              "parts": [
+                {
+                  "text": " is whole."
+                }
+              ]
+            },
+            "contextId": "id-2",
+            "taskId": "id-1"
+          }
+        },
+        {
+          "artifactUpdate": {
+            "append": true,
+            "artifact": {
+              "artifactId": "a1"
+            },
+            "contextId": "id-2",
+            "lastChunk": true,
+            "taskId": "id-1"
+          }
+        },
+        {
+          "statusUpdate": {
+            "contextId": "id-2",
+            "status": {
+              "message": {
+                "contextId": "id-2",
+                "messageId": "id-4",
+                "parts": [
+                  {
+                    "text": "Done"
+                  }
+                ],
+                "role": "ROLE_AGENT",
+                "taskId": "id-1"
+              },
+              "state": "TASK_STATE_COMPLETED",
+              "timestamp": "2026-01-01T00:00:00Z"
+            },
+            "taskId": "id-1"
+          }
+        }
+      ],
+      "fail": [
+        {
+          "task": {
+            "contextId": "id-2",
+            "history": [
+              {
+                "contextId": "id-2",
+                "messageId": "m-1",
+                "parts": [
+                  {
+                    "text": "fail"
+                  }
+                ],
+                "role": "ROLE_USER",
+                "taskId": "id-1"
+              }
+            ],
+            "id": "id-1",
+            "status": {
+              "state": "TASK_STATE_SUBMITTED"
+            }
+          }
+        },
+        {
+          "statusUpdate": {
+            "contextId": "id-2",
+            "status": {
+              "message": {
+                "contextId": "id-2",
+                "messageId": "id-3",
+                "parts": [
+                  {
+                    "text": "reading"
+                  }
+                ],
+                "role": "ROLE_AGENT",
+                "taskId": "id-1"
+              },
+              "state": "TASK_STATE_WORKING",
+              "timestamp": "2026-01-01T00:00:00Z"
+            },
+            "taskId": "id-1"
+          }
+        },
+        {
+          "statusUpdate": {
+            "contextId": "id-2",
+            "status": {
+              "message": {
+                "contextId": "id-2",
+                "messageId": "id-4",
+                "parts": [
+                  {
+                    "text": "it broke"
+                  }
+                ],
+                "role": "ROLE_AGENT",
+                "taskId": "id-1"
+              },
+              "state": "TASK_STATE_FAILED",
+              "timestamp": "2026-01-01T00:00:00Z"
+            },
+            "taskId": "id-1"
+          }
+        }
+      ],
+      "hello": [
+        {
+          "task": {
+            "contextId": "id-2",
+            "history": [
+              {
+                "contextId": "id-2",
+                "messageId": "m-1",
+                "parts": [
+                  {
+                    "text": "hello"
+                  }
+                ],
+                "role": "ROLE_USER",
+                "taskId": "id-1"
+              }
+            ],
+            "id": "id-1",
+            "status": {
+              "state": "TASK_STATE_SUBMITTED"
+            }
+          }
+        },
+        {
+          "statusUpdate": {
+            "contextId": "id-2",
+            "status": {
+              "message": {
+                "contextId": "id-2",
+                "messageId": "id-3",
+                "parts": [
+                  {
+                    "text": "reading"
+                  }
+                ],
+                "role": "ROLE_AGENT",
+                "taskId": "id-1"
+              },
+              "state": "TASK_STATE_WORKING",
+              "timestamp": "2026-01-01T00:00:00Z"
+            },
+            "taskId": "id-1"
+          }
+        },
+        {
+          "artifactUpdate": {
+            "artifact": {
+              "artifactId": "a1",
+              "parts": [
+                {
+                  "text": "the answer"
+                }
+              ]
+            },
+            "contextId": "id-2",
+            "lastChunk": true,
+            "taskId": "id-1"
+          }
+        },
+        {
+          "statusUpdate": {
+            "contextId": "id-2",
+            "status": {
+              "state": "TASK_STATE_COMPLETED",
+              "timestamp": "2026-01-01T00:00:00Z"
+            },
+            "taskId": "id-1"
+          }
+        }
+      ],
+      "message": [
+        {
+          "message": {
+            "contextId": "id-2",
+            "messageId": "id-1",
+            "parts": [
+              {
+                "text": "just words"
+              }
+            ],
+            "role": "ROLE_AGENT"
+          }
+        }
+      ],
+      "more": [
+        {
+          "task": {
+            "contextId": "id-2",
+            "history": [
+              {
+                "contextId": "id-2",
+                "messageId": "m-1",
+                "parts": [
+                  {
+                    "text": "more"
+                  }
+                ],
+                "role": "ROLE_USER",
+                "taskId": "id-1"
+              }
+            ],
+            "id": "id-1",
+            "status": {
+              "state": "TASK_STATE_SUBMITTED"
+            }
+          }
+        },
+        {
+          "statusUpdate": {
+            "contextId": "id-2",
+            "status": {
+              "message": {
+                "contextId": "id-2",
+                "messageId": "id-3",
+                "parts": [
+                  {
+                    "text": "reading"
+                  }
+                ],
+                "role": "ROLE_AGENT",
+                "taskId": "id-1"
+              },
+              "state": "TASK_STATE_WORKING",
+              "timestamp": "2026-01-01T00:00:00Z"
+            },
+            "taskId": "id-1"
+          }
+        },
+        {
+          "statusUpdate": {
+            "contextId": "id-2",
+            "status": {
+              "message": {
+                "contextId": "id-2",
+                "messageId": "id-4",
+                "parts": [
+                  {
+                    "text": "Which branch?"
+                  }
+                ],
+                "role": "ROLE_AGENT",
+                "taskId": "id-1"
+              },
+              "state": "TASK_STATE_INPUT_REQUIRED",
+              "timestamp": "2026-01-01T00:00:00Z"
+            },
+            "taskId": "id-1"
+          }
+        }
+      ],
+      "reject": [
+        {
+          "task": {
+            "contextId": "id-2",
+            "history": [
+              {
+                "contextId": "id-2",
+                "messageId": "m-1",
+                "parts": [
+                  {
+                    "text": "reject"
+                  }
+                ],
+                "role": "ROLE_USER",
+                "taskId": "id-1"
+              }
+            ],
+            "id": "id-1",
+            "status": {
+              "state": "TASK_STATE_SUBMITTED"
+            }
+          }
+        },
+        {
+          "statusUpdate": {
+            "contextId": "id-2",
+            "status": {
+              "message": {
+                "contextId": "id-2",
+                "messageId": "id-3",
+                "parts": [
+                  {
+                    "text": "reading"
+                  }
+                ],
+                "role": "ROLE_AGENT",
+                "taskId": "id-1"
+              },
+              "state": "TASK_STATE_WORKING",
+              "timestamp": "2026-01-01T00:00:00Z"
+            },
+            "taskId": "id-1"
+          }
+        },
+        {
+          "statusUpdate": {
+            "contextId": "id-2",
+            "status": {
+              "message": {
+                "contextId": "id-2",
+                "messageId": "id-4",
+                "parts": [
+                  {
+                    "text": "not that"
+                  }
+                ],
+                "role": "ROLE_AGENT",
+                "taskId": "id-1"
+              },
+              "state": "TASK_STATE_REJECTED",
+              "timestamp": "2026-01-01T00:00:00Z"
+            },
+            "taskId": "id-1"
+          }
+        }
+      ],
+      "sign in": [
+        {
+          "task": {
+            "contextId": "id-2",
+            "history": [
+              {
+                "contextId": "id-2",
+                "messageId": "m-1",
+                "parts": [
+                  {
+                    "text": "sign in"
+                  }
+                ],
+                "role": "ROLE_USER",
+                "taskId": "id-1"
+              }
+            ],
+            "id": "id-1",
+            "status": {
+              "state": "TASK_STATE_SUBMITTED"
+            }
+          }
+        },
+        {
+          "statusUpdate": {
+            "contextId": "id-2",
+            "status": {
+              "message": {
+                "contextId": "id-2",
+                "messageId": "id-3",
+                "parts": [
+                  {
+                    "text": "reading"
+                  }
+                ],
+                "role": "ROLE_AGENT",
+                "taskId": "id-1"
+              },
+              "state": "TASK_STATE_WORKING",
+              "timestamp": "2026-01-01T00:00:00Z"
+            },
+            "taskId": "id-1"
+          }
+        },
+        {
+          "statusUpdate": {
+            "contextId": "id-2",
+            "status": {
+              "message": {
+                "contextId": "id-2",
+                "messageId": "id-4",
+                "parts": [
+                  {
+                    "text": "Sign in at example.com"
+                  }
+                ],
+                "role": "ROLE_AGENT",
+                "taskId": "id-1"
+              },
+              "state": "TASK_STATE_AUTH_REQUIRED",
+              "timestamp": "2026-01-01T00:00:00Z"
+            },
+            "taskId": "id-1"
+          }
+        }
+      ]
+    },
+    "no such task": {
+      "error": {
+        "code": -32001,
+        "data": [
+          {
+            "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+            "domain": "a2a-protocol.org",
+            "reason": "TASK_NOT_FOUND"
+          }
+        ],
+        "message": "Task not found: nope"
+      },
+      "id": "1",
+      "jsonrpc": "2.0"
+    }
+  },
+  "a2a-sdk": {
+    "card": {
+      "capabilities": {
+        "pushNotifications": false,
+        "streaming": true
+      },
+      "defaultInputModes": [
+        "text/plain"
+      ],
+      "defaultOutputModes": [
+        "text/plain"
+      ],
+      "description": "Answers by what it's asked",
+      "name": "Scout",
+      "preferredTransport": "JSONRPC",
+      "protocolVersion": "0.3",
+      "security": [
+        {
+          "key": []
+        }
+      ],
+      "securityRequirements": [
+        {
+          "schemes": {
+            "key": {}
+          }
+        }
+      ],
+      "securitySchemes": {
+        "key": {
+          "httpAuthSecurityScheme": {
+            "scheme": "Bearer"
+          },
+          "scheme": "Bearer",
+          "type": "http"
+        },
+        "old": {
+          "flows": {
+            "implicit": {
+              "authorizationUrl": "http://agent.example.com/authorize",
+              "scopes": {}
+            }
+          },
+          "oauth2SecurityScheme": {
+            "flows": {
+              "implicit": {
+                "authorizationUrl": "http://agent.example.com/authorize"
+              }
+            }
+          },
+          "type": "oauth2"
+        }
+      },
+      "skills": [
+        {
+          "description": "Scouts",
+          "id": "scout",
+          "name": "Scout",
+          "tags": []
+        }
+      ],
+      "supportedInterfaces": [
+        {
+          "protocolBinding": "JSONRPC",
+          "protocolVersion": "0.3",
+          "url": "http://agent.example.com/rpc"
+        },
+        {
+          "protocolBinding": "JSONRPC",
+          "protocolVersion": "1.0",
+          "url": "http://agent.example.com/rpc"
+        }
+      ],
+      "url": "http://agent.example.com/rpc",
+      "version": "1.0.0"
+    },
+    "events": {
+      "bare": [
+        {
+          "task": {
+            "contextId": "id-2",
+            "history": [
+              {
+                "contextId": "id-2",
+                "messageId": "m-1",
+                "parts": [
+                  {
+                    "text": "bare"
+                  }
+                ],
+                "role": "ROLE_USER",
+                "taskId": "id-1"
+              }
+            ],
+            "id": "id-1",
+            "status": {
+              "state": "TASK_STATE_SUBMITTED"
+            }
+          }
+        },
+        {
+          "statusUpdate": {
+            "contextId": "id-2",
+            "status": {
+              "message": {
+                "contextId": "id-2",
+                "messageId": "id-3",
+                "parts": [
+                  {
+                    "text": "reading"
+                  }
+                ],
+                "role": "ROLE_AGENT",
+                "taskId": "id-1"
+              },
+              "state": "TASK_STATE_WORKING",
+              "timestamp": "2026-01-01T00:00:00Z"
+            },
+            "taskId": "id-1"
+          }
+        },
+        {
+          "statusUpdate": {
+            "contextId": "id-2",
+            "status": {
+              "message": {
+                "role": "ROLE_AGENT"
+              },
+              "state": "TASK_STATE_WORKING",
+              "timestamp": "2026-01-01T00:00:00Z"
+            },
+            "taskId": "id-1"
+          }
+        },
+        {
+          "artifactUpdate": {
+            "artifact": {
+              "artifactId": "a1",
+              "parts": [
+                {},
+                {
+                  "text": "still here"
+                }
+              ]
+            },
+            "contextId": "id-2",
+            "taskId": "id-1"
+          }
+        },
+        {
+          "statusUpdate": {
+            "contextId": "id-2",
+            "status": {
+              "state": "TASK_STATE_COMPLETED",
+              "timestamp": "2026-01-01T00:00:00Z"
+            },
+            "taskId": "id-1"
+          }
+        }
+      ],
+      "chunks": [
+        {
+          "task": {
+            "contextId": "id-2",
+            "history": [
+              {
+                "contextId": "id-2",
+                "messageId": "m-1",
+                "parts": [
+                  {
+                    "text": "chunks"
+                  }
+                ],
+                "role": "ROLE_USER",
+                "taskId": "id-1"
+              }
+            ],
+            "id": "id-1",
+            "status": {
+              "state": "TASK_STATE_SUBMITTED"
+            }
+          }
+        },
+        {
+          "statusUpdate": {
+            "contextId": "id-2",
+            "status": {
+              "message": {
+                "contextId": "id-2",
+                "messageId": "id-3",
+                "parts": [
+                  {
+                    "text": "reading"
+                  }
+                ],
+                "role": "ROLE_AGENT",
+                "taskId": "id-1"
+              },
+              "state": "TASK_STATE_WORKING",
+              "timestamp": "2026-01-01T00:00:00Z"
+            },
+            "taskId": "id-1"
+          }
+        },
+        {
+          "artifactUpdate": {
+            "artifact": {
+              "artifactId": "a1",
+              "parts": [
+                {
+                  "text": "The report"
+                }
+              ]
+            },
+            "contextId": "id-2",
+            "taskId": "id-1"
+          }
+        },
+        {
+          "artifactUpdate": {
+            "append": true,
+            "artifact": {
+              "artifactId": "a1",
+              "parts": [
+                {
+                  "text": " is whole."
+                }
+              ]
+            },
+            "contextId": "id-2",
+            "taskId": "id-1"
+          }
+        },
+        {
+          "artifactUpdate": {
+            "append": true,
+            "artifact": {
+              "artifactId": "a1"
+            },
+            "contextId": "id-2",
+            "lastChunk": true,
+            "taskId": "id-1"
+          }
+        },
+        {
+          "statusUpdate": {
+            "contextId": "id-2",
+            "status": {
+              "message": {
+                "contextId": "id-2",
+                "messageId": "id-4",
+                "parts": [
+                  {
+                    "text": "Done"
+                  }
+                ],
+                "role": "ROLE_AGENT",
+                "taskId": "id-1"
+              },
+              "state": "TASK_STATE_COMPLETED",
+              "timestamp": "2026-01-01T00:00:00Z"
+            },
+            "taskId": "id-1"
+          }
+        }
+      ],
+      "fail": [
+        {
+          "task": {
+            "contextId": "id-2",
+            "history": [
+              {
+                "contextId": "id-2",
+                "messageId": "m-1",
+                "parts": [
+                  {
+                    "text": "fail"
+                  }
+                ],
+                "role": "ROLE_USER",
+                "taskId": "id-1"
+              }
+            ],
+            "id": "id-1",
+            "status": {
+              "state": "TASK_STATE_SUBMITTED"
+            }
+          }
+        },
+        {
+          "statusUpdate": {
+            "contextId": "id-2",
+            "status": {
+              "message": {
+                "contextId": "id-2",
+                "messageId": "id-3",
+                "parts": [
+                  {
+                    "text": "reading"
+                  }
+                ],
+                "role": "ROLE_AGENT",
+                "taskId": "id-1"
+              },
+              "state": "TASK_STATE_WORKING",
+              "timestamp": "2026-01-01T00:00:00Z"
+            },
+            "taskId": "id-1"
+          }
+        },
+        {
+          "statusUpdate": {
+            "contextId": "id-2",
+            "status": {
+              "message": {
+                "contextId": "id-2",
+                "messageId": "id-4",
+                "parts": [
+                  {
+                    "text": "it broke"
+                  }
+                ],
+                "role": "ROLE_AGENT",
+                "taskId": "id-1"
+              },
+              "state": "TASK_STATE_FAILED",
+              "timestamp": "2026-01-01T00:00:00Z"
+            },
+            "taskId": "id-1"
+          }
+        }
+      ],
+      "hello": [
+        {
+          "task": {
+            "contextId": "id-2",
+            "history": [
+              {
+                "contextId": "id-2",
+                "messageId": "m-1",
+                "parts": [
+                  {
+                    "text": "hello"
+                  }
+                ],
+                "role": "ROLE_USER",
+                "taskId": "id-1"
+              }
+            ],
+            "id": "id-1",
+            "status": {
+              "state": "TASK_STATE_SUBMITTED"
+            }
+          }
+        },
+        {
+          "statusUpdate": {
+            "contextId": "id-2",
+            "status": {
+              "message": {
+                "contextId": "id-2",
+                "messageId": "id-3",
+                "parts": [
+                  {
+                    "text": "reading"
+                  }
+                ],
+                "role": "ROLE_AGENT",
+                "taskId": "id-1"
+              },
+              "state": "TASK_STATE_WORKING",
+              "timestamp": "2026-01-01T00:00:00Z"
+            },
+            "taskId": "id-1"
+          }
+        },
+        {
+          "artifactUpdate": {
+            "artifact": {
+              "artifactId": "a1",
+              "name": "Answer",
+              "parts": [
+                {
+                  "text": "the answer"
+                }
+              ]
+            },
+            "contextId": "id-2",
+            "taskId": "id-1"
+          }
+        },
+        {
+          "statusUpdate": {
+            "contextId": "id-2",
+            "status": {
+              "state": "TASK_STATE_COMPLETED",
+              "timestamp": "2026-01-01T00:00:00Z"
+            },
+            "taskId": "id-1"
+          }
+        }
+      ],
+      "message": [
+        {
+          "message": {
+            "contextId": "id-2",
+            "messageId": "id-1",
+            "parts": [
+              {
+                "text": "just words"
+              }
+            ],
+            "role": "ROLE_AGENT"
+          }
+        }
+      ],
+      "more": [
+        {
+          "task": {
+            "contextId": "id-2",
+            "history": [
+              {
+                "contextId": "id-2",
+                "messageId": "m-1",
+                "parts": [
+                  {
+                    "text": "more"
+                  }
+                ],
+                "role": "ROLE_USER",
+                "taskId": "id-1"
+              }
+            ],
+            "id": "id-1",
+            "status": {
+              "state": "TASK_STATE_SUBMITTED"
+            }
+          }
+        },
+        {
+          "statusUpdate": {
+            "contextId": "id-2",
+            "status": {
+              "message": {
+                "contextId": "id-2",
+                "messageId": "id-3",
+                "parts": [
+                  {
+                    "text": "reading"
+                  }
+                ],
+                "role": "ROLE_AGENT",
+                "taskId": "id-1"
+              },
+              "state": "TASK_STATE_WORKING",
+              "timestamp": "2026-01-01T00:00:00Z"
+            },
+            "taskId": "id-1"
+          }
+        },
+        {
+          "statusUpdate": {
+            "contextId": "id-2",
+            "status": {
+              "message": {
+                "contextId": "id-2",
+                "messageId": "id-4",
+                "parts": [
+                  {
+                    "text": "Which branch?"
+                  }
+                ],
+                "role": "ROLE_AGENT",
+                "taskId": "id-1"
+              },
+              "state": "TASK_STATE_INPUT_REQUIRED",
+              "timestamp": "2026-01-01T00:00:00Z"
+            },
+            "taskId": "id-1"
+          }
+        }
+      ],
+      "reject": [
+        {
+          "task": {
+            "contextId": "id-2",
+            "history": [
+              {
+                "contextId": "id-2",
+                "messageId": "m-1",
+                "parts": [
+                  {
+                    "text": "reject"
+                  }
+                ],
+                "role": "ROLE_USER",
+                "taskId": "id-1"
+              }
+            ],
+            "id": "id-1",
+            "status": {
+              "state": "TASK_STATE_SUBMITTED"
+            }
+          }
+        },
+        {
+          "statusUpdate": {
+            "contextId": "id-2",
+            "status": {
+              "message": {
+                "contextId": "id-2",
+                "messageId": "id-3",
+                "parts": [
+                  {
+                    "text": "reading"
+                  }
+                ],
+                "role": "ROLE_AGENT",
+                "taskId": "id-1"
+              },
+              "state": "TASK_STATE_WORKING",
+              "timestamp": "2026-01-01T00:00:00Z"
+            },
+            "taskId": "id-1"
+          }
+        },
+        {
+          "statusUpdate": {
+            "contextId": "id-2",
+            "status": {
+              "message": {
+                "contextId": "id-2",
+                "messageId": "id-4",
+                "parts": [
+                  {
+                    "text": "not that"
+                  }
+                ],
+                "role": "ROLE_AGENT",
+                "taskId": "id-1"
+              },
+              "state": "TASK_STATE_REJECTED",
+              "timestamp": "2026-01-01T00:00:00Z"
+            },
+            "taskId": "id-1"
+          }
+        }
+      ],
+      "sign in": [
+        {
+          "task": {
+            "contextId": "id-2",
+            "history": [
+              {
+                "contextId": "id-2",
+                "messageId": "m-1",
+                "parts": [
+                  {
+                    "text": "sign in"
+                  }
+                ],
+                "role": "ROLE_USER",
+                "taskId": "id-1"
+              }
+            ],
+            "id": "id-1",
+            "status": {
+              "state": "TASK_STATE_SUBMITTED"
+            }
+          }
+        },
+        {
+          "statusUpdate": {
+            "contextId": "id-2",
+            "status": {
+              "message": {
+                "contextId": "id-2",
+                "messageId": "id-3",
+                "parts": [
+                  {
+                    "text": "reading"
+                  }
+                ],
+                "role": "ROLE_AGENT",
+                "taskId": "id-1"
+              },
+              "state": "TASK_STATE_WORKING",
+              "timestamp": "2026-01-01T00:00:00Z"
+            },
+            "taskId": "id-1"
+          }
+        },
+        {
+          "statusUpdate": {
+            "contextId": "id-2",
+            "status": {
+              "message": {
+                "contextId": "id-2",
+                "messageId": "id-4",
+                "parts": [
+                  {
+                    "text": "Sign in at example.com"
+                  }
+                ],
+                "role": "ROLE_AGENT",
+                "taskId": "id-1"
+              },
+              "state": "TASK_STATE_AUTH_REQUIRED",
+              "timestamp": "2026-01-01T00:00:00Z"
+            },
+            "taskId": "id-1"
+          }
+        }
+      ]
+    },
+    "no such task": {
+      "error": {
+        "code": -32001,
+        "data": [
+          {
+            "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+            "domain": "a2a-protocol.org",
+            "metadata": {},
+            "reason": "TASK_NOT_FOUND"
+          }
+        ],
+        "message": "Task not found"
+      },
+      "id": "1",
+      "jsonrpc": "2.0"
+    }
+  }
+}

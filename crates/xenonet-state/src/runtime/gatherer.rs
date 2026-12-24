@@ -5,8 +5,8 @@
 //! gather, and `done` or `failed` says how it went.
 
 use crate::runtime::blocks::{health_of, Block};
-use crate::runtime::util::{lock, num, Clock};
-use serde_json::{json, Value};
+use crate::runtime::util::{lock, Clock};
+use serde_json::Value;
 use std::sync::Mutex;
 use xenonet_blocks::gatherer::{Backoff, Gatherer};
 
@@ -156,14 +156,6 @@ impl Gather {
     pub fn last(&self) -> Option<Last> {
         lock(&self.state).last.clone()
     }
-
-    /// `{ ok, ms, error }` of the last run, as a source of the map reads it.
-    pub fn last_json(&self) -> Value {
-        match self.last() {
-            Some(l) => json!({ "ok": l.ok, "ms": num(l.ms), "error": l.error }),
-            None => json!({ "ok": false, "ms": null, "error": null }),
-        }
-    }
 }
 
 impl Block for Gather {
@@ -178,6 +170,7 @@ impl Block for Gather {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn keeps_what_it_had_when_asked_to() {

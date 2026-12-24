@@ -564,7 +564,7 @@ p uname "$(uname -sr)"; p user "$(id -un)"
         .unwrap_or_else(|e| panic!("the plan was refused: {e}"));
         *spy.armed.lock().unwrap() = true;
         let started = Instant::now();
-        let ran = runner.run_claude(&ClaudeRun { plan: &planned, token: &RunSecret::new(token.clone()), domains: &[] });
+        let ran = runner.run_claude(&ClaudeRun { plan: &planned, token: &RunSecret::new(token.clone()), domains: &[] }, &runner.new_name().expect("a name"));
         let took = started.elapsed().as_secs_f64();
         stop.store(true, std::sync::atomic::Ordering::SeqCst);
         let _ = watcher.join();
@@ -969,7 +969,7 @@ touch README.md
         for app in &prepared.apps {
             println!("  {}: {}", app.app, app.version);
         }
-        assert!(prepared.apps.iter().any(|a| a.app == "codex" && a.version.contains("0.171.0")), "{prepared:?}");
+        assert!(prepared.apps.iter().any(|a| a.app == "codex" && a.version.contains(xenonet_service::cells::codex::PIN.version)), "{prepared:?}");
         assert!(prepared.stale("claude").is_none() && prepared.stale("codex").is_none(), "{:?} {:?}", prepared.stale("claude"), prepared.stale("codex"));
     }
 
@@ -1109,7 +1109,7 @@ touch README.md
             None => RunSecret::new(key.clone()),
         };
         let run = if handed.is_some() { CodexRun::session(&planned, &secret) } else { CodexRun::key(&planned, &secret) };
-        let ran = runner.run_codex(&run);
+        let ran = runner.run_codex(&run, &runner.new_name().expect("a name"));
         let took = started.elapsed().as_secs_f64();
         stop.store(true, std::sync::atomic::Ordering::SeqCst);
         let _ = watcher.join();
@@ -1256,7 +1256,7 @@ touch README.md
             )
             .unwrap_or_else(|e| panic!("the second plan was refused: {e}"));
             let second_run = CodexRun::session(&again, &second_secret);
-            let second = runner.run_codex(&second_run).unwrap_or_else(|e| panic!("the second run failed: {e}"));
+            let second = runner.run_codex(&second_run, &runner.new_name().expect("a name")).unwrap_or_else(|e| panic!("the second run failed: {e}"));
             check!(
                 second.status == Some(0) && String::from_utf8_lossy(&second.stdout).contains("turn.completed"),
                 "the second run did not sign in with the stored session: {:?} {}",

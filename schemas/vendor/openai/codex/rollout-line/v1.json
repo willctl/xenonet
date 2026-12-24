@@ -621,6 +621,34 @@
                       "properties": {
                         "type": {
                           "type": "string",
+                          "const": "HookPrompt"
+                        },
+                        "id": {
+                          "type": "string"
+                        },
+                        "fragments": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "text": {
+                                "type": "string"
+                              }
+                            },
+                            "additionalProperties": {}
+                          }
+                        }
+                      },
+                      "required": [
+                        "type"
+                      ],
+                      "additionalProperties": {}
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "type": {
+                          "type": "string",
                           "const": "ContextCompaction"
                         },
                         "id": {

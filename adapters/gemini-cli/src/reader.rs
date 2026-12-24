@@ -2,7 +2,9 @@
 //! `<gemini home>/.gemini/tmp/<project>/chats/session-*.jsonl` is a session on
 //! the map, "`gemini-cli:<sessionId>`", with a subagent's run
 //! (`chats/<parent>/<id>.jsonl`) under the session that started it, and its
-//! write_file and replace calls' files as its edits.
+//! write_file and replace calls' files as its edits. What it relies on of
+//! Gemini CLI's format is recorded, from a real run, in
+//! integrations/gemini-cli.
 
 use serde_json::{Map, Value};
 use std::collections::HashSet;
@@ -26,7 +28,11 @@ pub fn edit_tools() -> &'static [String] {
 fn is_edit(tool: &str) -> bool {
     edit_tools().iter().any(|t| t == tool)
 }
-const FAILED: [&str; 2] = ["error", "cancelled"];
+/// The one status that says a call changed its file. Gemini CLI 0.74 writes a
+/// call down as "scheduled" before it asks you to approve it, and again once it
+/// has run, failed or been cancelled (0.64 wrote only the second), so any other
+/// status is a file that hasn't changed, or hasn't yet.
+const DONE: &str = "success";
 const FILE_MAX: f64 = (16u64 << 20) as f64;
 const CHECKS_PER_FILE: usize = 12;
 
@@ -51,6 +57,8 @@ pub struct Chat {
     pub id: String,
     pub kind: Option<String>,
     pub summary: Option<String>,
+    /// The model of its last reply.
+    pub model: Option<String>,
     pub started_at: Option<f64>,
     pub updated_at: Option<f64>,
     pub edits: Vec<ChatEdit>,
@@ -76,21 +84,35 @@ fn merged(meta: Option<Map<String, Value>>, more: &Value) -> Map<String, Value> 
     m
 }
 
+// A record as records on their own: the messages a session's metadata, or an
+// update of it, holds come after it, as if each had its own line. Gemini CLI
+// before JSONL kept a chat as one such object, and it still reads both.
+fn spread(record: Value) -> Vec<Value> {
+    let Value::Object(mut o) = record else { return vec![record] };
+    let messages = if let Some(Value::Object(set)) = o.get_mut("$set") {
+        set.remove("messages")
+    } else if o.contains_key("sessionId") && !o.contains_key("id") {
+        o.remove("messages")
+    } else {
+        None
+    };
+    let mut out = vec![Value::Object(o)];
+    if let Some(Value::Array(a)) = messages {
+        out.extend(a);
+    }
+    out
+}
+
 /// A chat record file, or None when it isn't one. `check` sees the first
 /// records until the metadata, and the first with tool calls.
 pub fn read_chat(text: &str, check: &mut dyn FnMut(&Value) -> Result<Checked, Threw>) -> Result<Option<Chat>, Threw> {
     let t = trim_start(text);
     let records: Vec<Value> = if t.starts_with('{') && !t.contains("\n{") {
-        // The older layout: one JSON object with its messages inside.
-        let Ok(Value::Object(whole)) = json::parse(t) else { return Ok(None) };
-        let messages = match whole.get("messages") {
-            Some(Value::Array(a)) => a.clone(),
-            _ => Vec::new(),
-        };
-        let meta: Map<String, Value> = whole.into_iter().filter(|(k, _)| k != "messages").collect();
-        std::iter::once(Value::Object(meta)).chain(messages).collect()
+        // The older layout: one JSON object, over many lines.
+        let Ok(whole) = json::parse(t) else { return Ok(None) };
+        spread(whole)
     } else {
-        text.split('\n').filter(|l| !is_blank(l)).filter_map(|l| json::parse(l).ok()).collect()
+        text.split('\n').filter(|l| !is_blank(l)).filter_map(|l| json::parse(l).ok()).flat_map(spread).collect()
     };
     let mut meta: Option<Map<String, Value>> = None;
     let mut messages: OrderedMap<Value> = OrderedMap::new();
@@ -127,6 +149,9 @@ pub fn read_chat(text: &str, check: &mut dyn FnMut(&Value) -> Result<Checked, Th
             let id = id.to_string();
             messages.insert(&id, r);
         }
+        // A $patch is passed over. Gemini CLI writes one when it compresses
+        // its context: the messages it takes out are gone from what the model
+        // sees, but the files their calls changed stay changed.
     }
     let Some(meta) = meta else { return Ok(None) };
     let Some(id) = str_of(meta.get("sessionId")) else { return Ok(None) };
@@ -134,7 +159,7 @@ pub fn read_chat(text: &str, check: &mut dyn FnMut(&Value) -> Result<Checked, Th
     for (_, m) in messages.iter() {
         let Some(Value::Array(calls)) = field(m, "toolCalls") else { continue };
         for c in calls {
-            if !truthy(Some(c)) || !str_of(field(c, "name")).is_some_and(is_edit) || str_of(field(c, "status")).is_some_and(|s| FAILED.contains(&s)) {
+            if !truthy(Some(c)) || !str_of(field(c, "name")).is_some_and(is_edit) || str_of(field(c, "status")).is_some_and(|s| s != DONE) {
                 continue;
             }
             if let Some(file) = str_of(field(c, "args").and_then(|a| field(a, "file_path"))).filter(|f| !f.is_empty()) {
@@ -149,6 +174,7 @@ pub fn read_chat(text: &str, check: &mut dyn FnMut(&Value) -> Result<Checked, Th
         id: id.to_string(),
         kind: str_of(meta.get("kind")).map(str::to_string),
         summary: str_of(meta.get("summary")).filter(|s| !s.is_empty()).map(str::to_string),
+        model: messages.iter().filter_map(|(_, m)| str_of(field(m, "model")).filter(|v| !v.is_empty())).last().map(str::to_string),
         started_at,
         updated_at: (latest != 0.0 && !latest.is_nan()).then_some(latest),
         edits,
@@ -166,6 +192,7 @@ pub struct Run {
     pub raw_id: String,
     pub cwd: Option<String>,
     pub summary: Option<String>,
+    pub model: Option<String>,
     pub parent_id: Option<String>,
     pub created_at: f64,
     pub updated_at: f64,
@@ -263,6 +290,7 @@ impl GeminiCli {
                 raw_id: c.id.clone(),
                 cwd: f.cwd.clone(),
                 summary: c.summary.clone(),
+                model: c.model.clone(),
                 parent_id: f.parent.as_deref().filter(|p| !p.is_empty()).and_then(session_id_of),
                 created_at: c.started_at.unwrap_or(f.mtime_ms),
                 updated_at: if updated == 0.0 || updated.is_nan() { f.mtime_ms } else { updated },
@@ -319,7 +347,7 @@ impl NativeReader for GeminiCli {
                     created_at: Out::Num(r.created_at),
                     updated_at: Out::Num(r.updated_at),
                     archived: false,
-                    model: None,
+                    model: r.model.as_deref(),
                     branch: None,
                     subagent_of: r.parent_id.as_deref(),
                     usage: None,
@@ -355,6 +383,7 @@ pub fn chat_out(c: &Chat) -> Out {
         ("id", Out::str(&c.id)),
         ("kind", Out::opt_str(c.kind.as_deref())),
         ("summary", Out::opt_str(c.summary.as_deref())),
+        ("model", Out::opt_str(c.model.as_deref())),
         ("startedAt", Out::opt_num(c.started_at)),
         ("updatedAt", Out::opt_num(c.updated_at)),
         ("edits", Out::Arr(c.edits.iter().map(|e| Out::Obj(vec![("path", Out::str(&e.path)), ("at", Out::opt_num(e.at))])).collect())),
@@ -415,8 +444,26 @@ mod tests {
         assert_eq!(c.summary.as_deref(), Some("Partial refunds"));
         assert_eq!(c.edits.iter().map(|e| e.path.as_str()).collect::<Vec<_>>(), ["/w/a.txt"]);
         assert_eq!(c.updated_at, xenonet_text::time::parse_iso("2026-10-16T11:59:30Z"));
+        assert_eq!(c.model, None);
         let old = json!({ "sessionId": "8f1d2c3b-1111", "projectHash": "x", "messages": [{ "id": "g", "timestamp": "2026-10-16T11:58:00Z", "toolCalls": [call("write_file", "/a/b", "success")] }] }).to_string();
         assert_eq!(read_chat(&old, &mut same).unwrap().unwrap().edits[0].path, "/a/b");
+        // A call is written down before it runs, or is approved.
+        for (status, edits) in [("scheduled", 0), ("awaiting_approval", 0), ("cancelled", 0), ("success", 1)] {
+            let text = json!({ "sessionId": "8f1d2c3b-1111", "projectHash": "x", "messages": [{ "id": "g", "toolCalls": [call("write_file", "/a/b", status)] }] }).to_string();
+            assert_eq!(read_chat(&text, &mut same).unwrap().unwrap().edits.len(), edits, "{status}");
+        }
+        // Gemini CLI 0.45 wrote its messages again when it compressed its
+        // context, those it had taken out left out. Their files stay changed.
+        let again = [
+            json!({ "sessionId": "8f1d2c3b-1111", "projectHash": "x", "kind": "main" }),
+            json!({ "id": "g1", "model": "gemini-2.5-pro", "toolCalls": [call("write_file", "/w/a.txt", "success")] }),
+            json!({ "$set": { "messages": [{ "id": "s1", "type": "user" }, { "id": "g2", "model": "gemini-2.5-flash", "toolCalls": [call("replace", "/w/b.txt", "success")] }], "lastUpdated": "2026-10-16T12:00:00Z" } }),
+        ]
+        .map(|v| v.to_string())
+        .join("\n");
+        let c = read_chat(&again, &mut same).unwrap().unwrap();
+        assert_eq!(c.edits.iter().map(|e| e.path.as_str()).collect::<Vec<_>>(), ["/w/a.txt", "/w/b.txt"]);
+        assert_eq!((c.model.as_deref(), c.updated_at), (Some("gemini-2.5-flash"), xenonet_text::time::parse_iso("2026-10-16T12:00:00Z")));
         assert_eq!(read_chat("not json", &mut same).unwrap(), None);
         assert_eq!(read_chat("{\"id\":\"m\"}\n", &mut same).unwrap(), None);
     }

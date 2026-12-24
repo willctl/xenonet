@@ -1,449 +1,41 @@
 //! The doctor run on this machine, with no XenoNet to ask, which `xenonet
 //! doctor` takes when nothing answers (and so the MCP servers' doctor
-//! tool, which runs `xenonet doctor --json` then): xenonet-doctor's
-//! checks, asking this machine for what they read. The checks that need
-//! XenoNet running are skipped by the checks themselves.
-//!
-//! Each check runs on a thread of its own and gets 8 seconds, side by side
-//! with the others.
+//! tool, which runs `xenonet doctor --json` then): the service's own run
+//! (xenonet-doctor's `machine`), given what the service gives it. The
+//! checks that need XenoNet running say so.
 
-use async_trait::async_trait;
-use serde_json::{json, Map, Value};
-use std::io::Read;
-use std::process::{Command, Stdio};
-use std::sync::mpsc;
-use std::time::{Duration, Instant};
-use xenonet_doctor::checks::{self, DoctorHost};
-use xenonet_doctor::run;
-use xenonet_os::error::Failure;
+use serde_json::Value;
+use xenonet_doctor::machine;
 
-const CHECK_MS: u64 = 8000;
-const DAY_MS: f64 = 24.0 * 3600e3;
-
-/// The folders the checks look at (core/config.js's, with the projects
-/// folder in use): stateDir, cacheDir, projectsDir, claudeProjectsDir,
-/// codexHome, grokHome and homeDir.
-pub type Paths = Value;
-
-fn now() -> f64 {
-    xenonet_text::time::now_ms()
+fn wait<F: std::future::Future>(f: F) -> Result<F::Output, String> {
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?;
+    let out = rt.block_on(f);
+    // A check that ran out of time may still wait on a program: the command
+    // doesn't.
+    rt.shutdown_background();
+    Ok(out)
 }
 
-fn home() -> String {
-    std::env::var(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).unwrap_or_default()
+/// The launcher hooks and MCP servers run, or null when there's none.
+pub fn launcher() -> Result<Value, String> {
+    wait(machine::launcher())?.map_err(|e| e.get("message").map(xenonet_text::text::display).unwrap_or_default())
 }
 
-fn platform() -> &'static str {
-    if cfg!(windows) {
-        "win32"
-    } else if cfg!(target_os = "macos") {
-        "darwin"
-    } else {
-        "linux"
-    }
-}
-
-fn var(name: &str) -> Option<String> {
-    std::env::var(name).ok().filter(|v| !v.is_empty())
-}
-
-// ---------- programs ----------
-
-/// What a program said, as the doctor's run() resolves it: { code, stdout,
-/// stderr, timedOut }, never an error.
-fn run_program(file: &str, args: &[String], ms: f64, env: &[(&str, &str)], drop: &[&str]) -> Value {
-    let mut cmd = Command::new(file);
-    xenonet_os::process::Background::no_window(&mut cmd);
-    cmd.args(args).env_remove("ELECTRON_RUN_AS_NODE").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
-    for k in drop {
-        cmd.env_remove(k);
-    }
-    for (k, v) in env {
-        cmd.env(k, v);
-    }
-    let mut child = match cmd.spawn() {
-        Ok(c) => c,
-        Err(e) => return json!({ "code": xenonet_os::fs::code_of(&e).unwrap_or("ENOENT"), "stdout": "", "stderr": "", "timedOut": false }),
-    };
-    let read = |p: Option<Box<dyn Read + Send>>| {
-        std::thread::spawn(move || {
-            let mut out = Vec::new();
-            if let Some(mut p) = p {
-                let _ = p.read_to_end(&mut out);
-            }
-            String::from_utf8_lossy(&out).into_owned()
-        })
-    };
-    let out = read(child.stdout.take().map(|p| Box::new(p) as Box<dyn Read + Send>));
-    let err = read(child.stderr.take().map(|p| Box::new(p) as Box<dyn Read + Send>));
-    let limit = Duration::from_millis(if ms.is_finite() && ms > 0.0 { ms as u64 } else { 5000 });
-    let started = Instant::now();
-    let (status, timed_out) = loop {
-        match child.try_wait() {
-            Ok(Some(s)) => break (Some(s), false),
-            Ok(None) if started.elapsed() >= limit => {
-                let _ = child.kill();
-                let _ = child.wait();
-                break (None, true);
-            }
-            Ok(None) => std::thread::sleep(Duration::from_millis(5)),
-            Err(_) => break (None, false),
-        }
-    };
-    // err ? (err.code ?? 1) : 0: an exit code, or 1 for one ended by a
-    // signal or the time limit.
-    let code = match status {
-        Some(s) if s.success() => 0,
-        Some(s) => s.code().unwrap_or(1),
-        None => 1,
-    };
-    json!({ "code": code, "stdout": out.join().unwrap_or_default(), "stderr": err.join().unwrap_or_default(), "timedOut": timed_out })
-}
-
-/// onPath(cmd): the first one on PATH that can run.
-fn which(cmd: &str) -> Option<String> {
-    let path = std::env::var("PATH").unwrap_or_default();
-    xenonet_os::paths::on_path(cmd, &path, std::env::var("PATHEXT").ok().as_deref(), cfg!(windows), &mut xenonet_os::paths::can_run)
-}
-
-/// gitAvailable() (core/git.js): git on PATH, and on a Mac, the Command
-/// Line Tools it needs.
-fn git_available() -> bool {
-    let git = which("git");
-    let mut ok = git.is_some();
-    if xenonet_sources::git::needs_dev_tools(platform(), git.as_deref()) {
-        let r = run_program("/usr/bin/xcode-select", &["-p".into()], 3000.0, &[], &[]);
-        // Without them, git is a stub that only asks to install them. The
-        // doctor's own check says so; JS's console.log of it would land on
-        // an MCP server's protocol.
-        if r["code"] != json!(0) {
-            ok = false;
-        }
-    }
-    ok
-}
-
-/// findCodexBinary() (core/dirs.js): XENONET_CODEX_BIN, the ChatGPT app's
-/// own codex, or "codex".
-fn codex_bin() -> String {
-    if let Some(b) = var("XENONET_CODEX_BIN") {
-        return b;
-    }
-    struct Disk;
-    impl xenonet_adapter::dirs::Look for Disk {
-        fn exists(&mut self, p: &str) -> bool {
-            std::fs::metadata(p).is_ok()
-        }
-        fn readdir(&mut self, p: &str) -> Result<Vec<String>, xenonet_adapter::dirs::Unreadable> {
-            xenonet_os::paths::read_dir_sorted(std::path::Path::new(p))
-                .map(|v| v.iter().map(|e| e.file_name().to_string_lossy().into_owned()).collect())
-                .map_err(|_| xenonet_adapter::dirs::Unreadable)
-        }
-        fn mtime(&mut self, p: &str) -> f64 {
-            std::fs::metadata(p).ok().and_then(|m| xenonet_os::fs::mtime_ms_of(&m).ok()).unwrap_or(0.0)
-        }
-    }
-    let env = xenonet_adapter::dirs::Env { claude_desktop_dir: None, local_app_data: var("LOCALAPPDATA"), app_data: var("APPDATA"), xdg_config_home: var("XDG_CONFIG_HOME") };
-    xenonet_adapter::dirs::bundled_codex_binaries(&env, platform(), &home(), &mut Disk).into_iter().next().unwrap_or_else(|| "codex".into())
-}
-
-// ---------- the machine's other answers ----------
-
-/// The launcher hooks and MCP servers run, when there is one: its folder,
-/// what it says of itself (`xenonet --launcher`, or `node cli/xenonet.js
-/// --launcher` for an earlier XenoNet's), its version and the version this
-/// XenoNet ships, the launcher script built in (machine().launcher()).
-pub fn launcher() -> Result<Option<Value>, String> {
-    let env: Map<String, Value> = std::env::vars().map(|(k, v)| (k, Value::String(v))).collect();
-    let m = xenonet_components::runtime::Machine { platform: platform().into(), arch: String::new(), home: home() };
-    let runtime = xenonet_components::runtime::runtime_dir(&env, &m);
-    let dir = xenonet_os::paths::join(&runtime, "launcher");
-    // The xenonet binary first, which entries run now; it's a copy of the
-    // Tools' own, so it's as new as they are.
-    let bin = xenonet_os::paths::join(&dir, if cfg!(windows) { "xenonet.exe" } else { "xenonet" });
-    if std::fs::metadata(&bin).is_ok() {
-        let r = run_program(&bin, &["--launcher".into()], 8000.0, &[], &[]);
-        let said = r["stdout"].as_str().and_then(|s| xenonet_text::json::parse(s).ok()).unwrap_or(Value::Null);
-        let ships = xenonet_components::install::launcher_version(Some(xenonet_components::install::LAUNCHER_SCRIPT));
-        let version = said.get("launcher").cloned().unwrap_or_else(|| xenonet_text::json::number(ships));
-        return Ok(Some(json!({ "dir": dir, "said": said, "version": version, "ships": xenonet_text::json::number(ships) })));
-    }
-    let node = xenonet_os::paths::join(&dir, if cfg!(windows) { "node.exe" } else { "node" });
-    let entry = xenonet_os::paths::join_all(&[&dir, "cli", "xenonet.js"]);
-    if std::fs::metadata(&node).is_err() || std::fs::metadata(&entry).is_err() {
-        return Ok(None);
-    }
-    let r = run_program(&node, &[entry.clone(), "--launcher".into()], 8000.0, &[], &[]);
-    let said = r["stdout"].as_str().and_then(|s| xenonet_text::json::parse(s).ok()).unwrap_or(Value::Null);
-    let read = |f: &str| std::fs::read(f).map(|b| String::from_utf8_lossy(&b).into_owned()).map_err(|e| xenonet_os::fs::FsError::of(e, "open", f).message);
-    let version = xenonet_components::install::launcher_version(Some(&read(&entry)?));
-    let ships = xenonet_components::install::launcher_version(Some(xenonet_components::install::LAUNCHER_SCRIPT));
-    Ok(Some(json!({ "dir": dir, "said": said, "version": xenonet_text::json::number(version), "ships": xenonet_text::json::number(ships) })))
-}
-
-/// readDriftFile in the cache folder, or an empty record of none.
-fn drift(cache_dir: &str) -> Value {
-    let file = xenonet_os::paths::join(cache_dir, xenonet_schema::drift::DRIFT_FILE);
-    match xenonet_schema::drift::read_drift_file(std::path::Path::new(&file)) {
-        Some((looked, records)) => json!({ "file": file, "lookedAt": looked.map_or(Value::Null, xenonet_text::json::number), "records": records }),
-        None => json!({ "file": file, "lookedAt": null, "records": [] }),
-    }
-}
-
-/// The process lookups' self-test (core/procs.js's selfTest): whether a
-/// connection this process makes to itself comes back as this process,
-/// with the processes above it and the program it runs.
-fn procs() -> Value {
-    struct Run;
-    impl xenonet_engine::procs::Io for Run {
-        fn exec(&mut self, call: xenonet_engine::procs::Call) -> Result<String, xenonet_engine::procs::Failure> {
-            // Start times in English and UTC, and text as UTF-8.
-            let r = run_program(&call.file, &call.args, 5000.0, &[("LC_TIME", "C"), ("LC_CTYPE", "UTF-8"), ("TZ", "UTC")], &["LC_ALL"]);
-            let stdout = r["stdout"].as_str().unwrap_or("").to_string();
-            if r["code"] == json!(0) {
-                Ok(stdout)
-            } else {
-                Err(xenonet_engine::procs::Failure { message: format!("Command failed: {} {}", call.file, call.args.join(" ")), stdout: Some(stdout) })
-            }
-        }
-        fn now(&mut self) -> f64 {
-            now()
-        }
-    }
-    let p = xenonet_engine::procs::Procs::new(platform());
-    if !p.supported {
-        return json!({ "supported": false });
-    }
-    let Ok(server) = std::net::TcpListener::bind("127.0.0.1:0") else { return json!({ "supported": true, "peer": false, "chain": false, "exe": false }) };
-    let Ok(client) = std::net::TcpStream::connect(server.local_addr().expect("an address")) else {
-        return json!({ "supported": true, "peer": false, "chain": false, "exe": false });
-    };
-    let accepted = server.accept().ok();
-    let me = f64::from(std::process::id());
-    let (pid, first) = match &accepted {
-        Some((socket, _)) => {
-            let local = socket.local_addr().map_or(Value::Null, |a| json!(a.port()));
-            let remote = socket.peer_addr().map_or(Value::Null, |a| json!(a.port()));
-            let (pid, _) = p.peer(&mut Run, Some(&local), Some(&remote), None);
-            let pid = pid.as_f64();
-            let first = pid.and_then(|pid| p.chain(&mut Run, Some(pid), true, true).ok()).and_then(|c| c.into_iter().next());
-            (pid, first)
-        }
-        None => (None, None),
-    };
-    drop(client);
-    let exe = first.as_ref().map(|l| l.exe.clone().flatten().map_or(Value::Null, Value::String));
-    let (peer, chain, exe) = xenonet_engine::procs::self_test(me, pid, first.as_ref().map(|l| (l.row.pid, exe.as_ref())));
-    json!({ "supported": true, "peer": peer, "chain": chain, "exe": exe })
-}
-
-#[cfg(unix)]
-#[expect(unsafe_code, reason = "access(2), which std doesn't wrap")]
-fn writable(p: &str) -> bool {
-    let Ok(c) = std::ffi::CString::new(p) else { return false };
-    // SAFETY: `c` is a NUL-terminated string that outlives the call, and
-    // access(2) only reads it.
-    unsafe { libc::access(c.as_ptr(), libc::W_OK) == 0 }
-}
-
-#[cfg(not(unix))]
-fn writable(p: &str) -> bool {
-    std::fs::metadata(p).is_ok_and(|m| !m.permissions().readonly())
-}
-
-#[cfg(unix)]
-#[expect(unsafe_code, reason = "statvfs(3), which std doesn't wrap")]
-fn statfs(p: &str) -> Option<Value> {
-    let c = std::ffi::CString::new(p).ok()?;
-    // SAFETY: statvfs is a plain C struct of numbers, for which all zeros
-    // is a valid value.
-    let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
-    // SAFETY: `c` is a NUL-terminated string and `st` a struct statvfs(3)
-    // may write, both alive for the call.
-    if unsafe { libc::statvfs(c.as_ptr(), &raw mut st) } != 0 {
-        return None;
-    }
-    // Its counts are 32 bits on macOS and 64 on Linux; JS numbers either way.
-    fn n(v: impl Into<u64>) -> f64 {
-        v.into() as f64
-    }
-    Some(json!({ "bsize": n(st.f_frsize), "blocks": n(st.f_blocks), "bfree": n(st.f_bfree), "bavail": n(st.f_bavail), "files": n(st.f_files), "ffree": n(st.f_ffree) }))
-}
-
-#[cfg(not(unix))]
-fn statfs(_: &str) -> Option<Value> {
-    None
-}
-
-/// The machine a check runs on: this one, with the folders given. What
-/// only a running XenoNet has (its actors, its process checks, its hosts)
-/// isn't here, and the checks that need it say so.
-struct Machine {
-    paths: Value,
-    home: String,
-}
-
-impl Machine {
-    fn path(&self, k: &str) -> Option<String> {
-        self.paths.get(k).filter(|v| xenonet_text::text::truthy(Some(v))).map(xenonet_text::text::display)
-    }
-}
-
-#[async_trait(?Send)]
-impl DoctorHost for Machine {
-    async fn now(&self) -> f64 {
-        now()
-    }
-    async fn local_time(&self, ms: f64) -> String {
-        xenonet_os::clock::local_time(ms)
-    }
-    async fn which(&self, cmd: &str) -> Option<String> {
-        which(cmd)
-    }
-    async fn exists(&self, path: &str) -> bool {
-        std::fs::metadata(path).is_ok() && !path.is_empty()
-    }
-    async fn run(&self, file: &str, args: &[&str], ms: f64) -> Value {
-        let argv: Vec<String> = args.iter().map(ToString::to_string).collect();
-        run_program(file, &argv, ms, &[], &[])
-    }
-    async fn read_text(&self, path: &str) -> Option<String> {
-        std::fs::read_to_string(path).ok()
-    }
-    async fn readdir(&self, path: &str) -> Result<Vec<String>, Failure> {
-        xenonet_os::paths::read_dir_sorted(std::path::Path::new(path))
-            .map(|v| v.iter().map(|e| e.file_name().to_string_lossy().into_owned()).collect())
-            .map_err(|e| xenonet_os::fs::FsError::of(e, "scandir", path).into())
-    }
-    async fn writable(&self, dir: &str) -> bool {
-        writable(dir)
-    }
-    async fn statfs(&self, dir: &str) -> Option<Value> {
-        statfs(dir)
-    }
-    async fn command(&self) -> Value {
-        let st = xenonet_components::command::command_state(
-            Some(&xenonet_components::command::command_dir(&self.home, platform(), var("LOCALAPPDATA").as_deref())),
-            std::env::var("PATH").ok().as_deref(),
-            platform(),
-        );
-        json!({ "file": st.file, "installed": st.installed, "ours": st.ours, "runs": st.runs, "broken": st.broken, "onPath": st.on_path })
-    }
-    async fn saved_path(&self) -> Value {
-        if platform() != "win32" {
-            return Value::Null;
-        }
-        let env: Map<String, Value> = std::env::vars().map(|(k, v)| (k, Value::String(v))).collect();
-        let reg = xenonet_components::command::reg_exe(&env);
-        let (mut read, mut dirs) = (false, Vec::new());
-        for key in xenonet_components::command::PATH_KEYS {
-            let r = run_program(&reg, &xenonet_components::command::reg_query(key), 5000.0, &[], &[]);
-            if r["code"] != json!(0) {
-                continue;
-            }
-            read = true;
-            dirs.extend(xenonet_components::command::reg_path(r["stdout"].as_str().unwrap_or(""), &env));
-        }
-        if read {
-            json!(dirs)
-        } else {
-            Value::Null
-        }
-    }
-    async fn procs(&self) -> Value {
-        procs()
-    }
-    async fn git_available(&self) -> bool {
-        git_available()
-    }
-    async fn launcher(&self) -> Result<Value, Failure> {
-        Ok(launcher().map_err(Failure::msg)?.unwrap_or(Value::Null))
-    }
-    async fn errors(&self) -> Value {
-        match self.path("stateDir") {
-            Some(dir) => Value::Array(xenonet_os::log::read_logs(std::path::Path::new(&xenonet_os::log::log_dir(&dir)), now() - DAY_MS, "error", None, None, 500)),
-            None => Value::Null,
-        }
-    }
-    async fn drift(&self) -> Value {
-        self.path("cacheDir").map_or(Value::Null, |d| drift(&d))
-    }
-    // How the service started at login stands (the supervisor's review).
-    async fn login(&self) -> Option<Value> {
-        Some(xenonet_components::supervisor::review_here())
-    }
-}
-
-/// One check's verdict, on this thread.
-fn check(id: &str, facts: Value, m: &Machine) -> Value {
-    let f = checks::Facts { data: facts };
-    let ran = tokio::runtime::Builder::new_current_thread().enable_all().build().map(|rt| rt.block_on(checks::run(m, id.to_string(), f)));
-    match ran {
-        Ok(Ok(v)) => v,
-        Ok(Err(f)) => json!({ "status": "warn", "detail": format!("the check failed: {}", f.message) }),
-        Err(e) => json!({ "status": "warn", "detail": format!("the check failed: {e}") }),
-    }
-}
-
-/// The checks the binary knows no Node for: it is the runtime.
-fn runtime_check() -> Value {
-    json!({ "status": "ok", "detail": format!("the xenonet binary {}, which needs no Node", crate::VERSION) })
-}
-
-/// runDoctor(machine({ paths }), { only }): every check (or those `only`
-/// keeps), each in 8 seconds at most, and their summary.
-pub fn run_doctor(paths: &Paths, only: Option<&[String]>) -> Value {
-    let started = now();
-    // The home folder config.js has: the demo world's, for the demo.
-    let home = paths.get("homeDir").and_then(Value::as_str).map_or_else(home, String::from);
-    let facts = json!({
-        "self": null, "base": null, "baseName": null, "health": null, "live": null, "connect": null,
-        "paths": paths, "home": home, "platform": platform(), "electron": null, "node": null,
-        "codexBin": codex_bin(), "byHand": null,
-        "projectsDirSet": var("XENONET_PROJECTS_DIR").is_some(), "grokKeySet": var("XAI_API_KEY").is_some(), "actors": "none",
-    });
-    let all = checks::all();
-    let picked: Vec<&(&str, &str, &str)> = all.iter().filter(|(id, ..)| only.is_none_or(|o| run::kept(id, o))).collect();
-    let mut waiting = Vec::new();
-    for (i, (id, ..)) in picked.iter().enumerate() {
-        let (tx, rx) = mpsc::channel();
-        let (id, facts, m) = (id.to_string(), facts.clone(), Machine { paths: paths.clone(), home: home.clone() });
-        let t0 = now();
-        std::thread::spawn(move || {
-            let r = if id == "system.runtime" { runtime_check() } else { check(&id, facts, &m) };
-            let _ = tx.send(r);
-        });
-        waiting.push((i, t0, rx));
-    }
-    let deadline = Instant::now() + Duration::from_millis(CHECK_MS);
-    let mut results = Vec::new();
-    for ((id, group, title), (_, t0, rx)) in picked.iter().zip(waiting) {
-        let left = deadline.saturating_duration_since(Instant::now());
-        let r = rx.recv_timeout(left).unwrap_or_else(|_| json!({ "status": "warn", "detail": format!("didn't finish in {} seconds", CHECK_MS / 1000) }));
-        let mut out = Map::new();
-        out.insert("id".into(), json!(id));
-        out.insert("group".into(), json!(group));
-        out.insert("title".into(), json!(title));
-        for (k, v) in r.as_object().into_iter().flatten() {
-            out.insert(k.clone(), v.clone());
-        }
-        out.insert("ms".into(), xenonet_text::json::number((now() - t0).max(0.0)));
-        results.push(Value::Object(out));
-    }
-    json!({ "at": xenonet_text::json::number(started), "ms": xenonet_text::json::number(now() - started), "results": results, "summary": run::summarize(&results) })
-}
-
-/// checkup()'s fallback: the doctor run here on these folders, by no
-/// XenoNet.
-pub fn checkup_here(paths: &Paths, only: Option<&[String]>) -> Value {
-    let mut r = run_doctor(paths, only);
+/// checkup()'s fallback: the doctor run here on these folders (config.js's,
+/// with the projects folder in use), by no XenoNet. Only the installed
+/// XenoNet and XenoNet Dev are stood in for, whose keys are the machine's,
+/// and the demo, whose keys never are.
+pub fn checkup_here(paths: &Value, demo: bool, only: Option<&[String]>) -> Result<Value, String> {
+    let asks = xenonet_service::compose::doctor::asks(None, demo);
+    let mut r = wait(machine::run_here(paths.clone(), crate::VERSION, asks, only))?;
     r["by"] = Value::Null;
-    r
+    Ok(r)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     fn text(v: Option<&Value>) -> String {
         v.map(xenonet_text::text::display).unwrap_or_default()
@@ -463,7 +55,7 @@ mod tests {
         let state = tmp("state");
         let chosen = tmp("code");
         let paths = json!({ "stateDir": state, "cacheDir": tmp("cache"), "projectsDir": chosen, "claudeProjectsDir": "/nowhere/claude", "codexHome": "/nowhere/codex", "homeDir": "/nowhere" });
-        let r = checkup_here(&paths, Some(&["system.runtime".into(), "xenonet.server".into(), "system.projects".into(), "xenonet.state".into()]));
+        let r = checkup_here(&paths, false, Some(&["system.runtime".into(), "xenonet.server".into(), "system.projects".into(), "xenonet.state".into()])).unwrap();
         let got: Vec<(String, String)> = r["results"].as_array().unwrap().iter().map(|x| (text(x.get("id")), text(x.get("status")))).collect();
         assert_eq!(
             got,
@@ -472,5 +64,36 @@ mod tests {
         assert_eq!(r["results"][2]["detail"], json!(format!("{chosen}, 0 entries")));
         assert_eq!(r["by"], Value::Null);
         assert_eq!(r["summary"]["warn"], json!(1));
+    }
+    // The store's own standing, as the service's doctor has it: with
+    // XenoNet stopped, the doctor said the state was fine here.
+    #[test]
+    fn a_store_this_build_doesnt_read_fails_the_state_check() {
+        let state = |dir: &str| {
+            let r = checkup_here(&json!({ "stateDir": dir, "homeDir": "/nowhere" }), false, Some(&["xenonet.state".into()])).unwrap();
+            r["results"][0].clone()
+        };
+        let old = tmp("old-engine");
+        std::fs::write(std::path::Path::new(&old).join("engine.sqlite"), "").unwrap();
+        let other = tmp("other-version");
+        std::fs::write(std::path::Path::new(&other).join("xenonet.sqlite"), "").unwrap();
+        for dir in [old, other] {
+            let row = state(&dir);
+            assert_eq!(row["status"], json!("fail"), "{row}");
+            assert!(text(row.get("fix")).starts_with("Set this machine up again"), "{row}");
+        }
+    }
+
+    // A machine signing key that can't be read has its row with XenoNet
+    // stopped too.
+    #[test]
+    fn the_signing_key_has_its_row_once_made() {
+        let dir = tmp("signing-key");
+        let rows = || checkup_here(&json!({ "stateDir": dir, "homeDir": "/nowhere" }), false, Some(&["network.signing".into()])).unwrap()["results"].clone();
+        assert_eq!(rows(), json!([]), "no key yet");
+        let identity = std::path::Path::new(&dir).join("identity");
+        std::fs::create_dir_all(&identity).unwrap();
+        std::fs::write(identity.join("machine-sign.key"), "not a key").unwrap();
+        assert_eq!(rows()[0]["status"], json!("fail"), "{}", rows());
     }
 }

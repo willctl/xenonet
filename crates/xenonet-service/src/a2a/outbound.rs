@@ -21,21 +21,28 @@
 //!   one for the person (auth-required, with no credential ever sent), or
 //!   ended with why; still working, and the session reads on with the
 //!   delegation's id. A stream runs on after the answer; its states are
-//!   kept here, so reading on reads XenoNet's own row, never the remote.
-//!   What the agent said comes framed as information.
+//!   kept here, so reading on reads XenoNet's own row. When nothing here
+//!   follows the task any more (its stream was lost, XenoNet restarted, or
+//!   it stopped for the person to sign in), reading on picks it up at the
+//!   agent first. What the agent said comes framed as information.
+//! - **Following ends with the registration**: once the person removes the
+//!   actor or registers it anew, or its days run out, the stream is
+//!   dropped and nothing more goes out with its bearer.
 
 use super::store::{A2aStore, DelegationRow, OutboundRow};
 use async_trait::async_trait;
 use serde_json::{json, Value};
+use std::collections::HashSet;
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, watch};
 use xenonet_a2a::card::{self, Pinned};
-use xenonet_a2a::{Agent, Bearer, Private, Update};
+use xenonet_a2a::{A2aError, Agent, Bearer, Private, Update};
 use xenonet_authz::{
     decide, Act, ActorSlug, AgentId, AllowScope, AskId, Asked, Attestation, Consent, Decision, Device, DeviceId, Door, Ground, MachineId, NetworkId, OutboundScope, PersonId,
     Principal, ProjectId, Request, Resource, Role, RootCertificate, SessionId, Set, Settings, StandingGrant,
 };
+use xenonet_id::codec::{b64, sha256};
 use xenonet_os::sync::Locked;
 use xenonet_store::Db;
 
@@ -44,8 +51,26 @@ pub const BLOCK: Duration = Duration::from_secs(25);
 /// The longest a registration lasts.
 const DAYS_MAX: f64 = 365.0;
 const DAY_MS: f64 = 24.0 * 3600e3;
+/// What a delegation ends with when nothing follows it and its agent never
+/// named its task.
+const UNNAMED: &str = "The connection went before the agent named a task, so XenoNet can't tell whether the agent got it.";
+/// How often at most a working task's words are written, each time all of
+/// them: an agent may stream a long result a few characters at a time.
+const WRITE_EVERY: Duration = Duration::from_secs(1);
+/// How many updates wait to be written before the agent's stream is held
+/// back.
+const UPDATES: usize = 64;
+/// How long at most until a follower looks at the clock again for its
+/// registration's end: a timer set for then alone would run late by every
+/// sleep of the computer.
+const LOOK_EVERY: Duration = Duration::from_secs(60);
 /// The longest text handed to an agent.
 const TEXT_MAX: usize = 32 << 10;
+/// How many of an agent's latest delegations the window lists.
+const LISTED: usize = 10;
+/// The most of a question for the person the window gets, in characters:
+/// where to sign in, not a page of it.
+const QUESTION_MAX: usize = 1200;
 
 /// Where the bearers are kept: the person's credential store (the
 /// service's), or memory (the demo, tests).
@@ -80,6 +105,9 @@ pub struct Outbound {
     block: Duration,
     roots: Option<Vec<reqwest::Certificate>>,
     changed: watch::Sender<u64>,
+    /// The delegations whose task is being followed here, by id. Held while
+    /// a row is given a follower or loses it, so a task never has two.
+    following: Mutex<HashSet<String>>,
     me: Weak<Outbound>,
 }
 
@@ -114,8 +142,12 @@ pub struct Register {
     pub token: Option<String>,
 }
 
-fn target(slug: &str) -> String {
-    format!("XenoNet/A2A agent/{slug}")
+/// Where a bearer is kept: under its agent's name and the address it was
+/// given for, so it can't be read for another address, even when the store
+/// kept one it was asked to forget (a locked keyring says nothing of it).
+fn target(slug: &str, interface_url: &str) -> String {
+    let address = b64(&sha256(interface_url.as_bytes())[..9]);
+    format!("XenoNet/A2A agent/{slug}/{address}")
 }
 
 fn slug_of(actor: &str) -> Result<String, String> {
@@ -230,10 +262,13 @@ impl Ground for Here {
 fn answer(d: &DelegationRow, name: &str) -> Value {
     let actor = format!("actor:{}", d.slug);
     let next = match d.state.as_str() {
-        "working" => format!("It's still working: call delegate with actor {actor} and task {} to read on.", d.id),
-        "asks-you" => format!("It needs more from you: answer with delegate, actor {actor}, task {} and your text.", d.id),
-        "asks-person" => "It asks your person to sign in where it says. XenoNet sends no credential for it: tell your person.".to_string(),
-        "lost" => format!("Its stream was lost before the task stopped. Call delegate with actor {actor} and task {} to try to pick it up again.", d.id),
+        "working" => format!("It's still working: call delegate with actor {actor} and delegation {} to read on.", d.id),
+        "asks-you" => format!("It needs more from you: answer with delegate, actor {actor}, delegation {} and your answer as task.", d.id),
+        "asks-person" => format!(
+            "It asks your person to sign in where it says. XenoNet sends no credential for it: tell your person. Once they have, call delegate with actor {actor} and delegation {} to read on.",
+            d.id
+        ),
+        "lost" => format!("Its stream was lost before the task stopped. Call delegate with actor {actor} and delegation {} to pick it up again.", d.id),
         _ => String::new(),
     };
     json!({
@@ -249,15 +284,37 @@ fn answer(d: &DelegationRow, name: &str) -> Value {
     })
 }
 
+/// Whether `d`'s task may have gone on at the agent with nothing here
+/// following it.
+fn adrift(d: &DelegationRow, following: &HashSet<String>) -> bool {
+    matches!(d.state.as_str(), "working" | "lost" | "asks-person") && !following.contains(&d.id)
+}
+
+/// The agent's question as the window shows it: cut to `QUESTION_MAX`, and
+/// with no control character, or one that writes the text around it
+/// backwards or can't be seen, since it says where to sign in.
+fn question(text: &str) -> String {
+    let hidden = |c: char| {
+        (c.is_control() && c != '\n' && c != '\t')
+            || matches!(c, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}' | '\u{e0000}'..='\u{e007f}')
+    };
+    let mut shown: String = text.chars().filter(|c| !hidden(*c)).take(QUESTION_MAX + 1).collect();
+    if shown.chars().count() > QUESTION_MAX {
+        shown.pop();
+        shown.push('…');
+    }
+    shown
+}
+
 /// An update's state and words, for the row.
 fn row_of(u: &Update) -> (Option<String>, &'static str, Option<String>) {
     match u {
         Update::Working { task, note, .. } => (Some(task.clone()), "working", note.as_ref().map(|n| n.read().clone())),
         Update::Artifact { task, text, .. } => (Some(task.clone()), "working", Some(text.read().clone())),
-        Update::Done { task, text } => (task.clone(), "done", Some(text.read().clone())),
-        Update::AsksAgent { task, question } => (Some(task.clone()), "asks-you", Some(question.read().clone())),
-        Update::AsksPerson { task, question } => (Some(task.clone()), "asks-person", Some(question.read().clone())),
-        Update::Ended { task, how, why } => (Some(task.clone()), how.as_str(), Some(why.read().clone())),
+        Update::Done { task, text, .. } => (task.clone(), "done", Some(text.read().clone())),
+        Update::AsksAgent { task, question, .. } => (Some(task.clone()), "asks-you", Some(question.read().clone())),
+        Update::AsksPerson { task, question, .. } => (Some(task.clone()), "asks-person", Some(question.read().clone())),
+        Update::Ended { task, how, why, .. } => (Some(task.clone()), how.as_str(), Some(why.read().clone())),
     }
 }
 
@@ -275,6 +332,7 @@ impl Outbound {
             block: parts.block,
             roots: parts.roots,
             changed: watch::channel(0).0,
+            following: Mutex::default(),
             me: me.clone(),
         }))
     }
@@ -295,9 +353,9 @@ impl Outbound {
     /// The card at `card`, for the window to show before the person
     /// approves it: its name, what it says it does, the host it's called
     /// at and whether that's the card's own, and its pin.
-    pub async fn preview(&self, card: &str, private_host: Option<&str>) -> Result<Value, String> {
+    pub async fn preview(&self, card: &str, private_host: Option<&str>) -> Result<Value, A2aError> {
         let private = Private { host: private_host.map(str::to_ascii_lowercase) };
-        let c = card::fetch(card, &private, self.roots.as_deref()).await.map_err(|e| e.message)?;
+        let c = card::fetch(card, &private, self.roots.as_deref()).await?;
         let skills: Vec<&str> = c.card.skills.iter().map(|s| s.name.as_str()).collect();
         Ok(json!({
             "card": c.url.as_str(),
@@ -347,8 +405,17 @@ impl Outbound {
         });
         let reason = format!("let XenoNet call {} at {} for your sessions", c.card.name, c.interface.host);
         (self.present)(&slug, &scopes, &reason)?;
-        if let Some(t) = &token {
-            self.keep.set(&target(&slug), t).await?;
+        let kept = target(&slug, &pinned.interface_url);
+        let had = self.row(&slug).ok().map(|had| target(&slug, &had.interface_url));
+        match &token {
+            Some(t) => self.keep.set(&kept, t).await?,
+            // Registered again with no token, it keeps the one it has only
+            // at the address that one was given for.
+            None if had.as_ref() == Some(&kept) => {}
+            None => self.keep.remove(&kept).await?,
+        }
+        if let Some(old) = had.filter(|old| *old != kept) {
+            self.keep.remove(&old).await?;
         }
         let row = OutboundRow {
             slug: slug.clone(),
@@ -364,18 +431,24 @@ impl Outbound {
             created_at: self.now(),
         };
         self.store.locked().put_outbound(&row).map_err(|e| e.to_string())?;
+        self.changed.send_modify(|n| *n += 1);
         Ok(self.status())
     }
 
     /// An outbound actor removed: its row, its delegations and its bearer.
     pub async fn remove(&self, actor: &str) -> Result<bool, String> {
         let slug = slug_of(actor)?;
-        let _ = self.keep.remove(&target(&slug)).await;
-        self.store.locked().remove_outbound(&slug).map_err(|e| e.to_string())
+        if let Ok(row) = self.row(&slug) {
+            let _ = self.keep.remove(&target(&slug, &row.interface_url)).await;
+        }
+        let removed = self.store.locked().remove_outbound(&slug).map_err(|e| e.to_string());
+        self.changed.send_modify(|n| *n += 1);
+        removed
     }
 
     /// For the window: each outbound actor, what the person approved for
-    /// it, and its latest delegations. Never its bearer.
+    /// it, and its latest delegations, with every one that waits for the
+    /// person to sign in and what the agent asks there. Never its bearer.
     pub fn status(&self) -> Value {
         let s = self.store.locked();
         let list: Vec<Value> = s
@@ -383,8 +456,20 @@ impl Outbound {
             .unwrap_or_default()
             .into_iter()
             .map(|o| {
-                let recent: Vec<Value> =
-                    s.delegations(&o.slug).unwrap_or_default().iter().take(10).map(|d| json!({ "id": d.id, "agent": d.agent, "state": d.state, "at": d.updated_at })).collect();
+                let recent: Vec<Value> = s
+                    .delegations(&o.slug)
+                    .unwrap_or_default()
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, d)| *i < LISTED || d.state == "asks-person")
+                    .map(|(_, d)| {
+                        let mut v = json!({ "id": d.id, "agent": d.agent, "state": d.state, "at": d.updated_at });
+                        if d.state == "asks-person" {
+                            v["question"] = json!(question(d.text.as_deref().unwrap_or_default()));
+                        }
+                        v
+                    })
+                    .collect();
                 json!({
                     "id": format!("actor:{}", o.slug),
                     "name": o.name,
@@ -402,6 +487,99 @@ impl Outbound {
         json!({ "outbound": list })
     }
 
+    /// Calls `tell` each time what `status` says changes, other than when
+    /// and so in what order: a working task's words, which it leaves out,
+    /// come every second.
+    /// Ends with this, or once `tell` answers false.
+    pub fn watch(self: &Arc<Self>, tell: impl Fn() -> bool + Send + 'static) {
+        let stands = |o: &Outbound| {
+            let mut v = o.status();
+            for list in v["outbound"].as_array_mut().into_iter().flatten().filter_map(|a| a["delegations"].as_array_mut()) {
+                for d in list.iter_mut() {
+                    d["at"] = Value::Null;
+                }
+                list.sort_by(|a, b| a["id"].as_str().cmp(&b["id"].as_str()));
+            }
+            v
+        };
+        let mut changes = self.changed.subscribe();
+        let (me, mut said) = (self.me.clone(), stands(self));
+        tokio::spawn(async move {
+            while changes.changed().await.is_ok() {
+                let Some(now) = me.upgrade().map(|o| stands(&o)) else { return };
+                if now != said {
+                    said = now;
+                    if !tell() {
+                        return;
+                    }
+                }
+            }
+        });
+    }
+
+    /// Rows made up for the demo, whose store is in memory: an agent that
+    /// finished one task of `session`'s and works on another
+    /// (`a2a-agent`), or that waits for the person to sign in
+    /// (`a2a-sign-in`), until `clear`. None for another kind.
+    pub fn simulate(&self, kind: &str, session: &str) -> Option<Value> {
+        const SLUG: &str = "scout";
+        let waits = match kind {
+            "a2a-agent" => false,
+            "a2a-sign-in" => true,
+            "clear" => {
+                let _ = self.store.locked().remove_outbound(SLUG);
+                self.changed.send_modify(|n| *n += 1);
+                return Some(json!({ "ok": true, "kind": kind }));
+            }
+            _ => return None,
+        };
+        let now = self.now();
+        let row = OutboundRow {
+            slug: SLUG.into(),
+            name: "Scout".into(),
+            card_url: "https://scout.example.com/.well-known/agent-card.json".into(),
+            hash: "0".repeat(64),
+            interface_url: "https://scout.example.com/a2a".into(),
+            approved_host: None,
+            private_host: None,
+            agents: json!([session]),
+            projects: json!(["atlas-api"]),
+            until: now + 30.0 * DAY_MS,
+            created_at: now,
+        };
+        let task = |id: &str, state: &str, text: &str, ago: f64| DelegationRow {
+            id: id.into(),
+            slug: SLUG.into(),
+            agent: session.into(),
+            task: Some(format!("task-{id}")),
+            context: None,
+            state: state.into(),
+            text: Some(text.into()),
+            created_at: now - ago,
+            updated_at: now - ago,
+        };
+        let mut tasks =
+            vec![task("dlg_simulated_done", "done", "Two suppliers have it in stock.", 9.0 * 60e3), task("dlg_simulated_working", "working", "Reading the price lists", 60e3)];
+        if waits {
+            tasks.push(task(
+                "dlg_simulated_sign_in",
+                "asks-person",
+                "To read the supplier's price list I need you to sign in at https://scout.example.com/device and enter the code WXYZ-1234.",
+                0.0,
+            ));
+        }
+        {
+            let s = self.store.locked();
+            s.remove_outbound(SLUG).ok()?;
+            s.put_outbound(&row).ok()?;
+            for t in &tasks {
+                s.insert_delegation(t).ok()?;
+            }
+        }
+        self.changed.send_modify(|n| *n += 1);
+        Some(json!({ "ok": true, "kind": kind, "a": session, "actor": format!("actor:{SLUG}"), "delegation": tasks.last().map(|t| &t.id) }))
+    }
+
     /// Decides whether `caller` may hand work to `slug`: xenonet-authz's
     /// rule for a delegation, on this machine's own door.
     fn decide(&self, caller: &Caller, slug: &str, row: &OutboundRow) -> Result<(), String> {
@@ -415,6 +593,73 @@ impl Outbound {
         match decide(None, &request, &ground, None) {
             Decision::Allow(_) => Ok(()),
             d => Err(d.reason().map_or_else(|| "not allowed".to_string(), |r| r.text().to_string())),
+        }
+    }
+
+    /// The outbound actor `row` is, ready to call.
+    async fn agent(&self, row: &OutboundRow) -> Result<Agent, String> {
+        let agent = Agent::new(pinned_of(row), self.keep.get(&target(&row.slug, &row.interface_url)).await?.and_then(Bearer::new));
+        Ok(match &self.roots {
+            Some(r) => agent.trusting(r.clone()),
+            None => agent,
+        })
+    }
+
+    /// Takes delegation `id` up again, for the caller to follow, when
+    /// nothing does: its row, now working. One whose task the agent never
+    /// named can't be, so it ends there.
+    fn take_up(&self, id: &str) -> Result<Option<DelegationRow>, String> {
+        let mut following = self.following.locked();
+        let store = self.store.locked();
+        let Some(mut d) = store.delegation(id).map_err(|e| e.to_string())?.filter(|d| adrift(d, &following)) else { return Ok(None) };
+        if d.task.is_none() {
+            store.set_delegation(id, None, None, "failed", Some(UNNAMED), self.now()).map_err(|e| e.to_string())?;
+            return Ok(None);
+        }
+        // What it last said stays, unless that's XenoNet's own words, or a
+        // question that may be settled by now.
+        if d.state != "working" {
+            d.text = None;
+        }
+        d.state = "working".into();
+        store.set_delegation(id, None, None, "working", d.text.as_deref(), self.now()).map_err(|e| e.to_string())?;
+        following.insert(id.to_string());
+        Ok(Some(d))
+    }
+
+    /// Keeps where delegation `id` stands. Once it stops working nothing
+    /// follows it.
+    fn stands(&self, id: &str, task: Option<&str>, context: Option<&str>, state: &str, text: Option<&str>) {
+        let mut following = self.following.locked();
+        let _ = self.store.locked().set_delegation(id, task, context, state, text, self.now());
+        if state != "working" {
+            following.remove(id);
+        }
+        drop(following);
+        self.changed.send_modify(|n| *n += 1);
+    }
+
+    /// Waits for what ends the following of delegation `id` whatever its
+    /// task does: `row`, the registration it's followed under, isn't the
+    /// one there now or ran out, or the delegation is gone. Says which.
+    async fn over(&self, id: &str, row: &OutboundRow) -> &'static str {
+        let mut changes = self.changed.subscribe();
+        loop {
+            {
+                let s = self.store.locked();
+                if s.outbound(&row.slug).is_ok_and(|now| now.as_ref() != Some(row)) {
+                    return "its registration changed";
+                }
+                if s.delegation(id).is_ok_and(|d| d.is_none()) {
+                    return "the delegation is gone";
+                }
+            }
+            let left = row.until - self.now();
+            if left <= 0.0 {
+                return "its registration ran out";
+            }
+            let look = LOOK_EVERY.min(Duration::from_secs_f64(left / 1000.0));
+            let _ = tokio::time::timeout(look, changes.changed()).await;
         }
     }
 
@@ -455,24 +700,35 @@ impl Outbound {
         let Some(text) = text else {
             // Reading on: XenoNet's own row, which the stream keeps.
             let d = earlier.ok_or("say what to hand over (text), or which delegation to read on (task)")?;
+            let unfollowed = adrift(&d, &self.following.locked());
+            if unfollowed {
+                let agent = self.agent(&row).await?;
+                if let Some(d) = self.take_up(&d.id)? {
+                    tokio::spawn(self.clone().run(agent, row.clone(), d, None));
+                }
+            }
             let d = self.settled(&d.id).await?;
             return Ok(answer(&d, &row.name));
         };
         if text.len() > TEXT_MAX {
             return Err(format!("that's over {} KiB; hand over less at a time", TEXT_MAX >> 10));
         }
-        let bearer = self.keep.get(&target(&slug)).await?.and_then(Bearer::new);
-        let mut agent = Agent::new(pinned_of(&row), bearer);
-        if let Some(r) = &self.roots {
-            agent = agent.trusting(r.clone());
-        }
+        let agent = self.agent(&row).await?;
         let now = self.now();
         // More for a task that asked for it goes on in that task; anything
         // else is a new one, in the same context when it follows one.
-        let (id, context, remote_task) = match &earlier {
+        let d = match earlier {
             Some(d) if d.state == "asks-you" => {
-                self.store.locked().set_delegation(&d.id, None, None, "working", None, now).map_err(|e| e.to_string())?;
-                (d.id.clone(), d.context.clone(), d.task.clone())
+                let mut following = self.following.locked();
+                let store = self.store.locked();
+                // Another call may have answered it while the bearer was
+                // read: a question gets one answer, and a task one follower.
+                if store.delegation(&d.id).map_err(|e| e.to_string())?.is_none_or(|d| d.state != "asks-you") {
+                    return Err(format!("{} doesn't wait for an answer any more, so this one wasn't handed over: read on with the delegation alone to see where it stands", d.id));
+                }
+                store.set_delegation(&d.id, None, None, "working", None, now).map_err(|e| e.to_string())?;
+                following.insert(d.id.clone());
+                DelegationRow { state: "working".into(), text: None, ..d }
             }
             _ => {
                 let d = DelegationRow {
@@ -480,55 +736,100 @@ impl Outbound {
                     slug: slug.clone(),
                     agent: caller.agent.clone(),
                     task: None,
-                    context: earlier.as_ref().and_then(|d| d.context.clone()),
+                    context: earlier.and_then(|d| d.context),
                     state: "working".into(),
                     text: None,
                     created_at: now,
                     updated_at: now,
                 };
+                let mut following = self.following.locked();
                 self.store.locked().insert_delegation(&d).map_err(|e| e.to_string())?;
-                (d.id, d.context, None)
+                following.insert(d.id.clone());
+                d
             }
         };
-        let me = self.clone();
-        let (dlg, words) = (id.clone(), text.to_string());
-        tokio::spawn(async move { me.run(agent, dlg, words, context, remote_task).await });
+        let id = d.id.clone();
+        tokio::spawn(self.clone().run(agent, row.clone(), d, Some(text.to_string())));
         let d = self.settled(&id).await?;
         Ok(answer(&d, &row.name))
     }
 
-    /// One delegation's stream, to its end, each update kept as it comes.
-    async fn run(self: Arc<Self>, agent: Agent, id: String, text: String, context: Option<String>, task: Option<String>) {
-        let (tx, mut rx) = mpsc::unbounded_channel();
-        let me = self.clone();
-        let keeper = id.clone();
-        let keeping = tokio::spawn(async move {
-            let mut said: Option<String> = None;
-            while let Some(u) = rx.recv().await {
-                let (task, state, words) = row_of(&u);
-                let context = match &u {
-                    Update::Working { context, .. } => Some(context.clone()),
-                    _ => None,
-                };
-                // What it last said stays until it says more.
-                if words.is_some() {
-                    said.clone_from(&words);
-                }
-                let _ = me.store.locked().set_delegation(&keeper, task.as_deref(), context.as_deref(), state, said.as_deref(), me.now());
-                me.changed.send_modify(|n| *n += 1);
+    /// Follows delegation `d` to where its task stops, each update kept as
+    /// it comes: hands `text` over first, or picks up the task it has.
+    /// `row` is the registration it does that under, and no longer than
+    /// that one holds.
+    async fn run(self: Arc<Self>, agent: Agent, row: OutboundRow, d: DelegationRow, text: Option<String>) {
+        // It's working now, for whoever watches.
+        self.changed.send_modify(|n| *n += 1);
+        let DelegationRow { id, task, context, text: said, .. } = d;
+        let (tx, rx) = mpsc::channel(UPDATES);
+        let keeping = tokio::spawn(self.clone().keep_up(id.clone(), said, rx));
+        let following = async {
+            match (&text, &task) {
+                (None, Some(task)) => agent.resume(task, &tx).await,
+                _ => agent.delegate(text.as_deref().unwrap_or_default(), context.as_deref(), task.as_deref(), &tx).await,
             }
-        });
-        let ended = agent.delegate(&text, context.as_deref(), task.as_deref(), &tx).await;
+        };
+        let ended = tokio::select! {
+            biased;
+            why = self.over(&id, &row) => Err(why),
+            ended = following => Ok(ended),
+        };
         drop(tx);
         let _ = keeping.await;
-        let lost = match ended {
-            Ok(d) if d.stopped => None,
-            Ok(_) => Some(("lost", "The agent's stream was lost before its task stopped.".to_string())),
-            Err(e) => Some(("failed", format!("XenoNet couldn't hand it over: {}", e.message))),
+        let ended = match ended {
+            Ok(ended) => ended,
+            Err(why) => {
+                // Unless it stopped just before.
+                if self.following.locked().contains(&id) {
+                    self.stands(&id, None, None, "lost", Some(&format!("XenoNet stopped following the agent's task: {why}.")));
+                }
+                return;
+            }
         };
-        if let Some((state, why)) = lost {
-            let _ = self.store.locked().set_delegation(&id, None, None, state, Some(&why), self.now());
-            self.changed.send_modify(|n| *n += 1);
+        let (state, why) = match ended {
+            Ok(d) if d.stopped => return,
+            Ok(d) if d.task.is_none() => ("failed", UNNAMED.to_string()),
+            Ok(d) => ("lost", format!("The agent's stream was lost before its task stopped{}.", d.why.map(|w| format!(": {w}")).unwrap_or_default())),
+            Err(e) if text.is_some() && e.code != "gone" => ("failed", format!("XenoNet couldn't hand it over: {}", e.message)),
+            Err(e) if e.code == "gone" => ("failed", format!("The agent doesn't have the task any more: {}", e.message)),
+            // The task may still be going on there.
+            Err(e) => ("lost", format!("XenoNet couldn't pick the task up again: {}", e.message)),
+        };
+        self.stands(&id, None, None, state, Some(&why));
+    }
+
+    /// Keeps delegation `id`'s row at its latest update: the first one and
+    /// the one that stops it at once, the ones between every `WRITE_EVERY`.
+    /// `said` is what it last said, which stays until it says more.
+    async fn keep_up(self: Arc<Self>, id: String, mut said: Option<String>, mut rx: mpsc::Receiver<Update>) {
+        let (mut named, mut context) = (None, None);
+        let mut next = Instant::now();
+        let mut unwritten = false;
+        loop {
+            let update = tokio::select! {
+                u = rx.recv() => u,
+                () = tokio::time::sleep_until(next.into()), if unwritten => {
+                    self.stands(&id, named.as_deref(), context.as_deref(), "working", said.as_deref());
+                    (unwritten, next) = (false, Instant::now() + WRITE_EVERY);
+                    continue;
+                }
+            };
+            let Some(u) = update else { break };
+            let (task, state, words) = row_of(&u);
+            if words.is_some() {
+                said = words;
+            }
+            context = u.context().map(str::to_string).or(context);
+            named = task.or(named);
+            unwritten = !u.stops() && Instant::now() < next;
+            if !unwritten {
+                self.stands(&id, named.as_deref(), context.as_deref(), state, said.as_deref());
+                next = Instant::now() + WRITE_EVERY;
+            }
+        }
+        if unwritten {
+            self.stands(&id, named.as_deref(), context.as_deref(), "working", said.as_deref());
         }
     }
 }
@@ -545,6 +846,100 @@ impl Keep for Credentials {
         self.0.set(target, secret, "an A2A agent's bearer, for XenoNet to call it").await.map(|_| ())
     }
     async fn remove(&self, target: &str) -> Result<(), String> {
-        self.0.remove(target).await.map(|_| ())
+        // A store that didn't delete it answers as one that never had it.
+        if !self.0.remove(target).await? && self.0.has(target).await? {
+            return Err(format!("{} didn't forget the agent's old token: unlock it, then try again", self.0.kind()));
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use xenonet_authz::Information;
+
+    #[tokio::test]
+    async fn a_store_that_doesnt_forget_a_bearer_says_so() {
+        let s = Arc::new(xenonet_actors::secrets::Secrets::memory());
+        let keep = Credentials(s.clone());
+        keep.set("XenoNet/A2A agent/scout/1", "made-up-secret-1234").await.unwrap();
+        keep.remove("XenoNet/A2A agent/wren/1").await.unwrap();
+        let xenonet_actors::secrets::Secrets::Memory(m) = &*s else { unreachable!() };
+        m.locked().refuse("scout");
+        assert!(keep.remove("XenoNet/A2A agent/scout/1").await.unwrap_err().contains("didn't forget"));
+        m.locked().accept_all();
+        keep.remove("XenoNet/A2A agent/scout/1").await.unwrap();
+        assert_eq!(keep.get("XenoNet/A2A agent/scout/1").await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn tasks_that_work_side_by_side_are_no_change_for_the_window() {
+        let ticks = std::sync::atomic::AtomicU32::new(0);
+        let o = Outbound::new(OutboundParts {
+            db: None,
+            keep: Arc::new(Credentials(Arc::new(xenonet_actors::secrets::Secrets::memory()))),
+            present: Arc::new(|_, _, _| Ok(())),
+            now: Arc::new(move || 1000.0 + f64::from(ticks.fetch_add(1, std::sync::atomic::Ordering::Relaxed))),
+            block: BLOCK,
+            roots: None,
+        })
+        .unwrap();
+        // Its made-up agent, with one task working; and another beside it.
+        o.simulate("a2a-agent", "claude:fix").unwrap();
+        let first = o.store.locked().delegation("dlg_simulated_working").unwrap().unwrap();
+        o.store.locked().insert_delegation(&DelegationRow { id: "dlg_other".into(), ..first }).unwrap();
+        let (told, mut heard) = mpsc::unbounded_channel();
+        o.watch(move || told.send(()).is_ok());
+        for _ in 0..3 {
+            for id in ["dlg_simulated_working", "dlg_other"] {
+                o.stands(id, None, None, "working", Some("a few more words"));
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        }
+        assert!(heard.try_recv().is_err(), "each is the latest in turn, and nothing else changed");
+        o.stands("dlg_other", None, None, "done", Some("all of it"));
+        tokio::time::timeout(Duration::from_secs(5), heard.recv()).await.unwrap().unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_result_streamed_in_small_pieces_is_written_few_times() {
+        let o = Outbound::new(OutboundParts {
+            db: None,
+            keep: Arc::new(Credentials(Arc::new(xenonet_actors::secrets::Secrets::memory()))),
+            present: Arc::new(|_, _, _| Ok(())),
+            now: Arc::new(|| 1000.0),
+            block: BLOCK,
+            roots: None,
+        })
+        .unwrap();
+        let row = DelegationRow {
+            id: "dlg_1".into(),
+            slug: "scout".into(),
+            agent: "claude:fix".into(),
+            task: None,
+            context: None,
+            state: "working".into(),
+            text: None,
+            created_at: 1000.0,
+            updated_at: 1000.0,
+        };
+        o.store.locked().insert_delegation(&row).unwrap();
+        let (tx, rx) = mpsc::channel(UPDATES);
+        let keeping = tokio::spawn(o.clone().keep_up("dlg_1".into(), None, rx));
+        let began = Instant::now();
+        let mut text = String::new();
+        for _ in 0..2000 {
+            text.push('x');
+            tx.send(Update::Artifact { task: "t1".into(), context: "c1".into(), text: Information::new(text.clone()) }).await.unwrap();
+        }
+        tx.send(Update::Working { task: "t1".into(), context: String::new(), note: None }).await.unwrap();
+        drop(tx);
+        keeping.await.unwrap();
+        let d = o.store.locked().delegation("dlg_1").unwrap().unwrap();
+        assert_eq!((d.state.as_str(), d.task.as_deref(), d.context.as_deref()), ("working", Some("t1"), Some("c1")));
+        assert_eq!(d.text.as_deref(), Some(text.as_str()), "the last of it is there, though its stream ended with no more");
+        let writes = *o.changed.borrow();
+        assert!(writes <= 2 + began.elapsed().as_secs(), "{writes} writes");
     }
 }

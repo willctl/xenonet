@@ -1601,6 +1601,16 @@ fn owner_in(file: &str, len: u64) -> Option<Value> {
 mod tests {
     use super::*;
 
+    // A hosts.yml gh itself wrote (integrations/gh/probe.mjs).
+    #[test]
+    fn a_real_hosts_file_is_its_logins_and_never_a_token() {
+        let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../integrations/gh/contract/hosts.yml")).unwrap();
+        assert!(text.contains("oauth_token: made-up-"));
+        assert_eq!(parse_gh_hosts(&text), [json!({ "host": "github.localhost", "users": ["nova-dev", "orbitworks"], "active": "orbitworks" })]);
+        let kept = json!({ "oauth_token": "" });
+        assert_eq!(gh_hosts_shape(&text), json!({ "github.localhost": { "users": { "nova-dev": kept, "orbitworks": kept }, "git_protocol": "", "user": "", "oauth_token": "" } }));
+    }
+
     #[test]
     fn reads_gh_and_ssh() {
         let hosts = parse_gh_hosts("github.com:\n    git_protocol: https\n    users:\n        nova-dev:\n        orbitworks:\n            oauth_token: gho_x\n    user: nova-dev\nghe.atlas.example:\n    oauth_token: gho_y\n    user: nova\n");

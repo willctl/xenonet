@@ -16,7 +16,8 @@
 //! - **Other machines' agents.** A row with another machine's signing key
 //!   id as its `machine` is that machine's agent: the first machine to name
 //!   an id keeps it, and an id another machine names is refused
-//!   (`remote`), so no machine can speak as another's agent.
+//!   (`remote`), so no machine can speak as another's agent. Its `ended_at`
+//!   is when that machine's presence stopped listing it at work.
 //!
 //! This machine's own rows have `machine` = `projects::LOCAL`.
 
@@ -46,6 +47,11 @@ pub(crate) const TABLES: &[&str] = &[
     )",
     "CREATE INDEX agents_pending ON agents (machine, app, pid) WHERE vendor_id IS NULL",
 ];
+
+/// How far another machine's agent's `last_seen` moves before it's written:
+/// presence names every agent again each time, and a write apiece costs more
+/// than the seconds are worth.
+const SEEN_STEP_MS: i64 = 60_000;
 
 /// An agent as the store keeps it.
 #[derive(Clone, Debug, PartialEq)]
@@ -131,6 +137,33 @@ pub(crate) fn mint(c: &Connection, ids: &Ids, session: &str, pid: Option<i64>, n
     Ok(id)
 }
 
+// Another machine's agent, as `Db::remote_agent` says.
+fn remote(c: &Connection, id: &AgentId, machine: &str, session: Option<&str>, now: i64) -> R<bool> {
+    if machine == LOCAL {
+        return Ok(false);
+    }
+    if let Some(a) = by_id(c, id.as_str())? {
+        if a.machine != machine {
+            return Ok(false);
+        }
+        if a.last_seen.is_none_or(|t| now - t >= SEEN_STEP_MS) {
+            c.prepare_cached("UPDATE agents SET last_seen = ?2 WHERE id = ?1")?.execute(params![id.as_str(), now])?;
+        }
+        return Ok(true);
+    }
+    let (app, vendor) = session.and_then(split_session).map_or((String::new(), None), |(a, v)| (a.to_string(), Some(v.to_string())));
+    // Its actor may be here under an id from before its store was made again.
+    // That's this one agent's trouble: an error would undo its machine's whole
+    // presence (`remote_agents`).
+    let kept = c
+        .prepare_cached(
+            "INSERT INTO agents (id, machine, app, vendor_id, first_seen, last_seen) VALUES (?1, ?2, ?3, ?4, ?5, ?5)
+             ON CONFLICT (machine, app, vendor_id) DO NOTHING",
+        )?
+        .execute(params![id.as_str(), machine, app, vendor, now])?;
+    Ok(kept > 0)
+}
+
 impl Db {
     /// The agent of this machine's session `<app>:<vendor id>`, made the
     /// first time it's seen.
@@ -187,23 +220,17 @@ impl Db {
 
     /// Another machine's agent, as an entry or presence from `machine`
     /// names it: kept the first time, and Ok(false) when `machine` isn't the
-    /// one that first named the id (another machine can't speak as it).
+    /// one that first named the id (another machine can't speak as it), or
+    /// when the session it says is kept under another id.
     pub fn remote_agent(&self, id: &AgentId, machine: &str, session: Option<&str>, now: i64) -> R<bool> {
-        if machine == LOCAL {
-            return Ok(false);
-        }
-        self.write(|c| {
-            if let Some(a) = by_id(c, id.as_str())? {
-                if a.machine != machine {
-                    return Ok(false);
-                }
-                c.execute("UPDATE agents SET last_seen = ?2 WHERE id = ?1", params![id.as_str(), now])?;
-                return Ok(true);
-            }
-            let (app, vendor) = session.and_then(split_session).map_or((String::new(), None), |(a, v)| (a.to_string(), Some(v.to_string())));
-            c.execute("INSERT INTO agents (id, machine, app, vendor_id, first_seen, last_seen) VALUES (?1, ?2, ?3, ?4, ?5, ?5)", params![id.as_str(), machine, app, vendor, now])?;
-            Ok(true)
-        })
+        self.write(|c| remote(c, id, machine, session, now))
+    }
+
+    /// `remote_agent` for each agent `machine`'s presence names (its id, and
+    /// its session when it says one), in one write: they come by the
+    /// hundred, and a write each would be a sync each.
+    pub fn remote_agents(&self, named: &[(AgentId, Option<String>)], machine: &str, now: i64) -> R<Vec<bool>> {
+        self.write(|c| named.iter().map(|(id, session)| remote(c, id, machine, session.as_deref(), now)).collect())
     }
 }
 
@@ -254,5 +281,19 @@ mod tests {
         assert!(!db.remote_agent(&mine, "xns1_laptop", None, 4).unwrap(), "nor as this machine's");
         assert!(!db.remote_agent(&AgentId::from_bytes(&[6; 20]), LOCAL, None, 5).unwrap(), "a remote agent is another machine's");
         assert_eq!(db.session_of(&theirs).unwrap(), None, "another machine's agent is no session here");
+    }
+
+    #[test]
+    fn an_actor_back_under_a_new_id_costs_its_machine_no_other_agent() {
+        let db = db();
+        let [old, new, other] = [7, 8, 9].map(|b| AgentId::from_bytes(&[b; 20]));
+        let wren = Some("actor:wren".to_string());
+        assert_eq!(db.remote_agents(&[(old.clone(), wren.clone())], "xns1_laptop", 1).unwrap(), [true]);
+        // The laptop's store was made again, so its actor has a new id.
+        let named = [(new.clone(), wren.clone()), (other.clone(), None)];
+        assert_eq!(db.remote_agents(&named, "xns1_laptop", 2).unwrap(), [false, true]);
+        assert_eq!(db.agent(&new).unwrap(), None);
+        assert!(db.agent(&old).unwrap().is_some() && db.agent(&other).unwrap().is_some());
+        assert_eq!(db.remote_agents(&[(new, wren)], "xns1_desk", 3).unwrap(), [true], "another machine's actor of that name is its own");
     }
 }

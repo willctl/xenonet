@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::cores::{CoreError, R};
+use crate::gateway::actor_gateway::{ActorGateway, GatewayCores, GatewayHooks};
 use async_trait::async_trait;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::sync::Notify;
@@ -365,7 +366,26 @@ async fn a_reply_without_reply_to_answers_the_oldest_open_task_to_its_sender() {
     // A message from someone it never wrote to is kept aside.
     fake.reply("codex:z", "Unasked.", None);
     ask(&a, "ListTasks", json!({})).await;
-    assert_eq!(a.store.locked().loose_count("actor:wren").unwrap(), 1);
+    a.store.locked().called("actor:wren", 5.0).unwrap();
+    assert_eq!(a.status(None)["agents"][0]["aside"], 1, "and the panel says so");
+}
+
+#[tokio::test]
+async fn a_message_kept_aside_is_in_the_actors_mcp_inbox_once() {
+    let (a, fake) = setup();
+    let cores = GatewayCores { engine: fake.clone(), registration: Arc::new(crate::cores::Pending), actors: fake.clone(), reports: Arc::new(crate::cores::Pending), runs: None };
+    let g = ActorGateway::new(cores, GatewayHooks::default(), 47993, None, "test");
+    g.set_a2a(a.clone());
+    fake.reply("codex:z", "Unasked.", None);
+    ask(&a, "ListTasks", json!({})).await;
+    fake.reply("claude:x", "New.", None);
+    let auth = json!({ "id": "actor:wren", "slug": "wren" });
+    let inbox = async |secs: u64| -> Vec<String> {
+        let got = g.call("inbox", &json!({ "wait_seconds": secs }), &auth, None, None).await.unwrap();
+        messages_of(&got).iter().map(|m| format!("{} {}", m["from"]["id"].as_str().unwrap(), m["text"].as_str().unwrap())).collect()
+    };
+    assert_eq!(inbox(20).await, ["codex:z Unasked.", "claude:x New."]);
+    assert_eq!(inbox(0).await.len(), 0);
 }
 
 #[tokio::test]
@@ -440,9 +460,7 @@ async fn a_stream_follows_the_task_to_its_reply() {
     let id = ev[0]["result"]["task"]["id"].clone();
     assert_eq!(ev[3]["result"]["statusUpdate"]["taskId"], id);
     // A task that's done can't be subscribed to.
-    let r = a.handle(&wren(), post(&rpc("SubscribeToTask", json!({ "id": id })))).await;
-    let ev = events(r).await;
-    assert_eq!(ev[0]["error"]["code"], -32004);
+    assert_eq!(ask(&a, "SubscribeToTask", json!({ "id": id })).await["error"]["code"], -32004);
 }
 
 #[tokio::test]
@@ -452,11 +470,16 @@ async fn a_refused_stream_ends_at_its_refusal() {
     let ev = events(r).await;
     assert_eq!(ev.len(), 2);
     assert_eq!(ev[1]["result"]["statusUpdate"]["status"]["state"], "TASK_STATE_REJECTED");
-    // A bad request to a streaming method is an error event.
+    assert_eq!(ev[0]["result"]["task"]["history"][0]["messageId"], "m1");
+    // A stream shows no more history than it was asked for.
+    let params = json!({ "message": message("m2", "hi", json!({ "target": "claude:nope" })), "configuration": { "historyLength": 0 } });
+    let ev = events(a.handle(&wren(), post(&rpc("SendStreamingMessage", params))).await).await;
+    assert_eq!(ev[0]["result"]["task"].get("history"), None);
+    // A bad request to a streaming method begins no stream: its answer is
+    // JSON, from which the SDKs' clients read which error it was.
     let mut req = post(&rpc("SendStreamingMessage", json!({})));
     req.headers.retain(|(k, _)| k != "a2a-version");
-    let ev = events(a.handle(&wren(), req).await).await;
-    assert_eq!(ev[0]["error"]["code"], -32009);
+    assert_eq!(call(&a, &wren(), req).await.1["error"]["code"], -32009);
 }
 
 #[tokio::test]
@@ -487,4 +510,90 @@ async fn auth_from_the_gateway() {
     assert!(!mute.messages, "what its token allows, as the gateway decided it");
     assert_eq!(A2aActor::from_auth(&json!({ "ok": false, "id": "actor:wren" })), None);
     assert_eq!(A2aActor::from_auth(&json!({ "ok": true, "id": "claude:x" })), None, "only an actor");
+}
+
+/// A registered actor is removed inside a store transaction, which has its
+/// tasks forgotten, while a call of another actor's waits for the store.
+#[test]
+fn an_actor_is_forgotten_while_a_call_waits_for_the_store() {
+    let (a, _) = setup();
+    let (done, finished) = std::sync::mpsc::channel();
+    a.db.begin().unwrap();
+    let other = a.clone();
+    std::thread::spawn(move || {
+        other.enabled();
+        done.send(()).unwrap();
+    });
+    std::thread::sleep(Duration::from_millis(300));
+    // On this thread it would wait for good, so a watchdog ends the test.
+    std::thread::spawn(move || {
+        if finished.recv_timeout(Duration::from_secs(10)).is_err() {
+            eprintln!("a deadlock");
+            std::process::exit(101);
+        }
+    });
+    a.forget("actor:wren");
+    a.db.commit().unwrap();
+}
+
+/// Each call as the official SDKs' clients send it
+/// (integrations/a2a/probe.mjs records them).
+const CLIENTS: &str = include_str!("../../../../integrations/a2a/contract/clients.json");
+
+/// Every recorded call of both SDKs is one XenoNet takes: read, and
+/// answered with a result, or with the refusal A2A has for it, never as a
+/// request that isn't right.
+#[tokio::test]
+async fn the_official_sdks_calls_are_taken() {
+    let clients: serde_json::Map<String, Value> = serde_json::from_str(CLIENTS).unwrap();
+    assert_eq!(clients.keys().collect::<Vec<_>>(), ["@a2a-js/sdk", "a2a-sdk"]);
+    for (sdk, calls) in &clients {
+        let (a, fake) = setup();
+        let answering = tokio::spawn(async move {
+            let mut answered = 0;
+            loop {
+                if fake.sent().len() > answered {
+                    answered += 1;
+                    fake.reply("claude:x", "It's green.", None);
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        });
+        let (mut task, mut seen) = (String::from("task-1"), HashSet::new());
+        for (n, c) in calls.as_array().unwrap().iter().enumerate() {
+            let method = c["method"].as_str().unwrap();
+            // The task the recorded client was told of is this one's here.
+            let params: Value = serde_json::from_str(&c["params"].to_string().replace("task-1", &task)).unwrap();
+            let id = if c["id"] == "string" { json!(format!("call-{n}")) } else { json!(n) };
+            let mut req = post(&json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }));
+            req.headers = c["headers"].as_object().unwrap().iter().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string()))).collect();
+            let r = a.handle(&wren(), req).await;
+            assert_eq!(r.status, 200, "{sdk} {method}");
+            let answer = match r.body {
+                ReplyBody::Full(b) => serde_json::from_slice::<Value>(&b).unwrap(),
+                ReplyBody::Stream(_) => events(r).await[0].clone(),
+            };
+            assert_eq!(answer["id"], id, "{sdk} {method}: the id comes back as it was sent");
+            seen.insert(method.to_string());
+            let said = c.to_string();
+            let expected = match method {
+                _ if said.contains("a.pdf") => Some(-32005),
+                _ if said.contains("example.com/hook") => Some(-32003),
+                "GetTask" if said.contains("nope") => Some(-32001),
+                // The last task sent ended at once: claude:slow and
+                // claude:never aren't here to take it.
+                "SubscribeToTask" => Some(-32004),
+                "CancelTask" => Some(-32002),
+                _ => None,
+            };
+            assert_eq!(answer["error"]["code"].as_i64(), expected, "{sdk} {method}: {answer}");
+            if let Some(t) = answer["result"]["task"]["id"].as_str() {
+                task = t.to_string();
+            }
+        }
+        answering.abort();
+        for m in ["SendMessage", "SendStreamingMessage", "GetTask", "ListTasks", "CancelTask", "SubscribeToTask"] {
+            assert!(seen.contains(m), "{sdk} was recorded calling {m}");
+        }
+    }
 }

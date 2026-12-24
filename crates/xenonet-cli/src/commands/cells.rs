@@ -27,15 +27,69 @@ fn show(v: &Value) {
         print("Cells aren't available here: Adytum makes them with Lima, which runs on macOS and Linux.");
     } else if let Some(p) = v.get("prepared").filter(|p| !p.is_null()) {
         print(format!("{} The cell {} is prepared behind your wall, with {}.", c::green("✓"), t(p, "cell"), t(p, "version")));
+        for line in check_lines(&v["check"]) {
+            print(line);
+        }
     } else {
         print("No cell is prepared behind your wall yet. xenonet cells prepare makes one.");
     }
 }
 
+/// What is known of the cell's wall, as the lines the status and the check
+/// print: what stands first, then every point that isn't held.
+fn check_lines(check: &Value) -> Vec<String> {
+    let again = "xenonet cells check tries it";
+    let points = check["points"].as_array().cloned().unwrap_or_default();
+    let of = |verdict: &str| points.iter().filter(|p| p["verdict"] == verdict).map(|p| t(p, "said")).collect::<Vec<_>>();
+    let changed: Vec<&str> = check["changed"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+    let mut out = vec![match t(check, "standing").as_str() {
+        "held" => format!("{} Its wall was checked, and held at all {} points.", c::green("✓"), points.len()),
+        "open" => format!("{} Its wall was checked and found open, so no run it is about begins from it. Prepare it again, then check it.", c::red("✗")),
+        "stale" => format!("{} Its wall was checked before a change of {}, which says nothing of it now: {again} again.", c::red("!"), changed.join(", ")),
+        "partial" => format!("{} Its wall was checked, but not at every point, which is not a pass.", c::red("!")),
+        "unreadable" => format!("{} The record of its wall's check can't be read, so nothing begins from it: {again} again.", c::red("✗")),
+        _ => format!("{} Its wall hasn't been checked since it was prepared: {again}.", c::red("!")),
+    }];
+    out.extend(of("open").into_iter().map(|said| format!("  {} {said}", c::red("✗"))));
+    out.extend(of("unknown").into_iter().map(|said| format!("  {} {said}", c::red("!"))));
+    out
+}
+
+fn check(flags: &Flags) -> Done {
+    // Asked of the service first, which refuses it from under an agent.
+    let v = wall(flags)?;
+    if v.get("prepared").is_none_or(Value::is_null) {
+        return Err(Fail::new("no cell is prepared behind your wall, so there is nothing to check: xenonet cells prepare makes one", 1));
+    }
+    if !flags.on("json") {
+        print("Checking the cell's wall: two clones of it, one for each app, are made, tried from the inside and removed. This takes a few minutes, and signs in to nothing.");
+    }
+    let made = xenonet_service::cells::check_for(&t(&v, "wall")).map_err(|why| Fail::new(why, 1))?;
+    let standing = if made.failed() {
+        "open"
+    } else if made.passed() {
+        "held"
+    } else {
+        "partial"
+    };
+    if flags.on("json") {
+        json(&json!({ "wall": t(&v, "wall"), "standing": standing, "check": made }));
+    } else {
+        for p in made.points.iter().filter(|p| p.verdict == xenonet_service::cells::check::Verdict::Held) {
+            print(format!("  {} {}", c::green("✓"), p.said));
+        }
+        for line in check_lines(&json!({ "standing": standing, "points": made.points })) {
+            print(line);
+        }
+    }
+    // Only a check that tried everything and found it held is a success.
+    Ok(i32::from(!made.passed()))
+}
+
 /// Text the cell made, as lines that can't act on this terminal: control
 /// characters and invisible formatting ones (an escape sequence, a bidi
 /// override) are shown as `\x1b` or `\u{202e}`, never sent as they are.
-fn plain(text: &str) -> String {
+pub(crate) fn plain(text: &str) -> String {
     use std::fmt::Write as _;
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
@@ -122,6 +176,7 @@ fn runs_list(flags: &Flags) -> Done {
         let applied = if r["applied"].is_null() { "" } else { " (applied)" };
         print(format!("{}  {state}{applied}{changes}", plain(&t(r, "id"))));
         print(format!("    {}", plain(&crate::out::clip(&t(r, "prompt").replace('\n', " "), 100))));
+        crate::commands::runs::print_signs(r);
     }
     Ok(0)
 }
@@ -184,26 +239,24 @@ fn bound_hidden(diff: &Value, seen: &str) -> Result<Vec<String>, String> {
     Ok(diff["files"].as_array().into_iter().flatten().filter(|f| on(f, "hidden")).map(|f| t(f, "path")).collect())
 }
 
+/// What an apply asks of the service. `--with-hidden` names the files the diff marks hidden,
+/// from the diff `--seen` names, taken again now (`diff`): the service writes them only if they
+/// are exactly the ones it finds hidden.
+fn apply_body(flags: &Flags, seen: &str, diff: impl FnOnce() -> Result<Value, Fail>) -> Result<Value, Fail> {
+    let with_hidden = if flags.on("withHidden") { json!(bound_hidden(&diff()?, seen).map_err(|why| Fail::new(why, 1))?) } else { json!(false) };
+    Ok(json!({ "leaveHeldOut": flags.on("leaveHeldOut"), "withHidden": with_hidden, "seen": seen }))
+}
+
 fn apply(flags: &Flags, args: &[String]) -> Done {
     let id = resolve(flags, args.get(1))?;
     let seen = seen_flag(flags, &id)?;
-    // `--with-hidden` names the files the diff marks hidden, from the diff `--seen` names,
-    // taken again now: the service writes them only if they are exactly the ones it finds hidden.
-    let with_hidden = if flags.on("with-hidden") {
-        let d = need(flags)?.request("GET", &format!("/api/cells/runs/{id}/diff"), None, &[]).map_err(|r| Fail::new(r.message, 1))?;
-        let names = bound_hidden(&d, &seen).map_err(|why| Fail::new(why, 1))?;
-        if !flags.on("json") {
-            for n in &names {
-                print(format!("{} its change isn't shown, and it is written because you asked: {}", c::red("!"), plain(n)));
-            }
+    let body = apply_body(flags, &seen, || need(flags)?.request("GET", &format!("/api/cells/runs/{id}/diff"), None, &[]).map_err(|r| Fail::new(r.message, 1)))?;
+    if !flags.on("json") {
+        for n in body["withHidden"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+            print(format!("{} its change isn't shown, and it is written because you asked: {}", c::red("!"), plain(n)));
         }
-        json!(names)
-    } else {
-        json!(false)
-    };
-    let v = need(flags)?
-        .request("POST", &format!("/api/cells/runs/{id}/apply"), Some(&json!({ "leaveHeldOut": flags.on("leave-held-out"), "withHidden": with_hidden, "seen": seen })), &[])
-        .map_err(|r| Fail::new(r.message, 1))?;
+    }
+    let v = need(flags)?.request("POST", &format!("/api/cells/runs/{id}/apply"), Some(&body), &[]).map_err(|r| Fail::new(r.message, 1))?;
     if flags.on("json") {
         json(&v);
         return Ok(i32::from(!on(&v, "done")));
@@ -279,6 +332,7 @@ pub fn run(args: &[String], flags: &Flags) -> Done {
         "diff" => diff(flags, args),
         "apply" => apply(flags, args),
         "discard" => discard(flags, args),
+        "check" => check(flags),
         "status" => {
             let v = wall(flags)?;
             if flags.on("json") {
@@ -298,7 +352,7 @@ pub fn run(args: &[String], flags: &Flags) -> Done {
                 print("Preparing the cell behind your wall: a new VM, its packages, and Claude Code. This takes a few minutes, and signs in to nothing.");
             }
             let made = xenonet_service::cells::prepare_for(&t(&v, "wall")).map_err(|why| Fail::new(why, 1))?;
-            let v = serde_json::json!({ "wall": t(&v, "wall"), "supported": true, "prepared": made });
+            let v = serde_json::json!({ "wall": t(&v, "wall"), "supported": true, "prepared": made, "check": { "standing": "none" } });
             if flags.on("json") {
                 json(&v);
             } else {
@@ -312,11 +366,33 @@ pub fn run(args: &[String], flags: &Flags) -> Done {
 
 #[cfg(test)]
 mod tests {
-    use super::{bound_hidden, mark_trailing, pick, plain, seen_flag};
+    use super::{apply_body, bound_hidden, check_lines, mark_trailing, pick, plain, seen_flag};
     use crate::args::parse;
     use serde_json::json;
 
     const DIGEST: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+    #[test]
+    fn only_a_check_that_held_everywhere_reads_as_one_and_every_other_point_is_named() {
+        let points = json!([
+            { "id": "kernel", "verdict": "held", "said": "the cell runs a kernel of its own" },
+            { "id": "metadata", "verdict": "open", "said": "a cloud metadata address answers in the cell" },
+            { "id": "claude.network", "app": "claude", "verdict": "unknown", "said": "not checked: no network" },
+        ]);
+        let said = |check: serde_json::Value| check_lines(&check).join("\n");
+        let open = said(json!({ "standing": "open", "points": points }));
+        assert!(
+            open.contains("found open") && open.contains("metadata address answers") && open.contains("not checked: no network") && !open.contains("kernel of its own"),
+            "{open}"
+        );
+        assert!(said(json!({ "standing": "stale", "points": [], "changed": ["Lima", "Codex"] })).contains("before a change of Lima, Codex"));
+        assert!(said(json!({ "standing": "partial", "points": points })).contains("not a pass"));
+        assert!(said(json!({ "standing": "held", "points": [points[0]] })).contains("held at all 1 points"));
+        // None, and an older service that says nothing of it.
+        for none in [json!({ "standing": "none" }), json!(null)] {
+            assert!(said(none).contains("hasn't been checked"));
+        }
+    }
 
     #[test]
     fn an_apply_without_the_digest_of_a_diff_is_refused_in_words_that_say_to_look_first() {
@@ -344,6 +420,17 @@ mod tests {
         assert_eq!(bound_hidden(&diff, DIGEST).expect("whole"), ["b.bin", "c.rs"]);
         let why = bound_hidden(&diff, "ffffffffffffffff").expect_err("another diff");
         assert!(why.contains("isn't the one you looked at") && why.contains("look at the diff again"), "{why}");
+    }
+
+    #[test]
+    fn an_apply_asks_for_what_its_flags_say() {
+        let flags = |more: &[&str]| parse(&["cells", "apply", "x"].iter().chain(more).map(ToString::to_string).collect::<Vec<_>>()).flags;
+        let diff = || Ok(json!({ "digest": DIGEST, "files": [{ "path": "a.txt", "hidden": false }, { "path": "b.bin", "hidden": true }] }));
+        let body = |more: &[&str]| apply_body(&flags(more), DIGEST, diff).map_err(|f| f.message).expect("a body");
+        assert_eq!(body(&["--with-hidden", "--leave-held-out"]), json!({ "leaveHeldOut": true, "withHidden": ["b.bin"], "seen": DIGEST }));
+        assert_eq!(body(&[]), json!({ "leaveHeldOut": false, "withHidden": false, "seen": DIGEST }));
+        // A diff that is no longer the one looked at writes nothing.
+        assert!(apply_body(&flags(&["--with-hidden"]), "ffffffffffffffff", diff).is_err());
     }
 
     fn ids() -> Vec<String> {

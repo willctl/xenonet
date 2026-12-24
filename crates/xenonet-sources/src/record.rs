@@ -33,12 +33,6 @@ impl F {
     pub fn or_null(v: Js<'_>) -> F {
         F::V(v.filter(|x| !x.is_null()).cloned().unwrap_or(Value::Null))
     }
-    pub fn as_value(&self) -> Option<&Value> {
-        match self {
-            F::V(v) => Some(v),
-            _ => None,
-        }
-    }
 
     /// The field as JSON: None for undefined.
     pub fn json(&self) -> Option<Value> {

@@ -21,6 +21,12 @@ use xenonet_text::text::truthy;
 /// The label every sandbox of this integration carries, and is listed by.
 const JOB_LABEL: &str = "xenonet-job";
 
+/// How long creating a sandbox may take. OpenShell pulls the image first and
+/// itself gives up after five minutes without progress, so XenoNet waits
+/// longer: stopped earlier, the pull goes on and the job is recorded as one
+/// nobody knows the end of.
+const CREATE_MS: u32 = 10 * 60 * 1000;
+
 /// A refusal from the OpenShell driver, as the HTTP error it has always
 /// been: what the machine can't do (native OpenShell on Windows) is
 /// unavailable, the rest a bad request.
@@ -231,6 +237,21 @@ async fn linux_path(host: &dyn ShellHost, s: &Shared, profile: &Value, file: &st
     shell::parse_wslpath(&display(&out["stdout"])).map_err(|e| failure(refused(e)))
 }
 
+/// A new sandbox's name, of the 19 characters OpenShell takes at most.
+fn sandbox_name() -> String {
+    format!("xeno-{}", &b64::uuid().replace('-', "")[..14])
+}
+
+/// What a sandbox runs: the agent, the arguments of its headless turn, and
+/// the task. The task follows `--`, or Pi, Codex and Claude Code each read one
+/// that starts with a dash as an option. Pi still reads an argument that
+/// starts with @ as a file to attach, `--` or not, so such a task goes in with
+/// a space before it, which none of the three minds.
+fn agent_command(agent: &str, headless: &[String], request: &str) -> Vec<String> {
+    let task = if request.starts_with('@') { format!(" {request}") } else { request.to_owned() };
+    std::iter::once(agent.to_owned()).chain(headless.iter().cloned()).chain(["--".to_owned(), task]).collect()
+}
+
 async fn job(host: &dyn ShellHost, id: &Value) -> Result<Value, Failure> {
     let list = host.records_list().await?;
     list.as_array()
@@ -299,18 +320,15 @@ pub async fn preview(host: &dyn ShellHost, s: &Shared, body: &Value) -> Result<V
     let policy_read = read_policy(body.get("policy")).map_err(failure)?;
     let policy = policy_read.as_ref().map_or(Value::Null, |p| json!({ "file": p.path.to_string_lossy(), "content": p.content, "hash": p.hash }));
     let baseline = if review { Some(reviews::prepare(host, &host.reviews(), &json!(source), &host.env()).await?) } else { None };
-    // OpenShell 0.1.4 limits sandbox names to 19 characters.
-    let name = format!("xeno-{}", &b64::uuid().replace('-', "")[..14]);
+    let name = sandbox_name();
     let sandbox = shell::SandboxName::for_create(&name).map_err(|e| failure(refused(e)))?;
     let policy_path = if policy.is_null() { None } else { Some(linux_path(host, s, &profile, &display(&policy["file"])).await?) };
-    let mut agent_args = vec![agent.clone()];
-    agent_args.extend(headless.iter().cloned());
-    agent_args.push(request.clone());
+    let agent_args = agent_command(&agent, headless, &request);
     let collect = s.borrow().collect_text.clone();
     let mut create = shell::Create { name: sandbox.clone(), image: image_ref, label: Some(job_label(&name)?), provider: provider_ref, policy: policy_path, command: Vec::new() };
     let mut rest: Vec<Vec<String>> = Vec::new();
     if let Some(source) = &source {
-        // OpenShell 0.1.4 rejects create --upload together with a command:
+        // OpenShell takes no create --upload together with a command:
         // the agent waits for the separate upload, and the task stays argv.
         let ready = format!("/tmp/{name}.ready");
         let workdir = if baseline.is_some() { "/workspace/project".to_string() } else { format!("/workspace/project/{}", NATIVE.basename(source, None)) };
@@ -416,7 +434,7 @@ pub async fn launch(host: &dyn ShellHost, s: &Shared, ticket: &Value) -> Result<
         for (i, step) in steps.iter().enumerate() {
             let args = strings(step);
             let collecting = args.iter().any(|a| a == &collect);
-            let options = if collecting { json!({ "timeout": 120000, "maxBuffer": 8 * 1024 * 1024 }) } else { json!({ "timeout": 120000 }) };
+            let options = if collecting { json!({ "timeout": 120000, "maxBuffer": 8 * 1024 * 1024 }) } else { json!({ "timeout": if i == 0 { CREATE_MS } else { 120000 } }) };
             let response = call(host, s, &value["profile"], &args, options).await?;
             if truthy(value.get("reviewId")) && collecting {
                 let got = parsed(&display(&response["stdout"]))?;
@@ -450,6 +468,27 @@ pub async fn launch(host: &dyn ShellHost, s: &Shared, ticket: &Value) -> Result<
     }
 }
 
+/// What a command printed, or that it couldn't and why.
+fn said_by(r: Result<Value, CallErr>) -> Value {
+    match r {
+        Ok(out) => out.get("stdout").cloned().unwrap_or(Value::Null),
+        Err(e) => {
+            let why = e.stderr();
+            json!(if why.trim().is_empty() { "Unavailable.".to_string() } else { format!("Unavailable: {}", why.trim()) })
+        }
+    }
+}
+
+/// The gateway's phase for a sandbox, with how its main program exited once
+/// it has: a phase alone doesn't say whether a stopped one worked.
+fn phase_said(sandbox: &Value) -> String {
+    let phase = shell::phase_of(sandbox).map_or_else(|| "unknown".to_string(), |p| display(&p));
+    match sandbox.get("exit_code").and_then(Value::as_i64) {
+        Some(code) => format!("{phase}, exit code {code}"),
+        None => phase,
+    }
+}
+
 /// inspect(id): the sandbox, its policy and recent logs, read now.
 pub async fn inspect(host: &dyn ShellHost, s: &Shared, id: &Value) -> Result<Value, Failure> {
     let value = job(host, id).await?;
@@ -462,16 +501,18 @@ pub async fn inspect(host: &dyn ShellHost, s: &Shared, id: &Value) -> Result<Val
     let profile = &value["profile"];
     let got = call(host, s, profile, &shell::get(&name), Value::Null).await.map_err(CallErr::thrown)?;
     let sandbox = xenonet_text::json::parse(&display(&got["stdout"])).map_err(|e| Failure::with(e.message, Map::new()))?;
-    let policy = call(host, s, profile, &shell::policy_full(&name), Value::Null).await.map_err(CallErr::thrown)?;
-    let logs = call(host, s, profile, &shell::logs(&name, "10m"), Value::Null).await.map_err(CallErr::thrown)?;
+    // The sandbox itself answered, so one of these refusing (a sandbox with
+    // no policy yet, say) is shown in its place.
+    let policy = said_by(call(host, s, profile, &shell::policy_full(&name), Value::Null).await);
+    let logs = said_by(call(host, s, profile, &shell::logs(&name, "10m"), Value::Null).await);
     // A deletion still pending stays pending: seeing the sandbox doesn't undo the request.
     let status = if value.get("status").and_then(Value::as_str) == Some("deletion-requested") { value["status"].clone() } else { json!("observed") };
     let t = host.now().await;
     update(host, id, json!({ "status": status, "checkedAt": xenonet_text::json::number(t) })).await?;
-    let phase = shell::phase_of(&sandbox).unwrap_or_else(|| json!("unknown"));
+    let phase = json!(phase_said(&sandbox));
     // Logs are shown on request and never copied to the record store.
     Ok(
-        json!({ "id": id, "sandbox": { "name": value["name"], "phase": clean(Some(&phase), 160) }, "policy": clean(policy.get("stdout"), 64000), "logs": clean(logs.get("stdout"), 64000), "audit": "A bounded snapshot of best-effort gateway logs; absence of an event does not establish that an operation was allowed." }),
+        json!({ "id": id, "sandbox": { "name": value["name"], "phase": clean(Some(&phase), 160) }, "policy": clean(Some(&policy), 64000), "logs": clean(Some(&logs), 64000), "audit": "A bounded snapshot of best-effort gateway logs; absence of an event does not establish that an operation was allowed." }),
     )
 }
 
@@ -616,6 +657,96 @@ mod tests {
         assert_eq!((f.status, f.code.as_str()), (409, "unavailable"));
         // What wsl --list prints, in UTF-16 with its NULs, names only.
         assert_eq!(wsl_profiles("U\0b\0u\0n\0t\0u\0\r\n\0docker-desktop\r\nbad name\r\n"), json!([{ "backend": "wsl", "distro": "Ubuntu" }]));
+    }
+
+    // Pi 1.11.0, Codex 0.180.0 and Claude Code 2.1.357 each take what
+    // follows -- as the task; without it, a task that starts with a dash is
+    // an unknown option.
+    #[test]
+    fn a_task_is_never_read_as_an_option_or_a_file() {
+        let of = |agent: &str, task: &str| {
+            let headless = xenonet_adapter::apps::app(agent).and_then(|a| a.headless.clone()).expect("runs headless");
+            agent_command(agent, &headless, task)
+        };
+        assert_eq!(of("pi", "- list the files"), ["pi", "--print", "--", "- list the files"]);
+        assert_eq!(of("codex", "--help"), ["codex", "exec", "--", "--help"]);
+        assert_eq!(of("claude", "fix it"), ["claude", "-p", "--", "fix it"]);
+        assert_eq!(of("pi", "@README.md is out of date"), ["pi", "--print", "--", " @README.md is out of date"], "not a file to attach");
+    }
+
+    // Every step's arguments, as Adytum's driver writes them, against the
+    // options the real openshell lists (integrations/openshell/probe.mjs).
+    #[test]
+    fn every_step_uses_options_openshell_has() {
+        let cli: Value = serde_json::from_str(include_str!("../../../../../integrations/openshell/contract/cli.json")).unwrap();
+        let name = shell::SandboxName::new("xeno-1").unwrap();
+        let label = job_label("xeno-1").unwrap();
+        let argv = |a: &[&str]| a.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        let create = shell::create(&shell::Create {
+            name: name.clone(),
+            image: shell::ImageRef::new("registry.example/agent:1").unwrap(),
+            label: Some(label.clone()),
+            provider: Some(shell::ProviderName::new("made-up").unwrap()),
+            policy: Some("/policy.yaml".into()),
+            command: argv(&["pi", "--print"]),
+        });
+        let steps = [
+            create.unwrap(),
+            shell::list(),
+            shell::list_labelled(&label),
+            shell::get(&name),
+            shell::exec(&name, Some(30), &argv(&["node", "--version"])),
+            shell::upload(&name, "/from", "/to", true).unwrap(),
+            shell::delete(&name),
+            shell::policy_full(&name),
+            shell::logs(&name, "10m"),
+        ];
+        let mut used: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+        for step in &steps {
+            let words = if step[0] == "logs" { 1 } else { 2 };
+            let command = step[..words].join(" ");
+            let has = cli[&command]["options"].as_object().unwrap_or_else(|| panic!("{command} isn't in the contract"));
+            for option in step.iter().take_while(|a| *a != "--").filter(|a| a.starts_with('-')) {
+                let option = if option == "-o" { "--output" } else { option };
+                let written = has.get(option).and_then(Value::as_str).unwrap_or_else(|| panic!("openshell {command} has no {option}"));
+                assert!(written.contains(option), "{command}: {written}");
+                used.insert(format!("{command} {option}"));
+            }
+        }
+        let listed: usize = cli.as_object().unwrap().values().map(|c| c["options"].as_object().unwrap().len()).sum();
+        assert_eq!(used.len(), listed, "the contract holds only what's used: {used:?}");
+    }
+
+    #[test]
+    fn a_sandboxs_name_and_wait_are_within_the_gateways_limits() {
+        let gateway: Value = serde_json::from_str(include_str!("../../../../../integrations/openshell/contract/gateway.json")).unwrap();
+        let longest = gateway["longestName"].as_u64().unwrap() as usize;
+        assert!(shell::SandboxName::for_create(&"x".repeat(longest)).is_ok() && shell::SandboxName::for_create(&"x".repeat(longest + 1)).is_err());
+        assert!(sandbox_name().len() <= longest, "{}", sandbox_name());
+        assert!(u64::from(CREATE_MS) > gateway["createSeconds"].as_u64().unwrap() * 1000, "XenoNet outwaits OpenShell");
+    }
+
+    // What the real openshell printed of a made-up gateway's sandbox.
+    #[test]
+    fn reads_what_openshell_prints() {
+        let real: Value = serde_json::from_str(include_str!("../../../../../integrations/openshell/contract/sandbox.json")).unwrap();
+        let page = |k: &str| shell::parse_list(&real[k].to_string()).unwrap();
+        assert!(!page("list").confirms_none() && page("list of none").confirms_none());
+        assert_eq!((phase_said(&real["list"]["sandboxes"][0]), phase_said(&real["get"])), ("Ready".to_string(), "Completed, exit code 0".to_string()));
+        assert_eq!(phase_said(&json!({})), "unknown");
+        // The task went to the gateway as XenoNet writes it.
+        assert_eq!(real["created"]["command"], json!(agent_command("pi", &["--print".to_owned()], "- list; the files")));
+        assert_eq!(real["created"]["labels"][JOB_LABEL], real["created"]["name"]);
+        assert_eq!(real["created"]["waits"], json!(true), "create waits for the sandbox to be ready, --detach or not");
+    }
+
+    #[test]
+    fn a_policy_or_logs_that_cant_be_read_say_why() {
+        assert_eq!(said_by(Ok(json!({ "stdout": "version: 1\n" }))), json!("version: 1\n"));
+        let mut fields = Map::new();
+        fields.insert("stderr".into(), json!("no active policy configured for sandbox\n"));
+        assert_eq!(said_by(Err(CallErr::Thrown(Failure::with("Command failed", fields)))), json!("Unavailable: no active policy configured for sandbox"));
+        assert_eq!(said_by(Err(CallErr::Thrown(Failure::msg("Command failed")))), json!("Unavailable."));
     }
 
     #[test]

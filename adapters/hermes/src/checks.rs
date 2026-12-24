@@ -40,8 +40,8 @@ impl Check for Plugin {
         if st.token == "loose" {
             return Ok(Verdict::warn("the plugin's token file can be read by other users, so the plugin ignores it", Some(&format!("chmod 600 {}", shown(&st.dir.join("token"))))));
         }
-        let todo = hp::owner_steps(&st, &shown);
-        if !todo.is_empty() {
+        if st.token != "ok" || !st.enabled {
+            let todo = hp::owner_steps(&st, &shown);
             let lacks: Vec<&str> = [(st.token != "ok").then_some("has no token"), (!st.enabled).then_some("isn't turned on")].into_iter().flatten().collect();
             return Ok(Verdict::info(format!("the plugin is installed but {}", lacks.join(" and ")), Some(&todo.join(" "))));
         }
@@ -52,6 +52,18 @@ impl Check for Plugin {
                 Some("Check the token in XenoNet's Actors panel (New token), and that XenoNet is running."),
             ),
             Some((true, age)) if age > hp::STALE_MS => Verdict::info(format!("the plugin last reported {} ago, so no Hermes process is running it now", duration(Some(age))), None),
+            Some((true, _)) if st.held > 0 && !st.injection => Verdict::warn(
+                format!(
+                    "Hermes doesn't let the plugin hand it messages, so {} from other agents {}",
+                    if st.held == 1 { "one".into() } else { st.held.to_string() },
+                    if st.held == 1 { "waits" } else { "wait" }
+                ),
+                Some(&format!("Allow it, if you want Hermes to read them: {}", hp::ALLOW_INJECTION)),
+            ),
+            Some((true, age)) if !st.injection => Verdict::info(
+                format!("the plugin is installed, turned on and reporting (last heartbeat {} ago); other agents' messages can't reach Hermes's sessions yet", duration(Some(age))),
+                Some(&format!("Allow them, if you want: {}", hp::ALLOW_INJECTION)),
+            ),
             Some((true, age)) => Verdict::ok(format!("the plugin is installed, turned on and reporting (last heartbeat {} ago)", duration(Some(age)))),
         })
     }

@@ -12,7 +12,7 @@ pub mod checkouts;
 use serde_json::Value;
 use std::sync::Arc;
 use xenonet_api::cores::{CoreError, Store, R};
-use xenonet_os::paths::is_under;
+use xenonet_os::paths::{is_under, path_key};
 use xenonet_store::{Db, StoreError};
 use xenonet_text::units::to_fixed;
 
@@ -115,10 +115,15 @@ impl Store for Saved {
         let v = roots.as_object().is_some_and(|m| !m.is_empty()).then_some(roots);
         self.db.set_setting("apps.roots", v).map_err(failed)
     }
-    fn reconcile_checkouts(&self, found: &Value) -> R<Value> {
-        let rows: Vec<_> =
-            found.as_array().into_iter().flatten().filter_map(|f| checkouts::found_of(f.get("path")?.as_str()?, checkouts::Why::parse(f.get("why")?.as_str()?)?)).collect();
-        let fixes = self.db.reconcile(&rows, (self.clock)() as i64).map_err(failed)?;
+    fn reconcile_checkouts(&self, found: &Value, unread: &[String]) -> R<Value> {
+        let read = |path: &str| !path_key(path).is_some_and(|k| unread.iter().any(|u| is_under(&k, u)));
+        let rows: Vec<_> = found
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|f| checkouts::found_of(f.get("path")?.as_str().filter(|p| read(p))?, checkouts::Why::parse(f.get("why")?.as_str()?)?))
+            .collect();
+        let fixes = self.db.reconcile_but(&rows, unread, (self.clock)() as i64).map_err(failed)?;
         let mut out = self.checkouts()?;
         out["fixes"] = Value::Array(fixes.iter().map(|f| Value::String(f.words())).collect());
         Ok(out)

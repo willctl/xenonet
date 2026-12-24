@@ -7,7 +7,9 @@
 // has its Allow and Deny here, as in the strip and the Actors panel: Allow
 // waits a moment after its row shows, and is marked data-yours, which
 // XenoNet's control channel never presses outside the demo. So are Go ahead,
-// No and Answer… on a session's question: yours alone.
+// No and Answer… on a session's question: yours alone. An A2A agent that
+// wants you to sign in shows with its own words, marked as its own and never
+// as a link; Message tells the session it works for that you have.
 //
 // It opens from the palette, with N, from the strip's Needs you button and
 // from the tray's menu. While it's open, rows are reconciled rather than
@@ -17,6 +19,7 @@ import { askedBy, asksFor, leftWords, JOINS_ALLOW, ARM_MS } from "./actor-reques
 import { CAPABILITY_WORDS, PRODUCT_NAMES } from "./actors-model.js";
 import { gist } from "./alerts.js";
 import { hereId } from "./hosts.js";
+import { saysHtml } from "./a2a-out.js";
 import { waitsWords, countOf } from "./shared/needs-you.js";
 import "./needs-you.css";
 
@@ -27,7 +30,7 @@ const DISMISS_MS = 8000;
 // `items()` is the queue as it is now (needsYouQueue), `request(id)` the
 // window's view of a registration or a gateway ask by its id, for the
 // details its row shows. The rest answer: select(id), openApp(id),
-// ack(ids), message(id), reply(item, "go" | "no" | "text"), decide(id,
+// ack(ids), message(id, item), reply(item, "go" | "no" | "text"), decide(id,
 // "allow" | "deny"), armed(id).
 export function createNeedsYou({ modals, sfx, items, request = () => null, select, openApp, ack, message, reply = async () => ({ ok: false }), decide, armed = () => false }) {
   let panel = null;
@@ -49,7 +52,7 @@ export function createNeedsYou({ modals, sfx, items, request = () => null, selec
     rows.clear();
     shownAt.clear();
     const queue = visible();
-    panel = modals.open(`${head(queue)}<div class="m-body ny"><ol class="ny-list" data-ny-list></ol><p class="ny-empty" data-ny-empty hidden>Nothing waits on you. Questions, permissions, actors waiting and programs asking to join show here as they come.</p><p class="pj-note">A session's permission is answered in its own app: Open goes there. A question can be answered here: Go ahead, No or your own words are sent to the session, here or on another machine, as you at this console. A session XenoNet runs itself asks here for a tool, with Allow and Deny. These buttons are yours alone, from this window.</p></div>`, {
+    panel = modals.open(`${head(queue)}<div class="m-body ny"><ol class="ny-list" data-ny-list></ol><p class="ny-empty" data-ny-empty hidden>Nothing waits on you. Questions, permissions, actors waiting, programs asking to join and A2A agents asking you to sign in show here as they come.</p><p class="pj-note">A session's permission is answered in its own app: Open goes there. A question can be answered here: Go ahead, No or your own words are sent to the session, here or on another machine, as you at this console. A session XenoNet runs itself asks here for a tool, with Allow and Deny. These buttons are yours alone, from this window.</p></div>`, {
       accent: "var(--attention)",
       cls: "ny-panel",
       onClose: () => {
@@ -78,7 +81,7 @@ export function createNeedsYou({ modals, sfx, items, request = () => null, selec
 
   function rowHtml(it, n) {
     const key = h(it.key);
-    const mark = it.kind === "question" || it.kind === "permission" || it.kind === "ask" ? `<i class="sw ${h(it.app ?? (it.kind === "ask" ? "claude" : ""))}"></i>` : `<span class="ny-mark" title="${it.kind === "actor" ? "An actor" : "A program"}">◇</span>`;
+    const mark = it.kind === "question" || it.kind === "permission" || it.kind === "ask" ? `<i class="sw ${h(it.app ?? (it.kind === "ask" ? "claude" : ""))}"></i>` : `<span class="ny-mark" title="${it.kind === "actor" ? "An actor" : it.kind === "a2a" ? "An A2A agent" : "A program"}">◇</span>`;
     // Its machine: another's, or in network mode this one's, marked here.
     const session = it.kind === "question" || it.kind === "permission";
     const host = it.host ? `<span class="ny-host${it.stale ? " stale" : ""}">${it.stale ? `${h(it.host)} not live` : `on ${h(it.host)}`}</span>` : session && hereId() ? `<span class="ny-host here">on ${h(hereId())} · here</span>` : "";
@@ -115,6 +118,9 @@ export function createNeedsYou({ modals, sfx, items, request = () => null, selec
     } else if (it.kind === "identity") {
       lines = `<div class="ny-text">${h(it.text ?? "")}</div>`;
       acts = btn(`data-ny-show="${key}"`, "Show", "Select the project on the map, where its inspector says what it would use", { primary: true });
+    } else if (it.kind === "a2a") {
+      lines = saysHtml(it);
+      acts = btn(`data-ny-show="${key}"`, "Show", "Select the session that handed it the work") + btn(`data-ny-message="${key}"`, "I've signed in…", "Write to that session, so it reads on", { primary: true }) + btn(`data-ny-dismiss="${key}"`, "✓", "Dismiss, unless it asks something else");
     } else if (it.kind === "sign-in") {
       lines = `<div class="ny-text">${h(it.text ?? "")}</div>`;
       acts = btn(`data-ny-dismiss="${key}"`, "✓", "Dismiss");
@@ -215,7 +221,7 @@ export function createNeedsYou({ modals, sfx, items, request = () => null, selec
       await ack([it.id], it);
       return { ok: true };
     }
-    if (action === "message") return (message(it.id), { ok: true });
+    if (action === "message") return (message(it.id, it), { ok: true });
     const res = await decide(it.id, action, it);
     return { ok: !!res?.ok, error: res?.error ?? null };
   }

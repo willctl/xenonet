@@ -1,4 +1,4 @@
-import { linkWatcher } from "./link-resync.js";
+import { eventStream, mapReader } from "./link-resync.js";
 import { createUpdatesPanel } from "./updates.js";
 import { createBackground } from "./background.js";
 import { createNetwork } from "./network.js";
@@ -24,9 +24,11 @@ import { createRefusalsPanel } from "./refusals.js";
 import { createIntentsPanel } from "./intents.js";
 import { createIntegrationsPanel } from "./integrations.js";
 import { createRootPanel } from "./root.js";
+import { createAppFoldersPanel } from "./app-folders.js";
 import { createAlerts } from "./alerts.js";
 import { createNeedsYou } from "./needs-you.js";
 import { needsYouQueue, countOf } from "./shared/needs-you.js";
+import { createA2aOut, signedInWords } from "./a2a-out.js";
 import { createPalette } from "./palette.js";
 import { createReplay } from "./replay.js";
 import { createFilm } from "./film.js";
@@ -36,7 +38,7 @@ import { filmPlaySeconds } from "./shared/frames.js";
 import { createIdentities } from "./identities.js";
 import { keyLabel } from "./platform.js";
 import { WINDOWS, loadScope, saveScope, scopeGraph, scopeCounts } from "./scope.js";
-import { syncTheme, themeFonts, APP_LABEL } from "./theme.js";
+import { syncTheme, themeFonts, APP_LABEL, APP_DESKTOP } from "./theme.js";
 import { createThemes } from "./themes-ui.js";
 import { createMcpUi } from "./mcp-ui.js";
 import { createEnvironments } from "./environments-ui.js";
@@ -49,7 +51,7 @@ import { createSheets } from "./sheets.js";
 import { createYou } from "./you.js";
 import { isActorId } from "./actors.js";
 import { youHere, createTargetWatch, createSaidEcho } from "./actors-model.js";
-import { createWindowCalls, createActorRequests, createActorTokens } from "./actor-requests.js";
+import { createWindowCalls, createActorRequests, createActorTokens, RESTARTING } from "./actor-requests.js";
 import { createRemoteConnections } from "./remote-panel.js";
 import { createHostFilters, decorate as decorateHosts, hostOfId, setHere } from "./hosts.js";
 import { inNetwork } from "./network-model.js";
@@ -59,6 +61,16 @@ import "./hosts.css";
 
 const params = new URLSearchParams(location.search);
 const desktop = window.xenonetDesktop ?? null;
+
+// Desktop says once that the service is back. The page may still be loading
+// then, with what it read so far failed: the stream, made once it has the
+// map, is told so.
+let events = null;
+let cameBack = false;
+desktop?.onServiceBack?.(() => {
+  if (events) events.restart();
+  else cameBack = true;
+});
 
 // Dev builds keep the page's uncaught errors for scripts and tests (see
 // driver.js), from the start, so ones raised while booting count too.
@@ -211,7 +223,7 @@ async function openInApp(nodeOrId) {
   const res = await post("/api/open", { nodeId: node.id, action: "open-app" });
   if (res.ok) you.did("opened", node.id);
   sfx(res.ok ? "success" : "error");
-  hud.toast(res.ok ? `Opening in ${node.app === "codex" ? "Codex" : "Claude"}` : "Couldn't open the desktop app", !res.ok);
+  hud.toast(res.ok ? `Opening in ${APP_DESKTOP[node.app] ?? "its app"}` : "Couldn't open the desktop app", !res.ok);
   return { ok: res.ok, error: res.ok ? null : ((await res.json().catch(() => ({}))).error ?? "Couldn't open the desktop app") };
 }
 
@@ -232,7 +244,9 @@ async function renameSession(id, title) {
 }
 
 async function ack(ids) {
-  for (const id of ids) await post("/api/ack", { sessionId: id });
+  let kept = 0;
+  for (const id of ids) if (!(await post("/api/ack", { sessionId: id }).catch(() => null))?.ok) kept++;
+  if (kept) return hud.toast(ids.length > 1 ? `Couldn't dismiss ${kept} of ${ids.length} alerts` : "Couldn't dismiss it", true);
   hud.toast(ids.length > 1 ? `Dismissed ${ids.length} alerts` : "Dismissed");
 }
 
@@ -258,7 +272,7 @@ identities.wire(document.getElementById("id-filters"));
 // host is on the map.
 const hostFilters = createHostFilters({ sfx, onFilter: () => hud.refreshFilters() });
 
-const modals = createModals({ sfx, toast: (m, b) => hud.toast(m, b), select, onPoster: () => exportPanel.open(), identities, onChangeRoot: () => rootPanel.open(), onHandoff: (node, target) => you.did("handed-off", node.id, { to: target }), read: windowCalls.read });
+const modals = createModals({ sfx, toast: (m, b) => hud.toast(m, b), select, onPoster: () => exportPanel.open(), identities, onChangeRoot: () => rootPanel.open(), onAppFolders: () => appFolders.open(), onHandoff: (node, target) => you.did("handed-off", node.id, { to: target }), read: windowCalls.read });
 const connectPanel = createConnectPanel({ modals, sfx, toast: (m, b) => hud.toast(m, b) });
 // XenoNet's doctor (core/doctor): its panel, and its problems in the strip.
 const doctorPanel = createDoctorPanel({
@@ -364,6 +378,8 @@ function messageState() {
 const terminalAt = (node = scene.getNode(selectedId)) => (you.did("terminal", node?.id), terminal?.show({ cwd: folderOf(node), fresh: true }));
 // The projects folder XenoNet reads, and changing it (root.js).
 const rootPanel = createRootPanel({ modals, sfx, toast: (m, b) => hud.toast(m, b), desktop });
+// The folders each app is read from, and naming another (app-folders.js).
+const appFolders = createAppFoldersPanel({ modals, sfx, toast: (m, b) => hud.toast(m, b), desktop, onConnect: () => connectPanel.open() });
 
 const hud = createHud({
   mcp: createMcpUi({ modals, toast: (m, b) => hud.toast(m, b), read: windowCalls.read }),
@@ -529,10 +545,21 @@ async function answerAsk(id, decision) {
 function identityWarnings() {
   return (fullGraph?.nodes ?? []).filter((n) => n.kind === "project" && n.identityRule?.mismatch).map((n) => ({ id: n.id, title: n.name ?? n.id, text: n.identityRule.words ?? null }));
 }
+// The A2A agents XenoNet calls for its sessions, read with the window's key
+// (a2a-out.js): the ones that want you to sign in are in Needs you and the
+// strip until they go on, or you dismiss them.
+const a2aOut = createA2aOut({
+  calls: windowCalls,
+  onChange: () => {
+    alerts.setA2a(a2aOut.waits());
+    actorsPanel?.refresh();
+    needsYou.refresh();
+  },
+});
 function needsYouNow() {
   const view = actorRequests.view();
   const sessions = (lastLive?.sessions ?? []).filter((s) => s.needsYou && hud.index.has(s.id)).map((s) => ({ id: s.id, app: s.app, title: hud.index.get(s.id)?.title ?? s.id, marked: hud.index.get(s.id)?.marked === true || s.marked === true, kind: s.needsYou.kind, text: s.needsYou.text, since: s.needsYou.since, host: s.host ?? null, stale: !!s.stale }));
-  return needsYouQueue({ sessions, actors: lastActors?.actors ?? [], requests: view.requests, gatewayAsks: view.gatewayAsks, canDecide: view.canDecide, waiting: view.off ? 0 : view.waiting, hints: [...signIns.values()], asks: runAsks, identities: identityWarnings() });
+  return needsYouQueue({ sessions, actors: lastActors?.actors ?? [], requests: view.requests, gatewayAsks: view.gatewayAsks, canDecide: view.canDecide, waiting: view.off ? 0 : view.waiting, hints: [...signIns.values()], a2a: a2aOut.waits(), asks: runAsks, identities: identityWarnings() });
 }
 // The Needs you panel (needs-you.js), which answers them: from the
 // palette, N, the strip's button and the tray's menu.
@@ -546,9 +573,10 @@ const needsYou = createNeedsYou({
   },
   select,
   openApp: openInApp,
-  // A sign-in hint goes when you dismiss it; a session's wait as the strip's ✓.
-  ack: (ids, it) => (it?.kind === "sign-in" ? void signIns.delete(it.id) : ack(ids)),
-  message: (id) => messageTo(id),
+  // A sign-in hint goes when you dismiss it, and what an A2A agent asks until
+  // it asks something else; a session's wait as the strip's ✓.
+  ack: (ids, it) => (it?.kind === "sign-in" ? void signIns.delete(it.id) : it?.kind === "a2a" ? a2aOut.dismiss(it.delegation) : ack(ids)),
+  message: (id, it) => messageTo(id, it?.kind === "a2a" ? { text: signedInWords({ id: it.delegation, actor: it.actor }) } : {}),
   // Go ahead and No: XenoNet sends them as you, at this console, to the
   // session (here or on another machine), which is told it was the owner.
   reply: async (it, which) => {
@@ -655,14 +683,17 @@ async function makeFilm({ seconds, reveal = {} } = {}) {
       return hud.toast(`Couldn't record the film: ${err.message}`, true);
     }
   }
+  let failed = false;
   try {
     await film.play({ seconds: play, reveal });
   } catch (err) {
-    hud.toast(err.message, true);
+    failed = true;
+    hud.toast(`Couldn't make the film: ${err.message}`, true);
   }
   if (!recording) return;
   try {
     const done = await desktop.record({ action: "stop" });
+    if (failed) return;
     sfx("success");
     hud.toast(`Saved the film: ${tildePath(done.file)}`);
   } catch (err) {
@@ -687,6 +718,17 @@ async function toggleDelivery() {
   hud.toast(res.ok ? (body.paused ? "Messages paused: sessions and actors can't message or wake each other" : "Messages resumed") : `Couldn't change it: ${body.error ?? res.statusText}`, !res.ok);
 }
 
+// Ends every run XenoNet started here and pauses it, so nothing starts behind
+// them (xenonet runs stop --all does the same).
+async function stopUnattended() {
+  const res = await fetch("/api/runs/stop", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ all: true }) }).catch(() => null);
+  const body = (await res?.json().catch(() => null)) ?? {};
+  if (!res?.ok) return hud.toast(`Couldn't stop them: ${body.error ?? "XenoNet isn't answering"}`, true);
+  const n = Object.values(body.stopped ?? {}).reduce((a, b) => a + b, 0);
+  const wrong = body.wrong?.length ? ` But ${body.wrong.join("; ")}` : "";
+  hud.toast(`${n ? `Stopping ${n} unattended ${n === 1 ? "run" : "runs"}` : "Nothing was running unattended"}. XenoNet is paused: nothing starts until you resume messages.${wrong}`, !!wrong);
+}
+
 const commandList = [
   { id: "wallpaper", label: "Wallpaper mode", key: "W", keywords: "ambient screensaver", run: () => setWallpaper(!wallpaperOn) },
   { id: "replay", label: "Replay the last 24 hours", keywords: "timelapse time-lapse history", run: () => replay.enter() },
@@ -704,8 +746,13 @@ const commandList = [
   { id: "background", label: "Background service: start XenoNet's service at login", keywords: "settings login startup boot always on keep running daemon launchd systemd launch agent", run: () => backgroundPanel.open() },
   { id: "doctor", label: "Check XenoNet's setup", keywords: "doctor health sign in login auth permissions problems diagnose", run: () => doctorPanel.open() },
   { id: "connect-agents", label: "Connect your agents to XenoNet", keywords: "si super intelligence agents claude code codex grok build mcp hooks engine coordinate messages work together", run: () => connectPanel.open() },
-  // The kill switch for messages between sessions and actors, and every wake (crates/xenonet-engine/src/delivery/policy.rs).
-  { id: "pause-messages", label: "Pause or resume messages between sessions", keywords: "si agents stop kill switch halt wake live delivery actors abuse", run: () => toggleDelivery() },
+  // The kill switch for messages between sessions and actors, and every wake
+  // (crates/xenonet-engine/src/delivery/policy.rs). It acts at once, with no
+  // button to press after it, so the command itself is yours.
+  { id: "pause-messages", yours: true, label: "Pause or resume messages between sessions", keywords: "si agents stop kill switch halt wake live delivery actors abuse", run: () => toggleDelivery() },
+  // The other switch: what already runs with nobody watching ends too
+  // (crates/xenonet-service/src/compose/runtime/bounds.rs).
+  { id: "stop-unattended", yours: true, label: "Stop everything running unattended", keywords: "kill switch halt end runs intents delegations cells actors agents off emergency pause", run: () => stopUnattended() },
   { id: "network", label: "Network settings: your other machines", keywords: "settings network machines computers hosts laptop server start create join leave remove replace relay lan titles only share", run: () => network.open() },
   { id: "add-machine", label: "Add a machine", keywords: "network another computer laptop server host join invite second machine", run: () => network.addMachine() },
   { id: "actors", label: "Actors", keywords: "si agents hermes grok bot muse programs allow deny requests register tokens observers you show me on the map add remove", run: () => openActors() },
@@ -716,6 +763,7 @@ const commandList = [
   { id: "projects-rescan", label: "Detect projects again", keywords: "projects folder groups nested scan rescan", run: () => rescanProjects() },
   { id: "root", label: "Change the projects folder…", keywords: "projects folder root directory workspace switch choose another", run: () => rootPanel.open() },
   { id: "identities", label: "Your identities", keywords: "accounts who github claude chatgpt codex git email names sign in", run: () => modals.identities() },
+  { id: "app-folders", label: "App folders: read another account's Claude Code or Codex folder", keywords: "accounts identities claude config dir codex home work personal sessions add remove", run: () => appFolders.open() },
   { id: "identities-mask", label: "Hide or show identities", keywords: "privacy mask screenshot screen share accounts emails private", run: () => identities.toggleMask() },
   { id: "identities-all", label: "Show every identity's work", keywords: "identity account filter clear", run: () => identities.setSelected([]) },
   { id: "identities-rescan", label: "Detect identities again", keywords: "accounts sign in github gh git claude chatgpt", run: () => rescanIdentities() },
@@ -743,7 +791,7 @@ const commandList = [
   { id: "intents", label: "Intents: ask for work on a machine of yours", keywords: "intent goal outcome delegate delegation task work machine cancel", run: () => intentsPanel.open() },
   // Provider refusals XenoNet keeps (core/refusals): whether each new one
   // keeps the transcript up to it too, for a dataset. Off until you turn it
-  // on; transcripts can hold secrets.
+  // on; transcripts can hold secrets, so that command is yours too.
   {
     id: "refusals",
     label: "Review provider refusals",
@@ -752,6 +800,7 @@ const commandList = [
   },
   {
     id: "refusal-context",
+    yours: true,
     label: "Keep or stop keeping full context with provider refusals",
     keywords: "refusals refused dataset transcript context record safety policy",
     run: async () => {
@@ -1062,12 +1111,14 @@ function linkForks(graph) {
     if (parent && !n.parentId) Object.assign(n, { parentId: parent, parentKind: "fork" });
   }
 }
-fetch("/api/runs/forks")
-  .then((r) => (r.ok ? r.json() : { forks: [] }))
-  .then((r) => {
-    for (const f of r.forks ?? []) forks.set(f.child, f.parent);
-    if (forks.size && serverGraph) applyGraph();
-  }, () => {});
+const readForks = () =>
+  fetch("/api/runs/forks")
+    .then((r) => (r.ok ? r.json() : { forks: [] }))
+    .then((r) => {
+      for (const f of r.forks ?? []) forks.set(f.child, f.parent);
+      if (forks.size && serverGraph) applyGraph();
+    }, () => {});
+void readForks();
 
 function applyGraph(graph = serverGraph) {
   serverGraph = graph;
@@ -1202,6 +1253,11 @@ async function openActors({ gatewayToken = null } = {}) {
       requests: actorRequests,
       tokens: actorTokens,
       remote: remoteConnections,
+      outbound: a2aOut,
+      places: {
+        projects: () => [...new Set([...fullIndex.values()].filter((n) => !n.host && n.kind === "project").map((n) => n.name))].sort(),
+        title: (id) => fullIndex.get(id)?.title ?? id,
+      },
       decide: decideRequest,
       you,
       desktop,
@@ -1266,39 +1322,65 @@ function applyLive(snap) {
   }
 }
 
-// The server may be restarting (in XenoNet Dev, an edit under server/ does
-// that as the page reloads), so the first fetch tries again until it answers.
-async function boot() {
-  for (let wait = 500; ; wait = Math.min(wait * 2, 4000)) {
-    try {
-      return await Promise.all([fetch("/api/graph").then((r) => r.json()), fetch("/api/live").then((r) => r.json())]);
-    } catch {
-      await new Promise((r) => setTimeout(r, wait));
-    }
+// The actors' list. The service answers 503 when it keeps none; Desktop's
+// own, while the service starts again, says nothing of them.
+async function readActors() {
+  const r = await fetch("/api/actors").catch(() => null);
+  const body = await r?.json().catch(() => null);
+  if (!body) return;
+  if (r.status === 503 && body.code !== RESTARTING) return actorsAreOff();
+  if (!r.ok) return;
+  if (actorsOff) {
+    actorsOff = false;
+    scene.actorLayer.setEnabled(true);
   }
+  applyActors(body);
 }
-const [graph, live] = await boot();
+
+// What the page reads once and then hears of changes to.
+function readSettings() {
+  fetch("/api/theme").then((r) => r.json()).then(syncTheme, () => {});
+  themesUi.load();
+  environmentsUi.load().catch(() => {});
+  // The doctor's latest results (the server runs it a minute after it starts).
+  fetch("/api/doctor").then((r) => (r.ok ? r.json() : null)).then((r) => r && alerts.setDoctor(r), () => {});
+}
+
+const readMap = mapReader();
+const [graph, live] = await readMap();
 applyGraph(graph);
 applyLive(live);
-fetch("/api/actors").then(async (r) => (r.status === 503 ? actorsAreOff() : applyActors(await r.json())), () => {});
+void readActors();
 actorRequests.refresh();
-network.refresh().catch(() => {});
+void network.refresh();
 document.getElementById("boot").classList.add("done");
 if (params.has("wallpaper")) setWallpaper(true);
 
-const events = new EventSource("/api/events");
-const link = linkWatcher({
-  state: (s) => hud.setLink(s),
-  resync() {
-    boot().then(([g, l]) => (applyGraph(g), applyLive(l)));
-    fetch("/api/actors").then(async (r) => (r.status === 503 ? actorsAreOff() : applyActors(await r.json())), () => {});
-    actorRequests.refresh();
-    network.refresh().catch(() => {});
-    void readAsks();
-  },
-});
-events.addEventListener("open", () => link.open());
-events.addEventListener("error", () => link.error());
+// The stream is back after an outage, or Desktop says the service is: it may
+// be another one, so everything the page reads once is read again, and what
+// it holds of its own (panels, the selection, what's typed) stays.
+function resync() {
+  readMap().then((read) => {
+    if (!read) return;
+    applyGraph(read[0]);
+    applyLive(read[1]);
+  });
+  void readActors();
+  actorTokens.again();
+  void actorRequests.again();
+  you.again();
+  void network.refresh();
+  void readAsks();
+  void a2aOut.refresh();
+  void readForks();
+  readSettings();
+  void spotifyChip.refresh();
+  void telemetry.refreshSpend();
+  intentsPanel.changed();
+  void actorsPanel?.tunnelsChanged();
+  void terminal?.again();
+}
+events = eventStream("/api/events", { state: (s) => hud.setLink(s), resync, behind: cameBack });
 events.addEventListener("graph", (e) => applyGraph(JSON.parse(e.data)));
 events.addEventListener("live", (e) => applyLive(JSON.parse(e.data)));
 events.addEventListener("activity", (e) => {
@@ -1360,6 +1442,10 @@ events.addEventListener("ask", (e) => {
 });
 events.addEventListener("ask-done", () => void readAsks());
 void readAsks();
+// An A2A agent XenoNet calls was added or removed, or work handed to one
+// moved on.
+events.addEventListener("a2a-out", () => void a2aOut.refresh());
+void a2aOut.refresh();
 events.addEventListener("sign-in", (e) => {
   const s = JSON.parse(e.data);
   if (typeof s.host !== "string") return;
@@ -1402,12 +1488,8 @@ events.addEventListener("theme", (e) => {
   themesUi.load();
 });
 events.addEventListener("themes", () => themesUi.load());
-fetch("/api/theme").then((r) => r.json()).then(syncTheme, () => {});
-themesUi.load();
-environmentsUi.load().catch(() => {});
+readSettings();
 events.addEventListener("environment", (e) => syncEnvironment(JSON.parse(e.data).id));
-// The doctor's latest results (the server runs it a minute after it starts).
-fetch("/api/doctor").then((r) => r.json()).then((r) => alerts.setDoctor(r), () => {});
 // One agent messaging others through XenoNet's engine: a beam to each, and a
 // line in the activity feed. An actor's message (from actor:<slug>) is
 // drawn from the actor, as what else it does is, and listed as its own.
@@ -1458,8 +1540,8 @@ let lastInputAt = Date.now();
 let hiddenAt = null;
 async function maybeWelcomeBack(since) {
   if (Date.now() - since < AWAY_MS || modals.isOpen || replay.active || wallpaperOn) return;
-  const d = await fetch(`/api/digest?since=${since}`).then((r) => r.json());
-  if (d.totals.toolCalls || d.totals.turns) modals.away(since);
+  const d = await fetch(`/api/digest?since=${since}`).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  if (d?.totals.toolCalls || d?.totals.turns) void modals.away(since, { quiet: true });
 }
 for (const type of ["pointerdown", "keydown", "wheel"]) {
   addEventListener(
@@ -1506,7 +1588,13 @@ function dayTick() {
       shown = localStorage.getItem(key) === "1";
       if (!shown) localStorage.setItem(key, "1");
     } catch {}
-    if (!shown && !modals.isOpen && !wallpaperOn) modals.dayLog();
+    // One that couldn't be read is still to be shown: the next tick tries.
+    if (!shown && !modals.isOpen && !wallpaperOn)
+      modals.dayLog({ quiet: true }).then((day) => {
+        try {
+          if (!day) localStorage.removeItem(key);
+        } catch {}
+      });
   }
 }
 dayTick();
@@ -1535,6 +1623,7 @@ if (import.meta.env.DEV || desktop) {
     updates: updatesPanel,
     background: backgroundPanel,
     root: rootPanel,
+    appFolders,
     themes: themesUi,
     environments: environmentsUi,
     actorRequests,
@@ -1553,6 +1642,8 @@ if (import.meta.env.DEV || desktop) {
       view: () => actorsPanel?.scopeState() ?? null,
     },
     remoteConnections,
+    // The A2A agents XenoNet calls, and the form that adds one.
+    outboundAgents: { read: () => a2aOut.refresh(), open: async (fill) => (await openActors(), actorsPanel.openOutbound(fill)), view: () => actorsPanel?.outboundState() ?? null },
     needsYou,
     network,
     messageTo,

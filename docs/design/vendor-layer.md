@@ -8,12 +8,14 @@ fails a core crate that names a platform ([rust-core.md](rust-core.md)).
 
 ## The app registry
 
-`src/shared/apps.js` is plain data with no imports, so the page and
-`src/shared/ids.js` can use it. Rust gets a copy:
+`src/shared/apps.js` is plain data with no imports, so the page
+can use it. Rust gets a copy:
 `node scripts/apps.mjs` writes `crates/xenonet-adapter/src/apps.json`,
 which `xenonet-adapter` embeds and parses into typed entries, and a test
 fails when the copy is stale. Each entry is an `app/v1`
-([contracts.md](contracts.md), section 1).
+([contracts.md](contracts.md), section 1). The script also copies in the
+version each app was verified with (`checked`), from its record in
+`integrations/` ([integration-upkeep.md](../guide/integration-upkeep.md)).
 
 An entry holds only what is data. The comment at the top of `apps.js`
 says what each field means; in short:
@@ -55,7 +57,7 @@ whose app has no `processes` capability is refused, naming the app.
 
 A platform is one crate under `adapters/` implementing `Platform`
 (`crates/xenonet-adapter/src/platform.rs`), and `adapters/all`
-(`xenonet-platforms`) installs every adapter, in the registry's order,
+(`xenonet-platforms`) installs every platform's adapter, in the registry's order,
 before anything asks the registry.
 
 | Crate | What it brings |
@@ -66,10 +68,13 @@ before anything asks the registry.
 | `adapters/hermes`, `grok-bot`, `muse` | The observer of each actor product; Hermes also XenoNet's plugin for Hermes |
 | `adapters/acp` | The generic ACP client: starts and drives a session of any app the registry gives `acp` (Grok Build) or actor product the products table does (Hermes Agent), in its own process tree, with none of XenoNet's credentials in its environment |
 | `adapters/a2a` | Outbound A2A actors: agents XenoNet calls by their pinned Agent Card |
+| `adapters/mcp-catalog` | What each MCP server on the map offers: asked of the apps the registry gives `mcpStatus`, or of the configured server itself, calling none of its tools |
 | `adapters/git` | What XenoNet knows of a git checkout, read from git's own files, and what to watch for its head and refs to move |
 
-The trait's methods each match a capability in `has`, so code that needs
-one loops over the platforms that have it:
+Each capability in `has` has its methods in the trait, so code that needs
+one loops over the platforms that have it. These are the main ones; the
+smaller ones, such as an app's temp folders and the variables that hold its
+sign-in, are said in `platform.rs`:
 
 | `has` | `Platform` | What it does |
 |---|---|---|
@@ -78,15 +83,44 @@ one loops over the platforms that have it:
 | `native` | `native` | An experimental reader of the app's own records |
 | `connect` | `connect` | Preview, apply and remove XenoNet's entries in its config format |
 | `delivery` | `delivery` | Resume a turn, or reach a running session |
+| `delivery` | `server` | Its own server, for an app whose server takes messages: finding the ones running, what one says of a session, and handing it a message |
 | `processes` | `processes` | Tell its processes apart |
 | `caller` | `decode_hook` | Find the calling session in a hook or MCP request |
 | `open` | `opener` | The URLs that open a session or project in its app |
 | (identity) | `signin` | The account it's signed in to |
+| (its desktop app) | `connectors` | What its desktop app calls the connectors its sessions' tools come from |
+| (`limits`) | `plan_usage` | How much of the account's plan is used: what to ask its vendor, with which sign-in, and what the answer means. The map keeps when to ask and which reading wins |
+| (`sorts`) | `own_turn` | How XenoNet runs a turn of its own with it (the narration, a pass over the projects folder), sharing the sign-in and nothing else |
+| (a command) | `command` | Where its own command is on this machine and how it says its version, for the doctor |
 | (actor product) | `observer` | What its product does, for an actor XenoNet observes |
+| (its CLI) | `cli` | Which of its programs a session is started with, where that isn't just the PATH's |
 | (ACP) | `acp`, `program` | How XenoNet starts it as an ACP agent here |
 
 Every adapter also brings its doctor rows (`checks`, with the facts they
 read in `doctor_facts`).
+
+### Where a vendor's detail goes
+
+An app's or a provider's names, folders, addresses, headers, versions and
+formats are its adapter's. A core crate that needs one asks through the
+trait, so what changes with a vendor changes in one place.
+`npm run lint:rust` holds three things of that: a core crate names no app
+by its id, depends on no adapter, and holds no address of a vendor's (the
+few that still do are listed in `scripts/rust-layers.mjs`, each with why,
+and one that has moved must leave the list).
+
+What several adapters need is shared rather than copied:
+
+- **A version** is `xenonet_text::version::Version`: found in what a
+  program prints (`find`), read whole (`parse`), and ordered as semver
+  orders it. The schemas' ranges, the doctor and the adapters use the one.
+- **An installed app's version** is `check::installed`, asked of the
+  adapter's `command`; `check::Release` is the doctor row that holds it
+  against the registry's `checked`. An adapter with a command on the PATH
+  gives `OnPath("its-name")` for both.
+- **An app's folder** for connect is `Options::folder`, from the registry's
+  `roots`: where the app's variable moves it, a folder the person named, or
+  its default. A new app needs a registry entry and no change to connect.
 
 ## Watching
 

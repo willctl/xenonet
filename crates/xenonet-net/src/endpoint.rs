@@ -131,6 +131,14 @@ pub struct Settings {
     pub roots: Vec<CertificateDer<'static>>,
 }
 
+/// How long the port the endpoint had is waited for while it's in use,
+/// before another is taken.
+const PORT_BACK: Duration = Duration::from_secs(1);
+
+fn in_use(e: &iroh::endpoint::BindError) -> bool {
+    matches!(e, iroh::endpoint::BindError::Sockets { source, .. } if source.kind() == std::io::ErrorKind::AddrInUse)
+}
+
 // `port` at `ip`, or with none on every interface, IPv4 and, where there
 // is one, IPv6.
 fn same_port(b: Builder, ip: Option<std::net::IpAddr>, port: u16) -> R<Builder> {
@@ -587,7 +595,7 @@ pub struct IrohDial {
 const HOME_GRACE: Duration = Duration::from_secs(5);
 const HOME_AGAIN: Duration = Duration::from_secs(30);
 
-// iroh 1.4 picks a new home relay only in a full report on its relays,
+// iroh (1.4 to 1.7) picks a new home relay only in a full report on its relays,
 // five minutes apart, or when its relays change. So when the home relay
 // has gone and another is listed, the home's own entry goes in again:
 // that counts as a change, and the report that follows moves the home to
@@ -653,7 +661,7 @@ impl IrohDial {
         let offered: Vec<Vec<u8>> = admission.offered().iter().map(|a| a.bytes().to_vec()).collect();
         let make = |take: Option<u16>| -> R<Builder> {
             let mut b = Builder::empty()
-                .crypto_provider(Arc::new(rustls::crypto::ring::default_provider()))
+                .crypto_provider(Arc::new(xenonet_os::net::tls_provider()))
                 .secret_key(secret_key(key))
                 .alpns(offered.clone())
                 .relay_mode(relay_mode(&settings.relays)?)
@@ -689,11 +697,25 @@ impl IrohDial {
         // where this one was last (`addresses.json`), so after both restart,
         // with no relay or LAN lookup between them, that's how they meet.
         let again = settings.port.filter(|p| *p != 0 && knobs.direct && settings.bind.is_none_or(|a| a.port() == 0));
-        let endpoint = match again {
-            Some(port) => match make(Some(port))?.bind().await {
-                Ok(e) => e,
-                Err(_) => make(None)?.bind().await.map_err(started)?,
-            },
+        let mut had = None;
+        if let Some(port) = again {
+            // An endpoint that closed a moment ago gives its port back on a
+            // thread of its own, so one in use is tried for a while.
+            let end = Instant::now() + PORT_BACK;
+            loop {
+                match make(Some(port))?.bind().await {
+                    Ok(e) => had = Some(e),
+                    Err(e) if in_use(&e) && Instant::now() < end => {
+                        tokio::time::sleep(Duration::from_millis(50)).await;
+                        continue;
+                    }
+                    Err(_) => {}
+                }
+                break;
+            }
+        }
+        let endpoint = match had {
+            Some(e) => e,
             None => make(None)?.bind().await.map_err(started)?,
         };
         let (to, from) = mpsc::channel(64);

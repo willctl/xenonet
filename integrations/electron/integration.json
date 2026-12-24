@@ -1,0 +1,97 @@
+{
+  "schema": "integration/v1",
+  "id": "electron",
+  "name": "Electron",
+  "kind": "library",
+  "owner": [
+    "electron",
+    "scripts/builder-hooks.mjs",
+    "scripts/dist.mjs",
+    "scripts/release.mjs",
+    "scripts/release-build.mjs"
+  ],
+  "upstream": [
+    {
+      "name": "electron",
+      "registry": "npm",
+      "channel": "latest",
+      "verified": "45.8.2",
+      "checked": "2026-12-23"
+    },
+    {
+      "name": "electron-builder",
+      "registry": "npm",
+      "channel": "latest",
+      "verified": "26.18.0",
+      "checked": "2026-12-23"
+    },
+    {
+      "name": "electron-updater",
+      "registry": "npm",
+      "channel": "latest",
+      "verified": "6.8.11",
+      "checked": "2026-12-23"
+    }
+  ],
+  "surfaces": [
+    {
+      "name": "main process and preload API",
+      "how": "package",
+      "used": [
+        "electron/main.js",
+        "electron/control.js",
+        "electron/tray.js",
+        "electron/mac.js",
+        "electron/login.js",
+        "electron/recorder.js",
+        "electron/preload.cjs"
+      ],
+      "snapshot": "contract/api.json",
+      "source": "electron.d.ts",
+      "verified": "45.8.2"
+    },
+    {
+      "name": "bundled Node and Chromium, and the oldest macOS",
+      "how": "live",
+      "used": [
+        "package.json",
+        "tray/macos/Info.plist",
+        "scripts/tray-build.mjs"
+      ],
+      "snapshot": "contract/runtime.json",
+      "source": "electron run as Node; Info.plist of the darwin-arm64 build",
+      "verified": "45.8.2"
+    },
+    {
+      "name": "packaging options",
+      "how": "package",
+      "used": [
+        "package.json",
+        "scripts/builder-hooks.mjs",
+        "scripts/release-build.mjs"
+      ],
+      "snapshot": "contract/builder.json",
+      "source": "app-builder-lib/scheme.json",
+      "verified": "26.18.0"
+    },
+    {
+      "name": "updater and update manifests",
+      "how": "package",
+      "used": [
+        "electron/updates.js",
+        "electron/main.js",
+        "scripts/release.mjs"
+      ],
+      "snapshot": "contract/updater.json",
+      "source": "electron-updater and builder-util-runtime type declarations",
+      "verified": "6.8.11"
+    }
+  ],
+  "minimum": null,
+  "unverified": [
+    "Installing and updating the packaged app on Windows and macOS. The Linux folder build ran here, and the Windows one as far as the installer's uninstaller step, which needs Windows or Wine. The release build and a real update from the version before check the rest.",
+    "Whether macOS shows notifications from XenoNet's ad-hoc signed app. Since Electron 42 they go through UNNotification, which asks for a signed app; a refusal is now in Desktop's log as desktop.notification-failed. Check on a Mac with an installed build.",
+    "The Mac's Dock, login item and Applications folder calls, and Windows' toast activator and shortcut calls: held against electron.d.ts only."
+  ],
+  "notes": "electron-builder and electron-updater follow npm's latest tag; their v26 tag runs a patch ahead (26.18.1 and 6.8.12 on 2026-12-23). npm audit names node-tar, plist, minimatch and semver inside electron-builder and semver inside electron-updater: no stable release of either has the fixes yet, the first four only run while packaging, and the updater's reads only version numbers. The updater ran for real in Electron 45.8.2 against a local feed: a good file reaches ready, one with a wrong hash an error."
+}

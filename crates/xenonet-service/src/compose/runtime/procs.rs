@@ -9,6 +9,7 @@ use crate::compose::runtime::exec::{self, Spec};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::{Arc, Condvar, Mutex};
+use xenonet_api::peer::Peer;
 use xenonet_engine::procs::{Call, Failure, Io, Link, PidMap, Procs, Product, Row};
 use xenonet_os::sync::Locked;
 use xenonet_text::json::number;
@@ -177,21 +178,48 @@ pub fn census(sys: &System) -> Result<Value, String> {
     Ok(json!({ "table": table_json(&t), "of": of }))
 }
 
-/// The process on the other end of a connection (`conn`, by its ports), or
+/// The process on the other end of a connection, by its two ends, or
 /// null. What's found is kept for the connection's next requests, so a
 /// connection asks netstat (on Windows) once. Connection ids are never reused, so what's kept can't
 /// stand for another connection.
-pub fn peer_of(sys: &System, conn: u64, local_port: u16, remote_port: u16) -> Value {
-    let kept = sys.peers.locked().get(&conn).cloned();
-    let (pid, keep) = sys.procs.peer(&mut sys.io(), Some(&Value::from(local_port)), Some(&Value::from(remote_port)), kept.as_ref());
+pub fn peer_of(sys: &System, p: Peer) -> Value {
+    let kept = sys.peers.locked().get(&p.conn).cloned();
+    let (pid, keep) = sys.procs.peer(&mut sys.io(), p.local, p.remote, kept.as_ref());
     if keep {
         let mut peers = sys.peers.locked();
         if peers.len() > 1024 {
             peers.clear();
         }
-        peers.insert(conn, pid.clone());
+        peers.insert(p.conn, pid.clone());
     }
     pid
+}
+
+/// The doctor's self-test of the lookups: whether a connection this
+/// process makes to itself comes back as this process, with the processes
+/// above it and the program it runs.
+pub fn self_test() -> Value {
+    let sys = System::new();
+    if !sys.procs.supported {
+        return json!({ "supported": false });
+    }
+    let (peer, chain, exe) = connected_to_itself(&sys).unwrap_or_default();
+    json!({ "supported": true, "peer": peer, "chain": chain, "exe": exe })
+}
+
+// What the lookups say of such a connection, or None when it can't be made.
+fn connected_to_itself(sys: &System) -> Option<(bool, bool, bool)> {
+    let server = std::net::TcpListener::bind("127.0.0.1:0").ok()?;
+    let client = std::net::TcpStream::connect(server.local_addr().ok()?).ok()?;
+    let (socket, _) = server.accept().ok()?;
+    let ends = Peer { conn: 0, local: socket.local_addr().ok()?, remote: socket.peer_addr().ok()? };
+    let pid = peer_of(sys, ends).as_f64();
+    let first = pid.and_then(|pid| sys.procs.chain(&mut sys.io(), Some(pid), true, true).ok()).and_then(|c| c.into_iter().next());
+    // Open until the lookups are done, which read who holds it.
+    drop(client);
+    let exe = first.as_ref().map(|l| l.exe.clone().flatten().map_or(Value::Null, Value::String));
+    let me = f64::from(std::process::id());
+    Some(xenonet_engine::procs::self_test(me, pid, first.as_ref().map(|l| (l.row.pid, exe.as_ref()))))
 }
 
 #[cfg(test)]
@@ -212,14 +240,15 @@ mod peers {
                 Ok("  TCP    127.0.0.1:51000        127.0.0.1:47840        ESTABLISHED     22\r\n".into())
             }),
         );
-        assert_eq!(peer_of(&sys, 7, 47840, 51000), json!(22));
-        assert_eq!(peer_of(&sys, 7, 47840, 51000), json!(22));
+        let from = |conn, port| Peer { conn, local: ([127, 0, 0, 1], 47840).into(), remote: ([127, 0, 0, 1], port).into() };
+        assert_eq!(peer_of(&sys, from(7, 51000)), json!(22));
+        assert_eq!(peer_of(&sys, from(7, 51000)), json!(22));
         assert_eq!(ASKED.load(Ordering::SeqCst), 1, "kept for the connection's next requests");
-        assert_eq!(peer_of(&sys, 8, 47840, 51000), json!(22));
+        assert_eq!(peer_of(&sys, from(8, 51000)), json!(22));
         assert_eq!(ASKED.load(Ordering::SeqCst), 2, "another connection is looked up afresh");
         // A lookup that found nothing isn't kept: it's tried again.
-        assert_eq!(peer_of(&sys, 9, 47840, 51001), Value::Null);
-        assert_eq!(peer_of(&sys, 9, 47840, 51001), Value::Null);
+        assert_eq!(peer_of(&sys, from(9, 51001)), Value::Null);
+        assert_eq!(peer_of(&sys, from(9, 51001)), Value::Null);
         assert_eq!(ASKED.load(Ordering::SeqCst), 4);
     }
 }
@@ -239,5 +268,10 @@ mod tests {
         assert!(sys.procs.alive(&mut sys.io(), first.pid, first.start).unwrap());
         assert!(sys.procs.cwd(&mut sys.io(), me).is_some());
         assert!(sys.procs.supported);
+    }
+
+    #[test]
+    fn the_doctors_self_test_sees_this_process() {
+        assert_eq!(self_test(), json!({ "supported": true, "peer": true, "chain": true, "exe": true }));
     }
 }

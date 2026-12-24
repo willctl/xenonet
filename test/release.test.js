@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
-import yaml from "js-yaml";
+import * as yaml from "js-yaml";
 import { checkVersion, checkPlugin, pluginWithVersion, verifyArtifacts, signingEnvironment, PLUGIN_MANIFEST } from "../scripts/release.mjs";
 
 test("unsigned builds ignore inherited signing credentials and empty secrets", () => {
@@ -90,6 +90,7 @@ test("with components, each target's Service and Tools and the Mac's one univers
   part("darwin-universal", ["tray"]);
   const assets = verifyArtifacts(dir, "0.5.0", { components: true, versions });
   assert.ok(assets.includes("XenoNet-tray-0.4.1-darwin-universal.tar.gz"));
+  assert.ok(assets.includes("install.sh") && fs.existsSync(path.join(dir, "install.sh")), "Linux's installer is uploaded with it");
   const all = JSON.parse(fs.readFileSync(path.join(dir, "components.json"), "utf8")).packages;
   assert.deepEqual(all.filter((p) => p.component === "tray").map((p) => `${p.platform}-${p.arch}`), ["darwin-universal"]);
   // A client before the tray picks packages by its own platform and CPU,

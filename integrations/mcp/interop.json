@@ -1,0 +1,235 @@
+{
+  "versions": {
+    "modelcontextprotocol/modelcontextprotocol": "2026-07-28",
+    "@modelcontextprotocol/sdk": "1.32.3",
+    "@modelcontextprotocol/client": "2.6.0",
+    "@modelcontextprotocol/server": "2.6.0",
+    "@modelcontextprotocol/server-everything": "2.5.0",
+    "mcp": "2.4.1"
+  },
+  "clients": {
+    "xenonet mcp": {
+      "@modelcontextprotocol/sdk": {
+        "version": "2025-11-25",
+        "tools": 16,
+        "call": {
+          "error": true,
+          "text": true,
+          "structured": false
+        },
+        "wrongArguments": "tool error",
+        "noSuchTool": -32602
+      },
+      "@modelcontextprotocol/client, legacy": {
+        "version": "2025-11-25",
+        "tools": 16,
+        "call": {
+          "error": true,
+          "text": true,
+          "structured": false
+        },
+        "wrongArguments": "tool error",
+        "noSuchTool": -32602
+      },
+      "@modelcontextprotocol/client, auto": {
+        "version": "2026-07-28",
+        "tools": 16,
+        "call": {
+          "error": true,
+          "text": true,
+          "structured": false
+        },
+        "wrongArguments": "tool error",
+        "noSuchTool": -32602
+      },
+      "@modelcontextprotocol/client, 2026-07-28": {
+        "version": "2026-07-28",
+        "tools": 16,
+        "call": {
+          "error": true,
+          "text": true,
+          "structured": false
+        },
+        "wrongArguments": "tool error",
+        "noSuchTool": -32602
+      },
+      "mcp (Python), legacy": {
+        "version": "2025-11-25",
+        "tools": 16,
+        "call": {
+          "error": true,
+          "text": true,
+          "structured": false
+        },
+        "wrongArguments": "tool error",
+        "noSuchTool": -32602
+      },
+      "mcp (Python), auto": {
+        "version": "2026-07-28",
+        "tools": 16,
+        "call": {
+          "error": true,
+          "text": true,
+          "structured": false
+        },
+        "wrongArguments": "tool error",
+        "noSuchTool": -32602
+      },
+      "mcp (Python), 2026-07-28": {
+        "version": "2026-07-28",
+        "tools": 16,
+        "call": {
+          "error": true,
+          "text": true,
+          "structured": false
+        },
+        "wrongArguments": "tool error",
+        "noSuchTool": -32602
+      }
+    },
+    "xenonet mcp assistant": {
+      "@modelcontextprotocol/sdk": {
+        "version": "2025-11-25",
+        "tools": 6,
+        "call": {
+          "error": false,
+          "text": true,
+          "structured": true
+        },
+        "wrongArguments": "tool error",
+        "noSuchTool": -32602
+      },
+      "@modelcontextprotocol/client, legacy": {
+        "version": "2025-11-25",
+        "tools": 6,
+        "call": {
+          "error": false,
+          "text": true,
+          "structured": true
+        },
+        "wrongArguments": "tool error",
+        "noSuchTool": -32602
+      },
+      "@modelcontextprotocol/client, auto": {
+        "version": "2026-07-28",
+        "tools": 6,
+        "call": {
+          "error": false,
+          "text": true,
+          "structured": true
+        },
+        "wrongArguments": "tool error",
+        "noSuchTool": -32602
+      },
+      "@modelcontextprotocol/client, 2026-07-28": {
+        "version": "2026-07-28",
+        "tools": 6,
+        "call": {
+          "error": false,
+          "text": true,
+          "structured": true
+        },
+        "wrongArguments": "tool error",
+        "noSuchTool": -32602
+      },
+      "mcp (Python), legacy": {
+        "version": "2025-11-25",
+        "tools": 6,
+        "call": {
+          "error": false,
+          "text": true,
+          "structured": true
+        },
+        "wrongArguments": "tool error",
+        "noSuchTool": -32602
+      },
+      "mcp (Python), auto": {
+        "version": "2026-07-28",
+        "tools": 6,
+        "call": {
+          "error": false,
+          "text": true,
+          "structured": true
+        },
+        "wrongArguments": "tool error",
+        "noSuchTool": -32602
+      },
+      "mcp (Python), 2026-07-28": {
+        "version": "2026-07-28",
+        "tools": 6,
+        "call": {
+          "error": false,
+          "text": true,
+          "structured": true
+        },
+        "wrongArguments": "tool error",
+        "noSuchTool": -32602
+      }
+    }
+  },
+  "catalog": {
+    "server-everything, stdio": {
+      "server": "mcp-servers/everything",
+      "tools": 16,
+      "resources": 8,
+      "templates": 4,
+      "instructions": true
+    },
+    "server-everything, HTTP": {
+      "server": "mcp-servers/everything",
+      "tools": 16,
+      "resources": 8,
+      "templates": 4,
+      "instructions": true
+    },
+    "@modelcontextprotocol/server, stdio": {
+      "server": "fixture-ts",
+      "tools": 1,
+      "resources": 0,
+      "templates": 0,
+      "instructions": true
+    },
+    "@modelcontextprotocol/server with no handshake, stdio": {
+      "server": "fixture-ts",
+      "tools": 1,
+      "resources": 0,
+      "templates": 0,
+      "instructions": true
+    },
+    "@modelcontextprotocol/server, HTTP": {
+      "server": "fixture-ts",
+      "tools": 1,
+      "resources": 0,
+      "templates": 0,
+      "instructions": true
+    },
+    "@modelcontextprotocol/server with no handshake, HTTP": {
+      "server": "fixture-ts",
+      "tools": 1,
+      "resources": 0,
+      "templates": 0,
+      "instructions": true
+    },
+    "mcp (Python), stdio": {
+      "server": "fixture-py",
+      "tools": 1,
+      "resources": 1,
+      "templates": 1,
+      "instructions": true
+    },
+    "mcp (Python), HTTP as events": {
+      "server": "fixture-py",
+      "tools": 1,
+      "resources": 1,
+      "templates": 1,
+      "instructions": true
+    },
+    "mcp (Python), HTTP as JSON": {
+      "server": "fixture-py",
+      "tools": 1,
+      "resources": 1,
+      "templates": 1,
+      "instructions": true
+    }
+  }
+}

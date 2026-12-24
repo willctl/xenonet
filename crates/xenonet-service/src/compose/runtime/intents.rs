@@ -43,7 +43,15 @@
 //!   signed by their device, from any of their machines' windows; it stops
 //!   the run. Revoking the delegation stops what wasn't started yet, and
 //!   the Allows of its run, from the moment this machine holds it.
+//! - What another machine says of an intent can come before the intent
+//!   does, since each writes its own feed. It is decided once the intent is
+//!   here (`came_before`), a cancel before anything is started.
+//! - The target starts one when it has room for it, and it stays assigned
+//!   until then (`starts::waits`).
 //! - An open intent past its `until` expires here, and its run stops.
+//! - One whose run a restart of XenoNet cut short fails on the next tick,
+//!   and the network is told. One whose run outlived the restart waits for
+//!   it: its session may still say what came of it.
 //!
 //! An intent's goal, notes and outcome are information: shown and stored,
 //! never decided on.
@@ -52,7 +60,7 @@ use crate::compose::runtime::ground::{self, Carried};
 use crate::compose::runtime::network::{net, send};
 use crate::compose::runtime::Runtime;
 use serde_json::{json, Value};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use xenonet_api::cores::{CoreError, Reporter, R};
 use xenonet_authz::{Act, AppId, DelegationId, Information, IntentId, IntentStep, MachineId, NetworkId, Principal, ProjectId, Resource};
@@ -74,10 +82,26 @@ const DEFAULT_HOURS: f64 = 24.0;
 const MAX_HOURS: f64 = 30.0 * 24.0;
 const HOUR_MS: f64 = 3600e3;
 
-/// The intents being started here now, so two ticks never start one twice.
-#[derive(Default)]
+/// The intents being started here now, so two ticks never start one twice,
+/// and those a restart cut short.
 pub struct IntentSide {
     working: Mutex<HashSet<String>>,
+    /// Held while one is started, from the look for room to its run, so two
+    /// given at once don't both take the last place.
+    starting: Mutex<()>,
+    /// Why each intent given to this machine isn't started yet, as last said.
+    waiting: Mutex<HashMap<String, String>>,
+    /// The intents that were running when this XenoNet started: the one
+    /// that would have heard their runs end is gone, so the tick ends each
+    /// once no run works it (`settle`).
+    left: Mutex<Vec<String>>,
+}
+
+impl IntentSide {
+    pub fn open(db: Option<&Db>) -> Self {
+        let left = db.and_then(|d| d.intents().ok()).unwrap_or_default().into_iter().filter(|i| i.state == "running").map(|i| i.id).collect();
+        Self { working: Mutex::default(), starting: Mutex::default(), waiting: Mutex::default(), left: Mutex::new(left) }
+    }
 }
 
 /// What a run started for an intent carries: the intent, the delegation it
@@ -159,10 +183,14 @@ pub fn id_of(resource: &Resource, act: &Act) -> String {
     xenonet_model::ids::IntentId::of_act(&xenonet_authz::act_hash(resource, act)).as_str().to_string()
 }
 
-/// A report's act on the intent `i`, and what it's done to.
+/// A report's act on the intent `i`, and what it's done to: the intent on
+/// the machine working it. A cancel is of the intent as it was made, for any
+/// machine if it was: who works it may not be known yet where the person
+/// cancels it, and their signature has to hold on every machine.
 fn report_of(i: &IntentRow, step: IntentStep) -> Result<(Resource, Act), String> {
     let id = IntentId::new(&i.id).map_err(|e| e.message)?;
-    let target = MachineId::new(i.worked_on().unwrap_or(&i.target)).map_err(|e| e.message)?;
+    let on = if step == IntentStep::Cancel { None } else { i.worked_on() };
+    let target = MachineId::new(on.unwrap_or(&i.target)).map_err(|e| e.message)?;
     Ok((Resource::Intent { machine: target, id: Some(id.clone()) }, Act::Report { intent: id, step }))
 }
 
@@ -329,11 +357,27 @@ pub fn make_body(i: &IntentRow, authority: &Value) -> Value {
 /// worked when the target is this machine.
 fn give(w: &Runtime, db: &Db, i: &IntentRow, target: &str) {
     let Some(here) = me(w) else { return };
-    send(w, To::All, Kind::Assign, json!({ "schema": SCHEMA, "op": "assign", "intent": i.id, "target": target, "until": i.until }));
+    send_assign(w, i, target);
     let _ = db.move_intent(&i.id, &["made"], "assigned", now_ms() as i64);
     if target == here {
         work_soon(w, &i.id);
     }
+}
+
+fn send_assign(w: &Runtime, i: &IntentRow, target: &str) {
+    send(w, To::All, Kind::Assign, json!({ "schema": SCHEMA, "op": "assign", "intent": i.id, "target": target, "until": i.until }));
+}
+
+fn send_take(w: &Runtime, i: &IntentRow, evidence: &Value) {
+    send(w, To::All, Kind::Assign, json!({ "schema": SCHEMA, "op": "take", "intent": i.id, "until": i.until, "evidence": evidence }));
+}
+
+/// Whether this machine's feed says its `op` (a take, an assign) of `i`.
+/// What applying an entry sends is written after the state it announces is
+/// kept (`network::send_in`), so a stop between the two leaves the state
+/// alone. The tick then sends it, and one sent twice is taken once.
+fn told(db: &Db, i: &IntentRow, op: &str) -> bool {
+    db.feed_out_on_intent(&i.network, xenonet_net::feed::Kind::Assign, &i.id).map_or(true, |l| l.iter().any(|e| e.body["op"] == op))
 }
 
 /// The person's cancel of an intent, from this machine's window: kept,
@@ -385,6 +429,12 @@ pub fn list(w: &Runtime) -> R<Value> {
             if i.state == "made" {
                 let there = here.as_deref() == Some(i.arbiter.as_str()) || online.contains(&i.arbiter);
                 v["waiting"] = json!({ "on": i.arbiter, "online": there });
+            }
+            // Given to this machine, which can't start it yet: why.
+            if i.state == "assigned" {
+                if let Some(why) = w.intents.waiting.locked().get(&i.id) {
+                    v["held"] = json!(why);
+                }
             }
             v
         })
@@ -522,6 +572,9 @@ fn make_in(w: &Runtime, host: &str, b: &Value) -> Result<(), String> {
         return Ok(());
     }
     db.put_intent(&row).map_err(|e| e.message)?;
+    // The person cancelled it at another machine, whose feed came first: the
+    // cancel is decided now, before anything can be done about the intent.
+    came_before(w, &db, &row, xenonet_net::feed::Kind::Intent, cancel_in);
     // Assigns that came before it, decided now as they would have been.
     for (from, target) in db.take_held_assigns(&row.id).unwrap_or_default() {
         let b = json!({ "schema": SCHEMA, "op": "assign", "intent": row.id, "target": target });
@@ -530,15 +583,38 @@ fn make_in(w: &Runtime, host: &str, b: &Value) -> Result<(), String> {
         }
     }
     let here = me(w);
-    if here.as_deref() == Some(row.arbiter.as_str()) && !row.any() {
+    let made = db.intent(&row.id).ok().flatten().is_some_and(|i| i.state == "made");
+    if made && here.as_deref() == Some(row.arbiter.as_str()) && !row.any() {
         give(w, &db, &row, &row.target);
     }
     if row.any() {
         offer(w, &db, &row.id);
         arbitrate(w, &db, &row.id);
     }
+    // What the machine working it said of it before it came here. For one for
+    // any machine, that is decided once it's known who works it (`given_in`).
+    if !row.any() {
+        came_before(w, &db, &row, xenonet_net::feed::Kind::Report, report_in);
+    }
     changed(w);
     Ok(())
+}
+
+/// The entries of `kind` on the intent `i` that came before this machine
+/// could decide them, each decided now by `take`, as its author's, while the
+/// intent is open. The feeds of the machines that speak of an intent travel
+/// apart from its maker's, and an entry is offered once.
+fn came_before(w: &Runtime, db: &Db, i: &IntentRow, kind: xenonet_net::feed::Kind, take: fn(&Runtime, &str, &Value) -> Result<(), String>) {
+    let Some(view) = ground::ground(w, None).and_then(|g| g.facts.view) else { return };
+    for e in db.feed_in_on_intent(&i.network, kind, &i.id).unwrap_or_default() {
+        let Some(host) = view.by_machine(&e.author).map(|m| m.id.clone()) else { continue };
+        if !db.intent(&i.id).ok().flatten().is_some_and(|i| i.open()) {
+            return;
+        }
+        if let Err(why) = take(w, &host, &e.body) {
+            w.log("info", "intent", &format!("a {} on {} from {host} that came before it wasn't taken: {why}", kind.as_str(), i.id));
+        }
+    }
 }
 
 /// An `assign` entry of `host`'s feed: a machine's take of an intent for
@@ -584,6 +660,10 @@ fn given_in(w: &Runtime, host: &str, b: &Value) -> Result<(), String> {
                 None => Err(format!("an assign of {id}, which is {} here", i.state)),
             };
         }
+        // A cancel and a report name the machine it's worked on, so one that
+        // came before this assign couldn't be decided until now.
+        came_before(w, &db, &i, xenonet_net::feed::Kind::Intent, cancel_in);
+        came_before(w, &db, &i, xenonet_net::feed::Kind::Report, report_in);
     } else {
         if target != i.target {
             return Err(format!("an assign of {id} to another machine than it names"));
@@ -668,13 +748,17 @@ fn check_take(w: &Runtime, i: &IntentRow, host: &str, evidence: &Value) -> Resul
 
 /// This machine takes the intent for any machine `id` when it may: its
 /// device is one the delegation names, and it holds a checkout of the
-/// project the person confirmed here, with their signature. Once.
+/// project the person confirmed here, with their signature. Once, and
+/// told again only when its feed doesn't say it.
 fn offer(w: &Runtime, db: &Db, id: &str) {
     let (Some(here), Ok(Some(i))) = (me(w), db.intent(id)) else { return };
     if !i.any() || i.state != "made" || i.assigned.is_some() || !shown_in(w, &i.network, &i.project) {
         return;
     }
-    if db.takes(id).unwrap_or_default().iter().any(|t| t.machine == here) {
+    if let Some(mine) = db.takes(id).unwrap_or_default().into_iter().find(|t| t.machine == here) {
+        if !told(db, &i, "take") {
+            send_take(w, &i, &serde_json::from_str(&mine.evidence).unwrap_or(Value::Null));
+        }
         return;
     }
     let Some(gov) = ground::governance(w) else { return };
@@ -693,7 +777,7 @@ fn offer(w: &Runtime, db: &Db, id: &str) {
     if !db.add_take(id, &here, &evidence.to_string(), now_ms() as i64).unwrap_or(false) {
         return;
     }
-    send(w, To::All, Kind::Assign, json!({ "schema": SCHEMA, "op": "take", "intent": id, "until": i.until, "evidence": evidence }));
+    send_take(w, &i, &evidence);
     w.log("info", "intent", &format!("{here} took {id}"));
 }
 
@@ -751,9 +835,7 @@ fn arbitrate(w: &Runtime, db: &Db, id: &str) {
             return;
         }
         // In the intent's network, whichever network the take came in.
-        xenonet_net::ground::within(&i.network, || {
-            send(w, To::All, Kind::Assign, json!({ "schema": SCHEMA, "op": "assign", "intent": id, "target": t.machine, "until": i.until }));
-        });
+        xenonet_net::ground::within(&i.network, || send_assign(w, &i, &t.machine));
         w.log("info", "intent", &format!("{here} gave {id} to {}", t.machine));
         changed(w);
         if t.machine == here {
@@ -769,6 +851,8 @@ fn arbitrate(w: &Runtime, db: &Db, id: &str) {
 fn cancel_in(w: &Runtime, host: &str, b: &Value) -> Result<(), String> {
     let id = text(b, "intent").ok_or("a cancel without its intent")?;
     let db = db(w)?;
+    // One that came before its intent is decided when the intent comes
+    // (`came_before`).
     let Some(i) = db.intent(&id).map_err(|e| e.message)? else { return Ok(()) };
     if !i.open() {
         return Ok(());
@@ -795,7 +879,8 @@ pub(crate) fn report_in(w: &Runtime, host: &str, b: &Value) -> Result<(), String
     let id = text(b, "intent").ok_or("a report without its intent")?;
     let step = b.get("op").and_then(Value::as_str).and_then(IntentStep::parse).filter(|s| *s != IntentStep::Cancel).ok_or("a report is a start, a note or done")?;
     let db = db(w)?;
-    let Some(i) = db.intent(&id).map_err(|e| e.message)? else { return Err(format!("a report on {id}, which this machine doesn't hold")) };
+    // As a cancel, it is decided when its intent comes.
+    let Some(i) = db.intent(&id).map_err(|e| e.message)? else { return Ok(()) };
     let (resource, act) = report_of(&i, step)?;
     let g = ground::ground(w, None).ok_or("this machine's governance isn't plugged in")?;
     ground::judge(&g, &ground::remote(&g, Principal::Machine { id: ground::machine(host)? }, resource, act).reaching(project_of(&i)?), None)?;
@@ -838,6 +923,8 @@ fn took(db: &Db, i: &IntentRow, step: IntentStep, b: &Value) -> Result<(), Strin
         }
         IntentStep::Done => {
             let to = if b.get("state").and_then(Value::as_str) == Some("failed") { "failed" } else { "done" };
+            // Nobody reads it ended with no outcome yet.
+            let _turn = db.hold();
             if db.move_intent(&i.id, &["made", "assigned", "running"], to, now).map_err(e)? {
                 if let Some(o) = text(b, "outcome") {
                     db.set_intent_outcome(&i.id, &clip(&o, OUTCOME_MAX)).map_err(e)?;
@@ -861,7 +948,9 @@ fn work_soon(w: &Runtime, id: &str) {
 /// Works an intent given to this machine: decided under the delegation it
 /// names, then a provider session started in a checkout of its project
 /// the person confirmed here, delegated from the maker. A decision held
-/// on stale governance leaves it assigned, for the next tick.
+/// on stale governance leaves it assigned, for the next tick, and so does
+/// a machine that can't start it now but could later (it's paused, or full,
+/// or another run is in that folder).
 pub fn work(w: &Runtime, id: &str) {
     if !w.intents.working.locked().insert(id.to_string()) {
         return;
@@ -873,9 +962,23 @@ pub fn work(w: &Runtime, id: &str) {
         None => Ok(()),
     };
     w.intents.working.locked().remove(id);
+    // It is tried again on every tick, so why it waits is said once, until
+    // it changes.
+    let (now, before) = {
+        let mut waiting = w.intents.waiting.locked();
+        match &outcome {
+            Err(Worked::Held(why)) => (Some(why.clone()), waiting.insert(id.to_string(), why.clone())),
+            _ => (None, waiting.remove(id)),
+        }
+    };
+    if now != before {
+        if let Some(why) = now {
+            w.log("info", "intent", &format!("{id} waits: {why}"));
+        }
+        changed(w);
+    }
     match outcome {
-        Ok(()) => {}
-        Err(Worked::Held(why)) => w.log("info", "intent", &format!("{id} waits: {why}")),
+        Ok(()) | Err(Worked::Held(_)) => {}
         Err(Worked::Failed(why)) => {
             w.log("warn", "intent", &format!("{id} wasn't started: {why}"));
             report_here(w, id, IntentStep::Done, &json!({ "state": "failed", "outcome": why }));
@@ -918,11 +1021,16 @@ fn work_now(w: &Runtime, id: &str) -> Result<(), Worked> {
         .filter(|c| c.machine == xenonet_store::projects::LOCAL && c.project == project && c.confirmed && c.gone_at.is_none())
         .find_map(|c| c.path)
         .ok_or_else(|| Worked::Failed(format!("{here} has no checkout of {} you confirmed, so it starts nothing there", i.project)))?;
+    let goal = Information::new(i.goal.clone());
+    let _one = w.intents.starting.locked();
+    if let Some(why) = crate::compose::runtime::starts::waits(w, from, xenonet_model::ids::YOU, &folder, &goal) {
+        return Err(Worked::Held(why));
+    }
     if !db.move_intent(id, &["assigned"], "running", now_ms() as i64).map_err(|e| Worked::Failed(e.message))? {
         return Ok(());
     }
     let request = xenonet_engine::delivery::starts::Request {
-        folder,
+        folder: folder.clone(),
         app: i.app.clone(),
         mode: None,
         prompt: String::new(),
@@ -931,7 +1039,7 @@ fn work_now(w: &Runtime, id: &str) -> Result<(), Worked> {
     };
     let start = crate::compose::runtime::starts::Apart {
         request,
-        prompt: Information::new(i.goal.clone()),
+        prompt: goal,
         intent: Some(Intended { id: i.id.clone(), delegation: i.delegation.clone(), from: from.map(str::to_string) }),
         defaulted: false,
     };
@@ -943,9 +1051,22 @@ fn work_now(w: &Runtime, id: &str) -> Result<(), Worked> {
             let agent = v.get("agent").and_then(Value::as_str).map(str::to_string);
             w.log("info", "intent", &format!("{id} runs here, for {}", from.unwrap_or("this machine")));
             report_here(w, id, IntentStep::Start, &json!({ "agent": agent }));
+            // One cancelled, or past its time, while its run was being
+            // started had no run to stop yet.
+            if db.intent(id).ok().flatten().is_some_and(|i| matches!(i.state.as_str(), "cancelled" | "expired")) {
+                stop_run(w, id);
+            }
             Ok(())
         }
-        Err(why) => Err(Worked::Failed(why)),
+        Err(why) => match crate::compose::runtime::starts::no_room(w, from, xenonet_model::ids::YOU, &folder) {
+            // Something else took the room meanwhile. No machine was told it
+            // runs, so it waits here as it did.
+            Some(later) => {
+                db.move_intent(id, &["running"], "assigned", now_ms() as i64).map_err(|e| Worked::Failed(e.message))?;
+                Err(Worked::Held(later))
+            }
+            None => Err(Worked::Failed(why)),
+        },
     }
 }
 
@@ -960,7 +1081,9 @@ fn ran(w: &Runtime, id: &str, state: &str, a: &Value) {
         return;
     }
     let kind = a.get("outcome").and_then(Value::as_str).unwrap_or("silent");
-    let words = text(a, "last").or_else(|| text(a, "reason")).unwrap_or_else(|| format!("its session ended ({kind}) without saying what came of it"));
+    // A run a limit or a stop ended says so, not what it said last.
+    let ended = a.get("limit").and_then(|_| text(a, "reason"));
+    let words = ended.or_else(|| text(a, "last")).or_else(|| text(a, "reason")).unwrap_or_else(|| format!("its session ended ({kind}) without saying what came of it"));
     let state = if kind == "failed" { "failed" } else { "done" };
     report_here(w, id, IntentStep::Done, &json!({ "state": state, "outcome": words }));
 }
@@ -1071,8 +1194,10 @@ pub fn report(w: &Runtime, by: Reporter, id: &str, step: &str, body: &Value) -> 
 // ---------- the timer ----------
 
 /// On the network's tick: open intents past their time expire (a run here
-/// stops), and intents given to this machine that weren't started yet (a
-/// decision held, or a restart) are worked again.
+/// stops), intents given to this machine that weren't started yet (a
+/// decision held, no room for them, or a restart) are worked again, those whose run a
+/// restart cut short fail, and a take or an assign of this machine's that a
+/// stop kept out of its feed is sent.
 pub fn tick(w: &Runtime) {
     let Ok(db) = db(w) else { return };
     let now = now_ms() as i64;
@@ -1090,7 +1215,9 @@ pub fn tick(w: &Runtime) {
             }
         });
     }
-    for i in db.intents().unwrap_or_default() {
+    let intents = db.intents().unwrap_or_default();
+    w.intents.waiting.locked().retain(|id, _| intents.iter().any(|i| i.id == *id && i.state == "assigned"));
+    for i in intents {
         xenonet_net::ground::within(&i.network, || {
             let Some(here) = me(w) else { return };
             // A project this machine no longer shares into the network the
@@ -1108,8 +1235,18 @@ pub fn tick(w: &Runtime) {
                 changed(w);
                 return;
             }
+            if i.state == "running" && i.worked_on() == Some(here.as_str()) {
+                settle(w, &db, &i);
+            }
             if i.state == "assigned" && i.worked_on() == Some(here.as_str()) && !w.intents.working.locked().contains(&i.id) {
                 work_soon(w, &i.id);
+            }
+            // One this machine gave out, as its arbiter, with no word of it
+            // in its feed: every other machine still holds it as made.
+            if i.open() && i.state != "made" && i.arbiter == here && shown_in(w, &i.network, &i.project) && !told(&db, &i, "assign") {
+                if let Some(target) = i.worked_on() {
+                    send_assign(w, &i, target);
+                }
             }
             // One for any machine not given out yet: a checkout confirmed
             // since may let this machine take it, and as its arbiter, a take
@@ -1120,6 +1257,23 @@ pub fn tick(w: &Runtime) {
             }
         });
     }
+}
+
+/// An intent worked here that was running when this XenoNet started, with no
+/// run left to work it: failed, and the network told. A run that outlived
+/// the restart may still say what came of it, so it is waited for. Never one
+/// started since, whose own watcher hears its end.
+fn settle(w: &Runtime, db: &Db, i: &IntentRow) {
+    if !w.intents.left.locked().contains(&i.id) {
+        return;
+    }
+    let session = db.intent_run(&i.id).ok().flatten();
+    if session.is_some_and(|s| w.router.resume.as_ref().is_some_and(|r| r.runner.running(&s))) {
+        return;
+    }
+    w.intents.left.locked().retain(|id| *id != i.id);
+    w.log("warn", "intent", &format!("{} failed: XenoNet restarted while it ran", i.id));
+    report_here(w, &i.id, IntentStep::Done, &json!({ "state": "failed", "outcome": "XenoNet restarted while it ran, and its run ended without saying what came of it" }));
 }
 
 /// The first prompt of an intent's run: whose intent it is, made where,

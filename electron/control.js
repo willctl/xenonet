@@ -21,10 +21,10 @@
 // end-to-end tests. Installed copies omit eval and raw CDP access.
 //
 // Source copies expose additional development controls.
-// Outside the demo and test instances, input aimed at what's yours alone
-// (Allow, Connect, New token, Add) is refused, so an agent checking its
-// work doesn't press them in passing; eval and cdp still reach anything
-// the page can (docs/design/actors/interface.md, section 5).
+// Outside the demo and test instances, what's yours alone (Allow, Connect,
+// New token, Add, and the palette commands marked so) is refused, so an
+// agent checking its work doesn't press them in passing; eval and cdp still
+// reach anything the page can (docs/design/actors/interface.md, section 5).
 import { app } from "electron";
 import { consolePolicy } from "./lib/components/console-policy.js";
 import fs from "node:fs";
@@ -310,6 +310,7 @@ export function createControl({ root, production = false, instance, port, getWin
       case "ping":
         return ping();
       case "driver":
+        if (a.method === "command") await yours.command(a.args?.[0]);
         return driver(a.method, a.args ?? [], a.timeout ? a.timeout + 5000 : undefined);
       case "eval":
         return inPage(/\breturn\b/.test(a.expression) ? a.expression : `return (${a.expression});`, a.timeout);

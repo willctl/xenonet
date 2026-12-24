@@ -1,0 +1,53 @@
+{
+  "schema": "integration/v1",
+  "id": "a2a",
+  "name": "Agent2Agent (A2A)",
+  "kind": "protocol",
+  "owner": ["adapters/a2a", "crates/xenonet-service/src/a2a", "crates/xenonet-http/src/routes/a2a.rs"],
+  "upstream": [
+    { "name": "a2aproject/A2A", "registry": "github", "channel": "latest", "verified": "1.0.1", "checked": "2026-12-23" },
+    { "name": "a2a-lf", "registry": "crates", "channel": "latest", "verified": "0.4.4", "checked": "2026-12-23" },
+    { "name": "a2a-sdk", "registry": "pypi", "channel": "latest", "verified": "1.4.1", "checked": "2026-12-23" },
+    { "name": "@a2a-js/sdk", "registry": "npm", "channel": "latest", "verified": "1.3.0", "checked": "2026-12-23" }
+  ],
+  "surfaces": [
+    {
+      "name": "protocol 1.0: methods, states, error codes, fields",
+      "how": "package",
+      "used": ["adapters/a2a/src/wire.rs", "adapters/a2a/src/client.rs", "crates/xenonet-service/src/a2a/rpc.rs", "crates/xenonet-service/src/a2a/tasks.rs"],
+      "snapshot": "contract/protocol.json",
+      "source": "a2a-sdk's protocol buffers and constants, @a2a-js/sdk's exports",
+      "verified": "1.4.1"
+    },
+    {
+      "name": "calls into XenoNet, as the SDKs' clients send them",
+      "how": "live",
+      "used": ["crates/xenonet-service/src/a2a/mod.rs", "crates/xenonet-service/src/a2a/tests.rs"],
+      "snapshot": "contract/clients.json",
+      "source": "interop/client.py and interop/client.mjs, recorded by probe.mjs",
+      "verified": "1.4.1"
+    },
+    {
+      "name": "cards and events, as the SDKs' servers send them",
+      "how": "live",
+      "used": ["adapters/a2a/src/card.rs", "adapters/a2a/src/wire.rs", "adapters/a2a/src/outcome.rs"],
+      "snapshot": "contract/agents.json",
+      "source": "interop/agent.py and interop/agent.mjs, recorded by probe.mjs",
+      "verified": "1.4.1"
+    },
+    {
+      "name": "interop both ways, with XenoNet itself",
+      "how": "live",
+      "used": ["adapters/a2a/examples/a2a_call.rs", "crates/xenonet-service/examples/a2a_door.rs"],
+      "snapshot": "contract/interop.json",
+      "source": "node integrations/a2a/interop/run.mjs <scratch folder> <target folder>",
+      "verified": "1.4.1"
+    }
+  ],
+  "minimum": "1.0",
+  "unverified": [
+    "The probe doesn't make contract/interop.json, since that needs XenoNet built: cargo build -p xenonet-a2a -p xenonet-service --examples, then interop/run.mjs.",
+    "Agents on other stacks (Google ADK, LangGraph's agent server, CrewAI, Bedrock AgentCore) weren't run: call one with a2a_call, or register it in the Actors panel."
+  ],
+  "notes": "XenoNet speaks 1.0 over the JSON-RPC binding alone; 0.3 is refused with VersionNotSupported. The specification's 1.1.0-rc adds timelines, generations and SendLiveMessage, and a new kind of stream event, messageUpdate, which XenoNet passes over as 1.1 asks. @a2a-js/sdk 1.3.0 serves a card's securitySchemes in its own in-memory form, not A2A's, so XenoNet reads a card without them."
+}

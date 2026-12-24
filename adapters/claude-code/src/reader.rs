@@ -16,6 +16,7 @@ pub mod session;
 pub mod transcript;
 
 use serde_json::{Map, Value};
+use std::io::Read;
 use xenonet_adapter::reader::{Call, Classified, Emit, LineFormat, Run, Tail, Tailed, ToolCall, TypeError, VendorCheck, Where};
 use xenonet_sources::line_events::{self, broken_at, usage_of, End, Field, Kind, LineEvent, LineFile};
 use xenonet_sources::lines::{claude_kind_of, opt_prop, prop, ClaudeLine};
@@ -29,6 +30,10 @@ pub const SOURCE: &str = "anthropic/claude-code/transcript-line";
 // Claude plan usage is asked of Anthropic every 5 minutes; a reading this
 // old says nothing about the windows now.
 const LIMITS_FRESH_MS: f64 = 45.0 * 60e3;
+/// The model a reply names when Claude Code wrote it itself.
+const NO_MODEL: &str = "<synthetic>";
+// The most read of a subagent's meta.json, which is a few hundred bytes.
+const META_MOST: u64 = 64 << 10;
 
 /// The reader: Claude's plan limits as last settled, the samples both
 /// sources gave, and why there's no reading when there's none.
@@ -61,22 +66,34 @@ impl Reader {
     }
 }
 
-/// A Claude Code subagent's transcript
-/// (/\/([0-9a-f-]{36})\/subagents\/agent-([^/]+)\.jsonl$/i): its session
-/// and its agent.
+/// A Claude Code subagent's transcript: its session and its agent. It's
+/// `agent-<id>.jsonl` in the session's `subagents` folder, or in a folder
+/// below it, where a workflow's agents are (`subagents/workflows/<run>/`).
 fn subagent_file(norm: &str) -> Option<(String, String)> {
     let rest = norm.strip_suffix(".jsonl")?;
     let slash = rest.rfind('/')?;
     let name = &rest[slash + 1..];
     let agent = name.strip_prefix("agent-").filter(|a| !a.is_empty())?;
-    let dir = rest[..slash].strip_suffix("/subagents")?;
-    let at = dir.rfind('/')?;
-    let session = &dir[at + 1..];
-    (session.len() == 36 && session.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')).then(|| (session.to_string(), agent.to_string()))
+    let session = rest[..=slash].rmatch_indices("/subagents/").find_map(|(at, _)| {
+        let session = &rest[rest[..at].rfind('/')? + 1..at];
+        (session.len() == 36 && session.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')).then_some(session)
+    })?;
+    Some((session.to_string(), agent.to_string()))
+}
+
+/// What a subagent is for, in a few words: the description its session
+/// gave it, which Claude Code writes in `agent-<id>.meta.json` beside its
+/// transcript, before the transcript's first line. None without that file.
+pub fn description_of(file: &str) -> Option<String> {
+    let f = std::fs::File::open(format!("{}.meta.json", file.strip_suffix(".jsonl")?)).ok()?;
+    let mut text = String::new();
+    f.take(META_MOST).read_to_string(&mut text).ok()?;
+    let meta = xenonet_text::json::parse(&text).ok()?;
+    meta.get("description").and_then(Value::as_str).filter(|d| !trim(d).is_empty()).map(str::to_string)
 }
 
 /// What a transcript is, by its path (with / for \): a session's own
-/// (`<session>.jsonl`) or a subagent's (`<session>/subagents/agent-<id>.jsonl`).
+/// (`<session>.jsonl`) or a subagent's (`<session>/subagents/**/agent-<id>.jsonl`).
 pub fn classify(norm: &str) -> Option<Classified> {
     if let Some((session, agent)) = subagent_file(norm) {
         return Some(Classified { id: session, agent: Some(agent) });
@@ -128,7 +145,22 @@ impl Tailed for Reader {
         let o = ClaudeLine { raw };
         let events = line_events::claude(&o, &LineFile::new(Some(at.agent_id.clone())));
         refusals(t, "claude", at, &o.raw, &events, live, out);
-        claude_line(t, at, "claude", o.ts(), &events, live, now, out)
+        if o.copied() {
+            copied(t, at, &events);
+        }
+        claude_line(t, at, "claude", o.ts(), &events, live, now, out)?;
+        // What a turn begins with says whose it is (turnOrigin). One you
+        // didn't ask for, such as a background task that ended, isn't a
+        // prompt of yours, and the session is at work on it all the same.
+        if !truthy(Some(&at.agent_id)) && truthy(o.raw.get("turnOrigin")) {
+            let i = t.session(&at.session_id, "claude");
+            let written = o.ts()?;
+            let ts = if written != 0.0 && !written.is_nan() { written } else { now };
+            if !t.turn_active(i) {
+                t.begin_turn(i, ts);
+            }
+        }
+        Ok(())
     }
 
     fn limits(&self, now: f64) -> Option<Value> {
@@ -200,6 +232,26 @@ impl Tailed for Reader {
     }
 }
 
+/// A reply copied from the session this one was forked from
+/// (ClaudeLine::copied). Its tokens are counted there: here they say only
+/// how full the context is.
+fn copied(t: &mut dyn Tail, at: &Where, events: &[LineEvent<'_>]) {
+    let Some(c) = events.iter().find_map(|e| match &e.kind {
+        Kind::Call(c) => Some(c),
+        _ => None,
+    }) else {
+        return;
+    };
+    let i = t.session(&at.session_id, "claude");
+    if truthy(c.message_id) {
+        t.mark_seen(i, c.message_id);
+    }
+    if let (Ok(Some(u)), false) = (usage_of(events, c), truthy(Some(&at.agent_id))) {
+        let tk = &u.tokens;
+        t.set_context_used(i, number(tk.input.number() + tk.cache_read.number() + to_number(Some(&u.cache_write)) + tk.output.number()));
+    }
+}
+
 /// A Claude Code line's events, or another app's with their shapes
 /// (`app`'s), with when the line was written.
 #[expect(clippy::too_many_arguments, reason = "a line's events and its time, handed down as each part works them out")]
@@ -222,9 +274,10 @@ pub fn claude_line(
     let has_agent = truthy(Some(&agent));
     if has_agent {
         if t.subagent(i, Some(&agent)).is_none() {
+            let label = at.file.as_str().and_then(description_of).map_or_else(|| "subagent".into(), |d| clip(&d, 40));
             let m: Map<String, Value> = [
                 ("id", agent.clone()),
-                ("label", "subagent".into()),
+                ("label", label.into()),
                 ("startedAt", number(ts)),
                 ("lastAt", number(ts)),
                 ("tools", number(0.0)),
@@ -298,7 +351,8 @@ fn claude_assistant(t: &mut dyn Tail, i: usize, agent: &Value, events: &[LineEve
     };
     let model = c.model.cloned();
     if !has_agent {
-        if let Some(m) = model.as_ref().filter(|m| truthy(Some(m))) {
+        // A reply Claude Code wrote itself (an API error's) names no model.
+        if let Some(m) = model.as_ref().filter(|m| truthy(Some(m)) && m.as_str() != Some(NO_MODEL)) {
             t.set_model(i, m.clone());
         }
     }
@@ -360,9 +414,10 @@ fn claude_assistant(t: &mut dyn Tail, i: usize, agent: &Value, events: &[LineEve
         }
     }
     // A refusal ends the turn too: the provider said no, and nothing more
-    // comes until you write again.
+    // comes until you write again. So does an API error Claude Code gave up
+    // on, for which it runs StopFailure in place of Stop.
     let Some(end) = events.iter().find_map(|e| match &e.kind {
-        Kind::TurnEnd(end @ (End::EndTurn | End::Refusal { .. })) => Some(end),
+        Kind::TurnEnd(end @ (End::EndTurn | End::Refusal { .. } | End::Failed)) => Some(end),
         _ => None,
     }) else {
         return Ok(());
@@ -371,7 +426,13 @@ fn claude_assistant(t: &mut dyn Tail, i: usize, agent: &Value, events: &[LineEve
         let why = nn(opt_prop(*details, "explanation")).or(nn(opt_prop(*details, "category"))).cloned().unwrap_or_else(|| "the provider refused".into());
         t.activity(i, ev(vec![("kind", sv("refusal")), ("detail", Some(Value::String(clip_value(Some(&why), 160)))), ("ts", nv(ts))]), live, now, out);
     }
-    if has_agent {
+    ended(t, i, agent, ts, live, now, out);
+    Ok(())
+}
+
+// The end of a subagent's work, or of the turn, when one is under way.
+fn ended(t: &mut dyn Tail, i: usize, agent: &Value, ts: f64, live: bool, now: f64, out: &mut Vec<Emit>) {
+    if truthy(Some(agent)) {
         let a = t.subagent(i, Some(agent)).expect("a subagent is added when the first line that names it is read");
         a.insert("done".into(), Value::Bool(true));
         let label = a.get("label").cloned();
@@ -385,7 +446,6 @@ fn claude_assistant(t: &mut dyn Tail, i: usize, agent: &Value, events: &[LineEve
         t.activity(i, ev(vec![("kind", sv("turn-end")), ("duration", Some(duration)), ("ts", nv(ts))]), live, now, out);
         t.ask_if_question(i, ts, live, now, out);
     }
-    Ok(())
 }
 
 #[expect(clippy::too_many_arguments, reason = "a tool_use block and what claude_line worked out about its line (session, subagent, time)")]
@@ -427,8 +487,7 @@ fn claude_tool_use(t: &mut dyn Tail, i: usize, agent: &Value, b: &Value, ts: f64
     }
     let description = opt_prop(input.as_ref(), "description");
     if categorize(&name_s) == "agent" && truthy(description) {
-        let id = t.session_id(i).to_string();
-        t.set_pending_label(id, Value::String(clip_value(description, 40)), ts);
+        t.add_pending_label(i, string_of(opt_prop(input.as_ref(), "prompt")), Value::String(clip_value(description, 40)), ts);
     }
     let asks = name.as_ref().and_then(Value::as_str).filter(|n| *n == "AskUserQuestion" || *n == "ExitPlanMode");
     if !has_agent && asks.is_some() {
@@ -511,15 +570,10 @@ fn claude_user(t: &mut dyn Tail, i: usize, agent: &Value, events: &[LineEvent<'_
     }
     if has_agent {
         // A subagent's first prompt is its task; the Agent tool's
-        // description is a better label.
-        let id = t.session_id(i).to_string();
-        let pending = t.pending_label().cloned();
-        let a = t.subagent(i, Some(agent)).expect("a subagent is added when the first line that names it is read");
-        if is_str(a.get("label"), "subagent") {
-            let label = match pending {
-                Some((session, label, at)) if session == id && (ts - at).abs() < 60000.0 => label,
-                _ => Value::String(clip(text, 40)),
-            };
+        // description is a better label, for one without a meta.json.
+        if is_str(t.subagent(i, Some(agent)).and_then(|a| a.get("label")), "subagent") {
+            let label = t.take_pending_label(i, text, ts).unwrap_or_else(|| Value::String(clip(text, 40)));
+            let a = t.subagent(i, Some(agent)).expect("a subagent is added when the first line that names it is read");
             a.insert("label".into(), label);
         }
         return Ok(());
@@ -541,6 +595,10 @@ mod tests {
         let id = "11111111-2222-3333-4444-555555555555";
         assert_eq!(r.classify(&format!("/h/.claude/projects/p/{id}.jsonl"), None), Some(Classified { id: id.into(), agent: None }));
         assert_eq!(r.classify(&format!("/h/.claude/projects/p/{id}/subagents/agent-abc.jsonl"), None), Some(Classified { id: id.into(), agent: Some("abc".into()) }));
+        let run = format!("/h/.claude/projects/p/{id}/subagents/workflows/wf_1");
+        assert_eq!(r.classify(&format!("{run}/agent-abc.jsonl"), None), Some(Classified { id: id.into(), agent: Some("abc".into()) }), "a workflow's agent");
+        assert_eq!(r.classify(&format!("{run}/journal.jsonl"), None), None, "a workflow's journal isn't a transcript");
+        assert_eq!(r.classify("/h/.claude/projects/p/notes/subagents/agent-abc.jsonl", None), None);
         assert_eq!(r.classify("/h/notes.jsonl", None), None);
     }
 

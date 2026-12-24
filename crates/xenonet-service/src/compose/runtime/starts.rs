@@ -37,6 +37,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use xenonet_api::From;
 use xenonet_authz::Information;
+use xenonet_engine::delivery::limits::{Ended, Limits};
 use xenonet_engine::delivery::starts::{self, Request, TARGET};
 use xenonet_model::ids::YOU;
 use xenonet_model::ops::{Kind as FrameKind, To};
@@ -179,6 +180,7 @@ impl Drop for WritesHeld<'_> {
             }
             (std::mem::take(&mut h.kept), std::mem::take(&mut h.runs))
         };
+        let _turn = (kept || runs).then(|| self.0.turn());
         if kept {
             self.0.save_kept(&self.0.kept.locked());
         }
@@ -300,6 +302,13 @@ impl StartSide {
         side
     }
 
+    /// The store's turn, taken before `kept` or `run_networks`, which are
+    /// saved under their locks: an entry applied in a store transaction
+    /// takes them too.
+    fn turn(&self) -> Option<xenonet_store::Holding<'_>> {
+        self.db.as_ref().map(|d| d.hold())
+    }
+
     fn save_kept(&self, kept: &[Kept]) {
         {
             let mut h = self.held.locked();
@@ -334,6 +343,7 @@ impl StartSide {
     pub fn note_network(&self, session: &str, network: Option<String>) {
         let Some(network) = network else { return };
         let now = now_ms();
+        let _turn = self.turn();
         let mut runs = self.run_networks.locked();
         runs.retain(|_, r| live(r.at, r.since, now));
         // Past the most kept, the one longest unused goes, never all.
@@ -350,6 +360,7 @@ impl StartSide {
     /// its time. Asking renews it, to the longest a run is kept.
     pub fn network_of(&self, session: &str, parent: Option<&str>) -> Option<String> {
         let now = now_ms();
+        let _turn = self.turn();
         let mut runs = self.run_networks.locked();
         let key = [Some(session), parent].into_iter().flatten().find(|k| runs.get(*k).is_some())?.to_string();
         let r = runs.get_mut(&key)?;
@@ -372,6 +383,7 @@ impl StartSide {
     /// an ask is taken for it, and for a week at most (`NAMED_MAX_MS`).
     pub fn names_run(&self, host: &str, network: &str, session: &str, agent: Option<&str>) -> bool {
         let now = now_ms();
+        let _turn = self.turn();
         let mut kept = self.kept.locked();
         kept.retain(|k| live(k.at, k.since, now));
         let found = kept.iter_mut().find(|k| {
@@ -407,6 +419,7 @@ impl StartSide {
             return;
         }
         let now = now_ms();
+        let _turn = self.turn();
         let mut kept = self.kept.locked();
         kept.retain(|k| live(k.at, k.since, now));
         if let Some(k) = kept.iter_mut().find(|k| k.host == host && k.network == network && k.run == run) {
@@ -425,11 +438,33 @@ impl StartSide {
 
 /// One turn: of XENONET_RUNS_BIN's program when it names one (the tests'
 /// fake), else of the app's CLI as the runner finds it.
+///
+/// Every run of XenoNet's goes through here, so here it gets its limits: the
+/// ones the person set, read now, or no run at all when they can't be read.
+/// An app that ends its own turn after so many steps is told how many.
 pub fn run_turn(w: &Runtime, runner: &Arc<Runner>, t: Turn<'_>) -> Result<u32, String> {
-    match &w.setup.runs_bin {
+    let limits = crate::compose::runtime::bounds::limits(w)?;
+    let paused = || w.policy.with(|p, _| p.paused());
+    if paused() {
+        return Err("XenoNet is paused here, so it starts nothing until it's resumed".into());
+    }
+    let mut args = t.args.to_vec();
+    if let Some(own) = xenonet_engine::delivery::apps::of(t.app).and_then(|w| w.steps).and_then(|s| s.args) {
+        args.extend(own(limits.steps));
+    }
+    let key = t.key;
+    let t = Turn { args: &args, limits, ..t };
+    let pid = match &w.setup.runs_bin {
         Some(bin) => runner.run_program(t, bin),
         None => runner.run(t, &w.setup.home),
+    }?;
+    // Everything was stopped while this was being started: stopping pauses
+    // XenoNet first, so a run it couldn't see yet sees that here.
+    if paused() {
+        runner.stop(key);
+        return Err("XenoNet was paused as this started, so it was stopped".into());
     }
+    Ok(pid)
 }
 
 /// This machine as answers name it: its host id in a network, else "this
@@ -556,6 +591,50 @@ fn folders(w: &Runtime) -> (Vec<(String, String)>, Vec<String>) {
 /// once its thread has an id), and ended.
 pub type Answer = Arc<dyn Fn(&Runtime, &str, Value) + Send + Sync>;
 
+/// Whose starts in the last hour count together: another machine's, or one
+/// asker's here.
+fn bucket(from: Option<&str>, id: &str) -> String {
+    from.map_or_else(|| starts::asker(id), str::to_string)
+}
+
+/// Why this machine starts nothing for an asker (`bucket`) for now: paused,
+/// XenoNet starts nothing, whoever asks; and ten an hour from each machine,
+/// and from each asker here.
+fn held(w: &Runtime, bucket: &str, now: f64) -> Option<String> {
+    if w.policy.with(|p, _| p.paused()) {
+        return Some("XenoNet is paused here, so it starts nothing until it's resumed".into());
+    }
+    let mut h = w.starts.history.locked();
+    *h = starts::kept(&h, now);
+    starts::admit(&h, bucket, now)
+}
+
+/// What this machine's limits on messages say of a start.
+fn limits(said: xenonet_engine::delivery::policy::Result<()>) -> Result<(), String> {
+    use xenonet_engine::delivery::policy::Fail;
+    match said {
+        Ok(()) => Ok(()),
+        Err(Fail::Refused { code: "duplicate", .. }) => Err("the same start was asked for under a minute ago".into()),
+        Err(Fail::Refused { why, .. } | Fail::Error(why)) => Err(format!("this machine's limits hold it: {why}")),
+    }
+}
+
+/// Why a guarded run in `folder` that `from` or `id` asks for can't start
+/// now, though it could later: what `run_here` would refuse it for that
+/// passes by itself.
+pub fn no_room(w: &Runtime, from: Option<&str>, id: &str, folder: &str) -> Option<String> {
+    held(w, &bucket(from, id), now_ms()).or_else(|| w.router.resume.as_ref().and_then(|r| r.runner.full())).or_else(|| crate::compose::runtime::instructions::busy(folder))
+}
+
+/// Why such a run with this `prompt` has to wait: no room for it, or this
+/// machine's limits on messages. Asking changes nothing, so an intent asks
+/// until it may start. A refusal by `run_here` isn't as cheap: it counts the
+/// prompt before the runner and the folder have their say, so the next try
+/// would be a repeat.
+pub fn waits(w: &Runtime, from: Option<&str>, id: &str, folder: &str, prompt: &Information<String>) -> Option<String> {
+    no_room(w, from, id, folder).or_else(|| limits(w.policy.with(|p, h| p.would_send(h, id, &[json!(TARGET)], prompt.read(), 0.0))).err())
+}
+
 /// A start on this machine, asked for by `by` ({ kind, id, title }) from
 /// `from` (another machine, or None for this one), `kind` and `id` as this
 /// machine took them, once xenonet-authz allowed it, with its first
@@ -568,19 +647,10 @@ pub fn run_here(w: &Runtime, by: &Value, from: Option<&str>, kind: Kind, id: &st
         return Err("XenoNet's demo starts no sessions".into());
     }
     let Some(resumes) = w.router.resume.as_ref() else { return Err("this XenoNet runs no sessions".into()) };
-    // Paused, XenoNet starts nothing, whoever asks.
-    if w.policy.with(|p, _| p.paused()) {
-        return Err("XenoNet is paused here, so it starts nothing until it's resumed".into());
-    }
     let now = now_ms();
-    // Ten an hour from each machine, and from each asker here.
-    let bucket = from.map_or_else(|| starts::asker(id), str::to_string);
-    {
-        let mut h = w.starts.history.locked();
-        *h = starts::kept(&h, now);
-        if let Some(why) = starts::admit(&h, &bucket, now) {
-            return Err(why);
-        }
+    let bucket = bucket(from, id);
+    if let Some(why) = held(w, &bucket, now) {
+        return Err(why);
     }
     let (known, reported) = folders(w);
     let cwd = starts::folder(&r.folder, &w.setup.home, &known, &reported, cfg!(windows))?;
@@ -589,12 +659,7 @@ pub fn run_here(w: &Runtime, by: &Value, from: Option<&str>, kind: Kind, id: &st
     }
     // This machine's limits on messages hold for a start too: too fast
     // from one sender, a repeat of the same prompt.
-    use xenonet_engine::delivery::policy::Fail as Held;
-    match w.policy.with(|p, h| p.check_send(h, id, &[json!(TARGET)], prompt.read(), 0.0)) {
-        Ok(()) => {}
-        Err(Held::Refused { code: "duplicate", .. }) => return Err("the same start was asked for under a minute ago".into()),
-        Err(Held::Refused { why, .. } | Held::Error(why)) => return Err(format!("this machine's limits hold it: {why}")),
-    }
+    limits(w.policy.with(|p, h| p.check_send(h, id, &[json!(TARGET)], prompt.read(), 0.0)))?;
     // Anyone but the person starts a run at vendor: xenonet-authz decided
     // that at the door, and this holds it again, for whatever calls here.
     if r.confine == starts::ConfineAsk::Cell {
@@ -650,10 +715,10 @@ pub fn run_here(w: &Runtime, by: &Value, from: Option<&str>, kind: Kind, id: &st
         // (`sandbox::turn`), as for every later turn.
     }
     // The app has a sandbox to drive here, or the start says why not.
+    let imports = record.as_ref().map(|rec| sandbox::imports_for(w, rec)).unwrap_or_default();
     let sandbox_words = match &record {
         Some(rec) => {
             let (port, bin) = (w.setup.port.to_string(), crate::compose::connect::bin(&w.setup));
-            let imports = if rec.for_others.is_some() { crate::compose::runtime::instructions::import_paths(&rec.folder, &w.setup.home) } else { Vec::new() };
             let plan = xenonet_adapter::delivery::Plan {
                 folder: &rec.folder,
                 home: &w.setup.home,
@@ -704,7 +769,7 @@ pub fn run_here(w: &Runtime, by: &Value, from: Option<&str>, kind: Kind, id: &st
             let framed = crate::compose::runtime::intents::framed(i, prompt.read());
             // After the line that says who asked, as any run's is.
             match (&sandbox_words, framed.split_once("\n\n")) {
-                (Some(words), Some((head, rest))) => format!("{head}\n\n[XenoNet] This run is sandboxed. {words}\n\n{rest}"),
+                (Some(words), Some((head, rest))) => format!("{head}\n\n{}\n\n{rest}", starts::scope(words)),
                 _ => framed,
             }
         }
@@ -722,7 +787,7 @@ pub fn run_here(w: &Runtime, by: &Value, from: Option<&str>, kind: Kind, id: &st
     let server = xenonet_engine::delivery::setup::mcp_server_name(f64::from(w.setup.port));
     let command = starts::command(r, &id, &cwd, resumes.settings.as_deref(), &server, prompt_file.as_deref());
     let sandboxed = command.and_then(|(app, args)| match &record {
-        Some(rec) => sandbox::turn(w, &r.app, rec, &id, args).map(|t| (app, t.args, t.env, t.temp)),
+        Some(rec) => sandbox::turn(w, &r.app, rec, &imports, &id, args).map(|t| (app, t.args, t.env, t.temp)),
         None => Ok((app, args, Vec::new(), None)),
     });
     let (app, args, own_env, temp) = match sandboxed {
@@ -787,9 +852,47 @@ pub fn run_here(w: &Runtime, by: &Value, from: Option<&str>, kind: Kind, id: &st
             return Err(why);
         }
     }
-    let turn = Turn { key: &key, app: &app, args: &args, cwd: &cwd, env: &env, text: if prompt_file.is_some() { String::new() } else { text }, sign_in: sign_in.as_deref(), temp };
+    let watched = record.as_ref().map(|r| sandbox::watch(w, r, temp.as_ref()));
+    let turn = Turn {
+        key: &key,
+        app: &app,
+        args: &args,
+        cwd: &cwd,
+        env: &env,
+        text: if prompt_file.is_some() { String::new() } else { text },
+        sign_in: sign_in.as_deref(),
+        temp,
+        limits: Limits::default(),
+        watch: watched,
+    };
     let folder = record.as_ref().map_or("", |r| r.folder.as_str());
     let instructions = crate::compose::runtime::instructions::before(record.as_ref().is_some_and(|r| r.for_others.is_some()), &[folder, &cwd], &w.setup.home)?;
+    // The network it was asked for in, the session's agent and the delegation
+    // it runs under, before its process: a session may report on its intent,
+    // or ask a permission, as soon as it runs. An app that names its own
+    // session has a pending row from its start instead, which its process
+    // takes over once the app names it.
+    if from.is_some() {
+        w.starts.note_network(&key, xenonet_net::ground::current());
+    }
+    let db = w.store.0.db();
+    let unkept = |e: &xenonet_store::StoreError| w.log("warn", "start.agent", &format!("the started session's agent couldn't be kept: {}", e.message));
+    let known = session.as_ref().and_then(|s| db.agent_of(s, None, now as i64).inspect_err(unkept).ok());
+    if let (Some(i), Some(a)) = (&start.intent, &known) {
+        if let Err(e) = db.set_intent_agent(&i.id, a.as_str()) {
+            unkept(&e);
+        }
+    }
+    if let (Some(session), true) = (&session, delegation.is_some() || start.intent.is_some()) {
+        // Kept in the store, so its prompts are judged against the
+        // delegation after a restart too; a week on, its runs are over.
+        // One started for an intent keeps it, and the delegation it names.
+        let intent = start.intent.as_ref().map(|i| (i.id.clone(), i.delegation.clone()));
+        let d = Delegated { cwd: cwd.clone(), from: from.map(str::to_string), at: now, intent };
+        if let Err(e) = db.put_delegated(session, &d, xenonet_engine::delivery::runs::KEEP_MS) {
+            w.log("warn", "start.delegated", &format!("{session}'s delegation couldn't be kept: {}", e.message));
+        }
+    }
     let pid = match run_turn(w, &resumes.runner, turn) {
         Ok(pid) => {
             if let Some(snap) = instructions {
@@ -808,34 +911,8 @@ pub fn run_here(w: &Runtime, by: &Value, from: Option<&str>, kind: Kind, id: &st
         }
     };
     w.starts.history.locked().push((now, bucket));
-    if from.is_some() {
-        w.starts.note_network(&key, xenonet_net::ground::current());
-    }
-    // The session's agent, from the start: its own id when the app takes
-    // the one XenoNet gave it, else a pending row its process takes over
-    // once the app names it.
-    let db = w.store.0.db();
-    let agent = match &session {
-        Some(s) => db.agent_of(s, Some(i64::from(pid)), now as i64),
-        None => db.pending_agent(&r.app, Some(i64::from(pid)), Some(&asker), Some(&cwd), now as i64),
-    };
-    let agent = match agent {
-        Ok(a) => Some(a.as_str().to_string()),
-        Err(e) => {
-            w.log("warn", "start.agent", &format!("the started session's agent couldn't be kept: {}", e.message));
-            None
-        }
-    };
-    if let (Some(session), true) = (&session, delegation.is_some() || start.intent.is_some()) {
-        // Kept in the store, so its prompts are judged against the
-        // delegation after a restart too; a week on, its runs are over.
-        // One started for an intent keeps it, and the delegation it names.
-        let intent = start.intent.as_ref().map(|i| (i.id.clone(), i.delegation.clone()));
-        let d = Delegated { cwd: cwd.clone(), from: from.map(str::to_string), at: now, intent };
-        if let Err(e) = w.store.0.db().put_delegated(session, &d, xenonet_engine::delivery::runs::KEEP_MS) {
-            w.log("warn", "start.delegated", &format!("{session}'s delegation couldn't be kept: {}", e.message));
-        }
-    }
+    let agent = if session.is_some() { known } else { db.pending_agent(&r.app, Some(i64::from(pid)), Some(&asker), Some(&cwd), now as i64).inspect_err(unkept).ok() };
+    let agent = agent.map(|a| a.as_str().to_string());
     let folder = xenonet_os::paths::tilde(&cwd, &w.setup.home);
     w.log(
         "info",
@@ -1242,6 +1319,7 @@ pub fn after_resume(w: &Runtime, runner: &Arc<Runner>, app: &str, key: &str, pid
             if !named {
                 if let (Some(child), Some(parent)) = (starts::session_of(&app, &new), parent.as_deref()) {
                     named = true;
+                    runner.names(&key, &child);
                     // The copy of a marked session is marked in the store
                     // before anything else, or its run is stopped.
                     if let Err(why) = crate::compose::runtime::taint::inherit(&world, &child, parent) {
@@ -1260,7 +1338,10 @@ pub fn after_resume(w: &Runtime, runner: &Arc<Runner>, app: &str, key: &str, pid
             }
             if rec.end.is_some() {
                 // A turn Claude Code couldn't sign in for: a hint for you.
-                if out {
+                // A resumed turn prints its answer as it is, which can hold
+                // the same words, but one that couldn't sign in never exits
+                // well.
+                if out && rec.exit != Some(0.0) {
                     sign_in_hint(&world, &here_name(&world));
                 }
                 break;
@@ -1363,6 +1444,11 @@ fn watch(
     let mut turns = 0;
     // Whether the last turn told was told while the process still ran.
     let mut open = false;
+    // Whether it was told that the app ended its own turn at the step limit.
+    let mut limited = false;
+    // Whether the last turn was told and the app has said nothing since: no
+    // work is under way that a stop could cut short.
+    let mut rested = false;
     // What the run printed that wasn't an event: an error before the
     // session could say anything.
     let mut plain = String::new();
@@ -1379,6 +1465,7 @@ fn watch(
         if session.is_none() {
             if let Some(found) = starts::session_of(app, &new) {
                 session = Some(found.clone());
+                runner.names(key, &found);
                 // An app that names its session once it runs (Codex) is
                 // kept as placed from then on, as well as sandboxed.
                 if let Err(why) = crate::compose::runtime::accounts::keep(w, &found, &placed) {
@@ -1402,8 +1489,16 @@ fn watch(
             turns += 1;
             open = rec.end.is_none();
             let minutes = (rec.ms.unwrap_or_else(|| now_ms() - rec.at) / 60e3).round();
-            answer(w, "ended", end_body(w, app, session.as_ref(), Some(&f), "", said, out, minutes, open));
+            let mut body = end_body(w, app, session.as_ref(), Some(&f), "", said, out, minutes, open);
+            limited = f.error && starts::reached_steps(app, &new);
+            if limited {
+                crate::compose::runtime::bounds::tell(&mut body, Ended::Steps, rec.limits);
+            }
+            answer(w, "ended", body);
             said = false;
+            rested = true;
+        } else if new.lines().any(|l| serde_json::from_str::<Value>(l).is_ok()) {
+            rested = false;
         }
         if rec.end.is_some() {
             break Some(rec);
@@ -1414,6 +1509,22 @@ fn watch(
     }
     let Some(rec) = ended else { return };
     let minutes = (rec.ms.unwrap_or(0.0) / 60e3).round();
+    // Ended by a limit or a stop, whatever it said before then: told as that.
+    // But a stop of a run that had told its last turn and was only still
+    // listening failed nothing: its work is told, and a second word would
+    // say it hadn't been done.
+    let done = |why: Ended| match why {
+        Ended::Steps => limited,
+        Ended::Stopped | Ended::StoppedAll => rested,
+        Ended::Time => false,
+    };
+    if let Some(why) = rec.ended.filter(|why| !done(*why)) {
+        let mut body = end_body(w, app, session.as_ref(), None, "", said, false, minutes, false);
+        crate::compose::runtime::bounds::tell(&mut body, why, rec.limits);
+        body["exit"] = json!(rec.exit);
+        answer(w, "ended", body);
+        return;
+    }
     if turns > 0 {
         // Every turn was told as it ended. If the last was told while the
         // process listened on, this lets the answer go.
@@ -1424,10 +1535,7 @@ fn watch(
     }
     let mut body = end_body(w, app, session.as_ref(), None, &plain, said, out, minutes, false);
     body["exit"] = json!(rec.exit);
-    if rec.timed_out {
-        body["outcome"] = json!("failed");
-        body["reason"] = json!("it ran half an hour, the most a turn runs");
-    } else if rec.exit.is_some_and(|e| e != 0.0) && body["outcome"] == "silent" {
+    if rec.exit.is_some_and(|e| e != 0.0) && body["outcome"] == "silent" {
         body["outcome"] = json!("failed");
     }
     answer(w, "ended", body);
@@ -1906,7 +2014,7 @@ mod tests {
         let file = crate::cells::testing::session("one");
         chatgpt::write_session(&s, target, &file, "x").expect("kept");
         let v = super::sign_in_on(&s, "codex", "status", "", &log).expect("status");
-        assert_eq!((v["signedIn"].clone(), v["kind"].clone(), v["plan"].clone()), (json!(true), json!("chatgpt"), json!("plus")));
+        assert_eq!((v["signedIn"].clone(), v["kind"].clone(), v["plan"].clone()), (json!(true), json!("chatgpt"), json!("Plus")));
         assert!(v["lastRefresh"].as_u64().is_some() && !v.to_string().contains("made-up-refresh") && !v.to_string().contains("eyJ"), "{v}");
         // A key replaces it whole: no piece is left under the numbered targets.
         super::sign_in_on(&s, "codex", "sign-in", "sk-made-up-codex-key-0123456789", &log).expect("a key");

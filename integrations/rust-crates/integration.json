@@ -1,0 +1,303 @@
+{
+  "schema": "integration/v1",
+  "id": "rust-crates",
+  "name": "Rust crates",
+  "kind": "library",
+  "owner": [
+    "Cargo.toml",
+    "Cargo.lock",
+    "deny.toml",
+    "scripts/xenolith-lock.mjs"
+  ],
+  "upstream": [
+    {
+      "name": "iroh",
+      "registry": "crates",
+      "channel": "latest",
+      "verified": "1.7.0",
+      "checked": "2026-12-23"
+    },
+    {
+      "name": "iroh-relay",
+      "registry": "crates",
+      "channel": "latest",
+      "verified": "1.7.0",
+      "checked": "2026-12-23"
+    },
+    {
+      "name": "iroh-mdns-address-lookup",
+      "registry": "crates",
+      "channel": "latest",
+      "verified": "0.6.1",
+      "checked": "2026-12-23"
+    },
+    {
+      "name": "biscuit-auth",
+      "registry": "crates",
+      "channel": "latest",
+      "verified": "7.0.0",
+      "checked": "2026-12-23",
+      "held": "7.1.0 came out a day before this was taken, and every grant rests on this crate: take it once it has aged"
+    },
+    {
+      "name": "rusqlite",
+      "registry": "crates",
+      "channel": "latest",
+      "verified": "0.41.1",
+      "checked": "2026-12-23",
+      "held": "A program links one SQLite, and Adytum's pinned revision takes rusqlite 0.41. Adytum's branch dev/containment takes 0.44 (29bec7b), so this moves with the pin once that is on its main. The whole workspace's tests passed on 0.44 on 2026-12-23. The one change it needs is in crates/xenonet-store/src/sql.rs, where extended_code is a NonZero: read it with .get()."
+    },
+    {
+      "name": "notify",
+      "registry": "crates",
+      "channel": "latest",
+      "verified": "9.0.1",
+      "checked": "2026-12-23"
+    },
+    {
+      "name": "tokio",
+      "registry": "crates",
+      "channel": "latest",
+      "verified": "1.55.0",
+      "checked": "2026-12-23"
+    },
+    {
+      "name": "windows-sys",
+      "registry": "crates",
+      "channel": "latest",
+      "verified": "0.101.0",
+      "checked": "2026-12-23"
+    },
+    {
+      "name": "async-trait",
+      "registry": "crates",
+      "channel": "latest",
+      "verified": "0.1.92",
+      "checked": "2026-12-23"
+    },
+    {
+      "name": "base64",
+      "registry": "crates",
+      "channel": "latest",
+      "verified": "0.23.1",
+      "checked": "2026-12-23"
+    },
+    {
+      "name": "bytes",
+      "registry": "crates",
+      "channel": "latest",
+      "verified": "1.12.2",
+      "checked": "2026-12-23"
+    },
+    {
+      "name": "flate2",
+      "registry": "crates",
+      "channel": "latest",
+      "verified": "1.1.11",
+      "checked": "2026-12-23"
+    },
+    {
+      "name": "futures",
+      "registry": "crates",
+      "channel": "latest",
+      "verified": "0.3.34",
+      "checked": "2026-12-23"
+    },
+    {
+      "name": "getrandom",
+      "registry": "crates",
+      "channel": "latest",
+      "verified": "0.4.4",
+      "checked": "2026-12-23"
+    },
+    {
+      "name": "http-body-util",
+      "registry": "crates",
+      "channel": "latest",
+      "verified": "0.1.5",
+      "checked": "2026-12-23"
+    },
+    {
+      "name": "hyper",
+      "registry": "crates",
+      "channel": "latest",
+      "verified": "1.13.1",
+      "checked": "2026-12-23"
+    },
+    {
+      "name": "hyper-util",
+      "registry": "crates",
+      "channel": "latest",
+      "verified": "0.1.22",
+      "checked": "2026-12-23"
+    },
+    {
+      "name": "icu_normalizer",
+      "registry": "crates",
+      "channel": "latest",
+      "verified": "2.4.0",
+      "checked": "2026-12-23"
+    },
+    {
+      "name": "libc",
+      "registry": "crates",
+      "channel": "latest",
+      "verified": "0.2.192",
+      "checked": "2026-12-23"
+    },
+    {
+      "name": "rcgen",
+      "registry": "crates",
+      "channel": "latest",
+      "verified": "0.14.12",
+      "checked": "2026-12-23"
+    },
+    {
+      "name": "regex",
+      "registry": "crates",
+      "channel": "latest",
+      "verified": "1.13.2",
+      "checked": "2026-12-23"
+    },
+    {
+      "name": "reqwest",
+      "registry": "crates",
+      "channel": "latest",
+      "verified": "0.13.5",
+      "checked": "2026-12-23"
+    },
+    {
+      "name": "ring",
+      "registry": "crates",
+      "channel": "latest",
+      "verified": "0.17.14",
+      "checked": "2026-12-23"
+    },
+    {
+      "name": "rustls",
+      "registry": "crates",
+      "channel": "latest",
+      "verified": "0.23.49",
+      "checked": "2026-12-23"
+    },
+    {
+      "name": "ruzstd",
+      "registry": "crates",
+      "channel": "latest",
+      "verified": "0.9.1",
+      "checked": "2026-12-23"
+    },
+    {
+      "name": "schemars",
+      "registry": "crates",
+      "channel": "latest",
+      "verified": "1.2.3",
+      "checked": "2026-12-23"
+    },
+    {
+      "name": "serde",
+      "registry": "crates",
+      "channel": "latest",
+      "verified": "1.0.230",
+      "checked": "2026-12-23"
+    },
+    {
+      "name": "serde_json",
+      "registry": "crates",
+      "channel": "latest",
+      "verified": "1.0.157",
+      "checked": "2026-12-23"
+    },
+    {
+      "name": "serde_path_to_error",
+      "registry": "crates",
+      "channel": "latest",
+      "verified": "0.1.20",
+      "checked": "2026-12-23"
+    },
+    {
+      "name": "sha2",
+      "registry": "crates",
+      "channel": "latest",
+      "verified": "0.11.3",
+      "checked": "2026-12-23"
+    },
+    {
+      "name": "turmoil",
+      "registry": "crates",
+      "channel": "latest",
+      "verified": "0.7.2",
+      "checked": "2026-12-23"
+    },
+    {
+      "name": "unicode-normalization",
+      "registry": "crates",
+      "channel": "latest",
+      "verified": "0.1.26",
+      "checked": "2026-12-23"
+    },
+    {
+      "name": "url",
+      "registry": "crates",
+      "channel": "latest",
+      "verified": "2.5.9",
+      "checked": "2026-12-23"
+    },
+    {
+      "name": "x25519-dalek",
+      "registry": "crates",
+      "channel": "latest",
+      "verified": "3.0.0",
+      "checked": "2026-12-23"
+    }
+  ],
+  "surfaces": [
+    {
+      "name": "versions",
+      "how": "package",
+      "used": [
+        "Cargo.toml",
+        "Cargo.lock",
+        "fuzz/Cargo.lock",
+        "xenolith/rust/Cargo.lock"
+      ],
+      "snapshot": "contract/crates.json",
+      "source": "index.crates.io"
+    },
+    {
+      "name": "the transport between machines",
+      "how": "live",
+      "used": [
+        "crates/xenonet-net/src/endpoint.rs",
+        "crates/xenonet-net/src/nodes.rs",
+        "crates/xenonet-net/src/node_link.rs",
+        "docs/guide/own-relay.md",
+        "scripts/lab/versions.json"
+      ],
+      "verified": "1.7.0"
+    },
+    {
+      "name": "actors' grants as Biscuit tokens",
+      "how": "live",
+      "used": [
+        "crates/xenonet-authz/src/token.rs"
+      ],
+      "verified": "7.0.0"
+    },
+    {
+      "name": "the file watcher",
+      "how": "live",
+      "used": [
+        "crates/xenonet-adapter/src/watch/runner.rs",
+        "crates/xenonet-os/src/follow.rs"
+      ],
+      "verified": "9.0.1"
+    }
+  ],
+  "unverified": [
+    "notify 9 on macOS (FSEvents, and its limit on watched folders) and on Windows was compiled, not run: run xenonet-adapter's watch tests there.",
+    "A machine on iroh 1.4 linking with one on 1.7: run the lab with an older XenoNet on one side.",
+    "iroh-relay's relay_urls and min_protocol_version were set through its library, not through the program's config file: start iroh-relay 1.7.0 with the file docs/guide/own-relay.md shows."
+  ],
+  "notes": "rmcp, a2a-lf and agent-client-protocol have records of their own (mcp, a2a, acp). Every other crate in the root Cargo.toml's [workspace.dependencies] is here. A new version: change it in Cargo.toml, `npm run cargo -- update -p <crate>`, `node scripts/xenolith-lock.mjs --fix`, the same crate in fuzz/Cargo.lock, then `npm run lint:rust` and the tests."
+}

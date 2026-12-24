@@ -11,6 +11,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { rustBinary, missingBinary, serviceCommand, readyComponents, installedRuntime, earlierNotice, refreshFirewall } from "../electron/service-runtime.js";
+import { ensureService } from "../electron/lib/components/runtime.js";
 import { componentsBin, components } from "../electron/lib/components/run.js";
 import { posixOnly, pack, bundle } from "./harness/components.js";
 import { currentComponent } from "./harness/component-fixture.js";
@@ -77,6 +78,30 @@ async function shipped(dir, packages) {
   fs.copyFileSync(xenonet, path.join(out, path.basename(xenonet)));
   return out;
 }
+
+test("a service that doesn't answer in time is stopped when it's XenoNet Dev's own, and left for the next start otherwise", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "xenonet-slow-"));
+  t.after(() => fs.promises.rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }));
+  const alive = (pid) => {
+    try {
+      return process.kill(pid, 0);
+    } catch {
+      return false;
+    }
+  };
+  const slow = async (own) => {
+    const file = path.join(dir, `pid-${own}`);
+    const script = `require("fs").writeFileSync(${JSON.stringify(file)}, String(process.pid)); setInterval(() => {}, 1000)`;
+    await assert.rejects(ensureService({ root: os.tmpdir(), exec: process.execPath, args: ["-e", script], env: { ...process.env, XENONET_RUNTIME_DIR: dir, XENONET_PORT: "47998" }, timeout: 3000, own }), /did not start/);
+    const pid = Number(fs.readFileSync(file, "utf8"));
+    t.after(() => alive(pid) && process.kill(pid));
+    return pid;
+  };
+  const [mine, installed] = await Promise.all([slow(true), slow(false)]);
+  for (const until = Date.now() + 5000; alive(mine) && Date.now() < until; ) await new Promise((r) => setTimeout(r, 50));
+  assert.equal(alive(mine), false);
+  assert.equal(alive(installed), true);
+});
 
 test("the installer is the bundle's own binary, else the launcher's", () => {
   const launcher = path.join("/rt", "launcher", "xenonet");

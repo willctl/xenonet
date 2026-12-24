@@ -1,0 +1,61 @@
+{
+  "gpt-5.2": {
+    "offered": [
+      "bash",
+      "create",
+      "dynamic_workflows_manage",
+      "edit",
+      "fetch_copilot_cli_documentation",
+      "glob",
+      "grep",
+      "list_agents",
+      "list_bash",
+      "read_agent",
+      "read_bash",
+      "run_dynamic_workflow",
+      "session_store_sql",
+      "skill",
+      "sql",
+      "stop_bash",
+      "task",
+      "view",
+      "write_agent"
+    ],
+    "edits": {
+      "create": [
+        "file_text",
+        "path"
+      ],
+      "edit": [
+        "new_str",
+        "old_str",
+        "path"
+      ]
+    }
+  },
+  "gpt-5.2-codex": {
+    "offered": [
+      "apply_patch",
+      "bash",
+      "dynamic_workflows_manage",
+      "fetch_copilot_cli_documentation",
+      "glob",
+      "list_agents",
+      "list_bash",
+      "read_agent",
+      "read_bash",
+      "rg",
+      "run_dynamic_workflow",
+      "session_store_sql",
+      "skill",
+      "sql",
+      "stop_bash",
+      "task",
+      "view",
+      "write_agent"
+    ],
+    "edits": {
+      "apply_patch": "a patch"
+    }
+  }
+}

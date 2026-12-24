@@ -1,0 +1,62 @@
+{
+  "schema": "integration/v1",
+  "id": "gemini-cli",
+  "name": "Gemini CLI",
+  "kind": "harness",
+  "owner": [
+    "adapters/gemini-cli",
+    "schemas/vendor/google/gemini-cli"
+  ],
+  "upstream": [
+    {
+      "name": "@google/gemini-cli",
+      "registry": "npm",
+      "channel": "latest",
+      "verified": "0.74.1",
+      "checked": "2026-12-23"
+    }
+  ],
+  "surfaces": [
+    {
+      "name": "a session's chat record",
+      "how": "live",
+      "used": [
+        "adapters/gemini-cli/src/reader.rs",
+        "schemas/vendor/google/gemini-cli/chat-record/v1.json"
+      ],
+      "snapshot": "contract/session.jsonl",
+      "source": "a headless session against a made-up API, resumed with its context compressed and given its title at the next start",
+      "verified": "0.74.1"
+    },
+    {
+      "name": "a subagent's chat record",
+      "how": "live",
+      "used": [
+        "adapters/gemini-cli/src/reader.rs"
+      ],
+      "snapshot": "contract/subagent.jsonl",
+      "source": "the same session's generalist subagent",
+      "verified": "0.74.1"
+    },
+    {
+      "name": "where chat records are, their fields, and the edit tools",
+      "how": "live",
+      "used": [
+        "adapters/gemini-cli/src/lib.rs",
+        "adapters/gemini-cli/src/reader.rs",
+        "src/shared/apps.js"
+      ],
+      "snapshot": "contract/records.json",
+      "source": "the files that session left, and the tools it declared to the API",
+      "verified": "0.74.1"
+    }
+  ],
+  "minimum": null,
+  "unverified": [
+    "macOS and Windows: only Linux was run. The package writes .project_root in lower case on Windows (its ProjectRegistry.normalizePath), so a project's folder shows that way there; XenoNet compares folders without case.",
+    "Signing in with Google, and what a real model's replies add to a record: run it with a real account and compare the records' fields.",
+    "The interactive terminal: only headless and ACP sessions were run. Its calls go through the same recorder in the package; approve and refuse an edit in it and compare the record.",
+    "The Notification hook never fired in these runs, so it and its fields are from the package's docs (bundle/docs/hooks/reference.md)."
+  ],
+  "notes": "Google moved Gemini CLI's personal accounts (free, AI Pro and Ultra) to Antigravity CLI on 2026-06-18; Gemini CLI goes on for paid API keys, Google Cloud, and Code Assist Standard and Enterprise (github.com/google-gemini/gemini-cli/discussions/27274), and is still released. Antigravity CLI keeps its own data elsewhere, which this reader doesn't read. Older layouts, read from the packages: 0.38 wrote a chat as one JSON object, 0.45 as lines with its messages written again in $set, and 0.64 has $patch. Not used, but there in 0.74.1: hooks in settings.json (SessionStart, SessionEnd, BeforeAgent, AfterAgent, BeforeModel, AfterModel, BeforeToolSelection, BeforeTool, AfterTool, PreCompress and Notification, with session_id, transcript_path and cwd in each, and additionalContext out of SessionStart, BeforeAgent and AfterTool), and `gemini --acp`, which answers initialize, session/new, session/prompt with permission requests, and session/load, but not session/list. Delivery through hooks would also need XenoNet to tell Gemini CLI's processes apart, so the app registry says only native."
+}

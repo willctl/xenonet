@@ -76,6 +76,8 @@ fuzz_target!(|data: &[u8]| {
             let _ = t.session_notes(id, later);
         }
         let _ = t.collision_diffs(id, "claude:0190d3e0-0000-7000-8000-000000000003");
-        let _ = t.pending_label();
+        if let Some(i) = t.find(id) {
+            let _ = t.take_pending_label(i, "", now);
+        }
     });
 });

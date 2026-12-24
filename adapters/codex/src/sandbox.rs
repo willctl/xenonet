@@ -141,10 +141,21 @@ pub fn cell_requirements(p: &CellSettingsPlan<'_>) -> Value {
 /// Whether a run's output says the key or the ChatGPT session it was given
 /// is missing, was refused or can't be refreshed: an `error` or
 /// `turn.failed` event (never what the model said) that reads as OpenAI's
-/// refusal, or as Codex's own words for a refresh token that is gone.
+/// refusal, or as Codex's own words for a refresh token that is gone. Codex
+/// says each refusal it tries again after, so a turn that completed since
+/// was not held up by one. With no sign-in at all, Codex 0.180.0 starts no
+/// turn and says so in a plain line on standard error, where 0.171.0 asked
+/// OpenAI and was refused.
 pub fn signed_out(log: &str) -> bool {
-    log.lines().filter_map(|l| serde_json::from_str::<Value>(l.trim()).ok()).any(|v| {
-        matches!(v.get("type").and_then(Value::as_str), Some("error" | "turn.failed"))
+    const NOBODY: &str = "Error: Not logged in. Run `codex login`";
+    if log.lines().any(|l| l.trim_start().starts_with(NOBODY)) {
+        return true;
+    }
+    log.lines().filter_map(|l| serde_json::from_str::<Value>(l.trim()).ok()).fold(false, |out, v| {
+        if v.get("type").and_then(Value::as_str) == Some("turn.completed") {
+            return false;
+        }
+        out || matches!(v.get("type").and_then(Value::as_str), Some("error" | "turn.failed"))
             && v.pointer("/error/message").or_else(|| v.get("message")).and_then(Value::as_str).is_some_and(|m| {
                 let m = m.to_lowercase();
                 ["401", "unauthorized", "incorrect api key", "invalid_api_key", "not logged in", "missing bearer", "no api key"].iter().any(|w| m.contains(w))
@@ -284,6 +295,25 @@ mod tests {
         }
         let said = "{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"It says: could not be refreshed. Please log out and sign in again.\"}}";
         assert!(!signed_out(said));
+        // As a real Codex said it (the probe's): refused once, tried again and
+        // done, which is no refusal; and refused to the end, which is one.
+        let contract: Value = serde_json::from_str(include_str!("../../../integrations/openai/contract/sign-in.json")).expect("the contract");
+        let log = |lines: &Value| {
+            let line = |l: &Value| match l.as_str().expect("text").split_once(": ") {
+                Some((kind, message)) => json!({ "type": kind, "message": message }).to_string(),
+                None => json!({ "type": l }).to_string(),
+            };
+            lines.as_array().expect("lines").iter().map(line).collect::<Vec<_>>().join("\n")
+        };
+        let recovers = log(&contract["apiKey"]["recovers"]);
+        assert!(recovers.contains("401") && !signed_out(&recovers), "{recovers}");
+        assert!(signed_out(recovers.lines().next().expect("the refusal")), "a run that ends while it is refused");
+        assert!(signed_out(&log(&contract["refreshRefused"]["refresh_token_reused"])));
+        // With no sign-in: a line of its own on standard error, after what else Codex says there.
+        let nobody = contract["notSignedIn"]["stderr"][0].as_str().expect("words");
+        assert!(contract["notSignedIn"]["events"].as_array().is_some_and(Vec::is_empty) && signed_out(&format!("Reading prompt from stdin...\n{nobody}\n")), "{nobody}");
+        assert!(!signed_out(&json!({ "type": "item.completed", "item": { "type": "agent_message", "text": nobody } }).to_string()), "the model's words");
+        assert!(!signed_out(&format!("a command printed: {nobody}")), "a line that quotes it");
     }
 
     #[test]

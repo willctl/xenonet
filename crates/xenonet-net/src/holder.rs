@@ -14,7 +14,11 @@
 //!   hello they hold more, then the rest. Each has `ASK_MS` to move the
 //!   receiver's head; "don't have" (`Control::DontHave`) is an answer, and
 //!   so is an entry that doesn't open or check, and the Want goes to the
-//!   next. When every one was asked, the fetch waits `RETRY_MS` and starts
+//!   next. An answer is at most `SERVE` entries, so a holder whose answer
+//!   was all applied is asked for the next ones, until the receiver holds
+//!   as much as the furthest hello said, and the entry it held behind the
+//!   gap (`Fetches::rest`). When every one was asked, the fetch waits
+//!   `RETRY_MS` and starts
 //!   over. A fork split across two holders is caught by the feed itself:
 //!   the entry the second holder serves names, as `prev`, another entry
 //!   than the one the first served there.
@@ -135,6 +139,34 @@ pub fn answer(from: Pos, held: &[Held], admitted_at: u64, limit: usize) -> Answe
     Answer::Compacted(Box::new(Compacted { compact: compact.clone(), live, headers }), after)
 }
 
+/// What a holder reads of one author's feed to answer a requester admitted
+/// at `admitted_at` from `from` on: `read` gives at most `SERVE` entries
+/// from a place on. History the requester can't be shown is read past, up
+/// to the compact entry that covers it and an answer's worth after that,
+/// since the compact entry can be further on than one read.
+pub fn gather(from: Pos, admitted_at: u64, read: impl Fn(Pos) -> Vec<Held>) -> Vec<Held> {
+    let mut held = read(from);
+    let mut more = held.len() >= SERVE;
+    while more {
+        let Some(history) = held.iter().rposition(|h| hidden(h, admitted_at)) else { break };
+        let compact = held.iter().skip(history + 1).position(|h| h.entry.kind == Kind::Compact).map(|i| i + history + 1);
+        if compact.is_some_and(|c| held.len() - c > SERVE) {
+            break;
+        }
+        let Some(last) = held.last().map(|h| h.entry.pos()) else { break };
+        let next = read(Pos::new(last.inc, last.seq + 1));
+        more = next.len() >= SERVE;
+        for h in next {
+            // Past the compact entry, history again: this answer ends there.
+            if compact.is_some() && hidden(&h, admitted_at) {
+                return held;
+            }
+            held.push(h);
+        }
+    }
+    held
+}
+
 /// The time the chain entry that added a member was made, in ms.
 pub fn admitted_at(roster: &crate::roster::Roster, member: &crate::roster::Member) -> u64 {
     roster.entries().get(usize::try_from(member.since).unwrap_or(usize::MAX)).map_or(u64::MAX, |e| u64::try_from(e.body.at).unwrap_or(0))
@@ -149,6 +181,11 @@ pub type FeedKey = (String, String);
 struct Fetch {
     /// The first place missing.
     from: Pos,
+    /// Where the answer to the last Want starts: the place it named, or
+    /// past the compact entry it began with.
+    asked: Pos,
+    /// Whether the head moved since that Want.
+    moved: bool,
     /// The holders asked since the fetch began, or began again.
     tried: BTreeSet<PeerId>,
     /// The holder asked now, and when.
@@ -171,6 +208,22 @@ pub struct Ask {
 #[derive(Debug, Default)]
 pub struct Fetches {
     open: BTreeMap<FeedKey, Fetch>,
+    /// How far a feed is known to go, by a member's hello or an entry held
+    /// here behind the gap: a fetch goes on, one answer after another, until
+    /// this machine holds as much.
+    targets: BTreeMap<FeedKey, Pos>,
+}
+
+impl Fetch {
+    fn new(from: Pos, asking: Option<(PeerId, u64)>) -> Fetch {
+        Fetch { from, asked: from, moved: false, tried: BTreeSet::new(), asking, parked: None }
+    }
+
+    /// The Want for `to` now, from the first place missing.
+    fn ask(&mut self, to: PeerId, network: &str, author: &str, now: u64) -> Ask {
+        (self.asking, self.parked, self.asked, self.moved) = (Some((to, now)), None, self.from, false);
+        Ask { to, network: network.into(), author: author.into(), from: self.from }
+    }
 }
 
 impl Fetches {
@@ -193,21 +246,27 @@ impl Fetches {
         self.open.get(&(network.to_string(), author.to_string()))?.asking.map(|(p, _)| p)
     }
 
+    /// `author`'s feed goes on up to `at` at least: a fetch of it isn't done
+    /// before that.
+    pub fn upto(&mut self, network: &str, author: &str, at: Pos) {
+        let target = self.targets.entry((network.to_string(), author.to_string())).or_insert(at);
+        *target = at.max(*target);
+    }
+
     /// A gap at `from`, with `holders` the members that may hold it, best
     /// first. The Want to send, if one is to go now: none while a holder
     /// asked for the same place still has time.
     pub fn want(&mut self, network: &str, author: &str, from: Pos, holders: &[PeerId], now: u64) -> Option<Ask> {
         let key = (network.to_string(), author.to_string());
-        let f = self.open.entry(key).or_insert_with(|| Fetch { from, tried: BTreeSet::new(), asking: None, parked: None });
+        let f = self.open.entry(key).or_insert_with(|| Fetch::new(from, None));
         if from > f.from {
             // The head moved: the gap is a new one, and every holder may
             // have it.
-            *f = Fetch { from, tried: BTreeSet::new(), asking: f.asking, parked: None };
+            *f = Fetch::new(from, f.asking);
             // The holder that moved it is asked again first.
             if let Some((p, _)) = f.asking {
                 if holders.contains(&p) {
-                    f.asking = Some((p, now));
-                    return Some(Ask { to: p, network: network.into(), author: author.into(), from });
+                    return Some(f.ask(p, network, author, now));
                 }
             }
             f.asking = None;
@@ -227,11 +286,7 @@ impl Fetches {
             f.tried.insert(p);
         }
         match holders.iter().find(|p| !f.tried.contains(p)) {
-            Some(p) => {
-                f.asking = Some((*p, now));
-                f.parked = None;
-                Some(Ask { to: *p, network: network.into(), author: author.into(), from: f.from })
-            }
+            Some(p) => Some(f.ask(*p, network, author, now)),
             None => {
                 f.parked = Some(now);
                 None
@@ -247,8 +302,7 @@ impl Fetches {
         if f.asking.is_none_or(|(p, _)| p != peer) {
             return None;
         }
-        f.asking = Some((peer, now));
-        Some(Ask { to: peer, network: network.into(), author: author.into(), from: f.from })
+        Some(f.ask(peer, network, author, now))
     }
 
     /// `peer` answered that it doesn't have it, or served something that
@@ -263,11 +317,44 @@ impl Fetches {
     }
 
     /// This machine now holds `author`'s feed up to `head`: a fetch whose
-    /// gap that fills is done.
+    /// gap that fills is done, once it's known to go no further.
     pub fn filled(&mut self, network: &str, author: &str, head: Pos) {
         let key = (network.to_string(), author.to_string());
-        if self.open.get(&key).is_some_and(|f| head >= f.from) {
+        let more = self.targets.get(&key).is_some_and(|t| head < *t);
+        if !more {
+            self.targets.remove(&key);
+        }
+        let Some(f) = self.open.get_mut(&key).filter(|f| head >= f.from) else { return };
+        if more {
+            // A new gap, which a holder that lacked the last one may have.
+            (f.from, f.moved) = (Pos::new(head.inc, head.seq + 1), true);
+            f.tried.clear();
+        } else {
             self.open.remove(&key);
+        }
+    }
+
+    /// `filled`, and the Want for what comes next, once all a holder's
+    /// answer held is applied: to the same holder. Its author (`by_author`,
+    /// where it is) sends everything at once, so a fetch from it is done as
+    /// soon as it moves the head.
+    pub fn rest(&mut self, network: &str, author: &str, head: Pos, by_author: Option<PeerId>, now: u64) -> Option<Ask> {
+        let key = (network.to_string(), author.to_string());
+        if by_author.is_some() && self.asking(network, author) == by_author {
+            self.targets.remove(&key);
+        }
+        self.filled(network, author, head);
+        let f = self.open.get_mut(&key)?;
+        let (peer, _) = f.asking?;
+        let applied = if f.from.inc == f.asked.inc { f.from.seq.saturating_sub(f.asked.seq) } else { f.from.seq.saturating_sub(1) };
+        (f.moved && applied >= SERVE as u64).then(|| f.ask(peer, network, author, now))
+    }
+
+    /// The answer began with a compaction, whose compact entry is at `at`:
+    /// its entries are the ones after it.
+    pub fn compacted(&mut self, network: &str, author: &str, at: Pos) {
+        if let Some(f) = self.open.get_mut(&(network.to_string(), author.to_string())) {
+            f.asked = f.asked.max(Pos::new(at.inc, at.seq + 1));
         }
     }
 
@@ -289,9 +376,14 @@ impl Fetches {
             if !go {
                 continue;
             }
-            if let Some(a) = Self::next(f, network, author, &holders(network, author), now) {
-                out.push(a);
-            }
+            let hs = holders(network, author);
+            // One whose answer moved the head and then stopped (its rate
+            // limit let part of it go) has the rest still.
+            let same = f.asking.map(|(p, _)| p).filter(|p| f.moved && hs.contains(p));
+            out.extend(match same {
+                Some(p) => Some(f.ask(p, network, author, now)),
+                None => Self::next(f, network, author, &hs, now),
+            });
         }
         out
     }
@@ -310,7 +402,9 @@ impl Fetches {
 
     /// A feed's fetch is given up: its author left the network.
     pub fn forget(&mut self, network: &str, author: &str) {
-        self.open.remove(&(network.to_string(), author.to_string()));
+        let key = (network.to_string(), author.to_string());
+        self.open.remove(&key);
+        self.targets.remove(&key);
     }
 }
 
@@ -331,7 +425,9 @@ impl Fetching {
         if at <= mine {
             return None;
         }
-        let peers = self.ahead.entry((network.to_string(), author.to_string())).or_default();
+        let key = (network.to_string(), author.to_string());
+        self.fetches.upto(network, author, at);
+        let peers = self.ahead.entry(key).or_default();
         if !peers.contains(&peer) {
             peers.push(peer);
         }
@@ -428,8 +524,8 @@ pub fn records(answer: Answer, network: &str, author: &str, from: Pos, room: usi
         Answer::DontHave(l) => lack(l),
         Answer::Entries(es) => es.iter().take(room).filter_map(&envelope).map(Out::Envelope).collect(),
         Answer::Compacted(c, after) => {
-            let mut out = vec![Out::Control(Control::Compacted { network: network.into(), author: author.into(), body: c.to_json() })];
-            out.extend(after.iter().take(room.saturating_sub(1)).filter_map(&envelope).map(Out::Envelope));
+            let mut out = crate::parts::split(network, author, &c);
+            out.extend(after.iter().take(room.saturating_sub(out.len())).filter_map(&envelope).map(Out::Envelope));
             out
         }
     }
@@ -646,6 +742,72 @@ mod tests {
         assert_eq!(f.want(N, "a", Pos::new(T, 1), &hs, 0).unwrap().to, p(1));
         let next = f.want(N, "a", Pos::new(T, 257), &hs, 50).unwrap();
         assert_eq!((next.to, next.from), (p(1), Pos::new(T, 257)));
+    }
+
+    #[test]
+    fn a_holders_next_answer_is_asked_for_once_this_one_is_applied_until_the_head_a_hello_named() {
+        let (mut f, hs) = (Fetching::default(), [p(1), p(2)]);
+        let from = f.ahead(N, "a", p(1), Pos::new(T, 600), Pos::new(T, 0)).unwrap();
+        let f = &mut f.fetches;
+        assert_eq!(f.want(N, "a", from, &hs, 0).unwrap().from, Pos::new(T, 1));
+        assert_eq!(f.rest(N, "a", Pos::new(T, 255), None, 10), None, "more of the answer is coming");
+        let next = f.rest(N, "a", Pos::new(T, 256), None, 10).unwrap();
+        assert_eq!((next.to, next.from), (p(1), Pos::new(T, 257)));
+        // A short one, which the holder's rate limit cut: it is asked again,
+        // not the next, when its time is over.
+        assert_eq!(f.rest(N, "a", Pos::new(T, 300), None, 20), None);
+        let due = f.due(10 + ASK_MS, |_, _| hs.to_vec());
+        assert_eq!((due[0].to, due[0].from), (p(1), Pos::new(T, 301)));
+        // An answer that begins with a compaction counts from there.
+        f.compacted(N, "a", Pos::new(T, 400));
+        assert_eq!(f.rest(N, "a", Pos::new(T, 599), None, 30), None, "199 after the compact entry");
+        assert_eq!(f.rest(N, "a", Pos::new(T, 600), None, 40), None);
+        assert!(f.is_empty(), "as far as the hello said");
+    }
+
+    #[test]
+    fn a_fetch_goes_on_to_the_entry_held_behind_the_gap_when_a_holder_has_only_some_of_it() {
+        let (mut f, hs) = (Fetches::default(), [p(9), p(1)]);
+        // The author, just restored, doesn't answer for what it lost, and
+        // the member that has that has only headers of what came next.
+        let (gap, held) = (Pos::new(T, 3), Pos::new(T + 5, 3));
+        f.upto(N, "a", held);
+        assert_eq!(f.want(N, "a", gap, &hs, 0).unwrap().to, p(9));
+        assert_eq!(f.due(ASK_MS, |_, _| hs.to_vec())[0].to, p(1));
+        assert_eq!(f.rest(N, "a", gap, Some(p(9)), ASK_MS + 10), None);
+        assert_eq!(f.rest(N, "a", Pos::new(T + 5, 1), Some(p(9)), ASK_MS + 10), None);
+        let next = f.due(2 * ASK_MS, |_, _| hs.to_vec());
+        assert_eq!((next[0].to, next[0].from), (p(1), Pos::new(T + 5, 2)), "the one that moved the head");
+        assert_eq!(f.lacks(N, "a", p(1), &hs, 2 * ASK_MS + 10).unwrap().to, p(9), "then the author, which has this");
+        assert_eq!(f.rest(N, "a", held, Some(p(9)), 2 * ASK_MS + 20), None);
+        assert!(f.is_empty());
+    }
+
+    #[test]
+    fn a_fetch_from_the_author_is_done_with_its_first_entry() {
+        let mut f = Fetching::default();
+        let from = f.ahead(N, "a", p(1), Pos::new(T, 600), Pos::new(T, 0)).unwrap();
+        assert_eq!(f.fetches.want(N, "a", from, &[p(9), p(1)], 0).unwrap().to, p(9));
+        assert_eq!(f.fetches.rest(N, "a", Pos::new(T, 256), Some(p(9)), 10), None);
+        assert!(f.fetches.is_empty(), "the author sends all it has at once");
+    }
+
+    #[test]
+    fn history_is_read_past_to_the_compact_entry_that_covers_it_and_an_answer_after() {
+        let (key, mut w, mut es) = feed(600);
+        es.push(w.compact(&key, T + 600_000, &[]).unwrap());
+        es.extend((0..600).map(|i| w.write(&key, Kind::Claim, T + 700_000, json!({ "project": "prj_atlas", "path": format!("b{i}.rs") })).unwrap()));
+        let all = held(&es, |s| s > 601);
+        let read = |from: Pos| all.iter().filter(|h| h.entry.pos() >= from).take(SERVE).cloned().collect::<Vec<_>>();
+        let from = Pos::new(es[0].inc, 1);
+        assert_eq!(gather(from, 0, read).len(), SERVE, "a member there from the start: one answer's worth");
+        let got = gather(from, T + 650_000, read);
+        let Answer::Compacted(c, after) = answer(from, &got, T + 650_000, SERVE) else { panic!("a compaction") };
+        assert_eq!((c.compact.seq, after.len()), (601, SERVE));
+        // Cut at the first entry past it that is history again.
+        let all = held(&es, |s| s > 601 && s != 610);
+        let read = |from: Pos| all.iter().filter(|h| h.entry.pos() >= from).take(SERVE).cloned().collect::<Vec<_>>();
+        assert_eq!(answer(from, &gather(from, T + 800_000, read), T + 800_000, SERVE), Answer::DontHave(Lack::History), "read with it, the author answers");
     }
 
     #[test]

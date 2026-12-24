@@ -15,10 +15,13 @@ use crate::runtime::blocks::{health_of, Blocks, Reported};
 use crate::runtime::config::MapConfig;
 use crate::runtime::demo::DemoWorld;
 use crate::runtime::gatherer::{Gather, Options};
-use crate::runtime::git::RepoWatch;
+use crate::runtime::git::{same_status, RepoWatch};
 use crate::runtime::identities::IdentityWatch;
+use crate::runtime::listing::Listing;
 use crate::runtime::live::{Event, Live};
-use crate::runtime::projects::Projects;
+use crate::runtime::projects::{Projects, Scanned};
+use crate::runtime::refreshes::{Phases, Refreshes};
+use crate::runtime::rooted::{Parts, Rooted};
 use crate::runtime::saved::Saved;
 use crate::runtime::search::TranscriptSearch;
 use crate::runtime::stats::Stats;
@@ -32,7 +35,7 @@ use std::collections::{HashMap, HashSet};
 use std::convert::Infallible;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 use tokio::sync::watch;
 use xenonet_adapter::apps::{tailed_or_text, untailed, App};
 use xenonet_adapter::reader::{Lister, ListerEnv};
@@ -93,6 +96,9 @@ struct Map_ {
 
 struct Inner {
     map: Map_,
+    /// The projects of each folder scanned, as its last scan that could read
+    /// it found them (`keep_projects`).
+    kept: HashMap<String, Vec<Value>>,
     memory: Memory,
     /// The projects folder in use (`crate::workspace`).
     projects_dir: String,
@@ -110,9 +116,15 @@ type Watches = Vec<(Arc<dyn Platform>, Vec<WatchSpec>)>;
 
 pub struct MapState {
     me: Weak<MapState>,
+    /// When it was made, before anything was read, by the files' clock.
+    made: SystemTime,
     pub cfg: MapConfig,
     store: Saved,
     vendor: Arc<Vendor>,
+    /// XenoNet's, as a lister tells its app.
+    lister_version: String,
+    /// One change to the folders she names at a time.
+    naming: tokio::sync::Mutex<()>,
     emitter: Emitter,
     /// The decider the project picks ask, once the service has it.
     decider: Slot<Arc<dyn Decider>>,
@@ -120,7 +132,7 @@ pub struct MapState {
     pub live: Arc<Live>,
     /// The adapters' listers of their apps' sessions, in the registry's
     /// order.
-    listers: Vec<(&'static App, Arc<dyn Lister>)>,
+    listers: Vec<(&'static App, Arc<Rooted>)>,
     projects_scan: Arc<Projects>,
     repos: Arc<RepoWatch>,
     identities: Option<Arc<IdentityWatch>>,
@@ -137,14 +149,16 @@ pub struct MapState {
     observed: Vec<Arc<crate::runtime::observed::Observed>>,
     inner: Mutex<Inner>,
     refreshing: Mutex<Option<watch::Receiver<Done>>>,
+    /// How the refreshes went and where their time went.
+    refreshes: Arc<Refreshes>,
     repo_pass: tokio::sync::Mutex<()>,
     version: AtomicU64,
     listening: AtomicBool,
     live_queued: AtomicBool,
     /// The apps' watches, until `begin` starts the watcher with them.
     watches: Mutex<Watches>,
-    /// Asks for the map to be made again within a while (`refresh_in`).
-    refresher: Mutex<Option<tokio::sync::mpsc::UnboundedSender<Duration>>>,
+    /// Asks for the map to be made again (`refresh_in`).
+    refresher: Mutex<Option<tokio::sync::mpsc::UnboundedSender<Ask>>>,
     /// Each repo watched, by project key: its specs, and its config file.
     repo_watches: Mutex<HashMap<String, (Vec<WatchSpec>, std::path::PathBuf)>>,
     /// The repos whose status is to be read again shortly (`repo_soon`).
@@ -155,11 +169,32 @@ pub struct MapState {
     pub sent: Mutex<Vec<(String, Value)>>,
 }
 
+/// The roots a refresh couldn't read.
+#[derive(Default)]
+struct Unread {
+    /// Their path keys, each with that of the folder it leads to when it's
+    /// a link, which is the path sessions record.
+    keys: Vec<String>,
+    /// Why not, for the `projects` source.
+    why: Vec<String>,
+}
+
+impl Unread {
+    fn add(&mut self, root: &str, why: String) {
+        let at = std::path::Path::new(root);
+        // The link itself is still there to read when its drive is out.
+        let leads = std::fs::read_link(at).ok().map(|to| at.parent().unwrap_or(at).join(to).to_string_lossy().into_owned());
+        self.keys.extend([Some(root.to_string()), leads].into_iter().flatten().filter_map(|p| path_key(&p)));
+        self.why.push(why);
+    }
+}
+
 /// What a refresh gathers for an app the map lists: its sessions, and its
 /// own projects when it keeps some.
 struct Gathers {
     app: &'static App,
     sessions: Arc<Gather>,
+    listing: Listing,
     projects: Option<Arc<Gather>>,
 }
 
@@ -252,6 +287,82 @@ pub fn all_transcript_dirs(cfg: &MapConfig, app: &str) -> Vec<String> {
     cfg.roots(app).iter().flat_map(|r| p.transcript_dirs(&r.folder)).collect()
 }
 
+/// Each app's transcript folders, in the registry's order.
+fn transcripts_by_app(cfg: &MapConfig) -> Vec<(String, Vec<String>)> {
+    xenonet_adapter::platforms().iter().map(|p| (p.id().to_string(), all_transcript_dirs(cfg, p.id()))).filter(|(_, d)| !d.is_empty()).collect()
+}
+
+/// The folders search indexes, each with its app.
+fn searched_dirs(by_app: &[(String, Vec<String>)]) -> Vec<(String, String)> {
+    by_app.iter().flat_map(|(app, ds)| ds.iter().map(move |d| (d.clone(), app.clone()))).collect()
+}
+
+/// The folder each app writes its transcripts in now, under every root it is
+/// read from, which the tailer follows.
+pub fn tailed_dirs(cfg: &MapConfig) -> Vec<(String, String)> {
+    xenonet_adapter::platforms()
+        .iter()
+        .flat_map(|p| cfg.roots(p.id()).into_iter().filter_map(|r| Some((p.transcript_dirs(&r.folder).into_iter().next()?, p.id().to_string()))))
+        .collect()
+}
+
+/// The folders she named whose plan usage is asked for.
+pub fn usage_dirs(cfg: &MapConfig) -> Vec<String> {
+    crate::apps::plan_usage().into_iter().flat_map(|(app, _)| cfg.roots(&app.id)).filter_map(|r| r.root).collect()
+}
+
+/// The app whose transcripts name the account they ran as, and the folders
+/// they are in.
+fn owners(cfg: &MapConfig) -> Option<(String, Vec<String>)> {
+    let p = xenonet_adapter::platforms().iter().find(|p| p.signin().is_some_and(|s| s.owners))?;
+    Some((p.id().to_string(), cfg.roots(p.id()).into_iter().map(|r| r.folder).collect()))
+}
+
+/// What a lister or a watch of one of an app's roots is made with: `folder`
+/// is the root's, `own` whether it's the app's own.
+fn lister_env<'a>(cfg: &'a MapConfig, folder: &'a str, own: bool, version: &'a str) -> ListerEnv<'a> {
+    ListerEnv {
+        home_dir: &cfg.home_dir,
+        root: folder,
+        desktop_dir: if own { cfg.claude_desktop_dir.as_deref() } else { None },
+        state_dir: &cfg.state_dir,
+        env: &cfg.env,
+        version,
+        handle: tokio::runtime::Handle::current(),
+    }
+}
+
+/// An app's roots as its listers and watches take them: its own folder first
+/// ("" for an app that keeps none), then those she named.
+fn read_roots(cfg: &MapConfig, app: &str) -> Vec<(Option<String>, String)> {
+    let roots: Vec<_> = cfg.roots(app).into_iter().map(|r| (r.root, r.folder)).collect();
+    if roots.is_empty() {
+        vec![(None, String::new())]
+    } else {
+        roots
+    }
+}
+
+/// A lister for each of an app's roots, those in `have` kept. None for an
+/// app XenoNet lists no sessions of.
+fn listers_of(cfg: &MapConfig, p: &dyn Platform, version: &str, have: &Parts) -> Parts {
+    read_roots(cfg, p.id())
+        .into_iter()
+        .filter_map(|(root, folder)| {
+            if let Some((_, l)) = have.iter().find(|(r, _)| *r == root) {
+                return Some((root, l.clone()));
+            }
+            let l = p.lister(&lister_env(cfg, &folder, root.is_none(), version))?;
+            Some((root, Arc::from(l)))
+        })
+        .collect()
+}
+
+/// What is watched for an app, under all its roots.
+fn watch_of(cfg: &MapConfig, p: &dyn Platform, version: &str) -> Vec<WatchSpec> {
+    read_roots(cfg, p.id()).iter().flat_map(|(root, folder)| p.watch(&lister_env(cfg, folder, root.is_none(), version))).collect()
+}
+
 /// The apps' sign-ins, one for each kind of account (the registry's
 /// `identity`), in its order: each in the file its adapter names.
 fn signin_files(cfg: &MapConfig) -> Vec<crate::runtime::identities::SigninFile> {
@@ -264,10 +375,10 @@ fn signin_files(cfg: &MapConfig) -> Vec<crate::runtime::identities::SigninFile> 
             let mut out = vec![crate::runtime::identities::SigninFile { kind, root: None, file, read: s.read }];
             // Each root she named has a sign-in file of its own.
             out.extend(
-                cfg.named_roots
-                    .iter()
-                    .filter(|r| r.app == a.id)
-                    .filter_map(|r| Some(crate::runtime::identities::SigninFile { kind, root: r.root.clone(), file: r.signin.clone()?, read: s.read })),
+                cfg.roots(&a.id)
+                    .into_iter()
+                    .filter(|r| r.root.is_some())
+                    .filter_map(|r| Some(crate::runtime::identities::SigninFile { kind, root: r.root, file: r.signin?, read: s.read })),
             );
             out
         })
@@ -285,23 +396,12 @@ impl MapState {
     /// version and decider are `env`'s.
     pub fn new(cfg: MapConfig, store: Saved, vendor: Arc<Vendor>, env: &WireEnv, readers: Readers, live: Arc<Live>) -> Arc<MapState> {
         let (emitter, decider, version) = (env.emitter.clone(), env.decider.clone(), env.version.as_str());
-        // Each app's transcript folders, in the registry's order.
-        let dirs: Vec<(String, Vec<String>)> =
-            xenonet_adapter::platforms().iter().map(|p| (p.id().to_string(), all_transcript_dirs(&cfg, p.id()))).filter(|(_, d)| !d.is_empty()).collect();
-        let roots: Vec<(String, String)> = dirs.iter().flat_map(|(app, ds)| ds.iter().map(move |d| (d.clone(), app.clone()))).collect();
-        let search = TranscriptSearch::new(&std::path::Path::new(&cfg.cache_dir).join("search.sqlite").to_string_lossy(), &roots, vendor.clone());
+        let dirs = transcripts_by_app(&cfg);
+        let search = TranscriptSearch::new(&std::path::Path::new(&cfg.cache_dir).join("search.sqlite").to_string_lossy(), &searched_dirs(&dirs), vendor.clone());
         let stats = Stats::new(dirs, vendor.clone());
         let identities = cfg.identities.then(|| {
             IdentityWatch::new(
-                crate::runtime::identities::Files {
-                    home: cfg.home_dir.clone(),
-                    signins: signin_files(&cfg),
-                    gh_config_dir: cfg.gh_config_dir.clone(),
-                    owners: xenonet_adapter::platforms()
-                        .iter()
-                        .find(|p| p.signin().is_some_and(|s| s.owners))
-                        .map(|p| (p.id().to_string(), cfg.roots(p.id()).into_iter().map(|r| r.folder).collect())),
-                },
+                crate::runtime::identities::Files { home: cfg.home_dir.clone(), signins: signin_files(&cfg), gh_config_dir: cfg.gh_config_dir.clone(), owners: owners(&cfg) },
                 vendor.clone(),
                 &cfg.env,
                 cfg.clock.clone(),
@@ -313,65 +413,34 @@ impl MapState {
         let saved = store.workspace_root();
         let root = workspace::root(cfg.env_projects_dir.as_deref(), Some(&saved), &cfg.home_dir);
         let projects_dir = root["path"].as_str().unwrap_or(&cfg.projects_dir).to_string();
-        let handle = tokio::runtime::Handle::current();
         // An app read from several folders has a lister for each, answering
         // as one; its default folder's comes first.
-        let listers: Vec<(&'static App, Arc<dyn Lister>)> = xenonet_adapter::platforms()
+        let listers: Vec<(&'static App, Arc<Rooted>)> = xenonet_adapter::platforms()
             .iter()
-            .filter_map(|p| {
-                let app = p.app();
-                let roots = cfg.roots(&app.id);
-                fn at<'a>(cfg: &'a MapConfig, folder: &'a str, default: bool, version: &'a str, handle: &tokio::runtime::Handle) -> ListerEnv<'a> {
-                    ListerEnv {
-                        home_dir: &cfg.home_dir,
-                        root: folder,
-                        desktop_dir: if default { cfg.claude_desktop_dir.as_deref() } else { None },
-                        state_dir: &cfg.state_dir,
-                        env: &cfg.env,
-                        version,
-                        handle: handle.clone(),
-                    }
-                }
-                if roots.len() <= 1 {
-                    let l = p.lister(&at(&cfg, cfg.folder(&app.id), true, version, &handle))?;
-                    return Some((app, Arc::from(l)));
-                }
-                let parts: Vec<(Option<String>, Arc<dyn Lister>)> =
-                    roots.iter().filter_map(|r| Some((r.root.clone(), Arc::from(p.lister(&at(&cfg, &r.folder, r.root.is_none(), version, &handle))?)))).collect();
-                (!parts.is_empty()).then(|| (app, Arc::new(crate::runtime::rooted::Rooted::new(parts)) as Arc<dyn Lister>))
-            })
+            .map(|p| (p.app(), listers_of(&cfg, &**p, version, &Parts::new())))
+            .filter(|(_, parts)| !parts.is_empty())
+            .map(|(app, parts)| (app, Arc::new(Rooted::new(parts))))
             .collect();
-        let mut watches = xenonet_adapter::platforms().watches(|app| ListerEnv {
-            home_dir: &cfg.home_dir,
-            root: cfg.folder(&app.id),
-            desktop_dir: cfg.claude_desktop_dir.as_deref(),
-            state_dir: &cfg.state_dir,
-            env: &cfg.env,
-            version,
-            handle: handle.clone(),
-        });
-        // What the other roots write is watched too, under the same app.
-        for r in &cfg.named_roots {
-            let Some(p) = xenonet_adapter::platforms().get(&r.app) else { continue };
-            let specs =
-                p.watch(&ListerEnv { home_dir: &cfg.home_dir, root: &r.folder, desktop_dir: None, state_dir: &cfg.state_dir, env: &cfg.env, version, handle: handle.clone() });
-            match watches.iter_mut().find(|(q, _)| q.id() == r.app) {
-                Some((_, have)) => have.extend(specs),
-                None if !specs.is_empty() => watches.push((p.clone(), specs)),
-                None => {}
-            }
-        }
+        let watches = xenonet_adapter::platforms().iter().map(|p| (p.clone(), watch_of(&cfg, &**p, version))).filter(|(_, specs)| !specs.is_empty()).collect();
         let gathers = listers
             .iter()
             .filter_map(|(app, _)| {
                 let p = xenonet_adapter::platforms().get(&app.id)?;
-                Some(Gathers { app, sessions: gatherer(&p.sessions_gatherer()), projects: p.keeps_projects().then(|| gatherer(&format!("{}-projects", app.id))) })
+                Some(Gathers {
+                    app,
+                    sessions: gatherer(&p.sessions_gatherer()),
+                    listing: Listing::default(),
+                    projects: p.keeps_projects().then(|| gatherer(&format!("{}-projects", app.id))),
+                })
             })
             .collect();
         let state = Arc::new_cyclic(|me| MapState {
             me: me.clone(),
+            made: SystemTime::now(),
             store: store.clone(),
             vendor: vendor.clone(),
+            lister_version: version.to_string(),
+            naming: tokio::sync::Mutex::new(()),
             emitter,
             decider,
             readers,
@@ -387,8 +456,16 @@ impl MapState {
             runs: Mutex::new(ReportedRuns::new()),
             opencode: Mutex::new(xenonet_sources::native::plugins::Plugins::new()),
             observed: crate::runtime::observed::Observed::all(&cfg, &vendor),
-            inner: Mutex::new(Inner { map: Map_ { sources: json!([]), ..Default::default() }, memory: Memory::new(), projects_dir, demo_titles: Vec::new(), repo_pass_for: None }),
+            inner: Mutex::new(Inner {
+                map: Map_ { sources: json!([]), ..Default::default() },
+                kept: HashMap::new(),
+                memory: Memory::new(),
+                projects_dir,
+                demo_titles: Vec::new(),
+                repo_pass_for: None,
+            }),
             refreshing: Mutex::new(None),
+            refreshes: Arc::new(Refreshes::new(cfg.clock.clone())),
             repo_pass: tokio::sync::Mutex::new(()),
             version: AtomicU64::new(0),
             listening: AtomicBool::new(false),
@@ -421,10 +498,10 @@ impl MapState {
         for l in vendor.blocks() {
             let _ = b.add(l, None);
         }
-        if let Some(a) = live.anthropic.clone() {
+        if let Some(a) = live.usage.as_ref().and_then(|u| u.default.clone()) {
             let _ = b.add(a, None);
         }
-        if let Some((d, _)) = live.desktop.clone() {
+        if let Some((d, _)) = live.usage.as_ref().and_then(|u| u.desktop.clone()) {
             let _ = b.add(d, None);
         }
         if let Some(i) = state.identities.clone() {
@@ -435,6 +512,7 @@ impl MapState {
         }
         let _ = b.add(state.repos.clone(), None);
         let _ = b.add(state.projects_scan.clone(), Some("projects"));
+        let _ = b.add(state.refreshes.clone(), None);
         state
     }
 
@@ -467,7 +545,7 @@ impl MapState {
     }
 
     /// The lister of `app`'s sessions, when an adapter brings one.
-    fn lister(&self, app: &str) -> Option<Arc<dyn Lister>> {
+    fn lister(&self, app: &str) -> Option<Arc<Rooted>> {
         self.listers.iter().find(|(a, _)| a.id == app).map(|(_, l)| l.clone())
     }
 
@@ -538,6 +616,7 @@ impl MapState {
     // ---------- refreshing ----------
 
     /// One refresh at a time: one asked for while another runs shares it.
+    /// One that fails says so in the log.
     pub async fn refresh_map(&self) -> Result<Value, String> {
         let Some(me) = self.arc() else { return Err("XenoNet is stopping".into()) };
         let mut rx = {
@@ -548,7 +627,15 @@ impl MapState {
                     let (tx, rx) = watch::channel(None);
                     *g = Some(rx.clone());
                     tokio::spawn(async move {
-                        let r = me.refresh_now().await;
+                        // On a task of its own: a reader that panics fails
+                        // this refresh, with its message, and the next one
+                        // still starts.
+                        let m = me.clone();
+                        let r = tokio::spawn(async move { m.refresh_now().await }).await.unwrap_or_else(|e| Err(crate::runtime::util::why_ended(e)));
+                        if let Err(e) = &r {
+                            me.refreshes.failed(e);
+                            log("error", "state.refresh", &format!("refresh failed: {e}"));
+                        }
                         *lock(&me.refreshing) = None;
                         let _ = tx.send(Some(r));
                     });
@@ -580,13 +667,26 @@ impl MapState {
         self.refresh_map().await
     }
 
-    async fn gather_sessions(&self, app: &str) -> Result<Value, String> {
+    // Whether a session is in a folder its app is still read from: its own,
+    // or one she names now.
+    fn still_read(&self, app: &str, session: &Value) -> bool {
+        s(session, "root").is_none_or(|r| self.cfg.roots(app).iter().any(|n| n.root.as_deref() == Some(r)))
+    }
+
+    async fn gather_sessions(&self, g: &Gathers) -> Result<Value, String> {
+        let app = g.app.id.as_str();
         match &self.readers {
-            Readers::Demo(d) => d.sessions(app).map(Value::Array),
+            // The made-up sessions of a folder she named, while it's named.
+            Readers::Demo(d) => d.sessions(app).map(|list| Value::Array(list.into_iter().filter(|x| self.still_read(app, x)).collect())),
             Readers::Real => {
                 let Some(l) = self.lister(app) else { return Err(format!("XenoNet doesn't list {app}'s sessions")) };
-                let vendor = self.vendor.clone();
-                crate::runtime::util::blocking(move || l.sessions(&*vendor)).await.map(Value::Array)
+                let (vendor, me) = (self.vendor.clone(), self.me.clone());
+                let again = move || {
+                    if let Some(m) = me.upgrade() {
+                        m.ask_refresher(Ask::Late);
+                    }
+                };
+                g.listing.ask(self.cfg.list_within, move || l.sessions(&*vendor), again).await.map(Value::Array)
             }
         }
     }
@@ -623,6 +723,7 @@ impl MapState {
     }
 
     async fn refresh_now(&self) -> Result<Value, String> {
+        let mut phases = Phases::start();
         // The projects folder as this refresh found it, for all of it.
         let root = self.projects_dir();
         // The apps that keep projects of their own come first, each with its
@@ -632,7 +733,7 @@ impl MapState {
         let mut runs: Vec<std::pin::Pin<Box<dyn std::future::Future<Output = Value> + Send + '_>>> = Vec::new();
         for g in &order {
             let id = g.app.id.as_str();
-            runs.push(Box::pin(g.sessions.run(false, None, move || self.gather_sessions(id))));
+            runs.push(Box::pin(g.sessions.run(false, None, move || self.gather_sessions(g))));
             if let Some(p) = &g.projects {
                 runs.push(Box::pin(p.run(false, None, move || self.gather_native(id))));
             }
@@ -653,9 +754,11 @@ impl MapState {
             }
         }
         let native = Value::Array(native);
+        phases.end("sessions");
         // Keep the previous sessions for a source that failed this round, so
-        // a transient error doesn't make half the graph vanish.
-        let prev: Vec<Value> = self.all_nodes().into_iter().filter(|n| s(n, "kind") == Some("session")).collect();
+        // a transient error doesn't make half the graph vanish: all but those
+        // of a folder she took away since.
+        let prev: Vec<Value> = self.all_nodes().into_iter().filter(|n| s(n, "kind") == Some("session") && self.still_read(s(n, "app").unwrap_or_default(), n)).collect();
         // Observed runs, unless XenoNet reads the same run itself.
         let readers = self.observed.clone();
         crate::runtime::util::blocking(move || readers.iter().for_each(|o| o.read())).await;
@@ -665,6 +768,9 @@ impl MapState {
         let lists: Vec<(&str, bool, &[Value])> = lists_found.iter().map(|(app, list, st)| (*app, ok(st), items(Some(list)))).collect();
         let clashes = clashes_in(&lists);
         let mut sessions = decide::merge_sessions(&prev, &lists, &observed, &titles);
+        // What XenoNet saw the confined ones reach for, from its own records.
+        crate::runtime::evidence::mark(&self.cfg.state_dir, &mut sessions);
+        phases.end("observed");
         // Where sessions ran is evidence of where the projects are, so the
         // scan comes after the session lists.
         let session_dirs = decide::session_dirs(&sessions);
@@ -672,33 +778,41 @@ impl MapState {
         let rules = self.project_rules(true, &root);
         let t0 = self.now();
         let scanned = self.projects_scan.scan(&root, session_dirs.clone(), rules.clone(), self.cfg.project_limits.clone(), false, None).await;
-        let (mut projects, scan, mut projects_st) = match scanned {
-            Ok(found) => {
-                let list = Value::Array(found.projects.clone());
-                (found.projects, Some(found.scan), decide::source_status("projects", true, Some(&num(self.now() - t0)), Some(&list), None))
-            }
-            Err(e) => (Vec::new(), None, decide::source_status("projects", false, Some(&num(self.now() - t0)), None, Some(&json!(e)))),
-        };
+        let ms = num(self.now() - t0);
+        let scan = scanned.as_ref().ok().map(|f| f.scan.clone());
+        let mut unread = Unread::default();
+        let mut projects = self.keep_projects(&root, scanned, &mut unread);
+        phases.end("projects");
         // The other roots you named, each scanned on a walk of its own; a
         // folder two of them hold is listed once.
         let roots = self.store.roots();
         for r in &roots {
             let rules = self.project_rules(false, r);
-            if let Ok(found) = self.projects_scan.scan(r, session_dirs.clone(), rules, self.cfg.project_limits.clone(), true, None).await {
-                for p in found.projects {
-                    if !projects.iter().any(|q| q.get("key") == p.get("key")) {
-                        projects.push(p);
-                    }
+            let scanned = self.projects_scan.scan(r, session_dirs.clone(), rules, self.cfg.project_limits.clone(), true, None).await;
+            for p in self.keep_projects(r, scanned, &mut unread) {
+                if !projects.iter().any(|q| q.get("key") == p.get("key")) {
+                    projects.push(p);
                 }
             }
         }
+        let all_read = unread.why.is_empty();
+        let mut projects_st = decide::source_status("projects", all_read, Some(&ms), Some(&json!(projects)), Some(&json!(unread.why.join("; "))));
         for p in &mut projects {
             let key = p.get("key").map(display).unwrap_or_default();
             if let Some(m) = p.as_object_mut() {
                 m.insert("rule".into(), rules.get(&key).cloned().unwrap_or(Value::Null));
             }
         }
-        self.checkouts(&mut projects, &session_dirs);
+        phases.end("roots");
+        // The store and the repos are read off the runtime's threads.
+        let Some(me) = self.arc() else { return Err("XenoNet is stopping".into()) };
+        let (m, unread) = (me.clone(), unread.keys);
+        let projects = crate::runtime::util::blocking(move || {
+            m.checkouts(&mut projects, &session_dirs, &unread);
+            projects
+        })
+        .await;
+        phases.end("checkouts");
         // Each of this machine's sessions is an agent, its id made the
         // first time the map lists it; a run in a cell is not one, since
         // nothing is ever sent to it.
@@ -707,7 +821,8 @@ impl MapState {
             .filter(|s| s.get("host").is_none() && s.get("observed").is_none() && s.get("runsIn") != Some(&json!("cell")))
             .filter_map(|s| s.get("id").and_then(Value::as_str).map(String::from))
             .collect();
-        let agents = self.store.agents_of(&mine);
+        let store = self.store.clone();
+        let agents = crate::runtime::util::blocking(move || store.agents_of(&mine)).await;
         for s in &mut sessions {
             if let Some(a) = s.get("id").and_then(Value::as_str).and_then(|id| agents.get(id)).cloned() {
                 if let Some(m) = s.as_object_mut() {
@@ -715,7 +830,8 @@ impl MapState {
                 }
             }
         }
-        if let Some(sc) = scan.as_ref().filter(|sc| truthy(sc.get("ok"))) {
+        phases.end("agents");
+        if let Some(sc) = scan.as_ref().filter(|_| all_read) {
             projects_st["count"] = sc.get("projects").cloned().unwrap_or(Value::Null);
             projects_st["note"] = json!(decide::projects_note(sc));
         }
@@ -730,12 +846,15 @@ impl MapState {
             }
             now
         };
-        self.sync_watches(&projects);
+        let list = projects.clone();
+        crate::runtime::util::blocking(move || me.sync_watches(&list)).await;
+        phases.end("watches");
         // Just after the projects folder changed, its repos' status and git
         // identities are read first, so the new map goes out whole.
         if repo_pass {
             self.repo_pass().await;
         }
+        phases.end("repos");
         let wiki = match &self.cfg.wiki_dir {
             Some(dir) => {
                 let (dir, list, rootv, server, now) = (dir.clone(), Value::Array(projects.clone()), json!(root), self.cfg.wiki_server.clone(), self.now());
@@ -753,6 +872,7 @@ impl MapState {
             }
             None => None,
         };
+        phases.end("wiki");
         let hidden = self.cfg.hidden();
         let mut resources: Vec<Value> = items(self.live.snapshot().get("resources")).to_vec();
         if self.cfg.demo {
@@ -783,6 +903,7 @@ impl MapState {
                 }
             }
         }
+        phases.end("graph");
         // Who each session ran as, and whose each project is.
         let identities_st = match &self.identities {
             None => None,
@@ -808,6 +929,7 @@ impl MapState {
                 })
             }
         };
+        phases.end("identities");
         if let Some(g) = graph.as_object_mut() {
             g.entry("identities").or_insert_with(|| json!([]));
             g.insert("hideIdentities".into(), Value::Bool(self.cfg.hide_identities));
@@ -838,7 +960,7 @@ impl MapState {
         let (pulses, changed) = {
             let mut g = lock(&self.inner);
             let pulses = g.memory.updated(&sessions);
-            let changed = g.memory.changed(&graph);
+            let changed = g.map.graph.as_ref().is_none_or(|before| decide::map_changed(before, &graph));
             let nodes = items(graph.get("nodes"));
             let index = index_of(nodes);
             for id in clashes.difference(&g.map.clashes) {
@@ -851,10 +973,11 @@ impl MapState {
                 .filter(|l| s(l, "kind") != Some("lineage-cross"))
                 .map(|l| (l.get("target").map(display).unwrap_or_default(), l.get("source").map(display).unwrap_or_default()))
                 .collect();
-            g.map.sources = sources;
+            g.map.sources.clone_from(&sources);
             g.map.graph = Some(graph.clone());
             (pulses, changed)
         };
+        phases.end("index");
         self.version.fetch_add(1, Ordering::SeqCst);
         // Made again when the clock alone would change it.
         let now = self.now();
@@ -867,14 +990,35 @@ impl MapState {
         for id in pulses {
             self.emit("pulse", json!({ "nodeId": id, "reason": "updated" }));
         }
+        phases.end("events");
+        self.refreshes.done(&phases, &sources);
         Ok(graph)
+    }
+
+    /// The projects a scan of `root` found; when it couldn't be read (its
+    /// drive is out, or its permission gone for a moment), the ones it had
+    /// before, with the root noted in `unread`: an unread folder isn't an
+    /// empty one.
+    fn keep_projects(&self, root: &str, scanned: Result<Scanned, String>, unread: &mut Unread) -> Vec<Value> {
+        let why = match scanned {
+            Ok(f) if truthy(f.scan.get("ok")) => {
+                lock(&self.inner).kept.insert(root.to_string(), f.projects.clone());
+                return f.projects;
+            }
+            Ok(f) => f.scan.get("error").and_then(Value::as_str).map_or_else(|| format!("couldn't read {root}"), String::from),
+            Err(e) => e,
+        };
+        unread.add(root, why);
+        lock(&self.inner).kept.get(root).cloned().unwrap_or_default()
     }
 
     /// Every project the scans found and every folder a session ran in,
     /// diffed into the store's checkouts; each project then names its
     /// checkout, the project it's in (or would join) and whether you
-    /// confirmed it there.
-    fn checkouts(&self, projects: &mut [Value], session_dirs: &[Value]) {
+    /// confirmed it there. The checkouts in a root that can't be read now
+    /// (`unread`, path keys) stay as the store has them: looked for on the
+    /// disk, they'd be gone.
+    fn checkouts(&self, projects: &mut [Value], session_dirs: &[Value], unread: &[String]) {
         let mut found: Vec<Value> = Vec::new();
         let mut seen: HashSet<String> = HashSet::new();
         for p in projects.iter() {
@@ -889,7 +1033,7 @@ impl MapState {
                 found.push(json!({ "path": path, "why": "session" }));
             }
         }
-        let Some(by_key) = self.store.reconcile_checkouts(found) else { return };
+        let Some(by_key) = self.store.reconcile_checkouts(found, unread) else { return };
         for p in projects.iter_mut() {
             let Some(ch) = p.get("key").and_then(Value::as_str).and_then(|k| by_key.get(k)).cloned() else { continue };
             if let Some(m) = p.as_object_mut() {
@@ -950,16 +1094,14 @@ impl MapState {
     async fn repo_pass(&self) -> bool {
         let _one = self.repo_pass.lock().await;
         let projects = lock(&self.inner).map.projects.clone();
-        let sig = |r: &RepoWatch| {
-            xenonet_text::json::stringify(&Value::Array(r.status().into_iter().map(|(k, v)| json!([k, v.get("dirty"), v.get("branch"), v.get("ahead")])).collect()), 0)
-        };
-        let before = sig(&self.repos);
+        let before = self.repos.status();
         self.repos.refresh(&projects).await;
         let ids = match &self.identities {
             Some(w) => w.refresh_repos(&projects).await,
             None => false,
         };
-        before != sig(&self.repos) || ids
+        let now = self.repos.status();
+        ids || before.len() != now.len() || before.iter().zip(&now).any(|((a, was), (b, is))| a != b || !same_status(Some(was), Some(is)))
     }
 
     /// The repos' pass, and a refresh when it changed something.
@@ -983,6 +1125,9 @@ impl MapState {
     // watched again. The projects folder itself isn't watched: on a Mac
     // that would hear every file written under it (builds included); a
     // folder made there shows with its first session, or the reconcile.
+    // A repo the map keeps while its drive is out can't be opened, so it's
+    // let go here and watched anew once it's back: a drive takes the
+    // system's watches of its folders with it when it goes.
     fn sync_watches(&self, projects: &[Value]) {
         let want: HashMap<String, (Vec<WatchSpec>, std::path::PathBuf)> = projects
             .iter()
@@ -993,8 +1138,9 @@ impl MapState {
             })
             .collect();
         let mut have = lock(&self.repo_watches);
-        // One change to what the system watches, not one per repo: each
-        // costs an FSEvents restart on macOS (`Live::watch_many`).
+        // The watcher follows by itself (`Live::watch_many`): on a Mac a
+        // change to what it watches can take seconds, which a refresh
+        // doesn't wait for.
         let removes: Vec<String> = have.keys().filter(|k| !want.contains_key(*k)).map(|k| format!("{REPO_WATCH}{k}")).collect();
         let adds: Vec<(String, Vec<WatchSpec>)> = want.iter().filter(|(k, w)| have.get(*k) != Some(*w)).map(|(k, w)| (format!("{REPO_WATCH}{k}"), w.0.clone())).collect();
         if !removes.is_empty() || !adds.is_empty() {
@@ -1019,6 +1165,25 @@ impl MapState {
             // working session's lines are.
             self.refresh_in(Duration::from_millis(LINES_SETTLE_MS));
         }
+    }
+
+    // Watches just made miss what came before them. A repo's status and
+    // identity are read again. The wiki, the observed readers and the cells'
+    // runs are read with the whole map, every app's sessions listed too, so
+    // the map is made again only when something of theirs has changed since
+    // the start.
+    fn missed(&self, owners: Vec<(String, Vec<WatchSpec>)>) {
+        let Some(me) = self.arc() else { return };
+        let (repos, others): (Vec<_>, Vec<_>) = owners.into_iter().partition(|(k, _)| k.starts_with(REPO_WATCH));
+        tokio::spawn(async move {
+            let since = me.made;
+            if crate::runtime::util::blocking(move || others.iter().flat_map(|(_, specs)| specs).any(|w| changed_since(w, &w.root, since))).await {
+                me.refresh_in(Duration::ZERO);
+            }
+            if !repos.is_empty() {
+                me.refresh_repos().await;
+            }
+        });
     }
 
     // A repo read again, and the map made again when that changed it.
@@ -1135,6 +1300,7 @@ impl MapState {
                 // that changed or a session gone change the map: it's made
                 // again, a moment later.
                 Event::NewFile(_) | Event::Changed { .. } if listening => self.refresh_in(Duration::from_millis(SETTLE_MS)),
+                Event::Watched(owners) if listening => self.missed(owners),
                 // The reconcile read what the watcher missed: the repos'
                 // status and identities are read again too.
                 Event::Reconciled { app: None, .. } if listening => {
@@ -1185,9 +1351,7 @@ impl MapState {
         // says when to read it again.
         let root = self.projects_dir();
         lock(&self.inner).repo_pass_for = path_key(&root);
-        if let Err(e) = self.refresh_map().await {
-            log("error", "state.refresh", &format!("refresh failed: {e}"));
-        }
+        let _ = self.refresh_map().await;
         let m = me.clone();
         tasks.push(tokio::spawn(async move {
             let mut every = tokio::time::interval(Duration::from_millis(HEARTBEAT_MS));
@@ -1201,14 +1365,14 @@ impl MapState {
         // A change in the wiki's folder makes the map again, once its
         // writes settle; one in what an observed reader reads, a moment
         // later.
+        let mut others: Vec<(String, Vec<WatchSpec>)> = Vec::new();
         if let Some(dir) = self.cfg.wiki_dir.clone() {
-            self.live.watch(WIKI_WATCH, vec![WatchSpec::tree("wiki", dir, &[])]);
+            others.push((WIKI_WATCH.into(), vec![WatchSpec::tree("wiki", dir, &[])]));
         }
-        for o in &self.observed {
-            self.live.watch(&format!("{OBSERVED_WATCH}{}", o.source), o.watch());
-        }
+        others.extend(self.observed.iter().map(|o| (format!("{OBSERVED_WATCH}{}", o.source), o.watch())));
         // A run in a cell moving from running to finished makes the map again.
-        self.live.watch(&format!("{OBSERVED_WATCH}cell-runs"), vec![WatchSpec::tree("cell-runs", crate::runtime::cell_runs::dir(&self.cfg.state_dir), &["*/record.json"])]);
+        others.push((format!("{OBSERVED_WATCH}cell-runs"), vec![WatchSpec::tree("cell-runs", crate::runtime::cell_runs::dir(&self.cfg.state_dir), &["*/record.json"])]));
+        self.live.watch_many(&[], others);
         // Build the search index in the background, then keep it current.
         let search = self.search.clone();
         tasks.push(tokio::spawn(async move {
@@ -1226,8 +1390,12 @@ impl MapState {
     /// Asks for the map to be made again within `within`: asks that come
     /// together make one map, the soonest one's. Nothing before `begin`.
     pub fn refresh_in(&self, within: Duration) {
+        self.ask_refresher(Ask::Within(within));
+    }
+
+    fn ask_refresher(&self, ask: Ask) {
         if let Some(tx) = lock(&self.refresher).as_ref() {
-            let _ = tx.send(within);
+            let _ = tx.send(ask);
         }
     }
 
@@ -1241,6 +1409,108 @@ impl MapState {
             l.stop();
         }
         self.search.close();
+    }
+
+    // ---------- the folders she named for an app ----------
+
+    /// The folders she names for an app, in place of those before: saved, then
+    /// read.
+    async fn name_folders(&self, app: Value, roots: Value) -> R<Value> {
+        let app = app.as_str().unwrap_or_default().to_string();
+        let Some(p) = xenonet_adapter::platforms().get(&app).filter(|p| p.root_paths("/").is_some()) else {
+            return Err(status(400, format!("{app} keeps one folder, so there is nothing to name")));
+        };
+        let _one = self.naming.lock().await;
+        let mut all = self.store.app_roots();
+        let saved = all.get(&app).cloned().unwrap_or_default();
+        let mut out: Vec<String> = Vec::new();
+        for r in roots.as_array().into_iter().flatten() {
+            // One saved already stays or goes as she says, whatever is on
+            // the disk now: refused for being gone, it would keep every
+            // other folder in the list too.
+            if let Some(r) = r.as_str().filter(|r| saved.iter().any(|s| s == r)) {
+                if !out.iter().any(|o| o == r) {
+                    out.push(r.to_string());
+                }
+                continue;
+            }
+            let v = workspace::validate(Some(r), &self.cfg.home_dir, &self.cfg.platform);
+            if v["ok"] != true {
+                return Err(status(400, v["error"].as_str().unwrap_or("That folder can't be read").to_string()));
+            }
+            let path = v["path"].as_str().unwrap_or_default().to_string();
+            if p.root_paths(&path).is_some_and(|l| l.folder == self.cfg.folder(&app)) {
+                return Err(status(400, format!("That is {}'s own folder, which is always read", p.app().name)));
+            }
+            if !out.contains(&path) {
+                out.push(path);
+            }
+        }
+        if out.is_empty() {
+            all.remove(&app);
+        } else {
+            all.insert(app, out);
+        }
+        self.store.set_app_roots(&all).map_err(err)?;
+        self.read_named(p, &all).await;
+        self.app_roots()
+    }
+
+    /// Reads the folders she named (`named`, by app; `p`'s changed) from now
+    /// on: what is read of an app's folder starts for a new one and ends for
+    /// one taken away, and goes on as it was for the rest. The folders are
+    /// saved by now, so nothing here fails the change: what can't be read is
+    /// said where it's read.
+    async fn read_named(&self, p: &Arc<dyn Platform>, named: &std::collections::BTreeMap<String, Vec<String>>) {
+        let Some(me) = self.arc() else { return };
+        let (before, dirs_before) = (self.cfg.roots(p.id()), all_transcript_dirs(&self.cfg, p.id()));
+        // A turn for a session of a folder taken away is refused from here
+        // on (`app_account_roots`), before anything else is let go.
+        self.cfg.name_roots(named);
+        if self.cfg.roots(p.id()) == before {
+            return;
+        }
+        let dirs = transcripts_by_app(&self.cfg);
+        let now = all_transcript_dirs(&self.cfg, p.id());
+        let gone: Vec<String> = dirs_before.into_iter().filter(|d| !now.contains(d)).collect();
+        if let Some(w) = &self.identities {
+            w.read_from(signin_files(&self.cfg), owners(&self.cfg));
+        }
+        let mut ended = Parts::new();
+        if let Some(l) = self.lister(p.id()) {
+            let have = l.parts();
+            let parts = listers_of(&self.cfg, &**p, &self.lister_version, &have);
+            ended = have.into_iter().filter(|(r, _)| !parts.iter().any(|(q, _)| q == r)).collect();
+            l.set(parts);
+        }
+        // After the listers are the new ones: what is asked from here on is
+        // of these folders.
+        if let Some(g) = self.gathers.iter().find(|g| g.app.id == p.id()) {
+            g.listing.moved();
+        }
+        self.stats.read_from(dirs.clone());
+        self.live.usage_roots(&usage_dirs(&self.cfg));
+        let watch = (p.clone(), watch_of(&self.cfg, &**p, &self.lister_version));
+        // The new folders' transcripts are read, and the index is written.
+        crate::runtime::util::blocking(move || {
+            me.live.read_from(&tailed_dirs(&me.cfg), &gone, watch);
+            if let Err(e) = me.search.read_from(&searched_dirs(&dirs), &gone) {
+                log("warn", "search.roots", &format!("what search holds of a folder taken away stays: {e}"));
+            }
+        })
+        .await;
+        // A refresh that fails says so itself.
+        let _ = self.after_change().await;
+        // A lister let go is stopped once no refresh that began with it runs:
+        // asked again, Codex's would start its app server again. A list that
+        // is late still runs, and asks none that was let go (`Rooted`).
+        for (_, l) in ended {
+            l.stop();
+        }
+        if self.listening.load(Ordering::SeqCst) {
+            let search = self.search.clone();
+            lock(&self.tasks).push(tokio::spawn(async move { search.index().await }));
+        }
     }
 
     // ---------- the projects folder ----------
@@ -1449,25 +1719,52 @@ impl MapState {
     }
 }
 
+// Whether something `spec` watches under `dir` was written since `since`: one
+// of its files, or a folder, which a file taken away or put in place changes.
+fn changed_since(spec: &WatchSpec, dir: &std::path::Path, since: SystemTime) -> bool {
+    let newer = |m: std::io::Result<std::fs::Metadata>| m.and_then(|m| m.modified()).is_ok_and(|at| at >= since);
+    let Ok(entries) = std::fs::read_dir(dir) else { return false };
+    if spec.recursive && newer(std::fs::metadata(dir)) {
+        return true;
+    }
+    entries.flatten().any(|e| {
+        let path = e.path();
+        if e.file_type().is_ok_and(|t| t.is_dir()) {
+            return spec.recursive && changed_since(spec, &path, since);
+        }
+        spec.matches(&path) && newer(std::fs::metadata(&path))
+    })
+}
+
+// What the refresher is asked: the map within a while, or at once because
+// an app's late list of its sessions came (`Listing::ask`).
+enum Ask {
+    Within(Duration),
+    Late,
+}
+
 // Makes the map again when asked (`MapState::refresh_in`): the first ask
 // sets when, a later one may make it sooner, and asks made while the map
-// is being made wait for the next.
-async fn refresher(me: Weak<MapState>, mut asks: tokio::sync::mpsc::UnboundedReceiver<Duration>) {
-    while let Some(first) = asks.recv().await {
-        let mut due = tokio::time::Instant::now() + first;
-        loop {
-            tokio::select! {
-                () = tokio::time::sleep_until(due) => break,
-                more = asks.recv() => match more {
-                    Some(d) => due = due.min(tokio::time::Instant::now() + d),
-                    None => return,
-                },
-            }
+// is being made, by it or by anyone else, wait for the next. A late list
+// may be from before the change another ask is for, so the refresh that
+// takes it leaves that ask its own, which lists the sessions again.
+async fn refresher(me: Weak<MapState>, mut asks: tokio::sync::mpsc::UnboundedReceiver<Ask>) {
+    let mut due: Option<tokio::time::Instant> = None;
+    loop {
+        tokio::select! {
+            () = tokio::time::sleep_until(due.unwrap_or_else(tokio::time::Instant::now)), if due.is_some() => due = None,
+            ask = asks.recv() => match ask {
+                Some(Ask::Within(d)) => {
+                    let at = tokio::time::Instant::now() + d;
+                    due = Some(due.map_or(at, |was| was.min(at)));
+                    continue;
+                }
+                Some(Ask::Late) => {}
+                None => return,
+            },
         }
         let Some(m) = me.upgrade() else { return };
-        if let Err(e) = m.refresh_map().await {
-            log("error", "state.refresh", &format!("refresh failed: {e}"));
-        }
+        let _ = m.refresh_after().await;
     }
 }
 
@@ -1611,7 +1908,7 @@ impl State for MapState {
         };
         let text =
             if kind == "day" { digest::summary_text(&without(self.day()), "Today so far") } else { digest::summary_text(&without(self.digest(since)?), "While the user was away") };
-        crate::runtime::narrate::ask_codex(&self.cfg.sorter_program(), &digest::narrate_prompt(&text), None, &self.cfg.codex_home).await.map(Value::String).map_err(err)
+        self.cfg.own_turn(&digest::narrate_prompt(&text), None).await.map(Value::String).map_err(err)
     }
     async fn project_detection(&self) -> R<Value> {
         self.detection().await
@@ -1661,10 +1958,7 @@ impl State for MapState {
                 Err(e) => return Err(status(if e.status == Some(409) { 409 } else { 502 }, format!("The decision model couldn't sort the folders: {}", e.message))),
             }
         } else {
-            match crate::runtime::narrate::ask_codex(&self.cfg.sorter_program(), &classify::picks_prompt(&outline), Some(classify::picks_schema()), &self.cfg.codex_home)
-                .await
-                .and_then(|text| classify::parse_picks(&text, &outline))
-            {
+            match self.cfg.own_turn(&classify::picks_prompt(&outline), Some(classify::picks_schema())).await.and_then(|text| classify::parse_picks(&text, &outline)) {
                 Ok(p) => Value::Array(p),
                 Err(e) => return Err(status(502, format!("Codex couldn't sort the folders: {e}"))),
             }
@@ -1889,49 +2183,19 @@ impl State for MapState {
             .collect()
     }
     fn app_roots(&self) -> R<Value> {
-        let saved = self.store.app_roots();
         let apps: Vec<Value> = xenonet_adapter::platforms()
             .iter()
             .filter(|p| p.root_paths("/").is_some())
             .map(|p| {
                 let roots: Vec<Value> =
-                    self.cfg.roots(p.id()).into_iter().map(|r| json!({ "root": r.root, "folder": r.folder, "signin": r.signin, "named": r.root.is_some() })).collect();
+                    self.cfg.roots(p.id()).iter().map(|r| json!({ "root": r.root, "folder": r.folder, "signin": r.signin, "named": r.root.is_some() })).collect();
                 json!({ "app": p.id(), "name": p.app().name, "roots": roots, "candidates": self.cfg.root_candidates(p.id()) })
             })
             .collect();
-        let running: std::collections::BTreeMap<String, Vec<String>> = self.cfg.named_roots.iter().fold(std::collections::BTreeMap::default(), |mut m, r| {
-            m.entry(r.app.clone()).or_default().extend(r.root.clone());
-            m
-        });
-        Ok(json!({ "apps": apps, "restart": running != saved }))
+        Ok(json!({ "apps": apps }))
     }
     async fn set_app_roots(&self, app: Value, roots: Value) -> R<Value> {
-        let app = app.as_str().unwrap_or_default().to_string();
-        let Some(p) = xenonet_adapter::platforms().get(&app).filter(|p| p.root_paths("/").is_some()) else {
-            return Err(status(400, format!("{app} keeps one folder, so there is nothing to name")));
-        };
-        let mut out: Vec<String> = Vec::new();
-        for r in roots.as_array().into_iter().flatten() {
-            let v = workspace::validate(Some(r), &self.cfg.home_dir, &self.cfg.platform);
-            if v["ok"] != true {
-                return Err(status(400, v["error"].as_str().unwrap_or("That folder can't be read").to_string()));
-            }
-            let path = v["path"].as_str().unwrap_or_default().to_string();
-            if p.root_paths(&path).is_some_and(|l| l.folder == self.cfg.folder(&app)) {
-                return Err(status(400, format!("That is {}'s own folder, which is always read", p.app().name)));
-            }
-            if !out.contains(&path) {
-                out.push(path);
-            }
-        }
-        let mut all = self.store.app_roots();
-        if out.is_empty() {
-            all.remove(&app);
-        } else {
-            all.insert(app, out);
-        }
-        self.store.set_app_roots(&all).map_err(err)?;
-        self.app_roots()
+        self.name_folders(app, roots).await
     }
     async fn set_root(&self, path: Value) -> R<Value> {
         if let Some(why) = workspace::locked(self.cfg.env_projects_dir.as_deref(), &self.cfg.home_dir) {

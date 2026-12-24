@@ -19,6 +19,18 @@ const FIXTURE: &str = include_str!("fixtures/gateway.json");
 /// agents.
 struct Stand {
     message: bool,
+    /// An inbox that waits: what it's told when it starts and when its
+    /// caller goes.
+    waiting: Option<tokio::sync::mpsc::UnboundedSender<&'static str>>,
+}
+
+/// An inbox call's end, answered or not.
+struct Ended(tokio::sync::mpsc::UnboundedSender<&'static str>);
+
+impl Drop for Ended {
+    fn drop(&mut self) {
+        let _ = self.0.send("ended");
+    }
 }
 
 #[async_trait]
@@ -38,6 +50,11 @@ impl cores::Engine for Stand {
         Ok(out)
     }
     async fn inbox(&self, _me: &str, wait: Duration) -> R<Value> {
+        if let Some(tx) = &self.waiting {
+            let _ended = Ended(tx.clone());
+            tx.send("waiting").unwrap();
+            tokio::time::sleep(Duration::from_secs(60)).await;
+        }
         Ok(json!({ "messages": [], "waitMs": wait.as_millis() as u64 }))
     }
 }
@@ -74,7 +91,11 @@ impl cores::Runs for Stand {
 }
 
 fn cores(message: bool) -> GatewayCores {
-    let s = Arc::new(Stand { message });
+    stand(Stand { message, waiting: None })
+}
+
+fn stand(s: Stand) -> GatewayCores {
+    let s = Arc::new(s);
     GatewayCores { engine: s.clone(), registration: s.clone(), actors: s.clone(), reports: s.clone(), runs: Some(s) }
 }
 
@@ -205,13 +226,53 @@ async fn a_probe_xenonet_asked_for_is_answered_once_and_bad_tokens_are_held_off(
     assert_eq!(r.status, 401, "the 21st still answers, and starts the minute");
     let r = g.serve(bad(), false).await;
     assert_eq!((r.status, r.header("retry-after").is_some()), (429, true));
-    assert_eq!(g.status()["refused"], json!(22), "the probe's, the 21 tokens; a call held off is refused before its token is read");
+    assert_eq!(g.status()["refused"], json!(22), "the probe's, the 21 tokens; a call held off isn't counted");
     assert_eq!(g.serve(bad(), true).await.status, 429);
     // Held off is the source they came from, as the tunnel says it: not
     // everyone.
     let mut elsewhere = bad();
     elsewhere.headers.push(("x-forwarded-for".into(), "198.51.100.5".into()));
     assert_eq!(g.serve(elsewhere, false).await.status, 401);
+    // Nor an actor whose token XenoNet knows, from the same source.
+    assert!(!tool(&g, "whoami", json!({})).await.0);
+}
+
+#[tokio::test]
+async fn unknown_tokens_from_everywhere_never_keep_out_one_that_is_known() {
+    let g = gateway(47995);
+    let bad = |headers: &[(&str, String)]| {
+        let mut all = vec![("host".to_string(), "mac.example.ts.net".to_string()), ("authorization".into(), format!("Bearer xenonet_gateway_{}", "b".repeat(64)))];
+        all.extend(headers.iter().map(|(k, v)| (k.to_string(), v.clone())));
+        GatewayRequest { method: "POST".into(), target: "/mcp".into(), headers: all, body: b"{}".to_vec() }
+    };
+    for i in 0..220 {
+        g.serve(bad(&[("x-forwarded-for", format!("198.51.100.{i}"))]), false).await;
+    }
+    assert_eq!(g.serve(bad(&[("x-forwarded-for", "203.0.113.9".into())]), false).await.status, 429, "a new source's too");
+    let (refused, text) = tool(&g, "whoami", json!({})).await;
+    assert!(!refused, "{text}");
+}
+
+// Only Cloudflare's edge sets cf-connecting-ip; behind another tunnel it's
+// the caller's own word, and changing it is no way out.
+#[tokio::test]
+async fn a_source_is_what_the_tunnel_in_front_says() {
+    let bad = |ip: String| GatewayRequest {
+        method: "POST".into(),
+        target: "/mcp".into(),
+        headers: [("host", "mac.example.ts.net"), ("authorization", "Bearer nope"), ("cf-connecting-ip", ip.as_str()), ("x-forwarded-for", "198.51.100.4")]
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .to_vec(),
+        body: b"{}".to_vec(),
+    };
+    for (kind, status) in [("tailscale", 429), ("own", 429), ("cloudflare", 401), ("cloudflare-quick", 401)] {
+        let g = gateway(47994);
+        g.set_tunnel(Some(kind));
+        for i in 0..21 {
+            assert_eq!(g.serve(bad(format!("203.0.113.{i}")), false).await.status, 401, "{kind}");
+        }
+        assert_eq!(g.serve(bad("203.0.113.99".into()), false).await.status, status, "{kind}");
+    }
 }
 
 #[tokio::test]
@@ -234,4 +295,26 @@ async fn turning_the_gateway_off_closes_the_connections_it_kept_alive() {
     let read = tokio::time::timeout(Duration::from_secs(10), c.read_to_end(&mut after)).await;
     assert!(read.is_ok(), "the connection is closed, not left open");
     assert!(!String::from_utf8_lossy(&after).contains("HTTP/1.1 "), "not answered once off");
+}
+
+#[tokio::test]
+async fn a_client_that_goes_ends_its_inbox_wait() {
+    use tokio::io::AsyncWriteExt;
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let (tx, mut heard) = tokio::sync::mpsc::unbounded_channel();
+    let g = ActorGateway::new(stand(Stand { message: true, waiting: Some(tx) }), GatewayHooks::default(), port, None, "test");
+    g.start().await.unwrap();
+    let mut c = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    let body = json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": { "name": "inbox", "arguments": { "wait_seconds": 25 } } }).to_string();
+    let ask = format!(
+        "POST /mcp HTTP/1.1\r\nhost: 127.0.0.1:{port}\r\ncontent-type: application/json\r\naccept: application/json, text/event-stream\r\nauthorization: Bearer xenonet_gateway_{}\r\ncontent-length: {}\r\n\r\n{body}",
+        "a".repeat(64),
+        body.len()
+    );
+    c.write_all(ask.as_bytes()).await.unwrap();
+    let mut next = async || tokio::time::timeout(Duration::from_secs(10), heard.recv()).await.unwrap();
+    assert_eq!(next().await, Some("waiting"));
+    drop(c);
+    assert_eq!(next().await, Some("ended"), "the engine sees its caller go, and takes no message for it");
+    g.stop();
 }

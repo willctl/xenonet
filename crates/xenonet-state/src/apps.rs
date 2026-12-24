@@ -2,6 +2,7 @@
 //! than one of its modules asks it.
 
 use std::sync::OnceLock;
+use xenonet_adapter::plan_usage::PlanUsage;
 
 /// The tailed app `app` is read as: itself when XenoNet tails it, else the
 /// one whose reader reads the apps no reader is for (Claude Code's); None
@@ -19,10 +20,10 @@ fn untailed_reader() -> Option<&'static str> {
     *FOUND.get_or_init(|| platforms.tailed().iter().find(|t| t.reads_untailed()).map(|t| t.id()))
 }
 
-/// The app Anthropic's plan usage is of: the one whose products include
-/// Anthropic's OAuth API, which the reading comes from.
-pub fn anthropic_usage_app() -> &'static str {
-    xenonet_adapter::apps::apps().iter().find(|a| a.products.iter().any(|p| p == "anthropic/oauth")).map_or("", |a| a.id.as_str())
+/// The app whose vendor can be asked how much of its plan is used, and what
+/// asks: the first adapter in place that brings one.
+pub fn plan_usage() -> Option<(&'static xenonet_adapter::apps::App, Box<dyn PlanUsage>)> {
+    xenonet_adapter::platforms().iter().find_map(|p| Some((p.app(), p.plan_usage()?)))
 }
 
 /// The name a session's app goes by, as the read-as app has it: Claude

@@ -20,13 +20,15 @@
 //! Messages in a burst make one wake. An actor is woken at most every 30
 //! seconds and 20 times an hour, and not again while the messages it was
 //! woken for wait unread, for two minutes; still unread then, it's woken
-//! once more. A webhook that fails waits longer each time before the next
-//! try, up to half an hour. Before each
+//! once more. A webhook that fails is called again while the messages wait,
+//! after a longer time each time, up to half an hour. Before each
 //! call the URL is checked again, and its host must be the one set in
 //! XenoNet's window.
 //!
-//! What's kept (the wakes you set, in the store's meta; the tokens; the
-//! unread messages) is read through `Store`. The rest is the world's,
+//! What's kept (the wakes you set and the messages each actor was last
+//! woken for, in the store's meta; the tokens; the unread messages) is read
+//! through `Store`. So a restart loses no wake, and makes none for messages
+//! already dealt with. The rest is the world's,
 //! through `Host`: the clock, the log, your notifications, URL parsing, DNS,
 //! the calls themselves, the timers by actor, the streams' sinks by number,
 //! the credential store, and the registry (whether an actor reports itself,
@@ -47,6 +49,9 @@ use xenonet_text::utf16::{base64, base64_bytes};
 
 pub const WAKE_KINDS: [&str; 3] = ["webhook", "notify", "none"];
 const META: &str = "wakes";
+/// The messages an actor was last woken for, or you were last told of, by
+/// slug: `{ at, notifiedAt, ids, again }`.
+const TOLD: &str = "wakes.told.";
 pub const COALESCE_MS: f64 = 1500.0;
 pub const MIN_GAP_MS: f64 = 30e3;
 pub const TIMEOUT_MS: f64 = 10e3;
@@ -61,6 +66,9 @@ pub const PER_ACTOR_BURST: f64 = 5.0;
 /// can't be, so it isn't woken again for this long.
 pub const UNREAD_HOLD_MS: f64 = 2.0 * 60e3;
 const TEST_GAP_MS: f64 = 5e3;
+/// How long after a start the wakes left over wait: a listening actor
+/// opens its stream again meanwhile, and a login's keyring is unlocked.
+const START_MS: f64 = 10e3;
 /// All wakes together, whatever the actors: 120 an hour, 30 at once.
 const ALL_RATE: f64 = 120.0 / 3600.0;
 const ALL_BURST: f64 = 30.0;
@@ -329,6 +337,7 @@ struct State {
     not_before: f64,
     notified_at: f64,
     tested_at: f64,
+    /// The messages it was last woken for, or you were last told of.
     woke: Option<Vec<Value>>,
     /// The next wake is the second look, two minutes after one: its last.
     rechecking: bool,
@@ -336,6 +345,25 @@ struct State {
     timer_at: f64,
     tokens: f64,
     tokens_at: f64,
+}
+
+impl State {
+    /// Whether one of these messages is one it wasn't last woken for.
+    fn any_new(&self, unseen: &[Value]) -> bool {
+        unseen.iter().any(|u| !self.woke.as_ref().is_some_and(|w| w.iter().any(|m| same_id(u, m))))
+    }
+
+    /// Whether every message it was last woken for still waits.
+    fn all_wait(&self, unseen: &[Value]) -> bool {
+        self.woke.as_ref().is_some_and(|w| !w.is_empty() && w.iter().all(|m| unseen.iter().any(|u| same_id(u, m))))
+    }
+}
+
+/// How a webhook's call went, and whether calling it again could go
+/// better: not when only you can put right what stopped it.
+struct Went {
+    out: Value,
+    retry: bool,
 }
 
 // One message's id as another's: numbers by value.
@@ -420,12 +448,20 @@ impl Wakes {
         h.log("actor.wake", detail);
     }
 
-    /// The actor's state, made when it has none.
+    /// The actor's state, made when it has none, with what the store kept
+    /// of its last wake.
     fn st(&self, h: &mut dyn Host, id: &str) {
         if self.inner.locked().state.iter().any(|(k, _)| k == id) {
             return;
         }
-        let s = new_state(h.now());
+        let mut s = new_state(h.now());
+        let kept = self.store.meta(&format!("{TOLD}{}", slug_of(id))).ok();
+        if let Some(k) = kept.as_ref().and_then(Value::as_str).and_then(|t| serde_json::from_str::<Value>(t).ok()) {
+            s.last_at = k["at"].as_f64();
+            s.notified_at = k["notifiedAt"].as_f64().unwrap_or(0.0);
+            s.woke = k["ids"].as_array().cloned();
+            s.rechecking = k["again"] == json!(true);
+        }
         let mut inner = self.inner.locked();
         if !inner.state.iter().any(|(k, _)| k == id) {
             inner.state.push((id.to_string(), s));
@@ -434,6 +470,24 @@ impl Wakes {
 
     fn with<T>(&self, id: &str, f: impl FnOnce(&mut State) -> T) -> Option<T> {
         self.inner.locked().state.iter_mut().find(|(k, _)| k == id).map(|(_, s)| f(s))
+    }
+
+    /// Keeps what an actor was just woken for, or you were just told of.
+    /// Nothing for one forgotten meanwhile.
+    fn keep(&self, id: &str) -> Result<()> {
+        let told = self.with(id, |s| json!({ "at": s.last_at.map(number), "notifiedAt": number(s.notified_at), "ids": s.woke, "again": s.rechecking }));
+        if let Some(told) = told {
+            self.store.set_meta(&format!("{TOLD}{}", slug_of(id)), &stringify(&told, 0))?;
+        }
+        Ok(())
+    }
+
+    fn drop_kept(&self, slug: &str) -> Result<()> {
+        let key = format!("{TOLD}{slug}");
+        if !self.store.meta(&key)?.is_null() {
+            self.store.set_meta(&key, "")?;
+        }
+        Ok(())
     }
 
     fn configs(&self) -> Result<Value> {
@@ -500,6 +554,12 @@ impl Wakes {
         i.streams.iter().find(|(k, _)| k == id).and_then(|(_, n)| i.sets.get(n)).cloned().unwrap_or_default()
     }
 
+    /// Whether a program of its own holds a stream open: it's told there of
+    /// what waits, so nothing else needs to wake it.
+    fn listening(&self, id: &str) -> bool {
+        !self.set_of(id).is_empty()
+    }
+
     fn in_set(&self, id: &str, sink: u64) -> bool {
         self.set_of(id).contains(&sink)
     }
@@ -520,14 +580,48 @@ impl Wakes {
             }
             return Ok(());
         }
+        self.wake_later(h, id)
+    }
+
+    fn wake_later(&self, h: &mut dyn Host, id: &str) -> Result<()> {
         match self.kind_of(&slug_of(id))? {
             "webhook" => self.schedule(h, id),
             "notify" => {
-                self.schedule_notify(h, id);
+                self.schedule_notify(h, id, NOTIFY_AFTER_MS);
                 Ok(())
             }
             _ => Ok(()),
         }
+    }
+
+    /// The service started: a wake for each actor whose messages came, or
+    /// whose second look was due, while no timer of the last run's was left
+    /// to make it.
+    pub fn start(&self, h: &mut dyn Host) -> Result<()> {
+        for id in self.ids()? {
+            if !h.is_registered(&id) {
+                continue;
+            }
+            self.st(h, &id);
+            let t = h.now();
+            self.with(&id, |s| s.not_before = t + START_MS);
+            self.wake_for_waiting(h, &id)?;
+        }
+        Ok(())
+    }
+
+    /// A wake for the messages that wait already, unless it was woken for
+    /// them, or hears of them over its stream.
+    fn wake_for_waiting(&self, h: &mut dyn Host, id: &str) -> Result<()> {
+        let unseen = self.unseen(id)?;
+        if unseen.is_empty() || self.listening(id) {
+            return Ok(());
+        }
+        self.st(h, id);
+        if self.with(id, |s| s.rechecking || s.any_new(&unseen)).unwrap_or(false) {
+            self.wake_later(h, id)?;
+        }
+        Ok(())
     }
 
     /// When its next wake may go: messages in a burst together, 30 seconds
@@ -541,10 +635,7 @@ impl Wakes {
             Some(s) => s,
             None => new_state(h.now()),
         };
-        let held = match &s.woke {
-            Some(w) if !w.is_empty() && w.iter().all(|m| unseen.iter().any(|u| same_id(u, m))) => s.last_at.unwrap_or(0.0) + UNREAD_HOLD_MS,
-            _ => 0.0,
-        };
+        let held = if s.all_wait(&unseen) { s.last_at.unwrap_or(0.0) + UNREAD_HOLD_MS } else { 0.0 };
         let refill = if s.tokens >= 1.0 { 0.0 } else { s.tokens_at + ((1.0 - s.tokens) / PER_ACTOR_RATE) * 1000.0 };
         let t = h.now();
         let all = [t + COALESCE_MS, s.last_at.unwrap_or(0.0) + MIN_GAP_MS, s.not_before, held, refill];
@@ -573,12 +664,12 @@ impl Wakes {
         Ok(())
     }
 
-    fn schedule_notify(&self, h: &mut dyn Host, id: &str) {
+    fn schedule_notify(&self, h: &mut dyn Host, id: &str, ms: f64) {
         self.st(h, id);
         if self.with(id, |s| s.notify_timer).unwrap_or(false) {
             return;
         }
-        let set = h.set_timer("notify", id, NOTIFY_AFTER_MS);
+        let set = h.set_timer("notify", id, ms);
         self.with(id, |s| s.notify_timer = set);
     }
 
@@ -595,22 +686,32 @@ impl Wakes {
         .unwrap_or(true)
     }
 
-    /// A notification's timer came.
+    /// A notification's timer came. Within the hour after the last one, it's
+    /// set again for the hour's end.
     pub fn notify_due(&self, h: &mut dyn Host, id: &str) -> Result<()> {
         self.with(id, |s| s.notify_timer = false);
-        let n = self.unread(id)?;
+        let unseen = self.unseen(id)?;
+        let n = unseen.len();
         let t = h.now();
-        if n == 0 || !h.is_registered(id) || t - self.with(id, |s| s.notified_at).unwrap_or(0.0) < NOTIFY_EVERY_MS {
+        let (new, next) = self.with(id, |s| (s.any_new(&unseen), s.notified_at + NOTIFY_EVERY_MS)).unwrap_or((n > 0, 0.0));
+        if !new || self.listening(id) || !h.is_registered(id) {
             return Ok(());
         }
-        self.with(id, |s| s.notified_at = t);
+        if t < next {
+            self.schedule_notify(h, id, next - t);
+            return Ok(());
+        }
+        self.with(id, |s| {
+            s.notified_at = t;
+            s.woke = Some(unseen);
+        });
         let info = h.info(id);
         let name = match info.get("name") {
             None | Some(Value::Null) => Value::String(slug_of(id)),
             Some(name) => name.clone(),
         };
         h.notify(json!({ "actor": id, "name": name, "unread": number(n as f64) }));
-        Ok(())
+        self.keep(id)
     }
 
     /// One of the actor's own wakes.
@@ -632,7 +733,8 @@ impl Wakes {
     /// is checked again first, as it's read back from the store, and its
     /// host must be the one set in the window; an address that turns out to
     /// be link-local is refused.
-    fn call(&self, h: &mut dyn Host, id: &str, slug: &str, n: usize, t: f64) -> Result<Value> {
+    fn call(&self, h: &mut dyn Host, id: &str, slug: &str, n: usize, t: f64) -> Result<Went> {
+        let yours = |why: String, reason: &str| Went { out: out(false, None, Some(why), Some(reason.into())), retry: false };
         let url = h.secret_get(&wake_target(slug, "url"));
         let key = h.secret_get(&wake_target(slug, "key"));
         // configs()[slug]?.host
@@ -642,12 +744,18 @@ impl Wakes {
             Some(v) => display(&v),
         };
         let (Some(url), Some(key)) = (url.filter(|u| !u.is_empty()), key.filter(|k| !k.is_empty())) else {
-            return Ok(out(
-                false,
-                None,
-                Some("its webhook isn't in your credential store any more; set its wake again".into()),
-                Some("its webhook is missing from the credential store".into()),
-            ));
+            // Gone, or only out of reach for now (a locked keychain, a
+            // keyring not up yet at login): the store's program doesn't
+            // say which.
+            return Ok(Went {
+                out: out(
+                    false,
+                    None,
+                    Some("XenoNet couldn't read its webhook from your credential store; unlock it, or set its wake again".into()),
+                    Some("its webhook couldn't be read from the credential store".into()),
+                ),
+                retry: true,
+            });
         };
         let checked = match check_wake_url(h, &Value::String(url)) {
             Ok(v) => Some(v),
@@ -657,31 +765,25 @@ impl Wakes {
         let wanted = set_host(self)?;
         let checked_url = match checked {
             Some((url, hn)) if wanted.as_ref().and_then(Value::as_str) == Some(hn.as_str()) && secret_ok(&key) => url,
-            _ => {
-                return Ok(out(
-                    false,
-                    None,
-                    Some("the webhook in your credential store isn't the one set in XenoNet's window; set its wake again".into()),
-                    Some("its webhook changed outside XenoNet".into()),
-                ))
-            }
+            _ => return Ok(yours("the webhook in your credential store isn't the one set in XenoNet's window; set its wake again".into(), "its webhook changed outside XenoNet")),
         };
         let bare = match h.parse_url(&checked_url) {
             Some(u) => unbracket(&u.hostname).to_string(),
             None => return Err(store::Error::new("Invalid URL").into()),
         };
         if !re!(r"^[0-9.]+$").is_match(&bare) && !bare.contains(':') && h.resolve(&bare).iter().any(|a| link_local(a)) {
-            return Ok(out(false, None, Some(format!("{host} is a link-local address, which a wake never goes to")), Some("a link-local address".into())));
+            return Ok(yours(format!("{host} is a link-local address, which a wake never goes to"), "a link-local address"));
         }
         // A time that can't be written fails as a RangeError does, inside
         // the call.
         let Ok(request) = wake_request(&key, id, n as f64, &self.version, t, None) else {
-            return Ok(failed(Some("RangeError"), &host));
+            return Ok(Went { out: failed(Some("RangeError"), &host), retry: false });
         };
-        Ok(match h.fetch(&checked_url, &request) {
+        let out = match h.fetch(&checked_url, &request) {
             Fetched::Failed(code) => failed(code.as_deref(), &host),
             Fetched::Status(status) => answered(status, &host),
-        })
+        };
+        Ok(Went { out, retry: true })
     }
 
     /// How a wake went. Your test says so too, but neither holds the next
@@ -745,14 +847,9 @@ impl Wakes {
     fn fire_inner(&self, h: &mut dyn Host, id: &str, slug: &str) -> Result<()> {
         let unseen = self.unseen(id)?;
         // The second look, two minutes after a wake whose messages all wait
-        // unread: its last.
-        let recheck = self
-            .with(id, |s| {
-                let woke_unread = s.woke.as_ref().is_some_and(|w| !w.is_empty() && w.iter().all(|m| unseen.iter().any(|u| same_id(u, m))));
-                std::mem::take(&mut s.rechecking) && woke_unread
-            })
-            .unwrap_or(false);
-        if unseen.is_empty() || self.kind_of(slug)? != "webhook" || !h.is_registered(id) {
+        // unread: its last. It stays one until its call goes through.
+        let recheck = self.with(id, |s| s.rechecking && s.all_wait(&unseen)).unwrap_or(false);
+        if unseen.is_empty() || self.listening(id) || self.kind_of(slug)? != "webhook" || !h.is_registered(id) {
             return Ok(());
         }
         // Its time may have moved since it was set: the actor's own limit,
@@ -769,23 +866,27 @@ impl Wakes {
         if !self.take_all(h) {
             let t = h.now();
             self.record(h, id, t, out(false, None, Some("XenoNet sends at most 120 wakes an hour".into()), Some("XenoNet's limit of 120 wakes an hour".into())), false);
+            self.with(id, |s| s.again = true);
             return Ok(());
         }
         let t = h.now();
         let went = self.call(h, id, slug, unseen.len(), t)?;
-        let went = self.record(h, id, t, went, false);
-        if truthy(went.get("ok")) {
-            // Still unread when the hold is up: woken once more, then not
-            // again for these.
-            self.with(id, |s| {
-                s.woke = Some(unseen);
-                if !recheck {
-                    s.rechecking = true;
-                    s.again = true;
-                }
-            });
+        let went_ok = truthy(self.record(h, id, t, went.out, false).get("ok"));
+        if !went_ok {
+            // Called again for these, after the wait `record` set.
+            if went.retry {
+                self.with(id, |s| s.again = true);
+            }
+            return Ok(());
         }
-        Ok(())
+        // Still unread when the hold is up: woken once more, then not
+        // again for these.
+        self.with(id, |s| {
+            s.woke = Some(unseen);
+            s.rechecking = !recheck;
+            s.again |= !recheck;
+        });
+        self.keep(id)
     }
 
     /// Your test: called now, even with nothing waiting. It doesn't hold
@@ -810,7 +911,7 @@ impl Wakes {
             let t = h.now();
             let n = self.unread(id)?;
             let went = self.call(h, id, &slug_of(id), n, t)?;
-            Ok(self.record(h, id, t, went, true))
+            Ok(self.record(h, id, t, went.out, true))
         })();
         self.with(id, |s| s.testing = false);
         r
@@ -852,8 +953,8 @@ impl Wakes {
         self.inner.locked().state.retain(|(k, _)| k != id);
     }
 
-    /// Each actor that reports itself, and how it's woken.
-    pub fn list(&self, h: &mut dyn Host) -> Result<Value> {
+    /// The actors with a token of their own or a wake you set.
+    fn ids(&self) -> Result<Vec<String>> {
         let mut ids: Vec<String> = Vec::new();
         let mut add = |id: String| {
             if !ids.contains(&id) {
@@ -870,11 +971,21 @@ impl Wakes {
                 add(format!("actor:{k}"));
             }
         }
+        Ok(ids)
+    }
+
+    /// Each actor that reports itself, and how it's woken.
+    pub fn list(&self, h: &mut dyn Host) -> Result<Value> {
+        let mut ids = self.ids()?;
         let (streams, state): (Vec<String>, Vec<String>) = {
             let i = self.inner.locked();
             (i.streams.iter().map(|(k, _)| k.clone()).collect(), i.state.iter().map(|(k, _)| k.clone()).collect())
         };
-        streams.into_iter().chain(state).for_each(&mut add);
+        for id in streams.into_iter().chain(state) {
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
         let mut out = Vec::new();
         for id in ids {
             if h.is_registered(&id) {
@@ -927,6 +1038,8 @@ impl Wakes {
         }
         self.save_configs(&configs)?;
         self.forget_state(h, &id);
+        self.drop_kept(slug)?;
+        self.wake_for_waiting(h, &id)?;
         self.view(&id)
     }
 
@@ -969,6 +1082,7 @@ impl Wakes {
         h.secret_remove(&wake_target(slug, "url"));
         h.secret_remove(&wake_target(slug, "key"));
         self.forget_state(h, &id);
+        self.drop_kept(slug)?;
         for sink in self.set_of(&id) {
             h.end(sink);
         }
@@ -1069,6 +1183,298 @@ mod tests {
     fn link_local_addresses_are_known() {
         let got: Vec<bool> = ["169.254.1.1", "fe80::1", "::ffff:a9fe:a9fe", "10.0.0.1", "FE9F::1"].iter().map(|a| link_local(a)).collect();
         assert_eq!(got, [true, true, true, false, true]);
+    }
+
+    // The world by hand: a clock that moves to each timer's time, a webhook
+    // that answers in turn what it's told to (200 after that), and what it
+    // was asked.
+    #[derive(Default)]
+    struct World {
+        t: f64,
+        timers: Vec<(String, String, f64)>,
+        answers: std::collections::VecDeque<f64>,
+        calls: Vec<f64>,
+        notified: Vec<f64>,
+        secrets: HashMap<String, String>,
+    }
+
+    impl Host for World {
+        fn now(&mut self) -> f64 {
+            self.t
+        }
+        fn log(&mut self, _: &str, _: &str) {}
+        fn notify(&mut self, _: Value) {
+            self.notified.push(self.t);
+        }
+        fn parse_url(&mut self, s: &str) -> Option<Url> {
+            let host = s.strip_prefix("https://")?.split('/').next()?.to_string();
+            Some(Url { username: String::new(), password: String::new(), protocol: "https:".into(), hostname: host.clone(), host, href: s.into() })
+        }
+        fn resolve(&mut self, _: &str) -> Vec<String> {
+            Vec::new()
+        }
+        fn fetch(&mut self, _: &str, _: &Request) -> Fetched {
+            self.calls.push(self.t);
+            Fetched::Status(self.answers.pop_front().unwrap_or(200.0))
+        }
+        fn set_timer(&mut self, kind: &str, id: &str, ms: f64) -> bool {
+            self.timers.retain(|(k, i, _)| (k.as_str(), i.as_str()) != (kind, id));
+            self.timers.push((kind.into(), id.into(), self.t + ms));
+            true
+        }
+        fn clear_timers(&mut self, id: &str) {
+            self.timers.retain(|(_, i, _)| i != id);
+        }
+        fn send(&mut self, _: u64, _: &str, _: Value) {}
+        fn end(&mut self, _: u64) {}
+        fn secrets_available(&mut self) -> bool {
+            true
+        }
+        fn secrets_kind(&mut self) -> Option<String> {
+            None
+        }
+        fn secret_get(&mut self, target: &str) -> Option<String> {
+            self.secrets.get(target).cloned()
+        }
+        fn secret_set(&mut self, target: &str, value: &str, _: &str) -> store::Result<()> {
+            self.secrets.insert(target.into(), value.into());
+            Ok(())
+        }
+        fn secret_remove(&mut self, target: &str) {
+            self.secrets.remove(target);
+        }
+        fn is_registered(&mut self, id: &str) -> bool {
+            id != "actor:gone"
+        }
+        fn info(&mut self, _: &str) -> Value {
+            Value::Null
+        }
+    }
+
+    impl World {
+        // Each timer due by `t`, in turn, as the service's timers come.
+        fn until(&mut self, w: &Wakes, t: f64) {
+            loop {
+                self.timers.sort_by(|a, b| a.2.total_cmp(&b.2));
+                if self.timers.first().is_none_or(|(_, _, at)| *at > t) {
+                    break;
+                }
+                let (kind, id, at) = self.timers.remove(0);
+                self.t = self.t.max(at);
+                if kind == "notify" {
+                    w.notify_due(self, &id).unwrap();
+                } else if w.wake_due(&id) {
+                    w.fire(self, &id).unwrap();
+                }
+            }
+            self.t = t;
+        }
+    }
+
+    // The store: its meta, each actor's unread messages, and the slugs with
+    // a gateway token.
+    #[derive(Default)]
+    struct Kept {
+        meta: Mutex<HashMap<String, String>>,
+        unseen: Mutex<HashMap<String, Vec<Value>>>,
+        gateway: Vec<&'static str>,
+    }
+
+    impl Tx for Kept {
+        fn in_transaction(&self) -> bool {
+            false
+        }
+        fn begin(&self) -> store::Result<()> {
+            Ok(())
+        }
+        fn commit(&self) -> store::Result<()> {
+            Ok(())
+        }
+        fn rollback(&self) {}
+    }
+
+    impl Store for Kept {
+        fn meta(&self, key: &str) -> store::Result<Value> {
+            Ok(self.meta.locked().get(key).map_or(Value::Null, |v| json!(v)))
+        }
+        fn set_meta(&self, key: &str, value: &str) -> store::Result<()> {
+            self.meta.locked().insert(key.into(), value.into());
+            Ok(())
+        }
+        fn has_gateway_token(&self, slug: &str) -> store::Result<bool> {
+            Ok(self.gateway.contains(&slug))
+        }
+        fn unseen_ids(&self, actor: &str) -> store::Result<Vec<Value>> {
+            Ok(self.unseen.locked().get(actor).cloned().unwrap_or_default())
+        }
+        fn actor_token_times(&self) -> store::Result<Vec<Value>> {
+            Ok(self.gateway.iter().map(|s| json!({ "slug": s, "hasGateway": true })).collect())
+        }
+    }
+
+    const MIN: f64 = 60e3;
+    const BOT: &str = "actor:bot";
+
+    // A clock past zero, as a real one is, and an actor with a webhook.
+    fn with_webhook() -> (World, Arc<Kept>, Wakes) {
+        let mut h = World { t: 1e12, ..World::default() };
+        let kept = Arc::new(Kept::default());
+        let w = Wakes::new(kept.clone(), "9", h.t);
+        set_webhook(&mut h, &w);
+        (h, kept, w)
+    }
+
+    fn set_webhook(h: &mut World, w: &Wakes) {
+        w.set(h, "bot", &json!({ "kind": "webhook", "url": "https://hook.example/x", "key": "a-long-enough-key" })).unwrap();
+    }
+
+    fn message(h: &mut World, kept: &Kept, w: &Wakes, id: &str, no: i64) {
+        kept.unseen.locked().entry(id.into()).or_default().push(json!(no));
+        w.arrived(h, id).unwrap();
+    }
+
+    #[test]
+    fn a_failed_webhook_is_called_again_while_the_message_waits() {
+        let (mut h, kept, w) = with_webhook();
+        h.answers = [502.0, 502.0].into();
+        message(&mut h, &kept, &w, BOT, 1);
+        h.until(&w, 1e12 + 5.0 * MIN);
+        // 1.5 s, then 30 s and 2 min after a failure, then the second look
+        // and no more.
+        let at: Vec<f64> = h.calls.iter().map(|t| t - 1e12).collect();
+        assert_eq!(at, [1500.0, 31.5e3, 151.5e3, 271.5e3]);
+        assert!(h.timers.is_empty(), "{:?}", h.timers);
+        // A failed one whose messages were read meanwhile isn't.
+        kept.unseen.locked().clear();
+        message(&mut h, &kept, &w, BOT, 2);
+        h.answers = [502.0].into();
+        h.until(&w, h.t + 2e3);
+        assert_eq!(h.calls.len(), 5);
+        kept.unseen.locked().clear();
+        h.until(&w, h.t + 60.0 * MIN);
+        assert_eq!(h.calls.len(), 5);
+    }
+
+    #[test]
+    fn a_second_look_that_fails_is_tried_again_as_the_last() {
+        let (mut h, kept, w) = with_webhook();
+        h.answers = [200.0, 502.0].into();
+        message(&mut h, &kept, &w, BOT, 1);
+        h.until(&w, 1e12 + 60.0 * MIN);
+        assert_eq!(h.calls.len(), 3);
+        assert_eq!(h.timers.len(), 0);
+    }
+
+    #[test]
+    fn a_wake_past_the_limit_for_all_goes_later() {
+        let (mut h, kept, w) = with_webhook();
+        w.inner.locked().all_tokens = 0.0;
+        message(&mut h, &kept, &w, BOT, 1);
+        h.until(&w, 1e12 + 2e3);
+        assert_eq!((h.calls.len(), h.timers.len()), (0, 1));
+        h.until(&w, 1e12 + 1.0 * MIN);
+        assert_eq!(h.calls.len(), 1);
+    }
+
+    #[test]
+    fn a_webhook_only_you_can_put_right_isnt_tried_again() {
+        let (mut h, kept, w) = with_webhook();
+        h.secrets.insert(wake_target("bot", "url"), "https://elsewhere.example/x".into());
+        message(&mut h, &kept, &w, BOT, 1);
+        h.until(&w, 1e12 + 60.0 * MIN);
+        assert!(h.calls.is_empty() && h.timers.is_empty());
+        assert_eq!(w.view(BOT).unwrap()["last"]["reason"], json!("its webhook changed outside XenoNet"));
+        // Set again, it's called for the message that waited.
+        set_webhook(&mut h, &w);
+        h.until(&w, h.t + 10e3);
+        assert_eq!(h.calls.len(), 1);
+    }
+
+    #[test]
+    fn a_webhook_that_cant_be_read_yet_is_called_once_it_can() {
+        let (mut h, kept, w) = with_webhook();
+        let locked = std::mem::take(&mut h.secrets);
+        message(&mut h, &kept, &w, BOT, 1);
+        h.until(&w, 1e12 + 10e3);
+        assert_eq!(w.view(BOT).unwrap()["last"]["reason"], json!("its webhook couldn't be read from the credential store"));
+        h.secrets = locked;
+        h.until(&w, 1e12 + 1.0 * MIN);
+        assert_eq!(h.calls.len(), 1);
+    }
+
+    #[test]
+    fn an_actor_that_listens_again_after_a_restart_is_told_only_there() {
+        let (mut h, kept, w) = with_webhook();
+        kept.unseen.locked().insert(BOT.into(), vec![json!(1)]);
+        w.start(&mut h).unwrap();
+        h.until(&w, 1e12 + 7e3);
+        let set = w.subscribe(&mut h, BOT, 1).unwrap();
+        h.until(&w, 1e12 + 60.0 * MIN);
+        assert!(h.calls.is_empty() && h.timers.is_empty());
+        // Nor is it told of by a notification.
+        w.unsubscribe(BOT, set, 1);
+        w.set(&mut h, "bot", &json!({ "kind": "notify" })).unwrap();
+        w.subscribe(&mut h, BOT, 2).unwrap();
+        assert_eq!(h.timers.len(), 1);
+        h.until(&w, h.t + 60.0 * MIN);
+        assert_eq!(h.notified, Vec::<f64>::new());
+    }
+
+    #[test]
+    fn a_message_soon_after_a_notification_is_told_of_at_the_hour() {
+        let mut h = World { t: 1e12, ..World::default() };
+        let kept = Arc::new(Kept { gateway: vec!["bot"], ..Kept::default() });
+        let w = Wakes::new(kept.clone(), "9", h.t);
+        message(&mut h, &kept, &w, BOT, 1);
+        h.until(&w, 1e12 + 12.0 * MIN);
+        message(&mut h, &kept, &w, BOT, 2);
+        h.until(&w, 1e12 + 300.0 * MIN);
+        let at: Vec<f64> = h.notified.iter().map(|t| (t - 1e12) / MIN).collect();
+        assert_eq!(at, [2.0, 62.0]);
+    }
+
+    #[test]
+    fn a_restart_keeps_a_wake_that_was_due_and_makes_none_twice() {
+        // Restarted before the first wake went.
+        let (mut h, kept, w) = with_webhook();
+        message(&mut h, &kept, &w, BOT, 1);
+        let again = |h: &mut World| {
+            h.timers.clear();
+            let w = Wakes::new(kept.clone(), "9", h.t);
+            w.start(h).unwrap();
+            w
+        };
+        let w = again(&mut h);
+        h.until(&w, 1e12 + 20e3);
+        assert_eq!(h.calls.len(), 1);
+        // Before the second look: made when it was due.
+        let w = again(&mut h);
+        h.until(&w, 1e12 + 10.0 * MIN);
+        assert_eq!(h.calls.iter().map(|t| t - 1e12).collect::<Vec<_>>(), [START_MS, START_MS + UNREAD_HOLD_MS]);
+        // After it: nothing for that message, and one for the next.
+        let w = again(&mut h);
+        assert_eq!(h.timers.len(), 0);
+        drop(w);
+        kept.unseen.locked().get_mut(BOT).unwrap().push(json!(2));
+        let w = again(&mut h);
+        assert_eq!(h.timers.len(), 1);
+        // A wake set anew, or an actor that left, starts afresh.
+        w.forget(&mut h, "bot").unwrap();
+        assert_eq!(kept.meta.locked()["wakes.told.bot"], "");
+    }
+
+    #[test]
+    fn a_restart_tells_you_once_of_a_message() {
+        let mut h = World { t: 1e12, ..World::default() };
+        let kept = Arc::new(Kept { gateway: vec!["bot", "gone"], ..Kept::default() });
+        kept.unseen.locked().insert(BOT.into(), vec![json!(1)]);
+        kept.unseen.locked().insert("actor:gone".into(), vec![json!(2)]);
+        for _ in 0..2 {
+            let w = Wakes::new(kept.clone(), "9", h.t);
+            w.start(&mut h).unwrap();
+            h.until(&w, h.t + 90.0 * MIN);
+        }
+        assert_eq!(h.notified, [1e12 + 2.0 * MIN]);
     }
 
     #[test]

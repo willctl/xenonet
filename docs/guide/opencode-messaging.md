@@ -24,7 +24,7 @@ The rest is the sessions' own work. XenoNet puts each message into the recipient
 
 - macOS or Linux, or WSL on Windows, with Node 22.13 or later and tmux.
 - This checkout, with `npm install` run in it.
-- OpenCode. The demo was checked with OpenCode 1.18.15. It uses OpenCode's free models, `opencode/big-pickle` unless you pick another, with no account and no key. They need the internet.
+- OpenCode 1.x (`opencode-ai` on npm). The demo was checked with OpenCode 1.18.15, and the server, plugin, tools and database XenoNet uses with 1.19.6 ([integrations/opencode](../../integrations/opencode/integration.json)). It uses OpenCode's free models, `opencode/big-pickle` unless you pick another, with no account and no key. They need the internet.
 
 ## Running it
 
@@ -81,10 +81,11 @@ Then a session can message another by words from its title, by its id, or by a s
 |---|---|---|
 | `session.status`, `session.idle` | busy or idle | The session shows as working or idle. |
 | `permission.asked`, `permission.replied` | the permission's id and the tool it is for | A wait shows as a needs-you card until it is answered, or for 30 minutes. |
+| `question.asked`, `question.replied`, `question.rejected` | the question's id | The same. Its words stay in OpenCode, and so does answering it: a message you send the session waits behind the question. |
 | an edit tool's `tool.execute.after` | the file's path | The file counts as being edited for 30 minutes, for edit claims and collision warnings. |
 | `message.updated`, once the message has finished | its cost, tokens, provider and model | The session shows the model, and its usage when the database has none. |
 
-Nothing else leaves OpenCode: no prompt, reply, tool output, command or file content. The plugin never waits for XenoNet. A call that gets no answer in 800 ms is dropped, and the plugin leaves XenoNet alone for 30 seconds after one fails. A XenoNet that doesn't know the route, or a kind of event, ignores it.
+Nothing else leaves OpenCode: no prompt, question, reply, tool output, command or file content. The plugin never waits for XenoNet. A call that gets no answer in 800 ms is dropped, and the plugin leaves XenoNet alone for 30 seconds after one fails. A XenoNet that doesn't know the route, or a kind of event, ignores it.
 
 XenoNet goes by the plugin while it is speaking, and by OpenCode's database when it isn't: a working mark lapses after 5 minutes without an event. The database stays the reader for history and for sessions that don't have the plugin (`XENONET_READERS=opencode`, see the experimental readers). Events for a session the map doesn't have yet show on the map once the database lists it.
 
@@ -102,7 +103,9 @@ Not built. XenoNet can wake a session you allowed, but it can't start one. What 
 ## Good to know
 
 - XenoNet lists the OpenCode sessions you allowed, and those that used its tools, with the titles OpenCode gives them. It doesn't list every OpenCode session it can see.
-- The OpenCodes you run read the same database, unless you give them different data folders, so each OpenCode's server knows every session. XenoNet posts to the OpenCode that is running a turn of the session, or else to one started in the session's folder. When no TUI was started there, another OpenCode may run the turn, out of sight of the TUI that shows the session.
+- The OpenCodes you run read the same database, unless you give them different data folders, so each OpenCode's server knows every session. XenoNet posts to the OpenCode that is running a turn of the session, or else to one started in the session's folder. One server can run sessions of other folders than its own (`opencode serve` does), and XenoNet asks it about the session's folder too. When no TUI was started there, another OpenCode may run the turn, out of sight of the TUI that shows the session.
 - OpenCode's server takes a message as soon as it has stored it. If the model fails after that, XenoNet still counts the message as delivered, and OpenCode's log has the error.
+- A server started with `OPENCODE_SERVER_PASSWORD` set takes nothing from XenoNet, which doesn't have the password. A message that finds no other server says so and waits. A server without one takes requests from any program on this machine, so keep it on `127.0.0.1`.
+- OpenCode 2 is another package (`@opencode/cli`) with a server and a plugin API of its own, and XenoNet doesn't deliver to it. The plugin and tools here are for OpenCode 1. None of this has been tried with OpenCode 2.
 - XenoNet checks that a request in an OpenCode session's name comes from an OpenCode process or from under one, and refuses what's yours to do, such as `xenonet live allow`, from under OpenCode, as it does from under Claude Code. It can't check which OpenCode session sent it, since any OpenCode can open any session.
 - OpenCode's free models change. If the demo's default is gone, `--model` takes one of the free ones it lists.

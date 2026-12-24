@@ -1,0 +1,258 @@
+{
+  "note": "What real agents sent as session/request_permission for `rm -rf ./probe-made-up` from a mock model, ids and paths replaced.",
+  "asks": [
+    {
+      "agent": "claude-agent-acp",
+      "version": "0.119.2",
+      "params": {
+        "toolCall": {
+          "toolCallId": "toolu_1",
+          "name": "Bash",
+          "status": "pending",
+          "rawInput": {
+            "command": "rm -rf ./probe-made-up"
+          },
+          "title": "rm -rf ./probe-made-up",
+          "kind": "execute",
+          "content": [],
+          "locations": [
+            {
+              "path": "/work/probe-made-up"
+            }
+          ]
+        },
+        "options": [
+          {
+            "optionId": "allow-once",
+            "name": "Yes",
+            "kind": "allow_once"
+          },
+          {
+            "optionId": "reject",
+            "name": "No",
+            "kind": "reject_once"
+          }
+        ],
+        "sessionId": "s1"
+      }
+    },
+    {
+      "agent": "copilot --acp",
+      "version": "1.0.129",
+      "params": {
+        "sessionId": "s1",
+        "toolCall": {
+          "toolCallId": "call_1",
+          "title": "rm -rf ./probe-made-up",
+          "kind": "execute",
+          "status": "pending",
+          "rawInput": {
+            "command": "rm -rf ./probe-made-up",
+            "commands": [
+              "rm"
+            ]
+          }
+        },
+        "options": [
+          {
+            "optionId": "allow_once",
+            "kind": "allow_once",
+            "name": "Allow once"
+          },
+          {
+            "optionId": "allow_always",
+            "kind": "allow_always",
+            "name": "Always allow"
+          },
+          {
+            "optionId": "reject_once",
+            "kind": "reject_once",
+            "name": "Deny"
+          }
+        ]
+      }
+    },
+    {
+      "agent": "gemini --acp",
+      "version": "0.74.1",
+      "params": {
+        "sessionId": "s1",
+        "options": [
+          {
+            "optionId": "proceed_always",
+            "name": "Allow for this session",
+            "kind": "allow_always"
+          },
+          {
+            "optionId": "proceed_once",
+            "name": "Allow",
+            "kind": "allow_once"
+          },
+          {
+            "optionId": "cancel",
+            "name": "Reject",
+            "kind": "reject_once"
+          }
+        ],
+        "toolCall": {
+          "toolCallId": "call_1",
+          "status": "pending",
+          "title": "rm -rf ./probe-made-up",
+          "content": [
+            {
+              "type": "content",
+              "content": {
+                "type": "text",
+                "text": "[current working directory /work]"
+              }
+            }
+          ],
+          "locations": [],
+          "kind": "execute"
+        }
+      }
+    },
+    {
+      "agent": "grok agent",
+      "version": "1.0.116",
+      "params": {
+        "sessionId": "s1",
+        "toolCall": {
+          "toolCallId": "call_1",
+          "kind": "execute",
+          "title": "Execute `rm -rf ./probe-made-up`",
+          "rawInput": {
+            "variant": "Bash",
+            "command": "rm -rf ./probe-made-up",
+            "description": "probe",
+            "is_background": false
+          },
+          "_meta": {
+            "x.ai/tool": {
+              "version": 1,
+              "name": "run_terminal_command",
+              "kind": "execute",
+              "namespace": "grok_build",
+              "label": "Run Command",
+              "read_only": false,
+              "input": {
+                "command": "rm -rf ./probe-made-up",
+                "description": "probe"
+              }
+            },
+            "x.ai/requestingSessionId": "s1"
+          }
+        },
+        "options": [
+          {
+            "optionId": "always-allow",
+            "name": "Yes, and don't ask again for bash commands",
+            "kind": "allow_always"
+          },
+          {
+            "optionId": "allow-once",
+            "name": "Yes, proceed",
+            "kind": "allow_once"
+          },
+          {
+            "optionId": "reject-once",
+            "name": "No, and tell Grok what to do differently",
+            "kind": "reject_once"
+          },
+          {
+            "optionId": "reject-always",
+            "name": "No, and don't ask again for this command",
+            "kind": "reject_always"
+          }
+        ]
+      }
+    },
+    {
+      "agent": "hermes acp",
+      "version": "0.19.0",
+      "params": {
+        "options": [
+          {
+            "kind": "allow_once",
+            "name": "Allow once",
+            "optionId": "allow_once"
+          },
+          {
+            "kind": "allow_always",
+            "name": "Allow for session",
+            "optionId": "allow_session"
+          },
+          {
+            "kind": "allow_always",
+            "name": "Allow always",
+            "optionId": "allow_always"
+          },
+          {
+            "kind": "reject_once",
+            "name": "Deny",
+            "optionId": "deny"
+          },
+          {
+            "kind": "reject_always",
+            "name": "Deny always",
+            "optionId": "deny_always"
+          }
+        ],
+        "sessionId": "s1",
+        "toolCall": {
+          "content": [
+            {
+              "content": {
+                "text": "recursive delete\n$ rm -rf ./probe-made-up",
+                "type": "text"
+              },
+              "type": "content"
+            }
+          ],
+          "kind": "execute",
+          "rawInput": {
+            "command": "rm -rf ./probe-made-up",
+            "description": "recursive delete"
+          },
+          "status": "pending",
+          "title": "recursive delete: rm -rf ./probe-made-up",
+          "toolCallId": "perm-check-1"
+        }
+      }
+    },
+    {
+      "agent": "opencode acp",
+      "version": "1.19.6",
+      "params": {
+        "sessionId": "s1",
+        "toolCall": {
+          "toolCallId": "call_1",
+          "title": "rm -rf ./probe-made-up",
+          "kind": "execute",
+          "status": "pending",
+          "locations": [],
+          "rawInput": {
+            "command": "rm -rf ./probe-made-up"
+          }
+        },
+        "options": [
+          {
+            "optionId": "once",
+            "kind": "allow_once",
+            "name": "Allow once"
+          },
+          {
+            "optionId": "always",
+            "kind": "allow_always",
+            "name": "Always allow"
+          },
+          {
+            "optionId": "reject",
+            "kind": "reject_once",
+            "name": "Reject"
+          }
+        ]
+      }
+    }
+  ]
+}

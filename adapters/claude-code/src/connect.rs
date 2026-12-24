@@ -51,6 +51,8 @@ pub struct ClaudeSettings {
     events: Vec<(String, Option<String>)>,
     settings_file: String,
     state_file: String,
+    /// The transcripts Claude Code keeps, from any of its apps.
+    projects_dir: String,
     /// Claude Code's list of the plugins it has installed.
     plugins_file: String,
     /// Whether XenoNet's plugin, which reaches the installed XenoNet, is
@@ -63,10 +65,10 @@ pub struct ClaudeSettings {
 impl ClaudeSettings {
     pub fn new(app: &App, k: &Shared) -> Self {
         let o = k.options();
-        let dir = o.claude_config_dir.clone().unwrap_or_else(|| join(&o.home, ".claude"));
+        let dir = o.folder(app);
         // Claude Code keeps user-scope MCP servers in .claude.json, in
         // CLAUDE_CONFIG_DIR when that's set.
-        let state_file = match o.claude_config_dir.as_deref().filter(|d| !d.is_empty()) {
+        let state_file = match o.moved_folder(app).filter(|d| !d.is_empty()) {
             Some(d) => join(d, ".claude.json"),
             None => join(&o.home, ".claude.json"),
         };
@@ -89,6 +91,7 @@ impl ClaudeSettings {
             events,
             settings_file: join(&dir, "settings.json"),
             state_file,
+            projects_dir: join(&dir, "projects"),
             plugins_file: join(&join(&dir, "plugins"), "installed_plugins.json"),
             plugin_port: o.instances.iter().any(|i| i.id == "installed" && i.port == o.port),
             hook_url,
@@ -215,32 +218,35 @@ impl Format for ClaudeSettings {
             Shared::write_json(c, &self.settings_file, &merged)?;
         }
         if let Some(bin) = c.cli("claude") {
-            let _ = c.run(&bin, &["mcp".into(), "remove".into(), xenonet.clone(), "--scope".into(), "user".into()]);
+            let _ = k.run(c, &bin, &["mcp".into(), "remove".into(), xenonet.clone(), "--scope".into(), "user".into()]);
             if !plugin {
-                c.run(&bin, &["mcp".into(), "add-json".into(), xenonet.clone(), json_text(k.mcp()), "--scope".into(), "user".into()])?;
+                k.run(c, &bin, &["mcp".into(), "add-json".into(), xenonet.clone(), json_text(k.mcp()), "--scope".into(), "user".into()])?;
             }
             if k.options().console_mcp {
                 let mut console_mcp = k.mcp().clone();
                 if let Some(Value::Array(a)) = console_mcp.get_mut("args") {
                     a.push(json!("console"));
                 }
-                let _ = c.run(&bin, &["mcp".into(), "remove".into(), console.clone(), "--scope".into(), "user".into()]);
-                c.run(&bin, &["mcp".into(), "add-json".into(), console.clone(), json_text(&console_mcp), "--scope".into(), "user".into()])?;
+                let _ = k.run(c, &bin, &["mcp".into(), "remove".into(), console.clone(), "--scope".into(), "user".into()]);
+                k.run(c, &bin, &["mcp".into(), "add-json".into(), console.clone(), json_text(&console_mcp), "--scope".into(), "user".into()])?;
             }
         }
         Ok(())
     }
 
     fn remove_hooks(&self, k: &Shared, c: &mut dyn Machine) -> Result<()> {
-        let settings = k.read_json(c, &self.settings_file)?;
-        let merged = k.merge(c, &settings, &|h| self.is_xenonet(h), None)?;
-        Shared::write_json(c, &self.settings_file, &merged)
+        k.take_hooks_out(c, &self.settings_file, &|h| self.is_xenonet(h))
     }
 
-    fn remove_server(&self, _k: &Shared, c: &mut dyn Machine, cli: Option<&str>, name: &str) {
+    fn remove_server(&self, k: &Shared, c: &mut dyn Machine, cli: Option<&str>, name: &str) -> Result<()> {
         if let Some(cli) = cli {
-            let _ = c.run(cli, &["mcp".into(), "remove".into(), name.into(), "--scope".into(), "user".into()]);
+            k.run(c, cli, &["mcp".into(), "remove".into(), name.into(), "--scope".into(), "user".into()])?;
         }
+        Ok(())
+    }
+
+    fn used(&self, c: &mut dyn Machine) -> bool {
+        c.exists(&self.state_file) || c.exists(&self.projects_dir)
     }
 
     /// Whether this XenoNet's own Claude Code hook for `event`, as connect
@@ -278,15 +284,11 @@ mod tests {
     fn options(port: f64) -> Options {
         Options {
             port,
-            demo: false,
             bin: "/x/xenonet".into(),
             home: "/h".into(),
-            claude_config_dir: None,
-            codex_home: None,
-            grok_home: None,
-            console_mcp: false,
             platform: "darwin".into(),
             instances: vec![Instance { id: "installed".into(), name: "XenoNet".into(), port: 47840.0 }, Instance { id: "dev".into(), name: "XenoNet Dev".into(), port: 47842.0 }],
+            ..Options::default()
         }
     }
 
@@ -395,7 +397,7 @@ mod tests {
         let c = at(47840.0);
         let (_, cf) = claude_at(47840.0);
         let mut m = FakeMachine { clis: vec!["claude".into()], ..FakeMachine::default() };
-        let before = c.preview(&mut m).unwrap();
+        let before = c.preview(&mut m);
         let entry = &before["apps"][0];
         assert_eq!((entry["app"].as_str(), entry["cli"].as_str()), (Some("claude"), Some("/bin/claude")));
         assert_eq!(entry["changes"][0]["state"], json!("missing"));
@@ -421,12 +423,24 @@ mod tests {
             json!({ "mcpServers": { "xenonet": { "type": "stdio", "command": "/x/xenonet", "args": ["mcp"], "env": { "XENONET_PORT": "47840" } } } }).to_string(),
         );
         m.files.insert("/x/xenonet".into(), String::new());
-        let after = c.preview(&mut m).unwrap();
+        let after = c.preview(&mut m);
         assert_eq!(after["apps"][0]["changes"][0]["state"], json!("present"));
         assert_eq!(after["apps"][0]["changes"][1]["state"], json!("present"));
-        c.remove(&mut m).unwrap();
+        // The made-up command takes nothing out, so the server is still there,
+        // and disconnecting says so. The hooks come out all the same.
+        assert_eq!(c.remove(&mut m, &c.ids()).unwrap_err().message, "Claude Code: the xenonet MCP server is still in its settings");
+        m.files.remove(&cf.state_file);
         let left: Value = serde_json::from_str(&m.files[&cf.settings_file]).unwrap();
         assert_eq!(left, json!({}));
         assert!(m.files.contains_key(format!("{}.before-xenonet", cf.settings_file)), "a copy of the file as it was");
+        // A file with none of its hooks stays as it was written, and one
+        // that isn't there isn't made.
+        let yours = r#"{"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "mine"}]}]}, "theme": "dark"}"#;
+        m.files.insert(cf.settings_file.clone(), yours.into());
+        c.remove(&mut m, &c.ids()).unwrap();
+        assert_eq!(m.files[&cf.settings_file], yours);
+        m.files.remove(&cf.settings_file);
+        c.remove(&mut m, &c.ids()).unwrap();
+        assert!(!m.files.contains_key(&cf.settings_file));
     }
 }

@@ -11,11 +11,18 @@ npm run formal -- --model delivery --seed 0x6c7445f854ee425f  # reproduce one ru
 
 `scripts/formal.mjs` runs Quint through `npx` at a pinned version (`@informalsystems/quint@0.33.1`), so it isn't a package dependency. The first run fetches Quint and its Rust evaluator (into `~/.quint`). The `formal` job in `.github/workflows/ci.yml` runs the same command.
 
+The hybrid clock that orders what machines write isn't a Quint model but Kani proofs beside its code ([crates/xenonet-id/src/hlc.rs](../crates/xenonet-id/src/hlc.rs)): for every value, packing round-trips, a full counter carries into the milliseconds and never wraps, the clock only moves forward, and a remote time too far ahead is clamped. The `kani` job runs them, and so does this on Linux or a Mac, in seconds once Kani is installed:
+
+```bash
+cargo install --locked kani-verifier@0.69.0 && cargo kani setup
+cargo kani -p xenonet-id
+```
+
 ## What `delivery.qnt` models
 
 The receiver is `Feed::offer` and `Feed::offer_compacted` ([crates/xenonet-log/src/feed.rs](../crates/xenonet-log/src/feed.rs)): every kept entry names the id of the entry before it, a compact entry stands for the range before it, and a revoked proof is refused by store order. The first two are in the code (revisions 11d, 12d and 15 of the phase 5 plan, its commit 17); refusing by store order is ahead of it, and the model is the spec the code will follow there.
 
-- **Authors** write kept entries (open or close an item), loose entries (messages) and compact entries. They restore to a new incarnation that links at the last entry they still hold, and a faulty author equivocates: it signs a second entry at a place it already used and carries on from it.
+- **Authors** write kept entries (open or close an item), loose entries (messages) and compact entries. They restore to a new incarnation that links at the last entry they still hold (the code links at the origin, below everything a receiver holds, since a restored machine may have written again at places its receivers hold), and a faulty author equivocates: it signs a second entry at a place it already used and carries on from it.
 - **Receivers** (R1, R2) hold entries behind a gap and send a Want, drop duplicates and stale incarnations, freeze an author on a fork, and keep loose dedupe records for the retention period. The code keeps them longer than it keeps loose entries (`LOOSE_DEDUPE_MS`, 9 days, against 7 days' `RETENTION_MS`); the model's equal bounds are the tightest case of that rule. A receiver that applies a compact entry across a gap keeps the header chain's id for each place it skipped, so a later copy there is a duplicate and another entry there is a fork.
 - **The mailbox** keeps entries for offline receivers.
 - **The honest holder** (H, a receiver too) serves its applied entries after the receiver's ack, on one ordered stream, when a receiver reconnects.
@@ -40,7 +47,7 @@ Checked in every state of every run (`safety` is their conjunction):
 
 An invariant can pass because the runs never reach the states it's about, so `npm run formal` also fails unless some run reaches each witness: a frozen author, an entry held behind a gap, a compact entry applied across a gap, a restored incarnation linked, a refused entry, and a holder that served what it queued.
 
-**Eventual storage as a bounded invariant.** On a reconnect the honest holder queues its applied kept entries after the receiver's ack, k of them (at most what it holds, here at most 24). Once it has served all k, the receiver stands at or past where the holder stood when it reconnected, or has frozen the author on a fork. The bound is sound because the stream is ordered and reliable while the connection is up, and because the holder's applied entries form a chain the receiver can follow from its own ack. Anything else may happen between the k steps: the adversary's entries, other deliveries, compaction. What the model can't say is that a connection stays up long enough, that a Want reaches some honest holder, or that a holder that answers "don't have" is skipped after 10 s. Those need fairness, which `quint run` doesn't check, and are left to the turmoil seeds (commit 8 on).
+**Eventual storage as a bounded invariant.** On a reconnect the honest holder queues its applied kept entries after the receiver's ack, k of them (at most what it holds, here at most 24). Once it has served all k, the receiver stands at or past where the holder stood when it reconnected, or has frozen the author on a fork. The bound is sound because the stream is ordered and reliable while the connection is up, and because the holder's applied entries form a chain the receiver can follow from its own ack. Anything else may happen between the k steps: the adversary's entries, other deliveries, compaction. What the model can't say is that a connection stays up long enough, that a Want reaches some honest holder, or that a holder that answers "don't have" is skipped after 10 s. Those need fairness, which `quint run` doesn't check, and are left to the nodes' runs on a simulated network (`node_sim_tests.rs` in `crates/xenonet-net`).
 
 ## Scenarios
 

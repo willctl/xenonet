@@ -60,7 +60,7 @@ fn attestation_of(process: &str) -> &'static str {
 
 /// The envelope for a message from `sender`, authenticated by `method`,
 /// with the route's `verdict` (verify): { checked, sure, chain: [{ exe }] }.
-pub fn attest(sender: Sender<'_>, method: &str, verdict: &Value, home: &str, now: f64, platform: &str) -> Value {
+pub fn attest(sender: Sender<'_>, method: &str, verdict: &Value, home: &str, now: f64) -> Value {
     let process = process_of(verdict, method);
     let attestation = attestation_of(process);
     let exe = verdict.get("chain").and_then(Value::as_array).and_then(|l| l.first()).and_then(|f| f.get("exe")).filter(|e| truthy(Some(e)));
@@ -86,7 +86,7 @@ pub fn attest(sender: Sender<'_>, method: &str, verdict: &Value, home: &str, now
         "client": client,
         "transport": transport,
     });
-    let line = verified_line(&env, platform);
+    let line = verified_line(&env);
     env["line"] = Value::String(line);
     env
 }
@@ -105,7 +105,7 @@ fn how(method: &str) -> String {
 
 /// "verified: …": what XenoNet checked, in a sentence, and what it
 /// couldn't.
-pub fn verified_line(env: &Value, platform: &str) -> String {
+pub fn verified_line(env: &Value) -> String {
     let sender = &env["sender"];
     let kind = sender.get("kind").and_then(Value::as_str);
     let who = if kind == Some("you") {
@@ -126,13 +126,8 @@ pub fn verified_line(env: &Value, platform: &str) -> String {
             format!("; XenoNet checked the process it came from{name}")
         }
         Some("unchecked") => {
-            let os = match platform {
-                "win32" => "Windows",
-                "darwin" => "this Mac",
-                _ => "Linux",
-            };
             let word = if method == "token" { "the token alone" } else { "its word" };
-            format!("; XenoNet can't check which process sent it on {os} yet, so it's {word}")
+            format!("; XenoNet couldn't check which process sent it, so it's {word}")
         }
         _ => String::new(),
     };
@@ -148,11 +143,11 @@ mod tests {
     fn a_checked_session_is_process_checked() {
         let verdict = json!({ "checked": true, "sure": true, "chain": [{ "exe": "/Users/me/bin/claude" }] });
         let sender = Sender { id: "claude:a", kind: "agent", name: Some("Docs"), product: None };
-        let env = attest(sender, "session", &verdict, "/Users/me", 1.0, "darwin");
+        let env = attest(sender, "session", &verdict, "/Users/me", 1.0);
         assert_eq!(env["auth"]["attestation"], "process-checked");
-        let unchecked = attest(sender, "session", &json!({ "checked": false }), "/Users/me", 1.0, "linux");
+        let unchecked = attest(sender, "session", &json!({ "checked": false }), "/Users/me", 1.0);
         assert_eq!(unchecked["auth"]["attestation"], "unchecked");
-        let window = attest(Sender { id: "you", kind: "you", name: None, product: None }, "window", &json!({}), "", 1.0, "linux");
+        let window = attest(Sender { id: "you", kind: "you", name: None, product: None }, "window", &json!({}), "", 1.0);
         assert_eq!(window["auth"]["attestation"], "n/a");
         assert_eq!(env["client"]["exe"], "~/bin/claude");
         assert!(env["line"].as_str().unwrap().starts_with("verified: the session \"Docs\" (claude:a), by its own session's process; XenoNet checked its process"));

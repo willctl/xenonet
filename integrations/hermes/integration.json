@@ -1,0 +1,53 @@
+{
+  "schema": "integration/v1",
+  "id": "hermes",
+  "name": "Hermes Agent",
+  "kind": "harness",
+  "owner": ["adapters/hermes", "plugins/hermes", "schemas/vendor/nous", "docs/design/actors/hermes.md"],
+  "upstream": [
+    { "name": "NousResearch/hermes-agent", "registry": "github", "channel": "1.x", "verified": "1.0.8", "checked": "2026-12-23" },
+    { "name": "hermes-agent", "registry": "pypi", "channel": "latest", "verified": "0.19.0", "checked": "2026-12-23" }
+  ],
+  "surfaces": [
+    {
+      "name": "plugin API: hooks and their arguments, inject_message, register_tool",
+      "how": "live",
+      "used": ["plugins/hermes/xenonet/__init__.py", "plugins/hermes/xenonet/plugin.yaml"],
+      "snapshot": "contract/plugin.json",
+      "source": "hermes_cli/plugins.py, hermes_cli/plugins_context.py and the files that call each hook; and the plugin itself run in Hermes against a mock model",
+      "verified": "1.0.8"
+    },
+    {
+      "name": "session database, state.db",
+      "how": "live",
+      "used": ["adapters/hermes/src/files.rs", "adapters/hermes/src/observer.rs", "schemas/vendor/nous/hermes-agent/state-db/v1.json"],
+      "snapshot": "contract/state-db.json",
+      "source": "persistence/sqlite/_schema_ddl.py; and the database a run left",
+      "verified": "1.0.8"
+    },
+    {
+      "name": "state files: spawn ledger, gateway state, background processes, cron jobs and ticker, build stamp",
+      "how": "live",
+      "used": ["adapters/hermes/src/files.rs", "schemas/vendor/nous/hermes-agent"],
+      "snapshot": "contract/state-files.json",
+      "source": "gateway/status.py, hermes_cli/process_identity.py, terminal_backends/process_registry_checkpoint.py, cron/; and the files a run left (adapters/hermes/tests/fixtures)",
+      "verified": "1.0.8"
+    },
+    {
+      "name": "tool names",
+      "how": "package",
+      "used": ["adapters/hermes/src/files.rs", "adapters/hermes/src/observer.rs", "plugins/hermes/xenonet/__init__.py"],
+      "snapshot": "contract/tools.json",
+      "source": "the schemas under tools/",
+      "verified": "1.0.8"
+    }
+  ],
+  "minimum": null,
+  "unverified": [
+    "The build stamp was not written in this run (it is the installer's): its fields come from scripts/write_install_stamp.py. Check with Hermes's own installer.",
+    "Windows' folder, %LOCALAPPDATA%\\hermes, comes from hermes_constants.py; nothing was run on Windows or macOS.",
+    "A message handed to a session was seen in 1.0.8's `hermes chat -q`, and in 0.19.0's interactive CLI. The terminal UI, the desktop app and a messaging platform were not run.",
+    "A cron job that went well was seen in a run; the other ways one ends (error, delivery_failed, delivery_queued, blocked_config, cancelled) were read in the source."
+  ],
+  "notes": "PyPI's package stopped at 0.19.0 (schema 22) while the repository's releases went on to 1.0.8, so the repository is the one to follow, on the line 1.x: its older tags are dates (v2026.9.24), which would read as newer, so a person looks for a 2.0. A session key for inject_message came in 0.20.1 (tag v2026.8.13). The tag v1.0.8 has version 1.0.6 in its pyproject.toml; Hermes itself says 1.0.8. The probe reads the source and runs nothing of Hermes's."
+}

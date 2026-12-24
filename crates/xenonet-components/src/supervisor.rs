@@ -683,8 +683,20 @@ const SYSTEM_MS: u64 = 20000;
 
 impl Runner for System {
     fn run(&mut self, program: &str, args: &[&str]) -> Ran {
-        run_program(program, args, &[], SYSTEM_MS)
+        let bus = user_bus(args, var("XDG_RUNTIME_DIR"), &account, |d| std::path::Path::new(d).is_dir());
+        let env: Vec<(&str, &str)> = bus.iter().map(|d| ("XDG_RUNTIME_DIR", d.as_str())).collect();
+        run_program(program, args, &env, SYSTEM_MS)
     }
+}
+
+// systemctl --user finds the account's systemd through XDG_RUNTIME_DIR,
+// which sudo -iu, cron and the like leave unset though the folder is there
+// (another login or lingering made it): the folder then, for that call.
+fn user_bus(args: &[&str], set: Option<String>, uid: &dyn Fn() -> String, is_dir: impl Fn(&str) -> bool) -> Option<String> {
+    if args.first() != Some(&"--user") || set.is_some() {
+        return None;
+    }
+    Some(format!("/run/user/{}", uid())).filter(|d| is_dir(d))
 }
 
 /// Runs a program with `env` over this process's environment, its input
@@ -995,8 +1007,20 @@ fn task_exists(s: &Seen) -> bool {
     s.loaded || s.state.as_deref() == Some("disabled")
 }
 
+/// What to do when systemctl couldn't ask the account's systemd (`e` is
+/// what it said).
+pub fn no_systemd(e: &str, user: &str) -> String {
+    if e.contains("couldn't start") || e.contains("not been booted with systemd") {
+        return "This system doesn't run systemd. xenonet service start runs the service until it's stopped.".into();
+    }
+    let user = if user.is_empty() { "$USER" } else { user };
+    format!(
+        "This login has no systemd user session. Run loginctl enable-linger {user} once, which may need an administrator, and log in again. Or run xenonet service start, which runs the service until it's stopped."
+    )
+}
+
 /// Registers the service to start at login, and starts it: "installed",
-/// "updated" (its file changed, and the supervisor reloaded it) or
+/// "updated" (its file changed, and the supervisor restarted it on it) or
 /// "already" (as it was, and loaded).
 pub fn install(place: &Place, job: &Job, files: &mut dyn Files, run: &mut dyn Runner) -> Result<Value, String> {
     let text = contents(place, job)?;
@@ -1004,7 +1028,7 @@ pub fn install(place: &Place, job: &Job, files: &mut dyn Files, run: &mut dyn Ru
     let before = seen(place, files, run);
     if let Some(e) = &before.error {
         if place.kind == Kind::Systemd {
-            return Err(format!("systemd couldn't be asked about XenoNet's service: {e}"));
+            return Err(format!("systemd couldn't be asked about XenoNet's service: {e}. {}", no_systemd(e, &place.user)));
         }
     }
     if had.as_deref() == Some(text.as_str()) && before.loaded {
@@ -1032,9 +1056,20 @@ pub fn install(place: &Place, job: &Job, files: &mut dyn Files, run: &mut dyn Ru
             if !r.ok() {
                 return Err(failed("systemctl --user daemon-reload", &r));
             }
-            let r = run.run(&place.supervisor, &["--user", "enable", "--now", UNIT]);
+            // enable --now leaves a running service as it is, on the unit it
+            // started with, so one whose unit changed is restarted.
+            let changed = had.as_deref().is_some_and(|h| h != text);
+            let enable: &[&str] = if changed { &["--user", "enable", UNIT] } else { &["--user", "enable", "--now", UNIT] };
+            let r = run.run(&place.supervisor, enable);
             if !r.ok() {
                 return Err(failed("systemctl --user enable", &r));
+            }
+            if changed {
+                forget_failures(place, run);
+                let r = run.run(&place.supervisor, &["--user", "restart", UNIT]);
+                if !r.ok() {
+                    return Err(failed("systemctl --user restart", &r));
+                }
             }
         }
         Kind::TaskScheduler => {
@@ -1108,6 +1143,13 @@ pub fn uninstall(place: &Place, files: &mut dyn Files, run: &mut dyn Runner) -> 
     Ok(json!({ "status": if present { "removed" } else { "absent" }, "supervisor": place.kind.name(), "file": place.file }))
 }
 
+// systemd refuses to start a unit that hit its start limit (BURST) until
+// BURST_S has passed, even when a person or an update asks. Its failures
+// are forgotten first; with none, or no such unit, there's nothing to do.
+fn forget_failures(place: &Place, run: &mut dyn Runner) {
+    run.run(&place.supervisor, &["--user", "reset-failed", UNIT]);
+}
+
 /// Asks the supervisor to start the service it has (and to load it first
 /// when its file is there but the supervisor has let it go). It doesn't
 /// stop one that's running.
@@ -1131,6 +1173,7 @@ pub fn start(place: &Place, files: &dyn Files, run: &mut dyn Runner) -> Result<(
             }
         }
         Kind::Systemd => {
+            forget_failures(place, run);
             let r = run.run(&place.supervisor, &["--user", "start", UNIT]);
             if r.ok() {
                 Ok(())
@@ -1200,7 +1243,8 @@ pub fn hold(place: &Place, files: &dyn Files, run: &mut dyn Runner) -> Result<bo
             }
         }
         Kind::Systemd => {
-            if !before.loaded || before.state.as_deref() != Some("active") {
+            // activating is a crashed one waiting out RESTART_S.
+            if !before.loaded || !matches!(before.state.as_deref(), Some("active" | "activating")) {
                 return Ok(false);
             }
             let r = run.run(&place.supervisor, &["--user", "stop", UNIT]);
@@ -1295,6 +1339,8 @@ mod tests {
         display: bool,
         /// /end leaves `service run` running, as the real one does.
         orphans: bool,
+        /// systemd's ActiveState, active when it isn't said.
+        state: Option<&'static str>,
         /// How many prints after a bootout still find the job, as launchd
         /// takes it down.
         linger: u32,
@@ -1332,7 +1378,7 @@ mod tests {
                         Ran { code: Some(3), out: String::new(), err: "Boot-out failed: 3: No such process".into() }
                     }
                 }
-                ["--user", "show", ..] if self.loaded => ok(&format!("LoadState=loaded\nActiveState=active\nSubState=running\nMainPID={}\nUnitFileState=enabled\nExecMainStatus=0\n", self.pid.unwrap_or(0))),
+                ["--user", "show", ..] if self.loaded => ok(&format!("LoadState=loaded\nActiveState={}\nSubState=running\nMainPID={}\nUnitFileState=enabled\nExecMainStatus=0\n", self.state.unwrap_or("active"), self.pid.unwrap_or(0))),
                 ["--user", "show", ..] => ok("LoadState=not-found\nActiveState=inactive\nSubState=dead\nMainPID=0\nUnitFileState=\nExecMainStatus=0\n"),
                 ["--user", "enable", "--now", _] => {
                     self.loaded = true;
@@ -1720,7 +1766,21 @@ mod tests {
 
         run.calls.clear();
         start(&place, &files, &mut run).unwrap();
-        assert_eq!(run.calls, vec!["systemctl --user start xenonet.service"]);
+        assert_eq!(run.calls, vec!["systemctl --user reset-failed xenonet.service", "systemctl --user start xenonet.service"], "a unit that hit its start limit starts too");
+
+        // A changed unit: enable --now would leave the running service on
+        // the old one.
+        run.calls.clear();
+        assert_eq!(install(&place, &Job { env: vec![], ..job() }, &mut files, &mut run).unwrap()["status"], json!("updated"));
+        assert_eq!(
+            run.calls[1..],
+            [
+                "systemctl --user daemon-reload",
+                "systemctl --user enable xenonet.service",
+                "systemctl --user reset-failed xenonet.service",
+                "systemctl --user restart xenonet.service"
+            ]
+        );
 
         run.calls.clear();
         assert_eq!(uninstall(&place, &mut files, &mut run).unwrap()["status"], json!("removed"));
@@ -1736,8 +1796,20 @@ mod tests {
         let (place, mut files) = (linux(), Mem::default());
         let mut run = Fake { fail: Some(("show", Ran { code: Some(1), out: String::new(), err: "Failed to connect to bus: No medium found".into() })), ..Fake::default() };
         let e = install(&place, &job(), &mut files, &mut run).unwrap_err();
-        assert_eq!(e, "systemd couldn't be asked about XenoNet's service: Failed to connect to bus: No medium found");
+        assert!(e.starts_with("systemd couldn't be asked about XenoNet's service: Failed to connect to bus: No medium found. This login has no systemd user session."), "{e}");
+        assert!(e.contains("loginctl enable-linger will") && e.contains("xenonet service start"), "{e}");
         assert_eq!(files.read(&place.file), None);
+        assert!(no_systemd("systemctl couldn't start", "will").starts_with("This system doesn't run systemd."));
+    }
+
+    #[test]
+    fn systemctl_finds_the_accounts_systemd_where_the_login_doesnt_say() {
+        let uid = || "1000".to_string();
+        let show = ["--user", "show", UNIT];
+        assert_eq!(user_bus(&show, None, &uid, |d| d == "/run/user/1000").as_deref(), Some("/run/user/1000"));
+        assert_eq!(user_bus(&show, None, &uid, |_| false), None, "no session, and none made up");
+        assert_eq!(user_bus(&show, Some("/run/user/7".into()), &uid, |_| true), None, "the login's own stands");
+        assert_eq!(user_bus(&["show-user", "will"], None, &uid, |_| true), None, "only systemctl --user");
     }
 
     #[test]
@@ -1830,8 +1902,13 @@ mod tests {
         let (place, mut run) = (linux(), Fake { loaded: true, pid: Some(42), ..Fake::default() });
         assert_eq!(hold(&place, &files, &mut run), Ok(true));
         assert_eq!(run.calls.last().unwrap(), "systemctl --user stop xenonet.service");
-        let mut idle = Fake::default();
-        assert_eq!(hold(&place, &files, &mut idle), Ok(false));
+        // A crashed one, waiting to be started again, would start mid-switch.
+        let mut crashed = Fake { loaded: true, state: Some("activating"), ..Fake::default() };
+        assert_eq!(hold(&place, &files, &mut crashed), Ok(true));
+        assert_eq!(crashed.calls.last().unwrap(), "systemctl --user stop xenonet.service");
+        for mut idle in [Fake::default(), Fake { loaded: true, state: Some("inactive"), ..Fake::default() }] {
+            assert_eq!(hold(&place, &files, &mut idle), Ok(false));
+        }
 
         // /end leaves service run behind, which would start the old service
         // again: it's ended too, and only it, by the pid its file names.

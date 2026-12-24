@@ -13,11 +13,11 @@ XenoNet tries these in order and uses the first that works:
 | Way in | For | What it takes |
 |---|---|---|
 | Listening after a turn | Claude Code, including headless runs (`claude -p`) | Start the session with XenoNet's listen settings (below). |
-| ACP | a Grok Build or Hermes Agent session XenoNet started and holds open | Allow the session. The message is its next turn, between its turns. |
+| ACP | a Grok Build or Hermes Agent session XenoNet started and holds open | Allow the session. The message is its next turn, between its turns. XenoNet closes the session after half an hour with no turn. The next message opens a Hermes session again, for the last 20 it closed and until XenoNet restarts; a Grok Build one is resumed instead (below). |
 | Claude Code channel | an idle Claude Code CLI session | Claude Code 2.1.80 or later, started with XenoNet as a channel (below). A working session gets the message from its hooks during its turn, which is sooner. |
 | OpenCode's server | OpenCode TUI | Start OpenCode with `--hostname 127.0.0.1`, and allow the session: `xenonet live allow <session>`. |
 | Typing into tmux | any harness in a tmux pane | Allow the session. The sender must be you, or an actor with a token. |
-| Headless resume | a Claude Code or Codex session that has ended | Allow the session. XenoNet starts it again for one turn. |
+| Headless resume | a Claude Code, Codex or Grok Build session that has ended | Allow the session. XenoNet starts it again for one turn. |
 | Hooks (next turn) | Claude Code, Codex, Grok Build | Nothing beyond connecting your agents. |
 
 If nothing picks a message up within a minute, XenoNet notifies you. A
@@ -27,6 +27,12 @@ gets it. `xenonet live` shows each delivery's state: `live`, `next-turn` or
 `notified`, and how long it took to be acknowledged. The sender's answer
 says which way each message is going: "right away, through its channel",
 or when the session next starts a turn.
+
+A session gets each message once, whichever of its hooks, its inbox and
+these ways comes first. It counts as seen, and its sender's machine is told
+so, only when the answer that carries it was still wanted: a message found
+by an inbox wait you stopped with Esc, or by a hook that had timed out,
+stays unread for the session's next turn.
 
 ### Claude Code
 
@@ -70,7 +76,10 @@ claude --settings "$HOME/…/listen-47840.json"
 
 The settings add one Stop hook, beside the hooks in your other settings,
 and only to that session, so no other session waits on XenoNet at the end
-of a turn. This works where channels don't: in headless runs (`claude -p`),
+of a turn. They also raise the number of times in a row that a hook may
+carry a turn on (`CLAUDE_CODE_STOP_HOOK_BLOCK_CAP`): Claude Code stops at
+eight, and would drop the ninth message. That holds for your own Stop hooks
+in that session too. This works where channels don't: in headless runs (`claude -p`),
 which can then take a reply before they exit. Each message it hands over
 counts against the wake budget. A message that comes while the session
 isn't listening, or that the budget holds back, waits for its next turn.
@@ -91,6 +100,13 @@ standard input; Grok Build reads it from a file only you can read, which
 goes when the turn ends. A resumed Claude Code turn listens afterwards, as
 above, so it can take an answer. Sessions that ended and can be resumed
 stay among the ones you can message by name.
+
+The interactive Codex runs its threads in a background server of its own,
+which outlives the terminal. A Codex session counts as ended when that
+server lets it go, about a minute after you quit. Until then a message
+waits for its next turn, and `codex exec resume` would be refused. A
+session you start with `codex --no-daemon` stays in its own terminal and
+ends with it.
 
 XenoNet looks for the program in this order:
 
@@ -114,14 +130,57 @@ everything it started, and the turns under way stop when XenoNet's
 service does.
 
 Each resumed turn's output goes to `runs/<id>.log` in XenoNet's state
-folder. A log keeps the first 1 MB, and logs older than a week are
-deleted. XenoNet's store records when each run started, its exit code and
-how long it took, and `timedOut` for one stopped at its limit. At most 4 turns run at once on a machine, one per session, and
-each is stopped after 30 minutes. A message that comes while 4 are running
-waits for the session's next turn. The records survive a restart, so a
-turn the previous XenoNet started still counts while its process runs. It
-goes by the process's id: if the system has given that id to another
-process, the turn still counts until its 30 minutes are up.
+folder. A log keeps the first 1 MB, and past that the end of each turn: the
+last 64 KB before the session said its turn was over, or before the run
+ended. That is where a turn's last words and what it was denied are read, so
+a long turn still ends with them. Logs older than a week are deleted. XenoNet's store records when each run started, its exit code and
+how long it took, and what ended it if it didn't end by itself. At most 4
+turns run at once on a machine, one per session. A message that comes while
+4 are running waits for the session's next turn.
+
+Nobody watches these turns, so each has a time limit and a step limit from
+its start: 30 minutes and 200 steps (a step is one answer of the model)
+until you say otherwise.
+
+```
+xenonet runs limits                          # what they are
+xenonet runs limits set --minutes 60 --steps 400
+xenonet runs list                            # what runs now
+xenonet runs stop <run>                      # ends one, and no other
+xenonet runs stop --all                      # ends them all, and pauses XenoNet
+```
+
+A turn that reaches a limit is ended where it is, even in the middle of a
+command, and so is one you stop. That is for good: no session, actor or
+machine can have XenoNet resume it after that, whatever you allowed them.
+Only your own message starts another turn of it. New limits hold for turns
+that start after you set them. If they can't be read, nothing starts until
+you set them again.
+
+`stop --all` is also in the window, as the command "Stop everything running
+unattended". Nothing starts after it until `xenonet live resume`. It ends what
+XenoNet started: a session you run yourself goes on, and so does an actor's
+own program.
+
+A Codex turn that XenoNet resumes, or runs in a cell, has its time limit
+alone, since Codex takes no step limit.
+
+An intent given to a machine that can't start it yet waits there until it
+can, or until it expires: while 4 turns run, XenoNet is paused, another run
+for others is in that folder, or a limit on starts holds it. That machine's
+Intents window and `xenonet intent list` say what it waits for. One that can
+never start there, such as one for a project with no checkout you confirmed,
+fails at once.
+
+The records survive a restart. When the service starts, it looks at each
+turn the previous one didn't see end. A turn whose process still runs is
+watched again: it counts, its time limit holds, and cancelling its intent
+stops it. What it prints from then on is lost. Any other turn is recorded
+as ended, and the intent it worked fails, saying XenoNet restarted while it
+ran. XenoNet knows the process by its id and when it started, so another
+program that has been given the id since isn't taken for the turn. As a
+service on Linux, XenoNet's turns stop with it (systemd ends them
+together).
 
 ### Delivering at once: wake
 
@@ -162,15 +221,19 @@ xenonet runs sign-in
 
 Paste the token `claude setup-token` printed; it doesn't show as you paste
 it. XenoNet keeps it in your computer's credential store, as it keeps the
-OpenRouter key, and passes it to its own Claude Code runs alone, as
+OpenRouter key, and passes it to its own Claude Code runs alone: on macOS
+and Linux through a pipe Claude Code reads once, so it's in no environment
+([Sandboxed starts](sandbox.md#claude-code)), and on Windows as
 `CLAUDE_CODE_OAUTH_TOKEN`. XenoNet never shows it again, and signing in is
 yours, refused from under an agent. `xenonet runs` says whether a token is
 kept, and `xenonet runs forget` takes it away.
 
-**The run it signs in can read it.** Claude Code passes its environment to
-the commands it runs, so the session XenoNet runs, and anyone who can
-prompt that session, can print the token with a command such as
-`printenv`. When such a call asks you first, its Allow card says so: one
+**Take it that the run it signs in can read it.** On Windows the token is in
+Claude Code's environment, which its commands get unless the run is
+confined, so the session XenoNet runs, and anyone who can prompt that
+session, can print it with a command such as `printenv`. On macOS and Linux
+it isn't there, but a run outside a sandbox works as you, with your access
+to what your account keeps. When a call that may read it asks you first, its Allow card says so: one
 that may read the environment or names the token (`env`, `printenv`,
 `set`, PowerShell's `env:`, `/proc/self/environ`, `OAUTH_TOKEN`). Deny it
 unless the session may see the token. A call the session's settings or
@@ -179,9 +242,10 @@ start and wake sessions](network.md#who-may-start-and-wake-sessions)),
 that's anyone the setting lets in, so keep a token only on a machine whose
 settings you'd trust with it.
 
-A run whose output says Claude Code isn't signed in ends saying so, and
-Needs you shows "Claude Code on tower needs a sign-in for XenoNet's
-runs", with what to run there.
+When Claude Code itself says it isn't signed in, its run ends saying so,
+and Needs you shows "Claude Code on tower needs a sign-in for XenoNet's
+runs", with what to run there. The same words in a file the session reads,
+or in its own, don't count.
 
 ### OpenCode
 
@@ -190,7 +254,9 @@ OpenCode's TUI runs an HTTP server only when it's told where to listen
 `opencode --hostname 127.0.0.1`. XenoNet finds the running OpenCode
 processes and their ports, and posts the message to the session's
 `prompt_async`, which starts a turn. Messages go in only to sessions you
-allow, and each allowance expires (8 hours by default). `xenonet live allow`
+allow, and each allowance expires (8 hours by default). A server started
+with `OPENCODE_SERVER_PASSWORD` set, and OpenCode 2, can't be reached.
+`xenonet live allow`
 takes the `ses_…` id OpenCode shows. The sessions you allow are among the
 agents, with the titles OpenCode gives them, so other sessions can message
 them by title words or by a selector such as `app:opencode`.
@@ -198,8 +264,8 @@ them by title words or by a selector such as `app:opencode`.
 of it, and the tools that let an OpenCode session send.
 
 XenoNet's OpenCode plugin also tells XenoNet what a session is doing, as it
-happens: working or idle, a permission it waits on, the files it edits, and
-what each finished message cost. The map and the needs-you strip go by it
+happens: working or idle, a permission or an answer it waits on, the files
+it edits, and what each finished message cost. The map and the needs-you strip go by it
 while it speaks, so a waiting OpenCode shows as a needs-you card and its
 edits count toward collision warnings at once. It sends no prompt, reply,
 tool output or file content. When the plugin goes quiet or isn't installed,
@@ -223,6 +289,10 @@ The text goes in as one line, starting with `[XenoNet from …]`, with control
 characters and escape sequences removed. It's sent literally, then Enter.
 Every attempt goes in the audit log. On macOS, tmux needs no extra
 permissions.
+
+A Codex session takes this only when you started it with
+`codex --no-daemon`: otherwise its hooks come from Codex's background
+server, which has no pane.
 
 ## Choosing who gets a message: selectors
 
@@ -254,7 +324,8 @@ xenonet live revoke hermes
 
 - A scope is a selector, such as `project:atlas identity:adal`, kept beside the actor's grant on this machine. The actor's `peers`, its `send` to an id or words,
   and its broadcasts (`all`, `repo`, a selector) only reach what the grant
-  covers. So do the counts `whoami` gives it, and the sessions `who_has`
+  covers, whether a session is there when it's sent or joins the repo later.
+  So do the counts `whoami` gives it, and the sessions `who_has`
   and a claim's "also held by" name.
 - A scope expires (30 days by default). `revoke` takes effect at once.
 - A scope for one identity never shows another identity's sessions, so
@@ -291,8 +362,8 @@ machine's start setting (see [Starting sessions](network.md#starting-sessions)).
 | Loops | 24 messages between the same two agents in ten minutes stops the thread until you step in. So does a reply chain 6 deep (`MAX_HOPS`), counted on every machine it crosses; a message sent without `reply_to` starts a new thread. |
 | Wake budget | 12 wakes an hour per sender, 30 per session. A provider at 90% of its plan limit takes no wakes, from XenoNet's live readings of Claude Code's and Codex's limits; `xenonet live` shows them. The counts are kept in XenoNet's store, so restarting XenoNet doesn't reset them. |
 | Consent | waking an OpenCode session or one XenoNet holds open over ACP, typing into any session, or resuming one that ended needs your allowance for that session, which expires, unless the machine's wake setting is the network. When an actor sends, on this machine or another, the allowance has to cover actors (`xenonet live allow <session> --remote`). You need only the allowance itself, whether you write here or from another machine's console. |
-| Headless turns | at most 4 at once on a machine, one per session, 30 minutes each, each one logged; 20 started sessions an hour on a machine, 10 for any one machine that asks |
-| Secrets | key- and token-like strings are redacted when a message crosses identities, or goes to or from an actor |
+| Headless turns | at most 4 at once on a machine, one per session, 30 minutes and 200 steps each until you set other limits (`xenonet runs limits`), each one logged; 20 started sessions an hour on a machine, 10 for any one machine that asks |
+| Secrets | key- and token-like strings are redacted when a message crosses identities, or goes to or from an actor. A session that joins a repo later gets what was said there in the last half hour by the same rule. |
 | Framing | every delivered message names its sender and says it's another agent's message, not your user's instruction |
 | Audit | `xenonet live audit`: a log of grants, consents, pauses, refusals, deliveries and typing, with message hashes, never text. The store keeps its latest 10,000 lines. |
 

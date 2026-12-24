@@ -33,6 +33,9 @@ const TAKES_VALUE: &[&str] = &[
     "provider",
     // xenonet live
     "hours",
+    // xenonet runs limits
+    "minutes",
+    "steps",
     // xenonet actor
     "name",
     "slug",
@@ -64,7 +67,6 @@ const TAKES_VALUE: &[&str] = &[
     // xenonet actor listen
     "exec",
     // xenonet net
-    "lan",
     "at",
     "op",
     "on",
@@ -73,8 +75,6 @@ const TAKES_VALUE: &[&str] = &[
     // xenonet start
     "in",
     "mode",
-    // xenonet svc
-    "hosts",
     // xenonet intent
     "project",
     "delegation",
@@ -90,7 +90,7 @@ const TAKES_VALUE_IN: &[(&str, &[&str])] = &[
     ("start", &["network", "allow", "confine"]),
     ("intent", &["network"]),
 ];
-const REPEATS: &[&str] = &["add", "remove", "paths", "hosts"];
+const REPEATS: &[&str] = &["add", "remove", "paths"];
 /// Flags that take the word after them only when it's one of their
 /// choices, and are on alone: `--mdns on|off`, and `--mdns` on its own
 /// where it's a switch (xenonet net join, invite).
@@ -101,7 +101,10 @@ const TAKES_CHOICE: &[(&str, &[&str])] = &[("mdns", &["on", "off"])];
 pub struct Flags(pub Map<String, Value>);
 
 impl Flags {
+    /// The flag's value, by its name in camelCase, as `parse` stores it: a
+    /// hyphenated name here would never be found, whatever was typed.
     pub fn get(&self, key: &str) -> Option<&Value> {
+        debug_assert!(!key.contains('-'), "flags are looked up in camelCase, not as --{key}");
         self.0.get(key)
     }
 
@@ -173,7 +176,7 @@ pub struct Parsed {
 }
 
 // name.replace(/-([a-z])/g, (_, ch) => ch.toUpperCase())
-fn camel(name: &str) -> String {
+pub fn camel(name: &str) -> String {
     let mut out = String::new();
     let mut chars = name.chars().peekable();
     while let Some(c) = chars.next() {

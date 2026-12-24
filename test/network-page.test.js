@@ -6,6 +6,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { stateOf, inNetwork, linkWords, hostLine, hostTags, inviteWords, remoteAgents, remoteWaits, chimeHere, hostIdProblem, joinOf, joinFields, proposalWords, frozenWords, reachOf, hostCan, widenWords, delegationWords, startConfine, startFolder, STARTS, START_WORDS, networksWith, ALONE, INVITE_MS, AWAY_MS } from "../src/network-model.js";
+import { createNetwork } from "../src/network.js";
 import { parse } from "./harness/schema.js";
 
 const NOW = Date.UTC(2026, 9, 20, 14, 30);
@@ -248,4 +249,77 @@ test("the start box offers the last folder, else the first project, and home onl
   assert.equal(startFolder({ folders }), "proj_atlas");
   assert.equal(startFolder({ folders: [folders[0]] }), "~");
   assert.equal(startFolder(), "~");
+});
+
+// The panel's reader (src/network.js) over a made-up service: `answers` has
+// what each path answers now, a body or { status, body }, and `hold` keeps
+// every answer back until release(). Timers run when the test says.
+function reader(answers) {
+  const asked = [];
+  const timers = [];
+  const seen = [];
+  const held = [];
+  const p = { answers, asked, timers, seen, hold: false, release: () => held.splice(0).forEach((go) => go()) };
+  const call = async (_method, path) => {
+    asked.push(path);
+    if (p.hold) await new Promise((go) => held.push(go));
+    const a = p.answers[path.split("?")[0]] ?? { status: 404, body: {} };
+    const { status, body } = a.status === undefined ? { status: 200, body: a } : a;
+    return { ok: status >= 200 && status < 300, status, code: body?.code ?? null, error: body?.error ?? null, data: body };
+  };
+  p.net = createNetwork({
+    modals: {},
+    calls: { ready: async () => true, call },
+    onChange: (v) => seen.push(v),
+    later: (fn, ms) => (timers.push({ fn, ms }), fn),
+    cancel: (fn) => timers.splice(0, timers.length, ...timers.filter((t) => t.fn !== fn)),
+  });
+  p.reads = () => asked.filter((x) => x === "/api/net/state").length;
+  return p;
+}
+const settle = async () => {
+  for (let i = 0; i < 12; i++) await new Promise((r) => setImmediate(r));
+};
+const home = () => ({ ...founder(), networks: [{ id: founder().network.id, name: "home", host: "studio", hosts: founder().hosts, sharing: "all", relays: [] }] });
+const waiting = { id: "agt_f4a5kwweirhgruo3r3bxpy4fbj2zham5", host: "laptop", title: "Import", waitsOnYou: true, question: "Run it?" };
+
+test("a read of the network that fails changes nothing and is tried again shortly; an answer that there's none empties it", async () => {
+  const p = reader({ "/api/net/state": home(), "/api/engine/state": { agents: [waiting] } });
+  await p.net.refresh();
+  assert.deepEqual(p.net.view.waits.map((w) => w.host), ["laptop"]);
+  assert.deepEqual(p.timers.map((t) => t.ms), [10e3]);
+
+  // Desktop's own 503 while the service starts again, a key not there yet,
+  // and no answer at all: none is word of the network.
+  for (const [i, failed] of [{ status: 503, body: { code: "service-restarting" } }, { status: 0, body: { code: "no-key" } }, { status: 500, body: {} }, { status: 401, body: {} }].entries()) {
+    p.answers["/api/net/state"] = failed;
+    await p.net.refresh();
+    assert.deepEqual([p.net.state.hosts.length, p.net.view.waits.length, p.net.driverState().stale], [3, 1, true]);
+    assert.deepEqual(p.timers.map((t) => t.ms), [[2e3, 4e3, 8e3, 10e3][i]], "sooner than the next read would be, then backing off");
+  }
+  assert.equal(p.seen.length, 1, "the map hears nothing of it");
+
+  // One part that fails keeps what it was.
+  p.answers["/api/net/state"] = home();
+  p.answers["/api/engine/state"] = { status: 500, body: {} };
+  await p.net.refresh();
+  assert.deepEqual([p.net.view.waits.length, p.net.driverState().stale, p.timers.map((t) => t.ms)], [1, false, [10e3]]);
+
+  // This XenoNet has no network: that's an answer.
+  p.answers["/api/net/state"] = { status: 503, body: { code: "no-network" } };
+  await p.net.refresh();
+  assert.deepEqual([inNetwork(p.net.state), p.net.view.waits.length, p.timers.map((t) => t.ms)], [false, 0, [60e3]]);
+});
+
+test("however many events say the network changed, it's read once at a time and once more after, and each read shows", async () => {
+  const p = reader({ "/api/net/state": home(), "/api/engine/state": { agents: [waiting] } });
+  p.hold = true;
+  for (let i = 0; i < 20; i++) p.net.heard();
+  await settle();
+  assert.equal(p.reads(), 1);
+  p.hold = false;
+  p.release();
+  await settle();
+  assert.equal(p.reads(), 2, "one more, for what changed during the first");
+  assert.equal(p.seen.length, 2, "the first one's answer was shown too");
 });

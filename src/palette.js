@@ -5,6 +5,7 @@ import { escapeHtml as h, timeAgo } from "./format.js";
 import { APP_LABEL } from "./theme.js";
 import { isMac, isMod, keyLabel } from "./platform.js";
 
+const SEARCHING = { type: "hint", label: "Searching…", icon: "⌕" };
 const KIND_ICON = { project: "◇", session: "●", page: "✦", wiki: "◈", resource: "⬡", zone: "⬠", native: "◎", core: "✺", host: "✺" };
 
 // Subsequence fuzzy match: contiguous runs and word starts score higher.
@@ -38,7 +39,14 @@ export function createPalette({ sfx, nodes, commands, actions, onSearchResults }
   const foot = root.querySelector(".pal-foot");
   let items = [];
   let active = 0;
+  // Moves with each change of what's asked for, and as the palette closes: a
+  // search that answers after that is dropped.
   let searchSeq = 0;
+  // The panel stays in the page while it fades out, so whether it's open is
+  // kept apart from whether it's hidden.
+  let opened = false;
+  let hiding = null;
+  let debounce = null;
 
   function nodeItem(n) {
     const label = n.title ?? n.name;
@@ -69,11 +77,14 @@ export function createPalette({ sfx, nodes, commands, actions, onSearchResults }
   }
 
   async function searchTranscripts(q) {
-    const seq = ++searchSeq;
+    const seq = searchSeq;
     if (!q) return [{ type: "hint", label: "Type words to search every Claude Code, Codex and Grok Build transcript", icon: "⌕" }];
-    list.innerHTML = `<li class="pal-hint">Searching…</li>`;
-    const res = await fetch(`/api/search?q=${encodeURIComponent(q)}`).then((r) => r.json()).catch(() => ({ results: [] }));
+    const res = await fetch(`/api/search?q=${encodeURIComponent(q)}`).then((r) => (r.ok ? r.json() : null)).catch(() => null);
     if (seq !== searchSeq) return null;
+    if (!Array.isArray(res?.results)) {
+      sfx("error");
+      return [{ type: "hint", label: "The search failed: XenoNet didn't answer. Change a word or reopen this to try again.", icon: "⚠" }];
+    }
     onSearchResults?.(res.results);
     sfx(res.results.length ? "select" : "error");
     const all = nodes();
@@ -94,7 +105,7 @@ export function createPalette({ sfx, nodes, commands, actions, onSearchResults }
   function render() {
     list.innerHTML = items
       .map(
-        (it, i) => `<li class="pal-item ${it.type} ${i === active ? "on" : ""}" data-i="${i}">
+        (it, i) => `<li class="pal-item ${it.type} ${i === active ? "on" : ""}" data-i="${i}" ${it.yours ? "data-yours" : ""}>
           <span class="pal-icon ${h(it.cls ?? "")}">${h(it.icon ?? "")}</span>
           <span class="pal-text"><span class="pal-label">${h(it.label)}</span>${it.sub ? `<span class="pal-sub">${h(it.sub)}</span>` : ""}${it.snippet ? `<span class="pal-snip">${h(it.snippet).replace(/⟦/g, "<b>").replace(/⟧/g, "</b>")}</span>` : ""}</span>
           ${it.key ? `<kbd>${h(keyLabel(it.key))}</kbd>` : ""}
@@ -102,6 +113,9 @@ export function createPalette({ sfx, nodes, commands, actions, onSearchResults }
       )
       .join("");
     const it = items[active];
+    // A command that's yours alone (electron/trust.js) is marked where a
+    // click runs it, on its row, and where Enter does, on the field.
+    input.toggleAttribute("data-yours-enter", !!it?.yours);
     const acts = it?.node ? actions(it.node) : [];
     foot.innerHTML = it?.node
       ? acts.map((a) => `<span><kbd>${h(keyLabel(a.key))}</kbd>${h(a.label)}</span>`).join("")
@@ -109,12 +123,21 @@ export function createPalette({ sfx, nodes, commands, actions, onSearchResults }
     list.querySelector(".on")?.scrollIntoView({ block: "nearest" });
   }
 
-  async function refresh() {
-    const next = await build(input.value);
-    if (next === null) return;
+  // What Enter runs and what the list shows change together, here.
+  function show(next) {
     items = next;
     active = Math.min(active, Math.max(0, items.length - 1));
     render();
+  }
+
+  // A search takes the last list away before it's asked, so Enter runs
+  // nothing until its answer is in.
+  const searches = () => /^\s*\?\s*\S/.test(input.value);
+  async function refresh() {
+    searchSeq++;
+    if (searches()) show([SEARCHING]);
+    const next = await build(input.value);
+    if (next !== null) show(next);
   }
 
   function run(it, mod) {
@@ -138,6 +161,8 @@ export function createPalette({ sfx, nodes, commands, actions, onSearchResults }
   }
 
   function open(prefill = "") {
+    opened = true;
+    clearTimeout(hiding);
     root.hidden = false;
     requestAnimationFrame(() => root.classList.add("open"));
     input.value = prefill;
@@ -148,17 +173,23 @@ export function createPalette({ sfx, nodes, commands, actions, onSearchResults }
   }
 
   function close(sound = true) {
+    opened = false;
+    searchSeq++;
+    clearTimeout(debounce);
+    clearTimeout(hiding);
     root.classList.remove("open");
-    setTimeout(() => (root.hidden = true), 160);
+    hiding = setTimeout(() => (root.hidden = true), 160);
     input.blur();
     if (sound) sfx("close");
   }
 
-  let debounce;
   input.addEventListener("input", () => {
     active = 0;
     clearTimeout(debounce);
-    debounce = setTimeout(refresh, input.value.trim().startsWith("?") ? 220 : 0);
+    if (!searches()) return void refresh();
+    searchSeq++;
+    show([SEARCHING]);
+    debounce = setTimeout(refresh, 220);
   });
   input.addEventListener("keydown", (e) => {
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
@@ -200,11 +231,11 @@ export function createPalette({ sfx, nodes, commands, actions, onSearchResults }
       if (hit && e.key.toLowerCase() === "k") {
         e.preventDefault();
         e.stopPropagation();
-        root.hidden ? open() : close();
+        opened ? close() : open();
       }
     },
     true,
   );
 
-  return { open, close, get isOpen() { return !root.hidden; } };
+  return { open, close, get isOpen() { return opened; } };
 }

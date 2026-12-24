@@ -1,0 +1,382 @@
+{
+ "initialize": {
+  "userAgent": "xenonet/0.180.0 (Ubuntu 24.4.0; x86_64) xterm-256color (xenonet; 0.5.0)",
+  "codexHome": "/w/home/.codex",
+  "platformFamily": "unix",
+  "platformOs": "linux"
+ },
+ "thread/list": {
+  "data": [
+   {
+    "id": "0190d3e0-0000-7000-8000-000000000001",
+    "environments": null,
+    "extra": null,
+    "sessionId": "0190d3e0-0000-7000-8000-000000000001",
+    "forkedFromId": null,
+    "attachedToThreadId": null,
+    "parentThreadId": null,
+    "preview": "Make a file",
+    "ephemeral": false,
+    "section": null,
+    "sectionEnteredAt": null,
+    "projectId": null,
+    "historyMode": "paginated",
+    "modelProvider": "made-up",
+    "model": "gpt-5.5",
+    "reasoningEffort": null,
+    "createdAt": 1798046807,
+    "updatedAt": 1798046810,
+    "recencyAt": 1798046807,
+    "status": {
+     "type": "notLoaded"
+    },
+    "path": "/w/home/.codex/sessions/2026/12/23/rollout-2026-12-23T17-26-47-0190d3e0-0000-7000-8000-000000000001.jsonl",
+    "cwd": "/w/atlas",
+    "cliVersion": "0.180.0",
+    "originator": "codex_exec",
+    "source": "exec",
+    "canAcceptDirectInput": null,
+    "threadSource": null,
+    "agentNickname": null,
+    "agentRole": null,
+    "gitInfo": null,
+    "name": null,
+    "daybreakEnabled": null,
+    "daybreakProgramPropagationEnrolled": null,
+    "turns": []
+   }
+  ],
+  "readStates": {
+   "0190d3e0-0000-7000-8000-000000000001": {
+    "firstUnread": {
+     "type": "turn",
+     "turnId": "0190d3e0-0000-7000-9000-000000000001"
+    },
+    "revision": "f12ba205-2c76-4ee3-bdef-8499a4b1a7b1"
+   }
+  },
+  "nextCursor": null
+ },
+ "thread/items/list": {
+  "data": [
+   {
+    "turnId": "0190d3e0-0000-7000-9000-000000000001",
+    "item": {
+     "type": "agentMessage",
+     "moderation": null,
+     "id": "msg_8",
+     "text": "Done.",
+     "phase": "final_answer",
+     "memoryCitation": null,
+     "delivery": null,
+     "questions": null,
+     "fileEnvironment": null,
+     "startedAtMs": 1798046810346,
+     "completedAtMs": 1798046810346
+    },
+    "startedAtMs": 1798046810346,
+    "completedAtMs": 1798046810346
+   },
+   {
+    "turnId": "0190d3e0-0000-7000-9000-000000000001",
+    "item": {
+     "type": "webSearch",
+     "id": "ws_8",
+     "query": "make",
+     "action": {
+      "type": "search",
+      "query": "make",
+      "queries": [
+       "make"
+      ]
+     },
+     "results": null,
+     "startedAtMs": 1798046810338,
+     "completedAtMs": 1798046810338
+    },
+    "startedAtMs": 1798046810338,
+    "completedAtMs": 1798046810338
+   },
+   {
+    "turnId": "0190d3e0-0000-7000-9000-000000000001",
+    "item": {
+     "type": "reasoning",
+     "id": "rs_8",
+     "summary": [
+      "Thinking"
+     ],
+     "content": [],
+     "startedAtMs": 1798046810331,
+     "completedAtMs": 1798046810331
+    },
+    "startedAtMs": 1798046810331,
+    "completedAtMs": 1798046810331
+   },
+   {
+    "turnId": "0190d3e0-0000-7000-9000-000000000001",
+    "item": {
+     "type": "collabAgentToolCall",
+     "id": "call_6",
+     "tool": "wait",
+     "status": "completed",
+     "senderThreadId": "0190d3e0-0000-7000-8000-000000000001",
+     "receiverThreadIds": [],
+     "prompt": null,
+     "model": null,
+     "reasoningEffort": null,
+     "agentsStates": {},
+     "startedAtMs": 1798046810015,
+     "completedAtMs": 1798046810115
+    },
+    "startedAtMs": 1798046810015,
+    "completedAtMs": 1798046810115
+   },
+   {
+    "turnId": "0190d3e0-0000-7000-9000-000000000001",
+    "item": {
+     "type": "subAgentActivity",
+     "model": null,
+     "reasoningEffort": null,
+     "id": "subagent-completed-0190d3e0-0000-7000-9000-00000000000d",
+     "kind": "completed",
+     "agentThreadId": "0190d3e0-0000-7000-8000-000000000002",
+     "agentPath": "/root/helper",
+     "startedAtMs": 1798046810109,
+     "completedAtMs": 1798046810109
+    },
+    "startedAtMs": 1798046810109,
+    "completedAtMs": 1798046810109
+   },
+   {
+    "turnId": "0190d3e0-0000-7000-9000-000000000001",
+    "item": {
+     "type": "reasoning",
+     "id": "rs_6",
+     "summary": [
+      "Thinking"
+     ],
+     "content": [],
+     "startedAtMs": 1798046809882,
+     "completedAtMs": 1798046809882
+    },
+    "startedAtMs": 1798046809882,
+    "completedAtMs": 1798046809882
+   },
+   {
+    "turnId": "0190d3e0-0000-7000-9000-000000000001",
+    "item": {
+     "type": "subAgentActivity",
+     "model": "gpt-5.5",
+     "reasoningEffort": "medium",
+     "id": "call_5",
+     "kind": "started",
+     "agentThreadId": "0190d3e0-0000-7000-8000-000000000002",
+     "agentPath": "/root/helper",
+     "startedAtMs": 1798046809577,
+     "completedAtMs": 1798046809577
+    },
+    "startedAtMs": 1798046809577,
+    "completedAtMs": 1798046809577
+   },
+   {
+    "turnId": "0190d3e0-0000-7000-9000-000000000001",
+    "item": {
+     "type": "reasoning",
+     "id": "rs_5",
+     "summary": [
+      "Thinking"
+     ],
+     "content": [],
+     "startedAtMs": 1798046809352,
+     "completedAtMs": 1798046809352
+    },
+    "startedAtMs": 1798046809352,
+    "completedAtMs": 1798046809352
+   },
+   {
+    "turnId": "0190d3e0-0000-7000-9000-000000000001",
+    "item": {
+     "type": "mcpToolCall",
+     "id": "call_4",
+     "server": "xenonet",
+     "environmentId": null,
+     "tool": "send",
+     "status": "completed",
+     "arguments": {
+      "to": "you"
+     },
+     "appContext": null,
+     "mcpAppUi": null,
+     "pluginId": null,
+     "readOnlyHint": true,
+     "result": {
+      "content": [
+       {
+        "type": "text",
+        "text": "sent"
+       }
+      ],
+      "structuredContent": null,
+      "_meta": null
+     },
+     "error": null,
+     "durationMs": 0,
+     "startedAtMs": 1798046809116,
+     "completedAtMs": 1798046809116
+    },
+    "startedAtMs": 1798046809116,
+    "completedAtMs": 1798046809116
+   },
+   {
+    "turnId": "0190d3e0-0000-7000-9000-000000000001",
+    "item": {
+     "type": "reasoning",
+     "id": "rs_4",
+     "summary": [
+      "Thinking"
+     ],
+     "content": [],
+     "startedAtMs": 1798046809019,
+     "completedAtMs": 1798046809019
+    },
+    "startedAtMs": 1798046809019,
+    "completedAtMs": 1798046809019
+   },
+   {
+    "turnId": "0190d3e0-0000-7000-9000-000000000001",
+    "item": {
+     "type": "fileChange",
+     "id": "call_3",
+     "changes": [
+      {
+       "path": "/w/atlas/made.txt",
+       "kind": {
+        "type": "update",
+        "move_path": "/w/atlas/moved.txt"
+       },
+       "diff": "@@ -1 +1 @@\n-one\n+two\n\n\nMoved to: /w/atlas/moved.txt"
+      }
+     ],
+     "status": "completed",
+     "startedAtMs": 1798046808784,
+     "completedAtMs": 1798046808785
+    },
+    "startedAtMs": 1798046808784,
+    "completedAtMs": 1798046808785
+   },
+   {
+    "turnId": "0190d3e0-0000-7000-9000-000000000001",
+    "item": {
+     "type": "reasoning",
+     "id": "rs_3",
+     "summary": [
+      "Thinking"
+     ],
+     "content": [],
+     "startedAtMs": 1798046808653,
+     "completedAtMs": 1798046808653
+    },
+    "startedAtMs": 1798046808653,
+    "completedAtMs": 1798046808653
+   },
+   {
+    "turnId": "0190d3e0-0000-7000-9000-000000000001",
+    "item": {
+     "type": "fileChange",
+     "id": "call_2",
+     "changes": [
+      {
+       "path": "/w/atlas/made.txt",
+       "kind": {
+        "type": "add"
+       },
+       "diff": "one\n"
+      }
+     ],
+     "status": "completed",
+     "startedAtMs": 1798046808523,
+     "completedAtMs": 1798046808523
+    },
+    "startedAtMs": 1798046808523,
+    "completedAtMs": 1798046808523
+   },
+   {
+    "turnId": "0190d3e0-0000-7000-9000-000000000001",
+    "item": {
+     "type": "reasoning",
+     "id": "rs_2",
+     "summary": [
+      "Thinking"
+     ],
+     "content": [],
+     "startedAtMs": 1798046808400,
+     "completedAtMs": 1798046808400
+    },
+    "startedAtMs": 1798046808400,
+    "completedAtMs": 1798046808400
+   },
+   {
+    "turnId": "0190d3e0-0000-7000-9000-000000000001",
+    "item": {
+     "type": "commandExecution",
+     "id": "call_1",
+     "pluginId": null,
+     "scriptPath": null,
+     "command": "/bin/bash -lc 'echo hello'",
+     "cwd": "/w/atlas",
+     "processId": "58100",
+     "source": "unifiedExecStartup",
+     "status": "completed",
+     "commandActions": [
+      {
+       "type": "unknown",
+       "command": "echo hello"
+      }
+     ],
+     "aggregatedOutput": "hello\n",
+     "exitCode": 0,
+     "durationMs": 0,
+     "startedAtMs": 1798046808211,
+     "completedAtMs": 1798046808211
+    },
+    "startedAtMs": 1798046808211,
+    "completedAtMs": 1798046808211
+   },
+   {
+    "turnId": "0190d3e0-0000-7000-9000-000000000001",
+    "item": {
+     "type": "reasoning",
+     "id": "rs_1",
+     "summary": [
+      "Thinking"
+     ],
+     "content": [],
+     "startedAtMs": 1798046807948,
+     "completedAtMs": 1798046807948
+    },
+    "startedAtMs": 1798046807948,
+    "completedAtMs": 1798046807948
+   },
+   {
+    "turnId": "0190d3e0-0000-7000-9000-000000000001",
+    "item": {
+     "type": "userMessage",
+     "id": "0190d3e0-0000-7000-9000-000000000007",
+     "clientId": null,
+     "content": [
+      {
+       "type": "text",
+       "text": "Make a file\n",
+       "text_elements": []
+      }
+     ],
+     "startedAtMs": 1798046807806,
+     "completedAtMs": 1798046807806
+    },
+    "startedAtMs": 1798046807806,
+    "completedAtMs": 1798046807806
+   }
+  ],
+  "nextCursor": null
+ }
+}

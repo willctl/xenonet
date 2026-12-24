@@ -21,6 +21,9 @@
 //   - what each actor that reports itself reaches (scope-panel.js), in its
 //     row, and Scope… to set and narrow it: the sessions it reaches, and,
 //     for one allowed to answer prompts, what it may Allow;
+//   - the A2A agents XenoNet calls for its sessions (a2a-out-panel.js):
+//     who may hand each work and until when, its latest delegations, and
+//     Add an A2A agent, which shows its card before you approve it;
 //   - remote connections (remote-panel.js): who reads what through each,
 //     Revoke, the switch that turns them all off, and Pair a remote
 //     actor, which shows what would leave before anything is approved;
@@ -54,6 +57,7 @@ import { scopeHtml, scopeViewHtml, scopeDraft, readScope, grantBody, allowsBody 
 import { a2aHtml } from "./a2a-panel.js";
 import { remoteSectionHtml, remoteRow, tunnelStateHtml, tunnelFootHtml } from "./remote-panel.js";
 import { createRemoteViews } from "./remote-views.js";
+import { createA2aOutViews, outboundRow } from "./a2a-out-panel.js";
 
 const CAPABILITIES = Object.keys(CAPABILITY_WORDS);
 const slugOf = (id) => String(id).replace(/^actor:/, "");
@@ -63,18 +67,22 @@ const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 // `decide(id, decision)` answers a request and says so (main.js), the same
 // as from its card; `onShown()` draws the map again once you've turned
 // Show me on the map on or off; `tokens` is how each token stands
-// (createActorTokens in actor-requests.js).
-export function createActorsPanel({ modals, sfx, toast, calls, requests, decide, you, list, tokens = null, remote = null, off = () => false, onShown = () => {}, select = () => {}, desktop = null }) {
+// (createActorTokens in actor-requests.js); `outbound` the A2A agents
+// XenoNet calls (a2a-out.js), with `places` for their form and rows:
+// projects(), the names of this machine's, and title(id), a session's.
+export function createActorsPanel({ modals, sfx, toast, calls, requests, decide, you, list, tokens = null, remote = null, outbound = null, places = null, off = () => false, onShown = () => {}, select = () => {}, desktop = null }) {
   let panel = null;
   // list, add, token ({ id, token, saved }), rotate ({ id }), remove ({ id }),
   // for the gateway gateway-setup ({ pick }), gateway ({ id }), gateway-token
   // ({ id, token, url }) and gateway-moved ({ id }), and for remote
   // connections pair, preview ({ preview }), paired ({ connection }) and
-  // unpair ({ grant })
+  // unpair ({ grant }), and for the A2A agents XenoNet calls a2a-agent and
+  // a2a-remove ({ id })
   let view = { name: "list" };
   // The remote connections' views and buttons (remote-views.js), with what
   // they need of the panel.
   const remoteViews = remote && createRemoteViews(remote, { view: () => view, go, render, drawList, act, sfx, toast });
+  const outViews = outbound && createA2aOutViews(outbound, { view: () => view, go, render, act, sfx, toast, projects: () => places?.projects() ?? [] });
   let canDecide = false;
   let observers = null;
   let ticker = null;
@@ -259,10 +267,16 @@ export function createActorsPanel({ modals, sfx, toast, calls, requests, decide,
         <div data-ac-gateway-state></div>
         <div data-ac-a2a-state></div>
       </div>
+      <div data-ac-ao-section hidden>
+        <div class="d-k">agents XenoNet calls</div>
+        <p class="pj-note">A2A agents outside XenoNet that your sessions can hand work to with <code>delegate</code>. What one says is information for the session, and approves nothing.</p>
+        <ol class="ac-list" data-ac-ao></ol>
+      </div>
       <div data-ac-remote-section hidden>${remoteSectionHtml()}</div>
       <p class="pj-note ac-keyless" data-ac-keyless hidden>This page can look, but only XenoNet's own window, the desktop app, can allow, add or remove actors, switch observers or give out tokens.</p>
       <div class="m-foot">
         <button class="act" data-ac-new ${canDecide ? "" : "disabled"}>Add an actor…</button>
+        <button class="act" data-ac-ao-new hidden>Add an A2A agent…</button>
         <button class="act" data-rc-pair ${canDecide ? "" : "disabled"} hidden>Pair a remote actor…</button>
       </div>`;
   }
@@ -348,6 +362,11 @@ export function createActorsPanel({ modals, sfx, toast, calls, requests, decide,
     const a2aNow = a2a ? a2aHtml(a2a, { canDecide }) : "";
     if (a2aNow !== a2aDrawn) body.querySelector("[data-ac-a2a-state]").innerHTML = a2aDrawn = a2aNow;
     watchGateway();
+    // The agents XenoNet calls, for a window that can see them.
+    const called = outbound?.agents ?? null;
+    body.querySelector("[data-ac-ao-section]").hidden = !called?.length;
+    body.querySelector("[data-ac-ao-new]").hidden = !called || !canDecide;
+    reconcile(body.querySelector("[data-ac-ao]"), (called ?? []).map((a) => outboundRow(a, { canDecide, title: places?.title })));
     // Remote connections, for a window that can see them.
     const remoteView = remote?.view();
     const shown = !!remoteView?.canSee && !remoteView.off;
@@ -388,13 +407,13 @@ export function createActorsPanel({ modals, sfx, toast, calls, requests, decide,
     const caps = CAPABILITIES.map((c) => `<button class="toggle ${draft.capabilities.includes(c) ? "on" : ""}" data-ac-cap="${c}" aria-pressed="${draft.capabilities.includes(c)}">${h(CAPABILITY_WORDS[c])}</button>`).join("");
     return `
       <div class="ac-form">
-        <label class="ac-field"><span class="ac-k">name</span><input class="ac-input" data-ac-name maxlength="64" placeholder="Nightly backup" spellcheck="false" autocomplete="off" value="${h(draft.name)}" /></label>
+        <label class="ac-field"><span class="ac-k">name</span><input class="ac-input" data-ac-name data-yours-enter maxlength="64" placeholder="Nightly backup" spellcheck="false" autocomplete="off" value="${h(draft.name)}" /></label>
         <div class="ac-field"><span class="ac-k">it may</span><div class="ac-caps">${caps}</div></div>
       </div>
       <details class="ac-more"><summary>More options</summary>
         <div class="ac-form">
-          <label class="ac-field"><span class="ac-k">id</span><input class="ac-input" data-ac-slug maxlength="32" placeholder="from the name" spellcheck="false" autocomplete="off" value="${h(draft.slug)}" /><small class="dim">actor:&lt;id&gt;, in lowercase letters, digits and dashes</small></label>
-          <label class="ac-field"><span class="ac-k">heartbeat</span><input class="ac-input ac-beat" data-ac-beat type="number" min="5" max="3600" step="1" value="${h(draft.beat)}" /><small class="dim">seconds between its reports</small></label>
+          <label class="ac-field"><span class="ac-k">id</span><input class="ac-input" data-ac-slug data-yours-enter maxlength="32" placeholder="from the name" spellcheck="false" autocomplete="off" value="${h(draft.slug)}" /><small class="dim">actor:&lt;id&gt;, in lowercase letters, digits and dashes</small></label>
+          <label class="ac-field"><span class="ac-k">heartbeat</span><input class="ac-input ac-beat" data-ac-beat data-yours-enter type="number" min="5" max="3600" step="1" value="${h(draft.beat)}" /><small class="dim">seconds between its reports</small></label>
         </div>
         <p class="pj-note">A program can also ask to join by itself: <code>xenonet actor register</code>.</p>
       </details>
@@ -471,12 +490,14 @@ export function createActorsPanel({ modals, sfx, toast, calls, requests, decide,
     }
     clearTimeout(armTimer);
     const REMOTE = { pair: "Pair a remote actor", preview: "What would leave", paired: "Paired", unpair: "Revoke a connection", tunnel: "A tunnel XenoNet runs" };
+    const A2A = { "a2a-agent": "An agent XenoNet calls", "a2a-remove": "Remove an agent" };
     const who = view.id ? nameOf(view.id) : "";
     const GATEWAY = { "gateway-setup": "Put the gateway online", gateway: `Connect ${who}`, "gateway-token": `Connect ${who}`, "gateway-moved": `New address for ${who}`, wake: `Wake ${who}`, scope: `What ${who} reaches` };
-    head.textContent = REMOTE[view.name] ?? GATEWAY[view.name] ?? (view.name === "add" ? "Add an actor" : view.name === "token" ? (view.rotated ? "A new token" : "An actor of your own") : view.name === "rotate" ? "A new token" : "Remove an actor");
-    const SUB = { scope: "Its grant's scopes", wake: "When a message arrives for it", token: "Shown once", "gateway-token": "Its token shows once", "gateway-moved": "Its token still works", "gateway-setup": "How apps in other clouds reach XenoNet", add: "A script or daemon of your own", preview: "Nothing is approved yet", pair: "Read-only, for the projects you pick" };
+    head.textContent = REMOTE[view.name] ?? A2A[view.name] ?? GATEWAY[view.name] ?? (view.name === "add" ? "Add an actor" : view.name === "token" ? (view.rotated ? "A new token" : "An actor of your own") : view.name === "rotate" ? "A new token" : "Remove an actor");
+    const SUB = { scope: "Its grant's scopes", wake: "When a message arrives for it", token: "Shown once", "gateway-token": "Its token shows once", "gateway-moved": "Its token still works", "gateway-setup": "How apps in other clouds reach XenoNet", add: "A script or daemon of your own", preview: "Nothing is approved yet", "a2a-agent": "Over A2A, for the sessions you pick", pair: "Read-only, for the projects you pick" };
     panel.querySelector(".m-sub").textContent = SUB[view.name] ?? "";
     if (REMOTE[view.name]) body.innerHTML = remoteViews.html(view, actors);
+    else if (A2A[view.name]) body.innerHTML = outViews.html(view);
     else if (view.name === "gateway") body.innerHTML = gatewayAskHtml(view, { gateway, a: actorNamed(view.id), name: nameOf(view.id), again: !!gateOf(view.id)?.token, a2a: a2aCard() });
     else if (view.name === "gateway-token" && view.kind === "a2a") body.innerHTML = gatewayTokenHtml(view, { url: a2aCard() ?? "", product: "a2a", name: nameOf(view.id), done: called(view) });
     else if (view.name === "gateway-token") body.innerHTML = gatewayTokenHtml(view, { url: view.url ?? gateway?.url ?? "", product: productOf(view.id), name: nameOf(view.id), done: called(view) });
@@ -489,6 +510,7 @@ export function createActorsPanel({ modals, sfx, toast, calls, requests, decide,
     if (view.name === "gateway-token") watchConnect();
     if (view.name === "gateway-setup") body.querySelector(".ac-pick.on input")?.focus();
     if (view.name === "pair") remoteViews.focus(body);
+    if (view.name === "a2a-agent") outViews.focus(body);
   }
 
   // Moves to a view; leaving a token's view lets the token go, and leaving
@@ -575,6 +597,7 @@ export function createActorsPanel({ modals, sfx, toast, calls, requests, decide,
     }
     if (d.acNew !== undefined) return go({ name: "add" });
     if (await remoteViews?.click(t, d, body)) return;
+    if (await outViews?.click(t, d, body)) return;
     if (d.acToken) return go({ name: "rotate", id: d.acToken });
     if (d.acGateway) return go({ name: "gateway", id: d.acGateway });
     if (d.acGatewayMoved) return go({ name: "gateway-moved", id: d.acGatewayMoved });
@@ -777,6 +800,12 @@ export function createActorsPanel({ modals, sfx, toast, calls, requests, decide,
     }
   }
 
+  // Where something in the panel is, for a click; null while it isn't shown.
+  function centre(sel) {
+    const r = panel.querySelector(".m-body").querySelector(sel)?.getBoundingClientRect();
+    return r?.width ? { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) } : null;
+  }
+
   // How tunnels stand changed (the server's assistant event): the list, or
   // the tunnel view's state alone, so nothing typed there is lost.
   async function tunnelsChanged() {
@@ -814,8 +843,10 @@ export function createActorsPanel({ modals, sfx, toast, calls, requests, decide,
     // A shown token masks itself again as you switch to another app.
     const unblur = hideOnBlur(panel);
     panel.addEventListener("click", onClick);
+    // Enter in a field so marked presses Add, or Look at its card, which are
+    // yours (electron/trust.js).
     panel.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" && e.target.matches?.("[data-ac-name], [data-ac-slug], [data-ac-beat]")) panel.querySelector("[data-ac-add]")?.click();
+      if (e.key === "Enter" && e.target.matches?.("[data-yours-enter]")) panel.querySelector("[data-ac-add], [data-ac-ao-look]")?.click();
     });
     clearInterval(ticker);
     // Ages and time left tick on their own.
@@ -827,7 +858,7 @@ export function createActorsPanel({ modals, sfx, toast, calls, requests, decide,
       if (view.name === "list") Promise.all([gateway?.on ? loadGateway() : null, a2a?.on ? loadA2a() : null, loadWakes(), loadGrants()]).then(() => isOpen() && view.name === "list" && drawList());
     }, 15000);
     const mine = panel;
-    [canDecide] = await Promise.all([calls.ready(), loadObservers(), requests.refresh(), readTokens(), remote?.refresh(), loadGateway(), loadA2a()]);
+    [canDecide] = await Promise.all([calls.ready(), loadObservers(), requests.refresh(), readTokens(), remote?.refresh(), loadGateway(), loadA2a(), outbound?.refresh()]);
     await Promise.all([loadWakes(), loadGrants()]);
     if (panel !== mine) return;
     loaded = true;
@@ -868,10 +899,6 @@ export function createActorsPanel({ modals, sfx, toast, calls, requests, decide,
     scopeState() {
       if (!isOpen() || view.name !== "scope") return null;
       const body = panel.querySelector(".m-body");
-      const centre = (sel) => {
-        const r = body.querySelector(sel)?.getBoundingClientRect();
-        return r?.width ? { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) } : null;
-      };
       const error = body.querySelector("[data-ac-error]");
       const kinds = Object.fromEntries([...body.querySelectorAll("[data-ac-allow-kind]")].map((b) => [b.dataset.acAllowKind, centre(`[data-ac-allow-kind="${b.dataset.acAllowKind}"]`)]));
       return {
@@ -883,6 +910,16 @@ export function createActorsPanel({ modals, sfx, toast, calls, requests, decide,
         at: { set: centre("[data-ac-scope-set]"), takeAway: centre("[data-ac-scope-revoke]"), allowSet: centre("[data-ac-allow-set]"), allowEnd: centre("[data-ac-allow-end]"), allowAll: centre("[data-ac-allow-all]"), kinds, back: centre("[data-ac-back]") },
       };
     },
+    // The form for an A2A agent XenoNet calls, with its card's address and
+    // private host as `fill` gives them (the driver's outboundAgents):
+    // nothing is fetched or approved until a button is pressed.
+    async openOutbound(fill = {}) {
+      if (!isOpen()) await open();
+      if (!outbound?.agents) throw new Error("This window can't see the agents XenoNet calls.");
+      outViews.start(null, { card: String(fill.card ?? ""), privateHost: String(fill.privateHost ?? "") });
+    },
+    // It as it stands, or null while it isn't showing.
+    outboundState: () => (isOpen() && view.name === "a2a-agent" ? outViews.state(panel.querySelector(".m-body"), centre) : null),
     // A gateway token made by Allow on a session's ask (main.js): the
     // panel opens on the steps that show it masked, as Connect… does.
     async showGatewayToken({ id, token, url }) {

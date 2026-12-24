@@ -29,7 +29,7 @@ pub fn ask(a: &Ask<'_>) -> (String, Vec<String>) {
 pub fn facts(home: &str, env: &dirs::Env, look: &mut dyn dirs::Look) -> Vec<(&'static str, Value)> {
     let bin = std::env::var("XENONET_CODEX_BIN")
         .ok()
-        .unwrap_or_else(|| dirs::bundled_codex_binaries(env, xenonet_os::platform(), home, look).into_iter().next().unwrap_or_else(|| "codex".into()));
+        .unwrap_or_else(|| crate::bundled::binaries(env, xenonet_os::platform(), home, look).into_iter().next().unwrap_or_else(|| "codex".into()));
     vec![("codexBin", json!(bin))]
 }
 

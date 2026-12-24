@@ -88,6 +88,9 @@ test("production Desktop restarts without losing its service, console connection
     assert.equal((await mcp.call("terminal", { action: "list" })).result.isError, true);
     assert.equal(mcp.proc.exitCode, null);
     await assert.rejects(service.request("console", { op: "ping" }), /closed or restarting/);
+    // Desktop is off the service before its process has gone, and until then
+    // it holds the instance lock, which would turn the next one away.
+    await until(() => !alive(desktop.pid));
     await s.launch({ show: process.env.XENONET_E2E_SHOW ?? "hidden" });
     desktops.add((await s.ping()).pid);
     assert.notEqual((await s.ping()).pid, desktop.pid);
@@ -132,6 +135,13 @@ test("production Desktop restarts without losing its service, console connection
       service = await connectService({ env });
       assert.notEqual((await service.request("status")).pid, before.pid);
       assert.equal((await service.request("status")).version, serviceUpdate.item.version);
+      // The page is the one there was, with what you had selected, and the
+      // new service hears from it: it has that service's key.
+      assert.equal((await s.driver("state")).selection?.id, atlas.id);
+      const { nodes: [other] } = await s.driver("find", { kind: "project", limit: 5 }).then(({ nodes }) => ({ nodes: nodes.filter((n) => n.id !== atlas.id) }));
+      const again = Date.now();
+      await s.driver("select", other.id, { settle: false });
+      await until(async () => (await s.api("/api/actors/you").catch(() => null))?.recent?.find((e) => e.kind === "status" && e.target === other.id && e.at >= again));
       assert.equal((await mcp.call("terminal", { action: "list" })).result.isError, undefined);
       assert.equal(mcp.proc.exitCode, null);
     }

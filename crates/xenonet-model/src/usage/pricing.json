@@ -1,0 +1,211 @@
+{
+ "about": "What the providers charge, in US dollars per million tokens at the standard tier, and since when. pricing.rs says what each field means, and how to change a price.",
+ "checked": "2026-12-23",
+ "sources": {
+  "anthropic": {"url": "https://platform.claude.com/docs/en/about-claude/pricing", "dates": "https://platform.claude.com/docs/en/release-notes/overview", "checked": "2026-12-23", "how": "the page and the release notes themselves, which give each price and the day it began; the default windows are from https://code.claude.com/docs/en/model-config"},
+  "anthropic-earlier": {"url": "https://platform.claude.com/docs/en/about-claude/pricing", "checked": "2026-10-03", "how": "retired models the page no longer lists, as it had them"},
+  "openai": {"url": "https://developers.openai.com/api/docs/pricing", "dates": "https://developers.openai.com/api/docs/changelog", "checked": "2026-12-23", "how": "web search over OpenAI's own pages, each rate the same as in LiteLLM's table, which cites the pricing page; the page itself couldn't be opened from here"},
+  "openai-earlier": {"url": "https://developers.openai.com/api/docs/pricing", "checked": "2026-10-03", "how": "retired models, as the page had them"},
+  "xai": {"url": "https://docs.x.ai/developers/models", "checked": "2026-12-23", "how": "web search over xAI's own pages, each rate the same as in LiteLLM's table, which cites xAI's models endpoint"},
+  "google": {"url": "https://ai.google.dev/gemini-api/docs/pricing", "dates": "https://ai.google.dev/gemini-api/docs/changelog", "checked": "2026-12-23", "how": "web search over Google's own pages, each rate the same as in LiteLLM's table, which cites the pricing page. The rates are for text; what a cache costs to keep isn't counted"}
+ },
+ "models": [
+  {"provider": "anthropic", "ids": ["claude-3-5-sonnet-20240620", "claude-3-5-sonnet-20241022", "claude-3-5-sonnet"], "source": "anthropic-earlier", "window": 200000, "prices": [
+   {"from": "2024-06-20", "input": 3, "output": 15, "read": 0.3, "write5m": 3.75, "write1h": 6}
+  ]},
+  {"provider": "anthropic", "ids": ["claude-3-5-haiku-20241022", "claude-3-5-haiku"], "source": "anthropic-earlier", "window": 200000, "prices": [
+   {"from": "2024-11-04", "input": 1, "output": 5, "read": 0.1, "write5m": 1.25},
+   {"from": "2024-12-03", "input": 0.8, "output": 4, "read": 0.08, "write5m": 1, "write1h": 1.6}
+  ]},
+  {"provider": "anthropic", "ids": ["claude-3-7-sonnet-20250219", "claude-3-7-sonnet"], "source": "anthropic-earlier", "window": 200000, "prices": [
+   {"from": "2025-02-24", "input": 3, "output": 15, "read": 0.3, "write5m": 3.75, "write1h": 6}
+  ]},
+  {"provider": "anthropic", "ids": ["claude-opus-4-20250514", "claude-opus-4-0", "claude-opus-4"], "source": "anthropic", "window": 200000, "prices": [
+   {"from": "2025-05-22", "input": 15, "output": 75, "read": 1.5, "write5m": 18.75, "write1h": 30}
+  ]},
+  {"provider": "anthropic", "ids": ["claude-sonnet-4-20250514", "claude-sonnet-4-0", "claude-sonnet-4"], "source": "anthropic", "window": 200000, "prices": [
+   {"from": "2025-05-22", "input": 3, "output": 15, "read": 0.3, "write5m": 3.75, "write1h": 6, "long": {"over": 200000, "from": "2025-08-12", "until": "2026-04-29", "input": 6, "output": 22.5}}
+  ]},
+  {"provider": "anthropic", "ids": ["claude-opus-4-1-20250805", "claude-opus-4-1"], "source": "anthropic", "window": 200000, "prices": [
+   {"from": "2025-08-05", "input": 15, "output": 75, "read": 1.5, "write5m": 18.75, "write1h": 30}
+  ]},
+  {"provider": "anthropic", "ids": ["claude-sonnet-4-5-20250929", "claude-sonnet-4-5"], "source": "anthropic", "window": 200000, "prices": [
+   {"from": "2025-09-29", "input": 3, "output": 15, "read": 0.3, "write5m": 3.75, "write1h": 6, "long": {"over": 200000, "until": "2026-04-29", "input": 6, "output": 22.5}}
+  ]},
+  {"provider": "anthropic", "ids": ["claude-haiku-4-5-20251001", "claude-haiku-4-5"], "source": "anthropic", "window": 200000, "prices": [
+   {"from": "2025-10-15", "input": 1, "output": 5, "read": 0.1, "write5m": 1.25, "write1h": 2}
+  ]},
+  {"provider": "anthropic", "ids": ["claude-opus-4-5-20251101", "claude-opus-4-5"], "source": "anthropic", "window": 200000, "prices": [
+   {"from": "2025-11-24", "input": 5, "output": 25, "read": 0.5, "write5m": 6.25, "write1h": 10}
+  ]},
+  {"provider": "anthropic", "ids": ["claude-opus-4-6"], "source": "anthropic", "window": 200000, "prices": [
+   {"from": "2026-02-05", "input": 5, "output": 25, "read": 0.5, "write5m": 6.25, "write1h": 10, "long": {"over": 200000, "until": "2026-03-12", "input": 10, "output": 37.5}, "fast": {"input": 30, "output": 150}}
+  ]},
+  {"provider": "anthropic", "ids": ["claude-sonnet-4-6"], "source": "anthropic", "window": 200000, "prices": [
+   {"from": "2026-02-17", "input": 3, "output": 15, "read": 0.3, "write5m": 3.75, "write1h": 6, "long": {"over": 200000, "until": "2026-03-12", "input": 6, "output": 22.5}}
+  ]},
+  {"provider": "anthropic", "ids": ["claude-opus-4-7"], "source": "anthropic", "window": 1000000, "prices": [
+   {"from": "2026-04-16", "input": 5, "output": 25, "read": 0.5, "write5m": 6.25, "write1h": 10, "fast": {"input": 30, "output": 150}}
+  ]},
+  {"provider": "anthropic", "ids": ["claude-opus-4-8"], "source": "anthropic", "window": 1000000, "prices": [
+   {"from": "2026-05-28", "input": 5, "output": 25, "read": 0.5, "write5m": 6.25, "write1h": 10, "fast": {"input": 10, "output": 50}}
+  ]},
+  {"provider": "anthropic", "ids": ["claude-fable-5", "claude-mythos-5"], "source": "anthropic", "window": 1000000, "prices": [
+   {"from": "2026-06-09", "input": 10, "output": 50, "read": 1, "write5m": 12.5, "write1h": 20}
+  ]},
+  {"provider": "anthropic", "ids": ["claude-sonnet-5"], "source": "anthropic", "window": 1000000, "prices": [
+   {"from": "2026-06-30", "input": 2, "output": 10, "read": 0.2, "write5m": 2.5, "write1h": 4}
+  ]},
+  {"provider": "anthropic", "ids": ["claude-opus-5"], "source": "anthropic", "window": 1000000, "prices": [
+   {"from": "2026-07-24", "input": 5, "output": 25, "read": 0.5, "write5m": 6.25, "write1h": 10, "fast": {"input": 10, "output": 50}}
+  ]},
+  {"provider": "anthropic", "ids": ["claude-fable-5-1", "claude-mythos-5-1"], "source": "anthropic", "window": 1000000, "prices": [
+   {"from": "2026-09-01", "input": 10, "output": 50, "read": 0.25, "write5m": 12.5, "write1h": 20}
+  ]},
+  {"provider": "anthropic", "ids": ["claude-opus-5-5"], "source": "anthropic", "window": 1000000, "prices": [
+   {"from": "2026-09-22", "input": 4, "output": 20, "read": 0.2, "write5m": 5, "write1h": 8, "fast": {"input": 8, "output": 40}}
+  ]},
+  {"provider": "anthropic", "ids": ["claude-sonnet-5-5"], "source": "anthropic", "window": 1000000, "prices": [
+   {"from": "2026-09-28", "input": 2, "output": 10, "read": 0.2, "write5m": 2.5, "write1h": 4},
+   {"from": "2026-10-07", "input": 2, "output": 10, "read": 0.1, "write5m": 2.5, "write1h": 4}
+  ]},
+  {"provider": "anthropic", "ids": ["claude-haiku-5-5"], "source": "anthropic", "window": 1000000, "prices": [
+   {"from": "2026-10-07", "input": 0.1, "output": 0.5, "read": 0.01, "write5m": 0.125, "write1h": 0.2, "long": {"over": 100000, "input": 0.5, "output": 2.5}}
+  ]},
+  {"provider": "anthropic", "ids": ["claude-fable-5-2", "claude-mythos-5-2"], "source": "anthropic", "window": 1000000, "prices": [
+   {"from": "2026-11-09", "input": 8, "output": 40, "read": 0.2, "write5m": 10, "write1h": 16, "fast": {"input": 16, "output": 80}}
+  ]},
+  {"provider": "anthropic", "ids": ["claude-opus-5-6"], "source": "anthropic", "window": 1000000, "prices": [
+   {"from": "2026-12-21", "input": 4, "output": 20, "read": 0.2, "write5m": 5, "write1h": 8, "fast": {"input": 8, "output": 40}}
+  ]},
+  {"provider": "anthropic", "ids": ["claude-sonnet-5-6"], "source": "anthropic", "window": 1000000, "prices": [
+   {"from": "2026-12-21", "input": 2, "output": 10, "read": 0.1, "write5m": 2.5, "write1h": 4}
+  ]},
+  {"provider": "openai", "ids": ["gpt-4.1"], "source": "openai", "priority": 1.75, "prices": [
+   {"from": "2025-04-14", "input": 2, "output": 8, "read": 0.5}
+  ]},
+  {"provider": "openai", "ids": ["o3"], "source": "openai", "priority": 1.75, "prices": [
+   {"from": "2025-04-16", "input": 10, "output": 40, "read": 2.5},
+   {"from": "2025-06-10", "input": 2, "output": 8, "read": 0.5}
+  ]},
+  {"provider": "openai", "ids": ["o4-mini"], "source": "openai", "priority": 1.82, "prices": [
+   {"from": "2025-04-16", "input": 1.1, "output": 4.4, "read": 0.275}
+  ]},
+  {"provider": "openai", "ids": ["codex-mini-latest"], "source": "openai-earlier", "prices": [
+   {"from": "2025-05-15", "input": 1.5, "output": 6, "read": 0.375}
+  ]},
+  {"provider": "openai", "ids": ["gpt-5"], "source": "openai", "priority": 2, "prices": [
+   {"from": "2025-08-07", "input": 1.25, "output": 10, "read": 0.125}
+  ]},
+  {"provider": "openai", "ids": ["gpt-5-mini"], "source": "openai", "priority": 1.8, "prices": [
+   {"from": "2025-08-07", "input": 0.25, "output": 2, "read": 0.025}
+  ]},
+  {"provider": "openai", "ids": ["gpt-5-nano"], "source": "openai", "prices": [
+   {"from": "2025-08-07", "input": 0.05, "output": 0.4, "read": 0.005}
+  ]},
+  {"provider": "openai", "ids": ["gpt-5-codex"], "source": "openai", "priority": 2, "prices": [
+   {"from": "2025-09-15", "input": 1.25, "output": 10, "read": 0.125}
+  ]},
+  {"provider": "openai", "ids": ["gpt-5.1", "gpt-5.1-codex"], "source": "openai", "priority": 2, "prices": [
+   {"from": "2025-11-13", "input": 1.25, "output": 10, "read": 0.125}
+  ]},
+  {"provider": "openai", "ids": ["gpt-5.1-codex-mini"], "source": "openai", "prices": [
+   {"from": "2025-11-13", "input": 0.25, "output": 2, "read": 0.025}
+  ]},
+  {"provider": "openai", "ids": ["gpt-5.1-codex-max"], "source": "openai", "priority": 2, "prices": [
+   {"from": "2025-11-19", "input": 1.25, "output": 10, "read": 0.125}
+  ]},
+  {"provider": "openai", "ids": ["gpt-5.2"], "source": "openai", "priority": 2, "prices": [
+   {"from": "2025-12-11", "input": 1.75, "output": 14, "read": 0.175}
+  ]},
+  {"provider": "openai", "ids": ["gpt-5.2-codex"], "source": "openai", "priority": 2, "prices": [
+   {"from": "2025-12-18", "input": 1.75, "output": 14, "read": 0.175}
+  ]},
+  {"provider": "openai", "ids": ["gpt-5.3-codex"], "source": "openai", "priority": 2, "prices": [
+   {"from": "2026-02-05", "input": 1.75, "output": 14, "read": 0.175}
+  ]},
+  {"provider": "openai", "ids": ["gpt-5.4"], "source": "openai", "priority": 2, "prices": [
+   {"from": "2026-03-05", "input": 2.5, "output": 15, "read": 0.25, "long": {"over": 272000, "input": 5, "output": 22.5, "cache": 2}}
+  ]},
+  {"provider": "openai", "ids": ["gpt-5.4-mini"], "source": "openai", "priority": 2, "prices": [
+   {"from": "2026-03-17", "input": 0.75, "output": 4.5, "read": 0.075}
+  ]},
+  {"provider": "openai", "ids": ["gpt-5.4-nano"], "source": "openai", "prices": [
+   {"from": "2026-03-17", "input": 0.2, "output": 1.25, "read": 0.02}
+  ]},
+  {"provider": "openai", "ids": ["gpt-5.5"], "source": "openai", "priority": 2.5, "prices": [
+   {"from": "2026-04-23", "input": 5, "output": 30, "read": 0.5, "long": {"over": 272000, "input": 10, "output": 45, "cache": 2}}
+  ]},
+  {"provider": "openai", "ids": ["gpt-5.6-sol", "gpt-5.6"], "source": "openai", "priority": 2, "prices": [
+   {"from": "2026-07-09", "input": 5, "output": 30, "read": 0.5, "write": 6.25, "long": {"over": 272000, "input": 10, "output": 45, "cache": 2}},
+   {"from": "2026-08-21", "input": 4, "output": 20, "read": 0.4, "write": 5, "long": {"over": 272000, "input": 8, "output": 30, "cache": 2}},
+   {"from": "2026-11-30", "input": 5, "output": 30, "read": 0.5, "write": 6.25, "long": {"over": 272000, "input": 10, "output": 45, "cache": 2}}
+  ]},
+  {"provider": "openai", "ids": ["gpt-5.6-terra"], "source": "openai", "priority": 2, "prices": [
+   {"from": "2026-07-09", "input": 2.5, "output": 15, "read": 0.25, "write": 3.125, "long": {"over": 272000, "input": 5, "output": 22.5, "cache": 2}},
+   {"from": "2026-07-30", "input": 2, "output": 12, "read": 0.2, "write": 2.5, "long": {"over": 272000, "input": 4, "output": 18, "cache": 2}}
+  ]},
+  {"provider": "openai", "ids": ["gpt-5.6-luna"], "source": "openai", "priority": 2, "prices": [
+   {"from": "2026-07-09", "input": 1, "output": 6, "read": 0.1, "write": 1.25, "long": {"over": 272000, "input": 2, "output": 9, "cache": 2}},
+   {"from": "2026-07-30", "input": 0.2, "output": 1.2, "read": 0.02, "write": 0.25, "long": {"over": 272000, "input": 0.4, "output": 1.8, "cache": 2}}
+  ]},
+  {"provider": "openai", "ids": ["gpt-6-astra"], "source": "openai", "priority": 2, "prices": [
+   {"from": "2026-09-03", "input": 10, "output": 50, "read": 1, "write": 12.5, "long": {"over": 272000, "input": 20, "output": 75, "cache": 2}}
+  ]},
+  {"provider": "openai", "ids": ["gpt-6-sol"], "source": "openai", "priority": 2, "prices": [
+   {"from": "2026-09-22", "input": 2, "output": 10, "read": 0.2, "write": 2.5, "long": {"over": 272000, "input": 4, "output": 15, "cache": 2}}
+  ]},
+  {"provider": "openai", "ids": ["gpt-6-luna"], "source": "openai", "priority": 2, "prices": [
+   {"from": "2026-09-22", "input": 0.1, "output": 0.5, "read": 0.01, "write": 0.125, "long": {"over": 272000, "input": 0.2, "output": 0.75, "cache": 2}}
+  ]},
+  {"provider": "openai", "ids": ["gpt-6.1-sol"], "source": "openai", "priority": 2, "prices": [
+   {"from": "2026-09-29", "input": 2, "output": 10, "read": 0.1, "write": 2.5, "long": {"over": 272000, "input": 4, "output": 15, "cache": 2}}
+  ]},
+  {"provider": "openai", "ids": ["gpt-6.1-terra"], "source": "openai", "priority": 2, "prices": [
+   {"from": "2026-10-26", "input": 1, "output": 5, "read": 0.05, "write": 1.25, "long": {"over": 272000, "input": 2, "output": 7.5, "cache": 2}}
+  ]},
+  {"provider": "openai", "ids": ["gpt-6.2-astra"], "source": "openai", "priority": 2, "prices": [
+   {"from": "2026-11-17", "input": 8, "output": 40, "read": 0.4, "write": 10, "long": {"over": 272000, "input": 16, "output": 60, "cache": 2}}
+  ]},
+  {"provider": "openai", "ids": ["gpt-6.2-sol"], "source": "openai", "priority": 2, "prices": [
+   {"from": "2026-11-17", "input": 2, "output": 10, "read": 0.1, "write": 2.5, "long": {"over": 272000, "input": 4, "output": 15, "cache": 2}}
+  ]},
+  {"provider": "openai", "ids": ["gpt-6.3-astra"], "source": "openai", "priority": 2, "prices": [
+   {"from": "2026-12-11", "input": 8, "output": 40, "read": 0.4, "write": 10, "long": {"over": 272000, "input": 16, "output": 60, "cache": 2}}
+  ]},
+  {"provider": "xai", "ids": ["grok-build-0.1"], "source": "xai", "prices": [
+   {"input": 1, "output": 2, "read": 0.2, "long": {"over": 199999, "input": 2, "output": 4, "cache": 2}}
+  ]},
+  {"provider": "xai", "ids": ["grok-4.5"], "source": "xai", "prices": [
+   {"input": 2, "output": 6, "read": 0.3, "long": {"over": 199999, "input": 4, "output": 12, "cache": 2}}
+  ]},
+  {"provider": "xai", "ids": ["grok-4.6"], "source": "xai", "prices": [
+   {"input": 2, "output": 6, "read": 0.5, "long": {"over": 199999, "input": 4, "output": 12, "cache": 2}}
+  ]},
+  {"provider": "xai", "ids": ["grok-4.7"], "source": "xai", "prices": [
+   {"input": 2, "output": 6, "read": 0.5, "long": {"over": 199999, "input": 4, "output": 12, "cache": 2}}
+  ]},
+  {"provider": "google", "ids": ["gemini-3-flash-preview"], "source": "google", "prices": [
+   {"input": 0.5, "output": 3, "read": 0.05}
+  ]},
+  {"provider": "google", "ids": ["gemini-3.1-pro-preview"], "source": "google", "prices": [
+   {"input": 2, "output": 12, "read": 0.2, "long": {"over": 200000, "input": 4, "output": 18, "cache": 2}}
+  ]},
+  {"provider": "google", "ids": ["gemini-3.5-flash"], "source": "google", "prices": [
+   {"input": 1.5, "output": 9, "read": 0.15}
+  ]},
+  {"provider": "google", "ids": ["gemini-3.6-flash"], "source": "google", "prices": [
+   {"input": 1.5, "output": 7.5, "read": 0.15},
+   {"from": "2026-08-13", "input": 0.75, "output": 3.75, "read": 0.075},
+   {"from": "2027-01-01", "input": 1.5, "output": 7.5, "read": 0.15}
+  ]},
+  {"provider": "google", "ids": ["gemini-3.7-flash"], "source": "google", "prices": [
+   {"input": 0.75, "output": 3.75, "read": 0.075},
+   {"from": "2027-01-01", "input": 1.5, "output": 7.5, "read": 0.15}
+  ]},
+  {"provider": "google", "ids": ["gemini-3.8-flash"], "source": "google", "prices": [
+   {"input": 0.75, "output": 3.75, "read": 0.075},
+   {"from": "2027-01-01", "input": 1.5, "output": 7.5, "read": 0.15}
+  ]}
+ ]
+}

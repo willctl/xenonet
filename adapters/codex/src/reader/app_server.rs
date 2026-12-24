@@ -8,11 +8,11 @@
 
 use super::rollouts::Rollouts;
 use super::state_db;
-use super::threads::{normalize_items, thread_to_session};
+use super::threads::{may_be_a_fork, normalize_items, thread_to_session};
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, Weak};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{ChildStdin, Command};
 use tokio::runtime::Handle;
@@ -30,6 +30,12 @@ use xenonet_text::time::now_ms;
 pub const SOURCE_KINDS: [&str; 9] = ["cli", "vscode", "exec", "appServer", "subAgent", "subAgentReview", "subAgentCompact", "subAgentThreadSpawn", "subAgentOther"];
 
 pub const REQUEST_TIMEOUT_MS: f64 = 20000.0;
+
+// How long an app-server that never answered isn't started again: at first,
+// and at most, as each try after it that isn't answered doubles it. The map
+// waits for its answer at every refresh, the other apps' sessions with it.
+const SILENT_FIRST: Duration = Duration::from_secs(60);
+const SILENT_MOST: Duration = Duration::from_secs(300);
 
 const SOURCE: &str = "openai/codex/app-server";
 
@@ -191,23 +197,37 @@ pub fn binary(env: &ListerEnv<'_>) -> String {
         xdg_config_home: env.env.get("XDG_CONFIG_HOME").and_then(Value::as_str).map(str::to_string),
     };
     let home = std::env::var("HOME").unwrap_or_default();
-    dirs::bundled_codex_binaries(&desktop, platform, &home, &mut Disk).into_iter().next().unwrap_or_else(|| "codex".into())
+    crate::bundled::binaries(&desktop, platform, &home, &mut Disk).into_iter().next().unwrap_or_else(|| "codex".into())
 }
 
 // ---------- the client ----------
 
 type Waiting = Arc<Mutex<HashMap<u64, oneshot::Sender<Result<Value, Failed>>>>>;
 
+// The app-server running. Letting it go ends the process: the task that
+// waits for its end kills it once `_alive` is dropped, and its stdin, which
+// nothing else holds on to, closes, for one started by a script that would
+// outlive it.
 struct Proc {
     stdin: Arc<tokio::sync::Mutex<ChildStdin>>,
     pending: Waiting,
     serial: u64,
+    _alive: oneshot::Sender<()>,
+}
+
+// An app-server that never answered: what was said of it, how long it's
+// left alone for, and until when.
+struct Silent {
+    why: String,
+    wait: Duration,
+    until: Instant,
 }
 
 struct Inner {
     life: Lifecycle,
     proc: Option<Proc>,
     ready: bool,
+    silent: Option<Silent>,
     next_id: u64,
     serial: u64,
     stderr: Arc<Mutex<Stderr>>,
@@ -227,8 +247,13 @@ pub struct Client {
     /// The folder its app-server keeps its threads in (CODEX_HOME), when
     /// it isn't the one the service's own environment names.
     home: Option<String>,
+    /// How long a request waits for its answer.
+    timeout: Duration,
     inner: Mutex<Inner>,
     starting: tokio::sync::Mutex<()>,
+    /// The thread each thread was forked from, or that it wasn't, as its
+    /// rollout's first line says once and for all.
+    forks: Mutex<HashMap<String, Option<String>>>,
 }
 
 fn fail_all(pending: &Waiting, why: &str) {
@@ -246,6 +271,10 @@ impl Client {
 
     /// A client of an app-server that keeps its threads in `home`.
     pub fn new_in(bin: String, version: String, handle: Handle, home: Option<String>) -> Arc<Client> {
+        Client::waiting(bin, version, handle, home, Duration::from_millis(REQUEST_TIMEOUT_MS as u64))
+    }
+
+    fn waiting(bin: String, version: String, handle: Handle, home: Option<String>, timeout: Duration) -> Arc<Client> {
         let mut life = Lifecycle::new(now_ms());
         for c in ["starts", "requests", "timeouts"] {
             life.counters.set(c, 0.0);
@@ -256,8 +285,10 @@ impl Client {
             version,
             handle,
             home,
-            inner: Mutex::new(Inner { life, proc: None, ready: false, next_id: 1, serial: 0, stderr: Arc::default(), version: None, no_items: Vec::new() }),
+            timeout,
+            inner: Mutex::new(Inner { life, proc: None, ready: false, silent: None, next_id: 1, serial: 0, stderr: Arc::default(), version: None, no_items: Vec::new() }),
             starting: tokio::sync::Mutex::new(()),
+            forks: Mutex::default(),
         })
     }
 
@@ -286,14 +317,16 @@ impl Client {
         };
         let stdin = Arc::new(tokio::sync::Mutex::new(stdin));
         let pending: Waiting = Arc::default();
+        let (alive, let_go) = oneshot::channel::<()>();
         let (serial, err_tail) = {
             let mut g = lock(&self.inner);
             g.serial += 1;
-            g.proc = Some(Proc { stdin: stdin.clone(), pending: pending.clone(), serial: g.serial });
+            g.proc = Some(Proc { stdin: stdin.clone(), pending: pending.clone(), serial: g.serial, _alive: alive });
             (g.serial, g.stderr.clone())
         };
         // What it says: answers, and requests of its own, declined.
-        let (p, w) = (pending.clone(), stdin);
+        let (p, w) = (pending.clone(), Arc::downgrade(&stdin));
+        drop(stdin);
         self.handle.spawn(async move {
             let (mut out, mut buf) = (BufReader::new(stdout), Vec::new());
             let mut io = Stdout::default();
@@ -301,6 +334,7 @@ impl Client {
                 for m in io.take(&format!("{line}\n")) {
                     match m {
                         Message::Decline(text) => {
+                            let Some(w) = w.upgrade() else { return };
                             let _ = w.lock().await.write_all(text.as_bytes()).await;
                         }
                         Message::Answer { id, result, error } => {
@@ -327,7 +361,14 @@ impl Client {
         // has replaced, is no longer this client's.
         let me = self.me.clone();
         self.handle.spawn(async move {
-            let code = child.wait().await.ok().and_then(|s| s.code());
+            let ended = tokio::select! {
+                ended = child.wait() => ended,
+                _ = let_go => {
+                    let _ = child.start_kill();
+                    child.wait().await
+                }
+            };
+            let code = ended.ok().and_then(|s| s.code());
             let why = lock(&err_tail).exited(Some(&code.map_or(Value::Null, |c| json!(c))));
             fail_all(&pending, &why);
             let Some(me) = me.upgrade() else { return };
@@ -355,7 +396,7 @@ impl Client {
         };
         let msg = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
         let _ = stdin.lock().await.write_all(format!("{}\n", js::stringify(&msg, 0)).as_bytes()).await;
-        match tokio::time::timeout(Duration::from_millis(REQUEST_TIMEOUT_MS as u64), rx).await {
+        match tokio::time::timeout(self.timeout, rx).await {
             Ok(Ok(r)) => r,
             Ok(Err(_)) => Err(Failed::said("codex app-server stopped")),
             Err(_) => {
@@ -369,16 +410,36 @@ impl Client {
     /// Starts the app-server, unless it's running.
     async fn connect(&self, vendor: &dyn VendorCheck) -> Result<(), Failed> {
         let _one = self.starting.lock().await;
-        if lock(&self.inner).ready {
-            return Ok(());
+        {
+            let g = lock(&self.inner);
+            if g.ready {
+                return Ok(());
+            }
+            if let Some(s) = g.silent.as_ref().filter(|s| Instant::now() < s.until) {
+                return Err(Failed::said(s.why.clone()));
+            }
         }
         if let Err(e) = self.spawn() {
             lock(&self.inner).life.fail(&e.message, now_ms());
             return Err(e);
         }
-        let result = self
-            .call("initialize", json!({ "clientInfo": { "name": "xenonet", "title": "XenoNet", "version": self.version }, "capabilities": { "experimentalApi": true } }))
-            .await?;
+        let asked = Instant::now();
+        let hello = json!({ "clientInfo": { "name": "xenonet", "title": "XenoNet", "version": self.version }, "capabilities": { "experimentalApi": true } });
+        let result = match self.call("initialize", hello).await {
+            Ok(r) => r,
+            Err(e) => {
+                let mut g = lock(&self.inner);
+                // The next request starts another, so this one ends here.
+                if g.proc.take().is_some() {
+                    g.life.fail(&e.message, now_ms());
+                }
+                if asked.elapsed() >= self.timeout {
+                    let wait = g.silent.as_ref().map_or(SILENT_FIRST, |s| (s.wait * 2).min(SILENT_MOST));
+                    g.silent = Some(Silent { why: e.message.clone(), wait, until: Instant::now() + wait });
+                }
+                return Err(e);
+            }
+        };
         let stdin = lock(&self.inner).proc.as_ref().map(|p| p.stdin.clone());
         if let Some(w) = stdin {
             let _ = w.lock().await.write_all(b"{\"jsonrpc\":\"2.0\",\"method\":\"initialized\"}\n").await;
@@ -386,6 +447,11 @@ impl Client {
         let version = result.get("userAgent").and_then(Value::as_str).and_then(xenonet_schema::vendor::codex_version_of);
         vendor.check(SOURCE, json!({ "initialize": result }), version.as_deref(), None);
         let mut g = lock(&self.inner);
+        g.silent = None;
+        // It ended, or was stopped, just after it answered.
+        if g.proc.is_none() {
+            return Err(Failed::said("codex app-server stopped"));
+        }
         g.version = version;
         g.ready = true;
         // Connected is started, as the block counts it.
@@ -435,7 +501,13 @@ impl Client {
                     .map_err(|e| e.message)?;
                 let page = self.answered(vendor, "thread/list", res);
                 for t in page.get("data").and_then(Value::as_array).map_or(&[][..], Vec::as_slice) {
-                    sessions.push(obj_json(&thread_to_session(Some(t), archived).map_err(|e| e.0)?));
+                    let forked = self.forked_from(t);
+                    let with_fork = forked.map(|from| {
+                        let mut t = t.clone();
+                        t["forkedFromId"] = Value::String(from);
+                        t
+                    });
+                    sessions.push(obj_json(&thread_to_session(Some(with_fork.as_ref().unwrap_or(t)), archived).map_err(|e| e.0)?));
                 }
                 cursor = page.get("nextCursor").cloned().filter(|c| !c.is_null()).unwrap_or(Value::Null);
                 if !truthy(Some(&cursor)) {
@@ -444,6 +516,23 @@ impl Client {
             }
         }
         Ok(sessions)
+    }
+
+    // The thread a listed one was forked from, where the listing leaves it
+    // out: Codex answers thread/list with forkedFromId null (0.171 and 0.180
+    // both do) and says it only of a thread read on its own, so it's read
+    // from the rollout the thread names, once for each.
+    fn forked_from(&self, t: &Value) -> Option<String> {
+        if !may_be_a_fork(t) {
+            return None;
+        }
+        let (id, path) = (t.get("id")?.as_str()?, t.get("path")?.as_str()?);
+        if let Some(known) = lock(&self.forks).get(id) {
+            return known.clone();
+        }
+        let from = super::rollouts::forked_from(path).ok()?;
+        lock(&self.forks).insert(id.to_string(), from.clone());
+        from
     }
 
     /// Renames a thread, as the ChatGPT desktop app does.
@@ -621,13 +710,122 @@ while IFS= read -r line; do
 done
 "#;
 
-    #[test]
-    fn threads_items_and_a_rename_through_the_app_server() {
-        let dir = std::env::temp_dir().join(format!("xenonet-codex-app-server-{}", std::process::id()));
+    // A folder of a test's own, with the stand-in `script` in it.
+    fn stand_in(tag: &str, script: &str) -> (std::path::PathBuf, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!("xenonet-codex-{tag}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("a folder");
         let bin = dir.join("codex");
-        std::fs::write(&bin, FAKE).expect("the stand-in");
+        std::fs::write(&bin, script).expect("the stand-in");
         std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).expect("runnable");
+        (dir, bin)
+    }
+
+    // The processes a stand-in noted in `pids`, once they have all ended,
+    // or those there still are after a while.
+    fn noted(dir: &std::path::Path) -> (usize, Vec<u32>) {
+        let pids: Vec<u32> = std::fs::read_to_string(dir.join("pids")).unwrap_or_default().lines().filter_map(|l| l.parse().ok()).collect();
+        let mut left = pids.clone();
+        for _ in 0..200 {
+            left.retain(|p| xenonet_os::process::running(*p, true));
+            if left.is_empty() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        (pids.len(), left)
+    }
+
+    fn starts(c: &Client) -> Option<f64> {
+        c.block().life.counters.get("starts")
+    }
+
+    #[test]
+    fn an_app_server_that_refuses_to_start_isnt_left_running() {
+        let script = r#"#!/bin/sh
+echo $$ >> "$(dirname "$0")/pids"
+read -r line
+echo '{"id":'"$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')"',"error":{"code":-32600,"message":"no such capability"}}'
+exec sleep 600
+"#;
+        let (dir, bin) = stand_in("refuses", script);
+        let rt = tokio::runtime::Runtime::new().expect("a runtime");
+        let c = Client::new(bin.to_string_lossy().into_owned(), "0.3.0".into(), rt.handle().clone());
+        for _ in 0..3 {
+            assert_eq!(c.threads(&Unchecked), Err("no such capability".into()));
+        }
+        assert_eq!(noted(&dir), (3, Vec::new()), "each try ended its own");
+        assert_eq!(c.block().life.state, State::Failed);
+        std::fs::remove_dir_all(&dir).expect("cleaned up");
+    }
+
+    #[test]
+    fn an_app_server_that_never_answers_is_ended_and_left_alone_for_a_while() {
+        let (dir, bin) = stand_in("silent", "#!/bin/sh\necho $$ >> \"$(dirname \"$0\")/pids\"\nexec sleep 600\n");
+        let rt = tokio::runtime::Runtime::new().expect("a runtime");
+        let c = Client::waiting(bin.to_string_lossy().into_owned(), "0.3.0".into(), rt.handle().clone(), None, Duration::from_secs(1));
+        for _ in 0..3 {
+            assert_eq!(c.threads(&Unchecked), Err("initialize timed out".into()));
+        }
+        assert_eq!(starts(&c), Some(1.0), "the later ones are told at once");
+        assert_eq!(noted(&dir), (1, Vec::new()));
+        // Its time is up, and it's as it was: the wait is longer.
+        lock(&c.inner).silent.as_mut().expect("left alone").until = Instant::now();
+        assert!(c.threads(&Unchecked).is_err());
+        assert_eq!((starts(&c), lock(&c.inner).silent.as_ref().map(|s| s.wait)), (Some(2.0), Some(SILENT_FIRST * 2)));
+        assert_eq!(noted(&dir).1, Vec::<u32>::new());
+        // Codex is mended.
+        std::fs::write(&bin, FAKE).expect("the stand-in");
+        lock(&c.inner).silent.as_mut().expect("left alone").until = Instant::now();
+        assert_eq!(c.threads(&Unchecked).map(|t| t.len()), Ok(1));
+        assert!(lock(&c.inner).silent.is_none());
+        std::fs::remove_dir_all(&dir).expect("cleaned up");
+    }
+
+    #[test]
+    fn stopping_ends_the_app_server_and_what_its_script_started() {
+        let (dir, bin) = stand_in("stop", "#!/bin/sh\ncd \"$(dirname \"$0\")\"\necho $$ >> pids\nsh ./server\n");
+        std::fs::write(dir.join("server"), FAKE.replacen('\n', "\necho $$ >> pids\n", 1)).expect("the server");
+        let rt = tokio::runtime::Runtime::new().expect("a runtime");
+        let c = Client::new(bin.to_string_lossy().into_owned(), "0.3.0".into(), rt.handle().clone());
+        assert_eq!(c.threads(&Unchecked).map(|t| t.len()), Ok(1));
+        c.stop();
+        assert_eq!(noted(&dir), (2, Vec::new()));
+        std::fs::remove_dir_all(&dir).expect("cleaned up");
+    }
+
+    #[test]
+    fn a_fork_the_listing_leaves_out_is_read_from_its_rollout() {
+        let (dir, bin) = stand_in("forks", "#!/bin/sh\n");
+        let rollout = |name: &str, more: &str| {
+            let p = dir.join(name);
+            std::fs::write(&p, format!("{{\"type\":\"session_meta\",\"payload\":{{\"id\":\"b\"{more}}}}}\n{{\"type\":\"event_msg\"}}\n")).expect("a rollout");
+            p.to_string_lossy().into_owned()
+        };
+        let forked = rollout("rollout-b.jsonl", ",\"forked_from_id\":\"a\"");
+        let plain = rollout("rollout-c.jsonl", "");
+        let rt = tokio::runtime::Runtime::new().expect("a runtime");
+        let c = Client::new(bin.to_string_lossy().into_owned(), "0.3.0".into(), rt.handle().clone());
+        let thread = |id: &str, path: &str| json!({ "id": id, "path": path, "forkedFromId": null, "parentThreadId": null, "source": "vscode" });
+        assert_eq!(c.forked_from(&thread("b", &forked)).as_deref(), Some("a"));
+        assert_eq!(c.forked_from(&thread("c", &plain)), None);
+        // A subagent copies its parent's history, and isn't a fork of it.
+        let mut sub = thread("d", &forked);
+        sub["source"] = json!({ "subAgent": { "thread_spawn": { "parent_thread_id": "a" } } });
+        assert_eq!(c.forked_from(&sub), None);
+        // A first line still being written is asked for again.
+        let half = dir.join("rollout-e.jsonl");
+        std::fs::write(&half, "{\"type\":\"session_me").expect("half a line");
+        assert_eq!(c.forked_from(&thread("e", &half.to_string_lossy())), None);
+        std::fs::rename(dir.join("rollout-b.jsonl"), &half).expect("written whole");
+        assert_eq!(c.forked_from(&thread("e", &half.to_string_lossy())).as_deref(), Some("a"));
+        // And once is enough for one that was read.
+        assert_eq!(c.forked_from(&thread("b", &forked)).as_deref(), Some("a"), "its file is gone");
+        std::fs::remove_dir_all(&dir).expect("cleaned up");
+    }
+
+    #[test]
+    fn threads_items_and_a_rename_through_the_app_server() {
+        let (dir, bin) = stand_in("app-server", FAKE);
         let rt = tokio::runtime::Runtime::new().expect("a runtime");
         let client = Client::new(bin.to_string_lossy().into_owned(), "0.3.0".into(), rt.handle().clone());
         let c = Codex::over(client.clone(), &dir.to_string_lossy());

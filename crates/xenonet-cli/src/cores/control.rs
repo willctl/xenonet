@@ -7,7 +7,7 @@
 //! XenoNet Dev, the service's connections) is done here.
 //!
 //! A script that's a JS module is the one thing that runs in Node: its
-//! default export is JS, given core/control.js's instance (run_module).
+//! default export is JS, given test/harness/control.js's instance (run_module).
 
 use super::components::Clients;
 use super::net::{block_on, fetch};
@@ -504,15 +504,15 @@ pub fn run_script(instance: &str, steps: &[Value], say: &mut dyn FnMut(&Value)) 
     .map_err(Fail::error)?
 }
 
-/// A script that's a JS module: its default export, given core/control.js's
+/// A script that's a JS module: its default export, given test/harness/control.js's
 /// instance and a step function, in Node, from XenoNet's checkout. What it
 /// says goes to standard output as each step says it, dimmed unless
 /// `plain`, or nowhere when `quiet`.
 pub fn run_module(full: &str, file: &str, instance: &str, quiet: bool, plain: bool) -> Result<(), Fail> {
     let root = sys::xenonet_root();
-    let control = xenonet_os::paths::join_all(&[&root, "core", "control.js"]);
+    let control = xenonet_os::paths::join_all(&[&root, "test", "harness", "control.js"]);
     if !std::path::Path::new(&control).is_file() {
-        return Err(Fail::new(format!("{file} is a JS module, which runs only with XenoNet's checkout (core/control.js); run it there with node cli/xenonet.js script run"), 1));
+        return Err(Fail::new(format!("{file} is a JS module, which runs only in a checkout of XenoNet; run it there with node scripts/xenonet.mjs script run"), 1));
     }
     let Some(node) = super::native::on_path("node") else { return Err(Fail::new(format!("{file} is a JS module, which runs in Node, and there's no node on your PATH"), 1)) };
     // What went wrong, if anything: { message, expected }.
@@ -523,8 +523,8 @@ const { pathToFileURL } = await import("node:url");
 const fs = await import("node:fs");
 const fail = (message, expected) => (fs.writeFileSync(said, JSON.stringify({ message, expected })), process.exit(1));
 try {
-  const { xenonet } = await import(pathToFileURL(`${root}/core/control.js`).href);
-  const { runStep } = await import(pathToFileURL(`${root}/core/script.js`).href);
+  const { xenonet } = await import(pathToFileURL(`${root}/test/harness/control.js`).href);
+  const { runStep } = await import(pathToFileURL(`${root}/test/harness/script.js`).href);
   const s = xenonet(instance);
   const dim = (t) => (plain === "1" ? t : `\x1b[2m${t}\x1b[22m`);
   const say = quiet === "1" ? () => {} : (v) => console.log(dim(typeof v === "string" ? v : JSON.stringify(v)));

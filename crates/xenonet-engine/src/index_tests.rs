@@ -1,10 +1,11 @@
 //! The index holds to the scan it replaces: after touches, ends, map
 //! changes, live moves, actors and delivery's sessions coming and going,
 //! in a fixed sequence and in random ones, and through the engine's own
-//! calls; and it doesn't go back to the map on every call.
+//! calls; and it doesn't go back to the map on every call. The made-up
+//! machine also stands in where a call needs a map, a repo and a policy.
 
 use super::*;
-use crate::delivery::policy::WakeAllowed;
+use crate::delivery::policy::{self, Guard, Policy, WakeAllowed};
 use crate::delivery::router::Delivery;
 use crate::engine::Engine;
 use crate::host::{ActorsView, Clock, Events, Listening, MapReader, Processes, Repo, Repos, StatusSet, Waits};
@@ -29,18 +30,25 @@ struct World {
     index_reads: u64,
     // The check of "project:p"'s identity rule, when it has one.
     rule: Option<Value>,
+    // The repo every folder is in, when there is one, each session's
+    // identity, and the actors' grants.
+    repo: Option<Repo>,
+    identities: Vec<(String, &'static str)>,
+    identity_reads: u64,
+    scopes: Vec<(String, Value)>,
 }
 
 struct Fake {
     w: Mutex<World>,
     store: Tables,
     delivery: bool,
+    policy: Option<Mutex<Policy>>,
 }
 
 impl Fake {
     fn new(versioned: bool) -> Fake {
         let w = World { now: 1e12, versioned, version: 1, ..World::default() };
-        Fake { w: Mutex::new(w), store: Tables::at(1e12), delivery: true }
+        Fake { w: Mutex::new(w), store: Tables::at(1e12), delivery: true, policy: None }
     }
 
     fn c(&self) -> Collaborators<'_> {
@@ -51,7 +59,7 @@ impl Fake {
             map: self,
             actors: Some(self),
             delivery: self.delivery.then_some(self as &dyn Delivery),
-            policy: None,
+            policy: self.policy.is_some().then_some(self as &dyn Guard),
             repos: self,
             listening: self,
             waits: self,
@@ -109,6 +117,9 @@ impl MapReader for Fake {
         let w = self.w.locked();
         Ok(w.nodes.iter().find(|n| n.id == id).map(|n| {
             let mut v = json!({ "id": n.id, "kind": n.kind, "title": format!("T {}", n.id), "cwd": "/w/p", "updatedAt": n.updated_at, "archived": n.archived });
+            if let Some((_, identity)) = w.identities.iter().find(|(s, _)| s == id) {
+                v["identities"] = json!([{ "id": identity }]);
+            }
             if let (Some(rule), "project:p") = (&w.rule, n.id.as_str()) {
                 v["identityRule"] = rule.clone();
             }
@@ -127,6 +138,7 @@ impl MapReader for Fake {
         Ok(self.w.locked().rule.as_ref().map(|_| json!("project:p")))
     }
     fn identities(&self) -> Result<Vec<Value>> {
+        self.w.locked().identity_reads += 1;
         Ok(Vec::new())
     }
 }
@@ -146,7 +158,7 @@ impl ActorsView for Fake {
     }
     fn engine_view(&self, id: &str, _now: f64) -> Result<Option<Value>> {
         let w = self.w.locked();
-        Ok(w.actors.iter().find(|(a, _)| a == id).map(|(a, seen)| json!({ "name": a, "presence": "idle", "lastSeen": seen })))
+        Ok(w.actors.iter().find(|(a, _)| a == id).map(|(a, seen)| json!({ "name": a, "presence": "idle", "lastSeen": seen, "cwd": "/w/p" })))
     }
     fn set_status(&self, _id: &str, _text: &str) -> Result<StatusSet> {
         Ok(StatusSet::Refused("not here".into()))
@@ -179,7 +191,40 @@ impl Delivery for Fake {
 
 impl Repos for Fake {
     fn of(&self, _dir: &str) -> Result<Option<Repo>> {
-        Ok(None)
+        Ok(self.w.locked().repo.clone())
+    }
+}
+
+/// The policy as the runtime asks it, over the made-up grants.
+struct Grants<'a>(&'a Fake);
+
+impl policy::Host for Grants<'_> {
+    fn now(&mut self) -> f64 {
+        self.0.now()
+    }
+    fn sessions_of(&mut self, actor: &str) -> Option<Value> {
+        self.0.w.locked().scopes.iter().find(|(a, _)| a == actor).map(|(_, s)| s.clone())
+    }
+    fn set_sessions(&mut self, _actor: &str, _scope: Option<&Value>) -> std::result::Result<bool, String> {
+        Err("not here".into())
+    }
+    fn all_sessions(&mut self) -> Vec<(String, Value)> {
+        self.0.w.locked().scopes.clone()
+    }
+}
+
+impl Guard for Fake {
+    fn visible(&self, caller: &str, facts: &Value) -> policy::Result<bool> {
+        Ok(self.policy.as_ref().unwrap().locked().visible(&mut Grants(self), caller, facts))
+    }
+    fn check_send(&self, sender: &str, recipients: &[Value], text: &str, depth: f64) -> policy::Result<()> {
+        self.policy.as_ref().unwrap().locked().check_send(&mut Grants(self), sender, recipients, text, depth)
+    }
+    fn text_for(&self, text: &str, sender: &str, sender_facts: &Value, recipient_facts: &Value) -> (String, usize) {
+        policy::text_for(text, sender, sender_facts, recipient_facts)
+    }
+    fn audit(&self, entry: Value) -> policy::Result<Value> {
+        self.policy.as_ref().unwrap().locked().audit(&mut Grants(self), entry)
     }
 }
 
@@ -193,8 +238,8 @@ impl Listening for Fake {
 
 impl Waits for Fake {
     fn wake_waiters(&self, _id: &str) {}
-    fn wait(&self, _me: &str, _ms: f64) {}
-    fn listen_wait(&self, _me: &str, _ms: f64) {}
+    fn wait(&self, _me: &str, _ms: f64, _ready: &dyn Fn() -> bool) {}
+    fn listen_wait(&self, _me: &str, _ms: f64, _ready: &dyn Fn() -> bool) {}
     fn aborted(&self) -> bool {
         false
     }
@@ -223,6 +268,23 @@ fn touch(e: &Engine, f: &Fake, id: &str) {
 fn end(e: &Engine, f: &Fake, id: &str) {
     let local = id.split_once(':').unwrap().1;
     e.hook(&f.c(), "claude", Some("SessionEnd"), &json!({ "session_id": local })).unwrap();
+}
+
+#[test]
+fn a_sessions_end_lets_go_of_the_process_that_was_guessed_to_hold_it() {
+    let f = Fake::new(true);
+    let e = Engine::default();
+    let (guessed, sure) = (session(1), session(2));
+    // As the verifier pins them: by the first process to name one, and by
+    // Claude Code's own hook.
+    f.c().store.pin(&guessed, 500.0, 5.0, false, f.now()).unwrap();
+    f.c().store.pin(&sure, 600.0, 6.0, true, f.now()).unwrap();
+    touch(&e, &f, &guessed);
+    assert_eq!(f.c().store.pins(&guessed).unwrap().len(), 1, "held while it's at work");
+    end(&e, &f, &guessed);
+    end(&e, &f, &sure);
+    assert!(f.c().store.pins(&guessed).unwrap().is_empty(), "its process still runs, for other sessions");
+    assert_eq!(f.c().store.pins(&sure).unwrap().len(), 1, "what a signed hook said stays, until its process goes");
 }
 
 /// The index's candidates against the scan's, for a few windows.
@@ -501,4 +563,76 @@ fn a_session_is_told_at_its_start_when_its_projects_rule_does_not_match() {
         Some(json!({ "rule": rule, "git": { "state": "ok", "uses": "nova@example.com" }, "push": { "state": "differs", "uses": null }, "mismatch": true, "unknown": false }));
     let said = brief(&f);
     assert!(!said.contains("commits should carry") && said.contains("would sign in as another account"), "{said}");
+}
+
+/// A machine where each of these sessions works in one repo, under the
+/// policy.
+fn repo_of(sessions: &[&str]) -> Fake {
+    let mut f = Fake::new(true);
+    f.policy = Some(Mutex::new(Policy::load(None)));
+    let now = f.now();
+    f.w.locked().repo = Some(Repo { top: "/w/p".into(), common: "/w/p/.git".into(), branch: None });
+    f.map(|n| n.extend(sessions.iter().map(|id| node(id, "session", Some(now), false))));
+    f
+}
+
+/// What `id` reads when it checks its inbox.
+fn reads(e: &Engine, f: &Fake, id: &str) -> Vec<Value> {
+    e.inbox(&f.c(), id, 0.0).unwrap().into_iter().map(|m| m["text"].clone()).collect()
+}
+
+fn joins(f: &Fake, id: &str) {
+    let now = f.now();
+    f.map(|n| n.push(node(id, "session", Some(now), false)));
+}
+
+#[test]
+fn a_session_that_joins_a_repo_hears_only_actors_whose_grant_covers_it() {
+    let (first, claude, codex) = ("codex:00000001-0000", "claude:00000002-0000", "codex:00000003-0000");
+    let f = repo_of(&[first, "claude:00000009-0000"]);
+    let e = Engine::default();
+    let now = f.now();
+    f.w.locked().actors.push(("actor:wren".into(), now));
+    f.w.locked().scopes.push(("actor:wren".into(), json!({ "selector": "app:codex", "expiresAt": now + HOUR })));
+    let sent = e.send(&f.c(), "actor:wren", &json!({ "to": "repo", "text": "the build is red" }), &Value::Null).unwrap();
+    let to: Vec<&str> = sent["to"].as_array().unwrap().iter().map(|a| a["id"].as_str().unwrap()).collect();
+    assert_eq!(to, [first], "its grant covers Codex's sessions alone");
+    joins(&f, claude);
+    joins(&f, codex);
+    assert_eq!(reads(&e, &f, claude), Vec::<Value>::new());
+    assert_eq!(reads(&e, &f, codex), ["the build is red"]);
+    // What a session said to the repo is everyone's.
+    e.send(&f.c(), first, &json!({ "to": "repo", "text": "fixed" }), &Value::Null).unwrap();
+    assert_eq!(reads(&e, &f, claude), ["fixed"]);
+    joins(&f, "claude:00000004-0000");
+    assert_eq!(reads(&e, &f, "claude:00000004-0000"), ["fixed"]);
+}
+
+#[test]
+fn a_secret_said_to_a_repo_is_taken_out_for_a_later_session_of_another_identity() {
+    let (first, same, other) = (session(1), session(2), session(3));
+    let f = repo_of(&[&first]);
+    let e = Engine::default();
+    f.w.locked().identities = vec![(first.clone(), "nova"), (same.clone(), "nova"), (other.clone(), "ada")];
+    e.send(&f.c(), &first, &json!({ "to": "repo", "text": "use DEPLOY_TOKEN=abc123" }), &Value::Null).unwrap();
+    joins(&f, &same);
+    joins(&f, &other);
+    assert_eq!(reads(&e, &f, &same), ["use DEPLOY_TOKEN=abc123"]);
+    assert_eq!(reads(&e, &f, &other), ["use DEPLOY_TOKEN=[redacted]"]);
+    // An actor working there reads it as an actor is sent one.
+    let now = f.now();
+    f.w.locked().actors.push(("actor:wren".into(), now));
+    assert_eq!(reads(&e, &f, "actor:wren"), ["use DEPLOY_TOKEN=[redacted]"]);
+}
+
+#[test]
+fn a_sessions_look_at_the_others_reads_no_ones_identity() {
+    let (me, other) = (session(1), session(2));
+    let f = repo_of(&[&me, &other]);
+    let e = Engine::default();
+    f.w.locked().actors.push(("actor:wren".into(), 1e12));
+    assert_eq!(e.peers(&f.c(), &me, "repo", HOUR).unwrap().len(), 2);
+    assert_eq!(f.w.locked().identity_reads, 0, "it has no scope to match them against");
+    assert_eq!(e.peers(&f.c(), "actor:wren", "machine", HOUR).unwrap().len(), 0, "an actor without a grant sees no one");
+    assert!(f.w.locked().identity_reads > 0);
 }

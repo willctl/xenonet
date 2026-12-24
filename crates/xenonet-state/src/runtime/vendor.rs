@@ -168,6 +168,9 @@ impl VendorCheck for Vendor {
     fn record(&self, app: &str, raw: Value, sampling: &mut Sampling) -> Option<Value> {
         Vendor::record(self, app, raw, sampling)
     }
+    fn unparsable(&self, source: &str, version: Option<&str>) {
+        Vendor::unparsable(self, source, version);
+    }
     fn pick(&self, source: &str, version: Option<&str>) {
         Vendor::pick(self, source, version);
     }

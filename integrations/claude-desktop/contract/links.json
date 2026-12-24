@@ -1,0 +1,10 @@
+{
+  "newSession": "claude://code/new",
+  "parameters": [
+    "file",
+    "folder",
+    "prompt",
+    "q"
+  ],
+  "promptMost": 14000
+}

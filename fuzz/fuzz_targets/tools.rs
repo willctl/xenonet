@@ -9,8 +9,9 @@
 use libfuzzer_sys::fuzz_target;
 use serde_json::json;
 use xenonet_engine::delivery::selector::Selector;
-use xenonet_engine::delivery::{opencode, tmux};
+use xenonet_engine::delivery::tmux;
 use xenonet_engine::procs;
+use xenonet_opencode::server as opencode;
 use xenonet_state::{classify, identities};
 
 fuzz_target!(|data: &[u8]| {
@@ -27,7 +28,8 @@ fuzz_target!(|data: &[u8]| {
         }
         1 => {
             let _ = (procs::parse_texts(&text), procs::parse_cwd(&text), procs::parse_cwds(&text), procs::parse_commands(&text), procs::parse_ps(&text));
-            let _ = (procs::parse_netstat(&text, "47840", "51234"), procs::parse_netstat_windows(&text, "47840", "51234"));
+            let (local, remote) = (([127, 0, 0, 1], 47840).into(), ([127, 0, 0, 1], 51234).into());
+            let _ = (procs::parse_netstat(&text, local, remote), procs::parse_netstat_windows(&text, local, remote));
         }
         2 => {
             let _ = tmux::parse_panes(&text);

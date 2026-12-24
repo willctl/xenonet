@@ -569,6 +569,23 @@ fn hops_of(m: &Value) -> Option<f64> {
     get(&env, "hops").and_then(Value::as_f64)
 }
 
+/// A claim on a path, for `standing`: when it was made and by whom, both as
+/// its own machine has them, its agent's `agt_`, and the agent as it's named
+/// here.
+struct Held {
+    at: f64,
+    author: String,
+    agt: String,
+    agent: String,
+}
+
+/// The claim that stands of those on one path: the earliest, then by its
+/// author's key and its agent. Only what every machine holds alike decides
+/// it, so they all name the same one.
+fn standing(held: Vec<Held>) -> Option<String> {
+    held.into_iter().min_by(|a, b| a.at.total_cmp(&b.at).then_with(|| (&a.author, &a.agt).cmp(&(&b.author, &b.agt)))).map(|h| h.agent)
+}
+
 /// Whether an agent on another host works in a checkout of the project
 /// `key` (a `prj_…`).
 fn in_clone(a: &Value, key: Option<&str>) -> bool {
@@ -690,6 +707,8 @@ impl Engine {
             Session(Pending),
         }
         let mut stages = Vec::new();
+        // The claims are read once for all of them, not once each.
+        let mut claims = if ids.iter().any(|id| id != YOU) { Self::claims_by_agent(c)? } else { HashMap::new() };
         for id in ids {
             stages.push(if is_actor_agent(id) {
                 let now = c.clock.now();
@@ -697,7 +716,7 @@ impl Engine {
                     Some(actors) => actors.engine_view(id, now)?,
                     None => None,
                 };
-                let claims = Self::claims_of(c, id, now)?;
+                let claims = claims.remove(id).unwrap_or_default();
                 match a.filter(|a| truthy(Some(a))) {
                     None => Stage::Done(Self::gone_actor(id, claims)),
                     Some(a) => {
@@ -750,7 +769,8 @@ impl Engine {
                 Stage::Session(p) => {
                     let t = told.remove(&i).unwrap_or(Value::Null);
                     let cwd = cwds[i].clone().unwrap_or(Value::Null);
-                    self.view_end(c, p, &t, cwd, gone[&i], repos.remove(&i).flatten())?
+                    let claims = claims.remove(&p.id).unwrap_or_default();
+                    self.view_end(c, p, &t, cwd, claims, gone[&i], repos.remove(&i).flatten())?
                 }
             });
         }
@@ -774,13 +794,14 @@ impl Engine {
         ])
     }
 
-    fn claims_of(c: &Collaborators<'_>, id: &str, now: f64) -> Result<Vec<Value>> {
-        Ok(c.store
-            .claims(now)?
-            .into_iter()
-            .filter(|cl| as_str(get(cl, "agent")) == Some(id))
-            .map(|cl| obj_some(vec![("pattern", get(&cl, "pattern").cloned()), ("note", get(&cl, "note").cloned()), ("until", get(&cl, "expires_at").cloned())]))
-            .collect())
+    /// The claims that hold, each agent's as its view lists them.
+    fn claims_by_agent(c: &Collaborators<'_>) -> Result<HashMap<String, Vec<Value>>> {
+        let mut out: HashMap<String, Vec<Value>> = HashMap::new();
+        for cl in c.store.claims(c.clock.now())? {
+            let view = obj_some(vec![("pattern", get(&cl, "pattern").cloned()), ("note", get(&cl, "note").cloned()), ("until", get(&cl, "expires_at").cloned())]);
+            out.entry(text(get(&cl, "agent"))).or_default().push(view);
+        }
+        Ok(out)
     }
 
     fn gone_actor(id: &str, claims: Vec<Value>) -> Value {
@@ -854,7 +875,8 @@ impl Engine {
         Ok(Pending { id: id.to_string(), now, node, live, contact, describe })
     }
 
-    fn view_end(&self, c: &Collaborators<'_>, p: Pending, told: &Value, cwd: Value, gone: bool, repo: Option<Repo>) -> Result<Value> {
+    #[expect(clippy::too_many_arguments, reason = "what views() read of it, each its own")]
+    fn view_end(&self, c: &Collaborators<'_>, p: Pending, told: &Value, cwd: Value, claims: Vec<Value>, gone: bool, repo: Option<Repo>) -> Result<Value> {
         let Pending { id, now, node, live, contact, .. } = p;
         let observed = truthy(get(&live, "observed"));
         let app = id.split(':').next().unwrap_or("").to_string();
@@ -893,7 +915,6 @@ impl Engine {
             _ => string(short(&id)),
         };
         let focus = or_null(get(&row(c.store.focus(id.as_str()))?, "text"));
-        let claims = Self::claims_of(c, &id, now)?;
         let reachable = (truthy(Some(&contact)) && !truthy(ended_at) && now - num(get(&contact, "at")) < REACHABLE_MS) || c.delivery.is_some_and(|d| d.reaches(&id));
         // Its own id, the store's: made when it was first seen.
         let agent = c.store.agent_known(&id).ok().flatten().map_or(Value::Null, string);
@@ -1197,7 +1218,8 @@ impl Engine {
     // ---------- messages ----------
 
     /// A message: to an agent's id (or its first characters), words from
-    /// its title, "repo", "all" or a selector. `ask`: { to, text, replyTo }.
+    /// its title, "repo", "all" or a selector. `ask`: { to, text, replyTo },
+    /// and `host` for a handoff to the repo on one machine of the network.
     /// `envelope`: how XenoNet knows who sent it, from the route's own
     /// checks, or null.
     pub fn send(&self, c: &Collaborators<'_>, me: &str, ask: &Value, envelope: &Value) -> Result<Value> {
@@ -1254,7 +1276,13 @@ impl Engine {
             } else {
                 format!("repo:{}", some(get(&me_view, "project")).map_or_else(|| "?".to_string(), |p| text(Some(p))))
             };
-            scope = repo_key(&me_view);
+            // On one machine: this one's sessions, or that one's. Those that
+            // join the repo later hear only what this machine's were sent.
+            let host = as_str(get(ask, "host"));
+            let here = host.is_none_or(|h| self.net.me().is_some_and(|m| m.host == h));
+            if here {
+                scope = repo_key(&me_view);
+            }
             let mut r: Vec<Value> = active.iter().filter(|a| together(a, &me_view)).cloned().collect();
             // Clones of the same remote on other hosts.
             if networked {
@@ -1262,6 +1290,9 @@ impl Engine {
                 if key.is_some() {
                     r.extend(remote.iter().filter(|a| in_clone(a, key.as_deref())).cloned());
                 }
+            }
+            if let Some(h) = host {
+                r.retain(|a| get(a, "host").and_then(Value::as_str).map_or(here, |on| on == h));
             }
             how = "repo";
             (r, target)
@@ -1284,7 +1315,10 @@ impl Engine {
             return err(match &sel {
                 Some(s) => format!("no session or actor you can reach matches {}", format_selector(Some(s))),
                 None if as_str(Some(&to)) == Some("all") => "no other session or actor has been at work in the last two hours".into(),
-                None => "no other session or actor has been at work in this repo in the last two hours".into(),
+                None => {
+                    let on = as_str(get(ask, "host")).map_or_else(String::new, |h| format!(" on {h}"));
+                    format!("no other session or actor has been at work in this repo{on} in the last two hours")
+                }
             });
         }
         let mut hops = 0.0;
@@ -1432,15 +1466,19 @@ impl Engine {
     }
 
     /// An agent new to a repo gets what was said to everyone there in the
-    /// last half hour.
+    /// last half hour, by the senders who may reach it: an actor whose grant
+    /// doesn't cover it couldn't have sent it anything there. One it isn't
+    /// given is judged again at each hook until it's half an hour old, which
+    /// costs a read of its facts.
     fn catch_up(&self, c: &Collaborators<'_>, me: &str) -> Result<()> {
-        let key = repo_key(&self.view(c, me)?);
+        let me_view = self.view(c, me)?;
+        let key = repo_key(&me_view);
         if !truthy(Some(&key)) {
             return Ok(());
         }
         let since = c.clock.now() - RECENT_MS;
-        for m in c.store.scoped(&text(Some(&key)), since)? {
-            if as_str(get(&m, "sender")) != Some(me) {
+        for m in c.store.missed(&text(Some(&key)), me, since)? {
+            if self.visible_to(c, &text(get(&m, "sender")), &me_view)? {
                 c.store.deliver(num(Some(&m["id"])), me)?;
             }
         }
@@ -1569,11 +1607,19 @@ impl Engine {
     /// Unread messages, which then count as read. With `wait_ms`, waits
     /// that long for one to arrive first.
     pub fn inbox(&self, c: &Collaborators<'_>, me: &str, wait_ms: f64) -> Result<Vec<Value>> {
-        self.catch_up(c, me)?;
-        if c.store.unseen(me)?.iter().all(Self::guest) && wait_ms > 0.0 {
-            c.waits.wait(me, wait_ms.min(120e3));
+        let deadline = c.clock.wall() + wait_ms.min(120e3);
+        loop {
+            // Whoever asked went: what came since is for the next read.
+            if c.waits.aborted() {
+                return Ok(Vec::new());
+            }
+            let taken = self.take(c, me, true)?;
+            let left = deadline - c.clock.wall();
+            if !taken.is_empty() || left <= 0.0 {
+                return Ok(taken);
+            }
+            c.waits.wait(me, left, &|| c.store.unseen(me).map_or(true, |l| !l.iter().all(Self::guest)));
         }
-        self.take(c, me, true)
     }
 
     /// Whether a session holds this message until it asks: one from
@@ -1593,7 +1639,7 @@ impl Engine {
     /// for a message and hands it over, which keeps the session going.
     /// Each message it hands over is a wake, checked against the budget; it
     /// stops as soon as the session goes on anyway or the hook's request
-    /// goes away. The hook's answer and the ids it took, or None.
+    /// goes away. The hook's answer, or None.
     pub fn listen(&self, c: &Collaborators<'_>, me: &str, ms: f64) -> Result<Option<Value>> {
         let deadline = c.clock.wall() + ms;
         c.listening.set(me, deadline);
@@ -1603,23 +1649,22 @@ impl Engine {
     }
 
     fn listen_loop(&self, c: &Collaborators<'_>, me: &str, deadline: f64) -> Result<Option<Value>> {
+        let stopped = || c.clock.now() - self.inner.locked().stop_mail.get(me).copied().unwrap_or(f64::NEG_INFINITY) < 5000.0;
+        let first = || c.store.unseen(me).map(|l| l.into_iter().find(|m| !Self::guest(m) && !self.held(me, m)));
         loop {
-            let since = self.inner.locked().stop_mail.get(me).copied().unwrap_or(f64::NEG_INFINITY);
-            if c.waits.aborted() || c.clock.now() - since < 5000.0 {
+            if c.waits.aborted() || stopped() {
                 return Ok(None);
             }
             self.catch_up(c, me)?;
-            let waiting: Vec<Value> = c.store.unseen(me)?.into_iter().filter(|m| !Self::guest(m) && !self.held(me, m)).collect();
-            if let Some(first) = waiting.first() {
-                let ok = c.delivery.is_none_or(|d| d.wake(&text(get(first, "sender")), me).ok());
+            if let Some(first) = first()? {
+                let ok = c.delivery.is_none_or(|d| d.wake(&text(get(&first, "sender")), me).ok());
                 if !ok {
                     return Ok(None);
                 }
-                let taken = self.take(c, me, false)?;
+                let taken = self.take_waiting(c, me, false)?;
                 let text = Self::mail(c, &taken)?;
                 if !text.is_empty() {
-                    let ids: Vec<Value> = taken.iter().map(|m| or_null(get(m, "id"))).collect();
-                    return Ok(Some(obj(vec![("decision", string("block")), ("reason", string(text)), ("ids", Value::Array(ids))])));
+                    return Ok(Some(obj(vec![("decision", string("block")), ("reason", string(text))])));
                 }
             }
             let left = deadline - c.clock.wall();
@@ -1628,32 +1673,55 @@ impl Engine {
             }
             // Until a message comes, the main Stop hook takes one, the
             // request goes, or the window ends.
-            c.waits.listen_wait(me, left);
+            c.waits.listen_wait(me, left, &|| stopped() || !matches!(first(), Ok(None)));
         }
     }
 
-    /// The messages waiting for `me`, which then count as read. `asked`:
-    /// the session asked (its inbox), so what it holds comes too.
+    /// What waits for `me`, what was said to its repo just before it came
+    /// too, which then counts as read.
     fn take(&self, c: &Collaborators<'_>, me: &str, asked: bool) -> Result<Vec<Value>> {
         self.catch_up(c, me)?;
-        let waiting: Vec<Value> = c.store.unseen(me)?.into_iter().filter(|m| !Self::guest(m) && (asked || !self.held(me, m))).collect();
+        self.take_waiting(c, me, asked)
+    }
+
+    /// The messages waiting for `me`, which then count as read: only those
+    /// this call took, since another hook or a push may take one between
+    /// the read and the mark. `asked`: the session asked (its inbox), so
+    /// what it holds comes too.
+    fn take_waiting(&self, c: &Collaborators<'_>, me: &str, asked: bool) -> Result<Vec<Value>> {
+        let mut waiting: Vec<Value> = c.store.unseen(me)?.into_iter().filter(|m| !Self::guest(m) && (asked || !self.held(me, m))).collect();
+        if waiting.is_empty() {
+            return Ok(waiting);
+        }
+        let found: Vec<f64> = waiting.iter().map(|m| num(get(m, "id"))).collect();
+        let taken = c.store.mark_seen(me, &found, c.clock.now())?;
+        waiting.retain(|m| taken.contains(&num(get(m, "id"))));
         let ids: Vec<Value> = waiting.iter().map(|m| or_null(get(m, "id"))).collect();
-        let now = c.clock.now();
-        let seen: Vec<f64> = ids.iter().map(|id| num(Some(id))).collect();
-        c.store.mark_seen(me, &seen, now)?;
         if !waiting.is_empty() {
             c.events.emit("seen", obj(vec![("agent", string(me)), ("ids", Value::Array(ids))]));
         }
         let mut out = Vec::new();
+        let mut mine = None;
         for m in &waiting {
             let sender = text(get(m, "sender"));
             let from = if network::is_remote(&sender) && self.networked() { Self::remote_view(c, &sender)? } else { self.view(c, &sender)? };
             let target = get(m, "target");
+            // A message to a repo is kept as its first recipients could read
+            // it. Whoever came later may have another identity, so its
+            // secrets are taken out for each reader. A sender gone from the
+            // map has no identity, which is another than a reader's.
+            let mut body = or_null(get(m, "body"));
+            if let Some(policy) = c.policy.filter(|_| truthy(get(m, "scope"))) {
+                if mine.is_none() {
+                    mine = Some(self.facts(c, &self.view(c, me)?)?);
+                }
+                body = string(policy.text_for(&text(Some(&body)), &sender, &self.facts(c, &from)?, mine.as_ref().unwrap_or(&Value::Null)).0);
+            }
             out.push(obj_some(vec![
                 ("id", get(m, "id").cloned()),
                 ("from", Some(brief(&from))),
                 ("to", Some(if as_str(target) == Some(me) { string("you") } else { or_null(target) })),
-                ("text", get(m, "body").cloned()),
+                ("text", Some(body)),
                 ("at", get(m, "created_at").cloned()),
                 ("replyTo", get(m, "reply_to").cloned()),
                 ("envelope", Some(envelope_of(m))),
@@ -1755,7 +1823,10 @@ impl Engine {
         let author = projects.author();
         let branch = or_null(get(&me_view, "branch"));
         for (p, pl) in &mapped {
-            let t = c.clock.now();
+            // Claimed again, it keeps its place: it's been held since.
+            let now = c.clock.now();
+            let mine = |r: &Value| as_str(get(r, "agent")) == Some(me) && as_str(get(r, "path")) == Some(pl.rel.as_str());
+            let t = c.store.claims_in(&pl.project, now)?.iter().find(|r| mine(r)).map_or(now, |r| num(get(r, "created_at")));
             let row = obj(vec![
                 ("project", string(&pl.project)),
                 ("path", string(&pl.rel)),
@@ -1772,8 +1843,11 @@ impl Engine {
             c.store.claim(&row)?;
             projects.claimed(claim_body("claim", &pl.project, &pl.rel, me, &branch, &note, Some(t), Some(until)));
         }
-        // The claim that stands is the earliest (claims are advisory).
-        let mut first: Option<(f64, String, String)> = None;
+        // The claim that stands (claims are advisory), of those whose agent
+        // is at work, as other machines hear of it too. One that ended has
+        // its place back once it's resumed.
+        let at_work: Vec<String> = self.agents(c, ACTIVE_MS)?.iter().filter(|a| !truthy(get(a, "ended"))).map(|a| text(get(a, "id"))).collect();
+        let mut held = Vec::new();
         for (_, pl) in &mapped {
             for r in c.store.claims_in(&pl.project, c.clock.now())? {
                 let path = text(get(&r, "path"));
@@ -1786,11 +1860,13 @@ impl Engine {
                         continue;
                     }
                 }
+                let agent = text(get(&r, "agent"));
+                if host.is_none() && agent != me && !at_work.contains(&agent) {
+                    continue;
+                }
                 if matches(&path, &pl.rel) || matches(&pl.rel, &path) {
-                    let at = (num(get(&r, "created_at")), text(get(&r, "author")), text(get(&r, "agent")));
-                    if first.as_ref().is_none_or(|f| (at.0, &at.1) < (f.0, &f.1)) {
-                        first = Some(at);
-                    }
+                    let agt = c.store.agent_known(&agent)?.unwrap_or_else(|| agent.clone());
+                    held.push(Held { at: num(get(&r, "created_at")), author: text(get(&r, "author")), agt, agent });
                 }
             }
         }
@@ -1800,7 +1876,7 @@ impl Engine {
         Ok(obj(vec![
             ("claimed", Value::Array(abs.into_iter().map(string).collect())),
             ("until", number(until)),
-            ("first", first.map_or(Value::Null, |f| string(f.2))),
+            ("first", standing(held).map_or(Value::Null, string)),
             (
                 "alsoHeldBy",
                 Value::Array(
@@ -1965,7 +2041,9 @@ impl Engine {
         if !truthy(Some(a)) {
             return Ok(true);
         }
-        let f = self.facts(c, a)?;
+        // Only a scope reads more than whose facts they are, and a session
+        // has none: its hooks ask this of every agent at work.
+        let f = if policy::is_actor(me) { self.facts(c, a)? } else { obj_some(vec![("id", get(a, "id").cloned())]) };
         Ok(policy.visible(me, &f)?)
     }
 
@@ -1991,6 +2069,11 @@ impl Engine {
                 Err(_) => self.index.invalidate(),
             }
             r?;
+            // The process that held it may go on without it: one server of
+            // Codex's holds every interactive thread. What was guessed of it
+            // goes with the session's end, as it does with a process's, so
+            // whichever process opens the session next is heard.
+            c.store.drop_guesses(me.as_str())?;
             return Ok(None);
         }
         // Whether the session bypasses its permission checks, as Claude
@@ -2474,6 +2557,15 @@ mod tests {
         assert!(matches("/w/src/**/*.ts", "/w/src/x/y/a.ts"));
         assert!(!matches("/w/src/*.ts", "/w/src/x/a.ts"));
         assert!(matches("C:\\W\\a.ts", "c:/w/a.ts"));
+    }
+
+    #[test]
+    fn the_claim_that_stands_is_the_same_whatever_order_a_machine_has_them_in() {
+        let held = |at: f64, author: &str, agt: &str| Held { at, author: author.into(), agt: agt.into(), agent: agt.into() };
+        let all = || vec![held(5.0, "xns1_b", "agt_a"), held(4.0, "xns1_b", "agt_c"), held(4.0, "xns1_a", "agt_d"), held(4.0, "xns1_a", "agt_b")];
+        assert_eq!(standing(all()).as_deref(), Some("agt_b"));
+        assert_eq!(standing(all().into_iter().rev().collect()).as_deref(), Some("agt_b"));
+        assert_eq!(standing(Vec::new()), None);
     }
 
     #[test]

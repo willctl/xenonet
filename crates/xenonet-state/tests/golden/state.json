@@ -2419,7 +2419,7 @@
     "kind": "chatgpt",
     "handle": "nova@example.com",
     "detail": {
-     "plan": "plus"
+     "plan": "Plus"
     },
     "signedIn": true,
     "active": false,
@@ -2661,7 +2661,7 @@
     "kind": "chatgpt",
     "handle": "nova@example.com",
     "detail": {
-     "plan": "plus"
+     "plan": "Plus"
     },
     "signedIn": true,
     "active": false,
@@ -2944,7 +2944,7 @@
      "kind": "chatgpt",
      "handle": "nova@example.com",
      "detail": {
-      "plan": "plus"
+      "plan": "Plus"
      },
      "firstSeen": 1791028830000,
      "lastSeen": 1791028830000

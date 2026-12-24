@@ -11,8 +11,9 @@
 //   limits     its plan limits in live/snapshot/v1
 //   team       the developer team that signs it (codesign's TeamIdentifier)
 //   checked    the version of the app XenoNet's readers were last checked
-//              against, the one their golden files and parsers were written
-//              and tested for; the doctor compares it with what is installed
+//              against, which the doctor compares with what is installed.
+//              An app with a record in integrations/ has it there instead,
+//              and scripts/apps.mjs copies it for the Rust
 //   connect    how XenoNet connects it: its config format, the hook
 //              events, each with a matcher when it takes one, and the
 //              events whose answers it passes over (unheard)
@@ -50,8 +51,8 @@
 // actor reports, have their name and numbat's only, and Pi, which an
 // OpenShell sandbox runs, its headless arguments too.
 //
-// No imports, so the page and src/shared/ids.js can use it. The Rust has a
-// copy, crates/xenonet-adapter/src/apps.json: node scripts/apps.mjs writes it.
+// No imports, so the page can use it. The Rust has a copy,
+// crates/xenonet-adapter/src/apps.json: node scripts/apps.mjs writes it.
 export const APPS = [
   {
     id: "claude",
@@ -64,11 +65,12 @@ export const APPS = [
     identity: "claude",
     limits: "claude",
     team: "Q6L2SF6YDW",
-    // The sandbox settings and the sign-in descriptor are written for this version.
-    checked: "2.1.327",
+    // Its notifications also say that it's been idle a minute, that it
+    // signed in, that a form was answered: only those that wait on you are
+    // asked for.
     connect: {
       format: "claude-settings",
-      events: [["SessionStart"], ["UserPromptSubmit"], ["PreToolUse", "Edit|Write|MultiEdit|NotebookEdit"], ["PostToolUse"], ["Stop"], ["SessionEnd"], ["Notification"]],
+      events: [["SessionStart"], ["UserPromptSubmit"], ["PreToolUse", "Edit|Write|MultiEdit|NotebookEdit"], ["PostToolUse"], ["Stop"], ["SessionEnd"], ["Notification", "permission_prompt|elicitation_dialog|elicitation_url_dialog|agent_needs_input|quota_auto_resume_stale"]],
     },
     has: ["lines", "sessions", "connect", "delivery", "processes", "caller", "open"],
     counted: true,
@@ -86,8 +88,6 @@ export const APPS = [
     identity: "chatgpt",
     limits: "codex",
     team: "2DC432GLL2",
-    // The golden world's rollouts are from this version.
-    checked: "0.171.0",
     connect: {
       format: "codex-hooks",
       events: [["SessionStart"], ["UserPromptSubmit"], ["PreToolUse", "apply_patch|Edit|Write"], ["PostToolUse"], ["Stop"], ["SessionEnd"]],
@@ -109,8 +109,6 @@ export const APPS = [
     roots: { env: "GROK_HOME", default: "~/.grok" },
     context: 256000,
     team: "5Y6N3AJ54S",
-    // Nothing in the tests pins a version: the one installed when this was set.
-    checked: "1.0.77",
     // Its matchers name tools exactly: Claude Code's edit tools stand for
     // its own too, which it names as well. It passes over what
     // SessionStart and UserPromptSubmit answer.
@@ -188,56 +186,24 @@ export const APPS = [
   { id: "openhands", name: "OpenHands", numbat: ["openhands"] },
   { id: "crush", name: "Crush", numbat: ["crush"] },
   { id: "junie", name: "Junie", numbat: ["junie"] },
+  // Meta's coding CLI, which isn't the Muse app the actors' products have.
+  { id: "muse-code", name: "Muse Code", numbat: ["muse-code"] },
   { id: "windsurf", name: "Windsurf", numbat: ["windsurf"] },
   { id: "cowork", name: "Claude Cowork", numbat: ["cowork"] },
 ];
 
-// Each app's entry, by its id.
-export const APP = Object.fromEntries(APPS.map((a) => [a.id, a]));
-
-// The apps that have a capability, in order.
-export const appsWith = (capability) => APPS.filter((a) => a.has?.includes(capability));
-
-// The apps whose transcripts XenoNet tails: Claude Code, Codex and Grok
-// Build.
-export const TAILED = appsWith("lines").map((a) => a.id);
-
-// The tailed app `app` names, or `fallback` for any other. The live tailer
-// and the normalizers still read an app they don't tail as one they do,
-// and `fallback` says which.
-export const tailedApp = (app, fallback) => (TAILED.includes(app) ? app : fallback);
-
-// The tailed app `app` names; `fallback` when it names none (nothing, or
-// ""); or null for any other app. What a command, a route, another host or
-// a reader of transcripts is given is refused when it's an app XenoNet
-// doesn't tail, not read as one it does. Where there's no default,
-// `fallback` is null.
-export const tailedOr = (app, fallback) => (app == null || app === "" ? fallback : TAILED.includes(app) ? app : null);
-
 // The apps XenoNet asks a question of or hands a session to (xenonet
 // diagnose --ask, a handoff): Claude Code and Codex, whose commands and
 // links it knows.
-export const ASKED = ["claude", "codex"];
+const ASKED = ["claude", "codex"];
 
-// The asked app `app` names; `fallback` when it names none; or null for any
-// other app, which is refused, as tailedOr does for the tailed apps.
+// The asked app `app` names; `fallback` when it names none (nothing, or
+// ""); or null for any other app, which is refused, not read as one of them.
 export const askedOr = (app, fallback) => (app == null || app === "" ? fallback : ASKED.includes(app) ? app : null);
 
-// Apps as a person reads a list of them: "claude, codex or grok".
-const orList = (ids) => (ids.length < 2 ? ids.join("") : `${ids.slice(0, -1).join(", ")} or ${ids.at(-1)}`);
+// An app's name as a person reads it: its id, for one a newer machine knows
+// and this XenoNet doesn't.
+export const appName = (id) => APPS.find((a) => a.id === id)?.name ?? String(id ?? "An app");
 
-// Why a command or a route refused `app` where `what` takes one of `apps`
-// (the tailed apps, unless it says): --app takes claude, codex or grok,
-// not "gemini-cli".
-export const appRefusal = (what, app, apps = TAILED) => `${what} takes ${orList(apps)}, not ${JSON.stringify(app)}`;
-
-// Cursor and Grok Build run Claude Code's hooks too (Cursor's third-party
-// configs, Grok's [compat.claude]), and Grok runs Cursor's, each with a
-// payload of its own: Cursor's names its cursor_version, and Grok's keys
-// are camelCase (hookEventName, and sessionId where Claude Code has
-// session_id). Which of the two wrote a hook's input, or null for neither.
-export const hookWrittenBy = (body) =>
-  typeof body?.cursor_version === "string" ? "cursor" : body?.hookEventName !== undefined || (body?.sessionId !== undefined && body?.session_id === undefined) ? "grok" : null;
-
-// What a reader of transcripts says of an app XenoNet doesn't tail.
-export const untailed = (app) => `XenoNet doesn't read ${Object.hasOwn(APP, app) ? APP[app].name : JSON.stringify(String(app))}'s transcripts`;
+// Whether a desktop app of its own opens its sessions.
+export const opensInApp = (id) => !!APPS.find((a) => a.id === id)?.has?.includes("open");

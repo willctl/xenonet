@@ -103,6 +103,7 @@ itself, dots, and what section 5 leaves open.
   - A product's token works only from under that product.
   - Nothing works from an actor app's own process, which could be relaying
     for its cloud.
+  - On Linux and Windows only the first of these holds.
 - **Actors use the engine as `actor:<slug>`**: messages, claims and peers.
   - Their messages arrive framed as an actor's.
   - They allow a permission prompt only inside an allow scope you gave
@@ -310,7 +311,7 @@ program" below is one that presents the API credential.
     That's the case in a browser tab, and in a desktop app that reused a
     server it didn't start (`startServer` in `electron/main.js`).
 - **Your routes** take the window key, or a request from your own terminal.
-  On macOS, they're refused from under an agent or an actor's process, the
+  They're refused from under an agent or an actor's process, the
   way connecting your agents is today.
 - **Everything that hands a working token to a caller goes through the
   window**: allowing, adding and rotating. A program can ask for a token,
@@ -706,7 +707,7 @@ calls carry `Authorization: Bearer`, never `x-xenonet-agent`.
 
 ### `xenonet actor`
 
-`cli/commands/actor.js`, with `xenonet actors` as an alias of
+`crates/xenonet-cli/src/commands/actor.rs`, with `xenonet actors` as an alias of
 `xenonet actor list`.
 
 | Command | Who | Does |
@@ -932,7 +933,10 @@ peer, the process chain and code signatures (`procs`).
 
 1. **Where XenoNet can't look**, the token alone decides. XenoNet counts
    the request as unchecked.
-   - Where it can, a request whose process XenoNet can't see is refused:
+   - On Linux and Windows it sees the caller's process and its parents, but
+     knows most products only by their Mac app bundles. There it applies
+     rule 2 alone, and a request that passes it still counts as unchecked.
+   - On macOS, a request whose process XenoNet can't see is refused:
      one the socket lookup has no line for, or one gone before the process
      table is read. Otherwise a caller could close its connection, or exit, right
      after sending, to pass for a peer XenoNet can't tell.
@@ -1067,28 +1071,34 @@ The actor API adds no route that reads transcripts.
     with cua-driver installed, or a Bot's driver.
   - To XenoNet that looks like you. It's the same exposure connecting agents
     has today ([dots.md](dots.md) and [muse.md](muse.md) raised it).
-- **XenoNet Dev's control channel is a developer's tool, and any local
-  program on a development machine can drive it.** It clicks, types and
-  evaluates in XenoNet Dev's window, and runs only in XenoNet Dev, never in
-  the installed XenoNet.
+- **Any program of your account can drive XenoNet's window through its
+  control channel.** It clicks, types and runs palette commands, in the
+  installed XenoNet as in XenoNet Dev, so what it does the window does.
   - Outside the demo and test instances, whose data is made up, it refuses
-    input aimed at what's yours alone (`data-yours`: Allow, Connect, New
-    token, Add): a click or either end of a drag on one, and Enter or Space
-    while one has focus. That keeps an agent checking its work from
-    pressing them in passing.
-  - It isn't a wall. Its `eval` and `cdp` reach anything the page can, the
-    window key included, so whatever drives XenoNet Dev can act as you there.
+    what's yours alone (`data-yours`: Allow, Connect, New token, Add, what
+    the network sees): a click or either end of a drag on one or on its
+    label, Enter or Space while one has focus, and Enter in a field where it
+    presses one (`data-yours-enter`). Two palette commands act at once, with
+    no button after them, and are refused by their id, their row and Enter
+    alike (`yours`): pausing and resuming messages, and keeping refusals'
+    full context. That keeps an agent checking its work from pressing them
+    in passing.
+  - The standing settings the console's tools change (the projects folder
+    and its rules, identities, the theme) aren't among them.
+  - It isn't a wall. In XenoNet Dev, `eval` and `cdp` reach anything the page
+    can, the window key included, so whatever drives it can act as you there.
+    The installed XenoNet has neither.
+  - It writes to XenoNet's terminals too, in the installed XenoNet as well, and
+    the process check takes those as your own terminal. So a command an agent
+    types there, such as `xenonet live resume`, passes as yours.
 
 ### Left open
 
-- **The map's reads take any local credential.** `/api/graph` and
-  `/api/live` take the API's credential, which any program of the account
-  can read from its file. Reads that matter (search, transcripts) are
+- **The map's reads take the API's credential.** An actor's token doesn't
+  open `/api/graph` and `/api/live`, but any program of the account can
+  read the credential from its file and send that instead. Reads that matter (search, transcripts) are
   checked: the window, your terminal or a session whose process passes
   ([authorization.md](../authorization.md), "The local API").
-- **The console's other write routes.** `/api/open`, `/api/handoff`,
-  `/api/ack` and `/api/layout` take any local credential. The window's
-  key, or the `You` rule, would suit them.
 - **Telling a hardware click from a posted one.**
   - Apple documents an event field that "contains the event source Unix
     process ID" ([Apple][cg-source-pid]).

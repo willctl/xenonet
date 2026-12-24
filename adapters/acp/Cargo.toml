@@ -29,6 +29,9 @@ xenonet-engine.workspace = true
 xenonet-os.workspace = true
 
 [dev-dependencies]
+# The registry, whose ACP commands the matrix of real agents must hold.
+xenonet-adapter.workspace = true
+serde.workspace = true
 # Presence for the Allow the tests make with decide.
 xenonet-id.workspace = true
 

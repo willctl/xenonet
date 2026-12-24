@@ -42,6 +42,23 @@ test("Desktop passes on only its page's API requests, without the secret, and se
   await assert.rejects(desktopServer({ root, port: await freePort(), service: "http://127.0.0.1:1", secret: "" }), /secret/);
 });
 
+test("a service that goes away: an answer part way through is cut off, and Desktop's own 503 says it's restarting", async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "xenonet-desktop-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const service = http.createServer((req, res) => { res.writeHead(200, { "content-type": "text/event-stream" }); res.write("event: graph\ndata: {}\n\n"); });
+  await new Promise((r) => service.listen(0, "127.0.0.1", r));
+  const desktop = await desktopServer({ root, port: 0, service: `http://127.0.0.1:${service.address().port}`, secret: SECRET });
+  t.after(() => desktop.close());
+  const r = await fetch(`${desktop.base}/api/events`, { headers: { [PAGE_HEADER]: SECRET } });
+  const body = r.body.getReader();
+  assert.match(new TextDecoder().decode((await body.read()).value), /^event: graph/);
+  service.closeAllConnections();
+  service.close();
+  await assert.rejects(body.read(), "the page hears the stream fail");
+  const down = await fetch(`${desktop.base}/api/actors`, { headers: { [PAGE_HEADER]: SECRET } });
+  assert.deepEqual([down.status, (await down.json()).code], [503, "service-restarting"]);
+});
+
 test("the secret goes only on the window's API requests to Desktop", () => {
   let listener;
   pageHeaders({ webRequest: { onBeforeSendHeaders: (fn) => (listener = fn) } }, { base: "http://127.0.0.1:48840", secret: SECRET });

@@ -7,6 +7,7 @@
 //! refuses it from under an agent. Other hosts' programs reach a published
 //! service through their own XenoNet, at `/api/svc/<host>/<name>/<path>`.
 
+use super::takes::unknown_word;
 use crate::args::Flags;
 use crate::js::{list, str, t};
 use crate::out::{c, json, pad, print, Done, Fail};
@@ -71,6 +72,6 @@ pub fn run(args: &[String], flags: &Flags) -> Done {
             print(format!("{} {name} is off the network", c::green("✓")));
             Ok(0)
         }
-        w => Err(Fail::new(format!("xenonet svc doesn't know {w}: publish, unpublish or list"), 2)),
+        w => Err(unknown_word("svc", w)),
     }
 }

@@ -4,10 +4,11 @@
 //! Changing them is yours, as connecting agents is; looking and checking
 //! are any local surface's (rules.rs).
 
-use crate::cores::CoreError;
+use crate::cores::{Connect, CoreError, State};
 use crate::ctx::{pending_reply, Ctx};
 use crate::http::{Reply, Req};
 use serde_json::Value;
+use std::sync::Arc;
 
 pub async fn route(ctx: &Ctx, req: &mut Req) -> Reply {
     match inner(ctx, req).await {
@@ -15,6 +16,38 @@ pub async fn route(ctx: &Ctx, req: &mut Req) -> Reply {
         Err(e) if e.is_pending() => pending_reply(&e),
         Err(e) => Reply::error(e.status.unwrap_or(400), e.message),
     }
+}
+
+/// Names an app's folders, and takes XenoNet out of those this takes away.
+async fn set_app_roots(state: Arc<dyn State>, connect: Arc<dyn Connect>, app: Value, roots: Value) -> Result<Value, CoreError> {
+    // The folders she had named for the app, to tell which this takes away.
+    let named = |v: &Value| -> Vec<String> {
+        let of = v.get("apps").and_then(Value::as_array).into_iter().flatten().find(|a| a.get("app") == Some(&app));
+        of.and_then(|a| a.get("roots"))
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter(|r| r.get("named") == Some(&Value::Bool(true)))
+            .filter_map(|r| r.get("root")?.as_str().map(str::to_string))
+            .collect()
+    };
+    let before = named(&state.app_roots()?);
+    let mut after = state.set_app_roots(app.clone(), roots).await?;
+    // A folder taken away keeps nothing of XenoNet's: its hooks would
+    // go on reporting sessions XenoNet no longer reads.
+    let kept = named(&after);
+    let mut taken = Vec::new();
+    for root in before.iter().filter(|r| !kept.contains(r)) {
+        taken.push(match connect.remove_root(app.as_str().unwrap_or_default(), root).await {
+            Ok(done) => done,
+            Err(e) if e.is_pending() => continue,
+            Err(e) => serde_json::json!({ "app": app, "root": root, "hooks": "kept", "why": e.message }),
+        });
+    }
+    if !taken.is_empty() {
+        after["hooks"] = Value::Array(taken);
+    }
+    Ok(after)
 }
 
 async fn inner(ctx: &Ctx, req: &mut Req) -> Result<Reply, CoreError> {
@@ -55,33 +88,10 @@ async fn inner(ctx: &Ctx, req: &mut Req) -> Result<Reply, CoreError> {
             let (Some(app), Some(roots)) = (body.get("app").filter(|a| a.is_string()), body.get("roots").filter(|r| r.is_array())) else {
                 return Ok(Reply::error(400, "say which app and its folders: { app, roots: [path] }"));
             };
-            // The folders she had named for the app, to tell which this takes away.
-            let named = |v: &Value| -> Vec<String> {
-                let of = v.get("apps").and_then(Value::as_array).into_iter().flatten().find(|a| a.get("app") == Some(app));
-                of.and_then(|a| a.get("roots"))
-                    .and_then(Value::as_array)
-                    .into_iter()
-                    .flatten()
-                    .filter(|r| r.get("named") == Some(&Value::Bool(true)))
-                    .filter_map(|r| r.get("root")?.as_str().map(str::to_string))
-                    .collect()
-            };
-            let before = named(&state.app_roots()?);
-            let mut after = state.set_app_roots(app.clone(), roots.clone()).await?;
-            // A folder taken away keeps no hooks of XenoNet's: they would go on
-            // reporting its sessions, and XenoNet would no longer read it.
-            let kept = named(&after);
-            let mut taken = Vec::new();
-            for root in before.iter().filter(|r| !kept.contains(r)) {
-                taken.push(match ctx.cores.connect.remove_root_hooks(app.as_str().unwrap_or_default(), root).await {
-                    Ok(done) => done,
-                    Err(e) if e.is_pending() => continue,
-                    Err(e) => serde_json::json!({ "app": app, "root": root, "hooks": "kept", "why": e.message }),
-                });
-            }
-            if !taken.is_empty() {
-                after["hooks"] = Value::Array(taken);
-            }
+            // On a task of its own: whoever asked may hang up once it's saved,
+            // and a folder taken away must still be let go and lose its hooks.
+            let change = set_app_roots(state.clone(), ctx.cores.connect.clone(), app.clone(), roots.clone());
+            let after = tokio::spawn(change).await.unwrap_or_else(|e| Err(CoreError::new(e.to_string())))?;
             return Ok(Reply::json(200, after));
         }
     }

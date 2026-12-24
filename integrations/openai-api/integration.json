@@ -1,0 +1,67 @@
+{
+  "schema": "integration/v1",
+  "id": "openai-api",
+  "name": "OpenAI API",
+  "kind": "provider",
+  "owner": [
+    "crates/xenonet-model/src/usage/pricing.json",
+    "adapters/modelproxy"
+  ],
+  "upstream": [
+    {
+      "name": "OpenAI API pricing",
+      "registry": "manual",
+      "verified": "2026-12-23",
+      "checked": "2026-12-23",
+      "page": "https://developers.openai.com/api/docs/pricing"
+    },
+    {
+      "name": "@openai/codex",
+      "registry": "npm",
+      "channel": "latest",
+      "verified": "0.180.0",
+      "checked": "2026-12-23"
+    }
+  ],
+  "surfaces": [
+    {
+      "name": "model prices",
+      "how": "docs",
+      "used": [
+        "crates/xenonet-model/src/usage/pricing.rs",
+        "crates/xenonet-model/src/usage/pricing.json"
+      ],
+      "snapshot": "contract/prices.json",
+      "source": "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json, which cites OpenAI's pricing page; read against web searches over OpenAI's own pages",
+      "verified": "2026-12-23"
+    },
+    {
+      "name": "the models Codex offers",
+      "how": "package",
+      "used": [
+        "crates/xenonet-model/src/usage/pricing.json"
+      ],
+      "snapshot": "contract/codex-models.json",
+      "source": "codex-rs/models-manager/models.json at the version's tag",
+      "verified": "0.180.0"
+    },
+    {
+      "name": "the model calls the credential proxy lets through",
+      "how": "live",
+      "used": [
+        "adapters/modelproxy/src/openai.rs",
+        "adapters/modelproxy/src/provider.rs"
+      ],
+      "source": "what Codex sent to a stand-in for the API on loopback",
+      "verified": "0.180.0"
+    }
+  ],
+  "minimum": null,
+  "unverified": [
+    "OpenAI's pricing page itself, which couldn't be opened here: look at it, above all for GPT-5.6 Sol, whose lower price ended on 2026-11-30 by a developer's account of OpenAI's email (OpenAI's rate card says only that it ended).",
+    "The day GPT-6.2 Astra and Sol came out (2026-11-17, from OpenAI's forum). It changes no price, since each has had one.",
+    "The priority-tier rates of the Codex models retired in 2026 (GPT-5 Codex, GPT-5.1 Codex and Codex Max, GPT-5.2 Codex), which stand as they were on 2026-10-03, and of GPT-5.1 Codex mini and codex-mini, which have none, so a priority call to them has no price.",
+    "The credential proxy (adapters/modelproxy, which nothing uses yet) against OpenAI's API itself: it was tried with the real program, a stand-in for the API and a made-up sign-in."
+  ],
+  "notes": "To change a price, edit crates/xenonet-model/src/usage/pricing.json: add a price with the day it began to its model, or add the model, then set the source's `checked` and the file's. The tests in pricing.rs hold it to contract/prices.json, which the probe writes. LiteLLM's table is a second reader of the page, not OpenAI's word: when a rate moves in it, look at the page. Codex says each session's context window itself. The 12-hour cache write (2x the 30-minute one) and the ultrafast tier aren't told apart in its records."
+}

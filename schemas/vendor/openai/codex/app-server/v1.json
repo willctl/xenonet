@@ -212,6 +212,14 @@
                 ]
               },
               "forkedFromId": {
+                "description": "Null in a listing (0.171 and 0.180 both leave it out): XenoNet reads it from the rollout at path",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "path": {
+                "description": "The thread's rollout",
                 "type": [
                   "string",
                   "null"
@@ -528,6 +536,18 @@
                       "type": {
                         "type": "string",
                         "const": "hookPrompt"
+                      },
+                      "fragments": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "text": {
+                              "type": "string"
+                            }
+                          },
+                          "additionalProperties": {}
+                        }
                       }
                     },
                     "required": [

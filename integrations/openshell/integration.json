@@ -1,0 +1,60 @@
+{
+  "schema": "integration/v1",
+  "id": "openshell",
+  "name": "OpenShell",
+  "kind": "tool",
+  "owner": [
+    "crates/xenonet-service/src/compose/integrations/openshell.rs",
+    "crates/xenonet-service/src/compose/integrations/reviews.rs",
+    "scripts/openshell"
+  ],
+  "upstream": [
+    {
+      "name": "ai-openshell/openshell",
+      "registry": "github",
+      "channel": "latest",
+      "verified": "v0.1.14",
+      "checked": "2026-12-23"
+    }
+  ],
+  "surfaces": [
+    {
+      "name": "command line",
+      "how": "live",
+      "used": [
+        "crates/xenonet-service/src/compose/integrations/openshell.rs",
+        "scripts/openshell/check-retrieval.mjs"
+      ],
+      "snapshot": "contract/cli.json",
+      "source": "openshell <command> --help",
+      "verified": "v0.1.14"
+    },
+    {
+      "name": "making, listing and showing a sandbox",
+      "how": "live",
+      "used": [
+        "crates/xenonet-service/src/compose/integrations/openshell.rs",
+        "scripts/openshell/check-retrieval.mjs"
+      ],
+      "snapshot": "contract/sandbox.json",
+      "source": "openshell against a made-up gateway that speaks proto/openshell.proto",
+      "verified": "v0.1.14"
+    },
+    {
+      "name": "the gateway's limits",
+      "how": "package",
+      "used": [
+        "crates/xenonet-service/src/compose/integrations/openshell.rs"
+      ],
+      "snapshot": "contract/gateway.json",
+      "source": "crates/openshell-server/src/grpc/mod.rs, and create's help",
+      "verified": "v0.1.14"
+    }
+  ],
+  "minimum": "0.1.4",
+  "unverified": [
+    "A real gateway: that a sandbox runs, takes an upload, reads back and is deleted at 0.1.14. It needs OpenShell's images from quay.io, which this machine can't reach. On Linux or WSL2 with OpenShell set up, run node scripts/openshell/check-retrieval.mjs, as docs/guide/integrations.md says.",
+    "OpenShell through WSL on Windows (wsl --list, wslpath): only on Windows."
+  ],
+  "notes": "Adytum's OpenShell driver builds the arguments and reads the listings; XenoNet holds what it builds against this contract. OpenShell moved from NVIDIA/OpenShell to ai-openshell/openshell, and its images from ghcr.io to quay.io."
+}

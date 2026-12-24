@@ -551,8 +551,14 @@ pub fn step(mut c: Collect, answer: Answer, settings: &Settings, read: &mut Read
                         let server = c.server();
                         let found = list(c.state.get("rows")).into_iter().find(|r| raw(Some(r), "name").and_then(Value::as_str) == Some(server.as_str()));
                         if let Some(rawv) = found {
-                            let catalog = display_catalog(Some(&rawv));
-                            c.assign(catalog, &[("catalog", json!(!truthy(raw(Some(&rawv), "toolsError")))), ("source", json!("Codex MCP discovery"))]);
+                            let mut catalog = display_catalog(Some(&rawv));
+                            let listed = !truthy(raw(Some(&rawv), "toolsError"));
+                            // Asked outside a thread, Codex gives no state,
+                            // but a server that said who it is answered it.
+                            if listed && catalog["status"] == "unknown" && raw(Some(&rawv), "serverInfo").is_some_and(Value::is_object) {
+                                catalog["status"] = json!("connected");
+                            }
+                            c.assign(catalog, &[("catalog", json!(listed)), ("source", json!("Codex MCP discovery"))]);
                         }
                         c.discover_or_finish(settings, read)
                     } else {
@@ -650,5 +656,22 @@ mod tests {
         assert_eq!(info["lastCall"], 30);
         assert_eq!(info["connections"][0]["credentials"], json!(["API_TOKEN"]));
         assert!(!info.to_string().contains("private-value") && !info.to_string().contains("not-needed"));
+    }
+
+    // What `codex app-server` 0.180.0 answered for a made-up server, asked
+    // as XenoNet asks: with no thread its state is null.
+    #[test]
+    fn codexs_own_listing_is_the_catalog() {
+        let settings = json!({ "homeDir": "/workspace" });
+        let mut read = |_: Option<&str>| json!({});
+        let (c, _) = begin("modern", &[], &settings, 100.0, &mut read);
+        let config = json!({ "config": { "mcp_servers": { "modern": { "command": "node", "args": ["server.mjs"], "environment_id": "local", "enabled": true, "tool_timeout_sec": null } } } });
+        let (c, next) = step(c, Answer::Ok(config), &settings, &mut read);
+        assert_eq!(next, Next::Request { method: "mcpServerStatus/list", params: json!({ "serverName": "modern", "detail": "full", "limit": 100, "cursor": null }) });
+        let row = json!({ "name": "modern", "environmentId": null, "runtimeStatus": null, "pluginId": null, "httpOrigin": null, "httpUrl": null, "serverInfo": { "name": "modern", "title": null, "version": "9.0.0", "description": null, "icons": null, "websiteUrl": null }, "serverCapabilities": { "tools": { "listChanged": true } }, "tools": { "ping": { "name": "ping", "description": "Pings", "inputSchema": { "type": "object" } } }, "toolsError": null, "resources": [], "resourceTemplates": [], "authStatus": "unsupported" });
+        let (_, next) = step(c, Answer::Ok(json!({ "data": [row], "nextCursor": null })), &settings, &mut read);
+        let Next::Done(info) = next else { panic!("{next:?}") };
+        assert_eq!((&info["status"], &info["catalog"], &info["tools"][0]["name"]), (&json!("connected"), &json!(true), &json!("ping")));
+        assert_eq!(info["source"], "Codex MCP discovery");
     }
 }

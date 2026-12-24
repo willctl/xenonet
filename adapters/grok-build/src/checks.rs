@@ -4,21 +4,26 @@
 
 use async_trait::async_trait;
 use serde_json::Value;
-use xenonet_adapter::check::{connected, folder, list, privacy_fix, release, s, Facts, Folder};
-use xenonet_adapter::{Check, CheckCtx, CheckRow, Slot, Stop, Verdict};
+use xenonet_adapter::check::{connected, folder, installed, list, privacy_fix, Facts, Folder, Release};
+use xenonet_adapter::{platform, Check, CheckCtx, CheckRow, Slot, Stop, Verdict};
 use xenonet_os::nodepath::style_of;
 use xenonet_text::text::{display, truthy};
 use xenonet_text::units::plural;
 
 /// The checks, in the order they show.
 pub fn all() -> Vec<Box<dyn Check>> {
-    vec![Box::new(Cli), Box::new(Release), Box::new(Auth), Box::new(Sessions), Box::new(Hooks), Box::new(Connected)]
+    vec![Box::new(Cli), Box::new(release()), Box::new(Auth), Box::new(Sessions), Box::new(Hooks), Box::new(Connected)]
+}
+
+/// Whether the installed one is the version the readers were checked with.
+fn release() -> Release<Command> {
+    let row = CheckRow { id: "grok.release", group: GROUP, title: "Grok Build is a version XenoNet's reader was checked against", slot: Slot::App };
+    Release { app: "grok", row, command: Command }
 }
 
 const GROUP: &str = "Grok Build";
 
 struct Cli;
-struct Release;
 struct Auth;
 struct Sessions;
 struct Hooks;
@@ -43,13 +48,18 @@ fn in_grok(f: Facts<'_>, parts: &[&str]) -> String {
 
 /// Grok Build's command: grok on PATH, or where its installer puts it,
 /// which a shell's PATH may not have yet.
-async fn grok_bin(c: &dyn CheckCtx) -> Result<Option<String>, Stop> {
-    if let Some(b) = c.which("grok").await? {
-        return Ok(Some(b));
+pub struct Command;
+
+#[async_trait(?Send)]
+impl platform::Command for Command {
+    async fn find(&self, c: &dyn CheckCtx) -> Result<Option<String>, Stop> {
+        if let Some(b) = c.which("grok").await? {
+            return Ok(Some(b));
+        }
+        let f = Facts(c.facts());
+        let own = in_grok(f, &["bin", if f.platform() == "win32" { "grok.exe" } else { "grok" }]);
+        Ok(c.exists(&own).await?.then_some(own))
     }
-    let f = Facts(c.facts());
-    let own = in_grok(f, &["bin", if f.platform() == "win32" { "grok.exe" } else { "grok" }]);
-    Ok(c.exists(&own).await?.then_some(own))
 }
 
 /// Whether a settings file lets Grok Build run only the hooks an
@@ -64,22 +74,10 @@ impl Check for Cli {
         CheckRow { id: "grok.cli", group: GROUP, title: "Grok Build is installed", slot: Slot::App }
     }
     async fn run(&self, c: &dyn CheckCtx) -> Result<Verdict, Stop> {
-        let Some(bin) = grok_bin(c).await? else {
+        let Some(words) = installed(c, &Command).await?.words(c) else {
             return Ok(Verdict::info("not installed; XenoNet shows Grok Build's sessions once it is", Some("To use Grok Build, install it (x.ai/cli), then run grok login.")));
         };
-        let v = c.run(&bin, &["--version"], 4000.0).await?;
-        let version = re!(r"\d+\.\d+\.\d+[A-Za-z0-9_.-]*").find(&s(v.get("stdout"))).map(|m| m.as_str().to_string());
-        Ok(Verdict::ok(format!("{}{}", version.map_or(String::new(), |v| format!("version {v}, ")), c.tilde(&bin))))
-    }
-}
-
-#[async_trait(?Send)]
-impl Check for Release {
-    fn row(&self) -> CheckRow {
-        CheckRow { id: "grok.release", group: GROUP, title: "Grok Build is a version XenoNet's reader was checked against", slot: Slot::App }
-    }
-    async fn run(&self, c: &dyn CheckCtx) -> Result<Verdict, Stop> {
-        release(c, "grok", grok_bin(c).await?).await
+        Ok(Verdict::ok(words))
     }
 }
 
@@ -89,7 +87,7 @@ impl Check for Auth {
         CheckRow { id: "grok.auth", group: GROUP, title: "Grok Build is signed in", slot: Slot::App }
     }
     async fn run(&self, c: &dyn CheckCtx) -> Result<Verdict, Stop> {
-        if grok_bin(c).await?.is_none() {
+        if platform::Command::find(&Command, c).await?.is_none() {
             return Ok(Verdict::skip("Grok Build isn't installed"));
         }
         let f = Facts(c.facts());
@@ -156,7 +154,7 @@ impl Check for Hooks {
         if c.read_text(&in_grok(f, &["disabled-hooks"])).await.to_ascii_lowercase().contains("xenonet") {
             return Ok(Verdict::warn("XenoNet's hooks are turned off in Grok Build", Some("Run /hooks in Grok Build, select XenoNet's hooks and press Space to turn them on.")));
         }
-        Ok(Verdict::ok(format!("in {}, which Grok Build runs without asking", c.tilde(&in_grok(f, &["hooks"])))))
+        Ok(Verdict::ok(format!("in {}, which Grok Build runs in the folders you trust (/hooks-trust)", c.tilde(&in_grok(f, &["hooks"])))))
     }
 }
 
@@ -245,7 +243,7 @@ mod tests {
     fn the_hooks_run_unless_managed_or_turned_off() {
         assert_eq!(verdict(&Hooks, &FakeCtx::new(facts())).detail, "needs XenoNet running");
         assert_eq!(verdict(&Hooks, &FakeCtx::new(with_hooks("missing"))).detail, "XenoNet's hooks aren't in Grok Build's settings");
-        assert_eq!(verdict(&Hooks, &FakeCtx::new(with_hooks("present"))).detail, "in ~/.grok/hooks, which Grok Build runs without asking");
+        assert_eq!(verdict(&Hooks, &FakeCtx::new(with_hooks("present"))).detail, "in ~/.grok/hooks, which Grok Build runs in the folders you trust (/hooks-trust)");
         let managed = FakeCtx::new(with_hooks("present")).file("/Users/ada/.grok/managed_config.toml", "allow_managed_hooks_only = true\n");
         let v = verdict(&Hooks, &managed);
         assert_eq!((v.status, v.detail.as_str()), (Status::Warn, "Grok Build runs only the hooks your organization sets (~/.grok/managed_config.toml), so XenoNet's don't run"));

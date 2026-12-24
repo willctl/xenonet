@@ -16,13 +16,14 @@
 //! stream of its own whose hello names the connection.
 
 use crate::dial::{Alpn, Close, Dial, Fut, PeerId, Reader, Wire, Writer};
+use crate::node::link2n::NodeDial;
 use crate::persist;
 use crate::{NetError, R};
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{mpsc, Notify};
 use turmoil::net::{TcpListener, TcpStream};
 use xenonet_model::ops::{Incoming, Sink};
 use xenonet_os::sync::Locked;
@@ -91,7 +92,10 @@ pub struct SimWire {
     bi: tokio::sync::Mutex<mpsc::UnboundedReceiver<(Writer, Reader)>>,
     uni: tokio::sync::Mutex<mpsc::UnboundedReceiver<Reader>>,
     control: Mutex<Option<turmoil::net::tcp::OwnedWriteHalf>>,
-    state: watch::Sender<State>,
+    state: Mutex<State>,
+    // Not a `watch`, which wakes its waiters in an order of its own each
+    // run: a seed runs the same every time.
+    over: Notify,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -99,12 +103,6 @@ enum State {
     Open,
     /// Closed, with the code either end closed it with, if any.
     Closed(Option<Close>),
-}
-
-impl State {
-    fn is_closed(self) -> bool {
-        self != State::Open
-    }
 }
 
 #[derive(Default)]
@@ -115,13 +113,22 @@ struct Streams {
 
 impl SimWire {
     fn ended(&self, why: Option<Close>) {
-        self.state.send_if_modified(|s| {
-            if s.is_closed() {
-                return false;
+        let mut state = self.state.locked();
+        if *state == State::Open {
+            *state = State::Closed(why);
+            self.over.notify_waiters();
+        }
+    }
+
+    /// Waits until it's closed, and says with what code.
+    async fn over(&self) -> Option<Close> {
+        loop {
+            let over = self.over.notified();
+            if let State::Closed(why) = *self.state.locked() {
+                return why;
             }
-            *s = State::Closed(why);
-            true
-        });
+            over.await;
+        }
     }
 
     async fn open(&self, kind: u8) -> R<TcpStream> {
@@ -153,10 +160,10 @@ impl Wire for SimWire {
     fn accept_bi(&self) -> Fut<'_, R<(Writer, Reader)>> {
         Box::pin(async move {
             let mut bi = self.bi.lock().await;
-            let mut state = self.state.subscribe();
             tokio::select! {
+                biased;
                 s = bi.recv() => s.ok_or_else(ended),
-                _ = state.wait_for(|s| s.is_closed()) => Err(ended()),
+                _ = self.over() => Err(ended()),
             }
         })
     }
@@ -168,10 +175,10 @@ impl Wire for SimWire {
     fn accept_uni(&self) -> Fut<'_, R<Reader>> {
         Box::pin(async move {
             let mut uni = self.uni.lock().await;
-            let mut state = self.state.subscribe();
             tokio::select! {
+                biased;
                 s = uni.recv() => s.ok_or_else(ended),
-                _ = state.wait_for(|s| s.is_closed()) => Err(ended()),
+                _ = self.over() => Err(ended()),
             }
         })
     }
@@ -188,18 +195,11 @@ impl Wire for SimWire {
     }
 
     fn closed(&self) -> Fut<'_, Option<Close>> {
-        Box::pin(async move {
-            let mut state = self.state.subscribe();
-            let _ = state.wait_for(|s| s.is_closed()).await;
-            match *self.state.borrow() {
-                State::Closed(why) => why,
-                State::Open => None,
-            }
-        })
+        Box::pin(self.over())
     }
 
     fn is_closed(&self) -> bool {
-        self.state.borrow().is_closed()
+        *self.state.locked() != State::Open
     }
 
     fn path(&self) -> Option<&'static str> {
@@ -236,6 +236,16 @@ impl SimDial {
         let listening = tokio::spawn(listen(listener, hosts.clone(), shared.clone(), to));
         Ok(SimDial { me, hosts, shared, incoming: tokio::sync::Mutex::new(from), next: AtomicU64::new(1), listening })
     }
+
+    /// The connections to `peer` end here with no word to it, as QUIC ends
+    /// one that hears nothing: the simulated network leaves that to the
+    /// test, on both ends of a partition.
+    pub fn cut(&self, peer: PeerId) {
+        let wires: Vec<Arc<SimWire>> = self.shared.locked().wires.values().filter_map(|(w, _)| w.upgrade()).filter(|w| w.peer == peer).collect();
+        for w in wires {
+            w.ended(None);
+        }
+    }
 }
 
 impl Drop for SimDial {
@@ -257,7 +267,8 @@ fn wire(peer: PeerId, host: String, alpn: Alpn, key: Key, control: TcpStream, sh
         bi: tokio::sync::Mutex::new(bi),
         uni: tokio::sync::Mutex::new(uni),
         control: Mutex::new(Some(w)),
-        state: watch::channel(State::Open).0,
+        state: Mutex::new(State::Open),
+        over: Notify::new(),
     });
     let early = {
         let mut s = shared.locked();
@@ -313,30 +324,33 @@ fn route(shared: &Arc<Mutex<Shared>>, key: Key, kind: u8, stream: TcpStream) {
 }
 
 async fn listen(listener: TcpListener, hosts: BTreeMap<PeerId, String>, shared: Arc<Mutex<Shared>>, to: mpsc::UnboundedSender<Arc<dyn Wire>>) {
-    while let Ok((mut stream, _)) = listener.accept().await {
-        let mut h = [0u8; HELLO];
-        if stream.read_exact(&mut h).await.is_err() {
-            continue;
-        }
-        let (kind, dialler, alpn, id) = read_hello(&h);
-        let key = (dialler, id);
-        match kind {
-            CONN => {
-                let Some(alpn) = alpn_of(alpn, &shared.locked().offered) else { continue };
-                // An ALPN not offered fails as iroh's handshake would.
-                let offered = shared.locked().offered.contains(&alpn);
-                let Some(host) = hosts.get(&dialler).cloned() else { continue };
-                if !offered || stream.write_all(&[1]).await.is_err() {
-                    continue;
-                }
-                let w = wire(dialler, host, alpn, key, stream, &shared);
-                if to.send(w as Arc<dyn Wire>).is_err() {
-                    return;
-                }
+    while let Ok((stream, _)) = listener.accept().await {
+        // On a task of its own: a hello lost to a partition never comes, and
+        // the next stream doesn't wait for it.
+        tokio::spawn(accept(stream, hosts.clone(), shared.clone(), to.clone()));
+    }
+}
+
+async fn accept(mut stream: TcpStream, hosts: BTreeMap<PeerId, String>, shared: Arc<Mutex<Shared>>, to: mpsc::UnboundedSender<Arc<dyn Wire>>) {
+    let mut h = [0u8; HELLO];
+    if stream.read_exact(&mut h).await.is_err() {
+        return;
+    }
+    let (kind, dialler, alpn, id) = read_hello(&h);
+    let key = (dialler, id);
+    match kind {
+        CONN => {
+            let Some(alpn) = alpn_of(alpn, &shared.locked().offered) else { return };
+            // An ALPN not offered fails as iroh's handshake would.
+            let offered = shared.locked().offered.contains(&alpn);
+            let Some(host) = hosts.get(&dialler).cloned() else { return };
+            if !offered || stream.write_all(&[1]).await.is_err() {
+                return;
             }
-            BI | UNI => route(&shared, key, kind, stream),
-            _ => {}
+            let _ = to.send(wire(dialler, host, alpn, key, stream, &shared) as Arc<dyn Wire>);
         }
+        BI | UNI => route(&shared, key, kind, stream),
+        _ => {}
     }
 }
 
@@ -373,6 +387,30 @@ impl Dial for SimDial {
                 w.close(Close::Done);
             }
         })
+    }
+}
+
+/// Where a machine is on the simulated network is `hosts`, so a node on it
+/// says no address in its record and finds the others without theirs.
+impl NodeDial for SimDial {
+    fn home_relay(&self, _listed: &[String]) -> Option<String> {
+        None
+    }
+
+    fn direct_addrs(&self) -> Vec<std::net::SocketAddr> {
+        Vec::new()
+    }
+
+    fn port(&self) -> Option<u16> {
+        Some(PORT)
+    }
+
+    fn put_address(&self, _peer: PeerId, _direct: &[std::net::SocketAddr], _relay: Option<&str>, _ttl: std::time::Duration) -> R<()> {
+        Ok(())
+    }
+
+    fn set_relays(&self, _relays: crate::endpoint::Relays) -> Fut<'_, R<()>> {
+        Box::pin(async { Ok(()) })
     }
 }
 

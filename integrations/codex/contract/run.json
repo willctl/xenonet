@@ -1,0 +1,133 @@
+{
+  "output": {
+    "item.completed": {
+      "item": "object",
+      "type": "string"
+    },
+    "item.completed › agent_message": {
+      "id": "string",
+      "phase": "string",
+      "text": "string",
+      "type": "string"
+    },
+    "item.completed › collab_tool_call": {
+      "agents_states": "object",
+      "id": "string",
+      "prompt": "null",
+      "receiver_thread_ids": "array",
+      "sender_thread_id": "string",
+      "status": "string",
+      "tool": "string",
+      "type": "string"
+    },
+    "item.completed › command_execution": {
+      "aggregated_output": "string",
+      "command": "string",
+      "exit_code": "number",
+      "id": "string",
+      "status": "string",
+      "type": "string"
+    },
+    "item.completed › error": {
+      "id": "string",
+      "message": "string",
+      "severity": "string",
+      "type": "string"
+    },
+    "item.completed › file_change": {
+      "changes": "array",
+      "id": "string",
+      "status": "string",
+      "type": "string"
+    },
+    "item.completed › mcp_tool_call": {
+      "arguments": "object",
+      "error": "null",
+      "id": "string",
+      "result": "object",
+      "server": "string",
+      "status": "string",
+      "tool": "string",
+      "type": "string"
+    },
+    "item.completed › reasoning": {
+      "id": "string",
+      "text": "string",
+      "type": "string"
+    },
+    "item.completed › sub_agent_activity": {
+      "id": "string",
+      "kind": "string",
+      "type": "string"
+    },
+    "item.completed › web_search": {
+      "action": "object",
+      "call_id": "string",
+      "id": "string",
+      "query": "string",
+      "type": "string"
+    },
+    "item.started": {
+      "item": "object",
+      "type": "string"
+    },
+    "item.started › collab_tool_call": {
+      "agents_states": "object",
+      "id": "string",
+      "prompt": "null",
+      "receiver_thread_ids": "array",
+      "sender_thread_id": "string",
+      "status": "string",
+      "tool": "string",
+      "type": "string"
+    },
+    "item.started › command_execution": {
+      "aggregated_output": "string",
+      "command": "string",
+      "exit_code": "null",
+      "id": "string",
+      "status": "string",
+      "type": "string"
+    },
+    "item.started › file_change": {
+      "changes": "array",
+      "id": "string",
+      "status": "string",
+      "type": "string"
+    },
+    "item.started › mcp_tool_call": {
+      "arguments": "object",
+      "error": "null",
+      "id": "string",
+      "result": "null",
+      "server": "string",
+      "status": "string",
+      "tool": "string",
+      "type": "string"
+    },
+    "item.started › sub_agent_activity": {
+      "id": "string",
+      "kind": "string",
+      "type": "string"
+    },
+    "item.started › web_search": {
+      "action": "object",
+      "call_id": "string",
+      "id": "string",
+      "query": "string",
+      "type": "string"
+    },
+    "thread.started": {
+      "thread_id": "string",
+      "type": "string"
+    },
+    "turn.completed": {
+      "type": "string",
+      "usage": "object"
+    },
+    "turn.started": {
+      "type": "string"
+    }
+  },
+  "rolloutName": "0000/00/00/rollout-0000-00-00T00-00-00-<thread>.jsonl"
+}

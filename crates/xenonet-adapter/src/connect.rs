@@ -77,8 +77,13 @@ pub type Result<T> = std::result::Result<T, Problem>;
 pub trait Machine {
     /// A file's text; a missing one is a `Problem` coded "ENOENT".
     fn read_text(&mut self, file: &str) -> Result<String>;
-    fn write_text(&mut self, file: &str, text: &str) -> Result<()>;
+    /// A new file to rename over `like`: it takes that file's mode once it's
+    /// written, and nobody else can read it until then. With no file at
+    /// `like`, it's made as any file is.
+    fn write_like(&mut self, file: &str, text: &str, like: &str) -> Result<()>;
     fn exists(&mut self, path: &str) -> bool;
+    /// The file a link leads to, or the same path for one that's no link.
+    fn real(&mut self, path: &str) -> String;
     /// A folder and the folders above it.
     fn make_dir(&mut self, dir: &str) -> Result<()>;
     fn copy(&mut self, from: &str, to: &str) -> Result<()>;
@@ -88,8 +93,8 @@ pub trait Machine {
     /// A CLI on PATH, as the path it's found at.
     fn cli(&mut self, name: &str) -> Option<String>;
     /// A command's output, or what it said on stderr as the problem's
-    /// message.
-    fn run(&mut self, bin: &str, args: &[String]) -> Result<String>;
+    /// message; `env` is set besides the process's own.
+    fn run(&mut self, bin: &str, args: &[String], env: &[(String, String)]) -> Result<String>;
 }
 
 /// One of the XenoNets that run on a machine.
@@ -102,19 +107,62 @@ pub struct Instance {
 
 /// How a connect was made: this XenoNet's port and binary, the machine's
 /// folders, and the XenoNets that run on it.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct Options {
     pub port: f64,
     pub demo: bool,
     /// The xenonet binary the entries run.
     pub bin: String,
     pub home: String,
-    pub claude_config_dir: Option<String>,
-    pub codex_home: Option<String>,
-    pub grok_home: Option<String>,
+    /// The folders the environment moves apps to (`moved_folders`), each
+    /// by its app's id.
+    pub folders: Vec<(String, String)>,
     pub console_mcp: bool,
     pub platform: String,
     pub instances: Vec<Instance>,
+    /// The folders she named for an app (`xenonet folders`), each an app's
+    /// id and a folder, which connect as the app's own folder does.
+    pub roots: Vec<(String, String)>,
+    /// What the apps' commands run with, so they change a named folder's
+    /// settings. Empty for an app's own folder: Claude Code keeps its state
+    /// elsewhere once CLAUDE_CONFIG_DIR is set, to its own folder even.
+    pub cli_env: Vec<(String, String)>,
+}
+
+impl Options {
+    /// These options for a folder she named for `app`, in place of the
+    /// app's own; None for an app that keeps one folder.
+    fn in_root(&self, app: &App, root: &str) -> Option<Options> {
+        let env = app.roots.as_ref()?.env.clone();
+        let mut o = Options { roots: Vec::new(), cli_env: vec![(env.clone(), root.to_string())], ..self.clone() };
+        o.folders.retain(|(id, _)| *id != app.id);
+        o.folders.push((app.id.clone(), root.to_string()));
+        Some(o)
+    }
+
+    /// The folder the environment moves `app` to, when it names one.
+    pub fn moved_folder(&self, app: &App) -> Option<&str> {
+        self.folders.iter().find(|(id, _)| *id == app.id).map(|(_, dir)| dir.as_str())
+    }
+
+    /// `app`'s folder: where the environment moves it, else its default
+    /// under the home folder ("" for an app the registry gives none).
+    pub fn folder(&self, app: &App) -> String {
+        self.moved_folder(app).map_or_else(|| app.roots.as_ref().map(|r| r.under(&self.home)).unwrap_or_default(), str::to_string)
+    }
+}
+
+/// The folders the environment moves the registry's apps to, for
+/// `Options::folders`: each app's own variable, as `var` answers it.
+pub fn moved_folders(var: impl Fn(&str) -> Option<String>) -> Vec<(String, String)> {
+    crate::apps::apps().iter().filter_map(|a| Some((a.id.clone(), var(&a.roots.as_ref()?.env)?))).collect()
+}
+
+/// The folders she named, as XenoNet saves them (`{ app: [folder] }`), for
+/// `Options::roots`.
+pub fn named_roots(saved: &Value) -> Vec<(String, String)> {
+    let each = saved.as_object().into_iter().flatten();
+    each.flat_map(|(app, roots)| roots.as_array().into_iter().flatten().filter_map(|r| Some((app.clone(), r.as_str()?.to_string())))).collect()
 }
 
 /// `a === b` for JSON values: primitives by value, objects never.
@@ -447,6 +495,11 @@ impl Shared {
         out
     }
 
+    /// An app's command, run for the folder this connect is for.
+    pub fn run(&self, c: &mut dyn Machine, bin: &str, args: &[String]) -> Result<String> {
+        c.run(bin, args, &self.o.cli_env)
+    }
+
     // ---------- files ----------
 
     /// A file's text, or None when there's none. One that can't be read is
@@ -485,17 +538,45 @@ impl Shared {
         }
     }
 
-    /// A settings file written whole: through a temporary file, with a
-    /// copy of it as it was the first time XenoNet changes it.
-    pub fn write_json(c: &mut dyn Machine, file: &str, data: &Value) -> Result<()> {
+    /// A settings file written whole, with a copy of it as it was the first
+    /// time XenoNet changes it. A file that's a link (into a dotfiles repo,
+    /// say) stays one, and the file it leads to is written. It goes through
+    /// a temporary file that takes the file's mode: settings can hold tokens
+    /// nobody else on the machine may read.
+    pub fn replace(c: &mut dyn Machine, file: &str, text: &str) -> Result<()> {
         c.make_dir(&NATIVE.dirname(file))?;
         let before = format!("{file}.before-xenonet");
         if c.exists(file) && !c.exists(&before) {
             c.copy(file, &before)?;
         }
-        let tmp = format!("{file}.tmp-xenonet");
-        c.write_text(&tmp, &format!("{}\n", stringify(&normalized(data), 2)))?;
-        c.rename(&tmp, file)?;
+        let target = c.real(file);
+        let tmp = format!("{target}.tmp-xenonet");
+        let done = c.write_like(&tmp, text, &target).and_then(|()| c.rename(&tmp, &target));
+        if done.is_err() {
+            let _ = c.remove(&tmp);
+        }
+        done
+    }
+
+    /// A settings file of JSON, written as `replace` writes it.
+    pub fn write_json(c: &mut dyn Machine, file: &str, data: &Value) -> Result<()> {
+        Self::replace(c, file, &format!("{}\n", stringify(&normalized(data), 2)))
+    }
+
+    /// This XenoNet's hooks (by `is`) out of a settings file. A file with
+    /// none of them, or that isn't there, is left as it is.
+    pub fn take_hooks_out(&self, c: &mut dyn Machine, file: &str, is: &dyn Fn(&Value) -> bool) -> Result<()> {
+        let settings = self.read_json(c, file)?;
+        let mut any = false;
+        let mut ours = |c: &mut dyn Machine, h: &Value| {
+            let mine = self.mine(c, is, h);
+            any |= mine;
+            mine
+        };
+        let merged = merge_hooks(c, &settings, &mut ours, None)?;
+        if any {
+            Self::write_json(c, file, &merged)?;
+        }
         Ok(())
     }
 
@@ -663,7 +744,7 @@ fn group(matcher: Option<&str>, hook: Value) -> Value {
 
 /// An app's hook events as the preview lists them.
 pub fn event_list(events: &[(String, Option<String>)]) -> String {
-    events.iter().map(|(e, m)| if m.is_some() { format!("{e} (edits)") } else { e.clone() }).collect::<Vec<_>>().join(", ")
+    events.iter().map(|(e, m)| if m.is_some() && e == "PreToolUse" { format!("{e} (edits)") } else { e.clone() }).collect::<Vec<_>>().join(", ")
 }
 
 /// An app's hook events, from its registry entry.
@@ -695,18 +776,24 @@ pub trait Format: Send + Sync {
     fn apply(&self, k: &Shared, c: &mut dyn Machine) -> Result<()>;
     /// Takes XenoNet's hooks out.
     fn remove_hooks(&self, k: &Shared, c: &mut dyn Machine) -> Result<()>;
-    /// Takes the MCP server of that name out.
-    fn remove_server(&self, k: &Shared, c: &mut dyn Machine, cli: Option<&str>, name: &str);
+    /// Takes the MCP server of that name out. An error says why it may still
+    /// be there; taking out one that isn't there can be an error too, so
+    /// `Connect` looks (`server`) before it says so.
+    fn remove_server(&self, k: &Shared, c: &mut dyn Machine, cli: Option<&str>, name: &str) -> Result<()>;
     /// Whether connect's own hook for `event` is in place, for a format
     /// XenoNet's plugin carries a copy of (Claude Code's settings); None
     /// for the others.
     fn hook_connected(&self, _k: &Shared, _c: &mut dyn Machine, _event: &str) -> Option<Result<bool>> {
         None
     }
-    /// For an app that may not be here (Grok Build): whether it is, so
-    /// connecting every app leaves it out until it is.
-    fn installed(&self, _k: &Shared, _c: &mut dyn Machine) -> Result<bool> {
-        Ok(true)
+    /// Whether the app has kept something of its own here, so it's here even
+    /// when its command isn't on PATH (an editor's Codex, say). A folder that
+    /// holds only what XenoNet put there doesn't count.
+    fn used(&self, c: &mut dyn Machine) -> bool;
+    /// Whether its MCP server goes in and out through its command, so that
+    /// without the command only the hooks can.
+    fn through_cli(&self) -> bool {
+        true
     }
 }
 
@@ -716,6 +803,9 @@ pub type Maker = fn(&App, &Shared) -> Box<dyn Format>;
 /// An app's format, or None for an app that connects through none.
 pub type Formats<'a> = dyn Fn(&App, &Shared) -> Option<Box<dyn Format>> + 'a;
 
+/// What connecting or disconnecting does to one app, through its format.
+type Step<'a> = dyn Fn(&dyn Format, &Shared, &mut dyn Machine) -> Result<()> + 'a;
+
 /// Names as a sentence lists them: "A, B and C".
 fn and_list(names: &[&str]) -> String {
     match names.split_last() {
@@ -724,25 +814,55 @@ fn and_list(names: &[&str]) -> String {
     }
 }
 
+/// The format the app's adapter brings, when it's in place.
+fn installed_format(app: &App, k: &Shared) -> Option<Box<dyn Format>> {
+    crate::platforms().get(&app.id)?.connect(app, k)
+}
+
 /// Connect: the apps of the registry that have `connect`, in its order,
 /// each through the format its adapter brings.
 pub struct Connect {
     k: Shared,
     apps: Vec<(App, Box<dyn Format>)>,
+    roots: Vec<Root>,
+}
+
+/// A folder she named for an app: the connect for that app there, which
+/// calls the app by its name and the folder.
+struct Root {
+    app: String,
+    folder: String,
+    connect: Connect,
 }
 
 impl Connect {
     /// Connect through the adapters in place: an app whose adapter isn't
     /// there, or brings no format, is left out.
     pub fn new(o: Options) -> Self {
-        Self::with(o, crate::apps::apps(), &|app, k| crate::platforms().get(&app.id)?.connect(app, k))
+        Self::with(o, crate::apps::apps(), &installed_format)
+    }
+
+    /// Connect for one folder of one app's; None for an app that keeps one
+    /// folder, or that connect doesn't go through.
+    pub fn in_root(o: &Options, app: &str, root: &str) -> Option<Self> {
+        Self::with_root(o, app, root, crate::apps::apps(), &installed_format)
+    }
+
+    fn with_root(o: &Options, app: &str, root: &str, registry: &[App], formats: &Formats<'_>) -> Option<Self> {
+        let app = registry.iter().find(|a| a.id == app)?;
+        let there = o.in_root(app, root)?;
+        let app = App { name: format!("{} in {}", app.name, tilde(root, &o.home)), ..app.clone() };
+        let connect = Self::with(there, &[app], formats);
+        (!connect.apps.is_empty()).then_some(connect)
     }
 
     /// Connect over a registry and formats of a test's own.
     pub fn with(o: Options, registry: &[App], formats: &Formats<'_>) -> Self {
+        let roots =
+            o.roots.iter().filter_map(|(app, root)| Some(Root { app: app.clone(), folder: root.clone(), connect: Self::with_root(&o, app, root, registry, formats)? })).collect();
         let k = Shared::new(o);
         let apps = registry.iter().filter(|a| a.has("connect") && a.connect.is_some()).filter_map(|a| Some((a.clone(), formats(a, &k)?))).collect();
-        Connect { k, apps }
+        Connect { k, apps, roots }
     }
 
     pub fn names(&self) -> &(String, String) {
@@ -755,40 +875,73 @@ impl Connect {
     }
 
     /// The apps apply connects when it's given none: those that are here.
-    pub fn installed_ids(&self, c: &mut dyn Machine) -> Result<Vec<String>> {
-        let mut out = Vec::new();
-        for (app, f) in &self.apps {
-            if f.installed(&self.k, c)? {
-                out.push(app.id.clone());
-            }
-        }
-        Ok(out)
+    pub fn installed_ids(&self, c: &mut dyn Machine) -> Vec<String> {
+        self.apps.iter().filter(|(_, f)| c.cli(f.cli()).is_some() || f.used(c)).map(|(app, _)| app.id.clone()).collect()
     }
 
-    fn clis(&self, c: &mut dyn Machine) -> Vec<Option<String>> {
-        self.apps.iter().map(|(_, f)| c.cli(f.cli())).collect()
+    /// Each app's part, in the registry's order, then in `roots` the same
+    /// for each folder she named, `{ app, root, entry }`. An app whose
+    /// settings can't be read has no changes to show and says why in
+    /// `broken`, so the others still show theirs.
+    pub fn preview(&self, c: &mut dyn Machine) -> Value {
+        let mut out = json!({ "port": number(self.k.o.port), "demo": self.k.o.demo, "apps": self.entries(c) });
+        if !self.roots.is_empty() {
+            let roots = self.roots.iter().flat_map(|r| r.connect.entries(c).into_iter().map(move |entry| json!({ "app": r.app, "root": r.folder, "entry": entry })));
+            out["roots"] = roots.collect();
+        }
+        out
     }
 
-    /// Each app's command first, then its xenonet server, then its
-    /// console's, then its part of the preview, in the registry's order.
-    pub fn preview(&self, c: &mut dyn Machine) -> Result<Value> {
-        let clis = self.clis(c);
-        let (xenonet, console) = self.k.names.clone();
-        let mut servers = Vec::new();
-        for ((_, f), cli) in self.apps.iter().zip(&clis) {
-            servers.push(f.server(&self.k, c, cli.as_deref(), &xenonet)?);
-        }
-        let mut consoles = Vec::new();
-        if self.k.o.console_mcp {
-            for ((_, f), cli) in self.apps.iter().zip(&clis) {
-                consoles.push(f.server(&self.k, c, cli.as_deref(), &console)?);
+    fn entries(&self, c: &mut dyn Machine) -> Vec<Value> {
+        self.apps.iter().map(|(app, f)| self.entry(c, app, f.as_ref())).collect()
+    }
+
+    /// An app's part of the preview: its command first, then its xenonet
+    /// server, then its console's, then what its format says. `installed`
+    /// is whether the app is here, and a change that can't be made without
+    /// the app's command, which isn't there, says so in `needs`.
+    fn entry(&self, c: &mut dyn Machine, app: &App, f: &dyn Format) -> Value {
+        let cli = c.cli(f.cli());
+        let (xenonet, console) = self.k.names();
+        let found = (|| {
+            let server = f.server(&self.k, c, cli.as_deref(), xenonet)?;
+            let console = if self.k.o.console_mcp { f.server(&self.k, c, cli.as_deref(), console)? } else { None };
+            f.entry(&self.k, c, Found { cli: cli.as_deref(), server: server.as_ref(), console: console.as_ref() })
+        })();
+        let mut entry =
+            found.unwrap_or_else(|e: Problem| json!({ "app": app.id, "name": app.name, "cli": cli_json(cli.as_deref()), "changes": [], "notes": [], "broken": [e.message] }));
+        entry["installed"] = json!(cli.is_some() || f.used(c));
+        if cli.is_none() && f.through_cli() {
+            for change in entry["changes"].as_array_mut().into_iter().flatten() {
+                if change["id"] != "hooks" && change["state"] != "present" {
+                    change["needs"] = json!(f.cli());
+                }
             }
         }
-        let mut apps = Vec::new();
-        for (i, ((_, f), cli)) in self.apps.iter().zip(&clis).enumerate() {
-            apps.push(f.entry(&self.k, c, Found { cli: cli.as_deref(), server: servers[i].as_ref(), console: consoles.get(i).and_then(Option::as_ref) })?);
+        entry
+    }
+
+    /// Takes a step for each app named, in its own folder and in those she
+    /// named for it, and goes on when one fails, so one settings file that
+    /// can't be read doesn't stop the others. What went wrong comes back
+    /// together, each under its app's name.
+    fn each(&self, c: &mut dyn Machine, apps: &[String], step: &Step<'_>) -> Result<()> {
+        let (mut done, mut wrong, mut code) = (0, Vec::new(), None);
+        let here = std::iter::once(self).chain(self.roots.iter().map(|r| &r.connect));
+        for (k, app, f) in here.flat_map(|n| n.apps.iter().map(move |(app, f)| (&n.k, app, f))).filter(|(_, a, _)| apps.contains(&a.id)) {
+            match step(f.as_ref(), k, c) {
+                Ok(()) => done += 1,
+                Err(e) => {
+                    wrong.push(format!("{}: {}", app.name, e.message));
+                    code = code.or(e.code);
+                }
+            }
         }
-        Ok(json!({ "port": number(self.k.o.port), "demo": self.k.o.demo, "apps": apps }))
+        if wrong.is_empty() {
+            return Ok(());
+        }
+        let rest = if done > 0 { ". The rest is done" } else { "" };
+        Err(Problem { message: format!("{}{rest}", wrong.join("; ")), code })
     }
 
     pub fn apply(&self, c: &mut dyn Machine, apps: &[String]) -> Result<Value> {
@@ -797,41 +950,42 @@ impl Connect {
             let names: Vec<&str> = self.apps.iter().map(|(a, _)| a.name.as_str()).collect();
             return Err(Problem::new(format!("this is the demo, so connect {} from XenoNet, with your own sessions", and_list(&names))));
         }
-        for (app, f) in &self.apps {
-            if apps.contains(&app.id) {
-                f.apply(&self.k, c)?;
-            }
-        }
-        self.preview(c)
+        self.each(c, apps, &|f, k, c| f.apply(k, c))?;
+        Ok(self.preview(c))
     }
 
-    /// XenoNet's hooks out of one app's settings, and nothing else of it or
-    /// of the others': a folder she named for the app and then took away.
-    pub fn remove_hooks_of(&self, c: &mut dyn Machine, app: &str) -> Result<()> {
-        for (a, f) in &self.apps {
-            if a.id == app {
-                f.remove_hooks(&self.k, c)?;
+    /// XenoNet out of each app named: its hooks, then its server, then its
+    /// console's. The servers come out even when the hooks can't, and one
+    /// that stays is an error, so nothing says it's out.
+    pub fn remove(&self, c: &mut dyn Machine, apps: &[String]) -> Result<Value> {
+        let (xenonet, console) = self.k.names();
+        self.each(c, apps, &|f, k, c| {
+            // A folder she named that's gone holds nothing of XenoNet's, and
+            // the app's command would make it again.
+            if k.o.cli_env.iter().any(|(_, folder)| !c.exists(folder)) {
+                return Ok(());
             }
-        }
-        Ok(())
+            let hooks = f.remove_hooks(k, c);
+            let cli = c.cli(f.cli());
+            let server = Self::take_server_out(f, k, c, cli.as_deref(), xenonet);
+            let console = if k.o.console_mcp { Self::take_server_out(f, k, c, cli.as_deref(), console) } else { Ok(()) };
+            hooks.and(server).and(console)
+        })?;
+        Ok(self.preview(c))
     }
 
-    /// Each app's hooks first, then its server, then its console's.
-    pub fn remove(&self, c: &mut dyn Machine) -> Result<Value> {
-        for (_, f) in &self.apps {
-            f.remove_hooks(&self.k, c)?;
+    /// A server out of an app's settings, or why it's still in them.
+    fn take_server_out(f: &dyn Format, k: &Shared, c: &mut dyn Machine, cli: Option<&str>, name: &str) -> Result<()> {
+        let done = f.remove_server(k, c, cli, name);
+        if f.server(k, c, cli, name)?.is_none() {
+            return Ok(());
         }
-        let clis = self.clis(c);
-        let (xenonet, console) = self.k.names.clone();
-        for ((_, f), cli) in self.apps.iter().zip(&clis) {
-            f.remove_server(&self.k, c, cli.as_deref(), &xenonet);
-        }
-        if self.k.o.console_mcp {
-            for ((_, f), cli) in self.apps.iter().zip(&clis) {
-                f.remove_server(&self.k, c, cli.as_deref(), &console);
-            }
-        }
-        self.preview(c)
+        let why = match done {
+            Err(e) => format!(": {}", e.message),
+            Ok(()) if cli.is_none() && f.through_cli() => format!(": XenoNet can't find the {} command, which takes it out", f.cli()),
+            Ok(()) => String::new(),
+        };
+        Err(Problem::new(format!("the {name} MCP server is still in its settings{why}")))
     }
 
     /// Whether connect's own hook for `event` is in place where XenoNet's
@@ -848,7 +1002,7 @@ impl Connect {
 }
 
 /// A machine for tests: files by path, the CLIs on PATH by name, and every
-/// command asked, in order. A missing file reads as ENOENT.
+/// command asked, in order, after what it's run with (`NAME=value`). A missing file reads as ENOENT.
 #[cfg(any(test, feature = "testing"))]
 #[derive(Default)]
 pub struct FakeMachine {
@@ -880,6 +1034,11 @@ impl Files {
     pub fn contains_key(&self, path: impl AsRef<str>) -> bool {
         self.0.contains_key(&key(path.as_ref()))
     }
+    /// Whether a file is kept under that folder.
+    fn has_folder(&self, path: &str) -> bool {
+        let folder = key(path) + "/";
+        self.0.keys().any(|f| f.starts_with(&folder))
+    }
     pub fn remove(&mut self, path: impl AsRef<str>) -> Option<String> {
         self.0.remove(&key(path.as_ref()))
     }
@@ -905,12 +1064,15 @@ impl Machine for FakeMachine {
     fn read_text(&mut self, file: &str) -> Result<String> {
         self.files.get(file).cloned().ok_or_else(|| Problem::coded("no such file", "ENOENT"))
     }
-    fn write_text(&mut self, file: &str, text: &str) -> Result<()> {
+    fn write_like(&mut self, file: &str, text: &str, _like: &str) -> Result<()> {
         self.files.insert(file.into(), text.into());
         Ok(())
     }
     fn exists(&mut self, path: &str) -> bool {
-        self.files.contains_key(path)
+        self.files.contains_key(path) || self.files.has_folder(path)
+    }
+    fn real(&mut self, path: &str) -> String {
+        path.into()
     }
     fn make_dir(&mut self, _dir: &str) -> Result<()> {
         Ok(())
@@ -933,8 +1095,9 @@ impl Machine for FakeMachine {
         self.asked.push(format!("cli {name}"));
         self.clis.iter().any(|c| c == name).then(|| format!("/bin/{name}"))
     }
-    fn run(&mut self, bin: &str, args: &[String]) -> Result<String> {
-        self.asked.push(format!("{bin} {}", args.join(" ")));
+    fn run(&mut self, bin: &str, args: &[String], env: &[(String, String)]) -> Result<String> {
+        let with = env.iter().map(|(k, v)| format!("{k}={v}"));
+        self.asked.push(with.chain([bin.to_string()]).chain(args.iter().cloned()).collect::<Vec<_>>().join(" "));
         Ok(String::new())
     }
 }
@@ -946,16 +1109,29 @@ mod tests {
     pub(crate) fn options(port: f64) -> Options {
         Options {
             port,
-            demo: false,
             bin: "/x/xenonet".into(),
             home: "/h".into(),
-            claude_config_dir: None,
-            codex_home: None,
-            grok_home: None,
-            console_mcp: false,
             platform: "darwin".into(),
             instances: vec![Instance { id: "installed".into(), name: "XenoNet".into(), port: 47840.0 }, Instance { id: "dev".into(), name: "XenoNet Dev".into(), port: 47842.0 }],
+            ..Options::default()
         }
+    }
+
+    #[test]
+    fn an_apps_folder_is_where_its_variable_says_or_its_default() {
+        let app = |id: &str| crate::apps::app(id).unwrap();
+        let folders = moved_folders(|k| (k == "CODEX_HOME").then(|| "/elsewhere/codex".to_string()));
+        assert_eq!(folders, [("codex".to_string(), "/elsewhere/codex".to_string())]);
+        let o = Options { folders, ..options(47840.0) };
+        assert_eq!((o.folder(app("codex")).as_str(), o.moved_folder(app("codex"))), ("/elsewhere/codex", Some("/elsewhere/codex")));
+        assert_eq!((o.folder(app("claude")), o.moved_folder(app("claude"))), (join("/h", ".claude"), None));
+        assert_eq!(o.folder(app("grok")), join("/h", ".grok"));
+        // A folder she named stands in for the app's own, however that was
+        // found, and for no other app's.
+        let there = o.in_root(app("codex"), "/h/.codex-work").unwrap();
+        assert_eq!((there.folder(app("codex")).as_str(), there.folder(app("claude"))), ("/h/.codex-work", join("/h", ".claude")));
+        assert_eq!(there.cli_env, [("CODEX_HOME".to_string(), "/h/.codex-work".to_string())]);
+        assert!(o.in_root(app("gemini-cli"), "/x").is_none(), "an app the registry gives no folder");
     }
 
     #[test]
@@ -965,7 +1141,7 @@ mod tests {
         m.files.insert("/h/.grok/config.toml".into(), "x".into());
         assert!(m.exists("\\h\\.grok\\config.toml"));
         assert_eq!(m.read_text("\\h\\.grok\\config.toml").unwrap(), "x");
-        m.write_text("\\h\\.codex\\hooks.json", "{}").unwrap();
+        m.write_like("\\h\\.codex\\hooks.json", "{}", "").unwrap();
         assert_eq!(m.files["/h/.codex/hooks.json"], "{}");
         m.rename("\\h\\.codex\\hooks.json", "/h/.codex/hooks.old").unwrap();
         assert!(m.exists("/h/.codex/hooks.old") && !m.exists("\\h\\.codex\\hooks.json"));
@@ -1044,11 +1220,14 @@ mod tests {
             fn read_text(&mut self, _: &str) -> Result<String> {
                 Err(Problem::coded("EACCES: permission denied", "EACCES"))
             }
-            fn write_text(&mut self, _: &str, _: &str) -> Result<()> {
+            fn write_like(&mut self, _: &str, _: &str, _: &str) -> Result<()> {
                 Ok(())
             }
             fn exists(&mut self, _: &str) -> bool {
                 false
+            }
+            fn real(&mut self, path: &str) -> String {
+                path.into()
             }
             fn make_dir(&mut self, _: &str) -> Result<()> {
                 Ok(())
@@ -1065,7 +1244,7 @@ mod tests {
             fn cli(&mut self, _: &str) -> Option<String> {
                 None
             }
-            fn run(&mut self, _: &str, _: &[String]) -> Result<String> {
+            fn run(&mut self, _: &str, _: &[String], _: &[(String, String)]) -> Result<String> {
                 Ok(String::new())
             }
         }
@@ -1099,9 +1278,9 @@ mod tests {
         fn cli(&self) -> &'static str {
             "wren"
         }
-        fn server(&self, _: &Shared, c: &mut dyn Machine, cli: Option<&str>, name: &str) -> Result<Option<Value>> {
+        fn server(&self, k: &Shared, c: &mut dyn Machine, cli: Option<&str>, name: &str) -> Result<Option<Value>> {
             if let Some(cli) = cli {
-                c.run(cli, &["mcp".into(), "get".into(), name.into()])?;
+                k.run(c, cli, &["mcp".into(), "get".into(), name.into()])?;
             }
             Ok(None)
         }
@@ -1120,10 +1299,14 @@ mod tests {
             let merged = k.merge(c, &settings, &self.is(), None)?;
             Shared::write_json(c, &self.file, &merged)
         }
-        fn remove_server(&self, _: &Shared, c: &mut dyn Machine, cli: Option<&str>, name: &str) {
+        fn remove_server(&self, k: &Shared, c: &mut dyn Machine, cli: Option<&str>, name: &str) -> Result<()> {
             if let Some(cli) = cli {
-                let _ = c.run(cli, &["mcp".into(), "remove".into(), name.into()]);
+                k.run(c, cli, &["mcp".into(), "remove".into(), name.into()])?;
             }
+            Ok(())
+        }
+        fn used(&self, _: &mut dyn Machine) -> bool {
+            true
         }
     }
 
@@ -1150,10 +1333,13 @@ mod tests {
         assert_eq!(c.ids(), ["wren"]);
         let mut m = FakeMachine { clis: vec!["wren".into()], ..FakeMachine::default() };
 
-        let before = c.preview(&mut m).unwrap();
+        let before = c.preview(&mut m);
         assert_eq!(before["port"], json!(47840));
         assert_eq!(before["demo"], json!(false));
-        assert_eq!(before["apps"], json!([{ "app": "wren", "name": "Wren", "cli": "/bin/wren", "changes": [{ "id": "hooks", "state": "missing" }], "notes": [], "broken": [] }]));
+        assert_eq!(
+            before["apps"],
+            json!([{ "app": "wren", "name": "Wren", "cli": "/bin/wren", "changes": [{ "id": "hooks", "state": "missing" }], "notes": [], "broken": [], "installed": true }])
+        );
         assert_eq!(m.asked, ["cli wren", "/bin/wren mcp get xenonet"], "its command, then its server");
 
         let after = c.apply(&mut m, &["wren".to_string()]).unwrap();
@@ -1170,22 +1356,18 @@ mod tests {
         mixed["hooks"]["Start"][0]["hooks"].as_array_mut().unwrap().push(json!({ "type": "command", "command": "my-own" }));
         m.files.insert("/h/.wren/hooks.json".into(), mixed.to_string());
         m.asked.clear();
-        let removed = c.remove(&mut m).unwrap();
+        let removed = c.remove(&mut m, &c.ids()).unwrap();
         assert_eq!(removed["apps"][0]["changes"][0]["state"], json!("missing"));
         assert_eq!(
             serde_json::from_str::<Value>(&m.files["/h/.wren/hooks.json"]).unwrap(),
             json!({ "hooks": { "Start": [{ "hooks": [{ "type": "command", "command": "my-own" }] }] } })
         );
-        assert_eq!(m.asked[..3], ["cli wren", "/bin/wren mcp remove xenonet", "cli wren"], "its hooks, then its server, then the preview");
+        assert_eq!(
+            m.asked[..4],
+            ["cli wren", "/bin/wren mcp remove xenonet", "/bin/wren mcp get xenonet", "cli wren"],
+            "its hooks, then its server, then whether that's out, then the preview"
+        );
 
-        // Taking one app's hooks out of a folder touches no server and no other app.
-        c.apply(&mut m, &["wren".to_string()]).unwrap();
-        m.asked.clear();
-        c.remove_hooks_of(&mut m, "claude").unwrap();
-        assert!(m.files["/h/.wren/hooks.json"].contains("hook wren"), "an app it isn't asked about keeps its hooks");
-        c.remove_hooks_of(&mut m, "wren").unwrap();
-        assert!(!m.files["/h/.wren/hooks.json"].contains("hook wren"), "{}", m.files["/h/.wren/hooks.json"]);
-        assert!(m.asked.iter().all(|a| !a.contains("mcp remove")), "{:?}", m.asked);
         assert!(!c.hook_connected(&mut m, "Start").unwrap(), "no format here says");
 
         assert_eq!(

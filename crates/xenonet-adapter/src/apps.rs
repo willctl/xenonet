@@ -115,6 +115,17 @@ pub struct Roots {
     pub elsewhere: Vec<(String, String)>,
 }
 
+impl Roots {
+    /// The default folder, under the home folder `home`.
+    pub fn under(&self, home: &str) -> String {
+        match self.default.strip_prefix("~/") {
+            Some(rest) => xenonet_os::nodepath::join(&[home, rest]),
+            None if self.default == "~" => home.to_string(),
+            None => self.default.clone(),
+        }
+    }
+}
+
 /// How XenoNet connects an app: its config format, the hook events it
 /// adds, in order, each with its matcher when it takes one, and the events
 /// whose answers the app passes over.
@@ -368,14 +379,6 @@ pub fn is_session_id(id: &str) -> bool {
     run.len() >= 7 && run[0].is_ascii_alphanumeric() && run.iter().all(|c| c.is_ascii_alphanumeric() || *c == b'-')
 }
 
-/// The alternation of the apps, longest first, as the JS's SESSION_LOCAL
-/// and SESSION_PREFIX are made from it.
-pub fn session_app_alternation() -> String {
-    let mut apps: Vec<&str> = session_apps().iter().map(|(a, _)| *a).collect();
-    apps.sort_by_key(|a| std::cmp::Reverse(a.len()));
-    apps.join("|")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -390,7 +393,7 @@ mod tests {
     #[test]
     fn the_registry_reads_whole() {
         let ids: Vec<&str> = apps().iter().map(|a| a.id.as_str()).collect();
-        assert_eq!(ids.len(), 26, "every entry reads");
+        assert_eq!(ids.len(), 27, "every entry reads");
         assert_eq!(&ids[..4], ["claude", "codex", "grok", "gemini-cli"]);
         assert_eq!(team("grok"), Some("5Y6N3AJ54S"));
         assert_eq!(app("grok").and_then(|a| a.connect.as_ref()).map(|c| (c.format.as_str(), c.unheard.len())), Some(("grok-hooks", 2)));

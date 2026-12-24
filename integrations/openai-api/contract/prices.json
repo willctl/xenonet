@@ -1,0 +1,269 @@
+{
+  "gpt-4.1": {
+    "input": 2,
+    "output": 8,
+    "read": 0.5,
+    "priority_input": 3.5,
+    "priority_output": 14,
+    "priority_read": 0.875
+  },
+  "gpt-5": {
+    "input": 1.25,
+    "output": 10,
+    "read": 0.125,
+    "priority_input": 2.5,
+    "priority_output": 20,
+    "priority_read": 0.25
+  },
+  "gpt-5-codex": {
+    "input": 1.25,
+    "output": 10,
+    "read": 0.125
+  },
+  "gpt-5-mini": {
+    "input": 0.25,
+    "output": 2,
+    "read": 0.025,
+    "priority_input": 0.45,
+    "priority_output": 3.6,
+    "priority_read": 0.045
+  },
+  "gpt-5-nano": {
+    "input": 0.05,
+    "output": 0.4,
+    "read": 0.005
+  },
+  "gpt-5.1": {
+    "input": 1.25,
+    "output": 10,
+    "read": 0.125,
+    "priority_input": 2.5,
+    "priority_output": 20,
+    "priority_read": 0.25
+  },
+  "gpt-5.1-codex-max": {
+    "input": 1.25,
+    "output": 10,
+    "read": 0.125
+  },
+  "gpt-5.1-codex-mini": {
+    "input": 0.25,
+    "output": 2,
+    "read": 0.025
+  },
+  "gpt-5.2": {
+    "input": 1.75,
+    "output": 14,
+    "read": 0.175,
+    "priority_input": 3.5,
+    "priority_output": 28,
+    "priority_read": 0.35
+  },
+  "gpt-5.2-codex": {
+    "input": 1.75,
+    "output": 14,
+    "read": 0.175
+  },
+  "gpt-5.3-codex": {
+    "input": 1.75,
+    "output": 14,
+    "read": 0.175,
+    "priority_input": 3.5,
+    "priority_output": 28,
+    "priority_read": 0.35
+  },
+  "gpt-5.4": {
+    "input": 2.5,
+    "output": 15,
+    "read": 0.25,
+    "priority_input": 5,
+    "priority_output": 30,
+    "priority_read": 0.5,
+    "long_input": 5,
+    "long_output": 22.5,
+    "long_read": 0.5
+  },
+  "gpt-5.4-mini": {
+    "input": 0.75,
+    "output": 4.5,
+    "read": 0.075,
+    "priority_input": 1.5,
+    "priority_output": 9,
+    "priority_read": 0.15
+  },
+  "gpt-5.4-nano": {
+    "input": 0.2,
+    "output": 1.25,
+    "read": 0.02
+  },
+  "gpt-5.5": {
+    "input": 5,
+    "output": 30,
+    "read": 0.5,
+    "priority_input": 12.5,
+    "priority_output": 75,
+    "priority_read": 1.25,
+    "long_input": 10,
+    "long_output": 45,
+    "long_read": 1
+  },
+  "gpt-5.6-luna": {
+    "input": 0.2,
+    "output": 1.2,
+    "read": 0.02,
+    "write": 0.25,
+    "priority_input": 0.4,
+    "priority_output": 2.4,
+    "priority_read": 0.04,
+    "long_input": 0.4,
+    "long_output": 1.8,
+    "long_read": 0.04,
+    "long_write": 0.5
+  },
+  "gpt-5.6-sol": {
+    "input": 5,
+    "output": 30,
+    "read": 0.5,
+    "write": 6.25,
+    "priority_input": 10,
+    "priority_output": 60,
+    "priority_read": 1,
+    "long_input": 10,
+    "long_output": 45,
+    "long_read": 1,
+    "long_write": 12.5
+  },
+  "gpt-5.6-terra": {
+    "input": 2,
+    "output": 12,
+    "read": 0.2,
+    "write": 2.5,
+    "priority_input": 4,
+    "priority_output": 24,
+    "priority_read": 0.4,
+    "long_input": 4,
+    "long_output": 18,
+    "long_read": 0.4,
+    "long_write": 5
+  },
+  "gpt-6-astra": {
+    "input": 10,
+    "output": 50,
+    "read": 1,
+    "write": 12.5,
+    "priority_input": 20,
+    "priority_output": 100,
+    "priority_read": 2,
+    "long_input": 20,
+    "long_output": 75,
+    "long_read": 2,
+    "long_write": 25
+  },
+  "gpt-6-luna": {
+    "input": 0.1,
+    "output": 0.5,
+    "read": 0.01,
+    "write": 0.125,
+    "priority_input": 0.2,
+    "priority_output": 1,
+    "priority_read": 0.02,
+    "long_input": 0.2,
+    "long_output": 0.75,
+    "long_read": 0.02,
+    "long_write": 0.25
+  },
+  "gpt-6-sol": {
+    "input": 2,
+    "output": 10,
+    "read": 0.2,
+    "write": 2.5,
+    "priority_input": 4,
+    "priority_output": 20,
+    "priority_read": 0.4,
+    "long_input": 4,
+    "long_output": 15,
+    "long_read": 0.4,
+    "long_write": 5
+  },
+  "gpt-6.1-sol": {
+    "input": 2,
+    "output": 10,
+    "read": 0.1,
+    "write": 2.5,
+    "priority_input": 4,
+    "priority_output": 20,
+    "priority_read": 0.2,
+    "long_input": 4,
+    "long_output": 15,
+    "long_read": 0.2,
+    "long_write": 5
+  },
+  "gpt-6.1-terra": {
+    "input": 1,
+    "output": 5,
+    "read": 0.05,
+    "write": 1.25,
+    "priority_input": 2,
+    "priority_output": 10,
+    "priority_read": 0.1,
+    "long_input": 2,
+    "long_output": 7.5,
+    "long_read": 0.1,
+    "long_write": 2.5
+  },
+  "gpt-6.2-astra": {
+    "input": 8,
+    "output": 40,
+    "read": 0.4,
+    "write": 10,
+    "priority_input": 16,
+    "priority_output": 80,
+    "priority_read": 0.8,
+    "long_input": 16,
+    "long_output": 60,
+    "long_read": 0.8,
+    "long_write": 20
+  },
+  "gpt-6.2-sol": {
+    "input": 2,
+    "output": 10,
+    "read": 0.1,
+    "write": 2.5,
+    "priority_input": 4,
+    "priority_output": 20,
+    "priority_read": 0.2,
+    "long_input": 4,
+    "long_output": 15,
+    "long_read": 0.2,
+    "long_write": 5
+  },
+  "gpt-6.3-astra": {
+    "input": 8,
+    "output": 40,
+    "read": 0.4,
+    "write": 10,
+    "priority_input": 16,
+    "priority_output": 80,
+    "priority_read": 0.8,
+    "long_input": 16,
+    "long_output": 60,
+    "long_read": 0.8,
+    "long_write": 20
+  },
+  "o3": {
+    "input": 2,
+    "output": 8,
+    "read": 0.5,
+    "priority_input": 3.5,
+    "priority_output": 14,
+    "priority_read": 0.875
+  },
+  "o4-mini": {
+    "input": 1.1,
+    "output": 4.4,
+    "read": 0.275,
+    "priority_input": 2,
+    "priority_output": 8,
+    "priority_read": 0.5
+  }
+}

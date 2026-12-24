@@ -16,7 +16,8 @@ pub fn ask(a: &Ask<'_>) -> (String, Vec<String>) {
         args.extend(["--model".into(), m.to_string()]);
     }
     args.extend(a.sources.iter().flat_map(|s| ["--add-dir".to_string(), s.clone()]));
-    args.push(a.prompt.replace("AGENTS.md", "CLAUDE.md"));
+    // --add-dir takes every word after it that isn't a flag, the prompt too.
+    args.extend(["--".to_string(), a.prompt.replace("AGENTS.md", "CLAUDE.md")]);
     ("claude".into(), args)
 }
 
@@ -36,8 +37,8 @@ mod tests {
 
     #[test]
     fn plan_mode_reads_claude_md() {
-        let a = ask(&Ask { model: None, dir: "/d", sources: &[], prompt: "Read bundle.md and AGENTS.md here" });
-        assert_eq!(a, ("claude".into(), ["--permission-mode", "plan", "Read bundle.md and CLAUDE.md here"].map(String::from).to_vec()));
+        let a = ask(&Ask { model: None, dir: "/d", sources: &["/src".into()], prompt: "Read bundle.md and AGENTS.md here" });
+        assert_eq!(a, ("claude".into(), ["--permission-mode", "plan", "--add-dir", "/src", "--", "Read bundle.md and CLAUDE.md here"].map(String::from).to_vec()));
         assert!((scratch().holds)("c:/users/me/appdata/roaming/claude/scratch-workspaces/a") && !(scratch().holds)("/tmp/x"));
         assert_eq!((counted(&json!(0)).as_deref(), counted(&Value::Null)), (Some("0 Claude sessions"), None));
     }

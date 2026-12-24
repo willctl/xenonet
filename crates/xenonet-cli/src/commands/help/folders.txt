@@ -13,9 +13,12 @@ app's own folder, and reads another only once you name it here.
 Each folder has its own sign-in and its own timeline of accounts, so a
 session in a folder that has had one account is linked to it by its folder.
 Resuming, forking or waking a session runs it in the folder it was found in.
-Removing a folder takes XenoNet's hooks out of it at once and says so.
+
+Adding and removing take effect at once. A folder's sessions are on the map
+once you add it, or once the app has listed them if it is slow to. Once you
+remove it they are off the map and out of search, XenoNet runs no more turns
+in it, and its hooks and MCP server are out of it, which the answer says.
+xenonet connect puts them in the folders you named.
 
 Naming folders is yours, so it works from your own terminal and is refused
-from a session's. XenoNet reads the folders you named when its service
-starts, so run xenonet service stop and then xenonet service start after a
-change.
+from a session's.

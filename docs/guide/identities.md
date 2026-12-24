@@ -10,7 +10,7 @@ Claude desktop keeps each session in a folder named for its account and organiza
 
 ## ChatGPT accounts, for Codex
 
-XenoNet reads the claims in the ID token in `~/.codex/auth.json`. The claims are your email, workspace and plan, and when you signed in. XenoNet never keeps the tokens.
+XenoNet reads the claims in the ID token in `~/.codex/auth.json`. The claims are your email, workspace and plan, and when you signed in. XenoNet never keeps the tokens. If you have Codex keep its sign-in in the system's credential store (`cli_auth_credentials_store = "keyring"` in its `config.toml`), there is no file to read, and XenoNet shows no ChatGPT account.
 
 Codex doesn't record the account on a thread, so a thread gets the account that was signed in when it last ran. A thread run on another provider gets none.
 
@@ -26,7 +26,7 @@ XenoNet reads `git config user.name` and `user.email` in each repo, `includeIf` 
 
 ## Several folders for an app
 
-Claude Code and Codex keep their sessions and their sign-in in one folder each (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`). People who keep accounts apart give each account a folder of its own. XenoNet reads each app's own folder, and another only once you name it:
+Claude Code and Codex keep their sessions and their sign-in in one folder each (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`). People who keep accounts apart give each account a folder of its own. XenoNet reads each app's own folder, and another only once you name it, in `App folders` in the palette (`Your identities` has a button for it) or in your terminal:
 
 ```console
 $ xenonet folders
@@ -34,9 +34,9 @@ $ xenonet folders add claude ~/.claude-work
 $ xenonet folders remove claude ~/.claude-work
 ```
 
-`xenonet folders` also lists folders beside your home folder that look like another one (`.claude-work`, `.codex-2`), and reads none of them until you add it. Naming a folder is yours: the command is refused when a session runs it. XenoNet reads the folders you named when its service starts, so stop and start the service after a change. Taking a folder away takes XenoNet's hooks out of it at once, and the answer says so.
+Both also list folders beside your home folder that look like another one (`.claude-work`, `.codex-2`), and reads none of them until you add it. Naming a folder is yours: Add and Remove are clicks in the window, and the command is refused when a session runs it. A folder is read as soon as you add it, and one with no sessions yet as soon as it has one. `xenonet connect` puts XenoNet's hooks and MCP server in each folder you named, with that folder's own settings, and App folders and the doctor say when one is left to connect. Taking a folder away ends all of that at once: its sessions leave the map and search, XenoNet runs no more turns in it, and the hooks and the MCP server come out of it, or the answer says what's still in it and why. Nothing else in the folder changes.
 
-Each folder has its own sign-in file and its own timeline of the accounts it has held. A session found in a folder you named is linked to that folder's account by its folder, which counts as recorded and ranks above likely, when the session started after XenoNet first read the folder's sign-in. An older session may have run under a sign-in XenoNet never saw, so it ranks likely. If the folder has held more than one account, the session gets the one signed in when it ran. Hooks (`xenonet connect`) go into every folder you named, Claude Code's plan usage is read for each with its own `.credentials.json` (a folder whose token is only in the macOS keychain has no reading), and a session you resume, copy or wake from a folder runs in that folder with its sign-in and with none of the app's API-key variables (`ANTHROPIC_API_KEY`, `ANTHROPIC_CUSTOM_HEADERS`, `OPENAI_API_KEY` and the like), which would outrank it. A session id found in two of the folders is refused, since XenoNet can't tell which one a turn belongs in, and a sandboxed turn is never run in a folder you named. A sandboxed run also keeps none of the variables that would send the shared token elsewhere (a base URL, a cloud provider's switch, extra headers).
+Each folder has its own sign-in file and its own timeline of the accounts it has held. A session found in a folder you named is linked to that folder's account by its folder, which counts as recorded and ranks above likely, when the session started after XenoNet first read the folder's sign-in. An older session may have run under a sign-in XenoNet never saw, so it ranks likely. If the folder has held more than one account, the session gets the one signed in when it ran. Claude Code's plan usage is read for each with its own `.credentials.json` (a folder whose token is only in the macOS keychain has no reading), and a session you resume, copy or wake from a folder runs in that folder with its sign-in and with none of the app's API-key variables (`ANTHROPIC_API_KEY`, `ANTHROPIC_CUSTOM_HEADERS`, `OPENAI_API_KEY` and the like), which would outrank it. A session id found in two of the folders is refused, since XenoNet can't tell which one a turn belongs in, and a sandboxed turn is never run in a folder you named. A sandboxed run also keeps none of the variables that would send the shared token elsewhere (a base URL, a cloud provider's switch, extra headers).
 
 ## How sure a link is
 

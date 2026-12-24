@@ -168,6 +168,21 @@ pub(crate) const TABLES: &[&str] = &[
         asked_by TEXT, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL)",
 ];
 
+/// A presence as it's read: one that ended (`end_net_presence`) lists no
+/// agent.
+const NET_PRESENCE: &str = "host, counter, at, you, roster, iif(agents LIKE '[%', agents, '[]') AS agents";
+
+/// Indexes made as a store opens, and no part of the schema's hash: they
+/// change what a read costs, never what it answers, so a store made before
+/// one keeps its version.
+pub(crate) const INDEXES: &[&str] = &[
+    // Every hook that takes mail asks what was said to its repo lately.
+    "CREATE INDEX IF NOT EXISTS messages_by_scope ON messages (scope, created_at) WHERE scope IS NOT NULL",
+];
+
+const MISSED: &str = "SELECT * FROM messages m WHERE scope = ? AND created_at >= ? AND sender <> ?
+    AND NOT EXISTS (SELECT 1 FROM deliveries d WHERE d.message_id = m.id AND d.agent = ?) ORDER BY id";
+
 // The contacts, as the engine has always read them, from the agents
 // heard from directly.
 const CONTACT: &str =
@@ -356,18 +371,39 @@ impl EngineStore {
 
     /// Another host's presence: its row, or None.
     pub fn net_presence(&self, host: &str) -> Result<Option<Row>> {
-        self.get("SELECT * FROM net_presence WHERE host = ?", &[host.into()])
+        self.get(&format!("SELECT {NET_PRESENCE} FROM net_presence WHERE host = ?"), &[host.into()])
     }
     /// Every other host's latest presence, by host.
     pub fn net_presences(&self) -> Result<Vec<Row>> {
-        self.all("SELECT * FROM net_presence ORDER BY host", &[])
+        self.all(&format!("SELECT {NET_PRESENCE} FROM net_presence ORDER BY host"), &[])
     }
     /// A host's presence, kept in place of the one before it. `agents` is
-    /// the JSON of its agents, merged already.
+    /// the JSON of its agents, merged already. One it listed and now doesn't,
+    /// or says has ended, is marked ended until it's listed at work again,
+    /// for its claims (`claims_in`); one it never listed, which a network
+    /// not shown everything doesn't hear of, isn't.
     pub fn set_net_presence(&self, host: &str, counter: f64, at: f64, you: bool, roster: &str, agents: &str) -> Result<()> {
+        self.transaction(|| {
+            const AT_WORK: &str = "SELECT json_extract(value, '$.id') FROM json_each(?) WHERE json_extract(value, '$.state') IS NOT 'ended'";
+            const LISTED: &str = "SELECT json_extract(value, '$.id') FROM json_each(?) UNION ALL SELECT json_extract(value, '$.id') FROM net_presence, json_each(net_presence.agents, iif(net_presence.agents LIKE '[%', '$', '$.away')) WHERE net_presence.host = ?";
+            self.run(&format!("UPDATE agents SET ended_at = NULL WHERE ended_at IS NOT NULL AND id IN ({AT_WORK})"), &[agents.into()])?;
+            self.run(&format!("UPDATE agents SET ended_at = ? WHERE ended_at IS NULL AND id IN ({LISTED}) AND id NOT IN ({AT_WORK})"), &[n(at), agents.into(), host.into(), agents.into()])?;
+            self.run(
+                "INSERT INTO net_presence (host, counter, at, you, roster, agents) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(host) DO UPDATE SET counter = excluded.counter, at = excluded.at, you = excluded.you, roster = excluded.roster, agents = excluded.agents",
+                &[host.into(), n(counter), n(at), n(if you { 1.0 } else { 0.0 }), roster.into(), agents.into()],
+            )?;
+            Ok(())
+        })
+    }
+    /// A host's presence over because nothing connects to it any more, not
+    /// because it said so: it lists no agent now, and is taken again at any
+    /// counter. Its agents may well be at work, so none is marked ended and
+    /// their claims stay. What it listed is kept as `{ "away": [...] }`, for
+    /// `set_net_presence` to end those it lists no more once it's back.
+    pub fn end_net_presence(&self, host: &str, at: f64) -> Result<()> {
         self.run(
-            "INSERT INTO net_presence (host, counter, at, you, roster, agents) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(host) DO UPDATE SET counter = excluded.counter, at = excluded.at, you = excluded.you, roster = excluded.roster, agents = excluded.agents",
-            &[host.into(), n(counter), n(at), n(if you { 1.0 } else { 0.0 }), roster.into(), agents.into()],
+            "UPDATE net_presence SET counter = 0, at = ?, you = 0, roster = '', agents = iif(agents LIKE '[%', json_object('away', json(agents)), agents) WHERE host = ?",
+            &[n(at), host.into()],
         )?;
         Ok(())
     }
@@ -501,10 +537,25 @@ impl EngineStore {
         self.run("UPDATE handoffs SET state = ?, taken_by = COALESCE(?, taken_by), taken_at = ? WHERE id = ?", &[state.into(), by.into(), n(at), id.into()])?;
         Ok(())
     }
-    /// A session here asked the making host for it.
+    /// A session here asked the making host for it: one more that hears its
+    /// answer. `asked_by` is the JSON list of them.
     pub fn ask_handoff(&self, id: &str, by: &str) -> Result<()> {
-        self.run("UPDATE handoffs SET asked_by = ? WHERE id = ?", &[by.into(), id.into()])?;
+        let mut askers = self.askers(id)?;
+        if !askers.iter().any(|a| a == by) {
+            askers.push(by.to_string());
+            self.run("UPDATE handoffs SET asked_by = ? WHERE id = ?", &[json!(askers).to_string().into(), id.into()])?;
+        }
         Ok(())
+    }
+    fn askers(&self, id: &str) -> Result<Vec<String>> {
+        Ok(self.handoff(id)?.and_then(|r| serde_json::from_str(r.text("asked_by")?).ok()).unwrap_or_default())
+    }
+    /// The sessions here that wait for the making host's answer, which now
+    /// has come: each hears it once.
+    pub fn answer_askers(&self, id: &str) -> Result<Vec<String>> {
+        let askers = self.askers(id)?;
+        self.run("UPDATE handoffs SET asked_by = NULL WHERE id = ?", &[id.into()])?;
+        Ok(askers)
     }
 
     /// The remote reads logged: a week of them, and at most AUDIT_KEPT.
@@ -584,31 +635,33 @@ impl EngineStore {
 
     /// A message, delivered to its recipients: its id. `m` is `{ sender,
     /// target, scope, body, replyTo, recipients, envelope }`; an envelope
-    /// is kept as its JSON text.
+    /// is kept as its JSON text. Stored for all of them or not at all.
     pub fn send(&self, m: &Value, now: f64) -> Result<f64> {
         let envelope = match m.get("envelope") {
             Some(e) if xenonet_text::text::truthy(Some(e)) => Bind::Text(xenonet_text::json::stringify(e, 0)),
             _ => Bind::Null,
         };
-        let c = self.run(
-            "INSERT INTO messages (sender, target, scope, body, reply_to, created_at, envelope) VALUES (?, ?, ?, ?, ?, ?, ?)",
-            &[field(m, "sender", 1)?, field(m, "target", 2)?, field_or_null(m, "scope", 3)?, field(m, "body", 4)?, field_or_null(m, "replyTo", 5)?, n(now), envelope],
-        )?;
-        let id = c.last_insert_rowid as f64;
-        for r in recipients(m.get("recipients"))? {
-            let agent = Bind::scalar(&r).ok_or_else(|| sql::unbindable(2))?;
-            self.run("INSERT OR IGNORE INTO deliveries (message_id, agent) VALUES (?, ?)", &[n(id), agent])?;
-        }
-        Ok(id)
+        self.transaction(|| {
+            let c = self.run(
+                "INSERT INTO messages (sender, target, scope, body, reply_to, created_at, envelope) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                &[field(m, "sender", 1)?, field(m, "target", 2)?, field_or_null(m, "scope", 3)?, field(m, "body", 4)?, field_or_null(m, "replyTo", 5)?, n(now), envelope],
+            )?;
+            let id = c.last_insert_rowid as f64;
+            for r in recipients(m.get("recipients"))? {
+                let agent = Bind::scalar(&r).ok_or_else(|| sql::unbindable(2))?;
+                self.run("INSERT OR IGNORE INTO deliveries (message_id, agent) VALUES (?, ?)", &[n(id), agent])?;
+            }
+            Ok(id)
+        })
     }
     pub fn deliver(&self, id: f64, agent: &str) -> Result<()> {
         self.run("INSERT OR IGNORE INTO deliveries (message_id, agent) VALUES (?, ?)", &[n(id), agent.into()])?;
         Ok(())
     }
-    /// Messages to everyone in a repo since `since`, for an agent that
-    /// joins it.
-    pub fn scoped(&self, scope: &str, since: f64) -> Result<Vec<Row>> {
-        self.all("SELECT * FROM messages WHERE scope = ? AND created_at >= ? ORDER BY id", &[scope.into(), n(since)])
+    /// Messages to everyone in a repo since `since` that didn't go to
+    /// `agent` and aren't its own: what it missed by joining later.
+    pub fn missed(&self, scope: &str, agent: &str, since: f64) -> Result<Vec<Row>> {
+        self.all(MISSED, &[scope.into(), n(since), agent.into(), agent.into()])
     }
     pub fn message(&self, id: f64) -> Result<Option<Row>> {
         self.get("SELECT * FROM messages WHERE id = ?", &[n(id)])
@@ -616,19 +669,29 @@ impl EngineStore {
     pub fn unseen(&self, agent: &str) -> Result<Vec<Row>> {
         self.all("SELECT m.* FROM deliveries d JOIN messages m ON m.id = d.message_id WHERE d.agent = ? AND d.seen_at IS NULL ORDER BY m.id", &[agent.into()])
     }
-    pub fn mark_seen(&self, agent: &str, ids: &[f64], now: f64) -> Result<()> {
-        for id in ids {
-            self.run("UPDATE deliveries SET seen_at = ? WHERE agent = ? AND message_id = ? AND seen_at IS NULL", &[n(now), agent.into(), n(*id)])?;
-        }
-        Ok(())
+    /// The messages an agent takes, marked seen: the ids that were still
+    /// unseen, which are this caller's alone. Two hooks, or a hook and a
+    /// push, may ask for the same one at once.
+    pub fn mark_seen(&self, agent: &str, ids: &[f64], now: f64) -> Result<Vec<f64>> {
+        self.transaction(|| {
+            let mut taken = Vec::new();
+            for id in ids {
+                let c = self.run("UPDATE deliveries SET seen_at = ? WHERE agent = ? AND message_id = ? AND seen_at IS NULL", &[n(now), agent.into(), n(*id)])?;
+                if c.changes > 0 {
+                    taken.push(*id);
+                }
+            }
+            Ok(taken)
+        })
     }
-    /// A message pushed into a session that never showed it got there waits
-    /// for the session's hooks again.
+    /// Messages taken for a session that never got them wait for it again.
     pub fn mark_unseen(&self, agent: &str, ids: &[f64]) -> Result<()> {
-        for id in ids {
-            self.run("UPDATE deliveries SET seen_at = NULL WHERE agent = ? AND message_id = ?", &[agent.into(), n(*id)])?;
-        }
-        Ok(())
+        self.transaction(|| {
+            for id in ids {
+                self.run("UPDATE deliveries SET seen_at = NULL WHERE agent = ? AND message_id = ?", &[agent.into(), n(*id)])?;
+            }
+            Ok(())
+        })
     }
     /// Who a message went to, and who has seen it.
     pub fn deliveries(&self, id: f64) -> Result<Vec<Row>> {
@@ -646,41 +709,45 @@ impl EngineStore {
     /// machine's own.
     pub fn claim(&self, r: &Value) -> Result<()> {
         let f = |k: &str, at| field_or_null(r, k, at);
-        self.run(
-            "DELETE FROM claims WHERE project = ? AND path = ? AND agent = ? AND host IS ?",
-            &[field(r, "project", 1)?, field(r, "path", 2)?, field(r, "agent", 3)?, f("host", 4)?],
-        )?;
-        self.run(
-            "INSERT INTO claims (project, path, agent, author, host, checkout, pattern, branch, note, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            &[
-                field(r, "project", 1)?,
-                field(r, "path", 2)?,
-                field(r, "agent", 3)?,
-                field(r, "author", 4)?,
-                f("host", 5)?,
-                f("checkout", 6)?,
-                f("pattern", 7)?,
-                f("branch", 8)?,
-                f("note", 9)?,
-                field(r, "created_at", 10)?,
-                field(r, "expires_at", 11)?,
-            ],
-        )?;
-        Ok(())
+        self.transaction(|| {
+            self.run(
+                "DELETE FROM claims WHERE project = ? AND path = ? AND agent = ? AND host IS ?",
+                &[field(r, "project", 1)?, field(r, "path", 2)?, field(r, "agent", 3)?, f("host", 4)?],
+            )?;
+            self.run(
+                "INSERT INTO claims (project, path, agent, author, host, checkout, pattern, branch, note, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                &[
+                    field(r, "project", 1)?,
+                    field(r, "path", 2)?,
+                    field(r, "agent", 3)?,
+                    field(r, "author", 4)?,
+                    f("host", 5)?,
+                    f("checkout", 6)?,
+                    f("pattern", 7)?,
+                    f("branch", 8)?,
+                    f("note", 9)?,
+                    field(r, "created_at", 10)?,
+                    field(r, "expires_at", 11)?,
+                ],
+            )?;
+            Ok(())
+        })
     }
     /// This machine's claims let go: all of an agent's (`patterns` None), or
     /// those of `patterns`. The claims it let go, for the network.
     pub fn release(&self, agent: &str, patterns: Option<&[String]>) -> Result<Vec<Row>> {
-        let mut out = Vec::new();
-        let rows = self.all("SELECT * FROM claims WHERE agent = ? AND host IS NULL ORDER BY id", &[agent.into()])?;
-        for r in rows {
-            if patterns.is_some_and(|ps| !ps.iter().any(|p| r.text("pattern") == Some(p.as_str()))) {
-                continue;
+        self.transaction(|| {
+            let mut out = Vec::new();
+            let rows = self.all("SELECT * FROM claims WHERE agent = ? AND host IS NULL ORDER BY id", &[agent.into()])?;
+            for r in rows {
+                if patterns.is_some_and(|ps| !ps.iter().any(|p| r.text("pattern") == Some(p.as_str()))) {
+                    continue;
+                }
+                self.run("DELETE FROM claims WHERE id = ?", &[num(r.get("id"))])?;
+                out.push(r);
             }
-            self.run("DELETE FROM claims WHERE id = ?", &[num(r.get("id"))])?;
-            out.push(r);
-        }
-        Ok(out)
+            Ok(out)
+        })
     }
     /// Another host's claims let go: one path of one agent's in a project,
     /// or (`path` None) all that agent's there. How many went.
@@ -697,9 +764,14 @@ impl EngineStore {
     pub fn claims(&self, now: f64) -> Result<Vec<Row>> {
         self.all("SELECT * FROM claims WHERE expires_at >= ? ORDER BY created_at, author", &[n(now)])
     }
-    /// The claims that hold in one project, in the same order.
+    /// The claims that hold in one project, in the same order. Another
+    /// machine's agent's hold only while it's at work there, as its
+    /// presence has it (`set_net_presence`).
     pub fn claims_in(&self, project: &str, now: f64) -> Result<Vec<Row>> {
-        self.all("SELECT * FROM claims WHERE project = ? AND expires_at >= ? ORDER BY created_at, author", &[project.into(), n(now)])
+        self.all(
+            "SELECT * FROM claims WHERE project = ? AND expires_at >= ? AND NOT EXISTS (SELECT 1 FROM agents WHERE agents.id = claims.agent AND agents.ended_at IS NOT NULL) ORDER BY created_at, author",
+            &[project.into(), n(now)],
+        )
     }
     /// How many claims another host has here.
     pub fn remote_claim_count(&self, host: &str) -> Result<f64> {
@@ -1136,10 +1208,6 @@ impl EngineStore {
     pub fn account_links(&self, slug: &str) -> Result<Vec<Row>> {
         self.all("SELECT * FROM actor_account_links WHERE actor_slug = ? ORDER BY created_at, rowid", &[slug.into()])
     }
-    pub fn drop_account_link(&self, id: &str) -> Result<()> {
-        self.run("DELETE FROM actor_account_links WHERE link_id = ?", &[id.into()])?;
-        Ok(())
-    }
     /// A verified account link's lapse, when the account changed.
     pub fn expire_account_link(&self, id: &str, at: f64) -> Result<()> {
         self.run("UPDATE actor_account_links SET expires_at = ? WHERE link_id = ?", &[n(at), id.into()])?;
@@ -1161,9 +1229,6 @@ impl EngineStore {
             "SELECT * FROM actor_external_refs WHERE adapter_id = ? AND issuer = ? AND account_binding = ? AND external_actor_id = ?",
             &[field(k, "adapter_id", 1)?, field(k, "issuer", 2)?, field(k, "account_binding", 3)?, field(k, "external_actor_id", 4)?],
         )
-    }
-    pub fn external_refs(&self, slug: &str) -> Result<Vec<Row>> {
-        self.all("SELECT * FROM actor_external_refs WHERE actor_slug = ?", &[slug.into()])
     }
     /// A remote read logged: `{ at, kind, request_id, grant_id,
     /// grant_revision, actor, connection_id, operation, result, latency_ms,
@@ -1227,6 +1292,43 @@ mod tests {
     }
 
     #[test]
+    fn what_a_later_agent_missed_is_found_by_its_index() {
+        let s = EngineStore::memory(1000.0).unwrap();
+        let said =
+            |sender: &str, scope: &str, to: &str, at: f64| s.send(&json!({ "sender": sender, "target": "repo:x", "scope": scope, "body": "hi", "recipients": [to] }), at).unwrap();
+        said("claude:a", "/w/x/.git", "claude:c", 10.0);
+        let missed = said("claude:a", "/w/x/.git", "claude:c", 1000.0);
+        said("claude:a", "/w/x/.git", "codex:b", 1000.0);
+        said("codex:b", "/w/x/.git", "claude:a", 1000.0);
+        said("claude:a", "/w/y/.git", "claude:c", 1000.0);
+        let ids: Vec<Option<f64>> = s.missed("/w/x/.git", "codex:b", 500.0).unwrap().iter().map(|m| m.num("id")).collect();
+        assert_eq!(ids, [Some(missed)], "not one from before, one it has, its own, or another repo's");
+        let plan = s.all(&format!("EXPLAIN QUERY PLAN {MISSED}"), &["/w/x/.git".into(), n(0.0), "codex:b".into(), "codex:b".into()]).unwrap();
+        let plan: Vec<&str> = plan.iter().filter_map(|r| r.text("detail")).collect();
+        assert!(plan.iter().any(|d| d.contains("messages_by_scope")) && !plan.iter().any(|d| d.starts_with("SCAN")), "{plan:?}");
+    }
+
+    #[test]
+    fn a_message_is_taken_once_however_many_ask() {
+        let s = EngineStore::memory(1000.0).unwrap();
+        let ids: Vec<f64> =
+            (0..200).map(|i| s.send(&json!({ "sender": "claude:a", "target": "codex:b", "body": format!("{i}"), "recipients": ["codex:b"] }), 1000.0).unwrap()).collect();
+        let start = std::sync::Barrier::new(2);
+        let taker = || {
+            start.wait();
+            ids.iter().flat_map(|id| s.mark_seen("codex:b", &[*id], 1001.0).unwrap()).collect::<Vec<f64>>()
+        };
+        let mut got = std::thread::scope(|t| {
+            let (a, b) = (t.spawn(taker), t.spawn(taker));
+            [a.join().unwrap(), b.join().unwrap()].concat()
+        });
+        got.sort_by(f64::total_cmp);
+        assert_eq!(got, ids, "each once");
+        s.mark_unseen("codex:b", &ids[..1]).unwrap();
+        assert_eq!(s.mark_seen("codex:b", &ids, 1002.0).unwrap(), ids[..1], "only what was put back");
+    }
+
+    #[test]
     fn the_network_keeps_presence_receipts_claims_and_handoffs() {
         let s = EngineStore::memory(1000.0).unwrap();
         s.set_net_presence("laptop", 5.0, 1000.0, true, "", "[]").unwrap();
@@ -1263,6 +1365,33 @@ mod tests {
         let held: Vec<String> = s.claims_in("prj_a", 1000.0).unwrap().iter().map(|r| r.text("agent").unwrap().to_string()).collect();
         assert_eq!(held, ["agt_laptopsxaaaaaaaaaaaaaaaaaaaaaaaa", "claude:a"], "the earliest first");
         assert_eq!(s.remote_claim_count("laptop").unwrap(), 1.0);
+        // Its claim holds while its machine lists it at work; before it was
+        // ever listed, too.
+        let x = "agt_laptopsxaaaaaaaaaaaaaaaaaaaaaaaa";
+        s.db().remote_agent(&xenonet_model::ids::AgentId::parse(x).unwrap(), "xns1_laptop", None, 1000).unwrap();
+        for (counter, agents, holds) in [
+            (7.0, "[]".to_string(), true),
+            (8.0, json!([{ "id": x, "state": "idle" }]).to_string(), true),
+            (9.0, "[]".to_string(), false),
+            (10.0, json!([{ "id": x, "state": "working" }]).to_string(), true),
+            (11.0, json!([{ "id": x, "state": "ended" }]).to_string(), false),
+            (12.0, json!([{ "id": x }]).to_string(), true),
+        ] {
+            s.set_net_presence("laptop", counter, 1000.0, false, "", &agents).unwrap();
+            assert_eq!(s.claims_in("prj_a", 1000.0).unwrap().len(), if holds { 2 } else { 1 }, "after {agents}");
+        }
+        // Out of reach, its machine lists nothing, and its claim stays until
+        // the machine is back without it.
+        for (back, holds) in [(json!([{ "id": x }]).to_string(), true), ("[]".to_string(), false)] {
+            s.end_net_presence("laptop", 1000.0).unwrap();
+            s.end_net_presence("laptop", 1000.0).unwrap();
+            let row = s.net_presence("laptop").unwrap().unwrap();
+            assert_eq!((row.num("counter"), row.text("agents")), (Some(0.0), Some("[]")));
+            assert_eq!(s.net_presences().unwrap()[0].text("agents"), Some("[]"));
+            assert_eq!(s.claims_in("prj_a", 1000.0).unwrap().len(), 2, "away, before {back}");
+            s.set_net_presence("laptop", 12.0, 1000.0, false, "", &back).unwrap();
+            assert_eq!(s.claims_in("prj_a", 1000.0).unwrap().len(), if holds { 2 } else { 1 }, "back with {back}");
+        }
         assert_eq!(s.release("claude:a", Some(&["/w/a/other".into()])).unwrap().len(), 0, "a pattern it doesn't hold");
         assert_eq!(s.release("claude:a", None).unwrap()[0].text("path"), Some("src/"), "what went, for the network");
         s.claim(&mine).unwrap();

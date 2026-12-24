@@ -14,7 +14,7 @@ XenoNet finds checkouts on its own: every refresh compares what the scans below 
 
 The first checkout of a project joins it at once. Another checkout of a project that already has one, such as a second clone, is a candidate until you confirm it: its inspector says "not in its project yet", with **Confirm**. Confirming is yours alone, in XenoNet's window. Until then, claims, grants and starts in the project don't reach it, and a claim on a path in it is refused. A linked worktree (`git worktree add`) of a checkout that's in its project joins with it, without asking, when it uses that checkout's own git folder: it reads the same refs and objects, so it can't be a copy that only names the remote. Confirming a candidate brings in its worktrees the same way.
 
-The projects folder is the root XenoNet scans by default. Other roots can be added through the local API: `GET /api/workspace/roots` lists them, and `PUT` sets them, which is yours to do and refused from under an agent.
+The projects folder is the root XenoNet scans by default. Other roots can be added through the local API: `GET /api/workspace/roots` lists them, and `PUT` sets them, which is yours to do and refused from under an agent. While a root can't be read, such as when its drive is out, its projects and their checkouts stay as they were, the `projects` source says why, and the other roots go on as usual. If XenoNet starts while a root is out, its projects are off the map until it's back, and their checkouts are kept.
 
 ## What each folder becomes
 
@@ -61,7 +61,7 @@ A repo goes as just its path. Codex gets no other file names, nothing from insid
 
 Codex's picks can make a folder a project or a group, but they never hide anything, and your rules win over them. XenoNet keeps the picks with a fingerprint of the folders they were based on. It tells you when those folders have changed since, and it never asks Codex again by itself.
 
-Asking Codex spends your Codex usage. Like your rules and the folder itself, asking Codex and `Forget Codex's picks` are yours to do. XenoNet refuses them from under a session on macOS, Linux and Windows, and from under an [actor product](actors.md) on macOS. [Telling sessions apart on macOS](privacy.md#telling-sessions-apart-on-macos) says how XenoNet knows.
+Asking Codex spends your Codex usage. Like your rules and the folder itself, asking Codex and `Forget Codex's picks` are yours to do. XenoNet refuses them from under a session on macOS, Linux and Windows, and from under an [actor product](actors.md) on macOS. [Telling sessions apart](privacy.md#telling-sessions-apart) says how XenoNet knows.
 
 ## Changing the projects folder
 

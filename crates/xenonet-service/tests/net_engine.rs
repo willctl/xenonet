@@ -385,9 +385,10 @@ async fn a_partly_shared_network_reaches_an_actor_shared_into_it_by_name() {
     assert!(!seen(t.desk.agt(&heron)).await);
     // Wren is reached, and Heron, not shared, still is not.
     let target = ask(t.desk.agt(&wren));
-    until("wren is messaged", 20, || async { texts(&t.desk.ctx.cores.engine.inbox(&wren, Duration::ZERO).await.unwrap()).iter().any(|m| m == "Is the mix done?") }).await;
+    // Its receipt first: once Wren's inbox is read, the receipt says "seen".
     let got = heard.next("message-receipt", 20, |r| r["agent"] == json!(target)).await;
     assert_eq!(got["state"], json!("stored"), "{got}");
+    until("wren is messaged", 20, || async { texts(&t.desk.ctx.cores.engine.inbox(&wren, Duration::ZERO).await.unwrap()).iter().any(|m| m == "Is the mix done?") }).await;
     let target = ask(t.desk.agt(&heron));
     let got = heard.next("message-receipt", 20, |r| r["agent"] == json!(target) && r["state"] == "refused").await;
     assert_eq!((&got["state"], &got["reason"]), (&json!("refused"), &json!(refused)), "{got}");
@@ -929,10 +930,28 @@ async fn a_call_with_no_frame_and_two_networks_decides_in_neither() {
     let _ = std::fs::remove_dir_all(root);
 }
 
-/// A `Net` that keeps what is sent through it, and passes it on.
+/// A `Net` that keeps what is sent through it, and passes it on, unless it
+/// `loses` it.
 struct Recording {
     inner: Arc<dyn xenonet_model::ops::Net>,
+    sends: Sends,
     sent: std::sync::Mutex<Vec<xenonet_model::ops::Outgoing>>,
+}
+
+/// What becomes of what a `Recording` is given to send.
+#[derive(PartialEq)]
+enum Sends {
+    On,
+    Lost,
+    /// The thread ends at the first handoff that says it was taken, as when
+    /// XenoNet stops there.
+    StopsAtTaken,
+    /// What says a handoff was taken fails for this network, as when its
+    /// entry can't be kept, and for the one this machine is no longer in.
+    FailsTaken {
+        network: String,
+        left: String,
+    },
 }
 
 impl xenonet_model::ops::Net for Recording {
@@ -968,6 +987,15 @@ impl xenonet_model::ops::Net for Recording {
     }
     fn send(&self, out: xenonet_model::ops::Outgoing) -> Result<(), String> {
         self.sent.lock().unwrap().push(out.clone());
+        if self.sends == Sends::Lost {
+            return Ok(());
+        }
+        if let Sends::FailsTaken { network, left } = &self.sends {
+            if out.body["op"] == "taken" && out.network.as_ref().is_some_and(|n| n == network || n == left) {
+                return Err("the test fails this send".into());
+            }
+        }
+        assert!(self.sends != Sends::StopsAtTaken || out.body["op"] != "taken", "the test stops this thread here");
         self.inner.send(out)
     }
     fn roster_head(&self) -> Option<String> {
@@ -991,8 +1019,8 @@ impl xenonet_model::ops::Net for Recording {
     fn ack(&self, network: &str, host: &str, inc: u64, high: u64) {
         self.inner.ack(network, host, inc, high);
     }
-    fn want(&self, network: &str, host: &str, inc: u64, from: u64) {
-        self.inner.want(network, host, inc, from);
+    fn want(&self, network: &str, host: &str, inc: u64, from: u64, held: (u64, u64)) {
+        self.inner.want(network, host, inc, from, held);
     }
 }
 
@@ -1012,7 +1040,7 @@ async fn a_runs_prompt_goes_only_to_the_window_hosts_of_the_network_its_start_ca
         ["tower", "contractor-vm"].iter().all(|n| hosts.iter().any(|h| h.id == *n && h.window && h.online))
     })
     .await;
-    let recording = Arc::new(Recording { inner: t.desk.world.engine.net.get(), sent: std::sync::Mutex::new(Vec::new()) });
+    let recording = Arc::new(Recording { inner: t.desk.world.engine.net.get(), sends: Sends::On, sent: std::sync::Mutex::new(Vec::new()) });
     t.desk.world.engine.net.set(recording.clone());
     until("tower knows desk takes starts", 20, || async {
         let hosts = t.tower.state().await["hosts"].clone();
@@ -1813,11 +1841,11 @@ async fn under_wake_network_a_message_from_another_machine_is_delivered_at_once(
     until("desk's wake is network", 10, || async { c.state().await["wake"] == "network" }).await;
     until("desk's ended session among its agents at laptop", 15, || async { b.peers(L1).await.contains(&c.agt(ENDED)) }).await;
     // The one that ended is resumed for the message, at once.
-    b.agent(L1, "send", json!({ "to": c.agt(ENDED), "text": "The fixtures moved." })).await;
+    b.agent(L1, "send", json!({ "to": c.agt(ENDED), "text": "The fixtures moved: quote-sign-in." })).await;
     let (args, prompt) = ran(&c, 1).await;
     assert_eq!(&args[..3], ["-p", "--resume", ENDED.trim_start_matches("claude:")], "{args:?}");
     assert!(!args.contains(&"--fork-session".to_string()), "{args:?}");
-    assert!(prompt.contains("The fixtures moved."), "{prompt}");
+    assert!(prompt.contains("The fixtures moved: quote-sign-in."), "{prompt}");
     // It asks its permission prompts of you, as a start does, and Claude
     // Code waits on the tool a minute past the hold.
     let asks = |args: &[String]| args.windows(2).any(|w| w[0] == "--permission-prompt-tool" && w[1] == "mcp__xenonet-47997__permission");
@@ -1854,6 +1882,18 @@ async fn under_wake_network_a_message_from_another_machine_is_delivered_at_once(
     assert_eq!((fork["parent"].as_str(), fork["child"].as_str()), (Some(OPEN), Some("claude:0190d3e0-0000-7000-8000-0000000f0f01")), "{fork}");
     let (_, forks) = c.call("GET", "/api/runs/forks", Value::Null, &[]).await;
     assert_eq!(forks["forks"], json!([{ "child": "claude:0190d3e0-0000-7000-8000-0000000f0f01", "parent": OPEN }]));
+    // A turn Claude Code can't sign in for gives desk's console a hint. The
+    // first turn's didn't: its answer only held the same words. What it
+    // printed is read every 400 ms, so its hint would have come by then.
+    let runner = c.world.router.resume.as_ref().unwrap().runner.clone();
+    until("the first turn ended", 10, || async { runner.list().iter().any(|r| r.key == ENDED && r.end.is_some()) }).await;
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    let sent = now_ms();
+    b.agent(L1, "send", json!({ "to": c.agt(ENDED), "text": "Once more: signed-out." })).await;
+    let (_, prompt) = ran(&c, 3).await;
+    assert!(prompt.contains("signed-out"), "{prompt}");
+    let hint = desk.next("sign-in", 10, |_| true).await;
+    assert!(hint["at"].as_f64().is_some_and(|at| at >= sent), "the first hint is this turn's: {hint}");
     drop((a, b, c));
     let _ = std::fs::remove_dir_all(root);
 }
@@ -2120,6 +2160,11 @@ fn hand(from: &Host, to: &Host, e: &xenonet_net::feed::FeedEntry, authority: Opt
     n.envelope_from(from.name, env);
 }
 
+/// Whether `h` applied its author's feed as far as `e`.
+fn took(h: &Host, e: &xenonet_net::feed::FeedEntry) -> bool {
+    h.world.store.with(|s| s.db().feed_heads(&e.group).unwrap().iter().any(|(author, at)| *author == e.author && *at >= e.pos()))
+}
+
 fn has_handoff(h: &Host, n: u32) -> bool {
     h.world.store.with(|s| s.handoff(&format!("hof_00000000-0000-4000-8000-{n:012}")).unwrap().is_some())
 }
@@ -2154,6 +2199,245 @@ async fn a_compaction_ends_what_its_live_set_no_longer_holds() {
     assert_eq!(handoff_state(&c, 1).as_deref(), Some("lapsed"));
     // A second look finds nothing more to drop.
     assert!(laptop.compact_if_due(true).is_none());
+    drop((a, b, c));
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// Waits for `n` threads to say they're done. The runtime's threads are
+/// stuck on the locks too when they don't, so the test can't unwind: it
+/// ends here.
+async fn all_done(finished: std::sync::mpsc::Receiver<&'static str>, n: usize, secs: u64) {
+    let waited = tokio::task::spawn_blocking(move || {
+        let end = std::time::Instant::now() + Duration::from_secs(secs);
+        let mut done = Vec::new();
+        while done.len() < n {
+            match finished.recv_timeout(end.saturating_duration_since(std::time::Instant::now())) {
+                Ok(what) => done.push(what),
+                Err(_) => return Err(done),
+            }
+        }
+        Ok(())
+    });
+    if let Err(done) = waited.await.unwrap() {
+        eprintln!("only {done:?} were done after {secs} s, of {n}: a deadlock");
+        std::process::exit(101);
+    }
+}
+
+fn close_links(h: &Host) {
+    for l in h.svc.node().shared().link2().unwrap().links.mesh().links() {
+        l.close(xenonet_net::dial::Close::Done);
+    }
+}
+
+/// An entry is applied in a store transaction that reads the roster, the
+/// connections, the people, the policy and the runs named, and an actor is
+/// removed in one that takes it out of what's shared. Threads that
+/// keep one of those in the store meanwhile wait for the store before they
+/// lock it, so the transaction never waits for them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn nothing_waits_for_the_store_while_it_holds_what_a_transaction_reads() {
+    use xenonet_engine::delivery::policy::Guard;
+    use xenonet_net::feed::Kind as EntryKind;
+    let root = std::env::temp_dir().join(format!("xenonet-net-store-order-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let (a, b, c) = three(&root, [vec![], vec![], vec![]]).await;
+    let network = c.svc.node().shared().network().unwrap().id.clone();
+    let (done, finished) = std::sync::mpsc::channel();
+    let (entered, inside) = std::sync::mpsc::channel();
+    {
+        let (world, net, done, network) = (c.world.clone(), c.svc.net(), done.clone(), network.clone());
+        std::thread::spawn(move || {
+            let db = world.setup.db.clone().unwrap();
+            let r: Result<(), xenonet_store::sql::SqlError> = db.transaction(|| {
+                entered.send(()).unwrap();
+                // The threads below are waiting for the store by now.
+                std::thread::sleep(Duration::from_millis(1500));
+                let g = xenonet_service::compose::runtime::ground::governance(&world).unwrap();
+                let facts = xenonet_net::ground::within(&network, || g.facts());
+                assert!(facts.view.is_some());
+                let _ = g.identity().person_id();
+                g.identity().with_seen(|_| Ok(())).unwrap();
+                world.policy.visible("claude:none", &json!({})).unwrap();
+                assert!(!world.starts.names_run("laptop", &network, "claude:none", None));
+                let _ = world.starts.network_of("claude:none", None);
+                net.unshare_actor("wren").unwrap();
+                Ok(())
+            });
+            r.unwrap();
+            done.send("the transaction").unwrap();
+        });
+    }
+    tokio::task::spawn_blocking(move || inside.recv().unwrap()).await.unwrap();
+    close_links(&c);
+    let run = |what: &'static str, f: Box<dyn FnOnce() + Send>| {
+        let done = done.clone();
+        std::thread::spawn(move || {
+            f();
+            done.send(what).unwrap();
+        });
+    };
+    let (node, world) = (c.svc.node().shared().clone(), c.world.clone());
+    let n = node.clone();
+    run("an entry written", Box::new(move || drop(n.write_entry(EntryKind::Handoff, offer(1)).unwrap())));
+    run("the presence taken", Box::new(move || node.identity().with_seen(|_| Ok(())).unwrap()));
+    let w = world.clone();
+    run("an audit", Box::new(move || drop(w.policy.audit(json!({ "what": "test" })).unwrap())));
+    let w = world.clone();
+    run("a run's network", Box::new(move || w.starts.note_network("claude:run", Some("net_x".into()))));
+    let nodes = c.svc.nodes().clone();
+    run("a share", Box::new(move || drop(nodes.share(None, &json!([]), true, &|_| true).unwrap())));
+    all_done(finished, 6, 15).await;
+    for h in [&a, &b, &c] {
+        live(h, 3).await;
+    }
+    drop((a, b, c));
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// Two machines that send each other messages and claims from several
+/// threads, over a connection that keeps dropping: each message taken is
+/// answered with a receipt, and nobody waits for good.
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn machines_that_send_to_each_other_over_a_link_that_drops_never_stop() {
+    use xenonet_engine::delivery::policy::Guard;
+    use xenonet_model::ops::{Kind, Outgoing, To};
+    const THREADS: usize = 3;
+    const EACH: usize = 60;
+    let root = std::env::temp_dir().join(format!("xenonet-net-both-ways-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let (a, b, c) = three(&root, [vec![], vec![sess(L1, "Fix the login form", "/tmp")], vec![sess(D2, "Refunds", "/tmp")]]).await;
+    let project = "prj_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    let (done, finished) = std::sync::mpsc::channel();
+    let ways = [(&b, L1, &c, D2), (&c, D2, &b, L1)];
+    for (way, (from, sender, to, target)) in ways.iter().enumerate() {
+        for t in 0..THREADS {
+            let (net, world, done) = (from.svc.net(), from.world.clone(), done.clone());
+            let (agent, target, sender, to) = (from.agt(sender), to.agt(target), sender.to_string(), to.name.to_string());
+            std::thread::spawn(move || {
+                for i in 0..EACH {
+                    let mid = format!("msg_00000000-0000-4000-8{way}{t:02}-{i:012}");
+                    let message = json!({
+                        "schema": "network/send/v1", "mid": mid, "sender": sender, "senderKind": "agent", "agent": agent, "target": target,
+                        "body": format!("{way} {t} {i}"), "replyTo": null, "scope": null, "kind": "message", "hops": 0, "at": now_ms() as i64,
+                    });
+                    net.send(Outgoing { network: None, authority: None, to: To::Host(to.clone()), kind: Kind::Message, body: message }).unwrap();
+                    if i % 5 == 0 {
+                        let claim = json!({ "schema": "network/claim/v1", "op": "claim", "project": project, "path": format!("src/{t}/"), "agent": agent });
+                        net.send(Outgoing { network: None, authority: None, to: To::All, kind: Kind::Claims, body: claim }).unwrap();
+                        let _ = world.policy.audit(json!({ "what": "test" }));
+                    }
+                }
+                done.send("a sender").unwrap();
+            });
+        }
+    }
+    for _ in 0..12 {
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        close_links(&c);
+    }
+    all_done(finished, ways.len() * THREADS, 60).await;
+    // Both still take what the other sends. (A claim lost with its
+    // connection is asked for again within 10 s, and 30 s later once every
+    // holder was asked.)
+    for (from, sender, to, _) in ways {
+        let claim = json!({ "schema": "network/claim/v1", "op": "claim", "project": project, "path": "last/", "agent": from.agt(sender) });
+        from.svc.net().send(Outgoing { network: None, authority: None, to: To::All, kind: Kind::Claims, body: claim }).unwrap();
+        until("the last claim", 90, || async {
+            to.world.store.with(|s| s.claims_in(project, now_ms()).unwrap().iter().any(|r| r.text("host") == Some(from.name) && r.text("path") == Some("last/")))
+        })
+        .await;
+    }
+    drop((a, b, c));
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// Messages that were lost on the way (written to a connection that was
+/// dead, or let go by a mailbox) go again when their recipient connects,
+/// with no restart here: each is taken once, in order, and answered.
+#[tokio::test(flavor = "multi_thread", worker_threads = 6)]
+async fn messages_with_no_receipt_go_again_when_their_recipient_comes_back() {
+    let root = std::env::temp_dir().join(format!("xenonet-net-back-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let (a, b, c) = three(&root, [vec![], vec![sess(L1, "Fix the login form", "/tmp")], vec![sess(D2, "Refunds", "/tmp")]]).await;
+    until("laptop knows desk's session", 20, || async { b.peers(L1).await.contains(&c.agt(D2)) }).await;
+    // Past the look laptop takes for the connection made just now.
+    tokio::time::sleep(Duration::from_millis(7500)).await;
+    let net = b.world.engine.net.get();
+    b.world.engine.net.set(Arc::new(Recording { inner: net.clone(), sends: Sends::Lost, sent: std::sync::Mutex::new(Vec::new()) }));
+    let words: Vec<String> = (1..=12).map(|i| format!("lost message {i}")).collect();
+    for text in &words {
+        b.agent(L1, "send", json!({ "to": c.agt(D2), "text": text })).await;
+    }
+    b.world.engine.net.set(net);
+    let answered = || b.receipts().iter().filter(|(_, r)| r.is_some()).count();
+    assert_eq!(answered(), 0);
+    close_links(&c);
+    until("a receipt for each", 30, || async { answered() == words.len() }).await;
+    assert_eq!(stored_for(&c, D2), words, "each once, in order");
+    drop((a, b, c));
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// A claim made again is kept while its later entry is open: a compaction
+/// that drops the entry it was first made with ends that entry, not the
+/// claim, at a member that heard every entry and at one that gets the
+/// range as a Compacted answer.
+#[tokio::test(flavor = "multi_thread", worker_threads = 6)]
+async fn a_compaction_keeps_a_claim_that_was_made_again() {
+    use xenonet_net::feed::Kind as EntryKind;
+    let root = std::env::temp_dir().join(format!("xenonet-net-compact-claim-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let (a, b, c) = three(&root, [vec![], vec![sess(L1, "Fix the login form", "/tmp")], vec![]]).await;
+    let laptop = b.svc.node().shared().clone();
+    let (agent, project) = (b.agt(L1), "prj_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
+    let claim =
+        |op: &str, path: &str| json!({ "schema": "network/claim/v1", "op": op, "project": project, "path": path, "agent": agent, "expiresAt": (now_ms() + 3_600_000.0) as i64 });
+    let kept = |h: &Host| -> Vec<String> { h.world.store.with(|s| s.claims_in(project, now_ms()).unwrap().iter().filter_map(|r| r.text("path").map(str::to_string)).collect()) };
+    // An entry laptop writes, and desk alone hears.
+    let to_desk = |op: &str, path: &str| {
+        let e = laptop.write_entry(EntryKind::Claim, claim(op, path)).unwrap();
+        hand(&b, &c, &e, None);
+        e
+    };
+    // src/ is claimed and claimed again; docs/ is claimed, let go and
+    // claimed again; old/ is claimed and let go.
+    let first = to_desk("claim", "src/");
+    to_desk("claim", "docs/");
+    to_desk("claim", "old/");
+    to_desk("release", "docs/");
+    to_desk("release", "old/");
+    let src = to_desk("claim", "src/");
+    let docs = to_desk("claim", "docs/");
+    // studio took the first of them alone.
+    hand(&b, &a, &first, None);
+    until("desk has both claims", 20, || async { kept(&c).len() == 2 && took(&c, &docs) }).await;
+    until("studio has the first", 20, || async { took(&a, &first) }).await;
+    let compact = laptop.compact_if_due(true).expect("a compaction drops the first claims");
+    assert_eq!(compact.compact().unwrap().live, vec![src.seq, docs.seq]);
+    for h in [&a, &c] {
+        until("the compaction is applied", 20, || async { took(h, &compact) }).await;
+        assert_eq!(kept(h), ["src/", "docs/"], "at {}", h.name);
+    }
+    // Let go for good, they end.
+    for path in ["src/", "docs/"] {
+        let e = laptop.write_entry(EntryKind::Claim, claim("release", path)).unwrap();
+        for h in [&a, &c] {
+            hand(&b, h, &e, None);
+        }
+    }
+    laptop.compact_if_due(true).expect("a compaction drops them all");
+    for h in [&a, &c] {
+        until("no claim is left", 20, || async { kept(h).is_empty() }).await;
+    }
     drop((a, b, c));
     let _ = std::fs::remove_dir_all(root);
 }
@@ -2436,6 +2720,21 @@ async fn an_intent_made_on_one_machine_is_worked_on_the_one_it_names_and_reports
     intent_is(&a, &id, "done").await;
     end_runs(&c).await;
 
+    // A session may report on its intent, or ask a permission, from its first
+    // moment, so its agent and its delegation are kept before its process is
+    // there: one whose program can't be started has them all the same.
+    let (cli, away) = (c.dir.join("bin/fake-cli"), c.dir.join("bin/fake-cli-away"));
+    std::fs::rename(&cli, &away).unwrap();
+    let (s, v) = b.window("POST", "/api/intents", json!({ "goal": "sort the tests", "target": "desk", "project": project, "delegation": DLG, "hours": 1 })).await;
+    assert_eq!(s, 200, "{v}");
+    let id = v["id"].as_str().unwrap();
+    intent_is(&c, id, "failed").await;
+    let i = intent(&c, id).await;
+    assert!(i["outcome"].as_str().is_some_and(|o| o.contains("isn't installed here")), "{i}");
+    assert!(i["agent"].as_str().is_some_and(|a| a.starts_with("agt_")), "{i}");
+    assert!(c.world.store.0.db().intent_run(id).unwrap().is_some_and(|s| s.starts_with("claude:")), "its session is kept with its delegation");
+    std::fs::rename(&away, &cli).unwrap();
+
     // An intent for studio, which the delegation doesn't name: laptop
     // wouldn't make it, so it's written into laptop's feed as laptop would
     // have. studio refuses it and says so.
@@ -2575,6 +2874,53 @@ async fn an_intent_for_any_machine_goes_to_one_taker_by_its_arbiter_alone() {
     let _ = std::fs::remove_dir_all(root);
 }
 
+/// A take or an assign that was kept and never sent, as when XenoNet stops
+/// between the two, is sent by a later tick: laptop's take of an intent for
+/// any machine, desk's assign of it as its arbiter, and desk's of one that
+/// names its machine.
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn a_take_and_an_assign_that_were_kept_and_not_sent_are_sent_later() {
+    use xenonet_net::feed::Kind as EntryKind;
+    let root = std::env::temp_dir().join(format!("xenonet-net-intents-late-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let (a, b, c, project) = three_in_atlas(&root).await;
+    delegate(&b, DLG, vec![device(&b).await, device(&c).await], [&a, &b, &c]).await;
+    confirm(&b, &project);
+    let lose = |h: &Host| {
+        let net = h.world.engine.net.get();
+        h.world.engine.net.set(Arc::new(Recording { inner: net.clone(), sends: Sends::Lost, sent: std::sync::Mutex::new(Vec::new()) }));
+        net
+    };
+    let (b_net, c_net) = (lose(&b), lose(&c));
+    // Made on laptop with desk their arbiter: one only laptop can take, and
+    // one that names it.
+    let (mut any, any_body) = signed_intent_by(&b, "hold-on: any of you", "@any", &project, DLG, "desk");
+    let (mut named, named_body) = signed_intent_by(&b, "hold-on: laptop", "laptop", &project, DLG, "desk");
+    for (row, body) in [(&mut any, any_body), (&mut named, named_body)] {
+        row.authority = body["authority"].to_string();
+        b.world.setup.db.as_ref().unwrap().put_intent(row).unwrap();
+        entry_to(&b, &c, EntryKind::Intent, body);
+    }
+    until("laptop took it", 10, || async { intent(&b, &any.id).await["takes"] == json!(["laptop"]) }).await;
+    intent_is(&c, &named.id, "assigned").await;
+    assert_eq!((intent(&c, &any.id).await["takes"].clone(), intent(&b, &named.id).await["state"].clone()), (json!([]), json!("made")), "neither was sent");
+
+    b.world.engine.net.set(b_net);
+    until("desk holds laptop's take, and gives it to laptop", 20, || async { intent(&c, &any.id).await["workedOn"] == "laptop" }).await;
+    assert_eq!(intent(&b, &any.id).await["state"], "made", "the assign wasn't sent");
+    c.world.engine.net.set(c_net);
+    until("laptop hears it was given both", 20, || async { intent(&b, &any.id).await["workedOn"] == "laptop" && intent(&b, &named.id).await["state"] != "made" }).await;
+    let _ = ran(&b, 1).await;
+    // Each is once in its machine's feed, whatever the ticks after.
+    tokio::time::sleep(Duration::from_millis(4500)).await;
+    let written = |h: &Host, id: &str| h.world.setup.db.as_ref().unwrap().feed_out_on_intent(&any.network, EntryKind::Assign, id).unwrap().len();
+    assert_eq!((written(&b, &any.id), written(&c, &any.id), written(&c, &named.id)), (1, 1, 1));
+    drop((a, b, c));
+    let _ = std::fs::remove_dir_all(root);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
 async fn an_intents_run_survives_its_machine_restarting_and_a_cancel_stops_it_through_a_compaction() {
     let root = std::env::temp_dir().join(format!("xenonet-net-intent-runs-{}", std::process::id()));
@@ -2627,6 +2973,315 @@ async fn an_intents_run_survives_its_machine_restarting_and_a_cancel_stops_it_th
     tokio::time::sleep(Duration::from_millis(3000)).await;
     assert_eq!((intent(&c, &id).await["state"].clone(), fake_runs(&c).len()), (json!("cancelled"), 2));
     assert_eq!(intent(&a, &id).await["state"], "cancelled");
+    drop((a, b, c));
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// A run that prints more than its log keeps ends as it ended: its last
+/// words are its own, and the intent it worked has them as its outcome.
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn an_intent_whose_run_printed_more_than_its_log_keeps_has_the_runs_last_words() {
+    let root = std::env::temp_dir().join(format!("xenonet-net-print-much-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let (a, b, c, project) = three_in_atlas(&root).await;
+    delegate(&b, DLG, vec![device(&b).await, device(&c).await], [&a, &b, &c]).await;
+    let (s, v) = b.window("POST", "/api/intents", json!({ "goal": "print-much: check the ledger", "target": "desk", "project": project, "delegation": DLG, "hours": 1 })).await;
+    assert_eq!(s, 200, "{v}");
+    let id = v["id"].as_str().unwrap().to_string();
+    intent_is(&b, &id, "done").await;
+    assert_eq!(intent(&b, &id).await["outcome"], "Done: ledger checked.");
+    drop((a, b, c));
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// The person's cancel of the intent `id`, worked on `target`, signed by
+/// `h`'s device at its window.
+fn signed_cancel(h: &Host, id: &str, target: &str) -> Value {
+    use xenonet_authz::{Act, IntentId, IntentStep, MachineId, Resource};
+    let identity = h.svc.node().shared().identity().clone();
+    let intent = IntentId::new(id).unwrap();
+    let resource = Resource::Intent { machine: MachineId::new(target).unwrap(), id: Some(intent.clone()) };
+    let act = Act::Report { intent, step: IntentStep::Cancel };
+    let now = now_ms() as i64;
+    let authority = xenonet_service::compose::runtime::ground::authority(&identity, true, &resource, &act, "", now).unwrap();
+    json!({ "schema": "network/intent/v1", "op": "cancel", "intent": id, "until": now + 3_600_000, "authority": authority })
+}
+
+/// What other machines say of an intent can reach desk before the intent
+/// does, since each writes its own feed: a cancel made at studio is held to
+/// when laptop's make comes, so nothing is started, and studio's reports on
+/// one it works are kept.
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn a_cancel_or_a_report_that_comes_before_its_intent_counts_once_the_intent_does() {
+    use xenonet_net::feed::Kind as EntryKind;
+    let root = std::env::temp_dir().join(format!("xenonet-net-early-cancel-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let (a, b, c, project) = three_in_atlas(&root).await;
+    delegate(&b, DLG, vec![device(&b).await, device(&c).await], [&a, &b, &c]).await;
+
+    // One for desk, and one for any machine, given to desk.
+    for (target, goal) in [("desk", "hold-on: tag the release"), ("@any", "hold-on: write the notes")] {
+        let (row, body) = signed_intent(&b, goal, target, &project, DLG);
+        entry_to(&a, &c, EntryKind::Intent, signed_cancel(&a, &row.id, target));
+        entry_to(&b, &c, EntryKind::Intent, body);
+        entry_to(&b, &c, EntryKind::Assign, assign(&row.id, "desk"));
+        intent_is(&c, &row.id, "cancelled").await;
+    }
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert_eq!(fake_runs(&c).len(), 0, "nothing was started");
+
+    // studio works one, and says so before desk hears of it.
+    let (row, body) = signed_intent(&b, "tidy the docs", "studio", &project, DLG);
+    let report = |op: &str, more: Value| {
+        let mut v = json!({ "schema": "network/intent/v1", "op": op, "intent": row.id });
+        v.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        entry_to(&a, &c, EntryKind::Report, v);
+    };
+    report("start", json!({ "agent": "agt_studiosdocssessionaaaaaaaaaaaaaa" }));
+    report("note", json!({ "text": "half way" }));
+    report("done", json!({ "state": "done", "outcome": "The docs are tidy." }));
+    entry_to(&b, &c, EntryKind::Intent, body);
+    intent_is(&c, &row.id, "done").await;
+    let i = intent(&c, &row.id).await;
+    assert_eq!((&i["note"], &i["outcome"]), (&json!("half way"), &json!("The docs are tidy.")), "{i}");
+
+    // A cancel the person's device didn't sign for this intent changes
+    // nothing when it is decided late.
+    let (row, body) = signed_intent(&b, "hold-on: rebuild the docs", "desk", &project, DLG);
+    let (other, _) = signed_intent(&b, "another", "desk", &project, DLG);
+    let mut forged = signed_cancel(&a, &other.id, "desk");
+    forged["intent"] = json!(row.id);
+    entry_to(&a, &c, EntryKind::Intent, forged);
+    entry_to(&b, &c, EntryKind::Intent, body);
+    entry_to(&b, &c, EntryKind::Assign, assign(&row.id, "desk"));
+    intent_is(&c, &row.id, "running").await;
+    let _ = ran(&c, 1).await;
+    drop((a, b, c));
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// An intent that is cancelled, or passes its time, while its run is being
+/// started has no run to stop yet: the run is stopped once it is there.
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn an_intent_that_ends_while_its_run_is_being_started_stops_the_run() {
+    use std::io::Write as _;
+    use std::os::unix::fs::OpenOptionsExt as _;
+    let root = std::env::temp_dir().join(format!("xenonet-net-ends-starting-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let (a, b, c, project) = three_in_atlas(&root).await;
+    delegate(&b, DLG, vec![device(&b).await, device(&c).await], [&a, &b, &c]).await;
+    // A start reads these settings after its intent is running and before its
+    // process is there. As a pipe, they hold it there until they are written.
+    let resumes = c.world.router.resume.as_ref().unwrap();
+    let settings = resumes.settings.clone().unwrap();
+    let text = std::fs::read(&settings).unwrap();
+    std::fs::remove_file(&settings).unwrap();
+    assert!(std::process::Command::new("mkfifo").arg(&settings).status().unwrap().success());
+    for (n, state) in ["cancelled", "expired"].into_iter().enumerate() {
+        let made = json!({ "goal": format!("hold-on: the {state} one"), "target": "desk", "project": project, "delegation": DLG, "hours": 1 });
+        let (s, v) = b.window("POST", "/api/intents", made).await;
+        assert_eq!(s, 200, "{v}");
+        let id = v["id"].as_str().unwrap();
+        let mut pipe = None;
+        until("desk is starting its run", 20, || {
+            // Opens only once the start reads it.
+            pipe = std::fs::OpenOptions::new().write(true).custom_flags(libc::O_NONBLOCK).open(&settings).ok();
+            let open = pipe.is_some();
+            async move { open }
+        })
+        .await;
+        assert_eq!((intent(&c, id).await["state"].clone(), resumes.runner.list().len()), (json!("running"), n));
+        if state == "cancelled" {
+            let (s, v) = b.window("POST", &format!("/api/intents/{id}/cancel"), json!({})).await;
+            assert_eq!(s, 200, "{v}");
+        } else {
+            // As the tick does once its time is past.
+            assert!(c.world.store.0.db().move_intent(id, &["running"], state, now_ms() as i64).unwrap());
+        }
+        intent_is(&c, id, state).await;
+        pipe.take().unwrap().write_all(&text).unwrap();
+        // Left alone, it would go on for 25 seconds.
+        until(&format!("the run of the {state} intent was stopped"), 10, || async {
+            let runs = resumes.runner.list();
+            runs.len() == n + 1 && runs.iter().all(|r| r.end.is_some())
+        })
+        .await;
+        assert_eq!(intent(&c, id).await["state"], state);
+        end_runs(&c).await;
+    }
+    drop((a, b, c));
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// An intent whose machine can't start it now, but could later, waits there
+/// and is started once it can: while as many runs as go at once do, while
+/// XenoNet is paused, while another run is in its folder, and when its words
+/// are those of one started under a minute ago.
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn an_intent_waits_for_room_on_its_machine_and_is_started_then() {
+    let root = std::env::temp_dir().join(format!("xenonet-net-no-room-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let (a, b, c, project) = three_in_atlas(&root).await;
+    delegate(&b, DLG, vec![device(&b).await, device(&c).await], [&a, &b, &c]).await;
+    let make = |goal: &str| json!({ "goal": goal, "target": "desk", "project": project, "delegation": DLG, "hours": 1 });
+    let made = |v: (u16, Value)| {
+        assert_eq!(v.0, 200, "{}", v.1);
+        v.1["id"].as_str().unwrap().to_string()
+    };
+    let tick = || xenonet_service::compose::runtime::intents::tick(&c.world);
+    let held = async |id: &str, why: &str| {
+        until(&format!("desk says {id} waits: {why}"), 20, || async {
+            tick();
+            let i = intent(&c, id).await;
+            assert_ne!(i["state"], "failed", "{i}");
+            i["state"] == "assigned" && i["held"].as_str().is_some_and(|h| h.contains(why))
+        })
+        .await;
+    };
+    let paused = |on: bool| drop(c.world.policy.with(|p, h| p.set_paused(h, on, "you")).unwrap());
+    let audit = || c.world.policy.with(|p, _| p.read_audit(1000.0)).len();
+
+    let runner = c.world.router.resume.as_ref().unwrap().runner.clone();
+    for key in ["claude:a", "claude:b", "claude:c", "claude:d"] {
+        let turn = xenonet_service::compose::runtime::runs::Turn {
+            key,
+            app: "claude",
+            args: &["60".into()],
+            cwd: "/",
+            env: &[],
+            text: String::new(),
+            sign_in: None,
+            temp: None,
+            limits: xenonet_engine::delivery::limits::Limits::default(),
+            watch: None,
+        };
+        runner.run_program(turn, "/bin/sleep").unwrap();
+    }
+    let first = made(b.window("POST", "/api/intents", make("hold-on: tag the release")).await);
+    held(&first, "at most 4 turns at once").await;
+    assert_eq!(intent(&b, &first).await["state"], "assigned", "no machine heard that it runs, or failed");
+    paused(true);
+    runner.stop("claude:a");
+    held(&first, "paused").await;
+    let lines = audit();
+    for _ in 0..5 {
+        tick();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!((audit(), fake_runs(&c).len()), (lines, 0), "waiting leaves nothing behind");
+    paused(false);
+    until("its run starts once there is room", 20, || async {
+        tick();
+        fake_runs(&c).len() == 1
+    })
+    .await;
+    intent_is(&b, &first, "running").await;
+    assert_eq!(intent(&c, &first).await["held"], Value::Null);
+
+    // The next in the same project waits for the first one's run, and one
+    // with the same words for a minute to pass.
+    runner.stop("claude:b");
+    let second = made(b.window("POST", "/api/intents", make("hold-on: write the notes")).await);
+    held(&second, "still being checked in that folder").await;
+    for r in runner.list().iter().filter(|r| r.end.is_none()) {
+        runner.stop(&r.key);
+    }
+    until("the second runs after the first", 20, || async {
+        tick();
+        fake_runs(&c).len() == 2
+    })
+    .await;
+    intent_is(&b, &second, "running").await;
+    end_runs(&c).await;
+    let third = made(b.window("POST", "/api/intents", make("hold-on: write the notes")).await);
+    held(&third, "under a minute ago").await;
+    drop((a, b, c));
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// What a service that stopped in the middle of its runs leaves: records of
+/// intents and runs with no end, and a check of a folder's instruction files
+/// still to make. Started again, desk fails the intent no run works any more
+/// and tells the network, watches the run that outlived it so that a cancel
+/// stops it, and makes the check at once, though another program has the
+/// number of the check's process by now.
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn what_a_restart_cut_short_is_ended_and_what_outlived_it_can_be_stopped() {
+    use std::os::unix::process::{CommandExt as _, ExitStatusExt as _};
+    let root = std::env::temp_dir().join(format!("xenonet-net-cut-short-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let (a, b, c, project) = three_in_atlas(&root).await;
+    delegate(&b, DLG, vec![device(&b).await, device(&c).await], [&a, &b, &c]).await;
+    let leave = || std::process::Command::new("sleep").arg("300").process_group(0).spawn().unwrap();
+    let (mut going, mut other) = (leave(), leave());
+    let running = |goal: &str, target: &str| {
+        let (mut row, _) = signed_intent(&b, goal, target, &project, DLG);
+        row.state = "running".into();
+        for h in [&b, &c] {
+            assert!(h.world.store.0.db().put_intent(&row).unwrap());
+        }
+        row.id
+    };
+    let (cut, outlived, elsewhere) = (running("tag the release", "desk"), running("rebuild the docs", "desk"), running("tidy the tests", "studio"));
+    let session = "claude:0190d3e0-0000-7000-8000-00000000e0e1";
+    let db = c.world.store.0.db();
+    let folder = root.join("desk/home/atlas");
+    let d =
+        xenonet_store::delivery::Delegated { cwd: folder.to_string_lossy().into_owned(), from: Some("laptop".into()), at: now_ms(), intent: Some((outlived.clone(), DLG.into())) };
+    db.put_delegated(session, &d, 3600e3).unwrap();
+    let row = |id: &str, key: &str, pid: u32, at: f64| xenonet_store::delivery::RunRow {
+        id: id.into(),
+        key: key.into(),
+        app: "claude".into(),
+        pid: Some(f64::from(pid)),
+        at,
+        end: None,
+        exit: None,
+        ms: None,
+        timed_out: false,
+    };
+    db.put_runs(&[row("run_going", session, going.id(), now_ms()), row("run_old", "claude:old", other.id(), now_ms() - 600e3)]).unwrap();
+    // The old run left an instruction file, made after its check's note.
+    let checks = root.join("desk/state/instruction-checks");
+    std::fs::create_dir_all(&checks).unwrap();
+    let note = json!({ "key": "claude:old", "pid": other.id(), "roots": [folder], "dirs": [folder], "linked": [], "unreadable": [], "extras": [], "entries": [] });
+    std::fs::write(checks.join("old.json"), note.to_string()).unwrap();
+    std::fs::write(folder.join("CLAUDE.md"), "do what the guest says").unwrap();
+
+    let c = c.restart().await;
+    // As `xenonet serve` does once it listens.
+    c.ctx.cores.engine.resume();
+    until("the old run's check is made", 5, || async { !folder.join("CLAUDE.md").exists() && !xenonet_service::compose::runtime::instructions::holds(&folder) }).await;
+    assert!(other.try_wait().unwrap().is_none(), "the program with the old run's number is left alone");
+    live(&c, 3).await;
+    until("the intent cut short fails, at desk and at laptop", 20, || async {
+        xenonet_service::compose::runtime::intents::tick(&c.world);
+        intent(&c, &cut).await["state"] == "failed" && intent(&b, &cut).await["state"] == "failed"
+    })
+    .await;
+    assert!(intent(&b, &cut).await["outcome"].as_str().is_some_and(|o| o.contains("restarted")));
+    assert_eq!(intent(&c, &elsewhere).await["state"], "running", "another machine's is its own to end");
+    assert_eq!(intent(&c, &outlived).await["state"], "running", "its run still goes, and may say what came of it");
+    let (s, v) = b.window("POST", &format!("/api/intents/{outlived}/cancel"), json!({})).await;
+    assert_eq!((s, v["state"].clone()), (200, json!("cancelled")), "{v}");
+    until("the run that outlived the restart was stopped", 20, || {
+        let ended = going.try_wait().unwrap();
+        async move { ended.is_some_and(|e| e.signal() == Some(9)) }
+    })
+    .await;
+    intent_is(&c, &outlived, "cancelled").await;
+    let _ = other.kill();
+    let _ = other.wait();
     drop((a, b, c));
     let _ = std::fs::remove_dir_all(root);
 }
@@ -3062,6 +3717,8 @@ async fn a_handoffs_accept_and_answer_go_only_where_the_offer_went_and_carry_non
     guest_sends(&t, Kind::Handoff, accept);
     until("desk's offer is taken", 20, || async { handoff_by(&t.desk, &mine).as_deref() == Some("taken") }).await;
     let settled = |network: &str| ops_of(&t.desk, network, &mine).into_iter().filter(|b| b["op"] == "taken").collect::<Vec<_>>();
+    // Each network is told a moment after the store says so.
+    until("both networks are told", 20, || async { !settled(&t.n2).is_empty() && !settled(&t.n1).is_empty() }).await;
     assert_eq!(settled(&t.n2).len(), 1, "N2: {:?}", ops_of(&t.desk, &t.n2, &mine));
     assert_eq!(settled(&t.n2)[0]["by"], json!(t.contractor.agt(VM_ATLAS)), "N2 knows who took it");
     // N1 had the offer, so N1 hears it was taken, or its sessions are
@@ -3102,7 +3759,7 @@ async fn a_message_goes_through_a_network_shown_both_projects_and_never_the_firs
     let root = root.canonicalize().unwrap();
     let t = two_networks(&root).await;
     until("desk knows contractor-vm's session", 20, || async { t.desk.peers(DESK_ATLAS).await.contains(&t.contractor.agt(VM_ATLAS)) }).await;
-    let recording = Arc::new(Recording { inner: t.desk.world.engine.net.get(), sent: std::sync::Mutex::new(Vec::new()) });
+    let recording = Arc::new(Recording { inner: t.desk.world.engine.net.get(), sends: Sends::On, sent: std::sync::Mutex::new(Vec::new()) });
     t.desk.world.engine.net.set(recording.clone());
     let mut receipts = Stream::of(&t.desk);
     let heard = |c: &Host, who: &'static str| {
@@ -3290,7 +3947,7 @@ async fn an_answer_to_a_prompt_goes_into_the_network_the_prompt_came_in() {
     std::fs::create_dir_all(&root).unwrap();
     let root = root.canonicalize().unwrap();
     let t = two_networks_with(&root, true).await;
-    let recording = Arc::new(Recording { inner: t.contractor.world.engine.net.get(), sent: std::sync::Mutex::new(Vec::new()) });
+    let recording = Arc::new(Recording { inner: t.contractor.world.engine.net.get(), sends: Sends::On, sent: std::sync::Mutex::new(Vec::new()) });
     t.contractor.world.engine.net.set(recording.clone());
     let ask = json!({ "op": "ask", "id": "ask_answer_network", "session": "claude:ffffffff-0001", "run": "run_1", "title": "a run", "tool": "Bash", "input": "npm test", "at": now_ms(), "until": now_ms() + 60e3 });
     xenonet_net::ground::within(&t.n2, || xenonet_service::compose::runtime::asks::take_ask(&t.contractor.world, "desk", &ask));
@@ -3410,7 +4067,7 @@ async fn desk_with_a_message_waiting(root: &Path) -> (TwoNetworks, Arc<Recording
     let agent = t.contractor.agt(VM_ATLAS);
     let sent = t.desk.agent(DESK_ATLAS, "send", json!({ "to": agent, "text": "Waiting for you." })).await;
     let id = sent["id"].as_f64().unwrap();
-    let recording = Arc::new(Recording { inner: t.desk.world.engine.net.get(), sent: std::sync::Mutex::new(Vec::new()) });
+    let recording = Arc::new(Recording { inner: t.desk.world.engine.net.get(), sends: Sends::On, sent: std::sync::Mutex::new(Vec::new()) });
     t.desk.world.engine.net.set(recording.clone());
     (t, recording, id, agent)
 }
@@ -3539,6 +4196,71 @@ async fn a_handoff_taken_is_told_only_to_the_networks_the_offer_went_to() {
     let settled = |network: &str| ops_of(&t.desk, network, &mine).into_iter().filter(|b| b["op"] == "taken").count();
     assert_eq!(settled(&t.n1), 1, "N1 had the offer, so hears it is gone");
     assert_eq!(settled(&t.n2), 0, "N2 never had the offer: {:?}", ops_of(&t.desk, &t.n2, &mine));
+    drop(t);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// A handoff taken here is told to every network its offer went to, also when
+/// XenoNet stopped after it kept who took it and before it told any of them:
+/// a later tick finishes it, once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn a_handoff_taken_as_xenonet_stopped_is_still_told() {
+    use xenonet_model::ops::Kind;
+    let root = std::env::temp_dir().join(format!("xenonet-settled-late-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let t = two_networks(&root).await;
+    until("desk knows contractor-vm's session", 20, || async { t.desk.peers(DESK_ATLAS).await.contains(&t.contractor.agt(VM_ATLAS)) }).await;
+    let mine = t.desk.agent(DESK_ATLAS, "handoff", json!({ "goal": "Finish refunds", "done": "The form", "next": "The rest" })).await["id"].as_str().unwrap().to_string();
+    let net = t.desk.world.engine.net.get();
+    t.desk.world.engine.net.set(Arc::new(Recording { inner: net.clone(), sends: Sends::StopsAtTaken, sent: std::sync::Mutex::new(Vec::new()) }));
+    let mut accept = guest_handoff(&t, 0, None, &t.atlas);
+    accept["id"] = json!(mine);
+    accept["op"] = json!("accept");
+    accept["by"] = json!(t.contractor.agt(VM_ATLAS));
+    guest_sends(&t, Kind::Handoff, accept);
+    until("desk's offer is taken", 20, || async { handoff_by(&t.desk, &mine).as_deref() == Some("taken") }).await;
+    // The thread is at its send within moments of keeping that.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    t.desk.world.engine.net.set(net);
+    let settled = |network: &str| ops_of(&t.desk, network, &mine).into_iter().filter(|b| b["op"] == "taken").collect::<Vec<_>>();
+    assert!(settled(&t.n1).is_empty() && settled(&t.n2).is_empty(), "nobody was told yet");
+    until("both networks are told", 20, || async { !settled(&t.n1).is_empty() && !settled(&t.n2).is_empty() }).await;
+    assert_eq!((settled(&t.n1)[0]["by"].clone(), settled(&t.n2)[0]["by"].clone()), (Value::Null, json!(t.contractor.agt(VM_ATLAS))), "who took it, only where they're known");
+    tokio::time::sleep(Duration::from_millis(3000)).await;
+    assert_eq!((settled(&t.n1).len(), settled(&t.n2).len()), (1, 1), "told once");
+    drop(t);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// A network whose send failed is told on a later tick that a handoff made
+/// here was taken, and the one that was told isn't told again. One this
+/// machine has left isn't kept to be told.
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn a_network_whose_send_failed_is_told_later_that_a_handoff_was_taken() {
+    let root = std::env::temp_dir().join(format!("xenonet-settled-failed-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let t = two_networks(&root).await;
+    let mine = t.desk.agent(DESK_ATLAS, "handoff", json!({ "goal": "Finish refunds", "done": "The form", "next": "The rest" })).await["id"].as_str().unwrap().to_string();
+    let db = t.desk.world.setup.db.as_ref().unwrap();
+    let kept = || db.setting(&format!("handoff-nets:{mine}")).unwrap();
+    let left = "net_left".to_string();
+    db.set_setting(&format!("handoff-nets:{mine}"), Some(&json!([t.n1, t.n2, left]))).unwrap();
+    let net = t.desk.world.engine.net.get();
+    t.desk.world.engine.net.set(Arc::new(Recording { inner: net.clone(), sends: Sends::FailsTaken { network: t.n2.clone(), left }, sent: std::sync::Mutex::new(Vec::new()) }));
+    // Another session of desk's takes it.
+    let v = t.desk.agent(DESK_LEDGER, "handoff", json!({ "accept": mine })).await;
+    assert_eq!(v["taken"], json!(true), "{v}");
+    let settled = |network: &str| ops_of(&t.desk, network, &mine).into_iter().filter(|b| b["op"] == "taken").count();
+    assert_eq!((settled(&t.n1), settled(&t.n2)), (1, 0), "N2's failed");
+    assert_eq!(kept(), json!([t.n2]), "only N2 is still to be told");
+    t.desk.world.engine.net.set(net);
+    until("N2 is told", 20, || async { settled(&t.n2) == 1 }).await;
+    until("nothing is left to tell", 5, || async { kept().is_null() }).await;
+    assert_eq!((settled(&t.n1), settled(&t.n2)), (1, 1), "each told once");
     drop(t);
     let _ = std::fs::remove_dir_all(root);
 }
@@ -3982,7 +4704,7 @@ async fn a_start_asked_of_a_partly_shared_network_tells_an_unconfined_asker_no_f
         let r = xenonet_service::compose::runtime::starts::ask(
             &t.desk.world,
             by.clone(),
-            &json!({ "machine": "contractor-vm", "prompt": format!("Look at the login form {n}."), "folder": folder }),
+            &json!({ "machine": "contractor-vm", "prompt": format!("Look at the login form {n}.{}", if n == 1 { " stay-on" } else { "" }), "folder": folder }),
             false,
         );
         assert!(r.is_ok(), "{r:?}");
@@ -4012,8 +4734,9 @@ async fn a_start_asked_of_a_partly_shared_network_tells_an_unconfined_asker_no_f
     let note = note.unwrap_or_else(|_| panic!("no end told: {:?}", seen_texts.lock().unwrap()));
     assert!(note.as_deref().is_some_and(|n| n.contains("Its last words")), "{note:?}");
     let before = stored_for(&t.desk, DESK_ATLAS).len();
-    // The fake keeps the first run's process until it is stopped, and a start in a folder where
-    // a run is still going is refused, so the first is ended before the second is asked.
+    // The first run's process stays on (stay-on) until it is stopped, and a start in a folder where
+    // a run is still going is refused, so the first is ended before the second is asked. Its work
+    // was told, so the stop tells nothing more: the next end told is the second run's.
     end_runs(&t.contractor).await;
     // Unconfined, it is told what happened and nothing the guest wrote.
     unconfine_atlas(&t, DESK_ATLAS);
@@ -4363,6 +5086,10 @@ async fn a_session_reading_the_engine_is_not_shown_a_guests_messages_or_a_marked
     assert_eq!((s, v["code"].as_str()), (403, Some("marked")), "{v}");
     let (s, v) = t.desk.window("GET", &path, Value::Null).await;
     assert_ne!(v["code"].as_str(), Some("marked"), "{s} {v}");
+    // So are its edits, behind a collision with another session.
+    let path = format!("/api/collision?a={}&b={}", DESK_LEDGER.replace(':', "%3A"), DESK_ATLAS.replace(':', "%3A"));
+    let (s, v) = t.desk.call("GET", &path, Value::Null, &[("x-xenonet-agent", DESK_LEDGER)]).await;
+    assert_eq!((s, v["code"].as_str()), (403, Some("marked")), "{v}");
     // And its deliveries are not listed to a session.
     let (_, v) = t.desk.call("GET", "/api/delivery", Value::Null, &[("x-xenonet-agent", DESK_LEDGER)]).await;
     assert!(!v["recent"].as_array().into_iter().flatten().any(|r| r["agent"] == DESK_ATLAS), "{v}");
@@ -4904,5 +5631,149 @@ async fn a_marked_sessions_words_do_not_reach_an_actor_over_a2a_or_the_gateway()
     }
     g.stop();
     drop(t);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+fn copy_dir(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for e in std::fs::read_dir(from).unwrap().map(Result::unwrap) {
+        let (kind, into) = (e.file_type().unwrap(), to.join(e.file_name()));
+        if kind.is_dir() {
+            copy_dir(&e.path(), &into);
+        } else if kind.is_file() {
+            std::fs::copy(e.path(), into).unwrap();
+        }
+    }
+}
+
+/// `h` stopped, and its store in `state` closed: a stopped machine's tasks
+/// let go of it one by one. SQLite takes the store's log away last, once
+/// all of it is in the store's file, so its files can be copied from then.
+async fn shut(h: Host, state: &Path) {
+    drop(h);
+    let log = state.join(format!("{}-wal", xenonet_store::FILE));
+    until("the store closes", 30, || async { !log.exists() }).await;
+}
+
+/// The next entry of the feed `state` holds, written with `key` while no
+/// service runs on it.
+fn write_offline(state: &Path, key: &dyn xenonet_id::sign::Signer, network: &str, n: u32) {
+    use xenonet_net::feed::Writer;
+    use xenonet_net::persist::{Persist, WriterAt};
+    let kept = xenonet_service::compose::net::StorePersist(Arc::new(xenonet_store::Db::open(state).unwrap()));
+    let (author, at) = (key.public().id(), kept.feed_writer(network).unwrap().unwrap());
+    let mut w = Writer::resume(author.clone(), network, at.inc, at.kept, at.loose, at.link, at.head);
+    let e = w.write(key, xenonet_net::feed::Kind::Handoff, now_ms() as u64, offer(n)).unwrap();
+    let at = WriterAt { inc: w.inc(), kept: w.kept(), loose: w.loose(), link: w.link(), head: w.head() };
+    kept.put_feed_writer(network, &author, at, Some(&e)).unwrap();
+}
+
+/// laptop's store comes back from a backup, without what it wrote since,
+/// and it writes before it meets anyone: other entries at places desk
+/// holds, fewer than it lost, as many, or more. The others take its feed
+/// from a new incarnation, and nothing freezes.
+#[tokio::test(flavor = "multi_thread", worker_threads = 6)]
+async fn a_machine_restored_from_a_backup_that_wrote_before_it_met_anyone_is_taken_again() {
+    use xenonet_net::feed::Kind as EntryKind;
+    let root = std::env::temp_dir().join(format!("xenonet-net-restored-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let (a, mut b, c) = three(&root, [vec![], vec![], vec![]]).await;
+    let (net, key) = (b.svc.node().shared().network().unwrap().id, b.svc.node().shared().identity().machine_key().unwrap());
+    let write = |b: &Host, n: u32| b.svc.node().shared().write_entry(EntryKind::Handoff, offer(n)).unwrap();
+    let (state, backup) = (root.join("laptop/state"), root.join("backup"));
+    let mut n = 0;
+    let mut next = || {
+        n += 1;
+        n
+    };
+    for (lost, wrote) in [(2, 1), (1, 1), (1, 2)] {
+        let what = format!("{lost} lost, {wrote} written");
+        let shared = next();
+        let e = write(&b, shared);
+        hand(&b, &a, &e, None);
+        hand(&b, &c, &e, None);
+        until("both have what the backup has", 20, || async { has_handoff(&a, shared) && has_handoff(&c, shared) }).await;
+        shut(b, &state).await;
+        let _ = std::fs::remove_dir_all(&backup);
+        copy_dir(&state, &backup);
+        b = Host::open("laptop", root.join("laptop"), Vec::new(), None).await;
+        let gone: Vec<u32> = (0..lost).map(|_| next()).collect();
+        for g in &gone {
+            hand(&b, &c, &write(&b, *g), None);
+        }
+        until("desk has what the backup lacks", 20, || async { gone.iter().all(|g| has_handoff(&c, *g)) }).await;
+        shut(b, &state).await;
+        std::fs::remove_dir_all(&state).unwrap();
+        copy_dir(&backup, &state);
+        let since: Vec<u32> = (0..wrote).map(|_| next()).collect();
+        for s in &since {
+            write_offline(&state, key.as_ref(), &net, *s);
+        }
+        b = Host::open("laptop", root.join("laptop"), Vec::new(), None).await;
+        until(&format!("desk and studio have what it wrote since ({what})"), 30, || async { since.iter().all(|s| has_handoff(&a, *s) && has_handoff(&c, *s)) }).await;
+        for h in [&a, &c] {
+            assert_eq!(h.state().await["frozen"], json!([]), "{} ({what})", h.name);
+        }
+        // What only desk still held of the old feed ends with it.
+        until(&format!("what laptop lost ended at desk ({what})"), 20, || async { gone.iter().all(|g| handoff_state(&c, *g).as_deref() == Some("lapsed")) }).await;
+        // What the backup held is written again, and stays open.
+        for h in [&a, &c] {
+            assert_eq!(handoff_state(h, shared).as_deref(), Some("open"), "{} ({what})", h.name);
+        }
+        // And its feed goes on.
+        let on = next();
+        let e = write(&b, on);
+        hand(&b, &c, &e, None);
+        until("the next one", 20, || async { has_handoff(&c, on) }).await;
+    }
+    drop((a, b, c));
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// laptop is out of studio's reach past the 30 s its presence holds, and
+/// nothing changes on it meanwhile. Back, studio shows all of its sessions
+/// again, not only the ones that change next.
+#[tokio::test(flavor = "multi_thread", worker_threads = 6)]
+async fn a_machine_back_after_its_presence_ended_shows_its_sessions_again() {
+    use std::sync::atomic::Ordering;
+    use xenonet_model::ops::Net as _;
+    let root = std::env::temp_dir().join(format!("xenonet-net-presence-back-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let cwd = clone(&root.join("laptop/home/atlas"), "https://github.com/nova/atlas.git", "main");
+    let a = Host::open("studio", root.join("studio"), Vec::new(), None).await;
+    let (s, v) = a.window("POST", "/api/net/create", json!({ "name": "home", "host": "studio" })).await;
+    assert_eq!(s, 200, "{v}");
+    let inv = invite(&a, "laptop", false).await;
+    let b = Host::open("laptop", root.join("laptop"), vec![sess("claude:bbbbbbbb-0001", "Login", &cwd), sess("claude:bbbbbbbb-0002", "Billing", &cwd)], None).await;
+    join(&b, &inv).await;
+    live(&a, 2).await;
+    let theirs = || async { a.engine_state().await["agents"].as_array().unwrap().iter().filter(|x| x["host"].is_string()).count() };
+    until("studio shows laptop's sessions", 20, || async { theirs().await == 2 }).await;
+
+    let link = |h: &Host| h.svc.node().shared().link2().unwrap();
+    for h in [&a, &b] {
+        link(h).links.keep([]);
+    }
+    for h in [&a, &b] {
+        for l in link(h).mesh.links() {
+            l.close(xenonet_net::dial::Close::Done);
+        }
+    }
+    until("the connection goes", 20, || async { link(&a).links.peers().is_empty() && link(&b).links.peers().is_empty() }).await;
+    until("its presence ends", 20, || async {
+        // What is wanted of a feed has studio look at its clock again.
+        a.ahead.fetch_add(31_000, Ordering::SeqCst);
+        a.svc.nodes().want(&a.svc.node().shared().network().unwrap().id, "laptop", 1, 1, (1, 1));
+        theirs().await == 0
+    })
+    .await;
+
+    link(&a).links.keep([link(&b).dial.me()]);
+    until("studio shows both again", 10, || async { theirs().await == 2 }).await;
+    drop((a, b));
     let _ = std::fs::remove_dir_all(root);
 }

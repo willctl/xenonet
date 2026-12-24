@@ -13,11 +13,13 @@ const NEAR: usize = 40;
 const HIDES: [&str; 4] = ["no_window", "NO_WINDOW", "0x0800_0000", "hide_window"];
 
 /// Commands that never run on Windows, by file and what they start.
-const UNIX_ONLY: [(&str, &str); 5] = [
+const UNIX_ONLY: [(&str, &str); 6] = [
     ("xenonet-mcp/src/process.rs", "\"ps\""),
     ("xenonet-state/src/runtime/git.rs", "xcode-select"),
     ("xenonet-state/src/runtime/live.rs", "\"security\""),
     ("xenonet-cli/src/commands/runs.rs", "\"stty\""),
+    // Everything below a run's process, found by parent (tree.rs, unix only: Windows has a job object).
+    ("xenonet-os/src/tree.rs", "\"/bin/ps\""),
     // A run that gets its sign-in on a descriptor (runs.rs, spawn_held, unix only).
     ("xenonet-service/src/compose/runtime/runs.rs", "Command::new(&how.program)"),
 ];

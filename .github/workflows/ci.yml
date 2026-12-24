@@ -22,7 +22,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: npm
@@ -81,20 +81,16 @@ jobs:
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       # Every crate's tests, so one run shows every failure.
       - run: cargo test --workspace --locked --no-fail-fast
-      # The throwaway mode's gate runs only here, on Linux, where the program
-      # does (docs/design/test-identity.md); --bin keeps target/debug/xenonet
-      # as it was.
-      - run: cargo test -p xenonet-http -p xenonet-service --features xenonet-service/throwaway --lib --locked
-      - run: cargo build -p xenonet-cli --features throwaway --bin xenonet-throwaway --locked
-      - run: node scripts/throwaway-binaries.mjs
   # What doesn't depend on the platform, once: formatting, docs, advisories,
-  # licenses, bans, sources and unused dependencies (npm run lint:rust).
+  # licenses, bans, sources and unused dependencies (npm run lint:rust). The
+  # throwaway mode's gate is tested and built only here too, on Linux, where
+  # the program runs (docs/design/test-identity.md).
   rust-lint:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
       # Compiling the two tools took most of this job; they only change with
@@ -105,10 +101,23 @@ jobs:
           path: |
             ~/.cargo/bin/cargo-deny
             ~/.cargo/bin/cargo-shear
-          key: rust-lint-tools-deny-0.20.2-shear-1.14.0
+          key: rust-lint-tools-deny-0.22.3-shear-1.14.1
+      # The registry and the debug build the rust job saves on Linux, so the
+      # dependencies come built. Only read here; a cache is found by its
+      # paths as well as its key, so they are the rust job's to the letter.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+            xenolith/rust/target/
+          key: rust-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'xenolith/rust/Cargo.lock') }}
+          restore-keys: rust-${{ runner.os }}-
       - run: rustup toolchain install
       - if: steps.tools.outputs.cache-hit != 'true'
-        run: cargo install --locked cargo-deny@0.20.2 cargo-shear@1.14.0
+        run: cargo install --locked cargo-deny@0.22.3 cargo-shear@1.14.1
       - run: npm run lint:rust
   # The formal models of feed delivery and of a space's chain
   # (formal/README.md): their scenarios, random runs of each design against
@@ -119,7 +128,7 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
       # Quint fetches its evaluator through GitHub's API without a token, and
@@ -133,6 +142,19 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
       - run: npm run formal
+  # Kani's proofs of the hybrid clock (crates/xenonet-id/src/hlc.rs): its
+  # packing, carry and order hold for every value, not only the ones a test
+  # samples. A job of its own, since Kani fetches its checker and a Rust
+  # toolchain, more than the formal job's time limit leaves room for.
+  kani:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: rustup toolchain install
+      - run: cargo install --locked kani-verifier@0.69.0
+      - run: cargo kani setup
+      - run: cargo kani -p xenonet-id
   updates:
     runs-on: windows-latest
     timeout-minutes: 30
@@ -140,7 +162,7 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: "0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: npm
@@ -182,7 +204,7 @@ jobs:
       CARGO_INCREMENTAL: "0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: npm
@@ -235,8 +257,9 @@ jobs:
           XENONET_SOFTWARE_RENDERING: "1"
           XENONET_E2E_SHARD: ${{ matrix.shard }}/4
       # A failing test saves what the window showed (the test instance's
-      # made-up data only), and Desktop's log is beside it. Both are in
-      # .xenonet, which the upload would otherwise pass over as hidden.
+      # made-up data only), and Desktop's log and its service's are beside it.
+      # All are in .xenonet, which the upload would otherwise pass over as
+      # hidden.
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

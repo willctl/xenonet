@@ -1,7 +1,8 @@
 import { escapeHtml as h } from "./format.js";
-import { modelOf, categoryOf } from "./shared/refusals-query.js";
 import "./refusals.css";
 
+const modelOf = (r) => r.signal?.model || r.session?.model || "";
+const categoryOf = (r) => r.signal?.category || "";
 const labels = { refusal: "Refusal", "refusal-recovered": "Recovered", reroute: "Reroute", "possible-refusal": "Possible refusal" };
 const defaults = () => ({ q: "", provider: "", kind: "", model: "", category: "", context: "", from: "", to: "", sort: "newest" });
 const stamp = (at) => new Date(at).toLocaleString();

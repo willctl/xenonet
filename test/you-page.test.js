@@ -61,7 +61,7 @@ function page({ keys = null, bridge = true, focused = true, visible = true, off 
     sent.push({ url, key: init.headers["x-xenonet-window"], body: JSON.parse(init.body), at: clock.t });
     reached.push([method, url]);
     const a = answers.shift() ?? { status: 200 };
-    return { ok: a.status < 300, status: a.status, headers: { get: (h) => a.headers?.[h] ?? null } };
+    return { ok: a.status < 300, status: a.status, headers: { get: (h) => a.headers?.[h] ?? null }, json: async () => a.body ?? {} };
   };
   const asked = { n: 0 };
   const desktop = bridge ? { windowKey: async () => (asked.n++, keys ? (keys.shift() ?? null) : KEY) } : null;
@@ -276,6 +276,24 @@ test("a refused key is asked for again once; actors off stop it; too many waits 
   assert.equal(busy.sent.length, 1);
   await busy.run(1);
   assert.deepEqual([busy.sent.length, busy.sent[1].body.did?.length], [2, 1], "after three seconds, with what it held");
+});
+
+test("the service starting again: what you did waits, a new service takes it with its own key, and one that had no actors is asked again", async () => {
+  // The second key goes to the read of your record.
+  const p = page({ keys: ["old", "old", "new"], answers: [{ status: 200 }, { status: 503, body: { code: "service-restarting" } }, { status: 401 }, { status: 200 }] });
+  await p.run(1000);
+  p.you.did("read", S1);
+  await p.run(1000);
+  assert.deepEqual([p.sent.length, p.you.reporting()], [2, true]);
+  await p.run(MIN);
+  assert.deepEqual(p.sent.slice(2).map((s) => [s.key, s.body.did?.length ?? 0]), [["old", 1], ["new", 1]]);
+
+  const off = page({ answers: [{ status: 503, body: { code: "off" } }] });
+  await off.run(MIN);
+  assert.equal(off.you.reporting(), false);
+  off.you.again();
+  await off.run(0);
+  assert.deepEqual([off.sent.length, off.you.reporting()], [2, true]);
 });
 
 test("off the map: nothing more is sent, and on again it starts over; kept for the window", async () => {

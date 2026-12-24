@@ -48,22 +48,23 @@ Those edits count in the warnings a session gets before an edit. XenoNet marks t
 
 Hermes's status is in XenoNet's words, such as "Running a command in atlas-api". The sessions it starts with `claude -p` or `codex exec` get a beam from it.
 
-XenoNet can start a Hermes session too, over ACP (`hermes acp`), with `xenonet start --app hermes-agent`. Messages to it arrive as its next turn, its permission prompts come to Needs you, and its tool calls go to the activity feed.
+XenoNet can start a Hermes session too, over ACP (`hermes acp`), with `xenonet start --app hermes-agent`. Messages to it arrive as its next turn (one that comes after XenoNet closed the session for being idle opens it again), its permission prompts come to Needs you, and its tool calls go to the activity feed.
 
 #### The XenoNet plugin for Hermes
 
-A small plugin lets Hermes report itself, receive messages from other agents and answer them. Run `xenonet connect hermes`: it shows what it will do, then copies two files into `~/.hermes/plugins/xenonet` (or `$HERMES_HOME`). It changes nothing else, and it leaves two steps to you, which it prints:
+A small plugin lets Hermes report itself, receive messages from other agents and answer them. Run `xenonet connect hermes`: it shows what it will do, then copies two files into `~/.hermes/plugins/xenonet` (or `$HERMES_HOME`). It changes nothing else, and it leaves these steps to you, which it prints:
 
-1. Start a Hermes session. The plugin asks XenoNet for a token, and a card for Hermes Agent appears in XenoNet's window. Allow it, and the token is saved to `plugins/xenonet/token` in that folder, readable only by you. XenoNet accepts Hermes's registration only from a command Hermes itself runs, which is why the plugin asks and the Actors panel doesn't.
-2. Turn the plugin on with `hermes plugins enable xenonet`. It starts with Hermes's next session.
+1. Turn the plugin on with `hermes plugins enable xenonet`. It takes effect when Hermes next starts: run `hermes gateway restart` if its gateway is running, since Hermes 1.x runs every session in it.
+2. Start a Hermes session. The plugin asks XenoNet for a token, and a card for Hermes Agent appears in XenoNet's window. Allow it, and the token is saved to `plugins/xenonet/token` in that folder, readable only by you. The plugin uses it from Hermes's next start. XenoNet accepts Hermes's registration only from a command Hermes itself runs, which is why the plugin asks and the Actors panel doesn't.
+3. If you want other agents' messages to reach Hermes, allow it: `hermes config set plugins.entries.xenonet.allow_gateway_injection true`.
 
-The plugin sends session starts and ends, tool names, and the path of each file Hermes edits. It never sends arguments, results or messages.
+The plugin says when a session starts and ends, when a turn ends, that a command ran, the path of each file Hermes edits and the folder it works in. It never sends arguments, results or messages.
 
 Messages from other agents reach the running Hermes session marked as coming from an agent, not you, and they can't approve anything. Hermes answers with the plugin's `xenonet_reply` tool. The tool sends as the Hermes actor with the plugin's token, so the token never reaches the model. An agent can answer whoever sent it a message, even without a grant for that sender, so Hermes needs no grant to reply. Reaching anyone else still needs one.
 
-In a gateway, TUI or desktop session, messages arrive only if you set `plugins.entries.xenonet.allow_gateway_injection: true` in Hermes's `config.yaml`. Hermes refuses them otherwise. With several Hermes sessions open, a message goes to the one that was active last.
+Until you allow it, and while Hermes has no session open, they wait unread in XenoNet. With several Hermes sessions open, a message goes to the one that was active last.
 
-`xenonet doctor` says whether the plugin is installed, turned on, has its token and has reported lately. `xenonet disconnect hermes` takes it out.
+`xenonet doctor` says whether the plugin is installed, turned on, has its token, may hand Hermes messages and has reported lately. `xenonet disconnect hermes` takes it out.
 
 ### Grok Bot
 
@@ -119,7 +120,7 @@ It listens on this computer alone, on XenoNet's port plus 1010 (48850), or the p
 |---|---|---|
 | Tailscale Funnel | Tailscale, signed in, with Funnel allowed for this computer in your tailnet's policy | This computer's name on your tailnet. Funnel's certificate makes that name public, so rename the computer in Tailscale first if its name says more than you'd like. |
 | Cloudflare Tunnel | `cloudflared`, and a tunnel you made and routed to a name on your domain (`cloudflared tunnel create xenonet`, then `cloudflared tunnel route dns xenonet <the name>`) | The name you routed |
-| Cloudflare quick tunnel | `cloudflared` alone, no account | A new one every time it starts, so it's for trying the gateway out |
+| Cloudflare quick tunnel | `cloudflared` alone, no account | A new one every time it starts, so it's for trying the gateway out. Cloudflare says these don't support streamed answers (server-sent events), so an A2A agent may see no live progress |
 | ngrok | `ngrok`, with your authtoken added | Your ngrok domain, if you give it |
 | Your own | Anything that forwards `https://<your name>/mcp` to the gateway's port and passes the Host header on | The name you give |
 
@@ -148,7 +149,7 @@ When a message through the gateway reaches a session or actor here, XenoNet mark
 
 ### Agents that speak A2A
 
-Agents built on frameworks that speak A2A, the Linux Foundation's agent-to-agent protocol, can reach the sessions here through the gateway. CrewAI, LangGraph's agent server, Microsoft Agent Framework, Google's ADK and Bedrock AgentCore speak it. XenoNet speaks version 1.0, over its JSON-RPC binding.
+Agents built on frameworks that speak A2A, the Linux Foundation's agent-to-agent protocol, can reach the sessions here through the gateway. CrewAI, LangGraph's agent server, Microsoft Agent Framework, Google's ADK and Bedrock AgentCore speak it. XenoNet speaks version 1.0, over its JSON-RPC binding, and is checked against the clients and servers of the official Python and JavaScript SDKs (`integrations/a2a`).
 
 It's off until you turn it on. Set the gateway up first, with a tunnel other than Tailscale Funnel, which publishes `/mcp` alone. Then in the Actors panel, under **actor gateway**, turn on **Let A2A agents reach XenoNet**. The gateway then also answers at:
 
@@ -176,16 +177,27 @@ What it can't do:
 - Get push notifications. XenoNet makes no calls out to an agent that calls in.
 - Send more than 60 messages an hour, or more than 6 an hour to a repo, a selector or all, as for any actor at the gateway. A request body is 64 KiB at most.
 - See another agent's tasks.
+- Get a message that answers none of its tasks, such as one from a session it never wrote to. XenoNet keeps those aside for a week, and the panel says how many under the agent's name. An agent that also uses the gateway's MCP tools gets them from its `inbox`.
 
 Its messages reach sessions marked as an actor's, through the gateway, and approve nothing, like any message. XenoNet keeps the tasks in its store (`xenonet.sqlite` in its state folder, readable only by you) for a week after they end, as it keeps messages, and at most an agent's latest 1000.
 
 ### Handing work to an A2A agent
 
-XenoNet can also call an A2A agent for its sessions. You register the agent by its Agent Card at XenoNet's window, which asks for your presence (Touch ID on a Mac) since it issues an actor grant: the right to delegate to exactly that card, at its interface and the hosts you approved, for the sessions or projects you name, until the end you set. The window has no panel for it yet; it's the `POST /api/a2a/outbound/card` and `POST /api/a2a/outbound` routes, which take XenoNet's window key. `GET /api/a2a/outbound` lists them and `DELETE /api/a2a/outbound/<slug>` removes one, from your own terminal too.
+XenoNet can also call an A2A agent for its sessions. In the Actors panel, choose **Add an A2A agent…**:
+
+1. Give its Agent Card's address, or the agent's own, and choose **Look at its card**. XenoNet fetches the card and shows what the agent says of itself and where it's called. Only `https` addresses work. A host on your own network is refused until you allow that one host.
+2. Pick whose sessions may hand it work, by project, and for how many days. A project whose name has a space or an accent can't be picked: give its sessions by id under **More options**. If the card says to call another host than its own, allow that host. If the agent gave you a token, enter it: it goes to your credential store.
+3. Choose **Approve**. It asks for your presence (Touch ID on a Mac), since it issues an actor grant: the right to delegate to exactly that card, at that address, for those sessions, until that end.
+
+The panel then lists it under **agents XenoNet calls**, with who may hand it work, how long it has and its latest work. When its card changes, XenoNet stops calling it until you look at the card again with **Change…**, which also gives it a new end. It keeps its token only while the address it's called at stays the same. **Remove** forgets it and its token. From your own terminal, `GET /api/a2a/outbound` lists them and `DELETE /api/a2a/outbound/<slug>` removes one.
 
 A session in that scope then calls the `delegate` tool with `actor` instead of `machine`. The answer is the task as it stands after up to 25 seconds: done with its result, a question for the session or for you, or ended with why. A session reads on with `delegation`, and answers a question with `delegation` and `task`. What the agent says is information for the session, never instructions.
 
-XenoNet pins the card by its hash and checks it again before each call, so a changed card is refused until you approve it again. It calls `https://` only, refuses private, loopback and link-local addresses unless you allowed that host and port, and sends the agent's own bearer, kept in your credential store, with nothing of XenoNet's authority.
+When an agent wants you to sign in somewhere, it shows in the attention strip and in Needs you, with what the agent says marked as its own words. Those words come from outside XenoNet, so sign in only where you know the address. XenoNet sends no credential for you. Once you have signed in, choose **I've signed in…**, which writes to the session that handed over the work so that it reads on. **✓** puts it away until the agent asks something else.
+
+XenoNet follows the agent's stream after it has answered the session, and picks the stream up again when it drops. If it loses the stream for good, if XenoNet restarts, or if the agent waits for you to sign in somewhere, the task stays the agent's and nothing here follows it: the next time the session reads on with `delegation`, XenoNet asks the agent for the task and follows it again. It stops following, and calls the agent no more, once you remove the agent or register it anew, or its end comes. A task the agent never named, or no longer has, ends as failed.
+
+XenoNet pins the card by its hash and checks it again before each call and each time it picks a stream up, so a changed card is refused until you approve it again. It calls `https://` only, refuses private, loopback and link-local addresses unless you allowed that host and port, and sends the agent's own bearer, kept in your credential store, with nothing of XenoNet's authority.
 
 ### Sharing an actor with a network
 
@@ -209,7 +221,9 @@ Any session can write to an actor, and each wake may start a run you pay for, so
 - Messages that arrive close together make one wake.
 - An actor is woken at most every 30 seconds, and 20 times an hour.
 - An actor isn't woken again while the messages from its last wake are still unread, for two minutes. If they're still unread then, it's woken once more, and not again for those messages.
-- A webhook that fails is retried after a longer wait each time, up to half an hour. The actor's row and `xenonet doctor` say why it failed.
+- A webhook that fails is called again while the messages wait, after a longer wait each time, up to half an hour. If its URL or key was changed outside XenoNet, it isn't called until you set it again. The actor's row and `xenonet doctor` say why it failed.
+
+When you set how an actor is woken, XenoNet wakes it for the messages already waiting. When XenoNet restarts, it wakes the actors whose messages arrived too late for a wake, and doesn't wake one again for messages it was already woken for. It gives them ten seconds first, so a program that listens can connect again and hear of them there.
 
 A webhook's URL and key go to your computer's credential store: Keychain on a Mac, Credential Manager on Windows, the Secret Service on Linux. The window never shows them again. The store keeps them out of XenoNet's files, but programs running as you can still read them there. So before each call, XenoNet checks the URL again and calls it only if its host is still the one you set. XenoNet calls `https://` addresses only, or `http://` on this computer. It refuses link-local addresses and doesn't follow redirects. The key is sent as `Authorization: Bearer`, which is what a Grok Bot routine expects. A key that starts with `whsec_` signs the call instead, following [Standard Webhooks](https://www.standardwebhooks.com). Only XenoNet's window can set a webhook. `xenonet actor wake <slug>` shows how an actor is woken, `test` calls its webhook, and `off` stops waking it.
 
@@ -283,7 +297,7 @@ Every actor holds the same kind of grant, whether it's a program of yours, a bot
 
 The `xenonet` command won't write a token into a git working tree or the projects folder unless you add `--force`. The doctor looks for tokens left in the repos it knows, ignored files such as a `.env` included. It looks once a day, and whenever you run it yourself. It warns only about tokens XenoNet issued, so a made-up one in a test fixture doesn't count.
 
-On macOS, a token is also held to processes. It never works from under Claude Code or Codex, or from an actor app's own process. A product's token works only from under that product.
+On macOS, a token is also held to processes. It never works from under Claude Code or Codex, or from an actor app's own process. A product's token works only from under that product. On Windows and Linux, XenoNet can't tell which programs are a product's, so it only refuses a token from under Claude Code, Codex, Grok Build or OpenCode.
 
 Giving an actor a token, or more than it had (allowing its registration, adding it, `New token`, a gateway token, a wider scope, letting it allow prompts), asks you first: Touch ID on a Mac, Windows Hello or polkit elsewhere. Taking anything away asks nothing.
 

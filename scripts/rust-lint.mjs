@@ -19,6 +19,9 @@ const checks = [
   ["throwaway clippy", ["clippy", "-p", "xenonet-http", "-p", "xenonet-service", "--features", "xenonet-service/throwaway", "--all-targets", "--locked", "--", "-D", "warnings"]],
   ["throwaway program", ["clippy", "-p", "xenonet-cli", "--features", "throwaway", "--bin", "xenonet-throwaway", "--locked", "--", "-D", "warnings"]],
   ["throwaway build", ["build", "-p", "xenonet-cli", "--features", "throwaway", "--bin", "xenonet-throwaway", "--locked"]],
+  // The fuzz targets are a workspace of their own, which no other check
+  // builds, so a function they call can change without them.
+  ["fuzz targets", ["check", "--manifest-path", "fuzz/Cargo.toml", "--bins", "--locked"]],
   ["docs", ["doc", "--workspace", "--no-deps", "--locked"], { RUSTDOCFLAGS: "-D warnings" }],
   // Advisories, licenses, bans and sources, from deny.toml.
   ["dependencies", ["deny", "--locked", "check"], {}, "cargo install --locked cargo-deny"],

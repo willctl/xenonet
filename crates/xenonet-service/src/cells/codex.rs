@@ -26,11 +26,11 @@ pub struct Pin {
 }
 
 pub const PIN: Pin = Pin {
-    version: "0.171.0",
-    aarch64_sha256: "bcf50b836385e51bd2976ab2bbe92b1b08a1cbe37712eb8dbe378aa78d24871c",
-    x86_64_sha256: "01baa2e47809f8597be5b2f8abd4e4dfe3fb5bcb6e504c2fbaaad97056c15e8d",
-    host_aarch64_sha256: "7669c881b78669b5f13ddb99996b5cef3fb10dab5b69f43be31d19e82e9cd62b",
-    host_x86_64_sha256: "d78619030c1b8d0a4d9c9c67667c1bfa23ad9d9edc63d87ffeaa86796f3d868c",
+    version: "0.180.0",
+    aarch64_sha256: "4ed8e88d543f90fb5d695303f739f3ec50a515cf1d8cf04f6c24e3d5c9b7409c",
+    x86_64_sha256: "5e71d014a798f154f0bf569f7b3b580b6506ddc3981fadbe8c7947c9bb8ea008",
+    host_aarch64_sha256: "e8bf862489d767f387807ddfd3b1c2c5fd51ecfba38d9fc432a35c83b92590e8",
+    host_x86_64_sha256: "2de8c46ca180946201e04e0ccbdadc595c859b95a4530310ae07b9e6a9636c98",
 };
 
 /// The cell's CPU, as Codex's release names it.
@@ -276,9 +276,9 @@ impl CellRunner {
     /// Runs the plan in a clone of the prepared cell: the program is Codex's
     /// wrapper, the API key goes in first on standard input and then the
     /// prompt, and what comes back is the result folder, the manifest and the
-    /// changes. The cell is removed however this ends.
-    pub fn run_codex(&self, run: &CodexRun<'_>) -> Result<CodexOutcome, ConfineError> {
-        self.run_job(run)
+    /// changes. The cell, called `cell`, is removed however this ends.
+    pub fn run_codex(&self, run: &CodexRun<'_>, cell: &adytum::CellName) -> Result<CodexOutcome, ConfineError> {
+        self.run_job(run, cell)
     }
 }
 
@@ -429,7 +429,7 @@ mod tests {
     fn go(w: &World) -> Result<CodexOutcome, ConfineError> {
         let key = RunSecret::new(KEY.into());
         let plan = make_plan(w, "codex");
-        w.runner.run_codex(&CodexRun::key(&plan, &key))
+        w.runner.run_codex(&CodexRun::key(&plan, &key), &w.runner.new_name().expect("a name"))
     }
 
     fn execs(w: &World) -> Vec<Exec> {
@@ -466,7 +466,7 @@ mod tests {
         let plan = make_plan(&w, "codex");
         assert_eq!(plan.program, CELL_RUN_PROGRAM_CODEX, "Codex's own wrapper");
         let before = w.driver.calls().len();
-        let out = w.runner.run_codex(&CodexRun::key(&plan, &key)).expect("runs");
+        let out = w.runner.run_codex(&CodexRun::key(&plan, &key), &w.runner.new_name().expect("a name")).expect("runs");
         assert!(!format!("{plan:?}").contains("made-up") && !format!("{key:?}").contains("made-up") && !format!("{out:?}").contains("made-up"));
         assert_eq!(plan.stdin.as_deref(), Some(b"tidy atlas".as_slice()), "the plan holds the prompt alone");
         let mut with_key = 0;
@@ -646,12 +646,15 @@ mod tests {
         // The Claude Code wrapper for a Codex run.
         let mut for_claude = make_plan(&w, "codex");
         for_claude.program = CELL_RUN_PROGRAM.to_owned();
-        let err = w.runner.run_codex(&CodexRun::key(&for_claude, &RunSecret::new(KEY.into()))).expect_err("refused");
+        let err = w.runner.run_codex(&CodexRun::key(&for_claude, &RunSecret::new(KEY.into())), &w.runner.new_name().expect("a name")).expect_err("refused");
         assert!(matches!(err, ConfineError::ProgramRefused { ref program } if program == CELL_RUN_PROGRAM), "{err}");
         // Codex's wrapper for a Claude Code run.
         let mut for_codex = make_plan(&w, "claude");
         for_codex.program = CELL_RUN_PROGRAM_CODEX.to_owned();
-        let err = w.runner.run_claude(&ClaudeRun { plan: &for_codex, token: &RunSecret::new("sk-ant-made-up-token-0123456789".into()), domains: &[] }).expect_err("refused");
+        let err = w
+            .runner
+            .run_claude(&ClaudeRun { plan: &for_codex, token: &RunSecret::new("sk-ant-made-up-token-0123456789".into()), domains: &[] }, &w.runner.new_name().expect("a name"))
+            .expect_err("refused");
         assert!(matches!(err, ConfineError::ProgramRefused { ref program } if program == CELL_RUN_PROGRAM_CODEX), "{err}");
         // And each app's own plan names its own wrapper.
         assert_eq!((make_plan(&w, "claude").program.as_str(), make_plan(&w, "codex").program.as_str()), (CELL_RUN_PROGRAM, CELL_RUN_PROGRAM_CODEX));
@@ -666,11 +669,14 @@ mod tests {
         let before = w.driver.calls().len();
         let mut plan = make_plan(&w, "claude");
         plan.program = CELL_RUN_PROGRAM_CODEX.to_owned();
-        let err = w.runner.run_codex(&CodexRun::key(&plan, &RunSecret::new(KEY.into()))).expect_err("refused");
+        let err = w.runner.run_codex(&CodexRun::key(&plan, &RunSecret::new(KEY.into())), &w.runner.new_name().expect("a name")).expect_err("refused");
         assert!(err.to_string().contains("claude") && err.to_string().contains("codex"), "{err}");
         let mut plan = make_plan(&w, "codex");
         plan.program = CELL_RUN_PROGRAM.to_owned();
-        assert!(w.runner.run_claude(&ClaudeRun { plan: &plan, token: &RunSecret::new("sk-ant-made-up-token-0123456789".into()), domains: &[] }).is_err());
+        assert!(w
+            .runner
+            .run_claude(&ClaudeRun { plan: &plan, token: &RunSecret::new("sk-ant-made-up-token-0123456789".into()), domains: &[] }, &w.runner.new_name().expect("a name"))
+            .is_err());
         assert_eq!(w.driver.calls().len(), before, "nothing was made");
         cleanup(&w);
     }
@@ -688,7 +694,9 @@ mod tests {
         assert!(err.to_string().contains("without Codex") && err.to_string().contains("xenonet cells prepare"), "{err}");
         assert_eq!(w.driver.calls().len(), before, "nothing was made");
         let claude_plan = make_plan(&w, "claude");
-        w.runner.run_claude(&ClaudeRun { plan: &claude_plan, token: &RunSecret::new("sk-ant-made-up-token-0123456789".into()), domains: &[] }).expect("Claude Code still runs");
+        w.runner
+            .run_claude(&ClaudeRun { plan: &claude_plan, token: &RunSecret::new("sk-ant-made-up-token-0123456789".into()), domains: &[] }, &w.runner.new_name().expect("a name"))
+            .expect("Claude Code still runs");
         cleanup(&w);
     }
 
@@ -705,7 +713,7 @@ mod tests {
         let secret: &'static RunSecret = Box::leak(Box::new(RunSecret::holding(file.to_owned(), xenonet_codex::signin::tokens_of(file))));
         let plan: &'static CellPlan = Box::leak(Box::new(make_plan(w, "codex")));
         let run = CodexRun::session(plan, secret);
-        let out = w.runner.run_codex(&run);
+        let out = w.runner.run_codex(&run, &w.runner.new_name().expect("a name"));
         (run, out)
     }
 
@@ -949,7 +957,11 @@ mod tests {
         assert_ne!(PIN.aarch64_sha256, PIN.x86_64_sha256);
         assert_eq!(PIN.sha256("aarch64"), PIN.aarch64_sha256);
         assert_eq!(PIN.sha256("x86_64"), PIN.x86_64_sha256);
-        assert_eq!(PIN.url("x86_64"), "https://github.com/openai/codex/releases/download/rust-v0.171.0/codex-x86_64-unknown-linux-musl.tar.gz");
+        assert_eq!(PIN.url("x86_64"), format!("https://github.com/openai/codex/releases/download/rust-v{}/codex-x86_64-unknown-linux-musl.tar.gz", PIN.version));
+        // Its record, which npm run integrations -- outdated reads.
+        let record: serde_json::Value = serde_json::from_str(include_str!("../../../../integrations/adytum/integration.json")).expect("the record");
+        let codex = record["upstream"].as_array().and_then(|u| u.iter().find(|u| u["name"] == "openai/codex")).expect("Codex's release");
+        assert_eq!(codex["verified"], PIN.version, "integrations/adytum says the version a cell installs");
     }
 
     #[test]

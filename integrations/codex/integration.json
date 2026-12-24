@@ -1,0 +1,106 @@
+{
+  "schema": "integration/v1",
+  "id": "codex",
+  "name": "Codex",
+  "kind": "harness",
+  "owner": [
+    "adapters/codex",
+    "schemas/vendor/openai/codex"
+  ],
+  "upstream": [
+    {
+      "name": "@openai/codex",
+      "registry": "npm",
+      "repo": "openai/codex",
+      "channel": "latest",
+      "verified": "0.180.0",
+      "checked": "2026-12-23",
+      "page": "https://github.com/openai/codex/releases"
+    }
+  ],
+  "surfaces": [
+    {
+      "name": "command line and feature switches",
+      "how": "live",
+      "used": [
+        "adapters/codex/src/lib.rs",
+        "adapters/codex/src/connect.rs",
+        "adapters/codex/src/asked.rs",
+        "adapters/codex/src/sandbox.rs",
+        "crates/xenonet-service/src/cells/wrapper.rs",
+        "crates/xenonet-state/src/digest.rs"
+      ],
+      "snapshot": "contract/cli.json",
+      "source": "codex <command> --help, codex features list, codex mcp get --json",
+      "verified": "0.180.0"
+    },
+    {
+      "name": "app-server protocol",
+      "how": "live",
+      "used": [
+        "adapters/codex/src/reader/app_server.rs",
+        "adapters/codex/src/reader/threads.rs",
+        "schemas/vendor/openai/codex/app-server/v1.json"
+      ],
+      "snapshot": "contract/app-server.json",
+      "source": "codex app-server generate-json-schema --experimental",
+      "verified": "0.180.0"
+    },
+    {
+      "name": "a headless run's events",
+      "how": "live",
+      "used": [
+        "adapters/codex/src/lib.rs",
+        "adapters/codex/src/sandbox.rs"
+      ],
+      "snapshot": "contract/run.json",
+      "source": "codex exec --json, with a made-up model",
+      "verified": "0.180.0"
+    },
+    {
+      "name": "hooks and MCP calls",
+      "how": "live",
+      "used": [
+        "adapters/codex/src/connect.rs",
+        "src/shared/apps.js",
+        "crates/xenonet-engine/src/engine.rs",
+        "crates/xenonet-mcp/src/xenonet.rs"
+      ],
+      "snapshot": "contract/hooks.json",
+      "source": "every hook event in hooks.json, and an MCP server's calls, during that run",
+      "verified": "0.180.0"
+    },
+    {
+      "name": "rollouts",
+      "how": "live",
+      "used": [
+        "adapters/codex/src/reader.rs",
+        "adapters/codex/src/reader/rollouts.rs",
+        "crates/xenonet-sources/src/line_events.rs",
+        "schemas/vendor/openai/codex/rollout-line/v1.json"
+      ],
+      "snapshot": "contract/rollout.json",
+      "source": "the rollouts that run and its subagent left",
+      "verified": "0.180.0"
+    },
+    {
+      "name": "state database",
+      "how": "live",
+      "used": [
+        "adapters/codex/src/reader/state_db.rs",
+        "schemas/vendor/openai/codex/state-db/v1.json"
+      ],
+      "snapshot": "contract/state-db.json",
+      "source": "the state_<n>.sqlite that run made",
+      "verified": "0.180.0"
+    }
+  ],
+  "minimum": null,
+  "unverified": [
+    "A rollout Codex compressed itself (.jsonl.zst): 0.180.0 left month-old rollouts as they were with local_thread_store_compression on. Check one from ~/.codex/archived_sessions once Codex writes them.",
+    "macOS and Windows: the background server's socket and its processes there, commandWindows in hooks.json, and the sandbox on macOS with 0.180.0 (0.171.0 was seen).",
+    "The settings of a cell signed in to ChatGPT: 0.180.0 takes the files under --strict-config and stops at the sign-in. Run one signed in to see the permission profile hold.",
+    "The legacy subagent tools (multi_agent), whose rollout items name several threads: no model tried offered them."
+  ],
+  "notes": "Since at least 0.171.0 the interactive Codex runs its threads in one background server (codex app-server --managed-daemon, feature daemon_auto_start), not in the terminal's process: hooks and MCP servers are that server's children, its threads are listed with the source vscode, and a thread's SessionEnd comes about a minute after its window closes. While the server has a thread, codex exec resume is refused (it already has an active writer), and codex exec resume --remote unix:// joins it. codex --no-daemon keeps a thread in its own terminal. A subagent's rollout opens with a copy of its parent's lines, up to subagent_history_start_ordinal. thread/list leaves out forkedFromId, and subagents that were given no prompt of a person's; thread/list with ancestorThreadId has those."
+}

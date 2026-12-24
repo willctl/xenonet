@@ -39,8 +39,9 @@ contextBridge.exposeInMainWorld("xenonetDesktop", {
   // Films of the day: start recording the window, then stop (to an MP4 in
   // the videos folder).
   record: (opts) => ipcRenderer.invoke("app:record", opts),
-  // The folder picker, for choosing the projects folder (src/root.js): the
-  // folder picked, or null.
+  // The folder picker, for choosing the projects folder (src/root.js) or,
+  // with what: "app", an app's folder (src/app-folders.js): the folder
+  // picked, or null.
   chooseFolder: (opts) => ipcRenderer.invoke("app:choose-folder", opts),
   onSelect: (fn) => ipcRenderer.on("app:select", (_e, id) => fn(id)),
   onCommand: (fn) => ipcRenderer.on("app:command", (_e, cmd) => fn(cmd)),
@@ -56,6 +57,9 @@ contextBridge.exposeInMainWorld("xenonetDesktop", {
   // the desktop app gives it to this page alone, and null when it didn't
   // start the server. Kept in memory by the page, never in a URL.
   windowKey: () => ipcRenderer.invoke("app:window-key"),
+  // The service answers again after it went away: the page's key and cookie
+  // are in place, for it to read what it missed (src/link-resync.js).
+  onServiceBack: (fn) => ipcRenderer.on("app:service-back", () => fn()),
   // Whether XenoNet's window shows, "shown" or "hidden" (minimized counts),
   // for the page's word on you (src/you.js): the page keeps drawing while
   // the window is hidden, so it never sees itself hidden. Asked once, then

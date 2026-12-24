@@ -1,8 +1,27 @@
-The Claude Code sign-in for the sessions XenoNet runs itself: the ones it
-starts (xenonet start, Start a session…) and the ones it resumes or forks
-to deliver a message at once. They run headless, so they can't sign in by
-themselves. When Claude Code's own sign-in has expired, or this machine
-has only Claude desktop's Claude Code, give XenoNet a long-lived token.
+The sessions XenoNet runs itself: the ones it starts (xenonet start, Start
+a session…, an intent, a delegation, another machine's or an actor's ask,
+a run in a cell) and the ones it resumes or forks to deliver a message at
+once. Nobody watches them, so each has a time limit and a step limit (a
+step is one answer of the model) from its start. Reaching one ends the run,
+mid-command if need be, and for good: after that only your own message
+starts another turn of that session.
+
+  xenonet runs list       what runs now, each with the id that stops it
+  xenonet runs stop <run> ends that one and leaves the others be
+  xenonet runs stop --all ends all of them, and pauses XenoNet so nothing
+                          starts behind them (xenonet live resume undoes the
+                          pause)
+  xenonet runs limits [set --minutes <n> --steps <n> | clear]
+                          what a run that starts from now on is held to: 30
+                          minutes and 200 steps until you say otherwise.
+                          Codex takes no step limit of its own: XenoNet
+                          counts what a run it starts prints, but a Codex
+                          turn it resumes, or one in a cell, has its time
+                          limit alone
+
+They run headless, so they can't sign in by themselves. When Claude Code's
+own sign-in has expired, or this machine has only Claude desktop's Claude
+Code, give XenoNet a long-lived token.
 
   xenonet runs [status]   whether XenoNet's runs have a token, and where it's kept
   xenonet runs sign-in    paste the token `claude setup-token` printed. It goes
@@ -14,7 +33,7 @@ has only Claude desktop's Claude Code, give XenoNet a long-lived token.
                           signs XenoNet's Codex runs in a cell in with your
                           ChatGPT subscription: it prints a link and a code,
                           you enter the code at OpenAI's page (turn on
-                          "Enable device code login" in ChatGPT's security
+                          device code sign-in in ChatGPT's security
                           settings first). The sign-in is XenoNet's own, made
                           in a cell, never your Mac's Codex sign-in, and a run
                           counts against your plan's usage limits, shared with
@@ -32,10 +51,17 @@ has only Claude desktop's Claude Code, give XenoNet a long-lived token.
                           or a delegation's (none until you set some, e.g.
                           xenonet runs domains set github.com '*.npmjs.org').
                           A run you start yourself names any
+  xenonet runs signs      what the runs in an app's sandbox reached for: a
+                          sign-in, a cloud metadata address, a container
+                          engine, the model's API by hand, a way around the
+                          proxy, their own settings, a write outside their
+                          folder. It says what their calls show, not that it
+                          was an attack, and whether a run's kept output was
+                          changed since
 
   claude setup-token
   xenonet runs sign-in
 
-Signing in is yours: XenoNet refuses it from under an agent. A run that
-couldn't sign in ends saying so, and Needs you shows which machine needs
-it.
+Signing in, the limits and the stop are yours: XenoNet refuses them from
+under an agent. A run that couldn't sign in ends saying so, and Needs you
+shows which machine needs it.

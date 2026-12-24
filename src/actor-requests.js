@@ -18,12 +18,19 @@ import { timeAgo } from "./format.js";
 // what was there a moment before can't land on it.
 export const ARM_MS = 1000;
 
+// The code of the 503 Desktop answers for a service that's starting again
+// (electron/desktop-server.js). The service's own 503 says a part of it is
+// off, for as long as it runs; this one says nothing of the service.
+export const RESTARTING = "service-restarting";
+
 // Calls to the window's routes (crates/xenonet-http/src/routes), with the key.
-// A 403 `yours` may mean the server started again with a new key, so the
-// key is asked for again once. Each answers { ok, status, code, error,
-// data }; without a key, status 0 and code no-key.
+// A 401 or a 403 `yours` may mean the server started again with a new key, so
+// the key is asked for again once. Each answers { ok, status, code, error,
+// data }; without a key, status 0 and code no-key, and with no service to
+// answer, status 0 and code unreachable.
 export function createWindowCalls({ desktop = null, request = (...a) => globalThis.fetch(...a) } = {}) {
   let key = null;
+  const unreachable = (error) => ({ ok: false, status: 0, code: "unreachable", error, data: {} });
   const none = { ok: false, status: 0, code: "no-key", error: "Only XenoNet's own window can do that", data: {} };
 
   async function call(method, path, body) {
@@ -35,10 +42,11 @@ export function createWindowCalls({ desktop = null, request = (...a) => globalTh
       try {
         res = await request(path, { method, headers: { "x-xenonet-window": key, ...(body === undefined ? {} : { "content-type": "application/json" }) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
       } catch {
-        return { ok: false, status: 0, code: "unreachable", error: "XenoNet didn't answer", data: {} };
+        return unreachable("XenoNet didn't answer");
       }
       const data = await res.json().catch(() => ({}));
-      if (res.status === 403 && data.code === "yours" && !tries) {
+      if (data.code === RESTARTING) return unreachable(data.error);
+      if ((res.status === 401 || (res.status === 403 && data.code === "yours")) && !tries) {
         key = null;
         continue;
       }
@@ -54,12 +62,12 @@ export function createWindowCalls({ desktop = null, request = (...a) => globalTh
     for (let tries = 0; ; tries++) {
       if (desktop?.windowKey) key ??= (await desktop.windowKey().catch(() => null)) ?? null;
       const res = await request(path, key ? { headers: { "x-xenonet-window": key } } : undefined);
-      if (res.status !== 403 || !key || tries) return res;
+      if ((res.status !== 401 && res.status !== 403) || !key || tries) return res;
       const body = await res
         .clone()
         .json()
         .catch(() => ({}));
-      if (body.code !== "window") return res;
+      if (res.status === 403 && body.code !== "window") return res;
       key = null;
     }
   }
@@ -132,6 +140,13 @@ export function createActorRequests({ calls, onChange = () => {}, now = Date.now
       if (canDecide === false) return changed();
       refresh();
     },
+    // The service is back, and may be another: whether it keeps actors, and
+    // whether it takes this window's key, are asked afresh.
+    again() {
+      off = false;
+      canDecide = null;
+      return refresh();
+    },
     // Actors are off here (XENONET_ACTORS=off): nothing waits, or ever will.
     setOff() {
       off = true;
@@ -188,7 +203,10 @@ export function createActorTokens({ calls }) {
     return view();
   }
 
-  return { refresh, view, of: (id) => tokens.find((t) => t.actor === id) ?? null };
+  // The service is back: whether it keeps actors is asked again at the next
+  // read.
+  const again = () => void (off = false);
+  return { refresh, again, view, of: (id) => tokens.find((t) => t.actor === id) ?? null };
 }
 
 const DAY_MS = 86400e3;

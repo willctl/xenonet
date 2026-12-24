@@ -22,7 +22,7 @@ use xenonet_model::usage::{Speed, TokenUsage};
 use xenonet_os::paths;
 use xenonet_sources::line_events::{self, broken_at, user_text, End, Field, Kind, LineEvent, LineFile};
 use xenonet_sources::lines::{codex_kind_of, opt_prop, prop, CodexLine};
-use xenonet_sources::live::js::{ev, index0, is_str, js_max, map_opt, nn, num_of, nv, obj, object_keys, or0, pages_extra, strict_eq, sv, tpl};
+use xenonet_sources::live::js::{ev, is_str, js_max, map_opt, nn, num_of, nv, obj, object_keys, or0, pages_extra, strict_eq, sv, tpl};
 use xenonet_sources::live::telemetry::{project_limit, refusals};
 use xenonet_sources::live::{clip, clip_value, codex_edits, command_text, patch_files, string_of, wiki_pages_of};
 use xenonet_text::json::number;
@@ -33,11 +33,14 @@ pub const SOURCE: &str = "openai/codex/rollout-line";
 /// What the reader keeps of a rollout as its lines come: whether its
 /// prompts are its completed user messages yet, and the prompt its last
 /// user_message event made (its sequence number, and the turn it came
-/// in), which the first completed user message may repeat.
+/// in), which the first completed user message may repeat. A subagent's
+/// rollout opens with a copy of its parent's history: `own` is the ordinal
+/// of the first line that's its own.
 #[derive(Default)]
 struct Rollout {
     items: bool,
     event_prompt: Option<(u64, f64)>,
+    own: f64,
 }
 
 /// The reader: Codex's rate limits in XenoNet's shape, their samples, and
@@ -82,6 +85,23 @@ impl Reader {
     // lines come.
     fn file(&self, id: &str) -> LineFile {
         LineFile { items: self.rollouts.get(id).is_some_and(|r| r.items), follow: true, ..LineFile::default() }
+    }
+
+    // Whether a line is one of its parent's, copied into a subagent's
+    // rollout: the parent's calls, patches and refusals are read in the
+    // parent's own. The subagent's first line says where its own begin, and
+    // the parent's first line, copied after it, says its own.
+    fn copied(&mut self, id: &str, raw: &Value) -> bool {
+        let ordinal = raw.get("ordinal").and_then(Value::as_f64);
+        if raw.get("type").and_then(Value::as_str) == Some("session_meta") {
+            let meta = raw.get("payload");
+            let whose = meta.and_then(|m| m.get("id")).and_then(Value::as_str);
+            if whose.is_some() && whose == id.strip_prefix("codex:") {
+                self.rollout(id).own = meta.and_then(|m| m.get("subagent_history_start_ordinal")).and_then(Value::as_f64).unwrap_or(0.0);
+                return false;
+            }
+        }
+        ordinal.is_some_and(|o| o < self.rollouts.get(id).map_or(0.0, |r| r.own))
     }
 
     #[expect(clippy::too_many_arguments, reason = "a line's events and its time, handed down as each part works them out")]
@@ -224,8 +244,8 @@ impl Reader {
     }
 
     // A user_message event: a prompt while the rollout has no completed
-    // user message (`codex exec` writes none, nor did Codex before 0.130),
-    // passed by once it has (the mapper says which).
+    // user message (Codex before 0.130 wrote none, nor did `codex exec` for
+    // longer), passed by once it has (the mapper says which).
     #[expect(clippy::too_many_arguments, reason = "an event's text and its time, handed down as each part works them out")]
     fn user_event(&mut self, t: &mut dyn Tail, i: usize, text: &str, ts: f64, live: bool, now: f64, out: &mut Vec<Emit>) {
         t.add_prompt(i, text, ts);
@@ -238,8 +258,17 @@ impl Reader {
 
     /// Codex's rate limits in XenoNet's own shape (the snapshot's
     /// limits.codex): each window's use in percent, its length and when it
-    /// resets, in ms.
+    /// resets, in ms. At a start the rollouts are read one after another,
+    /// in the order their threads began, so a reading may be older than
+    /// those before it: the limits are the newest's, and the samples are
+    /// kept in time order. Codex writes the last limit it heard of with each
+    /// call: one that is another model's own (`limit_id`, `codex` when it's
+    /// the plan's or isn't said) says nothing of the plan, and one with no
+    /// window (an API key's call, or another provider's) nothing at all.
     fn note_limits(&mut self, rl: &Value, ts: f64) {
+        if nn(opt_prop(Some(rl), "limit_id")).is_some_and(|id| id.as_str() != Some("codex")) {
+            return;
+        }
         let window = |w: Option<&Value>| -> Value {
             if !(truthy(w) && matches!(w, Some(Value::Object(_) | Value::Array(_)))) {
                 return Value::Null;
@@ -250,16 +279,24 @@ impl Reader {
         };
         let primary = window(opt_prop(Some(rl), "primary"));
         let secondary = window(opt_prop(Some(rl), "secondary"));
+        if primary.is_null() && secondary.is_null() {
+            return;
+        }
         let pick = |w: &Value, k: &str| nn(opt_prop(Some(w), k)).cloned().unwrap_or(Value::Null);
         let sample = obj(vec![("ts", number(ts)), ("primary", pick(&primary, "pct")), ("secondary", pick(&secondary, "pct")), ("resets", pick(&primary, "resetsAt"))]);
-        self.limits = obj(vec![("primary", primary), ("secondary", secondary), ("observedAt", number(ts))]);
-        if let Some(last) = self.samples.last().filter(|l| truthy(Some(l))) {
-            let same = strict_eq(opt_prop(Some(last), "primary"), sample.get("primary")) && strict_eq(opt_prop(Some(last), "secondary"), sample.get("secondary"));
-            if same && ts - num_of(Some(last), "ts") < 10.0 * 60e3 {
-                return;
-            }
+        let older = ts < num_of(Some(&self.limits), "observedAt");
+        if !older {
+            self.limits = obj(vec![("primary", primary), ("secondary", secondary), ("observedAt", number(ts))]);
         }
-        self.samples.push(sample);
+        let at = self.samples.partition_point(|x| num_of(Some(x), "ts") <= ts);
+        let repeats = |x: &Value| {
+            let same = strict_eq(opt_prop(Some(x), "primary"), sample.get("primary")) && strict_eq(opt_prop(Some(x), "secondary"), sample.get("secondary"));
+            same && (ts - num_of(Some(x), "ts")).abs() < 10.0 * 60e3
+        };
+        if self.samples[at.saturating_sub(1)..].iter().take(if at > 0 { 2 } else { 1 }).any(repeats) {
+            return;
+        }
+        self.samples.insert(at, sample);
         if self.samples.len() > 2000 {
             self.samples.remove(0);
         }
@@ -358,6 +395,9 @@ impl Reader {
                 let done = !is_str(get("status"), "failed");
                 t.note_tool_result(i, done, ts, None);
                 let detail = files.iter().map(|f| paths::base_name(f)).collect::<Vec<_>>().join(", ");
+                // A file it moved is at work in both places.
+                let moved = files.iter().filter_map(|f| nn(opt_prop(opt_prop(changes, f), "move_path")).and_then(Value::as_str)).map(str::to_string);
+                let files: Vec<String> = files.iter().cloned().chain(moved).collect();
                 t.note_tool(i, ToolCall { name: sv("apply_patch"), detail, files, ok: Value::Bool(done), ts, ..ToolCall::default() }, live, now, out);
             }
             // An empty query is no query: the action's says what was
@@ -375,49 +415,58 @@ impl Reader {
             Some(kind @ ("CollabAgentToolCall" | "SubAgentActivity")) => {
                 // Rollouts name these fields in snake_case (the app-server's
                 // API says them in camelCase, which is read too).
-                let id = [get("agent_thread_id").cloned(), get("agentThreadId").cloned(), index0(get("receiver_thread_ids")), index0(get("receiverThreadIds")), get("id").cloned()]
-                    .into_iter()
-                    .find(|v| v.as_ref().is_some_and(|x| !x.is_null()))
-                    .flatten();
-                if t.subagent(i, id.as_ref()).is_none() {
-                    let label = nn(get("prompt")).or(nn(get("agent_path"))).or(nn(get("agentPath"))).cloned().unwrap_or_else(|| "subagent".into());
-                    let label = Value::String(clip_value(Some(&label), 40));
-                    let m = map_opt(vec![
-                        ("id", id.clone()),
-                        ("label", Some(label.clone())),
-                        ("startedAt", nv(ts)),
-                        ("lastAt", nv(ts)),
-                        ("tools", nv(0.0)),
-                        ("done", Some(Value::Bool(false))),
-                        ("announced", Some(Value::Bool(true))),
-                    ]);
-                    t.add_subagent(i, id.as_ref(), m);
-                    t.activity(i, ev(vec![("kind", sv("subagent-start")), ("agentId", id.clone()), ("label", Some(label)), ("ts", nv(ts))]), live, now, out);
-                }
-                let a = t.subagent(i, id.as_ref()).expect("added above when missing");
-                a.insert("lastAt".into(), number(ts));
-                // A subagent's activity says what happened to it: started,
-                // interacted (given more to do), interrupted or completed.
-                // It's done once it completes or is stopped, until it's
-                // given more.
-                if kind != "SubAgentActivity" {
-                    return Ok(());
-                }
-                let what = get("kind");
-                if is_str(what, "completed") || is_str(what, "interrupted") {
-                    let was_done = truthy(a.get("done"));
-                    a.insert("done".into(), Value::Bool(true));
-                    let label = a.get("label").cloned();
-                    if !was_done {
-                        t.activity(i, ev(vec![("kind", sv("subagent-stop")), ("agentId", id), ("label", label), ("ts", nv(ts))]), live, now, out);
+                let one = nn(get("agent_thread_id")).or(nn(get("agentThreadId")));
+                let many = nn(get("receiver_thread_ids")).or(nn(get("receiverThreadIds"))).and_then(Value::as_array);
+                let ids: Vec<&Value> = one.map_or_else(|| many.into_iter().flatten().collect(), |id| vec![id]);
+                // A wait on whichever finishes first names no thread, nor
+                // does a list of them: no subagent began or ended with it.
+                for id in ids.into_iter().filter(|id| truthy(Some(id))) {
+                    let label = nn(get("prompt")).or(nn(get("agent_path"))).or(nn(get("agentPath")));
+                    Self::subagent_at_work(t, i, id, label, ts, live, now, out);
+                    // A subagent's activity says what happened to it: started,
+                    // interacted (given more to do), interrupted or completed.
+                    // It's done once it completes or is stopped, until it's
+                    // given more.
+                    if kind != "SubAgentActivity" {
+                        continue;
                     }
-                } else if is_str(what, "started") || is_str(what, "interacted") {
-                    a.insert("done".into(), Value::Bool(false));
+                    let what = get("kind");
+                    let a = t.subagent(i, Some(id)).expect("added above when missing");
+                    if is_str(what, "completed") || is_str(what, "interrupted") {
+                        let was_done = truthy(a.get("done"));
+                        a.insert("done".into(), Value::Bool(true));
+                        let label = a.get("label").cloned();
+                        if !was_done {
+                            t.activity(i, ev(vec![("kind", sv("subagent-stop")), ("agentId", Some(id.clone())), ("label", label), ("ts", nv(ts))]), live, now, out);
+                        }
+                    } else if is_str(what, "started") || is_str(what, "interacted") {
+                        a.insert("done".into(), Value::Bool(false));
+                    }
                 }
             }
             _ => {}
         }
         Ok(())
+    }
+
+    // A subagent an item names, added when it's the first to, and seen now.
+    #[expect(clippy::too_many_arguments, reason = "an item's subagent and its time, handed down as each part works them out")]
+    fn subagent_at_work(t: &mut dyn Tail, i: usize, id: &Value, label: Option<&Value>, ts: f64, live: bool, now: f64, out: &mut Vec<Emit>) {
+        if t.subagent(i, Some(id)).is_none() {
+            let label = Value::String(clip_value(Some(label.unwrap_or(&"subagent".into())), 40));
+            let m = map_opt(vec![
+                ("id", Some(id.clone())),
+                ("label", Some(label.clone())),
+                ("startedAt", nv(ts)),
+                ("lastAt", nv(ts)),
+                ("tools", nv(0.0)),
+                ("done", Some(Value::Bool(false))),
+                ("announced", Some(Value::Bool(true))),
+            ]);
+            t.add_subagent(i, Some(id), m);
+            t.activity(i, ev(vec![("kind", sv("subagent-start")), ("agentId", Some(id.clone())), ("label", Some(label)), ("ts", nv(ts))]), live, now, out);
+        }
+        t.subagent(i, Some(id)).expect("added above when missing").insert("lastAt".into(), number(ts));
     }
 }
 
@@ -460,6 +509,9 @@ impl Tailed for Reader {
     }
 
     fn line(&mut self, t: &mut dyn Tail, _vendor: &dyn VendorCheck, at: &Where, raw: Value, live: bool, now: f64, out: &mut Vec<Emit>) -> Result<(), TypeError> {
+        if self.copied(&at.session_id, &raw) {
+            return Ok(());
+        }
         let o = CodexLine { raw };
         let events = line_events::codex(&o, &self.file(&at.session_id));
         refusals(t, "codex", at, &o.raw, &events, live, out);
@@ -511,5 +563,52 @@ mod tests {
         assert_eq!(r.classify(&format!("/x/.codex/sessions/2026/other-{id}.jsonl"), Some("/x/.codex/sessions")), None);
         assert_eq!(r.classify(&format!("/h/.codex/archived/rollout-{id}.jsonl"), None), Some(Classified { id: id.into(), agent: None }));
         assert_eq!(r.classify(&format!("/h/elsewhere/rollout-{id}.jsonl"), None), None);
+    }
+
+    #[test]
+    fn the_newest_limits_win_whatever_order_the_rollouts_are_read_in() {
+        const MIN: f64 = 60e3;
+        let now = 1_791_000_000_000.0;
+        let mut r = Reader::new();
+        let mut note =
+            |ago: f64, pct: u64| r.note_limits(&serde_json::json!({ "primary": { "used_percent": pct, "window_minutes": 300, "resets_at": 1_791_003_600 } }), now - ago * MIN);
+        // One begun first that is still at work, then one begun later that
+        // ended before it.
+        for (ago, pct) in [(200.0, 35), (100.0, 60), (5.0, 80)] {
+            note(ago, pct);
+        }
+        for (ago, pct) in [(180.0, 40), (150.0, 35), (102.0, 60), (98.0, 60)] {
+            note(ago, pct);
+        }
+        assert_eq!(r.limits["primary"]["pct"], 80);
+        assert_eq!(r.limits["observedAt"].as_f64(), Some(now - 5.0 * MIN));
+        let kept: Vec<(f64, f64)> = r.samples.iter().map(|x| ((now - num_of(Some(x), "ts")) / MIN, num_of(Some(x), "primary"))).collect();
+        assert_eq!(kept, [(200.0, 35.0), (180.0, 40.0), (150.0, 35.0), (100.0, 60.0), (5.0, 80.0)], "in time order, without the repeats beside one");
+    }
+
+    #[test]
+    fn only_the_plans_own_limits_are_the_plans() {
+        // What a real Codex wrote to its rollout when OpenAI's answer had the
+        // plan's limits, another model's after them, and none (the probe's).
+        let contract: Value = serde_json::from_str(include_str!("../../../integrations/openai/contract/limits.json")).expect("the contract");
+        let written = |name: &str, pct: u64| {
+            let c = &contract[name];
+            let mut rl = serde_json::json!({ "limit_id": c["limit"], "primary": null, "secondary": null });
+            for w in c["windows"].as_array().expect("windows") {
+                rl[w.as_str().expect("a name")] = serde_json::json!({ "used_percent": pct, "window_minutes": 300, "resets_at": 1_791_003_600 });
+            }
+            rl
+        };
+        for field in ["limit_id: string", "primary.used_percent: number", "primary.window_minutes: number", "primary.resets_at: number", "secondary: null"] {
+            assert!(contract["plan"]["fields"].as_array().expect("fields").contains(&field.into()), "{field}");
+        }
+        let mut r = Reader::new();
+        r.note_limits(&written("plan", 41), 1000.0);
+        r.note_limits(&written("another-limit-too", 3), 2000.0);
+        r.note_limits(&written("none", 0), 3000.0);
+        assert_eq!((r.limits["primary"]["pct"].as_u64(), r.limits["observedAt"].as_f64(), r.samples.len()), (Some(41), Some(1000.0), 1));
+        // Rollouts from before Codex named the limit.
+        r.note_limits(&serde_json::json!({ "primary": { "used_percent": 42 } }), 4000.0);
+        assert_eq!(r.limits["primary"]["pct"], 42);
     }
 }

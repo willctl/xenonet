@@ -3,8 +3,7 @@ name = "xenonet-hermes"
 description = "Hermes Agent's adapter: how XenoNet observes Hermes, its plugin for Hermes, and the doctor check on it."
 version.workspace = true
 edition.workspace = true
-# xenonet-actors, through the api and xenonet-net, needs Rust 1.91.
-rust-version = "1.91"
+rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
@@ -23,6 +22,10 @@ xenonet-os.workspace = true
 xenonet-text.workspace = true
 # Hermes's versions as the drift report cleans them.
 xenonet-schema.workspace = true
+
+[dev-dependencies]
+# A session database with the columns Hermes makes (tests/contract.rs).
+rusqlite.workspace = true
 
 [lints]
 workspace = true

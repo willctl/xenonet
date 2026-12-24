@@ -314,7 +314,8 @@ pub fn person(w: &Runtime, g: &EngineGround, from: Option<&str>, carried: &Carri
     let Some((person, device, sig)) = &carried.person else { return Err("an act as you comes with your device's signature: do it from XenoNet's window".into()) };
     if let (Some(head), Some(host), Some(gov)) = (&carried.person_head, from, governance(w)) {
         if gov.identity().where_is(person, head).1.is_none() {
-            gov.want_person(host, person);
+            let (host, person) = (host.to_string(), person.clone());
+            crate::compose::runtime::network::once_committed(w, move |_| gov.want_person(&host, &person));
         }
     }
     let person = PersonId::new(person).map_err(|e| e.message)?;

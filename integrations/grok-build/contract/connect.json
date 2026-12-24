@@ -1,0 +1,74 @@
+{
+  "hooks": [
+    {
+      "event": "notification",
+      "matcher": "permission_prompt",
+      "waitsForFolderTrust": true
+    },
+    {
+      "event": "post_tool_use",
+      "matcher": null,
+      "waitsForFolderTrust": true
+    },
+    {
+      "event": "post_tool_use_failure",
+      "matcher": null,
+      "waitsForFolderTrust": true
+    },
+    {
+      "event": "pre_tool_use",
+      "matcher": "Edit|Write|MultiEdit|search_replace|write|edit|hashline_edit|apply_patch",
+      "waitsForFolderTrust": true
+    },
+    {
+      "event": "session_end",
+      "matcher": null,
+      "waitsForFolderTrust": true
+    },
+    {
+      "event": "session_start",
+      "matcher": null,
+      "waitsForFolderTrust": true
+    },
+    {
+      "event": "stop",
+      "matcher": null,
+      "waitsForFolderTrust": true
+    },
+    {
+      "event": "stop_cancelled",
+      "matcher": null,
+      "waitsForFolderTrust": true
+    },
+    {
+      "event": "stop_failure",
+      "matcher": null,
+      "waitsForFolderTrust": true
+    },
+    {
+      "event": "subagent_start",
+      "matcher": null,
+      "waitsForFolderTrust": true
+    },
+    {
+      "event": "subagent_stop",
+      "matcher": null,
+      "waitsForFolderTrust": true
+    },
+    {
+      "event": "user_prompt_submit",
+      "matcher": null,
+      "waitsForFolderTrust": true
+    }
+  ],
+  "mcpServers": [
+    {
+      "name": "xenonet",
+      "transport": "stdio",
+      "source": "configToml"
+    }
+  ],
+  "mcpEnvironment": [
+    "GROK_SESSION_ID"
+  ]
+}

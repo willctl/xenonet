@@ -139,6 +139,12 @@ impl std::fmt::Debug for Hidden {
     }
 }
 
+/// How often a run in a cell is looked at for a stop.
+const STOP_LOOK: Duration = Duration::from_millis(250);
+
+/// What a run that was stopped before its program began says.
+const STOPPED_BEFORE: &str = "it was stopped before its program began";
+
 /// The cell's unprivileged user.
 pub(super) const CELL_USER: &str = "cell";
 
@@ -171,6 +177,14 @@ pub(super) async fn stop_programs(driver: &dyn Driver, name: &CellName) -> Resul
         }
     }
     Err(ConfineError::Host("the cell's programs could not all be stopped, so nothing is copied out of the cell".into()))
+}
+
+/// `env -i -C <folder>` and exactly the plan's variables: what every program
+/// of a run in a cell is started under.
+pub(super) fn clean_env(plan: &CellPlan, guest: &str) -> Vec<String> {
+    let mut argv: Vec<String> = ["env", "-i", "-C", guest].map(String::from).to_vec();
+    argv.extend(plan.env.iter().map(|(k, v)| format!("{k}={v}")));
+    argv
 }
 
 /// Whether `path` is a folder (not a link to one) owned by `user`: the start
@@ -334,12 +348,13 @@ impl CellRunner {
     /// Runs the job's plan in a clone of the prepared cell: the program is
     /// the app's wrapper, the sign-in goes in first on standard input and then
     /// the prompt, and what comes back is the result folder, the manifest and
-    /// the changes. The cell is removed however this ends.
-    pub(super) fn run_job(&self, job: &dyn Job) -> Result<Outcome, ConfineError> {
-        on_own_thread(|| self.run_job_async(job))
+    /// the changes. The cell, called `name` (one [`CellRunner::new_name`]
+    /// gave), is removed however this ends.
+    pub(super) fn run_job(&self, job: &dyn Job, name: &CellName) -> Result<Outcome, ConfineError> {
+        on_own_thread(|| self.run_job_async(job, name))
     }
 
-    async fn run_job_async(&self, job: &dyn Job) -> Result<Outcome, ConfineError> {
+    async fn run_job_async(&self, job: &dyn Job, name: &CellName) -> Result<Outcome, ConfineError> {
         let plan = job.plan();
         // The only program that is handed the sign-in: any other would
         // take its first line, the sign-in, for something else.
@@ -355,9 +370,8 @@ impl CellRunner {
         check_project_unchanged(plan)?;
         let (prepared, lock) = self.prepared_for_run(&plan.wall, &plan.app)?;
         let from: CellName = prepared.cell.parse().map_err(host)?;
-        let name = self.new_name()?;
-        let stage = self.fresh_stage(&name)?;
-        let result = self.job_cell(job, &from, &name, &stage, lock).await;
+        let stage = self.fresh_stage(name)?;
+        let result = self.job_cell(job, &from, name, &stage, lock).await;
         let _ = std::fs::remove_dir_all(stage.join("in"));
         if result.is_err() {
             let _ = std::fs::remove_dir_all(&stage);
@@ -365,23 +379,28 @@ impl CellRunner {
         result
     }
 
-    /// The cell's whole life, as `run_cell`'s, but from a clone.
-    async fn job_cell(&self, job: &dyn Job, from: &CellName, name: &CellName, stage: &Path, lock: std::fs::File) -> Result<Outcome, ConfineError> {
-        let cells = self.cells()?;
-        cells.reconcile().await.map_err(host)?;
-        let spec = CellSpec {
+    /// What a run's cell is made as: a clone of the prepared cell behind the
+    /// same wall, sealed, with nothing of the host's in it.
+    pub(super) fn run_spec(&self, name: &CellName, wall: &adytum::Wall, from: &CellName) -> CellSpec {
+        CellSpec {
             name: name.clone(),
             kind: self.kind.clone(),
             parent: None,
-            wall: job.plan().wall.clone(),
+            wall: wall.clone(),
             resources: Resources::default(),
             ports: Vec::new(),
             mounts: Vec::new(),
             sealed: true,
             network: None,
             clone_from: Some(from.clone()),
-        };
-        cells.create(&spec).await.map_err(host)?;
+        }
+    }
+
+    /// The cell's whole life, as `run_cell`'s, but from a clone.
+    async fn job_cell(&self, job: &dyn Job, from: &CellName, name: &CellName, stage: &Path, lock: super::prepare::PrepareLock) -> Result<Outcome, ConfineError> {
+        let cells = self.cells()?;
+        cells.reconcile().await.map_err(host)?;
+        cells.create(&self.run_spec(name, &job.plan().wall, from)).await.map_err(host)?;
         // Cloned: a prepare may work again.
         drop(lock);
         let mounted = Arc::new(AtomicBool::new(false));
@@ -405,7 +424,19 @@ impl CellRunner {
         }
     }
 
-    async fn job_in(&self, cells: &Cells, name: &CellName, job: &dyn Job, stage: &Path, mounted: &AtomicBool) -> Result<Outcome, ConfineError> {
+    /// The cell as a run finds it when its wrapper starts: the folders, the
+    /// copy of the project and what holds the run, each in place and checked.
+    /// The cell's check (`check.rs`) goes through this too, so what it looks
+    /// at is what a run gets. Returns the driver, the project's folder in the
+    /// cell and what was sent.
+    pub(super) async fn ready_job(
+        &self,
+        cells: &Cells,
+        name: &CellName,
+        job: &dyn Job,
+        stage: &Path,
+        mounted: &AtomicBool,
+    ) -> Result<(Arc<dyn Driver>, String, Manifest), ConfineError> {
         let plan = job.plan();
         cells.start(name).await.map_err(host)?;
         let driver = cells.driver_of(name).map_err(host)?;
@@ -456,6 +487,20 @@ impl CellRunner {
                 None => exec_ok(step.what, out)?,
             }
         }
+        Ok((driver, guest, manifest))
+    }
+
+    async fn job_in(&self, cells: &Cells, name: &CellName, job: &dyn Job, stage: &Path, mounted: &AtomicBool) -> Result<Outcome, ConfineError> {
+        let plan = job.plan();
+        let tmpfs = job.tmpfs();
+        let (driver, guest, manifest) = self.ready_job(cells, name, job, stage, mounted).await?;
+        let exec_ok = |what: &str, out: Output| {
+            if out.success() {
+                Ok(())
+            } else {
+                Err(ConfineError::Host(format!("{what}: {}", plain(out.stderr_lossy().trim()))))
+            }
+        };
 
         // The secret files go in last, once every check has passed, as the
         // stdin of root's `install`: never an argument, never a plan.
@@ -468,18 +513,32 @@ impl CellRunner {
 
         // The driver runs it as the cell's user. `env -i` empties whatever
         // the guest's login gave, then names exactly the plan's variables.
-        let mut argv: Vec<String> = ["env", "-i", "-C"].map(String::from).to_vec();
-        argv.push(guest.clone());
-        argv.extend(plan.env.iter().map(|(k, v)| format!("{k}={v}")));
+        let mut argv = clean_env(plan, &guest);
         argv.push(plan.program.clone());
         argv.extend(plan.args.iter().cloned());
         // The one place the sign-in meets the prompt.
         let opts = Hidden(ExecOpts { stdin: Some(job.stdin()), deadline: Some(plan.deadline.unwrap_or(super::DEFAULT_DEADLINE)), ..ExecOpts::default() });
         // On its own task, so a panic in it is an end like any other: whatever happened, what comes
         // next is done, and only then is the end reported.
-        let ran = {
+        let mut task = {
             let (driver, name, opts) = (driver.clone(), name.clone(), opts.0);
-            tokio::spawn(async move { driver.exec(&name, &argv, opts).await }).await
+            // Asked to stop before it began: it doesn't.
+            if self.stopped(name.as_str()) {
+                return Err(ConfineError::Host(STOPPED_BEFORE.into()));
+            }
+            tokio::spawn(async move { driver.exec(&name, &argv, opts).await })
+        };
+        // Until it ends, or it is asked to: then what waits on it here is let
+        // go, and the cell's programs are killed below, as after any run.
+        let ran = loop {
+            match tokio::time::timeout(STOP_LOOK, &mut task).await {
+                Ok(ran) => break Some(ran),
+                Err(_) if self.stopped(name.as_str()) => {
+                    task.abort();
+                    break None;
+                }
+                Err(_) => {}
+            }
         };
 
         // Nothing of the cell's user runs from here, and nothing it left
@@ -516,9 +575,11 @@ impl CellRunner {
             mounted.store(false, Ordering::SeqCst);
         }
         let out = match ran {
-            Ok(Ok(out)) => out,
-            Ok(Err(e)) => return Err(host(e)),
-            Err(_) => return Err(ConfineError::Host("the run stopped unexpectedly; its cell was removed".into())),
+            // Stopped: nothing it printed was handed over, and it has no status.
+            None => Output { status: None, stdout: Vec::new(), stderr: Vec::new(), timed_out: false },
+            Some(Ok(Ok(out))) => out,
+            Some(Ok(Err(e))) => return Err(host(e)),
+            Some(Err(_)) => return Err(ConfineError::Host("the run stopped unexpectedly; its cell was removed".into())),
         };
         stopped?;
         unmounted?;

@@ -6,7 +6,9 @@
 // N and from the strip's button. Show selects an actor, ✓ dismisses a
 // session's wait, a demo session can't open in an app, and a real click on
 // Deny keeps one program out while a real click on Allow, once it's ready,
-// lets another in: the driver has no action for either. No page errors.
+// lets another in: the driver has no action for either. The keyboard's focus
+// goes into the panel, Tab stays there, and closing gives it back
+// (src/dialog.js). No page errors.
 // The window stays hidden; XENONET_E2E_SHOW=inactive shows it to watch.
 //
 //   npm run test:e2e
@@ -139,6 +141,70 @@ test("a question, an actor and programs asking to join wait in one queue, the lo
   assert.ok((await s.driver("commands")).some((c) => c.id === "needs-you" && c.key === "N"));
   const st = await s.driver("command", "needs-you");
   assert.equal(st.overlays.needsYou, true, "the palette's command opens it");
+}));
+
+// Where the keyboard's focus is: in the panel, on which button of it, and
+// whether it's the panel itself or a button that decides something.
+const focus = () => s.eval(`return (() => {
+  const at = document.activeElement;
+  const panel = document.querySelector("#modal .m-panel");
+  return { inPanel: !!panel && panel.contains(at), itself: at === panel, close: !!at?.matches?.("[data-mclose]"), strip: !!at?.matches?.("[data-al-queue]"), search: at?.id === "search", yours: !!at?.matches?.("[data-yours], [data-ny-deny]"), last: !!at && [...(panel?.querySelectorAll("button:not(:disabled)") ?? [])].at(-1) === at };
+})()`);
+
+test("a panel has the keyboard while it's open, and gives it back", { timeout: limit(60000) }, shoot("needs-you-keyboard", async () => {
+  await s.driver("needsYou", "close");
+  await s.eval(`document.querySelector("#alerts [data-al-queue]").focus(); return true`);
+  await s.input({ keys: "n" });
+  assert.ok(await until(async () => (await s.driver("state")).overlays.needsYou), "N opens it");
+  let at = await focus();
+  assert.deepEqual([at.itself, at.yours], [true, false], "on the panel itself, so a stray Enter answers nothing");
+  const before = (await queue()).items.map((it) => it.key);
+  await s.input({ keys: ["Enter", "Space"] });
+  assert.deepEqual((await queue()).items.map((it) => it.key), before);
+  const dialog = await s.eval(`return (() => { const p = document.querySelector("#modal .m-panel"); return [p.getAttribute("role"), p.getAttribute("aria-modal"), p.getAttribute("aria-label")]; })()`);
+  assert.deepEqual(dialog, ["dialog", "true", "Needs you"]);
+
+  await s.input({ keys: "Tab" });
+  assert.equal((await focus()).close, true, "Tab: its first button");
+  await s.input({ keys: "Shift+Tab" });
+  at = await focus();
+  assert.deepEqual([at.inPanel, at.last], [true, true], "back from the first is the last");
+  await s.input({ keys: "Tab" });
+  assert.equal((await focus()).close, true, "and on from the last is the first");
+  await s.input({ keys: "/" });
+  assert.equal((await focus()).search, false, "/ stays with the panel, not the search behind it");
+  // As when the button you pressed goes with its row.
+  await s.eval(`document.activeElement.blur(); return true`);
+  await s.input({ keys: "Tab" });
+  assert.equal((await focus()).close, true, "with the focus nowhere, Tab goes into the panel");
+
+  await s.input({ keys: "Escape" });
+  assert.equal((await s.driver("state")).overlays.needsYou, false);
+  assert.equal((await focus()).strip, true, "Escape gives the focus back to what had it");
+
+  // One that opens while you type leaves you typing.
+  await s.eval(`document.querySelector("#search").focus(); return true`);
+  await s.driver("needsYou", "open");
+  assert.equal((await focus()).search, true);
+  await s.driver("needsYou", "close");
+  assert.equal((await focus()).search, true);
+  await s.eval(`document.activeElement.blur(); return true`);
+}));
+
+test("a transcript has the keyboard on its messages, and what the page says goes in a status region", { timeout: limit(60000) }, shoot("needs-you-transcript-keyboard", async () => {
+  const session = (await queue()).items.find((it) => it.kind === "question");
+  await s.driver("select", session.id);
+  assert.ok(await until(() => s.eval(`return (() => { const b = document.querySelector('#inspector [data-action="preview"]'); b?.focus(); return !!b; })()`)), "the inspector has Preview");
+  await s.input({ keys: "Enter" });
+  assert.ok(await until(async () => (await s.driver("state")).overlays.preview), "Enter opens it");
+  assert.deepEqual(await s.eval(`return (() => { const p = document.querySelector("#preview .p-panel"); return [p.getAttribute("role"), p.getAttribute("aria-label"), document.activeElement.className]; })()`), ["dialog", session.title, "p-list"]);
+  await s.input({ keys: ["Tab", "Tab", "Tab"] });
+  assert.equal(await s.eval(`return document.querySelector("#preview .p-panel").contains(document.activeElement)`), true, "Tab stays in it");
+  await s.input({ keys: "Escape" });
+  assert.equal((await s.driver("state")).overlays.preview, false);
+  assert.equal(await s.eval(`return document.activeElement.dataset.action`), "preview", "and Escape gives the focus back");
+  await s.driver("select", null);
+  assert.equal(await s.eval(`return !!document.querySelector("#toast").closest("[role=status]:not([hidden])")`), true);
 }));
 
 test("a real click on Go ahead sends the answer as you to the session that asked", { timeout: limit(60000) }, shoot("needs-you-reply", async () => {

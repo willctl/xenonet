@@ -540,3 +540,11 @@ body.ids-masked .secret-show { display: none; }
 .addr-masked { display: none; }
 body.ids-masked .addr-real { display: none; }
 body.ids-masked .addr-masked { display: inline; }
+
+/* The A2A agents XenoNet calls: what each was handed, and a card's words
+   apart from what you approve. */
+.ac .ac-ao-task { margin-top: 2px; font-size: 11px; color: var(--muted); overflow-wrap: anywhere; }
+.ac .ac-ao-task.need,
+.ac .ac-ao-ended { color: var(--attention); }
+.ac .ac-ao-card { margin-bottom: 14px; padding-left: 12px; border-left: 2px solid var(--line); overflow-wrap: anywhere; }
+.ac .ac-field small.bad { color: var(--attention); }

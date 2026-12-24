@@ -27,8 +27,8 @@ pub mod themes;
 pub mod tray;
 pub mod workspace;
 
-use crate::borrowed::{attest, platform, Sender};
-use crate::cores::settings::{MAX_BRIEF, NEEDS_INPUT_URL};
+use crate::borrowed::{attest, Sender};
+use crate::cores::settings::MAX_BRIEF;
 use crate::cores::{ok, CoreError, Kind};
 use crate::ctx::{pending_reply, Answer, Ctx};
 use crate::http::{decode_uri_component, Reply, Req};
@@ -123,7 +123,7 @@ async fn api_inner(ctx: &Arc<Ctx>, req: &mut Req) -> Answer {
         if !(local_id(&to) || xenonet_model::ids::AgentId::parse(&to).is_ok()) {
             return Ok(Reply::coded(400, "bad-request", "write to a session or an actor by its id (claude:<session id>, actor:<slug>, or its agt_)"));
         }
-        let envelope = attest(Sender { id: YOU, kind: "you", name: Some("you".into()), product: None }, "window", &Value::Null, &ctx.config.home, ctx.now(), platform());
+        let envelope = attest(Sender { id: YOU, kind: "you", name: Some("you".into()), product: None }, "window", &Value::Null, &ctx.config.home, ctx.now());
         return Ok(match cores.engine.send(YOU, json!({ "to": to, "text": body.get("text") }), Some(json!({ "envelope": envelope }))).await {
             Ok(v) => Reply::json(200, v),
             Err(e) if e.is_pending() => pending_reply(&e),
@@ -334,7 +334,8 @@ async fn api_inner(ctx: &Arc<Ctx>, req: &mut Req) -> Answer {
     }
 
     // The doctor's last results (running it first if it hasn't run), or a
-    // new run; only yours counts as by hand.
+    // new run; only yours counts as by hand. With { only: [ids or groups] },
+    // just those checks, which leave the last results alone.
     if route == "/api/doctor" {
         if m == "GET" {
             return Ok(Reply::json(
@@ -347,7 +348,14 @@ async fn api_inner(ctx: &Arc<Ctx>, req: &mut Req) -> Answer {
         }
         if m == "POST" {
             let by_hand = ok(&cores.verify.person(req.peer).await);
-            return Ok(Reply::json(200, cores.doctor.check(false, by_hand).await?));
+            let only = req.json_body().await?.get("only").and_then(Value::as_array).map(|l| l.iter().filter_map(Value::as_str).map(str::to_string).collect());
+            return Ok(Reply::json(
+                200,
+                match only {
+                    Some(only) => cores.doctor.check_only(only, by_hand).await?,
+                    None => cores.doctor.check(false, by_hand).await?,
+                },
+            ));
         }
     }
 
@@ -482,6 +490,11 @@ async fn api_inner(ctx: &Arc<Ctx>, req: &mut Req) -> Answer {
     }
     if m == "GET" && route == "/api/collision" {
         let (a, b) = (req.param("a").map(str::to_string), req.param("b").map(str::to_string));
+        // The edits of a session a guest network reached are the window's
+        // to read, as its transcript is.
+        if rules::agent_caller(req) && [&a, &b].into_iter().flatten().any(|id| cores.engine.marked(id)) {
+            return Ok(Reply::coded(403, "marked", rules::MARKED_WORDS));
+        }
         let side = |id: &Option<String>| -> Result<Value, CoreError> {
             let node = match id {
                 Some(i) => cores.state.node(i)?,
@@ -699,8 +712,11 @@ async fn api_inner(ctx: &Arc<Ctx>, req: &mut Req) -> Answer {
         let body = req.json_body().await?;
         let action = body.get("action").cloned().unwrap_or(Value::Null);
         if action == "needs-input" {
-            ctx.open(NEEDS_INPUT_URL).await?;
-            return Ok(Reply::json(200, json!({ "ok": true, "target": NEEDS_INPUT_URL })));
+            let Some(target) = cores.opener.needs_input_url()? else {
+                return Ok(Reply::error(400, "no app here shows the sessions waiting on you"));
+            };
+            ctx.open(&target).await?;
+            return Ok(Reply::json(200, json!({ "ok": true, "target": target })));
         }
         let node = match body.get("nodeId").and_then(Value::as_str) {
             Some(id) => cores.state.node(id)?,
@@ -833,23 +849,8 @@ async fn api_inner(ctx: &Arc<Ctx>, req: &mut Req) -> Answer {
             }
             let seconds = num_param(req, "seconds");
             let seconds = (if seconds.is_nan() || seconds == 0.0 { 300.0 } else { seconds }).clamp(5.0, 3600.0);
-            // The hook going away (this answer dropped) tells the engine to
-            // stop waiting; a message it found by then stays unread for the
-            // session's next turn.
-            let (gone_tx, gone_rx) = tokio::sync::watch::channel(false);
-            let (tx, rx) = tokio::sync::oneshot::channel::<Value>();
-            let engine = cores.engine.clone();
-            let who = me.clone();
-            tokio::spawn(async move {
-                if let Ok(Some(out)) = engine.listen(&who, Duration::from_secs_f64(seconds), gone_rx).await {
-                    if let Err(out) = tx.send(out) {
-                        let _ = engine.mark_unseen(&who, &out["ids"]);
-                    }
-                }
-            });
-            let _gone = Gone(gone_tx);
-            if let Ok(out) = rx.await {
-                return Ok(Reply::json(200, json!({ "decision": out["decision"], "reason": out["reason"] })));
+            if let Ok(Some(out)) = cores.engine.listen(&me, Duration::from_secs_f64(seconds)).await {
+                return Ok(Reply::json(200, out));
             }
         }
         return Ok(Reply::empty(204));
@@ -910,15 +911,6 @@ async fn api_inner(ctx: &Arc<Ctx>, req: &mut Req) -> Answer {
     }
 
     Ok(Reply::error(404, "not found"))
-}
-
-/// Tells the engine the listen hook went, when its answer is dropped.
-struct Gone(tokio::sync::watch::Sender<bool>);
-
-impl Drop for Gone {
-    fn drop(&mut self) {
-        let _ = self.0.send(true);
-    }
 }
 
 /// ^[0-9a-f-]{36}$, any case.
@@ -1220,6 +1212,16 @@ fn simulate(ctx: &Arc<Ctx>, kind: &Value, body: &Value) -> Result<Option<Value>,
             None => Ok(None),
         };
     }
+    // An agent XenoNet calls over A2A, made up in the demo: a is the
+    // session that handed it work, the busiest by default.
+    if kind_s.starts_with("a2a-") {
+        let (Some(out), true) = (ctx.a2a_out.get(), cores.actors.as_ref().is_some_and(|a| a.is_demo())) else { return Ok(None) };
+        let session = match a {
+            Some(a) => a,
+            None => cores.state.live_snapshot()?["sessions"][0]["id"].as_str().unwrap_or("claude:none").to_string(),
+        };
+        return Ok(out.simulate(&kind_s, &session));
+    }
     // A made-up network across machines; a is the host you're at, and b
     // "titles-only" has the others share titles only; "networks" puts this
     // machine in a second network, work, too; "xenolith" has Xenolith here
@@ -1250,6 +1252,9 @@ fn simulate(ctx: &Arc<Ctx>, kind: &Value, body: &Value) -> Result<Option<Value>,
         // goes.
         if let Some(x) = &cores.actors {
             let _ = x.simulate("clear", None, None);
+            if let Some(out) = ctx.a2a_out.get().filter(|_| x.is_demo()) {
+                let _ = out.simulate("clear", "");
+            }
         }
         net_sim::clear(ctx);
     }

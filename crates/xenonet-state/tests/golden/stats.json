@@ -256,7 +256,7 @@
   ],
   "compactions": [],
   "pricing": {
-   "checked": "2026-10-03",
+   "checked": "<prices checked>",
    "unpriced": []
   }
  },
@@ -376,7 +376,7 @@
   ],
   "compactions": [],
   "pricing": {
-   "checked": "2026-10-03",
+   "checked": "<prices checked>",
    "unpriced": []
   }
  },
@@ -503,7 +503,7 @@
   ],
   "compactions": [],
   "pricing": {
-   "checked": "2026-10-03",
+   "checked": "<prices checked>",
    "unpriced": []
   }
  },
@@ -637,7 +637,7 @@
   ],
   "compactions": [],
   "pricing": {
-   "checked": "2026-10-03",
+   "checked": "<prices checked>",
    "unpriced": []
   }
  },
@@ -831,7 +831,7 @@
   ],
   "compactions": [],
   "pricing": {
-   "checked": "2026-10-03",
+   "checked": "<prices checked>",
    "unpriced": []
   }
  },
@@ -915,7 +915,7 @@
   ],
   "compactions": [],
   "pricing": {
-   "checked": "2026-10-03",
+   "checked": "<prices checked>",
    "unpriced": []
   }
  },
@@ -1008,7 +1008,7 @@
   ],
   "compactions": [],
   "pricing": {
-   "checked": "2026-10-03",
+   "checked": "<prices checked>",
    "unpriced": []
   }
  },
@@ -1087,7 +1087,7 @@
   ],
   "compactions": [],
   "pricing": {
-   "checked": "2026-10-03",
+   "checked": "<prices checked>",
    "unpriced": []
   }
  },
@@ -1180,7 +1180,7 @@
   ],
   "compactions": [],
   "pricing": {
-   "checked": "2026-10-03",
+   "checked": "<prices checked>",
    "unpriced": []
   }
  },
@@ -1259,7 +1259,7 @@
   ],
   "compactions": [],
   "pricing": {
-   "checked": "2026-10-03",
+   "checked": "<prices checked>",
    "unpriced": []
   }
  },
@@ -1352,7 +1352,7 @@
   ],
   "compactions": [],
   "pricing": {
-   "checked": "2026-10-03",
+   "checked": "<prices checked>",
    "unpriced": []
   }
  },
@@ -1436,7 +1436,7 @@
   ],
   "compactions": [],
   "pricing": {
-   "checked": "2026-10-03",
+   "checked": "<prices checked>",
    "unpriced": []
   }
  },
@@ -1525,7 +1525,7 @@
   ],
   "compactions": [],
   "pricing": {
-   "checked": "2026-10-03",
+   "checked": "<prices checked>",
    "unpriced": []
   }
  },
@@ -1618,7 +1618,7 @@
   ],
   "compactions": [],
   "pricing": {
-   "checked": "2026-10-03",
+   "checked": "<prices checked>",
    "unpriced": []
   }
  },
@@ -1743,7 +1743,7 @@
   ],
   "compactions": [],
   "pricing": {
-   "checked": "2026-10-03",
+   "checked": "<prices checked>",
    "unpriced": [
     "grok-build"
    ]
@@ -1833,7 +1833,7 @@
   ],
   "compactions": [],
   "pricing": {
-   "checked": "2026-10-03",
+   "checked": "<prices checked>",
    "unpriced": [
     "grok-build"
    ]
@@ -1931,7 +1931,7 @@
   ],
   "compactions": [],
   "pricing": {
-   "checked": "2026-10-03",
+   "checked": "<prices checked>",
    "unpriced": [
     "grok-build"
    ]
@@ -2026,7 +2026,7 @@
   ],
   "compactions": [],
   "pricing": {
-   "checked": "2026-10-03",
+   "checked": "<prices checked>",
    "unpriced": []
   }
  },
@@ -2184,24 +2184,24 @@
    {
     "t": 1791027060000,
     "used": 23410,
-    "window": 200000
+    "window": 1000000
    },
    {
     "t": 1791027300000,
     "used": 21055,
-    "window": 200000
+    "window": 1000000
    },
    {
     "t": 1791027540000,
     "used": 2,
-    "window": 200000
+    "window": 1000000
    }
   ],
   "compactions": [
    1791027240000
   ],
   "pricing": {
-   "checked": "2026-10-03",
+   "checked": "<prices checked>",
    "unpriced": []
   }
  },
@@ -2269,7 +2269,7 @@
   "context": [],
   "compactions": [],
   "pricing": {
-   "checked": "2026-10-03",
+   "checked": "<prices checked>",
    "unpriced": []
   }
  },
@@ -2372,7 +2372,7 @@
   ],
   "compactions": [],
   "pricing": {
-   "checked": "2026-10-03",
+   "checked": "<prices checked>",
    "unpriced": [
     "ollama/gpt-oss-20b"
    ]
@@ -2453,7 +2453,7 @@
   ],
   "compactions": [],
   "pricing": {
-   "checked": "2026-10-03",
+   "checked": "<prices checked>",
    "unpriced": []
   }
  },
@@ -2510,7 +2510,7 @@
   "context": [],
   "compactions": [],
   "pricing": {
-   "checked": "2026-10-03",
+   "checked": "<prices checked>",
    "unpriced": []
   }
  }

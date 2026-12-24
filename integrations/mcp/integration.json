@@ -1,0 +1,108 @@
+{
+  "schema": "integration/v1",
+  "id": "mcp",
+  "name": "Model Context Protocol",
+  "kind": "protocol",
+  "owner": [
+    "crates/xenonet-mcp",
+    "adapters/mcp-catalog"
+  ],
+  "upstream": [
+    {
+      "name": "modelcontextprotocol/modelcontextprotocol",
+      "registry": "github",
+      "channel": "latest",
+      "verified": "2026-07-28",
+      "checked": "2026-12-23"
+    },
+    {
+      "name": "@modelcontextprotocol/sdk",
+      "registry": "npm",
+      "channel": "latest",
+      "verified": "1.32.3",
+      "checked": "2026-12-23"
+    },
+    {
+      "name": "@modelcontextprotocol/client",
+      "registry": "npm",
+      "channel": "latest",
+      "verified": "2.6.0",
+      "checked": "2026-12-23"
+    },
+    {
+      "name": "@modelcontextprotocol/server",
+      "registry": "npm",
+      "channel": "latest",
+      "verified": "2.6.0",
+      "checked": "2026-12-23"
+    },
+    {
+      "name": "@modelcontextprotocol/server-everything",
+      "registry": "npm",
+      "channel": "latest",
+      "verified": "2.5.0",
+      "checked": "2026-12-23"
+    },
+    {
+      "name": "mcp",
+      "registry": "pypi",
+      "channel": "latest",
+      "verified": "2.4.1",
+      "checked": "2026-12-23"
+    }
+  ],
+  "surfaces": [
+    {
+      "name": "the protocol's two current revisions: the methods, results, meta keys and error codes XenoNet's servers answer with and its catalog reads",
+      "how": "package",
+      "used": [
+        "crates/xenonet-mcp/src/tools.rs",
+        "crates/xenonet-mcp/src/xenonet.rs",
+        "adapters/mcp-catalog/src/catalog.rs",
+        "adapters/mcp-catalog/src/info.rs",
+        "crates/xenonet-service/src/gateway/actor_gateway.rs"
+      ],
+      "snapshot": "contract/protocol.json",
+      "source": "schema/<revision>/schema.json in the specification's repository",
+      "verified": "2026-07-28"
+    },
+    {
+      "name": "XenoNet's servers and catalog against the official SDKs",
+      "how": "live",
+      "used": [
+        "crates/xenonet-mcp",
+        "adapters/mcp-catalog"
+      ],
+      "snapshot": "interop.json",
+      "source": "integrations/mcp/interop/run.mjs",
+      "verified": "2026-07-28"
+    },
+    {
+      "name": "how Claude Code fills in a server's configuration, and what it keeps out of a remote server's",
+      "how": "live",
+      "used": [
+        "adapters/mcp-catalog/src/discovery.rs"
+      ],
+      "snapshot": "contract/claude-code-env.json",
+      "source": "claude mcp list, on a made-up .mcp.json",
+      "verified": "2.1.357"
+    },
+    {
+      "name": "how each app's own MCP client takes XenoNet's servers",
+      "how": "live",
+      "used": [
+        "crates/xenonet-mcp"
+      ],
+      "source": "Claude Code 2.1.357 (claude mcp list), Codex 0.180.0 (mcpServerStatus/list), Grok Build 1.0.116 (grok mcp doctor), OpenCode 1.19.6 and Gemini CLI 0.74.1 (mcp list), each in a home of its own: all connect, and Codex and Grok Build name the 16 tools of xenonet mcp and the 39 of xenonet mcp console",
+      "verified": "2025-11-25"
+    }
+  ],
+  "minimum": "2024-11-05",
+  "unverified": [
+    "Windows: that npx and other .cmd programs start from the catalog (adapters/mcp-catalog/src/catalog.rs, program). Configure a server started with npx there and open it on the map.",
+    "Copilot CLI and Hermes Agent: their clients were not seen to connect. copilot mcp list only names the servers; ask it for a tool of xenonet's once signed in.",
+    "A remote server behind OAuth: the catalog never signs in, so it says authenticationRequired on a 401, which was checked against a made-up server only.",
+    "The actor gateway's MCP over HTTP (crates/xenonet-service/src/gateway/actor_gateway.rs) against the official clients: only its own tests were run. With a gateway running, set GATEWAY_URL and GATEWAY_TOKEN and run integrations/mcp/interop/run.mjs; that part of the script has not been used yet."
+  ],
+  "notes": "rmcp, which the servers are built on, is recorded with the other crates. The catalog doesn't speak the 2024-11-05 HTTP+SSE transport (a server of type sse), which the specification dropped in 2025-03-26, nor run a headersHelper. It tries the handshake first and server/discover only when that is refused, since a probe before the handshake ends some older servers. Claude Code and Codex speak both revisions; Grok Build, OpenCode and Gemini CLI spoke only the 2025 handshake and could not connect to a server with none."
+}

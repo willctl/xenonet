@@ -88,7 +88,8 @@ pub struct Nodes {
     /// `compaction::EVERY_MS`, while the machine runs.
     compactor: Mutex<Option<JoinHandle<()>>>,
     /// Held across a read-modify-write of what a network is shown, so a share
-    /// and an actor's removal never write over each other.
+    /// and an actor's removal never write over each other. Taken through
+    /// `at_sharing`, inside the store's turn.
     sharing_lock: Mutex<()>,
 }
 
@@ -271,7 +272,7 @@ impl Nodes {
         choose.dedup();
         let has: Vec<String> = every.iter().chain(own.iter()).cloned().collect();
         let direct: Vec<String> = lists.iter().filter(|(_, l)| !l.iter().any(|u| has.contains(u))).map(|(n, _)| n.clone()).collect();
-        let url = self.common.link2.reading().as_ref().and_then(|t| t.dial.endpoint().addr().relay_urls().find_map(|u| crate::endpoint::as_listed(u, &has)));
+        let url = self.common.link2.reading().as_ref().and_then(|t| t.dial.home_relay(&has));
         json!({ "url": url, "every": every, "own": own, "choose": choose, "directOnly": direct, "n0": n0_relays() })
     }
 
@@ -442,32 +443,33 @@ impl Nodes {
     /// what it may see now.
     pub fn share(&self, which: Option<&str>, sharing: &Value, at_window: bool, has_actor: &dyn Fn(&str) -> bool) -> R<Value> {
         let to = crate::share::Sharing::parse(sharing).ok_or_else(|| NetError::bad("sharing is \"all\" or a list of project ids (prj_…) and actors (actor:<slug>)"))?;
-        let _held = self.sharing_lock.locked();
-        // Actors shared by name are ones this machine has, and never you: asked
-        // here, under the lock a removal's unsharing takes, so one removed
-        // meanwhile isn't shared after it.
-        if let crate::share::Sharing::Projects(p) = &to {
-            if let Some(slug) = p.iter().filter_map(|e| e.strip_prefix("actor:")).find(|slug| *slug == "you" || !has_actor(&format!("actor:{slug}"))) {
-                return Err(NetError::bad(format!("this machine has no actor {slug} to share")));
+        self.at_sharing(|| {
+            // Actors shared by name are ones this machine has, and never you: asked
+            // here, under the lock a removal's unsharing takes, so one removed
+            // meanwhile isn't shared after it.
+            if let crate::share::Sharing::Projects(p) = &to {
+                if let Some(slug) = p.iter().filter_map(|e| e.strip_prefix("actor:")).find(|slug| *slug == "you" || !has_actor(&format!("actor:{slug}"))) {
+                    return Err(NetError::bad(format!("this machine has no actor {slug} to share")));
+                }
             }
-        }
-        let node = self.pick(which)?;
-        let s = node.shared();
-        let net = s.network().ok_or_else(|| NetError::new(409, "no-network", "this machine isn't in that network"))?;
-        let had = s.sharing(&net.id);
-        let widens = match (&had, &to) {
-            (_, crate::share::Sharing::Projects(p)) if p.is_empty() => false,
-            (crate::share::Sharing::All, _) => false,
-            (crate::share::Sharing::Projects(_), crate::share::Sharing::All) => true,
-            (crate::share::Sharing::Projects(a), crate::share::Sharing::Projects(b)) => !b.is_subset(a),
-        };
-        if widens && !at_window {
-            return Err(crate::identity::not_at_window("sharing more projects into a network"));
-        }
-        self.opts.persist.put_sharing(&net.id, &to)?;
-        s.log("net.sharing", &format!("what {} sees of this machine changed", net.name));
-        link2n::presence_again(&self.common);
-        xenonet_model::ops::Sink::gap(self.sink.as_ref());
+            let node = self.pick(which)?;
+            let s = node.shared();
+            let net = s.network().ok_or_else(|| NetError::new(409, "no-network", "this machine isn't in that network"))?;
+            let had = s.sharing(&net.id);
+            let widens = match (&had, &to) {
+                (_, crate::share::Sharing::Projects(p)) if p.is_empty() => false,
+                (crate::share::Sharing::All, _) => false,
+                (crate::share::Sharing::Projects(_), crate::share::Sharing::All) => true,
+                (crate::share::Sharing::Projects(a), crate::share::Sharing::Projects(b)) => !b.is_subset(a),
+            };
+            if widens && !at_window {
+                return Err(crate::identity::not_at_window("sharing more projects into a network"));
+            }
+            self.opts.persist.put_sharing(&net.id, &to)?;
+            s.log("net.sharing", &format!("what {} sees of this machine changed", net.name));
+            Ok(())
+        })?;
+        self.sharing_changed();
         Ok(self.state())
     }
 
@@ -648,8 +650,12 @@ async fn supervise(nodes: Weak<Nodes>) {
             }
         };
         if restart {
+            // What the ended task held of the endpoint goes with it, and the
+            // endpoint closes: the next takes its port, where the others
+            // know this machine.
             task.abort();
-            link2n::stop(&common);
+            let _ = task.await;
+            link2n::stopped(&common).await;
         }
     }
 }
@@ -679,30 +685,44 @@ fn holds_target(out: &Outgoing, s: &Shared) -> bool {
 }
 
 impl Nodes {
-    /// `unshare_actor`, with `sharing_lock` held by the caller.
-    fn unshare_actor_held(&self, slug: &str) -> Result<(), String> {
+    /// `f` with `sharing_lock` held, and the store's turn taken before it: a
+    /// registered actor is removed inside a store transaction, which unshares
+    /// it, so a share that held the lock while it waited for the store would
+    /// have both wait for good. What `f` kept goes again when it fails.
+    fn at_sharing(&self, f: impl FnOnce() -> R<()>) -> R<()> {
+        let mut f = Some(f);
+        self.opts.persist.in_turn(&mut || {
+            let _held = self.sharing_lock.locked();
+            f.take().map_or(Ok(()), |f| f())
+        })
+    }
+
+    /// Each peer is sent this machine's presence again, as its sharing shows
+    /// it now.
+    fn sharing_changed(&self) {
+        link2n::presence_again(&self.common);
+        xenonet_model::ops::Sink::gap(self.sink.as_ref());
+    }
+
+    /// The actor `slug` out of every network's sharing, for a caller in
+    /// `at_sharing`: whether one named it.
+    fn unshare_actor_held(&self, slug: &str) -> R<bool> {
         let key = crate::share::actor_key(slug);
         let mut changed = false;
         // Every network this machine has a record of, not only those loaded.
-        for file in self.opts.persist.networks().map_err(|e| e.message)? {
-            let crate::share::Sharing::Projects(mut kept) =
-                self.opts.persist.sharing(&file.id).map_err(|e| e.message)?.unwrap_or_else(|| crate::share::Sharing::default_for(false))
-            else {
+        for file in self.opts.persist.networks()? {
+            let crate::share::Sharing::Projects(mut kept) = self.opts.persist.sharing(&file.id)?.unwrap_or_else(|| crate::share::Sharing::default_for(false)) else {
                 continue;
             };
             if kept.remove(&key) {
                 self.opts
                     .persist
                     .put_sharing(&file.id, &crate::share::Sharing::Projects(kept))
-                    .map_err(|e| format!("{} still shows the actor {slug}: {}", file.name, e.message))?;
+                    .map_err(|e| NetError::internal(format!("{} still shows the actor {slug}: {}", file.name, e.message)))?;
                 changed = true;
             }
         }
-        if changed {
-            link2n::presence_again(&self.common);
-            xenonet_model::ops::Sink::gap(self.sink.as_ref());
-        }
-        Ok(())
+        Ok(changed)
     }
 }
 
@@ -712,15 +732,20 @@ impl Net for Nodes {
     /// same slug must not inherit it. Narrowing needs no presence. Each peer
     /// whose view changed is sent this machine's presence again.
     fn unshare_actor(&self, slug: &str) -> Result<(), String> {
-        // The same lock `share` takes: one read-modify-write of a sharing at a time.
-        let _held = self.sharing_lock.locked();
-        self.unshare_actor_held(slug)
+        self.unshare_actor_then(slug, &mut || Ok(()))
     }
 
     fn unshare_actor_then(&self, slug: &str, then: &mut dyn FnMut() -> Result<(), String>) -> Result<(), String> {
-        let _held = self.sharing_lock.locked();
-        self.unshare_actor_held(slug)?;
-        then()
+        let mut changed = false;
+        self.at_sharing(|| {
+            changed = self.unshare_actor_held(slug)?;
+            then().map_err(NetError::internal)
+        })
+        .map_err(|e| e.message)?;
+        if changed {
+            self.sharing_changed();
+        }
+        Ok(())
     }
     fn networks(&self) -> Vec<Me> {
         self.common.shareds().iter().filter_map(|s| s.network()).map(|n| Me { network: n.id, name: n.name, host: n.host }).collect()
@@ -905,9 +930,9 @@ impl Net for Nodes {
         }
     }
 
-    fn want(&self, network: &str, host: &str, inc: u64, from: u64) {
+    fn want(&self, network: &str, host: &str, inc: u64, from: u64, held: (u64, u64)) {
         if let Some(s) = self.common.shared_of(network) {
-            Net::want(s.as_ref(), network, host, inc, from);
+            Net::want(s.as_ref(), network, host, inc, from, held);
         }
     }
 }
@@ -967,6 +992,10 @@ impl Drop for Nodes {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "node_sim_tests.rs"]
+mod sim_tests;
 
 #[cfg(test)]
 mod tests {

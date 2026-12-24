@@ -29,6 +29,9 @@ export const STEPS = `  launch[:inactive|front|hidden]  start it unless it's run
                                   made-up connection through a tunnel, with an adapter
                                   connected or not, and actor-read[,actor[,node]]: a read
                                   through it (all demo and test instances only);
+                                  or a2a-agent[,session] and a2a-sign-in[,session]: a made-up
+                                  A2A agent XenoNet calls, with work from that session, and
+                                  one asking you to sign in (demo and test instances only);
                                   and a made-up network across machines: net-none,
                                   net-founder, net-member, net-away, net-invite,
                                   net-mismatch, net-remote-waiting (a: the machine you're at)

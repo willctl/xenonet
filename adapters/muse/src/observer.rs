@@ -115,3 +115,21 @@ impl Observer for Muse {
         Ok(json!({ "product": "muse", "name": "Muse", "installed": installed, "sources": sources, "recognized": null }))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use serde_json::Value;
+    use xenonet_adapter::products::{app_of_bundle, bundle_of, vouched_id};
+
+    /// The app's name and bundle id as Homebrew has them
+    /// (integrations/muse/probe.mjs) are the ones XenoNet goes by.
+    #[test]
+    fn the_app_is_the_one_homebrew_installs() {
+        let app: Value = serde_json::from_str(include_str!("../../../integrations/muse/contract/app.json")).unwrap();
+        assert_eq!(app["apps"], serde_json::json!(["Muse.app"]));
+        assert_eq!(app_of_bundle("Muse"), Some("muse"));
+        assert!(bundle_of("muse", "/Applications/Muse.app/Contents/MacOS/Muse").is_some());
+        let ids = app["bundleIds"].as_array().unwrap();
+        assert!(!ids.is_empty() && ids.iter().all(|id| vouched_id("muse", id.as_str().unwrap())), "{ids:?}");
+    }
+}

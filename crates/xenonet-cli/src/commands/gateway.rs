@@ -7,6 +7,7 @@
 //! actor, or Allow on an ask), where it's shown once, masked. This command
 //! only asks, and never holds one.
 
+use super::takes::unknown_word;
 use crate::args::Flags;
 use crate::js::{encode, have, list, num, on, str, t};
 use crate::out::{ago, c, json, json_at, now, pad, print, Done, Fail};
@@ -296,7 +297,7 @@ pub fn run(args: &[String], flags: &Flags) -> Done {
             }
             Ok(0)
         }
-        Some(w) => Err(Fail::new(format!("xenonet gateway doesn't know {w}: tunnels, on, off, check, repair, address, token or revoke"), 2)),
+        Some(w) => Err(unknown_word("gateway", w)),
     }
 }
 

@@ -415,11 +415,7 @@ impl Identity {
         let block = self.prove(true, person::PAIR, &e.digest(), "pair a machine with your XenoNet identity", now)?;
         let root = self.root(&xenonet_id_reason("pair a machine with your XenoNet identity"))?;
         e.sign(&root.public().id(), &root, Some(block)).map_err(refused)?;
-        {
-            let mut own = self.own.writing();
-            own.offer(e.clone())?;
-            self.write_own(&own)?;
-        }
+        self.extend_own(&e)?;
         let made = vec![e];
         self.told(&made);
         Ok(made)
@@ -476,14 +472,33 @@ impl Identity {
         let mut signed = None;
         self.vault()?.asking(reason, &mut || signed = Some(e.sign(&id, device.signer.as_ref(), block.clone())));
         signed.unwrap_or_else(|| Err(xenonet_id::IdError::internal("the vault didn't ask"))).map_err(refused)?;
-        {
-            let mut own = self.own.writing();
-            own.offer(e.clone())?;
-            self.write_own(&own)?;
-        }
+        self.extend_own(&e)?;
         let made = vec![e];
         self.told(&made);
         Ok(made)
+    }
+
+    // An entry this machine made, appended to its own person's chain and kept.
+    fn extend_own(&self, e: &person::Entry) -> R<()> {
+        self.in_turn(|| {
+            let mut own = self.own.writing();
+            own.offer(e.clone())?;
+            self.write_own(&own)
+        })
+    }
+
+    // `f`, which takes one of the locks here and keeps what it changed,
+    // with the store's turn first: an entry from another machine is applied
+    // in a store transaction that reads the chains and the presence taken.
+    fn in_turn<T>(&self, f: impl FnOnce() -> R<T>) -> R<T> {
+        let (mut f, mut out) = (Some(f), None);
+        self.persist.in_turn(&mut || {
+            if let Some(f) = f.take() {
+                out = Some(f()?);
+            }
+            Ok(())
+        })?;
+        out.ok_or_else(|| NetError::internal("the store ran nothing"))
     }
 
     /// Takes `person`'s chain as this machine's own, when it holds this
@@ -494,19 +509,19 @@ impl Identity {
         if chain.person().is_none_or(|p| p.active_device(&device).is_none()) || !self.of_kind(chain) {
             return false;
         }
-        let mut own = self.own.writing();
-        let local = own.person().is_none_or(|p| p.active_devices().all(|d| d.id == device));
-        if !local && own.id() != chain.id() {
-            return false;
-        }
-        if own.id() == chain.id() && own.len() >= chain.len() {
-            return true;
-        }
-        if self.write_own(chain).is_err() {
-            return false;
-        }
-        *own = chain.clone();
-        true
+        let taken = self.in_turn(|| {
+            let mut own = self.own.writing();
+            let local = own.person().is_none_or(|p| p.active_devices().all(|d| d.id == device));
+            if !local && own.id() != chain.id() {
+                return Ok(false);
+            }
+            if own.id() != chain.id() || own.len() < chain.len() {
+                self.write_own(chain)?;
+                *own = chain.clone();
+            }
+            Ok(true)
+        });
+        taken.unwrap_or(false)
     }
 
     /// Entries of a person's chain from another machine (from entry 0, or
@@ -517,6 +532,10 @@ impl Identity {
         for e in entries.iter().take(CHAIN_MAX * 4) {
             parsed.push(person::Entry::parse(e)?);
         }
+        self.in_turn(|| self.offered(person, parsed))
+    }
+
+    fn offered(&self, person: &str, parsed: Vec<person::Entry>) -> R<bool> {
         let mut appended = false;
         {
             let mut own = self.own.writing();
@@ -561,10 +580,12 @@ impl Identity {
 
     /// Runs `f` on the blocks taken so far, then keeps them.
     pub fn with_seen<T>(&self, f: impl FnOnce(&mut PresenceCheck) -> R<T>) -> R<T> {
-        let mut seen = self.seen.locked();
-        let out = f(&mut seen)?;
-        self.persist.put_presence_seen(&seen.seen())?;
-        Ok(out)
+        self.in_turn(|| {
+            let mut seen = self.seen.locked();
+            let out = f(&mut seen)?;
+            self.persist.put_presence_seen(&seen.seen())?;
+            Ok(out)
+        })
     }
 
     /// `device`, as `person`'s chain has it now, active.
@@ -583,9 +604,11 @@ impl Identity {
     /// Forgets what's held for the network a machine left; its own person
     /// stays.
     pub fn forget_others(&self) {
-        let mut others = self.others.writing();
-        others.clear();
-        let _ = self.persist.forget_others();
+        let _ = self.in_turn(|| {
+            let mut others = self.others.writing();
+            others.clear();
+            self.persist.forget_others()
+        });
     }
 }
 

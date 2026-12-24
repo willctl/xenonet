@@ -107,6 +107,24 @@ fn a_chain_is_rebuilt_from_its_stored_entries() {
 }
 
 #[test]
+fn a_transaction_whose_work_panics_is_rolled_back_and_holds_up_no_one() {
+    let db = std::sync::Arc::new(Db::memory().unwrap());
+    let its = db.clone();
+    let died = std::thread::spawn(move || {
+        its.transaction(|| -> Result<(), sql::SqlError> {
+            its.write(|c| Ok(c.execute_batch("CREATE TABLE t (x)")?)).unwrap();
+            panic!("what applies an entry broke")
+        })
+    });
+    assert!(died.join().is_err());
+    let (done, wrote) = std::sync::mpsc::channel();
+    let other = db.clone();
+    std::thread::spawn(move || done.send(other.write(|c| Ok(c.execute_batch("CREATE TABLE t (y)")?))));
+    let wrote = wrote.recv_timeout(std::time::Duration::from_secs(10)).expect("another thread's write waits for no one");
+    assert!(wrote.is_ok(), "and what the panic cut short isn't there: {wrote:?}");
+}
+
+#[test]
 fn another_threads_call_waits_for_a_transaction_to_end() {
     let db = std::sync::Arc::new(Db::memory().unwrap());
     let other = db.clone();
@@ -381,6 +399,11 @@ mod feeds {
         // A new member gets the whole range: the live claim and three headers.
         let fresh = author_db.feed_compacted(NET, Pos::ORIGIN).unwrap().unwrap();
         assert_eq!((fresh.live, fresh.headers.len()), (vec![written[0].clone()], 3));
+        // What it wrote at a place is told by its header, dropped or not.
+        assert_eq!(author_db.feed_out_id(NET, written[1].pos()).unwrap(), Some(written[1].id()));
+        assert_eq!(author_db.feed_out_id(NET, Pos::new(c.inc, c.seq + 1)).unwrap(), None);
+        author_db.drop_feed_out(NET).unwrap();
+        assert_eq!((author_db.feed_out_id(NET, c.pos()).unwrap(), author_db.feed_compacted(NET, Pos::ORIGIN).unwrap()), (None, None));
     }
 
     #[test]
@@ -400,4 +423,45 @@ mod feeds {
         let rows: i64 = db.read(|c| Ok(c.query_row("SELECT count(*) FROM feed_loose", [], |r| r.get(0))?)).unwrap();
         assert_eq!(rows, 1);
     }
+}
+
+// How many commits the store's WAL holds: each ends with a frame that
+// carries the database's size (https://sqlite.org/fileformat2.html#walformat),
+// and none here is near the checkpoint that starts the file over.
+fn commits(dir: &Path) -> usize {
+    let wal = std::fs::read(dir.join(format!("{FILE}-wal"))).unwrap();
+    let word = |at: usize| u32::from_be_bytes(wal[at..at + 4].try_into().unwrap());
+    let frame = 24 + word(8) as usize;
+    (32..wal.len()).step_by(frame).filter(|at| word(at + 4) != 0).count()
+}
+
+#[test]
+fn what_belongs_together_is_one_commit() {
+    use serde_json::json;
+    let dir = folder("commits");
+    let s = engine::EngineStore::new(std::sync::Arc::new(Db::open(&dir).unwrap()), 1000.0).unwrap();
+    let one = |what: &str, f: &dyn Fn()| {
+        let before = commits(&dir);
+        f();
+        assert_eq!(commits(&dir) - before, 1, "{what}");
+    };
+    let to: Vec<String> = (0..25).map(|i| format!("codex:{i:08}")).collect();
+    one("a message to 25 sessions", &|| {
+        s.send(&json!({ "sender": "claude:a", "target": "repo:x", "body": "hi", "recipients": to }), 1000.0).unwrap();
+    });
+    let claim = json!({ "project": "prj_x", "path": "src/a.rs", "agent": "claude:a", "author": "xns1_me", "created_at": 1.0, "expires_at": 9e12 });
+    one("a claim", &|| s.claim(&claim).unwrap());
+    one("the claim made again", &|| s.claim(&claim).unwrap());
+    let named: Vec<_> = (0..500u32).map(|i| (xenonet_model::ids::AgentId::from_bytes(&std::array::from_fn(|b| (i >> (8 * (b % 4))) as u8)), None)).collect();
+    one("a presence naming 500 agents", &|| assert_eq!(s.db().remote_agents(&named, "xns1_laptop", 1000).unwrap(), vec![true; 500]));
+    let before = commits(&dir);
+    s.db().remote_agents(&named, "xns1_laptop", 30_000).unwrap();
+    assert_eq!(commits(&dir), before, "named again within the minute, nothing is written");
+    one("and past it", &|| assert_eq!(s.db().remote_agents(&named, "xns1_laptop", 90_000).unwrap(), vec![true; 500]));
+
+    // One recipient that can't be stored, and no one gets it.
+    assert!(s.send(&json!({ "sender": "claude:a", "target": "repo:x", "body": "half", "recipients": ["codex:b", {}] }), 1000.0).is_err());
+    assert_eq!(s.recent(0.0).unwrap().len(), 1, "no message left behind");
+    assert_eq!(s.unseen("codex:b").unwrap(), vec![]);
+    let _ = std::fs::remove_dir_all(&dir);
 }

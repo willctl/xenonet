@@ -39,13 +39,23 @@ fn size_ok(v: Option<&Value>) -> bool {
     v.and_then(Value::as_f64).is_some_and(|n| n.fract() == 0.0 && n.abs() <= 9007199254740991.0 && n >= 1.0 && n <= MAX_PACKAGE as f64)
 }
 
-/// The packages of the latest release for this machine, each with the
-/// version installed now and whether it's newer. A release without the
-/// feed has none.
-pub async fn component_updates(feed: &dyn Feed, env: &Env, m: &Machine) -> Result<Value, Failure> {
+/// What the latest release has for this machine.
+#[derive(Debug, PartialEq)]
+pub enum Published {
+    /// A release without the feed, or no release: no packages at all.
+    Nothing,
+    /// Packages, and none for this machine's system and processor.
+    NotHere,
+    /// This machine's packages, each with the version installed now and
+    /// whether it's newer.
+    Here(Vec<Value>),
+}
+
+/// The packages of the latest release for this machine.
+pub async fn component_updates(feed: &dyn Feed, env: &Env, m: &Machine) -> Result<Published, Failure> {
     let res = feed.get(FEED, 20000.0).await?;
     if res.status == 404 {
-        return Ok(json!([]));
+        return Ok(Published::Nothing);
     }
     if !res.ok() {
         return Err(Failure::msg("XenoNet could not check component updates. Try again later."));
@@ -75,7 +85,7 @@ pub async fn component_updates(feed: &dyn Feed, env: &Env, m: &Machine) -> Resul
         o.insert("url".into(), json!(format!("{DOWNLOADS}{file}")));
         out.push(Value::Object(o));
     }
-    Ok(Value::Array(out))
+    Ok(if out.is_empty() { Published::NotHere } else { Published::Here(out) })
 }
 
 fn valid(file: &str, size: f64, sha: &str) -> Result<bool, FsError> {
@@ -180,6 +190,30 @@ mod tests {
         env.insert("XENONET_RUNTIME_DIR".into(), json!(dir.join("runtime").to_string_lossy()));
         let m = Machine { platform: "linux".into(), arch: "x64".into(), home: dir.to_string_lossy().into_owned() };
         (dir, env, m)
+    }
+
+    struct Says(u16, Value);
+    #[async_trait::async_trait(?Send)]
+    impl Feed for Says {
+        async fn get(&self, _url: &str, _timeout_ms: f64) -> Result<crate::host::Got, Failure> {
+            Ok(crate::host::Got { status: self.0, body: self.1.to_string().into_bytes() })
+        }
+    }
+
+    #[test]
+    fn a_release_with_nothing_for_this_machine_isnt_one_thats_up_to_date() {
+        let (dir, env, m) = place("published");
+        let of = |status: u16, body: Value| crate::host::ready(component_updates(&Says(status, body), &env, &m)).map_err(|e| e.message);
+        assert_eq!(of(404, Value::Null), Ok(Published::Nothing));
+        let tools = |arch: &str| {
+            json!({ "component": "tools", "version": "1.2.3", "platform": "linux", "arch": arch, "file": format!("XenoNet-tools-1.2.3-linux-{arch}.tar.gz"),
+                "size": 4, "sha256": digest(b"abcd"), "format": 1, "dataSchema": 1, "api": crate::protocol::api_value(crate::protocol::SERVICE_API) })
+        };
+        assert_eq!(of(200, json!({ "format": 1, "packages": [tools("arm64")] })), Ok(Published::NotHere));
+        let Ok(Published::Here(l)) = of(200, json!({ "format": 1, "packages": [tools("arm64"), tools("x64")] })) else { panic!("the x64 one is this machine's") };
+        assert_eq!((l.len(), &l[0]["arch"], &l[0]["available"], &l[0]["current"]), (1, &json!("x64"), &json!(true), &Value::Null));
+        assert!(of(500, Value::Null).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

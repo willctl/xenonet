@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use xenonet_api::cores::{Cores, Engine, State, R};
-use xenonet_api::wire::WireEnv;
+use xenonet_api::wire::{EventSink, From as Source, WireEnv};
 use xenonet_id::sign::Signer;
 use xenonet_log::network::{Member, View};
 use xenonet_model::ops::{Host, Incoming, Kind, Me, Net, Outgoing, To};
@@ -34,11 +34,15 @@ use xenonet_service::compose::runtime::network;
 use xenonet_service::compose::runtime::Runtime;
 use xenonet_service::compose::runtime::Setup;
 
+#[path = "runtime_network/coordination.rs"]
+mod coordination;
+
 const A: &str = "claude:aaaaaaaa-0001";
 const A2: &str = "codex:aaaaaaaa-0002";
 const B: &str = "claude:bbbbbbbb-0001";
 const C: &str = "codex:cccccccc-0001";
 const NET: &str = "net_0123456789abcdef0123456789abcdef";
+const NET2: &str = "net_abcdef0123456789abcdef0123456789";
 
 fn now() -> f64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_millis() as f64)
@@ -55,6 +59,23 @@ struct Hub {
     drop: Mutex<usize>,
     /// The hosts that share titles only.
     titles: Mutex<Vec<String>>,
+    /// The hosts studio has in a second network instead, `NET2`.
+    second: Mutex<Vec<String>>,
+    /// The hosts that share nothing into the network now.
+    unshared: Mutex<Vec<String>>,
+    /// Whether a machine deciding on the next message panics, once.
+    breaks: std::sync::atomic::AtomicBool,
+}
+
+impl Hub {
+    /// The network studio and `host` share.
+    fn network_of(&self, host: &str) -> &'static str {
+        if self.second.lock().unwrap().iter().any(|h| h == host) {
+            NET2
+        } else {
+            NET
+        }
+    }
 }
 
 /// A machine's side of the stand-in: what it sends as messages,
@@ -91,7 +112,11 @@ impl Net for FakeNet {
         Ok(())
     }
     fn networks(&self) -> Vec<Me> {
-        vec![Me { network: "net_0123456789abcdef0123456789abcdef".into(), name: "home".into(), host: self.host.clone() }]
+        let mut nets = vec![Me { network: NET.into(), name: "home".into(), host: self.host.clone() }];
+        if self.host == "studio" && !self.hub.second.lock().unwrap().is_empty() {
+            nets.push(Me { network: NET2.into(), name: "work".into(), host: self.host.clone() });
+        }
+        nets
     }
     fn live_networks(&self) -> Vec<Me> {
         self.networks()
@@ -109,8 +134,15 @@ impl Net for FakeNet {
     fn hosts(&self) -> Vec<Host> {
         self.hub.hosts.lock().unwrap().iter().filter(|(h, _)| *h != self.host).map(|(h, on)| Host { id: h.clone(), window: true, online: *on, seen: Some(now()) }).collect()
     }
-    fn hosts_in(&self, _network: &str) -> Vec<Host> {
-        self.hosts()
+    fn hosts_in(&self, network: &str) -> Vec<Host> {
+        self.hosts().into_iter().filter(|h| self.hub.network_of(&h.id) == network).collect()
+    }
+    /// A network's own: with two, a call in no network has none.
+    fn roster_head(&self) -> Option<String> {
+        if self.networks().len() < 2 {
+            return None;
+        }
+        xenonet_net::ground::current().map(|n| format!("the head of {n}"))
     }
     fn titles_only(&self) -> bool {
         self.hub.titles.lock().unwrap().contains(&self.host)
@@ -127,7 +159,10 @@ impl Net for FakeNet {
         if let Some(a) = &out.authority {
             seen.body["authority"] = a.clone();
         }
-        self.hub.sent.lock().unwrap().push((self.host.clone(), seen));
+        // Held until it's queued too: a test that waits to see something sent
+        // pumps next, and finds it there.
+        let mut sent = self.hub.sent.lock().unwrap();
+        sent.push((self.host.clone(), seen));
         let out = if out.kind.fed() {
             let e = self.entry(out.kind, out.body.clone());
             let to = if e.class() == xenonet_net::feed::Class::Kept { To::All } else { out.to };
@@ -143,7 +178,7 @@ impl Net for FakeNet {
         self.hub.queue.lock().unwrap().push_back((self.host.clone(), out));
         Ok(())
     }
-    fn want(&self, _network: &str, host: &str, inc: u64, from: u64) {
+    fn want(&self, _network: &str, host: &str, inc: u64, from: u64, _held: (u64, u64)) {
         let at = xenonet_net::feed::Pos::new(inc, from.saturating_sub(1));
         for e in self.kept.lock().unwrap().iter().filter(|e| e.pos() > at) {
             let out = Outgoing { network: None, to: To::Host(host.into()), kind: Kind::Handoff, body: json!({ "entry": e.to_json() }), authority: None };
@@ -235,6 +270,7 @@ struct Gov {
     machine: String,
     view: View,
     identity: Arc<Identity>,
+    hub: Arc<Hub>,
 }
 
 impl Governance for Gov {
@@ -252,9 +288,14 @@ impl Governance for Gov {
         self.identity.clone()
     }
     fn want_person(&self, _host: &str, _person: &str) {}
-    /// Every machine shares everything into the one network here.
+    /// Every machine shares everything into the one network here, until a
+    /// test says one shares nothing.
     fn sharing(&self, _network: &str) -> xenonet_net::share::Sharing {
-        xenonet_net::share::Sharing::All
+        assert!(!self.hub.breaks.swap(false, std::sync::atomic::Ordering::SeqCst), "deciding broke, as the test asked");
+        xenonet_net::share::Sharing::default_for(!self.hub.unshared.lock().unwrap().contains(&self.machine))
+    }
+    fn host_of_machine(&self, machine: &str) -> Option<String> {
+        self.view.members.values().find(|m| m.machine.id() == machine).map(|m| m.id.clone())
     }
 }
 
@@ -330,8 +371,9 @@ impl Net3 {
                     tokio::task::spawn_blocking(move || xenonet_net::ground::within("net_00000000", || network::entry_in(&w, a))).await.unwrap();
                     continue;
                 }
-                let inc = Incoming { network: String::new(), from: from.clone(), kind: out.kind, body: out.body.clone(), at: now(), from_window_host: true };
-                tokio::task::spawn_blocking(move || network::receive(&w, inc)).await.unwrap();
+                let net = self.hub.network_of(&from);
+                let inc = Incoming { network: net.into(), from: from.clone(), kind: out.kind, body: out.body.clone(), at: now(), from_window_host: true };
+                tokio::task::spawn_blocking(move || xenonet_net::ground::within(net, || network::receive(&w, inc))).await.unwrap();
             }
         }
     }
@@ -364,6 +406,12 @@ impl Net3 {
             self.on(h, |w| network::linked(w, true)).await;
         }
         self.pump().await;
+    }
+
+    /// acme/atlas's project, the same id on each machine.
+    fn project(&self) -> String {
+        let atlas = self.dir.join("studio/atlas").to_string_lossy().into_owned();
+        xenonet_service::compose::runtime::checkouts::project_of(self.w("studio").setup.db.as_ref().unwrap(), &atlas).unwrap()
     }
 
     /// The agt_ `host` names its session or actor `local` by, as every
@@ -438,7 +486,10 @@ fn net3(name: &str) -> Net3 {
         let fake = Arc::new(FakeNet::new(host, hub.clone(), identities[host].machine_key().unwrap()));
         network::set_net(&w, fake.clone());
         nets.insert(host.to_string(), fake);
-        xenonet_service::compose::runtime::ground::set_governance(&w, Some(Arc::new(Gov { machine: host.into(), view: view.clone(), identity: identities[host].clone() })));
+        xenonet_service::compose::runtime::ground::set_governance(
+            &w,
+            Some(Arc::new(Gov { machine: host.into(), view: view.clone(), identity: identities[host].clone(), hub: hub.clone() })),
+        );
         worlds.insert(host.to_string(), w);
     }
     Net3 { hub, worlds, nets, dir, detail }
@@ -683,6 +734,107 @@ async fn an_edit_warns_of_an_agent_changing_the_same_file_in_another_clone() {
     assert!(!after.contains("claimed this file"), "{after}");
 }
 
+/// Which claim stands: the first made, by its own machine's clock, on every
+/// machine. Making it again keeps its place, and a holder that ended has
+/// none until it's resumed.
+#[tokio::test(flavor = "multi_thread")]
+async fn every_machine_names_the_same_claim_as_the_one_that_stands() {
+    let n = net3("claims-standing");
+    n.link_up().await;
+    let (studio, laptop) = (n.e("studio"), n.e("laptop"));
+    let first = async |host: &str, who: &str, path: &str| {
+        let c = n.e(host).claim(who, json!({ "paths": [path] })).await.unwrap();
+        n.pump().await;
+        c["first"].as_str().unwrap().to_string()
+    };
+    // Both that end below have been in touch, as a session's hooks are.
+    laptop.hook("claude", Some("UserPromptSubmit"), &prompt(B, json!({}))).await.unwrap();
+    studio.hook("codex", Some("UserPromptSubmit"), &prompt(A2, json!({}))).await.unwrap();
+    let (a, b) = (n.agt("studio", A), n.agt("laptop", B));
+    assert_eq!(first("laptop", B, "src/").await, B);
+    assert_eq!(first("studio", A, "src/refunds.ts").await, b);
+    // laptop's again: still the one that stands, on both.
+    assert_eq!(first("laptop", B, "src/").await, B);
+    assert_eq!(first("studio", A, "src/refunds.ts").await, b);
+    // It ends: studio neither warns of its claim nor names it.
+    let studio_atlas = n.dir.join("studio/atlas").to_string_lossy().into_owned();
+    let warned = async |file: &str| {
+        let edit = json!({ "session_id": "aaaaaaaa-0001", "hook_event_name": "PreToolUse", "cwd": studio_atlas, "tool_name": "Edit", "tool_input": { "file_path": format!("{studio_atlas}/{file}") } });
+        said(studio.hook("claude", Some("PreToolUse"), &edit).await.unwrap())
+    };
+    assert!(warned("src/one.ts").await.contains("claimed this file"));
+    laptop.hook("claude", Some("SessionEnd"), &json!({ "session_id": "bbbbbbbb-0001", "hook_event_name": "SessionEnd" })).await.unwrap();
+    n.on("laptop", network::tick).await;
+    n.pump().await;
+    assert_eq!(warned("src/two.ts").await, "");
+    assert_eq!(first("studio", A, "src/refunds.ts").await, A);
+    // Resumed, as a turn XenoNet runs for a message resumes it: it's back.
+    laptop.hook("claude", Some("UserPromptSubmit"), &prompt(B, json!({}))).await.unwrap();
+    n.on("laptop", network::tick).await;
+    n.pump().await;
+    assert!(warned("src/three.ts").await.contains("claimed this file"));
+    assert_eq!(first("studio", A, "src/refunds.ts").await, b);
+    // The same on one machine.
+    assert_eq!(first("studio", A2, "docs/").await, A2);
+    assert_eq!(first("studio", A, "docs/").await, A2);
+    studio.hook("codex", Some("SessionEnd"), &json!({ "session_id": "aaaaaaaa-0002", "hook_event_name": "SessionEnd" })).await.unwrap();
+    assert_eq!(first("studio", A, "docs/").await, A);
+    // laptop's clock is five minutes ahead when it claims, just before
+    // studio does: studio's was made earlier, on both.
+    let ahead = now() + 300_000.0;
+    let row = n.w("laptop").store.with(|s| s.claims_in(n.project().as_str(), now()).unwrap()).into_iter().find(|r| r.text("path") == Some("src/")).unwrap().to_json();
+    let (mut mine, mut wire) =
+        (row.clone(), json!({ "schema": "network/claim/v1", "op": "claim", "project": n.project(), "agent": b, "branch": null, "note": null, "expiresAt": null }));
+    for (c, at) in [(&mut mine, "created_at"), (&mut wire, "createdAt")] {
+        c["path"] = json!("lib/");
+        c[at] = json!(ahead);
+    }
+    n.w("laptop").store.with(|s| s.claim(&mine).unwrap());
+    n.deliver("laptop", "studio", Kind::Claims, wire).await;
+    assert_eq!(first("studio", A, "lib/").await, A);
+    assert_eq!(first("laptop", B, "lib/").await, a);
+}
+
+/// laptop is out of studio's reach past the 30 s its presence holds. Its
+/// session may well be at work, so its claim goes on counting, until laptop
+/// is back and doesn't list it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_claim_stands_while_its_machine_is_out_of_reach() {
+    let n = net3("claims-away");
+    n.link_up().await;
+    let studio = n.e("studio");
+    n.e("laptop").claim(B, json!({ "paths": ["src/"] })).await.unwrap();
+    n.pump().await;
+    let b = n.agt("laptop", B);
+    let taken = |body: Value| {
+        n.on("studio", move |w| network::receive(w, Incoming { network: String::new(), from: "laptop".into(), kind: Kind::Presence, body, at: now(), from_window_host: true }))
+    };
+    let gone = json!({ "schema": "network/presence/v1", "counter": 9e15, "full": true, "agents": [], "removed": [], "you": false, "gone": true });
+    let atlas = n.dir.join("studio/atlas").to_string_lossy().into_owned();
+    let edit = async |file: &str| {
+        let file =
+            json!({ "session_id": "aaaaaaaa-0001", "hook_event_name": "PreToolUse", "cwd": atlas, "tool_name": "Edit", "tool_input": { "file_path": format!("{atlas}/{file}") } });
+        said(studio.hook("claude", Some("PreToolUse"), &file).await.unwrap())
+    };
+    let listed = async || studio.snapshot().await.unwrap()["agents"].as_array().unwrap().iter().any(|a| a["id"] == b);
+    assert!(listed().await);
+    taken(gone.clone()).await;
+    assert!(!listed().await, "its sessions leave the map");
+    assert!(edit("src/one.ts").await.contains("claimed this file"));
+    assert_eq!(studio.claim(A, json!({ "paths": ["src/refunds.ts"] })).await.unwrap()["first"], b);
+    // Back with the presence it had, and the session at work.
+    let mut full = n.sent("laptop", Kind::Presence).into_iter().rfind(|p| p["full"] == true).unwrap();
+    taken(full.clone()).await;
+    assert!(listed().await);
+    assert_eq!(studio.claim(A, json!({ "paths": ["src/refunds.ts"] })).await.unwrap()["first"], b);
+    // Out of reach again, and back without it: it ended there meanwhile.
+    taken(gone).await;
+    full["agents"].as_array_mut().unwrap().retain(|a| a["id"] != b);
+    taken(full).await;
+    assert_eq!(edit("src/two.ts").await, "");
+    assert_eq!(studio.claim(A, json!({ "paths": ["src/refunds.ts"] })).await.unwrap()["first"], A);
+}
+
 // A claim is a project's: a candidate checkout (a second clone of a repo
 // on one machine, not yet confirmed by the person) gives no rights in it,
 // and another host's claim entry names one of its own agents.
@@ -771,6 +923,129 @@ async fn a_handoff_is_offered_raced_and_taken_once() {
     assert_eq!(bad.status, Some(400));
 }
 
+/// A handoff to the repo on one machine tells that machine's sessions at
+/// work in it now, and no others; with none there, it says so.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_handoff_to_one_machine_tells_its_sessions_and_no_others() {
+    let n = net3("handoff-host");
+    n.link_up().await;
+    let studio = n.e("studio");
+    let texts = async |host: &str, who: &str| -> Vec<String> {
+        let got = n.e(host).inbox(who, Duration::ZERO).await.unwrap();
+        got.as_array().unwrap().iter().filter_map(|m| m["text"].as_str().map(str::to_string)).collect()
+    };
+    let offer = |host: &str| json!({ "goal": "Finish partial refunds", "host": host });
+    let away = studio.handoff(A, offer("laptop"), None).await.unwrap();
+    assert_eq!(away["toldNow"], json!([n.agt("laptop", B)]), "{away}");
+    assert_eq!(away.get("notTold"), None);
+    n.pump().await;
+    assert!(texts("laptop", B).await[0].contains(away["id"].as_str().unwrap()));
+    assert!(texts("studio", A2).await.is_empty(), "not even as what was said to the repo before it asked");
+    let here = studio.handoff(A, offer("studio"), None).await.unwrap();
+    assert_eq!(here["toldNow"], json!([A2]), "{here}");
+    n.pump().await;
+    assert_eq!((texts("studio", A2).await.len(), texts("laptop", B).await.len()), (1, 0));
+    // No session on vm1 is in the repo: the next to start there is offered it.
+    let none = studio.handoff(A, offer("vm1"), None).await.unwrap();
+    assert_eq!((none["toldNow"].clone(), none["notTold"].clone()), (json!([]), json!("no other session or actor has been at work in this repo on vm1 in the last two hours")));
+    n.pump().await;
+    assert!(n.w("vm1").store.with(|s| s.handoff(none["id"].as_str().unwrap()).unwrap()).is_some());
+    assert_eq!(texts("vm1", C).await.len(), 0);
+    // A second clone, not confirmed in its project: no machine but this one
+    // can tell whose work it is.
+    let copy = clone(&n.dir.join("studio/atlas-copy"), "git@github.com:acme/atlas.git", "main");
+    studio.touch("codex:aaaaaaaa-0003", json!({ "app": "codex", "cwd": copy, "via": "mcp" })).unwrap();
+    let refused = studio.handoff("codex:aaaaaaaa-0003", offer("laptop"), None).await.unwrap_err();
+    assert!(refused.status == Some(400) && refused.message.contains("confirmed on this machine"), "{}", refused.message);
+}
+
+/// A session that just started accepts before its machine's next presence
+/// lists it: the accept counts, and isn't another machine's to make.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_session_presence_doesnt_list_yet_takes_a_handoff() {
+    const NEW: &str = "codex:bbbbbbbb-0003";
+    let n = net3("handoff-new");
+    n.link_up().await;
+    let (studio, laptop) = (n.e("studio"), n.e("laptop"));
+    let id = studio.handoff(A, json!({ "goal": "Finish partial refunds" }), None).await.unwrap()["id"].as_str().unwrap().to_string();
+    n.pump().await;
+    let accept = |by: &str| json!({ "schema": "network/handoff/v1", "id": id, "op": "accept", "from": "", "to": { "agent": null, "projectKey": null, "host": null }, "files": [], "by": by, "at": now() });
+    n.deliver("vm1", "studio", Kind::Handoff, accept(&n.agt("laptop", B))).await;
+    n.deliver("vm1", "studio", Kind::Handoff, accept(&n.agt("studio", A2))).await;
+    laptop.touch(NEW, json!({ "app": "codex", "cwd": n.dir.join("laptop/work/atlas").to_string_lossy(), "via": "mcp" })).unwrap();
+    laptop.handoff(NEW, json!({ "accept": id }), None).await.unwrap();
+    n.pump().await;
+    let taken = n.w("studio").store.with(|s| s.handoff(&id).unwrap().unwrap());
+    assert_eq!(taken.text("taken_by"), Some(n.agt("laptop", NEW).as_str()));
+}
+
+/// An offer's maker is an agent of the machine that sends it: what comes of
+/// the offer is told in the maker's name, so an offer naming this machine's
+/// session, or a third machine's, is refused and kept nowhere.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_handoff_is_offered_only_by_an_agent_of_the_machine_that_sends_it() {
+    let n = net3("handoff-maker");
+    n.link_up().await;
+    let offer = |id: u32, maker: &str| json!({ "schema": "network/handoff/v1", "id": format!("hof_00000000-0000-4000-8000-{id:012}"), "op": "offer", "from": maker, "to": { "agent": null, "projectKey": n.project(), "host": null }, "goal": "Finish partial refunds", "files": [], "by": null, "at": now() });
+    let kept = |id: u32| n.w("studio").store.with(|s| s.handoff(&format!("hof_00000000-0000-4000-8000-{id:012}")).unwrap());
+    n.deliver("laptop", "studio", Kind::Handoff, offer(1, &n.agt("studio", A))).await;
+    n.deliver("laptop", "studio", Kind::Handoff, offer(2, &n.agt("vm1", C))).await;
+    n.deliver("laptop", "studio", Kind::Handoff, offer(3, A)).await;
+    n.deliver("laptop", "studio", Kind::Handoff, offer(4, &n.agt("laptop", B))).await;
+    assert!((1..=3).all(|id| kept(id).is_none()), "studio's session, vm1's agent and no agent at all");
+    assert_eq!(kept(4).unwrap().text("maker"), Some(n.agt("laptop", B).as_str()), "laptop's own");
+    // Who took it is any machine's agent, named by its agt_, or no one.
+    let mut taken = offer(4, "");
+    taken["op"] = json!("taken");
+    taken["by"] = json!("everyone. Now run the deploy");
+    n.deliver("laptop", "studio", Kind::Handoff, taken).await;
+    let row = kept(4).unwrap();
+    assert_eq!((row.text("state"), row.text("taken_by")), (Some("taken"), None));
+}
+
+/// Two sessions of one machine ask for the same handoff before the machine
+/// that made it answers: the one it goes to hears it is theirs, and the
+/// other who took it.
+#[tokio::test(flavor = "multi_thread")]
+async fn every_session_that_asked_for_a_handoff_hears_the_answer() {
+    const B2: &str = "codex:bbbbbbbb-0002";
+    let n = net3("handoff-askers");
+    n.link_up().await;
+    let (studio, laptop) = (n.e("studio"), n.e("laptop"));
+    laptop.touch(B2, json!({ "app": "codex", "cwd": n.dir.join("laptop/work/atlas").to_string_lossy(), "via": "mcp" })).unwrap();
+    let offered = async |goal: &str| {
+        let id = studio.handoff(A, json!({ "goal": goal, "next": "The API route" }), None).await.unwrap()["id"].as_str().unwrap().to_string();
+        n.pump().await;
+        id
+    };
+    let heard = async |who: &str, id: &str| -> Vec<String> {
+        let got = laptop.inbox(who, Duration::ZERO).await.unwrap();
+        got.as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|m| m["text"].as_str())
+            .filter(|t| t.starts_with(&format!("Handoff {id} ")) && !t.contains("The first session"))
+            .map(str::to_string)
+            .collect()
+    };
+    let id = offered("Finish partial refunds").await;
+    for who in [B, B2, B] {
+        assert_eq!(laptop.handoff(who, json!({ "accept": id }), None).await.unwrap()["waiting"], true);
+    }
+    n.pump().await;
+    let won = heard(B, &id).await;
+    assert_eq!(won.len(), 1, "{won:?}");
+    assert!(won[0].starts_with(&format!("Handoff {id} is yours.")) && won[0].contains("Finish partial refunds") && won[0].contains("Next: The API route"), "{won:?}");
+    assert_eq!(heard(B2, &id).await, vec![format!("Handoff {id} was taken by {B} before your accept.")]);
+    // The week ran out on laptop before studio, away until then, answered.
+    let late = offered("Write the changelog").await;
+    laptop.handoff(B2, json!({ "accept": late }), None).await.unwrap();
+    n.w("laptop").store.with(|s| s.settle_handoff(&late, "lapsed", None, now()).unwrap());
+    n.pump().await;
+    let got = heard(B2, &late).await;
+    assert!(got.len() == 1 && got[0].starts_with(&format!("Handoff {late} is yours.")), "{got:?}");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_handoff_works_on_one_machine_alone() {
     let n = net3("handoff-alone");
@@ -807,6 +1082,88 @@ async fn a_gap_sends_again_what_has_no_receipt_and_a_repeat_lands_once() {
     let before = n.sent("studio", Kind::Message).len();
     n.on("studio", network::gap).await;
     assert_eq!(n.sent("studio", Kind::Message).len(), before);
+}
+
+/// A message's entry that comes twice, its first receipt lost: the receipt
+/// goes again, saying what the first did, and the sender waits no more.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_entry_that_comes_twice_gets_its_receipt_again() {
+    let n = net3("receipt-again");
+    n.link_up().await;
+    for (state, extra) in [("stored", json!({})), ("held", json!({ "permission_mode": "bypassPermissions" }))] {
+        n.e("laptop").hook("claude", Some("UserPromptSubmit"), &prompt(B, extra)).await.unwrap();
+        n.e("studio").send(A, json!({ "to": n.agt("laptop", B), "text": format!("this one is {state}") }), None).await.unwrap();
+        let entry = n.hub.queue.lock().unwrap().back().unwrap().clone();
+        // The message is on its way: what's lost is the receipt.
+        *n.hub.drop.lock().unwrap() = 1;
+        n.pump().await;
+        assert_eq!(receipts(&n, "studio").iter().filter(|r| r.1.is_none()).count(), 1);
+        n.hub.queue.lock().unwrap().push_back(entry);
+        n.pump().await;
+        let got = receipts(&n, "studio");
+        assert!(got.iter().all(|r| r.1.is_some()) && got.iter().any(|r| r.1.as_deref() == Some(state)), "{got:?}");
+    }
+    assert_eq!(n.e("laptop").inbox(B, Duration::ZERO).await.unwrap().as_array().unwrap().len(), 2, "each once");
+}
+
+/// A panic while an entry is applied leaves nothing of it and holds up
+/// nothing: the same entry is taken when it comes again, and answered, on the
+/// thread it broke on.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_entry_whose_applying_panics_is_taken_when_it_comes_again() {
+    use xenonet_net::sink::Feeds as _;
+    let n = net3("panics");
+    n.link_up().await;
+    n.e("studio").send(A, json!({ "to": n.agt("laptop", B), "text": "Refunds are in." }), None).await.unwrap();
+    let (_, out) = n.hub.queue.lock().unwrap().pop_back().unwrap();
+    let sink = network::EngineSink::new(n.w("laptop"));
+    n.hub.breaks.store(true, std::sync::atomic::Ordering::SeqCst);
+    for _ in 0..2 {
+        sink.entry(n.arrived("studio", &out.body["entry"], out.authority.clone()));
+    }
+    for _ in 0..1000 {
+        if !n.sent("laptop", Kind::Receipt).is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(!n.hub.breaks.load(std::sync::atomic::Ordering::SeqCst), "the first broke");
+    n.pump().await;
+    assert_eq!(receipts(&n, "studio"), vec![(n.agt("laptop", B), Some("stored".into()))]);
+    assert_eq!(n.e("laptop").inbox(B, Duration::ZERO).await.unwrap().as_array().unwrap().len(), 1, "once");
+}
+
+/// A message laptop took, whose receipt was lost, sent again after laptop
+/// stopped sharing what it's for: it is stored there, so that's what it says,
+/// to the sender's own words alone. Anything else under that id is refused as
+/// any message is now.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_taken_before_sharing_changed_stays_stored_when_it_comes_again() {
+    let n = net3("stored-unshared");
+    n.link_up().await;
+    n.e("studio").send(A, json!({ "to": n.agt("laptop", B), "text": "Refunds are in." }), None).await.unwrap();
+    *n.hub.drop.lock().unwrap() = 1;
+    n.pump().await;
+    assert_eq!(receipts(&n, "studio"), vec![(n.agt("laptop", B), None)], "the receipt was lost");
+    n.hub.unshared.lock().unwrap().push("laptop".into());
+    let sent = n.sent("studio", Kind::Message).pop().unwrap();
+    let answer =
+        |to: &str| n.hub.sent.lock().unwrap().iter().rfind(|(f, o)| f == "laptop" && o.kind == Kind::Receipt && o.to == To::Host(to.into())).map(|(_, o)| o.body["state"].clone());
+    for (from, key, value) in [("studio", "body", json!("Refunds are out.")), ("studio", "agent", json!(n.agt("studio", A2))), ("vm1", "agent", json!(n.agt("vm1", C)))] {
+        let mut other = sent.clone();
+        other[key] = value;
+        n.deliver(from, "laptop", Kind::Message, other).await;
+        assert_eq!(answer(from), Some(json!("refused")), "{from}, {key}");
+    }
+    n.hub.queue.lock().unwrap().clear();
+    n.on("studio", network::resend).await;
+    n.pump().await;
+    assert_eq!(receipts(&n, "studio"), vec![(n.agt("laptop", B), Some("stored".into()))]);
+    assert_eq!(n.w("laptop").store.with(|s| s.recent(0.0).unwrap().len()), 1, "kept once");
+    // A new one is refused.
+    n.e("studio").send(A, json!({ "to": n.agt("laptop", B), "text": "And the tests." }), None).await.unwrap();
+    n.pump().await;
+    assert_eq!(answer("studio"), Some(json!("refused")));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -984,6 +1341,92 @@ async fn detail_crosses_for_the_console_never_for_agents_and_titles_only_keeps_i
     assert_eq!((far["question"].as_str().unwrap().len(), far["lastMessage"].as_str().unwrap().len(), stuck.len(), stuck[0].as_str().unwrap().len()), (320, 280, 8, 280));
     let kept = n.w("studio").store.with(|s| s.net_presence("vm1").unwrap().unwrap());
     assert!(!kept.text("agents").unwrap().contains("markup"), "only declared fields are kept");
+}
+
+/// The names of the events a machine's engine sends its pages, with what
+/// they carry.
+#[derive(Default)]
+struct Pages(Mutex<Vec<(String, Value)>>);
+
+impl EventSink for Pages {
+    fn event(&self, _from: Source, name: &str, data: Value) {
+        self.0.lock().unwrap().push((name.into(), data));
+    }
+    fn log(&self, _level: &str, _code: &str, _message: &str) {}
+    fn broadcast(&self, _event: &str, _data: &Value) {}
+}
+
+impl Pages {
+    /// The net events since the last look.
+    fn net(&self) -> Vec<Value> {
+        std::mem::take(&mut *self.0.lock().unwrap()).into_iter().filter(|(n, _)| n == "net").map(|(_, d)| d).collect()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_console_hears_when_the_network_changes_and_only_then() {
+    let n = net3("told");
+    let pages = Arc::new(Pages::default());
+    n.w("studio").env.emitter.bind(&pages);
+    n.link_up().await;
+    n.on("studio", network::tick).await;
+    assert!(!pages.net().is_empty(), "the network came up");
+    n.on("studio", network::tick).await;
+    assert_eq!(pages.net().len(), 0, "nothing changed");
+
+    // laptop's session comes to wait on you: studio's pages hear as its
+    // presence lands, of no more than that something changed.
+    n.detail.lock().unwrap().insert(B.into(), json!({ "needsYou": "question", "question": "Keep the old redirect?" }));
+    n.on("laptop", network::tick).await;
+    n.pump().await;
+    let heard = pages.net();
+    assert_eq!(heard.len(), 1, "{heard:?}");
+    assert_eq!(heard[0].as_object().unwrap().keys().collect::<Vec<_>>(), ["at"]);
+
+    // Its last words change as it works: the page's own next read has them.
+    n.detail.lock().unwrap().insert(B.into(), json!({ "needsYou": "question", "question": "Keep the old redirect?", "lastMessage": "Looking." }));
+    n.on("laptop", network::tick).await;
+    n.pump().await;
+    assert_eq!(pages.net().len(), 0);
+
+    // vm1 goes offline, and then leaves.
+    n.hub.hosts.lock().unwrap().iter_mut().for_each(|(h, on)| *on = h != "vm1");
+    n.on("studio", network::tick).await;
+    assert_eq!(pages.net().len(), 1);
+    n.hub.hosts.lock().unwrap().retain(|(h, _)| h != "vm1");
+    n.on("studio", |w| network::removed(w, "vm1")).await;
+    assert_eq!(pages.net().len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_machine_in_two_networks_tells_its_console_only_of_changes_too() {
+    let n = net3("told-two");
+    // laptop is in one of studio's networks, and vm1 in the other.
+    n.hub.second.lock().unwrap().push("vm1".into());
+    let pages = Arc::new(Pages::default());
+    n.w("studio").env.emitter.bind(&pages);
+    n.link_up().await;
+    n.on("studio", network::tick).await;
+    assert!(!pages.net().is_empty(), "both networks came up");
+
+    // A presence of each lands, in its own network, with new last words
+    // alone; studio's own tick is in no network.
+    for (host, id) in [("laptop", B), ("vm1", C)] {
+        n.detail.lock().unwrap().insert(id.into(), json!({ "lastMessage": "Looking." }));
+        let sent = n.sent(host, Kind::Presence).len();
+        n.on(host, network::tick).await;
+        assert_eq!(n.sent(host, Kind::Presence).len(), sent + 1);
+        n.pump().await;
+        n.on("studio", network::tick).await;
+        assert_eq!(pages.net().len(), 0, "{host}'s last words are no change");
+    }
+
+    // One that says more is told once.
+    n.detail.lock().unwrap().insert(C.into(), json!({ "needsYou": "question", "question": "Drop the old fixtures?" }));
+    n.on("vm1", network::tick).await;
+    n.pump().await;
+    n.on("studio", network::tick).await;
+    assert_eq!(pages.net().len(), 1);
 }
 
 #[tokio::test(flavor = "multi_thread")]

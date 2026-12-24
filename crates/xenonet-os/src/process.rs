@@ -142,6 +142,107 @@ pub struct Held {
     pub stderr: Option<std::process::ChildStderr>,
 }
 
+/// The process group of a program an earlier XenoNet started, which this one
+/// can only look at and stop: it isn't its child, so how it ends isn't told.
+/// There are none on Windows, where a run's job object ends it with the
+/// XenoNet that started it.
+pub struct Left {
+    #[cfg(unix)]
+    group: libc::pid_t,
+}
+
+/// How far a process's start may be from when XenoNet noted it was starting
+/// it: the two are read from clocks that can be moved apart a little.
+#[cfg(unix)]
+const START_SLACK_MS: f64 = 10e3;
+
+impl Left {
+    /// The group `pid` leads, when that is still the program started at `at`
+    /// (ms, UTC). A process id is given to another process once its own has
+    /// ended, so the number alone may name one that has nothing to do with
+    /// XenoNet, and None is the answer then, as it is once the program itself
+    /// is gone.
+    #[cfg(unix)]
+    pub fn find(pid: u32, at: f64) -> Option<Left> {
+        let group = led_group(pid).filter(|g| *g > 1)?;
+        ((started_ms(group)? - at).abs() < START_SLACK_MS).then_some(Left { group })
+    }
+
+    #[cfg(not(unix))]
+    pub fn find(_pid: u32, _at: f64) -> Option<Left> {
+        None
+    }
+
+    /// Whether anything in the group still runs.
+    pub fn running(&self) -> bool {
+        #[cfg(unix)]
+        {
+            group_running(self.group)
+        }
+        #[cfg(not(unix))]
+        {
+            false
+        }
+    }
+
+    /// Kills everything in the group now, and what it started in a group of
+    /// its own.
+    pub fn kill(&self) {
+        #[cfg(unix)]
+        {
+            crate::tree::kill_tree(self.group.unsigned_abs());
+            kill_group(self.group);
+        }
+    }
+}
+
+/// When a process started, in ms (UTC): on Linux from its ticks since boot
+/// (/proc/<pid>/stat, 100 a second) and how long the machine has been up.
+#[cfg(target_os = "linux")]
+#[expect(unsafe_code, reason = "clock_gettime(2) of the time since boot, which std doesn't wrap")]
+fn started_ms(pid: libc::pid_t) -> Option<f64> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    // The name is in parentheses and may hold anything, so the fields are
+    // counted from after the last ")".
+    let ticks: f64 = stat[stat.rfind(')')? + 1..].split_whitespace().nth(19)?.parse().ok()?;
+    let mut up = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    // SAFETY: clock_gettime writes one timespec, a local that outlives it.
+    if unsafe { libc::clock_gettime(libc::CLOCK_BOOTTIME, &raw mut up) } != 0 {
+        return None;
+    }
+    let up = up.tv_sec as f64 * 1e3 + up.tv_nsec as f64 / 1e6;
+    Some(xenonet_text::time::now_ms() - (up - ticks * 10.0))
+}
+
+/// The same on macOS, which keeps the time itself.
+#[cfg(target_os = "macos")]
+#[expect(unsafe_code, reason = "proc_pidinfo(3), which std doesn't wrap")]
+fn started_ms(pid: libc::pid_t) -> Option<f64> {
+    let size = i32::try_from(size_of::<libc::proc_bsdinfo>()).ok()?;
+    // SAFETY: a struct of plain numbers, for which zeros are a value;
+    // proc_pidinfo writes at most the size it is told.
+    let (info, wrote) = unsafe {
+        let mut info: libc::proc_bsdinfo = std::mem::zeroed();
+        let wrote = libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, (&raw mut info).cast(), size);
+        (info, wrote)
+    };
+    (wrote == size).then_some(info.pbi_start_tvsec as f64 * 1e3 + info.pbi_start_tvusec as f64 / 1e3)
+}
+
+#[cfg(all(unix, not(any(target_os = "linux", target_os = "macos"))))]
+fn started_ms(_pid: libc::pid_t) -> Option<f64> {
+    None
+}
+
+/// Whether anything in `group` still runs: signal 0 sends nothing, and a
+/// member that has exited but isn't reaped counts.
+#[cfg(unix)]
+#[expect(unsafe_code, reason = "killpg(2) with signal 0, which std doesn't wrap")]
+fn group_running(group: libc::pid_t) -> bool {
+    // SAFETY: killpg takes a plain group id and a signal; 0 sends none.
+    unsafe { libc::killpg(group, 0) == 0 }
+}
+
 /// A line a `Held` is given on a descriptor of its own, at the number `at`.
 #[cfg(unix)]
 pub struct Give<'a> {
@@ -207,12 +308,9 @@ impl Held {
         self.child.id()
     }
 
-    /// Whether anything in the child's group still runs: signal 0 sends
-    /// nothing, and a member that has exited but isn't reaped counts.
-    #[expect(unsafe_code, reason = "killpg(2) with signal 0, which std doesn't wrap")]
+    /// Whether anything in the child's group still runs.
     pub fn group_running(&self) -> bool {
-        // SAFETY: killpg takes a plain group id and a signal; 0 sends none.
-        unsafe { libc::killpg(self.group, 0) == 0 }
+        group_running(self.group)
     }
 
     /// Whether the child has ended, without waiting. Past the deadline the
@@ -233,8 +331,13 @@ impl Held {
         Ok(self.ended.then_some(HeldExit { code: self.code, timed_out: self.timed_out }))
     }
 
-    /// Kills the child and its group now, and reaps the child.
+    /// Kills the child, what it started and its group now, and reaps the
+    /// child. What it started goes with it even in a group of its own, where
+    /// Claude Code puts each command (`tree`).
     pub fn kill_group(&mut self) {
+        if !self.ended {
+            crate::tree::kill_tree(self.child.id());
+        }
         kill_group(self.group);
         let _ = self.child.wait();
     }
@@ -279,6 +382,35 @@ fn left_open() -> Vec<libc::c_int> {
             fd >= 4 && flags >= 0 && flags & libc::FD_CLOEXEC == 0
         })
         .collect()
+}
+
+/// The soft limit on open files to ask for in place of `soft`, or None when
+/// it's high enough: 10,240 (macOS's OPEN_MAX), or the hard limit under
+/// that. No higher anywhere, since the programs XenoNet starts take the
+/// limit from it, and some look at every descriptor up to it.
+#[cfg(unix)]
+fn raised(soft: libc::rlim_t, hard: libc::rlim_t) -> Option<libc::rlim_t> {
+    let want = hard.min(10_240);
+    (want > soft).then_some(want)
+}
+
+/// Raises how many files this process may have open, for a service that
+/// holds many connections. Left as it is where the system refuses.
+#[cfg_attr(unix, expect(unsafe_code, reason = "getrlimit(2) and setrlimit(2), which std doesn't wrap"))]
+pub fn raise_open_files() {
+    #[cfg(unix)]
+    {
+        let mut lim = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+        // SAFETY: getrlimit writes only the struct it's given.
+        if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &raw mut lim) } != 0 {
+            return;
+        }
+        if let Some(n) = raised(lim.rlim_cur, lim.rlim_max) {
+            lim.rlim_cur = n;
+            // SAFETY: setrlimit reads only the struct it's given.
+            unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &raw const lim) };
+        }
+    }
 }
 
 /// How far up the child looks for descriptors to keep from the exec: the
@@ -501,6 +633,15 @@ mod tests {
     #[cfg(unix)]
     use super::Tree;
 
+    #[cfg(unix)]
+    #[test]
+    fn a_low_limit_on_open_files_is_raised_and_a_high_one_left() {
+        assert_eq!(super::raised(256, libc::RLIM_INFINITY), Some(10_240));
+        assert_eq!(super::raised(1024, 4096), Some(4096));
+        assert_eq!(super::raised(4096, 4096), None);
+        assert_eq!(super::raised(65_536, 1 << 20), None);
+    }
+
     #[test]
     fn this_process_runs_and_nothing_else_is_made_up() {
         assert!(running(std::process::id(), false));
@@ -529,6 +670,26 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         assert!(!running(grandchild, false), "the grandchild is still running");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_program_left_running_is_known_by_its_start_and_not_by_its_number_alone() {
+        use super::Left;
+        use std::os::unix::process::CommandExt as _;
+        let at = xenonet_text::time::now_ms();
+        let mut child = std::process::Command::new("sleep").arg("300").process_group(0).spawn().expect("sleep starts");
+        assert!(Left::find(child.id(), at - 3600e3).is_none(), "another process has that number now");
+        let left = Left::find(child.id(), at).expect("the program started at that time");
+        assert!(left.running());
+        left.kill();
+        let _ = child.wait();
+        assert!(!left.running() && Left::find(child.id(), at).is_none());
+        // One that leads no group shares its starter's, which is never signalled.
+        let mut child = std::process::Command::new("sleep").arg("300").spawn().expect("sleep starts");
+        assert!(Left::find(child.id(), xenonet_text::time::now_ms()).is_none());
+        let _ = child.kill();
+        let _ = child.wait();
     }
 
     #[cfg(unix)]

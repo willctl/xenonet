@@ -23,31 +23,15 @@ unsound = "all"
 yanked = "deny"
 ignore = [
   # chrono is unmaintained, with no fixed version and no vulnerability
-  # named. rmcp, schemars and a2a-lf depend on it, and Xenolith uses it
+  # named. a2a-lf and iroh's netwatch depend on it, and Xenolith uses it
   # directly; moving off it is its own change, not a lint fix.
-  { id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained; it comes in through rmcp, schemars and a2a-lf" },
-  # crypto-bigint 0.5's constant-time bugs, through p256, which biscuit-auth
-  # always depends on. XenoNet holds no P-256 secret in biscuit: token roots
-  # and appended blocks are Ed25519, so p256 only verifies public data.
-  { id = "RUSTSEC-2026-0387", reason = "p256 in biscuit-auth only verifies public data here" },
-  # proc-macro-error2 is unmaintained; biscuit-auth 6.0.0 needs its
-  # datalog-macro feature to build at all, and the macro runs at build time.
-  { id = "RUSTSEC-2026-0173", reason = "a build-time proc macro biscuit-auth 6.0.0 can't build without" },
-  # paste is unmaintained (archived, no known bug); netlink-packet-core
-  # 0.8 uses it, through netwatch (iroh's view of the network interfaces
-  # on Linux), and the macro runs at build time.
-  { id = "RUSTSEC-2024-0436", reason = "a build-time macro under iroh's netwatch, archived with no known bug" },
+  { id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained; it comes in through a2a-lf and iroh's netwatch" },
   # Xenolith's tray on Linux: gtk 0.18, which tray-icon, muda and wry build
   # on. glib's VariantStrIter is unsound; the tray never iterates a variant's
   # strings. proc-macro-error is unmaintained, a build-time macro under
   # glib-macros.
   { id = "RUSTSEC-2024-0429", reason = "Xenolith's tray: glib 0.18 under gtk, and the tray never uses VariantStrIter" },
   { id = "RUSTSEC-2024-0370", reason = "Xenolith's tray: a build-time macro under glib-macros 0.18" },
-  # curve25519-dalek 4.1.3 through ed25519-dalek 2, which biscuit-auth 6.0.0
-  # needs; 4.2.0 is yanked and still affected. Its AVX-512 backend exists
-  # only in a nightly build, and both workspaces build on stable
-  # (rust-toolchain.toml). The 5.x line is on 5.1.0, which is fixed.
-  { id = "RUSTSEC-2026-0620", reason = "curve25519-dalek 4.1.3 under biscuit-auth has its AVX-512 backend only on nightly; we build on stable" },
 ]
 
 [licenses]
@@ -74,6 +58,13 @@ allow = [
 # it fits XenoNet's MIT.
 crate = "notify"
 allow = ["CC0-1.0"]
+
+[[licenses.exceptions]]
+# xxhash-rust, which notify 9 hashes a polled file's contents with. The
+# Boost licence asks for its notice in the source alone, not beside a
+# binary, which is less than MIT does.
+crate = "xxhash-rust"
+allow = ["BSL-1.0"]
 
 [[licenses.exceptions]]
 # webpki-roots, Mozilla's root certificates as data, which iroh-relay

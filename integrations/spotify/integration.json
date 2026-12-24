@@ -1,0 +1,24 @@
+{
+  "schema": "integration/v1",
+  "id": "spotify",
+  "name": "Spotify",
+  "kind": "provider",
+  "owner": ["crates/xenonet-console/src/spotify.rs", "crates/xenonet-console/src/cores/spotify.rs", "src/spotify-ui.js", "docs/guide/spotify.md"],
+  "upstream": [
+    { "name": "spotify-web-api", "registry": "manual", "channel": "personal", "verified": "2026-12-23", "checked": "2026-12-23", "page": "https://developer.spotify.com/documentation/web-api/references/changes" }
+  ],
+  "surfaces": [
+    { "name": "Web API player", "how": "docs", "used": ["crates/xenonet-console/src/spotify.rs"], "snapshot": "contract/web-api.json", "source": "Spotify's OpenAPI document for the Personal tier, from the sonallux/spotify-web-api mirror", "verified": "2026-12-23" },
+    { "name": "Authorization Code with PKCE", "how": "docs", "used": ["crates/xenonet-console/src/spotify.rs"], "source": "https://developer.spotify.com/personal/documentation/web-api/concepts/redirect_uri", "verified": "2026-12-23" },
+    { "name": "refresh token expiry", "how": "docs", "used": ["crates/xenonet-console/src/spotify.rs"], "source": "https://developer.spotify.com/blog/2026-06-18-refresh-token-expiration", "verified": "2026-12-23" },
+    { "name": "quota and rate limits", "how": "docs", "used": ["crates/xenonet-console/src/spotify.rs", "crates/xenonet-http/src/server.rs"], "source": "https://developer.spotify.com/documentation/web-api/concepts/rate-limits", "verified": "2026-12-23" }
+  ],
+  "minimum": null,
+  "unverified": [
+    "A real sign-in and player: they need a Spotify account. Connect with an app of your own, play a track, a podcast and (without Premium) an advert, and watch the chip.",
+    "Spotify's developer site was read through a search tool, not opened. Whether an app registered without a port, as XenoNet asked before, still signs in: connect with one.",
+    "Where the 429's QUOTA_EXCEEDED reason sits in the body (XenoNet looks in error.reason and reason), and what Retry-After says with it.",
+    "The words and reasons of a 403 besides PREMIUM_REQUIRED, which come from other people's reports."
+  ],
+  "notes": "Spotify has no version numbers; `verified` is the day the documents were read."
+}

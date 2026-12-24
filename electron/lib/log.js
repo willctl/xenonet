@@ -22,8 +22,6 @@ import os from "node:os";
 import path from "node:path";
 import { tilde } from "./paths.js";
 
-export const LEVELS = ["error", "warn", "info"];
-export const COMPONENTS = ["service", "desktop", "cli"];
 const MAX_BYTES = 1 << 20;
 const KEEP = 2;
 const AGAIN_MS = 10e3;
@@ -43,20 +41,6 @@ export function scrub(text, home = os.homedir()) {
   const h = String(home ?? "").replace(/[\\/]+$/, "");
   if (h.length > 2) out = out.replace(new RegExp(h.replace(/[\\/.:]/g, "-").replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(?![\\w.])", "gi"), "~");
   return out.replace(SECRETS, "[key]").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "");
-}
-
-// Whether text still holds the home folder or a key, after scrubbing:
-// what leaves XenoNet (xenonet diagnose) is checked with this last.
-export function unsafe(text, home = os.homedir()) {
-  const h = String(home ?? "").replace(/[\\/]+$/, "");
-  // And as JSON writes it, backslashes doubled: what's checked is often a
-  // bundle as JSON, where C:\Users\nova reads C:\\Users\\nova.
-  const forms = h.length > 2 ? [h, h.replace(/\\/g, "/"), h.replace(/\//g, "\\"), h.replace(/\\/g, "\\\\")] : [];
-  const lower = String(text).toLowerCase();
-  if (forms.some((f) => lower.includes(f.toLowerCase()))) return "the home folder";
-  SECRETS.lastIndex = 0;
-  if (SECRETS.test(String(text))) return "something that looks like a key";
-  return null;
 }
 
 const scrubAll = (v, home, depth = 0) => {
@@ -131,59 +115,4 @@ function rotate(file) {
       fs.renameSync(from, to);
     } catch {}
   }
-}
-
-// The entries in `dir`, newest first: since `since` (ms), at `level` or
-// worse, of a component or a code (a prefix: doctor. is every check's).
-export function readLogs(dir, { since = 0, level = "info", component = null, code = null, limit = 500 } = {}) {
-  const worst = LEVELS.indexOf(level);
-  const out = [];
-  let names = [];
-  try {
-    names = fs.readdirSync(dir).filter((n) => /^[a-z]+(\.\d+)?\.ndjson$/.test(n));
-  } catch {
-    return [];
-  }
-  for (const n of names) {
-    if (component && !n.startsWith(`${component}.`)) continue;
-    let text = "";
-    try {
-      text = fs.readFileSync(path.join(dir, n), "utf8");
-    } catch {
-      continue;
-    }
-    for (const line of text.split("\n")) {
-      if (!line) continue;
-      let e;
-      try {
-        e = JSON.parse(line);
-      } catch {
-        continue;
-      }
-      if (e?.schema !== "log/entry/v1" || e.at < since) continue;
-      if (LEVELS.indexOf(e.level) > worst) continue;
-      if (code && !String(e.code).startsWith(code)) continue;
-      out.push(e);
-    }
-  }
-  return out.sort((a, b) => b.at - a.at).slice(0, limit);
-}
-
-// Entries by what they are: each code once, with how often, when first and
-// last, and its latest words and fix; the worst and most recent first.
-export function summarize(entries) {
-  const by = new Map();
-  for (const e of entries) {
-    const k = `${e.component}|${e.code}`;
-    const had = by.get(k);
-    const n = 1 + (e.repeats ?? 0);
-    if (!had) by.set(k, { code: e.code, component: e.component, level: e.level, count: n, first: e.at, last: e.at, message: e.message, fix: e.fix ?? null, version: e.version ?? null });
-    else {
-      had.count += n;
-      had.first = Math.min(had.first, e.at);
-      if (e.at > had.last) Object.assign(had, { last: e.at, message: e.message, fix: e.fix ?? had.fix, version: e.version ?? had.version });
-      if (LEVELS.indexOf(e.level) < LEVELS.indexOf(had.level)) had.level = e.level;
-    }
-  }
-  return [...by.values()].sort((a, b) => LEVELS.indexOf(a.level) - LEVELS.indexOf(b.level) || b.last - a.last);
 }

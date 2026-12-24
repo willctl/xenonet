@@ -20,6 +20,7 @@
 //! is all here: the hello's answer carries the window key, and the rest
 //! are requests and events on this socket (docs/design/rust-core.md).
 
+use crate::accept::Accept;
 use crate::cores::{ok, Terminals};
 use crate::http::Peer;
 use crate::routes::{api_range, CAPABILITIES, CONSOLE_API, SERVICE_API};
@@ -56,6 +57,8 @@ pub struct Hooks {
     pub on_person: Arc<dyn Fn(Peer) -> Seen + Send + Sync>,
     /// Whether the tray that connected is XenoNet's tray app (verify.tray).
     pub on_tray: Arc<dyn Fn(Peer) -> Seen + Send + Sync>,
+    /// A line for the log: a connection that couldn't be taken.
+    pub log: Arc<dyn Fn(&str) + Send + Sync>,
     pub tray_key: Arc<TrayKey>,
     pub terminals: Arc<dyn Terminals>,
 }
@@ -267,9 +270,11 @@ pub async fn start(file: PathBuf, hooks: Hooks) -> std::io::Result<Arc<Component
     let me = Arc::new(Components { token, port, file, desktop: Mutex::new(None), tray: Mutex::new(None), clients: Mutex::new(Vec::new()), hooks });
     write_descriptor(&me.file, port, &me.token, &me.hooks.version)?;
     let svc = me.clone();
+    let log = me.hooks.log.clone();
+    let mut accept = Accept::new("the component service", move |w| log(w));
     tokio::spawn(async move {
         loop {
-            let Ok((socket, remote)) = listener.accept().await else { continue };
+            let (socket, remote) = accept.next(|| listener.accept()).await;
             let local = socket.local_addr().unwrap_or(remote);
             let (hello_tx, hello_rx) = tokio::sync::oneshot::channel();
             let conn = Arc::new(Conn { role: Mutex::new(None), rpc: Mutex::new(None), hello: Mutex::new(Some(hello_tx)), peer: Peer::new(remote, local) });
@@ -351,6 +356,7 @@ mod tests {
             on_desktop: Arc::new(|_| Box::pin(async { json!({ "ok": true }) })),
             on_person: pass(true),
             on_tray: pass(tray_ok),
+            log: Arc::new(|_| {}),
             tray_key: Arc::new(TrayKey::new()),
             terminals: Arc::new(crate::cores::Pending),
         };

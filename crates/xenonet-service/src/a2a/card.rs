@@ -102,7 +102,8 @@ mod tests {
         assert_eq!(c["supportedInterfaces"], json!([{ "url": "https://gw.example.com/a2a", "protocolBinding": "JSONRPC", "protocolVersion": "1.0" }]));
         assert_eq!(c["capabilities"], json!({ "streaming": true, "pushNotifications": false, "extendedAgentCard": false }));
         assert_eq!(c["securitySchemes"]["gateway"]["httpAuthSecurityScheme"]["scheme"], "Bearer");
-        assert_eq!(c["securityRequirements"], json!([{ "schemes": { "gateway": { "list": [] } } }]));
+        // An empty list of scopes is left out, as ProtoJSON leaves it.
+        assert_eq!(c["securityRequirements"], json!([{ "schemes": { "gateway": {} } }]));
         assert_eq!(c["skills"][0]["name"], "Message a coding session");
         // Every field the spec requires of a card and a skill.
         for k in ["name", "description", "supportedInterfaces", "version", "capabilities", "defaultInputModes", "defaultOutputModes", "skills"] {

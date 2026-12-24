@@ -1,0 +1,34 @@
+{
+  "macos": {
+    "bundleId": "com.openai.codex",
+    "teamId": "2DC432GLL2",
+    "bundles": [
+      "ChatGPT.app",
+      "Codex.app"
+    ],
+    "folders": [
+      "/Applications",
+      "~/Applications"
+    ],
+    "logs": "~/Library/Logs/<bundle id>"
+  },
+  "windows": {
+    "package": "OpenAI.Codex",
+    "appId": "OpenAI.Codex_*!App",
+    "logs": "Codex/Logs"
+  },
+  "thread": "codex://threads/{thread_id}",
+  "newThread": {
+    "mac": "codex://threads/new?{query}",
+    "windows": "codex://threads/new?{query}",
+    "parameters": [
+      "path"
+    ]
+  },
+  "updates": [
+    "https://chatgpt.com/backend-api/wham/app/appcast",
+    "https://persistent.oaistatic.com/codex-app-prod/appcast-x64.xml",
+    "https://persistent.oaistatic.com/codex-app-prod/appcast.xml",
+    "https://persistent.oaistatic.com/codex-app-prod/windows-store-update.json"
+  ]
+}

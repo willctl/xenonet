@@ -1,13 +1,16 @@
 //! core/delivery/setup.js for `xenonet doctor --live`: what live delivery
 //! needs on this machine (xenonet-engine's delivery setup), with the
-//! commands, files and OpenCode servers it reads done here.
+//! commands and files it reads, and the requests to the apps' own servers,
+//! made here.
 
-use super::native::{local_get, now, run};
+use super::native::{local_get, run};
 use crate::out::Fail;
 use crate::sys;
 use serde_json::Value;
-use xenonet_engine::delivery::{opencode, setup, Files};
+use xenonet_adapter::server::Answer;
+use xenonet_engine::delivery::{setup, Files};
 use xenonet_service::compose::runtime::fs;
+use xenonet_service::compose::runtime::servers::{Here, Servers};
 
 /// How long a session listens after its turns (LISTEN_SECONDS).
 const LISTEN_SECONDS: f64 = 300.0;
@@ -17,7 +20,7 @@ fn strings(args: &[&str]) -> Vec<String> {
 }
 
 /// What the live setup asks for: a command's output (trimmed, or None;
-/// through the shell on Windows, for a .cmd), the OpenCode servers
+/// through the shell on Windows, for a .cmd), the apps' own servers
 /// running, and the files for the listen settings.
 struct Setup;
 
@@ -26,8 +29,8 @@ impl setup::Host for Setup {
         let r = if cfg!(windows) { run("cmd.exe", &[strings(&["/d", "/s", "/c", cmd]), strings(args)].concat(), 5000.0, None) } else { run(cmd, &strings(args), 5000.0, None) };
         r.ok().then(|| xenonet_text::text::trim(&r.stdout).to_string())
     }
-    fn servers(&mut self) -> Vec<opencode::Server> {
-        opencode::OpenCode::new(10e3).servers(&mut OpenCode)
+    fn servers(&mut self, app: &str) -> Vec<String> {
+        Servers::installed().of(app).map(|s| s.servers(&mut Here(get_only))).unwrap_or_default()
     }
 }
 
@@ -49,53 +52,13 @@ impl Files for Setup {
     }
 }
 
-/// What finding OpenCode's servers asks for: the time, the OpenCode
-/// processes (through ps), the ports one listens on (lsof, netstat or
-/// /proc) and a GET to one.
-struct OpenCode;
-
-impl opencode::System for OpenCode {
-    /// A command's output, or nothing when it fails.
-    fn run(&mut self, cmd: &str, args: &[&str]) -> String {
-        let r = run(cmd, &strings(args), 3000.0, None);
-        if r.ok() {
-            r.stdout
-        } else {
-            String::new()
-        }
+/// A GET to a server on this machine, and nothing else.
+fn get_only(method: &str, url: &str, _: Option<&str>, ms: f64) -> Result<Answer, String> {
+    if method != "GET" {
+        return Err("the doctor only reads from an app's server".into());
     }
-    fn read_file(&mut self, path: &str) -> Option<String> {
-        fs::read_text(path).ok()
-    }
-    fn readdir(&mut self, path: &str) -> Option<Vec<String>> {
-        fs::read_dir(path).ok()
-    }
-    fn readlink(&mut self, path: &str) -> Option<String> {
-        fs::read_link(path).ok()
-    }
-}
-
-impl opencode::Host for OpenCode {
-    fn now(&mut self) -> f64 {
-        now()
-    }
-    fn processes(&mut self) -> Vec<opencode::Proc> {
-        opencode::open_code_processes(self, cfg!(windows))
-    }
-    fn ports(&mut self, pid: f64) -> Vec<f64> {
-        opencode::listening_ports(self, pid, sys::platform())
-    }
-    /// A GET's JSON, from an answer that's ok.
-    fn get(&mut self, url: &str, ms: f64) -> Option<Value> {
-        let (status, body) = local_get(url, ms).ok()?;
-        if !(200..300).contains(&status) {
-            return None;
-        }
-        xenonet_text::json::parse(&String::from_utf8_lossy(&body)).ok()
-    }
-    fn post(&mut self, _: &str, _: &str) -> Result<opencode::Posted, String> {
-        Err("the doctor posts nothing to OpenCode".into())
-    }
+    let (status, body) = local_get(url, ms)?;
+    Ok(Answer { status, body })
 }
 
 /// writeListenSettings({ dir, port }): the file's path.

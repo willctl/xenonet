@@ -34,10 +34,13 @@ When XenoNet's tray is installed, `install` also sets it up (see [The tray on ma
 
 - It starts when you log in.
 - systemd starts it again 5 seconds after it fails, and gives up after 10 starts in 5 minutes.
-- `xenonet service stop` stops it until you next log in, or until `systemctl --user start xenonet`.
+- `xenonet service stop` stops it until you next log in, or until `xenonet service start`, which also starts one that systemd gave up on.
+- Running `install` again after changing a setting restarts it on the new one.
 - Its output is appended to the service's log in the runtime folder, `service-47840.log`.
 
 To start it at boot, before anyone logs in, which a machine others reach needs, run `loginctl enable-linger $USER` once. That may need an administrator, so XenoNet prints the command rather than running it.
+
+It needs your systemd user session, which `sudo -iu`, cron and containers don't always have. If `install` says there's none, turn lingering on and log in again, or run `xenonet service start`, which runs the service until it's stopped.
 
 ### Windows
 
@@ -55,7 +58,7 @@ Start at sign-in, in the tray menu and the installer, is a separate setting: it 
 ## How it works with Desktop
 
 - When Desktop opens and no service answers, it asks launchd, systemd or Task Scheduler to start the registered one rather than starting a second copy. `xenonet service start` and `xenonet update service` do the same.
-- If you turn it on while Desktop's service is running, the new one waits for that one to stop. When the running service has no terminals open, it stops right away, and the new one takes over within a few seconds. Desktop reconnects and reloads its window. With terminals open, the running service keeps going until it stops, at the latest when you log out.
+- If you turn it on while Desktop's service is running, the new one waits for that one to stop. When the running service has no terminals open, it stops right away, and the new one takes over within a few seconds. Desktop reconnects, and its window stays as it was: what you had open and typed is still there, and the map catches up. With terminals open, the running service keeps going until it stops, at the latest when you log out.
 - `xenonet service stop` while the new one is waiting stops both: the waiting one sees the stop and doesn't take over. It starts again at your next login, or with `xenonet service start`.
 - On a Mac with the tray app running, the menu bar icon is the tray's, and Desktop hides its own. Without it, and on Linux and Windows, the menu bar icon, the tray and notifications come from Desktop and show while Desktop runs.
 - Uninstalling Desktop also turns this off, whether or not you remove your data.

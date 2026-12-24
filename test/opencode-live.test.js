@@ -3,6 +3,7 @@
 // made-up sessions.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { XenoNet } from "../scripts/demo/opencode-plugin.js";
 const ID = "opencode:ses-abc123";
 
@@ -48,6 +49,61 @@ test("the plugin forwards a session's status, permission, edits and finished mes
   } finally {
     p.done();
   }
+});
+
+test("a question waits until it's answered or turned down, and its words stay in OpenCode", async () => {
+  const p = await plugin();
+  try {
+    const ask = { sessionID: "ses_abc123", questions: [{ question: "SECRET?", header: "SECRET", options: [{ label: "SECRET", description: "SECRET" }] }] };
+    await p.hooks.event({ event: { type: "question.asked", properties: { id: "que_1", ...ask } } });
+    await p.hooks.event({ event: { type: "question.replied", properties: { sessionID: "ses_abc123", requestID: "que_1", answers: [["SECRET"]] } } });
+    await p.hooks.event({ event: { type: "question.asked", properties: { id: "que_2", ...ask } } });
+    await p.hooks.event({ event: { type: "question.rejected", properties: { sessionID: "ses_abc123", requestID: "que_2" } } });
+    await p.settle();
+    assert.deepEqual(p.posts.flatMap((x) => x.body.events), [
+      { type: "question", state: "asked", id: "que_1" },
+      { type: "question", state: "replied", id: "que_1" },
+      { type: "question", state: "asked", id: "que_2" },
+      { type: "question", state: "replied", id: "que_2" },
+    ]);
+  } finally {
+    p.done();
+  }
+});
+
+// integrations/opencode/contract/plugin.json is what OpenCode itself says it
+// sends: an event made only of its fields must still say something.
+test("every event the plugin reads is one OpenCode sends, by the fields it reads", async () => {
+  const { events, hooks } = JSON.parse(readFileSync(new URL("../integrations/opencode/contract/plugin.json", import.meta.url), "utf8"));
+  const VALUES = { string: "x_1", number: 1, integer: 1, object: {}, array: [], boolean: true };
+  const make = (s) => {
+    if (typeof s === "string") return VALUES[s] ?? s.split(" | ")[0];
+    if (Array.isArray(s)) return s.length > 1 ? make(s[0]) : [make(s[0])];
+    return Object.fromEntries(Object.entries(s).map(([k, v]) => [k.replace("?", ""), make(v)]));
+  };
+  const says = {
+    "session.status": { type: "status", state: "idle" },
+    "session.idle": { type: "status", state: "idle" },
+    "permission.asked": { type: "permission", state: "asked", id: "x_1", tool: "x_1" },
+    "permission.replied": { type: "permission", state: "replied", id: "x_1" },
+    "question.asked": { type: "question", state: "asked", id: "x_1" },
+    "question.replied": { type: "question", state: "replied", id: "x_1" },
+    "question.rejected": { type: "question", state: "replied", id: "x_1" },
+    "message.updated": { type: "message", id: "x_1", cost: 1, tokens: { input: 1, output: 1, reasoning: 1, cacheRead: 1, cacheWrite: 1 }, provider: "x_1", model: "x_1" },
+  };
+  assert.deepEqual(Object.keys(events).sort(), Object.keys(says).sort());
+  for (const [type, props] of Object.entries(events)) {
+    const p = await plugin();
+    try {
+      await p.hooks.event({ event: { type, properties: make(props) } });
+      await p.settle();
+      assert.deepEqual(p.posts.flatMap((x) => x.body.events), [says[type]], type);
+    } finally {
+      p.done();
+    }
+  }
+  assert.deepEqual(events["session.status"].status.map((s) => s.type).sort(), ["busy", "idle", "retry"]);
+  for (const k of ["tool", "sessionID", "args"]) assert.ok(hooks["tool.execute.after"][k], `tool.execute.after has ${k}`);
 });
 
 test("the plugin fails open: a XenoNet that's down costs a hook nothing, and is left alone for a while", async () => {

@@ -1,7 +1,8 @@
 //! Who's calling with an actor's token (server/routes/actors.js's
 //! createActorCaller), shared by the actors' routes and the engine's: the
 //! token's actor, refused while it waits for you (unless `waiting`), and
-//! held to its processes on macOS. A process that sends 20 tokens XenoNet
+//! held to its processes (on Linux and Windows, only never under an agent).
+//! A process that sends 20 tokens XenoNet
 //! doesn't know in a minute is answered 429 for a minute after (good tokens
 //! still work). The actors' rates and the bad tokens' are kept apart, so
 //! processes sending bad tokens can't crowd out an actor's buckets.

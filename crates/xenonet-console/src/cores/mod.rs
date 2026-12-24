@@ -21,7 +21,7 @@ pub fn wire(cores: &mut Cores, demo: bool, port: u16, state_dir: &str, env: &Wir
     cores.themes = Arc::new(themes::ThemeFiles);
     themes::watch(Path::new(state_dir).join("themes").to_string_lossy().into_owned(), cores.store.clone(), env.emitter.clone());
     cores.spotify = if demo {
-        Arc::new(spotify::DemoSpotify::new())
+        Arc::new(spotify::DemoSpotify::new(port))
     } else {
         let file = Path::new(state_dir).join("spotify.json").to_string_lossy().into_owned();
         Arc::new(spotify::SpotifyRemote::new(&file, port, vault, env.emitter.clone()))

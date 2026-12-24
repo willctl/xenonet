@@ -1,0 +1,23 @@
+[
+  "afterAgentResponse",
+  "afterAgentThought",
+  "afterFileEdit",
+  "afterMCPExecution",
+  "afterShellExecution",
+  "afterTabFileEdit",
+  "beforeMCPExecution",
+  "beforeReadFile",
+  "beforeShellExecution",
+  "beforeSubmitPrompt",
+  "beforeTabFileRead",
+  "postToolUse",
+  "postToolUseFailure",
+  "preCompact",
+  "preToolUse",
+  "sessionEnd",
+  "sessionStart",
+  "stop",
+  "subagentStart",
+  "subagentStop",
+  "workspaceOpen"
+]

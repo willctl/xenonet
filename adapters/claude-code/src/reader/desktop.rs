@@ -35,28 +35,25 @@ const SESSION_FILE_MAX: u64 = 16 * 1024 * 1024;
 /// Claude desktop's session files under `root` (its claude-code-sessions
 /// folder), in the order a walk finds them: sessions sit in
 /// `<account>/<organization>/`, so the folders say which Claude account
-/// each ran as. A folder that can't be read ends the walk, as the JS's did.
+/// each ran as. A folder that can't be read is passed over.
 pub fn desktop_files(root: &str) -> Vec<DesktopFile> {
-    fn walk(dir: &str, parts: &[String], out: &mut Vec<DesktopFile>) -> std::io::Result<()> {
-        for ent in paths::read_dir_sorted(Path::new(dir))? {
+    fn walk(dir: &str, parts: &[String], out: &mut Vec<DesktopFile>) {
+        for ent in paths::read_dir_sorted(Path::new(dir)).unwrap_or_default() {
             let name = ent.file_name().to_string_lossy().into_owned();
             let full = paths::join(dir, &name);
             let Ok(t) = ent.file_type() else { continue };
             if t.is_dir() && parts.len() < 3 && !name.starts_with("deleted_") {
                 let mut deeper = parts.to_vec();
                 deeper.push(name);
-                walk(&full, &deeper, out)?;
+                walk(&full, &deeper, out);
             } else if t.is_file() && is_session_file(&name) {
                 let data = xenonet_os::fs::read_capped(Path::new(&full), SESSION_FILE_MAX).ok().and_then(|b| json::parse(&String::from_utf8_lossy(&b)).ok());
                 out.push(DesktopFile { file: full, parts: parts.to_vec(), data });
             }
         }
-        Ok(())
     }
     let mut out = Vec::new();
-    if Path::new(root).exists() {
-        let _ = walk(root, &[], &mut out);
-    }
+    walk(root, &[], &mut out);
     out
 }
 

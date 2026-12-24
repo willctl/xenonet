@@ -1,6 +1,6 @@
 # Direction: from the prototype to the system
 
-Status: analysis and target shape, last updated 2026-11-12. Written for the goals in
+Status: analysis and target shape, last updated 2026-12-23. Written for the goals in
 [goals.md](goals.md). Phases 1 to 6 of the order of work are done. No
 release has been cut since; cutting it is Will's step, with the others
 phase 6 lists. "Where the code stands" is the measure taken before phase
@@ -29,7 +29,7 @@ schemas and the design docs. Sizes are lines of Rust under `crates/*/src`.
 - **Lenient vendor readers with drift records** (`crates/xenonet-schema`,
   `crates/xenonet-sources`): vendor data is read against versioned
   schemas, differences are kept as shapes, never values.
-- **The app registry** (`apps.json`, 26 apps) with capabilities per app,
+- **The app registry** (`apps.json`, 27 apps) with capabilities per app,
   and the doctor.
 - **The owner's controls**: admitting, widening and publishing are refused
   from under an agent, and admitting and widening take the person's
@@ -50,7 +50,7 @@ schemas and the design docs. Sizes are lines of Rust under `crates/*/src`.
 | 5 Distributed and scalable | Presence is one sealed frame per host per tick, so O(hosts² × agents); by the frame cap of 64 KiB, a full presence with detail would be refused at roughly 50 to 100 agents per host, and 20 hosts would exhaust the 600 frames/min bucket (both inferred from the limits, not measured). One gateway, single SQLite, no failover by design, moved by hand. |
 | 6 Modular | The engine is a line-by-line port of JS: cores call each other through `Calls::call(path, method, args)` with string names and JS-shaped values (`crates/xenonet-engine/src/peer.rs`), so there are no typed boundaries between engine, store, policy, delivery and actors. `xenonet-base` holds the vendor registry, the Hermes plugin, pricing and 2.8k lines of Node emulation, and every crate depends on it. Five leaf crates depend on `xenonet-app` for JS shims. `connect.rs` (1,775 lines of Claude, Codex and Grok config writing) lives inside the messaging engine. `"claude"` and `"codex"` appear in over a hundred Rust files. The `cli` crate depends on 19 crates, `wire-app` on 15. |
 | 7 Seamless setup | Only Claude Code, Codex and Grok Build have `connect`; Codex still needs `/hooks` trust by hand, Hermes a config edit and a token file, Cursor a checkout and a hand-edited hooks file. The Mac app is unsigned (Open Anyway every version, no auto-update), Windows too. The plugin hard-codes port 47840 and breaks on Windows. The doctor's 33 checks are hand-listed, not derived from the registry. |
-| 8 Reuse | Adopted: iroh 1.x, Biscuit (biscuit-auth 6, for every actor's grant and Xenolith's), MCP on rmcp at the 2026-07-28 revision beside the 2025 handshake, A2A 1.0 on `a2a-lf`, inbound and outbound, and ACP (`agent-client-protocol`), which starts and drives Grok Build and Hermes. The wire format, the chains and delivery are XenoNet's own, and Xenolith's sync runs on them. |
+| 8 Reuse | Adopted: iroh 1.x, Biscuit (biscuit-auth 7, for every actor's grant and Xenolith's), MCP on rmcp at the 2026-07-28 revision beside the 2025 handshake, A2A 1.0 on `a2a-lf`, inbound and outbound, and ACP (`agent-client-protocol`), which starts and drives Grok Build and Hermes. The wire format, the chains and delivery are XenoNet's own, and Xenolith's sync runs on them. |
 | 9 Verified | The authorization rules have an exhaustive decision matrix, property tests and compile-fail tests; there are 23 fuzz targets. No model and no simulation: nothing checks the chains, the tickets, the outbox or the claims under reordering, loss or crashes. |
 | 10 Xenolith follows | Xenolith is a separate workspace in the same repo that takes XenoNet's libraries by path, never its app. Its spaces are chains bound to `spc_` ids, its grants are Biscuits decided by `xenonet-authz`, and it syncs over `xenolith/sync/2` on xenonet-net, on its own endpoint or XenoNet's forward. Binding a space to its project's id is in the chain's rules but not offered at the window yet, so the map ties spaces by name. |
 
@@ -415,7 +415,7 @@ X25519 and token code go.
 | Need | Decision | Why |
 |---|---|---|
 | Transport, NAT traversal, relays, discovery | Adopt iroh 1.x; relays are iroh-relay, the person's own or n0's, never a default | Dial by the Ed25519 key we already have; 1.x wire is stable; public relays are rate-limited with end-of-life dates |
-| Tokens, delegation, offline checks | Adopt biscuit-auth 6 | Public-key verifiable offline, attenuation only narrows, Datalog policy; UCAN crates are not 1.0 |
+| Tokens, delegation, offline checks | Adopt biscuit-auth 7 | Public-key verifiable offline, attenuation only narrows, Datalog policy; UCAN crates are not 1.0 |
 | Relationship model | Borrow Zanzibar tuples and usersets; skip OpenFGA and SpiceDB servers | They need an always-on authority; a chain replica does the same offline |
 | Agents reaching XenoNet | Keep MCP, move to the 2026-07-28 revision on rmcp 3; one extension namespace | Already in use; stateless handles and per-message versions fit |
 | Starting and driving sessions | Adopt ACP in one generic adapter | Grok Build, Hermes and the Claude Code adapter speak it; vendor code stays only for what ACP lacks |
@@ -568,9 +568,8 @@ Will's step on desk and tower.
    done, and a cancel from any of the person's machines stops it.
    Deleted: state.json's types and schemas, and the assistant's own place
    ids. Left for later: a way to set which intents an actor may report on
-   (the store and the check are built); stopping, on cancel, a run that
-   outlived a restart; and ending intents from a compact entry, which the
-   intent's `until` covers meanwhile.
+   (the store and the check are built); and ending intents from a compact
+   entry, which the intent's `until` covers meanwhile.
 5. **The transport. Done (2026-11-12).** A network's machines reach each
    other on iroh alone, with no gateway ([network.md](network.md)).
    Landed: iroh 1.4.1 from `Builder::empty()` (no n0 defaults, no port
@@ -606,8 +605,8 @@ Will's step on desk and tower.
    `agt_` ids on every machine; the 2 s presence tick. Left for later: installing `relay-ca.pem` and setting a relay's token
    from XenoNet; the lazy dial past 50 machines; the engine in several
    networks (it takes the first as its own); the chain's inert `gateway`
-   op; collisions and MCP servers' details across machines; and the
-   Kani proofs of the HLC, written and not yet run.
+   op; and collisions and MCP servers' details across machines. The HLC's
+   three Kani proofs hold, and run in CI's `kani` job.
 6. **Xenolith and the edges. Done (2026-11-12).** Xenolith takes the
    libraries, never the app, and syncs its spaces on them; the edges speak
    ACP, A2A 1.0 and MCP 2026-07-28 ([rust-core.md](rust-core.md),
@@ -680,22 +679,27 @@ Will's step on desk and tower.
      unshare itself; a turned-down ask that stays turned down after
      Xenolith restarts.
    - ACP: the XenoNet MCP server named in `session/new`; delegated
-     Allows for ACP asks; `session/load` after an idle close; modes as ACP
-     modes; killing a started agent's process group on Unix and the
-     Windows job object; Hermes as a session on the map; an end-to-end
-     ACP test through the whole service; and Grok Build's headless start,
+     Allows for ACP asks; modes as ACP modes; Hermes as a session on the
+     map; an ACP test through the router and the HTTP API (the service's
+     ACP side has one, with a fake agent); and Grok Build's headless start,
      its fallback and the start for a mode, kept until a probe of its ACP
      mode runs signed in.
-   - A2A: an Actors panel for outbound actors; showing `auth-required` in
-     the window; A2A's tenant; the push-notification refusal's wording,
-     which says XenoNet makes no outbound calls.
+   - A2A: its tenant; an outbound agent's wait for a sign-in counted in
+     `/api/summary`, so in the tray and `xenonet status`; and a card whose
+     interface is on another, private host refused at the preview, not at
+     the first call.
    - Release: the release workflow running the lockfile check.
    - The e2e suite under load: in about one full run in six on a busy
      Mac, `projects.test.js` misses its 8 s window because the map's
      background refresh (`refresh_now` in `xenonet-state`'s runtime)
      sometimes takes 2 to 7 s, and a project rule that lands just after
-     one waits for it. A rule's own refresh takes under a second. Which
-     phase of the slow refresh takes the time isn't measured yet.
+     one waits for it. A rule's own refresh takes under a second. Each
+     phase is timed now: a refresh of a second or more leaves a
+     `state.slow` line in the service's log, and `/api/health`'s `map`
+     block has the last breakdown and the slowest. The likeliest cause,
+     from reading the code, was restarting the file watcher inside a
+     refresh, which now happens beside it. A `state.slow` line from a busy
+     Mac will say whether that was it.
      `refusals.test.js` failed once in six full runs the same way, with
      no cause found. The Desktop restart test (`components.test.js`)
      fails in some full runs on its page's 30 s wait and passes alone.
@@ -710,8 +714,8 @@ Will's step on desk and tower.
      machine, run on the curator; Xenolith's owner decisions on
      `xenonet-keys`; the org chain and sharing between persons;
      `MergeSpace`; CBOR/COSE if an outside party needs it; hardware-key
-     taps for the widest acts; A2A over gRPC; and `xenonet-state` and
-     `xenonet-doctor` below their ceilings of 7, now tagged phase 7.
+     taps for the widest acts; A2A over gRPC; and `xenonet-state` below
+     its ceiling of 7, now tagged phase 7.
 
    **Will's steps after phase 6:** what needs his presence, his sign-ins,
    his machines or his say on a release, and the checks before the
@@ -790,9 +794,10 @@ After phase 6, the work is a person's real week on XenoNet
   start running Claude Code once in a prepared cell, its change shown as a
   diff and written into her folder only when she applies it
   ([sandbox](../guide/sandbox.md), [confinement](confinement.md));
-- several accounts per app: folders the person names, each read as its own
-  root, and a start placed in the folder whose account the rule names, for
-  every turn;
+- several accounts per app: folders the person names, in the window or with
+  `xenonet folders`, each read as its own root from the moment it's named
+  and no more once it's taken away, and a start placed in the folder whose
+  account the rule names, for every turn;
 - release watch: the registry records the version each reader was last
   checked against, and the doctor warns when a newer one is installed;
 - T3 Code on the map: its Claude Code sessions are marked, and a session in
@@ -802,6 +807,120 @@ After phase 6, the work is a person's real week on XenoNet
 Confined Codex and Claude Code runs have been seen blocked in real runs on
 macOS. Not yet seen: either on Linux, and Codex under T3 Code.
 
+### The December pass
+
+An audit of the whole tree by many agents in December 2026, and what it
+found built in lanes and merged as one change. What it settled:
+
+- **Between machines.** The store's turn is the first lock taken
+  everywhere, and what an entry sends goes once its transaction is
+  committed, so machines that send to each other can't lock up
+  ([network.md](network.md), "Applying"). A message with no receipt goes
+  again when its machine connects. Every machine names the same claim as
+  the one that stands, a renewed claim keeps its place, and one counts only
+  while its agent is at work. A long feed compacts in parts, a gap is
+  filled to its end, and a machine restored from a backup writes its feed
+  again and keeps its open claims and offers. One whose addresses change
+  tells the members it's connected to. A handoff offer is taken only from
+  the machine whose agent made it, and what a stop kept from the network
+  goes on a later tick.
+- **Checked by simulation.** The node code that ships runs in the
+  simulator: three to five nodes through partitions, restarts, restores,
+  compactions and lost mail, on seeds a failure can be run again from
+  (`XENONET_SIM_SEED`). It found three delivery bugs, fixed here. Random
+  scripts hold the SQLite feeds to the in-memory ones.
+- **Mail.** A message is taken once however many hooks ask, and counts as
+  seen only if whoever asked was still there for the answer.
+- **Runs and intents.** After a restart XenoNet watches the runs that still
+  go, ends the records of the rest and cleans up cells cut short. An intent
+  a machine can't start yet waits there and says why; a cancel or a report
+  that comes before its intent is decided when the intent comes.
+- **The map.** A root that can't be read keeps its projects and holds up no
+  other root; a refresh doesn't wait for the file watcher, nor more than
+  5 s for one app's sessions; Claude Code's workflow agents are read like
+  other subagents.
+- **The window.** It keeps its place through a service restart, hears of
+  the network as it changes, patches its panels in place, and its panels
+  take the keyboard and give it back.
+- **Edges.** An A2A delegation is followed until it stops or its agent is
+  removed, and picked up again after a lost stream or a restart. The Actors
+  panel adds, shows and removes the A2A agents XenoNet calls, and one that
+  asks for a sign-in is in Needs you, its words marked as its own. A failed
+  webhook is called again while messages wait. Listeners outlast running
+  out of file handles.
+- **Who may act.** A request in a session's name is held to the app's
+  process on Linux and Windows as on macOS (only macOS checks the
+  signature too), actors register and hold tokens only out of an agent's
+  reach there, and an actor's token opens only the routes that list actors.
+- **Setup.** Linux x64 installs with one command from the first release
+  after 0.8.7. The command refuses a flag it doesn't have, `disconnect`
+  takes app names and checks what stayed, `connect` goes into every folder
+  named for an app, and the doctor is one run whether the service is up or
+  not.
+
+Left, found on the way:
+
+- a terminal the control channel opens counts as the person's, so an agent
+  can type a yours-only command there (Will's decision, question 15);
+- off macOS a program is known by its name, not its signer, and the
+  window's key isn't tied to a process;
+- other machines don't hear why an intent waits; how a run that outlived a
+  restart ended isn't known; a cell left by an interrupted `cells prepare`
+  isn't cleaned up;
+- A2A messages that answer none of an agent's tasks carry no envelope until
+  the store's schema next changes;
+- a cancel, a make, a report or a session's accept of another machine's
+  handoff is kept a moment before it's sent, so a stop between the two
+  loses the entry. A lost cancel matters most: the machine at work keeps
+  going, and a second cancel is refused;
+- a restored machine that writes before it meets a member that holds its
+  lost entries can still fork its feed, which the person unfreezes;
+- a backup that held none of a machine's own entries ends the lost ones
+  only at its next compaction, and an actor whose machine was restored
+  under a new agent id isn't shown on the others until the old row goes.
+
+### The integrations wave
+
+On 2026-12-23 everything XenoNet integrates with was checked against the
+real thing, or as near to it as could be reached without an account, and
+brought to its newest version. What came of it:
+
+- **A record for each.** `integrations/<id>/` holds 40: the version
+  verified, the parts XenoNet depends on with the files that use them, a
+  snapshot of each part, and what couldn't be checked. All but Adytum and
+  Claude desktop have a probe that reads the snapshots again from the
+  published program, package or docs. Tests hold the parsers and settings
+  to them. [Keeping the integrations correct](../guide/integration-upkeep.md)
+  has the table.
+- **What had moved.** Most adapters had something to fix: Claude Code's
+  failed and woken turns, Codex's subagents and forks, Grok Build's token
+  counts and config file, Hermes 1.0's plugin and mail, Copilot CLI's and
+  Gemini CLI's edits, OpenCode's questions, A2A agents built on the
+  official SDKs, and ACP agents' asks.
+- **Versions.** Rust 1.100.1, iroh 1.7, biscuit-auth 7, rmcp 3.17, Electron
+  45 and the other dependencies are at their newest. rusqlite waits for
+  Adytum, which takes the same one.
+- **Less coupling.** One version type, one way to ask an app for its
+  version, one place for each app's folder, and prices as dated data. The
+  layering check now refuses a vendor's address in a core crate, but for a
+  few it lists.
+- **Upkeep.** One command lists, probes and takes versions, and a weekly
+  workflow keeps one issue of what moved. A version waits three days before
+  it's taken.
+
+Left:
+
+- nothing here ran signed in to a vendor, on macOS or on Windows; each
+  record says what to check there;
+- the wait came after the versions did. Seven dependencies had been out for
+  less than three days when they were taken: agent-client-protocol 5.10.0,
+  rmcp 3.17.0, tokio 1.55.0, three 0.188.0, 3d-force-graph 1.81.7, vite
+  8.4.5 and tar 8.1.12. So had Codex 0.180.0, which a prepared cell
+  installs by its digest. biscuit-auth, which every grant rests on, was put
+  back to 7.0.0;
+- the wait doesn't cover what the dependencies bring in turn;
+- OpenCode 2 wasn't run.
+
 ## Verification plan
 
 | # | Property | Tool |
@@ -809,9 +928,9 @@ macOS. Not yet seen: either on Linux, and Codex under T3 Code.
 | 1 | Chain safety: no two honest machines accept different entries at one height; every entry meets its policy's quorum; tickets are single-use and expire | Quint `chain.qnt` with mailbox and relay as an adversary; quint-connect against `Chain::offer`; proptest-state-machine |
 | 2 | Delivery: a kept act from a reachable author reaches every intended member at least once, enters the store at most once, in per-author order; gaps are detected | Quint `delivery.qnt`; turmoil seeds (mailbox dies mid-transfer, partitions, reconnect storms, skew) |
 | 3 | Authority: a narrowed token never allows what its parent refuses; a revoked id is refused once held and for every entry not yet stored when it arrived; no message content changes a decision | Exhaustive unit matrix over action × principal × role; proptest against a reference model; the store-order rule in Quint `delivery.qnt`; trybuild compile-fail for `Information<T>` |
-| 4 | Join: the admitted machine gets exactly the role the ticket named; a code is useless without its proof; expiry arithmetic cannot overflow | Quint; Kani on ticket and HLC arithmetic; a one-off Verifpal model of the handshake |
-| 5 | Claims converge: overlapping claims are visible to both holders once in contact, and every machine computes the same winner | Quint `coord.qnt`; proptest that the resolver is commutative and idempotent |
-| 6 | One answer: the run's machine is the arbiter; the first answer in its store order under authority chaining to a person is the one, later ones get a refused receipt; `Hold` becomes `Refuse` after ten minutes | Quint plus quint-connect |
+| 4 | Join: the admitted machine gets exactly the role the ticket named; a code is useless without its proof; expiry arithmetic cannot overflow | Quint; Kani on ticket arithmetic (not written) and the HLC's (three proofs, run in CI); a one-off Verifpal model of the handshake |
+| 5 | Claims converge: overlapping claims are visible to both holders once in contact, and every machine computes the same winner | Random schedules over three engines with their own stores and feeds (`tests/runtime_network/coordination.rs` in `xenonet-service`), in place of a Quint model, which waits for a change to the protocol |
+| 6 | One answer: the run's machine is the arbiter; the first answer in its store order under authority chaining to a person is the one, later ones get a refused receipt; `Hold` becomes `Refuse` after ten minutes | The same schedules check that an intent is given to one machine and that a cancel holds wherever it hadn't ended; an ask's one answer has fixed tests. Quint plus quint-connect if the protocol changes |
 | 7 | Codecs: envelope, feed and chain decoding never panic; encoding round-trips; a sealed body opens only for its recipient under its head | The fuzz targets retargeted (`fuzz/`); Kani on decode bounds; proptest round trips |
 | 8 | Presence converges after quiet; a restored or reinstalled machine writes from a new incarnation and never collides with its old entries; a fork within one incarnation is detected and freezes the author | turmoil plus proptest |
 | 9 | Relation schema: no userset cycle or unintended inheritance across org, network, project and space roles | Alloy 6, run when the role or subject enums change |
@@ -827,9 +946,9 @@ change edits the spec first. Not verified formally: parsers and drift
 
 Questions 1, 2, 4, 5, 8 and 11 are decided by Will; 3, 6, 9 and 10 were
 decided as recommended in phase 5, and 12 to 14 and the close of 6 in
-phase 6. All of those are on his review list, with the other calls phase 5
-took as recommended, which stand under 1, 2 and 4. Question 7 can wait for
-the phase that needs it.
+phase 6. The decided ones are on his review list, with the other calls
+phase 5 took as recommended, which stand under 1, 2 and 4. Questions 15 to
+17 are open. Question 7 can wait for the phase that needs it.
 
 1. **The person's root key, the presence check and the chain rules.**
    Decided by Will on 2026-11-08. The root key lives in the first
@@ -954,6 +1073,25 @@ the phase that needs it.
     Claude Code's ACP adapter, an npm package, isn't taken unless Will
     wants it; Codex stays headless. The release after phase 6 is XenoNet
     0.7.2 and Xenolith 2.0.1.
+15. **Terminals an agent drives.** Open. The control channel's terminal
+    tool types into XenoNet's own terminals, and a shell there counts as
+    the person's, so an agent can run a command that is the person's to run
+    (`xenonet live allow`). Recommended: a terminal the channel opened or
+    wrote to loses that for its life, and ordinary commands in it keep
+    working.
+16. **A split network chain.** Open. Two admins who write while out of
+    contact split the chain for good, and each half refuses the other's
+    entries, a removal included. Either the person settles it at a window
+    with presence, with an entry that names the losing branch
+    (recommended), or every machine applies a fixed rule in which removals
+    win. A lowest-id rule isn't safe, since a removed machine could write a
+    backdated entry.
+17. **Hermes and XenoNet's tools.** Open. A Hermes session XenoNet starts
+    can be sent messages but has none of XenoNet's tools. Naming the MCP
+    server in `session/new` needs a way to say which session calls: a
+    secret in the server's environment, taken only from a descendant of the
+    agent XenoNet started. That adds a way to identify a caller, so it's
+    Will's to accept.
 
 ## Risks
 

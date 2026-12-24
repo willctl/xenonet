@@ -38,11 +38,11 @@ fn count(v: Option<&Value>) -> f64 {
 
 /// Whether a session is a subagent's, whose turns its parent's ledger
 /// counts too: Grok adds a subagent's usage into the turn of its parent's
-/// that ran it.
+/// that ran it. Its kind says so alone: Grok writes no parent_session_id
+/// in a subagent's summary (the parent's meta.json names the child).
 pub fn usage_subagent(summary: Option<&Value>) -> bool {
-    let s = object(summary);
-    let kind = s.and_then(|m| m.get("session_kind")).and_then(Value::as_str);
-    kind.is_some_and(|k| k.starts_with("subagent")) && nonempty(s.and_then(|m| m.get("parent_session_id"))).is_some()
+    let kind = object(summary).and_then(|m| m.get("session_kind")).and_then(Value::as_str);
+    kind.is_some_and(|k| k.starts_with("subagent"))
 }
 
 /// A session's turns from its usage.json (core/grok-usage.js's grokUsageTurns),
@@ -127,6 +127,7 @@ mod tests {
         );
         let all = usage_turns(Some(&usage), Some(&json!({ "current_model_id": "grok-build" })));
         assert_eq!((all.len(), all[0].key.as_str(), all[0].t), (3, "1|grok-build", 1791557400000.0));
+        assert!(usage_subagent(Some(&json!({ "session_kind": "subagent" }))), "Grok's subagents name no parent in their summary");
         assert!(usage_subagent(Some(&json!({ "session_kind": "subagent", "parent_session_id": "a" }))) && !usage_subagent(Some(&fork)) && !usage_subagent(None));
         assert_eq!(usage_turns(None, None), Vec::new());
     }

@@ -34,7 +34,7 @@ impl Host for Lookups<'_> {
         self.sys.procs.chains
     }
     fn peer(&mut self) -> Option<f64> {
-        self.peer.and_then(|p| procs::peer_of(self.sys, p.conn, p.local.port(), p.remote.port()).as_f64())
+        self.peer.and_then(|p| procs::peer_of(self.sys, p).as_f64())
     }
     fn chain(&mut self, pid: f64, again: bool, exe: bool) -> Vec<Link> {
         // A table that couldn't be read is a process that can't be seen.
@@ -206,6 +206,10 @@ mod tests {
         let you = c.person(peer).await;
         if c.sys.procs.chains {
             assert_eq!((you["ok"].clone(), you["unseen"].clone()), (json!(false), json!(true)), "{you}");
+            // Claude Code's own hook brings no credential, so with no
+            // process to see it's refused.
+            let hook = c.check(peer, "claude:0190d3e0-0000-7000-8000-000000000001", true).await;
+            assert_eq!((hook["ok"].clone(), hook["unseen"].clone()), (json!(false), json!(true)), "{hook}");
         }
         assert_eq!(c.peer(peer).await, "?");
         assert_eq!(c.state()["unchecked"], json!(if c.sys.procs.chains { 1 } else { 2 }));
@@ -248,6 +252,82 @@ mod tests {
                 _ => Err(xenonet_engine::procs::Failure { message: format!("Command failed: {}", c.file), stdout: None }),
             }),
         )
+    }
+
+    // A made-up Linux: a Codex in a terminal (20) and a shell under it (22),
+    // whose command Codex runs through its sandbox helper (21), which is
+    // Codex's own executable under another name; and a plain shell (30).
+    fn linux() -> Arc<System> {
+        let table = [
+            "1\t0\t100\t/sbin/init\t/usr/lib/systemd/systemd",
+            "20\t1\t200\tcodex\t/usr/lib/codex/codex",
+            "21\t20\t300\tcodex-linux-sandbox\t/usr/lib/codex/codex",
+            "22\t21\t400\tbash\t/usr/bin/bash",
+            "30\t1\t200\tbash\t/usr/bin/bash",
+            "40\t1\t200\tmy-agent\t/usr/lib/codex/codex",
+        ]
+        .join("\n");
+        System::with(
+            "linux",
+            Box::new(move |c| match (c.file.as_str(), c.args.get(1).map(String::as_str)) {
+                (xenonet_engine::procs::PROCESSES, _) => Ok(table.clone()),
+                (xenonet_engine::procs::TCP_PEER, Some("127.0.0.1:51000")) => Ok("20\n".into()),
+                (xenonet_engine::procs::TCP_PEER, Some("127.0.0.1:51001")) => Ok("22\n".into()),
+                (xenonet_engine::procs::TCP_PEER, Some("127.0.0.2:51002")) => Ok("30\n".into()),
+                (xenonet_engine::procs::TCP_PEER, Some("127.0.0.1:51003")) => Ok("40\n".into()),
+                _ => Ok(String::new()),
+            }),
+        )
+    }
+
+    #[tokio::test]
+    async fn on_linux_a_session_is_held_by_the_app_itself_and_by_no_address_can_a_program_pass_unseen() {
+        xenonet_platforms::install();
+        let thread = "codex:0190d3e0-0000-7000-8000-00000000000b";
+        // Codex and what runs under its helper are one process's, whichever
+        // of them names the thread first.
+        for ports in [[51000, 51001], [51001, 51000]] {
+            let c = Checks::new(Shared::new(xenonet_store::engine::EngineStore::memory(0.0).unwrap()), linux());
+            for port in ports {
+                let v = c.check(from(port), thread, false).await;
+                assert_eq!((v["ok"].clone(), v["root"]["pid"].clone()), (json!(true), json!(20)), "{port}: {v}");
+            }
+            // A program from another of this machine's addresses is seen, and
+            // refused.
+            let elsewhere = Peer::new("127.0.0.2:51002".parse().unwrap(), "127.0.0.1:47842".parse().unwrap());
+            let no = c.check(elsewhere, thread, false).await;
+            assert_eq!((no["ok"].clone(), no["checked"].clone()), (json!(false), json!(true)), "{no}");
+            // Where no name in the chain says Codex, an executable does.
+            let other = c.check(from(51003), "codex:0190d3e0-0000-7000-8000-00000000000c", false).await;
+            assert_eq!(other["root"]["pid"], json!(40), "{other}");
+        }
+    }
+
+    // On the real system: this process, however it connects.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn on_linux_a_connections_process_is_found_whatever_address_it_comes_from() {
+        let sys = System::new();
+        let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let to = server.local_addr().unwrap();
+        for bind in [Some("127.0.0.1:0"), Some("127.0.0.2:0"), None] {
+            let client = match bind {
+                Some(address) => {
+                    let s = tokio::net::TcpSocket::new_v4().unwrap();
+                    s.bind(address.parse().unwrap()).unwrap();
+                    s.connect(to).await.unwrap()
+                }
+                // An IPv6 socket, to the same IPv4 address, where the kernel
+                // has IPv6.
+                None => match tokio::net::TcpStream::connect(format!("[::ffff:127.0.0.1]:{}", to.port())).await {
+                    Err(e) if e.raw_os_error() == Some(97) => continue, // EAFNOSUPPORT
+                    s => s.unwrap(),
+                },
+            };
+            let (theirs, remote) = server.accept().await.unwrap();
+            assert_eq!(procs::peer_of(&sys, Peer::new(remote, theirs.local_addr().unwrap())), json!(std::process::id()), "{bind:?}");
+            drop(client);
+        }
     }
 
     fn from(port: u16) -> Peer {

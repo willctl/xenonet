@@ -61,7 +61,7 @@ browser can stand in for Desktop. See [components](docs/guide/components.md#the-
 XenoNet runs on Windows 11 and on macOS 13 or later. It's tested on Windows
 11 and on macOS 26 with Apple silicon. Linux has no Desktop download yet.
 The Service and Tools run on Linux x64, and a browser shows the console the
-service serves. See [install without Desktop](docs/guide/components.md#install-without-desktop).
+service serves. See [Install](docs/guide/install.md#linux).
 CI runs XenoNet's tests on Ubuntu, but few people have used it there, so
 reports and fixes are welcome.
 
@@ -272,11 +272,13 @@ on the map and count in edit warnings, but XenoNet can't message them.
 | OpenCode (experimental) | `XENONET_READERS=opencode` | Yes, for sessions you allow, through its own server |
 | Gemini CLI (experimental) | `XENONET_READERS=gemini-cli` | Observed |
 | Copilot CLI (experimental) | `XENONET_READERS=copilot` | Observed |
-| Cursor (experimental) | `XENONET_READERS=cursor`, plus a hook in its `hooks.json` | Observed |
+| Cursor, the desktop app now named Grok Build (experimental) | `XENONET_READERS=cursor`, plus a hook in its `hooks.json` | Observed |
 
 Hermes Agent and Grok Bot are actors, not sessions. The
 [full list](docs/guide/related-work.md#what-xenonet-detects-today) also has
-numbat's runs, SPACE sandboxes and Pi.
+numbat's runs, SPACE sandboxes and Pi, and
+[another](docs/guide/integration-upkeep.md#what-xenonet-is-verified-with) says
+which version of each XenoNet was checked with.
 
 ## Privacy
 
@@ -333,6 +335,16 @@ Choose the Windows Setup `.exe`, or the Mac `.dmg` for Apple silicon
 
 Windows installs for your account and adds XenoNet to the Start menu. On a
 Mac, open the disk image and drag XenoNet into Applications.
+
+On Linux x64, one command installs the background service and the `xenonet`
+command:
+
+```sh
+curl -fsSL https://github.com/willctl/xenonet/releases/latest/download/install.sh | sh
+```
+
+The releases after 0.8.7 have it. For 0.8.7, or to do it by hand, follow
+[Install without Desktop](docs/guide/components.md#install-without-desktop).
 
 XenoNet checks for new releases itself. On Windows it downloads updates and
 waits for you to choose **Restart and update**. Mac builds link to the new
@@ -437,9 +449,10 @@ Agents can operate the console too.
 XenoNet reads Claude Code's sessions from its transcript files, as the Agent
 SDK does, Codex's through `codex app-server`, and Grok Build's from its
 session folders. It reads the apps' transcript files as they grow, for live
-activity, tokens, context and edits. Every 20 seconds it
-runs `git status` in each repo, with the repo's own hooks and filters
-turned off, so a repo you download can't make XenoNet run its programs.
+activity, tokens, context and edits. When a repo's
+head or refs change, a session works in it, and every ten minutes, it
+runs `git status` there with the repo's own hooks and filters turned off,
+so a repo you download can't make XenoNet run its programs.
 
 Some of these formats are undocumented and change between releases. XenoNet
 checks what it reads against a schema of what it expects. When a format
@@ -449,16 +462,15 @@ data. `xenonet drift` shows it, and the doctor warns about new drift.
 
 ## Where it's going
 
-XenoNet's core is being rewritten in six phases.
-[direction.md](docs/design/direction.md) says where each stands, and
-[goals.md](docs/design/goals.md) what it's for. Today a network's machines
+XenoNet's core was rewritten in six phases.
+[direction.md](docs/design/direction.md) says what each changed and what
+comes next, and [goals.md](docs/design/goals.md) what XenoNet is for. Today a network's machines
 reach each other over [iroh](https://www.iroh.computer), with relays and
 mailboxes you choose, and a new machine joins straight from the machine
-that invited it. Here is what's next:
+that invited it. You can make an intent at your window on one machine, and a
+session on a machine your delegation names works it and reports what came of
+it. Here is what's next:
 
-- Intents. You make an intent at your window on one machine, and provider
-  sessions work it on any of your machines your delegation names, then
-  report what came of it.
 - Cost. XenoNet will show usage and spend across Claude, OpenAI and other
   model APIs, by project, session and provider.
 - More sources. Besides Claude Code, Codex and Grok Build, XenoNet reads

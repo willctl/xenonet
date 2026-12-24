@@ -6,6 +6,7 @@
 
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
+pub use xenonet_adapter::delivery::is_uuid;
 use xenonet_text::text::{is_space, trim};
 use xenonet_text::utf16;
 
@@ -31,14 +32,8 @@ pub fn is_opaque(id: &str) -> bool {
     is_uuid(id) || (id.len() >= 24 && id.bytes().all(|c| c.is_ascii_hexdigit()))
 }
 
-/// 8-4-4-4-12 hexadecimal digits.
-pub fn is_uuid(id: &str) -> bool {
-    let b = id.as_bytes();
-    b.len() == 36 && b.iter().enumerate().all(|(i, c)| if matches!(i, 8 | 13 | 18 | 23) { *c == b'-' } else { c.is_ascii_hexdigit() })
-}
-
-/// The resources with the name Claude desktop declares for each connector
-/// (desktop_connectors.rs) in place of what the lines suggested.
+/// The resources with the name a desktop app declares for each connector
+/// (its adapter's `connectors`) in place of what the lines suggested.
 pub fn with_declared(resources: &mut Value, declared: &[(String, String)]) {
     for r in resources.as_array_mut().into_iter().flatten().filter_map(Value::as_object_mut) {
         let found = r.get("server").and_then(Value::as_str).and_then(|s| declared.iter().find(|(u, _)| u == s)).map(|(_, n)| n.clone());

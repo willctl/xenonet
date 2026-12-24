@@ -1,0 +1,75 @@
+{
+  "schema": "integration/v1",
+  "id": "pi",
+  "name": "Pi",
+  "kind": "harness",
+  "owner": [
+    "crates/xenonet-service/src/compose/integrations/pi.rs"
+  ],
+  "upstream": [
+    {
+      "name": "@earendil-works/pi-coding-agent",
+      "registry": "npm",
+      "channel": "latest",
+      "verified": "1.11.0",
+      "checked": "2026-12-23"
+    },
+    {
+      "name": "https://github.com/djun/pi-harness",
+      "registry": "git",
+      "channel": "latest",
+      "verified": "837bb205fefd43b04eaadae11074a9c1d5c03c87",
+      "checked": "2026-12-23"
+    }
+  ],
+  "surfaces": [
+    {
+      "name": "session files",
+      "how": "live",
+      "used": [
+        "crates/xenonet-service/src/compose/integrations/pi.rs"
+      ],
+      "snapshot": "contract/session.jsonl",
+      "source": "one turn against a made-up API, then its compact command",
+      "verified": "1.11.0"
+    },
+    {
+      "name": "kinds of session entry",
+      "how": "package",
+      "used": [
+        "crates/xenonet-service/src/compose/integrations/pi.rs"
+      ],
+      "snapshot": "contract/entries.json",
+      "source": "dist/core/session-manager.d.ts",
+      "verified": "1.11.0"
+    },
+    {
+      "name": "command line and folders",
+      "how": "live",
+      "used": [
+        "crates/xenonet-service/src/compose/integrations/openshell.rs",
+        "crates/xenonet-service/src/compose/integrations/pi.rs",
+        "src/shared/apps.js"
+      ],
+      "snapshot": "contract/cli.json",
+      "source": "pi --help, pi --print, docs/environment-variables.md",
+      "verified": "1.11.0"
+    },
+    {
+      "name": "pi-harness's run export",
+      "how": "package",
+      "used": [
+        "crates/xenonet-service/src/compose/integrations/pi.rs"
+      ],
+      "snapshot": null,
+      "source": "src/main/harness/export/run-export-service.ts and src/shared/types/harness.ts, version 2.2.1",
+      "verified": "837bb205fefd43b04eaadae11074a9c1d5c03c87"
+    }
+  ],
+  "minimum": null,
+  "unverified": [
+    "A run export pi-harness itself saved: it is a desktop app. Export a run as JSON from it and import the file under Review Pi runs.",
+    "Pi inside an OpenShell sandbox (see integrations/openshell)."
+  ],
+  "notes": "Pi was @mariozechner/pi-coding-agent until 0.73.1, which npm marks as moved. Session versions 1 to 3 are read. pi-harness is AGPL-3.0: XenoNet has none of its code, and its export is read as counts."
+}

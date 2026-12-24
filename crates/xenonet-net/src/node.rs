@@ -40,6 +40,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, RwLock, RwLockReadGuard, Weak};
 use tokio::sync::Notify;
+use xenonet_id::sign::Signer;
 use xenonet_id::vault::Vault;
 use xenonet_log::feed::{Class, FeedEntry, Pos, Writer};
 use xenonet_model::ids::is_host_id;
@@ -151,6 +152,21 @@ pub struct Peer {
     pub can: Vec<String>,
 }
 
+// The order the locks here are taken in, with the store's:
+//
+// The store's turn comes first. An entry from another machine is applied
+// in a store transaction, and what applies it reads the roster, the
+// people's chains, the presence taken and the connections, so none of
+// those is held while something waits for the store: read or write it
+// first, or hold its turn around the lock (`Persist::in_turn`). The same
+// goes for `Nodes::sharing_lock`, which an actor's removal takes inside
+// its transaction.
+//
+// The writer and the mailbox's post are held across the store (a place in
+// the feed is written with its entry), so nothing inside a store
+// transaction may take them: it sends nothing. What an entry sends goes
+// once its transaction is committed (xenonet-service's
+// `compose::runtime::network::once_committed`).
 pub struct Shared {
     /// This node itself, for the tasks a frame starts.
     this: Weak<Shared>,
@@ -163,6 +179,10 @@ pub struct Shared {
     kept_order: Mutex<()>,
     /// This machine's feed in its network, as its author.
     writer: Mutex<Option<Writer>>,
+    /// The place in it up to which it was last looked at for a compaction:
+    /// the compact entry, or where one would have dropped nothing. None
+    /// until the first look since this machine started.
+    looked: Mutex<Option<Pos>>,
     sink: Arc<SinkSlot>,
     status: Mutex<Status>,
     peers: Mutex<BTreeMap<String, Peer>>,
@@ -182,9 +202,9 @@ pub struct Shared {
     /// What this machine's networks share: its person, link/2, its HLC,
     /// and the list of them.
     pub(crate) common: Arc<Common>,
-    /// Chain records heard from members on link/2, counted, and the wake
-    /// for a machine bringing its chain up to date before it drafts.
-    chain_heard: Mutex<u64>,
+    /// What members connected on link/2 were asked of their chains, and the
+    /// wake for a machine bringing its chain up to date before it drafts.
+    chain_asked: Mutex<chain2::Asked>,
     chain_wake: Notify,
 }
 
@@ -897,22 +917,44 @@ impl Shared {
         slot.as_mut().ok_or_else(not_in)
     }
 
+    /// `f` with the writer of this machine's feed in `net`, on the store's
+    /// turn. The store comes first: a send made while another machine's
+    /// entry is applied has the store already and waits for the writer, so
+    /// a writer that waited for the store would wait for good. When `f`
+    /// fails, the writer is read from the store again, which has only what
+    /// was kept.
+    fn with_writer<T>(&self, net: &NetFile, f: impl FnOnce(&mut Writer, &dyn Signer) -> R<T>) -> R<T> {
+        let key = self.identity.machine_key()?;
+        let done = crate::persist::on_turn(self.opts.persist.as_ref(), || {
+            let mut slot = self.writer.locked();
+            let done = self.writer_in(&mut slot, net).and_then(|w| f(w, key.as_ref()));
+            // Before the turn ends: the next to write would go on from a
+            // place that wasn't kept.
+            if done.is_err() {
+                *slot = None;
+            }
+            done
+        });
+        // The turn itself may not have been kept.
+        if done.is_err() {
+            *self.writer.locked() = None;
+        }
+        done
+    }
+
     /// The next entry of this machine's feed, signed by its machine signing
     /// key, and kept (the writer's place, and a kept entry itself) before
     /// it goes.
     pub fn write_entry(&self, kind: xenonet_log::feed::Kind, body: Value) -> R<FeedEntry> {
         let net = self.network().ok_or_else(not_in)?;
-        let key = self.identity.machine_key()?;
-        let mut slot = self.writer.locked();
-        let w = self.writer_in(&mut slot, &net)?;
-        let before = w.clone();
-        let e = w.write(key.as_ref(), kind, self.now().max(0.0) as u64, body)?;
-        let kept = (e.class() == Class::Kept).then_some(&e);
-        let done = e.well_formed().map_err(|err| NetError::bad(err.message)).and_then(|()| self.opts.persist.put_feed_writer(&net.id, &e.author, writer_at(w), kept));
-        if let Err(err) = done {
-            *w = before;
-            return Err(err);
-        }
+        self.with_writer(&net, |w, key| self.write_with(&net, w, key, kind, self.now().max(0.0) as u64, body))
+    }
+
+    /// The entry after `w`'s last, made at `at`, signed and kept.
+    fn write_with(&self, net: &NetFile, w: &mut Writer, key: &dyn Signer, kind: xenonet_log::feed::Kind, at: u64, body: Value) -> R<FeedEntry> {
+        let e = w.write(key, kind, at, body)?;
+        e.well_formed().map_err(|err| NetError::bad(err.message))?;
+        self.opts.persist.put_feed_writer(&net.id, &e.author, writer_at(w), (e.class() == Class::Kept).then_some(&e))?;
         Ok(e)
     }
 
@@ -923,19 +965,21 @@ impl Shared {
     /// `write_entry` keeps an entry; when the link writes them is link/2's.
     pub fn compact_entry(&self, open: impl Fn(&FeedEntry) -> bool) -> R<FeedEntry> {
         let net = self.network().ok_or_else(not_in)?;
-        let key = self.identity.machine_key()?;
-        let mut slot = self.writer.locked();
-        let w = self.writer_in(&mut slot, &net)?;
+        self.with_writer(&net, |w, key| self.compact_with(&net, w, key, open))
+    }
+
+    fn compact_with(&self, net: &NetFile, w: &mut Writer, key: &dyn Signer, open: impl Fn(&FeedEntry) -> bool) -> R<FeedEntry> {
         let now = self.now().max(0.0) as u64;
         let held = self.opts.persist.feed_out_after(&net.id, Pos::new(w.inc(), 0), usize::MAX)?;
         let live = xenonet_log::feed::live_set(&held, w.inc(), now, open).map_err(|e| NetError::bad(e.message))?;
-        let before = w.clone();
-        let e = w.compact(key.as_ref(), now, &live)?;
-        if let Err(err) = self.opts.persist.put_feed_writer(&net.id, &e.author, writer_at(w), Some(&e)) {
-            *w = before;
-            return Err(err);
-        }
+        let e = w.compact(key, now, &live)?;
+        self.opts.persist.put_feed_writer(&net.id, &e.author, writer_at(w), Some(&e))?;
         Ok(e)
+    }
+
+    /// The network's other members.
+    fn others(&self, net: &NetFile) -> Vec<String> {
+        self.roster().view_ref().map(|v| v.members.keys().filter(|h| **h != net.host).cloned().collect()).unwrap_or_default()
     }
 
     /// Compacts this machine's feed in its network when that's due: after
@@ -949,39 +993,43 @@ impl Shared {
         if self.is_removed() {
             return None;
         }
-        let (inc, kept) = {
-            let mut slot = self.writer.locked();
-            let w = self.writer_in(&mut slot, &net).ok()?;
-            (w.inc(), w.kept())
-        };
-        if kept == 0 {
-            return None;
-        }
-        let held = match self.opts.persist.feed_out_after(&net.id, Pos::new(inc, 0), usize::MAX) {
-            Ok(h) => h,
-            Err(e) => {
-                self.log("net.feed", &format!("this machine's feed couldn't be read to compact: {}", e.message));
-                return None;
+        // Read and written on one turn: an entry written in between would
+        // be one the compact entry covers and doesn't name as open.
+        let done = self.with_writer(&net, |w, key| {
+            // Reading the feed for every entry written would cost more the
+            // longer it is, so where it was compacted last is remembered.
+            let mut looked = self.looked.locked();
+            let due = |looked: Pos| looked.inc != w.inc() || w.kept().saturating_sub(looked.seq) >= self.opts.compact_after;
+            if !tick && !looked.is_none_or(due) {
+                return Ok(None);
             }
-        };
-        if !tick && crate::compaction::since_last(&held, kept) < self.opts.compact_after {
-            return None;
-        }
-        let now = self.now().max(0.0) as u64;
-        let open = crate::compaction::open_set(&held, now);
-        let live = xenonet_log::feed::live_set(&held, inc, now, |e| open.contains(&e.seq)).ok()?;
-        if !crate::compaction::drops(&held, &live) {
-            return None;
-        }
-        let e = match self.compact_entry(|e| open.contains(&e.seq)) {
-            Ok(e) => e,
+            let held = self.opts.persist.feed_out_after(&net.id, Pos::new(w.inc(), 0), usize::MAX)?;
+            let since = crate::compaction::since_last(&held, w.kept());
+            if held.is_empty() || (!tick && since < self.opts.compact_after) {
+                *looked = Some(Pos::new(w.inc(), w.kept() - since));
+                return Ok(None);
+            }
+            let now = self.now().max(0.0) as u64;
+            let open = crate::compaction::open_set(&held, now);
+            let live = xenonet_log::feed::live_set(&held, w.inc(), now, |e| open.contains(&e.seq)).map_err(|e| NetError::bad(e.message))?;
+            // Where a compaction would drop nothing, it's looked at again
+            // after as many entries more.
+            *looked = Some(Pos::new(w.inc(), w.kept()));
+            if !crate::compaction::drops(&held, &live) {
+                return Ok(None);
+            }
+            let e = self.compact_with(&net, w, key, |e| open.contains(&e.seq))?;
+            *looked = Some(e.pos());
+            Ok(Some(e))
+        });
+        let e = match done {
+            Ok(e) => e?,
             Err(err) => {
                 self.log("net.feed", &format!("this machine's feed wasn't compacted: {}", err.message));
                 return None;
             }
         };
-        let others: Vec<String> = self.roster().view_ref().map(|v| v.members.keys().filter(|h| **h != net.host).cloned().collect()).unwrap_or_default();
-        self.link2_entry(&net, &e, &others, None);
+        self.link2_entry(&net, &e, &self.others(&net), None);
         let live = e.compact().map_or(0, |c| c.live.len());
         self.log("net.feed", &format!("this machine compacted its feed in {} up to {}.{}: {live} entries stay live", net.name, e.inc, e.seq - 1));
         Some(e)
@@ -1024,30 +1072,77 @@ impl Shared {
         Ok(())
     }
 
-    /// `from` holds this machine's feed up to `at`. When that's past what
-    /// this machine wrote, its store was restored from a backup: it writes
-    /// from a new incarnation from now on, so it never signs a second entry
-    /// at a place the others hold.
+    /// `from` holds this machine's feed up to `at`.
     fn ack_in(&self, net: &NetFile, from: &str, at: Pos) {
         if let Err(e) = self.opts.persist.put_feed_ack(&net.id, from, at) {
             self.log("net.feed", &format!("{from}'s ack wasn't kept: {}", e.message));
         }
         self.link2_acked(net, from, at);
-        let mut slot = self.writer.locked();
-        let Ok(w) = self.writer_in(&mut slot, net) else { return };
-        if at.inc < w.inc() || (at.inc == w.inc() && at.seq <= w.kept()) {
-            return;
-        }
-        let Ok(key) = self.identity.machine_key() else { return };
-        let author = key.public().id();
-        let fresh = Writer::restore(author.clone(), net.id.as_str(), w.head(), at.inc.max(w.inc()), self.now() as u64);
-        match self.opts.persist.put_feed_writer(&net.id, &author, writer_at(&fresh), None) {
-            Ok(()) => {
-                self.log("net.feed", &format!("{from} holds more of this machine's feed than it has: its store was restored, so it writes from a new incarnation"));
-                *w = fresh;
+        self.restored_by(net, from, at, None);
+    }
+
+    /// Whether `from`, which holds this machine's feed up to `at` (and the
+    /// entry `id` there, when it said), shows that this machine's store was
+    /// restored from a backup: it holds a place this machine never wrote,
+    /// or another entry than the one written there since. This machine then
+    /// writes its feed again from a new incarnation.
+    fn restored_by(&self, net: &NetFile, from: &str, at: Pos, id: Option<&str>) {
+        let kept = self.opts.persist.as_ref();
+        let restored = self.with_writer(net, |w, key| {
+            let other = |id| Ok::<bool, NetError>(kept.feed_out_id(&net.id, at)?.is_some_and(|wrote| wrote != id));
+            let past = at.inc > w.inc() || (at.inc == w.inc() && (at.seq > w.kept() || id.map_or(Ok(false), other)?));
+            past.then(|| self.begin_again(net, w, key, at.inc)).transpose()
+        });
+        match restored {
+            Ok(Some(compact)) => {
+                self.log("net.feed", &format!("{from} holds entries of this machine's feed that it hasn't: its store was restored, so it writes from a new incarnation"));
+                // The members connected already said where they stand, and
+                // each may hold no more than this machine does: they hear of
+                // the new incarnation now, and ask for the rest of it.
+                if let Some(e) = compact {
+                    self.link2_entry(net, &e, &self.others(net), None);
+                }
             }
+            Ok(None) => {}
             Err(e) => self.log("net.feed", &format!("a new incarnation wasn't kept: {}", e.message)),
         }
+    }
+
+    /// This machine's feed in a new incarnation past `last`, which names no
+    /// entry before it: the others may hold another entry than this machine
+    /// at any place it wrote since the backup, so none it could name is
+    /// surely theirs. What it still holds is written again in order, with
+    /// the times it was signed at, and compacted: that ends what the others
+    /// hold of the old incarnation and isn't open here, and answers a
+    /// member that has none of either. The compact entry, if any.
+    fn begin_again(&self, net: &NetFile, w: &mut Writer, key: &dyn Signer, last: u64) -> R<Option<FeedEntry>> {
+        let kept = self.opts.persist.as_ref();
+        let held = kept.feed_out_after(&net.id, Pos::ORIGIN, usize::MAX)?;
+        let author = key.public().id();
+        *w = Writer::restore(author.clone(), net.id.as_str(), xenonet_log::feed::Link::ORIGIN, last.max(w.inc()), self.now().max(0.0) as u64);
+        kept.drop_feed_out(&net.id)?;
+        kept.put_feed_writer(&net.id, &author, writer_at(w), None)?;
+        let mut again = Vec::new();
+        for e in held.into_iter().filter(|e| e.kind != xenonet_log::feed::Kind::Compact) {
+            again.push(self.write_with(net, w, key, e.kind, e.at, e.body)?);
+        }
+        // With nothing written there's nothing a compact entry could cover:
+        // what the others hold ends at the next one.
+        if again.is_empty() {
+            return Ok(None);
+        }
+        let open = crate::compaction::open_set(&again, self.now().max(0.0) as u64);
+        self.compact_with(net, w, key, |e| open.contains(&e.seq)).map(Some)
+    }
+
+    /// The last entry this machine applied of `author`'s feed in `net`, for
+    /// its hello to that machine: the place and the entry's id there, which
+    /// tells one restored from a backup that it signed another there since.
+    fn head_of_theirs(&self, net: &NetFile, author: &str) -> Option<Value> {
+        let kept = self.opts.persist.as_ref();
+        let at = kept.feed_heads(&net.id).ok()?.into_iter().find(|(a, _)| a == author)?.1;
+        let e = kept.held(&net.id, author, at, 1).ok()?.into_iter().next().filter(|h| h.entry.pos() == at)?;
+        Some(json!({ "network": net.id, "inc": at.inc, "seq": at.seq, "id": e.entry.id() }))
     }
 
     /// Takes a member's feed again after a fork froze it, keeping what this
@@ -1293,13 +1388,13 @@ impl Net for Shared {
         }
     }
 
-    fn want(&self, network: &str, host: &str, inc: u64, from: u64) {
+    fn want(&self, network: &str, host: &str, inc: u64, from: u64, held: (u64, u64)) {
         let Some(net) = self.in_network(network) else { return };
         // On link/2, from one holder at a time: the author when it is
         // connected, else any member that holds the entries.
         let author = self.roster().view_ref().and_then(|v| v.member(host).map(|m| m.machine.id()));
         if let Some(author) = author {
-            self.link2_fetch(&net.id, &author, Pos::new(inc, from));
+            self.link2_fetch(&net.id, &author, Pos::new(inc, from), Pos::new(held.0, held.1));
         }
     }
 
@@ -1390,6 +1485,7 @@ impl Node {
             roster: RwLock::new(roster),
             kept_order: Mutex::new(()),
             writer: Mutex::new(None),
+            looked: Mutex::new(None),
             sink,
             status: Mutex::new(Status::default()),
             peers: Mutex::new(BTreeMap::new()),
@@ -1400,7 +1496,7 @@ impl Node {
             me_you: Mutex::new((false, None)),
             me_agents: Mutex::new(BTreeMap::new()),
             common,
-            chain_heard: Mutex::new(0),
+            chain_asked: Mutex::default(),
             chain_wake: Notify::new(),
         });
         Ok(Arc::new(Node { shared, invites: join2::Invites::default() }))
@@ -1610,17 +1706,20 @@ impl Node {
     pub async fn settings(&self, change: Change, at_window: bool) -> R<Value> {
         let Change { titles_only, share_load, start, wake } = change;
         let n = &self.shared;
-        {
-            let mut guard = n.net.writing();
-            let net = guard.as_mut().ok_or_else(not_in)?;
+        // The store's turn comes before the lock: this machine's presence
+        // reads the network while it has the store.
+        crate::persist::on_turn(n.opts.persist.as_ref(), || {
+            let mut net = n.network().ok_or_else(not_in)?;
             if let Some(t) = titles_only {
                 net.titles_only = t;
             }
             if let Some(s) = share_load {
                 net.share_load = s;
             }
-            n.dir.write_network(net)?;
-        }
+            n.dir.write_network(&net)?;
+            *n.net.writing() = Some(net);
+            Ok(())
+        })?;
         if start.is_some() || wake.is_some() {
             let me = n.network().ok_or_else(not_in)?.host;
             return self.set_reach(&me, start.as_deref(), wake.as_deref(), at_window).await;
@@ -1670,7 +1769,8 @@ impl Node {
         }
         let mut e = n.draft(Op::Settings, target);
         e.settings = Some(to);
-        let presence = match e.presence_for(&n.roster().view()) {
+        let what = e.presence_for(&n.roster().view());
+        let presence = match what {
             Some(what) => Some(n.identity.prove(at_window, what, &e.digest(), &format!("let your network reach {host} further"), now)?),
             None => None,
         };
@@ -1788,7 +1888,8 @@ impl Node {
         let mut e = n.draft(Op::Relays, me);
         e.relays = Some(to);
         let now = n.now() as i64;
-        let presence = match e.presence_for(&n.roster().view()) {
+        let what = e.presence_for(&n.roster().view());
+        let presence = match what {
             Some(what) => Some(n.identity.prove(at_window, what, &e.digest(), "let your network's machines reach each other through another relay", now)?),
             None => None,
         };
@@ -2015,7 +2116,8 @@ impl Node {
             return Err(NetError::new(404, "nothing", "nothing waits for approval by that id: xenonet net status lists what does"));
         };
         let (op, host) = (e.op.as_str(), e.host.id.clone());
-        let presence = match e.presence_for(&n.roster().view()) {
+        let what = e.presence_for(&n.roster().view());
+        let presence = match what {
             Some(what) => Some(n.identity.prove(at_window, what, &e.digest(), &format!("approve {op} for {host} in your XenoNet network"), n.now() as i64)?),
             None => None,
         };

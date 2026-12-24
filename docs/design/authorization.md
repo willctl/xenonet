@@ -266,7 +266,9 @@ machine signing key) and written as `xenolith_grant_…`. Both go through
 the same parser, roots and revocations (`Token::parse_with`).
 
 Rights are read from the authority block alone, so a block a holder
-appends can only narrow. XenoNet keeps a token's revocation id and the
+appends can only narrow. One with a regular expression or a closure is
+refused, and a decision stops at a fixed count of steps, so none can make
+it slow. XenoNet keeps a token's revocation id and the
 capability words it was minted for, never the token. A token is shown
 once, travels as `Authorization: Bearer`, and never goes in a URL.
 
@@ -437,7 +439,10 @@ doesn't name or without that signature, and drops an assign that isn't
 the arbiter's. It's given once: a stuck one ends with the person's
 cancel. The run it starts keeps the delegation's id, so only that
 delegation answers its prompts, and revoking it stops what wasn't
-started yet.
+started yet. A machine can hear of a cancel, an assign or a report before
+the intent itself, since each comes in its own author's feed: it decides
+them when the intent comes, a cancel first, so work the person cancelled
+isn't started.
 
 ## `decide` and its rule table
 
@@ -615,7 +620,7 @@ answer:
 | `delegate` | Handing work to an outbound actor (an agent this machine calls over A2A) registered here, through this machine's local door only: the person; an agent inside the scope the person registered it with (its id, or its project as this machine's map holds it), never an unchecked one, until the scope ends. No other machine's principal and no actor calls one, so another machine's work never goes out under this machine's bearer |
 | `ctx` | An act on a space (`Resource::Space`, `Act::Ctx(level)`): this machine's own copy of the space's chain gives the principal at least the level the act needs (`Ground::space_level`: its shares, unshares and curator), and an actor's token also has the act's ctx right. An unchecked agent reads and appends only on its own machine, and writes nowhere. `ctx-admin` widens, so the person does it only with a presence block for it. A share never gives more than its level |
 | `intend` | An intent worked here (named for this machine, or for `@any` and given to it by its arbiter), made by the person's device signature (the delegation it names took their presence), before its `until`: start `off` refuses it, and the delegation it names, that one and no other, must be unended, cover starts and name this machine's device and the device that signed it |
-| `report` | On an intent this machine holds, still open: a cancel is the person's alone; a start, a note or done comes from the machine it's worked on, or there, at its own door, from the agent working it (process-checked at least) or an actor whose grant names it (`grant_intents`; a note or done, never a start) |
+| `report` | On an intent this machine holds, still open: a cancel is the person's alone, signed of the intent as it was made (for any machine, whoever it was given to since); a start, a note or done comes from the machine it's worked on, or there, at its own door, from the agent working it (process-checked at least) or an actor whose grant names it (`grant_intents`; a note or done, never a start) |
 
 5. **Hold.** Start, intend, answer, admit, widen and publish for another machine (a
    principal not of this machine, or the person over the network) hold
@@ -710,14 +715,14 @@ route can't ship unguarded. Callers:
 |---|---|
 | `Open` | no credential; the route checks for itself: `/api/health`, the Spotify sign-in's return (its state is its check), and Claude Code's HTTP hooks, which can't carry a header and are taken only from the process of the session they name |
 | `Tray` | the tray app's key, from your own process |
-| `Local` | any credential |
+| `Local` | the file's or the window's credential, never an actor's token |
 | `Program` | the file's or the window's credential; `Authorization` belongs to the service being called (`/api/svc/…`) |
 | `Hook` | a credential; the handler checks the process of the session the hook names |
 | `Checked(scope)` | a read that matters: the window, the service's own reads, a session in `x-xenonet-agent` whose process passes the check, or your own terminal, decided through authz with the process check as the agent's attestation. Never an actor's token: actors read through their grants |
 | `You` | the window, or your own terminal (not from under an agent or an actor product); never an actor |
 | `Window` | the window's credential from the window's own process; never an actor |
 | `Session` | a session named in `x-xenonet-agent`, its process checked |
-| `Actor` | an actor's token, decided by the handler as the actor, with the right the row's act names |
+| `Actor` | an actor's token, decided by the handler as the actor, with the right the row's act names. A token opens only the rows that list this, whatever else comes with it |
 
 Reads, messages and handoffs are decided at the local door for the caller
 found; starts, answers and claims by the engine, with the run, the prompt
@@ -739,10 +744,14 @@ check that the window called, so no prompt starts from anywhere else.
   leaving a network, removing and replacing machines, approving, a
   machine's settings, the projects a network sees, taking a relay out, taking a service off, revoking and
   removing actors, connecting your agents, and `xenonet service install`.
-- **Reads that matter** (transcripts, search, the engine's state, delivery,
-  other machines' state) from an unchecked caller.
-- XenoNet's control channel never presses Allow, Deny or the buttons that
-  answer as you outside the demo.
+- **The console's own writes:** opening a session in its app, handing one
+  off to an app, clearing an alert, and moving the map about.
+- **Reads that matter** (transcripts, the edits behind a collision, search,
+  the engine's state, delivery, other machines' state) from an unchecked
+  caller.
+- XenoNet's control channel never presses Allow or anything else that's yours
+  outside the demo, nor pauses or resumes messages there
+  ([interface.md](actors/interface.md)).
 
 ## What stays weaker
 
@@ -777,8 +786,13 @@ check that the window called, so no prompt starts from anywhere else.
   revocation comes with feeds in phase 4.
 - **An actor's Allow stays on its machine.** Allow scopes are rows on the
   actor's own machine, so from another machine an actor can only Deny.
-- **The process check.** Where XenoNet can't see the calling process, a
-  `You` row passes on the credential alone and a session is unchecked.
+- **The process check.** XenoNet sees the calling process on macOS, Linux
+  and Windows. A process it can't see there (one in a container that shares
+  the machine's network, or another account's) leaves a session unchecked,
+  refuses a `You` row and refuses Claude Code's own hooks. On any other
+  system a `You` row passes on the credential alone. Only macOS says who
+  signed a program: on Linux and Windows one that calls itself `claude`
+  passes for Claude Code.
   Only a run XenoNet started asks a permission prompt, and the ask keeps
   what the process check found of its caller: one it couldn't see is
   unchecked, so only the person may Allow it.
@@ -817,7 +831,7 @@ check that the window called, so no prompt starts from anywhere else.
   append, and asked for by head when an act names a newer one.
 - **Vendor or surface knowledge in a core crate.** None: capabilities are
   actions, and the platform keys sit in `xenonet-keys`, outside the core.
-- **Reuse.** biscuit-auth 6, ring, trybuild and proptest. The chain is
+- **Reuse.** biscuit-auth 7, ring, trybuild and proptest. The chain is
   XenoNet's own, as the direction says, since nothing small fits.
 - **Properties.** A narrowed token never allows more; a revocation holds;
   a presence block counts once, for one act, for a minute; no message

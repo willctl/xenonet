@@ -133,6 +133,8 @@ pub trait VendorCheck: Sync {
     fn record(&self, _app: &str, raw: Value, _sampling: &mut Sampling) -> Option<Value> {
         Some(raw)
     }
+    /// A record of `source`'s that couldn't be read at all: drift.
+    fn unparsable(&self, _source: &str, _version: Option<&str>) {}
     /// A version of a source none of its schemas has: drift.
     fn pick(&self, _source: &str, _version: Option<&str>) {}
     /// A field a reader looks for and didn't find.
@@ -259,9 +261,12 @@ pub trait Tail {
     /// Whether a message's usage was counted already.
     fn was_seen(&self, i: usize, message_id: Option<&Value>) -> bool;
     fn mark_seen(&mut self, i: usize, message_id: Option<&Value>);
-    /// A label waiting for a session's next subagent: (session, label, ts).
-    fn pending_label(&self) -> Option<&(String, Value, f64)>;
-    fn set_pending_label(&mut self, session: String, label: Value, ts: f64);
+    /// A label for a subagent the session starts at `ts`, with the prompt
+    /// it's given.
+    fn add_pending_label(&mut self, i: usize, prompt: String, label: Value, ts: f64);
+    /// The label waiting for a subagent whose first prompt is `prompt`, or
+    /// else the first one from within a minute of `ts`; each is given once.
+    fn take_pending_label(&mut self, i: usize, prompt: &str, ts: f64) -> Option<Value>;
 }
 
 /// An app whose transcripts the live tailer follows: what its files are,

@@ -1,6 +1,6 @@
 //! core/native/opencode-events.js: what an OpenCode session's XenoNet plugin
 //! tells XenoNet as it happens, kept in memory per session. Whether a turn
-//! is under way, a permission it waits on, the files it edited, and what its
+//! is under way, a permission or an answer it waits on, the files it edited, and what its
 //! finished assistant messages used. Metadata only: the plugin sends no
 //! prompt, reply, tool output or file content, and this keeps none.
 //!
@@ -9,7 +9,8 @@
 //! `WORKING_MS` after the session's last event, a wait after `WAIT_MS`.
 //!
 //! An event is `{ type, … }`: `status { state: busy | idle }`,
-//! `permission { state: asked | replied, id, tool? }`, `edit { path }`, or
+//! `permission { state: asked | replied, id, tool? }`,
+//! `question { state: asked | replied, id }`, `edit { path }`, or
 //! `message { id, cost?, tokens?, provider?, model? }`. Anything else, or a
 //! field of the wrong kind, is ignored, so a plugin newer than this XenoNet
 //! does no harm.
@@ -47,9 +48,25 @@ fn num(v: Option<&Value>) -> Option<f64> {
 }
 
 struct Wait {
+    /// Whether it's a question, not a permission.
+    question: bool,
     id: String,
     tool: Option<String>,
     since: f64,
+}
+
+impl Wait {
+    // A question's own words stay in OpenCode, as the rest of what is said,
+    // and only OpenCode takes its answer: a message to the session waits
+    // behind the question (1.19.6). So XenoNet shows it as a permission, the
+    // kind that is answered in its own app, never with a reply from here.
+    fn words(&self) -> String {
+        match &self.tool {
+            Some(t) => format!("Permission to use {t}"),
+            None if self.question => "Has a question for you: answer it in OpenCode".into(),
+            None => "Permission needed".into(),
+        }
+    }
 }
 
 struct Session {
@@ -138,7 +155,7 @@ impl PluginEvents for OpenCodeEvents {
         Some(PluginState {
             last_event_at: s.at,
             working: s.working && now - s.working_at < WORKING_MS,
-            needs: wait.map(|w| (w.tool.as_ref().map_or_else(|| "Permission needed".to_string(), |t| format!("Permission to use {t}")), w.since)),
+            needs: wait.map(|w| (w.words(), w.since)),
             edits: s.edits.iter().filter_map(|(_, list)| list.last().map(|e| (e.path.clone(), e.ts))).collect(),
             model: s.model.clone(),
             usage,
@@ -219,7 +236,8 @@ fn take(s: &mut Session, e: &Value, now: f64) -> bool {
             }
             true
         }
-        Some("permission") => {
+        Some(asks @ ("permission" | "question")) => {
+            let question = asks == "question";
             let Some(id) = text(e, "id").filter(|i| id_ok(i)) else { return false };
             match text(e, "state") {
                 Some("asked") => {
@@ -227,8 +245,8 @@ fn take(s: &mut Session, e: &Value, now: f64) -> bool {
                     if s.waits.len() >= WAITS_MAX {
                         s.waits.remove(0);
                     }
-                    let tool = text(e, "tool").filter(|t| name_ok(t)).map(str::to_string);
-                    s.waits.push(Wait { id: id.to_string(), tool, since: now });
+                    let tool = text(e, "tool").filter(|t| !question && name_ok(t)).map(str::to_string);
+                    s.waits.push(Wait { question, id: id.to_string(), tool, since: now });
                     true
                 }
                 Some("replied") => {
@@ -347,5 +365,18 @@ mod tests {
         assert_eq!(s["needsYou"], json!({ "kind": "permission", "text": "Permission to use edit", "since": now }));
         let live = ev.live(ID, now).unwrap();
         assert_eq!((live["status"].as_str(), live["needsYou"].as_str()), (Some("working"), Some("permission")));
+    }
+
+    #[test]
+    fn a_question_waits_on_you_until_opencode_has_its_answer() {
+        let mut ev = OpenCodeEvents::new();
+        let now = 5e12;
+        ev.ingest(ID, &json!([{ "type": "status", "state": "busy" }, { "type": "question", "state": "asked", "id": "que_1", "tool": "not a question's" }]), None, now);
+        // A question kind would offer Go ahead and No, which OpenCode only
+        // reads once the question is answered.
+        assert_eq!(ev.live(ID, now).unwrap()["needsYou"], "permission");
+        assert_eq!(ev.snapshot(now, &|_| true)[0]["needsYou"], json!({ "kind": "permission", "text": "Has a question for you: answer it in OpenCode", "since": now }));
+        ev.ingest(ID, &json!([{ "type": "question", "state": "replied", "id": "que_1" }]), None, now + 1.0);
+        assert!(ev.live(ID, now + 1.0).unwrap()["needsYou"].is_null());
     }
 }

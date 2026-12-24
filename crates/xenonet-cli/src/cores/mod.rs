@@ -47,8 +47,8 @@ pub mod supervisor;
 mod tar;
 
 pub use components::{
-    activate_package, component_updates, current_component, ensure_service, install_bundle, install_launcher, installed_runtime, machine, recover_service_update, refresh_firewall,
-    service_request, stop_file, update_component,
+    activate_package, component_updates, current_component, ensure_service, install_bundle, install_launcher, installed_runtime, machine, published, recover_service_update,
+    refresh_firewall, service_request, stop_file, update_component,
 };
 pub use control::{control_driver, control_launch, control_quit, control_record, run_module, run_script, ConsoleControl};
 
@@ -111,9 +111,9 @@ pub fn connect_apply(opts: &Value, apps: &[String]) -> Res<Value> {
     connect::apply(opts, apps)
 }
 
-/// createConnect({ port, root, exec }).remove()
-pub fn connect_remove(opts: &Value) -> Res<Value> {
-    connect::remove(opts)
+/// createConnect({ port, root, exec }).remove(apps)
+pub fn connect_remove(opts: &Value, apps: &[String]) -> Res<Value> {
+    connect::remove(opts, apps)
 }
 
 // ---------- the doctor ----------
@@ -143,12 +143,12 @@ pub fn checkup_here(flags: &crate::args::Flags, only: Option<&[String]>) -> Res<
         "stateDir": state_dir,
         "cacheDir": cache_dir,
     });
-    Ok(doctor_here::checkup_here(&paths, only))
+    doctor_here::checkup_here(&paths, demo, only).map_err(Fail::error)
 }
 
 /// machine().launcher()
 pub fn machine_launcher() -> Res<Value> {
-    doctor_here::launcher().map(|l| l.unwrap_or(Value::Null)).map_err(Fail::error)
+    doctor_here::launcher().map_err(Fail::error)
 }
 
 /// writeListenSettings({ dir, port }): the file's path.

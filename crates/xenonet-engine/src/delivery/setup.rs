@@ -4,17 +4,16 @@
 //! session listening after its turns, tmux for typing, and the OpenCode
 //! servers XenoNet can find.
 
-use super::opencode::Server;
 use super::{number_text, Files, Result};
 use serde_json::{json, Map, Value};
 
-/// Commands and the OpenCode servers, as the doctor's live check reads
+/// Commands and the apps' own servers, as the doctor's live check reads
 /// them.
 pub trait Host {
     /// A command's output, trimmed, or None when it isn't there or failed.
     fn exec(&mut self, cmd: &str, args: &[&str]) -> Option<String>;
-    /// The OpenCode servers running now.
-    fn servers(&mut self) -> Vec<Server>;
+    /// Where an app's own servers running now answer, by the app's id.
+    fn servers(&mut self, app: &str) -> Vec<String>;
 }
 
 /// The first Claude Code with channels: its changelog adds --channels in
@@ -48,19 +47,13 @@ pub fn mcp_server_name(port: f64) -> String {
     }
 }
 
-/// Listening after each turn: a Claude Code session started with these
-/// settings has a Stop hook that waits for a message for up to `seconds`
-/// once a turn ends, and hands it over.
-pub fn listen_settings(port: f64, seconds: f64) -> Value {
-    let url = format!("http://127.0.0.1:{}/api/hook/claude/listen?seconds={}", number_text(port), number_text(seconds));
-    json!({ "hooks": { "Stop": [{ "hooks": [{ "type": "http", "url": url, "timeout": xenonet_text::json::number(seconds + 30.0) }] }] } })
-}
-
-/// The settings file for this XenoNet, written into `dir` when it's
+/// The settings file a session listens after its turns with, for this
+/// XenoNet: written into `dir`, as its app's adapter has it, when it's
 /// missing or out of date. Its path.
 pub fn write_listen_settings(files: &mut dyn Files, dir: &str, port: f64, seconds: f64) -> Result<String> {
+    let settings = super::apps::apps().iter().find_map(|(_, w)| w.listen_settings).ok_or("no app here listens after its turns")?;
     let file = xenonet_os::paths::join_all(&[dir, &format!("listen-{}.json", number_text(port))]);
-    let text = format!("{}\n", xenonet_text::json::stringify(&listen_settings(port, seconds), 2));
+    let text = format!("{}\n", xenonet_text::json::stringify(&settings(port, seconds), 2));
     if files.read_file(&file).ok().as_deref() != Some(text.as_str()) {
         files.mkdir_all(dir)?;
         files.write_file(&file, &text, None)?;
@@ -111,14 +104,14 @@ pub fn live_setup(h: &mut dyn Host, port: f64, listen_file: Option<&str>, home: 
         }
         out.insert("listen".into(), listen);
     }
-    let servers = h.servers();
+    let servers = served.map(|(app, _)| h.servers(&app.id)).unwrap_or_default();
     if let Some((app, w)) = served {
         out.insert(format!("{}Alias", app.id), json!(w.server_alias));
     }
     let tmux = tmux.map_or(Value::Null, |t| Value::String(crate::re!(r"^tmux[\s\x{FEFF}--\x{85}]+").replace(&t, "").into_owned()));
     out.insert("tmux".into(), tmux);
     if let Some((app, _)) = served {
-        out.insert(app.id.clone(), json!(servers.iter().map(|s| s.base.clone()).collect::<Vec<_>>()));
+        out.insert(app.id.clone(), json!(servers));
     }
     Value::Object(out)
 }
@@ -149,8 +142,9 @@ mod tests {
                 _ => None,
             }
         }
-        fn servers(&mut self) -> Vec<Server> {
-            vec![Server { pid: 10.0, base: "http://127.0.0.1:4096".into(), dir: None }]
+        fn servers(&mut self, app: &str) -> Vec<String> {
+            assert_eq!(app, "opencode");
+            vec!["http://127.0.0.1:4096".into()]
         }
     }
 
@@ -171,6 +165,67 @@ mod tests {
         if !cfg!(windows) {
             assert_eq!(v["listen"], "claude --settings \"$HOME/.xenonet/listen-47842.json\"");
         }
-        assert_eq!(listen_settings(47840.0, 300.0)["hooks"]["Stop"][0]["hooks"][0]["timeout"], json!(330));
+    }
+
+    /// The state folder, and how often it was written to.
+    #[derive(Default)]
+    struct Folder {
+        files: std::collections::BTreeMap<String, String>,
+        writes: usize,
+    }
+
+    impl Files for Folder {
+        fn read_file(&mut self, path: &str) -> std::result::Result<String, String> {
+            self.files.get(path).cloned().ok_or_else(|| "ENOENT".into())
+        }
+        fn mkdir_all(&mut self, _: &str) -> std::result::Result<(), String> {
+            Ok(())
+        }
+        fn write_file(&mut self, path: &str, text: &str, _: Option<u32>) -> std::result::Result<(), String> {
+            self.writes += 1;
+            self.files.insert(path.into(), text.into());
+            Ok(())
+        }
+        fn append_file(&mut self, _: &str, _: &str, _: Option<u32>) -> std::result::Result<(), String> {
+            Err("nothing is appended".into())
+        }
+        fn rename(&mut self, _: &str, _: &str) -> std::result::Result<(), String> {
+            Err("nothing is renamed".into())
+        }
+    }
+
+    #[test]
+    fn the_listen_settings_are_written_once_as_claude_code_reads_them() {
+        xenonet_platforms::install();
+        let mut f = Folder::default();
+        let file = write_listen_settings(&mut f, "/s", 47840.0, 300.0).unwrap();
+        assert_eq!(file, xenonet_os::paths::join_all(&["/s", "listen-47840.json"]));
+        assert_eq!(
+            f.files[&file],
+            r#"{
+  "env": {
+    "CLAUDE_CODE_STOP_HOOK_BLOCK_CAP": "100"
+  },
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "http",
+            "url": "http://127.0.0.1:47840/api/hook/claude/listen?seconds=300",
+            "timeout": 330
+          }
+        ]
+      }
+    ]
+  }
+}
+"#
+        );
+        write_listen_settings(&mut f, "/s", 47840.0, 300.0).unwrap();
+        assert_eq!(f.writes, 1, "one that's as it should be is left");
+        f.files.insert(file, "{}".into());
+        write_listen_settings(&mut f, "/s", 47840.0, 300.0).unwrap();
+        assert_eq!(f.writes, 2);
     }
 }

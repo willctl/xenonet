@@ -152,6 +152,9 @@ pub enum End<'a> {
     Refusal {
         details: Js<'a>,
     },
+    /// The API gave an error Claude Code stopped trying on: the reply it
+    /// writes itself to say so, after which it waits for you.
+    Failed,
     /// Codex's policy error, with its signal.
     Refused(Value),
 }
@@ -430,6 +433,9 @@ fn claude_assistant<'a>(o: &'a ClaudeLine, out: &mut Out<'a>) {
         out.push(Kind::TurnEnd(End::EndTurn));
     } else if is_str(reason, "refusal") {
         out.push(Kind::TurnEnd(End::Refusal { details: opt_prop(m, "stop_details") }));
+    } else if truthy(field(&o.raw, "isApiErrorMessage")) {
+        // Its stop_reason ("stop_sequence") doesn't say so.
+        out.push(Kind::TurnEnd(End::Failed));
     }
 }
 
@@ -751,6 +757,12 @@ impl Line {
         }
     }
 
+    /// Whether it's a reply copied from the session this one was forked
+    /// from (ClaudeLine::copied), which history counts and finds there.
+    pub fn copied(&self) -> bool {
+        matches!(self, Line::Claude(o) if o.copied())
+    }
+
     /// Fails where a reader that reads the line's shape first would: a
     /// Claude Code record that isn't an object, a rollout line without a
     /// payload.
@@ -936,6 +948,16 @@ mod tests {
             raw: json!({ "type": "assistant", "timestamp": ts, "message": { "id": "m", "stop_reason": "refusal", "content": [{ "type": "text", "text": "no" }, { "type": "tool_use", "id": "t", "name": "Bash" }] } }),
         };
         assert_eq!(kinds(&claude(&o, &f)), ["Refusal", "Call", "Said", "Tool", "TurnEnd"]);
+        // An API error Claude Code gave up on ends the turn; a refusal
+        // written so ends it once.
+        let failed = |reason: &str| ClaudeLine {
+            raw: json!({ "type": "assistant", "timestamp": ts, "isApiErrorMessage": true, "message": { "id": "m", "model": "<synthetic>", "stop_reason": reason, "content": [{ "type": "text", "text": "API Error: 400" }] } }),
+        };
+        let o = failed("stop_sequence");
+        assert!(matches!(claude(&o, &f).last().map(|e| &e.kind), Some(Kind::TurnEnd(End::Failed))));
+        let o = failed("refusal");
+        let ends: Vec<_> = claude(&o, &f).into_iter().filter(|e| matches!(e.kind, Kind::TurnEnd(_))).collect();
+        assert!(matches!(&ends[..], [LineEvent { kind: Kind::TurnEnd(End::Refusal { .. }), .. }]));
         let o = ClaudeLine { raw: json!({ "type": "assistant", "timestamp": ts, "message": { "content": 5 } }) };
         assert_eq!(kinds(&claude(&o, &f)), ["Call", "Said", "broken:blocks"]);
         let o = ClaudeLine { raw: Value::Null };

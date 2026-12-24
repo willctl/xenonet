@@ -71,6 +71,9 @@ fn rollout_item(it: &Value, ts: F, n: usize) -> Result<Obj, TypeError> {
         // image made, a pause) show as any other item.
         Some("WebSearch") => web_search(b, it)?,
         Some("Extension") if get("kind")?.and_then(Value::as_str) == Some("web.search") => web_search(b, it)?,
+        // What a Stop hook told it instead of letting it end (a message
+        // XenoNet delivers then, say).
+        Some("HookPrompt") => with(b, vec![("role", F::s("system")), ("title", F::s("hook")), ("text", F::s(text_of(get("fragments")?)))]),
         Some("ContextCompaction") => with(b, vec![("role", F::s("system")), ("text", F::s("context compacted"))]),
         // The plan, as the app-server's plan item shows it.
         Some("Plan") => with(b, vec![("role", F::s("assistant")), ("title", F::s("plan")), ("text", F::V(nn(get("text")?).cloned().unwrap_or(Value::String(String::new()))))]),
@@ -169,6 +172,25 @@ impl RolloutEntries {
         }
         Ok(())
     }
+}
+
+/// The thread a rollout's was forked from, as its first line (session_meta)
+/// says, or None when it wasn't. Only that line is read, up to a length no
+/// real one comes near; a compressed archive isn't, and is an error, like a
+/// first line that isn't whole yet.
+pub fn forked_from(file: &str) -> std::io::Result<Option<String>> {
+    use std::io::{BufRead, Read};
+    const LONGEST: u64 = 4 << 20;
+    if archive::is_archive(file) {
+        return Err(std::io::ErrorKind::Unsupported.into());
+    }
+    let mut line = String::new();
+    std::io::BufReader::new(std::fs::File::open(file)?.take(LONGEST)).read_line(&mut line)?;
+    if !line.ends_with('\n') {
+        return Err(std::io::ErrorKind::UnexpectedEof.into());
+    }
+    let Ok(meta) = serde_json::from_str::<Value>(&line) else { return Ok(None) };
+    Ok(meta.pointer("/payload/forked_from_id").and_then(Value::as_str).filter(|id| !id.is_empty()).map(str::to_string))
 }
 
 /// A page of `len` entries, newest first: the range to show, and the
@@ -307,6 +329,8 @@ mod tests {
         assert_eq!([get(&plan, "role"), get(&plan, "title"), get(&plan, "text")], [&F::s("assistant"), &F::s("plan"), &F::s("1. Read the Makefile")]);
         let search = item(json!({ "type": "Extension", "id": "x1", "kind": "web.search", "query": "", "action": { "type": "search", "query": "gnu make jobserver" } }));
         assert_eq!([get(&search, "role"), get(&search, "title")], [&F::s("tool"), &F::s("search: gnu make jobserver")]);
+        let hook = item(json!({ "type": "HookPrompt", "id": "h1", "fragments": [{ "text": "A message", "hookRunId": "stop:4:/h/.codex/hooks.json" }] }));
+        assert_eq!([get(&hook, "role"), get(&hook, "title"), get(&hook, "text")], [&F::s("system"), &F::s("hook"), &F::s("A message")]);
         let image = item(json!({ "type": "Extension", "id": "x2", "kind": "image_gen.generation", "status": "completed" }));
         assert_eq!([get(&image, "role"), get(&image, "title")], [&F::s("system"), &F::s("Extension")]);
     }

@@ -24,73 +24,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use xenonet_os::sync::Locked;
 use xenonet_text::ordered::OrderedMap;
+use xenonet_text::version::Version;
 
 // ---------- versions ----------
-
-/// A version: major, minor, patch and prerelease.
-pub type Version = (f64, f64, f64, Option<String>);
-
-/// "2.1.288" or "0.155.0-alpha.9.2" → (2, 1, 288, pre); a missing part is 0.
-pub fn parse_version(v: &str) -> Option<Version> {
-    // /^v?(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/
-    let s = xenonet_text::text::trim(v);
-    let s = s.strip_prefix('v').unwrap_or(s);
-    let ident = |t: &str| !t.is_empty() && t.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'.' || c == b'-');
-    let (main, build) = match s.split_once('+') {
-        Some((m, b)) => (m, Some(b)),
-        None => (s, None),
-    };
-    if build.is_some_and(|b| !ident(b)) {
-        return None;
-    }
-    let (nums, pre) = match main.split_once('-') {
-        Some((n, p)) => (n, Some(p)),
-        None => (main, None),
-    };
-    if pre.is_some_and(|p| !ident(p)) {
-        return None;
-    }
-    let parts: Vec<&str> = nums.split('.').collect();
-    if parts.is_empty() || parts.len() > 3 || parts.iter().any(|p| p.is_empty() || !p.bytes().all(|c| c.is_ascii_digit())) {
-        return None;
-    }
-    let n = |i: usize| parts.get(i).map_or(0.0, |p| p.parse::<f64>().unwrap_or(0.0));
-    Some((n(0), n(1), n(2), pre.map(str::to_string)))
-}
-
-// JS's localeCompare for the ASCII identifiers a prerelease has.
-fn locale_cmp(a: &str, b: &str) -> Ordering {
-    a.to_lowercase().cmp(&b.to_lowercase()).then_with(|| b.cmp(a))
-}
-
-fn compare_pre(a: Option<&str>, b: Option<&str>) -> Ordering {
-    match (a, b) {
-        (x, y) if x == y => Ordering::Equal,
-        (None, _) => Ordering::Greater,
-        (_, None) => Ordering::Less,
-        (Some(a), Some(b)) => {
-            let (x, y): (Vec<&str>, Vec<&str>) = (a.split('.').collect(), b.split('.').collect());
-            for i in 0..x.len().max(y.len()) {
-                let (Some(p), Some(q)) = (x.get(i), y.get(i)) else { return if x.get(i).is_none() { Ordering::Less } else { Ordering::Greater } };
-                let digits = |t: &str| !t.is_empty() && t.bytes().all(|c| c.is_ascii_digit());
-                let c = match (digits(p), digits(q)) {
-                    (true, true) => p.parse::<f64>().unwrap_or(0.0).total_cmp(&q.parse::<f64>().unwrap_or(0.0)),
-                    (true, false) => Ordering::Less,
-                    (false, true) => Ordering::Greater,
-                    _ => locale_cmp(p, q),
-                };
-                if c != Ordering::Equal {
-                    return c;
-                }
-            }
-            Ordering::Equal
-        }
-    }
-}
-
-pub fn compare_versions(a: &Version, b: &Version) -> Ordering {
-    a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)).then(a.2.total_cmp(&b.2)).then_with(|| compare_pre(a.3.as_deref(), b.3.as_deref()))
-}
 
 type Comparator = (&'static str, Version);
 
@@ -115,7 +51,7 @@ fn parse_range(range: &str) -> Option<Vec<Vec<Comparator>>> {
             if parts.is_empty() || parts.len() > 3 {
                 return None;
             }
-            let mut n: [Option<f64>; 3] = [None; 3];
+            let mut n: [Option<u64>; 3] = [None; 3];
             for (i, p) in parts.iter().enumerate() {
                 if p.eq_ignore_ascii_case("x") || *p == "*" {
                     n[i] = None;
@@ -127,26 +63,27 @@ fn parse_range(range: &str) -> Option<Vec<Vec<Comparator>>> {
             }
             let given = n.iter().position(Option::is_none);
             let exact = given.is_none();
-            let v: Version = (n[0].unwrap_or(0.0), n[1].unwrap_or(0.0), n[2].unwrap_or(0.0), pre);
+            let [major, minor, patch] = n.map(|p| p.unwrap_or(0));
+            let v = Version::new(major, minor, patch, pre.as_deref());
             // What a partial version means: 2 is 2.0.0 up to 3.0.0, 2.1 up to 2.2.0.
             let bump = |i: usize| -> Option<Version> {
                 match i {
-                    0 => Some((v.0 + 1.0, 0.0, 0.0, None)),
-                    1 => Some((v.0, v.1 + 1.0, 0.0, None)),
+                    0 => Some(Version::new(major.checked_add(1)?, 0, 0, None)),
+                    1 => Some(Version::new(major, minor.checked_add(1)?, 0, None)),
                     _ => None,
                 }
             };
             let g = given.unwrap_or(usize::MAX);
             match op {
                 "^" => {
-                    let i = if v.0 > 0.0 || (!exact && g <= 1) {
+                    let i = if major > 0 || (!exact && g <= 1) {
                         0
-                    } else if v.1 > 0.0 || (!exact && g == 2) {
+                    } else if minor > 0 || (!exact && g == 2) {
                         1
                     } else {
                         2
                     };
-                    let upper = if i == 2 { Some((v.0, v.1, v.2 + 1.0, None)) } else { bump(i) };
+                    let upper = if i == 2 { Some(Version::new(major, minor, patch.checked_add(1)?, None)) } else { bump(i) };
                     set.push((">=", v.clone()));
                     set.push(("<", upper?));
                 }
@@ -178,10 +115,10 @@ pub fn valid_range(range: &str) -> bool {
 /// comes before (0.155.0-alpha is in "<1.0.0"), unlike npm's rule, since
 /// vendors ship prereleases to the people XenoNet runs for.
 pub fn satisfies(version: &str, range: &str) -> bool {
-    let (Some(v), Some(sets)) = (parse_version(version), parse_range(range)) else { return false };
+    let (Some(v), Some(sets)) = (Version::parse(version), parse_range(range)) else { return false };
     sets.iter().any(|set| {
         set.iter().all(|(op, w)| {
-            let c = compare_versions(&v, w);
+            let c = v.cmp(w);
             match *op {
                 ">=" => c != Ordering::Less,
                 ">" => c == Ordering::Greater,
@@ -478,10 +415,6 @@ impl VendorReader {
         schema
     }
 
-    pub fn careful_about(&self, kind: &Option<String>) -> bool {
-        self.careful.contains_key(kind)
-    }
-
     /// Whether it has found a type change in any kind of record.
     pub fn any_careful(&self) -> bool {
         !self.careful.is_empty()
@@ -609,8 +542,7 @@ impl VendorReader {
     /// The versions its records said, oldest first.
     pub fn versions(&self) -> Vec<String> {
         let mut v: Vec<String> = self.stats.versions.keys().filter(|k| *k != NO_VERSION).map(str::to_string).collect();
-        let zero: Version = (0.0, 0.0, 0.0, None);
-        v.sort_by(|a, b| compare_versions(&parse_version(a).unwrap_or(zero.clone()), &parse_version(b).unwrap_or(zero.clone())));
+        v.sort_by_cached_key(|v| Version::parse(v).unwrap_or_else(|| Version::new(0, 0, 0, None)));
         v
     }
 }
@@ -722,7 +654,6 @@ mod tests {
             assert_eq!(satisfies(v, r), ok, "{v} in {r}");
         }
         assert!(!valid_range(">=1.0.0 junk"));
-        assert_eq!(compare_versions(&parse_version("1.0.0-alpha.2").unwrap(), &parse_version("1.0.0-alpha.10").unwrap()), Ordering::Less);
     }
 
     #[test]

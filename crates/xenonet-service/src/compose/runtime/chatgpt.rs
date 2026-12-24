@@ -285,7 +285,15 @@ pub const BUSY: &str = "Codex's ChatGPT sign-in is in use (a run, a sign-in or a
 /// the person shares as it shares the credential store, so an installed
 /// service and a dev one can't use one refresh token at once. Released when
 /// dropped, and by the system if the process dies.
-pub struct SessionLock(#[expect(dead_code, reason = "held for its lock, which is released when it is closed")] std::fs::File);
+pub struct SessionLock(std::fs::File);
+
+impl Drop for SessionLock {
+    /// Closing the file isn't enough: a program this service was starting at
+    /// that moment has a copy of it until it runs, which would keep the lock.
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
 
 impl SessionLock {
     /// The lock file: in Adytum's own folder (where the cells are, the same for
@@ -344,8 +352,10 @@ pub struct DeviceFlow {
     cv: Condvar,
 }
 
-/// What the person is told when ChatGPT's device code setting is off.
-pub const NOT_ENABLED: &str = "ChatGPT says device code login is not enabled for this account: turn on \"Enable device code login\" in ChatGPT's security settings (chatgpt.com, Settings, Security), then run xenonet runs sign-in --app codex again";
+/// What the person is told when ChatGPT's device code setting is off. The
+/// setting isn't quoted by its label: guides give it more than one, and
+/// OpenAI's own page couldn't be read to say which holds now.
+pub const NOT_ENABLED: &str = "ChatGPT says device code login is not enabled for this account: turn on device code sign-in in ChatGPT's security settings (chatgpt.com, Settings, Security; in a workspace its admin may have to), then run xenonet runs sign-in --app codex again";
 
 impl DeviceFlow {
     fn lock(&self) -> std::sync::MutexGuard<'_, DeviceState> {
@@ -420,7 +430,6 @@ pub fn begin(runner: Arc<CellRunner>, wall: adytum::Wall, secrets: Arc<Secrets>,
     let flow = Arc::new(DeviceFlow::default());
     let thread_flow = flow.clone();
     std::thread::spawn(move || {
-        let _held = lock;
         // Whatever happens in it, the flow ends in words and the lock is let go: a panic is a sign-in that stopped.
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let old = match read(&secrets, target) {
@@ -445,6 +454,8 @@ pub fn begin(runner: Arc<CellRunner>, wall: adytum::Wall, secrets: Arc<Secrets>,
             }
         }))
         .unwrap_or_else(|_| Err("the sign-in stopped unexpectedly: what was kept before is as it was, so sign in again if Codex says it is signed out".to_owned()));
+        // Before the outcome is told: who hears it may sign in again at once.
+        drop(lock);
         thread_flow.finished(outcome);
     });
     flow

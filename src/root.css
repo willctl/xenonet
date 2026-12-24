@@ -1,5 +1,6 @@
-/* The projects folder panel (root.js), and the places the page names the
-   folder (hud.js), which can take a long path. */
+/* The projects folder panel (root.js) and the app folders panel
+   (app-folders.js), and the places the page names the projects folder
+   (hud.js), which can take a long path. */
 .rt-now {
   display: flex;
   align-items: baseline;
@@ -59,3 +60,10 @@
 }
 [data-root-label] { overflow-wrap: anywhere; }
 .legend-group span[data-root-label] { white-space: normal; }
+ol.d-list.af-list li { grid-template-columns: minmax(0, 1fr) auto minmax(184px, auto); min-height: 28px; }
+.af-do {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.af-pick { margin: 8px 0 16px; }

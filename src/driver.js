@@ -24,6 +24,14 @@ export const VERSION = 1;
 const GUEST_TITLE = "a session a guest network reached";
 const frame = () => new Promise((resolve) => (requestAnimationFrame(() => resolve()), setTimeout(resolve, 100)));
 
+// Until the modal panel's opening transition is done: its controls are where
+// they'll stay then.
+const panelStill = async () => {
+  await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  const el = document.querySelector("#modal .m-panel");
+  await Promise.all((el?.getAnimations({ subtree: true }) ?? []).map((a) => a.finished.catch(() => {})));
+};
+
 // An on-or-off argument, which a script step passes as text.
 const yes = (v) => v !== false && !["false", "off", "no", "0"].includes(String(v).toLowerCase());
 
@@ -74,6 +82,9 @@ export function createDriver(app) {
       if (n.archived) out.archived = true;
       // A run in a cell: where it ran, and how it stands.
       if (n.runsIn === "cell") Object.assign(out, { runsIn: "cell", cell: { state: n.cell?.state ?? null, applied: !!n.cell?.applied } });
+      // What XenoNet saw a confined run reach for, by its codes.
+      const signs = n.cell?.signs ?? n.signs;
+      if (signs?.length) out.signs = signs.map((x) => x.code);
       if (live?.needsYou) out.needsYou = live.needsYou.kind;
       if (n.ranAs && app.identities) out.ranAs = app.identities.label(n.ranAs.id);
       if (live?.stuck) out.stuck = live.stuck.reasons;
@@ -340,7 +351,8 @@ export function createDriver(app) {
 
     // The Needs you panel (needs-you.js). With no action, the queue it
     // lists, the longest wait first: each item's key, kind (question,
-    // permission, actor, request, gateway, or requests for how many ask in
+    // permission, actor, request, gateway, a2a, an outside agent that wants
+    // you to sign in and whose text is its own words, or requests for how many ask in
     // a window without the key), who, what it waits for, since when (or
     // until when a request lapses), what answers it, whether its row shows
     // and, for a request, whether its Allow is ready. open and close the
@@ -408,6 +420,33 @@ export function createDriver(app) {
         const { actor, ...fill } = arg ?? {};
         if (!actor) throw new Error("Say which actor: { actor: \"actor:<slug>\" }.");
         const st = await act(() => a.open(actor, fill), opts);
+        return { ...st, view: a.view() };
+      }
+      throw new Error("Use read, open or view.");
+    },
+
+    // The A2A agents XenoNet calls for its sessions, as the Actors panel
+    // lists them (a2a-out-panel.js), read fresh with the window's key: the
+    // host each is called at, who may hand it work and until when, and its
+    // latest delegations with their states; never its token, and not what
+    // it says, which Needs you has. "open" opens the form that adds one,
+    // with `arg`'s { card, privateHost } typed in; "view" reads the open
+    // form: its step (card, or approve once the card is fetched), what's
+    // typed, the error it shows, and `at`, where its buttons are. Fetching
+    // a card and approving an agent are yours: clicks at `at`, which only
+    // the demo and test instances let the control channel make. `canSee`
+    // is false in a window without the key.
+    async outboundAgents(action = "read", arg = null, opts) {
+      const a = app.outboundAgents;
+      if (!a) throw new Error("This page has no Actors panel.");
+      if (action === "read") {
+        const agents = await a.read();
+        const rowOf = (id) => document.querySelector(`[data-ac-ao] > li[data-key="${CSS.escape(id)}"] .ac-main`)?.innerText.replace(/\s+/g, " ").trim() ?? null;
+        return { canSee: !!agents, agents: (agents ?? []).map((x) => ({ id: x.id, name: x.name, interface: x.interface, agents: x.agents, projects: x.projects, until: x.until, delegations: x.delegations.map(({ id, agent, state, at }) => ({ id, agent, state, at })), row: rowOf(x.id) })) };
+      }
+      if (action === "view") return { view: a.view() };
+      if (action === "open") {
+        const st = await act(() => a.open(arg ?? {}), opts);
         return { ...st, view: a.view() };
       }
       throw new Error("Use read, open or view.");
@@ -544,21 +583,14 @@ export function createDriver(app) {
     // yours, so the driver doesn't, as it doesn't press Allow.
     async background(action = "status") {
       const b = app.background;
-      // The panel opens with a transition: its controls are where they'll
-      // stay once it's done.
-      const still = async () => {
-        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-        const el = document.querySelector("#modal .m-panel");
-        await Promise.all((el?.getAnimations({ subtree: true }) ?? []).map((a) => a.finished.catch(() => {})));
-      };
       if (action === "status") {
         await b.open();
-        await still();
+        await panelStill();
         return b.state;
       }
       if (action === "offer") {
         const shown = await b.offer();
-        if (shown) await still();
+        if (shown) await panelStill();
         return { shown, ...b.state };
       }
       if (action === "dismiss") {
@@ -632,7 +664,9 @@ export function createDriver(app) {
       return { ...st, message: app.message() };
     },
     message: () => app.message?.() ?? null,
-    commands: () => app.commands.map(({ id, label, key }) => ({ id, label, ...(key ? { key } : {}) })),
+    // The palette's commands; `yours` marks one the control channel runs only
+    // in the demo and test instances (electron/trust.js).
+    commands: () => app.commands.map(({ id, label, key, yours }) => ({ id, label, ...(key ? { key } : {}), ...(yours ? { yours } : {}) })),
     async refusals(action = "open", value, opts) {
       const st = await act(() => app.refusals.action(action, value), opts);
       return { ...st, refusals: app.refusals.state };
@@ -791,6 +825,21 @@ export function createDriver(app) {
       }, opts);
       return { ...st, root };
     },
+    // The folders each app is read from (app-folders.js): its own, the ones
+    // you named and others that look like one. "read" says them without
+    // opening anything; "open" opens App folders, and the answer then has
+    // where its buttons are (`at`). Adding and removing a folder are yours,
+    // as `xenonet folders add` is refused from a session, so there's no
+    // action for either: the demo and test instances' control channel
+    // clicks them.
+    async appFolders(action = "read") {
+      if (!["read", "open"].includes(action)) throw new Error(`appFolders takes read or open, not ${action}`);
+      if (action === "open") {
+        await app.appFolders.open();
+        await panelStill();
+      }
+      return app.appFolders.state();
+    },
 
     // How often the map draws (render-budget.js), as state() says, with
     // the frames it drew over the next `ms` and the rate that makes.
@@ -818,7 +867,10 @@ export function createDriver(app) {
     async still(on = true) {
       scene.setStill(on);
       document.body.classList.toggle("still", !!on);
-      await frame();
+      // Until the map has drawn a frame that way, which takes a second or
+      // two in software: where things are on screen comes from it.
+      scene.wake();
+      await drawn();
       await frame();
       return scene.still;
     },

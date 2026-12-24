@@ -469,6 +469,19 @@ test("launch ends a demo or test copy that holds the lock without answering by i
   }
 });
 
+test("a launch that runs out of time says whether the service answered, and how its page stood", { skip: !posix }, async () => {
+  for (const [serves, said] of [[false, /wasn't ready after 0.7s: its service doesn't answer; see /], [true, /wasn't ready after 0.7s: its service answers, and its page: \{"ready":false\}; see /]]) {
+    const fm = fakeMachine();
+    fm.m.program("electron", async (io) => {
+      if (!serves) return;
+      const i = await instance({ pid: io.pid, ready: false }, Number(io.env.XENONET_PORT));
+      open.push(() => i.close());
+    });
+    const s = xenonet("demo", { port: await freePort(), userData: tmp(), logDir: tmp(), system: fm.system, settleMs: 300 });
+    await assert.rejects(s.launch({ timeout: 700 }), said);
+  }
+});
+
 test("launch says so when its port is taken by something that isn't XenoNet Dev, rather than start into it", async () => {
   const fm = fakeMachine();
   const other = http.createServer((_req, res) => res.writeHead(503).end());

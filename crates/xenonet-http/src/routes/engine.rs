@@ -17,7 +17,7 @@
 //! against its events.
 
 use crate::actor_caller::{rates, retry_after, ActorCaller};
-use crate::borrowed::{attest, platform, Sender};
+use crate::borrowed::{attest, Sender};
 use crate::cores::{ok, Actors, Channels, Connect, CoreError, Engine, State, Verify};
 use crate::ctx::{fail, pending_reply};
 use crate::http::{Reply, Req};
@@ -90,8 +90,9 @@ impl EngineRoutes<'_> {
             "who-has" => e.who_has(Some(me), &js_string_or_empty(&get(b, "path"))).await,
             "send" => e.send(me, pick(b, &[("to", "to"), ("text", "text"), ("replyTo", "replyTo")]), extra).await,
             "inbox" => {
-                let secs = to_number(b.get("waitSeconds")).min(120.0);
-                let secs = if secs.is_nan() || secs <= 0.0 { 0.0 } else { secs };
+                // Not said, it's NaN, whose min with 120 is 120.
+                let secs = to_number(b.get("waitSeconds"));
+                let secs = if secs > 0.0 { secs.min(120.0) } else { 0.0 };
                 e.inbox(me, Duration::from_secs_f64(secs)).await
             }
             "claim" => {
@@ -203,7 +204,7 @@ impl EngineRoutes<'_> {
                 let info = self.actors.as_ref().and_then(|a| a.info(&id));
                 let name = info.as_ref().and_then(|i| i.get("name")).and_then(Value::as_str).map_or_else(|| slug.clone(), str::to_string);
                 let product = info.as_ref().and_then(|i| i.get("product")).and_then(|p| p.get("id")).and_then(Value::as_str).map(str::to_string);
-                json!({ "envelope": attest(Sender { id: &id, kind: "actor", name: Some(name), product }, "token", &verdict, self.home, self.now, platform()) })
+                json!({ "envelope": attest(Sender { id: &id, kind: "actor", name: Some(name), product }, "token", &verdict, self.home, self.now) })
             })
         });
         match self.op(name, &id, &body, extra).await {
@@ -264,13 +265,11 @@ impl EngineRoutes<'_> {
                 return Ok(Reply::json(200, self.connect.preview().await?));
             }
             // Changing Claude Code's and Codex's settings is yours to do
-            // (rules.rs), not an agent's, and never an actor's.
-            if req.method == "POST" {
+            // (rules.rs), not an agent's, and never an actor's. `{ apps }`
+            // names some of them; without it, or with no body, it's all.
+            if req.method == "POST" || req.method == "DELETE" {
                 let apps = req.json_body().await?.get("apps").cloned().unwrap_or(Value::Null);
-                return Ok(Reply::json(200, self.connect.apply(apps).await?));
-            }
-            if req.method == "DELETE" {
-                return Ok(Reply::json(200, self.connect.remove().await?));
+                return Ok(Reply::json(200, if req.method == "POST" { self.connect.apply(apps).await? } else { self.connect.remove(apps).await? }));
             }
         }
         let name = route.strip_prefix("/api/engine/").unwrap_or("").to_string();
@@ -292,7 +291,7 @@ impl EngineRoutes<'_> {
         self.engine.touch(&me, json!({ "app": me.split(':').next().unwrap_or(""), "cwd": cwd, "via": "mcp", "pid": pid }))?;
         let extra = if name == "send" || name == "handoff" {
             let title = self.engine.view(&me).await.ok().flatten().and_then(|v| v.get("title").cloned()).and_then(|t| t.as_str().map(str::to_string));
-            Some(json!({ "envelope": attest(Sender { id: &me, kind: "agent", name: title, product: None }, "session", &verdict, self.home, self.now, platform()) }))
+            Some(json!({ "envelope": attest(Sender { id: &me, kind: "agent", name: title, product: None }, "session", &verdict, self.home, self.now) }))
         } else {
             None
         };

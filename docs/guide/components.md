@@ -16,6 +16,8 @@ Closing or updating Desktop leaves the service, terminals and connected MCP proc
 
 ## Install without Desktop
 
+On Linux, [one command](install.md#linux) does what's below.
+
 Download and extract the Service and Tools archives for your operating system and CPU from the same GitHub release. Compare their SHA-256 hashes with `SHA256SUMS.txt`.
 
 From each extracted folder, run:
@@ -24,7 +26,7 @@ From each extracted folder, run:
 ./bin/xenonet setup
 ```
 
-On Windows, use `bin\xenonet.exe setup`. Either component can be installed first. Tools installs the `xenonet` command. Start the service with `xenonet service start`; `xenonet service status` reports its version and running terminals. `xenonet service stop` refuses while terminals are running. `--force` stops them too.
+On Windows, use `bin\xenonet.exe setup`. Install the Tools first, which have the `xenonet` command, then the Service. Each says what to do next, and `--json` prints its result as JSON. With only the Tools installed, `xenonet update service` downloads the Service. Start the service with `xenonet service start`; `xenonet service status` reports its version and running terminals. `xenonet service stop` refuses while terminals are running. `--force` stops them too.
 
 The service runs as your account, independently of Desktop. It stays running until stopped or you sign out. Opening Desktop starts it when needed. `xenonet service install` has it start at login instead, and start again if it stops unexpectedly, under launchd, systemd or Task Scheduler. `xenonet service uninstall` turns that off. See [Keeping the service running](always-on.md).
 
@@ -60,7 +62,7 @@ xenonet update service
 
 The tray isn't in the Updates panel or `xenonet update` yet. A newer disk image replaces it, and `xenonet service install` copies the new one to `~/Applications`.
 
-Downloads are checked against the release manifest's size and SHA-256 hash. Each component is installed into a new version directory. The selected version changes only after validation. Old versions are retained so running MCP processes can finish and a failed service startup can return to the previous version.
+Downloads are checked against the release manifest's size and SHA-256 hash. Each component is installed into a new version directory. The selected version changes only after validation. The version before it stays, so a failed service startup can return to it. Once a new version is in use, XenoNet deletes the versions before those two, along with the downloads it has installed.
 
 The service runs from `runtime/components/service/active`, a copy of the selected version's directory, not from the version directory itself. A first install, a Service update and a rollback each copy the version there while the service is stopped, and `active/.from` names the version it is. So the running `xenonet` keeps one path from version to version. A firewall that lets it accept connections, as a machine in a [network](network.md#the-firewall) needs, keeps letting it in after an update. macOS's firewall also checks the build, so on a Mac XenoNet asks macOS to let each new build in ([network](network.md#the-firewall)); `runtime/components/service/firewall` names the build it last let in. When `active` isn't a copy of the selected version, because no update has made it yet or the copy failed, the service runs from the version's own directory.
 

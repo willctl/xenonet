@@ -1,0 +1,40 @@
+{
+  "certModes": [
+    "LetsEncrypt",
+    "Manual",
+    "Reloading"
+  ],
+  "config": [
+    "access",
+    "enable_metrics",
+    "enable_quic_addr_discovery",
+    "enable_relay",
+    "http_bind_addr",
+    "key_cache_capacity",
+    "limits",
+    "listen_backlog",
+    "metrics_bind_addr",
+    "min_protocol_version",
+    "relay_urls",
+    "tls"
+  ],
+  "healthz": true,
+  "n0Relays": [
+    "aps1-1.relay.n0.iroh.link.",
+    "euc1-1.relay.n0.iroh.link.",
+    "use1-1.relay.n0.iroh.link.",
+    "usw1-1.relay.n0.iroh.link."
+  ],
+  "tls": [
+    "cert_dir",
+    "cert_mode",
+    "contact",
+    "dangerous_http_only",
+    "hostname",
+    "https_bind_addr",
+    "manual_cert_path",
+    "manual_key_path",
+    "prod_tls",
+    "quic_bind_addr"
+  ]
+}

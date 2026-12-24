@@ -1,0 +1,26 @@
+{
+  "schema": "integration/v1",
+  "id": "opencode",
+  "name": "OpenCode",
+  "kind": "harness",
+  "owner": ["adapters/opencode", "crates/xenonet-adapter/src/formats/opencode.rs", "scripts/demo/opencode-plugin.js", "scripts/demo/opencode-tool.js"],
+  "upstream": [
+    { "name": "opencode-ai", "registry": "npm", "channel": "latest", "verified": "1.19.6", "checked": "2026-12-23" },
+    { "name": "@opencode-ai/plugin", "registry": "npm", "channel": "latest", "verified": "1.19.6", "checked": "2026-12-23" },
+    { "name": "@opencode/cli", "registry": "npm", "channel": "latest", "verified": null, "checked": null, "held": "The probe installs OpenCode 1 only, so a bump mustn't record this one as verified." }
+  ],
+  "surfaces": [
+    { "name": "server API", "how": "live", "used": ["adapters/opencode/src/server.rs"], "snapshot": "contract/server.json", "source": "opencode generate (the same document as the server's /doc)", "verified": "1.19.6" },
+    { "name": "plugin events and hooks", "how": "live", "used": ["scripts/demo/opencode-plugin.js", "adapters/opencode/src/reader/events.rs"], "snapshot": "contract/plugin.json", "source": "opencode generate, and the types of @opencode-ai/plugin", "verified": "1.19.6" },
+    { "name": "custom tools", "how": "live", "used": ["scripts/demo/opencode-tool.js"], "source": "a tool file loaded and called by opencode serve", "verified": "1.19.6" },
+    { "name": "database", "how": "live", "used": ["adapters/opencode/src/reader.rs"], "snapshot": "contract/db.json", "source": "opencode db", "verified": "1.19.6" },
+    { "name": "processes and ports", "how": "live", "used": ["adapters/opencode/src/lib.rs", "adapters/opencode/src/server.rs"], "source": "opencode, opencode --hostname 127.0.0.1 and opencode serve on Linux", "verified": "1.19.6" }
+  ],
+  "minimum": null,
+  "unverified": [
+    "OpenCode 2 (@opencode/cli): it wasn't installed here. By web search summaries of its docs, not the docs themselves, it has one background server with a password, plugins made with Plugin.define, and session.execution events in place of session.status. To check: run it in an empty home, read its API document, its database's tables (XenoNet reads session_v2 and session_part) and its events.",
+    "macOS and Windows: the ports there come from lsof and netstat, whose output wasn't checked against a running OpenCode. Start opencode --hostname 127.0.0.1 and look at the servers xenonet doctor --live lists.",
+    "Which versions before 1.19.6 still work: the demo ran with 1.18.15, and nothing older was tried."
+  ],
+  "notes": "The TUI listens only when it's given --hostname or --port. A server answers /session/status for one folder, its own unless ?directory= names another. With OPENCODE_SERVER_PASSWORD set every route answers 401 without it. A message posted to a session stopped on its question tool waits until the question is answered, and doesn't answer it. A path the server doesn't know answers 200 with its web page."
+}

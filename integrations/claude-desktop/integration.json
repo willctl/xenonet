@@ -1,0 +1,54 @@
+{
+  "schema": "integration/v1",
+  "id": "claude-desktop",
+  "name": "Claude desktop",
+  "kind": "desktop",
+  "owner": [
+    "adapters/claude-code/src/reader/desktop.rs",
+    "schemas/vendor/anthropic/claude-desktop"
+  ],
+  "upstream": [
+    {
+      "name": "Claude desktop",
+      "registry": "manual",
+      "page": "https://support.claude.com/en/articles/14729294-open-claude-desktop-with-a-link",
+      "verified": null,
+      "checked": "2026-12-23"
+    }
+  ],
+  "surfaces": [
+    {
+      "name": "links that open it",
+      "how": "docs",
+      "used": [
+        "adapters/claude-code/src/open.rs"
+      ],
+      "snapshot": "contract/links.json",
+      "source": "https://support.claude.com/en/articles/14729294-open-claude-desktop-with-a-link",
+      "verified": null
+    },
+    {
+      "name": "its record of a Code session",
+      "how": "recorded",
+      "used": [
+        "adapters/claude-code/src/reader/desktop.rs",
+        "adapters/claude-code/src/reader/listing.rs",
+        "adapters/claude-code/src/connectors.rs",
+        "schemas/vendor/anthropic/claude-desktop/session/v1.json"
+      ],
+      "snapshot": "contract/session.json",
+      "source": "a public report of the file (anthropics/claude-code#58670), its values made up",
+      "verified": "1.7196.0"
+    }
+  ],
+  "minimum": null,
+  "unverified": [
+    "Claude desktop itself: it wasn't run. To check: on a Mac or Windows machine with it, compare a claude-code-sessions/<account>/<organization>/local_*.json's keys with contract/session.json.",
+    "claude://code/continue?session= and claude://resume?session=, which XenoNet opens sessions with: the documentation has only claude://code/new. To check: open one of each with the app installed.",
+    "claude://code/needs-input (adapters/claude-code/src/open.rs), which isn't documented either.",
+    "plan-usage-history.json (version 2: samples of { t, u: { fh, sd } }): no public description. To check: read the file on a machine whose usage view has been open.",
+    "isStarred, worktreePath, branch and spawnedFrom in a session's record: read when they're there, and not in the public report.",
+    "Whether archiving in the desktop writes the archived.json beside the transcript that the Agent SDK reads, or only its own record."
+  ],
+  "notes": "The files are undocumented and carry no version."
+}

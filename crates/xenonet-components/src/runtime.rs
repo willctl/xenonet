@@ -96,6 +96,38 @@ pub fn stop_file(env: &Env, m: &Machine) -> String {
     NATIVE.join(&[&runtime_dir(env, m), &format!("service-{}.stop", port_of(env))])
 }
 
+/// Where a service started detached writes its output, and one the
+/// supervisor starts too.
+pub fn service_log(env: &Env, m: &Machine) -> String {
+    NATIVE.join(&[&runtime_dir(env, m), &format!("service-{}.log", port_of(env))])
+}
+
+/// The service that didn't start (`what` says how), with where its log is
+/// and the last lines of it, which usually say why.
+pub fn start_failed(what: &str, env: &Env, m: &Machine) -> Failure {
+    let log = service_log(env, m);
+    let shown = xenonet_os::paths::tilde(&log, &m.home);
+    let end = log_end(&log);
+    Failure::msg(if end.is_empty() { format!("{what} Its log is {shown}.") } else { format!("{what} Its log, {shown}, ends:\n  {}", end.join("\n  ")) })
+}
+
+// The last few lines of a log, which only ever grows, so only its end is
+// read. None when there's no log, or nothing in it.
+fn log_end(file: &str) -> Vec<String> {
+    use std::io::{Read, Seek, SeekFrom};
+    const LINES: usize = 5;
+    const BYTES: u64 = 4096;
+    let mut bytes = Vec::new();
+    let _ = std::fs::File::open(file).and_then(|mut f| {
+        let len = f.metadata()?.len();
+        f.seek(SeekFrom::Start(len.saturating_sub(BYTES)))?;
+        f.read_to_end(&mut bytes)
+    });
+    let text = String::from_utf8_lossy(&bytes);
+    let lines: Vec<&str> = text.lines().map(str::trim_end).filter(|l| !l.is_empty()).collect();
+    lines[lines.len().saturating_sub(LINES)..].iter().map(ToString::to_string).collect()
+}
+
 /// The service's descriptor: its port and the token its hello wants.
 pub fn read_descriptor(env: &Env, m: &Machine) -> Result<(f64, String), FsError> {
     let file = descriptor_file(env, m);
@@ -135,7 +167,7 @@ pub async fn ensure_service(host: &dyn Starter, root: &str, exec: &str, args: &[
     }
     let dir = runtime_dir(env, m);
     files::mkdir_p(&dir, Some(0o700))?;
-    let log = NATIVE.join(&[&dir, &format!("service-{}.log", port_of(env))]);
+    let log = service_log(env, m);
     let mut child_env = env.clone();
     child_env.insert("XENONET_STANDALONE".into(), json!("1"));
     child_env.shift_remove("ELECTRON_RUN_AS_NODE");
@@ -149,7 +181,7 @@ pub async fn ensure_service(host: &dyn Starter, root: &str, exec: &str, args: &[
         host.failed().await?;
         host.sleep(200.0).await;
     }
-    Err(Failure::msg("XenoNet Service did not start. See its service log."))
+    Err(start_failed("XenoNet Service did not start.", env, m))
 }
 
 // Spelled as on a unix host; on Windows
@@ -159,6 +191,23 @@ pub async fn ensure_service(host: &dyn Starter, root: &str, exec: &str, args: &[
 #[cfg(unix)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failed_start_says_where_the_log_is_and_how_it_ends() {
+        let home = std::env::temp_dir().join(format!("xenonet-start-failed-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(home.join("run")).unwrap();
+        let m = Machine { platform: "linux".into(), arch: "x64".into(), home: home.to_string_lossy().into_owned() };
+        let env: Env = [("XENONET_RUNTIME_DIR", home.join("run").to_string_lossy().into_owned()), ("XENONET_PORT", "47999".into())]
+            .map(|(k, v)| (k.to_string(), json!(v)))
+            .into_iter()
+            .collect();
+        assert_eq!(start_failed("It ended.", &env, &m).message, "It ended. Its log is ~/run/service-47999.log.");
+        let earlier = "x".repeat(9000);
+        std::fs::write(home.join("run/service-47999.log"), format!("{earlier}\n1\n2\n3\n\n4\n5\nthe port is taken\n")).unwrap();
+        assert_eq!(start_failed("It ended.", &env, &m).message, "It ended. Its log, ~/run/service-47999.log, ends:\n  2\n  3\n  4\n  5\n  the port is taken");
+        std::fs::remove_dir_all(&home).unwrap();
+    }
 
     #[test]
     fn the_binary_entries_run() {

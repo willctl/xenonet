@@ -389,7 +389,10 @@ fn resource(request: &Request, ground: &dyn Ground) -> Step<()> {
         }
         Resource::Intent { machine, id: Some(id) } => match ground.intent(id) {
             None => return Err(Reason::new("intent", format!("this machine doesn't hold {id}"))),
-            Some(held) if &held.target != machine => return Err(Reason::new("intent", format!("{id} is worked on {}, not {machine}", held.target))),
+            // The person cancels one for any machine whoever it was given to.
+            Some(held) if &held.target != machine && !(machine.is_any() && matches!(request.act(), Act::Report { step: IntentStep::Cancel, .. })) => {
+                return Err(Reason::new("intent", format!("{id} is worked on {}, not {machine}", held.target)))
+            }
             Some(held) if !held.open => return Err(Reason::new("intent", format!("{id} has ended"))),
             Some(_) => {}
         },

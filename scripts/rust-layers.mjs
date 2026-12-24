@@ -44,6 +44,12 @@
 // are) may not: it's held
 // to the core's rule on literals, and depends on no platform's adapter,
 // surface or root.
+// Nor does a core or a composition crate hold a vendor's address: a URL to
+// anywhere but XenoNet's own and the formats it writes (ADDRESSES), or the
+// few still there, each with why (NOT_MOVED_YET). An app's or a provider's
+// endpoint is its adapter's, behind the Platform trait, so what changes
+// with a vendor changes in one place.
+//
 // Test code is left out: what follows a `#[cfg(test)]`, files a test
 // module includes (`#[cfg(test)] #[path = "…"] mod …;`), tests/, and
 // dev-dependencies. So are attribute lines (`#[serde(…)]`,
@@ -66,7 +72,7 @@ const BASE = new Set(["xenonet-text", "xenonet-os", "xenonet-model"]);
 // why it needs that many now.
 const COMPOSITION = {
   "xenonet-state": { ceiling: 7, phase: 7, why: "the map's runtime drives the readers, the store, the saved state, the blocks, the components and the demo's world beside the map's data" },
-  "xenonet-doctor": { ceiling: 7, phase: 7, why: "its verdicts read the components, the engine, the network, the sources and the registry's checks" },
+  "xenonet-doctor": { ceiling: 4, phase: 7, why: "its verdicts read the components, the drift log and the registry's checks, through the cores' traits" },
 };
 // The surfaces: xenonet-api and the base crates alone.
 const SURFACES = {
@@ -100,6 +106,18 @@ const NOT_AN_APP = [
   { file: "crates/xenonet-actors/src/assistant/service.rs", text: `self.args.get("cursor")`, why: "a read's page cursor argument" },
   { file: "crates/xenonet-state/src/state.rs", text: `"rules": list, "codex": codex })`, why: "the project detection answer's field for the sorter's picks, a wire name the HTTP goldens pin" },
 ];
+
+// The addresses that are no vendor's: XenoNet's own, and the names of the
+// formats its files are in.
+const ADDRESSES = [/^https:\/\/github\\?\.com\/willctl\//, /^https:\/\/xenonet\.dev\//, /^https:\/\/json-schema\.org\//, /^http:\/\/www\.apple\.com\/DTDs\//, /^http:\/\/schemas\.microsoft\.com\//, /^http:\/\/www\.freedesktop\.org\/standards\//, /^https?:\/\/(127\.0\.0\.1|localhost)\b/];
+// The vendors' addresses a core crate still holds, by file, and why. One
+// that's gone comes out of here, so the list only gets shorter.
+const NOT_MOVED_YET = {
+  "crates/xenonet-actors/src/assistant/tunnel_client.rs": "OpenAI's tunnel-client, which the cloud assistants' tunnels run",
+  "crates/xenonet-actors/src/assistant/tunnels.rs": "OpenAI's guide to those tunnels",
+  "crates/xenonet-sources/src/openrouter_usage.rs": "OpenRouter's use, by the key the sorter's decisions use",
+  "crates/xenonet-state/src/decide.rs": "OpenRouter's decisions, which the sorter asks for",
+};
 
 const apps = JSON.parse(fs.readFileSync(path.join(root, "crates/xenonet-adapter/src/apps.json"), "utf8"));
 const ids = apps.map((a) => a.id);
@@ -140,7 +158,7 @@ function* rustFiles(dir) {
   }
 }
 
-// The files a crate's test modules pull in by path: test code too.
+// The files a crate's test modules are in: test code too.
 function testFiles(src) {
   const out = new Set();
   for (const f of rustFiles(src)) {
@@ -148,12 +166,21 @@ function testFiles(src) {
     for (const m of text.matchAll(/#\[cfg\(test\)\]\s*(?:#\[[^\]]*\]\s*)*#\[path\s*=\s*"([^"]+)"\]/g)) {
       out.add(path.resolve(path.dirname(f), m[1]));
     }
+    // One in a file of its own, by its name: beside mod.rs, or in the
+    // folder of the module it's under.
+    const own = path.basename(f, ".rs");
+    const under = ["lib", "main", "mod"].includes(own) ? path.dirname(f) : path.join(path.dirname(f), own);
+    for (const m of text.matchAll(/#\[cfg\(test\)\]\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+);/g)) {
+      out.add(path.join(under, `${m[1]}.rs`)).add(path.join(under, m[1], "mod.rs"));
+    }
   }
   return out;
 }
 
 const breaches = [];
 const counts = [];
+// The files of NOT_MOVED_YET that do hold one.
+const addressed = new Set();
 const names = new Set(crates("crates").map((c) => c.name));
 for (const n of [...BASE, ...Object.keys(COMPOSITION), ...Object.keys(SURFACES), ...ROOT]) {
   if (!names.has(n)) breaches.push(`${n} is classed in scripts/rust-layers.mjs, and there's no such crate: take it out`);
@@ -194,6 +221,10 @@ for (const c of crates("crates")) {
   }
   if (NAMING.has(c.name)) continue;
   literalBreaches(c.dir);
+  addressBreaches(c.dir);
+}
+for (const f of Object.keys(NOT_MOVED_YET)) {
+  if (!addressed.has(f)) breaches.push(`${f} holds no vendor's address now: take it out of NOT_MOVED_YET in scripts/rust-layers.mjs`);
 }
 
 for (const n of GENERIC) {
@@ -277,24 +308,40 @@ for (const c of crates("adapters")) {
 // (scripts/throwaway-rule.mjs): a whitelist over what cargo metadata says.
 breaches.push(...workspaceBreaches(root));
 
-// A crate's registry id literals outside its tests, as breaches.
-function literalBreaches(dir) {
+// Each file of a crate outside its tests, as its path from the root and
+// its lines that aren't comments.
+function* codeOf(dir) {
   const src = path.join(dir, "src");
   if (!fs.existsSync(src)) return;
   const tests = testFiles(src);
   for (const f of rustFiles(src)) {
     if (tests.has(f)) continue;
-    const text = fs.readFileSync(f, "utf8");
-    const code = text.split(/^#\[cfg\(test\)\]/m)[0];
+    const code = fs.readFileSync(f, "utf8").split(/^#\[cfg\(test\)\]/m)[0];
+    yield { rel: path.relative(root, f).split(path.sep).join("/"), lines: code.split("\n").filter((l) => !l.trim().startsWith("//")) };
+  }
+}
+
+// A crate's vendor addresses outside its tests, as breaches.
+function addressBreaches(dir) {
+  for (const { rel, lines } of codeOf(dir)) {
+    const found = lines.flatMap((l) => l.match(/https?:\/\/[A-Za-z0-9][^\s"'<>)]*/g) ?? []).filter((u) => !ADDRESSES.some((a) => a.test(u)));
+    if (!found.length) continue;
+    if (NOT_MOVED_YET[rel]) addressed.add(rel);
+    else breaches.push(`${rel} holds a vendor's address (${found.join(", ")}): it belongs to the adapter that knows the vendor, behind the Platform trait`);
+  }
+}
+
+// A crate's registry id literals outside its tests, as breaches.
+function literalBreaches(dir) {
+  for (const { rel, lines } of codeOf(dir)) {
     let n = 0;
-    for (const line of code.split("\n")) {
+    for (const line of lines) {
       const t = line.trim();
-      if (t.startsWith("//") || /^#\[(serde|schemars)\(/.test(t) || /^(crate::)?(open|tag|constant|pattern)!\(/.test(t)) continue;
-      const rel = path.relative(root, f);
+      if (/^#\[(serde|schemars)\(/.test(t) || /^(crate::)?(open|tag|constant|pattern)!\(/.test(t)) continue;
       if (NOT_AN_APP.some((a) => a.file === rel && line.includes(a.text))) continue;
       n += (line.match(literals) || []).length;
     }
-    if (n) breaches.push(`${path.relative(root, f)}: ${n} registry id literal${n === 1 ? "" : "s"}`);
+    if (n) breaches.push(`${rel}: ${n} registry id literal${n === 1 ? "" : "s"}`);
   }
 }
 

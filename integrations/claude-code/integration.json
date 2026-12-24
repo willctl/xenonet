@@ -1,0 +1,57 @@
+{
+  "schema": "integration/v1",
+  "id": "claude-code",
+  "name": "Claude Code",
+  "kind": "harness",
+  "owner": ["adapters/claude-code", "plugins/xenonet", "schemas/vendor/anthropic/claude-code"],
+  "upstream": [{ "name": "@anthropic-ai/claude-code", "registry": "npm", "channel": "latest", "verified": "2.1.357", "checked": "2026-12-23" }],
+  "surfaces": [
+    {
+      "name": "flags and permission modes",
+      "how": "live",
+      "used": ["adapters/claude-code/src/lib.rs", "adapters/claude-code/src/sandbox.rs", "adapters/claude-code/src/asked.rs"],
+      "snapshot": "contract/cli.json",
+      "source": "claude --help, and what claude -p says of each flag and of a mode it hasn't",
+      "verified": "2.1.357"
+    },
+    {
+      "name": "hook events and their input",
+      "how": "live",
+      "used": ["src/shared/apps.js", "adapters/claude-code/src/connect.rs", "plugins/xenonet/hooks/hooks.json", "crates/xenonet-engine/src/engine.rs"],
+      "snapshot": "contract/hooks.json",
+      "source": "claude doctor's list of valid events, and a turn over a made-up API with an HTTP hook on each",
+      "verified": "2.1.357"
+    },
+    {
+      "name": "notifications that wait on you",
+      "how": "docs",
+      "used": ["src/shared/apps.js", "plugins/xenonet/hooks/hooks.json", "docs/guide/agents.md"],
+      "source": "https://code.claude.com/docs/en/hooks#notification; permission_prompt and idle_prompt were seen live",
+      "verified": "2.1.357"
+    },
+    {
+      "name": "settings XenoNet writes",
+      "how": "live",
+      "used": ["adapters/claude-code/src/sandbox.rs", "adapters/claude-code/src/connect.rs", "adapters/claude-code/src/lib.rs"],
+      "snapshot": "contract/settings.json",
+      "source": "what claude doctor says of each key when its value has the wrong type (it says nothing of a key it doesn't know)",
+      "verified": "2.1.357"
+    },
+    {
+      "name": "transcript lines and the stream's result",
+      "how": "live",
+      "used": ["adapters/claude-code/src/reader.rs", "adapters/claude-code/src/map.rs", "crates/xenonet-sources/src/line_events.rs", "schemas/vendor/anthropic/claude-code/transcript-line/v1.json"],
+      "snapshot": "contract/transcript.json",
+      "source": "the .jsonl a turn, a compaction and a failed turn leave, over a made-up API",
+      "verified": "2.1.357"
+    }
+  ],
+  "minimum": null,
+  "unverified": [
+    "Whether the sandbox still holds commands to the limits written (writes, reads, domains, Unix sockets) at 2.1.357: it needs bubblewrap and socat, or a Mac. It was last seen to at 2.1.327 on macOS. Start a session with --confine vendor and have it try each.",
+    "Whether a channel message reaches an idle session at 2.1.357: the flag is taken, but without a claude.ai sign-in Claude Code's debug log says \"channels feature is not currently available\". Run the command xenonet doctor --live prints, and send that session a message.",
+    "The elicitation, agent_needs_input and quota_auto_resume_stale notifications, which are taken from the docs, and what a session moved to the background (claude --bg, a continued-in line) leaves in its transcript.",
+    "Anything on Windows or macOS, and a sign-in with a claude.ai account."
+  ],
+  "notes": "Always run it with ANTHROPIC_API_KEY set to a made-up key and ANTHROPIC_BASE_URL on 127.0.0.1, as the probe does: an empty home and environment don't keep it from a sign-in this machine has elsewhere."
+}

@@ -13,6 +13,7 @@ import { sonarGap } from "./shared/themes.js";
 import { buildNode, disposeNode, setDim, sizeFor, applyLive, animateLive, setAttention } from "./nodes.js";
 import { createActorLayer, isActorId } from "./actors.js";
 import { pointerTakes } from "./actors-model.js";
+import { syncPairs } from "./sync-arcs.js";
 import { freeTangents, frameFree } from "./framing.js";
 import { hostVisual, STALE_LIGHT, sameHost } from "./hosts.js";
 import { createHostLayer } from "./hosts-draw.js";
@@ -62,7 +63,7 @@ export function createScene(el, { onSelect, onHover, onPreview, onSonar, onPin, 
   let lastClick = { id: null, t: 0 };
   let lastPointer = null;
   let liveData = null;
-  let wallpaper = null;
+  let wallpaper = null, wallpaperTimer = null;
   let labelFade = 1;
   // While a film plays or a poster renders: { id: star name }, and the map's
   // own labels follow it (export-labels.js). Null the rest of the time.
@@ -89,6 +90,7 @@ export function createScene(el, { onSelect, onHover, onPreview, onSonar, onPin, 
     const line = look.build({ from, to, width, opacity, bow });
     Object.assign(line.userData, { link: l, look, style, width, baseOpacity: opacity, glow: 0 });
     relinking?.lines.push(line);
+    if (Number.isFinite(l.source?.x) && Number.isFinite(l.target?.x)) placeLink(line, l.source, l.target);
     return line;
   }
 
@@ -104,6 +106,10 @@ export function createScene(el, { onSelect, onHover, onPreview, onSonar, onPin, 
     .nodeLabel(() => "")
     .nodeThreeObject((n) => {
       n.__obs = buildNode(n);
+      // The force graph places what it draws only while the layout runs, so
+      // a node or a line (makeLink) that a filter or a replay brings back
+      // once it has stopped starts out where it was.
+      if (Number.isFinite(n.x)) n.__obs.position.copy(posOf(n));
       if (redaction) redactLabel(n);
       return n.__obs;
     })
@@ -1089,9 +1095,10 @@ export function createScene(el, { onSelect, onHover, onPreview, onSonar, onPin, 
   // ---------- holding still ----------
   //
   // Still mode shows one fixed moment of every ambient animation (sky, stars,
-  // sweep, spinners, pulses) and stops the sonar, auto-rotation and the
-  // bursts that live activity sets off, so two screenshots of the same state
-  // match. Layout, camera moves and gathering still run in real time.
+  // sweep, spinners, pulses), holds the actors where they belong as it
+  // begins (actors.js), and stops the sonar, auto-rotation and the bursts
+  // that live activity sets off, so two screenshots of the same state match.
+  // Layout, camera moves and gathering still run in real time.
 
   const STILL_T = 30; // the moment, in seconds of animation time
   let still = false;
@@ -1597,12 +1604,8 @@ export function createScene(el, { onSelect, onHover, onPreview, onSonar, onPin, 
         if (a && b) upsertArc(`collab:${e.a}|${e.b}`, a, b, { role: "collab", width: 2, opacity: 0.85, bow: 0.35, flow: 1.2 });
       }
       // Sessions working at the same time in the same project.
-      const working = snap.sessions.filter((s) => s.status !== "idle" && nodeIndex.has(s.id));
-      for (let i = 0; i < working.length; i++)
-        for (let j = i + 1; j < working.length; j++) {
-          const a = working[i].id, b = working[j].id;
-          if (homeOf(a) && homeOf(a) === homeOf(b)) upsertArc(`sync:${a}|${b}`, nodeIndex.get(a), nodeIndex.get(b), { role: "sync", width: 1.3, opacity: 0.5, bow: 0.5, flow: 0.5 });
-        }
+      const working = snap.sessions.filter((s) => s.status !== "idle" && nodeIndex.has(s.id)).map((s) => s.id);
+      for (const [a, b] of syncPairs(working, homeOf)) upsertArc(`sync:${a}|${b}`, nodeIndex.get(a), nodeIndex.get(b), { role: "sync", width: 1.3, opacity: 0.5, bow: 0.5, flow: 0.5 });
       // Sessions that reached a shared system (MCP server) in the last 10 minutes.
       const now = Date.now();
       for (const s of snap.sessions) {
@@ -1860,11 +1863,12 @@ export function createScene(el, { onSelect, onHover, onPreview, onSonar, onPin, 
     // Wallpaper: no reticle, faded labels, slower orbit and a breathing dolly.
     setWallpaper(on) {
       wake();
+      clearTimeout(wallpaperTimer);
       if (on) {
         release();
         fit(2400);
         cameraUntil = Math.max(cameraUntil, performance.now() + 2500);
-        setTimeout(() => (wallpaper = { distance: camera.position.distanceTo(controls.target) }), 2500);
+        wallpaperTimer = setTimeout(() => (wallpaper = { distance: camera.position.distanceTo(controls.target) }), 2500);
         controls.autoRotate = !still;
         controls.autoRotateSpeed = 0.16;
         labelFade = 0.25;

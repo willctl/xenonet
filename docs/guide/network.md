@@ -161,7 +161,7 @@ The answers come back as receipts: started, with the new session's id, or refuse
 - **finished**, and either **reported back itself** (it called the `send` tool) or "sent no report of its own", with its last words quoted;
 - **stopped to ask something**, with the question quoted. It has done nothing more; message it to answer, and it takes up from there;
 - **stopped for want of permission**, naming the tools it was denied;
-- **failed**, with why (a sign-in it lacked, the half hour a turn may run, its exit code);
+- **failed**, with why (a sign-in it lacked, the time or step limit it reached, a stop, its exit code);
 - **ended without a word**, when it sent no report and left no last message.
 
 The new session needn't be told to report back: XenoNet does, and tells you as soon as the turn ends, even while the session lingers listening for a reply. For you they're a line in the activity feed and a toast; a session that stops to ask or fails is marked as needing you. For a session or an actor, a message, and a session that is idle is woken for it (see [Delivering at once: wake](live-delivery.md#delivering-at-once-wake)). A start goes only to a machine that's online: the answer says so at once otherwise, and nothing waits to start later. A machine whose run couldn't sign in to Claude Code says so, and Needs you shows which machine needs `xenonet runs sign-in` (see [Signing in for XenoNet's runs](live-delivery.md#signing-in-for-xenonets-runs)).

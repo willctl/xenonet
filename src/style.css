@@ -1594,6 +1594,7 @@ li.pulse .feed-time { color: var(--gold); }
   scrollbar-width: thin;
   scrollbar-color: var(--line) transparent;
 }
+.p-list:focus-visible { outline: 1px solid color-mix(in srgb, var(--accent) 45%, transparent); outline-offset: -1px; }
 .preview.loading .p-list {
   opacity: 0.6;
 }
@@ -2093,6 +2094,7 @@ ol.agents li.empty {
   overflow-wrap: anywhere;
   color: var(--text);
 }
+.cell-signs { margin: 4px 0 0; padding: 0 0 0 16px; font-size: 12px; line-height: 1.45; color: var(--text); overflow-wrap: anywhere; }
 .insp-cell .cell-files { list-style: none; margin: 4px 0 0; padding: 0; font-size: 11.5px; }
 .insp-cell .cell-files li { overflow-wrap: anywhere; padding: 1px 0; }
 /* The panel is built again each time the map redraws the inspector, so a
@@ -2633,6 +2635,7 @@ body.wallpaper .gather { display: none; }
   opacity: 0;
   transition: transform 0.28s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.2s;
 }
+.m-panel:focus { outline: none; }
 .m-panel.wide { width: min(1160px, calc(100vw - 32px)); }
 .modal.open .m-panel { transform: none; opacity: 1; }
 .m-head {
@@ -2673,6 +2676,7 @@ body.wallpaper .gather { display: none; }
   margin-top: 12px;
 }
 .m-foot .grow, .grow { flex: 1; }
+.m-foot .act:disabled { opacity: 0.4; cursor: default; box-shadow: none; }
 .m-empty {
   color: var(--dim);
   font-size: 11px;
@@ -3032,13 +3036,6 @@ ol.d-list li .sw { margin-top: 4px; }
 .pal-snip b {
   color: var(--gold);
   font-weight: 600;
-}
-.pal-hint {
-  padding: 12px;
-  color: var(--dim);
-  font-size: 11px;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
 }
 .pal-foot {
   display: flex;
@@ -3512,6 +3509,7 @@ body.undrawn *::after {
   line-height: 1.5;
   color: var(--muted);
 }
+.pj-note.bad { color: var(--danger); }
 .pj-note code, .pj-rules code { color: var(--text); }
 ol.d-list.pj-rules li {
   grid-template-columns: minmax(0, 1.4fr) auto minmax(0, 1fr) auto;

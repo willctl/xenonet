@@ -1,0 +1,46 @@
+{
+  "schema": "integration/v1",
+  "id": "grok-bot",
+  "name": "Grok Bot",
+  "kind": "desktop",
+  "owner": [
+    "adapters/grok-bot"
+  ],
+  "upstream": [
+    {
+      "name": "grok-bot",
+      "registry": "manual",
+      "verified": "0.68.1",
+      "checked": "2026-10-08",
+      "page": "https://github.com/Homebrew/homebrew-cask/blob/HEAD/Casks/g/grok-bot.rb"
+    }
+  ],
+  "surfaces": [
+    {
+      "name": "Mac app",
+      "how": "docs",
+      "used": [
+        "adapters/grok-bot/src/observer.rs",
+        "crates/xenonet-adapter/src/products.rs"
+      ],
+      "snapshot": "contract/app.json",
+      "source": "Homebrew's cask grok-bot",
+      "verified": "1.15.0"
+    },
+    {
+      "name": "processes and Info.plist",
+      "how": "recorded",
+      "used": [
+        "adapters/grok-bot/src/observer.rs"
+      ],
+      "source": "docs/design/actors/grok-bot.md, section 8: an install on a Mac",
+      "verified": "0.68.1"
+    }
+  ],
+  "minimum": null,
+  "unverified": [
+    "How 1.x runs a Bot's commands. 0.68.1 was installed but ran none while it was watched, and the current release is 1.15.0. On a Mac, have a Bot run a command and see that its process is a child of the app's.",
+    "The team id DCNK4UB866 in crates/xenonet-adapter/src/products.rs rests on that install alone (codesign -dv '/Applications/Grok Bot.app')."
+  ],
+  "notes": "The bundle id is Cursor's (com.anysphere.sand), and so is the update server."
+}

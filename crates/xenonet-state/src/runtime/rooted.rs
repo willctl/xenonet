@@ -3,19 +3,32 @@
 //! what must run in that folder (a resume, its sign-in) can find it. The
 //! app's default root's sessions carry nothing, as they never have.
 
+use crate::runtime::util::lock;
 use serde_json::{json, Value};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use xenonet_adapter::reader::{BlockHealth, Failed, Lister, Renamed, VendorCheck};
 
+/// The listers of an app's roots, each with the root it reads: the default
+/// one's (None) first, then those the person named.
+pub type Parts = Vec<(Option<String>, Arc<dyn Lister>)>;
+
 pub struct Rooted {
-    /// The default root's lister first, then those the person named, each
-    /// with the root it reads.
-    parts: Vec<(Option<String>, Arc<dyn Lister>)>,
+    /// Replaced when she names a folder or takes one away.
+    parts: Mutex<Parts>,
 }
 
 impl Rooted {
-    pub fn new(parts: Vec<(Option<String>, Arc<dyn Lister>)>) -> Rooted {
-        Rooted { parts }
+    pub fn new(parts: Parts) -> Rooted {
+        Rooted { parts: Mutex::new(parts) }
+    }
+
+    /// The listers now: a list of its own, so nothing is read under the lock.
+    pub fn parts(&self) -> Parts {
+        lock(&self.parts).clone()
+    }
+
+    pub fn set(&self, parts: Parts) {
+        *lock(&self.parts) = parts;
     }
 }
 
@@ -24,7 +37,12 @@ impl Lister for Rooted {
         let mut out = Vec::new();
         let mut failed: Option<String> = None;
         let mut any = false;
-        for (root, l) in &self.parts {
+        for (root, l) in &self.parts() {
+            // Taken away while a slow one before it was listed: it's stopped,
+            // or about to be, and asking it would start it again.
+            if !lock(&self.parts).iter().any(|(r, _)| r == root) {
+                continue;
+            }
             match l.sessions(vendor) {
                 Ok(list) => {
                     any = true;
@@ -55,7 +73,7 @@ impl Lister for Rooted {
 
     fn transcript(&self, vendor: &dyn VendorCheck, raw_id: &str, cursor: Option<&str>, limit: f64, files: &dyn Fn() -> Vec<String>) -> Result<Value, String> {
         let mut first: Option<String> = None;
-        for (_, l) in &self.parts {
+        for (_, l) in &self.parts() {
             match l.transcript(vendor, raw_id, cursor, limit, files) {
                 Ok(v) => return Ok(v),
                 Err(e) => {
@@ -69,7 +87,8 @@ impl Lister for Rooted {
     fn rename(&self, vendor: &dyn VendorCheck, node: &Value, title: &str) -> Result<Renamed, String> {
         // The root the session is in, else the default's.
         let root = node.get("root").and_then(Value::as_str);
-        match self.parts.iter().find(|(r, _)| r.as_deref() == root).or_else(|| self.parts.first()) {
+        let parts = self.parts();
+        match parts.iter().find(|(r, _)| r.as_deref() == root).or_else(|| parts.first()) {
             Some((_, l)) => l.rename(vendor, node, title),
             None => Err("XenoNet can't rename this app's sessions".into()),
         }
@@ -78,7 +97,7 @@ impl Lister for Rooted {
     fn projects(&self, vendor: &dyn VendorCheck) -> Option<Vec<Value>> {
         let mut out: Vec<Value> = Vec::new();
         let mut any = false;
-        for (_, l) in &self.parts {
+        for (_, l) in &self.parts() {
             if let Some(list) = l.projects(vendor) {
                 any = true;
                 for p in list {
@@ -92,18 +111,18 @@ impl Lister for Rooted {
     }
 
     fn block(&self) -> Option<BlockHealth> {
-        self.parts.first().and_then(|(_, l)| l.block())
+        self.parts().first().and_then(|(_, l)| l.block())
     }
 
     fn request(&self, vendor: &dyn VendorCheck, method: &str, params: Value) -> Result<Value, Failed> {
-        match self.parts.first() {
+        match self.parts().first() {
             Some((_, l)) => l.request(vendor, method, params),
             None => Err(Failed::said("XenoNet has no server of this app's to ask")),
         }
     }
 
     fn stop(&self) {
-        for (_, l) in &self.parts {
+        for (_, l) in &self.parts() {
             l.stop();
         }
     }

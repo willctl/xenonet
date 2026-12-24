@@ -3,13 +3,17 @@ name = "xenonet-service"
 description = "The XenoNet service in Rust (xenonet serve), the composition root: the cores and the service's parts, made and handed to the HTTP API (xenonet-http), the component service's socket, the actor gateway, A2A and the network."
 version.workspace = true
 edition.workspace = true
-# It runs on tokio beside the MCP servers, in the one binary (Rust 1.88+).
-# iroh, through xenonet-net, needs Rust 1.91.
-rust-version = "1.91"
+rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
 publish.workspace = true
+
+# Its fake agent is the test binary run again as one, over its standard
+# output, which libtest's main would print on.
+[[test]]
+name = "acp"
+harness = false
 
 # `xenonet serve` runs it; the binary of its own is for its tests.
 [[bin]]
@@ -135,11 +139,6 @@ xenonet-log.workspace = true
 # The fake A2A agent the outbound tests call (adapters/a2a/tests/fake)
 # serves TLS with rustls's own stream.
 rustls.workspace = true
-
-# cargo shear reads no `#[path]` module: tests/a2a_out.rs takes the fake
-# agent from adapters/a2a/tests/fake, which is what uses rustls.
-[package.metadata.cargo-shear]
-ignored = ["rustls"]
 
 [lints]
 workspace = true

@@ -19,7 +19,7 @@
 use super::follow::{self, Follower};
 use super::WatchSpec;
 use notify::event::ModifyKind;
-use notify::{EventKind, RecursiveMode, Watcher as _};
+use notify::{EventKind, PathOp, RecursiveMode, UpdatePathsError, Watcher as _};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
@@ -301,6 +301,36 @@ fn nearest(root: &Path) -> Option<PathBuf> {
     root.ancestors().skip(1).take(WAIT_LEVELS).find(|a| a.is_dir()).map(Path::to_path_buf)
 }
 
+// Hands a batch to notify, and says which folders went unwatched and why.
+// notify stops at the first folder it can't change and hands back the ones
+// after it, so one that's gone doesn't cost the others their watch. An
+// error that names no folder is the watcher's own: it can hand back the
+// whole batch (inotify's does once its thread has ended), and asking again
+// would never end.
+fn hand_over(mut ops: Vec<PathOp>, mut update: impl FnMut(Vec<PathOp>) -> Result<(), Box<UpdatePathsError>>) -> (Vec<PathBuf>, Vec<String>) {
+    let (mut unwatched, mut why) = (Vec::new(), Vec::new());
+    while !ops.is_empty() {
+        let Err(e) = update(std::mem::take(&mut ops)) else { break };
+        let e = *e;
+        match e.origin {
+            // Already gone from the system's watch: what was asked.
+            Some(PathOp::Unwatch(_)) => {}
+            Some(op) => {
+                let dir = op.into_path();
+                why.push(format!("can't watch {}: {}", dir.display(), e.source));
+                unwatched.push(dir);
+            }
+            None => {
+                why.push(format!("the file watcher didn't start again: {}", e.source));
+                unwatched.extend(e.remaining.into_iter().filter(|op| !matches!(op, PathOp::Unwatch(_))).map(PathOp::into_path));
+                break;
+            }
+        }
+        ops = e.remaining;
+    }
+    (unwatched, why)
+}
+
 impl Shared {
     // Watches a folder for one more spec; an error says why it can't.
     fn want(&mut self, dir: &Path, tree: bool) -> notify::Result<()> {
@@ -380,35 +410,28 @@ impl Shared {
     // owners reconcile.
     fn flush(&mut self) -> Vec<Batch> {
         let Some(batch) = self.batch.take() else { return Vec::new() };
-        let mut told = Vec::new();
-        let mut failed: Vec<PathBuf> = Vec::new();
-        {
-            let mut paths = self.notify.paths_mut();
-            for (dir, before) in &batch {
-                let now = self.counts.get(dir).and_then(|c| c.mode);
-                if now == *before {
-                    continue;
-                }
-                if before.is_some() {
-                    let _ = paths.remove(dir);
-                }
-                if let Some(m) = now {
-                    if let Err(e) = paths.add(dir, m) {
-                        failed.push(dir.clone());
-                        told.push(Batch::Reconcile { key: None, why: format!("can't watch {}: {e}", dir.display()) });
-                    }
-                }
+        let mut ops = Vec::new();
+        for (dir, before) in &batch {
+            let now = self.counts.get(dir).and_then(|c| c.mode);
+            if now == *before {
+                continue;
             }
-            if let Err(e) = paths.commit() {
-                told.push(Batch::Reconcile { key: None, why: format!("the file watcher didn't start again: {e}") });
+            if before.is_some() {
+                ops.push(PathOp::unwatch(dir));
+            }
+            match now {
+                Some(RecursiveMode::Recursive) => ops.push(PathOp::watch_recursive(dir)),
+                Some(RecursiveMode::NonRecursive) => ops.push(PathOp::watch_non_recursive(dir)),
+                None => {}
             }
         }
-        for dir in failed {
+        let (unwatched, why) = hand_over(ops, |ops| self.notify.update_paths(ops).map_err(Box::new));
+        for dir in unwatched {
             if let Some(c) = self.counts.get_mut(&dir) {
                 c.mode = None;
             }
         }
-        told
+        why.into_iter().map(|why| Batch::Reconcile { key: None, why }).collect()
     }
 
     fn place(&mut self, spec: &WatchSpec, told: &mut Vec<Batch>, key: &str) -> Placed {
@@ -640,6 +663,51 @@ mod tests {
         assert!(heard(&rx, changed_with("git:c", &f), write).is_some(), "a watched repo's own event, within a minute");
         drop(w);
         std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    // notify stops a batch at the first folder it can't take: the folders
+    // after it, in whatever order the batch has them, are still watched.
+    #[test]
+    fn a_folder_the_system_wont_take_costs_no_other_its_watch() {
+        let d = dir("refused");
+        let there: Vec<PathBuf> = (0..8).map(|n| d.join(format!("r{n}"))).collect();
+        for r in &there {
+            std::fs::create_dir_all(r).unwrap();
+        }
+        let gone = [d.join("gone-1"), d.join("gone-2")];
+        let (w, _rx) = started();
+        let mut s = lock(&w.shared);
+        s.batch = Some(HashMap::new());
+        for r in there.iter().chain(&gone) {
+            s.want(r, true).unwrap();
+        }
+        let told = s.flush();
+        assert_eq!(told.len(), 2, "one word for each folder that isn't there: {told:?}");
+        for g in &gone {
+            assert!(told.iter().any(|b| matches!(b, Batch::Reconcile { key: None, why } if why.contains(&*g.to_string_lossy()))), "{told:?}");
+            assert_eq!(s.counts.get(g).and_then(|c| c.mode), None);
+        }
+        let mut watched: Vec<PathBuf> = s.notify.watched_paths().unwrap().into_iter().map(|p| p.path).collect();
+        watched.sort();
+        assert_eq!(watched, there, "what the system itself says it watches");
+        drop(s);
+        drop(w);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    // A watcher that has ended hands the whole batch back each time: it's
+    // asked once, and every folder it didn't take is known to be unwatched.
+    #[test]
+    fn a_watcher_that_ended_is_asked_once() {
+        let ops = vec![PathOp::unwatch("a"), PathOp::watch_recursive("a"), PathOp::watch_non_recursive("b")];
+        let mut asked = 0;
+        let (unwatched, why) = hand_over(ops, |ops| {
+            asked += 1;
+            assert_eq!(asked, 1, "asked again");
+            Err(Box::new(UpdatePathsError::new(notify::Error::generic("gone"), None, ops)))
+        });
+        assert_eq!(unwatched, [PathBuf::from("a"), PathBuf::from("b")]);
+        assert_eq!(why.len(), 1, "{why:?}");
     }
 
     #[test]

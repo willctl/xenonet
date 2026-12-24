@@ -5,7 +5,7 @@
 // made up.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createWindowCalls, createActorRequests, createActorTokens, tokenParts, tokenWords, askedBy, asksFor, leftWords, ARM_MS } from "../src/actor-requests.js";
+import { createWindowCalls, createActorRequests, createActorTokens, RESTARTING, tokenParts, tokenWords, askedBy, asksFor, leftWords, ARM_MS } from "../src/actor-requests.js";
 import { actorActions, actorOrder, CAPABILITY_WORDS } from "../src/actors-model.js";
 
 const T = 1791230000000;
@@ -59,6 +59,41 @@ test("refused twice, the refusal stands; with no key, or no bridge, nothing is s
   // A server that doesn't answer.
   const down = server([{ throws: true }]);
   assert.equal((await createWindowCalls({ desktop: bridge().desktop, request: down.request }).call("GET", "/api/actors/requests")).code, "unreachable");
+});
+
+test("a new service refuses the old key with a 401: the window's calls and reads ask for the new one", async () => {
+  const wrong = { status: 401, body: { code: "credential", error: "XenoNet's API takes a credential" } };
+  const calls = createWindowCalls({ desktop: bridge(["k-old", "k-new"]).desktop, request: server([wrong, { status: 200, body: { asks: [] } }]).request });
+  assert.equal((await calls.call("GET", "/api/runs/asks")).ok, true);
+  const keys = [];
+  const request = async (_url, init) => (keys.push(init.headers["x-xenonet-window"]), keys.length === 1 ? Response.json(wrong.body, { status: 401 }) : Response.json({ entries: [] }));
+  assert.equal((await createWindowCalls({ desktop: bridge(["k-old", "k-new"]).desktop, request }).read("/api/session/x/transcript")).ok, true);
+  assert.deepEqual(keys, ["k-old", "k-new"]);
+});
+
+test("the service starting again says nothing of actors or of the key; once it's back both are asked afresh", async () => {
+  const restarting = { status: 503, body: { code: RESTARTING, error: "XenoNet Service is restarting." } };
+  const keys = [KEY];
+  const srv = server([{ status: 200, body: { requests: [HERON] } }, restarting, { status: 503, body: { code: "off" } }, { status: 200, body: { requests: [HERON] } }, { status: 200, body: { requests: [HERON] } }]);
+  const requests = createActorRequests({ calls: createWindowCalls({ desktop: { windowKey: async () => keys[0] ?? null }, request: srv.request }) });
+  await requests.refresh();
+  const during = await requests.refresh();
+  assert.deepEqual([during.off, during.canDecide, during.requests.length], [false, true, 1], "as it stood");
+  assert.equal((await requests.refresh()).off, true, "the service's own 503 is word of it");
+  const back = await requests.again();
+  assert.deepEqual([back.off, back.canDecide, back.requests.length], [false, true, 1]);
+
+  // Desktop had no key while it wasn't connected: after, there is one.
+  const keyless = createActorRequests({ calls: createWindowCalls({ desktop: { windowKey: async () => keys[1] ?? null }, request: srv.request }) });
+  assert.equal((await keyless.refresh()).canDecide, false);
+  keys[1] = KEY;
+  assert.equal((await keyless.again()).canDecide, true);
+
+  const tokens = createActorTokens({ calls: createWindowCalls({ desktop: bridge().desktop, request: server([restarting, { status: 503, body: { code: "off" } }, { status: 200, body: { tokens: [] } }]).request }) });
+  assert.equal((await tokens.refresh()).off, false);
+  assert.equal((await tokens.refresh()).off, true);
+  tokens.again();
+  assert.equal((await tokens.refresh()).off, false);
 });
 
 test("requests: read with the key at the start and when the count changes; Allow waits a moment after a card shows", async () => {

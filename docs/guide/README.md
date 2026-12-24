@@ -27,5 +27,6 @@ XenoNet is a background service on each machine, the `xenonet` command, MCP tool
 - [Spotify](spotify.md) covers using XenoNet as a remote for Spotify, and its volume dip while you're needed.
 - [Privacy and security](privacy.md) says what XenoNet keeps, what it sends, and how it checks who is asking.
 - [How it works](how-it-works.md) lists where XenoNet's data comes from, where XenoNet keeps its files, and the environment variables it reads.
+- [Keeping the integrations correct](integration-upkeep.md) covers the versions XenoNet was verified with, and how to take a new one.
 - [Development](development.md) covers working on XenoNet itself, driving it from agents, scripts and tests, and the layout of the code.
 - [Related work](related-work.md) compares XenoNet with numbat and SPACE, and covers using them with XenoNet, with a table of the sessions and actors XenoNet detects today.

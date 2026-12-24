@@ -668,7 +668,7 @@
   ],
   "x-xenonet": {
     "discriminator": "gateway_state",
-    "vendorVersions": "<1.0.0",
+    "vendorVersions": "<2.0.0",
     "lenient": true
   }
 }

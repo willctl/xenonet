@@ -75,6 +75,7 @@ pub fn session_of(record: &Value) -> Option<Value> {
             "denied": denied,
             "changes": record.get("changes").filter(|c| c.is_object()).map(|c| json!({ "added": names(&c["added"]), "changed": names(&c["changed"]), "removed": names(&c["removed"]) })),
             "applied": !record["applied"].is_null(),
+            "signs": xenonet_sources::refusals::signs::shown(&record["signs"]),
             "outputCapped": record["outputCapped"].as_bool().unwrap_or(false),
         },
     }))
@@ -143,6 +144,14 @@ mod tests {
         assert_eq!(c["last"], "line one\nrun \\x1b[31mthis\\x1b[0m\tand\\u{202e}that \\\\ x");
         assert_eq!(c["reason"], "it said\\u{3164}\\u{e000} no");
         assert_eq!(c["denied"], json!(["Bash\\u{202e}", "Edit\\x1b[2J"]));
+    }
+
+    #[test]
+    fn the_signs_are_the_fixed_words_whatever_the_record_says() {
+        let r = json!({ "id": "cell_a", "app": "some-app", "state": "finished", "prompt": "go", "at": 1.0, "signs": [{ "code": "model-request", "count": 2, "stopped": 1, "words": "<img src=x>" }, { "code": "x", "count": 1 }] });
+        let c = &session_of(&r).expect("a session")["cell"];
+        assert_eq!((c["signs"].as_array().map(Vec::len), c["signs"][0]["code"].as_str(), c["signs"][0]["count"].as_u64()), (Some(1), Some("model-request"), Some(2)));
+        assert!(!c.to_string().contains("img"));
     }
 
     #[test]

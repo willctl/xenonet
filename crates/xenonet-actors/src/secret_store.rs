@@ -320,7 +320,7 @@ impl MemorySecrets {
         Ok(true)
     }
     pub fn remove(&mut self, target: &str) -> bool {
-        self.kept.remove(target).is_some()
+        !self.is_refused(target) && self.kept.remove(target).is_some()
     }
     /// From now on, refuses to write or delete a target that holds `word`.
     #[doc(hidden)]

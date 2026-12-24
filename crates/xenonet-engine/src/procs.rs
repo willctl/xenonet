@@ -3,14 +3,14 @@
 //! request made in an agent's name comes from that agent, and an actor's
 //! from where its token may be used (see `verify`).
 //!
-//! macOS only for now: netstat -anv names the process that owns each TCP
-//! socket, ps gives each process's parent, start time and program, codesign
-//! says who signed a running program, lsof where a process works and the
-//! executable it runs, plutil an app bundle's id, and pgrep a process's
-//! children. One ps of the whole table costs about a tenth of a second
-//! whatever it asks for, so the table is shared for a moment, and a
-//! connection's process, a program's signature, its executable, a bundle's
-//! id and what a Node or Python process runs are looked up once.
+//! On macOS (Linux and Windows are below, and do less): netstat -anv names the
+//! process that owns each TCP socket, ps gives each process's parent, start
+//! time and program, codesign says who signed a running program, lsof where a
+//! process works and the executable it runs, plutil an app bundle's id, and
+//! pgrep a process's children. One ps of the whole table costs about a tenth of
+//! a second whatever it asks for, so the table is shared for a moment, and a
+//! connection's process, a program's signature, its executable, a bundle's id
+//! and what a Node or Python process runs are looked up once.
 //!
 //! The program ps names is `argv[0]`, which a process sets itself (exec -a).
 //! Where a check rests on a path (a product's agent hosts, XenoNet's own
@@ -27,14 +27,14 @@
 use crate::re;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
+use std::net::{SocketAddr, SocketAddrV4};
 use std::sync::{Arc, Mutex, MutexGuard};
 use xenonet_adapter::products;
 use xenonet_os::nodepath::Style;
 use xenonet_os::paths::normalize_posix;
 use xenonet_os::sync::Locked;
 use xenonet_text::json::number_string;
-use xenonet_text::text::{template, truthy};
-use xenonet_text::text::{to_number, trim};
+use xenonet_text::text::{to_number, trim, truthy};
 
 const TABLE_MS: f64 = 1500.0;
 // New vouched app bundles a census reads the ids of, at most.
@@ -403,7 +403,15 @@ pub fn parse_ps(text: &str) -> Table {
     table
 }
 
-/// The process holding the client's end of a connection to 127.0.0.1:
+// How netstat -anv writes one end of a connection.
+fn dotted(end: SocketAddr) -> String {
+    format!("{}.{}", end.ip(), end.port())
+}
+
+/// The process holding the client's end of a connection, by its two ends as
+/// the server sees them: `local`, the server's own, and `remote`. Both are
+/// whole addresses, since a program may connect to 127.0.0.1 from any other
+/// address of this machine (127.0.0.2, say), and must still be found.
 /// `netstat -anv -p tcp` lines read `tcp4 … <local> <foreign> <state>
 /// <4 counters> <name>:<pid> <flags> …`, and the name may have spaces, or
 /// be empty once the process has exited (the pid is still the last one
@@ -411,9 +419,8 @@ pub fn parse_ps(text: &str) -> Table {
 /// so the client's end is ESTABLISHED, or FIN_WAIT_1 or FIN_WAIT_2 when the
 /// client has closed its side; TIME_WAIT on that pair is an earlier
 /// connection's.
-pub fn parse_netstat(text: &str, local_port: &str, remote_port: &str) -> Option<f64> {
-    let client = format!("127.0.0.1.{remote_port}");
-    let server = format!("127.0.0.1.{local_port}");
+pub fn parse_netstat(text: &str, local: SocketAddr, remote: SocketAddr) -> Option<f64> {
+    let (client, server) = (dotted(remote), dotted(local));
     let mut closing = None;
     for line in text.split('\n') {
         let Some(m) = re!(r"^tcp4[\s\x{FEFF}--\x{85}]+[0-9]+[\s\x{FEFF}--\x{85}]+[0-9]+[\s\x{FEFF}--\x{85}]+([^\s\x{FEFF}--\x{85}]+)[\s\x{FEFF}--\x{85}]+([^\s\x{FEFF}--\x{85}]+)[\s\x{FEFF}--\x{85}]+([A-Z_0-9]+)[\s\x{FEFF}--\x{85}]+[0-9]+[\s\x{FEFF}--\x{85}]+[0-9]+[\s\x{FEFF}--\x{85}]+[0-9]+[\s\x{FEFF}--\x{85}]+[0-9]+[\s\x{FEFF}--\x{85}]+([^\n\r\x{2028}\x{2029}]*):([0-9]+)[\s\x{FEFF}--\x{85}]+[0-9a-f]{5}[\s\x{FEFF}--\x{85}]").captures(line) else {
@@ -443,8 +450,8 @@ pub fn parse_netstat(text: &str, local_port: &str, remote_port: &str) -> Option<
 /// (Linux: `argv[0]`; Windows: its image) and its executable's real path
 /// (empty where it can't be read: another user's process).
 pub const PROCESSES: &str = "xenonet:processes";
-/// The process holding the client's end of a connection to 127.0.0.1, by
-/// `[local port, remote port]` as the server sees them: its pid, or nothing.
+/// The process holding the client's end of a connection, by `[local, remote]`,
+/// the `address:port` of its ends as the server sees them: its pid, or nothing.
 /// Linux only; Windows asks netstat -ano.
 pub const TCP_PEER: &str = "xenonet:tcp-peer";
 /// A process's command line, by `[pid]`.
@@ -470,13 +477,12 @@ pub fn parse_table(text: &str) -> (Table, PidMap<String>) {
     (table, exes)
 }
 
-/// The process holding the client's end of a connection to 127.0.0.1, as
+/// The process holding the client's end of a connection, as
 /// `netstat -ano -p TCP` lists it on Windows: `TCP <local> <foreign>
 /// <state> <pid>`, the state in the system's language, so it isn't read;
 /// a pair whose pid is 0 has been closed.
-pub fn parse_netstat_windows(text: &str, local_port: &str, remote_port: &str) -> Option<f64> {
-    let client = format!("127.0.0.1:{remote_port}");
-    let server = format!("127.0.0.1:{local_port}");
+pub fn parse_netstat_windows(text: &str, local: SocketAddr, remote: SocketAddr) -> Option<f64> {
+    let (client, server) = (remote.to_string(), local.to_string());
     text.split('\n').find_map(|line| {
         let f: Vec<&str> = line.split_whitespace().collect();
         let pid = js_num(f.last()?);
@@ -484,18 +490,24 @@ pub fn parse_netstat_windows(text: &str, local_port: &str, remote_port: &str) ->
     })
 }
 
-/// The socket inode of the client's end of a connection to 127.0.0.1, as
-/// /proc/net/tcp lists it on Linux: `sl local rem st … uid timeout inode`,
-/// addresses as hex `ADDR:PORT` (127.0.0.1 is 0100007F), and an inode of 0
-/// for a socket that's closing.
-pub fn parse_proc_net_tcp(text: &str, local_port: u16, remote_port: u16) -> Option<String> {
-    let client = format!("0100007F:{remote_port:04X}");
-    let server = format!("0100007F:{local_port:04X}");
-    text.split('\n').skip(1).find_map(|line| {
+/// The socket inode of the client's end of a connection, as /proc/net/tcp
+/// and /proc/net/tcp6 list it on Linux: `sl local rem st … uid timeout
+/// inode`, addresses as hex `ADDR:PORT` (127.0.0.1 is 0100007F), and an
+/// inode of 0 for a socket that's closing. An IPv6 socket may connect to an
+/// IPv4 address too: tcp6 lists it, each address in its IPv6 form
+/// (::ffff:127.0.0.1).
+pub fn parse_proc_net_tcp(text: &str, local: SocketAddrV4, remote: SocketAddrV4) -> Option<String> {
+    let v4 = |a: SocketAddrV4| format!("{:08X}:{:04X}", u32::from_le_bytes(a.ip().octets()), a.port());
+    let ends = [(v4(remote), v4(local)), (format!("{MAPPED}{}", v4(remote)), format!("{MAPPED}{}", v4(local)))];
+    text.split('\n').find_map(|line| {
         let f: Vec<&str> = line.split_whitespace().collect();
-        (f.len() > 9 && f[1].eq_ignore_ascii_case(&client) && f[2].eq_ignore_ascii_case(&server) && f[9] != "0").then(|| f[9].to_string())
+        let ours = f.len() > 9 && ends.iter().any(|(client, server)| f[1].eq_ignore_ascii_case(client) && f[2].eq_ignore_ascii_case(server));
+        (ours && f[9] != "0").then(|| f[9].to_string())
     })
 }
+
+// ::ffff:0:0/96 as /proc/net/tcp6 writes it, before the IPv4 address.
+const MAPPED: &str = "0000000000000000FFFF0000";
 
 fn key(p: &Row) -> String {
     format!("{}:{}:{}", number_string(p.pid), number_string(p.start), p.program)
@@ -550,12 +562,13 @@ pub type Verdict = (Option<&'static str>, Option<Product>);
 
 pub struct Procs {
     /// Everything procs does: macOS, where codesign can say who signed a
-    /// running program, so requests in a session's name, actors' tokens and
-    /// the window's routes are checked too.
+    /// running program and an app's bundle which product it is, so the
+    /// window's routes and an actor's own processes are checked too.
     pub supported: bool,
     /// The process on the other end of a connection and the ones above it,
     /// each with the agent or actor product it is: macOS, Linux and
-    /// Windows. What's yours to do (verify's `person`) rests on this alone.
+    /// Windows. What's yours to do (verify's `person`), and there a request
+    /// in a session's name (`check`), rest on this alone.
     pub chains: bool,
     // Linux and Windows, where the table is read natively (PROCESSES).
     native: bool,
@@ -615,22 +628,21 @@ impl Procs {
         Ok(table)
     }
 
-    /// The process on the other end of a socket (its ports, and the pid
+    /// The process on the other end of a socket (its two ends, and the pid
     /// found for it before, `kept`), or null when it can't be told, and
     /// whether to keep it on the socket. Only a process found is kept, so
     /// a lookup that failed is tried again on its next request.
-    pub fn peer(&self, io: &mut dyn Io, local_port: Option<&Value>, remote_port: Option<&Value>, kept: Option<&Value>) -> (Value, bool) {
-        if !self.chains || !truthy(remote_port) {
+    pub fn peer(&self, io: &mut dyn Io, local: SocketAddr, remote: SocketAddr, kept: Option<&Value>) -> (Value, bool) {
+        if !self.chains || remote.port() == 0 {
             return (Value::Null, false);
         }
         if let Some(k) = kept.filter(|k| !k.is_null()) {
             return (k.clone(), false);
         }
-        let (local, remote) = (template(local_port), template(remote_port));
         let found = match self.platform.as_str() {
-            "win32" => parse_netstat_windows(&io.exec(Call::new("netstat", &["-ano", "-p", "TCP"])).unwrap_or_default(), &local, &remote),
-            "linux" => io.exec(Call::new(TCP_PEER, &[&local, &remote])).ok().map(|t| js_num(trim(&t))).filter(|p| p.is_finite() && *p > 0.0),
-            _ => parse_netstat(&io.exec(Call::new("netstat", &["-anv", "-p", "tcp"])).unwrap_or_default(), &local, &remote),
+            "win32" => parse_netstat_windows(&io.exec(Call::new("netstat", &["-ano", "-p", "TCP"])).unwrap_or_default(), local, remote),
+            "linux" => io.exec(Call::new(TCP_PEER, &[&local.to_string(), &remote.to_string()])).ok().map(|t| js_num(trim(&t))).filter(|p| p.is_finite() && *p > 0.0),
+            _ => parse_netstat(&io.exec(Call::new("netstat", &["-anv", "-p", "tcp"])).unwrap_or_default(), local, remote),
         };
         match found {
             Some(pid) => (xenonet_text::json::number(pid), true),
@@ -1007,6 +1019,10 @@ pub fn self_test(me: f64, peer: Option<f64>, first: Option<(f64, Option<&Value>)
 mod tests {
     use super::*;
 
+    fn end(port: u16) -> SocketAddr {
+        ([127, 0, 0, 1], port).into()
+    }
+
     /// A made-up Linux or Windows machine: what each call answers, by its
     /// file and arguments, and every call asked.
     struct Machine {
@@ -1056,9 +1072,11 @@ mod tests {
         ]);
         let p = Procs::new("win32");
         assert!(p.chains && !p.supported);
-        let (pid, keep) = p.peer(&mut m, Some(&Value::from(47840)), Some(&Value::from(51000)), None);
+        let (pid, keep) = p.peer(&mut m, end(47840), end(51000), None);
         assert_eq!((pid, keep), (Value::from(22), true), "the client's end, whatever the state is called in this language");
-        assert_eq!(p.peer(&mut m, Some(&Value::from(47840)), Some(&Value::from(51001)), None).0, Value::Null, "a closed pair's pid is 0");
+        assert_eq!(p.peer(&mut m, end(47840), end(51001), None).0, Value::Null, "a closed pair's pid is 0");
+        let elsewhere = "  TCP    127.0.0.2:51000        127.0.0.1:47840        ESTABLISHED     23\r\n";
+        assert_eq!(parse_netstat_windows(&format!("{netstat}{elsewhere}"), end(47840), "127.0.0.2:51000".parse().unwrap()), Some(23.0), "from another of its addresses");
         let chain = p.chain(&mut m, Some(22.0), true, true).unwrap();
         assert_eq!(chain.iter().map(|l| l.row.pid).collect::<Vec<_>>(), [22.0, 21.0, 20.0, 5.0, 4.0]);
         assert_eq!(chain.iter().map(|l| l.agent).collect::<Vec<_>>(), [None, None, Some("claude"), None, None]);
@@ -1072,9 +1090,9 @@ mod tests {
         // Linux: the connection's process from /proc, and a process the
         // table didn't have yet, read again.
         let first = "1\t0\t100\t/sbin/init\t/usr/lib/systemd/systemd\n50\t1\t200\t/bin/bash\t/usr/bin/bash\n";
-        let mut m = machine(&[(PROCESSES, first), (&format!("{TCP_PEER} 47840 51000"), "60\n")]);
+        let mut m = machine(&[(PROCESSES, first), (&format!("{TCP_PEER} 127.0.0.1:47840 127.0.0.1:51000"), "60\n")]);
         let p = Procs::new("linux");
-        assert_eq!(p.peer(&mut m, Some(&Value::from(47840)), Some(&Value::from(51000)), None).0, Value::from(60));
+        assert_eq!(p.peer(&mut m, end(47840), end(51000), None).0, Value::from(60));
         assert_eq!(p.chain(&mut m, Some(50.0), true, false).unwrap().len(), 1, "up to init, as up to launchd");
         m.answers.insert(PROCESSES.into(), format!("{first}60\t50\t300\tclaude\t/home/me/.local/share/claude/versions/2.1.0\n"));
         let chain = p.chain(&mut m, Some(60.0), true, true).unwrap();
@@ -1084,7 +1102,7 @@ mod tests {
         let mut m = machine(&[]);
         let p = Procs::new("freebsd");
         assert!(!p.chains && !p.supported);
-        assert_eq!(p.peer(&mut m, Some(&Value::from(47840)), Some(&Value::from(51000)), None).0, Value::Null);
+        assert_eq!(p.peer(&mut m, end(47840), end(51000), None).0, Value::Null);
         assert_eq!(m.asked, Vec::<String>::new());
     }
 
@@ -1092,8 +1110,16 @@ mod tests {
     fn what_proc_net_tcp_and_a_table_line_say() {
         xenonet_platforms::install();
         let tcp = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n   0: 0100007F:BAB0 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 11111 1 0000000000000000 100 0 0 10 0\n   1: 0100007F:C738 0100007F:BAB0 01 00000000:00000000 00:00000000 00000000  1000        0 22222 1 0000000000000000 20 4 30 10 -1\n   2: 0100007F:C739 0100007F:BAB0 06 00000000:00000000 03:00000000 00000000     0        0 0 3 0000000000000000\n";
-        assert_eq!(parse_proc_net_tcp(tcp, 47792, 51000).as_deref(), Some("22222"));
-        assert_eq!(parse_proc_net_tcp(tcp, 47792, 51001), None, "a socket that's closing has no inode");
+        let inode = |text: &str, remote: &str| parse_proc_net_tcp(text, "127.0.0.1:47792".parse().unwrap(), remote.parse().unwrap());
+        assert_eq!(inode(tcp, "127.0.0.1:51000").as_deref(), Some("22222"));
+        assert_eq!(inode(tcp, "127.0.0.1:51001"), None, "a socket that's closing has no inode");
+        // Another of this machine's addresses, with the same port, and an
+        // IPv6 socket that connected to the IPv4 address.
+        assert_eq!(inode(tcp, "127.0.0.2:51000"), None);
+        let other = "   3: 0200007F:C738 0100007F:BAB0 01 00000000:00000000 00:00000000 00000000  1000        0 33333 1 0000000000000000 20 4 30 10 -1\n";
+        assert_eq!(inode(&format!("{tcp}{other}"), "127.0.0.2:51000").as_deref(), Some("33333"));
+        let tcp6 = "   0: 0000000000000000FFFF00000100007F:C73A 0000000000000000FFFF00000100007F:BAB0 01 00000000:00000000 00:00000000 00000000  1000        0 44444 1 0000000000000000 20 4 30 10 -1\n";
+        assert_eq!(inode(tcp6, "127.0.0.1:51002").as_deref(), Some("44444"));
         let (t, exes) = parse_table("7\t1\t1.5e12\tpython3 -c x\t\n8\tx\tnope\tsh\t/bin/sh\nnot a line\n");
         assert_eq!(t.get(7.0).map(|r| (r.ppid, r.start, r.program.as_str())), Some((1.0, 1.5e12, "python3 -c x")));
         assert_eq!(t.get(8.0).map(|r| (r.ppid, r.start)), Some((0.0, 0.0)));
@@ -1132,8 +1158,11 @@ mod tests {
         assert_eq!(parse_ps("  702     1 Sun Foo  1 07:30:00 2026 /bin/sh\n").get(702.0).unwrap().start, 0.0);
         let row =
             "tcp4       0      0  127.0.0.1.51000        127.0.0.1.47842        ESTABLISHED    111   2970  406912  146988 node:4242            00102 00000104 0000000003bca9cb";
-        assert_eq!(parse_netstat(row, "47842", "51000"), Some(4242.0));
-        assert_eq!(parse_netstat(row, "47842", "52000"), None);
+        assert_eq!(parse_netstat(row, end(47842), end(51000)), Some(4242.0));
+        assert_eq!(parse_netstat(row, end(47842), end(52000)), None);
+        let elsewhere = row.replace("127.0.0.1.51000", "192.168.1.20.51000");
+        assert_eq!(parse_netstat(&elsewhere, end(47842), end(51000)), None);
+        assert_eq!(parse_netstat(&elsewhere, end(47842), "192.168.1.20:51000".parse().unwrap()), Some(4242.0), "from another of its addresses");
     }
 
     /// A made-up codesign: the pids whose running code it vouches for, and

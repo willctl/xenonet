@@ -1,0 +1,53 @@
+{
+  "schema": "integration/v1",
+  "id": "claude-agent-sdk",
+  "name": "Claude Agent SDK",
+  "kind": "library",
+  "owner": [
+    "adapters/claude-code/src/reader/sdk.rs",
+    "adapters/claude-code/src/reader/sdk",
+    "schemas/vendor/anthropic/agent-sdk",
+    "schemas/vendor/anthropic/oauth"
+  ],
+  "upstream": [
+    {
+      "name": "@anthropic-ai/claude-agent-sdk",
+      "registry": "npm",
+      "channel": "latest",
+      "verified": "0.3.357",
+      "checked": "2026-12-23"
+    }
+  ],
+  "surfaces": [
+    {
+      "name": "listSessions() and getSessionMessages() over Claude Code's transcripts",
+      "how": "live",
+      "used": [
+        "adapters/claude-code/src/reader/sdk.rs",
+        "adapters/claude-code/src/reader/sdk/messages.rs",
+        "adapters/claude-code/tests/agent_sdk.rs"
+      ],
+      "snapshot": "contract/sessions.json",
+      "source": "the SDK run over made-up transcripts (cases.mjs)",
+      "verified": "0.3.357"
+    },
+    {
+      "name": "what a listing, a message and a plan's window hold",
+      "how": "package",
+      "used": [
+        "schemas/vendor/anthropic/agent-sdk/session-listing/v1.json",
+        "schemas/vendor/anthropic/agent-sdk/session-message/v1.json",
+        "schemas/vendor/anthropic/oauth/usage/v1.json",
+        "adapters/claude-code/src/usage.rs"
+      ],
+      "snapshot": "contract/fields.json",
+      "source": "sdk.d.ts",
+      "verified": "0.3.357"
+    }
+  ],
+  "minimum": null,
+  "unverified": [
+    "The body api.anthropic.com/api/oauth/usage answers with: it needs a real sign-in. The path is in the CLI this SDK ships (2.1.357), and the window's fields are the SDK's own types for it. To check: watch the drift log's row for anthropic/oauth/usage on a signed-in machine."
+  ],
+  "notes": "XenoNet doesn't install the SDK: it reads the same files the same way in Rust, and is held to the SDK's answers. For a wider check, the probe makes cases up by a seed (its first lines say how). Two differences are left as they are. In a transcript over 5 MiB the SDK skips what precedes the last compaction, so when the conversation went back to before it, XenoNet shows earlier messages the SDK leaves out. And XenoNet shows the calls a host program hid (hostHiddenToolUseIds)."
+}

@@ -169,13 +169,21 @@ test("a window nobody can see draws nothing, and draws again once it can", { tim
   // As the page would hear it from the desktop app (the window hidden, and
   // no script working it), counted in the page so no request to the window
   // lands in the middle; then put back as the desktop app says.
+  // This request has the app say the window is being worked, and that can
+  // come after the script began (seen in CI with Electron 45): the page would
+  // rightly draw. What it's told is held back while frames are counted.
   const r = await s.eval(`return await (async () => {
     const scene = window.__xenonet.scene;
-    scene.setDrawing({ seen: false, driven: false });
+    const told = [], setDrawing = scene.setDrawing;
+    setDrawing({ seen: false, driven: false });
+    scene.setDrawing = (patch) => void told.push(patch);
     const from = scene.drawingState().frames;
-    await new Promise((go) => setTimeout(go, 1200));
+    // Long enough for a frame to come, had one been asked for.
+    await new Promise((go) => setTimeout(go, ${software ? 3000 : 1200}));
     const unseen = scene.drawingState().frames - from;
-    scene.setDrawing({ seen: true, driven: true });
+    scene.setDrawing = setDrawing;
+    for (const patch of told) setDrawing(patch);
+    setDrawing({ seen: true, driven: true });
     const back = scene.drawingState().frames;
     await new Promise((go) => setTimeout(go, ${software ? 3000 : 600}));
     return { unseen, seen: scene.drawingState().frames - back };

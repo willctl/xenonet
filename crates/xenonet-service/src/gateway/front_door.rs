@@ -14,6 +14,7 @@
 
 use super::actor_gateway::{ActorGateway, CONNECTION_SECS};
 use crate::a2a::{A2aActor, A2aRequest};
+use crate::accept::Accept;
 use crate::http::{node_headers, parse_target, Reply, ReplyBody};
 use crate::server::{to_response, OutBody};
 use http_body_util::BodyExt;
@@ -92,8 +93,10 @@ impl Door {
     /// the connections it holds.
     pub async fn listen(self, listener: TcpListener) {
         let mut conns = tokio::task::JoinSet::new();
+        let actor = self.actor.clone();
+        let mut accept = Accept::new("the actor gateway", move |w| actor.log("gateway.accept", w));
         loop {
-            let Ok((stream, _)) = listener.accept().await else { continue };
+            let (stream, _) = accept.next(|| listener.accept()).await;
             while conns.try_join_next().is_some() {}
             conns.spawn(self.clone().serve(stream));
         }
@@ -160,8 +163,8 @@ pub fn agent_card(actor: &ActorGateway, req: &hyper::Request<Incoming>) -> Reply
 }
 
 /// A2A's JSON-RPC at `/a2a`, in this order: `/mcp`'s checks (the host, no
-/// web pages, no token in the URL, unknown tokens held off); the gateway
-/// token, refused as `/mcp` refuses one; a 404 while A2A is off, so only a
+/// web pages, no token in the URL); the gateway token, refused or held off
+/// as `/mcp` does; a 404 while A2A is off, so only a
 /// token's holder learns whether it's on; at most 64 KiB, counted as it
 /// comes; the call counted for the window; then A2A's handler, as the
 /// actor the token is for. A streamed answer keeps its connection until

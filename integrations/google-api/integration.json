@@ -1,0 +1,37 @@
+{
+  "schema": "integration/v1",
+  "id": "google-api",
+  "name": "Gemini API",
+  "kind": "provider",
+  "owner": [
+    "crates/xenonet-model/src/usage/pricing.json"
+  ],
+  "upstream": [
+    {
+      "name": "Gemini Developer API pricing",
+      "registry": "manual",
+      "verified": "2026-12-23",
+      "checked": "2026-12-23",
+      "page": "https://ai.google.dev/gemini-api/docs/pricing"
+    }
+  ],
+  "surfaces": [
+    {
+      "name": "model prices",
+      "how": "docs",
+      "used": [
+        "crates/xenonet-model/src/usage/pricing.rs",
+        "crates/xenonet-model/src/usage/pricing.json"
+      ],
+      "snapshot": "contract/prices.json",
+      "source": "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json, which cites Google's pricing page; read against web searches over Google's own pages",
+      "verified": "2026-12-23"
+    }
+  ],
+  "minimum": null,
+  "unverified": [
+    "Google's pricing page itself, which couldn't be opened here.",
+    "The days of the Flash models' prices, read through web search over Google's own pages: its Gemini 3.7 Flash page says the introductory price is 3.6 Flash's too and ends on 2026-12-31, and its changelog has 3.7 Flash on 2026-08-13. What 3.6 Flash's cache reads cost before then is taken from what they cost after."
+  ],
+  "notes": "To change a price, edit crates/xenonet-model/src/usage/pricing.json: add a price with the day it began to its model, or add the model, then set the source's `checked` and the file's. The tests in pricing.rs hold it to contract/prices.json, which the probe writes. The rates are for text. What a cache costs to keep by the hour isn't counted."
+}

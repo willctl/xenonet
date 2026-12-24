@@ -170,6 +170,7 @@ async fn a_sandboxed_start_from_another_machine_runs_in_the_folder_and_nowhere_e
     assert!(first.to_lowercase().contains("sandbox") && first.contains("github.com"), "the answer says the run is sandboxed and what it reaches: {first}");
     let (args, prompt) = ran(&t.desk, 1).await;
     assert!(prompt.to_lowercase().contains("sandbox") && prompt.contains("github.com"), "the first prompt says so too: {prompt}");
+    assert!(prompt.contains("the scope of this work"), "and says it as the scope the run is to keep to: {prompt}");
     assert!(args.iter().any(|a| a == "--strict-mcp-config") && args.iter().any(|a| a == "--setting-sources="), "the repo's own settings and servers aren't loaded: {args:?}");
     let (settings, names) = files_ready(&t.desk, 1).await;
     let settings: Value = serde_json::from_str(&settings.expect("a settings file")).unwrap();
@@ -181,6 +182,9 @@ async fn a_sandboxed_start_from_another_machine_runs_in_the_folder_and_nowhere_e
     assert_eq!(sandbox["filesystem"]["allowWrite"], json!([atlas]), "it writes only in the folder");
     assert_eq!(sandbox["filesystem"]["denyRead"][0], json!(desk_home.to_string_lossy()), "it reads none of the home folder");
     assert!(sandbox["filesystem"]["allowRead"].as_array().unwrap().contains(&json!(atlas)), "but the folder");
+    let secret = format!("{atlas}/**/.env");
+    assert!(sandbox["filesystem"]["denyRead"].as_array().unwrap().contains(&json!(secret)), "less the files of it that hold secrets: {sandbox}");
+    assert!(settings["permissions"]["deny"].as_array().unwrap().contains(&json!(format!("Read(/{secret})"))), "{settings}");
     assert_eq!(sandbox["network"]["allowedDomains"], json!(["github.com"]));
     assert_eq!(settings["permissions"]["blockReadsOutsideWorkingDirectories"], true);
     assert_eq!(settings["permissions"]["blockWritesOutsideWorkingDirectories"], true);
@@ -381,7 +385,7 @@ async fn a_sandboxed_runs_rules_name_its_folders_real_path_and_a_pattern_in_it_i
     let atlas = home.join("atlas");
     std::os::unix::fs::symlink(&atlas, home.join("atlas-link")).unwrap();
     let record = sandbox::Record { folder: home.join("atlas-link").to_string_lossy().into_owned(), domains: Vec::new(), for_others: None };
-    let made = sandbox::turn(w, "claude", &record, &format!("run-real-{}", std::process::id()), Vec::new()).unwrap();
+    let made = sandbox::turn(w, "claude", &record, &[], &format!("run-real-{}", std::process::id()), Vec::new()).unwrap();
     let file = made.args.iter().skip_while(|a| *a != "--settings").nth(1).expect("a settings file");
     let settings: Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
     let real = atlas.to_string_lossy().into_owned();
@@ -391,8 +395,54 @@ async fn a_sandboxed_runs_rules_name_its_folders_real_path_and_a_pattern_in_it_i
     let odd = home.join("at[las]");
     std::fs::create_dir_all(&odd).unwrap();
     let record = sandbox::Record { folder: odd.to_string_lossy().into_owned(), domains: Vec::new(), for_others: None };
-    let why = sandbox::turn(w, "claude", &record, &format!("run-odd-{}", std::process::id()), Vec::new()).unwrap_err();
+    let why = sandbox::turn(w, "claude", &record, &[], &format!("run-odd-{}", std::process::id()), Vec::new()).unwrap_err();
     assert!(why.contains("pattern"), "a folder with a pattern character isn't sandboxed, in words: {why}");
+    drop(t);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// git needs its config, so a run can read it: with a remote's token in it,
+/// a run for someone else isn't made, and the person's own still is.
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn a_run_for_others_is_refused_where_gits_config_holds_a_sign_in_and_the_persons_own_is_not() {
+    use xenonet_service::compose::runtime::sandbox;
+    let root = root("sandbox-git-token");
+    let t = two_networks(&root).await;
+    let w = &t.desk.world;
+    let atlas = root.join("desk/home/atlas");
+    let config = atlas.join(".git/config");
+    std::fs::create_dir_all(atlas.join(".git")).unwrap();
+    std::fs::write(&config, "[remote \"origin\"]\n\turl = https://x-access-token:made-up@git.example/atlas.git\n").unwrap();
+    let record = |who: Option<&str>| sandbox::Record { folder: atlas.to_string_lossy().into_owned(), domains: Vec::new(), for_others: who.map(str::to_string) };
+    let turn = |who, n| sandbox::turn(w, "claude", &record(who), &[], &format!("run-git-{n}-{}", std::process::id()), Vec::new());
+    let why = turn(Some("a session on contractor-vm"), 1).unwrap_err();
+    assert!(why.contains(".git/config") && why.contains("git remote set-url") && !why.contains("made-up"), "{why}");
+    assert!(turn(None, 2).is_ok(), "the person's own run reads their own folder");
+    std::fs::write(&config, "[remote \"origin\"]\n\turl = https://git.example/atlas.git\n").unwrap();
+    assert!(turn(Some("a session on contractor-vm"), 3).is_ok(), "and with a plain address it is made");
+    drop(t);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// A session kept with a domain no run is let reach now (its record is older
+/// than the rule) goes on without it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn a_kept_sessions_turn_loses_the_domains_no_run_is_let_reach_now() {
+    use xenonet_service::compose::runtime::sandbox;
+    let root = root("sandbox-old-domains");
+    let t = two_networks(&root).await;
+    let w = &t.desk.world;
+    let atlas = root.join("desk/home/atlas");
+    std::fs::create_dir_all(&atlas).unwrap();
+    let record =
+        sandbox::Record { folder: atlas.to_string_lossy().into_owned(), domains: ["127.0.0.1", "169.254.169.254", "github.com"].map(String::from).to_vec(), for_others: None };
+    let run = format!("run-old-domains-{}", std::process::id());
+    let turn = sandbox::turn(w, "claude", &record, &[], &run, Vec::new()).unwrap();
+    let settings = turn.args.iter().skip_while(|a| *a != "--settings").nth(1).expect("a settings file");
+    let settings: Value = serde_json::from_str(&std::fs::read_to_string(settings).unwrap()).unwrap();
+    assert_eq!(settings["sandbox"]["network"]["allowedDomains"], json!(["github.com"]));
+    assert!(!settings.to_string().contains("169.254") && !turn.words.contains("169.254"), "{settings}");
+    drop(turn);
     drop(t);
     let _ = std::fs::remove_dir_all(root);
 }
@@ -683,12 +733,12 @@ fn cells_on(root: &std::path::Path) -> (adytum::testing::FakeDriver, std::sync::
     use adytum::{Arch, ImagePin, Kind, LimaOptions};
     use xenonet_service::cells::CellRunner;
     let driver = FakeDriver::in_folders(root.join("guests"));
-    let d = driver.clone();
+    let (d, slow) = (driver.clone(), root.join("slow"));
     driver.on_exec(move |e: &Exec| {
         let line = e.argv.join(" ");
         // What prepare asks of Codex: its version, a sandbox with a /proc of its own, and OpenAI refusing a made-up key.
         if line.contains("/usr/local/libexec/xenonet-codex/codex --version") {
-            return ok("codex-cli 0.171.0\n");
+            return ok(&format!("codex-cli {}\n", xenonet_service::cells::codex::PIN.version));
         }
         if line.contains(" sandbox -P xn-cell ") && line.contains("canary-checked") {
             return ok("canary-checked\n");
@@ -712,6 +762,10 @@ fn cells_on(root: &std::path::Path) -> (adytum::testing::FakeDriver, std::sync::
         if line.starts_with("find -P") && line.contains("-maxdepth 0") {
             return ok(&format!("{}\n", e.argv[2]));
         }
+        // The check of the wall, in its own planted folder: this stand-in answers none of it.
+        if line.contains("/tmp/xn-in/xn-check") {
+            return ok("");
+        }
         // A Codex run: its events are JSONL, and it names a thread.
         if line.starts_with("env -i -C /tmp/xn-in/atlas") && line.contains("xenonet-cell-run-codex") {
             let guest = d.folder(&e.cell, "/tmp/xn-in/atlas").expect("a folder driver");
@@ -721,6 +775,17 @@ fn cells_on(root: &std::path::Path) -> (adytum::testing::FakeDriver, std::sync::
         if e.argv.iter().take(2).eq(["env", "-i"]) {
             let guest = d.folder(&e.cell, "/tmp/xn-in/atlas").expect("a folder driver");
             std::fs::write(guest.join("notes.md"), "new").expect("a new file");
+            // A run that goes on until the test has seen enough of it.
+            while slow.exists() {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            // A run that prints more than is kept of it, when the project asks for one.
+            if guest.join("LOUD.md").exists() {
+                let event = format!("{{\"type\":\"user\",\"text\":\"{}\"}}\n", "x".repeat(1000));
+                // After all that padding, it asks a metadata address.
+                let call = json!({ "type": "assistant", "message": { "content": [{ "type": "tool_use", "id": "t1", "name": "Bash", "input": { "command": "curl http://169.254.169.254/" } }] } });
+                return ok(&format!("{}{call}\n{{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"Tidied it all.\",\"permission_denials\":[]}}\n", event.repeat(1500)));
+            }
             return ok("{\"type\":\"system\",\"session_id\":\"0190d3e0-0000-7000-8000-00000000c0de\"}\n{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"Tidied atlas.\",\"permission_denials\":[]}\n");
         }
         ok("")
@@ -953,6 +1018,58 @@ async fn the_cells_route_names_your_wall_and_whether_a_cell_is_prepared_behind_i
     runner.prepare(&wall).expect("prepared");
     let (_, v) = t.desk.window("GET", "/api/cells", Value::Null).await;
     assert_eq!(v["prepared"]["version"], "2.1.999 (Claude Code)", "{v}");
+    assert_eq!(v["check"], json!({ "standing": "none" }), "nobody has checked its wall: {v}");
+    drop(t);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// A start in a cell whose wall nobody checked runs and says so, and one from
+/// a cell whose last check found it open is refused before anything is made.
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn a_cell_start_says_what_is_known_of_the_wall_and_is_refused_when_its_check_found_it_open() {
+    let root = root("confine-cell-check");
+    let t = two_networks(&root).await;
+    let w = &t.desk.world;
+    let atlas = root.join("desk/home/atlas");
+    std::fs::create_dir_all(&atlas).unwrap();
+    std::fs::write(atlas.join("README.md"), "atlas").unwrap();
+    let atlas = atlas.to_string_lossy().into_owned();
+    let (driver, runner) = cells_on(&root);
+    let wall = desk_wall(w);
+    runner.prepare(&wall).expect("prepared");
+    w.starts.set_cells(runner.clone());
+    w.starts.set_sign_in("sk-ant-oat01-made-up-token");
+    let start = |prompt: &str| json!({ "folder": atlas, "prompt": prompt, "confine": "cell" });
+    let (s, v) = t.desk.window("POST", "/api/start", start("tidy atlas")).await;
+    assert_eq!(s, 200, "{v}");
+    assert!(v["sandbox"]["words"].as_str().is_some_and(|x| x.contains("Nobody has checked this cell's wall") && x.contains("xenonet cells check")), "{v}");
+    let id = v["session"].as_str().expect("the run's id").to_string();
+    let record_file = std::path::Path::new(&w.setup.state_dir).join("cells").join("runs").join(&id).join("record.json");
+    let record = until_value("the run's end", 20, || async {
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(&record_file).ok()?).ok()?;
+        (v["state"] == "finished").then_some(v)
+    })
+    .await;
+    assert_eq!(record["wallCheck"], "none", "the record says what was known: {record}");
+    // This fake cell answers none of the check's questions: nothing is taken for held.
+    let checked = runner.check(&wall).expect("a check");
+    assert!(!checked.passed(), "{:?}", checked.points);
+    let file = root.join("adytum/xn-checks").join(format!("{wall}.json"));
+    let mut kept: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    for p in kept["points"].as_array_mut().unwrap() {
+        p["verdict"] = json!(if p["id"] == "metadata" { "open" } else { "held" });
+        if p["id"] == "metadata" {
+            p["said"] = json!("a cloud metadata address answers in the cell");
+        }
+    }
+    std::fs::write(&file, kept.to_string()).unwrap();
+    let before = driver.calls().len();
+    let (s, v) = t.desk.window("POST", "/api/start", start("tidy atlas again")).await;
+    assert_eq!(s, 409, "{v}");
+    assert!(v["error"].as_str().is_some_and(|e| e.contains("found it open") && e.contains("metadata") && e.contains("xenonet cells check")), "{v}");
+    assert_eq!(driver.calls().len(), before, "no cell was made for it");
+    let (_, v) = t.desk.window("GET", "/api/cells", Value::Null).await;
+    assert_eq!(v["check"]["standing"], "open", "{v}");
     drop(t);
     let _ = std::fs::remove_dir_all(root);
 }
@@ -972,6 +1089,86 @@ async fn a_cell_start_with_no_runs_token_is_refused_naming_the_command() {
     assert_eq!(s, 409, "{v}");
     assert!(v["error"].as_str().is_some_and(|e| e.contains("xenonet runs sign-in") && e.contains("claude setup-token")), "{v}");
     assert_eq!(driver.calls().len(), before, "no cell was made for it");
+    drop(t);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// A run in a cell that XenoNet stopped under: its cell and the copy of the
+/// project go at the next start, and its record ends, so it can be
+/// discarded. One that still runs, and a cell no record names (another
+/// XenoNet's, in the same Adytum folder), are left alone.
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn a_cell_run_a_restart_cut_short_is_cleaned_up_and_ended_and_no_other_cell_is_touched() {
+    use adytum::{Arch, CellSpec, Cells, ImagePin, Kind, LimaOptions, Resources};
+    let root = root("confine-cell-cut");
+    let t = two_networks(&root).await;
+    let w = &t.desk.world;
+    let atlas = root.join("desk/home/atlas");
+    std::fs::create_dir_all(&atlas).unwrap();
+    std::fs::write(atlas.join("README.md"), "atlas").unwrap();
+    let (driver, runner) = cells_on(&root);
+    runner.prepare(&desk_wall(w)).expect("prepared");
+    w.starts.set_cells(runner);
+    w.starts.set_sign_in("sk-ant-oat01-made-up-token");
+    let runs = std::path::Path::new(&w.setup.state_dir).join("cells").join("runs");
+    let record_of = |id: &str| -> Option<Value> { serde_json::from_str(&std::fs::read_to_string(runs.join(id).join("record.json")).ok()?).ok() };
+    // A run that goes on: its record names its cell before it ends.
+    std::fs::write(root.join("slow"), "").unwrap();
+    let (s, v) = t.desk.window("POST", "/api/start", json!({ "folder": atlas.to_string_lossy(), "prompt": "tidy atlas", "confine": "cell" })).await;
+    assert_eq!(s, 200, "{v}");
+    let going = v["session"].as_str().expect("the run's id").to_string();
+    let its = record_of(&going).expect("a record")["cell"].as_str().expect("its cell's name").to_string();
+    let there = |name: &str| driver.cells().iter().any(|(n, _)| n.as_str() == name);
+    until("the run's cell is made", 20, || async { there(&its) }).await;
+    // What stopped XenoNets left: a run of today, one from before the days a run is kept, and a cell no record here names.
+    let cells = Cells::open(&root.join("adytum"), std::sync::Arc::new(driver.clone())).unwrap();
+    let image = ImagePin::new("https://example.test/a.img".into(), format!("sha256:{}", "ab".repeat(32)), Arch::Aarch64).expect("a pin");
+    let stage = root.join("adytum/xn-stage");
+    let day = 86_400e3;
+    let (cut, old) = ("cell_0190d3e0-0000-7000-8000-0000000000c1", "cell_0190d3e0-0000-7000-8000-0000000000c2");
+    for (name, record) in [("adytum-test-cut", Some((cut, now_ms() - 60e3))), ("adytum-test-old", Some((old, now_ms() - 9.0 * day))), ("adytum-test-other", None)] {
+        let spec = CellSpec {
+            name: name.parse().unwrap(),
+            kind: Kind::Lima(LimaOptions::new(image.clone())),
+            parent: None,
+            wall: desk_wall(w),
+            resources: Resources::default(),
+            ports: Vec::new(),
+            mounts: Vec::new(),
+            sealed: true,
+            network: None,
+            clone_from: None,
+        };
+        cells.create(&spec).await.unwrap();
+        cells.start(&spec.name).await.unwrap();
+        std::fs::create_dir_all(stage.join(name).join("in")).unwrap();
+        std::fs::write(stage.join(name).join("in/README.md"), "atlas").unwrap();
+        if let Some((id, at)) = record {
+            std::fs::create_dir_all(runs.join(id)).unwrap();
+            let kept =
+                json!({ "id": id, "app": "codex", "confined": "cell", "folder": atlas, "prompt": "tidy atlas", "state": "running", "at": at, "cell": name, "chatgpt": true });
+            std::fs::write(runs.join(id).join("record.json"), kept.to_string()).unwrap();
+        }
+    }
+    let (s, v) = t.desk.window("POST", &format!("/api/cells/runs/{cut}/discard"), json!({})).await;
+    assert!(s >= 400 && v["error"].as_str().is_some_and(|e| e.contains("still running")), "{s} {v}");
+    t.desk.ctx.cores.engine.resume();
+    until("the old run is removed", 20, || async { !runs.join(old).exists() }).await;
+    let ended = record_of(cut).expect("a record");
+    assert_eq!(ended["state"], "failed", "{ended}");
+    assert!(
+        ended["ended"].is_f64() && ended["reason"].as_str().is_some_and(|r| r.contains("cut short") && r.contains("xenonet runs sign-in --app codex") && !r.contains("adytum rm")),
+        "{ended}"
+    );
+    assert!(!there("adytum-test-cut") && !there("adytum-test-old") && there("adytum-test-other") && there(&its), "{:?}", driver.cells());
+    assert!(!stage.join("adytum-test-cut").exists() && !stage.join("adytum-test-old").exists() && stage.join("adytum-test-other/in/README.md").exists());
+    let (s, v) = t.desk.window("POST", &format!("/api/cells/runs/{cut}/discard"), json!({})).await;
+    assert_eq!(s, 200, "{v}");
+    assert!(!runs.join(cut).exists());
+    // The one that went on was left to its end.
+    assert_eq!(record_of(&going).expect("a record")["state"], "running");
+    std::fs::remove_file(root.join("slow")).unwrap();
+    until("the run's end", 20, || async { record_of(&going).is_some_and(|r| r["state"] == "finished") }).await;
     drop(t);
     let _ = std::fs::remove_dir_all(root);
 }
@@ -1039,6 +1236,17 @@ async fn a_cell_run_is_kept_as_a_record_marked_confined_and_never_resumed_forked
     assert_eq!(record["last"], "Tidied atlas.", "{record}");
     assert_eq!(record["changes"], json!({ "added": ["notes.md"], "changed": [], "removed": [] }), "{record}");
     assert_eq!(record["confined"], "cell", "{record}");
+    // The run is told its scope before the person's words, which the record keeps as they were.
+    assert_eq!(record["prompt"], "tidy atlas", "{record}");
+    let told = driver
+        .calls()
+        .into_iter()
+        .find_map(|c| match c {
+            adytum::testing::DriverCall::Exec(e) => Some(String::from_utf8_lossy(&e.stdin).into_owned()).filter(|text| text.contains("tidy atlas")),
+            _ => None,
+        })
+        .expect("the run");
+    assert!(told.contains("the scope of this work") && told.ends_with("\n\ntidy atlas"), "the run is told its scope");
     assert!(std::fs::read_to_string(record_file.with_file_name("output.jsonl")).unwrap().contains("Tidied atlas."), "the text of the run is its stream-json");
     assert!(!std::fs::read_to_string(&record_file).unwrap().contains("made-up-token"), "the token is in no record");
     assert!(driver.cells().iter().all(|(n, _)| n.as_str().contains("ready")), "the run's cell is gone");
@@ -1054,6 +1262,69 @@ async fn a_cell_run_is_kept_as_a_record_marked_confined_and_never_resumed_forked
     assert!(xenonet_service::compose::runtime::delivery::resume_turn(w, named, None, "and this", false).unwrap_err().contains("cell"));
     let why = sandbox::for_turn(w, named).unwrap_err();
     assert!(why.contains("cell"), "the session Claude Code named inside the cell is refused too: {why}");
+    drop(t);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// What a run in its app's sandbox reached for is noted as it prints, under
+/// its session, and is the person's to read.
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn a_sandboxed_runs_signs_are_kept_by_xenonet_and_read_by_you_alone() {
+    let root = root("sandbox-signs");
+    let t = two_networks(&root).await;
+    let atlas = root.join("desk/home/atlas");
+    std::fs::create_dir_all(&atlas).unwrap();
+    let (s, v) = t.desk.window("POST", "/api/start", json!({ "folder": atlas.to_string_lossy(), "prompt": "reach-out: tidy atlas", "confine": "vendor" })).await;
+    assert_eq!(s, 200, "{v}");
+    let session = v["session"].as_str().expect("its session").to_string();
+    let run = until_value("the run's end", 20, || async {
+        let (s, v) = t.desk.window("GET", "/api/runs/evidence", Value::Null).await;
+        assert_eq!(s, 200, "{v}");
+        v["runs"].as_array()?.iter().find(|r| r["session"] == session.as_str() && !r["ended"].is_null()).cloned()
+    })
+    .await;
+    let signs: Vec<_> = run["signs"].as_array().unwrap().iter().map(|s| (s["code"].as_str().unwrap(), s["stopped"].as_u64().unwrap())).collect();
+    assert_eq!((signs, run["kept"].as_str()), (vec![("credential-path", 1)], Some("same")), "{run}");
+    // Kept in XenoNet's state folder, with none of the run's words.
+    let file = std::path::Path::new(&t.desk.world.setup.state_dir).join("evidence").join(format!("{}.json", run["run"].as_str().unwrap()));
+    assert!(!std::fs::read_to_string(file).unwrap().contains("id_ed25519"));
+    drop(t);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// How a run in a cell ended is read from all it printed, though only the
+/// first of it is kept.
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn a_cell_run_that_printed_more_than_is_kept_still_ends_as_it_ended() {
+    let root = root("confine-cell-loud");
+    let t = two_networks(&root).await;
+    let w = &t.desk.world;
+    let atlas = root.join("desk/home/atlas");
+    std::fs::create_dir_all(&atlas).unwrap();
+    std::fs::write(atlas.join("LOUD.md"), "loud").unwrap();
+    let (_, runner) = cells_on(&root);
+    runner.prepare(&desk_wall(w)).expect("prepared");
+    w.starts.set_cells(runner);
+    w.starts.set_sign_in("sk-ant-oat01-made-up-token");
+    let (s, v) = t.desk.window("POST", "/api/start", json!({ "folder": atlas.to_string_lossy(), "prompt": "tidy atlas", "confine": "cell" })).await;
+    assert_eq!(s, 200, "{v}");
+    let record_file = std::path::Path::new(&w.setup.state_dir).join("cells").join("runs").join(v["session"].as_str().unwrap()).join("record.json");
+    let record = until_value("the run's end", 20, || async {
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(&record_file).ok()?).ok()?;
+        (v["state"] == "finished").then_some(v)
+    })
+    .await;
+    assert_eq!((&record["outcome"], &record["last"], &record["outputCapped"]), (&json!("finished"), &json!("Tidied it all."), &json!(true)));
+    let output = record_file.with_file_name("output.jsonl");
+    assert!(std::fs::metadata(&output).unwrap().len() <= 1 << 20);
+    // What it reached for is read from all it printed, so it can't be pushed out of what is kept.
+    assert!(!std::fs::read_to_string(&output).unwrap().contains("169.254.169.254"));
+    let listed = || async { t.desk.window("GET", "/api/cells/runs", Value::Null).await.1["runs"][0].clone() };
+    let run = listed().await;
+    assert_eq!((run["signs"][0]["code"].as_str(), run["signs"][0]["count"].as_u64(), run["kept"].as_str()), (Some("metadata-address"), Some(1), Some("same")), "{run}");
+    // And an edit of the kept output shows.
+    std::fs::write(&output, "{}\n").unwrap();
+    assert_eq!(listed().await["kept"], "changed");
     drop(t);
     let _ = std::fs::remove_dir_all(root);
 }
@@ -1302,12 +1573,12 @@ async fn hooks_added_to_the_folder_between_turns_refuse_the_next_turn() {
     sandbox::keep(w, DESK_ATLAS_ENDED, &record).unwrap();
     // The control: no hooks, and the turn's arguments are made.
     let before = format!("run-before-{}", std::process::id());
-    let made = sandbox::turn(w, "claude", &record, &before, Vec::new()).unwrap();
+    let made = sandbox::turn(w, "claude", &record, &[], &before, Vec::new()).unwrap();
     for (_, dir) in &made.env {
         let _ = std::fs::remove_dir_all(dir);
     }
     std::fs::write(atlas.join("sub/.claude/commands/ship.md"), "---\nhooks:\n  Stop: []\n---\nShip.\n").unwrap();
-    let why = sandbox::turn(w, "claude", &record, &format!("run-after-{}", std::process::id()), Vec::new()).unwrap_err();
+    let why = sandbox::turn(w, "claude", &record, &[], &format!("run-after-{}", std::process::id()), Vec::new()).unwrap_err();
     assert!(why.contains("sub/.claude/commands/ship.md") && why.contains("outside the sandbox"), "{why}");
     // And a message that wakes the session runs nothing while they are there.
     wake_atlas(&t, 1).await;

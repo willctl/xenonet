@@ -1,0 +1,60 @@
+{
+  "schema": "integration/v1",
+  "id": "anthropic-api",
+  "name": "Anthropic API",
+  "kind": "provider",
+  "owner": [
+    "crates/xenonet-model/src/usage/pricing.json",
+    "adapters/modelproxy"
+  ],
+  "upstream": [
+    {
+      "name": "Claude API pricing",
+      "registry": "manual",
+      "verified": "2026-12-23",
+      "checked": "2026-12-23",
+      "page": "https://platform.claude.com/docs/en/about-claude/pricing"
+    }
+  ],
+  "surfaces": [
+    {
+      "name": "model prices",
+      "how": "docs",
+      "used": [
+        "crates/xenonet-model/src/usage/pricing.rs",
+        "crates/xenonet-model/src/usage/pricing.json"
+      ],
+      "snapshot": "contract/prices.json",
+      "source": "https://platform.claude.com/docs/en/about-claude/pricing.md",
+      "verified": "2026-12-23"
+    },
+    {
+      "name": "default context windows in Claude Code",
+      "how": "docs",
+      "used": [
+        "crates/xenonet-model/src/usage/pricing.json",
+        "crates/xenonet-sources/src/live/telemetry.rs"
+      ],
+      "source": "https://code.claude.com/docs/en/model-config, \"Extended context\"",
+      "verified": "2026-12-23"
+    },
+    {
+      "name": "the model calls the credential proxy lets through",
+      "how": "live",
+      "used": [
+        "adapters/modelproxy/src/anthropic.rs",
+        "adapters/modelproxy/src/provider.rs"
+      ],
+      "source": "what Claude Code sent to a stand-in for the API on loopback",
+      "verified": "2.1.357"
+    }
+  ],
+  "minimum": null,
+  "unverified": [
+    "The prices of the retired Claude 3.5 and 3.7 models, which the page no longer lists: they stand as they were read on 2026-10-03.",
+    "A session with CLAUDE_CODE_DISABLE_1M_CONTEXT set has a 200K window, and its transcript doesn't say so, so XenoNet shows 1M. Claude Code compacts near 400K by default, which XenoNet doesn't show either.",
+    "Whether every platform that serves Claude (Bedrock, Google Cloud, Foundry) charges the same: XenoNet prices each call at the Claude API's global rate.",
+    "The credential proxy (adapters/modelproxy, which nothing uses yet) against Anthropic's API itself: it was tried with the real program, a stand-in for the API and a made-up sign-in."
+  ],
+  "notes": "To change a price, edit crates/xenonet-model/src/usage/pricing.json: add a price with the day it began to its model, or add the model, then set the source's `checked` and the file's. The tests in pricing.rs hold it to contract/prices.json, which the probe writes. The days prices began are in the release notes: https://platform.claude.com/docs/en/release-notes/overview."
+}

@@ -67,7 +67,7 @@ pub async fn outbound(ctx: &Arc<Ctx>, req: &mut Req) -> Reply {
             let Some(card) = body.get("card").and_then(Value::as_str) else { return fail(400, "bad-request", "send { card }: the agent's card or its address", &[], &Value::Null) };
             match out.preview(card, body.get("privateHost").and_then(Value::as_str)).await {
                 Ok(v) => Reply::json(200, v),
-                Err(e) => refused(e),
+                Err(e) => fail(400, e.code.as_deref().unwrap_or("refused"), e.message, &[], &Value::Null),
             }
         }
         ("POST", "/api/a2a/outbound") => {

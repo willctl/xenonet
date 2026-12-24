@@ -28,14 +28,38 @@ pub fn place() -> Option<Place> {
 /// by asking the supervisor, which would only find this one running.
 static SUPERVISED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// The registration for `port`, when there's one: its place.
+/// The registration for `port`, when there's one: its place. None also
+/// where this login can't reach the account's systemd: it couldn't start
+/// the service, and holds none, so the service is started beside it.
 pub fn registered_for(port: &str) -> Option<Place> {
     if SUPERVISED.load(std::sync::atomic::Ordering::Relaxed) {
         return None;
     }
     let place = place()?;
     let text = Disk.read(&place.file)?;
-    (supervisor::port_of(&text) == port).then_some(place)
+    if supervisor::port_of(&text) != port {
+        return None;
+    }
+    if place.kind == supervisor::Kind::Systemd && supervisor::seen(&place, &Disk, &mut System).error.is_some() {
+        return None;
+    }
+    Some(place)
+}
+
+/// `env` as the service the registration started has it: its port and the
+/// runtime folder it's found through, which may not be this command's. The
+/// same `env` where there's no registration.
+pub fn registered_env(env: &Value, place: &Place) -> Value {
+    Disk.read(&place.file).map_or_else(|| env.clone(), |text| env_of(env, &supervisor::settings_of(place.kind, &text)))
+}
+
+fn env_of(env: &Value, kept: &[(String, String)]) -> Value {
+    let mut out = env.as_object().cloned().unwrap_or_default();
+    for k in ["XENONET_PORT", "XENONET_RUNTIME_DIR", "XDG_STATE_HOME"] {
+        // Empty reads as unset, over one this command's environment has.
+        out.insert(k.into(), json!(kept.iter().find(|(had, _)| had == k).map_or("", |(_, v)| v)));
+    }
+    Value::Object(out)
 }
 
 fn this_binary() -> String {
@@ -178,7 +202,7 @@ pub fn start(env: &Value, place: &Place) -> Result<(), Fail> {
         }
         std::thread::sleep(std::time::Duration::from_millis(200));
     }
-    Err(Fail::error("XenoNet Service did not start. See its service log."))
+    Err(super::components::did_not_start(env))
 }
 
 // ---------- xenonet service run ----------
@@ -473,6 +497,14 @@ mod tests {
         let settings: Vec<String> = ["XENONET_STATE_DIR=D:\\Xeno Net\\state", "PATH=C:\\elsewhere", "XENONET_ACTORS=1", "plain"].map(String::from).to_vec();
         assert_eq!(with_settings(&given, &settings), json!({ "XENONET_PORT": "47850", "XENONET_STATE_DIR": "D:\\Xeno Net\\state", "XENONET_ACTORS": "1" }));
         assert_eq!(with_settings(&given, &[]), given);
+    }
+
+    #[test]
+    fn a_registrations_service_is_asked_on_its_own_port_and_folder() {
+        let kept = vec![("XENONET_RUNTIME_DIR".to_string(), "/data/run".to_string()), ("XENONET_ACTORS".into(), "1".into())];
+        assert_eq!(env_of(&json!({ "XENONET_PORT": "47850" }), &kept), json!({ "XENONET_PORT": "", "XENONET_RUNTIME_DIR": "/data/run", "XDG_STATE_HOME": "" }));
+        let port = vec![("XENONET_PORT".to_string(), "47860".to_string())];
+        assert_eq!(env_of(&json!({}), &port)["XENONET_PORT"], json!("47860"));
     }
 
     #[test]

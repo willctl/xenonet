@@ -562,6 +562,13 @@ mod tests {
     }
 
     #[test]
+    fn a_cells_copy_leaves_out_every_file_a_vendor_run_for_others_cannot_read() {
+        for name in xenonet_adapter::secrets::FILES {
+            assert!(COPY_EXCLUDE.contains(&name), "{name} is left out of a cell: {COPY_EXCLUDE:?}");
+        }
+    }
+
+    #[test]
     fn a_malformed_wall_is_refused() {
         assert_eq!(check_wall("work", &person("git:x")), Err(ConfineError::WallMalformed("work".into())));
         assert_eq!(check_wall("", &person("git:x")), Err(ConfineError::WallMalformed(String::new())));

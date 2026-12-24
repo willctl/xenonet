@@ -24,7 +24,7 @@
 
 use regex::Regex;
 use rusqlite::types::Value as Sql;
-use rusqlite::{params_from_iter, Connection, OptionalExtension};
+use rusqlite::{Connection, OptionalExtension};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -238,6 +238,10 @@ pub fn docs_in(raw: Value, app: &str, file: &LineFile) -> Result<Vec<Doc>, TypeE
     // A record that isn't shaped as its app writes one fails where search
     // read it first.
     line.checked()?;
+    // A fork's copied replies are found in the session that asked for them.
+    if line.copied() {
+        return Ok(Vec::new());
+    }
     docs_of(&line.events(file))
 }
 
@@ -279,7 +283,7 @@ pub fn fts_query(q: &str) -> String {
 }
 
 // Matched on the path in ASCII lowercase, as JS's /i matches it.
-static SUBAGENT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"/([0-9a-f-]{36})/subagents/[^/]+\.jsonl\z").expect("a fixed pattern"));
+static SUBAGENT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"/([0-9a-f-]{36})/subagents/(?:[^/]+/)*agent-[^/]+\.jsonl\z").expect("a fixed pattern"));
 static UUID_FILE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl(\.zst)?\z").expect("a fixed pattern"));
 
 /// The session a transcript is of: a Claude Code subagent's file is its
@@ -349,17 +353,6 @@ fn sql_is(v: &Sql, n: f64) -> bool {
         Sql::Integer(i) => *i as f64 == n,
         Sql::Real(r) => *r == n,
         _ => false,
-    }
-}
-
-/// A JS value bound as node:sqlite binds it: a number as a double, a
-/// string as text, null as NULL; anything else it refuses.
-pub fn sql_param(v: &Value, i: usize) -> Result<Sql, Error> {
-    match v {
-        Value::Null => Ok(Sql::Null),
-        Value::Number(n) => Ok(Sql::Real(n.as_f64().unwrap_or(f64::NAN))),
-        Value::String(s) => Ok(Sql::Text(s.clone())),
-        _ => Err(Error::Sql(format!("Provided value cannot be bound to SQLite parameter {}.", i + 1))),
     }
 }
 
@@ -460,19 +453,56 @@ pub struct Search {
     pub roots: Vec<Root>,
     db: Option<Connection>,
     prepared: bool,
-    /// Counts the connections opened, so a handle to a closed one stays closed.
-    pub generation: u64,
+}
+
+// One that isn't there yet is kept, and has no transcripts until it is: an
+// app makes its folder with its first session.
+fn folders(roots: &[(String, String)]) -> Vec<Root> {
+    roots.iter().filter(|(dir, _)| !dir.is_empty()).map(|(dir, app)| Root { dir: dir.clone(), app: app.clone() }).collect()
+}
+
+// How the paths under a folder start.
+fn under(dir: &str) -> String {
+    let sep = std::path::MAIN_SEPARATOR;
+    if dir.ends_with(sep) {
+        dir.to_string()
+    } else {
+        format!("{dir}{sep}")
+    }
 }
 
 const NOT_OPEN: &str = "database is not open";
 
 impl Search {
-    /// The index in `db_file`, of the transcripts under the folders that
-    /// are there (`roots`: each folder, with its app).
+    /// The index in `db_file`, of the transcripts under `roots`: each
+    /// folder, with its app.
     pub fn new(db_file: Option<&str>, roots: &[(String, String)]) -> Search {
-        let mut roots: Vec<Root> = roots.iter().map(|(dir, app)| Root { dir: dir.clone(), app: app.clone() }).collect();
-        roots.retain(|r| !r.dir.is_empty() && Path::new(&r.dir).exists());
-        Search { db_file: db_file.map(String::from), roots, db: None, prepared: false, generation: 0 }
+        Search { db_file: db_file.map(String::from), roots: folders(roots), db: None, prepared: false }
+    }
+
+    /// Indexes the transcripts under these folders from now on, in place of
+    /// those before. What the index holds of the others stays until
+    /// `drop_under`.
+    pub fn read_from(&mut self, roots: &[(String, String)]) {
+        self.roots = folders(roots);
+    }
+
+    /// Takes out what the index holds of the transcripts under a folder.
+    pub fn drop_under(&self, dir: &str) -> Result<(), Error> {
+        let db = self.ready("exec")?;
+        let prefix = under(dir);
+        let n = utf16::len(&prefix) as f64;
+        db.execute_batch("begin")?;
+        let step = || -> rusqlite::Result<()> {
+            db.execute("delete from docs where substr(file, 1, ?) = ?", (n, &prefix))?;
+            db.execute("delete from files where substr(path, 1, ?) = ?", (n, &prefix))?;
+            db.execute_batch("commit")
+        };
+        if let Err(e) = step() {
+            self.rollback()?;
+            return Err(e.into());
+        }
+        Ok(())
     }
 
     pub fn is_open(&self) -> bool {
@@ -483,12 +513,18 @@ impl Search {
         self.db.as_ref().ok_or_else(|| Error::Sql(NOT_OPEN.into()))
     }
 
-    /// Opens the file, making its folder first.
+    /// Opens the file, making its folder first. It holds what was said in
+    /// every session, so only its owner can read it.
     pub fn connect(&mut self) -> Result<(), Error> {
         let Some(file) = &self.db_file else { return Err(Error::Type(TypeError("The \"path\" argument must be of type string. Received undefined".into()))) };
         if let Some(dir) = Path::new(file).parent().filter(|d| !d.as_os_str().is_empty()) {
-            std::fs::create_dir_all(dir).map_err(|e| Error::Sql(e.to_string()))?;
+            let mut made = std::fs::DirBuilder::new();
+            #[cfg(unix)]
+            std::os::unix::fs::DirBuilderExt::mode(&mut made, 0o700);
+            made.recursive(true).create(dir).map_err(|e| Error::Sql(e.to_string()))?;
         }
+        #[cfg(unix)]
+        private(file);
         let db = Connection::open(file)?;
         db.busy_timeout(Duration::ZERO)?;
         use rusqlite::config::DbConfig;
@@ -496,7 +532,6 @@ impl Search {
         db.set_db_config(DbConfig::SQLITE_DBCONFIG_DQS_DML, false)?;
         db.set_db_config(DbConfig::SQLITE_DBCONFIG_DQS_DDL, false)?;
         self.db = Some(db);
-        self.generation += 1;
         Ok(())
     }
 
@@ -562,11 +597,10 @@ impl Search {
         for f in found {
             drop.execute([f])?;
         }
-        let mut under = db.prepare("delete from files where substr(path, 1, ?) = ?")?;
+        let mut in_it = db.prepare("delete from files where substr(path, 1, ?) = ?")?;
         for r in self.roots.iter().filter(|r| r.app == app) {
-            let sep = std::path::MAIN_SEPARATOR;
-            let prefix = if r.dir.ends_with(sep) { r.dir.clone() } else { format!("{}{sep}", r.dir) };
-            under.execute((utf16::len(&prefix) as f64, prefix))?;
+            let prefix = under(&r.dir);
+            in_it.execute((utf16::len(&prefix) as f64, prefix))?;
         }
         Ok(())
     }
@@ -826,67 +860,16 @@ impl Search {
             })
             .collect())
     }
+}
 
-    // ---------- the handle a caller reads the index by ----------
-
-    // The connection a handle was made for, while it's open.
-    fn handle(&self, generation: u64) -> Result<&Connection, Error> {
-        if generation != self.generation {
-            return Err(Error::Sql(NOT_OPEN.into()));
-        }
-        self.db()
-    }
-
-    fn binds(params: &[Value]) -> Result<Vec<Sql>, Error> {
-        params.iter().enumerate().map(|(i, v)| sql_param(v, i)).collect()
-    }
-
-    /// Checks a statement compiles, as a prepare does.
-    pub fn check(&self, generation: u64, sql: &str) -> Result<(), Error> {
-        self.handle(generation)?.prepare(sql)?;
-        Ok(())
-    }
-
-    /// Closes the connection a handle was made for.
-    pub fn close_handle(&mut self, generation: u64) -> Result<(), Error> {
-        self.handle(generation)?;
-        self.close();
-        Ok(())
-    }
-
-    /// A statement's rows (`all`), or its first (`!all`), each as its
-    /// columns and their values.
-    pub fn query(&self, generation: u64, sql: &str, params: &[Value], all: bool) -> Result<Vec<Vec<(String, Out)>>, Error> {
-        let db = self.handle(generation)?;
-        let mut stmt = db.prepare(sql)?;
-        let names: Vec<String> = stmt.column_names().map(String::from).collect();
-        let mut rows = stmt.query(params_from_iter(Self::binds(params)?))?;
-        let mut out = Vec::new();
-        while let Some(r) = rows.next()? {
-            let mut row = Vec::with_capacity(names.len());
-            for (i, name) in names.iter().enumerate() {
-                row.push((name.clone(), sql_out(&r.get::<_, Sql>(i)?)));
-            }
-            out.push(row);
-            if !all {
-                break;
-            }
-        }
-        Ok(out)
-    }
-
-    /// Runs a statement: { changes, lastInsertRowid }.
-    pub fn run_sql(&self, generation: u64, sql: &str, params: &[Value]) -> Result<(f64, f64), Error> {
-        let db = self.handle(generation)?;
-        let mut stmt = db.prepare(sql)?;
-        let mut rows = stmt.query(params_from_iter(Self::binds(params)?))?;
-        while rows.next()?.is_some() {}
-        Ok((db.changes() as f64, db.last_insert_rowid() as f64))
-    }
-
-    pub fn exec(&self, generation: u64, sql: &str) -> Result<(), Error> {
-        self.handle(generation)?.execute_batch(sql)?;
-        Ok(())
+// The index made its owner's alone before SQLite opens it, since the files
+// SQLite keeps beside it take its mode; and one from before, with those files.
+#[cfg(unix)]
+fn private(file: &str) {
+    use std::os::unix::fs::OpenOptionsExt;
+    let _ = std::fs::OpenOptions::new().create(true).append(true).mode(0o600).open(file);
+    for end in ["", "-wal", "-shm", "-journal"] {
+        let _ = xenonet_os::private_file::chmod_600(Path::new(&format!("{file}{end}")));
     }
 }
 
@@ -900,6 +883,37 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    // A statement's first column.
+    fn column(s: &Search, sql: &str) -> Vec<Out> {
+        let mut stmt = s.db().unwrap().prepare(sql).unwrap();
+        let rows = stmt.query_map([], |r| r.get::<_, Sql>(0)).unwrap();
+        rows.map(|v| sql_out(&v.unwrap())).collect()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn only_its_owner_can_read_the_index() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tmp("private");
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        let file = d.join("cache/search.sqlite");
+        let mut s = Search::new(file.to_str(), &[]);
+        s.connect().unwrap();
+        s.prepare().unwrap();
+        assert_eq!((mode(&file), mode(&d.join("cache"))), (0o600, 0o700));
+        drop(s);
+        // One from before, in a folder of your own: the file alone changes.
+        let wal = d.join("search.sqlite-wal");
+        for f in [&d.join("search.sqlite"), &wal] {
+            std::fs::write(f, "").unwrap();
+            std::fs::set_permissions(f, std::fs::Permissions::from_mode(0o644)).unwrap();
+        }
+        std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o755)).unwrap();
+        private(&d.join("search.sqlite").to_string_lossy());
+        assert_eq!((mode(&d.join("search.sqlite")), mode(&wal), mode(&d)), (0o600, 0o600, 0o755));
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]
@@ -941,12 +955,30 @@ mod tests {
         );
     }
 
+    // A transcript Claude Code wrote, from its adapter's tests.
+    fn recorded(name: &str) -> Vec<Value> {
+        let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../adapters/claude-code/tests/fixtures/transcripts").join(name);
+        std::fs::read_to_string(file).unwrap().lines().map(|l| json::parse(l).unwrap()).collect()
+    }
+
+    #[test]
+    fn a_forks_copied_replies_are_found_in_its_original() {
+        let replies = |name: &str| -> Vec<String> {
+            recorded(name).into_iter().flat_map(|raw| docs_from_line(raw, "claude", false).unwrap()).filter(|d| d.role == "assistant").map(|d| d.text).collect()
+        };
+        assert_eq!(replies("tools-and-compact.jsonl"), ["all done", "resumed"]);
+        assert_eq!(replies("fork.jsonl"), ["forked"]);
+    }
+
     #[test]
     fn queries_and_sessions() {
         assert_eq!(fts_query("a-b c"), "\"a\"* AND \"b\"* AND \"c\"*");
         assert_eq!(fts_query("¿Qué? ñandú_2 ✓"), "\"Qué\"* AND \"ñandú_2\"*");
         assert_eq!(fts_query("  "), "");
         assert_eq!(session_of("/c/p/11111111-1111-1111-1111-111111111111/subagents/agent-a.jsonl", "claude").as_deref(), Some("claude:11111111-1111-1111-1111-111111111111"));
+        let run = "/c/p/11111111-1111-1111-1111-111111111111/subagents/workflows/wf_1";
+        assert_eq!(session_of(&format!("{run}/agent-a.jsonl"), "claude").as_deref(), Some("claude:11111111-1111-1111-1111-111111111111"), "a workflow's agent");
+        assert_eq!(session_of(&format!("{run}/journal.jsonl"), "claude"), None);
         assert_eq!(session_of(r"C:\c\p\AAAAAAAA-1111-1111-1111-111111111111.JSONL", "claude").as_deref(), Some("claude:AAAAAAAA-1111-1111-1111-111111111111"));
         assert_eq!(session_of("/x/rollout-2026-22222222-2222-2222-2222-222222222222.jsonl.zst", "codex").as_deref(), Some("codex:22222222-2222-2222-2222-222222222222"));
         assert_eq!(session_of("/x/22222222-2222-2222-2222-222222222222.jsonl", "codex"), None);
@@ -998,8 +1030,7 @@ mod tests {
         assert_eq!(index(&s), 1.0);
         assert_eq!(s.counts().unwrap(), (1.0, 1.0));
         assert_eq!(s.search("mailgun", 30.0).unwrap().len(), 0);
-        let rows = s.query(s.generation, "select typeof(ts) t, ts from docs", &[], true).unwrap();
-        assert_eq!(rows[0][0].1, Out::Str("real".into()), "a JS number goes in as a double");
+        assert_eq!(column(&s, "select typeof(ts) from docs"), [Out::Str("real".into())], "a JS number goes in as a double");
         s.close();
         assert_eq!(s.search("mailgun", 30.0).unwrap_err(), Error::Sql(NOT_OPEN.into()));
         std::fs::remove_dir_all(&d).unwrap();
@@ -1035,7 +1066,7 @@ mod tests {
             s.commit(&plan, Some(&run)).unwrap();
             run.n
         };
-        let texts = |s: &Search| -> Vec<Out> { s.query(s.generation, "select text from docs order by rowid", &[], true).unwrap().into_iter().map(|r| r[0].1.clone()).collect() };
+        let texts = |s: &Search| column(s, "select text from docs order by rowid");
         assert_eq!(index(&s), 2.0);
         assert_eq!(texts(&s), [Out::Str("Add refunds to the API.".into()), Out::Str("Refunds".into())]);
         // The reply goes on in the next read, from where the last one left it.

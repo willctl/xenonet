@@ -2,13 +2,15 @@
 //! threads and rustls's own stream) with a test CA and its key made for
 //! these tests (../fixtures). It serves a card, answers
 //! SendStreamingMessage with each state a task can reach by the words it's
-//! sent ("hello", "more", "sign in", "fail", "drop"), drops one stream half
-//! way and answers SubscribeToTask after, and echoes the bearer in its
-//! errors. The service's tests use it too.
+//! sent ("hello", "chunks", "more", "sign in", "fail", "drop"…), drops one
+//! stream half way and answers SubscribeToTask after (as a test says, or
+//! with its own answer), and echoes the bearer in its errors. The service's
+//! tests use it too.
 
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use serde_json::{json, Value};
+use std::collections::VecDeque;
 use std::fmt::Write as _;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -27,6 +29,17 @@ pub struct Seen {
     pub version: String,
     /// The interface's host:port, when it isn't the card's.
     pub interface: Option<String>,
+    /// The tenant its interface names, when it serves several.
+    pub tenant: Option<String>,
+    /// The A2A-Version each read of the card asked for.
+    pub card_versions: Vec<String>,
+    /// What each SubscribeToTask streams, the next one first, or None to
+    /// refuse it as an agent does for a task that ended; with none left, a
+    /// completed task.
+    pub subscribe: VecDeque<Option<Vec<Value>>>,
+    /// The task as GetTask answers it, or None when the agent has no such
+    /// task.
+    pub task: Option<Value>,
 }
 
 pub struct Fake {
@@ -37,6 +50,7 @@ pub struct Fake {
 pub fn tls() -> Arc<rustls::ServerConfig> {
     let certs: Vec<CertificateDer<'static>> = CertificateDer::pem_slice_iter(include_bytes!("../fixtures/localhost.pem")).map(Result::unwrap).collect();
     let key = PrivateKeyDer::from_pem_slice(include_bytes!("../fixtures/localhost.key")).unwrap();
+    #[expect(deprecated, reason = "ring, as xenonet_os::net::tls_provider says")]
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let config = rustls::ServerConfig::builder_with_provider(provider).with_safe_default_protocol_versions().unwrap().with_no_client_auth().with_single_cert(certs, key).unwrap();
     Arc::new(config)
@@ -87,7 +101,12 @@ fn rpc_result(id: &Value, result: Value) -> Value {
     json!({ "jsonrpc": "2.0", "id": id, "result": result })
 }
 
-fn task(state: &str, text: Option<&str>) -> Value {
+fn rpc_error(s: &mut Stream, id: &Value, code: i32, message: &str) {
+    let e = json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } });
+    answer(s, "200 OK", &[("content-type", "application/json".to_string())], e.to_string().as_bytes());
+}
+
+pub fn task(state: &str, text: Option<&str>) -> Value {
     let mut status = json!({ "state": state });
     if let Some(t) = text {
         status["message"] = json!({ "messageId": format!("m-{state}"), "role": "ROLE_AGENT", "parts": [{ "text": t }] });
@@ -95,12 +114,17 @@ fn task(state: &str, text: Option<&str>) -> Value {
     json!({ "task": { "id": "task-1", "contextId": "ctx-1", "status": status } })
 }
 
-fn status(state: &str, text: Option<&str>) -> Value {
+pub fn status(state: &str, text: Option<&str>) -> Value {
     let mut status = json!({ "state": state });
     if let Some(t) = text {
         status["message"] = json!({ "messageId": format!("s-{state}"), "role": "ROLE_AGENT", "parts": [{ "text": t }] });
     }
     json!({ "statusUpdate": { "taskId": "task-1", "contextId": "ctx-1", "status": status } })
+}
+
+/// A piece of artifact `id`, or all of it, as an event.
+pub fn artifact(id: &str, text: &str, append: bool) -> Value {
+    json!({ "artifactUpdate": { "taskId": "task-1", "contextId": "ctx-1", "artifact": { "artifactId": id, "parts": [{ "text": text }] }, "append": append } })
 }
 
 /// An event stream of `events`, then the connection closed (cut short
@@ -119,7 +143,7 @@ fn card(port: u16, seen: &Seen) -> Value {
         "name": "Scout",
         "description": "Finds things out.",
         "version": seen.version,
-        "supportedInterfaces": [{ "url": format!("https://{host}/a2a"), "protocolBinding": "JSONRPC", "protocolVersion": "1.0" }],
+        "supportedInterfaces": [{ "url": format!("https://{host}/a2a"), "protocolBinding": "JSONRPC", "protocolVersion": "1.0", "tenant": seen.tenant }],
         "capabilities": { "streaming": true, "pushNotifications": false },
         "securitySchemes": { "bearer": { "httpAuthSecurityScheme": { "scheme": "Bearer" } } },
         "securityRequirements": [{ "schemes": { "bearer": { "list": [] } } }],
@@ -134,7 +158,11 @@ fn serve(port: u16, seen: &Arc<Mutex<Seen>>, mut s: Stream) {
     let json_type = ("content-type", "application/json".to_string());
     match (method.as_str(), path.as_str()) {
         ("GET", "/.well-known/agent-card.json") => {
-            let c = card(port, &seen.lock().unwrap());
+            let mut seen = seen.lock().unwrap();
+            let version = headers.iter().find(|(k, _)| k == "a2a-version").map(|(_, v)| v.clone()).unwrap_or_default();
+            seen.card_versions.push(version);
+            let c = card(port, &seen);
+            drop(seen);
             answer(&mut s, "200 OK", &[json_type], c.to_string().as_bytes());
         }
         ("GET", "/elsewhere") => answer(&mut s, "302 Found", &[("location", "https://agents.example.com/.well-known/agent-card.json".into())], b""),
@@ -154,6 +182,18 @@ fn serve(port: u16, seen: &Arc<Mutex<Seen>>, mut s: Stream) {
             }
             let text = req["params"]["message"]["parts"][0]["text"].as_str().unwrap_or("").to_string();
             match req["method"].as_str().unwrap_or("") {
+                // The same, on a stream that begins with the task as it was.
+                "SendStreamingMessage" if req["params"]["message"]["taskId"] == "task-1" && text == "main, as asked" => {
+                    stream(&mut s, &id, &[task("TASK_STATE_INPUT_REQUIRED", Some("Which branch?")), status("TASK_STATE_COMPLETED", Some("on main"))]);
+                }
+                // An answer that isn't enough: the task still asks.
+                "SendStreamingMessage" if req["params"]["message"]["taskId"] == "task-1" && text == "hm" => {
+                    stream(&mut s, &id, &[task("TASK_STATE_INPUT_REQUIRED", Some("Which branch?"))]);
+                }
+                // The answer taken, then something that isn't an event.
+                "SendStreamingMessage" if req["params"]["message"]["taskId"] == "task-1" && text == "main, then nothing" => {
+                    stream(&mut s, &id, &[task("TASK_STATE_INPUT_REQUIRED", Some("Which branch?")), json!({ "statusUpdate": "?" })]);
+                }
                 // More for a task that asked for it: it completes.
                 "SendStreamingMessage" if req["params"]["message"]["taskId"] == "task-1" => {
                     stream(&mut s, &id, &[status("TASK_STATE_WORKING", None), status("TASK_STATE_COMPLETED", Some(&format!("went on with {text}")))]);
@@ -169,17 +209,59 @@ fn serve(port: u16, seen: &Arc<Mutex<Seen>>, mut s: Stream) {
                             status("TASK_STATE_COMPLETED", None),
                         ],
                     ),
+                    // One artifact in pieces, another whole, then a status
+                    // with words of its own.
+                    "chunks" => stream(
+                        &mut s,
+                        &id,
+                        &[
+                            task("TASK_STATE_WORKING", None),
+                            artifact("a1", "The re", false),
+                            artifact("a1", "port is", true),
+                            artifact("a1", " whole.", true),
+                            artifact("a2", "And a note.", false),
+                            status("TASK_STATE_COMPLETED", Some("Done")),
+                        ],
+                    ),
+                    // One plain JSON answer: the task, done, or a message.
+                    "plain" => {
+                        let t = task("TASK_STATE_COMPLETED", Some("at once"));
+                        answer(&mut s, "200 OK", &[json_type], rpc_result(&id, t).to_string().as_bytes());
+                    }
+                    "message" => {
+                        let m = json!({ "message": { "messageId": "m-1", "contextId": "ctx-1", "role": "ROLE_AGENT", "parts": [{ "text": "hi" }] } });
+                        answer(&mut s, "200 OK", &[json_type], rpc_result(&id, m).to_string().as_bytes());
+                    }
                     "more" => stream(&mut s, &id, &[task("TASK_STATE_SUBMITTED", None), status("TASK_STATE_INPUT_REQUIRED", Some("Which branch?"))]),
                     "sign in" => stream(&mut s, &id, &[task("TASK_STATE_AUTH_REQUIRED", Some("Sign in at https://agents.example.com/login"))]),
                     "fail" => stream(&mut s, &id, &[task("TASK_STATE_SUBMITTED", None), status("TASK_STATE_FAILED", Some(&format!("your token {TOKEN} can't do that")))]),
                     // Working, then the connection goes with no end.
                     "drop" => stream(&mut s, &id, &[task("TASK_STATE_WORKING", None)]),
+                    "drop half way" => stream(&mut s, &id, &[task("TASK_STATE_WORKING", None), artifact("a1", "half", false)]),
+                    // An error with a status of its own.
+                    "nowhere" => {
+                        let e = json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32001, "message": "no such task" } });
+                        answer(&mut s, "404 Not Found", &[json_type], e.to_string().as_bytes());
+                    }
+                    "broken" => answer(&mut s, "502 Bad Gateway", &[("content-type", "text/html".to_string())], b"<h1>Bad gateway</h1>"),
                     _ => {
-                        let e = json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32602, "message": format!("bad request from {auth}") } });
-                        answer(&mut s, "200 OK", &[json_type], e.to_string().as_bytes());
+                        rpc_error(&mut s, &id, -32602, &format!("bad request from {auth}"));
                     }
                 },
-                "SubscribeToTask" => stream(&mut s, &id, &[status("TASK_STATE_COMPLETED", Some("picked up"))]),
+                "SubscribeToTask" => {
+                    let next = seen.lock().unwrap().subscribe.pop_front();
+                    match next.unwrap_or_else(|| Some(vec![status("TASK_STATE_COMPLETED", Some("picked up"))])) {
+                        Some(events) => stream(&mut s, &id, &events),
+                        None => rpc_error(&mut s, &id, -32004, "the task is over; GetTask reads it"),
+                    }
+                }
+                "GetTask" => {
+                    let t = seen.lock().unwrap().task.clone();
+                    match t {
+                        Some(t) => answer(&mut s, "200 OK", &[json_type], rpc_result(&id, t["task"].clone()).to_string().as_bytes()),
+                        None => rpc_error(&mut s, &id, -32001, "no such task"),
+                    }
+                }
                 "CancelTask" => {
                     let t = task("TASK_STATE_CANCELED", None)["task"].clone();
                     answer(&mut s, "200 OK", &[json_type], rpc_result(&id, t).to_string().as_bytes());

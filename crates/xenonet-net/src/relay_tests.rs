@@ -12,7 +12,8 @@ use super::*;
 use crate::dial::{Link, Mesh};
 use crate::doctor::RelayProbe;
 use futures::StreamExt as _;
-use iroh_relay::server::{CertConfig, RelayConfig as Serve, Server, ServerConfig, TlsConfig};
+use iroh_relay::http::ProtocolVersion;
+use iroh_relay::server::{CertConfig, RelayConfig as Serve, RelayUrls, Server, ServerConfig, TlsConfig};
 use std::net::Ipv4Addr;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -53,7 +54,7 @@ impl Ca {
         p.distinguished_name.push(rcgen::DnType::CommonName, "relay.test");
         let cert = p.signed_by(&key, &self.issuer).unwrap();
         let key = rustls::pki_types::PrivateKeyDer::from(rustls::pki_types::PrivatePkcs8KeyDer::from(key.serialize_der()));
-        rustls::ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+        rustls::ServerConfig::builder_with_provider(Arc::new(xenonet_os::net::tls_provider()))
             .with_safe_default_protocol_versions()
             .unwrap()
             .with_no_client_auth()
@@ -283,7 +284,7 @@ async fn two_machines_with_no_direct_path_link_through_a_relay_with_your_own_ca(
     let ok = RelayProbe::new(&r.url, vec!["home".into()], vec![ca.der()]).check().await;
     assert_eq!(ok["status"], "ok", "{ok}");
     let detail = ok["detail"].as_str().unwrap();
-    assert!(detail.contains("listed by home") && detail.contains("a CA you added") && detail.contains("iroh-relay 1.4.1") && detail.contains("ms away"), "{ok}");
+    assert!(detail.contains("listed by home") && detail.contains("a CA you added") && detail.contains("iroh-relay 1.7.0") && detail.contains("ms away"), "{ok}");
 
     // Without the CA, the certificate doesn't check: the doctor says so,
     // and an endpoint never makes the relay its home.
@@ -294,6 +295,34 @@ async fn two_machines_with_no_direct_path_link_through_a_relay_with_your_own_ca(
     let c = machine(&[&r.url], &[], false).await;
     assert!(tokio::time::timeout(Duration::from_secs(3), c.dial.online()).await.is_err(), "no home relay without the CA");
     assert!(!c.dial.has_home_relay());
+    close(&[&a, &b, &c]).await;
+}
+
+// A relay set to take only sign-ins made to its own address
+// (docs/guide/own-relay.md): the machines link through it at that address,
+// and are turned away where the network lists another for it.
+#[tokio::test]
+async fn a_relay_that_takes_only_sign_ins_to_its_own_address_carries_a_link() {
+    let l = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let at = l.local_addr().unwrap();
+    let mut relay = Serve::from_http_listener(l).unwrap();
+    let own = format!("http://{at}");
+    relay.relay_urls = Some(RelayUrls::new([url(&own)]).unwrap());
+    relay.min_protocol_version = ProtocolVersion::V3;
+    let mut config = ServerConfig::default();
+    config.relay = Some(relay);
+    let _server = Server::spawn(config).await.unwrap();
+    let (a, b) = (machine(&[&own], &[], false).await, machine(&[&own], &[], false).await);
+    within(a.dial.online()).await;
+    within(b.dial.online()).await;
+    members(&[&a, &b]);
+    a.dial.addresses().put(b.id, &[], Some(&own), TTL).unwrap();
+    let mut at_b = accepting(&b);
+    let (link, theirs) = linked(&a, &b, &mut at_b).await;
+    assert_eq!(round_trip(&link, &theirs, MARKER).await, MARKER);
+    let elsewhere = tap(at, "http").await;
+    let c = machine(&[&elsewhere.url], &[], false).await;
+    assert!(tokio::time::timeout(Duration::from_secs(3), c.dial.online()).await.is_err(), "signed in to another address");
     close(&[&a, &b, &c]).await;
 }
 
@@ -412,7 +441,7 @@ async fn a_relay_going_down_moves_relay_only_machines_to_another_listed_one() {
     gone.server.shutdown().await.unwrap();
     // The endpoint has iroh look for a home again once its home has been
     // gone a few seconds (`keep_home`), and takes the one that answers;
-    // left to itself, iroh 1.4 would wait for its next full report, up to
+    // left to itself, iroh would wait for its next full report, up to
     // five minutes.
     tokio::time::timeout(Duration::from_secs(20), async {
         while home(&b).as_ref() != Some(&url(&left.url)) {

@@ -42,6 +42,7 @@ pub mod spend;
 pub mod start;
 pub mod status;
 pub mod svc;
+pub mod takes;
 pub mod theme;
 pub mod uninstall;
 pub mod update;
@@ -106,14 +107,14 @@ pub const COMMANDS: &[Command] = &[
     cmd("svc", "Publish a local HTTP service to the network, for programs on its other machines", Some("[publish|unpublish|list]")),
     cmd("start", "Start a session here or on another machine, with a first prompt", Some("[--on <machine>] \"<prompt>\"")),
     cmd("intent", "Your intents: work asked for here, done on the machine it names", Some("[list|make|cancel]")),
-    cmd("runs", "The Claude Code sign-in for the sessions XenoNet runs itself", Some("[status|sign-in|forget|domains]")),
-    cmd("cells", "The cell a start in a cell begins from, and what its runs brought back", Some("[status|prepare|runs|diff|apply|discard]")),
+    cmd("runs", "The sessions XenoNet runs itself: what runs, its limits, stopping it, and its sign-in", Some("[list|stop|limits|status|sign-in|forget|domains|signs]")),
+    cmd("cells", "The cell a start in a cell begins from, and what its runs brought back", Some("[status|prepare|check|runs|diff|apply|discard]")),
     cmd("search", "Search every {apps lines} transcript", Some("<words>")),
     cmd("theme", "The console's look and sound: list, switch, or make your own", Some("[id]")),
     cmd("film", "Render a film of today to an MP4, in a hidden window", None),
     cmd("script", "Save what you did in XenoNet Dev as a script, and run scripts", Some("<record|run> [file]")),
     cmd("connect", "Let {apps connect} sessions see and message each other", Some("{ids connect}")),
-    cmd("disconnect", "Take XenoNet out of {apps connect's} settings", None),
+    cmd("disconnect", "Take XenoNet out of {apps connect's} settings", Some("{ids connect}")),
     cmd("console", "Control installed XenoNet or a development instance", Some("<steps…>")),
     cmd("install", "Put the xenonet command on your PATH", None),
     cmd("uninstall", "Take the xenonet command off your PATH", None),

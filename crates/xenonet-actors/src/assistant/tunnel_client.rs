@@ -17,9 +17,16 @@ use xenonet_text::text::truthy;
 pub const RELEASES: &str = "https://github.com/openai/tunnel-client/releases";
 pub const TUNNELS_PAGE: &str = "https://platform.openai.com/settings/organization/tunnels";
 
-/// /^tunnel_[0-9a-f]{16,64}$/
+/// A tunnel's id as tunnel-client takes it (tunnelIDPattern in its
+/// pkg/runtimeconfig/config.go): `tunnel_`, a namespace of four letters or
+/// digits and `_` for some, and 32 letters or digits.
 pub fn is_tunnel_id(s: &str) -> bool {
-    s.strip_prefix("tunnel_").is_some_and(|h| (16..=64).contains(&h.len()) && h.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f')))
+    let plain = |s: &str, n: usize| s.len() == n && s.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit());
+    let Some(id) = s.strip_prefix("tunnel_") else { return false };
+    match id.split_once('_') {
+        Some((namespace, id)) => plain(namespace, 4) && plain(id, 32),
+        None => plain(id, 32),
+    }
 }
 
 /// A runtime API key for the tunnel: /^sk-[A-Za-z0-9_-]{20,400}$/.
@@ -284,17 +291,23 @@ pub fn health_of(h: Option<&Value>) -> Value {
         return json!({ "state": "degraded", "why": "it says it isn't live" });
     }
     if let Some(cp) = cp {
-        if cp.get("status").and_then(Value::as_str) != Some("ok") {
+        let status = cp.get("status").and_then(Value::as_str);
+        // Its first poll waits up to half a minute for an answer, and until
+        // then it has nothing to go by.
+        if status == Some("unknown") {
+            return json!({ "state": "starting", "why": "it hasn't heard from OpenAI yet" });
+        }
+        if status != Some("ok") {
             let said = cp.get("state").filter(|v| !v.is_null()).or_else(|| cp.get("status")).map_or_else(|| "undefined".into(), display);
             let fails =
                 cp.get("details").and_then(|d| d.get("consecutive_failures")).filter(|v| truthy(Some(v))).map_or(String::new(), |n| format!(", {} failures in a row", display(n)));
             return json!({ "state": "degraded", "why": format!("OpenAI's control plane: {said}{fails}") });
         }
     }
-    if let Some(child) = mcp.and_then(|m| m.get("details")).and_then(|d| d.get("child_state")).filter(|v| truthy(Some(v))) {
-        if child.as_str() != Some("running") {
-            return json!({ "state": "degraded", "why": format!("xenonet mcp assistant is {}", display(child)) });
-        }
+    // It starts the MCP server when there's something to ask it, so one that
+    // hasn't started is well; one that closed isn't.
+    if mcp.and_then(|m| m.get("details")).and_then(|d| d.get("child_state")).and_then(Value::as_str) == Some("closed") {
+        return json!({ "state": "degraded", "why": "xenonet mcp assistant stopped" });
     }
     if !truthy(h.get("ready")) {
         return json!({ "state": "starting", "why": "it isn't ready yet" });
@@ -302,4 +315,76 @@ pub fn health_of(h: Option<&Value>) -> Value {
     let version = h.get("runtime").and_then(|r| r.get("version")).and_then(Value::as_str).map(|v| v.split('+').next().unwrap_or("").to_string());
     let polled = cp.and_then(|c| c.get("details")).and_then(|d| d.get("last_success")).filter(|v| !v.is_null()).cloned().unwrap_or(Value::Null);
     json!({ "state": "ready", "why": null, "version": version, "polledAt": polled })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // What XenoNet uses of tunnel-client, read from its source by the probe
+    // of integrations/cloud-assistants.
+    fn contract() -> Value {
+        let file = format!("{}/../../integrations/cloud-assistants/contract/tunnel-client.json", env!("CARGO_MANIFEST_DIR"));
+        serde_json::from_str(&std::fs::read_to_string(&file).unwrap_or_else(|e| panic!("{file}: {e}"))).unwrap()
+    }
+
+    #[test]
+    fn a_tunnels_id_is_what_the_client_takes() {
+        let pattern = Regex::new(contract()["tunnel_id"].as_str().unwrap()).unwrap();
+        let hex = "0123456789abcdef0123456789abcdef";
+        let letters = "zyxwvutsrqponmlkjihgfedcba987654";
+        for id in [
+            format!("tunnel_{hex}"),
+            format!("tunnel_{letters}"),
+            format!("tunnel_us01_{hex}"),
+            format!("tunnel_us1_{hex}"),
+            format!("tunnel_us01_us01_{hex}"),
+            format!("tunnel_{}", &hex[1..]),
+            format!("tunnel_{hex}0"),
+            format!("tunnel_{}", hex.to_uppercase()),
+            format!("tunnel_{hex}\n"),
+            format!("Tunnel_{hex}"),
+            "tunnel_".into(),
+        ] {
+            // Go's $ is the end of the text, as Rust's is.
+            assert_eq!(is_tunnel_id(&id), pattern.is_match(&id), "{id:?}");
+        }
+        assert!(is_tunnel_id(&format!("tunnel_{letters}")) && is_tunnel_id(&format!("tunnel_us01_{letters}")));
+    }
+
+    #[test]
+    fn a_profile_has_only_keys_the_client_knows() {
+        let known: Vec<String> = serde_json::from_value(contract()["profile_keys"].clone()).unwrap();
+        let text = profile_yaml(&json!("tunnel_0123456789abcdef0123456789abcdef"), &json!("xenonet mcp assistant"), Some(&json!("dots"))).unwrap();
+        let keys: Vec<&str> = text.lines().filter(|l| !l.starts_with('#')).filter_map(|l| l.trim_start().trim_start_matches("- ").split_once(':')).map(|(k, _)| k).collect();
+        assert!(keys.len() > 10);
+        // The client refuses a profile with a key it doesn't know.
+        for k in keys {
+            assert!(known.iter().any(|n| n == k), "{k}");
+        }
+    }
+
+    #[test]
+    fn health_is_read_from_what_the_client_says() {
+        let fields: Vec<String> = serde_json::from_value(contract()["health_fields"].clone()).unwrap();
+        for f in ["live", "ready", "runtime", "version", "components", "status", "state", "details", "last_success", "consecutive_failures", "child_state"] {
+            assert!(fields.iter().any(|n| n == f), "{f}");
+        }
+        let health = |ready: bool, cp: Value, child: &str| {
+            health_of(Some(&json!({
+                "live": true, "ready": ready, "runtime": { "version": "0.0.23+abc" },
+                "components": { "control-plane": cp, "mcp": { "status": "unknown", "state": "waiting", "details": { "child_state": child } } },
+            })))
+        };
+        let ok = json!({ "status": "ok", "state": "polling", "details": { "last_success": "2026-12-23T10:00:00Z", "consecutive_failures": 0 } });
+        assert_eq!(health(true, ok.clone(), "running"), json!({ "state": "ready", "why": null, "version": "0.0.23", "polledAt": "2026-12-23T10:00:00Z" }));
+        assert_eq!(health(true, ok.clone(), "not_started")["state"], "ready", "nothing has been asked yet");
+        assert_eq!(health(true, ok.clone(), "closed")["state"], "degraded");
+        assert_eq!(health(false, ok, "running")["state"], "starting");
+        // The first poll, still waiting for its answer.
+        assert_eq!(health(true, json!({ "status": "unknown", "state": "polling" }), "not_started")["state"], "starting");
+        let failing = json!({ "status": "degraded", "state": "backoff", "details": { "consecutive_failures": 3 } });
+        assert_eq!(health(true, failing, "running")["why"], "OpenAI's control plane: backoff, 3 failures in a row");
+        assert_eq!(health_of(None)["state"], "starting");
+    }
 }

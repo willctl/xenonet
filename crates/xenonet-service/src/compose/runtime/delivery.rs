@@ -8,16 +8,17 @@
 use crate::compose::runtime::engine::Side;
 use crate::compose::runtime::exec::{self, Spec};
 use crate::compose::runtime::runs::{Runner, Turn};
+use crate::compose::runtime::servers::{Here as Machine, Servers};
 use crate::compose::runtime::Runtime;
 use async_trait::async_trait;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use xenonet_adapter::server::Answer;
 use xenonet_api::cores::{Channels, CoreError, Policy, Router, R};
 use xenonet_api::From;
 use xenonet_engine::delivery::channel::{Channels as ChannelCore, Push};
-use xenonet_engine::delivery::opencode::{self as oc, OpenCode, Posted};
 use xenonet_engine::delivery::policy::{self, Fail, Policy as PolicyCore, WakeAllowed};
 use xenonet_engine::delivery::resume;
 use xenonet_engine::delivery::router::Wake;
@@ -145,8 +146,12 @@ impl PolicySide {
         PolicySide { core: Mutex::new(core), store }
     }
 
-    /// The policy, with its host, under its lock.
+    /// The policy, with its host, under its lock. The store's turn comes
+    /// first: the policy audits and reads its scopes in the store, and an
+    /// entry from another machine asks it inside a store transaction.
     pub fn with<T>(&self, f: impl FnOnce(&mut PolicyCore, &mut dyn policy::Host) -> T) -> T {
+        let db = self.store.as_ref().map(|s| s.with(|s| s.db().clone()));
+        let _turn = db.as_ref().map(|d| d.hold());
         let mut p = self.core.locked();
         f(&mut p, &mut Here { store: self.store.as_ref() })
     }
@@ -299,7 +304,7 @@ pub struct Resumes {
 pub struct RouterSide {
     pub core: RouterCore,
     timers: Mutex<HashMap<String, tokio::task::JoinHandle<()>>>,
-    opencode: OpenCode,
+    servers: Servers,
     tmux: Tmux,
     pub resume: Option<Resumes>,
 }
@@ -311,7 +316,7 @@ impl RouterSide {
         RouterSide {
             core: RouterCore::default(),
             timers: Mutex::new(HashMap::new()),
-            opencode: OpenCode::new(10e3),
+            servers: Servers::installed(),
             tmux: Tmux { off: cfg!(windows) },
             // Made-up sessions are never resumed.
             resume: (!demo).then(|| Resumes { runner: Runner::new(Some(state_dir.to_path_buf()), db), settings: listen_file }),
@@ -367,10 +372,6 @@ impl<'a> RouterHost<'a> {
             crate::compose::runtime::ground::judge(&g, &request, None).is_ok()
         })
     }
-}
-
-fn windows() -> bool {
-    cfg!(windows)
 }
 
 /// A provider's plan as the wake budget reads it, from the live snapshot's
@@ -457,7 +458,8 @@ fn resume_deliver(w: &Runtime, agent: &str, cwd: Option<&str>, input: &str, fork
                 rec.for_others = Some("a guest network".into());
             }
             guarded = rec.for_others.is_some();
-            let turn = crate::compose::runtime::sandbox::turn(w, &app, &rec, &crate::compose::runtime::starts::uuid()?, args)?;
+            let imports = crate::compose::runtime::sandbox::imports_for(w, &rec);
+            let turn = crate::compose::runtime::sandbox::turn(w, &app, &rec, &imports, &crate::compose::runtime::starts::uuid()?, args)?;
             (turn.args, turn.env, turn.temp)
         }
         None => (args, Vec::new(), None),
@@ -493,7 +495,9 @@ fn resume_deliver(w: &Runtime, agent: &str, cwd: Option<&str>, input: &str, fork
     } else {
         None
     };
-    let turn = Turn { key: &key, app: &app, args: &args, cwd, env: &env, text: input, sign_in: sign_in.as_deref(), temp };
+    let watch = sandboxed.as_ref().map(|r| crate::compose::runtime::sandbox::watch(w, r, temp.as_ref()));
+    let limits = xenonet_engine::delivery::limits::Limits::default();
+    let turn = Turn { key: &key, app: &app, args: &args, cwd, env: &env, text: input, sign_in: sign_in.as_deref(), temp, limits, watch };
     let folder = sandboxed.as_ref().map_or("", |r| r.folder.as_str());
     let instructions = crate::compose::runtime::instructions::before(guarded, &[folder, cwd], &w.setup.home)?;
     match crate::compose::runtime::starts::run_turn(w, &r.runner, turn) {
@@ -538,55 +542,12 @@ fn run_quiet(cmd: &str, args: &[&str], ms: u64, max: usize) -> Result<String, St
     exec::run(&s).map_err(|f| f.message)
 }
 
-/// ps and the files of /proc, as finding OpenCode's servers reads them.
-struct Ps;
-
-impl oc::System for Ps {
-    fn run(&mut self, cmd: &str, args: &[&str]) -> String {
-        run_quiet(cmd, args, 3000, 4 << 20).unwrap_or_default()
-    }
-    fn read_file(&mut self, path: &str) -> Option<String> {
-        std::fs::read(path).ok().map(|b| String::from_utf8_lossy(&b).into_owned())
-    }
-    fn readdir(&mut self, path: &str) -> Option<Vec<String>> {
-        xenonet_os::paths::read_dir_sorted(std::path::Path::new(path)).ok().map(|ents| ents.into_iter().map(|e| e.file_name().to_string_lossy().into_owned()).collect())
-    }
-    fn readlink(&mut self, path: &str) -> Option<String> {
-        std::fs::read_link(path).ok().map(|t| t.to_string_lossy().into_owned())
-    }
-}
-
-/// OpenCode's servers, found and asked: the clock, the processes, and HTTP.
-struct OpenCodeHost<'a> {
-    w: &'a Runtime,
-}
-
-impl OpenCodeHost<'_> {
-    fn fetch(&self, method: &str, url: &str, body: Option<String>, ms: f64) -> Result<xenonet_os::net::Fetched, String> {
-        let headers = if body.is_some() { vec![("content-type".to_string(), "application/json".to_string())] } else { Vec::new() };
-        let timeout = Duration::from_secs_f64(ms.max(0.0) / 1000.0);
-        self.w.block_on(xenonet_os::net::fetch(method, url, &headers, body.map(String::into_bytes), timeout))
-    }
-}
-
-impl oc::Host for OpenCodeHost<'_> {
-    fn now(&mut self) -> f64 {
-        now_ms()
-    }
-    fn processes(&mut self) -> Vec<oc::Proc> {
-        oc::open_code_processes(&mut Ps, windows())
-    }
-    fn ports(&mut self, pid: f64) -> Vec<f64> {
-        oc::listening_ports(&mut Ps, pid, crate::compose::runtime::platform())
-    }
-    fn get(&mut self, url: &str, ms: f64) -> Option<Value> {
-        let r = self.fetch("GET", url, None, ms).ok().filter(xenonet_os::net::Fetched::ok)?;
-        xenonet_text::json::parse(&r.text()).ok()
-    }
-    fn post(&mut self, url: &str, body: &str) -> Result<Posted, String> {
-        let r = self.fetch("POST", url, Some(body.to_string()), 3000.0)?;
-        Ok(Posted { ok: r.ok(), status: f64::from(r.status) })
-    }
+/// A request to an app's own server on this machine, its body JSON.
+fn ask_server(w: &Runtime, method: &str, url: &str, body: Option<&str>, ms: f64) -> Result<Answer, String> {
+    let headers = if body.is_some() { vec![("content-type".to_string(), "application/json".to_string())] } else { Vec::new() };
+    let timeout = Duration::from_secs_f64(ms.max(0.0) / 1000.0);
+    let r = w.block_on(xenonet_os::net::fetch(method, url, &headers, body.map(|b| b.as_bytes().to_vec()), timeout))?;
+    Ok(Answer { status: r.status, body: r.body })
 }
 
 /// tmux and ps.
@@ -658,13 +619,11 @@ impl router::Host for RouterHost<'_> {
     fn contact_pid(&mut self, agent: &str) -> Option<f64> {
         self.w.store.with(|s| s.contact(agent)).ok().flatten().and_then(|r| r.num("pid"))
     }
-    fn mark_seen(&mut self, agent: &str, ids: &[Value], now: f64) -> xenonet_engine::delivery::Result<()> {
-        let ids: Vec<f64> = ids.iter().map(|id| to_number(Some(id))).collect();
-        self.w.store.with(|s| s.mark_seen(agent, &ids, now)).map_err(store_error)
+    fn take(&mut self, agent: &str, id: &Value, now: f64) -> xenonet_engine::delivery::Result<bool> {
+        self.w.store.with(|s| s.mark_seen(agent, &[to_number(Some(id))], now)).map(|taken| !taken.is_empty()).map_err(store_error)
     }
-    fn mark_unseen(&mut self, agent: &str, ids: &[Value]) -> xenonet_engine::delivery::Result<()> {
-        let ids: Vec<f64> = ids.iter().map(|id| to_number(Some(id))).collect();
-        self.w.store.with(|s| s.mark_unseen(agent, &ids)).map_err(store_error)
+    fn put_back(&mut self, agent: &str, id: &Value) -> xenonet_engine::delivery::Result<()> {
+        crate::compose::runtime::engine::put_back(self.w, agent, std::slice::from_ref(id)).map_err(store_error)
     }
 
     fn consented(&mut self, session: &str, remote: bool) -> bool {
@@ -692,17 +651,23 @@ impl router::Host for RouterHost<'_> {
     fn channel_push(&mut self, agent: &str, item: Value) -> bool {
         self.w.channels.push(agent, item)
     }
-    fn opencode_info(&mut self, id: &str) -> Option<Value> {
-        self.w.router.opencode.info(&mut OpenCodeHost { w: self.w }, id, windows())
+    fn server_info(&mut self, id: &str) -> Option<Value> {
+        let w = self.w;
+        w.router.servers.for_session(id)?.info(&mut Machine(|method: &str, url: &str, body: Option<&str>, ms: f64| ask_server(w, method, url, body, ms)), id)
     }
-    fn opencode_deliver(&mut self, id: &str, body: &str) -> Delivered {
-        self.w.router.opencode.deliver(&mut OpenCodeHost { w: self.w }, id, body, windows()).unwrap_or_else(|e| Err(e.0))
+    fn server_deliver(&mut self, id: &str, body: &str) -> Delivered {
+        let w = self.w;
+        let server = w.router.servers.for_session(id).ok_or("no server of its app takes messages")?;
+        server.deliver(&mut Machine(|method: &str, url: &str, body: Option<&str>, ms: f64| ask_server(w, method, url, body, ms)), id, body)
     }
     fn tmux_deliver(&mut self, pid: f64, body: &str) -> Delivered {
         self.w.router.tmux.deliver(&mut TmuxShell, pid, body).unwrap_or_else(|e| Err(e.0))
     }
     fn resumes(&mut self) -> bool {
         self.w.router.resume.is_some()
+    }
+    fn ended_for_good(&mut self, agent: &str) -> Option<String> {
+        self.w.router.resume.as_ref().and_then(|r| r.runner.for_good(agent))
     }
     fn resume_deliver(&mut self, agent: &str, cwd: Option<&str>, body: &str, fork: bool) -> Delivered {
         resume_deliver(self.w, agent, cwd, body, fork)

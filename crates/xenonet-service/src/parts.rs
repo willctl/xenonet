@@ -84,8 +84,11 @@ impl parts::A2aOut for Outbound {
     fn status(&self) -> Value {
         Outbound::status(self)
     }
-    async fn preview(&self, card: &str, private_host: Option<&str>) -> Result<Value, String> {
-        Outbound::preview(self, card, private_host).await
+    async fn preview(&self, card: &str, private_host: Option<&str>) -> Result<Value, CoreError> {
+        Outbound::preview(self, card, private_host).await.map_err(|e| CoreError { code: Some(e.code.into()), ..CoreError::new(e.message) })
+    }
+    fn simulate(&self, kind: &str, session: &str) -> Option<Value> {
+        Outbound::simulate(self, kind, session)
     }
     async fn register(&self, body: &Value) -> Result<Value, String> {
         let text = |k: &str| body.get(k).and_then(Value::as_str).map(str::to_string);

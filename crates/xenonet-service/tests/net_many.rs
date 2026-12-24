@@ -59,6 +59,13 @@ impl Heard {
     fn texts(&self, kind: &str) -> Vec<String> {
         self.all().into_iter().filter(|h| h.2 == kind).map(|h| h.3["body"].as_str().unwrap_or("").to_string()).collect()
     }
+    /// Each presence from `host`: its version, whether it's the whole of it,
+    /// and the agents it listed.
+    fn presences_from(&self, host: &str) -> Vec<(u64, bool, Vec<String>)> {
+        let of = |b: &Value| (b["counter"].as_u64().unwrap_or(0), b["full"] == json!(true));
+        let heard = self.all().into_iter().filter(|h| h.1 == host && h.2 == "presence").map(|h| of(&h.3));
+        heard.zip(self.agents_from(host)).map(|((version, full), agents)| (version, full, agents)).collect()
+    }
     /// The agents each presence from `host` listed.
     fn agents_from(&self, host: &str) -> Vec<Vec<String>> {
         self.all()
@@ -75,6 +82,8 @@ struct Host {
     ctx: Arc<Ctx>,
     svc: Arc<NetService>,
     heard: Arc<Heard>,
+    /// What this machine's node keeps, as it writes it.
+    kept: Arc<dyn xenonet_net::persist::Persist>,
     dir: PathBuf,
 }
 
@@ -122,12 +131,14 @@ impl Host {
         cores.verify = Arc::new(You);
         let ctx = Arc::new(Ctx::new(config, "0.0.0-test".into(), cores, Log::new(None, "service", None, None, "/home/nova", 1 << 20)));
         let offset = Arc::new(std::sync::atomic::AtomicI64::new(0));
-        let svc = NetService::open(options(&dir, &offset, compact_after)).unwrap();
+        let options = options(&dir, &offset, compact_after);
+        let kept = options.persist.clone();
+        let svc = NetService::open(options).unwrap();
         let heard = Arc::new(Heard::default());
         svc.sinks().set(heard.clone());
         let _ = ctx.net.set(svc.clone());
         svc.start().await.unwrap();
-        Host { offset, ctx, svc, heard, dir }
+        Host { offset, ctx, svc, heard, kept, dir }
     }
 
     async fn call(&self, method: &str, path: &str, body: Value) -> (u16, Value) {
@@ -180,6 +191,13 @@ async fn network(founder: &Host, joiner: &Host, name: &str, me: &str, host: &str
     let (s, v) = joiner.call("POST", "/api/net/join", json!({ "invite": t["invite"], "code": t["code"], "at": at })).await;
     assert_eq!(s, 200, "{v}");
     id
+}
+
+/// `h`'s link/2, once it runs and has a member connected.
+async fn linked(h: &Host) -> Arc<xenonet_net::node::link2n::Transport2> {
+    let link = || h.svc.node().shared().link2().filter(|t| !t.links.peers().is_empty());
+    until("link/2 with a member", 20, || link().is_some()).await;
+    link().unwrap()
 }
 
 fn presence(counter: u64) -> Value {
@@ -490,6 +508,235 @@ async fn a_machine_a_week_behind_catches_up_from_a_compaction_made_on_its_own() 
     // Caught up: the next entry applies at once.
     studio.send(None, To::All, Kind::Claims, claim("claim", "docs/")).unwrap();
     until("the next claim", 15, || claims() == ["src/", "docs/"]).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_send_made_while_an_entry_is_applied_and_one_beside_it_both_go() {
+    // What another machine's entry brings is applied in the store's
+    // transaction, which can write this machine's feed; another thread
+    // writing the feed then waits for the store before the feed's writer.
+    let studio = Host::new("order", "studio").await;
+    let (s, v) = studio.call("POST", "/api/net/create", json!({ "name": "home", "host": "studio" })).await;
+    assert_eq!(s, 200, "{v}");
+    let (done, both) = std::sync::mpsc::channel();
+    let (began, begun) = std::sync::mpsc::channel();
+    let write = |n: &xenonet_net::node::Shared, path: &str| n.write_entry(xenonet_net::feed::Kind::Claim, claim("claim", path)).map(|e| e.seq);
+    let (n, kept, d) = (studio.svc.node().shared().clone(), studio.kept.clone(), done.clone());
+    std::thread::spawn(move || {
+        let mut seq = 0;
+        kept.in_turn(&mut || {
+            began.send(()).unwrap();
+            std::thread::sleep(Duration::from_millis(300));
+            seq = write(&n, "applying.rs")?;
+            Ok(())
+        })
+        .unwrap();
+        d.send(seq).unwrap();
+    });
+    begun.recv().unwrap();
+    let n = studio.svc.node().shared().clone();
+    std::thread::spawn(move || done.send(write(&n, "beside.rs").unwrap()).unwrap());
+    let mut got: Vec<u64> = (0..2).map(|_| both.recv_timeout(Duration::from_secs(10)).expect("neither waits for the other")).collect();
+    got.sort_unstable();
+    assert_eq!(got, [1, 2]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_entry_after_one_that_failed_takes_the_place_it_left() {
+    // One thread's entries are refused once they're numbered, and another
+    // writes beside it: no place is left out, which nobody could ever fill.
+    let studio = Host::new("failed", "studio").await;
+    let (s, v) = studio.call("POST", "/api/net/create", json!({ "name": "home", "host": "studio" })).await;
+    assert_eq!(s, 200, "{v}");
+    let n = studio.svc.node().shared().clone();
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (beside, stopped) = (n.clone(), stop.clone());
+    let refused = std::thread::spawn(move || {
+        while !stopped.load(std::sync::atomic::Ordering::SeqCst) {
+            beside.write_entry(xenonet_net::feed::Kind::Claim, json!("no object")).unwrap_err();
+        }
+    });
+    let seqs: Vec<u64> = (0..300).map(|i| n.write_entry(xenonet_net::feed::Kind::Claim, claim("claim", &format!("{i}.rs"))).unwrap().seq).collect();
+    stop.store(true, std::sync::atomic::Ordering::SeqCst);
+    refused.join().unwrap();
+    assert_eq!(seqs, (1..=300).collect::<Vec<u64>>());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn settings_changed_while_presence_has_the_store_wait_for_it() {
+    // This machine's presence reads the network while it has the store's
+    // turn; settings changed beside it wait for the store before the
+    // network's lock.
+    let studio = Host::new("settings", "studio").await;
+    let (s, v) = studio.call("POST", "/api/net/create", json!({ "name": "home", "host": "studio" })).await;
+    assert_eq!(s, 200, "{v}");
+    let (done, both) = std::sync::mpsc::channel();
+    let (began, begun) = std::sync::mpsc::channel();
+    let (n, kept, d) = (studio.svc.node().shared().clone(), studio.kept.clone(), done.clone());
+    std::thread::spawn(move || {
+        kept.in_turn(&mut || {
+            began.send(()).unwrap();
+            std::thread::sleep(Duration::from_millis(300));
+            assert!(!n.network().unwrap().titles_only, "not changed on another's turn");
+            Ok(())
+        })
+        .unwrap();
+        d.send("presence").unwrap();
+    });
+    begun.recv().unwrap();
+    let (node, rt) = (studio.svc.node(), tokio::runtime::Handle::current());
+    std::thread::spawn(move || {
+        let change = xenonet_net::node::Change { titles_only: Some(true), ..Default::default() };
+        rt.block_on(node.settings(change, true)).unwrap();
+        done.send("settings").unwrap();
+    });
+    for _ in 0..2 {
+        both.recv_timeout(Duration::from_secs(10)).expect("neither waits for the other");
+    }
+    assert!(studio.svc.node().shared().network().unwrap().titles_only);
+    assert!(studio.kept.network().unwrap().unwrap().titles_only, "and kept");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_change_while_a_connection_says_hello_comes_after_the_whole_presence() {
+    // laptop's presence changes all the time, and its store is busy, so a
+    // hello takes a while to answer. Whichever moment a change is made at,
+    // the first studio hears on a connection is the whole of it: a change
+    // that came first would have the snapshot under it dropped as older.
+    let studio = Host::new("hello", "studio").await;
+    let laptop = Host::new("hello", "laptop").await;
+    network(&studio, &laptop, "home", "studio", "laptop").await;
+    let (s, l) = (linked(&studio).await, linked(&laptop).await);
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    // The last change made: its number is its presence's version.
+    let made = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let (svc, stopped, said) = (laptop.svc.clone(), stop.clone(), made.clone());
+    let changes = std::thread::spawn(move || {
+        let mut n = 1;
+        svc.net().send(Outgoing::new(To::All, Kind::Presence, presence(n))).unwrap();
+        while !stopped.load(std::sync::atomic::Ordering::SeqCst) {
+            n += 1;
+            let mut change = presence(n);
+            change["full"] = json!(false);
+            change["agents"].as_array_mut().unwrap().truncate(1);
+            svc.net().send(Outgoing::new(To::All, Kind::Presence, change)).unwrap();
+            said.store(n, std::sync::atomic::Ordering::SeqCst);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    });
+    let (kept, stopped) = (laptop.kept.clone(), stop.clone());
+    let busy = std::thread::spawn(move || {
+        while !stopped.load(std::sync::atomic::Ordering::SeqCst) {
+            kept.in_turn(&mut || {
+                std::thread::sleep(Duration::from_millis(5));
+                Ok(())
+            })
+            .unwrap();
+            std::thread::sleep(Duration::from_micros(200));
+        }
+    });
+    for round in 0..15 {
+        // Only studio dials, so one connection comes up a round.
+        s.links.keep([]);
+        l.links.keep([]);
+        for c in l.mesh.links() {
+            c.close(xenonet_net::dial::Close::Done);
+        }
+        until("the connection goes", 20, || !s.links.is_connected(l.dial.me()) && !l.links.is_connected(s.dial.me())).await;
+        // One change may be on its way still. Those after it are made with
+        // no connection, so studio hears of them on the next one alone, and
+        // the whole presence comes at a version past what it holds: at the
+        // same one it would be dropped, rightly, and a change heard first.
+        let last = made.load(std::sync::atomic::Ordering::SeqCst) + 1;
+        until("a change with no connection", 20, || made.load(std::sync::atomic::Ordering::SeqCst) > last).await;
+        s.links.keep([l.dial.me()]);
+        let first = || studio.heard.presences_from("laptop").into_iter().find(|(version, ..)| *version > last);
+        until("its presence again", 20, || first().is_some()).await;
+        let (version, full, agents) = first().unwrap();
+        assert!(full, "round {round}: the whole of it first, not the change to version {version} alone");
+        assert_eq!(agents, ["claude:api", "claude:web"], "round {round}");
+    }
+    stop.store(true, std::sync::atomic::Ordering::SeqCst);
+    changes.join().unwrap();
+    busy.join().unwrap();
+}
+
+/// `joiner` joins `founder`'s network `name`, which is there already.
+async fn join(founder: &Host, joiner: &Host, name: &str, host: &str) {
+    let (s, t) = founder.call("POST", "/api/net/invite", json!({ "host": host, "network": name })).await;
+    assert_eq!(s, 200, "{t}");
+    let at = t["at"].as_array().unwrap().iter().filter_map(Value::as_str).find(|a| a.starts_with("127.0.0.1:")).expect("the door on loopback").to_string();
+    let (s, v) = joiner.call("POST", "/api/net/join", json!({ "invite": t["invite"], "code": t["code"], "at": at })).await;
+    assert_eq!(s, 200, "{v}");
+}
+
+fn claims_from(h: &Host, from: &str) -> Vec<String> {
+    h.heard.all().into_iter().filter(|x| x.2 == "claims" && x.1 == from).map(|x| x.3["path"].as_str().unwrap_or("").to_string()).collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_machine_joins_a_member_whose_compacted_range_is_past_one_record() {
+    // laptop has written 4,000 kept entries, and compacted: a new member's
+    // answer holds a header of each, more than a record takes.
+    let studio = Host::new("long", "studio").await;
+    let laptop = Host::compacting("long", "laptop", u64::MAX).await;
+    network(&studio, &laptop, "home", "studio", "laptop").await;
+    let l = laptop.svc.node().shared().clone();
+    laptop
+        .kept
+        .in_turn(&mut || {
+            for i in 0..4_000 {
+                l.write_entry(xenonet_net::feed::Kind::Claim, claim("claim", &format!("{i}.rs")))?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    let compact = l.compact_entry(|e| e.seq % 1_000 == 1).unwrap();
+    assert_eq!(compact.compact().unwrap().live, [1, 1_001, 2_001, 3_001]);
+    let desk = Host::new("long", "desk").await;
+    join(&studio, &desk, "home", "desk").await;
+    until("desk took laptop's open claims", 30, || claims_from(&desk, "laptop") == ["0.rs", "1000.rs", "2000.rs", "3000.rs"]).await;
+    // On a connection that stays: what laptop does next comes on it.
+    laptop.send(None, To::All, Kind::Claims, claim("claim", "next.rs")).unwrap();
+    until("laptop's next claim", 5, || claims_from(&desk, "laptop").last().is_some_and(|p| p == "next.rs")).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_machine_that_joins_learns_where_a_member_was_from_a_record_past_its_time() {
+    // studio and laptop have been connected for twenty minutes, so the
+    // record studio holds of laptop is as old. desk joins through studio.
+    let studio = Host::new("old", "studio").await;
+    let laptop = Host::new("old", "laptop").await;
+    network(&studio, &laptop, "home", "studio", "laptop").await;
+    linked(&studio).await;
+    let net = studio.svc.node().shared().network().unwrap().id;
+    let found = |h: &Host, of: &str| h.svc.node().shared().link2().and_then(|t| t.found.lock().unwrap().get(&(net.clone(), of.to_string())).cloned()).unwrap_or_default();
+    until("studio has laptop's record", 20, || found(&studio, "laptop").contains("record")).await;
+    let desk = Host::new("old", "desk").await;
+    for h in [&studio, &laptop, &desk] {
+        h.offset.fetch_add(20 * 60 * 1000, std::sync::atomic::Ordering::SeqCst);
+    }
+    join(&studio, &desk, "home", "desk").await;
+    until("desk knows where laptop is", 20, || found(&desk, "laptop").contains("invite")).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_endpoint_started_again_takes_the_port_it_had() {
+    // The others keep where studio was last. Its endpoint starts again when
+    // the person answers the mDNS question, with laptop connected.
+    let studio = Host::new("port", "studio").await;
+    let laptop = Host::new("port", "laptop").await;
+    network(&studio, &laptop, "home", "studio", "laptop").await;
+    let (port, first) = {
+        let t = linked(&studio).await;
+        (t.dial.port().unwrap(), Arc::downgrade(&t))
+    };
+    // Bound where the test says, the endpoint keeps no port of its own.
+    std::fs::write(studio.dir.join("state/network/port"), port.to_string()).unwrap();
+    let (s, v) = studio.call("PUT", "/api/net/settings", json!({ "mdns": false })).await;
+    assert_eq!((s, v["mdns"].clone()), (200, json!("off")), "{v}");
+    until("the endpoint stopped", 10, || first.upgrade().is_none()).await;
+    assert_eq!(linked(&studio).await.dial.port(), Some(port));
 }
 
 // mDNS on the LAN is asked at the network's setup and kept as the

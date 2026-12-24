@@ -15,10 +15,10 @@
      "tpm": 0,
      "context": {
       "used": 2,
-      "window": 200000
+      "window": 1000000
      },
      "forecast": {
-      "pct": 0.00001,
+      "pct": 0.000002,
       "growthPerTurn": null,
       "turnsLeft": null
      },
@@ -1954,16 +1954,16 @@
     },
     "codex": {
      "primary": {
-      "pct": 37,
+      "pct": 43,
       "windowMinutes": 300,
-      "resetsAt": 1791035290000
+      "resetsAt": 1791037330000
      },
      "secondary": {
       "pct": 58,
       "windowMinutes": 10080,
-      "resetsAt": 1791294490000
+      "resetsAt": 1791296530000
      },
-     "observedAt": 1791026650000
+     "observedAt": 1791028690000
     }
    },
    "limitForecast": {
@@ -1982,10 +1982,10 @@
      "hitsBeforeReset": true
     },
     "codex": {
-     "pct": 37,
+     "pct": 43,
      "perHour": 0,
      "eta": null,
-     "resetsAt": 1791035290000,
+     "resetsAt": 1791037330000,
      "hitsBeforeReset": false,
      "windowMinutes": 300
     }
@@ -2002,7 +2002,7 @@
      "grok-build",
      "ollama/gpt-oss-20b"
     ],
-    "checked": "2026-10-03"
+    "checked": "<prices checked>"
    },
    "collab": [
     {
@@ -3914,7 +3914,7 @@
     ],
     "context": {
      "used": 2,
-     "window": 200000
+     "window": 1000000
     },
     "needsYou": {
      "kind": "question",
@@ -4481,10 +4481,10 @@
     "tpm": 0,
     "context": {
      "used": 2,
-     "window": 200000
+     "window": 1000000
     },
     "forecast": {
-     "pct": 0.00001,
+     "pct": 0.000002,
      "growthPerTurn": null,
      "turnsLeft": null
     },
@@ -6493,7 +6493,7 @@
     "grok-build",
     "ollama/gpt-oss-20b"
    ],
-   "checked": "2026-10-03"
+   "checked": "<prices checked>"
   },
   "collab": [
    {

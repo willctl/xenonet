@@ -5,6 +5,7 @@
 //! SIGTERM or the component service's stop.
 
 use crate::a2a::A2a;
+use crate::accept::Accept;
 use crate::borrowed::now_ms;
 use crate::component::{self, Components, Hooks};
 use crate::config::Config;
@@ -87,6 +88,9 @@ pub type Prepare = Box<dyn FnOnce(&mut Config) -> Result<(), String> + Send>;
 
 /// `run_with`, with `prepare` run on the config first.
 pub fn run_prepared(args: &[String], built: &str, build: Builder, prepare: Option<Prepare>) -> i32 {
+    // Its streams, held waits and followed transcripts each keep a file
+    // open, and a Mac starts a program with 256.
+    xenonet_os::process::raise_open_files();
     let rt = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
         Ok(rt) => rt,
         Err(e) => {
@@ -147,7 +151,7 @@ pub async fn serve_with(config: &mut Config, mut cores: Cores, built: &str, env:
     let dir = log_dir(&config.state_dir);
     let log = Log::new(if config.demo { None } else { Some(&dir) }, "service", config.instance.as_deref(), Some(&version), &config.home, MAX_BYTES);
     // What the lenient readers find in other apps' data, kept in the cache
-    // folder for npm run contracts and the doctor: the log the drivers
+    // folder for xenonet drift and the doctor: the log the drivers
     // were given, opened there unless one of them did.
     let drift = env.drift.clone();
     {
@@ -267,6 +271,10 @@ pub async fn serve_with(config: &mut Config, mut cores: Cores, built: &str, env:
         };
         match crate::a2a::outbound::Outbound::new(out_parts) {
             Ok(o) => {
+                // The page hears that they changed, and reads them with
+                // its key.
+                let c = Arc::downgrade(&ctx);
+                o.watch(move || c.upgrade().map(|c| c.broadcast("a2a-out", &json!({}))).is_some());
                 let _ = ctx.a2a_out.set(o);
             }
             Err(e) => ctx.log("warn", "a2a.error", &e, None, None),
@@ -391,6 +399,10 @@ pub async fn serve_with(config: &mut Config, mut cores: Cores, built: &str, env:
                     seen
                 })
             }),
+            log: Arc::new({
+                let c = ctx.clone();
+                move |w| c.log("warn", "service.accept", w, None, None)
+            }),
             tray_key: ctx.tray_key.clone(),
             terminals: ctx.cores.terminals.clone(),
         };
@@ -474,9 +486,11 @@ pub async fn serve_with(config: &mut Config, mut cores: Cores, built: &str, env:
 
     let serving = {
         let ctx = ctx.clone();
+        let c = ctx.clone();
+        let mut accept = Accept::new("XenoNet's API", move |w| c.log("warn", "service.accept", w, None, None));
         async move {
             loop {
-                let Ok((stream, remote)) = listener.accept().await else { continue };
+                let (stream, remote) = accept.next(|| listener.accept()).await;
                 let local = stream.local_addr().unwrap_or(SocketAddr::from(([127, 0, 0, 1], port)));
                 let peer = Peer::new(remote, local);
                 let ctx = ctx.clone();

@@ -17,3 +17,6 @@ build/*
 /fuzz/corpus/
 /fuzz/artifacts/
 /fuzz/coverage/
+
+# Python, as it runs the Hermes plugin.
+__pycache__/

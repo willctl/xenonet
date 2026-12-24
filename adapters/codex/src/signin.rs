@@ -23,6 +23,13 @@ pub const DEVICE_LINK: &str = "https://auth.openai.com/codex/device";
 pub const ISSUER: &str = "https://auth.openai.com";
 pub const CLIENT_ID: &str = "app_EMoamEEZ73f0CkXaXp7hrann";
 
+/// Where a token is revoked, at the same issuer (`REVOKE_TOKEN_URL`).
+pub const REVOKE_URL: &str = "https://auth.openai.com/oauth/revoke";
+
+/// What Codex's command calls itself to OpenAI: the `originator` header, and
+/// the first word of its user agent.
+pub const ORIGINATOR: &str = "codex_cli_rs";
+
 /// How long Codex waits for the code to be entered, which is how long a
 /// sign-in waits.
 pub const DEVICE_MINUTES: u32 = 15;
@@ -58,7 +65,7 @@ pub fn without_ansi(text: &str) -> String {
 /// What `codex login --device-auth` has printed so far: None while the link
 /// and the code are not both there yet, the prompt once they are, or why it
 /// is refused (a link that is not OpenAI's own, or a code that is not one).
-/// Codex 0.171.0 prints, in colour, "1. Open this link in your browser and
+/// Codex prints (0.171.0, and 0.180.0 the same), in colour, "1. Open this link in your browser and
 /// sign in to your account", the link on the next line, then "2. Enter this
 /// one-time code (expires in 15 minutes)" and the code on the next line.
 pub fn device_prompt(printed: &str) -> Result<Option<DevicePrompt>, String> {
@@ -94,7 +101,10 @@ pub fn device_not_enabled(printed: &str) -> bool {
 pub struct Session {
     pub account_id: String,
     pub user_id: String,
-    /// As the id token's claims name it (`plus`, `pro`, ...).
+    /// Codex's own id of the login (`login_owner_id`), which a refresh keeps
+    /// and another sign-in changes; None in a file from before it had one.
+    pub login: Option<String>,
+    /// As Codex names it (`plan_name`).
     pub plan: Option<String>,
     /// When Codex last refreshed the tokens, in ms since the epoch.
     pub last_refresh: Option<u64>,
@@ -104,10 +114,43 @@ impl Session {
     /// Whether two sessions are one login of one account and user: a
     /// read-back of another account's is never taken in its place. Both
     /// ids are always there (`check_session` refuses a session without
-    /// either), so two sessions that name no one are not one login.
+    /// either), so two sessions that name no one are not one login. Where
+    /// both name their login, it is the same one: a second sign-in of the
+    /// same person is not this one refreshed.
     pub fn same_login(&self, other: &Session) -> bool {
+        if self.login.is_some() && other.login.is_some() && self.login != other.login {
+            return false;
+        }
         !self.account_id.is_empty() && !self.user_id.is_empty() && self.account_id == other.account_id && self.user_id == other.user_id
     }
+}
+
+/// A ChatGPT plan as Codex shows it, from the id a token's claims or a
+/// limits reading give (`PlanType`, `protocol/src/auth.rs`): `prolite` is the
+/// plan ChatGPT sells as Pro. A plan this doesn't know keeps its id.
+pub fn plan_name(id: &str) -> String {
+    match id.to_ascii_lowercase().as_str() {
+        "free" => "Free",
+        "go" => "Go",
+        "plus" => "Plus",
+        "prolite" => "Pro",
+        "pro" => "Pro (More)",
+        "promax" => "Pro (Max)",
+        "team" => "Team",
+        "self_serve_business_prolite" => "Self Serve Business ProLite",
+        "self_serve_business_usage_based" => "Self Serve Business Usage Based",
+        "business" => "Business",
+        "ent26" | "enterprise" | "finserv" | "hc" | "hc_consumption" | "law" => "Enterprise",
+        "enterprise_cbp_automation" => "Enterprise (Automation)",
+        "enterprise_cbp_usage_based" => "Enterprise CBP Usage Based",
+        "edu" | "education" => "Edu",
+        "edu_plus" => "Edu Plus",
+        "edu_pro" => "Edu Pro",
+        "sci" => "Academic Researchers",
+        "sci_plus" => "Academic Researchers Plus",
+        _ => return id.to_owned(),
+    }
+    .to_owned()
 }
 
 /// The largest `auth.json` that is taken as one.
@@ -145,11 +188,13 @@ pub fn check_session(file: &str) -> Result<(String, Session), String> {
     if text(&v, "/auth_mode") != Some("chatgpt") {
         return Err("that is not a ChatGPT sign-in (its auth_mode is not chatgpt)".into());
     }
-    if v.get("OPENAI_API_KEY").is_some_and(|k| !k.is_null())
-        || v.get("personal_access_token").is_some_and(|k| !k.is_null())
-        || v.get("agent_identity").is_some_and(|k| !k.is_null())
-    {
+    if ["OPENAI_API_KEY", "personal_access_token", "agent_identity", "bedrock_api_key", "bedrock_access_keys"].iter().any(|k| v.get(k).is_some_and(|k| !k.is_null())) {
         return Err("that holds a key or another kind of sign-in beside the ChatGPT session".into());
+    }
+    // Codex keeps a second account's session in the same file. Only the first is
+    // checked, kept and revoked here, so a file with another is refused.
+    if v.get("other_sessions").is_some_and(|o| !o.is_null() && !o.as_array().is_some_and(Vec::is_empty)) {
+        return Err("that holds another account's sign-in beside the ChatGPT session".into());
     }
     let (Some(_), Some(_)) = (text(&v, "/tokens/access_token"), text(&v, "/tokens/refresh_token")) else {
         return Err("the sign-in has no access token or no refresh token".into());
@@ -179,27 +224,33 @@ pub fn check_session(file: &str) -> Result<(String, Session), String> {
             return Err("the sign-in's access token names another user than its id token".into());
         }
     }
-    let plan = auth_claim(&claims, "chatgpt_plan_type");
+    let plan = auth_claim(&claims, "chatgpt_plan_type").map(|p| plan_name(&p));
+    let login = raw("/tokens/login_owner_id").filter(|l| !l.is_empty()).map(str::to_owned);
     let last_refresh = text(&v, "/last_refresh").and_then(xenonet_text::time::parse_iso).filter(|ms| *ms >= 0.0).map(|ms| ms as u64);
     let line = serde_json::to_string(&v).map_err(|e| e.to_string())?;
-    Ok((line, Session { account_id, user_id, plan, last_refresh }))
+    Ok((line, Session { account_id, user_id, login, plan, last_refresh }))
 }
 
-/// Every token in a session file, for text that is kept to have them taken
-/// out of it. Strings of 8 or more characters only.
+/// Every token in a session file, a second account's (`other_sessions`)
+/// too, for text that is kept to have them taken out of it. Strings of 8 or
+/// more characters only.
 pub fn tokens_of(file: &str) -> Vec<String> {
     let Ok(v) = serde_json::from_str::<Value>(file) else { return Vec::new() };
-    ["/tokens/id_token", "/tokens/access_token", "/tokens/refresh_token"]
-        .iter()
-        .filter_map(|p| v.pointer(p).and_then(Value::as_str))
+    let others = v.get("other_sessions").and_then(Value::as_array).into_iter().flatten();
+    std::iter::once(&v)
+        .chain(others)
+        .flat_map(|login| ["/tokens/id_token", "/tokens/access_token", "/tokens/refresh_token"].map(|p| login.pointer(p)))
+        .filter_map(|t| t.and_then(Value::as_str))
         .filter(|t| t.len() >= 8)
         .map(str::to_owned)
         .collect()
 }
 
-/// A session file whose refresh is due: `last_refresh` set back by `days`
-/// from `now_ms`, in the form Codex writes it. For the live test, which
-/// forces the refresh in memory, never in what is kept.
+/// A session file whose refresh is due by its age: `last_refresh` set back
+/// by `days` from `now_ms`, in the form Codex writes it. Codex goes by it
+/// only when the access token doesn't say when it ends; it refreshes one
+/// that does in its last five minutes, or when OpenAI answers 401. For the
+/// live test, which forces the refresh in memory, never in what is kept.
 pub fn aged(file: &str, days: u32, now_ms: f64) -> Option<String> {
     let mut v: Value = serde_json::from_str(file).ok()?;
     let then = now_ms - f64::from(days) * 86_400_000.0;
@@ -225,7 +276,9 @@ mod tests {
         format!("{}.{}.{}", b(br#"{"alg":"none"}"#), b(claims.to_string().as_bytes()), b(b"made-up-signature"))
     }
 
-    /// A made-up session as Codex 0.171.0 writes it: pretty-printed.
+    /// A made-up session as Codex writes it: pretty-printed, and without the
+    /// login's own id, as a file from before Codex had one
+    /// (`the_sign_in_codex_leaves_is_read_whole` has it).
     fn session_file(account: &str, user: &str, refresh: &str, last_refresh: &str) -> String {
         let id =
             jwt(&json!({ "email": "nova@example.test", "https://api.openai.com/auth": { "chatgpt_plan_type": "plus", "chatgpt_user_id": user, "chatgpt_account_id": account } }));
@@ -296,7 +349,7 @@ mod tests {
         assert!(file.contains('\n'), "Codex writes it pretty-printed");
         let (line, s) = check_session(&file).expect("a session");
         assert!(!line.contains('\n') && serde_json::from_str::<Value>(&line).expect("json") == serde_json::from_str::<Value>(&file).expect("json"), "one line, the same JSON");
-        assert_eq!((s.account_id.as_str(), s.user_id.as_str(), s.plan.as_deref()), ("acct-made-up-1", "user-made-up-1", Some("plus")));
+        assert_eq!((s.account_id.as_str(), s.user_id.as_str(), s.plan.as_deref()), ("acct-made-up-1", "user-made-up-1", Some("Plus")));
         assert_eq!(s.last_refresh, xenonet_text::time::parse_iso("2026-11-30T09:15:00.123Z").map(|ms| ms as u64));
         assert!(!format!("{s:?}").contains("made-up-refresh") && !format!("{s:?}").contains("made-up-access"));
         assert_eq!(tokens_of(&file).len(), 3);
@@ -345,6 +398,9 @@ mod tests {
             (with(&|v| v["tokens"]["oauth_provenance"]["issuer"] = json!("https://auth.evil.example")), "issued by"),
             (with(&|v| v["tokens"]["oauth_provenance"]["client_id"] = json!("app_other")), "issued by"),
             (with(&|v| v["tokens"].as_object_mut().expect("o").remove("oauth_provenance").map_or((), drop)), "issued by"),
+            (with(&|v| v["bedrock_api_key"] = json!({ "api_key": "made-up", "region": "us-east-1" })), "another kind"),
+            (with(&|v| v["bedrock_access_keys"] = json!({ "access_key_id": "made-up" })), "another kind"),
+            (with(&|v| v["other_sessions"] = json!([{ "tokens": { "refresh_token": "made-up-other" } }])), "another account's"),
             ("x".repeat(70_000), "too large"),
         ];
         for (bad, why) in cases {
@@ -360,10 +416,15 @@ mod tests {
         assert!(of("a", "u").same_login(&of("a", "u")));
         assert!(!of("a", "u").same_login(&of("b", "u")) && !of("a", "u").same_login(&of("a", "v")));
         // Sessions that name no one are not one login, whatever else they share.
-        let nobody = Session { account_id: String::new(), user_id: String::new(), plan: None, last_refresh: None };
+        let nobody = Session { account_id: String::new(), user_id: String::new(), login: None, plan: None, last_refresh: None };
         assert!(!nobody.same_login(&nobody.clone()));
         let no_user = Session { user_id: String::new(), ..of("a", "u") };
         assert!(!no_user.same_login(&no_user.clone()));
+        // Codex's own id of the login, where both have one: a second sign-in
+        // of the same person is another login, and a refresh of one is not.
+        let login = |id: &str| Session { login: Some(id.into()), ..of("a", "u") };
+        assert!(login("one").same_login(&login("one")) && !login("one").same_login(&login("two")));
+        assert!(login("one").same_login(&of("a", "u")), "a file from before Codex wrote it");
     }
 
     #[test]
@@ -389,5 +450,79 @@ mod tests {
             assert!(refresh_failed(m), "{m}");
         }
         assert!(!refresh_failed("rate limit reached") && !refresh_failed(""));
+    }
+
+    #[test]
+    fn a_second_accounts_tokens_are_taken_out_of_text_too() {
+        let mut v: Value = serde_json::from_str(&session_file("a", "u", "made-up-refresh-token-0123", "2026-12-23T09:15:00Z")).expect("json");
+        // As Codex writes a file with room for a second account and none in it.
+        v["session"] = json!({ "last_used_at": "2026-12-23T09:15:00Z" });
+        v["other_sessions"] = json!([]);
+        assert!(check_session(&v.to_string()).is_ok());
+        v["other_sessions"] = json!([{ "tokens": { "id_token": "short", "access_token": "made-up-other-access", "refresh_token": "made-up-other-refresh" } }]);
+        let tokens = tokens_of(&v.to_string());
+        assert_eq!(tokens.len(), 5);
+        assert!(tokens.contains(&"made-up-other-refresh".into()) && tokens.contains(&"made-up-refresh-token-0123".into()));
+    }
+
+    /// What a real Codex did (`node scripts/integrations.mjs probe openai`).
+    fn contract() -> Value {
+        serde_json::from_str(include_str!("../../../integrations/openai/contract/sign-in.json")).expect("the contract")
+    }
+
+    #[test]
+    fn the_prompt_of_the_codex_last_checked_is_read() {
+        let c = contract();
+        let prompt = device_prompt(c["signIn"]["prompt"].as_str().expect("a prompt"));
+        assert_eq!(prompt, Ok(Some(DevicePrompt { link: DEVICE_LINK.into(), code: "ABCD-12345".into() })));
+        assert!(device_not_enabled(c["deviceOff"]["said"].as_str().expect("words")));
+        assert_eq!(c["signIn"]["login"][0]["fields"]["client_id"], CLIENT_ID);
+        for path in ["token", "revoke"] {
+            assert!(c["addresses"].as_array().expect("addresses").contains(&json!(format!("{ISSUER}/oauth/{path}"))), "{path}");
+        }
+    }
+
+    #[test]
+    fn the_sign_in_codex_leaves_is_read_whole() {
+        // Every field Codex writes, and no other: one that goes, or that
+        // arrives, is looked at before it is relied on.
+        let mut v: Value = serde_json::from_str(&session_file("a", "u", "made-up-refresh-token-0123", "2026-12-23T17:13:17.551060672Z")).expect("json");
+        v["tokens"]["login_owner_id"] = json!("made-up-login");
+        fn fields(v: &Value, at: &str) -> Vec<String> {
+            match v {
+                Value::Object(o) => o.iter().flat_map(|(k, x)| fields(x, &if at.is_empty() { k.clone() } else { format!("{at}.{k}") })).collect(),
+                v => vec![format!("{at}: {}", if v.is_null() { "null" } else { "string" })],
+            }
+        }
+        let (mut ours, mut theirs) =
+            (fields(&v, ""), contract()["signIn"]["session"].as_array().expect("fields").iter().map(|f| f.as_str().expect("text").to_owned()).collect::<Vec<_>>());
+        ours.sort();
+        theirs.sort();
+        assert_eq!(ours, theirs);
+        let (line, s) = check_session(&v.to_string()).expect("a session");
+        assert_eq!((s.login.as_deref(), s.last_refresh.is_some()), (Some("made-up-login"), true));
+        assert!(line.contains("made-up-login"), "what is kept has it, so Codex finds its login the same");
+        assert_eq!(contract()["signIn"]["refreshKeepsLogin"], true);
+    }
+
+    #[test]
+    fn each_way_a_refresh_is_refused_is_told_from_codexs_words() {
+        let c = contract();
+        let refused = c["refreshRefused"].as_object().expect("ways");
+        assert_eq!(refused.len(), 4);
+        for (code, lines) in refused {
+            let last = lines.as_array().and_then(|l| l.last()).and_then(Value::as_str).expect("a last line");
+            assert!(last.starts_with("turn.failed: ") && refresh_failed(last), "{code}: {last}");
+        }
+    }
+
+    #[test]
+    fn a_plan_is_named_as_codex_names_it() {
+        let plans: std::collections::BTreeMap<String, String> = serde_json::from_str(include_str!("../../../integrations/openai/contract/plans.json")).expect("the plans");
+        assert!(plans.len() > 20);
+        for (id, name) in &plans {
+            assert_eq!(&plan_name(id), name, "{id}");
+        }
+        assert_eq!((plan_name("PLUS"), plan_name("hc"), plan_name("a-new-one")), ("Plus".into(), "Enterprise".into(), "a-new-one".into()));
     }
 }

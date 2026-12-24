@@ -73,16 +73,28 @@ pub fn ms_of(v: &Value) -> Option<f64> {
     }
 }
 
+/// When the machine booted, in ms (UTC), as the process table counts it:
+/// /proc/stat's btime. None off Linux.
+pub fn boot_ms() -> Option<f64> {
+    if !cfg!(target_os = "linux") {
+        return None;
+    }
+    let stat = std::fs::read_to_string("/proc/stat").ok()?;
+    stat.lines().find_map(|l| l.strip_prefix("btime ")).and_then(|v| v.trim().parse::<f64>().ok()).map(|s| s * 1000.0)
+}
+
 /// Whether a process start Hermes recorded is the one the process table
-/// says (to the second): psutil's epoch seconds in the ledger, centiseconds
-/// of the epoch in the gateway's and the background processes' records on
-/// macOS.
-pub fn same_start(recorded: &Value, table_start: f64, slack: f64) -> bool {
+/// says (to the second): psutil's epoch seconds in the ledger; in the
+/// gateway's and the background processes' records, centiseconds of the
+/// epoch on macOS and Windows, and on Linux the kernel's own count,
+/// hundredths of a second since boot.
+pub fn same_start(recorded: &Value, table_start: f64, slack: f64, boot: Option<f64>) -> bool {
     let Some(r) = recorded.as_f64().filter(|r| r.is_finite()) else { return false };
     if table_start == 0.0 || table_start.is_nan() {
         return false;
     }
-    [r * 1000.0, r * 10.0, r].iter().any(|ms| (ms - table_start).abs() <= slack)
+    let since_boot = boot.filter(|b| *b > 0.0).map(|b| b + r * 10.0);
+    [Some(r * 1000.0), Some(r * 10.0), Some(r), since_boot].into_iter().flatten().any(|ms| (ms - table_start).abs() <= slack)
 }
 
 enum Read {
@@ -175,6 +187,16 @@ pub fn read_stamp(h: &dyn ObserverHost, root: &str) -> Value {
     }
 }
 
+// The named profile a process runs, by its home, <root>/profiles/<name>: only
+// a serve or a dashboard says it in `profile`.
+fn profile_of_home(home: Option<&Value>) -> Value {
+    let mut parts = home.and_then(Value::as_str).unwrap_or("").trim_end_matches(['/', '\\']).rsplit(['/', '\\']);
+    match (parts.next(), parts.next()) {
+        (Some(name), Some("profiles")) if !name.is_empty() => json!(name),
+        _ => Value::Null,
+    }
+}
+
 /// Hermes's long-lived processes as it keeps them: { pid, createTime,
 /// purpose, port, profile, spawnerPid }. Never argv.
 pub fn read_ledger(h: &dyn ObserverHost, root: &str, version: Option<&str>) -> Value {
@@ -187,7 +209,7 @@ pub fn read_ledger(h: &dyn ObserverHost, root: &str, version: Option<&str>) -> V
                 .unwrap_or_default()
                 .into_iter()
                 .filter(|e| e.is_object() && num(e.get("pid")).as_f64().is_some_and(|p| p != 0.0) && !text(e.get("purpose")).is_null())
-                .map(|e| json!({ "pid": e["pid"], "createTime": num(e.get("create_time")), "purpose": e["purpose"], "port": num(e.get("port")), "profile": text(e.get("profile")), "spawnerPid": num(e.get("spawner_pid")) }))
+                .map(|e| json!({ "pid": e["pid"], "createTime": num(e.get("create_time")), "purpose": e["purpose"], "port": num(e.get("port")), "profile": Some(text(e.get("profile"))).filter(|p| !p.is_null()).unwrap_or_else(|| profile_of_home(e.get("hermes_home"))), "spawnerPid": num(e.get("spawner_pid")) }))
                 .collect();
             json!({ "state": "ok", "entries": entries })
         }

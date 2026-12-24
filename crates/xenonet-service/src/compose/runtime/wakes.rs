@@ -367,6 +367,13 @@ impl WakeSide {
         }
     }
 
+    /// The service started: the wakes its last run didn't get to.
+    pub fn start(&self, w: &Runtime) {
+        if let Err(f) = self.core.start(&mut WakeHost { w, side: self }) {
+            w.log("warn", "actor.wake", &format!("the wakes waiting couldn't be read: {}", fail_message(&f)));
+        }
+    }
+
     /// A message arrived for `id`.
     pub fn arrived(&self, w: &Runtime, id: &str) {
         let _ = self.core.arrived(&mut WakeHost { w, side: self }, id);
