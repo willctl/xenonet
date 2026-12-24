@@ -183,7 +183,16 @@ pub fn run(cfg: Config, from: &str) -> i32 {
         }
     };
     crate::log::tray(&cfg, &format!("started pid {} (from {from}): {}", std::process::id(), autostart::exe_path().display()));
-    let event_loop = EventLoopBuilder::<User>::with_user_event().build();
+    #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
+    let mut event_loop = EventLoopBuilder::<User>::with_user_event().build();
+    // A menu bar app: no place in the Dock or the app switcher, where it would stay with its window
+    // closed and look like something to quit. Nor does it come to the front when it starts at login.
+    #[cfg(target_os = "macos")]
+    {
+        use tao::platform::macos::{ActivationPolicy, EventLoopExtMacOS};
+        event_loop.set_activation_policy(ActivationPolicy::Accessory);
+        event_loop.set_activate_ignoring_other_apps(false);
+    }
     let proxy = event_loop.create_proxy();
     {
         let p = proxy.clone();
@@ -313,7 +322,11 @@ pub fn run(cfg: Config, from: &str) -> i32 {
                     w.hidden_at = None;
                 } else {
                     match create_window(target, &cfg, crate::owner::key(&cfg, &status)) {
-                        Ok(w) => window = Some(w),
+                        Ok(w) => {
+                            // A click on a menu bar icon doesn't make its app the active one.
+                            w.window.set_focus();
+                            window = Some(w);
+                        }
                         Err(e) => {
                             crate::log::tray(&cfg, &format!("window: {e}; opening the default browser"));
                             let _ = std::process::Command::new(if cfg!(target_os = "macos") { "open" } else { "xdg-open" }).arg(cfg.ui_url()).spawn();
