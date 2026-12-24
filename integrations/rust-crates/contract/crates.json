@@ -19,6 +19,11 @@
     "links": null,
     "yanked": false
   },
+  "chrono": {
+    "rust": "1.62.0",
+    "links": null,
+    "yanked": false
+  },
   "flate2": {
     "rust": "1.67.0",
     "links": null,

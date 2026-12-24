@@ -90,6 +90,13 @@
       "checked": "2026-12-23"
     },
     {
+      "name": "chrono",
+      "registry": "crates",
+      "channel": "latest",
+      "verified": "0.4.46",
+      "checked": "2026-12-24"
+    },
+    {
       "name": "flate2",
       "registry": "crates",
       "channel": "latest",
