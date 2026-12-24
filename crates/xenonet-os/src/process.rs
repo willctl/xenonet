@@ -298,8 +298,13 @@ impl Held {
             // The program has its own copy of the read end.
             drop(read);
             let mut write = std::fs::File::from(write);
-            // A failure leaves the run to be stopped by its drop.
-            std::io::Write::write_all(&mut write, g.line.as_bytes()).and_then(|()| std::io::Write::write_all(&mut write, b"\n"))?;
+            // A failure leaves the run to be stopped by its drop. A program
+            // that ended before it read its line is no failure to start: how
+            // it ended and what it printed say more.
+            match std::io::Write::write_all(&mut write, g.line.as_bytes()).and_then(|()| std::io::Write::write_all(&mut write, b"\n")) {
+                Err(e) if e.kind() != std::io::ErrorKind::BrokenPipe => return Err(e),
+                _ => {}
+            }
         }
         Ok(held)
     }
@@ -720,6 +725,14 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
         out
+    }
+
+    /// The line is longer than a pipe holds, so it is still being written when
+    /// the program ends.
+    #[cfg(unix)]
+    #[test]
+    fn a_program_that_ends_before_it_reads_its_line_is_told_by_how_it_ended() {
+        assert_eq!(held("echo said; exit 7", Some(&"x".repeat(1 << 20))), "said\n");
     }
 
     /// The numbers from 4 up that `sh` finds open (a path in /dev/fd exists
