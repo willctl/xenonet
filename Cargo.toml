@@ -23,7 +23,7 @@ publish = false
 # one crate. Here with no features, its types and process runner alone; the
 # service and the doctor add lima, openshell and doctor themselves
 # (scripts/rust-layers.mjs).
-adytum = { git = "https://github.com/willctl/adytum", rev = "0ff5a515eac4b99fe1e5ffb50d2c91e81dea2569", default-features = false }
+adytum = { git = "https://github.com/willctl/adytum", rev = "e5e760f624837c1387d32149d819851277953c7d", default-features = false }
 xenonet-actors = { path = "crates/xenonet-actors" }
 # The formats XenoNet writes: JSON, text, times, units, orderings.
 xenonet-text = { path = "crates/xenonet-text" }
@@ -90,7 +90,7 @@ regex = "1"
 # engine.sqlite and search.sqlite. Bundled, so FTS5 and VACUUM INTO are
 # there whatever SQLite the system has. At Adytum's version: a program links
 # one SQLite, so this moves when its pin above does (0.44 is out).
-rusqlite = { version = "0.41", features = ["bundled"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
 # Names are compared after NFKC and NFD (core/actors/names.js), which std
 # doesn't do.
 unicode-normalization = "0.1"
@@ -164,9 +164,6 @@ xenonet-store = { path = "crates/xenonet-store" }
 # The machine's own keys (the Secure Enclave, polkit), for the composition
 # root alone, and fakes of them.
 xenonet-keys = { path = "crates/xenonet-keys" }
-# The agent programs (Claude Code, Codex): found, asked whether they are
-# signed in, and called once in isolation. Xenolith runs its curator on it.
-xenonet-harness = { path = "crates/xenonet-harness" }
 # The person's own time zone, where a program says when its limit resets.
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 # Authority as Biscuit tokens (xenonet-authz): offline attenuation and a
