@@ -4,7 +4,7 @@ What Anthropic recommends for running agents in sandboxes, held against what Xen
 
 Related: [confinement](confinement.md) (the design), [sandboxed starts](../guide/sandbox.md) (what each app's sandbox holds), [authorization](authorization.md) (who may start what).
 
-**How this was read.** From XenoNet's code and tests as of 2026-12-23, and Adytum's `main` at `6615f00`. XenoNet builds with an older Adytum, the commit in `Cargo.toml`, so a newer Adytum's walls reach XenoNet's cells only when that pin moves. Nobody ran a VM for this page: what a live test covers is named as such, and whether it has run is in [confinement](confinement.md#a-run-in-a-cell). A branch named `ct/a-…` is Adytum's work, open on that day: check whether it landed.
+**How this was read.** From XenoNet's code and tests as of 2026-12-23, and Adytum's `main` at `a8d5b19`. Nobody ran a VM for this page: what a live test covers is named as such, and whether it has run is in [confinement](confinement.md#a-run-in-a-cell). Where the Adytum column names a branch `ct/a-…`, that work landed in Adytum's `main` the next day ([its pull request 10](https://github.com/willctl/adytum/pull/10)), and XenoNet builds with it: read the row as it was before. None of it has run on a real cell yet.
 
 **The words.** *Held*: enforced, and a test says so. *Partly*: enforced for some runs or some of the way. *Not held*. *N/A*: about something neither has.
 
