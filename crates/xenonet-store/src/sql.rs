@@ -207,12 +207,12 @@ impl From<rusqlite::Error> for SqlError {
     fn from(e: rusqlite::Error) -> Self {
         match e {
             rusqlite::Error::SqliteFailure(f, msg) => {
-                let errstr = rusqlite::ffi::code_to_str(f.extended_code).to_string();
-                SqlError::Sqlite { message: msg.unwrap_or_else(|| errstr.clone()), errcode: f.extended_code, errstr }
+                let errstr = rusqlite::ffi::code_to_str(f.extended_code.get()).to_string();
+                SqlError::Sqlite { message: msg.unwrap_or_else(|| errstr.clone()), errcode: f.extended_code.get(), errstr }
             }
             rusqlite::Error::SqlInputError { error, msg, .. } => {
-                let errstr = rusqlite::ffi::code_to_str(error.extended_code).to_string();
-                SqlError::Sqlite { message: msg, errcode: error.extended_code, errstr }
+                let errstr = rusqlite::ffi::code_to_str(error.extended_code.get()).to_string();
+                SqlError::Sqlite { message: msg, errcode: error.extended_code.get(), errstr }
             }
             other => SqlError::Other(other.to_string()),
         }

@@ -14,9 +14,8 @@
       "name": "https://github.com/willctl/adytum",
       "registry": "git",
       "channel": "main",
-      "verified": "0ff5a515eac4b99fe1e5ffb50d2c91e81dea2569",
-      "checked": "2026-12-23",
-      "held": "main is one commit on (6615f00), which only adds a way to drive Firefox in desktop cells. XenoNet makes none, so the pin moves with the next change it needs."
+      "verified": "e5e760f624837c1387d32149d819851277953c7d",
+      "checked": "2026-12-24"
     },
     {
       "name": "lima-vm/lima",
@@ -49,7 +48,7 @@
       ],
       "snapshot": null,
       "source": "its source at the pinned commit; the compiler holds XenoNet to it",
-      "verified": "0ff5a515eac4b99fe1e5ffb50d2c91e81dea2569"
+      "verified": "e5e760f624837c1387d32149d819851277953c7d"
     },
     {
       "name": "Codex's release in a cell",
