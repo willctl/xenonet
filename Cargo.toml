@@ -164,9 +164,6 @@ xenonet-store = { path = "crates/xenonet-store" }
 # The machine's own keys (the Secure Enclave, polkit), for the composition
 # root alone, and fakes of them.
 xenonet-keys = { path = "crates/xenonet-keys" }
-# The agent programs (Claude Code, Codex): found, asked whether they are
-# signed in, and called once in isolation. Xenolith runs its curator on it.
-xenonet-harness = { path = "crates/xenonet-harness" }
 # The person's own time zone, where a program says when its limit resets.
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 # Authority as Biscuit tokens (xenonet-authz): offline attenuation and a
