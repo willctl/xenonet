@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { Act } from "../acts.ts";
-import { type Driver, type Turn, claudeCode, fake } from "../drivers.ts";
+import { type Driver, type Program, type Turn, claudeCode, fake } from "../drivers.ts";
 import { ActFailed, type Context, Denied, type FailureKind, type Grant, HarnessFailure, OverBudget, WaitTimeout, t } from "../index.ts";
 import { type RunOptions, run, send } from "../host.ts";
 
@@ -185,20 +185,21 @@ test("each kind of failure reaches the script by its kind", async () => {
   assert.ok(act.error instanceof ActFailed);
 });
 
-// Programs that stand in for `claude`, for what its driver makes of an exit.
+// Programs that stand in for `claude`, for what its driver makes of an exit: Node scripts, since
+// Windows starts no shell script.
 test("the claude-code driver names how a program failed", async () => {
-  const says = (body: string) => { const p = join(folder(), "claude"); writeFileSync(p, `#!/bin/sh\ncat >/dev/null\n${body}\n`, { mode: 0o755 }); return p; };
-  const result = (fields: object) => `echo '${JSON.stringify({ type: "result", subtype: "success", session_id: "s", usage: { input_tokens: 1, output_tokens: 2 }, ...fields })}'`;
-  const cases: [string, string][] = [
+  const says = (body: string): Program => { const p = join(folder(), "claude.mjs"); writeFileSync(p, `for await (const _ of process.stdin);\n${body}\n`); return [process.execPath, p]; };
+  const result = (fields: object) => `console.log(${JSON.stringify(JSON.stringify({ type: "result", subtype: "success", session_id: "s", usage: { input_tokens: 1, output_tokens: 2 }, ...fields }))});`;
+  const cases: [Program, FailureKind, number?][] = [
     ["/no/such/claude", "not_installed"],
-    [says("echo 'Please run /login' >&2; exit 1"), "signed_out"],
+    [says(`console.error("Please run /login"); process.exitCode = 1;`), "signed_out"],
     [says(result({ is_error: true, result: "You hit your usage limit" })), "rate_limited"],
     [says(result({ is_error: true, subtype: "error_max_structured_output_retries" })), "bad_output"],
-    [says("exec sleep 5"), "timed_out"],
-    [says("echo '{\"type\":\"sys'; exit 3"), "crashed"],
+    [says("setTimeout(() => {}, 30_000);"), "timed_out", 1],
+    [says(`process.stdout.write('{"type":"sys'); process.exitCode = 3;`), "crashed"],
   ];
-  for (const [program, kind] of cases) {
-    const r = await go((x) => x.open("fake").ask("q", { timeout: 1 }), { drivers: { fake: claudeCode(program) } });
+  for (const [program, kind, timeout = 20] of cases) {
+    const r = await go((x) => x.open("fake").ask("q", { timeout }), { drivers: { fake: claudeCode(program) } });
     assert.equal((r.error as HarnessFailure).kind, kind, `${kind}: ${r.error?.message}`);
   }
   assert.equal((await go((x) => x.open("fake").ask("q"), { drivers: { fake: claudeCode(says(result({ result: "hi" }))) } })).value, "hi");
