@@ -40,13 +40,19 @@ export function classify(said: string): FailureKind {
   return "crashed";
 }
 
+/** A program to run: its name or path, or that and the arguments that always come first. */
+export type Program = string | [string, ...string[]];
+const parts = (program: Program): [string, ...string[]] => (typeof program === "string" ? [program] : program);
+const named = (program: Program) => parts(program).join(" ");
+
 // A program that prints a JSON object per line. The prompt goes in on stdin, where `ps` can't show it
 // and no length limit cuts it.
-async function* jsonLines(program: string, args: string[], turn: Turn, end: { code?: number | null; stderr: string; missing?: boolean }): AsyncGenerator<any> {
+async function* jsonLines(program: Program, args: string[], turn: Turn, end: { code?: number | null; stderr: string; missing?: boolean }): AsyncGenerator<any> {
   const env = { ...process.env };
   // Whose account pays, and that this runs inside another Claude Code (as xenolith's claude.rs).
   for (const k of ["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"]) delete env[k];
-  const child = spawn(program, args, { cwd: turn.cwd, env, stdio: ["pipe", "pipe", "pipe"], signal: turn.signal, killSignal: "SIGTERM" });
+  const [file, ...first] = parts(program);
+  const child = spawn(file, [...first, ...args], { cwd: turn.cwd, env, stdio: ["pipe", "pipe", "pipe"], signal: turn.signal, killSignal: "SIGTERM" });
   const closed = new Promise<void>((done) => {
     child.on("error", (e: NodeJS.ErrnoException) => {
       end.missing ||= e.code === "ENOENT";
@@ -68,18 +74,19 @@ async function* jsonLines(program: string, args: string[], turn: Turn, end: { co
   }
 }
 
-function broke(program: string, turn: Turn, end: { code?: number | null; stderr: string; missing?: boolean }, usage: Usage): Event {
-  if (end.missing) return { type: "ended", ok: false, kind: "not_installed", message: `${program} isn't installed`, usage };
-  if (turn.signal.aborted) return { type: "ended", ok: false, kind: "timed_out", message: `${program} was stopped before it answered`, usage };
-  return { type: "ended", ok: false, kind: classify(end.stderr), message: end.stderr.trim() || `${program} ended with code ${end.code} and no answer`, usage };
+function broke(program: Program, turn: Turn, end: { code?: number | null; stderr: string; missing?: boolean }, usage: Usage): Event {
+  if (end.missing) return { type: "ended", ok: false, kind: "not_installed", message: `${named(program)} isn't installed`, usage };
+  if (turn.signal.aborted) return { type: "ended", ok: false, kind: "timed_out", message: `${named(program)} was stopped before it answered`, usage };
+  return { type: "ended", ok: false, kind: classify(end.stderr), message: end.stderr.trim() || `${named(program)} ended with code ${end.code} and no answer`, usage };
 }
 
-async function version(program: string): ReturnType<Driver["probe"]> {
+async function version(program: Program): ReturnType<Driver["probe"]> {
   return new Promise((done) => {
-    const child = spawn(program, ["--version"], { stdio: ["ignore", "pipe", "ignore"] });
+    const [file, ...first] = parts(program);
+    const child = spawn(file, [...first, "--version"], { stdio: ["ignore", "pipe", "ignore"] });
     let out = "";
     child.stdout.on("data", (d) => { out += d; });
-    child.on("error", () => done({ ok: false, kind: "not_installed", message: `${program} isn't installed` }));
+    child.on("error", () => done({ ok: false, kind: "not_installed", message: `${named(program)} isn't installed` }));
     child.on("close", () => done({ ok: true, version: out.trim() }));
   });
 }
@@ -100,7 +107,7 @@ export function claudeArgs(turn: Turn): string[] {
   ];
 }
 
-export function claudeCode(program = "claude"): Driver {
+export function claudeCode(program: Program = "claude"): Driver {
   const read = (u: any): Usage => ({ input: (u?.input_tokens ?? 0) + (u?.cache_creation_input_tokens ?? 0), output: u?.output_tokens ?? 0, cached: u?.cache_read_input_tokens ?? 0 });
   return {
     probe: () => version(program),
@@ -134,7 +141,7 @@ export function claudeCode(program = "claude"): Driver {
 }
 
 /** UNTESTED: written from Codex's documentation, on a machine without it. */
-export function codex(program = "codex"): Driver {
+export function codex(program: Program = "codex"): Driver {
   return {
     probe: () => version(program),
     async *run(turn) {
