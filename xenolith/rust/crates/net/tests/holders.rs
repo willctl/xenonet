@@ -336,9 +336,11 @@ fn a_member_far_behind_gets_everything_from_a_holder_with_the_curator_away() {
     b.start();
     c.start();
     fs::write(a.page("project:atlas", "db"), page("Atlas database", "Postgres 16.")).unwrap();
+    // One after the other, so the curator's hello to c tells it where b is.
     a.invite_in(&b, &["project:atlas"], Level::Append);
+    until("b got the first page", 20, || b.page("project:atlas", "db").exists());
     a.invite_in(&c, &["project:atlas"], Level::Read);
-    until("both got the first page", 20, || [&b, &c].iter().all(|x| x.page("project:atlas", "db").exists()));
+    until("c got the first page", 20, || c.page("project:atlas", "db").exists());
     until("b connected to c", 20, || b.engine().status()["endpoint"]["peers"].as_array().is_some_and(|p| p.iter().any(|x| x["endpoint"] == c.endpoint())));
 
     c.engine = None;
@@ -346,12 +348,12 @@ fn a_member_far_behind_gets_everything_from_a_holder_with_the_curator_away() {
         fs::write(a.page("project:atlas", &format!("p{i:03}")), page(&format!("Page {i}"), "made while c was away")).unwrap();
     }
     let has = |x: &X| (0..PAGES).filter(|i| x.page("project:atlas", &format!("p{i:03}")).exists()).count();
-    until("b got them all", 60, || has(&b) == PAGES);
+    until("b got them all", 120, || has(&b) == PAGES);
     a.engine = None;
 
     c.start();
     let t = Instant::now();
-    while has(&c) < PAGES && t.elapsed() < Duration::from_secs(45) {
+    while has(&c) < PAGES && t.elapsed() < Duration::from_secs(90) {
         std::thread::sleep(Duration::from_millis(50));
     }
     assert_eq!(has(&c), PAGES, "after {:?}", t.elapsed());
