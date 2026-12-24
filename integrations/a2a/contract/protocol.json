@@ -1,0 +1,220 @@
+{
+  "@a2a-js/sdk": {
+    "cardPath": "/.well-known/agent-card.json",
+    "roles": [
+      "ROLE_AGENT",
+      "ROLE_UNSPECIFIED",
+      "ROLE_USER"
+    ],
+    "taskStates": [
+      "TASK_STATE_AUTH_REQUIRED",
+      "TASK_STATE_CANCELED",
+      "TASK_STATE_COMPLETED",
+      "TASK_STATE_FAILED",
+      "TASK_STATE_INPUT_REQUIRED",
+      "TASK_STATE_REJECTED",
+      "TASK_STATE_SUBMITTED",
+      "TASK_STATE_UNSPECIFIED",
+      "TASK_STATE_WORKING"
+    ],
+    "version": "1.0",
+    "versionHeader": "A2A-Version"
+  },
+  "a2a-sdk": {
+    "cardPath": "/.well-known/agent-card.json",
+    "errors": {
+      "ContentTypeNotSupportedError": -32005,
+      "ExtendedAgentCardNotConfiguredError": -32007,
+      "ExtensionSupportRequiredError": -32008,
+      "InternalError": -32603,
+      "InvalidAgentResponseError": -32006,
+      "InvalidParamsError": -32602,
+      "InvalidRequestError": -32600,
+      "JSONParseError": -32700,
+      "MethodNotFoundError": -32601,
+      "PushNotificationNotSupportedError": -32003,
+      "TaskNotCancelableError": -32002,
+      "TaskNotFoundError": -32001,
+      "UnsupportedOperationError": -32004,
+      "VersionNotSupportedError": -32009
+    },
+    "fields": {
+      "AgentCapabilities": [
+        "extendedAgentCard",
+        "extensions",
+        "pushNotifications",
+        "streaming"
+      ],
+      "AgentCard": [
+        "capabilities",
+        "defaultInputModes",
+        "defaultOutputModes",
+        "description",
+        "documentationUrl",
+        "iconUrl",
+        "name",
+        "provider",
+        "securityRequirements",
+        "securitySchemes",
+        "signatures",
+        "skills",
+        "supportedInterfaces",
+        "version"
+      ],
+      "AgentInterface": [
+        "protocolBinding",
+        "protocolVersion",
+        "tenant",
+        "url"
+      ],
+      "AgentSkill": [
+        "description",
+        "examples",
+        "id",
+        "inputModes",
+        "name",
+        "outputModes",
+        "securityRequirements",
+        "tags"
+      ],
+      "Artifact": [
+        "artifactId",
+        "description",
+        "extensions",
+        "metadata",
+        "name",
+        "parts"
+      ],
+      "CancelTaskRequest": [
+        "id",
+        "metadata",
+        "tenant"
+      ],
+      "GetTaskRequest": [
+        "historyLength",
+        "id",
+        "tenant"
+      ],
+      "HTTPAuthSecurityScheme": [
+        "bearerFormat",
+        "description",
+        "scheme"
+      ],
+      "ListTasksRequest": [
+        "contextId",
+        "historyLength",
+        "includeArtifacts",
+        "pageSize",
+        "pageToken",
+        "status",
+        "statusTimestampAfter",
+        "tenant"
+      ],
+      "ListTasksResponse": [
+        "nextPageToken",
+        "pageSize",
+        "tasks",
+        "totalSize"
+      ],
+      "Message": [
+        "contextId",
+        "extensions",
+        "messageId",
+        "metadata",
+        "parts",
+        "referenceTaskIds",
+        "role",
+        "taskId"
+      ],
+      "Part": [
+        "data",
+        "filename",
+        "mediaType",
+        "metadata",
+        "raw",
+        "text",
+        "url"
+      ],
+      "SendMessageConfiguration": [
+        "acceptedOutputModes",
+        "historyLength",
+        "returnImmediately",
+        "taskPushNotificationConfig"
+      ],
+      "SendMessageRequest": [
+        "configuration",
+        "message",
+        "metadata",
+        "tenant"
+      ],
+      "StreamResponse": [
+        "artifactUpdate",
+        "message",
+        "statusUpdate",
+        "task"
+      ],
+      "SubscribeToTaskRequest": [
+        "id",
+        "tenant"
+      ],
+      "Task": [
+        "artifacts",
+        "contextId",
+        "history",
+        "id",
+        "metadata",
+        "status"
+      ],
+      "TaskArtifactUpdateEvent": [
+        "append",
+        "artifact",
+        "contextId",
+        "lastChunk",
+        "metadata",
+        "taskId"
+      ],
+      "TaskStatus": [
+        "message",
+        "state",
+        "timestamp"
+      ],
+      "TaskStatusUpdateEvent": [
+        "contextId",
+        "metadata",
+        "status",
+        "taskId"
+      ]
+    },
+    "methods": [
+      "CancelTask",
+      "CreateTaskPushNotificationConfig",
+      "DeleteTaskPushNotificationConfig",
+      "GetExtendedAgentCard",
+      "GetTask",
+      "GetTaskPushNotificationConfig",
+      "ListTaskPushNotificationConfigs",
+      "ListTasks",
+      "SendMessage",
+      "SendStreamingMessage",
+      "SubscribeToTask"
+    ],
+    "roles": [
+      "ROLE_AGENT",
+      "ROLE_UNSPECIFIED",
+      "ROLE_USER"
+    ],
+    "taskStates": [
+      "TASK_STATE_AUTH_REQUIRED",
+      "TASK_STATE_CANCELED",
+      "TASK_STATE_COMPLETED",
+      "TASK_STATE_FAILED",
+      "TASK_STATE_INPUT_REQUIRED",
+      "TASK_STATE_REJECTED",
+      "TASK_STATE_SUBMITTED",
+      "TASK_STATE_UNSPECIFIED",
+      "TASK_STATE_WORKING"
+    ],
+    "version": "1.0",
+    "versionHeader": "A2A-Version"
+  }
+}

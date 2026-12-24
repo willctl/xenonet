@@ -3,7 +3,7 @@
 //! and taken out again (xenonet-adapter's connect, through the adapters
 //! in place), with the files and the CLIs it reads done here.
 
-use super::native::{on_path_existing, run};
+use super::native::{on_path_existing, run_in};
 use crate::out::Fail;
 use crate::sys;
 use serde_json::Value;
@@ -22,11 +22,14 @@ impl Machine for Here {
     fn read_text(&mut self, file: &str) -> Result<String, Problem> {
         fs::read_text(file).map_err(problem)
     }
-    fn write_text(&mut self, file: &str, text: &str) -> Result<(), Problem> {
-        fs::write_file(file, text.as_bytes(), None).map_err(problem)
+    fn write_like(&mut self, file: &str, text: &str, like: &str) -> Result<(), Problem> {
+        fs::write_like(file, text.as_bytes(), like).map_err(problem)
     }
     fn exists(&mut self, path: &str) -> bool {
         fs::exists(path)
+    }
+    fn real(&mut self, path: &str) -> String {
+        fs::real(path)
     }
     fn make_dir(&mut self, dir: &str) -> Result<(), Problem> {
         fs::mkdir_all(dir).map_err(problem)
@@ -44,8 +47,8 @@ impl Machine for Here {
         on_path_existing(name)
     }
     /// A CLI's output, or what it wrote to stderr as the problem.
-    fn run(&mut self, bin: &str, args: &[String]) -> Result<String, Problem> {
-        let r = run(bin, args, 20000.0, None);
+    fn run(&mut self, bin: &str, args: &[String], env: &[(String, String)]) -> Result<String, Problem> {
+        let r = run_in(bin, args, 20000.0, None, None, env);
         match r.error {
             None => Ok(r.stdout),
             Some(message) => {
@@ -57,8 +60,8 @@ impl Machine for Here {
 }
 
 /// A connect for this computer's own settings, with the port and binary
-/// the command was given: its home folder, CLAUDE_CONFIG_DIR, CODEX_HOME,
-/// GROK_HOME and the instances XenoNet Dev runs as.
+/// the command was given: its home folder, where the environment moves the
+/// apps' folders, and the instances XenoNet Dev runs as.
 fn core(opts: &Value) -> Connect {
     let t = |k: &str| opts.get(k).map(xenonet_text::text::display).unwrap_or_default();
     Connect::new(Options {
@@ -66,12 +69,12 @@ fn core(opts: &Value) -> Connect {
         demo: false,
         bin: t("bin"),
         home: sys::home(),
-        claude_config_dir: std::env::var("CLAUDE_CONFIG_DIR").ok(),
-        codex_home: std::env::var("CODEX_HOME").ok(),
-        grok_home: std::env::var("GROK_HOME").ok(),
+        folders: xenonet_adapter::connect::moved_folders(|k| std::env::var(k).ok()),
         console_mcp: sys::var("XENONET_LAUNCHER_BIN").or_else(|| sys::var("XENONET_LAUNCHER_EXEC")).is_some(),
         platform: sys::platform().into(),
         instances: xenonet_api::instances::INSTANCES.iter().map(|i| Instance { id: i.id.into(), name: i.name.into(), port: f64::from(i.port) }).collect(),
+        roots: xenonet_adapter::connect::named_roots(opts.get("roots").unwrap_or(&Value::Null)),
+        ..Options::default()
     })
 }
 
@@ -80,13 +83,13 @@ fn fail(p: Problem) -> Fail {
 }
 
 pub fn preview(opts: &Value) -> Result<Value, Fail> {
-    core(opts).preview(&mut Here).map_err(fail)
+    Ok(core(opts).preview(&mut Here))
 }
 
 pub fn apply(opts: &Value, apps: &[String]) -> Result<Value, Fail> {
     core(opts).apply(&mut Here, apps).map_err(fail)
 }
 
-pub fn remove(opts: &Value) -> Result<Value, Fail> {
-    core(opts).remove(&mut Here).map_err(fail)
+pub fn remove(opts: &Value, apps: &[String]) -> Result<Value, Fail> {
+    core(opts).remove(&mut Here, apps).map_err(fail)
 }

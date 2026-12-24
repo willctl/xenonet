@@ -29,7 +29,7 @@
 // no other program can, so the layer draws where you've looked, after a
 // reload too.
 
-import { createWindowCalls } from "./actor-requests.js";
+import { createWindowCalls, RESTARTING } from "./actor-requests.js";
 
 const LOOK_MS = 3000;
 const BEAT_MS = 60e3;
@@ -62,7 +62,7 @@ export function createYou({
   try {
     shown = storage?.getItem(SWITCH) !== "off";
   } catch {}
-  // Actors off on the server (503) stay off for as long as the page lives.
+  // Actors off on the server (503) stay off for as long as it runs (again).
   let off = !desktop?.windowKey;
   let key = null;
   // When the desktop app last had no key to give (a server it didn't
@@ -145,12 +145,15 @@ export function createYou({
           if (unread) read();
           return;
         }
-        if (res.status === 503) return void ((off = true), (queue.length = 0));
+        if (res.status === 503) {
+          const said = await res.json().catch(() => ({}));
+          return said.code === RESTARTING ? requeue(did) : void ((off = true), (queue.length = 0));
+        }
         if (res.status === 429) {
           requeue(did);
           return schedule((Number(res.headers?.get?.("retry-after")) || 1) * 1000);
         }
-        if (res.status !== 403) return;
+        if (res.status !== 401 && res.status !== 403) return;
         key = null;
         if (!tries) requeue(did);
       }
@@ -249,6 +252,16 @@ export function createYou({
     .then(() => schedule(0));
 
   return {
+    // The service is back, and may be another: you're said to it at once,
+    // with the key it has now, and your record is read from it.
+    again() {
+      off = !desktop?.windowKey;
+      key = null;
+      keyless = -Infinity;
+      sentPresence = null;
+      unread = true;
+      schedule(0);
+    },
     // Something you did to a node of the map: read, opened, handed-off
     // (with `to`), started (with `app`) or terminal.
     did,

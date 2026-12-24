@@ -136,6 +136,60 @@ test("a real click on a gathered session selects it", { timeout: limit(120000) }
   assert.equal(state.gathered?.root, project.id);
 }));
 
+// Waits for `n` live events to reach the page.
+const liveEvents = (n) =>
+  s.eval(`return new Promise((done) => {
+    let left = ${n}, was = window.__xenonet.live;
+    const timer = setInterval(() => {
+      if (window.__xenonet.live === was) return;
+      was = window.__xenonet.live;
+      if (!--left) clearInterval(timer), done(true);
+    }, 10);
+  })`);
+
+test("a click, the focus and selected text outlast the live events that land meanwhile", { timeout: limit(90000) }, shoot("redraw", async () => {
+  await home();
+  // Pressed on a working session's name, which live events redraw, and let
+  // go two events later.
+  let at = null;
+  for (const end = Date.now() + 20000; !at && Date.now() < end; ) {
+    at = await s.eval(`return (() => {
+      const r = document.querySelector("#agents li.tool .a-title, #agents li.thinking .a-title")?.getBoundingClientRect();
+      return r ? { x: Math.round(r.left + 24), y: Math.round(r.top + r.height / 2) } : null;
+    })()`);
+    if (!at) await sleep(200);
+  }
+  assert.ok(at, "the demo has a session at work");
+  const mouse = (type) => s.call({ op: "cdp", method: "Input.dispatchMouseEvent", params: { type, ...at, button: "left", clickCount: 1 } });
+  await mouse("mousePressed");
+  const id = await s.eval(`return document.elementFromPoint(${at.x}, ${at.y}).closest("[data-goto]")?.dataset.goto ?? null`);
+  assert.ok(id, "a row is under the pointer");
+  await liveEvents(2);
+  await mouse("mouseReleased");
+  let st;
+  for (const end = Date.now() + 10000; (st = await s.driver("state")).selection?.id !== id && Date.now() < end; ) await sleep(150);
+  assert.equal(st.selection?.id, id, "the row pressed is what's selected");
+
+  // The inspector and the list, as live events change what they say.
+  await s.driver("settled");
+  await s.eval(`const el = document.querySelector("#inspector");
+    window.__held = { action: el.querySelector("[data-action]"), live: el.querySelector("#insp-live .live-head"), row: document.querySelector("#agents li") };
+    window.__held.action.focus();
+    getSelection().selectAllChildren(el.querySelector(".insp-title"));
+    return true`);
+  const title = await s.eval(`return getSelection().toString()`);
+  assert.ok(title, "its title is selected");
+  await liveEvents(3);
+  const after = await s.eval(`return (() => {
+    const { action, live, row } = window.__held;
+    delete window.__held;
+    return { action: action.isConnected, focused: document.activeElement === action, live: live.isConnected, row: row.isConnected, text: getSelection().toString() };
+  })()`);
+  assert.deepEqual(after, { action: true, focused: true, live: true, row: true, text: title });
+  await s.eval(`return (getSelection().removeAllRanges(), true)`);
+  await home();
+}));
+
 test("something selected, the right column is its inspector alone; nothing selected, the rest come back", { timeout: limit(60000) }, shoot("context", async () => {
   await home();
   try {
@@ -165,6 +219,29 @@ test("the palette opens with Mod+K and runs a command with Enter", { timeout: li
   assert.equal(st.overlays.wallpaper, true);
   st = (await s.input({ keys: "W" })).state;
   assert.equal(st.overlays.wallpaper, false);
+}));
+
+test("wallpaper turned off again at once lets go of the camera and the selection", { timeout: limit(60000) }, shoot("wallpaper", async () => {
+  await home();
+  await s.eval(`const { setWallpaper } = window.__xenonet; setWallpaper(true); setWallpaper(false); return true`);
+  // Past the moment wallpaper mode takes the camera's distance to keep.
+  await sleep(3000);
+  const project = await findOne("atlas-api", "project");
+  await s.driver("select", project.id);
+  const look = () => s.eval(`return (() => {
+    const { graph } = window.__xenonet.scene;
+    const reticle = graph.scene().children.find((o) => o.isSprite && o.renderOrder === 20);
+    return { reticle: reticle.visible, distance: graph.camera().position.distanceTo(graph.controls().target) };
+  })()`);
+  assert.equal((await look()).reticle, true, "what's selected has its reticle");
+  // Backed off to twice as far, the camera stays there.
+  await s.eval(`const { graph } = window.__xenonet.scene, at = graph.controls().target; graph.cameraPosition(graph.camera().position.clone().sub(at).multiplyScalar(2).add(at), at, 0); return true`);
+  await s.driver("settled");
+  const before = (await look()).distance;
+  await sleep(limit(1500));
+  const { distance } = await look();
+  assert.ok(Math.abs(distance / before - 1) < 0.005, `the camera went from ${before} to ${distance}`);
+  await home();
 }));
 
 test("simulated states reach the alert strip, and clear undoes them", { timeout: limit(60000) }, shoot("simulate", async () => {
@@ -233,6 +310,16 @@ test("identity chips filter the map to one identity's work, and hiding identitie
   assert.equal(ids.shownSessions, orbit.sessions);
   st = await s.driver("filterIdentities", []);
   assert.deepEqual(st.identities.filter, []);
+  // What the filter had hidden is made again, and drawn where the layout
+  // left it, though the layout may have stopped long before.
+  const astray = await s.eval(`
+    const { nodes, links } = window.__xenonet.scene.graph.graphData();
+    const off = (p, n) => Math.hypot(p.x - n.x, p.y - n.y, p.z - n.z) > 0.01;
+    return { drawn: nodes.filter((n) => n.__threeObj).length,
+      nodes: nodes.filter((n) => n.__threeObj && off(n.__threeObj.position, n)).map((n) => n.id),
+      lines: links.filter((l) => l.__lineObj?.userData.points && off(l.__lineObj.userData.points[0], l.source)).map((l) => [l.source.id, l.target.id]) };`);
+  assert.ok(astray.drawn > orbit.sessions, `drawn: ${astray.drawn}`);
+  assert.deepEqual([astray.nodes, astray.lines], [[], []]);
 
   // A Claude desktop session names its account; masked, it's a letter.
   const solver = await findOne("route solver", "session");

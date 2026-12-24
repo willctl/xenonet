@@ -317,10 +317,11 @@ impl A2aStore {
     /// The agents that called, latest first: { id, lastAt, target }.
     pub fn agents(&self) -> R<Vec<Value>> {
         self.db.read(|c| {
-            let mut st = c.prepare("SELECT actor, last_at, target FROM a2a_agents ORDER BY last_at DESC LIMIT 200")?;
+            let mut st =
+                c.prepare("SELECT actor, last_at, target, (SELECT count(*) FROM a2a_loose l WHERE l.actor = a.actor) FROM a2a_agents a ORDER BY last_at DESC LIMIT 200")?;
             let rows = st.query_map([], |r| {
-                let (id, at, target): (String, f64, Option<String>) = (r.get(0)?, r.get(1)?, r.get(2)?);
-                Ok(json!({ "id": id, "lastAt": xenonet_text::json::number(at), "target": target }))
+                let (id, at, target, aside): (String, f64, Option<String>, i64) = (r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?);
+                Ok(json!({ "id": id, "lastAt": xenonet_text::json::number(at), "target": target, "aside": aside }))
             })?;
             Ok(rows.collect::<Result<Vec<_>, _>>()?)
         })
@@ -498,13 +499,6 @@ impl A2aStore {
         })
     }
 
-    pub fn set_target(&self, id: &str, target: &str) -> R<()> {
-        self.db.write(|c| {
-            c.execute("UPDATE a2a_tasks SET target = ?2 WHERE id = ?1", params![id, target])?;
-            Ok(())
-        })
-    }
-
     /// A reply to a task; false when it was there already.
     pub fn add_reply(&self, task: &str, r: &ReplyRow) -> R<bool> {
         self.db.write(|c| {
@@ -534,6 +528,21 @@ impl A2aStore {
 
     pub fn loose_count(&self, actor: &str) -> R<i64> {
         self.db.read(|c| Ok(c.query_row("SELECT count(*) FROM a2a_loose WHERE actor = ?", [actor], |r| r.get(0))?))
+    }
+
+    /// The messages kept aside for the agent, in the order they came, as its
+    /// inbox gives one: they're its reader's now, and kept no longer.
+    pub fn take_loose(&self, actor: &str) -> R<Vec<Value>> {
+        self.db.write(|c| {
+            let mut st = c.prepare("DELETE FROM a2a_loose WHERE actor = ? RETURNING message, sender, text, at")?;
+            let rows = st.query_map([actor], |r| {
+                let (id, sender, text, at): (i64, Option<String>, String, f64) = (r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?);
+                Ok((id, json!({ "id": id, "from": { "id": sender }, "to": "you", "text": text, "at": xenonet_text::json::number(at) })))
+            })?;
+            let mut rows = rows.collect::<Result<Vec<_>, _>>()?;
+            rows.sort_by_key(|(id, _)| *id);
+            Ok(rows.into_iter().map(|(_, m)| m).collect())
+        })
     }
 
     /// The agent's tasks, latest change first, and how many match in all.
@@ -649,10 +658,13 @@ impl A2aStore {
         })
     }
 
-    /// The latest delegations to `slug`, for the window.
+    /// The latest delegations to `slug`, for the window, and every one that
+    /// waits for the person however many came after it.
     pub fn delegations(&self, slug: &str) -> R<Vec<DelegationRow>> {
         self.db.read(|c| {
-            let mut st = c.prepare(&format!("SELECT {DELEGATION_COLUMNS} FROM a2a_delegations WHERE slug = ? ORDER BY updated_at DESC LIMIT 50"))?;
+            let latest = "SELECT id FROM a2a_delegations WHERE slug = ?1 ORDER BY updated_at DESC LIMIT 50";
+            let mut st =
+                c.prepare(&format!("SELECT {DELEGATION_COLUMNS} FROM a2a_delegations WHERE slug = ?1 AND (state = 'asks-person' OR id IN ({latest})) ORDER BY updated_at DESC"))?;
             let rows = st.query_map([slug], delegation_of)?;
             Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
         })
@@ -818,6 +830,14 @@ mod tests {
         let got = s.latest_delegation("claude:fix", "scout").unwrap().unwrap();
         assert_eq!((got.task.as_deref(), got.context.as_deref(), got.state.as_str()), (Some("task-1"), Some("ctx-1"), "done"), "a task once learned stays");
         assert_eq!(s.delegations("scout").unwrap().len(), 1);
+        // One that waits for the person stays listed, however many come after.
+        s.set_delegation("dlg_1", None, None, "asks-person", Some("sign in"), 1300.0).unwrap();
+        for i in 0..60 {
+            let at = 1400.0 + f64::from(i);
+            s.insert_delegation(&DelegationRow { id: format!("dlg_later_{i}"), state: "done".into(), created_at: at, updated_at: at, ..d.clone() }).unwrap();
+        }
+        let listed = s.delegations("scout").unwrap();
+        assert_eq!((listed.len(), listed[0].id.as_str(), listed[50].id.as_str()), (51, "dlg_later_59", "dlg_1"));
         assert!(s.remove_outbound("scout").unwrap());
         assert!(s.delegation("dlg_1").unwrap().is_none(), "its delegations go with it");
     }

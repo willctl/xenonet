@@ -16,6 +16,7 @@ pub struct CodexHooks {
     id: String,
     name: String,
     events: Vec<(String, Option<String>)>,
+    codex_home: String,
     hooks_file: String,
     hooks: Value,
 }
@@ -36,7 +37,8 @@ impl CodexHooks {
             h.insert("timeout".into(), json!(if event == "SessionEnd" { 3 } else { 10 }));
             Value::Object(h)
         });
-        CodexHooks { id: app.id.clone(), name: app.name.clone(), events, hooks_file: join(&o.codex_home.clone().unwrap_or_else(|| join(&o.home, ".codex")), "hooks.json"), hooks }
+        let codex_home = o.folder(app);
+        CodexHooks { id: app.id.clone(), name: app.name.clone(), events, hooks_file: join(&codex_home, "hooks.json"), codex_home, hooks }
     }
 
     fn is_xenonet(&self, h: &Value) -> bool {
@@ -49,9 +51,14 @@ impl Format for CodexHooks {
         "codex"
     }
 
-    fn server(&self, _k: &Shared, c: &mut dyn Machine, cli: Option<&str>, name: &str) -> Result<Option<Value>> {
-        let Some(cli) = cli else { return Ok(None) };
-        let r = c.run(cli, &["mcp".into(), "get".into(), name.into(), "--json".into()]).unwrap_or_default();
+    fn server(&self, k: &Shared, c: &mut dyn Machine, cli: Option<&str>, name: &str) -> Result<Option<Value>> {
+        // Without the command, whether config.toml has a table for it.
+        let Some(cli) = cli else {
+            let header = format!("[mcp_servers.{name}]");
+            let there = k.read_text(c, &join(&self.codex_home, "config.toml"))?.lines().any(|l| l.trim() == header);
+            return Ok(there.then(|| json!({ "command": null })));
+        };
+        let r = k.run(c, cli, &["mcp".into(), "get".into(), name.into(), "--json".into()]).unwrap_or_default();
         if r.is_empty() {
             return Ok(None);
         }
@@ -101,35 +108,35 @@ impl Format for CodexHooks {
                 }
                 t
             };
-            let _ = c.run(&bin, &["mcp".into(), "remove".into(), xenonet.clone()]);
+            let _ = k.run(c, &bin, &["mcp".into(), "remove".into(), xenonet.clone()]);
             let mut args = vec!["mcp".to_string(), "add".into(), xenonet.clone()];
             args.extend(env.clone());
             args.extend(tail(None));
-            c.run(&bin, &args)?;
+            k.run(c, &bin, &args)?;
             if k.options().console_mcp {
-                let _ = c.run(&bin, &["mcp".into(), "remove".into(), console.clone()]);
+                let _ = k.run(c, &bin, &["mcp".into(), "remove".into(), console.clone()]);
                 let mut args = vec!["mcp".to_string(), "add".into(), console.clone()];
                 args.extend(env);
                 args.extend(tail(Some("console")));
-                c.run(&bin, &args)?;
+                k.run(c, &bin, &args)?;
             }
         }
         Ok(())
     }
 
     fn remove_hooks(&self, k: &Shared, c: &mut dyn Machine) -> Result<()> {
-        if c.exists(&self.hooks_file) {
-            let hooks = k.read_json(c, &self.hooks_file)?;
-            let merged = k.merge(c, &hooks, &|h| self.is_xenonet(h), None)?;
-            Shared::write_json(c, &self.hooks_file, &merged)?;
+        k.take_hooks_out(c, &self.hooks_file, &|h| self.is_xenonet(h))
+    }
+
+    fn remove_server(&self, k: &Shared, c: &mut dyn Machine, cli: Option<&str>, name: &str) -> Result<()> {
+        if let Some(cli) = cli {
+            k.run(c, cli, &["mcp".into(), "remove".into(), name.into()])?;
         }
         Ok(())
     }
 
-    fn remove_server(&self, _k: &Shared, c: &mut dyn Machine, cli: Option<&str>, name: &str) {
-        if let Some(cli) = cli {
-            let _ = c.run(cli, &["mcp".into(), "remove".into(), name.into()]);
-        }
+    fn used(&self, c: &mut dyn Machine) -> bool {
+        ["config.toml", "auth.json", "sessions"].iter().any(|f| c.exists(&join(&self.codex_home, f)))
     }
 }
 
@@ -142,16 +149,32 @@ mod tests {
     fn options() -> Options {
         Options {
             port: 47840.0,
-            demo: false,
             bin: "/x/xenonet".into(),
             home: "/h".into(),
-            claude_config_dir: None,
-            codex_home: None,
-            grok_home: None,
-            console_mcp: false,
             platform: "darwin".into(),
             instances: vec![Instance { id: "installed".into(), name: "XenoNet".into(), port: 47840.0 }],
+            ..Options::default()
         }
+    }
+
+    #[test]
+    fn codex_is_here_with_its_command_or_something_it_kept() {
+        let c = Connect::with(options(), std::slice::from_ref(app("codex").unwrap()), &|app, k| Some(format(app, k)));
+        let mut m = FakeMachine::default();
+        // A hooks file from a XenoNet that connected it all the same isn't
+        // Codex.
+        c.apply(&mut m, &["codex".to_string()]).unwrap();
+        assert!(m.files.contains_key("/h/.codex/hooks.json"));
+        let entry = &c.preview(&mut m)["apps"][0];
+        assert_eq!((entry["installed"].as_bool(), c.installed_ids(&mut m)), (Some(false), vec![]));
+        // Its server needs the command; the hooks don't.
+        assert_eq!((entry["changes"][0]["needs"].as_str(), entry["changes"][1].get("needs")), (Some("codex"), None));
+        m.files.insert("/h/.codex/auth.json".into(), String::new());
+        assert_eq!(c.installed_ids(&mut m), ["codex"], "signed in, through an editor's Codex, say");
+        m.files.remove("/h/.codex/auth.json");
+        m.clis.push("codex".into());
+        assert_eq!(c.installed_ids(&mut m), ["codex"]);
+        assert!(c.preview(&mut m)["apps"][0]["changes"][0].get("needs").is_none());
     }
 
     #[test]
@@ -163,7 +186,7 @@ mod tests {
         assert_eq!(f.hooks_file, xenonet_os::nodepath::join(&["/h", ".codex", "hooks.json"]));
         assert_eq!(f.hooks["SessionEnd"]["hooks"][0]["timeout"], json!(3));
         let mut m = FakeMachine { clis: vec!["codex".into()], ..FakeMachine::default() };
-        let before = c.preview(&mut m).unwrap();
+        let before = c.preview(&mut m);
         assert_eq!(before["apps"][0]["changes"][1]["state"], json!("missing"));
         assert_eq!(before["apps"][0]["notes"], json!(["Codex runs new hooks only once you trust them: run /hooks in Codex and trust XenoNet's."]));
         assert_eq!(m.asked, ["cli codex", "/bin/codex mcp get xenonet --json"]);
@@ -173,9 +196,17 @@ mod tests {
         assert_eq!(m.asked[2], "/bin/codex mcp add xenonet --env XENONET_PORT=47840 -- /x/xenonet mcp");
         let written: Value = serde_json::from_str(&m.files["/h/.codex/hooks.json"]).unwrap();
         assert_eq!(written["hooks"]["SessionStart"][0]["hooks"][0]["command"], json!("XENONET_PORT=47840 '/x/xenonet' hook codex"));
-        assert_eq!(c.preview(&mut m).unwrap()["apps"][0]["changes"][1]["state"], json!("present"));
-        c.remove(&mut m).unwrap();
+        assert_eq!(c.preview(&mut m)["apps"][0]["changes"][1]["state"], json!("present"));
+        c.remove(&mut m, &c.ids()).unwrap();
         assert_eq!(serde_json::from_str::<Value>(&m.files["/h/.codex/hooks.json"]).unwrap(), json!({}));
         assert!(m.asked.iter().any(|a| a == "/bin/codex mcp remove xenonet"));
+
+        // Without the command, a server in config.toml stays, and that's said.
+        m.clis.clear();
+        m.files.insert("/h/.codex/config.toml".into(), "model = \"o\"\n\n[mcp_servers.xenonet]\ncommand = \"/x/xenonet\"\n".into());
+        assert_eq!(
+            c.remove(&mut m, &c.ids()).unwrap_err().message,
+            "Codex: the xenonet MCP server is still in its settings: XenoNet can't find the codex command, which takes it out"
+        );
     }
 }

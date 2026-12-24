@@ -13,6 +13,30 @@ mode is a small XenoNet plugin for Hermes (`plugins/hermes/xenonet`), which
 Hermes also starts over ACP (`hermes acp`), through XenoNet's generic ACP
 client. [interface.md](interface.md) says what the observer does.
 
+What was read on the Mac below is of 0.21.5, in October. On 23 December the
+formats, the hooks and the plugin were checked again against 1.0.8, the
+newest release, and 0.19.0, where Hermes's PyPI package stopped: both run on
+Linux in a clean home with a mock model.
+[integrations/hermes](../../../integrations/hermes/integration.json) records
+the versions and what couldn't be checked, and its probe reads a newer
+release's source for what XenoNet depends on. What 1.x changed:
+
+- Every session runs inside the gateway: `hermes chat` starts one if none
+  runs, as `python -m hermes_cli.main --profile <name> gateway run --quiet
+  --idle-exit --sessions-only`, and it exits when idle. So the gateway's own
+  folder says nothing about where a session works, and `gateway_state.json`
+  is there with no messaging platform set up.
+- A plugin can hand a session a message only when the owner allows it
+  (section 6).
+- `state.db` is at schema 35. Versions 33 to 35 only mend subagents' rows.
+- `spawn-ledger.json` lists helpers by many more purposes than the five in
+  section 2, so the purpose is read as an open set.
+- A cron job's `last_status` can also be `delivery_queued` (the run went
+  well and its report is on its way) and `cancelled`.
+- On Linux, `start_time` and `host_start_time` are the kernel's clock ticks
+  since boot, not a time of day.
+- On Windows Hermes keeps its files in `%LOCALAPPDATA%\hermes`.
+
 ## Summary
 
 What the development Mac had when this was checked:
@@ -236,10 +260,10 @@ Schema 32 also keeps the metadata columns XenoNet reads. Hermes commit
 `5b147ab036d6d19131bff8d20701b5001eab844a` declares it in
 `hermes_state_common.py`: it records the additive runtime/admission/worker
 structures introduced under 31, with no data migration in
-`hermes_state_schema.py`. The observer accepts versions through 32, still
-checks the available columns, and reports later versions as drift. Tests
-cover incremental reads, edit paths and content exclusion under both 31
-and 32.
+`hermes_state_schema.py`. Versions 33 to 35 are data only too. The observer
+accepts versions through 35, still checks the available columns, and reports
+later versions as drift. A test reads a database with the columns the
+contract lists (`adapters/hermes/tests/contract.rs`).
 
 **The columns XenoNet needs:**
 
@@ -718,12 +742,13 @@ Could Hermes report to XenoNet itself? Yes, in several ways:
 
 **Files.** `plugins/hermes/xenonet/` holds `plugin.yaml` and an
 `__init__.py` whose `register(ctx)` registers these hooks
-([hooks][docs-hooks]): `on_session_start`, `on_session_end`,
+([hooks][docs-hooks]): `on_session_start`, `on_session_end` (which comes at
+the end of every turn), `on_session_finalize` (the session's own end),
 `pre_tool_call`, `post_tool_call`, `pre_llm_call`, `post_llm_call`,
 `post_gateway_admission`, `subagent_start` and `subagent_stop`. The hooks
-return nothing, so they never block or rewrite a call. The last three
-besides the tool hooks only learn which session is running: of
-`post_gateway_admission` (which also receives the message's text and
+return nothing, so they never block or rewrite a call. `pre_llm_call`,
+`post_llm_call` and `post_gateway_admission` only learn which session is
+running: of the last (which also receives the message's text and
 source) the plugin keeps the session key and nothing else. The plugin
 uses only Python's standard library: a bounded queue that drops facts when
 it's full, and one background thread that talks to XenoNet. Its unit tests
@@ -733,23 +758,29 @@ fake XenoNet.
 **What it sends** to the actor API ([interface.md](interface.md), section 2):
 
 - a heartbeat every 15 s with the instance (`p<pid>`), `working` for 30 s
-  after a tool call and `idle` after, and the folder Hermes runs in;
-- for an edit tool (`write_file`, `patch`, `edit_file`, `apply_patch`), an
-  `edited` event with the absolute path;
-- for `terminal`, a `ran` event with a count of 1;
-- `finished` events when a session or a subagent ends.
+  after a tool call and `idle` after, and the folder the session works in
+  (`ctx.session_cwd()`), or Hermes's own before 1.x;
+- for an edit that went through (`write_file`, or `patch` in either of its
+  forms), an `edited` event with the absolute paths;
+- for `terminal`, unless Hermes blocked it, a `ran` event with a count of 1;
+- `finished` events, or `failed` ones, when a turn or a subagent ends, and
+  `finished` when a session does.
 
 **What it never sends:** arguments, results, prompts, user messages, the
-command, or anything else Hermes holds. The path is the one thing taken
-from a tool's arguments.
+command, or anything else Hermes holds. The paths of the files it wrote are
+the one thing taken from a tool's arguments.
 
 **Installing it.** `xenonet connect hermes` shows what it will do, asks, and
 copies the two files into `$HERMES_HOME/plugins/xenonet` (default
 `~/.hermes`). It touches nothing else and never enables the plugin.
 `xenonet disconnect hermes` takes the folder out again. Two steps stay the
-owner's, and connect prints them:
+owner's, with a third if Hermes should get messages, and connect prints them:
 
-1. **A token.** On its first session without one, the plugin runs
+1. **Turning it on.** Hermes loads a plugin only when its name is in
+   `plugins.enabled`: `hermes plugins enable xenonet`. Until then it never
+   runs, so it can't ask for its token either. It takes effect when Hermes
+   next starts, in 1.x its gateway. `HERMES_SAFE_MODE=1` skips plugins.
+2. **A token.** On its first session without one, the plugin runs
    `xenonet actor register --product hermes-agent` itself (XenoNet takes
    Hermes's registration only from a command under Hermes's own processes),
    at most once every six hours. An Allow card for Hermes Agent
@@ -760,9 +791,10 @@ owner's, and connect prints them:
    read it and it holds a token written that way, keeps the token in memory, sends it only to
    127.0.0.1 as a bearer, and never prints or logs it. On macOS XenoNet also
    holds the token to Hermes's own processes.
-2. **Turning it on.** Hermes loads a plugin only when its name is in
-   `plugins.enabled`: `hermes plugins enable xenonet`. It takes effect with
-   the next session. `HERMES_SAFE_MODE=1` skips plugins.
+3. **Letting messages in.** Hermes takes a message from a plugin into a
+   session only when its owner allows it:
+   `hermes config set plugins.entries.xenonet.allow_gateway_injection true`.
+   Without it Hermes still reports to XenoNet.
 
 Without a token the plugin registers nothing. While XenoNet is down, a call
 gives up after 0.6 s and the plugin waits 30 s before it tries again.
@@ -779,10 +811,18 @@ session.
 The session key comes from the key a hook passes, else from Hermes's own
 `plugin_session.session_key()` helper (which answers only inside a tool
 call), else from the session id of a local session
-(`agent:main:local:dm:<id>`); Hermes refuses a wrong key. The classic CLI
-takes the message into the live REPL. A gateway, TUI or desktop session also
-needs `plugins.entries.xenonet.allow_gateway_injection: true` in
-`config.yaml`, which the owner sets.
+(`agent:main:local:dm:<id>`); Hermes refuses a wrong key. Before 0.20.1 it
+takes no key, and the message goes to the running CLI.
+
+Reading the inbox takes the messages out of it, so while the owner lets none
+in, the plugin leaves them unread in XenoNet: Hermes's gateway stops when
+idle, and what a plugin holds goes with it. Hermes has no public way to ask,
+so this reads its own check (`_gateway_injection_allowed`) and, where that is
+gone, just tries. It also leaves them there once a local session closes,
+until another starts. One that Hermes refuses all the same is kept in memory
+and tried again at each heartbeat, and no more are read until it goes
+through; if Hermes stops first, those are lost. `state.json` counts what
+waits, and the doctor says what to allow.
 
 **Answering.** The plugin registers one tool, `xenonet_reply(text, reply_to,
 to)`, in the `xenonet` toolset. It posts to `/api/engine/send` with the
@@ -802,8 +842,7 @@ has reported lately.
 plugin: it still supplies presence from Hermes's files and the attribution of
 sessions Hermes starts, but leaves events to the plugin's own reports.
 
-**Not covered here.** A run against a live Hermes (the plugin is tested with
-fakes), several profiles (the plugin is per `HERMES_HOME`), and the
+**Not covered here.** Several profiles (the plugin is per `HERMES_HOME`), and the
 approval-wait hooks.
 
 ### XenoNet's MCP server as a Hermes tool

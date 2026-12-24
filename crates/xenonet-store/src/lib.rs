@@ -2,8 +2,10 @@
 //! in `<state>/xenonet.sqlite`, in place of the dozen files and databases
 //! each kept apart.
 //!
-//! - **One writer.** One connection, behind a lock, so every write is in
-//!   one order; in WAL mode, so a read never waits for a write to end.
+//! - **One connection.** Behind a lock that reads take too, so every write
+//!   is in one order and a read sees what was written before it. Each
+//!   commit outside a transaction is synced to disk with the lock held:
+//!   writes that belong together go in one (`Db::transaction`).
 //! - **No migrations.** The database's `user_version` is its schema's
 //!   hash (`schema::version`). A database with another version, or an
 //!   `engine.sqlite` from before the store, is left on disk as it is and
@@ -151,6 +153,23 @@ impl fmt::Debug for Db {
     }
 }
 
+/// The store's turn, held (`Db::hold`), and whether this guard began it.
+pub struct Holding<'a>(&'a Db, bool);
+
+impl Drop for Holding<'_> {
+    fn drop(&mut self) {
+        if !self.1 {
+            return;
+        }
+        if std::thread::panicking() {
+            self.0.rollback();
+        } else {
+            // One that fails is rolled back.
+            let _ = self.0.commit();
+        }
+    }
+}
+
 impl Db {
     /// `<state_dir>/xenonet.sqlite`, made with the schema when there's
     /// none. Refused, with nothing on disk changed, when the folder holds
@@ -173,8 +192,9 @@ impl Db {
         private(&file);
         let conn = Connection::open(&file)?;
         let _ = xenonet_os::private_file::chmod_600(&file);
-        // WAL, so reads go on while the one writer writes; FULL, so an
-        // entry the store said it took survives the machine losing power.
+        // WAL, so a commit is one sync, and another process (the doctor)
+        // reads while this one writes; FULL, so an entry the store said it
+        // took survives the machine losing power.
         conn.query_row("PRAGMA journal_mode = WAL", [], |_| Ok(()))?;
         conn.execute_batch("PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;")?;
         Db::ready(conn, Some(file))
@@ -197,6 +217,9 @@ impl Db {
             }
             tx.pragma_update(None, "user_version", schema::version())?;
             tx.commit()?;
+        }
+        for i in engine::INDEXES {
+            conn.execute_batch(i)?;
         }
         // The statements the domains run often stay prepared.
         conn.set_prepared_statement_cache_capacity(256);
@@ -298,17 +321,34 @@ impl Db {
         out
     }
 
+    /// This thread's turn on the store until the guard is dropped, for a
+    /// caller that writes the store under a lock of its own which code
+    /// inside another transaction takes too: it takes the turn first, then
+    /// its lock. The other way round it would wait for the store while the
+    /// store's holder waits for its lock. Inside a transaction this thread
+    /// has open already, it's part of that one; otherwise what's written
+    /// stays once the guard goes.
+    #[must_use]
+    pub fn hold(&self) -> Holding<'_> {
+        Holding(self, !self.in_transaction() && self.begin().is_ok())
+    }
+
     /// `f` in a transaction of its own, unless this thread has one open
     /// already, in which case it's part of that one. The store isn't held
     /// while `f` runs: `f` makes its calls as any caller does, and another
     /// thread's calls wait for the transaction to end. On an error from
-    /// `f`, or from the commit, nothing it wrote stays.
+    /// `f`, or from the commit, nothing it wrote stays, nor when `f`
+    /// panics: left open, it would keep every other thread waiting for good.
     pub fn transaction<T, E: From<sql::SqlError>>(&self, f: impl FnOnce() -> Result<T, E>) -> Result<T, E> {
         if self.in_transaction() {
             return f();
         }
         self.begin()?;
-        match f() {
+        // Dropped only by a panic, which rolls back.
+        let open = Holding(self, true);
+        let out = f();
+        std::mem::forget(open);
+        match out {
             Ok(v) => self.commit().map(|()| v).map_err(E::from),
             Err(e) => {
                 self.rollback();

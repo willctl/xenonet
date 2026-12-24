@@ -3,8 +3,7 @@ name = "xenonet-door"
 description = "This machine's local door: what the HTTP routes' rules table asks before a route's handler runs, decided through xenonet-authz with no network."
 version.workspace = true
 edition.workspace = true
-# The api, through xenonet-net, needs Rust 1.91.
-rust-version = "1.91"
+rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true

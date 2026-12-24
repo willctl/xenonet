@@ -72,6 +72,13 @@ pub fn sub_agent_of(t: Js<'_>) -> Result<(Value, Value, Value), TypeError> {
     Ok((parent, nickname, kind))
 }
 
+/// Whether a listed thread may be a fork the listing doesn't say: it names
+/// none, and isn't a subagent's, which copies its parent's history too.
+pub fn may_be_a_fork(t: &Value) -> bool {
+    let none = |k: &str| nn(t.get(k)).is_none();
+    none("forkedFromId") && none("parentThreadId") && t.get("source").is_none_or(|s| s.get("subAgent").is_none())
+}
+
 /// A thread as a session (threadToSession).
 pub fn thread_to_session(t: Js<'_>, archived: bool) -> Result<Obj, TypeError> {
     let get = |k: &str| prop(t, k);
@@ -267,9 +274,12 @@ pub fn normalize_item(entry: Js<'_>) -> Result<Obj, TypeError> {
             with(b, vec![("role", F::s("tool")), ("title", F::s(format!("edit {count} file(s)"))), ("status", F::of(get("status")?)), ("text", F::s(lines.join("\n")))])
         }
         Some("webSearch") => {
-            let q = nn(get("query")?).map_or_else(String::new, display);
+            // An empty query is no query: the action's says what was searched.
+            let q = get("query")?.filter(|q| truthy(Some(q))).or_else(|| opt_prop(prop(it, "action").ok().flatten(), "query").filter(|q| truthy(Some(q))));
+            let q = q.map_or_else(String::new, display);
             with(b, vec![("role", F::s("tool")), ("title", F::s(format!("search: {q}"))), ("text", F::s(""))])
         }
+        Some("hookPrompt") => with(b, vec![("role", F::s("system")), ("title", F::s("hook")), ("text", F::s(text_of(get("fragments")?)))]),
         Some("contextCompaction") => with(b, vec![("role", F::s("system")), ("text", F::s("context compacted"))]),
         _ => with(b, vec![("role", F::s("system")), ("title", F::of(ty)), ("text", excerpt_json(it, 1500))]),
     })

@@ -1,0 +1,180 @@
+{
+  "folder": {
+    "groupIsUrlEncodedFolder": true,
+    "files": [
+      "signals.json",
+      "summary.json",
+      "updates.jsonl",
+      "usage.json"
+    ]
+  },
+  "line": {
+    "method": "string",
+    "params": "object",
+    "timestamp": "number",
+    "timestamp_us": "number"
+  },
+  "updates": {
+    "_x.ai/session/update background_tasks": {
+      "sessionUpdate": "string",
+      "tasks": "array"
+    },
+    "_x.ai/session/update hook_execution": {
+      "event_name": "string",
+      "prompt_id": "string?",
+      "runs": "array",
+      "sessionUpdate": "string",
+      "tool_name": "string?"
+    },
+    "_x.ai/session/update subagent_finished": {
+      "attempt_id": "string",
+      "child_session_id": "string",
+      "duration_ms": "number",
+      "output": "string",
+      "sessionUpdate": "string",
+      "status": "string",
+      "subagent_id": "string",
+      "tokens_used": "number",
+      "tool_calls": "number",
+      "turns": "number",
+      "will_wake": "boolean"
+    },
+    "_x.ai/session/update subagent_spawned": {
+      "attempt_id": "string",
+      "child_session_id": "string",
+      "description": "string",
+      "effective_context_source": "string",
+      "model": "string",
+      "parent_prompt_id": "string",
+      "parent_session_id": "string",
+      "sessionUpdate": "string",
+      "subagent_id": "string",
+      "subagent_type": "string"
+    },
+    "_x.ai/session/update turn_completed": {
+      "elapsed_ms": "number",
+      "prompt_id": "string",
+      "sessionUpdate": "string",
+      "stop_reason": "string",
+      "usage": "object"
+    },
+    "session/update agent_message_chunk": {
+      "content": "object",
+      "sessionUpdate": "string"
+    },
+    "session/update agent_thought_chunk": {
+      "content": "object",
+      "sessionUpdate": "string"
+    },
+    "session/update tool_call": {
+      "_meta": "object",
+      "rawInput": "object",
+      "sessionUpdate": "string",
+      "title": "string",
+      "toolCallId": "string"
+    },
+    "session/update tool_call_update": {
+      "_meta": "object?",
+      "content": "array?",
+      "kind": "string?",
+      "locations": "array?",
+      "rawInput": "object?",
+      "rawOutput": "object?",
+      "sessionUpdate": "string",
+      "status": "string?",
+      "title": "string?",
+      "toolCallId": "string"
+    },
+    "session/update user_message_chunk": {
+      "_meta": "object",
+      "content": "object",
+      "sessionUpdate": "string"
+    }
+  },
+  "chunkMeta": {
+    "agentTimestampMs": "number",
+    "chunkId": "number",
+    "eventId": "string",
+    "promptId": "string",
+    "requestTrimmedTokens": "number",
+    "streamStartMs": "number",
+    "totalTokens": "number",
+    "turnStartMs": "number",
+    "updateType": "string"
+  },
+  "tools": [
+    {
+      "title": "search_replace",
+      "name": "search_replace",
+      "namespace": "grok_build"
+    },
+    {
+      "title": "spawn_subagent",
+      "name": "spawn_subagent",
+      "namespace": "grok_build"
+    },
+    {
+      "title": "use_tool",
+      "name": "use_tool",
+      "namespace": "grok_build"
+    }
+  ],
+  "stopReasons": [
+    "end_turn"
+  ],
+  "summary": {
+    "agent_id": "string",
+    "agent_name": "string",
+    "attempt_id": "string",
+    "chat_format_version": "number",
+    "created_at": "string",
+    "current_model_id": "string",
+    "generated_title": "string",
+    "grok_home": "string",
+    "info": "object",
+    "info.cwd": "string",
+    "info.id": "string",
+    "last_active_at": "string",
+    "last_turn_summary": "string",
+    "last_turn_summary_prompt_id": "string",
+    "next_trace_turn": "number",
+    "num_chat_messages": "number",
+    "num_messages": "number",
+    "request_id": "string",
+    "sandbox_profile": "string",
+    "session_kind": "string",
+    "session_summary": "string",
+    "updated_at": "string"
+  },
+  "usageSession": {
+    "cacheCreationTokens": "number",
+    "cachedReadTokens": "number",
+    "inputTokens": "number",
+    "modelCalls": "number",
+    "modelUsage": "object",
+    "outputTokens": "number",
+    "primaryModelId": "string",
+    "reasoningTokens": "number",
+    "totalTokens": "number",
+    "turnCount": "number"
+  },
+  "usageTurn": {
+    "cacheCreationTokens": "number",
+    "cachedReadTokens": "number",
+    "endedAt": "string",
+    "inputTokens": "number",
+    "modelCalls": "number",
+    "modelUsage": "object",
+    "outputTokens": "number",
+    "primaryModelId": "string",
+    "reasoningTokens": "number",
+    "totalTokens": "number",
+    "turnCount": "number",
+    "turnNumber": "number"
+  },
+  "signals": {
+    "contextTokensUsed": "number",
+    "contextWindowTokens": "number",
+    "contextWindowUsage": "number"
+  }
+}

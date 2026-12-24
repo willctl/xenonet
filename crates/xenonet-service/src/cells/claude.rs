@@ -82,9 +82,9 @@ impl CellRunner {
     /// Runs the plan in a clone of the prepared cell: the program is the
     /// wrapper, the sign-in goes in first on standard input and then the
     /// prompt, and what comes back is the result folder, the manifest and
-    /// the changes. The cell is removed however this ends.
-    pub fn run_claude(&self, run: &ClaudeRun<'_>) -> Result<ClaudeOutcome, ConfineError> {
-        self.run_job(run)
+    /// the changes. The cell, called `cell`, is removed however this ends.
+    pub fn run_claude(&self, run: &ClaudeRun<'_>, cell: &adytum::CellName) -> Result<ClaudeOutcome, ConfineError> {
+        self.run_job(run, cell)
     }
 }
 
@@ -228,7 +228,7 @@ mod tests {
     fn go(w: &World, domains: &[String]) -> Result<ClaudeOutcome, ConfineError> {
         let token = RunSecret::new(TOKEN.into());
         let plan = make_plan(w, "claude", "tidy atlas");
-        w.runner.run_claude(&ClaudeRun { plan: &plan, token: &token, domains })
+        w.runner.run_claude(&ClaudeRun { plan: &plan, token: &token, domains }, &w.runner.new_name().expect("a name"))
     }
 
     fn execs(w: &World) -> Vec<Exec> {
@@ -281,7 +281,7 @@ mod tests {
         let token = RunSecret::new(TOKEN.into());
         let plan = make_plan(&w, "claude", "tidy atlas");
         let before = w.driver.calls().len();
-        let out = w.runner.run_claude(&ClaudeRun { plan: &plan, token: &token, domains: &[] }).expect("runs");
+        let out = w.runner.run_claude(&ClaudeRun { plan: &plan, token: &token, domains: &[] }, &w.runner.new_name().expect("a name")).expect("runs");
         assert!(!format!("{plan:?}").contains("made-up") && !format!("{token:?}").contains("made-up") && !format!("{out:?}").contains("made-up"));
         assert_eq!(plan.stdin.as_deref(), Some(b"tidy atlas".as_slice()), "the plan holds the prompt alone");
         let mut with_token = 0;
@@ -329,7 +329,7 @@ mod tests {
         let before = w.driver.calls().len();
         let token = RunSecret::new(TOKEN.into());
         let plan = make_plan(&w, "fake-agent", "tidy atlas");
-        let err = w.runner.run_claude(&ClaudeRun { plan: &plan, token: &token, domains: &[] }).expect_err("refused");
+        let err = w.runner.run_claude(&ClaudeRun { plan: &plan, token: &token, domains: &[] }, &w.runner.new_name().expect("a name")).expect_err("refused");
         assert!(matches!(err, ConfineError::ProgramRefused { ref program } if program == "/bin/sh"), "{err}");
         assert_eq!(w.driver.calls().len(), before, "nothing was made");
         cleanup(&w);
@@ -609,6 +609,97 @@ mod tests {
         let err = go(&w, &[]).expect_err("a panic is an error");
         assert!(matches!(err, ConfineError::Host(ref m) if m.contains("stopped unexpectedly")), "{err}");
         assert!(w.driver.cells().iter().all(|(n, _)| n.as_str().contains("ready")), "the guard removed the clone: {:?}", w.driver.cells());
+        cleanup(&w);
+    }
+
+    /// The fake, but a run's program changes a file and then never ends.
+    #[derive(Clone)]
+    struct Hangs(FakeDriver);
+
+    #[async_trait::async_trait]
+    impl adytum::Driver for Hangs {
+        async fn create(&self, spec: &CellSpec, id: &adytum::CellId) -> adytum::Result<()> {
+            self.0.create(spec, id).await
+        }
+        async fn start(&self, name: &CellName) -> adytum::Result<()> {
+            self.0.start(name).await
+        }
+        async fn exec(&self, name: &CellName, argv: &[String], opts: ExecOpts) -> adytum::Result<adytum::exec::Output> {
+            let out = self.0.exec(name, argv, opts).await?;
+            if argv.iter().take(2).eq(["env", "-i"]) {
+                std::future::pending::<()>().await;
+            }
+            Ok(out)
+        }
+        async fn stream(&self, name: &CellName, argv: &[String], opts: ExecOpts) -> adytum::Result<adytum::exec::Duplex> {
+            self.0.stream(name, argv, opts).await
+        }
+        async fn copy_in(&self, name: &CellName, host: &Path, guest: &str, owner: Option<&adytum::GuestUser>) -> adytum::Result<()> {
+            self.0.copy_in(name, host, guest, owner).await
+        }
+        async fn copy_out(&self, name: &CellName, guest: &str, host: &Path) -> adytum::Result<()> {
+            self.0.copy_out(name, guest, host).await
+        }
+        async fn stop(&self, name: &CellName) -> adytum::Result<()> {
+            self.0.stop(name).await
+        }
+        async fn remove(&self, name: &CellName, id: &adytum::CellId) -> adytum::Result<()> {
+            self.0.remove(name, id).await
+        }
+        async fn list(&self) -> adytum::Result<Vec<adytum::Listed>> {
+            self.0.list().await
+        }
+        async fn clone_cell(&self, from: &CellName, to: &CellSpec, id: &adytum::CellId) -> adytum::Result<()> {
+            self.0.clone_cell(from, to, id).await
+        }
+    }
+
+    impl adytum::Drivers for Hangs {
+        fn driver(&self, _kind: adytum::KindName, _host: adytum::Host) -> adytum::Result<Arc<dyn adytum::Driver>> {
+            Ok(Arc::new(self.clone()))
+        }
+        fn machine_kinds(&self) -> Vec<adytum::KindName> {
+            vec![adytum::KindName::Lima]
+        }
+    }
+
+    #[test]
+    fn a_stopped_run_ends_mid_command_keeps_what_it_changed_and_leaves_no_cell() {
+        use xenonet_engine::delivery::limits::Ended;
+        let mut w = world("stopped");
+        prepared(&w);
+        let image = ImagePin::new("https://example.test/a.img".into(), format!("sha256:{}", "ab".repeat(32)), Arch::Aarch64).expect("a pin");
+        w.runner = CellRunner::with_drivers(Arc::new(Hangs(w.driver.clone())), Kind::Lima(LimaOptions::new(image)), w.root.join("adytum"), CellRunner::apps())
+            .with_prefix("adytum-test-")
+            .expect("prefix");
+        let (name, other) = (w.runner.new_name().expect("a name"), w.runner.new_name().expect("a name"));
+        let (token, plan) = (RunSecret::new(TOKEN.into()), make_plan(&w, "claude", "tidy atlas"));
+        let run = |cell: &CellName| w.runner.run_claude(&ClaudeRun { plan: &plan, token: &token, domains: &[] }, cell);
+        let out = std::thread::scope(|s| {
+            let ran = s.spawn(|| run(&name));
+            let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            while !execs(&w).iter().any(|e| e.cell == name && e.argv.iter().take(2).eq(["env", "-i"])) {
+                assert!(!ran.is_finished() && std::time::Instant::now() < end, "the program began");
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            // Another cell's stop is not this one's.
+            w.runner.stop(other.as_str(), Ended::Stopped);
+            std::thread::sleep(std::time::Duration::from_millis(600));
+            assert!(!ran.is_finished(), "it goes on until it is the one that is stopped");
+            w.runner.stop(name.as_str(), Ended::Stopped);
+            ran.join().expect("no panic")
+        })
+        .expect("what it had done is brought back");
+        assert_eq!((out.status, out.timed_out), (None, false));
+        assert!(out.changes.added.contains(&"notes.md".to_owned()) && out.removed, "{:?}", out.changes);
+        let after: Vec<String> = execs(&w).iter().skip_while(|e| !(e.cell == name && e.argv.iter().take(2).eq(["env", "-i"]))).map(|e| e.argv.join(" ")).collect();
+        assert!(after.iter().any(|l| l.contains("kill -KILL -1")), "its programs were killed in the cell: {after:?}");
+        assert_eq!(w.runner.settle_stop(name.as_str()), Some(Ended::Stopped));
+        // Asked to stop before its program began, it never does.
+        let err = run(&other).expect_err("stopped");
+        assert!(err.to_string().contains("stopped before its program began"), "{err}");
+        assert!(!execs(&w).iter().any(|e| e.cell == other && e.argv.iter().take(2).eq(["env", "-i"])), "it never ran");
+        assert!(w.driver.cells().iter().all(|(n, _)| n.as_str().contains("ready")), "{:?}", w.driver.cells());
         cleanup(&w);
     }
 }

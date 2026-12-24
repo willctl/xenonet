@@ -74,11 +74,15 @@ pub trait A2a: Send + Sync {
 #[async_trait]
 pub trait A2aOut: Send + Sync {
     /// Each one, what the person approved for it and its latest
-    /// delegations; never a bearer.
+    /// delegations, with what the agent asks of the person; never a
+    /// bearer.
     fn status(&self) -> Value;
+    /// Made-up ones, for XenoNet Dev's demo and test instances.
+    fn simulate(&self, kind: &str, session: &str) -> Option<Value>;
     /// A card, fetched for the window to show before the person approves
-    /// it.
-    async fn preview(&self, card: &str, private_host: Option<&str>) -> Result<Value, String>;
+    /// it. A refusal has a code: `private` is one the person can lift, for
+    /// that host.
+    async fn preview(&self, card: &str, private_host: Option<&str>) -> Result<Value, CoreError>;
     /// Registers one with what the window sent, asking for the person's
     /// presence.
     async fn register(&self, body: &Value) -> Result<Value, String>;

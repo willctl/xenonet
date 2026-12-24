@@ -28,6 +28,7 @@ mod imp {
     use crate::procs::{parse_proc_net_tcp, COMMAND_LINE, PROCESSES, TCP_PEER};
     use std::fmt::Write;
     use std::fs;
+    use std::net::SocketAddrV4;
 
     pub fn answer(file: &str, args: &[String]) -> Option<String> {
         match file {
@@ -81,11 +82,11 @@ mod imp {
         out
     }
 
-    /// The process holding the client's end of a connection to 127.0.0.1:
-    /// its socket's inode from /proc/net/tcp, then the process with that
+    /// The process holding the client's end of a connection: its socket's
+    /// inode from /proc/net/tcp, or tcp6 for an IPv6 socket, then the process with that
     /// socket open, among this user's.
-    fn tcp_peer(local: u16, remote: u16) -> Option<u32> {
-        let inode = parse_proc_net_tcp(&fs::read_to_string("/proc/net/tcp").ok()?, local, remote)?;
+    fn tcp_peer(local: SocketAddrV4, remote: SocketAddrV4) -> Option<u32> {
+        let inode = ["/proc/net/tcp", "/proc/net/tcp6"].iter().find_map(|f| parse_proc_net_tcp(&fs::read_to_string(f).ok()?, local, remote))?;
         let target = format!("socket:[{inode}]");
         pids()
             .into_iter()

@@ -202,15 +202,6 @@ pub fn check_finish(start: &Value, sc: Option<&Value>, time_ms: f64) -> Value {
     json!({ "ok": true, "path": start["path"], "link": start["link"], "error": null, "current": start["current"], "warnings": warnings, "scan": scan })
 }
 
-/// Which variable says an instance's state or cache folder.
-pub fn instance_dir_var(kind: &str) -> &'static str {
-    if kind == "state" {
-        "XENONET_STATE_DIR"
-    } else {
-        "XENONET_CACHE_DIR"
-    }
-}
-
 /// The instance a command that finds no XenoNet running stands for: XenoNet
 /// Dev, when it's the one asked about.
 pub fn stands_for(asked: &[Value], dev_port: &Value, dev_name: &str) -> Option<String> {

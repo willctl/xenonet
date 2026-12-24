@@ -4,7 +4,9 @@
 //! alone. The sandbox wraps shell commands only, so the same file carries
 //! the permission rules that hold the file and web tools.
 //!
-//! Keys, as Claude Code 2.1.327 has them: sandbox.enabled,
+//! Keys, which Claude Code 2.1.357 knows (it passes over one it doesn't
+//! without a word; tests/contract.rs holds them to its own answer):
+//! sandbox.enabled,
 //! sandbox.failIfUnavailable, sandbox.allowUnsandboxedCommands,
 //! sandbox.autoAllowBashIfSandboxed, sandbox.credentials.envVars (deny: the
 //! variable is unset for sandboxed commands; CLAUDE_CODE_SUBPROCESS_ENV_SCRUB
@@ -51,7 +53,14 @@ fn unavailable(_: &Plan<'_>, windows: bool) -> Option<String> {
 
 fn words(p: &Plan<'_>) -> String {
     let net = if p.domains.is_empty() { "no network".to_string() } else { format!("the network only at {}", p.domains.join(", ")) };
-    format!("It runs in Claude Code's sandbox: its commands write only in {}, read none of the home folder but that folder, and reach {net}.", p.folder)
+    // Said to the run as well as the person: a hidden file reads as empty or
+    // refused, and `git diff` of the whole tree stops at a tracked one.
+    let secrets = if p.guarded {
+        " Files that hold secrets by habit (.env and .env.*, .envrc, .npmrc, .pypirc) are hidden from it, so git can't compare or add a tracked one: name the files to diff, add and commit."
+    } else {
+        ""
+    };
+    format!("It runs in Claude Code's sandbox: its commands write only in {}, read none of the home folder but that folder, and reach {net}.{secrets}", p.folder)
 }
 
 /// A turn of a sandboxed run loads XenoNet's settings and servers and none
@@ -61,16 +70,18 @@ fn words(p: &Plan<'_>) -> String {
 /// local settings and every other MCP server are left out.
 ///
 /// `--disable-slash-commands` leaves out the folder's skills and commands
-/// too (checked on 2.1.327: no skill and no slash command loads, and the
-/// settings' hooks and the MCP server still do). Its agents still load, so
-/// the walk of `.claude` stays. `--safe-mode` would leave all of it out but
+/// too (checked on 2.1.357: no skill and no slash command loads, and the
+/// settings' hooks and the MCP server still do). Its agents loaded all the
+/// same on 2.1.327 and no longer do on 2.1.357; the walk of `.claude` stays,
+/// for the older ones. `--safe-mode` would leave all of it out but
 /// XenoNet's own hooks and server with it, and `--bare` takes no OAuth
 /// sign-in.
 ///
 /// A run that isn't the person's own never takes a permission mode from the
 /// session it resumes or copies: Claude Code keeps one in the transcript
 /// (a `permission-mode` entry, as of 2.1.327), and `default` asks for every
-/// edit, which the delegation's rules answer.
+/// edit, which the delegation's rules answer. 2.1.357 lists that mode as
+/// `manual`, and still takes `default` and calls it that itself.
 fn turn(f: &SandboxFiles<'_>, args: Vec<String>) -> Vec<String> {
     let mut out = Vec::new();
     let mut it = args.into_iter();
@@ -234,7 +245,20 @@ fn files(p: &Plan<'_>, listen: Option<&Value>, server: &str) -> (Value, Value) {
         deny.push(json!("WebFetch"));
     }
     let mut deny_write = deny_write(p.folder);
+    let (mut deny_read, mut allow_read) = (deny_read(p.home), allow_read(p));
     if p.guarded {
+        // A run for others can pass on what it reads, and its folder is
+        // where a project keeps its tokens: those files are held back as a
+        // cell's copy leaves them out. The narrower denial wins over the
+        // folder's allowRead (sandbox-runtime 0.0.84), and the file tools,
+        // which the sandbox doesn't cover, get a rule each.
+        for path in xenonet_adapter::secrets::deny_paths(p.folder) {
+            deny.push(json!(format!("Read(/{path})")));
+            deny_read.push(path);
+        }
+        // The templates a project tracks hold no values, and git diff would
+        // stop at a hidden one: a command may read them.
+        allow_read.extend(xenonet_adapter::secrets::template_paths(p.folder));
         // The file tools aren't the sandbox's: they get rules of their own.
         // What the sandbox holds back from commands is held from the file tools too (git's hooks,
         // config, modules and worktrees, which a new folder there would otherwise get through).
@@ -283,7 +307,7 @@ fn files(p: &Plan<'_>, listen: Option<&Value>, server: &str) -> (Value, Value) {
             // Nor can one read the home folder, the temp folder other
             // sessions share or other runs' own: only the run's folder and
             // its own temp folder.
-            "filesystem": { "allowWrite": [p.folder], "denyWrite": deny_write, "denyRead": deny_read(p.home), "allowRead": allow_read(p) },
+            "filesystem": { "allowWrite": [p.folder], "denyWrite": deny_write, "denyRead": deny_read, "allowRead": allow_read },
             // No Unix socket (the SSH agent's, Docker's): on macOS none is
             // allowed by path, and on Linux the seccomp filter that blocks
             // them is not switched off.
@@ -304,6 +328,9 @@ fn files(p: &Plan<'_>, listen: Option<&Value>, server: &str) -> (Value, Value) {
                 list.extend(add);
             }
         }
+    }
+    if let Some(env) = listen.and_then(|l| l.get("env")) {
+        settings["env"] = env.clone();
     }
     let mcp = json!({ "mcpServers": { server: { "type": "stdio", "command": p.bin, "args": ["mcp"], "env": { "XENONET_PORT": p.port } } } });
     (settings, mcp)
@@ -330,7 +357,8 @@ mod tests {
     #[test]
     fn the_settings_hold_the_run_to_its_folder_and_its_domains() {
         let domains = vec!["github.com".to_string()];
-        let (s, mcp) = files(&plan(&domains), Some(&json!({ "hooks": { "Stop": [{ "hooks": [{ "type": "http", "url": "http://x/listen" }] }] } })), "xenonet");
+        let (s, mcp) =
+            files(&plan(&domains), Some(&json!({ "env": { "CAP": "100" }, "hooks": { "Stop": [{ "hooks": [{ "type": "http", "url": "http://x/listen" }] }] } })), "xenonet");
         assert_eq!((&s["sandbox"]["enabled"], &s["sandbox"]["failIfUnavailable"], &s["sandbox"]["allowUnsandboxedCommands"]), (&json!(true), &json!(true), &json!(false)));
         assert_eq!(s["sandbox"]["filesystem"]["allowWrite"], json!(["/home/me/atlas"]));
         assert_eq!(
@@ -344,9 +372,11 @@ mod tests {
         assert_eq!(s["permissions"]["allow"], json!(["WebFetch(domain:github.com)"]));
         assert_eq!(s["permissions"]["deny"], json!(["WebSearch"]));
         assert!(s["hooks"]["Stop"].as_array().unwrap().len() >= 2, "its own hook for Stop and the listening one");
+        assert_eq!(s["env"], json!({ "CAP": "100" }), "and what the listening one needs");
         assert!(s["hooks"]["PreToolUse"].is_array(), "the hooks that put the run on the map: {s}");
         assert_eq!(mcp["mcpServers"]["xenonet"]["env"], json!({ "XENONET_PORT": "47840" }));
         let (none, _) = files(&plan(&[]), None, "xenonet");
+        assert_eq!(none.get("env"), None);
         assert_eq!(none["permissions"]["deny"], json!(["WebSearch", "WebFetch"]));
         assert_eq!(none["sandbox"]["network"]["allowedDomains"], json!([]));
     }
@@ -491,6 +521,24 @@ mod tests {
         let (own, _) = files(&plan(&[]), None, "xenonet");
         let text = own.to_string();
         assert!(!text.contains("CLAUDE.md") && !text.contains("AGENTS.md") && !text.contains("copilot-instructions"), "{text}");
+    }
+
+    #[test]
+    fn a_run_for_others_cannot_read_the_projects_secrets_and_a_persons_own_can() {
+        let guarded = Plan { guarded: true, ..plan(&[]) };
+        let (s, _) = files(&guarded, None, "xenonet");
+        let deny: Vec<&str> = s["sandbox"]["filesystem"]["denyRead"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+        let rules: Vec<&str> = s["permissions"]["deny"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+        for name in [".env", ".env.*", ".envrc", ".npmrc", ".pypirc"] {
+            assert!(deny.contains(&format!("/home/me/atlas/**/{name}").as_str()), "{name} is denied to commands: {deny:?}");
+            assert!(rules.contains(&format!("Read(//home/me/atlas/**/{name})").as_str()), "and to the file tools: {rules:?}");
+        }
+        let allow: Vec<&str> = s["sandbox"]["filesystem"]["allowRead"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+        assert!(allow.contains(&"/home/me/atlas/**/.env.example"), "a template is not a secret: {allow:?}");
+        assert!(deny.contains(&"/home/me"), "the home folder still is: {deny:?}");
+        assert!(words(&guarded).contains("hidden from it"), "and the run is told: {}", words(&guarded));
+        let (own, _) = files(&plan(&[]), None, "xenonet");
+        assert!(!own.to_string().contains(".env") && !words(&plan(&[])).contains("hidden"), "a person's own run reads them: {own}");
     }
 
     #[test]

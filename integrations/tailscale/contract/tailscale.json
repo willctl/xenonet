@@ -1,0 +1,40 @@
+{
+  "funnelFlags": {
+    "bg": true,
+    "https": true,
+    "set-path": true,
+    "yes": true
+  },
+  "funnelStatusJson": true,
+  "states": [
+    "InUseOtherUser",
+    "NeedsLogin",
+    "NeedsMachineAuth",
+    "NoState",
+    "Running",
+    "Starting",
+    "Stopped"
+  ],
+  "status": {
+    "BackendState": true,
+    "Self": true,
+    "Version": true
+  },
+  "self": {
+    "CapMap": true,
+    "DNSName": true
+  },
+  "serveConfig": {
+    "AllowFunnel": true,
+    "Web": true
+  },
+  "handler": {
+    "Proxy": true
+  },
+  "capabilities": {
+    "Funnel": "funnel",
+    "FunnelPorts": "https://tailscale.com/cap/funnel-ports",
+    "HTTPS": "https"
+  },
+  "waitsForThePerson": true
+}

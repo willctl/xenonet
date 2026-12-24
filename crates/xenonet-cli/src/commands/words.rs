@@ -182,14 +182,14 @@ mod tests {
         xenonet_platforms::install();
         let groups = groups();
         assert_eq!(groups[..2], ["xenonet", "contracts"], "in the order the checks run");
-        for g in ["claude", "codex", "grok", "system", "agents", "actors", "service"] {
+        for g in ["claude", "codex", "grok", "copilot", "opencode", "system", "agents", "actors", "service"] {
             assert!(groups.contains(&g), "{g}");
         }
         for (id, _, _) in xenonet_doctor::checks::all() {
             assert!(groups.iter().any(|g| id.starts_with(&format!("{g}."))), "{id} is in a group --only takes");
         }
         assert_eq!(groups.iter().filter(|g| **g == "xenonet").count(), 1, "each group once");
-        assert_eq!(line("{doctor apps}"), "Claude Code, Codex and Grok Build");
+        assert_eq!(line("{doctor apps}"), "Claude Code, Codex, Grok Build, GitHub Copilot CLI and OpenCode");
     }
 
     #[test]

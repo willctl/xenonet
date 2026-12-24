@@ -5,8 +5,8 @@
 //!
 //! ```text
 //! claude -p --resume <id> [--settings <listen file>]
-//! codex exec resume <id> -
-//! grok -r <id> --output-format json --prompt-file <file>
+//! codex exec resume --skip-git-repo-check <id> -
+//! grok -r <id> --output-format streaming-messages-json --prompt-file <file>
 //! ```
 //!
 //! The router uses this only for a session you allowed (or any, under
@@ -167,7 +167,8 @@ mod tests {
     fn only_a_sessions_own_id_resumes() {
         xenonet_platforms::install();
         let id = "0190d3e0-0000-7000-8000-00000000ab01";
-        assert_eq!(resume_command(&format!("codex:{id}"), None).unwrap().1.len(), 4);
+        // A session's folder needn't be a repo: Codex refuses to run outside one unless told.
+        assert_eq!(resume_command(&format!("codex:{id}"), None).unwrap().1, ["exec", "resume", "--skip-git-repo-check", id, "-"]);
         assert_eq!(resume_command(&format!("claude:{id}"), Some("/s")).unwrap().1.len(), 5);
         assert!(resume_command("claude:abc", None).is_none());
         assert!(resume_command(&format!("opencode:{id}"), None).is_none());
@@ -177,7 +178,7 @@ mod tests {
         assert_eq!(env.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>(), ["CODEX_HOME", "CODEXX", "OPENCODE_X", "HOME"]);
         // Grok Build reads its prompt from a file the deliverer adds.
         let (grok, args) = resume_command(&format!("grok:{id}"), None).unwrap();
-        assert_eq!((grok.as_str(), args), ("grok", vec!["-r".into(), id.to_string(), "--output-format".into(), "json".into(), "--prompt-file".to_string()]));
+        assert_eq!((grok.as_str(), args), ("grok", vec!["-r".into(), id.to_string(), "--output-format".into(), "streaming-messages-json".into(), "--prompt-file".to_string()]));
         let env = resume_env(vec![("GROK_SESSION_ID".into(), "x"), ("GROK_HOME".into(), "/g")]);
         assert_eq!(env.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>(), ["GROK_HOME"]);
     }

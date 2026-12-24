@@ -10,7 +10,8 @@
 //! - **Heads on connect.** Each hello names the chain's head. Where the
 //!   peer's isn't this machine's, it asks for every entry past its own
 //!   length (ChainWant); the one that holds more answers, a batch a
-//!   record, and the one that holds less answers with nothing. A gap (an
+//!   record, and the one that holds less answers with nothing. The last
+//!   record of an answer says so (`done` in its body). A gap (an
 //!   entry past what this machine holds) asks for the rest the same way.
 //! - **Proposals** (entries signed by too few) go the same way, and each
 //!   machine keeps one only when its own chain would take it but for the
@@ -35,11 +36,37 @@ use super::{json, Entry, Locked, NetError, Shared, Value};
 use crate::dial::PeerId;
 use crate::endpoint::peer_id;
 use crate::link2::{Control, Out};
+use std::collections::HashMap;
 
 /// Entries in one Chain record, at most.
 const BATCH: usize = 64;
 /// How long a machine waits for the members' chains before it drafts.
 const SYNC: std::time::Duration = std::time::Duration::from_millis(1500);
+
+/// The ChainWants each member connected now hasn't answered yet. A member
+/// answers them in order, so once none are left, what it held when it was
+/// last asked is in.
+#[derive(Debug, Default)]
+pub(super) struct Asked(HashMap<PeerId, usize>);
+
+impl Asked {
+    fn asked(&mut self, peer: PeerId) {
+        *self.0.entry(peer).or_default() += 1;
+    }
+
+    fn answered(&mut self, peer: PeerId) {
+        if let Some(n) = self.0.get_mut(&peer) {
+            *n -= 1;
+            if *n == 0 {
+                self.0.remove(&peer);
+            }
+        }
+    }
+
+    fn waits_for(&self, peers: &[PeerId]) -> bool {
+        peers.iter().any(|p| self.0.contains_key(p))
+    }
+}
 
 impl Shared {
     /// The members of this network connected on link/2 now, but `except`.
@@ -93,9 +120,25 @@ impl Shared {
 
     /// What a hello's chain head asks of this machine: when it isn't this
     /// machine's, every entry the peer holds past this machine's length.
-    pub(super) fn chain_hello(&self, head: Option<&str>) -> Option<Out> {
-        let (net, r) = (self.network()?, self.roster());
-        (r.head().as_deref() != head).then(|| Out::Control(Control::ChainWant { network: net.id, from: r.len() }))
+    pub(super) fn chain_hello(&self, peer: PeerId, head: Option<&str>) -> Option<Out> {
+        let differs = self.roster().head().as_deref() != head;
+        differs.then(|| self.chain_want(peer)).flatten()
+    }
+
+    /// The record that asks `peer` for what it holds past this machine's
+    /// chain, counted as asked.
+    fn chain_want(&self, peer: PeerId) -> Option<Out> {
+        let net = self.network()?;
+        let from = self.roster().len();
+        self.chain_asked.locked().asked(peer);
+        Some(Out::Control(Control::ChainWant { network: net.id, from }))
+    }
+
+    /// `peer`'s connection came up or went: what it was asked on one before
+    /// isn't answered on another.
+    pub(super) fn chain_asks_anew(&self, peer: PeerId) {
+        self.chain_asked.locked().0.remove(&peer);
+        self.chain_wake.notify_waiters();
     }
 
     /// A Chain record from `peer` (the member `host`): the owner's person
@@ -103,8 +146,6 @@ impl Shared {
     /// copy of the chain; a gap asks the peer for what comes before. Then
     /// what waits for approval.
     pub(super) fn chain_in(&self, peer: PeerId, host: &str, body: &Value) {
-        *self.chain_heard.locked() += 1;
-        self.chain_wake.notify_waiters();
         if let Some(p) = body.get("person").filter(|p| p.is_object()) {
             self.offer_person(p);
         }
@@ -120,13 +161,19 @@ impl Shared {
             }
         }
         if gap {
-            if let (Some(t), Some(net)) = (self.link2(), self.network()) {
-                let _ = t.links.send(peer, Out::Control(Control::ChainWant { network: net.id, from: self.roster().len() }));
+            if let (Some(t), Some(want)) = (self.link2(), self.chain_want(peer)) {
+                let _ = t.links.send(peer, want);
             }
         }
         let proposed: Vec<Entry> = body.get("proposals").and_then(Value::as_array).into_iter().flatten().filter_map(|e| Entry::parse(e).ok()).take(MAX_IN).collect();
         if !proposed.is_empty() {
             self.note_proposals_from(proposed, Some(peer));
+        }
+        // Counted once what it brought is in the chain, and after what a gap
+        // in it asks for: the machine waiting to draft an entry builds on it.
+        if body.get("done").and_then(Value::as_bool) == Some(true) {
+            self.chain_asked.locked().answered(peer);
+            self.chain_wake.notify_waiters();
         }
     }
 
@@ -138,6 +185,9 @@ impl Shared {
         if out.is_empty() {
             out.extend(self.chain_record(&[], &[]));
         }
+        if let Some(Out::Control(Control::Chain { body, .. })) = out.last_mut() {
+            body["done"] = json!(true);
+        }
         for o in out {
             let _ = t.links.send(peer, o);
         }
@@ -148,20 +198,17 @@ impl Shared {
     /// this machine's length, and this machine waits for every answer, or
     /// `SYNC`.
     pub(crate) async fn sync_chain(&self) {
-        let (Some(t), Some(net)) = (self.link2(), self.network()) else { return };
+        let Some(t) = self.link2() else { return };
         let peers = self.connected_members(None);
-        if peers.is_empty() {
-            return;
-        }
-        let want = *self.chain_heard.locked() + peers.len() as u64;
-        let from = self.roster().len();
         for p in &peers {
-            let _ = t.links.send(*p, Out::Control(Control::ChainWant { network: net.id.clone(), from }));
+            if let Some(want) = self.chain_want(*p) {
+                let _ = t.links.send(*p, want);
+            }
         }
         let end = tokio::time::Instant::now() + SYNC;
         loop {
             let woke = self.chain_wake.notified();
-            if *self.chain_heard.locked() >= want {
+            if !self.chain_asked.locked().waits_for(&peers) {
                 return;
             }
             if tokio::time::timeout_at(end, woke).await.is_err() {
@@ -173,3 +220,31 @@ impl Shared {
 
 /// Proposals read from one record, at most.
 const MAX_IN: usize = super::MAX_PROPOSALS;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_end_of_each_answer_counts_and_every_member_asked_is_waited_for() {
+        let (a, b, c) = (PeerId([1; 32]), PeerId([2; 32]), PeerId([3; 32]));
+        let mut w = Asked::default();
+        // A member never asked (its new entry, sent to everyone) counts for
+        // nobody.
+        w.asked(a);
+        w.asked(b);
+        w.answered(c);
+        assert!(w.waits_for(&[a, b]));
+        w.answered(a);
+        assert!(w.waits_for(&[a, b]), "b hasn't answered");
+        // b's answer had a gap, so it was asked again before that counted.
+        w.asked(b);
+        w.answered(b);
+        assert!(w.waits_for(&[a, b]));
+        w.answered(b);
+        assert!(!w.waits_for(&[a, b]));
+        w.answered(b);
+        w.asked(b);
+        assert!(w.waits_for(&[b]), "one it wasn't asked for doesn't count ahead");
+    }
+}

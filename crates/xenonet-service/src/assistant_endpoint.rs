@@ -15,6 +15,7 @@
 //! at every two seconds too. It listens only while a grant could be used,
 //! and says where in `runtime/assistant-<port>.json`, which holds no secret.
 
+use crate::accept::Accept;
 use crate::actor_caller::Rate;
 use crate::borrowed::now_ms;
 use crate::cores::{AssistantService, Audit, Connections};
@@ -281,11 +282,12 @@ impl Endpoint {
         let port = listener.local_addr()?.port();
         self.write_descriptor(port)?;
         let me = self.clone();
+        let log = self.inner.log.clone();
+        let mut accept = Accept::new("remote actors' endpoint", move |w| log(w));
         let task = tokio::spawn(async move {
             loop {
-                if let Ok((socket, _)) = listener.accept().await {
-                    me.accept(socket);
-                }
+                let (socket, _) = accept.next(|| listener.accept()).await;
+                me.accept(socket);
             }
         });
         *self.inner.server.locked() = Some((port, task));

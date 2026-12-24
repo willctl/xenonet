@@ -30,6 +30,12 @@ pub trait Doctor: Send + Sync {
     async fn check(&self, _fresh: bool, _by_hand: bool) -> R<Value> {
         pending(DOCTOR)
     }
+    /// The checks `only` keeps (an id, or a group of them), run now and
+    /// answered to whoever asked: the last full run stays as it is, and
+    /// nothing is told of what's found.
+    async fn check_only(&self, _only: Vec<String>, _by_hand: bool) -> R<Value> {
+        pending(DOCTOR)
+    }
     /// `doctor.report(run)`, a run made elsewhere (the doctor simulation).
     fn report(&self, _run: Value) -> R<()> {
         pending(DOCTOR)

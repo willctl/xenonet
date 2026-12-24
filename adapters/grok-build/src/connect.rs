@@ -2,8 +2,9 @@
 //! which XenoNet writes itself (`grok mcp add` rewrites the file and drops
 //! its comments; see `toml`), and command hooks in Claude Code's format in
 //! a file of XenoNet's own, hooks/xenonet.json, which Grok runs without
-//! asking, as it does every file in its hooks folder. GROK_HOME moves
-//! both. Grok gives a session's MCP servers its id (GROK_SESSION_ID), so
+//! asking about it, as it does every file in its hooks folder, though a
+//! session in a terminal runs none until you trust its folder. GROK_HOME
+//! moves both. Grok gives a session's MCP servers its id (GROK_SESSION_ID), so
 //! the server knows whose it is.
 
 pub mod toml;
@@ -11,7 +12,6 @@ pub mod toml;
 use serde_json::{json, Map, Value};
 use xenonet_adapter::apps::App;
 use xenonet_adapter::connect::{cli_json, event_list, events_of, hook_set, join, list_strings, Format, Found, Machine, Problem, Result, Shared};
-use xenonet_os::nodepath::NATIVE;
 use xenonet_os::paths::tilde;
 
 /// The app's config format, for a connect.
@@ -42,7 +42,7 @@ impl GrokHooks {
             let command = if win { k.windows_hook(&app.id) } else { k.hook_command(&app.id) };
             json!({ "type": "command", "command": command, "timeout": if event == "SessionEnd" { 3 } else { 10 } })
         });
-        let grok_home = o.grok_home.clone().unwrap_or_else(|| join(&o.home, ".grok"));
+        let grok_home = o.folder(app);
         GrokHooks {
             id: app.id.clone(),
             name: app.name.clone(),
@@ -65,27 +65,14 @@ impl GrokHooks {
         )
     }
 
-    // Writes config.toml as `edit` makes it: through a copy of the file (so
-    // it keeps its mode), with a copy of it as it was the first time
-    // XenoNet changes it.
+    // Writes config.toml as `edit` makes it, when that changes anything.
     fn write_config(&self, k: &Shared, c: &mut dyn Machine, edit: &dyn Fn(&str) -> std::result::Result<String, String>) -> Result<()> {
         let before = k.read_text(c, &self.config_file)?;
         let after = edit(&before).map_err(Problem::new)?;
         if after == before {
             return Ok(());
         }
-        c.make_dir(&NATIVE.dirname(&self.config_file))?;
-        let tmp = format!("{}.tmp-xenonet", self.config_file);
-        if c.exists(&self.config_file) {
-            let first = format!("{}.before-xenonet", self.config_file);
-            if !c.exists(&first) {
-                c.copy(&self.config_file, &first)?;
-            }
-            c.copy(&self.config_file, &tmp)?;
-        }
-        c.write_text(&tmp, &after)?;
-        c.rename(&tmp, &self.config_file)?;
-        Ok(())
+        Shared::replace(c, &self.config_file, &after)
     }
 
     // XenoNet's hooks file: written as the settings files are, and taken
@@ -113,12 +100,19 @@ impl Format for GrokHooks {
         "grok"
     }
 
-    fn installed(&self, _k: &Shared, c: &mut dyn Machine) -> Result<bool> {
-        Ok(c.cli("grok").is_some() || c.exists(&self.grok_home))
+    fn used(&self, c: &mut dyn Machine) -> bool {
+        c.exists(&self.grok_home)
+    }
+
+    // XenoNet writes config.toml itself.
+    fn through_cli(&self) -> bool {
+        false
     }
 
     fn server(&self, k: &Shared, c: &mut dyn Machine, _cli: Option<&str>, name: &str) -> Result<Option<Value>> {
-        Ok(toml::read_server(&k.read_text(c, &self.config_file)?, name))
+        let text = k.read_text(c, &self.config_file)?;
+        // One in a form XenoNet doesn't edit is there all the same.
+        Ok(toml::read_server(&text, name).or_else(|| toml::foreign_server(&text, name).then(|| json!({ "command": null }))))
     }
 
     fn entry(&self, k: &Shared, c: &mut dyn Machine, found: Found<'_>) -> Result<Value> {
@@ -128,7 +122,6 @@ impl Format for GrokHooks {
         let command = k.command();
         let text = k.read_text(c, &self.config_file)?;
         let hooks = k.read_json(c, &self.hooks_file)?;
-        let installed = self.installed(k, c)?;
         let foreign = toml::foreign_server(&text, xenonet);
         let mut changes = k.console_change(&self.id, found.console);
         changes.push(json!({
@@ -148,11 +141,11 @@ impl Format for GrokHooks {
         if foreign {
             notes.push(json!(self.foreign(k, xenonet)));
         }
-        notes.push(json!("Grok Build runs the hooks in its hooks folder without asking."));
+        notes.push(json!("Grok Build runs the hooks in its hooks folder without asking about them. In a terminal, it runs them only in a folder you trust: it asks the first time, or run /hooks-trust there."));
         let others = k.others(c, hooks.get("hooks"), &is);
         notes.extend(k.besides(&others));
         let broken = k.broken(c, found.server, hooks.get("hooks"), &is);
-        Ok(json!({ "app": self.id, "name": self.name, "cli": cli_json(found.cli), "installed": installed, "changes": changes, "notes": notes, "broken": broken }))
+        Ok(json!({ "app": self.id, "name": self.name, "cli": cli_json(found.cli), "changes": changes, "notes": notes, "broken": broken }))
     }
 
     fn apply(&self, k: &Shared, c: &mut dyn Machine) -> Result<()> {
@@ -180,10 +173,16 @@ impl Format for GrokHooks {
     }
 
     // Only this XenoNet's servers, by their names: another's stay.
-    fn remove_server(&self, k: &Shared, c: &mut dyn Machine, _cli: Option<&str>, name: &str) {
-        if c.exists(&self.config_file) {
-            let _ = self.write_config(k, c, &|text| Ok(toml::without_server(text, name)));
+    fn remove_server(&self, k: &Shared, c: &mut dyn Machine, _cli: Option<&str>, name: &str) -> Result<()> {
+        if !c.exists(&self.config_file) {
+            return Ok(());
         }
+        self.write_config(k, c, &|text| {
+            if toml::foreign_server(text, name) {
+                return Err(format!("{} names it in a form XenoNet doesn't edit, so take it out by hand", tilde(&self.config_file, &k.options().home)));
+            }
+            Ok(toml::without_server(text, name))
+        })
     }
 }
 
@@ -196,15 +195,11 @@ mod tests {
     fn options() -> Options {
         Options {
             port: 47840.0,
-            demo: false,
             bin: "/x/xenonet".into(),
             home: "/h".into(),
-            claude_config_dir: None,
-            codex_home: None,
-            grok_home: None,
-            console_mcp: false,
             platform: "darwin".into(),
             instances: vec![Instance { id: "installed".into(), name: "XenoNet".into(), port: 47840.0 }],
+            ..Options::default()
         }
     }
 
@@ -214,8 +209,8 @@ mod tests {
         let mut m = FakeMachine::default();
         // Grok Build isn't here: connecting every app leaves it out, but
         // the preview still says what connecting would do.
-        assert_eq!(c.installed_ids(&mut m).unwrap(), Vec::<String>::new());
-        let before = c.preview(&mut m).unwrap();
+        assert_eq!(c.installed_ids(&mut m), Vec::<String>::new());
+        let before = c.preview(&mut m);
         let entry = &before["apps"][0];
         assert_eq!((entry["installed"].as_bool(), entry["cli"].as_str()), (Some(false), None));
         assert_eq!(entry["changes"][0]["where"], json!(xenonet_os::nodepath::join(&["~", ".grok", "config.toml"])));
@@ -224,26 +219,26 @@ mod tests {
         // Its folder is here (the fake machine knows paths, folders too).
         m.files.insert("/h/.grok".into(), String::new());
         m.files.insert("/h/.grok/config.toml".into(), "# mine\n[cli]\ninstaller = \"internal\"\n".into());
-        assert_eq!(c.installed_ids(&mut m).unwrap(), ["grok"]);
+        assert_eq!(c.installed_ids(&mut m), ["grok"]);
         c.apply(&mut m, &["grok".to_string()]).unwrap();
         let config = &m.files["/h/.grok/config.toml"];
         assert!(config.starts_with("# mine\n[cli]\ninstaller = \"internal\"\n\n[mcp_servers.xenonet]\n"), "{config}");
         assert!(m.files.contains_key("/h/.grok/config.toml.before-xenonet"));
         let hooks: Value = serde_json::from_str(&m.files["/h/.grok/hooks/xenonet.json"]).unwrap();
         assert_eq!(hooks["hooks"]["SessionStart"][0]["hooks"][0]["command"], json!("XENONET_PORT=47840 '/x/xenonet' hook grok"));
-        let after = c.preview(&mut m).unwrap();
+        let after = c.preview(&mut m);
         assert_eq!(after["apps"][0]["changes"][0]["state"], json!("present"));
         assert_eq!(after["apps"][0]["changes"][1]["state"], json!("present"));
 
         // Disconnecting takes the tables out and the hooks file with them.
-        c.remove(&mut m).unwrap();
+        c.remove(&mut m, &c.ids()).unwrap();
         assert_eq!(m.files["/h/.grok/config.toml"].trim_end(), "# mine\n[cli]\ninstaller = \"internal\"");
         assert!(!m.files.contains_key("/h/.grok/hooks/xenonet.json"));
 
         // A server written another way is left alone, and the preview
         // says so.
         m.files.insert("/h/.grok/config.toml".into(), "[mcp_servers]\nxenonet = { command = \"x\" }\n".into());
-        let foreign = c.preview(&mut m).unwrap();
+        let foreign = c.preview(&mut m);
         assert_eq!(foreign["apps"][0]["changes"][0]["state"], json!("different"));
         assert_eq!(
             foreign["apps"][0]["notes"][1],
@@ -253,5 +248,6 @@ mod tests {
             ))
         );
         assert!(c.apply(&mut m, &["grok".to_string()]).unwrap_err().message.contains("doesn't edit"));
+        assert!(c.remove(&mut m, &c.ids()).unwrap_err().message.contains("take it out by hand"));
     }
 }

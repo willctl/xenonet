@@ -89,6 +89,15 @@ impl Db {
         t.map_or(Ok(Value::Null), |t| value_of(&t))
     }
 
+    /// The settings whose names start with `prefix`, by the rest of each.
+    pub fn settings_under(&self, prefix: &str) -> R<Vec<String>> {
+        self.read(|c| {
+            let mut q = c.prepare_cached("SELECT substr(k, length(?1) + 1) FROM settings WHERE substr(k, 1, length(?1)) = ?1 ORDER BY k")?;
+            let rows = q.query_map(params![prefix], |r| r.get(0))?.collect::<Result<Vec<_>, _>>()?;
+            Ok(rows)
+        })
+    }
+
     /// A setting saved, or (None) forgotten.
     pub fn set_setting(&self, k: &str, v: Option<&Value>) -> R<()> {
         self.write(|c| {

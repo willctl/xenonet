@@ -116,7 +116,7 @@
     ],
     "compactions": [],
     "pricing": {
-      "checked": "2026-10-03",
+      "checked": "<prices checked>",
       "unpriced": []
     },
     "title": "Add partial refunds to the orders API. Keep the existing full-refund path working.",

@@ -1,0 +1,18 @@
+{
+  "schema": "integration/v1",
+  "id": "git",
+  "name": "git",
+  "kind": "tool",
+  "owner": ["adapters/git"],
+  "upstream": [
+    { "name": "git/git", "registry": "github", "channel": "latest", "verified": "v2.98.0", "checked": "2026-12-23" }
+  ],
+  "surfaces": [
+    { "name": "the files of .git", "how": "live", "used": ["adapters/git/src/lib.rs"], "snapshot": "contract/layout.json", "source": "git 2.98.0, built from its tag, and 2.56.1 (the same files), in repos of both ref formats", "verified": "v2.98.0" }
+  ],
+  "minimum": null,
+  "unverified": [
+    "What Git for Windows writes in a linked worktree's .git file and commondir: read here on Linux only; CI's Windows job runs adapters/git's tests on real repos."
+  ],
+  "notes": "The git command itself is run for a reftable repo's HEAD, and by the core's readers of git's output (crates/xenonet-sources). Older gits are read too: refs kept as files haven't changed. Git 3.0 plans to make reftable and SHA-256 the default of a new repo; both are read."
+}

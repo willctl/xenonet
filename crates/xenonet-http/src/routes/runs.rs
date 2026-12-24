@@ -30,8 +30,15 @@
 //! - `GET`, `PUT` and `DELETE /api/runs/sandbox-domains`: the domains a
 //!   sandboxed run that isn't the person's own may reach (none by default),
 //!   which only the person sets; a run they start themselves names any.
+//! - `GET /api/runs/list`: what runs here unattended, each with the id that
+//!   stops it and its limits. `GET`, `PUT` (`{ minutes?, steps? }`) and `DELETE
+//!   /api/runs/limits`: what a run that starts is held to. `POST
+//!   /api/runs/stop`: ends one (`{ run }`) or, with `{ all: true }`, all of
+//!   them, and pauses XenoNet so that nothing starts behind them. Yours alone.
 //! - `GET /api/cells`: the person's wall and whether a cell is prepared for
 //!   it (`xenonet cells`). Yours alone.
+//! - `GET /api/runs/evidence`: the runs in an app's sandbox, each with its
+//!   signs and whether its log is still as it was written.
 //! - `GET /api/cells/runs`, `GET /api/cells/runs/<id>/diff`, `POST
 //!   /api/cells/runs/<id>/apply` and `POST /api/cells/runs/<id>/discard`: what
 //!   runs in a cell brought back, to look at, take in or throw away
@@ -64,6 +71,15 @@ pub async fn route(ctx: &Arc<Ctx>, req: &mut Req) -> Option<Answer> {
             Err(e) => Reply::error(500, e.message),
         }));
     }
+    // What was noted of the runs in a sandbox: the person's to read, since a
+    // run that knew what is looked for could go around it.
+    if req.method == "GET" && req.path == "/api/runs/evidence" {
+        return Some(Ok(match ctx.cores.engine.run_evidence().await {
+            Ok(v) => Reply::json(200, v),
+            Err(e) if e.is_pending() => pending_reply(&e),
+            Err(e) => Reply::error(500, e.message),
+        }));
+    }
     // The wall of the person's cells, and whether one is prepared for it.
     if req.path == "/api/cells" {
         return Some(Ok(match ctx.cores.engine.cells().await {
@@ -85,6 +101,10 @@ pub async fn route(ctx: &Arc<Ctx>, req: &mut Req) -> Option<Answer> {
     // The domains a run the person didn't start may reach: theirs to set.
     if req.path == "/api/runs/sandbox-domains" {
         return Some(Ok(sandbox_domains(ctx, req).await));
+    }
+    // What runs unattended, its limits and its off-switch: the person's.
+    if matches!(req.path.as_str(), "/api/runs/list" | "/api/runs/limits" | "/api/runs/stop") {
+        return Some(Ok(bounds(ctx, req).await));
     }
     match (req.method.as_str(), req.path.as_str()) {
         ("POST", "/api/runs/permission") => return Some(Ok(permission(ctx, req).await)),
@@ -317,6 +337,30 @@ async fn sign_in(ctx: &Ctx, req: &mut Req) -> Reply {
         Err(e) if e.is_pending() => pending_reply(&e),
         Err(e) => Reply::coded(e.status.unwrap_or(400), "refused", e.message),
     }
+}
+
+async fn bounds(ctx: &Ctx, req: &mut Req) -> Reply {
+    let mut action = match (req.method.as_str(), req.path.as_str()) {
+        ("GET", "/api/runs/list") => "list",
+        ("GET", "/api/runs/limits") => "limits",
+        ("PUT", "/api/runs/limits") => "set-limits",
+        ("DELETE", "/api/runs/limits") => "clear-limits",
+        ("POST", "/api/runs/stop") => "stop",
+        _ => return Reply::error(404, "not found"),
+    };
+    let mut body = Value::Null;
+    if matches!(action, "set-limits" | "stop") {
+        body = match req.json(4 << 10).await {
+            Ok(b) => b,
+            Err(e) => return Reply::error(e.status, e.message),
+        };
+    }
+    // All of them only when that is what was asked, in so many words: a stop
+    // that names no run is a mistake, not that.
+    if action == "stop" && body["all"] == true {
+        action = "stop-all";
+    }
+    core_reply(ctx.cores.engine.runs_bounds(action, body).await)
 }
 
 async fn sandbox_domains(ctx: &Ctx, req: &mut Req) -> Reply {

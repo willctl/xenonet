@@ -19,6 +19,7 @@ import { launchedAtLogin } from "./login.js";
 import { createBackground } from "./background.js";
 import { loadShellEnv } from "./shellenv.js";
 import { prefs } from "./prefs.js";
+import { createRaise } from "./notifications.js";
 import { serviceCommand, missingBinary, readyComponents, earlierNotice, installedRuntime, componentUpdates, updateComponent, refreshFirewall } from "./service-runtime.js";
 import { installMenu, offerMove, askAboutLogin, uninstall } from "./mac.js";
 import { themeMenuOf } from "./theme-menu.js";
@@ -98,6 +99,12 @@ app.setAppUserModelId(APP_ID);
 const toastActivator = app.isPackaged ? "{81884AE8-79A6-4872-94B9-FB16A2E97AC9}" : "{C7A8A779-18B8-4DF9-BAF8-7BF6C86845EC}";
 if (process.platform === "win32") app.setToastActivatorCLSID(toastActivator);
 
+// XenoNet checks no spelling, but Chromium's checker is on in every session,
+// and on Windows and Linux it asks Google for its dictionary at each start
+// until it has one. With no language it asks for none, where turning the
+// checker off still does. macOS has a checker of its own and ignores this.
+app.whenReady().then(() => session.defaultSession.setSpellCheckerLanguages([]));
+
 // One-shot tool modes that do their job and exit:
 //   --make-icons <dir>     icon.png (1024), icon.ico (16-256), a preview sheet and
 //                          the installer's sidebar and header bitmaps
@@ -125,6 +132,7 @@ let win = null;
 // anything thrown here that nothing caught. The demo instances keep none.
 const desktopLog = createLog({ dir: instance?.demo ? null : logDir(fromSource ? appDir("state", { name: instance.name }) : appDir("state")), component: "desktop", instance: instance?.id ?? "installed", version: app.getVersion() });
 process.on("uncaughtExceptionMonitor", (err) => desktopLog.error("desktop.uncaught", err?.message ?? String(err), { err }));
+const raise = createRaise({ failed: (error) => desktopLog.warn("desktop.notification-failed", `a notification wasn't shown: ${error}`, { fix: "Check that XenoNet may send notifications in your system's settings." }) });
 let pty = null;
 let quitting = false;
 // How long a loaded page has to start before it's loaded again.
@@ -284,7 +292,7 @@ function tellEarlier(ready) {
   if (offscreen) return;
   const note = new Notification({ title: notice.title, body: notice.body });
   note.on("click", () => showWindow());
-  note.show();
+  raise(note);
 }
 
 // On a Mac, once the service runs: asks macOS to let a new build of it
@@ -325,7 +333,9 @@ async function startServer() {
   if (!command) throw new Error(missingBinary({ fromSource }));
   serviceBin = command.exec;
   serviceEnv = env;
-  serviceStart = { ...command, env };
+  // A runner that draws in software can be several times slower to start it
+  // too, so there it gets longer.
+  serviceStart = { ...command, env, own: dev, ...(process.env.XENONET_SOFTWARE_RENDERING === "1" ? { timeout: 180000 } : {}) };
   // One registered to start at login is started by launchd or systemd, not
   // beside it; if that fails, Desktop starts its own, as before.
   let how = null;
@@ -348,7 +358,14 @@ async function startServer() {
   // A --prod run stands in for an installed XenoNet, whose service outlives it.
   if (dev && how === "started") ownService = serviceClient.info.pid;
   serviceClient.on("notification", notify);
-  serviceClient.on("connected", async (info) => { windowKey = info.windowKey; await setWindowCookie(windowKey); if (win && !win.isDestroyed()) win.webContents.reload(); });
+  // The page stays as it is, with what you had open and typed, and reads
+  // what it missed (src/main.js, resync) once it has this service's key.
+  serviceClient.on("connected", async (info) => {
+    windowKey = info.windowKey;
+    await setWindowCookie(windowKey);
+    tellWindow();
+    if (win && !win.isDestroyed()) win.webContents.send("app:service-back");
+  });
   serviceClient.on("disconnect", () => { windowKey = null; setWindowCookie(null); control?.log("service", "warning", "XenoNet Service disconnected."); });
   // Only the window's own API requests carry this through Desktop, which
   // the service takes for the window's (electron/desktop-server.js).
@@ -604,7 +621,7 @@ async function createWindow() {
     if (!p.get("trayHint")) {
       p.set("trayHint", true);
       const body = isMac ? "It keeps running in the menu bar. To quit, choose Quit XenoNet from its menu bar icon." : "It keeps running in the tray. To quit, use Quit XenoNet in the tray menu.";
-      new Notification({ title: "XenoNet is still running", body }).show();
+      raise(new Notification({ title: "XenoNet is still running", body }));
     }
   });
   tellWindow();
@@ -637,7 +654,7 @@ function wireDownloads() {
       const where = path.relative(app.getPath("home"), dir).startsWith("..") ? dir : path.relative(app.getPath("home"), dir);
       const n = new Notification({ title: `Saved to ${where}`, body: path.basename(file) });
       n.on("click", () => shell.showItemInFolder(file));
-      n.show();
+      raise(n);
     });
   });
 }
@@ -727,17 +744,19 @@ function wireIpc() {
   // Choosing the projects folder (src/root.js): the native folder picker,
   // over the window. The page gets the folder picked, or null, and the
   // server checks it before XenoNet reads it.
-  ipcMain.handle("app:choose-folder", async (e, { defaultPath } = {}) => {
+  ipcMain.handle("app:choose-folder", async (e, { defaultPath, what } = {}) => {
     if (!ownPage(e)) return null;
     const { dialog } = await import("electron");
+    const app = what === "app";
     const options = {
-      title: "Choose your projects folder",
+      title: app ? "Choose the app's folder" : "Choose your projects folder",
       buttonLabel: "Choose",
-      message: "The folder that holds your projects. XenoNet checks it before it reads it.",
+      message: app ? "The folder an app keeps an account's sessions and sign-in in, such as .claude-work." : "The folder that holds your projects. XenoNet checks it before it reads it.",
       ...(typeof defaultPath === "string" && path.isAbsolute(defaultPath) ? { defaultPath } : {}),
       // An alias stays as you picked it, the way your shell and the apps
       // spell the folders sessions run in.
-      properties: ["openDirectory", "createDirectory", "noResolveAliases"],
+      // An app's folder starts with a dot, which the picker leaves out.
+      properties: ["openDirectory", "noResolveAliases", app ? "showHiddenFiles" : "createDirectory"],
     };
     const parent = win && !win.isDestroyed() ? win : null;
     const res = parent ? await dialog.showOpenDialog(parent, options) : await dialog.showOpenDialog(options);
@@ -809,7 +828,7 @@ function notify({ key, id, command, title, subtitle, body, sound }) {
   });
   n.on("close", () => notes.get(key) === n && notes.delete(key));
   notes.set(key, n);
-  n.show();
+  raise(n);
   // The Dock icon bounces once; the taskbar button flashes until you look.
   if (isMac) app.dock?.bounce("informational");
   else if (win?.isVisible()) win.flashFrame(true);
@@ -935,12 +954,12 @@ if (iconsArg >= 0) {
       available: ({ version }) => {
         const note = new Notification({ title: `XenoNet ${version} is available`, body: "Open Updates for the new download." });
         note.on("click", () => { showWindow(); win?.webContents.send("app:command", "updates"); });
-        note.show();
+        raise(note);
       },
       ready: () => {
         const note = new Notification({ title: "XenoNet is ready to update", body: "Open Updates to restart Desktop. Your terminals keep running." });
         note.on("click", () => { showWindow(); win?.webContents.send("app:command", "updates"); });
-        note.show();
+        raise(note);
       },
       openRelease: () => shell.openExternal("https://github.com/willctl/xenonet/releases/latest"),
       confirmRestart: async () => {

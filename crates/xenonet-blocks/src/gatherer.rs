@@ -125,15 +125,6 @@ impl Gatherer {
         self.next_at = 0.0;
         self.failures = 0;
     }
-
-    /// How long the cadence waits for the next run.
-    pub fn next_wait(&self, now: f64) -> f64 {
-        if self.gathered {
-            (self.next_at - now).max(0.0)
-        } else {
-            self.every_ms.unwrap_or(0.0)
-        }
-    }
 }
 
 #[cfg(test)]

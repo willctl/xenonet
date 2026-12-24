@@ -1,6 +1,6 @@
 //! Vendor data checked leniently against XenoNet's vendor schemas
-//! (core/schema/lenient.js; contracts, section 1), as npm run schemas
-//! writes them in schemas/vendor/: JSON Schema.
+//! (core/schema/lenient.js; contracts, section 1), the ones in
+//! schemas/vendor/: JSON Schema.
 //!
 //! `compile` turns a schema file into a spec, and `inspect` walks a record
 //! against it, the way the record would be read: the fields the schema

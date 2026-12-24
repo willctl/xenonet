@@ -9,7 +9,19 @@ with Claude Code and what its sandbox needs installed, and with no sign-in.
                            It takes a few minutes: it makes the VM, installs
                            bubblewrap, socat, git and Claude Code in it, and
                            stops it. A run waits while it works
-  xenonet cells runs       the runs kept, each one a Claude Code run in a cell
+  xenonet cells check      try the wall of the prepared cell, from inside
+                           copies of it made the way a run's is: this
+                           machine's files and ports, cloud metadata, the
+                           network, the sign-in, what the run is held to, and
+                           whether a folder's own hooks, servers and settings
+                           are loaded. It keeps what it found with the
+                           versions it was found for. A run is refused when
+                           its last check found something open, and says so
+                           when there is none or something has changed since.
+                           It exits with 0 only when every point was tried
+                           and held
+  xenonet cells runs       the runs kept, each one a Claude Code run in a cell,
+                           with what it reached for past its walls, if anything
   xenonet cells diff <run>   what a run changed, and the digest of that
                            listing
   xenonet cells apply <run> --seen <digest>
@@ -23,8 +35,9 @@ with Claude Code and what its sandbox needs installed, and with no sign-in.
   xenonet cells discard <run>  removes a run's record and result
 
   xenonet cells prepare
+  xenonet cells check
   xenonet runs sign-in
 
-Preparing is yours: XenoNet refuses it from under an agent. A start in a cell
+Preparing and checking are yours: XenoNet refuses them from under an agent. A start in a cell
 signs in with the token XenoNet's runs use (xenonet runs sign-in), and is
 refused in words that name this command when no cell is prepared.

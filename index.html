@@ -165,7 +165,8 @@
     <div class="modal" id="modal" hidden></div>
 
     <div class="tooltip" id="tooltip" hidden></div>
-    <div class="toast" id="toast" hidden></div>
+    <!-- Always there, so a screen reader says what comes to show in it. -->
+    <div role="status"><div class="toast" id="toast" hidden></div></div>
     <div class="boot" id="boot">
       <div class="boot-ring"></div>
       <div class="boot-text">loading your workspace</div>

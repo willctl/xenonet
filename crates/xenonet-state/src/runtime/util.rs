@@ -149,6 +149,13 @@ pub async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static)
     }
 }
 
+/// Why a task ended without its answer: what it panicked with.
+pub fn why_ended(e: tokio::task::JoinError) -> String {
+    let Ok(p) = e.try_into_panic() else { return "it was stopped".into() };
+    let said = p.downcast_ref::<String>().map(String::as_str).or_else(|| p.downcast_ref::<&str>().copied());
+    format!("it panicked: {}", said.unwrap_or("with no message"))
+}
+
 /// The local date and time at `ms`: year, month, day, hour, minute, in
 /// the system's time zone.
 pub fn local(ms: f64) -> [i64; 5] {

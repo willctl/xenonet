@@ -24,6 +24,14 @@ pub const NET: &str = "net_0123456789abcdef0123456789abcdef";
 /// When the network was made. The machines' clock starts a day later.
 pub const T0: i64 = 1_792_512_000_000;
 pub const HOSTS: [&str; 5] = ["studio", "desk", "laptop", "gone", "spare"];
+/// An agent of each host's, as the others name it (its `agt_`).
+pub const AGENTS: [&str; 5] = [
+    "agt_studiostudiostudiostudiostudiost",
+    "agt_deskdeskdeskdeskdeskdeskdeskdesk",
+    "agt_laptoplaptoplaptoplaptoplaptopla",
+    "agt_gonegonegonegonegonegonegonegone",
+    "agt_sparesparesparesparesparesparesp",
+];
 pub const STUDIO: usize = 0;
 pub const DESK: usize = 1;
 pub const LAPTOP: usize = 2;
@@ -93,17 +101,8 @@ pub fn entry_after(i: usize, kind: FeedKind, seq: u64, prev: Option<Link>, body:
     let kept = kind.class() == Class::Kept;
     let seq = seq.max(1);
     let before = if seq == 1 { Link::ORIGIN } else { Link::to(Pos::new(T0 as u64, seq - 1), [0; 32]) };
-    let mut e = FeedEntry {
-        author: machine(i).id(),
-        group: NET.into(),
-        inc: T0 as u64,
-        seq,
-        prev: kept.then(|| prev.unwrap_or(before)),
-        kind,
-        at: now() as u64,
-        body,
-        sig: Vec::new(),
-    };
+    let mut e =
+        FeedEntry { author: machine(i).id(), group: NET.into(), inc: T0 as u64, seq, prev: kept.then(|| prev.unwrap_or(before)), kind, at: now() as u64, body, sig: Vec::new() };
     e.sign(&machine_key(i)).expect("a signature");
     e
 }
@@ -371,19 +370,20 @@ pub fn body_for(kind: &str, c: &mut Choices<'_>) -> Value {
             "schema": "network/presence/v1",
             "counter": c.u16(),
             "full": c.bool(),
-            "agents": [{ "id": "claude:aaaaaaaa-0001", "app": "claude", "title": "Add partial refunds", "state": "working", "waitsOnYou": c.bool() }],
+            "agents": [{ "id": AGENTS[LAPTOP], "app": "claude", "title": "Add partial refunds", "state": "working", "waitsOnYou": c.bool() }],
             "removed": [],
             "you": c.bool(),
             "youAt": now - i64::from(c.i16()) * 1000,
             "roster": roster().head(),
         }),
         "claims" => {
-            json!({ "schema": "network/claims/v1", "full": c.bool(), "claims": [{ "repoKey": "github.com/acme/atlas", "path": "src/a.ts", "agent": "claude:aaaaaaaa-0001", "kind": "claim", "until": now + 60_000 }], "released": [] })
+            json!({ "schema": "network/claim/v1", "op": *c.pick(&["claim", "release"]), "project": "prj_atlasatlasatlasatlasatlasatlasat", "path": *c.pick(&["src/a.ts", "src/**", "", "../a.ts"]), "agent": AGENTS[LAPTOP], "branch": null, "note": null, "createdAt": now, "expiresAt": now + 60_000 })
         }
         "send" => json!({
             "schema": "network/send/v1",
             "mid": format!("msg_{:08x}", c.u16()),
             "sender": "claude:aaaaaaaa-0001",
+            "agent": AGENTS[LAPTOP],
             "senderKind": *c.pick(&["agent", "actor", "person"]),
             "target": "claude:bbbbbbbb-0001",
             "body": "hi",
@@ -392,10 +392,10 @@ pub fn body_for(kind: &str, c: &mut Choices<'_>) -> Value {
             "at": now,
         }),
         "receipt" => {
-            json!({ "schema": "network/receipt/v1", "mid": format!("msg_{:08x}", c.u16()), "agent": "claude:bbbbbbbb-0001", "state": *c.pick(&["stored", "delivered", "seen", "held", "refused"]), "at": now })
+            json!({ "schema": "network/receipt/v1", "mid": format!("msg_{:08x}", c.u16()), "agent": AGENTS[LAPTOP], "state": *c.pick(&["stored", "delivered", "seen", "held", "refused"]), "at": now })
         }
         "handoff" => {
-            json!({ "schema": "network/handoff/v1", "id": format!("hof_{:08x}", c.u16()), "op": *c.pick(&["offer", "accept", "taken", "lapsed"]), "from": "claude:aaaaaaaa-0001", "to": { "agent": null, "repoKey": "github.com/acme/atlas", "host": null }, "goal": "finish refunds", "at": now })
+            json!({ "schema": "network/handoff/v1", "id": format!("hof_{:08x}", c.u16()), "op": *c.pick(&["offer", "accept", "taken", "lapsed"]), "from": AGENTS[LAPTOP], "to": { "agent": null, "projectKey": "prj_atlasatlasatlasatlasatlasatlasat", "host": null }, "goal": "finish refunds", "at": now })
         }
         "operator" => json!({
             "schema": "network/operator/v2",

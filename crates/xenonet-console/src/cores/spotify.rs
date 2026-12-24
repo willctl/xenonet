@@ -153,19 +153,14 @@ fn plan(waiting: bool, player: &Value, device: &Value, held: &Value) -> Value {
 /// The demo's Spotify: a made-up player that plays and pauses, starting
 /// paused.
 pub struct DemoSpotify {
+    port: u16,
     player: Mutex<Value>,
     settings: Mutex<Value>,
 }
 
 impl DemoSpotify {
-    pub fn new() -> Self {
-        DemoSpotify { player: Mutex::new(core::demo_player()), settings: Mutex::new(core::demo_settings()) }
-    }
-}
-
-impl Default for DemoSpotify {
-    fn default() -> Self {
-        Self::new()
+    pub fn new(port: u16) -> Self {
+        DemoSpotify { port, player: Mutex::new(core::demo_player()), settings: Mutex::new(core::demo_settings()) }
     }
 }
 
@@ -173,7 +168,7 @@ impl Default for DemoSpotify {
 impl Spotify for DemoSpotify {
     async fn status(&self) -> R<Value> {
         let s = self.settings.locked().clone();
-        Ok(json!({ "app": true, "connected": true, "device": s["device"], "duck": s["duck"], "redirect": core::REDIRECT_SHOWN, "demo": true }))
+        Ok(json!({ "app": true, "connected": true, "device": s["device"], "duck": s["duck"], "redirect": core::redirect_at(&json!(self.port)), "demo": true }))
     }
 
     async fn player(&self) -> R<Value> {
@@ -245,7 +240,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_demo_plays_and_pauses_and_never_reaches_spotify() {
-        let s = DemoSpotify::new();
+        let s = DemoSpotify::new(47841);
         let st = s.status().await.unwrap();
         assert_eq!((st["connected"].clone(), st["demo"].clone()), (json!(true), json!(true)));
         let before = s.player().await.unwrap();

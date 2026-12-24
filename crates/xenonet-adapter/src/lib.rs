@@ -14,6 +14,10 @@
 //! - `check`: a doctor row an adapter brings; `processes`, `delivery` and
 //!   `connect`: what an adapter gives for its app's processes, its ways
 //!   in, and its config format.
+//! - `server`: an app's own server that takes messages for its sessions:
+//!   finding it and asking it.
+//! - `plan_usage`: how much of the account's plan is used, asked of its
+//!   vendor.
 //! - `dirs`: where the desktop apps keep their folders and binaries, which
 //!   the adapters and the core both look up.
 //! - `open`: the actions a node offers and the URLs they open, through
@@ -38,11 +42,14 @@ pub mod formats;
 pub mod instructions;
 pub mod observe;
 pub mod open;
+pub mod plan_usage;
 pub mod platform;
 pub mod processes;
 pub mod products;
 pub mod reader;
 pub mod repo;
+pub mod secrets;
+pub mod server;
 pub mod watch;
 
 pub use check::{Check, CheckCtx, CheckRow, Slot, Stop, Verdict};

@@ -1,0 +1,19 @@
+{
+  "TCP": {
+    "443": {
+      "HTTPS": true
+    }
+  },
+  "Web": {
+    "mac.example-tailnet.ts.net:443": {
+      "Handlers": {
+        "/mcp": {
+          "Proxy": "http://127.0.0.1:48850/mcp"
+        }
+      }
+    }
+  },
+  "AllowFunnel": {
+    "mac.example-tailnet.ts.net:443": true
+  }
+}

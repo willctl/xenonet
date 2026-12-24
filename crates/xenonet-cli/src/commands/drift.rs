@@ -3,8 +3,7 @@
 //! core/vendor.js): from a running XenoNet, or with none running, from
 //! drift.json in the cache folder. Then it marks that seen, which quiets
 //! the doctor's contracts.drift check. Only this and the console mark
-//! drift seen: npm run contracts reports it too, but agents run that, and
-//! you'd miss what they saw. With --exit-code it's left unmarked, so a
+//! drift seen. With --exit-code it's left unmarked, so a
 //! script goes on exiting 1 until you've looked.
 
 use crate::args::Flags;

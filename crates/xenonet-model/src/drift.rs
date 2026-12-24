@@ -86,7 +86,7 @@ crate::constant!(
 pub struct Log {
     /// drift.json's own version; its records each say what they are
     pub version: LogVersion,
-    /// When you last looked at the drift (xenonet drift, or the console; never npm run contracts): what's first seen after it is new, and the doctor says so
+    /// When you last looked at the drift (xenonet drift, or the console): what's first seen after it is new, and the doctor says so
     pub looked_at: Nullable<Ms>,
     /// The drift kept, merged across vendor versions, at most 500: the ones seen least lately go first
     #[schemars(length(max = 500))]
@@ -96,7 +96,7 @@ pub struct Log {
 impl Document for Log {
     const ID: &'static str = "drift/log/v1";
     const TITLE: &'static str = "XenoNet's drift log";
-    const DESCRIPTION: &'static str = "drift.json in the cache folder: the drift the lenient readers have found in the other apps' data, merged across the processes that write it (the server, xenonet drift, npm run contracts), and when you last looked.";
+    const DESCRIPTION: &'static str = "drift.json in the cache folder: the drift the lenient readers have found in the other apps' data, merged across the processes that write it (the server and xenonet drift), and when you last looked.";
 }
 
 /// The documents this module writes.

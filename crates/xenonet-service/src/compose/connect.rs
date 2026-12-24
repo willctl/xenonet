@@ -12,10 +12,12 @@ use crate::compose::runtime::fs;
 use crate::compose::runtime::Setup;
 use async_trait::async_trait;
 use serde_json::Value;
-use xenonet_adapter::connect::{Connect as Core, Instance, Machine, Options, Problem};
+use std::sync::Arc;
+use xenonet_adapter::connect::{named_roots, Connect as Core, Instance, Machine, Options, Problem};
 use xenonet_api::cores::{Connect, CoreError, R};
 use xenonet_api::instances::INSTANCES;
 use xenonet_os::fs::FsError;
+use xenonet_store::Db;
 
 /// This machine: its files, and the agents' CLIs on PATH.
 struct Here;
@@ -28,11 +30,14 @@ impl Machine for Here {
     fn read_text(&mut self, file: &str) -> Result<String, Problem> {
         fs::read_text(file).map_err(problem)
     }
-    fn write_text(&mut self, file: &str, text: &str) -> Result<(), Problem> {
-        fs::write_file(file, text.as_bytes(), None).map_err(problem)
+    fn write_like(&mut self, file: &str, text: &str, like: &str) -> Result<(), Problem> {
+        fs::write_like(file, text.as_bytes(), like).map_err(problem)
     }
     fn exists(&mut self, path: &str) -> bool {
         fs::exists(path)
+    }
+    fn real(&mut self, path: &str) -> String {
+        fs::real(path)
     }
     fn make_dir(&mut self, dir: &str) -> Result<(), Problem> {
         fs::mkdir_all(dir).map_err(problem)
@@ -52,9 +57,9 @@ impl Machine for Here {
         xenonet_os::paths::on_path(name, &path, std::env::var("PATHEXT").ok().as_deref(), cfg!(windows), &mut |f: &str| std::path::Path::new(f).exists())
     }
     /// A CLI's output, or what it said went wrong.
-    fn run(&mut self, bin: &str, args: &[String]) -> Result<String, Problem> {
+    fn run(&mut self, bin: &str, args: &[String], env: &[(String, String)]) -> Result<String, Problem> {
         let mut s = Spec::new(bin, args, 20000);
-        s.env = vec![("ELECTRON_RUN_AS_NODE".into(), None)];
+        s.env = std::iter::once(("ELECTRON_RUN_AS_NODE".into(), None)).chain(env.iter().map(|(k, v)| (k.clone(), Some(v.clone())))).collect();
         exec::run_full(&s).map(|(out, _)| out).map_err(|f| {
             let said = xenonet_text::text::trim(&f.stderr).to_string();
             Problem::new(if said.is_empty() { f.message } else { said })
@@ -80,26 +85,12 @@ pub(crate) fn bin(setup: &Setup) -> String {
     xenonet_components::runtime::xenonet_bin(&env, &m, &this)
 }
 
-/// What is connected: the apps' own folders (their default roots), and
-/// each folder she named for an app (`xenonet folders`), which has hooks of
-/// its own.
+/// Connect, for the apps' own folders and those she named (`xenonet
+/// folders`), which are read each time, so one named or taken away since
+/// the service started counts.
 pub struct ConnectDriver {
     options: Options,
-    core: std::sync::Arc<Core>,
-    /// Each named root's app, and the connect for that root.
-    roots: Vec<(String, String, std::sync::Arc<Core>)>,
-}
-
-/// The options with a root of `app` named: the variable the app's folder is
-/// in, as its registry entry says, is that root's.
-fn in_root(mut o: Options, app: &str, root: &str) -> Option<Options> {
-    match xenonet_adapter::apps::app(app)?.roots.as_ref()?.env.as_str() {
-        "CLAUDE_CONFIG_DIR" => o.claude_config_dir = Some(root.to_string()),
-        "CODEX_HOME" => o.codex_home = Some(root.to_string()),
-        "GROK_HOME" => o.grok_home = Some(root.to_string()),
-        _ => return None,
-    }
-    Some(o)
+    db: Option<Arc<Db>>,
 }
 
 impl ConnectDriver {
@@ -110,125 +101,78 @@ impl ConnectDriver {
             demo: setup.demo,
             bin: bin(setup),
             home: setup.home.clone(),
-            claude_config_dir: env("CLAUDE_CONFIG_DIR"),
-            codex_home: env("CODEX_HOME"),
-            grok_home: env("GROK_HOME"),
+            folders: xenonet_adapter::connect::moved_folders(env),
             // Installed XenoNet's console operator, which Desktop registers.
             console_mcp: env("XENONET_LAUNCHER_BIN").is_some_and(|b| !b.is_empty()) || setup.launcher_exec.is_some(),
             platform: platform().into(),
             instances: INSTANCES.iter().map(|i| Instance { id: i.id.into(), name: i.name.into(), port: f64::from(i.port) }).collect(),
+            ..Options::default()
         };
-        // The folders she named, each connected as the app's own is.
-        let named = setup.db.as_ref().and_then(|d| d.setting("apps.roots").ok()).unwrap_or_default();
-        let roots = named
-            .as_object()
-            .into_iter()
-            .flatten()
-            .flat_map(|(app, roots)| roots.as_array().into_iter().flatten().filter_map(|r| Some((app.clone(), r.as_str()?.to_string()))))
-            .filter_map(|(app, root)| Some((app.clone(), root.clone(), std::sync::Arc::new(Core::new(in_root(options.clone(), &app, &root)?)))))
-            .collect();
-        ConnectDriver { core: std::sync::Arc::new(Core::new(options.clone())), options, roots }
+        ConnectDriver { options, db: setup.db.clone() }
     }
 
-    async fn run(&self, f: impl FnOnce(&Core, &mut Here) -> Result<Value, Problem> + Send + 'static) -> R<Value> {
-        let core = self.core.clone();
-        run_on(move || f(&core, &mut Here)).await
+    async fn run<T: Send + 'static>(&self, f: impl FnOnce(&Core, &mut Here) -> Result<T, Problem> + Send + 'static) -> R<T> {
+        let (options, db) = (self.options.clone(), self.db.clone());
+        run_on(move || {
+            let named = db.map(|d| d.setting(NAMED)).transpose().map_err(|e| Problem::new(format!("the folders you named can't be read: {}", e.message)))?;
+            f(&Core::new(Options { roots: named_roots(&named.unwrap_or_default()), ..options }), &mut Here)
+        })
+        .await
     }
 }
 
-async fn run_on(f: impl FnOnce() -> Result<Value, Problem> + Send + 'static) -> R<Value> {
+/// What the store keeps the folders she named for each app under.
+const NAMED: &str = "apps.roots";
+
+/// The folders she named, from a state folder whose service isn't running:
+/// `{ app: [folder] }`, null without a store there, or why it can't be read.
+pub fn named_in(state_dir: &str) -> Result<Value, String> {
+    let dir = std::path::Path::new(state_dir);
+    if !dir.join(xenonet_store::FILE).exists() {
+        return Ok(Value::Null);
+    }
+    Db::open(dir).and_then(|db| db.setting(NAMED)).map_err(|e| e.message)
+}
+
+async fn run_on<T: Send + 'static>(f: impl FnOnce() -> Result<T, Problem> + Send + 'static) -> R<T> {
     tokio::task::spawn_blocking(f).await.map_err(|e| CoreError::new(e.to_string()))?.map_err(|p| CoreError { code: p.code, ..CoreError::new(p.message) })
+}
+
+/// The apps a request names; None for every one.
+fn asked(apps: &Value) -> Option<Vec<String>> {
+    let id = |v: &Value| v.as_str().map(str::to_string);
+    match apps {
+        Value::Null => None,
+        Value::Array(a) => Some(a.iter().filter_map(id).collect()),
+        other => Some(id(other).into_iter().collect()),
+    }
 }
 
 #[async_trait]
 impl Connect for ConnectDriver {
     async fn preview(&self) -> R<Value> {
-        let mut out = self.run(|c, k| c.preview(k)).await?;
-        let named = self.named_previews().await?;
-        if !named.is_empty() {
-            out["roots"] = Value::Array(named);
-        }
-        Ok(out)
+        self.run(|c, k| Ok(c.preview(k))).await
     }
     async fn apply(&self, apps: Value) -> R<Value> {
-        // apply(apps = every app connect goes through that's here).
-        let id = |v: &Value| v.as_str().map(str::to_string);
-        let apps: Option<Vec<String>> = match apps {
-            Value::Null => None,
-            Value::Array(a) => Some(a.iter().filter_map(id).collect()),
-            other => Some(id(&other).into_iter().collect()),
-        };
-        let wanted = apps.clone();
-        let mut out = self
-            .run(move |c, k| {
-                let apps = match apps {
-                    Some(a) => a,
-                    None => c.installed_ids(k)?,
-                };
-                c.apply(k, &apps)
-            })
-            .await?;
-        // Each folder she named for an app gets the app's hooks too, when
-        // the app is one connect goes through.
-        let here = self.run(|c, k| c.installed_ids(k).map(|ids| serde_json::json!(ids))).await?;
-        let here: Vec<String> = here.as_array().into_iter().flatten().filter_map(|v| v.as_str().map(str::to_string)).collect();
-        for (app, _, core) in &self.roots {
-            if wanted.as_ref().map_or(here.contains(app), |w| w.contains(app)) {
-                let (core, app) = (core.clone(), app.clone());
-                run_on(move || core.apply(&mut Here, &[app])).await?;
-            }
-        }
-        let named = self.named_previews().await?;
-        if !named.is_empty() {
-            out["roots"] = Value::Array(named);
-        }
-        Ok(out)
-    }
-    async fn remove(&self) -> R<Value> {
-        let mut out = self.run(|c, k| c.remove(k)).await?;
-        for (_, _, core) in &self.roots {
-            let core = core.clone();
-            run_on(move || core.remove(&mut Here)).await?;
-        }
-        let named = self.named_previews().await?;
-        if !named.is_empty() {
-            out["roots"] = Value::Array(named);
-        }
-        Ok(out)
-    }
-    async fn remove_root_hooks(&self, app: &str, root: &str) -> R<Value> {
-        let Some(options) = in_root(self.options.clone(), app, root) else {
-            return Err(CoreError::new(format!("{app} keeps its hooks in one folder, so there is none to take them out of")));
-        };
-        let (core, name) = (Core::new(options), app.to_string());
-        run_on(move || {
-            core.remove_hooks_of(&mut Here, &name)?;
-            Ok(serde_json::json!({ "app": name, "hooks": "removed" }))
+        self.run(move |c, k| {
+            let apps = asked(&apps).unwrap_or_else(|| c.installed_ids(k));
+            c.apply(k, &apps)
         })
         .await
-        .map(|mut v| {
-            v["root"] = Value::String(root.to_string());
-            v
-        })
+    }
+    async fn remove(&self, apps: Value) -> R<Value> {
+        self.run(move |c, k| c.remove(k, &asked(&apps).unwrap_or_else(|| c.ids()))).await
+    }
+    async fn remove_root(&self, app: &str, root: &str) -> R<Value> {
+        let Some(core) = Core::in_root(&self.options, app, root) else {
+            return Err(CoreError::new(format!("{app} keeps its settings in one folder, so there is none to take XenoNet out of")));
+        };
+        let done = serde_json::json!({ "app": app, "root": root, "hooks": "removed" });
+        run_on(move || core.remove(&mut Here, &core.ids())).await.map(|_| done)
     }
     async fn hook_connected(&self, event: &str) -> R<bool> {
-        let event = event.to_string();
-        Ok(self.run(move |c, k| c.hook_connected(k, &event).map(Value::Bool)).await?.as_bool().unwrap_or(false))
-    }
-}
-
-impl ConnectDriver {
-    /// What each folder she named has connected, as the app's entry says:
-    /// `{ app, root, entry }`.
-    async fn named_previews(&self) -> R<Vec<Value>> {
-        let mut out = Vec::new();
-        for (app, root, core) in &self.roots {
-            let core = core.clone();
-            let preview = run_on(move || core.preview(&mut Here)).await?;
-            let entry = preview.get("apps").and_then(Value::as_array).and_then(|a| a.iter().find(|e| e.get("id").and_then(Value::as_str) == Some(app.as_str()))).cloned();
-            out.push(serde_json::json!({ "app": app, "root": root, "entry": entry }));
-        }
-        Ok(out)
+        let (options, event) = (self.options.clone(), event.to_string());
+        run_on(move || Core::new(options).hook_connected(&mut Here, &event)).await
     }
 }
 
@@ -236,49 +180,47 @@ impl ConnectDriver {
 mod tests {
     use super::*;
 
-    fn options() -> Options {
-        Options {
-            port: 47840.0,
-            demo: false,
-            bin: "xenonet".into(),
-            home: "/h".into(),
-            claude_config_dir: None,
-            codex_home: None,
-            grok_home: None,
-            console_mcp: false,
-            platform: "linux".into(),
-            instances: Vec::new(),
-        }
-    }
-
-    #[tokio::test]
-    async fn a_folder_taken_away_has_xenonets_hooks_taken_out_and_nothing_else() {
-        xenonet_platforms::install();
-        let dir = std::env::temp_dir().join(format!("xenonet-connect-root-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let file = dir.join("settings.json");
-        let ours = serde_json::json!({ "type": "command", "command": "XENONET_PORT=47840 '/x/xenonet' hook claude" });
-        let mine = serde_json::json!({ "type": "command", "command": "my-own-hook" });
-        let settings = serde_json::json!({ "theme": "dark", "hooks": { "Stop": [{ "hooks": [ours, mine] }] } });
-        std::fs::write(&file, settings.to_string()).unwrap();
-        let driver = ConnectDriver { options: options(), core: std::sync::Arc::new(Core::new(options())), roots: Vec::new() };
-        let done = driver.remove_root_hooks("claude", &dir.to_string_lossy()).await.unwrap();
-        assert_eq!((done["app"].as_str(), done["hooks"].as_str()), (Some("claude"), Some("removed")), "{done}");
-        let after: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
-        assert_eq!(after, serde_json::json!({ "theme": "dark", "hooks": { "Stop": [{ "hooks": [mine] }] } }));
-        // An app that keeps one folder has no folder to take them out of.
-        assert!(driver.remove_root_hooks("hermes", "/x").await.is_err());
-        let _ = std::fs::remove_dir_all(&dir);
+    // The rest of connecting a named folder is tested with a made-up machine
+    // (adapters/all/tests/connect.rs): `Here` would find the real commands.
+    #[cfg(unix)]
+    #[test]
+    fn an_apps_command_runs_with_the_folder_its_given() {
+        let env = [("CLAUDE_CONFIG_DIR".to_string(), "/h/.claude-work".to_string())];
+        let args = ["-c".to_string(), "echo $CLAUDE_CONFIG_DIR".to_string()];
+        assert_eq!(Here.run("/bin/sh", &args, &env).unwrap().trim(), "/h/.claude-work");
     }
 
     #[test]
-    fn a_named_root_is_the_folder_its_app_keeps_things_in() {
-        xenonet_platforms::install();
-        let o = in_root(options(), "claude", "/h/.claude-work").unwrap();
-        assert_eq!((o.claude_config_dir.as_deref(), o.codex_home.as_deref()), (Some("/h/.claude-work"), None));
-        let o = in_root(options(), "codex", "/h/.codex-work").unwrap();
-        assert_eq!((o.codex_home.as_deref(), o.claude_config_dir.as_deref()), (Some("/h/.codex-work"), None));
-        assert!(in_root(options(), "nothing", "/x").is_none());
+    fn a_request_names_apps_or_every_one() {
+        assert_eq!(asked(&Value::Null), None);
+        assert_eq!(asked(&serde_json::json!(["codex", 5])), Some(vec!["codex".to_string()]));
+        assert_eq!(asked(&serde_json::json!("codex")), Some(vec!["codex".to_string()]));
+        assert_eq!(asked(&serde_json::json!(5)), Some(vec![]), "nothing it names, not every one");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_settings_file_keeps_its_link_and_its_mode() {
+        use std::os::unix::fs::PermissionsExt;
+        use xenonet_adapter::connect::Shared;
+        let dir = std::env::temp_dir().join(format!("xenonet-connect-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("dotfiles")).unwrap();
+        let (kept, file) = (dir.join("dotfiles/settings.json"), dir.join("settings.json"));
+        std::fs::write(&kept, "{}").unwrap();
+        std::fs::set_permissions(&kept, std::fs::Permissions::from_mode(0o600)).unwrap();
+        std::os::unix::fs::symlink("dotfiles/settings.json", &file).unwrap();
+        Shared::write_json(&mut Here, &file.to_string_lossy(), &serde_json::json!({ "a": 1 })).unwrap();
+        assert!(std::fs::symlink_metadata(&file).unwrap().file_type().is_symlink());
+        assert_eq!(std::fs::read_to_string(&kept).unwrap(), "{\n  \"a\": 1\n}\n");
+        assert_eq!(std::fs::metadata(&kept).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(std::fs::read_dir(dir.join("dotfiles")).unwrap().count(), 1, "no temporary file left");
+        assert_eq!(std::fs::read_to_string(dir.join("settings.json.before-xenonet")).unwrap(), "{}");
+        // One that's read-only is changed too, and stays read-only.
+        std::fs::set_permissions(&kept, std::fs::Permissions::from_mode(0o444)).unwrap();
+        Shared::write_json(&mut Here, &file.to_string_lossy(), &serde_json::json!({ "a": 2 })).unwrap();
+        assert_eq!(std::fs::read_to_string(&kept).unwrap(), "{\n  \"a\": 2\n}\n");
+        assert_eq!(std::fs::metadata(&kept).unwrap().permissions().mode() & 0o777, 0o444);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

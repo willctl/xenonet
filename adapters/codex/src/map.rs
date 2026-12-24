@@ -70,7 +70,9 @@ pub fn id_token_claims(auth: Js<'_>) -> Value {
 }
 
 /// Codex's sign-in, from auth.json and its ID token's claims (as the lenient
-/// reader left them). An API key sign-in says nothing about who.
+/// reader left them). An API key sign-in says nothing about who. The kind is
+/// `auth_mode`; a file that says none is taken as Codex takes it, so a key in
+/// it is what Codex uses even beside a ChatGPT session's tokens.
 pub fn chatgpt_account(auth: Js<'_>, claims: Js<'_>) -> Value {
     if !truthy(auth) || !matches!(auth, Some(Value::Object(_) | Value::Array(_))) {
         return Value::Null;
@@ -81,14 +83,15 @@ pub fn chatgpt_account(auth: Js<'_>, claims: Js<'_>) -> Value {
     let tokens = opt_prop(auth, "tokens");
     let workspace = str_of(opt_prop(oa, "chatgpt_account_id")).or_else(|| str_of(opt_prop(tokens, "account_id")));
     let mode = nn(opt_prop(auth, "auth_mode"));
+    let key = truthy(opt_prop(auth, "OPENAI_API_KEY"));
     if let Some(w) = workspace {
-        if mode.is_none() || mode.and_then(Value::as_str) == Some("chatgpt") {
+        if mode.map_or(!key, |m| m.as_str() == Some("chatgpt")) {
             let since = to_number(opt_prop(claims, "auth_time")) * 1000.0;
             let since = if since == 0.0 || since.is_nan() { Value::Null } else { xenonet_text::json::number(since) };
-            return json!({ "id": format!("chatgpt:{w}"), "kind": "chatgpt", "handle": opt_str(str_of(opt_prop(claims, "email"))), "detail": { "plan": opt_str(str_of(opt_prop(oa, "chatgpt_plan_type"))) }, "since": since });
+            return json!({ "id": format!("chatgpt:{w}"), "kind": "chatgpt", "handle": opt_str(str_of(opt_prop(claims, "email"))), "detail": { "plan": opt_str(str_of(opt_prop(oa, "chatgpt_plan_type")).map(|p| crate::signin::plan_name(&p))) }, "since": since });
         }
     }
-    if truthy(opt_prop(auth, "OPENAI_API_KEY")) || mode.and_then(Value::as_str) == Some("apikey") {
+    if mode.map_or(key, |m| m.as_str() == Some("apikey")) {
         return json!({ "id": "openai:api-key", "kind": "openai", "handle": null, "detail": { "plan": null } });
     }
     Value::Null
@@ -112,7 +115,7 @@ pub fn signin() -> Signin {
 /// The codex XenoNet runs its own turns with: the one the ChatGPT app
 /// bundles, else codex on the PATH.
 pub fn program(env: &dirs::Env, platform: &str, home: &str, look: &mut dyn dirs::Look) -> String {
-    dirs::bundled_codex_binaries(env, platform, home, look).into_iter().next().unwrap_or_else(|| "codex".into())
+    crate::bundled::binaries(env, platform, home, look).into_iter().next().unwrap_or_else(|| "codex".into())
 }
 
 // The first UUID in a text, either case, in lowercase.
@@ -174,8 +177,24 @@ mod tests {
         let auth = json!({ "auth_mode": "chatgpt", "tokens": {} });
         assert_eq!(chatgpt_account(Some(&auth), Some(&claims))["since"], json!(1_700_000_000_000u64));
         assert_eq!(chatgpt_account(Some(&json!({ "auth_mode": "apikey" })), None)["id"], "openai:api-key");
+        assert_eq!(chatgpt_account(Some(&json!({ "auth_mode": "bedrockApiKey", "OPENAI_API_KEY": null })), None), Value::Null);
         assert_eq!(base64url("e30=xyz"), b"{}");
         assert_eq!(base64url("e3$0"), b"{}");
+    }
+
+    #[test]
+    fn a_file_with_more_than_one_kind_of_sign_in_is_taken_as_codex_takes_it() {
+        // Codex's own `login status` for each file (the probe's `kinds`).
+        let contract: Value = serde_json::from_str(include_str!("../../../integrations/openai/contract/sign-in.json")).expect("the contract");
+        let claims = json!({ "https://api.openai.com/auth": { "chatgpt_account_id": "ws" } });
+        for (file, kind) in contract["kinds"].as_object().expect("kinds") {
+            let mut auth = json!({ "OPENAI_API_KEY": file.contains("key").then_some("made-up"), "tokens": { "account_id": "ws" } });
+            if let Some(mode) = file.split_once("auth_mode ").map(|(_, m)| m) {
+                auth["auth_mode"] = json!(mode);
+            }
+            let want = if kind == "apikey" { "openai:api-key" } else { "chatgpt:ws" };
+            assert_eq!(chatgpt_account(Some(&auth), Some(&claims))["id"], want, "{file}");
+        }
     }
 
     #[test]

@@ -4,36 +4,45 @@
 import { escapeHtml as h, timeAgo, stamp, renderText, tildePath } from "./format.js";
 import { APP_LABEL, APP_DESKTOP, colorVar, categoryVar } from "./theme.js";
 import { compact } from "./telemetry.js";
+import { dialog } from "./dialog.js";
 
 const root = () => document.getElementById("modal");
 
 // read: GETs another machine's diffs with the window's key, as
 // windowCalls.read does.
-export function createModals({ sfx, toast, select, onPoster, identities = null, onChangeRoot = null, onHandoff = null, read = (url) => fetch(url) }) {
+export function createModals({ sfx, toast, select, onPoster, identities = null, onChangeRoot = null, onAppFolders = null, onHandoff = null, read = (url) => fetch(url) }) {
   let onClose = null;
   // A close hides and empties the modal once it has faded out. A panel
   // opened before then cancels that, or it would be emptied too.
   let hiding = null;
+  // Gives the focus back to what had it before the panel (src/dialog.js).
+  let leave = null;
 
-  // `closing` runs once the panel goes, closed or replaced by another.
-  function open(html, { accent = "var(--cyan)", wide = false, cls = "", onClose: closing = null } = {}) {
+  // `closing` runs once the panel goes, closed or replaced by another. `label`
+  // is its name for a screen reader, when `html` has no title yet.
+  function open(html, { accent = "var(--cyan)", wide = false, cls = "", label, onClose: closing = null } = {}) {
     const el = root();
     clearTimeout(hiding);
     const was = onClose;
     onClose = null;
     was?.();
     onClose = closing;
+    leave?.();
     el.innerHTML = `<div class="m-backdrop" data-mclose></div><section class="m-panel ${wide ? "wide" : ""} ${cls}" style="--accent:${accent}">${html}</section>`;
     el.hidden = false;
     requestAnimationFrame(() => el.classList.add("open"));
+    const panel = el.querySelector(".m-panel");
+    leave = dialog(panel, { label });
     sfx("open");
-    return el.querySelector(".m-panel");
+    return panel;
   }
 
   function close() {
     const el = root();
     if (el.hidden) return;
     el.classList.remove("open");
+    leave?.();
+    leave = null;
     hiding = setTimeout(() => {
       el.hidden = true;
       el.innerHTML = "";
@@ -48,6 +57,22 @@ export function createModals({ sfx, toast, select, onPoster, identities = null, 
       <div><div class="m-chip">${chip}</div><h2>${title}</h2>${sub ? `<div class="m-sub">${sub}</div>` : ""}</div>
       <button class="act" data-mclose>Close ✕</button>
     </header>`;
+
+  // What a request answered: { data }, or { error } as something to read.
+  async function answer(request) {
+    const res = await request.catch(() => null);
+    if (!res) return { error: "XenoNet didn't answer" };
+    const data = await res.json().catch(() => null);
+    if (res.ok && data) return { data };
+    return { error: data?.error ?? `XenoNet couldn't answer (${res.status})` };
+  }
+
+  // In a panel, for something that couldn't be read, with `again` to try it
+  // once more.
+  function failed(el, error, again) {
+    el.innerHTML = `<p class="pj-note bad">${h(error)}</p><div class="m-foot"><span class="grow"></span><button class="act" data-again>Try again</button></div>`;
+    el.querySelector("[data-again]").addEventListener("click", again);
+  }
 
   root().addEventListener("click", (e) => {
     // An identity filters the map to it (see identities.js); the map's behind this.
@@ -84,7 +109,11 @@ export function createModals({ sfx, toast, select, onPoster, identities = null, 
   async function collision(a, b) {
     const panel = open(`${head("⚠ collision", "Two sessions edited the same file", "Loading the diffs…")}<div class="m-body"></div>`, { accent: colorVar("collision"), wide: true });
     const url = `/api/collision?${new URLSearchParams({ a, b })}`;
-    const data = await ([a, b].some((x) => String(x).startsWith("@")) ? read(url) : fetch(url)).then((r) => r.json());
+    const { data, error } = await answer([a, b].some((x) => String(x).startsWith("@")) ? read(url) : fetch(url));
+    if (error) {
+      panel.querySelector(".m-sub").textContent = "The diffs couldn't be read";
+      return failed(panel.querySelector(".m-body"), error, () => collision(a, b));
+    }
     const side = (s, edits) => `
       <div class="col">
         <div class="col-head"><i class="sw ${h(s.id.split(":")[0])}"></i><a href="#" data-mgoto="${h(s.id)}">${h(s.title)}</a>${s.branch ? `<code class="branch">${h(s.branch)}</code>` : ""}</div>
@@ -107,7 +136,8 @@ export function createModals({ sfx, toast, select, onPoster, identities = null, 
           <button data-target="claude" class="${target === "claude" ? "on" : ""}"><i class="sw claude"></i>Claude Code</button>
           <button data-target="codex" class="${target === "codex" ? "on" : ""}"><i class="sw codex"></i>Codex</button>
         </div>
-        <textarea class="brief" spellcheck="false">Writing the brief…</textarea>
+        <textarea class="brief" spellcheck="false"></textarea>
+        <div data-brief-error hidden></div>
         <div class="m-foot"><span class="count"></span><span class="grow"></span><button class="act" data-copy-brief>Copy</button><button class="act primary" data-send>Send</button></div>
       </div>`,
       { accent: colorVar(target) },
@@ -115,13 +145,33 @@ export function createModals({ sfx, toast, select, onPoster, identities = null, 
     const ta = panel.querySelector(".brief");
     const count = panel.querySelector(".count");
     const send = panel.querySelector("[data-send]");
+    const problem = panel.querySelector("[data-brief-error]");
+    // A brief is written for one app: until the chosen one's has come there's
+    // nothing to send, and one that comes for the other is dropped.
+    let asked = 0;
+    let ready = false;
     const load = async () => {
-      ta.value = "Writing the brief…";
-      const r = await fetch(`/api/handoff?${new URLSearchParams({ nodeId: node.id, target })}`).then((x) => x.json());
-      ta.value = r.brief ?? r.error ?? "";
+      const mine = ++asked;
+      ready = false;
+      ta.value = "";
+      ta.placeholder = "Writing the brief…";
+      problem.hidden = true;
+      update();
+      const { data, error } = await answer(fetch(`/api/handoff?${new URLSearchParams({ nodeId: node.id, target })}`));
+      if (mine !== asked) return;
+      ready = typeof data?.brief === "string";
+      if (ready) ta.value = data.brief;
+      else {
+        ta.placeholder = "";
+        failed(problem, error ?? data?.error ?? "XenoNet couldn't write the brief", load);
+        problem.hidden = false;
+      }
       update();
     };
     const update = () => {
+      ta.disabled = !ready;
+      send.disabled = !ready;
+      panel.querySelector("[data-copy-brief]").disabled = !ready;
       count.textContent = `${ta.value.length} / 6000`;
       send.textContent = `Send to ${APP_DESKTOP[target]}`;
       send.className = `act primary ${target}`;
@@ -141,16 +191,17 @@ export function createModals({ sfx, toast, select, onPoster, identities = null, 
         toast("Brief copied");
         sfx("select");
       }
-      if (e.target.closest("[data-send]")) {
-        const res = await fetch("/api/handoff", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ nodeId: node.id, target, brief: ta.value }) });
-        if (res.ok) {
+      if (e.target.closest("[data-send]") && ready) {
+        const to = target;
+        const { error } = await answer(fetch("/api/handoff", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ nodeId: node.id, target: to, brief: ta.value }) }));
+        if (!error) {
           sfx("success");
-          toast(`Sent to ${APP_DESKTOP[target]}`);
-          onHandoff?.(node, target);
+          toast(`Sent to ${APP_DESKTOP[to]}`);
+          onHandoff?.(node, to);
           close();
         } else {
           sfx("error");
-          toast("Couldn't send the brief", true);
+          toast(`Couldn't send the brief: ${error}`, true);
         }
       }
     });
@@ -158,6 +209,11 @@ export function createModals({ sfx, toast, select, onPoster, identities = null, 
   }
 
   // ---------- digests ----------
+
+  function cantShow(chip, title, error, again) {
+    failed(open(`${head(chip, title)}<div class="m-body"></div>`, { accent: colorVar("review") }).querySelector(".m-body"), error, again);
+    return null;
+  }
 
   function sessionRows(sessions) {
     return sessions
@@ -207,8 +263,11 @@ export function createModals({ sfx, toast, select, onPoster, identities = null, 
     });
   }
 
-  async function away(since, { label } = {}) {
-    const d = await fetch(`/api/digest?since=${since}`).then((r) => r.json());
+  // `quiet`, for this and the day's log: XenoNet opens it by itself, so one
+  // that can't be read doesn't open, and the call gives null.
+  async function away(since, { label, quiet = false } = {}) {
+    const { data: d, error } = await answer(fetch(`/api/digest?since=${since}`));
+    if (error) return quiet ? null : cantShow("◷ while you were away", "What happened couldn't be read", error, () => away(since, { label }));
     const mins = Math.round((Date.now() - since) / 60e3);
     const dur = mins >= 90 ? `${Math.floor(mins / 60)}h ${mins % 60}m` : `${mins}m`;
     const waiting = d.sessions.filter((s) => s.needsYou && s.needsYou.kind !== "review");
@@ -227,8 +286,9 @@ export function createModals({ sfx, toast, select, onPoster, identities = null, 
     return d;
   }
 
-  async function dayLog() {
-    const d = await fetch("/api/daylog").then((r) => r.json());
+  async function dayLog({ quiet = false } = {}) {
+    const { data: d, error } = await answer(fetch("/api/daylog"));
+    if (error) return quiet ? null : cantShow("☾ day's log", "The day couldn't be read", error, () => dayLog());
     const max = Math.max(1, ...d.hours);
     const bars = d.hours.map((v, i) => `<i style="height:${Math.round((v / max) * 100)}%" class="${i === d.busiestHour ? "peak" : ""}" title="${i}:00 · ${h(v)} tool calls"></i>`).join("");
     const span = d.firstAt ? `${new Date(d.firstAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })} to ${new Date(d.lastAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : "no activity yet";
@@ -397,6 +457,7 @@ export function createModals({ sfx, toast, select, onPoster, identities = null, 
           <button class="act" data-id-mask>${m ? "Show identities" : "Hide identities"}</button>
           <span class="grow"></span>
           <span class="pj-foot">Names and pins stay with XenoNet on this computer</span>
+          ${onAppFolders ? `<button class="act" data-id-folders title="The folders Claude Code and Codex are read from, one for each account you keep apart">App folders…</button>` : ""}
           <button class="act" data-id-rescan>Detect identities again</button>
         </div>`;
     }
@@ -432,7 +493,8 @@ export function createModals({ sfx, toast, select, onPoster, identities = null, 
       else if (t.matches("[data-id-rescan]")) {
         t.disabled = true;
         await act(() => api("/api/identities/rescan", "POST"), "Read every identity again");
-      } else if (t.matches("[data-id-mask]")) ids.toggleMask();
+      } else if (t.matches("[data-id-folders]")) onAppFolders();
+      else if (t.matches("[data-id-mask]")) ids.toggleMask();
     });
 
     renderIdentities = render;

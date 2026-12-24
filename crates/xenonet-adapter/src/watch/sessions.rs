@@ -70,22 +70,31 @@ impl Sessions {
         })?;
         let _ = follower.set(watcher.follower());
         let s = Sessions { apps, watcher };
-        for (p, specs) in platforms {
-            s.add(p, specs);
-        }
+        // One change to what the system watches, not one an app
+        // (`Watcher::change`).
+        let adds = platforms.into_iter().filter_map(|(p, specs)| s.keep(p, specs)).collect();
+        s.watcher.change(&[], adds);
         Ok(s)
     }
 
     /// Watches a platform's specs, in place of any it had, with a cursor
     /// that has read nothing.
     pub fn add(&self, platform: Arc<dyn Platform>, specs: Vec<WatchSpec>) {
+        if let Some((key, specs)) = self.keep(platform, specs) {
+            self.watcher.add(&key, specs);
+        }
+    }
+
+    // A platform with a cursor of its own, and what the watcher is to watch
+    // for it.
+    fn keep(&self, platform: Arc<dyn Platform>, specs: Vec<WatchSpec>) -> Option<(String, Vec<WatchSpec>)> {
         if specs.is_empty() {
-            return;
+            return None;
         }
         let key = app_key(platform.id());
         let specs: Vec<WatchSpec> = specs.iter().map(WatchSpec::canonical).collect();
         lock(&self.apps).insert(key.clone(), (platform, Cursor::new(specs.clone())));
-        self.watcher.add(&key, specs);
+        Some((key, specs))
     }
 
     /// Says an app's file was read up to `at` already (by the scan at

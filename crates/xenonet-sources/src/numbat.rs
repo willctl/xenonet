@@ -395,6 +395,30 @@ mod tests {
         assert_eq!(run_id("g-0000001"), "g-0000001");
     }
 
+    // What numbat itself wrote when its Gemini CLI hooks ran, and the schemas
+    // its release carries (integrations/numbat/probe.mjs).
+    #[test]
+    fn reads_what_numbat_writes() {
+        let events: Vec<Event> = include_str!("../../../integrations/numbat/contract/records.ndjson").lines().map(|l| read_record(l).expect(l)).collect();
+        let kinds: Vec<&str> = events.iter().map(|e| e.kind.as_str()).collect();
+        assert_eq!(kinds, ["session.start", "prompt.user", "file.write", "file.read", "session.end"]);
+        assert!(events.iter().all(|e| e.app == "gemini-cli" && e.session == "g-0000001" && e.at.is_some() && e.project.is_some()), "{events:?}");
+        let files: Vec<Option<&str>> = events.iter().map(|e| e.file.as_deref()).collect();
+        assert_eq!(files, [None, None, Some("/work/atlas/src/a.js"), None, None], "what was written, not what was read");
+    }
+
+    #[test]
+    fn knows_every_schema_agent_and_event_numbat_publishes() {
+        let contract: Value = serde_json::from_str(include_str!("../../../integrations/numbat/contract/schemas.json")).unwrap();
+        let schemas: Vec<&String> = contract["schemas"].as_object().unwrap().keys().collect();
+        assert_eq!(schemas, SCHEMA_VERSIONS, "a new schema: read what changed in it, then add it to SCHEMA_VERSIONS");
+        let known = |name: &str| NOT_RUNS.contains(&name) || xenonet_adapter::apps::apps().iter().any(|a| a.numbat.iter().any(|n| n == name));
+        let unknown: Vec<&str> = contract["agents"].as_array().unwrap().iter().filter_map(Value::as_str).filter(|a| !known(a)).collect();
+        assert!(unknown.is_empty(), "agents with no entry in src/shared/apps.js: {unknown:?}");
+        let events = contract["events"].as_array().unwrap();
+        assert!(EDITS.iter().chain(&["session.end"]).all(|e| events.contains(&json!(e))));
+    }
+
     #[test]
     fn an_opencode_run_has_the_id_its_reader_gives_it() {
         xenonet_platforms::install();

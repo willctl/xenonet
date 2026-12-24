@@ -6,7 +6,8 @@ import { fileManager } from "./platform.js";
 import { whereHtml, hostRows, tipText, hostTag, sameHost, alertText } from "./hosts.js";
 import { stoppedWords, turnEndWords } from "./live-words.js";
 import { cleanTitle, renamable, MAX_TITLE } from "./shared/rename.js";
-import { drawRun } from "./cell-run.js";
+import { drawRun, signLine, SIGNS_NOTE } from "./cell-run.js";
+import { write, patch, forget, unlessPressed } from "./reconcile.js";
 
 const $ = (sel) => document.querySelector(sel);
 
@@ -92,7 +93,7 @@ export function createHud({ onSelect, onBack, onStep, onFilters, onLayout, onPre
     renderCounts();
     identities?.renderFilters(null, { nodes: graph.nodes, parent });
     renderSources();
-    if (current && !renaming) renderInspector(fresh(current), { quiet: true });
+    unlessPressed($("#inspector"), refreshInspector);
   }
 
   // What the inspector shows, as it is now: a node from the map, or an actor.
@@ -114,7 +115,7 @@ export function createHud({ onSelect, onBack, onStep, onFilters, onLayout, onPre
     live = snap;
     liveById = new Map(snap.sessions.map((s) => [s.id, s]));
     if (!seeded && data) seedFeed();
-    if (current?.kind === "session") renderLiveSection();
+    if (current?.kind === "session") unlessPressed($("#inspector"), renderLiveSection);
   }
 
   // How many sessions on the map each filter toggle covers. The other
@@ -139,12 +140,13 @@ export function createHud({ onSelect, onBack, onStep, onFilters, onLayout, onPre
     const sources = data.sources ?? [];
     const sub = $("#link-sub");
     if (sub) sub.textContent = sources.length ? `${sources.filter((src) => src.ok).length}/${sources.length} sources reading` : "";
-    $("#sources").innerHTML = sources
+    const html = sources
       .map((src) => {
         const name = SOURCE_LABEL[src.name] ?? src.name;
         return `<span class="src ${src.ok ? "ok" : "bad"}" title="${h(src.ok ? `${name}: ${src.note ?? src.count ?? ""}${src.ms != null ? ` in ${src.ms}ms` : ""}` : `${name}: ${src.error}`)}">${h(name)}</span>`;
       })
       .join("");
+    patch($("#sources"), html);
   }
 
   // ---------- signal feed ----------
@@ -432,7 +434,7 @@ export function createHud({ onSelect, onBack, onStep, onFilters, onLayout, onPre
       </div>
       <div class="meter">
         <div class="meter-k"><span>context</span><span>${compact(s.context.used)} / ${compact(s.context.window)} · ${pct.toFixed(0)}%</span></div>
-        <div class="ctx-bar big"><b style="width:${pct.toFixed(1)}%" class="${pct > 90 ? "crit" : pct > 70 ? "warn" : ""}"></b></div>
+        <div class="ctx-bar big" data-live><b style="width:${pct.toFixed(1)}%" class="${pct > 90 ? "crit" : pct > 70 ? "warn" : ""}"></b></div>
         ${forecast}
         ${pct >= 85 && !node.host ? `<button class="act fresh" data-fresh>⇄ Start a fresh session from a handoff brief</button>` : ""}
       </div>
@@ -448,9 +450,9 @@ export function createHud({ onSelect, onBack, onStep, onFilters, onLayout, onPre
       ${mcp ? `<div class="sub-k">shared systems</div><div class="res-list">${mcp}</div>` : ""}`;
   }
 
-  function renderLiveSection() {
+  function renderLiveSection({ quiet = true } = {}) {
     const el = document.getElementById("insp-live");
-    if (el && current) el.innerHTML = liveSectionHtml(current);
+    if (el && current) (quiet ? patch : write)(el, liveSectionHtml(current));
   }
 
   // How an actor shows in the inspector and the tooltip (actor-inspector.js),
@@ -474,13 +476,19 @@ export function createHud({ onSelect, onBack, onStep, onFilters, onLayout, onPre
     // Never a name for you: the person at the console stays "You".
     const identity = s.kind !== "human" && s.identity && identities ? identities.label(s.identity) : null;
     el.style.setProperty("--accent", `#${rec.color.getHexString()}`);
-    el.innerHTML = actorInspectorHtml(rec, { index, beams, identity });
+    (quiet ? patch : write)(el, actorInspectorHtml(rec, { index, beams, identity }));
     el.hidden = false;
     if (!quiet) {
       el.classList.remove("enter");
       void el.offsetWidth;
       el.classList.add("enter");
     }
+  }
+
+  // What the inspector shows, again as it is now. `quiet` changes only what
+  // differs, so a click, the focus and selected text outlast it.
+  function refreshInspector() {
+    if (current && !renaming) renderInspector(fresh(current), { quiet: true });
   }
 
   function renderInspector(node, { quiet = false } = {}) {
@@ -617,21 +625,23 @@ export function createHud({ onSelect, onBack, onStep, onFilters, onLayout, onPre
         : `<h2 class="insp-title">${h(title)}</h2>`;
 
     el.style.setProperty("--accent", color);
-    el.innerHTML = `
+    (quiet ? patch : write)(el, `
       <div class="panel-title"><span class="chip">${h(chip)}</span><button class="close" data-close title="close">✕</button></div>
       ${titleHtml}
       <div class="insp-sub">${h(sub)}</div>
       ${whereHtml(node, index)}
       ${actions ? `<div class="actions">${actions}</div>` : ""}
-      ${inCell ? `<div class="panel-title sub"><span>Run in a cell</span></div><div id="insp-cell" class="insp-cell"></div>` : ""}
-      ${isSession && !inCell ? `<div class="panel-title sub"><span>${node.network === true ? "Presence" : "Live"}</span><span class="tick live-tick">● live</span></div><div id="insp-live" class="insp-live">${liveSectionHtml(node)}</div>` : ""}
+      ${isSession && !inCell && node.signs?.length ? `<div class="panel-title sub"><span>Worth a look</span></div><ul class="cell-signs" data-signs>${node.signs.map((x) => `<li>${h(signLine(x))}</li>`).join("")}</ul><p class="pj-note">${h(SIGNS_NOTE)}</p>` : ""}
+      ${inCell ? `<div class="panel-title sub"><span>Run in a cell</span></div><div id="insp-cell" class="insp-cell" data-keep></div>` : ""}
+      ${isSession && !inCell ? `<div class="panel-title sub"><span>${node.network === true ? "Presence" : "Live"}</span><span class="tick live-tick">● live</span></div><div id="insp-live" class="insp-live" data-keep></div>` : ""}
       <div class="panel-title sub"><span>Details</span></div>
       <div class="grid">${grid}</div>
-      ${mcp && ["resource", "wiki"].includes(node.kind) ? '<div class="panel-title sub"><span>MCP server</span></div><div id="insp-mcp"></div>' : ""}
+      ${mcp && ["resource", "wiki"].includes(node.kind) ? '<div class="panel-title sub"><span>MCP server</span></div><div id="insp-mcp" data-keep></div>' : ""}
       ${identities?.sectionHtml(node, { index, parent }) ?? ""}
-      ${listHtml}`;
+      ${listHtml}`);
     el.hidden = false;
-    if (inCell) drawCell(node);
+    renderLiveSection({ quiet });
+    if (inCell) drawCell(node, { quiet });
     if (mcp && ["resource", "wiki"].includes(node.kind)) mcp.inspect(node);
     if (!quiet) {
       el.classList.remove("enter");
@@ -668,9 +678,16 @@ export function createHud({ onSelect, onBack, onStep, onFilters, onLayout, onPre
   // never read as markup.
   const cellViews = new Map();
 
-  function drawCell(node) {
+  // What the panel was last drawn from: the map comes again far more often
+  // than a run changes.
+  let cellDrawn = "";
+
+  function drawCell(node, { quiet = false } = {}) {
     const root = $("#insp-cell");
     if (!root || !node.cell) return;
+    const key = JSON.stringify([node.cell, node.preview]);
+    if (quiet && key === cellDrawn && root.firstChild) return;
+    cellDrawn = key;
     const view = cellViews.get(node.cell.id) ?? cellViews.set(node.cell.id, {}).get(node.cell.id);
     const redraw = () => {
       const n = current && fresh(current);
@@ -770,6 +787,7 @@ export function createHud({ onSelect, onBack, onStep, onFilters, onLayout, onPre
     form.innerHTML = `<textarea class="insp-title rename-input" rows="1" maxlength="${MAX_TITLE}" spellcheck="false" aria-label="Session name">${h(node.title)}</textarea>
       <div class="rename-foot"><span class="rename-where">${h(renameWhere(node))}</span><span class="rename-count"></span><span class="rename-keys"><kbd>Enter</kbd> save <kbd>Esc</kbd> cancel</span></div>`;
     row.replaceWith(form);
+    forget($("#inspector"));
     const input = form.querySelector("textarea");
     fit(input);
     input.focus();
@@ -1057,7 +1075,8 @@ export function createHud({ onSelect, onBack, onStep, onFilters, onLayout, onPre
   }
 
   addEventListener("keydown", (e) => {
-    if (e.target.matches?.("input, textarea")) return;
+    // A key pressed in a panel is the panel's, not the map's behind it.
+    if (e.target.matches?.("input, textarea") || e.target.closest?.("[aria-modal]")) return;
     if (e.key === "/") {
       e.preventDefault();
       search.focus();
@@ -1081,13 +1100,13 @@ export function createHud({ onSelect, onBack, onStep, onFilters, onLayout, onPre
     refreshIdentities() {
       identities?.renderFilters();
       for (const li of document.querySelectorAll("#feed li.identity")) identityText(li);
-      if (current && !renaming) renderInspector(fresh(current), { quiet: true });
+      refreshInspector();
     },
     // The actors changed: an actor in the inspector shows what's new, and
     // the actors' views load, ready for the first one shown.
     refreshActor() {
       loadActorViews();
-      if (current?.kind === "actor") renderInspector(actorOf(current.id), { quiet: true });
+      if (current?.kind === "actor") unlessPressed($("#inspector"), refreshInspector);
     },
     inspect: (node) => renderInspector(node),
     // Opens the selected session's name for renaming (F2, the pencil, the

@@ -22,7 +22,6 @@
   "identity": "claude",
   "limits": "claude",
   "team": "Q6L2SF6YDW",
-  "checked": "2.1.327",
   "connect": {
    "format": "claude-settings",
    "events": [
@@ -46,7 +45,8 @@
      "SessionEnd"
     ],
     [
-     "Notification"
+     "Notification",
+     "permission_prompt|elicitation_dialog|elicitation_url_dialog|agent_needs_input|quota_auto_resume_stale"
     ]
    ]
   },
@@ -79,7 +79,8 @@
     "claude",
     "anthropic"
    ]
-  }
+  },
+  "checked": "2.1.357"
  },
  {
   "id": "codex",
@@ -98,7 +99,6 @@
   "identity": "chatgpt",
   "limits": "codex",
   "team": "2DC432GLL2",
-  "checked": "0.171.0",
   "connect": {
    "format": "codex-hooks",
    "events": [
@@ -159,7 +159,8 @@
   "handoff": {
    "entries": 60,
    "clip": 900
-  }
+  },
+  "checked": "0.180.0"
  },
  {
   "id": "grok",
@@ -176,7 +177,6 @@
   },
   "context": 256000,
   "team": "5Y6N3AJ54S",
-  "checked": "1.0.77",
   "connect": {
    "format": "grok-hooks",
    "events": [
@@ -240,7 +240,8 @@
     "--no-leader",
     "stdio"
    ]
-  }
+  },
+  "checked": "1.0.116"
  },
  {
   "id": "gemini-cli",
@@ -257,7 +258,8 @@
   ],
   "has": [
    "native"
-  ]
+  ],
+  "checked": "0.74.1"
  },
  {
   "id": "cursor",
@@ -270,7 +272,8 @@
   ],
   "has": [
    "native"
-  ]
+  ],
+  "checked": "1.7.0"
  },
  {
   "id": "copilot",
@@ -290,7 +293,8 @@
   ],
   "has": [
    "native"
-  ]
+  ],
+  "checked": "1.0.129"
  },
  {
   "id": "vscode",
@@ -318,7 +322,8 @@
    "delivery",
    "processes"
   ],
-  "reportsSpend": true
+  "reportsSpend": true,
+  "checked": "1.19.6"
  },
  {
   "id": "openclaw",
@@ -363,7 +368,8 @@
   ],
   "headless": [
    "--print"
-  ]
+  ],
+  "checked": "1.11.0"
  },
  {
   "id": "qwen-code",
@@ -433,6 +439,13 @@
   "name": "Junie",
   "numbat": [
    "junie"
+  ]
+ },
+ {
+  "id": "muse-code",
+  "name": "Muse Code",
+  "numbat": [
+   "muse-code"
   ]
  },
  {

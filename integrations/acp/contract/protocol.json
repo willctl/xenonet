@@ -1,0 +1,280 @@
+{
+  "methods": {
+    "agent": [
+      "auth/status",
+      "authenticate",
+      "initialize",
+      "logout",
+      "session/cancel",
+      "session/close",
+      "session/delete",
+      "session/list",
+      "session/load",
+      "session/new",
+      "session/options",
+      "session/prompt",
+      "session/resume",
+      "session/set_config_option",
+      "session/set_mode",
+      "session/set_title"
+    ],
+    "client": [
+      "auth/status_update",
+      "elicitation/complete",
+      "elicitation/create",
+      "fs/read_text_file",
+      "fs/write_text_file",
+      "session/request_permission",
+      "session/update",
+      "terminal/create",
+      "terminal/kill",
+      "terminal/output",
+      "terminal/release",
+      "terminal/wait_for_exit"
+    ],
+    "protocol": [
+      "$/cancel_request"
+    ]
+  },
+  "messages": {
+    "AgentCapabilities": {
+      "required": [],
+      "optional": [
+        "auth",
+        "loadSession",
+        "mcpCapabilities",
+        "promptCapabilities",
+        "sessionCapabilities"
+      ]
+    },
+    "CancelNotification": {
+      "required": [
+        "sessionId"
+      ],
+      "optional": []
+    },
+    "CancelRequestNotification": {
+      "required": [
+        "requestId"
+      ],
+      "optional": []
+    },
+    "ClientCapabilities": {
+      "required": [],
+      "optional": [
+        "auth",
+        "elicitation",
+        "fs",
+        "plan",
+        "session",
+        "subagents",
+        "terminal"
+      ]
+    },
+    "InitializeRequest": {
+      "required": [
+        "protocolVersion"
+      ],
+      "optional": [
+        "clientCapabilities",
+        "clientInfo"
+      ]
+    },
+    "InitializeResponse": {
+      "required": [
+        "protocolVersion"
+      ],
+      "optional": [
+        "agentCapabilities",
+        "agentInfo",
+        "authMethods"
+      ]
+    },
+    "LoadSessionRequest": {
+      "required": [
+        "cwd",
+        "mcpServers",
+        "sessionId"
+      ],
+      "optional": [
+        "additionalDirectories",
+        "configOptions",
+        "systemPrompt"
+      ]
+    },
+    "LoadSessionResponse": {
+      "required": [],
+      "optional": [
+        "configOptions",
+        "modes"
+      ]
+    },
+    "McpServerStdio": {
+      "required": [
+        "args",
+        "command",
+        "env",
+        "name"
+      ],
+      "optional": []
+    },
+    "NewSessionRequest": {
+      "required": [
+        "cwd",
+        "mcpServers"
+      ],
+      "optional": [
+        "additionalDirectories",
+        "configOptions",
+        "systemPrompt"
+      ]
+    },
+    "NewSessionResponse": {
+      "required": [
+        "sessionId"
+      ],
+      "optional": [
+        "configOptions",
+        "modes"
+      ]
+    },
+    "PermissionOption": {
+      "required": [
+        "kind",
+        "name",
+        "optionId"
+      ],
+      "optional": []
+    },
+    "PromptRequest": {
+      "required": [
+        "prompt",
+        "sessionId"
+      ],
+      "optional": []
+    },
+    "PromptResponse": {
+      "required": [
+        "stopReason"
+      ],
+      "optional": []
+    },
+    "RequestPermissionRequest": {
+      "required": [
+        "options",
+        "sessionId",
+        "toolCall"
+      ],
+      "optional": []
+    },
+    "RequestPermissionResponse": {
+      "required": [
+        "outcome"
+      ],
+      "optional": []
+    },
+    "SelectedPermissionOutcome": {
+      "required": [
+        "optionId"
+      ],
+      "optional": []
+    },
+    "SessionNotification": {
+      "required": [
+        "sessionId",
+        "update"
+      ],
+      "optional": []
+    },
+    "ToolCall": {
+      "required": [
+        "title",
+        "toolCallId"
+      ],
+      "optional": [
+        "content",
+        "kind",
+        "locations",
+        "name",
+        "rawInput",
+        "rawOutput",
+        "status"
+      ]
+    },
+    "ToolCallUpdate": {
+      "required": [
+        "toolCallId"
+      ],
+      "optional": [
+        "content",
+        "kind",
+        "locations",
+        "name",
+        "rawInput",
+        "rawOutput",
+        "status",
+        "title"
+      ]
+    }
+  },
+  "sessionUpdates": [
+    "agent_message_chunk",
+    "agent_thought_chunk",
+    "available_commands_update",
+    "compaction_summary_chunk",
+    "compaction_update",
+    "config_option_update",
+    "current_mode_update",
+    "notice",
+    "plan",
+    "plan_removed",
+    "plan_update",
+    "session_info_update",
+    "session_message",
+    "session_message_chunk",
+    "subagent_update",
+    "tool_call",
+    "tool_call_update",
+    "usage_update",
+    "user_message_chunk"
+  ],
+  "toolKinds": [
+    "delete",
+    "edit",
+    "execute",
+    "fetch",
+    "move",
+    "other",
+    "read",
+    "search",
+    "switch_mode",
+    "think"
+  ],
+  "permissionOptions": [
+    "allow_always",
+    "allow_once",
+    "reject_always",
+    "reject_once"
+  ],
+  "permissionOutcomes": [
+    "cancelled",
+    "selected"
+  ],
+  "stopReasons": [
+    "cancelled",
+    "end_turn",
+    "max_tokens",
+    "max_turn_requests",
+    "refusal"
+  ],
+  "errorCodes": {
+    "Request cancelled": -32800,
+    "Parse error": -32700,
+    "Internal error": -32603,
+    "Invalid params": -32602,
+    "Method not found": -32601,
+    "Invalid request": -32600,
+    "Resource not found": -32002,
+    "Authentication required": -32000
+  }
+}

@@ -1,0 +1,20 @@
+[
+ {
+  "pid": 7816,
+  "create_time": 1798047055.2,
+  "purpose": "cli",
+  "install": "78e13e08d982",
+  "spawner_pid": null,
+  "spawner_create": null,
+  "registered_at": 1798047058.8777158,
+  "argv": "../v108/bin/hermes chat -q bg --yolo",
+  "host": "",
+  "port": null,
+  "profile": "",
+  "hermes_home": "/home/nova/.hermes",
+  "isolated": false,
+  "boot_start": 1957.2,
+  "spawner_boot": null,
+  "boot_id": "00000000-0000-4000-8000-000000000000"
+ }
+]

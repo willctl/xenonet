@@ -12,7 +12,6 @@ use std::time::Duration;
 use xenonet_actors::secrets::Secrets;
 use xenonet_api::cores::{CoreError, Decider, Kind, OpenRouter, R};
 use xenonet_api::wire::Emitter;
-use xenonet_os::fx::BoxFuture;
 use xenonet_os::sync::Locked;
 use xenonet_sources::openrouter_usage as usage;
 use xenonet_state::decide;
@@ -180,16 +179,6 @@ impl OpenRouter for DemoSpent {
     async fn status(&self) -> R<Value> {
         Ok(usage::demo(now_ms()))
     }
-}
-
-/// The decider as the integrations and the map's Codex pass ask it.
-pub type Decide = Arc<dyn Fn(String, Value, Value) -> BoxFuture<R<Value>> + Send + Sync>;
-
-pub fn decide_fn(d: Arc<Decisions>) -> Decide {
-    Arc::new(move |kind, state, questions| {
-        let d = d.clone();
-        Box::pin(async move { d.decide_on(&kind, &state, &questions).await })
-    })
 }
 
 #[cfg(test)]

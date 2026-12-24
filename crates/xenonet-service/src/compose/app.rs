@@ -132,9 +132,8 @@ pub fn wire(cores: &mut Cores, config: &Settings, env: &WireEnv) {
         drift: env.drift.clone(),
         emitter: env.emitter.clone(),
         gateway: env.gateway.clone(),
-        standing: store_standing,
-        machine_key: super::keys::machine_standing(config.instance.as_deref(), demo),
-        net: crate::serve::kept_network(cores),
+        asks: super::doctor::asks(config.instance.as_deref(), demo),
+        net: crate::serve::kept_network(cores).map(|kept| super::doctor::network(&state_dir, kept)),
     });
     let service = doctor::DoctorService::new(parts.clone());
     cores.doctor = Arc::new(doctor::DoctorCore(service.clone()));
@@ -163,15 +162,5 @@ impl xenonet_console::cores::spotify::Vault for Vault {
     }
     async fn remove(&self, target: &str) -> Result<bool, String> {
         self.0.remove(target).await
-    }
-}
-
-/// Why the store in a state folder can't be used, if it can't: data from
-/// an earlier build, or another version's store, which the machine is set
-/// up again for.
-fn store_standing(state_dir: &str) -> Option<String> {
-    match xenonet_store::standing(Path::new(state_dir)) {
-        xenonet_store::Standing::SetUpAgain(why) => Some(why),
-        xenonet_store::Standing::None | xenonet_store::Standing::Ready => None,
     }
 }

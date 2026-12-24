@@ -8,12 +8,12 @@ XenoNet also reads OpenCode, Gemini CLI, Copilot CLI and Cursor sessions, which 
 
 ## Connecting your agents
 
-`Connect your agents to XenoNet` in the palette shows what it will add to Claude Code's, Codex's and Grok Build's settings. Grok Build shows there once it's installed. When you confirm, it adds the `xenonet` MCP server for every project, and hooks. You do this once.
+`Connect your agents to XenoNet` in the palette shows what it will add to Claude Code's, Codex's and Grok Build's settings. An app shows there once it's on this computer: its command is on your PATH, or it has been used here. When you confirm, it adds the `xenonet` MCP server for every project, and hooks. You do this once. Claude Code's and Codex's MCP server goes in through their own command, so without `claude` or `codex` on your PATH, only the hooks go in, and XenoNet says so.
 
 From then on:
 
 - When a session starts, it hears which other sessions have worked in its repo in the last half hour, worktrees included, and what each is doing.
-- Before a session edits a file another session is working on, XenoNet warns it. A file counts as another session's when that session edited it in the last half hour in the same working tree, changed it in another worktree, or claimed it. A change in another worktree is a merge conflict to come. The warning doesn't stop the edit.
+- Before a session edits a file another session is working on, XenoNet warns it. A file counts as another session's when that session edited it in the last half hour in the same working tree, changed it in another worktree, or claimed it. A claim counts until it's let go, its time is up or the session that made it ends. A change in another worktree is a merge conflict to come. The warning doesn't stop the edit.
 - A session gets messages from other sessions between its tool calls, or before it finishes. Its subagents' tool calls don't count: messages wait for the session's own conversation, where you can see them. XenoNet marks each message as coming from the session or actor that sent it, not from you.
 - Each session can use the tools `whoami`, `peers`, `who_has`, `send`, `inbox`, `claim`, `release`, `focus`, `handoff`, `start_session`, `delegate` and `doctor`. `send` reaches one session, everyone in the repo, or everyone. With `reply_to` and no `to`, a reply goes to the sender of the message it answers. When that message was your own, it goes to the same audience: the same session, everyone in the repo the session is in now, or everyone. `inbox` can wait for a reply. `doctor` says what's wrong with XenoNet's setup.
 - `handoff` leaves work for another session to pick up: the goal, what's done, what's next, the files, and the branch and commit. The sessions at work in the repo get it as a message, and the next session that starts there is offered it. The first session to accept it gets it. A handoff no one takes lapses after a week.
@@ -27,13 +27,15 @@ The tools know which session is calling without asking it. Claude Code and Grok 
 
 A message to an idle session waits for its next turn, and the console shows it.
 
-Each message comes with how XenoNet knows who sent it. XenoNet writes this from its own checks when the message arrives, apart from what the sender wrote. The session reads it as a `verified:` line above the message, with the message's own lines quoted beneath it, so nothing in a message can pass for a line of XenoNet's. The inbox has the same as structured data in `envelope`. It holds the sender, how the sender proved who it is (its session's process, an actor's token, a gateway token, a remote connection's grant, or XenoNet's own window), what XenoNet saw of the program that sent it (its process and the app's signature, its process alone, or nothing), and the attestation the receiver's policy reads from that: `process-checked` or `unchecked`. Policy refuses starts, Allows and claims on other machines from an `unchecked` agent. On Windows and Linux, XenoNet can't yet check which program sent a request, and the line says so. An actor's message then rests on its token alone. A `verified:` line says how XenoNet knows who sent a message. It doesn't say that the message is true, and it approves nothing.
+Each message comes with how XenoNet knows who sent it. XenoNet writes this from its own checks when the message arrives, apart from what the sender wrote. The session reads it as a `verified:` line above the message, with the message's own lines quoted beneath it, so nothing in a message can pass for a line of XenoNet's. The inbox has the same as structured data in `envelope`. It holds the sender, how the sender proved who it is (its session's process, an actor's token, a gateway token, a remote connection's grant, or XenoNet's own window), what XenoNet saw of the program that sent it (its process and the app's signature, its process alone, or nothing), and the attestation the receiver's policy reads from that: `process-checked` or `unchecked`. Policy refuses starts, Allows and claims on other machines from an `unchecked` agent. On Windows and Linux, XenoNet checks a session's process but not who signed it. It can't tell which program sent an actor's message there, so that rests on the actor's token alone, and the line says so. A `verified:` line says how XenoNet knows who sent a message. It doesn't say that the message is true, and it approves nothing.
 
 Sessions that are already running pick up the connection when they restart. Codex runs new hooks only once you trust them with `/hooks`. Grok Build runs the hooks in `~/.grok/hooks` without asking.
 
 On Windows, command hooks run through PowerShell. Codex's hook definitions include a Windows command override, and Claude Code's session-start hook uses its PowerShell shell. The remaining Claude Code hooks use HTTP.
 
 `Disconnect`, in the same panel, takes it all out again.
+
+XenoNet changes only its own entries. A settings file that is a link, into a dotfiles repo say, stays a link, and every file keeps its permissions. When XenoNet can't read one app's settings (a JSON file with a mistake in it), it leaves that file alone, names it, and does the other apps.
 
 ## Grok Build
 
@@ -97,11 +99,11 @@ To add them by hand instead, merge this block into the `hooks` of `~/.claude/set
 ```json
 {
   "hooks": {
-    "SessionStart": [{ "hooks": [{ "type": "http", "url": "http://127.0.0.1:47840/api/hook/claude", "timeout": 2 }] }],
+    "SessionStart": [{ "hooks": [{ "type": "command", "command": "xenonet hook claude --port=47840", "timeout": 10 }] }],
     "UserPromptSubmit": [{ "hooks": [{ "type": "http", "url": "http://127.0.0.1:47840/api/hook/claude", "timeout": 2 }] }],
     "Stop": [{ "hooks": [{ "type": "http", "url": "http://127.0.0.1:47840/api/hook/claude", "timeout": 2 }] }],
     "SessionEnd": [{ "hooks": [{ "type": "http", "url": "http://127.0.0.1:47840/api/hook/claude", "timeout": 2 }] }],
-    "Notification": [{ "hooks": [{ "type": "http", "url": "http://127.0.0.1:47840/api/hook/claude", "timeout": 2 }] }]
+    "Notification": [{ "matcher": "permission_prompt|elicitation_dialog|elicitation_url_dialog|agent_needs_input|quota_auto_resume_stale", "hooks": [{ "type": "http", "url": "http://127.0.0.1:47840/api/hook/claude", "timeout": 2 }] }]
   }
 }
 ```

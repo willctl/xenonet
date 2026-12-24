@@ -1,0 +1,61 @@
+{
+  "session.context_changed": {
+    "logged": true,
+    "data": {
+      "cwd": "string",
+      "branch": "string?",
+      "pendingGitContext": "boolean?"
+    }
+  },
+  "session.model_change": {
+    "logged": true,
+    "data": {
+      "newModel": "string"
+    }
+  },
+  "session.resume": {
+    "logged": true,
+    "data": {
+      "selectedModel": "string?",
+      "context": "{branch:string,cwd:string}?"
+    }
+  },
+  "session.shutdown": {
+    "logged": true,
+    "data": {
+      "codeChanges": "{filesModified:string[]}"
+    }
+  },
+  "session.start": {
+    "logged": true,
+    "data": {
+      "sessionId": "string",
+      "version": "integer",
+      "startTime": "string",
+      "selectedModel": "string?",
+      "context": "{branch:string,cwd:string}?"
+    }
+  },
+  "session.title_changed": {
+    "logged": false,
+    "data": {
+      "title": "string"
+    }
+  },
+  "tool.execution_complete": {
+    "logged": true,
+    "data": {
+      "toolCallId": "string",
+      "success": "boolean",
+      "fileEdits": "{path:string}[]?"
+    }
+  },
+  "tool.execution_start": {
+    "logged": true,
+    "data": {
+      "toolCallId": "string",
+      "toolName": "string",
+      "arguments": "any?"
+    }
+  }
+}

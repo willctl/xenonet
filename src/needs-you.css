@@ -81,6 +81,20 @@
   -webkit-line-clamp: 2;
   overflow: hidden;
 }
+/* What an outside agent says: its own words, whole and selectable, set
+   apart from XenoNet's. */
+.ny .ny-says {
+  margin: 4px 0 0;
+  padding: 3px 8px;
+  max-height: 120px;
+  overflow: auto;
+  border-left: 2px solid var(--line);
+  font-size: 12px;
+  color: var(--text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
 .ny .ny-warn {
   margin-top: 4px;
   padding: 3px 6px;

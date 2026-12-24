@@ -3,9 +3,7 @@ name = "xenonet-api"
 description = "The typed local protocol between XenoNet's service and the drivers of its cores: the core traits, the service's settings, the event sink and what the drivers share."
 version.workspace = true
 edition.workspace = true
-# The cores' traits are async on tokio, as the service (Rust 1.88+).
-# iroh, through xenonet-net, needs Rust 1.91.
-rust-version = "1.91"
+rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true

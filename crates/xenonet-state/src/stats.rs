@@ -26,7 +26,7 @@ use xenonet_model::usage::pricing;
 use xenonet_model::usage::{Figure, Speed, TokenUsage};
 use xenonet_os::{fs as xfs, paths};
 use xenonet_sources::line_events::{self as le, command_of, usage_of, Broken, Command, End, Field, Line, LineEvent, LineFile};
-use xenonet_sources::lines::{opt_prop, prop, Js, TypeError};
+use xenonet_sources::lines::{opt_prop, Js, TypeError};
 use xenonet_sources::live::{categorize, clip, mcp_server_of};
 use xenonet_sources::wiki::{to_str, to_str_or_empty, Out};
 use xenonet_text::text::{to_number, trim, truthy};
@@ -270,6 +270,8 @@ impl<T> Ordered<T> {
 pub enum Kind {
     Prompt,
     Task,
+    /// What the app says a subagent is for.
+    Named,
     Spawn,
     End,
     Compact,
@@ -353,51 +355,6 @@ impl Event {
             used: None,
         }
     }
-
-    /// An event as JS hands one to summarize: { kind, t, agentId, model,
-    /// effort, tokens, fast, priority, window, id, name, text, error, cost,
-    /// calls, turn, used }.
-    pub fn from_js(e: &Value, ids: &mut EventIds) -> Result<Event, TypeError> {
-        let e = Some(e);
-        let kind = match prop(e, "kind")?.and_then(Value::as_str) {
-            Some("prompt") => Kind::Prompt,
-            Some("task") => Kind::Task,
-            Some("spawn") => Kind::Spawn,
-            Some("end") => Kind::End,
-            Some("compact") => Kind::Compact,
-            Some("call") => Kind::Call,
-            Some("tool") => Kind::Tool,
-            Some("result") => Kind::Result,
-            Some("context") => Kind::Context,
-            _ => Kind::Other,
-        };
-        let mut ev = Event::new(kind, to_number(prop(e, "t")?));
-        let ids = &mut ids.0;
-        ev.agent = ids.val(prop(e, "agentId")?);
-        ev.model = ids.val(prop(e, "model")?);
-        ev.effort = ids.val(prop(e, "effort")?);
-        let k = prop(e, "tokens")?;
-        let figure = |name: &str| Figure::of(opt_prop(k, name));
-        let speed = Speed { fast: truthy(prop(e, "fast")?), priority: truthy(prop(e, "priority")?) };
-        ev.tokens = TokenUsage {
-            input: figure("input"),
-            cache_read: figure("cacheRead"),
-            cache_write_5m: figure("cacheWrite5m"),
-            cache_write_1h: figure("cacheWrite1h"),
-            output: figure("output"),
-            speed,
-        };
-        ev.window = prop(e, "window")?.cloned();
-        ev.id = ids.val(prop(e, "id")?);
-        ev.name = ids.val(prop(e, "name")?);
-        ev.text = prop(e, "text")?.cloned();
-        ev.error = prop(e, "error")?.cloned();
-        ev.cost = prop(e, "cost")?.map(|c| nn(Some(c)).map(|c| to_number(Some(c))));
-        ev.calls = nn(prop(e, "calls")?).map(|c| to_number(Some(c)));
-        ev.turn = truthy(prop(e, "turn")?);
-        ev.used = prop(e, "used")?.cloned();
-        Ok(ev)
-    }
 }
 
 /// Where each value an event carries came from, so the same object
@@ -411,9 +368,11 @@ fn nn(v: Js<'_>) -> Js<'_> {
 }
 
 /// A transcript's file, read: whose it is (null for the session's own
-/// file, a subagent's id for its own), and its lines' records.
+/// file, a subagent's id for its own), what the app says that subagent is
+/// for, and its lines' records.
 pub struct File {
     pub agent: Option<Value>,
+    pub label: Option<String>,
     pub lines: Vec<Value>,
 }
 
@@ -475,8 +434,17 @@ pub fn session_events(app: &str, files: Vec<File>, ids: &mut EventIds) -> Result
         // A rollout's prompts are its completed user messages, or in one
         // with none at all, its user_message events (see lines.rs).
         let file = LineFile { items: le::items_of(&lines)?, ..LineFile::new(f.agent) };
-        for o in &lines {
+        let from = events.len();
+        // A fork's copied replies are counted in the session that asked for
+        // them.
+        for o in lines.iter().filter(|o| !o.copied()) {
             line_events(&o.events(&file), &agent, &mut seen, &mut said, ids, &mut events)?;
+        }
+        if let (Some(label), Some(first)) = (f.label, events.get(from)) {
+            let mut ev = Event::new(Kind::Named, first.t);
+            ev.agent = agent;
+            ev.text = Some(Value::String(label));
+            events.push(ev);
         }
     }
     // Claude Code's lines, its subagents' among them, are put in time order.
@@ -599,7 +567,7 @@ fn line_events(evs: &[LineEvent<'_>], agent: &Val, seen: &mut HashSet<Key>, said
             }
             // A subagent's end isn't the turn's; an interruption or a
             // refusal isn't counted.
-            le::Kind::TurnEnd(End::EndTurn | End::TaskComplete { .. }) if !sub => events.push(Event::new(Kind::End, t)),
+            le::Kind::TurnEnd(End::EndTurn | End::TaskComplete { .. } | End::Failed) if !sub => events.push(Event::new(Kind::End, t)),
             // How full the context is, where a line says it (Grok Build's
             // usage updates; its calls are a turn's).
             le::Kind::Context { used: Some(used @ Value::Number(n)), window } if &*e.origin == "usage_update" && !sub && n.as_f64().is_some_and(f64::is_finite) => {
@@ -738,9 +706,10 @@ pub fn summarize(events: &[Event], app: Js<'_>) -> Result<Out, TypeError> {
     let mut turns: Vec<Turn> = Vec::new();
     let mut context: Vec<Point> = Vec::new();
     let mut compactions: Vec<f64> = Vec::new();
-    // A subagent's task, and the Agent calls whose descriptions name the
-    // subagents they start.
+    // A subagent's task, what the app says it's for, and the Agent calls
+    // whose descriptions name the subagents they start.
     let mut labels: HashMap<Key, String> = HashMap::new();
+    let mut named: HashMap<Key, String> = HashMap::new();
     let mut spawns: Vec<&Event> = Vec::new();
     let mut unpriced: Ordered<Val> = Ordered::new();
     // Whether a call was priced at a cost its app said, which isn't split
@@ -778,6 +747,10 @@ pub fn summarize(events: &[Event], app: Js<'_>) -> Result<Out, TypeError> {
                 if let Entry::Vacant(v) = labels.entry(e.agent.key()) {
                     v.insert(clipped(e.text.as_ref(), 80)?);
                 }
+                continue;
+            }
+            Kind::Named => {
+                named.insert(e.agent.key(), clipped(e.text.as_ref(), 80)?);
                 continue;
             }
             Kind::Spawn => {
@@ -905,7 +878,10 @@ pub fn summarize(events: &[Event], app: Js<'_>) -> Result<Out, TypeError> {
                     let used = input.add(&cache_read).add(&write5m).add(&write1h).add(if claude { &output } else { &Prim::Num(0.0) });
                     let window = match nn(e.window.as_ref()) {
                         Some(w) => Out::Json(w.clone()),
-                        None => Out::Num(if greater(&used, &Prim::Num(200_000.0)) || model.to_ascii_lowercase().contains("[1m]") { 1_000_000.0 } else { 200_000.0 }),
+                        // As the live reader has it: more than the model's
+                        // own window was asked for, or it's the model's own.
+                        None if greater(&used, &Prim::Num(200_000.0)) || model.to_ascii_lowercase().contains("[1m]") => Out::Num(1_000_000.0),
+                        None => Out::Num(pricing::default_window(&model).unwrap_or(200_000.0)),
                     };
                     context.push(Point { t: e.t, used, window });
                 }
@@ -1017,7 +993,7 @@ pub fn summarize(events: &[Event], app: Js<'_>) -> Result<Out, TypeError> {
 
     let mut subs: Vec<&SubSum> = subagents.items.iter().collect();
     xenonet_text::sort::sort_by(&mut subs, |a, b| order(a.from - b.from));
-    let subagents_out = name_subagents(&subs, &spawns, &labels)?;
+    let subagents_out = name_subagents(&subs, &named, &spawns, &labels)?;
 
     Ok(Out::obj(vec![
         ("app", Out::of(app)),
@@ -1036,19 +1012,22 @@ pub fn summarize(events: &[Event], app: Js<'_>) -> Result<Out, TypeError> {
     ]))
 }
 
-// A subagent's name: the description of the Agent call made just before it
-// started (each used once), or else the start of its task.
-fn name_subagents(list: &[&SubSum], spawns: &[&Event], labels: &HashMap<Key, String>) -> Result<Vec<Out>, TypeError> {
+// A subagent's name: what the app says it's for, or else the description of
+// the Agent call made just before it started (each used once), or else the
+// start of its task.
+fn name_subagents(list: &[&SubSum], named: &HashMap<Key, String>, spawns: &[&Event], labels: &HashMap<Key, String>) -> Result<Vec<Out>, TypeError> {
     let mut used = vec![false; spawns.len()];
     let mut out = Vec::new();
     for a in list {
-        let spawn = spawns.iter().enumerate().rfind(|(i, sp)| !used[*i] && sp.t <= a.from + 2000.0 && a.from - sp.t < 120e3);
-        let label = match spawn {
-            Some((i, sp)) => {
+        let given = named.get(&a.id.key());
+        let spawn = spawns.iter().enumerate().rfind(|(i, sp)| given.is_none() && !used[*i] && sp.t <= a.from + 2000.0 && a.from - sp.t < 120e3);
+        let label = match (given, spawn) {
+            (Some(l), _) => Out::Str(l.clone()),
+            (None, Some((i, sp))) => {
                 used[i] = true;
                 Out::Str(clipped(sp.text.as_ref(), 80)?)
             }
-            None => labels.get(&a.id.key()).map_or(Out::Null, |l| Out::Str(l.clone())),
+            (None, None) => labels.get(&a.id.key()).map_or(Out::Null, |l| Out::Str(l.clone())),
         };
         out.push(Out::obj(vec![
             ("id", a.id.out()),
@@ -1101,6 +1080,11 @@ pub struct Transcripts {
 }
 
 impl Transcripts {
+    /// What `app` says a subagent is for, by its transcript.
+    pub fn label(&self, app: &str, file: &str) -> Option<String> {
+        self.finders.iter().find(|(a, _)| a == app)?.1.as_ref()?.label(file)
+    }
+
     /// A session's files (its own, then its subagents'), each with the
     /// subagent it's from, as of `now`, under its app's transcript folders
     /// (`dirs`, by app).
@@ -1290,7 +1274,8 @@ mod tests {
             json!({ "type": "user", "timestamp": at(3.0), "isSidechain": true, "message": { "content": "Find every refund test" } }),
             json!({ "type": "assistant", "timestamp": at(4.0), "isSidechain": true, "message": { "id": "s1", "model": "claude-haiku-4-5", "usage": usage(5, 100, 0, 20), "content": [] } }),
         ];
-        let s = session_stats("claude:x", vec![File { agent: None, lines: main }, File { agent: Some(json!("a1")), lines: sub }], GrokFiles::default()).unwrap();
+        let s = session_stats("claude:x", vec![File { agent: None, label: None, lines: main }, File { agent: Some(json!("a1")), label: None, lines: sub }], GrokFiles::default())
+            .unwrap();
         assert_eq!(field(field(&s, "totals"), "calls"), &Out::Num(3.0));
         let Out::Arr(tools) = field(&s, "tools") else { panic!() };
         assert_eq!(field(&tools[0], "ms"), &Out::Num(60e3));
@@ -1299,6 +1284,42 @@ mod tests {
         assert_eq!(field(&subs[0], "label"), &Out::Str("Find the refund tests".into()));
         let Out::Arr(context) = field(&s, "context") else { panic!() };
         assert_eq!(context.len(), 2, "main-agent calls only");
+    }
+
+    // A transcript Claude Code wrote, from its adapter's tests.
+    fn recorded(name: &str) -> Vec<Value> {
+        let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../adapters/claude-code/tests/fixtures/transcripts").join(name);
+        std::fs::read_to_string(file).unwrap().lines().map(|l| json::parse(l).unwrap()).collect()
+    }
+
+    #[test]
+    fn a_turn_the_api_failed_has_ended() {
+        let main = |name: &str| vec![File { agent: None, label: None, lines: recorded(name) }];
+        let ends = |name: &str| session_events("claude", main(name), &mut EventIds::default()).unwrap().iter().filter(|e| e.kind == Kind::End).count();
+        assert_eq!(ends("api-error.jsonl"), 1);
+        assert_eq!(ends("interrupted.jsonl"), 2, "one that finished and one that failed; the one you stopped isn't counted");
+    }
+
+    #[test]
+    fn a_fork_counts_only_what_it_asked_for() {
+        let s = session_stats("claude:x", vec![File { agent: None, label: None, lines: recorded("fork.jsonl") }], GrokFiles::default()).unwrap();
+        let totals = field(&s, "totals");
+        assert_eq!((field(totals, "calls"), field(totals, "tokens")), (&Out::Num(1.0), &Out::Num(26.0)), "nine of its ten replies are its original's");
+        assert_eq!(field(&s, "tools"), &Out::Arr(Vec::new()), "and so are their tool calls");
+        let Out::Arr(turns) = field(&s, "turns") else { panic!() };
+        assert_eq!(turns.iter().map(|t| field(t, "tokens")).collect::<Vec<_>>(), [&Out::Num(0.0), &Out::Num(0.0), &Out::Num(26.0)], "the prompts copied with them stay");
+    }
+
+    #[test]
+    fn subagents_named_by_their_app_keep_their_own_names() {
+        let line = |min: f64, id: &str| json!({ "type": "assistant", "timestamp": at(min), "isSidechain": true, "message": { "id": id, "model": "claude-haiku-4-5", "usage": { "input_tokens": 1, "output_tokens": 1 }, "content": [] } });
+        let task = |min: f64| json!({ "type": "user", "timestamp": at(min), "isSidechain": true, "message": { "content": "[Workflow harness] the same words for each" } });
+        let calls = json!([{ "type": "tool_use", "id": "t1", "name": "Agent", "input": { "description": "another" } }]);
+        let main = vec![json!({ "type": "assistant", "timestamp": at(0.0), "message": { "id": "m", "model": "claude-opus-5-5", "content": calls } })];
+        let sub = |agent: &str, label: &str, min: f64| File { agent: Some(json!(agent)), label: Some(label.into()), lines: vec![task(min), line(min + 0.5, agent)] };
+        let s = session_stats("claude:x", vec![File { agent: None, label: None, lines: main }, sub("a1", "scout", 0.1), sub("a2", "build", 0.2)], GrokFiles::default()).unwrap();
+        let Out::Arr(subs) = field(&s, "subagents") else { panic!() };
+        assert_eq!(subs.iter().map(|a| field(a, "label")).collect::<Vec<_>>(), [&Out::Str("scout".into()), &Out::Str("build".into())]);
     }
 
     #[test]
@@ -1311,7 +1332,7 @@ mod tests {
             count(2.0, 12000),
             json!({ "type": "event_msg", "timestamp": at(3.0), "payload": { "type": "task_complete" } }),
         ];
-        let s = session_stats("codex:x", vec![File { agent: None, lines }], GrokFiles::default()).unwrap();
+        let s = session_stats("codex:x", vec![File { agent: None, label: None, lines }], GrokFiles::default()).unwrap();
         assert_eq!(field(field(&s, "totals"), "calls"), &Out::Num(1.0));
         assert_eq!(field(field(field(&s, "kinds"), "input"), "tokens"), &Out::Num(3000.0));
         let Out::Arr(turns) = field(&s, "turns") else { panic!() };

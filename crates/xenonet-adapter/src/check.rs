@@ -4,11 +4,13 @@
 //! checks share: the facts as they read them, a folder's state, the
 //! privacy fix, and the verdict on whether an app's sessions are connected.
 
+use crate::platform::Command;
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 pub use xenonet_model::doctor::Status;
 use xenonet_text::text::{display, truthy};
+pub use xenonet_text::version::Version;
 
 /// Where an adapter's rows go in the doctor's list, which keeps one order
 /// for everyone: the app's own checks (installed, signed in, readable)
@@ -162,39 +164,79 @@ pub fn privacy_fix(c: &dyn CheckCtx, what: &str) -> String {
     }
 }
 
-/// The numbers at the start of a version as the apps print it ("2.1.340
-/// (Claude Code)", "codex-cli 0.150.0-alpha.1", "grok 1.0.77 (abc) [stable]").
-fn version_in(text: &str) -> Option<(String, [u64; 3])> {
-    let m = regex::Regex::new(r"(\d+)\.(\d+)\.(\d+)").ok()?.captures(text)?;
-    let n = |i: usize| m[i].parse::<u64>().ok();
-    Some((m[0].to_string(), [n(1)?, n(2)?, n(3)?]))
+/// What asking an app's command for its version came to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Installed {
+    /// No command of the app's here.
+    Missing,
+    /// The command (its path), and the version it printed.
+    Version(String, Version),
+    /// It didn't answer in `PROBE_MS`.
+    Silent(String),
+    /// It answered, with no version in its words.
+    Unread(String),
+}
+
+impl Installed {
+    /// Where it is and its version when that's known, as the doctor's
+    /// "is installed" rows say it; None when it isn't here.
+    pub fn words(&self, c: &dyn CheckCtx) -> Option<String> {
+        match self {
+            Installed::Missing => None,
+            Installed::Version(bin, v) => Some(format!("version {v}, {}", c.tilde(bin))),
+            Installed::Silent(bin) | Installed::Unread(bin) => Some(c.tilde(bin)),
+        }
+    }
+}
+
+/// The version of an app installed here, as its own command prints it.
+pub async fn installed(c: &dyn CheckCtx, command: &dyn Command) -> Result<Installed, Stop> {
+    let Some(bin) = command.find(c).await? else { return Ok(Installed::Missing) };
+    let r = c.run(&bin, command.version_args(), PROBE_MS).await?;
+    if truthy(r.get("timedOut")) {
+        return Ok(Installed::Silent(bin));
+    }
+    Ok(match Version::find(&s(r.get("stdout"))) {
+        Some(v) => Installed::Version(bin, v),
+        None => Installed::Unread(bin),
+    })
 }
 
 /// Whether the installed version of an app is one XenoNet's readers were
-/// checked against (the registry's `checked`). `bin` is the app's command,
-/// when it was found; the probe is the app's own `--version`, with a short
-/// timeout, and asks nothing of the network. A newer version is a warning
-/// naming both, an older one a note.
-pub async fn release(c: &dyn CheckCtx, app: &str, bin: Option<String>) -> Result<Verdict, Stop> {
+/// checked against (the registry's `checked`), asked of its adapter's
+/// `command`. A newer version is a warning naming both, an older one a
+/// note.
+pub async fn release(c: &dyn CheckCtx, app: &str, command: &dyn Command) -> Result<Verdict, Stop> {
     let Some(a) = crate::apps::app(app) else { return Ok(Verdict::skip(format!("{app} isn't in the app registry"))) };
     let name = &a.name;
-    let Some(bin) = bin else { return Ok(Verdict::skip(format!("{name} isn't installed"))) };
-    let Some(checked) = a.checked.as_deref() else { return Ok(Verdict::skip(format!("XenoNet hasn't recorded a version of {name} its reader was checked against"))) };
-    let Some((_, want)) = version_in(checked) else { return Ok(Verdict::skip(format!("XenoNet's record of {name}'s checked version isn't a version"))) };
-    let r = c.run(&bin, &["--version"], PROBE_MS).await?;
-    if truthy(r.get("timedOut")) {
-        return Ok(Verdict::warn(
-            format!("{} --version didn't answer in {} seconds, so which {name} is installed isn't known", c.tilde(&bin), PROBE_MS / 1000.0),
-            Some(&format!("Run it yourself to see why. XenoNet's reader was last checked against {name} {checked}.")),
-        ));
-    }
-    let Some((have, got)) = version_in(&s(r.get("stdout"))) else {
-        return Ok(Verdict::info(
-            format!("couldn't read a version from {} --version, so XenoNet can't say whether its reader has been checked against this {name}", c.tilde(&bin)),
-            None,
-        ));
+    let checked = a.checked.as_deref();
+    let want = checked.and_then(Version::find);
+    // Asked only where there's something to hold it against, so the program
+    // isn't run for nothing.
+    let (Some(checked), Some(want)) = (checked, want) else {
+        return Ok(Verdict::skip(match (command.find(c).await?, checked) {
+            (None, _) => format!("{name} isn't installed"),
+            (_, None) => format!("XenoNet hasn't recorded a version of {name} its reader was checked against"),
+            _ => format!("XenoNet's record of {name}'s checked version isn't a version"),
+        }));
     };
-    Ok(match got.cmp(&want) {
+    let have = match installed(c, command).await? {
+        Installed::Missing => return Ok(Verdict::skip(format!("{name} isn't installed"))),
+        Installed::Silent(bin) => {
+            return Ok(Verdict::warn(
+                format!("{} --version didn't answer in {} seconds, so which {name} is installed isn't known", c.tilde(&bin), PROBE_MS / 1000.0),
+                Some(&format!("Run it yourself to see why. XenoNet's reader was last checked against {name} {checked}.")),
+            ))
+        }
+        Installed::Unread(bin) => {
+            return Ok(Verdict::info(
+                format!("couldn't read a version from {} --version, so XenoNet can't say whether its reader has been checked against this {name}", c.tilde(&bin)),
+                None,
+            ))
+        }
+        Installed::Version(_, v) => v,
+    };
+    Ok(match have.cmp(&want) {
         std::cmp::Ordering::Equal => Verdict::ok(format!("{name} {have} is the version XenoNet's reader was last checked against")),
         std::cmp::Ordering::Greater => Verdict::warn(
             format!("XenoNet's reader was last checked against {name} {checked}; {have} is installed. If the map shows something wrong for its sessions, that version is the first suspect."),
@@ -205,6 +247,24 @@ pub async fn release(c: &dyn CheckCtx, app: &str, bin: Option<String>) -> Result
             None,
         ),
     })
+}
+
+/// The row `release` answers for one app, which an adapter lists among its
+/// checks.
+pub struct Release<C> {
+    pub app: &'static str,
+    pub row: CheckRow,
+    pub command: C,
+}
+
+#[async_trait(?Send)]
+impl<C: Command> Check for Release<C> {
+    fn row(&self) -> CheckRow {
+        self.row.clone()
+    }
+    async fn run(&self, c: &dyn CheckCtx) -> Result<Verdict, Stop> {
+        release(c, self.app, &self.command).await
+    }
 }
 
 /// How long an app's `--version` may take, in ms.
@@ -219,10 +279,17 @@ pub fn connected(c: &dyn CheckCtx, app: &str, name: &str) -> Verdict {
     let a = connect.and_then(|cn| cn.get("apps")).and_then(Value::as_array).and_then(|apps| apps.iter().find(|x| x.get("app").and_then(Value::as_str) == Some(app)));
     let Some(a) = a else { return Verdict::skip("needs XenoNet running") };
     let changes = list(a.get("changes"));
-    let unconnected = changes.iter().all(|x| x.get("state").and_then(Value::as_str) == Some("missing"));
-    if unconnected && a.get("installed") == Some(&json!(false)) {
+    let broken = list(a.get("broken"));
+    // An app that isn't here may still have the hooks an earlier XenoNet
+    // left it; nothing runs them.
+    if a.get("installed") == Some(&json!(false)) {
         return Verdict::skip(format!("{name} isn't installed"));
     }
+    // Settings XenoNet can't read, so it can't say what's in them.
+    if changes.is_empty() && !broken.is_empty() {
+        return Verdict::fail(broken.iter().map(display).collect::<Vec<_>>().join("; "), Some("Fix that file, then run xenonet connect."));
+    }
+    let unconnected = changes.iter().all(|x| x.get("state").and_then(Value::as_str) == Some("missing"));
     if unconnected {
         return Verdict::info(
             "not connected, so these sessions can't see or message each other through XenoNet",
@@ -241,15 +308,44 @@ pub fn connected(c: &dyn CheckCtx, app: &str, name: &str) -> Verdict {
         );
     }
     let plugin = changes.iter().any(|x| x.get("via").and_then(Value::as_str) == Some("plugin"));
-    let stale: Vec<String> =
-        changes.iter().filter(|x| x.get("state").and_then(Value::as_str) != Some("present")).map(|x| format!("{} {}", s(x.get("id")), s(x.get("state")))).collect();
+    let needs = |x: &&Value| x.get("needs").and_then(Value::as_str).map(str::to_string);
+    let stale: Vec<String> = changes
+        .iter()
+        .filter(|x| x.get("state").and_then(Value::as_str) != Some("present") && needs(x).is_none())
+        .map(|x| format!("{} {}", s(x.get("id")), s(x.get("state"))))
+        .collect();
     if !stale.is_empty() {
         return Verdict::warn(format!("partly connected ({})", stale.join(", ")), Some("Run xenonet connect again."));
     }
-    let broken = list(a.get("broken"));
     if !broken.is_empty() {
         let fix = if plugin { "Install XenoNet, or put its xenonet command on your PATH." } else { "Run xenonet connect again." };
         return Verdict::fail(format!("connected, but {}", broken.iter().map(display).collect::<Vec<_>>().join("; ")), Some(fix));
+    }
+    // The folders she named for the app, each with its own settings.
+    let undone = |e: &Value| -> Vec<String> {
+        let open = list(e.get("changes")).into_iter().filter(|x| x.get("state").and_then(Value::as_str) != Some("present") && needs(&x).is_none());
+        let open = open.map(|x| format!("{} {}", s(x.get("id")), s(x.get("state"))));
+        open.chain(list(e.get("broken")).iter().map(display)).collect()
+    };
+    let roots = list(connect.and_then(|cn| cn.get("roots")));
+    let apart: Vec<String> = roots
+        .iter()
+        .filter(|r| r.get("app").and_then(Value::as_str) == Some(app))
+        .filter_map(|r| Some((s(r.get("root")), undone(r.get("entry")?))))
+        .filter(|(_, left)| !left.is_empty())
+        .map(|(root, left)| format!("{} ({})", c.tilde(&root), left.join(", ")))
+        .collect();
+    if !apart.is_empty() {
+        return Verdict::warn(
+            format!("connected, but not in every folder you named: {}", apart.join("; ")),
+            Some("Run xenonet connect, which connects the folders you named too."),
+        );
+    }
+    if let Some(command) = changes.iter().find_map(|x| needs(&x)) {
+        return Verdict::warn(
+            format!("its hooks are connected, but not XenoNet's MCP server, so its sessions don't have XenoNet's tools: the server goes in through the {command} command, which isn't on your PATH"),
+            Some(&format!("Install {name}'s command, then run xenonet connect.")),
+        );
     }
     let through = if plugin { ", through its plugin for Claude Code" } else { "" };
     Verdict::ok(format!("connected to XenoNet on port {}{through}", s(connect.and_then(|cn| cn.get("port")))))
@@ -371,6 +467,22 @@ mod tests {
     use super::fake::{block_on, FakeCtx};
     use super::*;
 
+    #[test]
+    fn an_apps_command_says_which_version_is_installed() {
+        use crate::platform::OnPath;
+        let ask = |c: &FakeCtx| block_on(installed(c, &OnPath("tool"))).unwrap();
+        let here = || FakeCtx::new(json!({ "home": "/Users/ada" })).cli("tool", "/Users/ada/bin/tool");
+        let bin = "/Users/ada/bin/tool".to_string();
+        assert_eq!(ask(&FakeCtx::new(json!({}))), Installed::Missing);
+        let said = here().answers("/Users/ada/bin/tool --version", "tool 0.181.0-alpha.2 (abc)\n");
+        assert_eq!(ask(&said), Installed::Version(bin.clone(), Version::new(0, 181, 0, Some("alpha.2"))));
+        assert_eq!(ask(&said).words(&said).as_deref(), Some("version 0.181.0-alpha.2, ~/bin/tool"));
+        assert_eq!(ask(&here()), Installed::Unread(bin.clone()));
+        let mut hung = here();
+        hung.runs.insert("/Users/ada/bin/tool --version".into(), json!({ "stdout": "", "timedOut": true }));
+        assert_eq!((ask(&hung), ask(&hung).words(&hung).as_deref()), (Installed::Silent(bin), Some("~/bin/tool")));
+    }
+
     fn connect(app: &str, over: Value) -> Value {
         let mut a = json!({ "app": app, "installed": true, "changes": [{ "id": "hooks", "state": "present" }, { "id": "mcp", "state": "present" }], "broken": [] });
         for (k, v) in over.as_object().into_iter().flatten() {
@@ -402,9 +514,26 @@ mod tests {
         let missing = json!({ "installed": false, "changes": [{ "id": "hooks", "state": "missing" }] });
         let v = on(connect("codex", missing), "codex", "Codex");
         assert_eq!((v.status, v.detail.as_str()), (Status::Skip, "Codex isn't installed"));
+        let mut work = connect("claude", json!({}));
+        work["connect"]["roots"] = json!([{ "app": "claude", "root": "/Users/ada/.claude-work", "entry": { "changes": [{ "id": "mcp", "state": "missing" }, { "id": "hooks", "state": "present" }], "broken": [] } }]);
+        let v = on(work.clone(), "claude", "Claude Code");
+        assert_eq!((v.status, v.detail.as_str()), (Status::Warn, "connected, but not in every folder you named: ~/.claude-work (mcp missing)"));
+        work["connect"]["roots"][0]["entry"]["changes"][0]["state"] = json!("present");
+        assert_eq!(on(work, "claude", "Claude Code").status, Status::Ok);
+        let leftover = json!({ "installed": false, "changes": [{ "id": "mcp", "state": "missing", "needs": "codex" }, { "id": "hooks", "state": "present" }] });
+        let v = on(connect("codex", leftover.clone()), "codex", "Codex");
+        assert_eq!((v.status, v.detail.as_str()), (Status::Skip, "Codex isn't installed"));
+        let mut no_command = leftover;
+        no_command["installed"] = json!(true);
+        let v = on(connect("codex", no_command), "codex", "Codex");
+        assert_eq!((v.status, v.fix.as_deref()), (Status::Warn, Some("Install Codex's command, then run xenonet connect.")));
         let partly = json!({ "changes": [{ "id": "hooks", "state": "present" }, { "id": "mcp", "state": "stale" }] });
         let v = on(connect("grok", partly), "grok", "Grok Build");
         assert_eq!((v.status, v.detail.as_str(), v.fix.as_deref()), (Status::Warn, "partly connected (mcp stale)", Some("Run xenonet connect again.")));
+        let unread = json!({ "changes": [], "broken": ["~/.claude/settings.json isn't valid JSON (line 1, column 3), so XenoNet leaves it alone"] });
+        let v = on(connect("claude", unread), "claude", "Claude Code");
+        assert_eq!((v.status, v.fix.as_deref()), (Status::Fail, Some("Fix that file, then run xenonet connect.")));
+        assert!(v.detail.starts_with("~/.claude/settings.json isn't valid JSON"), "{}", v.detail);
         let plugin = json!({ "changes": [{ "id": "hooks", "state": "present", "via": "plugin" }], "broken": ["the hook's command is gone"] });
         let v = on(connect("claude", plugin), "claude", "Claude Code");
         assert_eq!((v.status, v.fix.as_deref()), (Status::Fail, Some("Install XenoNet, or put its xenonet command on your PATH.")));

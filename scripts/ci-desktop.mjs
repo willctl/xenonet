@@ -3,13 +3,16 @@
 // With XENONET_E2E_SHARD (such as 2/4) and no files named, it runs that
 // shard of the suite (scripts/e2e-shard.mjs).
 import fs from "node:fs";
+import path from "node:path";
 import { spawnSync } from "node:child_process";
+import { runtimeDir } from "../electron/lib/components/runtime.js";
 import { xenonet } from "../test/harness/control.js";
+import { limit } from "../test/harness/software.js";
 import { parseShard, readTimings, shards, suiteFiles } from "./e2e-shard.mjs";
 
 const instance = xenonet("test");
 try {
-  await instance.launch({ show: "hidden", timeout: 60000 });
+  await instance.launch({ show: "hidden", timeout: limit(120000) });
   await instance.quit();
   let files = process.argv.slice(2);
   if (!files.length && process.env.XENONET_E2E_SHARD) {
@@ -29,8 +32,17 @@ try {
   process.exitCode = 1;
 } finally {
   if (process.exitCode) {
-    const file = ".xenonet/logs/test.log";
-    if (fs.existsSync(file)) console.error(fs.readFileSync(file, "utf8").split("\n").slice(-100).join("\n"));
+    // The service writes to its own log, in its runtime folder: copied
+    // beside Desktop's, where the workflow uploads them from.
+    const service = `service-${instance.port}.log`;
+    const from = path.join(runtimeDir(), service);
+    if (fs.existsSync(from)) {
+      fs.mkdirSync(".xenonet/logs", { recursive: true });
+      fs.copyFileSync(from, `.xenonet/logs/${service}`);
+    }
+    for (const file of ["test.log", service].map((f) => `.xenonet/logs/${f}`)) {
+      if (fs.existsSync(file)) console.error(`\n== the end of ${file}\n${fs.readFileSync(file, "utf8").split("\n").slice(-100).join("\n")}`);
+    }
   }
   await instance.quit().catch(() => {});
 }

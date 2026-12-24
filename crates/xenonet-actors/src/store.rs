@@ -52,14 +52,27 @@ pub trait Tx {
     fn rollback(&self);
 }
 
+// Rolls back the transaction of an `f` that panics, which would keep the
+// store from every other thread.
+struct Open<'a>(&'a dyn Tx);
+
+impl Drop for Open<'_> {
+    fn drop(&mut self) {
+        self.0.rollback();
+    }
+}
+
 /// `f` in a transaction of its own, unless one is under way already:
-/// committed when it answers, rolled back when it fails.
+/// committed when it answers, rolled back when it fails or panics.
 pub fn transaction<T, E: From<Error>>(tx: &dyn Tx, f: impl FnOnce() -> std::result::Result<T, E>) -> std::result::Result<T, E> {
     if tx.in_transaction() {
         return f();
     }
     tx.begin()?;
-    match f() {
+    let open = Open(tx);
+    let out = f();
+    std::mem::forget(open);
+    match out {
         Ok(v) => match tx.commit() {
             Ok(()) => Ok(v),
             Err(e) => {

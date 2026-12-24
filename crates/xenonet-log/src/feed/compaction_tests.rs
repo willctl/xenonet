@@ -64,6 +64,28 @@ impl Author {
         e
     }
 
+    /// What an author does once a member shows its store came back from a
+    /// backup, where it held `held`: a new incarnation that names no entry
+    /// before it, with all of `held` written again and compacted. Where
+    /// each entry went.
+    fn begin_again(&mut self, held: Vec<FeedEntry>, now: u64, open: impl Fn(&FeedEntry) -> bool) -> HashMap<Pos, Pos> {
+        self.w = Writer::restore(self.id(), NET, Link::ORIGIN, self.w.inc(), now);
+        (self.held, self.headers) = (Vec::new(), Vec::new());
+        let mut places = HashMap::new();
+        let mut kept = BTreeSet::new();
+        for e in held.into_iter().filter(|e| e.kind != Kind::Compact) {
+            let again = self.write(e.kind, e.at, e.body.clone());
+            places.insert(e.pos(), again.pos());
+            if open(&e) {
+                kept.insert(again.pos());
+            }
+        }
+        if self.w.kept() > 0 {
+            self.compact(now, |e| kept.contains(&e.pos()));
+        }
+        places
+    }
+
     /// The answer to a Want from `after` on, when it's below the floor.
     fn answer(&self, after: Pos) -> Option<Compacted> {
         let compact = self.held.iter().rev().find(|e| e.kind == Kind::Compact)?.clone();
@@ -401,12 +423,25 @@ fn compaction_keeps_the_live_set() {
     let mut runner = TestRunner::new(Config { cases: 256, ..Config::default() });
     let schedule = proptest::collection::vec(any::<prop::sample::Index>(), 0..40);
     runner
-        .run(&(proptest::collection::vec(0u8..12, 1..40), schedule), |(ops, schedule)| {
+        .run(&(proptest::collection::vec(0u8..14, 1..40), schedule), |(ops, schedule)| {
             let mut a = Author::new();
             let mut open: HashMap<u64, Pos> = HashMap::new();
+            // The last backup: what it held, and what was open.
+            let mut backup = None;
             let mut now = T;
             for op in ops {
                 now += 1;
+                if op == 12 {
+                    backup = (a.w.kept() > 0).then(|| (a.held.clone(), open.clone()));
+                    continue;
+                }
+                if op == 13 {
+                    if let Some((held, was)) = backup.take() {
+                        let places = a.begin_again(held, now, |e| was.values().any(|p| *p == e.pos()));
+                        open = was.into_iter().map(|(item, p)| (item, places[&p])).collect();
+                    }
+                    continue;
+                }
                 let item = u64::from(op / 4);
                 match op % 4 {
                     0 | 1 => {
@@ -423,6 +458,13 @@ fn compaction_keeps_the_live_set() {
                     }
                     _ => {}
                 }
+            }
+            // Restored to a backup with nothing to write again, the author
+            // ends what the others hold with its next compaction.
+            let restored = a.signed.first().is_some_and(|e| e.inc != a.w.inc());
+            if restored && !a.held.iter().any(|e| e.kind == Kind::Compact) {
+                a.write(Kind::Claim, now, json!({ "op": "close", "item": 9 }));
+                a.compact(now, |e| open.values().any(|p| *p == e.pos()));
             }
             // Some of everything the author ever signed, in any order, as
             // holders replay it; then the author's answer to the

@@ -1,6 +1,7 @@
 // What waits on you, as one queue: sessions waiting on a question or a
-// permission, actors waiting on you, programs asking to be actors, and
-// sessions' asks for an actor's gateway token. The Needs you panel
+// permission, actors waiting on you, programs asking to be actors,
+// sessions' asks for an actor's gateway token, and A2A agents XenoNet calls
+// that want you to sign in somewhere. The Needs you panel
 // (src/needs-you.js) lists it and answers it, and the tray and xenonet
 // status read it from /api/summary.
 //
@@ -13,7 +14,8 @@
 //   show      selects it on the map, where its inspector says the rest
 //   open      opens a session in its app (this machine's sessions only)
 //   dismiss   puts a session's wait away, as the strip's ✓ does
-//   message   writes to an actor, from XenoNet's window
+//   message   writes to an actor, or to the session an A2A agent works for,
+//             from XenoNet's window
 //   allow     a request's Allow, which only XenoNet's window can press, a
 //   deny      moment after the request shows, and its Deny
 // A window without the key (a browser tab) knows only how many programs
@@ -27,7 +29,7 @@
 //
 // No Node here: the page imports it too.
 
-export const KINDS = ["question", "permission", "actor", "request", "gateway", "requests", "ask", "sign-in", "identity"];
+export const KINDS = ["question", "permission", "actor", "request", "gateway", "requests", "ask", "sign-in", "a2a", "identity"];
 
 // What each kind of item waits for, in a few words after its name.
 const ACTOR_WAITS = { question: "asks", permission: "needs permission", review: "is ready for review" };
@@ -39,6 +41,7 @@ export function waitsWords(it) {
   if (it.kind === "gateway") return "is asked for a gateway token";
   if (it.kind === "ask") return "wants to run a tool";
   if (it.kind === "sign-in") return "needs a sign-in for XenoNet's runs";
+  if (it.kind === "a2a") return "asks you to sign in";
   if (it.kind === "identity") return "would commit or push as the wrong identity";
   if (it.kind === "requests") return it.count === 1 ? "asks to join XenoNet" : "ask to join XenoNet";
   return "waits for you";
@@ -59,10 +62,14 @@ const str = (v) => (typeof v === "string" ? v : v == null ? null : String(v));
 //           at, until }), which only the window answers
 // hints:    machines whose Claude Code needs a sign-in for XenoNet's runs
 //           ({ host, fix, since })
+// a2a:      the work handed to A2A agents that waits for you to sign in
+//           ({ id, actor, name, session, text, since }, src/a2a-out.js),
+//           which only the window with the key knows. An item's id is the
+//           session's, and its text the agent's own words, from outside
 // identities: projects whose rule for a git identity and push account
 //           doesn't match what git there would use ({ id, title, text }),
 //           from the map's identityRule or /api/summary's identityWarnings
-export function needsYouQueue({ sessions = [], actors = [], requests = [], gatewayAsks = [], canDecide = false, waiting = 0, asks = [], hints = [], identities = [] } = {}) {
+export function needsYouQueue({ sessions = [], actors = [], requests = [], gatewayAsks = [], canDecide = false, waiting = 0, asks = [], hints = [], a2a = [], identities = [] } = {}) {
   const items = [];
   for (const s of sessions ?? []) {
     if (!s?.id || (s.kind !== "question" && s.kind !== "permission")) continue;
@@ -100,6 +107,10 @@ export function needsYouQueue({ sessions = [], actors = [], requests = [], gatew
   for (const h of hints ?? []) {
     if (typeof h?.host !== "string") continue;
     items.push({ key: `sign-in:${h.host}`, kind: "sign-in", id: h.host, title: `Claude Code on ${h.host}`, host: h.host, text: str(h.fix), since: num(h.since), actions: ["dismiss"] });
+  }
+  for (const w of a2a ?? []) {
+    if (!w?.id || !w.session) continue;
+    items.push({ key: `a2a:${w.id}`, kind: "a2a", id: w.session, title: str(w.name) ?? w.actor, actor: str(w.actor), delegation: w.id, text: str(w.text), since: num(w.since), actions: ["show", "message", "dismiss"] });
   }
   for (const p of identities ?? []) {
     if (typeof p?.id !== "string") continue;

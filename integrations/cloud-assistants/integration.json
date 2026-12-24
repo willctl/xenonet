@@ -1,0 +1,50 @@
+{
+  "schema": "integration/v1",
+  "id": "cloud-assistants",
+  "name": "Cloud assistants",
+  "kind": "tool",
+  "owner": [
+    "crates/xenonet-actors/src/assistant",
+    "crates/xenonet-service/src/compose/assistant",
+    "crates/xenonet-service/src/assistant_endpoint.rs",
+    "docs/guide/cloud-assistants.md"
+  ],
+  "upstream": [
+    {
+      "name": "openai/tunnel-client",
+      "registry": "github",
+      "channel": "latest",
+      "verified": "0.0.23",
+      "checked": "2026-12-23"
+    }
+  ],
+  "surfaces": [
+    {
+      "name": "tunnel-client",
+      "how": "package",
+      "used": [
+        "crates/xenonet-actors/src/assistant/tunnel_client.rs",
+        "crates/xenonet-actors/src/assistant/tunnels.rs",
+        "crates/xenonet-service/src/compose/assistant/tunnels.rs"
+      ],
+      "snapshot": "contract/tunnel-client.json",
+      "source": "its Go source at the version's tag",
+      "verified": "0.0.23"
+    },
+    {
+      "name": "Secure MCP Tunnel setup",
+      "how": "docs",
+      "used": [
+        "docs/guide/cloud-assistants.md"
+      ],
+      "source": "https://developers.openai.com/api/docs/guides/secure-mcp-tunnels, through web search",
+      "verified": null
+    }
+  ],
+  "minimum": null,
+  "unverified": [
+    "A real tunnel with a real dot, which needs an OpenAI organization: follow \"Trying it first\" in the guide.",
+    "Claude and Gemini as remote actors: neither can reach a connection yet (see the guide's Claude and Gemini section)."
+  ],
+  "notes": "The snapshot is tunnel-client's source at 0.0.23. On 2026-12-23 the client was also built from its main branch (0.0.24-dev, 300c909) and run with the profile XenoNet writes, against a stand-in for OpenAI's side on 127.0.0.1: it took a tunnel id with letters past f, listed the six tools of `xenonet mcp assistant --fixture` and called xenonet_status through the tunnel, and its health said what health_of reads, `unknown` until the first poll is answered included."
+}

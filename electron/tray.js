@@ -15,6 +15,7 @@ import { Tray, Menu, app } from "electron";
 import { iconImage, trayGlyph } from "./icons.js";
 import { loginSupported, loginLabel, opensAtLogin, setOpensAtLogin, onLoginChange } from "./login.js";
 import { themeItems } from "./theme-menu.js";
+import { appName, opensInApp } from "../src/shared/apps.js";
 import { queueOfSummary, countOf, waitsWords } from "../src/shared/needs-you.js";
 
 const isMac = process.platform === "darwin";
@@ -68,8 +69,9 @@ export function createTray({ baseUrl, windowKey = () => null, showWindow, sendCo
   function queueItem(n) {
     if (n.kind === "requests") return { label: `${n.title} ${waitsWords(n)}`, click: openQueue };
     if (n.kind === "actor") return { label: `Actor · ${named(n, 40)} ${waitsWords(n)}`.slice(0, 64), click: () => (showWindow(), select(n.id)) };
-    // A Grok Build session has no app to open in yet: XenoNet shows it.
-    return { label: `${{ codex: "Codex", grok: "Grok Build" }[n.app] ?? "Claude"} · ${named(n, 48)}`, click: () => (n.host || n.app === "grok" ? (showWindow(), select(n.id)) : post("/api/open", { nodeId: n.id, action: "open-app" })) };
+    // A session no desktop app opens (Grok Build's, OpenCode's): XenoNet
+    // shows it.
+    return { label: `${appName(n.app)} · ${named(n, 48)}`, click: () => (n.host || !opensInApp(n.app) ? (showWindow(), select(n.id)) : post("/api/open", { nodeId: n.id, action: "open-app" })) };
   }
 
   function menu(s) {

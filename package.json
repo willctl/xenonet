@@ -23,6 +23,7 @@
     "lint:rust": "node scripts/rust-lint.mjs",
     "coverage:rust": "node scripts/rust-coverage.mjs",
     "rust:bin": "node scripts/rust-bin.mjs",
+    "integrations": "node scripts/integrations.mjs",
     "formal": "node scripts/formal.mjs",
     "drive": "node scripts/xenonet.mjs console",
     "bench:gpu": "node scripts/gpu-bench.mjs",
@@ -59,6 +60,7 @@
       "package.json"
     ],
     "asar": false,
+    "allowMissingDependencies": false,
     "electronLanguages": [
       "en-US"
     ],
@@ -171,12 +173,11 @@
     "artifactName": "XenoNet-${version}-${arch}.${ext}"
   },
   "dependencies": {
-    "electron-updater": "6.8.10",
-    "tar": "7.5.22"
+    "electron-updater": "6.8.11"
   },
   "devDependencies": {
-    "@fontsource/chakra-petch": "^5.3.0",
-    "@fontsource/jetbrains-mono": "^5.3.0",
+    "@fontsource/chakra-petch": "^5.3.1",
+    "@fontsource/jetbrains-mono": "^5.3.1",
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/addon-image": "^0.9.0",
     "@xterm/addon-search": "^0.16.0",
@@ -184,15 +185,16 @@
     "@xterm/addon-web-links": "^0.12.0",
     "@xterm/addon-webgl": "^0.19.0",
     "@xterm/xterm": "^6.0.0",
-    "3d-force-graph": "^1.80.1",
+    "3d-force-graph": "^1.81.7",
     "ajv": "^8.20.0",
     "ajv-formats": "^3.0.1",
-    "electron": "^44.5.1",
-    "electron-builder": "^26.15.3",
-    "js-yaml": "4.3.2",
-    "three": "^0.186.1",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "js-yaml": "5.6.1",
+    "tar": "8.1.12",
+    "three": "^0.188.0",
     "three-spritetext": "^1.10.0",
-    "vite": "^8.3.2"
+    "vite": "^8.4.5"
   },
   "repository": {
     "type": "git",

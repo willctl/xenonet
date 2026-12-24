@@ -264,7 +264,7 @@ export const VENDOR = {
   "google/gemini-cli/chat-record": {
     fits: [
       { sessionId: "8f1d2c3b-0000-4000-8000-000000000001", projectHash: "ab12", startTime: "2026-10-16T12:00:00.000Z", lastUpdated: "2026-10-16T12:00:00.000Z", kind: "main" },
-      { id: "m2", timestamp: "2026-10-16T12:00:05.000Z", type: "gemini", content: "", toolCalls: [{ id: "c1", name: "write_file", args: { file_path: "/Users/ada/atlas/notes.txt", content: "x" }, status: "success", timestamp: "2026-10-16T12:00:06.000Z" }] },
+      { id: "m2", timestamp: "2026-10-16T12:00:05.000Z", type: "gemini", content: "", model: "gemini-2.5-flash", toolCalls: [{ id: "c1", name: "write_file", args: { file_path: "/Users/ada/atlas/notes.txt", content: "x" }, status: "success", timestamp: "2026-10-16T12:00:06.000Z" }] },
       { $set: { lastUpdated: "2026-10-16T12:00:07.000Z" } },
       { $rewindTo: "m2" },
     ],
@@ -287,6 +287,7 @@ export const VENDOR = {
     fits: [
       { at: "2026-10-16T12:00:00.000Z", hook_event_name: "sessionStart", conversation_id: "6b0e5f1c-0000-4000-8000-000000000001", session_id: "6b0e5f1c-0000-4000-8000-000000000001", cursor_version: "2.4.1", workspace_roots: ["/Users/ada/atlas"] },
       { at: "2026-10-16T12:00:05.000Z", hook_event_name: "afterFileEdit", conversation_id: "6b0e5f1c-0000-4000-8000-000000000001", cursor_version: "2.4.1", workspace_roots: ["/Users/ada/atlas"], file_path: "/Users/ada/atlas/notes.txt" },
+      { at: "2026-10-16T12:00:08.000Z", hook_event_name: "subagentStop", conversation_id: "6b0e5f1c-0000-4000-8000-000000000001", parent_conversation_id: "6b0e5f1c-0000-4000-8000-000000000001", child_conversation_id: "6b0e5f1c-0000-4000-8000-000000000002", status: "completed" },
       { at: "2026-10-16T12:00:09.000Z", hook_event_name: "sessionEnd", session_id: "6b0e5f1c-0000-4000-8000-000000000001", reason: "completed" },
     ],
     odd: [

@@ -287,16 +287,10 @@ impl ActorSide {
     /// store while the store's holder waits for the registry. Inside a
     /// transaction this thread holds already, `f` is part of it.
     pub(crate) fn in_turn<T>(&self, f: impl FnOnce() -> T) -> T {
-        let began = !self.store.with(EngineStore::in_transaction) && self.store.with(EngineStore::begin).is_ok();
-        let out = f();
-        if began {
-            // What the registry wrote stays, as each of its writes did on
-            // its own before.
-            if self.store.with(EngineStore::commit).is_err() {
-                self.store.with(EngineStore::rollback);
-            }
-        }
-        out
+        self.store.with(|s| {
+            let _turn = s.db().hold();
+            f()
+        })
     }
 
     fn tell(&self, w: &Runtime, (emits, changed): Told) {
@@ -564,6 +558,11 @@ impl Actors for ActorsDriver {
         if let Some(a) = &self.0.actors {
             a.start(&self.0);
         }
+        self.0.spawn_blocking(|w| {
+            if let Some(wakes) = &w.wakes {
+                wakes.start(w);
+            }
+        });
         crate::compose::runtime::observers::start(&self.0);
     }
     fn stop(&self) {

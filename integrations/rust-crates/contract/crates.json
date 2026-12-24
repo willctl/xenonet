@@ -1,0 +1,172 @@
+{
+  "async-trait": {
+    "rust": "1.71",
+    "links": null,
+    "yanked": false
+  },
+  "base64": {
+    "rust": "1.71.0",
+    "links": null,
+    "yanked": false
+  },
+  "biscuit-auth": {
+    "rust": null,
+    "links": null,
+    "yanked": false
+  },
+  "bytes": {
+    "rust": "1.57",
+    "links": null,
+    "yanked": false
+  },
+  "flate2": {
+    "rust": "1.67.0",
+    "links": null,
+    "yanked": false
+  },
+  "futures": {
+    "rust": "1.71",
+    "links": null,
+    "yanked": false
+  },
+  "getrandom": {
+    "rust": "1.85",
+    "links": null,
+    "yanked": false
+  },
+  "http-body-util": {
+    "rust": "1.61",
+    "links": null,
+    "yanked": false
+  },
+  "hyper": {
+    "rust": "1.63",
+    "links": null,
+    "yanked": false
+  },
+  "hyper-util": {
+    "rust": "1.85",
+    "links": null,
+    "yanked": false
+  },
+  "icu_normalizer": {
+    "rust": "1.88",
+    "links": null,
+    "yanked": false
+  },
+  "iroh": {
+    "rust": "1.91",
+    "links": null,
+    "yanked": false
+  },
+  "iroh-mdns-address-lookup": {
+    "rust": "1.91",
+    "links": null,
+    "yanked": false
+  },
+  "iroh-relay": {
+    "rust": "1.91",
+    "links": null,
+    "yanked": false
+  },
+  "libc": {
+    "rust": "1.65",
+    "links": null,
+    "yanked": false
+  },
+  "notify": {
+    "rust": "1.91",
+    "links": null,
+    "yanked": false
+  },
+  "rcgen": {
+    "rust": "1.88",
+    "links": null,
+    "yanked": false
+  },
+  "regex": {
+    "rust": "1.65",
+    "links": null,
+    "yanked": false
+  },
+  "reqwest": {
+    "rust": "1.85.0",
+    "links": null,
+    "yanked": false
+  },
+  "ring": {
+    "rust": "1.66.0",
+    "links": "ring_core_0_17_14_",
+    "yanked": false
+  },
+  "rusqlite": {
+    "rust": "1.89.0",
+    "links": "sqlite3",
+    "yanked": false
+  },
+  "rustls": {
+    "rust": "1.71",
+    "links": null,
+    "yanked": false
+  },
+  "ruzstd": {
+    "rust": "1.87",
+    "links": null,
+    "yanked": false
+  },
+  "schemars": {
+    "rust": "1.74",
+    "links": null,
+    "yanked": false
+  },
+  "serde": {
+    "rust": "1.71",
+    "links": null,
+    "yanked": false
+  },
+  "serde_json": {
+    "rust": "1.71",
+    "links": null,
+    "yanked": false
+  },
+  "serde_path_to_error": {
+    "rust": "1.61",
+    "links": null,
+    "yanked": false
+  },
+  "sha2": {
+    "rust": "1.88",
+    "links": null,
+    "yanked": false
+  },
+  "tokio": {
+    "rust": "1.85",
+    "links": null,
+    "yanked": false
+  },
+  "turmoil": {
+    "rust": null,
+    "links": null,
+    "yanked": false
+  },
+  "unicode-normalization": {
+    "rust": "1.36",
+    "links": null,
+    "yanked": false
+  },
+  "url": {
+    "rust": "1.63",
+    "links": null,
+    "yanked": false
+  },
+  "windows-sys": {
+    "rust": "1.85",
+    "links": null,
+    "yanked": false
+  },
+  "x25519-dalek": {
+    "rust": "1.85",
+    "links": null,
+    "yanked": false
+  }
+}

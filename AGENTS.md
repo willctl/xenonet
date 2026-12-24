@@ -59,6 +59,9 @@ answer the alignment check in `goals.md` in the design doc or the PR.
   machines into a network is the owner's to do, since XenoNet refuses it
   from under an agent; `simulate` with the `net-*` kinds stands in. The network itself is tested
   with three services in one process (`crates/xenonet-service/tests/net*.rs`).
+- A harness, API, protocol or library XenoNet integrates with has a record in
+  `integrations/`: `docs/guide/integration-upkeep.md` says how to take a new
+  version (`npm run integrations`) and what to update when you change its code.
 - Some paths are refused from under an agent (creating a network,
   `xenonet service install`). Their tests take the refused branch here and
   run in full only in CI, as does everything Windows-only, so look at the
@@ -124,6 +127,9 @@ tree. If XenoNet is connected (the `xenonet` MCP tools are there), use them:
 
 - Commit messages are Conventional Commits (`feat:`, `fix:`, `docs:`), one
   per logical change: a plain subject, then a body saying why.
+- A commit message ends with its body, and so does a pull request's text: no
+  trailers, links or footers after it. The author and committer are Will, as
+  in `main`'s commits, whatever the machine's git config says.
 - Comments are plain and explain why, like the code around them.
 - No new dependencies without a reason.
 - Paths under the home folder show as `~` in the UI. Keep personal paths,

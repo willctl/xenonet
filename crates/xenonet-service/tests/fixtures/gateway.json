@@ -339,12 +339,11 @@
     "body": "[{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ping\"}]"
    },
    "answer": {
-    "status": 200,
+    "status": 400,
     "headers": {
-     "content-type": "application/json",
-     "cache-control": "no-store"
+     "content-type": "application/json"
     },
-    "body": "{\"result\":{},\"jsonrpc\":\"2.0\",\"id\":2}"
+    "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"Bad Request: send one message at a time, not a batch\"},\"id\":null}"
    }
   },
   {

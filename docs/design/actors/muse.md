@@ -243,7 +243,7 @@ update feed were read.
 | Built with | A native app showing a bundled web app (`Contents/Resources/hatch/index.html`, 45 MB) in WebKit. Meta's own names for it are Endo (the Mac app) and Hatch (the web app and the iOS app) |
 | Processes | `Contents/MacOS/Muse`, and its crash reporter `Contents/MacOS/EndoCrashpadHandler`, both under launchd. Nothing ran under the app while it sat open |
 | Helpers, launch agents, login items | None: no XPC services or app extensions in the bundle, and nothing of Meta's in `~/Library/LaunchAgents`. Sparkle's `Updater.app` is inside the bundle |
-| Updates | Sparkle, from a feed anyone can read: `https://www.facebook.com/endo/release/appcast.xml?channel=production`, the app's `SUFeedURL`. On 2026-10-08 it listed 7.0, published on 7 Oct. The provider drift check reads it (`meta/muse-desktop`) |
+| Updates | Sparkle, from a feed anyone can read: `https://www.facebook.com/endo/release/appcast.xml?channel=production`, the app's `SUFeedURL`. On 2026-10-08 it listed 7.0, published on 7 Oct. `integrations/muse` records what was checked, and when. Homebrew's cask is disabled since 1 Oct, at 4.0, since the download needs a signed URL |
 | Network | One TLS connection to Meta. No local port or socket that another program could talk to |
 | Folders | The five of section 3, and `~/Library/Application Support/hatch/` (`AvatarCache`, `node-id.txt`). `Application Support/com.meta.endo` holds analytics and a storage folder; `Caches/com.meta.endo` a URL cache, WebKit's caches, `AuthRollout`, `MobileConfig` and `Crashpad`; `HTTPStorages` its cookies; `WebKit/com.meta.endo` the web app's IndexedDB and local storage. No log folder, and no conversation files: chats live in the cloud |
 

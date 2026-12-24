@@ -360,7 +360,7 @@ mod tests {
         let done = out.expect("signed in");
         assert_eq!(seen, [DevicePrompt { link: "https://auth.openai.com/codex/device".into(), code: "ABCD-12345".into() }], "the prompt, once");
         assert!(!done.line.contains('\n') && done.line.contains("made-up-refresh-one"));
-        assert_eq!((done.session.account_id.as_str(), done.session.plan.as_deref()), ("acct-made-up-1", Some("plus")));
+        assert_eq!((done.session.account_id.as_str(), done.session.plan.as_deref()), ("acct-made-up-1", Some("Plus")));
         assert!(!format!("{done:?}").contains("made-up-refresh") && !format!("{done:?}").contains("made-up-access"), "Debug holds no token: {done:?}");
         let lines: Vec<String> = calls(&w).into_iter().skip(before).collect();
         let at = |needle: &str| lines.iter().position(|l| l.contains(needle)).unwrap_or_else(|| panic!("{needle} in {lines:?}"));
@@ -484,7 +484,7 @@ mod tests {
         assert_eq!((prompt["link"].as_str(), prompt["code"].as_str(), prompt["minutes"].as_u64()), (Some("https://auth.openai.com/codex/device"), Some("ABCD-12345"), Some(15)));
         assert!(!prompt.to_string().contains("made-up-refresh"), "the answer carries no token");
         let out = flow.outcome(Duration::from_secs(30), "the store").expect("the outcome");
-        assert_eq!((out["signedIn"].clone(), out["kind"].clone(), out["plan"].clone()), (serde_json::json!(true), serde_json::json!("chatgpt"), serde_json::json!("plus")));
+        assert_eq!((out["signedIn"].clone(), out["kind"].clone(), out["plan"].clone()), (serde_json::json!(true), serde_json::json!("chatgpt"), serde_json::json!("Plus")));
         assert!(!out.to_string().contains("made-up"), "{out}");
         match chatgpt::read(&secrets, TARGET).expect("read") {
             Some(Kept::Session(k)) => assert!(k.json.contains("made-up-refresh-one")),

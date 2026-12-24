@@ -50,6 +50,7 @@ Where the code is loose, the schema is too:
 | `actor/*/v1`, `drift/record/v1` | As the contracts define them | The actors' enums are open |
 | `drift/log/v1` | drift.json: when you last looked, and the `drift/record/v1`s kept | |
 | `app/v1` | An entry of the app registry (`src/shared/apps.js`, embedded in `crates/xenonet-adapter` as `apps.json`): an app XenoNet knows sessions of, and what's fixed about it. `test/apps.test.js` checks every entry | The apps XenoNet only observes have their id, name and numbat's names only |
+| `integration/v1` | An integration's record (`integrations/<id>/integration.json`): the versions it was verified with, where new ones are published, and the files that depend on each part of it. `scripts/integrations.mjs check` holds every record to it ([integration-upkeep.md](../guide/integration-upkeep.md)) | |
 
 ## Versions
 
@@ -144,24 +145,24 @@ the sources, the drift record and the rules; this is how they're built.
 | `anthropic/claude-code/config` | `~/.claude.json`'s `oauthAccount`, and XenoNet's own `mcpServers` entry | `adapters/claude-code` (the account) | None in the file | `*` |
 | `anthropic/claude-desktop/session` | Claude desktop's `claude-code-sessions/**/local_*.json` | `adapters/claude-code/src/reader/listing.rs` | None in the files | `*` |
 | `anthropic/claude-desktop/plan-usage` | Claude desktop's `plan-usage-history.json` | Plan usage (`xenonet-state`'s live runtime) | The file's own `version` | `2` |
-| `anthropic/agent-sdk/session-listing` | What `listSessions()` returns | `adapters/claude-code/src/reader/listing.rs` | The installed SDK's (its `package.json`) | `>=0.3.0 <0.4.0` |
-| `anthropic/agent-sdk/session-message` | What `getSessionMessages()` returns | `adapters/claude-code/src/reader/listing.rs` | The installed SDK's | `>=0.3.0 <0.4.0` |
-| `anthropic/oauth/usage` | Anthropic's `/api/oauth/usage` answer | Plan usage (`xenonet-sources`' `claude_usage`) | None in the answer (the request pins `anthropic-beta: oauth-2025-04-20`) | `*` |
+| `anthropic/agent-sdk/session-listing` | What `listSessions()` returns, as XenoNet's own reading of the files gives it | `adapters/claude-code/src/reader/listing.rs` | The SDK release that reading follows (`sdk::VERSION`) | `>=0.3.0 <0.4.0` |
+| `anthropic/agent-sdk/session-message` | What `getSessionMessages()` returns, read the same way | `adapters/claude-code/src/reader/listing.rs` | The same | `>=0.3.0 <0.4.0` |
+| `anthropic/oauth/usage` | Anthropic's `/api/oauth/usage` answer | Plan usage (`adapters/claude-code`'s `usage`) | None in the answer (the request pins `anthropic-beta: oauth-2025-04-20`) | `*` |
 | `openai/codex/rollout-line` | A line of a Codex rollout (`~/.codex/sessions/**`, and archived ones) | The live tailer, stats and search, through `adapters/codex`'s line format; a thread whose items the app-server can't list | Codex's, from the rollout's first line (`session_meta`'s `cli_version`), kept per file | `<1.0.0` |
 | `openai/codex/app-server` | The `codex app-server` results XenoNet reads, by method: `initialize`, `thread/list`, `thread/items/list` | `adapters/codex/src/reader/app_server.rs` | Codex's, from `initialize`'s `userAgent` (`<client>/<version> (…)`) | `<1.0.0` |
 | `openai/codex/state-db` | The rows XenoNet queries in `state_5.sqlite`: `projects` (id, name) and `project_roots` (project_id, path) | `adapters/codex/src/reader/state_db.rs` | The file's number; a `state_<n>.sqlite` of another number is a new version | `5` |
 | `openai/codex/auth-claims` | The claims XenoNet reads from `auth.json`'s ID token (never the tokens) | `adapters/codex` (the account) | None in the claims | `*` |
 | `github/gh/hosts` | gh's `hosts.yml`, as a keys-only view of its YAML (`ghHostsShape`: every value is `""`, so no token or name is in it) | Identities (`xenonet-state`) | None in the file | `*` |
-| `nous/hermes-agent/state-db` | What Hermes Agent's observer reads of `state.db`: sessions by named columns, messages' roles, tool names and times, the `path` argument of `write_file` and `patch` calls (taken out by SQLite's `json_extract`), and the backends' heartbeats | `adapters/hermes` (`files.rs`) | The database's own `schema_version` | `<=31` |
-| `nous/hermes-agent/spawn-ledger` | `spawn-ledger.json`: Hermes's long-lived processes, never their `argv` | `adapters/hermes` (`files.rs`) | Hermes's, from its build stamp's `baseVersion` | `<1.0.0` |
-| `nous/hermes-agent/gateway-state` | `gateway_state.json`: the gateway's state, heartbeat and platforms' states | `adapters/hermes` (`files.rs`) | Hermes's | `<1.0.0` |
-| `nous/hermes-agent/processes` | `processes.json`: the background processes Hermes runs, never their commands | `adapters/hermes` (`files.rs`) | Hermes's | `<1.0.0` |
-| `nous/hermes-agent/cron-jobs` | `cron/jobs.json`: when each job runs, how its last run went, and its folder; never names or prompts | `adapters/hermes` (`files.rs`) | Hermes's | `<1.0.0` |
-| `nous/hermes-agent/cron-ticker` | `cron/ticker_heartbeat` and `ticker_last_success`, one line each, read into a shape | `adapters/hermes` (`files.rs`) | Hermes's | `<1.0.0` |
+| `nous/hermes-agent/state-db` | What Hermes Agent's observer reads of `state.db`: sessions by named columns, messages' roles, tool names and times, the `path` argument of `write_file` and `patch` calls (taken out by SQLite's `json_extract`), and the backends' heartbeats | `adapters/hermes` (`files.rs`) | The database's own `schema_version` | `<=35` |
+| `nous/hermes-agent/spawn-ledger` | `spawn-ledger.json`: Hermes's long-lived processes, never their `argv` | `adapters/hermes` (`files.rs`) | Hermes's, from its build stamp's `baseVersion` | `<2.0.0` |
+| `nous/hermes-agent/gateway-state` | `gateway_state.json`: the gateway's state, heartbeat and platforms' states | `adapters/hermes` (`files.rs`) | Hermes's | `<2.0.0` |
+| `nous/hermes-agent/processes` | `processes.json`: the background processes Hermes runs, never their commands | `adapters/hermes` (`files.rs`) | Hermes's | `<2.0.0` |
+| `nous/hermes-agent/cron-jobs` | `cron/jobs.json`: when each job runs, how its last run went, and its folder; never names or prompts | `adapters/hermes` (`files.rs`) | Hermes's | `<2.0.0` |
+| `nous/hermes-agent/cron-ticker` | `cron/ticker_heartbeat` and `ticker_last_success`, one line each, read into a shape | `adapters/hermes` (`files.rs`) | Hermes's | `<2.0.0` |
 | `nous/hermes-agent/install-stamp` | `hermes-agent/install-stamp.json`, Hermes's build stamp | `adapters/hermes` (`files.rs`) | Its own `schemaVersion` | `<=2` |
 | `anomaly/opencode/db` | `opencode.db`, OpenCode's session database (experimental reader) | `adapters/opencode` | The newest session's own `version` | `*` |
 | `google/gemini-cli/chat-record` | `~/.gemini/tmp/*/chats/session-*.jsonl`, Gemini CLI's chat records (experimental reader) | `adapters/gemini-cli` | None; the newest schema | `*` |
-| `github/copilot-cli/session-event` | `~/.copilot/session-state/<id>/events.jsonl`, Copilot CLI's session events (experimental reader) | `adapters/copilot` | `session.start`'s `version` | `1` |
+| `github/copilot-cli/session-event` | `$COPILOT_HOME/session-state/<id>/events.jsonl` (`~/.copilot` by default), Copilot CLI's session events (experimental reader) | `adapters/copilot` | `session.start`'s `version` | `1` |
 | `anysphere/cursor/hook-input` | The file `scripts/cursor/hook.mjs` writes from Cursor's hook input (experimental reader) | `adapters/cursor` | `cursor_version` | `*` |
 | `spacexai/grok-build/session-summary` | `~/.grok/sessions/<encoded cwd>/<id>/summary.json`, a Grok Build session's index entry | `adapters/grok-build/src/reader/listing.rs` | None in the file | `*` |
 | `spacexai/grok-build/update-line` | A line of a Grok Build session's `updates.jsonl`, a session update in its envelope | The live tailer, stats and search, through `adapters/grok-build`'s line format | None in the lines | `*` |
@@ -170,7 +171,8 @@ the sources, the drift record and the rules; this is how they're built.
 
 Not covered, since the contracts don't list them: the Remote Control
 owner line the identities reader finds in a transcript's first 64 KB, the
-settings files and `codex mcp get` that connecting reads, hook payloads,
+settings files and `codex mcp get` that connecting reads, hook payloads
+(Claude Code's are in `integrations/claude-code/contract/hooks.json`),
 the CLIs' version and sign-in outputs, git's files and output, project
 manifests and context pages. Of Hermes's sources in
 [actors/hermes.md](actors/hermes.md), the

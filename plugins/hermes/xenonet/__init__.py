@@ -21,9 +21,11 @@ Standard library only.
 from __future__ import annotations
 
 import json
+import inspect
 import logging
 import os
 import queue
+import re
 import shutil
 import stat
 import subprocess
@@ -41,8 +43,12 @@ TIMEOUT_S = 0.6
 SEND_TIMEOUT_S = 8.0
 DOWN_S = 30.0
 QUEUE_MAX = 256
-EDIT_TOOLS = ("write_file", "patch", "edit_file", "apply_patch")
+EDIT_TOOLS = ("write_file", "patch")
 RUN_TOOLS = ("terminal",)
+PATHS_MAX = 20
+# The files a `patch` call in OpenAI's apply_patch form names, at the start of
+# their lines; the rest of that text is content and is never kept.
+PATCH_FILE = re.compile(r"^\*\*\*\s*(?:(?:Add|Update|Delete)\s+File|Move\s+to):\s*(.+?)\s*$", re.M)
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
@@ -131,14 +137,27 @@ def ports():
     return (int(given),) if given.isdigit() else PORTS
 
 
-def edited_path(tool, args):
-    """The absolute path an edit tool wrote, else None."""
+def edited_paths(tool, args, cwd=None):
+    """The absolute paths an edit tool wrote: its `path`, or the files a patch
+    names. One given relative is under the session's folder, when known."""
     if tool not in EDIT_TOOLS or not isinstance(args, dict):
-        return None
-    p = args.get("path") or args.get("file_path")
-    if isinstance(p, str) and os.path.isabs(p) and len(p) <= 1024 and "\n" not in p:
-        return p
-    return None
+        return []
+    body = args.get("patch") if tool == "patch" else None
+    given = [args.get("path")] if args.get("path") else PATCH_FILE.findall(body) if isinstance(body, str) else []
+    out = []
+    for p in given:
+        if not isinstance(p, str) or "\n" in p or "\0" in p:
+            continue
+        p = os.path.expanduser(p)
+        if not os.path.isabs(p):
+            if not cwd:
+                continue
+            p = os.path.join(cwd, p)
+        # Spelled one way, so the same file named twice is one.
+        p = os.path.normpath(p)
+        if len(p) <= 1024 and p not in out:
+            out.append(p)
+    return out[:PATHS_MAX]
 
 
 def frame(message):
@@ -168,9 +187,21 @@ def reply_hint(message, sender):
 class Reporter:
     """Queues facts from the hooks and sends them from one thread."""
 
-    def __init__(self, token, inject, ports_=None, clock=time.time, opener=None, state_file=None):
+    def __init__(self, token, inject, ports_=None, clock=time.time, opener=None, state_file=None, where=None, keyed=True, takes=None):
         self.token = token
+        # Hands Hermes a message for a session: whether Hermes took it.
         self.inject = inject
+        # Whether Hermes takes one by a session's key, else only for the CLI
+        # it runs, whichever session that's in.
+        self.keyed = keyed
+        # Whether Hermes would take one now, asked before any is read.
+        self.takes = takes or (lambda: True)
+        # Messages read from XenoNet that Hermes hasn't taken yet.
+        self.held = []
+        # The folder the session a hook runs for works in. Hermes 1.x runs
+        # every session inside its gateway, whose own folder says nothing.
+        self.where = where
+        self.cwd = None if where else os.getcwd()
         self.ports = ports_ or ports()
         self.clock = clock
         self.opener = opener or urllib.request.urlopen
@@ -192,12 +223,38 @@ class Reporter:
         except queue.Full:
             pass
 
+    def learn(self, kw):
+        """What a hook says of the session it runs for: its key and folder."""
+        key = session_key_of(kw) or (None if self.keyed else kw.get("session_id"))
+        self.session_key = key or self.session_key
+        if self.where:
+            try:
+                cwd = self.where()
+            except Exception:
+                cwd = None
+            if isinstance(cwd, str) and os.path.isabs(cwd):
+                self.cwd = cwd
+
     def on_session_start(self, **kw):
-        self.session_key = session_key_of(kw) or self.session_key
+        self.learn(kw)
         self.note({"beat": True})
 
     def on_session_end(self, **kw):
-        self.note({"event": {"kind": "finished", "subject": "session"}})
+        """Hermes runs this at the end of every turn, a subagent's too, which
+        subagent_stop tells of. The session goes on."""
+        if kw.get("platform") == "subagent" or kw.get("interrupted"):
+            return
+        self.note({"event": {"kind": "failed" if kw.get("failed") else "finished", "subject": "turn"}})
+
+    def on_session_finalize(self, **kw):
+        """The session itself is over: closed, reset or left. Hermes 1.x's
+        gateway outlives a local one and takes no message for it, so its key,
+        which ends in its id, is forgotten: the next session has its own."""
+        sid = kw.get("session_id")
+        if isinstance(sid, str) and sid and str(self.session_key or "").endswith(sid):
+            self.session_key = None
+        if kw.get("platform") != "subagent" and sid:
+            self.note({"event": {"kind": "finished", "subject": "session"}})
 
     def on_admission(self, **kw):
         """Hermes runs this for every message a session takes in, and passes
@@ -209,23 +266,24 @@ class Reporter:
         return None
 
     def on_llm(self, **kw):
-        """Every model call runs inside its session's turn, so this learns
-        the session even when a turn uses no tool."""
-        self.session_key = session_key_of(kw) or self.session_key
+        """Every turn runs this inside its session, so it learns the session
+        even when a turn uses no tool."""
+        self.learn(kw)
 
     def pre_tool(self, **kw):
         self.last_work = self.clock()
-        self.session_key = session_key_of(kw) or self.session_key
+        self.learn(kw)
 
     def post_tool(self, **kw):
-        # A tool counts when it has run, not when it is tried.
+        # An edit counts when it went through, a command when it ran: Hermes
+        # says so in `status` (ok, error, blocked, cancelled, timeout).
         self.last_work = self.clock()
-        self.session_key = session_key_of(kw) or self.session_key
-        tool = kw.get("tool_name")
-        path = edited_path(tool, kw.get("args"))
-        if path:
-            self.note({"event": {"kind": "edited", "paths": [path]}})
-        elif tool in RUN_TOOLS:
+        self.learn(kw)
+        tool, status = kw.get("tool_name"), kw.get("status") or "ok"
+        paths = edited_paths(tool, kw.get("args"), self.cwd) if status == "ok" else []
+        if paths:
+            self.note({"event": {"kind": "edited", "paths": paths}})
+        elif tool in RUN_TOOLS and status != "blocked":
             self.note({"event": {"kind": "ran", "count": 1}})
 
     def subagent_start(self, **kw):
@@ -233,7 +291,9 @@ class Reporter:
         self.note({"beat": True})
 
     def subagent_stop(self, **kw):
-        self.note({"event": {"kind": "finished", "subject": "task"}})
+        status = kw.get("child_status")
+        if status != "interrupted":
+            self.note({"event": {"kind": "failed" if status in ("failed", "error", "timeout") else "finished", "subject": "task"}})
 
     # -- the sender --------------------------------------------------------
 
@@ -272,19 +332,29 @@ class Reporter:
 
     def heartbeat(self):
         working = self.clock() - self.last_work < WORKING_S
-        answer = self.call("POST", "/api/actors/heartbeat", {
+        beat = {
             "schema": "actor/report/v1", "instance": self.instance,
-            "presence": "working" if working else "idle", "cwd": os.getcwd(), "pid": os.getpid(),
-        })
-        self.remember(answer is not None)
+            "presence": "working" if working else "idle", "pid": os.getpid(),
+        }
+        if self.cwd:
+            beat["cwd"] = self.cwd
+        answer = self.call("POST", "/api/actors/heartbeat", beat)
+        unread = (answer or {}).get("unread") or 0
+        waiting = 0
         # Another Hermes process (a TUI host, a gateway) may hold the session:
-        # one that has none leaves the message unread for it.
-        if answer and answer.get("unread") and self.session_key:
-            self.deliver()
+        # one that has none leaves the message unread for it. So does one
+        # whose owner lets no message in: XenoNet keeps it, this doesn't last.
+        if self.held or unread:
+            if not self.takes():
+                waiting = unread
+            elif self.session_key:
+                self.deliver(unread)
+        self.remember(answer is not None, waiting + len(self.held))
 
-    def remember(self, ok):
+    def remember(self, ok, held=0):
         """Leaves `state.json` beside the plugin for xenonet doctor: when the
-        last heartbeat was answered. Times and a flag, nothing else."""
+        last heartbeat was answered, and how many messages wait for Hermes to
+        take them. Times, a flag and a count, nothing else."""
         if not self.state_file or (ok is False and self.was_ok is False):
             return
         self.was_ok = ok
@@ -292,19 +362,37 @@ class Reporter:
             tmp = self.state_file + ".tmp"
             fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
             with os.fdopen(fd, "w", encoding="utf-8") as f:
-                json.dump({"ok": ok, "at": int(self.clock() * 1000)}, f)
+                said = {"ok": ok, "at": int(self.clock() * 1000)}
+                if held:
+                    said["held"] = held
+                json.dump(said, f)
             os.replace(tmp, self.state_file)
         except OSError:
             pass
 
-    def deliver(self):
-        got = self.call("POST", "/api/engine/inbox", {}) or []
-        # The inbox answers a list of messages (a dict with `messages` too).
-        for m in got.get("messages", []) if isinstance(got, dict) else got:
+    def deliver(self, unread=1):
+        """Hands Hermes the waiting messages. Reading XenoNet's inbox takes
+        them out of it, so one Hermes refuses all the same (its session
+        just closed) is held and tried again at the next heartbeat, and no
+        more are read until it goes through."""
+        if self.hand_over() and unread:
+            got = self.call("POST", "/api/engine/inbox", {}) or []
+            # The inbox answers a list of messages (a dict with `messages` too).
+            self.held.extend(got.get("messages", []) if isinstance(got, dict) else got)
+            self.hand_over()
+
+    def hand_over(self):
+        """Whether Hermes took every message held."""
+        while self.held:
             try:
-                self.inject(frame(m), self.session_key)
+                took = self.inject(frame(self.held[0]), self.session_key)
             except Exception:
-                log.warning("xenonet: a message couldn't be handed to Hermes")
+                took = False
+            if not took:
+                log.debug("xenonet: Hermes didn't take a message; it's kept for the next heartbeat")
+                return False
+            self.held.pop(0)
+        return True
 
     def reply(self, text, reply_to=None, to=None):
         """Sends a message as this actor: to whoever sent `reply_to`, or to
@@ -356,6 +444,25 @@ class Reporter:
             self.thread.start()
 
 
+def takes_keys(ctx):
+    """Whether Hermes takes a message by a session's key: since 0.20.1."""
+    try:
+        return "session_key" in inspect.signature(ctx.inject_message).parameters
+    except (TypeError, ValueError):
+        return True
+
+
+def lets_in(ctx, keyed):
+    """Whether Hermes would take a message now: its running CLI always does,
+    its gateway when the owner allows it, and before session keys nothing
+    else did. Hermes has no public way to ask, so where this can't tell, the
+    message is tried."""
+    try:
+        return ctx._manager._cli_ref is not None or (keyed and bool(ctx._gateway_injection_allowed()))
+    except Exception:
+        return True
+
+
 def register(ctx):
     """Hermes's entry point. Does nothing, quietly, without the owner's token."""
     token = read_token(os.path.join(HERE, "token"))
@@ -363,9 +470,15 @@ def register(ctx):
         if ask_for_token():
             log.info("xenonet: asked XenoNet for a token; allow Hermes Agent in XenoNet's window")
         return
-    r = Reporter(token, lambda text, key: ctx.inject_message(text, "user", session_key=key), state_file=os.path.join(HERE, "state.json"))
+    keyed = takes_keys(ctx)
+    r = Reporter(
+        token, lambda text, key: ctx.inject_message(text, "user", **({"session_key": key} if keyed else {})),
+        state_file=os.path.join(HERE, "state.json"), where=getattr(ctx, "session_cwd", None), keyed=keyed,
+        takes=lambda: lets_in(ctx, keyed),
+    )
     for name, fn in (
         ("on_session_start", r.on_session_start), ("on_session_end", r.on_session_end),
+        ("on_session_finalize", r.on_session_finalize),
         ("pre_llm_call", r.on_llm), ("post_llm_call", r.on_llm), ("post_gateway_admission", r.on_admission),
         ("pre_tool_call", r.pre_tool), ("post_tool_call", r.post_tool),
         ("subagent_start", r.subagent_start), ("subagent_stop", r.subagent_stop),

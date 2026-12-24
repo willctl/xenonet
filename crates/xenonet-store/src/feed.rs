@@ -274,6 +274,24 @@ impl Db {
         rows.iter().map(|t| entry_of(t)).collect()
     }
 
+    /// The id of the kept entry this machine wrote at `at` in `network`, by
+    /// its header, which stays when a compaction drops the entry.
+    pub fn feed_out_id(&self, network: &str, at: Pos) -> R<Option<String>> {
+        let header: Option<String> = self.read(|c| {
+            Ok(c.query_row("SELECT header FROM feed_out WHERE network = ?1 AND inc = ?2 AND seq = ?3", params![network, int(at.inc)?, int(at.seq)?], |r| r.get(0)).optional()?)
+        })?;
+        Ok(header.map(|h| header_of(&h)).transpose()?.map(|h| h.id()))
+    }
+
+    /// The kept entries this machine wrote in `network` go, headers too:
+    /// before it writes what it still holds again in a new incarnation.
+    pub fn drop_feed_out(&self, network: &str) -> R<()> {
+        self.write(|c| {
+            c.execute("DELETE FROM feed_out WHERE network = ?1", params![network])?;
+            Ok(())
+        })
+    }
+
     /// The answer to a member that wants this machine's feed in `network`
     /// from after `after`, when that's below the floor its latest compact
     /// entry set: the compact entry, the live entries from there on, and
@@ -368,9 +386,47 @@ impl Db {
         rows.into_iter().map_while(|(e, open)| e.map(|e| (e, open))).map(|(e, open)| Ok((entry_of(&e)?, open == 1))).collect()
     }
 
+    /// The kept entries of `kind` applied here in `network` whose body names
+    /// `intent`, in the order this machine took them: those on an intent it
+    /// may not have had yet.
+    pub fn feed_in_on_intent(&self, network: &str, kind: Kind, intent: &str) -> R<Vec<FeedEntry>> {
+        let rows: Vec<String> = self.read(|c| {
+            let mut q =
+                c.prepare("SELECT entry FROM feed_in WHERE network = ?1 AND kind = ?2 AND entry IS NOT NULL AND json_extract(entry, '$.body.intent') = ?3 ORDER BY stored")?;
+            let rows = q.query_map(params![network, kind.as_str(), intent], |r| r.get(0))?.collect::<Result<Vec<_>, _>>()?;
+            Ok(rows)
+        })?;
+        rows.iter().map(|e| entry_of(e)).collect()
+    }
+
+    /// The kept entries of `kind` this machine wrote in `network`, and still
+    /// holds, whose body names `intent`, in order.
+    pub fn feed_out_on_intent(&self, network: &str, kind: Kind, intent: &str) -> R<Vec<FeedEntry>> {
+        let rows: Vec<String> = self.read(|c| {
+            let mut q =
+                c.prepare("SELECT entry FROM feed_out WHERE network = ?1 AND kind = ?2 AND entry IS NOT NULL AND json_extract(entry, '$.body.intent') = ?3 ORDER BY inc, seq")?;
+            let rows = q.query_map(params![network, kind.as_str(), intent], |r| r.get(0))?.collect::<Result<Vec<_>, _>>()?;
+            Ok(rows)
+        })?;
+        rows.iter().map(|e| entry_of(e)).collect()
+    }
+
     /// How many kept entries are held behind a gap in `network`.
     pub fn feed_held_count(&self, network: &str) -> R<u64> {
         self.read(|c| Ok(num(c.query_row("SELECT count(*) FROM feed_held WHERE network = ?1", params![network], |r| r.get(0))?)))
+    }
+
+    /// The entries of `kind` this machine applied of `author`'s feed in
+    /// `network` after `after` that are still open, in order.
+    pub fn feed_in_open(&self, author: &str, network: &str, kind: Kind, after: Pos) -> R<Vec<FeedEntry>> {
+        let rows: Vec<String> = self.read(|c| {
+            let mut q = c.prepare(
+                "SELECT entry FROM feed_in WHERE author = ?1 AND network = ?2 AND kind = ?3 AND open = 1 AND entry IS NOT NULL AND (inc > ?4 OR (inc = ?4 AND seq > ?5)) ORDER BY inc, seq",
+            )?;
+            let rows = q.query_map(params![author, network, kind.as_str(), int(after.inc)?, int(after.seq)?], |r| r.get(0))?.collect::<Result<Vec<_>, _>>()?;
+            Ok(rows)
+        })?;
+        rows.iter().map(|e| entry_of(e)).collect()
     }
 
     /// The receiver's side of the feeds, for a `Feed` to offer entries

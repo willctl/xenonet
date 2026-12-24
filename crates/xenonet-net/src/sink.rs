@@ -172,6 +172,9 @@ impl Sink for SinkSlot {
     fn linked(&self, up: bool) {
         self.get().linked(up);
     }
+    fn peer_up(&self, host: &str, network: &str) {
+        self.get().peer_up(host, network);
+    }
     fn removed(&self, host: &str) {
         self.get().removed(host);
     }

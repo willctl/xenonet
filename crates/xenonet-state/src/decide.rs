@@ -15,7 +15,7 @@ use std::sync::OnceLock;
 use xenonet_text::text::to_number;
 use xenonet_text::units::to_fixed;
 
-pub const DECISIONS_URL: &str = "https://openrouter.ai/api/alpha/decisions";
+pub const DECISIONS_URL: &str = "https://openrouter.ai/api/v1/decisions";
 pub const DEFAULT_MODEL: &str = "~typesafe/jev-latest";
 pub const KEY_TARGET: &str = "XenoNet/OpenRouter/decisions";
 /// An OpenRouter key.
@@ -154,5 +154,25 @@ mod tests {
         let (line, e) = unreachable(DECISIONS_URL, "x", true, "");
         assert_eq!(line.message, "couldn't reach openrouter.ai for a x decision: it took too long");
         assert_eq!(e.code, "unreachable");
+    }
+
+    // What OpenRouter's own client sends and reads, from the probe of
+    // integrations/openrouter.
+    #[test]
+    fn requests_and_answers_are_openrouters() {
+        let file = format!("{}/../../integrations/openrouter/contract/api.json", env!("CARGO_MANIFEST_DIR"));
+        let api: Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
+        let has = |part: &str, field: &str| api["decisions"][part].as_array().unwrap().contains(&json!(field));
+        assert_eq!(DECISIONS_URL, format!("{}{}", api["base"].as_str().unwrap(), api["decisions"]["path"].as_str().unwrap()));
+        let (_, body) = request("m", "sk-or-k", Some(&json!({})), Some(&json!({})));
+        let body: Map<String, Value> = serde_json::from_str(&body).unwrap();
+        for k in body.keys() {
+            assert!(has("request", k), "{k}");
+        }
+        assert!(has("provider", "zdr"));
+        for k in ["answers", "model", "provider", "usage"] {
+            assert!(has("response", k), "{k}");
+        }
+        assert!(has("usage", "cost"));
     }
 }

@@ -14,7 +14,8 @@
 //! - `names`: ids and names in a reader's order;
 //! - `url`: text percent-encoded as URLs carry it, and a URL's host;
 //! - `shown`: text from outside as one safe line, its control and invisible characters written out;
-//! - `value`: JSON values read field by field, cut, counted and compared.
+//! - `value`: JSON values read field by field, cut, counted and compared;
+//! - `version`: a program's version, found in what it prints, and compared.
 
 pub mod json;
 pub mod names;
@@ -27,3 +28,4 @@ pub mod units;
 pub mod url;
 pub mod utf16;
 pub mod value;
+pub mod version;

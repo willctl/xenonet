@@ -1,0 +1,48 @@
+{
+  "schema": "integration/v1",
+  "id": "iroh-relay",
+  "name": "iroh relay",
+  "kind": "protocol",
+  "owner": [
+    "crates/xenonet-net/src/endpoint.rs",
+    "crates/xenonet-net/src/doctor.rs",
+    "docs/guide/own-relay.md",
+    "scripts/lab/guest.sh"
+  ],
+  "upstream": [
+    {
+      "name": "iroh-relay",
+      "registry": "crates",
+      "channel": "latest",
+      "verified": "1.7.0",
+      "checked": "2026-12-23"
+    },
+    {
+      "name": "iroh",
+      "registry": "crates",
+      "channel": "latest",
+      "verified": "1.7.0",
+      "checked": "2026-12-23"
+    }
+  ],
+  "surfaces": [
+    {
+      "name": "relay settings, /healthz and n0's relays",
+      "how": "package",
+      "used": [
+        "docs/guide/own-relay.md",
+        "scripts/lab/guest.sh",
+        "crates/xenonet-net/src/doctor.rs",
+        "crates/xenonet-net/src/nodes.rs"
+      ],
+      "snapshot": "contract/relay.json",
+      "source": "the iroh-relay and iroh crates",
+      "verified": "1.7.0"
+    }
+  ],
+  "minimum": null,
+  "unverified": [
+    "A relay from 1.6.0 on offers relay protocol v3, which binds a client's handshake to the relay's URL, only when it knows its URLs (tls.hostname, or the new relay_urls key). The guide's config for your own certificate names neither: add relay_urls to it when the pin moves."
+  ],
+  "notes": "Read against 1.7.0 too: every setting the guide and the lab use is still there, and n0's relays have the same names. crates/xenonet-net/src/relay_tests.rs runs a real relay at the pinned version."
+}

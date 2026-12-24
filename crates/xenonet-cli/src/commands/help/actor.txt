@@ -34,7 +34,8 @@ For an actor, with XENONET_ACTOR_TOKEN_FILE=<file> (or XENONET_ACTOR_TOKEN):
                                    arrives: printed (as JSON lines with
                                    --json), or given to the program on its
                                    standard input, one run per message
-  xenonet actor send <to> <text>   to a session or actor, "repo" or "all"
+  xenonet actor send <to> <text> [--reply-to <id>]
+                                   to a session or actor, "repo" or "all"
   xenonet actor leave              its token stops working
 
 Yours, from your own terminal:

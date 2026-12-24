@@ -70,6 +70,14 @@ fn read_json(file: &Path) -> Value {
     serde_json::from_str(&std::fs::read_to_string(file).unwrap_or_else(|e| panic!("{}: {e}", file.display()))).unwrap()
 }
 
+// A golden, with the day the prices were checked where it says so: that
+// moves each time they are, and nothing else a golden holds does.
+fn read_golden(file: &str) -> Value {
+    let text = std::fs::read_to_string(tests_dir().join("golden").join(file)).unwrap_or_else(|e| panic!("{file}: {e}"));
+    let prices = read_json(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../xenonet-model/src/usage/pricing.json"));
+    serde_json::from_str(&text.replace("<prices checked>", prices["checked"].as_str().unwrap())).unwrap()
+}
+
 // ---------- the fixture home ----------
 
 // A placeholder's seconds from the start, in `{{name:N}}` at `at`, and
@@ -675,7 +683,7 @@ fn the_service_and_the_command_answer_as_the_js_did() {
         if refused && traces {
             continue;
         }
-        let golden = step["golden"].as_str().map(|f| (f, read_json(&tests_dir().join("golden").join(f))));
+        let golden = step["golden"].as_str().map(|f| (f, read_golden(f)));
         let mut d = Vec::new();
         if let Some(route) = step["get"].as_str() {
             let with = (step["credential"] != false).then_some(credential.as_str());

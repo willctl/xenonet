@@ -18,10 +18,10 @@ The connection between two machines is QUIC, end to end, keyed by each machine's
 
   The metrics port (9090 by default) is for you alone: bind it to `127.0.0.1` or turn it off.
 - **A TLS certificate**: from Let's Encrypt, which `iroh-relay` gets and renews by itself, or one you have, from a public CA or your own.
-- **`iroh-relay` at the iroh version XenoNet uses**, 1.4.1:
+- **`iroh-relay` at the iroh version XenoNet uses**, 1.7.0:
 
   ```bash
-  cargo install --locked --features server iroh-relay --version 1.4.1
+  cargo install --locked --features server iroh-relay --version 1.7.0
   ```
 
   This needs Rust 1.91 or later. The binary lands in `~/.cargo/bin`; copy it to `/usr/local/bin` for the service below.
@@ -57,6 +57,13 @@ manual_key_path = "/etc/iroh-relay/relay.key"
 ```
 
 `relay.pem` holds the relay's certificate, then any intermediates. The certificate has to name what the URL names: `relay.example.net`, or the IP address for `https://203.0.113.7`.
+
+Once every machine runs a XenoNet newer than 0.8.7, you can have the relay take only sign-ins made to its own address, so another relay your machines use can't pass itself off as one of them here. Two lines above `[tls]`, the first naming the relay exactly as the network lists it:
+
+```toml
+relay_urls = ["https://relay.example.net/"]
+min_protocol_version = "iroh-relay-v3"
+```
 
 Leave `access` out, which lets everyone relay. XenoNet doesn't send a relay token yet, so a relay that asks for one turns your machines away. What it carries is sealed either way.
 
@@ -94,7 +101,7 @@ sudo systemctl enable --now iroh-relay
 curl https://relay.example.net/healthz
 ```
 
-The last line answers `{"status":"ok","version":"1.4.1",…}` once the relay has its certificate.
+The last line answers `{"status":"ok","version":"1.7.0",…}` once the relay has its certificate.
 
 ## Adding it to a network
 

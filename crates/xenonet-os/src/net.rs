@@ -26,11 +26,19 @@ impl Fetched {
     }
 }
 
+/// TLS's cryptography, the same for every connection XenoNet makes: ring,
+/// which the network's signatures and QUIC are on too, so the binary holds
+/// one library for it.
+#[expect(deprecated, reason = "rustls marks ring for having no post-quantum key exchange; aws-lc-rs would be a second library beside ring")]
+pub fn tls_provider() -> rustls::crypto::CryptoProvider {
+    rustls::crypto::ring::default_provider()
+}
+
 /// The service's one client.
 pub fn client() -> &'static reqwest::Client {
     static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
     CLIENT.get_or_init(|| {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = tls_provider().install_default();
         reqwest::Client::builder().user_agent(concat!("xenonet/", env!("CARGO_PKG_VERSION"))).build().expect("an HTTPS client")
     })
 }

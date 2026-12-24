@@ -117,11 +117,64 @@ fn recorded(adytum_home: &std::path::Path) -> Vec<(String, String)> {
     out
 }
 
+/// What the last `xenonet cells check` of the cell behind `wall` came to.
+/// The record names only the points found; whether something has changed
+/// since is for `xenonet cells`, which knows this XenoNet's versions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Checked {
+    None,
+    Unreadable,
+    Open,
+    Partial,
+    Held,
+}
+
+fn checked(adytum_home: &std::path::Path, wall: &str) -> Checked {
+    let text = match std::fs::read_to_string(adytum_home.join("xn-checks").join(format!("{wall}.json"))) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Checked::None,
+        Err(_) => return Checked::Unreadable,
+    };
+    let points = parse(&text).and_then(|v| v.get("points").and_then(Value::as_array).cloned()).unwrap_or_default();
+    let is = |p: &Value, verdict: &str| p.get("verdict").and_then(Value::as_str) == Some(verdict);
+    if points.is_empty() {
+        Checked::Unreadable
+    } else if points.iter().any(|p| is(p, "open")) {
+        Checked::Open
+    } else if points.iter().all(|p| is(p, "held")) {
+        Checked::Held
+    } else {
+        Checked::Partial
+    }
+}
+
 fn prepared(demo: bool) -> Value {
     if demo {
         return prepared_verdict(&[("wall_nova_0123456789abcdef".into(), "2.1.999 (Claude Code)".into())]);
     }
-    prepared_verdict(&adytum::home().map(|h| recorded(&h)).unwrap_or_default())
+    let Some(home) = adytum::home() else { return prepared_verdict(&[]) };
+    let cells = recorded(&home);
+    with_checks(prepared_verdict(&cells), &cells.iter().map(|(wall, _)| checked(&home, wall)).collect::<Vec<_>>())
+}
+
+/// The verdict on the prepared cells, with the worst that is known of their walls.
+fn with_checks(verdict: Value, checks: &[Checked]) -> Value {
+    let detail = verdict.get("detail").and_then(Value::as_str).unwrap_or_default().to_string();
+    let any = |c: Checked| checks.contains(&c);
+    if any(Checked::Open) {
+        warn(
+            format!("{detail}, and the last check found its wall open, so no run it is about begins"),
+            Some("Run xenonet cells to see what was open, then xenonet cells prepare and xenonet cells check."),
+        )
+    } else if any(Checked::Unreadable) {
+        warn(format!("{detail}, and the record of its wall's check can't be read, so no run begins"), Some("Run xenonet cells check again."))
+    } else if any(Checked::Partial) {
+        info(format!("{detail}, and the last check could not try every point of its wall"), Some("Run xenonet cells to see which, then xenonet cells check."))
+    } else if any(Checked::None) {
+        info(format!("{detail}, and its wall hasn't been checked"), Some("Run xenonet cells check once: it tries the wall from the inside."))
+    } else {
+        verdict
+    }
 }
 
 /// Whether a cell is prepared for starts in a cell, and which Claude Code
@@ -354,6 +407,30 @@ mod tests {
         std::fs::write(d.join("xn-ready/broken.json"), "not json").unwrap();
         assert_eq!(recorded(&d), [("wall_nova_0123456789abcdef".to_string(), "2.1.999 (Claude Code) [31m".to_string())]);
         assert_eq!(recorded(&d.join("nowhere")).len(), 0);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_prepared_cells_check_shows_and_one_found_open_is_a_warning() {
+        let d = std::env::temp_dir().join(format!("xn-doctor-checks-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("xn-checks")).unwrap();
+        let wall = "wall_nova_0123456789abcdef";
+        let keep = |text: &str| std::fs::write(d.join("xn-checks").join(format!("{wall}.json")), text).unwrap();
+        let of = |c: Checked| with_checks(prepared_verdict(&[(wall.into(), "2.1.999 (Claude Code)".into())]), &[c]);
+        assert_eq!(checked(&d, wall), Checked::None);
+        assert!(of(Checked::None)["status"] == "info" && of(Checked::None)["detail"].as_str().unwrap().contains("hasn't been checked"));
+        for (text, want, status) in [
+            (r#"{"points":[{"verdict":"held"},{"verdict":"open"}]}"#, Checked::Open, "warn"),
+            (r#"{"points":[{"verdict":"held"},{"verdict":"unknown"}]}"#, Checked::Partial, "info"),
+            (r#"{"points":[{"verdict":"held"}]}"#, Checked::Held, "ok"),
+            (r#"{"points":[]}"#, Checked::Unreadable, "warn"),
+            ("not json", Checked::Unreadable, "warn"),
+        ] {
+            keep(text);
+            assert_eq!((checked(&d, wall), of(want)["status"].as_str()), (want, Some(status)), "{text}");
+        }
+        assert_eq!(with_checks(prepared_verdict(&[]), &[]), prepared_verdict(&[]));
         let _ = std::fs::remove_dir_all(&d);
     }
 

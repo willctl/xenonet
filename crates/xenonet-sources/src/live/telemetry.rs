@@ -120,6 +120,14 @@ struct ToolRec {
     rec: Map<String, Value>,
 }
 
+// A label for a subagent, with the prompt it was given and when.
+#[derive(Clone, Debug)]
+struct PendingLabel {
+    prompt: String,
+    label: Value,
+    ts: f64,
+}
+
 /// One session's state, as the tailer has seen it.
 #[derive(Clone, Debug)]
 pub struct Session {
@@ -141,6 +149,9 @@ pub struct Session {
     tool_counts: Map<String, Value>,
     last_tool: Option<Value>,
     subagents: KMap<Map<String, Value>>,
+    // The labels of subagents it started, until each one's transcript
+    // takes its own.
+    pending_labels: Vec<PendingLabel>,
     files: KMap<Value>,
     edits: KMap<Vec<Value>>,
     mcp: KMap<Value>,
@@ -196,6 +207,7 @@ impl Session {
             tool_counts: Map::new(),
             last_tool: None,
             subagents: KMap::new(),
+            pending_labels: Vec::new(),
             files: KMap::new(),
             edits: KMap::new(),
             mcp: KMap::new(),
@@ -429,11 +441,6 @@ impl Session {
         }
     }
 
-    /// A tool's result with no record of its call (as Codex's are).
-    pub fn note_result(&mut self, ok: bool, ts: f64) {
-        self.note_tool_result(ok, ts, None);
-    }
-
     pub fn tokens_per_minute(&self, now: f64) -> f64 {
         let cutoff = (now / 1000.0).floor() - 60.0;
         self.rate.iter().fold(0.0, |sum, (sec, n)| if *sec >= cutoff { sum + n } else { sum })
@@ -645,7 +652,6 @@ pub struct Telemetry {
     sessions: Vec<Session>,
     index: HashMap<String, usize>,
     history: Vec<Event>,
-    pending_label: Option<(String, Value, f64)>,
     // What each uuid-named MCP server says it is (names.rs).
     server_names: ServerNames,
     // The tailed apps' readers, from the adapters in place, in the
@@ -661,23 +667,33 @@ fn lines_end_turns(apps: &[Option<Box<dyn Tailed>>], app: &str) -> bool {
     apps.iter().flatten().find(|a| a.id() == app).is_none_or(|a| a.lines_end_turns())
 }
 
+// Whether a notification of this type is one XenoNet's hook asks `app` for
+// (its Notification matcher in the registry): those that wait on you. One
+// that doesn't say its type, from a version that didn't, may be.
+fn waits_on_you(app: &str, kind: Option<&Value>) -> bool {
+    let Some(kind) = kind.and_then(Value::as_str).filter(|k| !k.is_empty()) else { return true };
+    let asked = apps::hook_events(app).iter().find(|(event, _)| event == "Notification").and_then(|(_, matcher)| matcher.as_deref());
+    asked.is_none_or(|types| types.split('|').any(|t| t == kind))
+}
+
 impl Telemetry {
     /// `roots`: [(dir, app)], the folders it reads, as real paths.
     pub fn new(home: Option<String>, roots: Vec<(String, String)>) -> Self {
         let apps: Vec<Option<Box<dyn Tailed>>> = xenonet_adapter::platforms().tailed().into_iter().map(Some).collect();
         let untailed = apps.iter().flatten().find(|a| a.reads_untailed()).map(|a| a.id());
-        Telemetry {
-            home,
-            context_server: None,
-            roots,
-            sessions: Vec::new(),
-            index: HashMap::new(),
-            history: Vec::new(),
-            pending_label: None,
-            server_names: ServerNames::new(),
-            apps,
-            untailed,
+        Telemetry { home, context_server: None, roots, sessions: Vec::new(), index: HashMap::new(), history: Vec::new(), server_names: ServerNames::new(), apps, untailed }
+    }
+
+    /// Reads these folders from now on, in place of those before, and
+    /// forgets the sessions `gone`, which only the others held.
+    pub fn read_from(&mut self, roots: Vec<(String, String)>, gone: &[String]) {
+        self.roots = roots;
+        if gone.is_empty() {
+            return;
         }
+        self.sessions.retain(|s| !gone.contains(&s.id));
+        self.index = self.sessions.iter().enumerate().map(|(i, s)| (s.id.clone(), i)).collect();
+        self.history.retain(|e| !field(&e.fields, "sessionId").and_then(Value::as_str).is_some_and(|id| gone.iter().any(|g| g == id)));
     }
 
     // ----- the apps -----
@@ -943,10 +959,17 @@ impl Telemetry {
     }
 
     /// Claude Code's Notification hooks carry permission prompts the
-    /// transcript doesn't.
+    /// transcript doesn't. One that says something else (that it has been
+    /// idle, or signed in) waits on nobody and is passed over, as if it
+    /// hadn't come: hooks connected before XenoNet asked for only some of
+    /// them still send every one.
     pub fn note_hook(&mut self, id: &str, body: Option<&Value>, now: f64, out: &mut Vec<Emit>) -> Result<(), TypeError> {
-        let i = self.session(id, self.read_as(id.split(':').next().unwrap_or_default()));
+        let app = self.read_as(id.split(':').next().unwrap_or_default());
         let name = prop(body, "hook_event_name")?.cloned();
+        if is_str(name.as_ref(), "Notification") && !waits_on_you(app, opt_prop(body, "notification_type")) {
+            return Ok(());
+        }
+        let i = self.session(id, app);
         let s = &mut self.sessions[i];
         if is_str(name.as_ref(), "Notification") {
             let text = nn(opt_prop(body, "message")).cloned().unwrap_or_else(|| "Claude needs your attention".into());
@@ -1456,6 +1479,16 @@ impl Tail for Telemetry {
         self.sessions[i].model.clone()
     }
     fn set_model(&mut self, i: usize, model: Value) {
+        // The window a session of the model starts with, by the model table.
+        // One it was given beyond that ([1m], or a call that passed it) is
+        // kept, since only a model's own window goes when the model does.
+        let s = &mut self.sessions[i];
+        if let Some(w) = pricing::default_window(&string_of(Some(&model))) {
+            let now = to_number(Some(&s.context_window));
+            if now < w || pricing::default_window(&string_of(Some(&s.model))) == Some(now) {
+                s.context_window = number(w);
+            }
+        }
         self.sessions[i].model = model;
     }
     fn set_context_used(&mut self, i: usize, used: Value) {
@@ -1549,11 +1582,18 @@ impl Tail for Telemetry {
             drop_first(&mut s.seen_messages);
         }
     }
-    fn pending_label(&self) -> Option<&(String, Value, f64)> {
-        self.pending_label.as_ref()
+    fn add_pending_label(&mut self, i: usize, prompt: String, label: Value, ts: f64) {
+        let waiting = &mut self.sessions[i].pending_labels;
+        waiting.push(PendingLabel { prompt, label, ts });
+        // One whose subagent never asks for it doesn't stay for good.
+        if waiting.len() > 40 {
+            waiting.remove(0);
+        }
     }
-    fn set_pending_label(&mut self, session: String, label: Value, ts: f64) {
-        self.pending_label = Some((session, label, ts));
+    fn take_pending_label(&mut self, i: usize, prompt: &str, ts: f64) -> Option<Value> {
+        let waiting = &mut self.sessions[i].pending_labels;
+        let at = waiting.iter().position(|p| trim(&p.prompt) == trim(prompt)).or_else(|| waiting.iter().position(|p| (ts - p.ts).abs() < 60e3))?;
+        Some(waiting.remove(at).label)
     }
 }
 
@@ -1917,6 +1957,121 @@ mod tests {
         assert_eq!(t.history_since(0.0).len(), 6);
         // A line JS would throw on: its text is a number.
         assert!(read(&mut t, "claude", json!({ "type": "assistant", "message": { "content": [{ "type": "text", "text": 5 }] } })).is_err());
+    }
+
+    #[test]
+    fn only_a_notification_that_waits_on_you_needs_you() {
+        let mut t = telemetry(Vec::new());
+        let mut note = |id: &str, kind: Value| {
+            let mut body = json!({ "hook_event_name": "Notification", "message": "Claude is waiting for your input" });
+            if !kind.is_null() {
+                body["notification_type"] = kind;
+            }
+            let mut out = Vec::new();
+            t.note_hook(id, Some(&body), NOW, &mut out).unwrap();
+            (t.find(id).map(|i| t.at(i).needs_you(NOW)["kind"].clone()), kinds(&out).len())
+        };
+        // One passed over makes no session and says nothing.
+        assert_eq!(note("claude:idle", json!("idle_prompt")), (None, 0));
+        assert_eq!(note("claude:idle", json!("auth_success")), (None, 0));
+        for (n, kind) in ["permission_prompt", "elicitation_dialog", "agent_needs_input"].into_iter().enumerate() {
+            assert_eq!(note(&format!("claude:{n}"), json!(kind)), (Some(json!("permission")), 1), "{kind}");
+        }
+        // It doesn't take back a permission still waiting.
+        assert_eq!(note("claude:0", json!("idle_prompt")), (Some(json!("permission")), 0));
+        // An older version doesn't say what it's for.
+        assert_eq!(note("claude:old", Value::Null), (Some(json!("permission")), 1));
+        assert_eq!(note("grok:g", json!("permission_prompt")), (Some(json!("permission")), 1));
+    }
+
+    #[test]
+    fn a_window_is_the_models_own() {
+        let mut t = telemetry(Vec::new());
+        let mut n = 0;
+        let mut window = |model: &str, input: u64| {
+            n += 1;
+            claude(
+                &mut t,
+                json!({ "type": "assistant", "timestamp": at(NOW), "message": { "id": format!("m{n}"), "model": model, "usage": { "input_tokens": input }, "content": [] } }),
+            );
+            let i = t.find("claude:a").unwrap();
+            t.at_mut(i).snapshot(NOW)["context"]["window"].as_f64().unwrap()
+        };
+        assert_eq!(window("claude-haiku-4-5", 10), 200e3);
+        assert_eq!(window("claude-opus-5-6", 10), 1e6);
+        // /model back to one with a smaller window.
+        assert_eq!(window("claude-haiku-4-5", 10), 200e3);
+        // Opus 4.6 asked for more, which its id in the transcript doesn't say.
+        assert_eq!(window("claude-opus-4-6", 10), 200e3);
+        assert_eq!(window("claude-opus-4-6", 250_000), 1e6);
+        assert_eq!(window("claude-opus-4-6", 10), 1e6);
+        assert_eq!(window("a-model-nobody-knows", 10), 1e6);
+    }
+
+    // A line of a subagent's transcript, `file`.
+    fn sub(t: &mut Telemetry, agent: &str, file: &str, raw: Value) -> Vec<Emit> {
+        let mut out = Vec::new();
+        t.line("claude", &Unchecked, &Where { session_id: "claude:a".into(), agent_id: agent.into(), file: file.into() }, raw, true, NOW, &mut out).unwrap();
+        out
+    }
+
+    fn labels(t: &mut Telemetry) -> Vec<(String, String)> {
+        let i = t.find("claude:a").unwrap();
+        let snap = t.at_mut(i).snapshot(NOW);
+        let mut all: Vec<(String, String)> = list_of(snap.get("subagents")).iter().map(|s| (display(&s["id"]), display(&s["label"]))).collect();
+        all.sort();
+        all
+    }
+
+    #[test]
+    fn subagents_started_at_once_keep_their_own_labels() {
+        let mut t = telemetry(Vec::new());
+        let call = |id: &str, what: &str| json!({ "type": "tool_use", "id": id, "name": "Agent", "input": { "description": what, "prompt": format!("Please {what}") } });
+        let calls = json!([call("t1", "one"), call("t2", "two"), call("t3", "three")]);
+        claude(&mut t, json!({ "type": "assistant", "timestamp": at(NOW - 9000.0), "message": { "id": "m1", "content": calls } }));
+        for (agent, what) in [("c", "three"), ("a", "one"), ("b", "two")] {
+            sub(
+                &mut t,
+                agent,
+                "/nowhere/agent.jsonl",
+                json!({ "type": "user", "timestamp": at(NOW - 8000.0), "isSidechain": true, "message": { "content": format!("Please {what}") } }),
+            );
+        }
+        let said = |v: &[(&str, &str)]| v.iter().map(|(a, b)| ((*a).to_string(), (*b).to_string())).collect::<Vec<_>>();
+        assert_eq!(labels(&mut t), said(&[("a", "one"), ("b", "two"), ("c", "three")]));
+        // None is left for one the session didn't start with an Agent call.
+        sub(&mut t, "d", "/nowhere/agent.jsonl", json!({ "type": "user", "timestamp": at(NOW - 7000.0), "isSidechain": true, "message": { "content": "Another" } }));
+        assert_eq!(labels(&mut t)[3].1, "Another");
+    }
+
+    #[test]
+    fn a_workflows_agents_are_named_by_the_file_beside_their_transcript() {
+        let dir = std::env::temp_dir().join(format!("xenonet-telemetry-workflow-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut t = telemetry(Vec::new());
+        for (agent, what) in [("a", "scout:engine"), ("b", "scout:map")] {
+            std::fs::write(dir.join(format!("agent-{agent}.meta.json")), json!({ "agentType": "workflow-subagent", "description": what }).to_string()).unwrap();
+            let file = dir.join(format!("agent-{agent}.jsonl")).to_string_lossy().into_owned();
+            sub(
+                &mut t,
+                agent,
+                &file,
+                json!({ "type": "user", "timestamp": at(NOW - 9000.0), "isSidechain": true, "message": { "content": "[Workflow harness] the same words for each" } }),
+            );
+            let edit = json!([{ "type": "tool_use", "id": "e", "name": "Edit", "input": { "file_path": "/w/app.js", "old_string": "a", "new_string": "b" } }]);
+            let usage = json!({ "input_tokens": 10, "output_tokens": 5 });
+            sub(
+                &mut t,
+                agent,
+                &file,
+                json!({ "type": "assistant", "timestamp": at(NOW - 8000.0), "isSidechain": true, "message": { "id": format!("m-{agent}"), "model": "claude-x", "usage": usage, "content": edit } }),
+            );
+        }
+        assert_eq!(labels(&mut t).into_iter().map(|l| l.1).collect::<Vec<_>>(), ["scout:engine", "scout:map"]);
+        let i = t.find("claude:a").unwrap();
+        let snap = t.at_mut(i).snapshot(NOW);
+        assert_eq!((snap["tokens"]["processed"].as_f64(), snap["files"][0]["path"].as_str()), (Some(30.0), Some("/w/app.js")));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

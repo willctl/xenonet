@@ -93,7 +93,9 @@ pub fn actor_of(id: &str) -> Option<String> {
     id.strip_prefix("actor:").filter(|s| !s.is_empty()).map(str::to_string)
 }
 
-fn is_actor(id: &str) -> bool {
+/// Whether `id` is an actor of this machine's, whose grant scopes what it
+/// sees; anyone else sees everything.
+pub fn is_actor(id: &str) -> bool {
     actor_of(id).is_some()
 }
 
@@ -278,7 +280,8 @@ impl WakeAllowed {
 
 /// What the engine asks of the policy before a message goes.
 pub trait Guard {
-    /// Whether `caller` may see or reach an agent with these facts.
+    /// Whether `caller` may see or reach an agent with these facts: only its
+    /// `id`, for a caller with no scope (not `is_actor`).
     fn visible(&self, caller: &str, facts: &Value) -> Result<bool>;
     /// Whether `me` is held to what a network not shown everything allows
     /// (it may send to no scope, only to sessions it can see).
@@ -450,7 +453,7 @@ impl Policy {
     /// gave it, which that machine checked before the message left: here
     /// it's open, and what this machine lets it do is decided on its token.
     pub fn scope_of(&self, h: &mut dyn Host, id: &str) -> Scope {
-        if actor_of(id).is_none() {
+        if !is_actor(id) {
             return Scope::Free;
         }
         let g = h.sessions_of(id);
@@ -576,6 +579,14 @@ impl Policy {
         self.recent.retain(|(k, _)| *k != hash);
         self.recent.push((hash, t));
         Ok(())
+    }
+
+    /// What `check_send` would say now, asked of a copy: nothing is counted
+    /// against a limit, and nothing goes in the audit. For work that waits
+    /// until it may go, and asks again and again meanwhile.
+    pub fn would_send(&self, h: &mut dyn Host, sender: &str, recipients: &[Value], text: &str, depth: f64) -> Result<()> {
+        let mut copy = Policy { data: self.data.clone(), hits: self.hits.clone(), recent: self.recent.clone(), limits: self.limits, ..Policy::default() };
+        copy.check_send(h, sender, recipients, text, depth)
     }
 
     // ---------- consent and the wake budget ----------
@@ -928,6 +939,12 @@ mod tests {
         assert_eq!(p.check_send(&mut c, a, &many[..25], &text(1), 0.0), Ok(()));
         assert_eq!(refusal(p.check_send(&mut c, a, &to_b, &text(2), 6.0)).0, "hops");
         assert_eq!(p.check_send(&mut c, a, &to_b, &text(2), 5.0), Ok(()));
+        let lines = p.memory_audit.len();
+        for _ in 0..30 {
+            assert_eq!(refusal(p.would_send(&mut c, a, &to_b, &text(2), 0.0)).0, "duplicate");
+            assert_eq!(p.would_send(&mut c, a, &to_b, "asked, never sent", 0.0), Ok(()));
+        }
+        assert_eq!(p.memory_audit.len(), lines, "asking costs nothing");
         assert_eq!(refusal(p.check_send(&mut c, a, &to_b, &text(2), 0.0)).0, "duplicate");
         // Twenty a minute from one sender.
         for i in 3..21 {

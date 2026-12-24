@@ -22,6 +22,7 @@ import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { createYoursGuard } from "../../electron/trust.js";
 import { xenonet } from "../harness/control.js";
 import { parse } from "../harness/schema.js";
 import { limit } from "../harness/software.js";
@@ -834,6 +835,50 @@ test("a mailbox is named at the window and taken off again", { timeout: limit(60
   await clickAt(await shown(`[data-net-mailbox-remove="${host}"]`, "mailboxRemove", host), "Take off");
   assert.ok(await until(async () => (await network()).mailboxes.length === 0), "taken off");
   await s.driver("network", "close");
+}));
+
+// The control channel's guard as it stands outside the demo and test
+// instances, asking this page what's yours.
+test("the guard on what's yours refuses a label's words, Enter in a form and a palette command that act as you", { timeout: limit(60000) }, shoot("network-yours", async () => {
+  const guard = createYoursGuard({ guarded: true, ask: (body) => s.eval(body) });
+  const enter = () => guard.key({ key: "Enter" });
+  const yours = /yours alone/;
+  await simulate("net-founder", {}, (n) => n.inNetwork);
+  await s.driver("network", "open");
+  await s.driver("settled");
+  // The words of the label, past its box.
+  const words = (sel) =>
+    s.eval(`const l = document.querySelector(${JSON.stringify(sel)}).closest("label");
+      l.scrollIntoView({ block: "center" });
+      const range = document.createRange();
+      range.selectNodeContents(l);
+      const r = [...range.getClientRects()].at(-1);
+      return { x: r.x + r.width / 2, y: r.y + r.height / 2 };`);
+  for (const sel of ["[data-net-share-all]", "[data-net-titles]"]) await assert.rejects(guard.point(await words(sel)), yours, sel);
+
+  // Typing into a form is fine; Enter there presses its button.
+  await s.driver("network", "add");
+  await s.eval(`document.querySelector("[data-net-add-host]").focus()`);
+  await guard.key({ key: "a" });
+  await assert.rejects(enter(), yours, "Add a machine");
+  await s.input({ keys: "Escape" });
+
+  // The palette: the command's row, Enter while it's the one picked, and its id.
+  const commands = await s.driver("commands");
+  for (const { id, label } of commands.filter((c) => c.yours)) {
+    await s.driver("palette", `> ${label}`);
+    await s.driver("settled");
+    await assert.rejects(enter(), yours, id);
+    const at = await s.eval(`const r = document.querySelector("#palette .pal-item.on").getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 };`);
+    await assert.rejects(guard.point(at), yours, id);
+    await assert.rejects(guard.command(id), yours, id);
+  }
+  assert.deepEqual(commands.filter((c) => c.yours).map((c) => c.id), ["pause-messages", "stop-unattended", "refusal-context"]);
+  await s.driver("palette", "> wallpaper");
+  await s.driver("settled");
+  await enter();
+  await guard.command("wallpaper");
+  await s.driver("palette", null);
 }));
 
 test("a new network key is asked once more, then given", { timeout: limit(60000) }, shoot("network-rekey", async () => {

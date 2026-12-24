@@ -1,0 +1,12 @@
+{
+  "computer_use": true,
+  "cronjob_manage": true,
+  "delegate_task": true,
+  "execute_code": true,
+  "patch": true,
+  "process_manage": true,
+  "read_file": true,
+  "search_files": true,
+  "terminal": true,
+  "write_file": true
+}

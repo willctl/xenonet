@@ -725,4 +725,45 @@ mod tests {
         assert_eq!(patch_files(Some(&Value::from("*** Begin Patch\n*** Add File: a.txt\n*** Move to: c.txt\n*** End Patch"))), ["a.txt", "c.txt"]);
         assert_eq!(patch_files(None), Vec::<String>::new());
     }
+
+    // What OpenCode 1.19.6 itself wrote (tests/fixtures/), read as the
+    // service reads it.
+    #[test]
+    fn a_database_opencode_wrote_reads_whole() {
+        let (dir, file) = db(&format!("PRAGMA foreign_keys = OFF;\n{}", include_str!("../tests/fixtures/opencode-1.19.6.sql")));
+        let now = 1_798_046_640_000.0;
+        let mut v = Plain(Vec::new());
+        let got = read_db(true, &mut || Sqlite::open(&file).map(|d| Box::new(d) as Box<dyn Db>), &mut v, now - DAY_MS, now - EDIT_KEEP_MS).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!((got.state, got.version.as_deref()), ("ok", Some("1.19.6")));
+        assert_eq!(v.0, Vec::<String>::new(), "nothing XenoNet reads is missing");
+        assert!(!got.edits.to_string().contains("SECRET"));
+        let mut o = OpenCode::new();
+        o.take(&got, now).unwrap();
+        let of = |id: &str| o.runs.get(id).unwrap();
+        let edits = |id: &str| of(id).edits.keys().map(str::to_string).collect::<Vec<_>>();
+        assert_eq!(edits("opencode:ses-d5c195e0effelbSSSglg3nxqKb"), ["/w/atlas/a.txt", "/w/atlas/b.txt"]);
+        // The patch that failed changed nothing.
+        assert_eq!(edits("opencode:ses-d5c11cf47ffePucLk76AHVUXjU"), ["/w/atlas/src/lib.ts", "/w/atlas/src/new.ts", "/w/atlas/old.txt"]);
+        let sub = of("opencode:ses-d5c11b3eeffep9cahy7259jO9y");
+        assert_eq!(sub.parent_id.as_deref(), Some("opencode:ses-d5c11cf47ffePucLk76AHVUXjU"));
+        let run = of("opencode:ses-d5c195e0effelbSSSglg3nxqKb");
+        assert_eq!((run.title.as_deref(), run.model.as_deref(), run.cwd.as_deref()), (Some("Exp one"), Some("m1"), Some("/w/atlas")));
+        let tokens = [("input", 610.0), ("output", 55.0), ("reasoning", 12.0), ("cacheRead", 240.0), ("cacheWrite", 0.0)];
+        let Some(Out::Obj(usage)) = &run.usage else { panic!("no usage") };
+        assert_eq!(usage[1].1, Out::Obj(tokens.iter().map(|(k, n)| (*k, Out::opt_num(Some(*n)))).collect()));
+    }
+
+    #[test]
+    fn the_columns_it_reads_are_in_the_contract() {
+        let c: Value = serde_json::from_str(include_str!("../../../integrations/opencode/contract/db.json")).unwrap();
+        let has = |t: &str, col: &str| c["tables"][t][col].as_str().is_some_and(|k| k != "gone");
+        for col in SESSION_COLUMNS.iter().chain(USAGE_COLUMNS.iter()).chain(&["model"]) {
+            assert!(has("session", col), "session.{col}");
+        }
+        for col in NEEDED_PART {
+            assert!(has("part", col), "part.{col}");
+        }
+        assert_eq!(opencode_db_path("/home/ada", None, None), format!("/home/ada/{}", c["file"].as_str().unwrap()));
+    }
 }

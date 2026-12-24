@@ -183,6 +183,7 @@ impl Resolve for Checked {
 /// system's, as the service's client does. Redirects are followed only
 /// within the same https host, three at most.
 pub fn client(private: &Private, roots: Option<&[reqwest::Certificate]>, redirects: bool) -> Result<reqwest::Client, A2aError> {
+    #[expect(deprecated, reason = "ring, as xenonet_os::net::tls_provider says")]
     let _ = rustls::crypto::ring::default_provider().install_default();
     let policy = if redirects {
         reqwest::redirect::Policy::custom(|attempt| {

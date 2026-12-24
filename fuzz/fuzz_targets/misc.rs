@@ -10,12 +10,12 @@ use libfuzzer_sys::fuzz_target;
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::sync::OnceLock;
-use xenonet_api::cores::Grants as _;
-use xenonet_service::compose::assistant::pages::{Granted, Memory};
 use xenonet_actors::assistant::service::{self, Config, For, Pages};
 use xenonet_actors::assistant::{crypto, tunnel_client};
+use xenonet_api::cores::Grants as _;
 use xenonet_components::rpc::Rpc;
 use xenonet_components::{packages, protocol, tar};
+use xenonet_service::compose::assistant::pages::{Granted, Memory};
 
 const NOW: f64 = 1_791_230_000_000.0;
 

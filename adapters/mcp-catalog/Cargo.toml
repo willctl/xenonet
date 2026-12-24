@@ -3,8 +3,7 @@ name = "xenonet-mcp-catalog"
 description = "The generic MCP adapter: the catalogs of the MCP servers on the map (the McpInfo core), collected from the apps that list their servers and from the one server already configured, with nothing of its configuration or credentials."
 version.workspace = true
 edition.workspace = true
-# The api, through xenonet-net, needs Rust 1.91.
-rust-version = "1.91"
+rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true

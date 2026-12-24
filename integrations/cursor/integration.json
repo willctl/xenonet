@@ -1,0 +1,83 @@
+{
+  "schema": "integration/v1",
+  "id": "cursor",
+  "name": "Cursor",
+  "kind": "harness",
+  "owner": [
+    "adapters/cursor",
+    "scripts/cursor",
+    "schemas/vendor/anysphere"
+  ],
+  "upstream": [
+    {
+      "name": "@cursor/sdk",
+      "registry": "npm",
+      "channel": "latest",
+      "verified": "1.7.0",
+      "checked": "2026-12-23"
+    },
+    {
+      "name": "Cursor desktop app",
+      "registry": "manual",
+      "verified": "3.36.4",
+      "checked": "2026-12-23",
+      "page": "https://github.com/Homebrew/homebrew-cask/blob/HEAD/Casks/g/grok-build-app.rb"
+    }
+  ],
+  "surfaces": [
+    {
+      "name": "hook inputs",
+      "how": "live",
+      "used": [
+        "scripts/cursor/hook.mjs",
+        "adapters/cursor/src/reader.rs",
+        "schemas/vendor/anysphere/cursor/hook-input/v1.json"
+      ],
+      "snapshot": "contract/hook-input.json",
+      "source": "the hooks @cursor/sdk's local agent runs, against a stand-in for its service",
+      "verified": "1.7.0"
+    },
+    {
+      "name": "hook lines",
+      "how": "live",
+      "used": [
+        "scripts/cursor/hook.mjs",
+        "adapters/cursor/src/reader.rs"
+      ],
+      "snapshot": "contract/hook-lines.ndjson",
+      "source": "what scripts/cursor/hook.mjs wrote of that turn",
+      "verified": "1.7.0"
+    },
+    {
+      "name": "hook events",
+      "how": "package",
+      "used": [
+        "scripts/cursor/hook.mjs",
+        "adapters/cursor/src/reader.rs"
+      ],
+      "snapshot": "contract/hook-events.json",
+      "source": "the list in @cursor/sdk's code",
+      "verified": "1.7.0"
+    },
+    {
+      "name": "Mac app",
+      "how": "docs",
+      "used": [
+        "src/shared/apps.js"
+      ],
+      "snapshot": "contract/app.json",
+      "source": "Homebrew's cask grok-build-app, which was cursor",
+      "verified": "3.36.4"
+    }
+  ],
+  "minimum": null,
+  "unverified": [
+    "The desktop app itself. Its hooks are taken to be the SDK's: both are Cursor's agent, but no desktop session was run. On a Mac or Windows with the app signed in, put scripts/cursor/hook.mjs in ~/.cursor/hooks.json, run a turn with a subagent, and compare the lines with contract/hook-lines.ndjson.",
+    "Windows paths as /c:/Users/... and an input that starts with a byte order mark: from other projects' bug reports, not seen here.",
+    "child_conversation_id in the desktop app's subagentStop. The SDK sends it when the service gives it, and the stand-in did. Without it a subagent stays a session of its own until it's a day old. Bug reports on 3.18 say the desktop app left it out.",
+    "The values window_close and user_close of sessionEnd's reason, from the docs.",
+    "cursor-agent, the terminal program (Homebrew has 2026.12.15-99da7c2): its download host isn't reachable from here.",
+    "The Mac app's developer team and URL scheme. Search results quote its docs as keeping cursor://. Check with codesign -dv and the Info.plist."
+  ],
+  "notes": "Cursor was renamed Grok Build on 30 November 2026 (grok.com/news/cursor-is-now-grok-build, read through search results). The Mac app is now Grok Build.app, with its bundle id, ~/.cursor/hooks.json and npm package unchanged. It isn't the terminal program XenoNet calls Grok Build (integrations/grok-build)."
+}

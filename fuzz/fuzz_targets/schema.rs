@@ -15,7 +15,8 @@ use xenonet_model::{actor, graph, system};
 use xenonet_schema::drift::DriftLog;
 use xenonet_schema::lenient;
 use xenonet_schema::typed;
-use xenonet_schema::vendor::{self, VendorReader};
+use xenonet_schema::vendor::VendorReader;
+use xenonet_text::version::Version;
 
 struct Schemas {
     dir: PathBuf,
@@ -66,7 +67,7 @@ fuzz_target!(|data: &[u8]| {
             }
             let _ = log.list();
             if let Some(v) = version {
-                let _ = vendor::parse_version(v);
+                let _ = (Version::parse(v), Version::find(v));
             }
         } else {
             let _ = OWN[(n / 2) % OWN.len()](&record);

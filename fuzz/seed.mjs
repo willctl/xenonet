@@ -95,6 +95,8 @@ seed("telemetry", "vendor-codex", 1, jsonl(rolloutLines));
 seed("telemetry", "hook-bodies", 4, jsonl([hooks.claude.postToolUse("0190d3e0-0000-7000-8000-000000000001", "/w/atlas"), hooks.claude.stop("0190d3e0-0000-7000-8000-000000000001", "/w/atlas")]));
 seed("transcript_files", "pasted-cut", 0, jsonl([{ type: "user", uuid: "u1", timestamp: "2026-10-05T12:00:00.000Z", message: { content: '<pasted_content id="\u20ac\u20ac">' } }]));
 seed("transcript_files", "pasted", 0, jsonl([{ type: "user", uuid: "u1", timestamp: "2026-10-05T12:00:00.000Z", message: { content: 'see\n<pasted_content id="a1b2">\nbody\n</pasted_content id="a1b2">' } }]));
+// With what a subagent is for, after a sidecar that isn't there.
+seed("transcript_files", "subagent", 0, head(claude[0], 60), "\0", "\0", "Check the refund tests");
 
 // ---------- schema ----------
 // Vendor sources by index, as the target lists them (sorted, like
@@ -210,6 +212,7 @@ seed("state", "picks", positions, "\0", JSON.stringify({ ranAt: T, ms: 9000, fin
 seed("state", "signins", "{}", "\0", JSON.stringify([{ id: "claude:a:b", from: T - 1000, to: T }]));
 seed("state", "name", "null", "\0", JSON.stringify("work"));
 seed("state", "found", "{}", "\0", JSON.stringify([{ path: "/home/nova/Projects/atlas-api", why: "repo" }, { path: "/home/nova/notes", why: "session" }, { path: "", why: "folder" }]));
+seed("state", "unread", "{}", "\0", JSON.stringify([{ path: "/home/nova/Projects/atlas-api", why: "repo" }, { path: "/home/nova/notes", why: "session" }]), "\0", "/home/nova/Projects\n/mnt/usb\n");
 
 // ---------- hosts ----------
 const graph = { ...golden.graph, nodes: golden.graph.nodes.slice(0, 12), links: (golden.graph.links ?? []).slice(0, 12) };

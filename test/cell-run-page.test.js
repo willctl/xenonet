@@ -3,7 +3,7 @@
 // text, so every one is set as text and none is ever read as markup.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { drawRun, drawDiff } from "../src/cell-run.js";
+import { drawRun, drawDiff, signLine } from "../src/cell-run.js";
 
 // A made-up document that keeps every element made, and fails on any
 // attempt to give an element markup.
@@ -314,4 +314,21 @@ test("each part of a path is its own isolated element, in the file list and in t
   assert.deepEqual(d2.made.filter((e) => e.className === "path-part").map((e) => e.textContent), ["src", "אב", "app.js"]);
   assert.equal(parts(doc).length, 3);
   assert.match(await rule(".insp-cell .path-part"), /unicode-bidi:\s*isolate/);
+});
+
+test("what a run reached for is said in a sentence each, as text, and a run with none says nothing of it", () => {
+  const sign = (count, stopped, words = "wrote outside its folder") => ({ code: "outside-write", words, count, stopped });
+  assert.equal(signLine(sign(1, 0)), "It wrote outside its folder: once.");
+  assert.equal(signLine(sign(1, 1)), "It wrote outside its folder: once, which failed or was refused.");
+  assert.equal(signLine(sign(3, 3)), "It wrote outside its folder: 3 times, all failed or refused.");
+  assert.equal(signLine(sign(3, 1)), "It wrote outside its folder: 3 times, 1 of them failed or refused.");
+  const doc = fakeDoc();
+  const root = doc.createElement("div");
+  drawRun(doc, root, { ...run(), signs: [sign(2, 0, EVIL)] }, { act: () => {} });
+  assert.match(root.textContent, /Worth a look/);
+  assert.ok(root.textContent.includes(`It ${EVIL}: 2 times.`));
+  const quiet = fakeDoc();
+  const none = quiet.createElement("div");
+  drawRun(quiet, none, { ...run(), signs: [] }, { act: () => {} });
+  assert.doesNotMatch(none.textContent, /Worth a look/);
 });

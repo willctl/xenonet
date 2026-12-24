@@ -1,0 +1,52 @@
+{
+  "sessionId": "0190d3e0-0000-7000-8000-000000000003",
+  "updatedAt": "2026-12-23T17:22:13.350775526+00:00",
+  "session": {
+    "inputTokens": 1000,
+    "outputTokens": 20,
+    "cachedReadTokens": 400,
+    "cacheCreationTokens": 0,
+    "reasoningTokens": 0,
+    "totalTokens": 1020,
+    "modelCalls": 1,
+    "turnCount": 1,
+    "primaryModelId": "mock",
+    "modelUsage": {
+      "mock": {
+        "inputTokens": 1000,
+        "outputTokens": 20,
+        "cachedReadTokens": 400,
+        "cacheCreationTokens": 0,
+        "reasoningTokens": 0,
+        "totalTokens": 1020,
+        "modelCalls": 1
+      }
+    }
+  },
+  "turns": [
+    {
+      "turnNumber": 1,
+      "endedAt": "2026-12-23T17:22:13.350775526+00:00",
+      "inputTokens": 1000,
+      "outputTokens": 20,
+      "cachedReadTokens": 400,
+      "cacheCreationTokens": 0,
+      "reasoningTokens": 0,
+      "totalTokens": 1020,
+      "modelCalls": 1,
+      "turnCount": 1,
+      "primaryModelId": "mock",
+      "modelUsage": {
+        "mock": {
+          "inputTokens": 1000,
+          "outputTokens": 20,
+          "cachedReadTokens": 400,
+          "cacheCreationTokens": 0,
+          "reasoningTokens": 0,
+          "totalTokens": 1020,
+          "modelCalls": 1
+        }
+      }
+    }
+  ]
+}

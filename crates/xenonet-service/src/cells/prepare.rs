@@ -53,7 +53,7 @@ pub struct Prepared {
 }
 
 /// The hex SHA-256 of some text.
-fn sha256_hex(text: &str) -> String {
+pub(super) fn sha256_hex(text: &str) -> String {
     use sha2::{Digest, Sha256};
     use std::fmt::Write as _;
     Sha256::digest(text.as_bytes()).iter().fold(String::new(), |mut h, b| {
@@ -112,7 +112,7 @@ fn codex_settings_sha(app: &str, pin: &super::codex::Pin) -> String {
 }
 
 /// An app's name as a person reads it.
-fn name_of(app: &str) -> &str {
+pub(super) fn name_of(app: &str) -> &str {
     match app {
         "claude" => "Claude Code",
         "codex" => "Codex",
@@ -266,6 +266,19 @@ fn install_steps(arch: &str) -> Vec<Step> {
 /// Where the Codex release is unpacked, then removed.
 const CODEX_DOWNLOAD_DIR: &str = "/var/tmp/xn-codex-dl";
 
+/// The prepare lock, let go when this is dropped, and not only when its file
+/// is closed: a program this process is starting at that moment has a copy of
+/// the file until it runs, which would keep the lock a little longer, and a
+/// run or a prepare that begins just then would be told another is at work.
+#[derive(Debug)]
+pub struct PrepareLock(File);
+
+impl Drop for PrepareLock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
 impl CellRunner {
     fn ready_dir(&self) -> PathBuf {
         self.home.join("xn-ready")
@@ -299,10 +312,10 @@ impl CellRunner {
 
     /// Takes the lock that keeps runs from cloning (what `prepare` holds
     /// while it works), or says it is taken.
-    pub fn hold_prepare_lock(&self) -> Result<File, ConfineError> {
+    pub fn hold_prepare_lock(&self) -> Result<PrepareLock, ConfineError> {
         let file = self.open_lock()?;
         file.try_lock().map_err(|_| ConfineError::Host("a prepare or a run's clone is working on the prepared cell; try again in a minute".into()))?;
-        Ok(file)
+        Ok(PrepareLock(file))
     }
 
     /// The prepared cell for `wall`, if there is one: its record, and the
@@ -317,11 +330,25 @@ impl CellRunner {
     /// The prepared cell a run clones, with the lock that keeps a prepare
     /// from replacing it meanwhile (held until the guard is dropped). While
     /// a prepare works, there is nothing to clone.
-    pub fn prepared_for_run(&self, wall: &Wall, app: &str) -> Result<(Prepared, File), ConfineError> {
+    ///
+    /// A cell whose check failed for the app is refused (`check.rs`): the
+    /// check itself, which has to begin from that cell to say otherwise, goes
+    /// through `prepared_to_clone`.
+    pub fn prepared_for_run(&self, wall: &Wall, app: &str) -> Result<(Prepared, PrepareLock), ConfineError> {
+        let found = self.prepared_to_clone(wall, app)?;
+        match self.standing(wall, &found.0).refusal(app) {
+            Some(why) => Err(ConfineError::Host(why)),
+            None => Ok(found),
+        }
+    }
+
+    /// The same, whatever its check says.
+    pub(super) fn prepared_to_clone(&self, wall: &Wall, app: &str) -> Result<(Prepared, PrepareLock), ConfineError> {
         let lock = self.open_lock()?;
         lock.try_lock_shared().map_err(|_| {
             ConfineError::Host("`xenonet cells prepare` is working on the prepared cell, so nothing can be cloned from it now: try again when it has finished".into())
         })?;
+        let lock = PrepareLock(lock);
         let prepared = self.prepared(wall)?.ok_or_else(|| ConfineError::NotPrepared { wall: wall.to_string() })?;
         if let Some(why) = prepared.stale(app) {
             return Err(ConfineError::Host(why));
@@ -344,16 +371,20 @@ impl CellRunner {
     async fn prepare_async(&self, wall: &Wall) -> Result<Prepared, ConfineError> {
         let name = self.prepared_name(wall)?;
         let lock = self.open_lock()?;
-        // A run clones while it holds the shared lock, which is seconds.
+        // A run clones while it holds the shared lock, which is seconds. A
+        // check holds it for as long as it works, which can be longer than this waits.
         let waited = std::time::Instant::now();
         while lock.try_lock().is_err() {
             if waited.elapsed() > Duration::from_mins(2) {
-                return Err(ConfineError::Host("another prepare, or a run cloning the prepared cell, did not finish in two minutes".into()));
+                return Err(ConfineError::Host("another prepare, a check of the prepared cell (`xenonet cells check`), or a run cloning it did not finish in two minutes".into()));
             }
             tokio::time::sleep(Duration::from_millis(250)).await;
         }
+        let lock = PrepareLock(lock);
         // Nothing says the old cell is ready from here on.
         let _ = std::fs::remove_file(self.record_file(wall));
+        // What was found out about the old cell says nothing of the new one.
+        self.forget_check(wall)?;
         let cells = self.cells()?;
         if cells.get(&name).is_ok() {
             cells.remove(&name).await.map_err(host)?;
@@ -540,7 +571,8 @@ impl CellRunner {
             run.push(wrapper::CODEX_WRAPPER_PATH.to_owned());
             let opts = ExecOpts { stdin: Some(b"chatgpt\nSay ok.\n".to_vec()), deadline: Some(Duration::from_mins(3)), ..ExecOpts::default() };
             let out = driver.exec(name, &run, opts).await.map_err(host)?;
-            if !xenonet_engine::delivery::starts::cell_signed_out("codex", &out.stdout_lossy()) {
+            // Codex 0.171.0 asks OpenAI and says its refusal as an event; 0.180.0 says it on standard error and asks no one.
+            if ![out.stdout_lossy(), out.stderr_lossy()].iter().any(|said| xenonet_engine::delivery::starts::cell_signed_out("codex", said)) {
                 let tail = |t: &str| -> String { t.chars().rev().take(400).collect::<Vec<_>>().into_iter().rev().collect() };
                 return Err(ConfineError::Host(format!(
                     "Codex did not say it was not signed in for a ChatGPT run with no session in this cell, so what a ChatGPT run would do could not be trusted (its settings or requirements were refused, or the sandbox did not start): {} {}",
@@ -574,6 +606,11 @@ fn codex_env(dir: &str) -> Vec<String> {
 /// built-in workspace profile for a key's run, and under the ChatGPT run's
 /// own profile (which the requirements define, so they are asked for).
 pub(super) fn sandbox_probe(dir: &str, chatgpt: bool) -> Vec<String> {
+    in_sandbox(dir, chatgpt, &["/bin/sh", "-c", PROC_LISTING])
+}
+
+/// `command` in Codex's sandbox, in `dir`.
+pub(super) fn in_sandbox(dir: &str, chatgpt: bool, command: &[&str]) -> Vec<String> {
     let mut a = codex_env(dir);
     a.extend(argv(&[wrapper::CODEX_PATH, "sandbox", "-P"]));
     if chatgpt {
@@ -581,7 +618,8 @@ pub(super) fn sandbox_probe(dir: &str, chatgpt: bool) -> Vec<String> {
     } else {
         a.push(":workspace".into());
     }
-    a.extend(argv(&["-C", dir, "--", "/bin/sh", "-c", PROC_LISTING]));
+    a.extend(argv(&["-C", dir, "--"]));
+    a.extend(argv(command));
     a
 }
 
@@ -676,7 +714,7 @@ fn proc_only_sandbox(listing: &str) -> Result<(), String> {
 pub(super) fn fake_codex_answer(line: &str) -> Option<adytum::exec::Output> {
     use adytum::testing::ok;
     if line.contains(&format!("{} --version", wrapper::CODEX_PATH)) {
-        Some(ok("codex-cli 0.171.0\n"))
+        Some(ok(&format!("codex-cli {}\n", super::codex::PIN.version)))
     } else if line.contains(" sandbox -P xn-cell ") && line.contains("canary-checked") {
         Some(ok("canary-checked\n"))
     } else if line.contains(" sandbox -P :workspace ") || line.contains(" sandbox -P xn-cell ") {
@@ -739,7 +777,11 @@ mod tests {
         assert_eq!((made.cell.as_str(), made.version.as_str()), (format!("adytum-test-ready-{hash}").as_str(), "2.1.999 (Claude Code)"));
         let claude = made.apps.iter().find(|a| a.app == "claude").expect("claude's entry");
         let codex = made.apps.iter().find(|a| a.app == "codex").expect("codex's entry");
-        assert_eq!((claude.version.as_str(), codex.version.as_str()), ("2.1.999 (Claude Code)", "codex-cli 0.171.0"), "the record holds both apps' versions");
+        assert_eq!(
+            (claude.version.as_str(), codex.version.as_str()),
+            ("2.1.999 (Claude Code)", format!("codex-cli {}", super::super::codex::PIN.version).as_str()),
+            "the record holds both apps' versions"
+        );
         assert_eq!(claude.wrapper_sha256, sha256_hex(&wrapper::text(CLAUDE_PATH)), "the hash of what was written is kept");
         assert_eq!(
             codex.wrapper_sha256,
@@ -801,6 +843,26 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
+    /// A program being started has a copy of every open file until it runs.
+    /// The copy here is one that lasts.
+    #[cfg(unix)]
+    #[test]
+    fn the_prepare_lock_is_free_once_let_go_whoever_has_a_copy_of_its_file() {
+        let (root, _, runner, _) = setup("lock-copy", "1\n");
+        let open = || runner.open_lock().expect("opened");
+        for shared in [true, false] {
+            let file = open();
+            if shared { file.try_lock_shared() } else { file.try_lock() }.expect("free");
+            let copy = file.try_clone().expect("a copy");
+            let held = PrepareLock(file);
+            assert!(open().try_lock().is_err(), "held");
+            drop(held);
+            open().try_lock().expect("free once let go");
+            drop(copy);
+        }
+        let _ = std::fs::remove_dir_all(root);
+    }
+
     #[test]
     fn a_run_cannot_clone_while_prepare_works() {
         let (root, driver, runner, wall) = setup("lock", "1\n");
@@ -834,7 +896,7 @@ mod tests {
             "download, check, unpack, install, wrapper, smoke in that order"
         );
         let dl = &all[download];
-        assert!(dl.root && dl.argv.join(" ").contains("github.com/openai/codex/releases/download/rust-v0.171.0/codex-aarch64-unknown-linux-musl.tar.gz"), "{dl:?}");
+        assert!(dl.root && dl.argv.join(" ").contains(&super::super::codex::PIN.url("aarch64")), "{dl:?}");
         let sum = &all[check];
         assert!(
             sum.root && String::from_utf8_lossy(&sum.stdin).starts_with(&format!("{}  ", super::super::codex::PIN.aarch64_sha256)),
@@ -920,7 +982,7 @@ mod tests {
             if line.contains("ptrace_scope") {
                 ok("1\n")
             } else if line.contains(&format!("{} --version", wrapper::CODEX_PATH)) {
-                ok("codex-cli 0.171.0\n")
+                ok(&format!("codex-cli {}\n", super::super::codex::PIN.version))
             } else if line.contains("--version") {
                 ok("2.1.999 (Claude Code)\n")
             } else if line.contains(" sandbox -P :workspace ") {
@@ -950,7 +1012,7 @@ mod tests {
             if line.contains("ptrace_scope") {
                 ok("1\n")
             } else if line.contains(&format!("{} --version", wrapper::CODEX_PATH)) {
-                ok("codex-cli 0.171.0\n")
+                ok(&format!("codex-cli {}\n", super::super::codex::PIN.version))
             } else if line.contains("--version") {
                 ok("2.1.999 (Claude Code)\n")
             } else if line.contains(" sandbox -P :workspace ") {
@@ -1040,6 +1102,28 @@ mod tests {
             assert!(driver.cells().is_empty() && runner.prepared(&wall).expect("read").is_none(), "{tag}: nothing half-made is left or recorded");
             let _ = std::fs::remove_dir_all(root);
         }
+    }
+
+    #[test]
+    fn a_chatgpt_run_with_no_session_may_say_so_on_standard_error_and_ask_no_one() {
+        // As Codex 0.180.0 does: nothing on standard output, and it ends with 1.
+        let (root, driver, runner, wall) = setup("chatgpt-nobody", "1\n");
+        driver.on_exec(|e: &Exec| {
+            let line = e.argv.join(" ");
+            if line.contains("ptrace_scope") {
+                ok("1\n")
+            } else if line.starts_with("env -i -C /tmp/xn-smoke") && line.contains(wrapper::CODEX_WRAPPER_PATH) && String::from_utf8_lossy(&e.stdin).starts_with("chatgpt") {
+                adytum::testing::failed(1, "Error: Not logged in. Run `codex login` or set CODEX_API_KEY.\n")
+            } else if let Some(said) = fake_codex_answer(&line) {
+                said
+            } else if line.contains("--version") {
+                ok("2.1.999 (Claude Code)\n")
+            } else {
+                ok("")
+            }
+        });
+        runner.prepare(&wall).expect("prepared");
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]

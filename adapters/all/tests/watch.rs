@@ -40,8 +40,13 @@ fn a_copilot_log_names_its_session() {
     let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
     let mut c = Cursor::new(copilot.watch(&env_for(copilot.as_ref(), "/h", &[], &env, &rt)));
     let (new, old) = (PathBuf::from("/h/.copilot/session-state/0f3c/events.jsonl"), PathBuf::from("/h/.copilot/session-state/9a1b.jsonl"));
+    let name = PathBuf::from("/h/.copilot/session-state/0f3c/workspace.yaml");
     assert_eq!(
-        copilot.changed(&[new.clone(), old.clone()], &mut c),
-        [SessionEvent::Changed { session: Some("0f3c".into()), file: new }, SessionEvent::Changed { session: Some("9a1b".into()), file: old }]
+        copilot.changed(&[new.clone(), old.clone(), name.clone()], &mut c),
+        [
+            SessionEvent::Changed { session: Some("0f3c".into()), file: new },
+            SessionEvent::Changed { session: Some("9a1b".into()), file: old },
+            SessionEvent::Changed { session: Some("0f3c".into()), file: name },
+        ]
     );
 }

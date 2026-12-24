@@ -12,8 +12,9 @@
 //!   never carries it.
 //! - **Messages.** A message to an agent on another host is stored here as
 //!   sent, with its id across the network (its envelope's mid), and goes
-//!   as an entry of this machine's feed, again each time the link comes
-//!   back, until a stored receipt comes back. One from another host is
+//!   as an entry of this machine's feed, again when this machine's node
+//!   starts and each time the other host connects, until a stored receipt
+//!   comes back. One from another host is
 //!   stored with its sender named by its agt_ and an envelope
 //!   that says how it came, then delivered as local mail. Receipts go
 //!   back: stored at once, then delivered, seen or held. One stored there
@@ -47,6 +48,7 @@
 use crate::compose::runtime::engine::{event, Side};
 use crate::compose::runtime::Runtime;
 use serde_json::{json, Map, Value};
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, Weak};
 use xenonet_adapter::apps::is_session_id;
@@ -67,8 +69,19 @@ use xenonet_text::time::now_ms;
 
 /// How often presence and claims go out when they changed.
 pub const PRESENCE_MS: f64 = 2000.0;
+/// How long after a host connects its receipts get to come, before what
+/// still has none is sent again: what waited for it went on its hello, and
+/// what was on the way goes again by itself.
+const SETTLE_MS: f64 = 5000.0;
 /// How long a message is sent again until its receipt comes: a week.
 const OUTBOX_MS: f64 = 7.0 * 24.0 * 3600e3;
+/// How long telling the networks that a handoff was taken takes at most: one
+/// decided longer ago whose networks weren't all told was cut short, or a
+/// send failed.
+const TELL_MS: f64 = 5000.0;
+/// Where each offer made here went, by its handoff, until every one of those
+/// networks was told it's gone (`offer_went_to`).
+const HANDOFF_NETS: &str = "handoff-nets:";
 /// A handoff no one takes lapses after a week.
 const HANDOFF_MS: f64 = 7.0 * 24.0 * 3600e3;
 /// An edit counts as the agent's for half an hour, as the engine says.
@@ -102,6 +115,11 @@ pub struct NetState {
     /// Held while a body from another host is taken, one at a time, so a
     /// repeat that arrives beside its first copy is still seen as one.
     taking: Mutex<()>,
+    /// The hosts that connected, by network and host, and when: each is sent
+    /// again what it has no receipt for (`resend_due`).
+    back: Mutex<BTreeMap<(String, String), f64>>,
+    /// The network as the pages last heard of it (`tell`).
+    told: Mutex<String>,
     /// The network's governance: its chains and the person here, which
     /// every act from another machine is decided on.
     pub(crate) governance: std::sync::RwLock<Option<Arc<dyn xenonet_net::ground::Governance>>>,
@@ -176,7 +194,9 @@ impl EngineSink {
         let spawned = std::thread::Builder::new().name("xenonet-net-sink".into()).spawn(move || {
             while let Ok(job) = rx.recv() {
                 if let Some(w) = worker.upgrade() {
-                    job(&w);
+                    // One that panics is noted by the panic hook and ends
+                    // there: with this thread, what waits behind it would go.
+                    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job(&w)));
                 }
             }
         });
@@ -215,6 +235,11 @@ impl Sink for EngineSink {
     }
     fn linked(&self, up: bool) {
         self.run(move |w| linked(w, up));
+    }
+    fn peer_up(&self, host: &str, network: &str) {
+        if let Some(w) = self.w.upgrade() {
+            w.net.back.locked().insert((network.to_string(), host.to_string()), now_ms());
+        }
     }
     fn removed(&self, host: &str) {
         let host = host.to_string();
@@ -263,10 +288,72 @@ pub(crate) fn send_with(w: &Runtime, to: To, kind: Kind, body: Value, authority:
 /// A body into `network`, named: the network a request came in, for an
 /// answer made on another thread; or the one a request was sent through.
 /// None is the network of the frame in hand, else the only one.
+///
+/// What applying an entry sends goes once its transaction is committed
+/// (`once_committed`): the thread that sends takes the network's locks,
+/// which other threads hold while they wait for the store. A stop between the
+/// two loses it, so what announces a state kept here is found missing and
+/// sent on a tick (`settle_left`, `intents::tick`).
 pub(crate) fn send_in(w: &Runtime, network: Option<String>, to: To, kind: Kind, body: Value, authority: Option<Value>) {
-    if let Err(e) = net(w).send(Outgoing { network, to, kind, body, authority }) {
+    once_committed(w, move |w| {
+        send_now(w, Outgoing { network, to, kind, body, authority });
+    });
+}
+
+/// Sends `out`, and says whether it was queued.
+fn send_now(w: &Runtime, out: Outgoing) -> bool {
+    let kind = out.kind;
+    debug_assert!(w.setup.db.as_ref().is_none_or(|d| !d.in_transaction()), "a {} sent inside a store transaction", kind.as_str());
+    let sent = net(w).send(out);
+    if let Err(e) = &sent {
         w.log("warn", "net.send", &format!("a {} for the network wasn't queued: {e}", kind.as_str()));
     }
+    sent.is_ok()
+}
+
+type Later = Box<dyn FnOnce(&Runtime)>;
+
+thread_local! {
+    /// What this thread's transaction puts off until it's committed, in
+    /// order; None outside `applying`.
+    static LATER: RefCell<Option<Vec<Later>>> = const { RefCell::new(None) };
+}
+
+/// Runs `job` once the entries this thread is applying are committed, and
+/// not at all if they're rolled back; now, when it's applying none.
+pub(crate) fn once_committed(w: &Runtime, job: impl FnOnce(&Runtime) + 'static) {
+    if LATER.with_borrow(Option::is_some) {
+        LATER.with_borrow_mut(|l| l.get_or_insert_default().push(Box::new(job)));
+    } else {
+        job(w);
+    }
+}
+
+/// `f`, which applies entries, in one transaction, then what it put off, in
+/// the network the entries came in and before the next is taken.
+fn applying<T>(
+    w: &Runtime,
+    db: &xenonet_store::Db,
+    f: impl FnOnce() -> std::result::Result<T, xenonet_store::sql::SqlError>,
+) -> std::result::Result<T, xenonet_store::sql::SqlError> {
+    // What a panic in `f` put off goes with what it wrote: left there, all
+    // this thread sends after would wait behind it.
+    struct Forget;
+    impl Drop for Forget {
+        fn drop(&mut self) {
+            LATER.set(None);
+        }
+    }
+    let _forget = Forget;
+    LATER.set(Some(Vec::new()));
+    let out = db.transaction(f);
+    let later = LATER.take().unwrap_or_default();
+    if out.is_ok() {
+        for job in later {
+            job(w);
+        }
+    }
+    out
 }
 
 fn store<T>(w: &Runtime, f: impl FnOnce(&EngineStore) -> xenonet_store::sql::Result<T>) -> Result<T> {
@@ -371,6 +458,46 @@ pub fn linked(w: &Runtime, up: bool) {
         presence(w, true);
         resend(w);
     }
+    tell(w);
+}
+
+/// Tells the pages to read the network again, when something they show of
+/// it changed: the networks this machine is in, a machine's coming, going
+/// or settings, or another machine's agents. The event carries only when:
+/// a page reads what changed with its key. How long ago a session worked and
+/// its last words change all the time while it works, and wait for the page's
+/// own next read. Each network is read in a frame of its own, so what is
+/// compared is the same whichever network the caller is in, if any.
+fn tell(w: &Runtime) {
+    let net = net(w);
+    let networks = net.networks();
+    let now = if networks.is_empty() {
+        String::new()
+    } else {
+        let each: Vec<_> = networks
+            .iter()
+            .map(|n| {
+                let hosts: Vec<_> = net.hosts_in(&n.network).into_iter().map(|h| (h.id, h.window, h.online)).collect();
+                xenonet_net::ground::within(&n.network, || (hosts, net.roster_head(), net.reach(), net.titles_only(), net.share_load()))
+            })
+            .collect();
+        let said: Vec<_> = store(w, EngineStore::net_presences)
+            .unwrap_or_default()
+            .iter()
+            .map(|r| {
+                let mut agents: Vec<Value> = r.text("agents").and_then(|t| serde_json::from_str(t).ok()).unwrap_or_default();
+                for a in agents.iter_mut().filter_map(Value::as_object_mut) {
+                    a.remove("lastActive");
+                    a.remove("lastMessage");
+                }
+                (r.text("host").map(str::to_string), r.num("you"), r.text("roster").map(str::to_string), Value::Array(agents).to_string())
+            })
+            .collect();
+        format!("{networks:?} {each:?} {said:?}")
+    };
+    if std::mem::replace(&mut *w.net.told.locked(), now.clone()) != now {
+        w.emit(From::Engine, "net", json!({ "at": ms(now_ms()) }));
+    }
 }
 
 /// Entries were lost on the way: a full presence, and again what has no stored
@@ -384,18 +511,25 @@ pub fn removed(w: &Runtime, host: &str) {
     if let Err(e) = store(w, |s| s.drop_net_host(host)) {
         w.log("warn", "net.removed", &why(&e));
     }
+    tell(w);
 }
 
 /// What this host tells the others now, if it changed: presence; and
-/// handoffs made here that lapsed, and messages no one read; and the
-/// intents that expired or wait to be started here.
+/// handoffs made here that lapsed, or whose end a stop or a failed send kept
+/// from the networks, and messages no one read, or with no
+/// receipt from a host that came back; and the intents that expired or
+/// wait to be started here. And this machine's own pages, of what changed in
+/// the network.
 pub fn tick(w: &Runtime) {
+    tell(w);
     if net(w).me().is_none() {
         return;
     }
     presence(w, false);
     lapse(w);
+    settle_left(w);
     unread(w);
+    resend_due(w);
     crate::compose::runtime::intents::tick(w);
 }
 
@@ -407,7 +541,7 @@ pub fn receive(w: &Runtime, incoming: Incoming) {
     let Incoming { from, kind, body, .. } = incoming;
     let _one = w.net.taking.locked();
     let done = match kind {
-        Kind::Presence => presence_in(w, &from, &body),
+        Kind::Presence => presence_in(w, &from, &body).map(|()| tell(w)),
         // Messages, receipts, claims and handoffs come as entries of their
         // author's feed (`entry_in`), never as bare bodies.
         Kind::Message | Kind::Receipt | Kind::Claims | Kind::Handoff | Kind::Intent | Kind::Assign | Kind::Report => Err(fail("it comes only as an entry of its machine's feed")),
@@ -450,7 +584,7 @@ pub fn entry_in(w: &Runtime, a: Arrived) {
     // (the run it starts, the prompt it holds): it's taken in the
     // transaction, and acted on once that's committed, at most once.
     let mut after = None;
-    let offered = db.transaction(|| -> std::result::Result<Offer, xenonet_store::sql::SqlError> {
+    let offered = applying(w, &db, || {
         let offer = Feed::new(db.feeds()).offer(entry).map_err(kept_error)?;
         if let Offer::New(entries) = &offer {
             for (i, e) in entries.iter().enumerate() {
@@ -490,7 +624,7 @@ pub fn entry_in(w: &Runtime, a: Arrived) {
                 ack(w);
             }
         }
-        Ok(Offer::Gap(want)) => net(w).want(&network, &host, want.inc, want.from),
+        Ok(Offer::Gap(want)) => net(w).want(&network, &host, want.inc, want.from, (at.inc, at.seq)),
         Ok(Offer::Fork(_)) => w.log(
             "warn",
             "net.feed",
@@ -519,9 +653,9 @@ pub fn compacted_in(w: &Runtime, a: CompactedIn) {
     let _one = w.net.taking.locked();
     let _writes = w.starts.hold_writes();
     let CompactedIn { host, compacted, .. } = a;
-    let (author, network) = (compacted.compact().author.clone(), compacted.compact().group.clone());
+    let (author, network, at) = (compacted.compact().author.clone(), compacted.compact().group.clone(), compacted.compact().pos());
     let mut after = Vec::new();
-    let offered = db.transaction(|| -> std::result::Result<Offer, xenonet_store::sql::SqlError> {
+    let offered = applying(w, &db, || {
         let offer = Feed::new(db.feeds()).offer_compacted(compacted).map_err(kept_error)?;
         if let Offer::New(entries) = &offer {
             for e in entries {
@@ -546,7 +680,7 @@ pub fn compacted_in(w: &Runtime, a: CompactedIn) {
             Ok(None) => {}
             Err(e) => w.log("warn", "net.feed", &format!("where this machine stands with {host}'s feed wasn't read: {}", e.message)),
         },
-        Ok(Offer::Gap(want)) => net(w).want(&network, &host, want.inc, want.from),
+        Ok(Offer::Gap(want)) => net(w).want(&network, &host, want.inc, want.from, (at.inc, at.seq)),
         Ok(Offer::Fork(f)) => w.log(
             "warn",
             "net.feed",
@@ -560,11 +694,22 @@ pub fn compacted_in(w: &Runtime, a: CompactedIn) {
 /// What `author`'s compact entry ended here: the entries it applied
 /// before that the live set leaves out, of the kinds its machine may end
 /// alone. A claim is released, a handoff offer lapses; a report ends with
-/// nothing to do.
+/// nothing to do. The entry ended is one place in the feed, while the claim
+/// or handoff kept here is what every entry about it left: one a later
+/// entry, still open, claimed or offered again stays.
 fn ended(w: &Runtime, db: &xenonet_store::Db, host: &str, author: &str, network: &str, places: &[xenonet_net::feed::Pos]) {
     for at in places {
         let Ok(Some((e, _))) = db.feed_in_from(author, network, *at, 1).map(|v| v.into_iter().next()) else { continue };
         if e.pos() != *at {
+            continue;
+        }
+        let same: &[&str] = match e.kind {
+            EntryKind::Claim => &["op", "agent", "project", "path"],
+            _ => &["op", "id"],
+        };
+        let renewed = matches!(e.kind, EntryKind::Claim | EntryKind::Handoff)
+            && db.feed_in_open(author, network, e.kind, *at).is_ok_and(|later| later.iter().any(|l| same.iter().all(|k| l.body.get(k) == e.body.get(k))));
+        if renewed {
             continue;
         }
         let done = match e.kind {
@@ -605,7 +750,7 @@ fn apply(w: &Runtime, host: &str, e: &xenonet_net::feed::FeedEntry, authority: &
     let done = match e.kind {
         EntryKind::Message => agent_in(w, &e.author, &e.body).and_then(|()| message_in(w, host, &e.body, authority, e.at as f64)),
         EntryKind::Receipt => receipt_in(w, host, &e.body),
-        EntryKind::Handoff => handoff_in(w, host, &e.body),
+        EntryKind::Handoff => handoff_in(w, host, &e.author, &e.body),
         // The feed applies a compact entry itself: what it leaves out is
         // closed there (`Applied::ended`).
         EntryKind::Compact => Ok(()),
@@ -644,8 +789,20 @@ fn again(w: &Runtime, host: &str, b: &Value) {
     let (Some(mid), Some(target)) = (s(b, "mid"), s(b, "target")) else { return };
     let Ok(Some(m)) = store(w, |st| st.message_by_mid(&mid, Some(host))) else { return };
     let id = m.num("id").unwrap_or(f64::NAN);
-    if let Ok(Some(_)) = store(w, |st| st.delivery(id, &target)) {
-        receipt(w, host, &mid, &target, "stored", None);
+    // The delivery is to the session as this machine names it.
+    let local = here_id(w, &target);
+    if let Ok(Some(_)) = store(w, |st| st.delivery(id, &local)) {
+        receipt(w, host, &mid, &target, stored_as(w, &local), None);
+    }
+}
+
+/// The receipt for a message kept here for `local`: held while the session
+/// bypasses its permission checks, which gets it when it asks.
+fn stored_as(w: &Runtime, local: &str) -> &'static str {
+    if w.engine.bypassed(local) {
+        "held"
+    } else {
+        "stored"
     }
 }
 
@@ -659,15 +816,14 @@ pub fn unfreeze(w: &Runtime, author: &str, network: &str) -> std::result::Result
         .ok_or_else(|| format!("{author} isn't a member of the network"))?;
     let _one = w.net.taking.locked();
     let none = json!({});
-    let released = db
-        .transaction(|| -> std::result::Result<usize, xenonet_store::sql::SqlError> {
-            let entries = Feed::new(db.feeds()).unfreeze(author, network).map_err(kept_error)?;
-            for e in &entries {
-                apply(w, &host, e, &none);
-            }
-            Ok(entries.len())
-        })
-        .map_err(|e| e.to_string())?;
+    let released = applying(w, &db, || {
+        let entries = Feed::new(db.feeds()).unfreeze(author, network).map_err(kept_error)?;
+        for e in &entries {
+            apply(w, &host, e, &none);
+        }
+        Ok(entries.len())
+    })
+    .map_err(|e| e.to_string())?;
     if let Ok(Some(a)) = Feed::new(db.feeds()).ack(author, network) {
         net(w).ack(network, &host, a.inc, a.high);
     }
@@ -919,9 +1075,14 @@ fn machine_of(w: &Runtime, host: &str) -> Option<String> {
 }
 
 fn presence_in(w: &Runtime, from: &str, body: &Value) -> Result<()> {
+    // The network's own word that the machine has been out of reach 30 s: it
+    // lists nothing, and says nothing of whether its agents are at work.
+    if body.get("gone").and_then(Value::as_bool) == Some(true) {
+        return store(w, |s| s.end_net_presence(from, now_ms()));
+    }
     let counter = n(body, "counter").ok_or_else(|| fail("a presence without a counter"))?;
     let had = store(w, |s| s.net_presence(from))?;
-    if let Some(h) = &had {
+    if let Some(h) = had.as_ref() {
         if counter <= h.num("counter").unwrap_or(f64::NEG_INFINITY) {
             return Ok(());
         }
@@ -934,24 +1095,32 @@ fn presence_in(w: &Runtime, from: &str, body: &Value) -> Result<()> {
     // An agt_ is its machine's alone: one the store has as another
     // machine's (this one's included) is left out.
     let machine = machine_of(w, from);
-    for a in body.get("agents").and_then(Value::as_array).into_iter().flatten() {
-        let Some(kept) = declared(a) else { continue };
-        let id = s(&kept, "id").unwrap_or_default();
-        let session = s(&kept, "actor").map(|slug| format!("actor:{slug}"));
-        let theirs = match (&machine, AgentId::parse(&id)) {
-            (Some(m), Ok(agt)) => w.store.with(|st| st.db().remote_agent(&agt, m, session.as_deref(), now_ms() as i64)).unwrap_or(false),
-            _ => false,
-        };
-        if !theirs {
-            continue;
-        }
-        agents.retain(|x| s(x, "id").as_deref() != Some(&id));
-        agents.push(kept);
+    let (mut said, mut named) = (Vec::new(), Vec::new());
+    for kept in body.get("agents").and_then(Value::as_array).into_iter().flatten().filter_map(declared) {
+        let Some(id) = s(&kept, "id").and_then(|id| AgentId::parse(&id).ok()) else { continue };
+        named.push((id, s(&kept, "actor").map(|slug| format!("actor:{slug}"))));
+        said.push(kept);
     }
-    agents.truncate(1000);
     let you = body.get("you").and_then(Value::as_bool).unwrap_or(false);
     let roster = s(body, "roster").unwrap_or_default();
-    store(w, |s| s.set_net_presence(from, counter, now_ms(), you, &roster, &Value::Array(agents).to_string()))
+    // Its agents and the presence that lists them are one write.
+    store(w, |st| {
+        st.transaction(|| {
+            let theirs = match &machine {
+                Some(m) => st.db().remote_agents(&named, m, now_ms() as i64).map_err(kept_error)?,
+                None => vec![false; named.len()],
+            };
+            for ((kept, (id, _)), theirs) in said.into_iter().zip(&named).zip(theirs) {
+                if !theirs {
+                    continue;
+                }
+                agents.retain(|x| s(x, "id").as_deref() != Some(id.as_str()));
+                agents.push(kept);
+            }
+            agents.truncate(1000);
+            st.set_net_presence(from, counter, now_ms(), you, &roster, &Value::Array(agents).to_string())
+        })
+    })
 }
 
 /// Another host's agent as the engine sees it; with `detail`, as the
@@ -1327,17 +1496,51 @@ fn actor_authority(w: &Runtime, slug: &str) -> Value {
     })
 }
 
+/// Sends again to each host that connected `SETTLE_MS` ago, and is still
+/// there, what it has no receipt for: written to a connection that was
+/// dead already, or let go by a mailbox. Once a connection.
+fn resend_due(w: &Runtime) {
+    let now = now_ms();
+    let mut due = Vec::new();
+    w.net.back.locked().retain(|k, at| {
+        let wait = now - *at < SETTLE_MS;
+        if !wait {
+            due.push(k.clone());
+        }
+        wait
+    });
+    for (network, host) in due {
+        if net(w).hosts_in(&network).iter().any(|h| h.id == host && h.online) {
+            resend_for(w, Some((&network, &host)));
+        }
+    }
+}
+
+/// Sends again everything that has no stored receipt (`resend_for`).
+pub fn resend(w: &Runtime) {
+    resend_for(w, None);
+}
+
 /// Sends again what has no stored receipt, oldest first. A message is held
 /// to what is shared now, as when it was first sent: the sender's project
 /// is routed again, and one that no network fits any more (or whose own
 /// network doesn't) is refused here, not sent because it once could be.
-/// One kept before its network was recorded is routed as a new one.
-pub fn resend(w: &Runtime) {
-    let rows = store(w, |s| s.outbox(now_ms() - OUTBOX_MS)).unwrap_or_default();
+/// One kept before its network was recorded is routed as a new one. With
+/// `only` (a network and a host), what went to that host through that
+/// network and isn't on its way right now.
+fn resend_for(w: &Runtime, only: Option<(&str, &str)>) {
+    let now = now_ms();
+    let rows = store(w, |s| s.outbox(now - OUTBOX_MS)).unwrap_or_default();
     for r in rows {
         let (Some(host), Some(frame), Some(id), Some(rid)) = (r.text("host"), r.text("frame"), r.num("message_id"), r.text("agent")) else { continue };
         let Ok(mut kept) = serde_json::from_str::<Value>(frame) else { continue };
         let kept_in = s(&kept, "network");
+        if let Some((network, to)) = only {
+            let on_its_way = || store(w, |s| s.message(id)).ok().flatten().and_then(|m| m.num("created_at")).is_none_or(|at| now - at < SETTLE_MS);
+            if host != to || kept_in.as_deref().is_some_and(|n| n != network) || on_its_way() {
+                continue;
+            }
+        }
         let me = s(&kept["body"], "sender").unwrap_or_default();
         let sender = if me == YOU { Sender::You } else { Sender::Placed(project_of_session(w, &me).map(|p| p.as_str().to_string())) };
         // Where it went first is preferred, and the only place it may go
@@ -1580,20 +1783,29 @@ fn message_in(w: &Runtime, from: &str, b: &Value, authority: &Value, at: f64) ->
         reaching.push(parse_actor_id(&local).and_then(|slug| xenonet_authz::ActorSlug::new(slug).ok()).map_or(Reaching::Unplaced, Reaching::Actor));
     }
     let decided = judge_remote_reaching(w, &mut g, &SentBy { host: from, kind: &kind, sender: &sender, authority: &authority }, resource, xenonet_authz::Act::Message, reaching);
-    if let Err(why) = decided {
-        receipt(w, from, &mid, &target, "refused", Some(&why));
-        return Ok(());
-    }
     // The person is one person, on every machine.
     let sender_id = if kind == "person" { YOU.to_string() } else { agent.clone().unwrap_or_default() };
-    // A repeat (the sender didn't hear the stored receipt): say so again.
+    // A repeat: the sender didn't hear the stored receipt.
     let had = store(w, |s| s.message_by_mid(&mid, Some(from)))?;
-    if let Some(m) = &had {
-        let id = m.num("id").unwrap_or(f64::NAN);
-        if store(w, |s| s.delivery(id, &local))?.is_some() {
+    let repeat = match had.as_ref().and_then(|m| m.num("id")) {
+        Some(id) => store(w, |s| s.delivery(id, &local))?.is_some(),
+        None => false,
+    };
+    if let Err(why) = decided {
+        // One that was taken before what is shared changed stays stored,
+        // whatever would be said of it now. That is said only of the same
+        // words from the same sender, which has to have sent them, and says
+        // nothing of how the session stands since.
+        if repeat && had.as_ref().is_some_and(|m| m.text("sender") == Some(sender_id.as_str()) && m.text("body") == Some(body.read().as_str())) {
             receipt(w, from, &mid, &target, "stored", None);
-            return Ok(());
+        } else {
+            receipt(w, from, &mid, &target, "refused", Some(&why));
         }
+        return Ok(());
+    }
+    if repeat {
+        receipt(w, from, &mid, &target, stored_as(w, &local), None);
+        return Ok(());
     }
     // A reply names the message it answers by its mid.
     let reply_to = match s(b, "replyTo") {
@@ -1654,8 +1866,9 @@ fn message_in(w: &Runtime, from: &str, b: &Value, authority: &Value, at: f64) ->
         }
     };
     // A session that bypasses its permission checks holds it until it asks.
-    let held = w.engine.bypassed(&local);
-    receipt(w, from, &mid, &target, if held { "held" } else { "stored" }, None);
+    let state = stored_as(w, &local);
+    let held = state == "held";
+    receipt(w, from, &mid, &target, state, None);
     w.mail.wake(&local);
     // How it reads when it's pushed into the session: its framing first.
     let framing = if kind == "person" { xenonet_engine::network::from_you_line(from) } else { xenonet_engine::network::from_host_line(from) };
@@ -1835,6 +2048,13 @@ fn row_reach(w: &Runtime, row: &Row) -> Vec<Reaching> {
     out
 }
 
+/// Whether `agent` is an `agt_` of the machine whose key id is `author`: an
+/// agt_ is its machine's alone, kept as the author's the first time it's
+/// named.
+fn authors_own(w: &Runtime, agent: &str, author: &str) -> bool {
+    AgentId::parse(agent).is_ok_and(|a| w.store.with(|st| st.db().remote_agent(&a, author, None, now_ms() as i64)).unwrap_or(false))
+}
+
 /// A claim entry of `from`'s feed (its author's key id `author`): decided
 /// as that member's claim in its project, of one of its own agents, and
 /// kept as its; or a release of what it kept.
@@ -1858,9 +2078,7 @@ fn claim_in(w: &Runtime, from: &str, author: &str, b: &Value) -> Result<()> {
         xenonet_authz::Act::Claim { project: p },
     );
     crate::compose::runtime::ground::judge(&g, &request, None).map_err(fail)?;
-    // An agt_ is its machine's alone: the feed's author's.
-    let ours = AgentId::parse(&agent).is_ok_and(|a| w.store.with(|st| st.db().remote_agent(&a, author, None, now_ms() as i64)).unwrap_or(false));
-    if !ours {
+    if !authors_own(w, &agent, author) {
         return Err(fail(format!("{agent} isn't {from}'s agent")));
     }
     let shown = agent.clone();
@@ -1878,7 +2096,9 @@ fn claim_in(w: &Runtime, from: &str, author: &str, b: &Value) -> Result<()> {
         return Ok(());
     }
     let now = now_ms();
-    let created = c.created_at.as_ref().map_or(now, |m| m.0.min(now));
+    // When its author says it was made, whatever this clock has: which claim
+    // stands is decided on it, and every machine has to decide alike.
+    let created = c.created_at.as_ref().map_or(now, |m| m.0);
     let until = c.expires_at.as_ref().map_or(now + CLAIM_MAX_MS, |m| m.0.min(now + CLAIM_MAX_MS));
     let row = json!({
         "project": project, "path": path, "agent": shown, "author": author, "host": from,
@@ -2060,9 +2280,10 @@ pub(crate) fn offers(w: &Runtime, me: &Value) -> Result<Vec<Value>> {
     Ok(out)
 }
 
-/// A message from `me`, as the handoff tool sends one: `{ to, text }`.
-fn send_from(w: &Runtime, me: &str, to: &str, text: &str, envelope: &Value) -> Result<Value> {
-    let ask = json!({ "to": to, "text": text, "replyTo": null });
+/// A message from `me`, as the handoff tool sends one: `{ to, text }`, to
+/// the repo's sessions on one machine when `host` names it.
+fn send_from(w: &Runtime, me: &str, to: &str, host: Option<&str>, text: &str, envelope: &Value) -> Result<Value> {
+    let ask = json!({ "to": to, "host": host, "text": text, "replyTo": null });
     engine(w, |e, c| e.send(c, me, &ask, envelope))
 }
 
@@ -2149,13 +2370,19 @@ fn offer(w: &Runtime, me: &str, a: &Value, envelope: &Value) -> Result<Value> {
         (None, host.clone(), None)
     } else {
         // Named as send names it; a message tells it now.
-        let sent = send_from(w, me, &to, &words, envelope)?;
+        let sent = send_from(w, me, &to, None, &words, envelope)?;
         let first = items(&sent, "to").first().and_then(|t| s(t, "id")).unwrap_or(to);
         let host = if is_remote(&first) { host_of_agent(w, &first) } else { None };
         (Some(first.clone()), host, Some(sent))
     };
     if to_agent.is_none() && key.is_none() && !xenonet_text::text::truthy(Some(&scope)) {
         return Err(Fail::Bad("a handoff to the repo needs a repo: this session isn't in one".into()));
+    }
+    // Another machine's sessions are matched by the project alone.
+    if let Some(h) = to_host.as_ref().filter(|h| to_agent.is_none() && key.is_none() && me_net.as_ref().is_none_or(|m| m.host != **h)) {
+        return Err(Fail::Bad(format!(
+            "no session on {h} could be offered this: the folder this session is in isn't a checkout of a project your user has confirmed on this machine, which they do in XenoNet's window"
+        )));
     }
     let row = obj(vec![
         ("id", json!(id)),
@@ -2178,16 +2405,12 @@ fn offer(w: &Runtime, me: &str, a: &Value, envelope: &Value) -> Result<Value> {
     // The sessions at work in clones of the repo now hear of it, here and
     // on the other hosts; the next to start in one is offered it.
     let mut told_now = target.as_ref().map(told_ids).unwrap_or_default();
+    let mut not_told = None;
     if to_agent.is_none() {
-        let to = match &host {
-            Some(h) if me_net.as_ref().is_none_or(|m| m.host != *h) => key.as_deref().and_then(|k| k.rsplit('/').next()).map(|p| format!("machine:{h} project:{p}")),
-            Some(_) => key.as_deref().and_then(|k| k.rsplit('/').next()).map(|p| format!("machine:{} project:{p}", me_net.as_ref().map_or("local", |m| m.host.as_str()))),
-            None => Some("repo".into()),
-        };
-        if let Some(to) = to {
-            if let Ok(sent) = send_from(w, me, &to, &words, envelope) {
-                told_now = told_ids(&sent);
-            }
+        match send_from(w, me, "repo", host.as_deref(), &words, envelope) {
+            Ok(sent) => told_now = told_ids(&sent),
+            // It's offered all the same, to the next session to start.
+            Err(e) => not_told = Some(why(&e)),
         }
     }
     // The other hosts keep it too, for their sessions to be offered.
@@ -2206,9 +2429,11 @@ fn offer(w: &Runtime, me: &str, a: &Value, envelope: &Value) -> Result<Value> {
             send_handoff(w, None, d.as_deref(), body);
         }
     }
-    Ok(
-        json!({ "id": id, "to": to_agent.map_or_else(|| json!({ "repo": key.clone().or_else(|| scope.as_str().map(str::to_string)), "host": host }), |a| json!({ "agent": a })), "toldNow": told_now, "lapses": ms(now + HANDOFF_MS) }),
-    )
+    let mut out = json!({ "id": id, "to": to_agent.map_or_else(|| json!({ "repo": key.clone().or_else(|| scope.as_str().map(str::to_string)), "host": host }), |a| json!({ "agent": a })), "toldNow": told_now, "lapses": ms(now + HANDOFF_MS) });
+    if let Some(reason) = not_told {
+        out["notTold"] = json!(reason);
+    }
+    Ok(out)
 }
 
 /// A handoff, as an entry of this machine's feed: kept, so every member
@@ -2216,7 +2441,13 @@ fn offer(w: &Runtime, me: &str, a: &Value, envelope: &Value) -> Result<Value> {
 /// an offer says what the work is: an accept or an answer says which
 /// handoff and who, so what one network's offer holds never goes into
 /// another with it.
-fn send_handoff(w: &Runtime, network: Option<String>, for_host: Option<&str>, mut body: Value) {
+fn send_handoff(w: &Runtime, network: Option<String>, for_host: Option<&str>, body: Value) {
+    let body = handoff_body(w, for_host, body);
+    send_in(w, network, To::All, Kind::Handoff, body, None);
+}
+
+/// `body` as `send_handoff` sends it.
+fn handoff_body(w: &Runtime, for_host: Option<&str>, mut body: Value) -> Value {
     if let Some(h) = for_host {
         body["for"] = json!(h);
     }
@@ -2231,7 +2462,7 @@ fn send_handoff(w: &Runtime, network: Option<String>, for_host: Option<&str>, mu
             }
         }
     }
-    send_in(w, network, To::All, Kind::Handoff, body, None);
+    body
 }
 
 /// `body` without what the work is: the project it is about stays, since
@@ -2255,6 +2486,7 @@ fn settled(w: &Runtime, r: &Row, op: &str, by: Option<&str>) {
     // Where the offer went, as it was kept when it was made; an offer from
     // before that was kept is told where it would go now.
     let went = r.text("id").and_then(|id| went_to(w, id));
+    let mut tell = Vec::new();
     for network in went.unwrap_or_else(|| net(w).networks_for(r.text("to_repo"))) {
         if to_host.is_some_and(|h| !net(w).networks_with(h).contains(&network)) {
             continue;
@@ -2263,11 +2495,51 @@ fn settled(w: &Runtime, r: &Row, op: &str, by: Option<&str>) {
         if by.is_some_and(|b| !known_in(w, b, &network)) {
             body["by"] = Value::Null;
         }
-        send_handoff(w, Some(network), None, body);
+        tell.push((network, handoff_body(w, None, body)));
     }
-    // Settled: where it went isn't needed again.
-    if let (Some(db), Some(id)) = (w.setup.db.as_ref(), r.text("id")) {
-        let _ = db.set_setting(&format!("handoff-nets:{id}"), None);
+    // Where it went is kept until every network was told, so what a stop or
+    // a failed send kept from one is told later (`settle_left`). A network
+    // this machine is no longer in can't be told.
+    let id = r.text("id").map(str::to_string);
+    once_committed(w, move |w| {
+        let mut left = Vec::new();
+        for (network, body) in tell {
+            let sent = send_now(w, Outgoing { network: Some(network.clone()), to: To::All, kind: Kind::Handoff, body, authority: None });
+            if !sent && net(w).live_networks().iter().any(|m| m.network == network) {
+                left.push(network);
+            }
+        }
+        if let Some(id) = id {
+            keep_went(w, &id, &left);
+        }
+    });
+}
+
+/// Keeps `nets` as the networks still to be told of `id`; none forgets it.
+fn keep_went(w: &Runtime, id: &str, nets: &[String]) {
+    if let Some(db) = w.setup.db.as_ref() {
+        let kept = (!nets.is_empty()).then(|| json!(nets));
+        let _ = db.set_setting(&format!("{HANDOFF_NETS}{id}"), kept.as_ref());
+    }
+}
+
+/// Tells the networks what a stop or a failed send kept from them: a handoff
+/// made here that was taken or lapsed, and where its offer went still kept.
+/// One told twice is settled once.
+fn settle_left(w: &Runtime) {
+    let Some(db) = w.setup.db.as_ref() else { return };
+    let now = now_ms();
+    for id in db.settings_under(HANDOFF_NETS).unwrap_or_default() {
+        let Ok(r) = store(w, |s| s.handoff(&id)) else { continue };
+        let Some(r) = r else {
+            keep_went(w, &id, &[]);
+            continue;
+        };
+        let Some(op) = r.text("state").filter(|s| *s != "open") else { continue };
+        if r.num("taken_at").is_some_and(|at| now - at < TELL_MS) {
+            continue;
+        }
+        settled(w, &r, op, r.text("taken_by"));
     }
 }
 
@@ -2277,13 +2549,13 @@ fn settled(w: &Runtime, r: &Row, op: &str, by: Option<&str>) {
 fn offer_went_to(w: &Runtime, id: &str, project: Option<&str>, host: Option<&str>) {
     let Some(db) = w.setup.db.as_ref() else { return };
     let nets: Vec<String> = net(w).networks_for(project).into_iter().filter(|n| host.is_none_or(|h| net(w).networks_with(h).contains(n))).collect();
-    let _ = db.set_setting(&format!("handoff-nets:{id}"), Some(&json!(nets)));
+    let _ = db.set_setting(&format!("{HANDOFF_NETS}{id}"), Some(&json!(nets)));
 }
 
 /// What `offer_went_to` kept for `id`, or None for an offer made before it
 /// was kept.
 fn went_to(w: &Runtime, id: &str) -> Option<Vec<String>> {
-    let kept = w.setup.db.as_ref()?.setting(&format!("handoff-nets:{id}")).ok()?;
+    let kept = w.setup.db.as_ref()?.setting(&format!("{HANDOFF_NETS}{id}")).ok()?;
     kept.as_array().map(|a| a.iter().filter_map(|n| n.as_str().map(str::to_string)).collect())
 }
 
@@ -2427,7 +2699,7 @@ fn accept(w: &Runtime, me: &str, id: &str, envelope: &Value) -> Result<Value> {
             let maker = r.text("maker").unwrap_or("").to_string();
             if maker != me {
                 // The maker may have gone; the handoff is taken all the same.
-                let _ = send_from(w, me, &maker, &format!("I took your handoff {id}."), envelope);
+                let _ = send_from(w, me, &maker, None, &format!("I took your handoff {id}."), envelope);
             }
             if me_net.is_some() {
                 settled(w, &r, "taken", Some(me));
@@ -2468,7 +2740,10 @@ fn accept(w: &Runtime, me: &str, id: &str, envelope: &Value) -> Result<Value> {
     }
 }
 
-fn handoff_in(w: &Runtime, from: &str, b: &Value) -> Result<()> {
+/// A handoff entry of `from`'s feed (its author's key id `author`): an
+/// offer by one of its own agents or an accept by one, or what became of
+/// an offer it made.
+fn handoff_in(w: &Runtime, from: &str, author: &str, b: &Value) -> Result<()> {
     let meant_here = s(b, "for").is_none_or(|h| net(w).me().is_some_and(|me| me.host == h));
     // One meant for another machine is only passed by, so reaches nothing
     // here; a frame that is none of these says nothing, and is placed
@@ -2502,7 +2777,9 @@ fn handoff_in(w: &Runtime, from: &str, b: &Value) -> Result<()> {
     match op.as_str() {
         "offer" => {
             let maker = s(b, "from").unwrap_or_default();
-            if !own_id(&maker) || maker.chars().count() > 200 {
+            // An agt_ is its machine's alone: no machine hands off as this
+            // one's session, or a third's, whose word its notes would be.
+            if !authors_own(w, &maker, author) {
                 return Err(fail("a handoff whose maker isn't one of its host's agents"));
             }
             if store(w, |st| st.open_handoffs_from(from, now))? >= MAX_HANDOFFS {
@@ -2548,7 +2825,9 @@ fn handoff_in(w: &Runtime, from: &str, b: &Value) -> Result<()> {
                 return Ok(());
             }
             let by = here(&s(b, "by").unwrap_or_default());
-            if !is_remote(&by) || host_of_agent(w, &by).as_deref() != Some(from) {
+            // One that just started accepts before its machine's presence
+            // lists it, so the accept names it.
+            if !authors_own(w, &by, author) {
                 return Err(fail("an accept from a session that isn't on the host that sent it"));
             }
             if r.text("to_agent").is_some_and(|a| a != by) {
@@ -2576,20 +2855,22 @@ fn handoff_in(w: &Runtime, from: &str, b: &Value) -> Result<()> {
             if r.text("host") != Some(from) {
                 return Ok(());
             }
-            let by = s(b, "by").map(|x| here(&x));
+            // Any machine's session may have taken it, by its agt_: anything
+            // else names no one, and would be shown in XenoNet's own words.
+            let by = s(b, "by").filter(|x| own_id(x)).map(|x| here(&x));
             store(w, |s| s.settle_handoff(&id, &op, by.as_deref(), now))?;
-            // The session that asked hears once, when it's decided.
-            let was_open = r.text("state") == Some("open");
-            if let Some(asker) = r.text("asked_by").filter(|_| was_open) {
+            // Every session that asked hears once, when it's decided, also
+            // when the week ran out here first.
+            for asker in store(w, |s| s.answer_askers(&id))? {
                 let maker = r.text("maker").unwrap_or("").to_string();
                 let words = if op == "lapsed" {
                     format!("Handoff {id} lapsed before your accept was decided.")
-                } else if by.as_deref() == Some(asker) {
+                } else if by.as_deref() == Some(asker.as_str()) {
                     format!("Handoff {id} is yours.\n{}", details(&r))
                 } else {
                     format!("Handoff {id} was taken by {} before your accept.", by.as_deref().unwrap_or("another session"))
                 };
-                note_with(w, &maker, asker, &words, Some(from), Way::Plain, row_guest(w, &r));
+                note_with(w, &maker, &asker, &words, Some(from), Way::Plain, row_guest(w, &r));
             }
         }
         _ => return Err(fail(format!("a handoff op XenoNet doesn't know: {op}"))),

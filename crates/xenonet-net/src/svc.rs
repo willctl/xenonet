@@ -823,7 +823,7 @@ impl Services {
     fn client(&self) -> Result<&reqwest::Client, String> {
         self.client
             .get_or_init(|| {
-                let _ = rustls::crypto::ring::default_provider().install_default();
+                let _ = xenonet_os::net::tls_provider().install_default();
                 reqwest::Client::builder()
                     .no_proxy()
                     .redirect(reqwest::redirect::Policy::none())

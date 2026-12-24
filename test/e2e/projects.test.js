@@ -120,6 +120,10 @@ test("a second checkout of a repo waits for you to confirm it in its project", {
   let confirmed = false;
   for (const end = Date.now() + 8000; Date.now() < end && !confirmed; await sleep(200)) confirmed = (await api("/api/checkouts")).checkouts.find((c) => c.id === node.checkout)?.confirmed;
   assert.equal(confirmed, true, "confirmed from the window");
+  // Nothing else changes on the map, so the row follows only if this does.
+  let row;
+  for (const end = Date.now() + 8000; Date.now() < end && !row; await sleep(200)) row = (await s.driver("state")).selection?.checkout?.confirmed;
+  assert.equal(row, true, "and the inspector says so");
   await s.input({ keys: "Escape" });
   fs.rmSync(copy, { recursive: true, force: true });
 }));

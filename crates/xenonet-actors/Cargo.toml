@@ -3,8 +3,7 @@ name = "xenonet-actors"
 description = "Actors: the programs you allow in XenoNet, their tokens, and what they report; the cloud assistants' reads, credentials and tunnels; and the stores secrets are kept in (your credential store, or memory)."
 version.workspace = true
 edition.workspace = true
-# The api, through xenonet-net, needs Rust 1.91.
-rust-version = "1.91"
+rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true

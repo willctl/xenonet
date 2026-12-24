@@ -1,17 +1,14 @@
-//! The doctor inside the service (the Doctor core, over `checks` and
-//! `run`) and the diagnostics bundle (the Diagnostics core, over
-//! `diagnostics`).
+//! The doctor inside the service (the Doctor core, over `machine`'s run)
+//! and the diagnostics bundle (the Diagnostics core, over `diagnostics`).
 //!
-//! Each check asks what it reads of the machine through `DoctorHost`
-//! (`Here`): its files and programs here, and XenoNet's own state through
-//! the other cores (the map's health and live state, the store's load report, the drift
-//! log, the process check, actors, the gateway, wakes). The checks
-//! run side by side, each given 8 seconds. A run happens a minute after the
-//! service starts, then every half hour, and when asked; new problems and
+//! The checks read this machine, and XenoNet's own state through the other
+//! cores (the map's health and live state, the store's load report, the
+//! drift log, the process check, actors, the gateway, wakes). A run
+//! happens a minute after the service starts, then every half hour, and when asked; new problems and
 //! each result go out as the doctor's events. The demo checks only itself,
 //! never your machine.
 
-use crate::checks::{self, DoctorHost};
+use crate::machine::{launcher, Asks, Machine, Network, DAY_MS};
 use crate::run;
 use async_trait::async_trait;
 use serde_json::{json, Map, Value};
@@ -21,15 +18,11 @@ use tokio::sync::watch;
 use xenonet_api::cores::{CoreError, Cores, Diagnostics, Doctor, R};
 use xenonet_api::wire::{Emitter, GatewayStatus, Slot};
 use xenonet_api::From;
-use xenonet_os::error::Failure;
 use xenonet_os::fx;
-use xenonet_os::fx::RunOptions;
 use xenonet_os::sync::Locked;
 use xenonet_schema::drift::DriftLog;
 use xenonet_text::time::now_ms;
 
-const CHECK_MS: u64 = 8000;
-const DAY_MS: f64 = 24.0 * 3600e3;
 const EVERY_MS: u64 = 30 * 60 * 1000;
 const FIRST_AFTER_MS: u64 = 60 * 1000;
 
@@ -77,401 +70,10 @@ pub struct Parts {
     pub emitter: Emitter,
     /// The actor gateway, once the service has made it.
     pub gateway: Slot<Arc<dyn GatewayStatus>>,
-    /// Why the store in a state folder can't be used, if it can't
-    /// (`xenonet_store::standing`, which the composition gives).
-    pub standing: fn(&str) -> Option<String>,
-    /// The machine signing key's row (its verdict), from the key folder:
-    /// where the key is, and that it opens; None before it's made
-    /// (`xenonet_keys::machine_standing`, which the composition gives).
-    pub machine_key: fn(&std::path::Path) -> Option<Value>,
-    /// Where the network and the person are kept, while the store is open.
-    pub net: Option<Arc<dyn xenonet_net::persist::Persist>>,
-}
-
-impl Parts {
-    // The network as this machine keeps it, with its folder's key; None
-    // with no store, where there's no network either.
-    fn network(&self) -> Option<xenonet_net::files::Dir> {
-        let kept = self.net.clone()?;
-        Some(xenonet_net::files::Dir::new(std::path::Path::new(&self.config.state_dir).join("network"), kept))
-    }
-
-    fn home(&self) -> String {
-        self.config.home.clone()
-    }
-}
-
-// ---------- the machine, as the checks ask it ----------
-
-#[cfg(unix)]
-#[expect(unsafe_code, reason = "access(2), which std doesn't wrap")]
-fn writable(p: &str) -> bool {
-    let Ok(c) = std::ffi::CString::new(p) else { return false };
-    // SAFETY: access() only reads the NUL-terminated path, which outlives
-    // the call.
-    unsafe { libc::access(c.as_ptr(), libc::W_OK) == 0 }
-}
-
-#[cfg(not(unix))]
-fn writable(p: &str) -> bool {
-    std::fs::metadata(p).is_ok_and(|m| !m.permissions().readonly())
-}
-
-#[cfg(unix)]
-#[expect(unsafe_code, reason = "statvfs(3), which std doesn't wrap")]
-fn statfs(p: &str) -> Option<Value> {
-    // Its counts are 32 bits on macOS and 64 on Linux; JS numbers either way.
-    fn n(v: impl Into<u64>) -> f64 {
-        v.into() as f64
-    }
-    let c = std::ffi::CString::new(p).ok()?;
-    // SAFETY: statvfs is a plain C struct of numbers, for which all zeros is
-    // a valid value.
-    let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
-    // SAFETY: the path is NUL-terminated and `st` a struct statvfs(3) may
-    // write, both alive for the call.
-    if unsafe { libc::statvfs(c.as_ptr(), &raw mut st) } != 0 {
-        return None;
-    }
-    Some(json!({ "bsize": n(st.f_frsize), "blocks": n(st.f_blocks), "bfree": n(st.f_bfree), "bavail": n(st.f_bavail), "files": n(st.f_files), "ffree": n(st.f_ffree) }))
-}
-
-#[cfg(not(unix))]
-fn statfs(_: &str) -> Option<Value> {
-    None
-}
-
-fn fs_error(e: xenonet_os::fs::FsError) -> Value {
-    let mut m = Map::new();
-    m.insert("message".into(), json!(e.message));
-    if let Some(c) = e.code {
-        m.insert("code".into(), json!(c));
-    }
-    Value::Object(m)
-}
-
-// run(file, args, ms) as machine() runs a program: never an error, and
-// without ELECTRON_RUN_AS_NODE.
-async fn run_program(file: &str, args: &[String], ms: f64) -> Value {
-    fx::exec_file(file, args, ms.max(1.0) as u64, RunOptions { remove: vec!["ELECTRON_RUN_AS_NODE".into()], ..Default::default() }).await.to_value()
-}
-
-/// gitAvailable() (core/git.js): git on PATH, and on a Mac, the Command
-/// Line Tools it needs.
-async fn git_available() -> bool {
-    let git = fx::on_path("git");
-    let mut ok = git.is_some();
-    if xenonet_sources::git::needs_dev_tools(xenonet_os::platform(), git.as_deref()) {
-        let r = fx::exec_file("/usr/bin/xcode-select", &["-p".into()], 3000, RunOptions::default()).await;
-        if !r.ok() {
-            ok = false;
-        }
-    }
-    ok
-}
-
-struct Disk;
-
-impl xenonet_adapter::dirs::Look for Disk {
-    fn exists(&mut self, p: &str) -> bool {
-        std::fs::metadata(p).is_ok()
-    }
-    fn readdir(&mut self, p: &str) -> Result<Vec<String>, xenonet_adapter::dirs::Unreadable> {
-        xenonet_os::paths::read_dir_sorted(std::path::Path::new(p))
-            .map(|v| v.iter().map(|e| e.file_name().to_string_lossy().into_owned()).collect())
-            .map_err(|_| xenonet_adapter::dirs::Unreadable)
-    }
-    fn mtime(&mut self, p: &str) -> f64 {
-        std::fs::metadata(p).ok().and_then(|m| xenonet_os::fs::mtime_ms_of(&m).ok()).unwrap_or(0.0)
-    }
-}
-
-/// The facts the adapters' checks read that the doctor gathers here
-/// (Codex's command, `codexBin`), in the adapters' order.
-fn adapter_facts(home: &str) -> Vec<(&'static str, Value)> {
-    let env = xenonet_adapter::dirs::Env {
-        claude_desktop_dir: None,
-        local_app_data: fx::env_set("LOCALAPPDATA"),
-        app_data: fx::env_set("APPDATA"),
-        xdg_config_home: fx::env_set("XDG_CONFIG_HOME"),
-    };
-    xenonet_adapter::platforms().iter().flat_map(|p| p.doctor_facts(home, &env, &mut Disk)).collect()
-}
-
-/// machine().launcher(): the launcher hooks and MCP servers run, when
-/// there is one, what it says of itself, its version and the one this
-/// XenoNet ships, the launcher script built in.
-pub async fn launcher() -> Result<Value, Value> {
-    let env = fx::env_map();
-    let home = xenonet_os::home_dir(&|k| std::env::var(k).ok());
-    let m = xenonet_components::runtime::Machine { platform: xenonet_os::platform().into(), arch: String::new(), home };
-    let dir = xenonet_os::paths::join(&xenonet_components::runtime::runtime_dir(&env, &m), "launcher");
-    // The xenonet binary first, which entries run now; it's a copy of the
-    // Tools' own, so it's as new as they are.
-    let bin = xenonet_os::paths::join(&dir, if cfg!(windows) { "xenonet.exe" } else { "xenonet" });
-    if std::fs::metadata(&bin).is_ok() {
-        let r = run_program(&bin, &["--launcher".into()], 8000.0).await;
-        let said = r["stdout"].as_str().and_then(|s| xenonet_text::json::parse(s).ok()).unwrap_or(Value::Null);
-        let ships = xenonet_components::install::launcher_version(Some(xenonet_components::install::LAUNCHER_SCRIPT));
-        let version = said.get("launcher").cloned().unwrap_or_else(|| xenonet_text::json::number(ships));
-        return Ok(json!({ "dir": dir, "said": said, "version": version, "ships": xenonet_text::json::number(ships) }));
-    }
-    let node = xenonet_os::paths::join(&dir, if cfg!(windows) { "node.exe" } else { "node" });
-    let entry = xenonet_os::paths::join_all(&[&dir, "cli", "xenonet.js"]);
-    if std::fs::metadata(&node).is_err() || std::fs::metadata(&entry).is_err() {
-        return Ok(Value::Null);
-    }
-    let r = run_program(&node, &[entry.clone(), "--launcher".into()], 8000.0).await;
-    let said = r["stdout"].as_str().and_then(|s| xenonet_text::json::parse(s).ok()).unwrap_or(Value::Null);
-    let read = |f: &str| std::fs::read(f).map(|b| String::from_utf8_lossy(&b).into_owned()).map_err(|e| fs_error(xenonet_os::fs::FsError::of(e, "open", f)));
-    let version = xenonet_components::install::launcher_version(Some(&read(&entry)?));
-    let ships = xenonet_components::install::launcher_version(Some(xenonet_components::install::LAUNCHER_SCRIPT));
-    Ok(json!({ "dir": dir, "said": said, "version": xenonet_text::json::number(version), "ships": xenonet_text::json::number(ships) }))
-}
-
-/// The program a restart of the service runs (installed_runtime's
-/// service_root), when this service is an installed Service's: XenoNet Dev,
-/// or a binary named by XENONET_SERVICE_BIN, isn't started from there, so
-/// a restart doesn't move it. Null otherwise.
-pub fn restart_exe() -> Value {
-    use xenonet_components::{install, packages, runtime};
-    let env = fx::env_map();
-    let home = xenonet_os::home_dir(&|k| std::env::var(k).ok());
-    let m = runtime::Machine { platform: xenonet_os::platform().into(), arch: String::new(), home };
-    let dir = xenonet_os::paths::join(&packages::components_dir(&env, &m), "service");
-    let (Some(me), Ok(dir)) = (xenonet_os::fs::running_exe(), xenonet_os::fs::realpath_native(&dir)) else { return Value::Null };
-    if !std::path::Path::new(&me).starts_with(&dir) {
-        return Value::Null;
-    }
-    let Ok(Some(service)) = packages::current_component("service", &env, &m) else { return Value::Null };
-    if !install::has_binary(&service, &m.platform) {
-        return Value::Null;
-    }
-    let (root, _) = install::service_root(&service, &env, &m);
-    let exe = xenonet_os::paths::join_all(&[&root, "bin", runtime::bin_name(&m.platform)]);
-    xenonet_os::fs::realpath_native(&exe).map_or(Value::Null, Value::String)
-}
-
-/// The process lookups' self-test (core/procs.js's selfTest): whether a
-/// connection this process makes to itself comes back as this process,
-/// with the processes above it and the program it runs.
-fn procs_self_test() -> Value {
-    struct Run;
-    impl xenonet_engine::procs::Io for Run {
-        fn exec(&mut self, call: xenonet_engine::procs::Call) -> Result<String, xenonet_engine::procs::Failure> {
-            let mut cmd = std::process::Command::new(&call.file);
-            xenonet_os::process::Background::no_window(&mut cmd);
-            // Start times in English and UTC, and text as UTF-8.
-            cmd.args(&call.args)
-                .env("LC_TIME", "C")
-                .env("LC_CTYPE", "UTF-8")
-                .env("TZ", "UTC")
-                .env_remove("LC_ALL")
-                .stdin(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null());
-            let out = cmd.output().map_err(|e| xenonet_engine::procs::Failure { message: e.to_string(), stdout: None })?;
-            let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
-            if out.status.success() {
-                Ok(stdout)
-            } else {
-                Err(xenonet_engine::procs::Failure { message: format!("Command failed: {} {}", call.file, call.args.join(" ")), stdout: Some(stdout) })
-            }
-        }
-        fn now(&mut self) -> f64 {
-            now_ms()
-        }
-    }
-    let p = xenonet_engine::procs::Procs::new(xenonet_os::platform());
-    if !p.supported {
-        return json!({ "supported": false });
-    }
-    let none = json!({ "supported": true, "peer": false, "chain": false, "exe": false });
-    let Ok(server) = std::net::TcpListener::bind("127.0.0.1:0") else { return none };
-    let Ok(addr) = server.local_addr() else { return none };
-    let Ok(client) = std::net::TcpStream::connect(addr) else { return none };
-    let accepted = server.accept().ok();
-    let me = f64::from(std::process::id());
-    let (pid, first) = match &accepted {
-        Some((socket, _)) => {
-            let local = socket.local_addr().map_or(Value::Null, |a| json!(a.port()));
-            let remote = socket.peer_addr().map_or(Value::Null, |a| json!(a.port()));
-            let (pid, _) = p.peer(&mut Run, Some(&local), Some(&remote), None);
-            let pid = pid.as_f64();
-            let first = pid.and_then(|pid| p.chain(&mut Run, Some(pid), true, true).ok()).and_then(|c| c.into_iter().next());
-            (pid, first)
-        }
-        None => (None, None),
-    };
-    drop(client);
-    let exe = first.as_ref().map(|l| l.exe.clone().flatten().map_or(Value::Null, Value::String));
-    let (peer, chain, exe) = xenonet_engine::procs::self_test(me, pid, first.as_ref().map(|l| (l.row.pid, exe.as_ref())));
-    json!({ "supported": true, "peer": peer, "chain": chain, "exe": exe })
-}
-
-/// One run's machine: this one's files and programs, and XenoNet's own
-/// state through the other cores.
-struct Machine {
-    parts: Arc<Parts>,
-    paths: Value,
-}
-
-fn failure(e: CoreError) -> Failure {
-    Failure::msg(e.message)
-}
-
-impl Machine {
-    fn path(&self, k: &str) -> Option<String> {
-        self.paths.get(k).filter(|v| xenonet_text::text::truthy(Some(v))).map(xenonet_text::text::display)
-    }
-}
-
-/// The folders of the user's saved Path, read from the registry on
-/// Windows; null elsewhere.
-async fn saved_path() -> Value {
-    if xenonet_os::platform() != "win32" {
-        return Value::Null;
-    }
-    let env = fx::env_map();
-    let reg = xenonet_components::command::reg_exe(&env);
-    let (mut read, mut dirs) = (false, Vec::new());
-    for key in xenonet_components::command::PATH_KEYS {
-        let r = fx::exec_file(&reg, &xenonet_components::command::reg_query(key), 5000, RunOptions::default()).await;
-        if !r.ok() {
-            continue;
-        }
-        read = true;
-        dirs.extend(xenonet_components::command::reg_path(&r.stdout, &env));
-    }
-    if read {
-        json!(dirs)
-    } else {
-        Value::Null
-    }
-}
-
-/// The machine as the checks ask it. A check runs on a thread of its own
-/// (fx::local); what it asks that waits runs on the service's runtime, as
-/// the other cores do.
-struct Here {
-    m: Arc<Machine>,
-    rt: tokio::runtime::Handle,
-}
-
-impl Here {
-    async fn on<T: Send + 'static>(&self, f: impl std::future::Future<Output = T> + Send + 'static, or: T) -> T {
-        self.rt.spawn(f).await.unwrap_or(or)
-    }
-}
-
-#[async_trait(?Send)]
-impl DoctorHost for Here {
-    async fn now(&self) -> f64 {
-        now_ms()
-    }
-    async fn local_time(&self, ms: f64) -> String {
-        xenonet_os::clock::local_time(ms)
-    }
-    async fn which(&self, cmd: &str) -> Option<String> {
-        fx::on_path(cmd)
-    }
-    async fn exists(&self, path: &str) -> bool {
-        !path.is_empty() && std::fs::metadata(path).is_ok()
-    }
-    async fn run(&self, file: &str, args: &[&str], ms: f64) -> Value {
-        let (file, args): (String, Vec<String>) = (file.into(), args.iter().map(ToString::to_string).collect());
-        self.on(async move { run_program(&file, &args, ms).await }, Value::Null).await
-    }
-    async fn read_text(&self, path: &str) -> Option<String> {
-        std::fs::read_to_string(path).ok()
-    }
-    async fn readdir(&self, path: &str) -> Result<Vec<String>, Failure> {
-        xenonet_os::paths::read_dir_sorted(std::path::Path::new(path))
-            .map(|v| v.iter().map(|e| e.file_name().to_string_lossy().into_owned()).collect())
-            .map_err(|e| xenonet_os::fs::FsError::of(e, "scandir", path).into())
-    }
-    async fn writable(&self, dir: &str) -> bool {
-        writable(dir)
-    }
-    async fn statfs(&self, dir: &str) -> Option<Value> {
-        statfs(dir)
-    }
-    async fn store(&self, dir: &str) -> Option<String> {
-        (self.m.parts.standing)(dir)
-    }
-    async fn command(&self) -> Value {
-        let dir = xenonet_components::command::command_dir(&self.m.parts.home(), xenonet_os::platform(), fx::env_set("LOCALAPPDATA").as_deref());
-        let st = xenonet_components::command::command_state(Some(&dir), std::env::var("PATH").ok().as_deref(), xenonet_os::platform());
-        json!({ "file": st.file, "installed": st.installed, "ours": st.ours, "runs": st.runs, "broken": st.broken, "onPath": st.on_path })
-    }
-    async fn saved_path(&self) -> Value {
-        self.on(saved_path(), Value::Null).await
-    }
-    async fn procs(&self) -> Value {
-        let unsupported = || json!({ "supported": false });
-        self.on(async move { tokio::task::spawn_blocking(procs_self_test).await.unwrap_or_else(|_| unsupported()) }, unsupported()).await
-    }
-    async fn git_available(&self) -> bool {
-        self.on(git_available(), false).await
-    }
-    async fn launcher(&self) -> Result<Value, Failure> {
-        self.on(async { launcher().await.map_err(|e| Failure::from_value(&e)) }, Ok(Value::Null)).await
-    }
-    async fn errors(&self) -> Value {
-        match self.m.path("stateDir") {
-            Some(dir) => Value::Array(xenonet_os::log::read_logs(std::path::Path::new(&xenonet_os::log::log_dir(&dir)), now_ms() - DAY_MS, "error", None, None, 500)),
-            None => Value::Null,
-        }
-    }
-    async fn drift(&self) -> Value {
-        let (file, looked, records) = self.m.parts.drift.locked().view();
-        json!({ "file": file, "lookedAt": looked.map_or(Value::Null, xenonet_text::json::number), "records": records })
-    }
-    // How the service started at login stands (the supervisor's review): it
-    // asks launchctl, systemctl or schtasks, so off the runtime's threads.
-    async fn login(&self) -> Option<Value> {
-        Some(self.on(async { tokio::task::spawn_blocking(xenonet_components::supervisor::review_here).await.unwrap_or(Value::Null) }, Value::Null).await)
-    }
-    // The network's gateway, for the firewall's check: whether it's this
-    // machine, and its address.
-    async fn network(&self) -> Option<Value> {
-        Some(self.m.parts.network().map_or(Value::Null, |d| xenonet_net::doctor::standing(&d)))
-    }
-    async fn restart_exe(&self) -> Option<Value> {
-        Some(restart_exe())
-    }
-    async fn realpath(&self, path: &str) -> Option<Value> {
-        Some(xenonet_os::fs::realpath_native(path).map_or(Value::Null, Value::String))
-    }
-    async fn verify(&self) -> Option<Value> {
-        Some(self.m.parts.cores.verify.state())
-    }
-    async fn actors_expired(&self) -> Result<Option<Value>, Failure> {
-        if self.m.parts.cores.actors.is_none() {
-            return Ok(None);
-        }
-        self.m.parts.cores.engine_store.expired_actor_tokens().map(Some).map_err(failure)
-    }
-    async fn actors_observers(&self) -> Option<Value> {
-        self.m.parts.cores.actors.as_ref().map(|a| a.observers_status())
-    }
-    async fn actors_token_files(&self, fresh: bool) -> Result<Option<Value>, Failure> {
-        let Some(actors) = self.m.parts.cores.actors.clone() else { return Ok(None) };
-        self.on(async move { actors.token_files(fresh).await.map(Some).map_err(failure) }, Ok(None)).await
-    }
-    async fn actors_gateway(&self) -> Result<Option<Value>, Failure> {
-        if self.m.parts.cores.actors.is_none() {
-            return Ok(None);
-        }
-        let Some(g) = self.m.parts.gateway.get().cloned() else { return Ok(None) };
-        self.on(async move { g.status().await.map(Some).map_err(failure) }, Ok(None)).await
-    }
-    async fn actors_wakes(&self) -> Result<Option<Value>, Failure> {
-        if self.m.parts.cores.actors.is_none() {
-            return Ok(None);
-        }
-        let Some(w) = self.m.parts.cores.wakes.clone() else { return Ok(None) };
-        w.list().map(Some).map_err(failure)
-    }
+    pub asks: Asks,
+    /// The networks across machines; None with no store, where there's
+    /// no network either.
+    pub net: Option<Arc<dyn Network>>,
 }
 
 /// What the checks read of the service as data (factsOf): of the live
@@ -492,130 +94,24 @@ async fn facts(parts: &Parts, by_hand: bool) -> Value {
         json!({ "limits": limits })
     });
     let connect = if parts.config.demo { Value::Null } else { c.connect.preview().await.unwrap_or(Value::Null) };
-    let mut facts = json!({
+    json!({
         "self": { "port": parts.config.port, "name": parts.config.name, "exe": xenonet_os::fs::running_exe() },
-        "base": null,
-        "baseName": null,
         "health": health,
         "live": live,
         "connect": connect,
-        "paths": parts.paths,
-        "home": parts.home(),
-        "platform": xenonet_os::platform(),
-        "electron": null,
-        "node": null,
-    });
-    if let Value::Object(m) = &mut facts {
-        m.extend(adapter_facts(&parts.home()).into_iter().map(|(k, v)| (k.to_string(), v)));
-        m.extend(
-            json!({
-                "byHand": by_hand,
-                "demo": parts.config.demo,
-                "projectsDirSet": fx::env_set("XENONET_PROJECTS_DIR").is_some(),
-                "grokKeySet": fx::env_set("XAI_API_KEY").is_some(),
-                "actors": if c.actors.is_some() { "on" } else { "off" },
-            })
-            .as_object()
-            .cloned()
-            .unwrap_or_default(),
-        );
-    }
-    facts
-}
-
-/// The runtime check, for a binary that needs no Node: it is the runtime.
-fn runtime_check(version: &str) -> Value {
-    json!({ "status": "ok", "detail": format!("the xenonet binary {version}, which needs no Node") })
-}
-
-/// One check's verdict, asking this machine.
-async fn one(id: String, facts: Value, m: Arc<Machine>) -> Value {
-    if id == "system.runtime" {
-        return runtime_check(&m.parts.version);
-    }
-    let f = checks::Facts { data: facts };
-    let rt = tokio::runtime::Handle::current();
-    let ran = fx::local(move || async move {
-        let here = Here { m, rt };
-        checks::run(&here, id, f).await
+        "byHand": by_hand,
+        "demo": parts.config.demo,
+        "actors": if c.actors.is_some() { "on" } else { "off" },
     })
-    .await;
-    match ran {
-        Some(Ok(v)) => v,
-        Some(Err(e)) => json!({ "status": "warn", "detail": format!("the check failed: {}", e.message) }),
-        None => json!({ "status": "warn", "detail": "the check failed: it stopped before it was done" }),
-    }
 }
 
-/// A verdict the network gives at once, or a relay still to be asked.
-enum Ready {
-    Now(Value),
-    Relay(xenonet_net::doctor::RelayProbe),
-}
-
-/// runDoctor(ctx, { only }): every check (or those `only` keeps), each in
-/// 8 seconds at most, and their summary.
+/// runDoctor(ctx, { only }): every check (or those `only` keeps), on this
+/// machine and this service.
 pub async fn run_doctor(parts: Arc<Parts>, only: Option<&[String]>, by_hand: bool) -> Value {
-    let started = now_ms();
-    // Each check: its id, group, title, and its verdict when it's ready.
-    let mut all: Vec<(String, String, String, Option<Ready>)> = checks::all().into_iter().map(|(id, g, t)| (id.to_string(), g.to_string(), t.to_string(), None)).collect();
-    // The network across machines, as this machine keeps it, when it's in
-    // one: each verdict is ready. How this machine asks the person and
-    // keeps their root key, once an identity was set up here.
-    let checks: Vec<_> = parts.network().map_or_else(Vec::new, |d| xenonet_net::doctor::checks(&d, now_ms()).into_iter().chain(xenonet_net::doctor::identity_checks(&d)).collect());
-    for (id, title, verdict) in checks {
-        all.push((id.into(), "Network".into(), title.into(), Some(Ready::Now(verdict))));
-    }
-    // Each relay this machine has, asked as its endpoint would reach it.
-    for probe in parts.network().map_or_else(Vec::new, |d| xenonet_net::doctor::relays(&d)) {
-        all.push((probe.id(), "Network".into(), probe.title(), Some(Ready::Relay(probe))));
-    }
-    // Where the machine signing key is, once it's made: a key in the TPM
-    // or the Secure Enclave that doesn't open is a failure here, since
-    // XenoNet never makes a new one in its place.
-    if let Some(verdict) = (parts.machine_key)(&std::path::Path::new(&parts.config.state_dir).join("identity")) {
-        all.push(("network.signing".into(), "Network".into(), "This machine's signing key is where it was made".into(), Some(Ready::Now(verdict))));
-    }
-    let picked: Vec<_> = all.into_iter().filter(|(id, ..)| only.is_none_or(|o| run::kept(id, o))).collect();
-    let facts = facts(&parts, by_hand).await;
-    let m = Arc::new(Machine { paths: parts.paths.clone(), parts: parts.clone() });
-    let runs = picked.into_iter().map(|(id, group, title, ready)| {
-        let (facts, m) = (facts.clone(), m.clone());
-        async move {
-            let t0 = now_ms();
-            let check = async {
-                match ready {
-                    Some(Ready::Now(v)) => v,
-                    Some(Ready::Relay(probe)) => probe.check().await,
-                    None => one(id.clone(), facts, m).await,
-                }
-            };
-            let r = tokio::time::timeout(Duration::from_millis(CHECK_MS), check)
-                .await
-                .unwrap_or_else(|_| json!({ "status": "warn", "detail": format!("didn't finish in {} seconds", CHECK_MS / 1000) }));
-            let mut out = Map::new();
-            out.insert("id".into(), json!(id));
-            out.insert("group".into(), json!(group));
-            out.insert("title".into(), json!(title));
-            for (k, v) in r.as_object().into_iter().flatten() {
-                out.insert(k.clone(), v.clone());
-            }
-            out.insert("ms".into(), xenonet_text::json::number((now_ms() - t0).max(0.0)));
-            Value::Object(out)
-        }
-    });
-    let results: Vec<Value> = join_all(runs.collect()).await;
-    json!({ "at": xenonet_text::json::number(started), "ms": xenonet_text::json::number(now_ms() - started), "results": results, "summary": run::summarize(&results) })
-}
-
-// Promise.all: each started at once, the answers in order.
-async fn join_all<F: std::future::Future<Output = Value> + Send + 'static>(futures: Vec<F>) -> Vec<Value> {
-    let handles: Vec<_> = futures.into_iter().map(tokio::spawn).collect();
-    let mut out = Vec::new();
-    for h in handles {
-        out.push(h.await.unwrap_or_else(|e| json!({ "status": "warn", "detail": format!("the check failed: {e}") })));
-    }
-    out
+    let network = parts.net.as_ref().map_or_else(Vec::new, |n| n.rows());
+    let m = Arc::new(Machine { paths: parts.paths.clone(), home: parts.config.home.clone(), version: parts.version.clone(), asks: parts.asks, service: Some(parts.clone()) });
+    let facts = m.facts(&facts(&parts, by_hand).await);
+    m.run(facts, network, only).await
 }
 
 // ---------- the service ----------
@@ -730,6 +226,17 @@ impl DoctorService {
         });
         finished(waiting).await
     }
+
+    /// The checks `only` keeps, of those this XenoNet runs, on their own:
+    /// never joined to a full run, nor kept as one.
+    pub async fn run_only(&self, only: &[String], by_hand: bool) -> Value {
+        // The demo's own checks are whole ids, so what's asked for keeps some of them.
+        let kept: Vec<String> = match &self.only {
+            Some(own) => own.iter().filter(|id| run::kept(id, only)).cloned().collect(),
+            None => only.to_vec(),
+        };
+        run_doctor(self.parts.clone(), Some(&kept), by_hand).await
+    }
 }
 
 /// The Doctor trait, for the routes.
@@ -743,6 +250,10 @@ impl Doctor for DoctorCore {
 
     async fn check(&self, fresh: bool, by_hand: bool) -> R<Value> {
         Ok(self.0.run(fresh, by_hand).await)
+    }
+
+    async fn check_only(&self, only: Vec<String>, by_hand: bool) -> R<Value> {
+        Ok(self.0.run_only(&only, by_hand).await)
     }
 
     fn report(&self, result: Value) -> R<()> {
@@ -885,8 +396,7 @@ mod tests {
             drift: Arc::new(Mutex::new(DriftLog::default())),
             emitter: Emitter::new(),
             gateway: Slot::default(),
-            standing: |_| None,
-            machine_key: |_| None,
+            asks: Asks { standing: |_| None, machine_key: |_| None, procs: || json!({ "supported": false }), git_needs_tools: |_, _| false },
             net: None,
         })
     }
@@ -935,13 +445,31 @@ mod tests {
         assert!(std::path::Path::new(&state).join("doctor.json").exists(), "the last run is kept");
     }
 
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_run_of_some_checks_runs_only_those_and_leaves_the_last_full_run_alone() {
+        let ids = |r: &Value| -> Vec<String> { r["results"].as_array().unwrap().iter().map(|x| x["id"].as_str().unwrap().to_string()).collect() };
+        let state = tmp("some");
+        let d = DoctorService::new(parts(false, &state));
+        let some = d.run_only(&["service".into(), "system.runtime".into()], false).await;
+        assert!(ids(&some).iter().all(|id| id.starts_with("service.") || id == "system.runtime") && ids(&some).len() > 1, "{:?}", ids(&some));
+        let core = DoctorCore(d.clone());
+        assert_eq!(core.last(), None, "it's no full run");
+        assert!(!std::path::Path::new(&state).join("doctor.json").exists());
+        let full = d.run(false, false).await;
+        d.run_only(&["system.runtime".into()], false).await;
+        assert_eq!(core.last(), Some(full));
+        // The demo still checks only itself.
+        let demo = DoctorService::new(parts(true, &tmp("some-demo")));
+        assert_eq!(ids(&demo.run_only(&["system".into(), "service".into()], false).await), ["system.projects", "system.runtime"]);
+    }
+
     // A store this build doesn't read makes the state check say to set the
     // machine up again.
     #[tokio::test(flavor = "multi_thread")]
     async fn a_store_to_set_up_again_fails_the_state_check() {
         let state = tmp("set-up-again");
         let mut p = Arc::into_inner(parts(false, &state)).unwrap();
-        p.standing = |dir| Some(format!("{dir}/engine.sqlite is from an earlier XenoNet"));
+        p.asks.standing = |dir| Some(format!("{dir}/engine.sqlite is from an earlier XenoNet"));
         let d = DoctorService::new(Arc::new(p));
         let r = d.run(false, false).await;
         let check = r["results"].as_array().unwrap().iter().find(|x| x["id"] == "xenonet.state").unwrap().clone();
@@ -957,7 +485,7 @@ mod tests {
         let row = |r: &Value| r["results"].as_array().unwrap().iter().find(|x| x["id"] == "network.signing").cloned();
         assert_eq!(row(&DoctorService::new(parts(false, &state)).run(false, false).await), None, "no key yet");
         let mut p = Arc::into_inner(parts(false, &state)).unwrap();
-        p.machine_key = |dir| dir.ends_with("identity").then(|| json!({ "status": "fail", "detail": "the TPM doesn't have it any more" }));
+        p.asks.machine_key = |dir| dir.ends_with("identity").then(|| json!({ "status": "fail", "detail": "the TPM doesn't have it any more" }));
         let r = DoctorService::new(Arc::new(p)).run(false, false).await;
         let check = row(&r).unwrap();
         assert_eq!((check["status"].as_str(), check["group"].as_str()), (Some("fail"), Some("Network")), "{check}");

@@ -201,6 +201,15 @@ fn a_cancel_is_the_persons_and_an_ended_intent_takes_no_report() {
         let door = if p.machine() == Some(&machine("m1")) { Door::Local } else { Door::Network };
         assert_eq!(why(&decide(None, &report(p, "m1", IntentStep::Cancel, door), &f.world, None)), "principal");
     }
+    // One for any machine, cancelled where it wasn't known yet that it was
+    // given to this one: the person's still, and of a cancel alone.
+    let any = Resource::Intent { machine: MachineId::new(ANY_MACHINE).unwrap(), id: Some(int_a()) };
+    let act = Act::Report { intent: int_a(), step: IntentStep::Cancel };
+    let p = as_person(&f.world, &weak_device(), &any, &act);
+    assert!(decide(None, &Request::new(p, any, act, Door::Network, NOW, Some(network())), &f.world, None).is_allow());
+    let m1 = Principal::Machine { id: machine("m1") };
+    assert_eq!(why(&decide(None, &report(m1.clone(), ANY_MACHINE, IntentStep::Cancel, Door::Local), &f.world, None)), "principal");
+    assert_eq!(why(&decide(None, &report(m1, ANY_MACHINE, IntentStep::Done, Door::Local), &f.world, None)), "intent");
     let ended = holding(false);
     assert_eq!(why(&decide(None, &report(agent("a1", Attestation::HarnessSigned), "m1", IntentStep::Done, Door::Local), &ended.world, None)), "intent");
     // One this machine doesn't hold.

@@ -229,3 +229,34 @@ fn an_actor_claims_only_in_the_projects_its_grant_names() {
     f.world.projects = None;
     assert_eq!(claim(&f.world, "prj_atlas").reason().map(Reason::code), Some("scope"), "a grant that names no projects");
 }
+
+// Grants outlive the program that minted them, and travel to machines on
+// another version: a grant, its narrowing to the gateway and a page cursor
+// minted with biscuit-auth 6.0.0, by the TokenRoot as it was before 7. The
+// root's private half was never written down.
+#[test]
+fn a_token_biscuit_6_minted_still_reads_narrows_and_revokes() {
+    let minted: serde_json::Value = serde_json::from_str(include_str!("../fixtures/biscuit-6.json")).unwrap();
+    let text = |k: &str| minted[k].as_str().unwrap();
+    let mut f = fixture();
+    f.world.roots.push(RootCertificate::parse(&minted["certificate"]).unwrap());
+    let grant = Token::parse(text("grant"), ACTOR_PREFIX, &f.world, NOW).unwrap();
+    assert_eq!(grant.bearer(), &Bearer { slug: ActorSlug::new("muse").unwrap(), machine: machine("m1") });
+    assert_eq!((grant.rights().len(), grant.network(), grant.until()), (3, Some(&network()), NOW + HOUR));
+    assert!(message(&grant, &f.world, Door::Local).is_allow());
+    let gateway = Token::parse(text("gateway"), GATEWAY_PREFIX, &f.world, NOW).unwrap();
+    assert!(message(&gateway, &f.world, Door::Gateway).is_allow());
+    assert!(!message(&gateway, &f.world, Door::Local).is_allow(), "its narrowing still holds");
+    let cursor = Token::parse(text("cursor"), GATEWAY_PREFIX, &f.world, NOW).unwrap();
+    assert_eq!(cursor.page(), Some(("cGFnZQ".to_string(), NOW + CURSOR_MS)));
+    // Narrowed again here, and revoked by the id kept when it was minted.
+    let ids: Vec<&str> = minted["ids"].as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect();
+    assert_eq!(Token::ids_of(text("cursor"), GATEWAY_PREFIX).unwrap(), ids);
+    assert_eq!(grant.id(), ids[0]);
+    let child = grant.attenuate(&Narrowing::Until(NOW + 1000)).unwrap().encode(ACTOR_PREFIX).unwrap();
+    assert!(Token::parse(&child, ACTOR_PREFIX, &f.world, NOW).is_ok());
+    f.world.revoked.insert(grant.revocation_ids().remove(0));
+    for (text, prefix) in [(text("grant"), ACTOR_PREFIX), (text("cursor"), GATEWAY_PREFIX), (child.as_str(), ACTOR_PREFIX)] {
+        assert_eq!(Token::parse(text, prefix, &f.world, NOW).unwrap_err().code, "revoked");
+    }
+}

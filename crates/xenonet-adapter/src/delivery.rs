@@ -244,7 +244,7 @@ pub struct Ways {
     /// into it.
     pub channel: bool,
     /// The app's own server takes a message for a session, which the
-    /// router reaches through the app's server adapter.
+    /// router reaches through its adapter's `Platform::server`.
     pub server: bool,
     /// The command for one turn of a copy of a session that a process
     /// holds (its whole context under a new id, which the run's output
@@ -287,6 +287,10 @@ pub struct Ways {
     /// The command that starts a session with XenoNet's MCP server (by its
     /// name) as a channel, for an app with channels.
     pub channel_command: Option<fn(&str) -> String>,
+    /// What that settings file holds, in the app's own format: a session
+    /// started with it listens at XenoNet's port for up to these seconds
+    /// after each turn.
+    pub listen_settings: Option<fn(f64, f64) -> Value>,
     /// The command that starts a session listening after each turn with
     /// a settings file (its path, quoted for a shell).
     pub listen_command: Option<fn(&str) -> String>,
@@ -295,6 +299,23 @@ pub struct Ways {
     pub server_alias: Option<&'static str>,
     /// How the app's own sandbox is driven, if XenoNet can drive one.
     pub sandbox: Option<SandboxWays>,
+    /// How a run's steps (the answers its model gave) are held to a limit.
+    /// None for an app with neither a switch nor output that shows them,
+    /// whose runs have their time limit alone.
+    pub steps: Option<StepWays>,
+}
+
+/// How an app's runs are held to a number of steps: by the app itself where
+/// it takes a limit, and by XenoNet, which counts what the run prints.
+#[derive(Clone, Copy, Debug)]
+pub struct StepWays {
+    /// The arguments that have the app end its turn after so many.
+    pub args: Option<fn(u32) -> Vec<String>>,
+    /// The step a line of a run's output belongs to, by the app's own id: a
+    /// step can take more than one line.
+    pub step: fn(&str) -> Option<String>,
+    /// Whether the output says the app ended the turn at that limit.
+    pub reached: Says,
 }
 
 /// Whether lines of a run's output say something.
@@ -368,6 +389,18 @@ pub fn finish_claude_style(log: &str, bare: bool) -> Option<Finish> {
         }
     }
     out
+}
+
+/// Whether a run's output says that the app ended its turn at the number of
+/// steps it was given: Claude Code's and Grok Build's result, or the line
+/// either prints when it answers in text (nothing else is on that line).
+pub fn reached_max_turns(log: &str) -> bool {
+    log.lines().map(str::trim).any(|line| {
+        if line.starts_with('{') {
+            return serde_json::from_str::<Value>(line).is_ok_and(|v| v["type"] == "result" && v["subtype"] == "error_max_turns");
+        }
+        line == "Error: max turns reached" || line.strip_prefix("Error: Reached max turns (").and_then(|n| n.strip_suffix(')')).is_some_and(|n| n.parse::<u32>().is_ok())
+    })
 }
 
 /// Whether a run's output in Claude Code's shape has the session call

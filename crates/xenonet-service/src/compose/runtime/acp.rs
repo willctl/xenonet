@@ -69,8 +69,19 @@ pub trait Acp: Send + Sync {
     /// Starts the session (blocking until it's open, or why not), then
     /// runs its first turn.
     fn start(&self, w: &Arc<Runtime>, start: Start) -> Result<Started, Failed>;
-    /// Whether it holds `agent`'s session open, between its turns.
+    /// Whether a message can be `agent`'s next turn: it holds the session
+    /// open, between its turns, or can open it again.
     fn holds(&self, agent: &str) -> bool;
     /// A message as the session's next turn: where it went, or why not.
+    /// Blocking while a closed session opens again.
     fn deliver(&self, agent: &str, message: Message<'_>) -> Result<String, String>;
+    /// The sessions held open, by their id on the map.
+    fn open(&self) -> Vec<String> {
+        Vec::new()
+    }
+    /// Ends the session and its agent, mid-turn if it is in one, for good:
+    /// no message opens it again. Whether it was open.
+    fn stop(&self, _agent: &str) -> bool {
+        false
+    }
 }

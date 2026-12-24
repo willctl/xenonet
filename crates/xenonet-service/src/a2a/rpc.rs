@@ -43,12 +43,6 @@ impl RpcError {
         &self.error.message
     }
 
-    #[must_use]
-    pub fn with_status(mut self, status: u16) -> RpcError {
-        self.status = status;
-        self
-    }
-
     pub fn parse() -> RpcError {
         RpcError::new(code::PARSE_ERROR, "Invalid JSON payload", None)
     }
@@ -82,7 +76,7 @@ impl RpcError {
     pub fn push_not_supported() -> RpcError {
         RpcError::new(
             code::PUSH_NOTIFICATION_NOT_SUPPORTED,
-            "Push Notification is not supported: XenoNet makes no outbound calls; poll GetTask or stream instead",
+            "Push Notification is not supported: XenoNet makes no calls to an agent that calls in; poll GetTask or stream instead",
             Some(info("PUSH_NOTIFICATION_NOT_SUPPORTED", &[])),
         )
     }
@@ -188,15 +182,6 @@ pub fn sse_headers() -> Vec<(String, String)> {
         // Proxies in front of the gateway pass each event on at once.
         ("x-accel-buffering".to_string(), "no".to_string()),
     ]
-}
-
-/// An error, as one event of a stream that then ends: a client that asked
-/// for a stream reads its answer as one.
-pub fn sse_error(id: &Value, e: &RpcError) -> Reply {
-    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
-    let _ = tx.send(sse_frame(&e.to_json(id)));
-    drop(tx);
-    Reply { status: 200, headers: sse_headers(), body: ReplyBody::Stream(rx) }
 }
 
 #[cfg(test)]

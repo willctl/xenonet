@@ -286,7 +286,7 @@ default and isn't an error.
   `feed` tool; `simulate` has `actor-spawn`, `actor-edit`,
   `actor-message`, `actor-online`, `actor-offline`, and in the demo and
   test instances only `actor-request`, `actor-needs-you`, `actor-tunnel`,
-  `actor-tunnel-down` and `actor-read`.
+  `actor-tunnel-down`, `actor-read`, `a2a-agent` and `a2a-sign-in`.
 - The demo world has `actor:you` and three made-up agents with scripted
   activity: a local agent that works on projects and spawns sessions, a
   cloud agent that works through an app on this machine, and a custom
@@ -424,7 +424,7 @@ one is a new version of it beside the old, never an edit:
   `mcp console`, `mcp assistant --grant <id> [--port <n>]`, `actor …`,
   `disconnect --yes --port <n>`.
 - `XENONET_PORT` says which XenoNet; each instance has its own port
-  (`crates/xenonet-components/src/instances.rs`). Hook routes are
+  (`crates/xenonet-api/src/instances.rs`). Hook routes are
   `/api/hook/claude`, `/api/hook/codex` and `/api/hook/grok`; a change to
   what one takes is a new route beside it.
 - Entries in Claude Code's, Codex's and Grok Build's settings belong to
@@ -469,23 +469,21 @@ owner pairs, under the same actor grant as every other actor (design:
 
 ## 7. The network
 
-One network across machines ([network.md](network.md); what's next is in
-[direction.md](direction.md), phase 5).
+One network across machines ([network.md](network.md), which also has the
+streams and envelopes these cross in).
 
-- Schemas: `network/frame/v1`, a line of a link's stream, signed by the
-  machine that sent it and, between machines, sealed for the one it's
-  for. The engine's side is the bodies: `network/presence/v1`,
-  `network/message/v3` (a kept or loose entry of the author's feed, with
-  the act's authority), `network/receipt/v1`, `network/claim/v1`,
-  `network/handoff/v1` and `network/operator/v2` (answers only). Then
-  `network/roster-entry/v2`, one entry of the network's chain;
-  `network/send/v1` and `network/svc/v2`; and
+- Schemas: the bodies the engine makes and reads are
+  `network/presence/v1`, `network/message/v3` (a kept or loose entry of
+  the author's feed, with the act's authority), `network/receipt/v1`,
+  `network/claim/v1`, `network/handoff/v1` and `network/operator/v2`
+  (answers only). Then `network/roster-entry/v2`, one entry of the
+  network's chain; `network/send/v1` and `network/svc/v2`; and
   `network/state/v1`, what `GET /api/net/state` answers the window.
-- Ids: a network is `net_<32 hex>`, a frame `frm_<uuid>`, a message
-  `msg_<uuid>`, a handoff `hof_<uuid>`, a machine's transport key id
-  `xnk1_<32 base32>` and its signing key `xns1_<32 base32>`, a person
-  `prs_<32 base32>` and a delegation `dlg_<hex>`. Remote agents are named
-  by their `agt_<32 base32>`, as targets and senders, never callers.
+- Ids: a network is `net_<32 hex>`, a message `msg_<uuid>`, a handoff
+  `hof_<uuid>`, a machine's transport key id `xnk1_<32 base32>` and its
+  signing key `xns1_<32 base32>`, a person `prs_<32 base32>` and a
+  delegation `dlg_<hex>`. Remote agents are named by their
+  `agt_<32 base32>`, as targets and senders, never callers.
 - The engine reaches the network through `xenonet_model::ops` (`Net` and
   `Sink`). With no network nothing is behind it.
 

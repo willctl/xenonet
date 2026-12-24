@@ -103,8 +103,12 @@ pub trait Host {
     fn listening(&mut self, id: &str) -> bool;
     /// The process the session last made contact from, when known.
     fn contact_pid(&mut self, agent: &str) -> Option<f64>;
-    fn mark_seen(&mut self, agent: &str, ids: &[Value], now: f64) -> Result<()>;
-    fn mark_unseen(&mut self, agent: &str, ids: &[Value]) -> Result<()>;
+    /// Marks a message seen by the session, for a push to carry it: false
+    /// when one of the session's own reads took it first.
+    fn take(&mut self, agent: &str, id: &Value, now: f64) -> Result<bool>;
+    /// Puts a message taken for a push that didn't arrive back for the
+    /// session's own reads.
+    fn put_back(&mut self, agent: &str, id: &Value) -> Result<()>;
 
     // The policy.
 
@@ -123,12 +127,17 @@ pub trait Host {
     fn channel_live(&mut self, agent: &str) -> bool;
     /// An item handed to the session's channel; false when none is live.
     fn channel_push(&mut self, agent: &str, item: Value) -> bool;
-    /// What the session's own OpenCode says of it, None when none knows it.
-    fn opencode_info(&mut self, id: &str) -> Option<Value>;
-    fn opencode_deliver(&mut self, id: &str, text: &str) -> Delivered;
+    /// What the session's app's own server says of it, None when none knows it.
+    fn server_info(&mut self, id: &str) -> Option<Value>;
+    fn server_deliver(&mut self, id: &str, text: &str) -> Delivered;
     fn tmux_deliver(&mut self, pid: f64, text: &str) -> Delivered;
     /// Whether a headless resume is set up here (never in the demo).
     fn resumes(&mut self) -> bool;
+    /// Why the session is resumed or copied for nobody but the person: its
+    /// last run reached a limit or was stopped (`limits`).
+    fn ended_for_good(&mut self, _agent: &str) -> Option<String> {
+        None
+    }
     /// A turn resumed for the session (or, `fork`, a copy of it) with the
     /// message as its prompt.
     fn resume_deliver(&mut self, agent: &str, cwd: Option<&str>, text: &str, fork: bool) -> Delivered;
@@ -158,7 +167,7 @@ pub trait Delivery {
     /// How a message from `me` would reach `recipient` if sent now: None
     /// when it waits for the hooks.
     fn way(&self, me: &str, recipient: &Value) -> Option<&'static str>;
-    /// What its own OpenCode says of an OpenCode session.
+    /// What its app's own server says of a session, for an app with one.
     fn describe(&self, id: &str) -> Option<Value>;
 }
 
@@ -182,6 +191,11 @@ struct Rec {
     /// An attempt under way, and a timer set.
     attempting: bool,
     timer: bool,
+    /// A push under way, and when a hook of the session's came during it:
+    /// text typed into its pane fires its prompt hook before the push
+    /// returns.
+    pushing: bool,
+    heard: Option<f64>,
 }
 
 impl Rec {
@@ -262,6 +276,16 @@ impl Router {
             return Decision::Allow;
         }
         Self::may_wake(h, from, agent)
+    }
+
+    /// `may_wake_for`, for a turn XenoNet would run itself: a session whose
+    /// last run was ended for good gets none by itself, however it was asked,
+    /// even with the answer it waited for. The person's own message does it.
+    fn may_resume_for(h: &mut dyn Host, from: &str, agent: &str, granted: bool) -> Decision {
+        match (is_you(from), h.ended_for_good(agent)) {
+            (false, Some(why)) => Decision::Refuse(why),
+            _ => Self::may_wake_for(h, from, agent, granted),
+        }
     }
 
     /// The wake setting network lets any sender wake a session, within
@@ -363,10 +387,10 @@ impl Router {
         if ways.is_some_and(|w| w.channel) && status == Some("idle") && h.channel_live(&id) {
             return Some("right away, through its channel");
         }
-        if status == Some("ended") && self.resumable(h, a) && Self::may_wake(h, from, &id).allowed() {
+        if status == Some("ended") && self.resumable(h, a) && Self::may_resume_for(h, from, &id, false).allowed() {
             return Some("right away, in a turn XenoNet resumes it for");
         }
-        if self.forkable(h, Some(a)) && Self::may_wake(h, from, &id).allowed() {
+        if self.forkable(h, Some(a)) && Self::may_resume_for(h, from, &id, false).allowed() {
             return Some("right away, in a copy XenoNet forks from it, since it's open elsewhere");
         }
         if ways.is_some_and(|w| w.server) && Self::may_wake(h, from, &id).allowed() {
@@ -380,7 +404,7 @@ impl Router {
         if !super::apps::served(id) {
             return None;
         }
-        h.opencode_info(id)
+        h.server_info(id)
     }
 
     /// A message routed: a record for each session it's for, its way in
@@ -410,6 +434,8 @@ impl Router {
                 location: None,
                 attempting: true,
                 timer: false,
+                pushing: false,
+                heard: None,
             };
             let trimmed = {
                 let mut i = self.inner.locked();
@@ -446,6 +472,26 @@ impl Router {
             r.why = why;
         });
         self.emit(h, key);
+    }
+
+    /// One way in tried, with the message taken first, so a hook that comes
+    /// meanwhile doesn't hand it over too. A push that fails puts it back
+    /// before the next way, or the hooks, have their turn. None when the
+    /// session's own reads took the message first.
+    fn push(&self, h: &mut dyn Host, key: &str, way: impl FnOnce(&mut dyn Host) -> Delivered) -> Result<Option<Delivered>> {
+        let Some((agent, message)) = self.with(key, |r| (r.agent.clone(), r.message.clone())) else { return Ok(None) };
+        let now = h.now();
+        if !h.take(&agent, &message, now)? {
+            self.set_state(h, key, "next-turn", Some("hooks"), Some("its own hooks or inbox took it first".into()));
+            return Ok(None);
+        }
+        self.with(key, |r| (r.pushing, r.heard) = (true, None));
+        let went = way(h);
+        if went.is_err() {
+            self.with(key, |r| r.pushing = false);
+            h.put_back(&agent, &message)?;
+        }
+        Ok(Some(went))
     }
 
     fn attempt(&self, h: &mut dyn Host, key: &str, m: &Value) -> Result<bool> {
@@ -485,10 +531,9 @@ impl Router {
         let success = |me: &Self, h: &mut dyn Host, how: &'static str, acked_at: Option<f64>, location: Option<String>| -> Result<bool> {
             me.with(key, |r| {
                 r.state = "live";
+                r.pushing = false;
                 r.how = Some(how);
-                if acked_at.is_some() {
-                    r.acked_at = acked_at;
-                }
+                r.acked_at = r.acked_at.or(acked_at).or(r.heard);
                 if location.is_some() {
                     r.location = location;
                 }
@@ -496,8 +541,6 @@ impl Router {
             if idle {
                 h.spend_wake(&from, &agent);
             }
-            let t = h.now();
-            h.mark_seen(&agent, std::slice::from_ref(&message), t)?;
             h.audit(json!({ "kind": "delivered", "message": message, "from": from, "to": agent, "how": how, "text": hash }))?;
             me.emit(h, key);
             Ok(true)
@@ -528,7 +571,9 @@ impl Router {
                     if let Decision::Refuse(why) = Self::may_wake_for(h, &from, &agent, granted) {
                         tried.push(format!("acp: {why}"));
                     } else {
-                        match h.acp_deliver(&agent, &text_of(m.get("id")), &from_name, verified.as_deref(), &text_of(m.get("text")), is_you(&from)) {
+                        let deliver = |h: &mut dyn Host| h.acp_deliver(&agent, &text_of(m.get("id")), &from_name, verified.as_deref(), &text_of(m.get("text")), is_you(&from));
+                        let Some(r) = self.push(h, key, deliver)? else { return Ok(false) };
+                        match r {
                             Ok(location) => {
                                 let t = h.now();
                                 return success(self, h, "acp", Some(t), Some(location));
@@ -540,10 +585,12 @@ impl Router {
                 // 1. A Claude Code channel, only to wake an idle session.
                 if !guest && ways.is_some_and(|w| w.channel) && idle && h.channel_live(&agent) {
                     let item = json!({ "id": message, "from": from_name, "text": text });
-                    if h.channel_push(&agent, item) {
-                        return success(self, h, "channel", None, None);
+                    let deliver = |h: &mut dyn Host| if h.channel_push(&agent, item) { Ok(String::new()) } else { Err("channel closed".to_string()) };
+                    let Some(r) = self.push(h, key, deliver)? else { return Ok(false) };
+                    match r {
+                        Ok(_) => return success(self, h, "channel", None, None),
+                        Err(why) => tried.push(why),
                     }
-                    tried.push("channel closed".into());
                 }
                 // 2. OpenCode's own server, with your consent for that session.
                 // The way is called by the app's id.
@@ -552,7 +599,8 @@ impl Router {
                     if let Decision::Refuse(why) = Self::may_wake_for(h, &from, &agent, granted) {
                         tried.push(format!("{served}: {why}"));
                     } else {
-                        match h.opencode_deliver(&agent, &text) {
+                        let Some(r) = self.push(h, key, |h| h.server_deliver(&agent, &text))? else { return Ok(false) };
+                        match r {
                             Ok(location) => {
                                 let t = h.now();
                                 return success(self, h, served, Some(t), Some(location));
@@ -573,7 +621,7 @@ impl Router {
                     } else if !sender {
                         tried.push("tmux: only you or an actor with a token may type".into());
                     } else if let Some(pid) = pid {
-                        let r = h.tmux_deliver(pid, &text);
+                        let Some(r) = self.push(h, key, |h| h.tmux_deliver(pid, &text))? else { return Ok(false) };
                         h.audit(json!({
                             "kind": "typed",
                             "message": message,
@@ -595,10 +643,10 @@ impl Router {
                 // 4. A headless resume, for a Claude Code or Codex session whose
                 // process has gone, with your consent: never while it runs.
                 if h.resumes() && ended && super::resume::resume_command(&agent, None).is_some() {
-                    if let Decision::Refuse(why) = Self::may_wake_for(h, &from, &agent, granted) {
+                    if let Decision::Refuse(why) = Self::may_resume_for(h, &from, &agent, granted) {
                         tried.push(format!("resume: {why}"));
                     } else {
-                        let r = h.resume_deliver(&agent, cwd.as_deref(), &text, false);
+                        let Some(r) = self.push(h, key, |h| h.resume_deliver(&agent, cwd.as_deref(), &text, false))? else { return Ok(false) };
                         h.audit(json!({ "kind": "resumed", "message": message, "from": from, "to": agent, "ok": r.is_ok(), "why": r.as_ref().err(), "text": hash }))?;
                         match r {
                             Ok(location) => return success(self, h, "resume", None, Some(location)),
@@ -608,10 +656,10 @@ impl Router {
                 } else if !guest && Self::forkable_for(h, view.as_ref(), granted) {
                     // 5. A copy of a Claude Code session a process holds, under
                     // wake network: it answers with the whole context, now.
-                    if let Decision::Refuse(why) = Self::may_wake_for(h, &from, &agent, granted) {
+                    if let Decision::Refuse(why) = Self::may_resume_for(h, &from, &agent, granted) {
                         tried.push(format!("fork: {why}"));
                     } else {
-                        let r = h.resume_deliver(&agent, cwd.as_deref(), &text, true);
+                        let Some(r) = self.push(h, key, |h| h.resume_deliver(&agent, cwd.as_deref(), &text, true))? else { return Ok(false) };
                         h.audit(json!({ "kind": "forked", "message": message, "from": from, "to": agent, "ok": r.is_ok(), "why": r.as_ref().err(), "text": hash }))?;
                         match r {
                             Ok(location) => return success(self, h, "fork", None, Some(location)),
@@ -657,7 +705,7 @@ impl Router {
         // word, a typed line can be lost, and a resumed turn can fail to
         // start: with no hook since, the message waits for the hooks again.
         if matches!(how, Some("channel" | "tmux" | "resume")) {
-            h.mark_unseen(&agent, std::slice::from_ref(&message))?;
+            h.put_back(&agent, &message)?;
         }
         self.with(key, |r| r.state = "notified");
         h.audit(json!({ "kind": "notified", "message": message, "to": agent }))?;
@@ -689,14 +737,202 @@ impl Router {
         }
     }
 
-    /// A hook from the session after a push acks it.
+    /// A hook from the session after a push, or while it's under way, acks
+    /// it.
     pub fn contact(&self, h: &mut dyn Host, agent: &str) {
         let keys: Vec<String> = self.inner.locked().order.clone();
+        let now = h.now();
         for key in keys {
+            self.with(&key, |r| {
+                if r.pushing && r.agent == agent {
+                    r.heard = Some(now);
+                }
+            });
             let due = self.with(&key, |r| r.agent == agent && r.state == "live" && r.how != Some("listen") && r.acked_at.is_none()).unwrap_or(false);
             if due {
                 self.ack(h, &key);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::Store;
+    use crate::test_store::Tables;
+
+    const S: &str = "codex:bbbbbbbb-0002";
+
+    /// An idle session in a tmux pane, over the engine's real tables.
+    struct Fake<'a> {
+        router: &'a Router,
+        store: Tables,
+        /// What typing into the pane answers.
+        typed: Delivered,
+        /// The session's hook comes while a push is under way: it makes
+        /// contact, then takes its mail.
+        hooked: bool,
+        /// What those hooks took.
+        took: Vec<f64>,
+        pushes: usize,
+        armed: usize,
+        /// The session has ended and can be resumed, and why it is resumed
+        /// for nobody but the person, if its last run ended it for good.
+        ended: bool,
+        for_good: Option<String>,
+        resumed: usize,
+    }
+
+    impl Fake<'_> {
+        fn hook(&mut self) {
+            self.router.contact(self, S);
+            self.took.extend(self.read());
+        }
+        fn read(&self) -> Vec<f64> {
+            let ids: Vec<f64> = self.store.unseen(S).unwrap().iter().map(|m| m["id"].as_f64().unwrap()).collect();
+            self.store.mark_seen(S, &ids, 2.0).unwrap()
+        }
+    }
+
+    impl Host for Fake<'_> {
+        fn now(&mut self) -> f64 {
+            1.0
+        }
+        fn usage(&mut self, _app: &str) -> Option<f64> {
+            None
+        }
+        fn wake_setting(&mut self, _agent: &str) -> Wake {
+            Wake::Network
+        }
+        fn shown(&mut self, _agent: &str) -> bool {
+            true
+        }
+        fn notify(&mut self, _notice: Value) {}
+        fn emit(&mut self, _record: Value) {}
+        fn arm(&mut self, _key: &str, _ms: f64) {
+            self.armed += 1;
+        }
+        fn clear(&mut self, _key: &str) {}
+        fn view(&mut self, id: &str) -> Option<Value> {
+            Some(json!({ "id": id, "app": "codex", "status": if self.ended { "ended" } else { "idle" }, "ended": self.ended, "title": "the session" }))
+        }
+        fn listening(&mut self, _id: &str) -> bool {
+            false
+        }
+        fn contact_pid(&mut self, _agent: &str) -> Option<f64> {
+            (!self.ended).then_some(77.0)
+        }
+        fn take(&mut self, agent: &str, id: &Value, now: f64) -> Result<bool> {
+            Ok(!self.store.mark_seen(agent, &[id.as_f64().unwrap()], now).unwrap().is_empty())
+        }
+        fn put_back(&mut self, agent: &str, id: &Value) -> Result<()> {
+            self.store.0.with(|s| s.mark_unseen(agent, &[id.as_f64().unwrap()])).unwrap();
+            Ok(())
+        }
+        fn consented(&mut self, _session: &str, _remote: bool) -> bool {
+            true
+        }
+        fn consent_sessions(&mut self) -> Vec<String> {
+            vec![]
+        }
+        fn wake_allowed(&mut self, _sender: &str, _target: &str, _usage: Option<f64>) -> WakeAllowed {
+            WakeAllowed::Yes
+        }
+        fn spend_wake(&mut self, _sender: &str, _target: &str) {}
+        fn audit(&mut self, _entry: Value) -> Result<()> {
+            Ok(())
+        }
+        fn channel_live(&mut self, _agent: &str) -> bool {
+            false
+        }
+        fn channel_push(&mut self, _agent: &str, _item: Value) -> bool {
+            false
+        }
+        fn server_info(&mut self, _id: &str) -> Option<Value> {
+            None
+        }
+        fn server_deliver(&mut self, _id: &str, _text: &str) -> Delivered {
+            Err("none".into())
+        }
+        fn tmux_deliver(&mut self, _pid: f64, _text: &str) -> Delivered {
+            self.pushes += 1;
+            if self.hooked {
+                self.hook();
+            }
+            self.typed.clone()
+        }
+        fn resumes(&mut self) -> bool {
+            self.ended
+        }
+        fn ended_for_good(&mut self, _agent: &str) -> Option<String> {
+            self.for_good.clone()
+        }
+        fn resume_deliver(&mut self, _agent: &str, _cwd: Option<&str>, _text: &str, _fork: bool) -> Delivered {
+            self.resumed += 1;
+            Ok("pid 9".into())
+        }
+    }
+
+    fn sent(router: &Router, typed: Delivered, hooked: bool) -> (Fake<'_>, Value) {
+        xenonet_platforms::install();
+        let store = Tables::memory();
+        let id = store.send(&json!({ "sender": "you", "target": S, "body": "hi", "recipients": [S] }), 1.0).unwrap();
+        (
+            Fake { router, store, typed, hooked, took: vec![], pushes: 0, armed: 0, ended: false, for_good: None, resumed: 0 },
+            json!({ "id": id, "from": xenonet_model::ids::YOU, "to": [S], "text": "hi" }),
+        )
+    }
+
+    #[test]
+    fn a_push_carries_the_message_alone_though_its_own_prompt_hook_fires_first() {
+        let router = Router::default();
+        let (mut h, m) = sent(&router, Ok("%1".into()), true);
+        router.route(&mut h, &m).unwrap();
+        assert_eq!((h.pushes, h.took.clone()), (1, vec![]), "typed, and not handed to the prompt's hook too");
+        let rec = &router.list(1)[0];
+        assert_eq!((rec["state"].clone(), rec["how"].clone()), (json!("live"), json!("tmux")));
+        assert_eq!((rec["ackedAt"].clone(), h.armed), (json!(1), 0), "that hook is its ack, so it isn't told again a minute later");
+    }
+
+    #[test]
+    fn a_session_ended_for_good_is_resumed_by_the_persons_message_and_by_no_other() {
+        const ENDED: &str = "codex:0190d3e0-0000-7000-8000-00000000ab01";
+        xenonet_platforms::install();
+        let went = |from: &str, for_good: bool, start_end: bool| {
+            let router = Router::default();
+            let store = Tables::memory();
+            let id = store.send(&json!({ "sender": from, "target": ENDED, "body": "go on", "recipients": [ENDED] }), 1.0).unwrap();
+            let for_good = for_good.then(|| "its last run reached its time limit".to_string());
+            let mut h = Fake { router: &router, store, typed: Err("no pane".into()), hooked: false, took: vec![], pushes: 0, armed: 0, ended: true, for_good, resumed: 0 };
+            let way = router.way(&mut h, from, &json!({ "id": ENDED, "app": "codex", "status": "ended", "ended": true }));
+            router.route(&mut h, &json!({ "id": id, "from": from, "to": [ENDED], "text": "go on", "startEnd": start_end })).unwrap();
+            (h.resumed, way.is_some(), router.list(1)[0].to_string())
+        };
+        let other = "claude:0190d3e0-0000-7000-8000-00000000ab02";
+        assert_eq!(went(other, false, false).0, 1, "the control: any sender may, with your allowance");
+        let (resumed, way, rec) = went(other, true, false);
+        assert_eq!((resumed, way), (0, false), "{rec}");
+        // Not even with the end of a start it asked for, which wakes without your allowance.
+        assert_eq!(went(other, true, true).0, 0);
+        assert_eq!((went("you", true, false).0, went(xenonet_model::ids::YOU, true, false).0), (1, 1), "your message is your word");
+    }
+
+    #[test]
+    fn a_push_that_fails_leaves_the_message_for_the_hooks() {
+        let router = Router::default();
+        let (mut h, m) = sent(&router, Err("no pane".into()), false);
+        router.route(&mut h, &m).unwrap();
+        assert_eq!(router.list(1)[0]["state"], json!("next-turn"));
+        assert_eq!(h.read(), vec![1.0], "unread, once");
+    }
+
+    #[test]
+    fn a_message_a_hook_took_already_is_not_pushed_too() {
+        let router = Router::default();
+        let (mut h, m) = sent(&router, Ok("%1".into()), false);
+        assert_eq!(h.read(), vec![1.0]);
+        router.route(&mut h, &m).unwrap();
+        assert_eq!((h.pushes, router.list(1)[0]["state"].clone()), (0, json!("next-turn")));
     }
 }

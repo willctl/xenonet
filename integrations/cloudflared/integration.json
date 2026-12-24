@@ -1,0 +1,22 @@
+{
+  "schema": "integration/v1",
+  "id": "cloudflared",
+  "name": "Cloudflare Tunnel",
+  "kind": "tool",
+  "owner": ["crates/xenonet-service/src/gateway/tunnel/cloudflare.rs"],
+  "upstream": [
+    { "name": "cloudflared", "registry": "github", "repo": "cloudflare/cloudflared", "channel": "latest", "verified": "2026.12.2", "checked": "2026-12-23" }
+  ],
+  "surfaces": [
+    { "name": "command line and settings file", "how": "live", "used": ["crates/xenonet-service/src/gateway/tunnel/cloudflare.rs"], "snapshot": "contract/cloudflared.json", "source": "cloudflared's source at the release; the program was built from it and run", "verified": "2026.12.2" },
+    { "name": "output lines", "how": "live", "used": ["crates/xenonet-service/src/gateway/tunnel/cloudflare.rs"], "source": "crates/xenonet-service/tests/fixtures/tunnel, from a run with no network but 127.0.0.1", "verified": "2026.12.2" }
+  ],
+  "minimum": null,
+  "unverified": [
+    "A tunnel that reaches Cloudflare's edge: nothing here could. Pick a quick tunnel in XenoNet's window and check its address answers.",
+    "A named tunnel whose credentials aren't in ~/.cloudflared: XenoNet's settings file means cloudflared no longer reads a credentials-file from the owner's config.yml.",
+    "A tunnel made in Cloudflare's dashboard: its rules live at Cloudflare, which sends them to cloudflared once it connects, over --url. XenoNet asks for one made with `cloudflared tunnel create`, which has none.",
+    "cf-connecting-ip being set by the edge whatever the caller sent: Cloudflare's docs say so."
+  ],
+  "notes": "The rules in ~/.cloudflared/config.yml win over --url, checked by running a quick and a named tunnel: that's why XenoNet passes --config with an empty map."
+}

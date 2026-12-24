@@ -1,0 +1,61 @@
+{
+  "fields": {
+    "assistant": [
+      "effort",
+      "isApiErrorMessage",
+      "isSidechain",
+      "message.content",
+      "message.id",
+      "message.model",
+      "message.stop_reason",
+      "message.usage.cache_creation",
+      "message.usage.input_tokens",
+      "requestSessionId",
+      "sessionId",
+      "timestamp",
+      "uuid",
+      "version"
+    ],
+    "user": [
+      "isCompactSummary",
+      "isMeta",
+      "isSidechain",
+      "message.content",
+      "sessionId",
+      "timestamp",
+      "turnOrigin",
+      "uuid",
+      "version"
+    ]
+  },
+  "copied": true,
+  "apiError": {
+    "model": "<synthetic>",
+    "stop_reason": "stop_sequence"
+  },
+  "result": [
+    "is_error",
+    "permission_denials",
+    "result",
+    "session_id",
+    "subtype",
+    "total_cost_usd",
+    "usage"
+  ],
+  "types": [
+    "api-request",
+    "api-request-blob",
+    "api-request-route",
+    "api-request-shape",
+    "assistant",
+    "atis-latch",
+    "attachment",
+    "cost-state",
+    "last-prompt",
+    "mode",
+    "queue-operation",
+    "system",
+    "tools-used",
+    "user"
+  ]
+}

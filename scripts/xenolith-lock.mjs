@@ -35,7 +35,7 @@ const ONLY_XENOLITH = [
   { name: "windows-sys", features: /^(Win32|Wdk)(_[A-Za-z0-9]+)*$/, why: "Windows API declarations only; the tray and the service call more of them" },
   { name: "windows", features: /^(Win32|Wdk)(_[A-Za-z0-9]+)*$/, why: "Windows API declarations only, for the tray's window (wry, tao)" },
   { name: "winapi", features: /^[a-z0-9]+$/, why: "Windows API declarations only (one module per feature)" },
-  { name: "objc2", features: /^(disable-encoding-assertions|exception)$/, why: "the tray's macOS menu (tao, muda): how Objective-C exceptions and type checks surface, in calls the libraries never make" },
+  { name: "objc2", features: /^(default|disable-encoding-assertions|exception)$/, why: "the tray's macOS menu (tao, muda): how Objective-C exceptions and type checks surface, in calls the libraries never make; its default is std alone, which the root turns on by name" },
   { name: "regex-automata", features: /^(nfa|perf)$/, why: "Xenolith's regex asks for perf and its engines: the same matches, found faster" },
   { name: "time", features: /^macros$/, why: "the tray's webview (wry, through cookie): the macros only, re-exported" },
   { name: "time-macros", features: /^(formatting|parsing)$/, why: "a proc macro, run at build time: what the macros may expand to, not what time does" },
@@ -154,8 +154,19 @@ function fix() {
   cargo(["metadata", "--format-version", "1"], xenolith);
 }
 
+// --locked refuses a lock its Cargo.toml has moved past, as Xenolith's is once a library's own
+// requirement moves (a new major in the root's Cargo.toml): that is what --fix is for.
+function settled() {
+  try {
+    return compare();
+  } catch (err) {
+    if (!fixing || !/--locked was passed/.test(err.message)) throw err;
+    return { problems: [], versions: 1, shared: 0 };
+  }
+}
+
 const fixing = process.argv.includes("--fix");
-let result = compare();
+let result = settled();
 if (fixing && result.versions) {
   process.stderr.write("Moving xenolith/rust/Cargo.lock to the root's versions of the packages both hold\n");
   fix();

@@ -8,6 +8,7 @@
 
 use crate::checks::{fail, info, ok, skip, warn, Ctx};
 use serde_json::{json, Value};
+use xenonet_components::supervisor::no_systemd;
 use xenonet_os::error::Failure;
 use xenonet_text::text::display;
 use xenonet_text::text::truthy;
@@ -23,8 +24,7 @@ pub const CHECKS: [(&str, &str, &str); 4] = [
 const NOT_REGISTERED: &str = "the service doesn't start at login";
 
 // The registration, or why there's none to read.
-async fn registration(c: &Ctx<'_>) -> Result<Value, &'static str> {
-    let l = c.host.login().await;
+fn registration(l: Option<Value>) -> Result<Value, &'static str> {
     let Some(l) = l.filter(|v| truthy(Some(v))) else { return Err("XenoNet can't look at how its service starts from here") };
     if !truthy(l.get("supported")) {
         return Err("this system has no supervisor XenoNet registers with");
@@ -49,6 +49,23 @@ fn look(by: &str) -> Option<&'static str> {
     }
 }
 
+// Off is how it comes, so it's a note, with how to turn it on. Linux has no
+// Desktop to start the service or a palette to turn it on in, and the
+// account's systemd may not be there to register with.
+fn off(platform: &str, error: Option<String>, user: &str) -> Value {
+    if platform != "linux" {
+        return info(
+            "off: Desktop starts the service when it opens, and it runs until you log out",
+            Some("To keep sessions coordinating while Desktop is closed, turn on Background service in XenoNet's palette, or run xenonet service install."),
+        );
+    }
+    let detail = "off: the service runs only once xenonet service start starts it, and not after this machine restarts";
+    match error {
+        Some(e) => info(detail, Some(&no_systemd(&e, user))),
+        None => info(detail, Some("To start it at login, and again if it stops unexpectedly, run xenonet service install.")),
+    }
+}
+
 fn unloaded(by: &str) -> &'static str {
     match by {
         "launchd" => "If you turned it off in System Settings › General › Login Items & Extensions, turn it on there. Otherwise run xenonet service install again, which loads it.",
@@ -64,14 +81,12 @@ pub(crate) async fn run(c: &Ctx<'_>, id: &str) -> Result<Value, Failure> {
     if id == "service.boot" && f.platform() != "linux" {
         return Ok(skip("for Linux, where lingering starts a user's services at boot"));
     }
-    let l = match registration(c).await {
+    let l = c.host.login().await;
+    let said = |k: &str| l.as_ref().and_then(|l| l.get(k)).filter(|v| truthy(Some(v))).map(display);
+    let (error, account) = (said("error"), said("user").unwrap_or_default());
+    let l = match registration(l) {
         Ok(l) => l,
-        Err(why) if id == "service.login" && why == NOT_REGISTERED => {
-            return Ok(info(
-                "off: Desktop starts the service when it opens, and it runs until you log out",
-                Some("To keep sessions coordinating while Desktop is closed, turn on Background service in XenoNet's palette, or run xenonet service install."),
-            ))
-        }
+        Err(why) if id == "service.login" && why == NOT_REGISTERED => return Ok(off(&f.platform(), error, &account)),
         Err(why) => return Ok(skip(why)),
     };
     let by = text(&l, "supervisor");
@@ -106,8 +121,9 @@ pub(crate) async fn run(c: &Ctx<'_>, id: &str) -> Result<Value, Failure> {
             }
         }
         "service.loaded" => {
-            if let Some(e) = l.get("error").filter(|v| truthy(Some(v))) {
-                return Ok(warn(format!("XenoNet couldn't ask {by} about it: {}", display(e)), look(&by)));
+            if let Some(e) = error {
+                let fix = if by == "systemd" { no_systemd(&e, &account) } else { look(&by).unwrap_or_default().to_string() };
+                return Ok(warn(format!("XenoNet couldn't ask {by} about it: {e}"), Some(&fix)));
             }
             let state = text(&l, "state");
             if state == "disabled" {
@@ -196,7 +212,15 @@ mod tests {
     #[test]
     fn off_is_a_note_and_the_rest_skip() {
         let off = json!({ "supported": true, "supervisor": "systemd", "registered": false });
-        assert_eq!(verdict("service.login", "linux", Some(off.clone()))["status"], json!("info"));
+        let linux = verdict("service.login", "linux", Some(off.clone()));
+        assert_eq!(linux["status"], json!("info"));
+        assert!(!linux.to_string().contains("Desktop") && linux["fix"].as_str().unwrap().contains("xenonet service install"), "{linux}");
+        assert!(verdict("service.login", "darwin", Some(off.clone()))["detail"].as_str().unwrap().contains("Desktop"));
+        let mut no_bus = off.clone();
+        no_bus["error"] = json!("Failed to connect to bus: No medium found");
+        no_bus["user"] = json!("ada");
+        let fix = verdict("service.login", "linux", Some(no_bus))["fix"].clone();
+        assert!(fix.as_str().unwrap().contains("loginctl enable-linger ada"), "install would only fail again: {fix}");
         for id in ["service.file", "service.loaded", "service.boot"] {
             assert_eq!(verdict(id, "linux", Some(off.clone())), json!({ "status": "skip", "detail": "the service doesn't start at login" }), "{id}");
         }
@@ -221,7 +245,9 @@ mod tests {
         let failed = verdict("service.loaded", "linux", Some(on(json!({ "supervisor": "systemd", "state": "failed", "pid": null, "lastExit": "1" }))));
         assert_eq!(failed["detail"], json!("systemd gave up on it after it kept stopping (it last exited with 1)"));
         let asked = verdict("service.loaded", "linux", Some(on(json!({ "supervisor": "systemd", "error": "Failed to connect to bus" }))));
-        assert_eq!(asked["fix"], json!("systemctl --user status xenonet says more."));
+        assert!(asked["fix"].as_str().unwrap().contains("loginctl enable-linger ada"), "systemctl status would say the same: {asked}");
+        let asked = verdict("service.loaded", "darwin", Some(on(json!({ "error": "launchctl couldn't start" }))));
+        assert_eq!(asked["fix"], json!("launchctl print gui/$(id -u)/dev.xenonet.service says more."));
     }
 
     #[test]

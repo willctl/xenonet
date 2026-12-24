@@ -23,7 +23,7 @@ export function createIntentsPanel({ modals, calls }) {
   let panel = null, data = null, selected = null, error = null, said = null, draft = blank(), busy = false;
   const el = (s) => panel?.querySelector(s);
   const brief = (i) => ({
-    id: i.id, state: i.state, maker: i.maker, target: i.target, arbiter: i.arbiter ?? null, workedOn: i.workedOn ?? null, takes: i.takes ?? [], waiting: i.waiting ?? null,
+    id: i.id, state: i.state, maker: i.maker, target: i.target, arbiter: i.arbiter ?? null, workedOn: i.workedOn ?? null, takes: i.takes ?? [], waiting: i.waiting ?? null, held: i.held ?? null,
     project: i.project, app: i.app, goal: i.goal, note: i.note ?? null, outcome: i.outcome ?? null, here: !!i.here,
   });
   const state = () => ({ open: !!panel, intents: data?.intents.map(brief) ?? [], machines: data?.machines ?? [], networks: (data?.networks ?? []).map((n) => n.id), projects: (data?.projects ?? []).map((p) => p.id), selected, draft: { ...draft }, error: said ?? error });
@@ -85,11 +85,13 @@ export function createIntentsPanel({ modals, calls }) {
       : "";
   }
 
-  // Who took one for any machine, and on whom one not given out waits.
+  // Who took one for any machine, on whom one not given out waits, and why
+  // one given to this machine isn't started yet.
   function waits(i) {
     const lines = [];
     if (i.takes?.length) lines.push(`Taken by ${i.takes.join(", ")}`);
     if (i.waiting) lines.push(i.waiting.online ? `Not given out yet: ${i.waiting.on} gives it out` : `Not given out: it waits for ${i.waiting.on}, which is offline`);
+    if (i.held) lines.push(`Not started yet: ${i.held}`);
     return lines.length ? `<div class="in-waits" data-in-waits>${lines.map(h).join(" · ")}</div>` : "";
   }
 
@@ -141,7 +143,7 @@ export function createIntentsPanel({ modals, calls }) {
     if (panel) return state();
     panel = modals.open(`<header class="m-head"><div><div class="m-chip">Intents</div><h2>Your intents</h2><div class="m-sub">Ask for work here, done on the machine you name, under your delegation.</div></div><button class="act" data-mclose>Close ✕</button></header>
       <div class="m-body in-body">
-        <form class="in-form" data-in-form>
+        <form class="in-form" data-in-form data-yours-enter>
           <label class="in-wide">Goal<textarea data-in-goal rows="3" placeholder="What should be done, and what done looks like"></textarea></label>
           <label>Machine<select data-in-target aria-label="Machine"></select></label>
           <label data-in-network-field hidden>Network<select data-in-network aria-label="Network"></select></label>

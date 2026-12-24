@@ -1,0 +1,13 @@
+{
+  "cask": "grok-bot",
+  "apps": [
+    "Grok Bot.app"
+  ],
+  "bundleIds": [
+    "com.anysphere.sand"
+  ],
+  "macos": [
+    "monterey"
+  ],
+  "disabled": false
+}

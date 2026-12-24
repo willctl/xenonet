@@ -1,0 +1,19 @@
+{
+  "schema": "integration/v1",
+  "id": "tailscale",
+  "name": "Tailscale Funnel",
+  "kind": "tool",
+  "owner": ["crates/xenonet-service/src/gateway/tunnel/tailscale.rs"],
+  "upstream": [
+    { "name": "tailscale.com", "registry": "github", "repo": "tailscale/tailscale", "channel": "latest", "verified": "1.106.8", "checked": "2026-12-23" }
+  ],
+  "surfaces": [
+    { "name": "tailscale funnel, status --json and funnel status --json", "how": "live", "used": ["crates/xenonet-service/src/gateway/tunnel/tailscale.rs", "crates/xenonet-service/src/gateway/tunnel/mod.rs"], "snapshot": "contract/tailscale.json", "source": "Tailscale's source at the release; tailscale and tailscaled were built from it and run signed in to its own test control server (tstest/integration/testcontrol)", "verified": "1.106.8" }
+  ],
+  "minimum": null,
+  "unverified": [
+    "Funnel reached from the internet: nothing here could. Turn it on in XenoNet's window and check the address answers.",
+    "Tailscale's macOS and Windows apps, and the paths XenoNet looks for them at."
+  ],
+  "notes": "The samples in crates/xenonet-service/tests/fixtures/tunnel are that run's answers, with BackendState set to Running: with no relay in reach it stays at Starting."
+}

@@ -218,8 +218,8 @@ Only `FAIL` makes `check` fail.
 flaky.** It passes in some runs. After a run that stopped or restarted
 relays, the next relay check can stall at its setup ("p2's path to p1 didn't
 move to a relay"). The assertion each check makes still holds when it gets
-that far. When a relay stops, iroh (1.4.1, and
-the same code in 1.4.2, 1.5.0 and 1.6.0) can keep the dead relay's path
+that far. When a relay stops, iroh (1.4.1 to
+1.7.0: its path selector hasn't changed) can keep the dead relay's path
 selected on a machine that has two connections to a peer: the selector keeps
 its old path, with the RTT it had before, over a new one through the other
 relay that isn't meaningfully faster. Links then stay open and carry nothing

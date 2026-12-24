@@ -11,7 +11,8 @@
 //! actor gateway is the rest. So: only POST, GET and DELETE on /mcp, for the host the owner
 //! named or this machine on its own port; no browser (an Origin is
 //! refused); each request carries an actor's gateway token, and past 20
-//! unknown tokens in a minute it answers 429 for a minute; the tools are
+//! unknown tokens in a minute it answers those with 429 for a minute, and
+//! still lets in a token it knows; the tools are
 //! whoami, peers, send, inbox, heartbeat and report_run. A message sent
 //! through it carries XenoNet's envelope saying it came by a gateway token
 //! from outside this machine. XenoNet's own check that the address reaches
@@ -23,7 +24,7 @@
 //! tests/fixtures/gateway.json.
 
 use crate::actor_caller::{retry_after, Rate, BUCKETS};
-use crate::borrowed::{attest, now_ms, platform, Sender};
+use crate::borrowed::{attest, now_ms, Sender};
 use crate::cores::{Actors, Engine, Registration, Reports, Runs};
 use crate::http::{node_headers, parse_target, Reply};
 use bytes::Bytes;
@@ -48,7 +49,7 @@ const INBOX_WAIT_MAX: f64 = 25.0;
 /// that waits, and no longer. A network link's stream is the exception.
 pub const CONNECTION_SECS: u64 = (INBOX_WAIT_MAX as u64) + 15 + 60;
 const BAD_TOKENS: Rate = Rate { rate: 20.0 / 60.0, burst: 20.0 };
-/// Unknown tokens from everywhere that hold the door shut for everyone.
+/// Unknown tokens from everywhere that hold off unknown ones from anywhere.
 const BAD_TOKENS_ALL: Rate = Rate { rate: 200.0 / 60.0, burst: 200.0 };
 /// The key for everyone in `blocked_until`.
 const EVERYONE: &str = "*";
@@ -150,8 +151,11 @@ struct Inner {
     version: String,
     host: Mutex<Option<String>>,
     probes: Mutex<HashMap<String, f64>>,
-    /// Until when unknown tokens hold the door shut: to a source (as
-    /// `source_of` says), or to everyone.
+    /// The header the tunnel in front sets to the caller's address itself,
+    /// if it has one (`tunnel::Kind::caller`).
+    caller: Mutex<Option<&'static str>>,
+    /// Until when unknown tokens are held off: from a source (as
+    /// `source_of` says), or from everyone.
     blocked_until: Mutex<HashMap<String, f64>>,
     buckets: Mutex<Buckets>,
     stats: Mutex<Stats>,
@@ -188,6 +192,7 @@ impl ActorGateway {
                 port,
                 version: version.to_string(),
                 host: Mutex::new(normal_host(host)),
+                caller: Mutex::new(None),
                 probes: Mutex::new(HashMap::new()),
                 blocked_until: Mutex::new(HashMap::new()),
                 buckets: Mutex::new(Buckets::new(BUCKETS)),
@@ -231,6 +236,16 @@ impl ActorGateway {
         let h = normal_host(name);
         self.inner.host.locked().clone_from(&h);
         h
+    }
+
+    /// The kind of tunnel in front of it (tunnel.rs), or None for none.
+    pub fn set_tunnel(&self, kind: Option<&str>) {
+        *self.inner.caller.locked() = kind.and_then(super::tunnel::kind).and_then(|k| k.caller);
+    }
+
+    /// A line for the log.
+    pub(super) fn log(&self, code: &str, words: &str) {
+        (self.inner.hooks.log)(code, words);
     }
 
     pub fn listening(&self) -> bool {
@@ -299,18 +314,22 @@ impl ActorGateway {
     }
 
     /// Where a request came from, for holding unknown tokens off: the
-    /// address a tunnel says it forwarded for (Cloudflare's own header, or
-    /// the last X-Forwarded-For entry, which the tunnel added), since the
-    /// gateway's peer is always the tunnel's client on this machine.
-    pub fn source_of(headers: &[(String, String)]) -> String {
+    /// address a tunnel says it forwarded for, since the gateway's peer is
+    /// always the tunnel's client on this machine. That's the header the
+    /// tunnel's edge sets itself, if it has one (Cloudflare's), and the last
+    /// X-Forwarded-For entry, which the tunnel added, behind any other: one
+    /// that doesn't set such a header passes on what the caller wrote in it.
+    fn source_of(&self, headers: &[(String, String)]) -> String {
         let header = |k: &str| headers.iter().find(|(n, _)| n == k).map(|(_, v)| v.trim().to_string());
-        header("cf-connecting-ip")
+        let caller = *self.inner.caller.locked();
+        caller
+            .and_then(header)
             .or_else(|| header("x-forwarded-for").and_then(|f| f.rsplit(',').next().map(|x| x.trim().to_string())))
             .filter(|f| !f.is_empty() && f.len() <= 64)
             .unwrap_or_else(|| "local".into())
     }
 
-    /// Until when the door is shut to `source`, while it is.
+    /// Until when unknown tokens from `source` are held off, while they are.
     fn blocked(&self, source: &str, t: f64) -> Option<f64> {
         let b = self.inner.blocked_until.locked();
         let until = b.get(source).copied().unwrap_or(0.0).max(b.get(EVERYONE).copied().unwrap_or(0.0));
@@ -318,7 +337,7 @@ impl ActorGateway {
     }
 
     /// The rest of `/mcp`'s checks before its token, for a request that
-    /// will carry one: no token in the URL, and unknown tokens held off.
+    /// will carry one: no token in the URL.
     pub fn door_open(&self, headers: &[(String, String)], target: &str) -> Option<Reply> {
         if let Some(r) = self.door_host(headers) {
             return Some(r);
@@ -327,18 +346,16 @@ impl ActorGateway {
         if token_in_url(query.iter().map(|(k, v)| (k.as_str(), v.as_str())), &path) {
             return Some(Self::reply(400, json!({ "error": "a token goes in the Authorization header, never in the URL" }), &[]));
         }
-        let t = (self.inner.now)();
-        if let Some(until) = self.blocked(&Self::source_of(headers), t) {
-            let (k, v) = retry_after(until - t);
-            return Some(Self::reply(429, json!({ "error": "too many tokens XenoNet doesn't know; wait a minute" }), &[(&k, &v)]));
-        }
         None
     }
 
     /// A request's gateway token, as `/mcp` takes it: the actor it
     /// authenticated, or 401 or 403 with WWW-Authenticate. Unknown tokens
-    /// count toward holding the door shut for a minute: 20 from a source to
-    /// that source, 200 from everywhere to everyone.
+    /// count toward holding off more of them for a minute: 20 from a source
+    /// for that source, 200 from everywhere for everyone. A request held off
+    /// is answered 429 and counts for nothing. The token is read first, so
+    /// nobody's unknown ones keep out an actor whose token is good; reading
+    /// one that isn't costs a signature check at most.
     pub fn door_token(&self, headers: &[(String, String)]) -> Result<Value, Reply> {
         let t = (self.inner.now)();
         let token = headers.iter().find(|(n, _)| n == "authorization").map(|(_, v)| v.as_str()).and_then(bearer_of).map(str::to_string);
@@ -349,11 +366,15 @@ impl ActorGateway {
         if auth["ok"] == json!(true) {
             return Ok(auth);
         }
+        let source = self.source_of(headers);
+        if let Some(until) = self.blocked(&source, t) {
+            let (k, v) = retry_after(until - t);
+            return Err(Self::reply(429, json!({ "error": "too many tokens XenoNet doesn't know; wait a minute" }), &[(&k, &v)]));
+        }
         self.inner.stats.locked().refused += 1;
         let code = auth["code"].as_str().unwrap_or("bad-token").to_string();
         (self.inner.hooks.on_refused)(auth["actor"].as_str(), &code, auth["reason"].as_str(), t);
         if code != "no-token" {
-            let source = Self::source_of(headers);
             let mut buckets = self.inner.buckets.locked();
             let one = buckets.take(&format!("bad-tokens|{source}"), BAD_TOKENS.rate, BAD_TOKENS.burst, 1.0, t) != 0.0;
             let all = buckets.take("bad-tokens|*", BAD_TOKENS_ALL.rate, BAD_TOKENS_ALL.burst, 1.0, t) != 0.0;
@@ -450,10 +471,6 @@ impl ActorGateway {
         if token_in_url(query.iter().map(|(k, v)| (k.as_str(), v.as_str())), &path) {
             return Self::reply(400, json!({ "error": "a token goes in the Authorization header, never in the URL" }), &[]);
         }
-        if let Some(until) = self.blocked(&Self::source_of(&req.headers), t) {
-            let (k, v) = retry_after(until - t);
-            return Self::reply(429, json!({ "error": "too many tokens XenoNet doesn't know; wait a minute" }), &[(&k, &v)]);
-        }
         let auth = match self.door_token(&req.headers) {
             Ok(a) => a,
             Err(refused) => return refused,
@@ -504,32 +521,27 @@ impl ActorGateway {
                 );
             }
         }
-        let messages = match parsed {
-            Value::Array(list) => list,
-            one => vec![one],
-        };
-        let mut last: Option<(u16, Value)> = None;
-        let mut modern = false;
-        for m in &messages {
-            let id = m.get("id").cloned().unwrap_or(Value::Null);
-            let is_request = m.get("method").is_some_and(Value::is_string);
-            let is_response = m.get("id").is_some() && (m.get("result").is_some() || m.get("error").is_some());
-            if !m.is_object() || m.get("jsonrpc") != Some(&json!("2.0")) || !(is_request || is_response) {
-                return Self::transport_error(400, -32600, "Bad Request: the request body is not a valid JSON-RPC message", None, id);
-            }
-            if let Some(refusal) = Self::envelope(m, version.as_deref(), header) {
-                return refusal;
-            }
-            let this_modern = version.as_deref() == Some(MODERN);
-            modern |= this_modern;
-            if !is_request || m.get("id").is_none() {
-                continue;
-            }
-            last = Some(self.answer(m, auth, this_modern).await);
+        // Only the 2025-03-26 revision had batches, and no actor sends them.
+        // One answer can't hold what each call of a batch brought, so none
+        // of it runs.
+        if parsed.is_array() {
+            return Self::transport_error(400, -32600, "Bad Request: send one message at a time, not a batch", None, Value::Null);
         }
-        let Some((status, body)) = last else {
+        let m = &parsed;
+        let id = m.get("id").cloned().unwrap_or(Value::Null);
+        let is_request = m.get("method").is_some_and(Value::is_string);
+        let is_response = m.get("id").is_some() && (m.get("result").is_some() || m.get("error").is_some());
+        if !m.is_object() || m.get("jsonrpc") != Some(&json!("2.0")) || !(is_request || is_response) {
+            return Self::transport_error(400, -32600, "Bad Request: the request body is not a valid JSON-RPC message", None, id);
+        }
+        if let Some(refusal) = Self::envelope(m, version.as_deref(), header) {
+            return refusal;
+        }
+        if !is_request || m.get("id").is_none() {
             return Reply { status: 202, headers: Vec::new(), body: crate::http::ReplyBody::Full(Bytes::new()) };
-        };
+        }
+        let modern = version.as_deref() == Some(MODERN);
+        let (status, body) = self.answer(m, auth, modern).await;
         // A 2025 client is answered over SSE by the SDK, which the JS
         // gateway turns into JSON for a client that takes it; a 2026 one is
         // answered JSON as it is.
@@ -698,7 +710,7 @@ impl ActorGateway {
 
     // The tools, as the JS gateway's handlers answer: a refusal is the
     // tool's error text, never a protocol error.
-    async fn call(&self, tool: &str, a: &Value, auth: &Value, name: Option<&str>, info: Option<&Value>) -> Result<Value, String> {
+    pub(crate) async fn call(&self, tool: &str, a: &Value, auth: &Value, name: Option<&str>, info: Option<&Value>) -> Result<Value, String> {
         let c = &self.inner.cores;
         let id = auth["id"].as_str().unwrap_or("");
         let slug = auth["slug"].as_str().unwrap_or("");
@@ -742,7 +754,6 @@ impl ActorGateway {
                     &Value::Null,
                     &std::env::var("HOME").unwrap_or_default(),
                     t,
-                    platform(),
                 );
                 let mut m = Map::new();
                 for (to_key, from) in [("to", "to"), ("text", "text"), ("replyTo", "reply_to")] {
@@ -755,7 +766,19 @@ impl ActorGateway {
             "inbox" => {
                 let secs = xenonet_text::text::to_number(a.get("wait_seconds"));
                 let secs = if secs.is_nan() { 0.0 } else { secs.clamp(0.0, INBOX_WAIT_MAX) };
-                c.engine.inbox(id, Duration::from_secs_f64(secs)).await.map_err(msg)
+                // What reading its tasks over /a2a took from the inbox and
+                // answered none of them, at once: they've waited already.
+                // They're taken after the wait, so a caller that goes away
+                // during it loses none.
+                let a2a = self.a2a();
+                let secs = if a2a.as_ref().is_some_and(|a| a.aside(id) > 0) { 0.0 } else { secs };
+                let got = c.engine.inbox(id, Duration::from_secs_f64(secs)).await.map_err(msg)?;
+                let mut aside = a2a.map(|a| a.take_aside(id)).unwrap_or_default();
+                if aside.is_empty() {
+                    return Ok(got);
+                }
+                aside.extend(crate::a2a::messages_of(&got));
+                Ok(Value::Array(aside))
             }
             "report_run" => {
                 let Some(runs) = &c.runs else { return Err("Tool report_run not found".into()) };

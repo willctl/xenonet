@@ -8,7 +8,6 @@ use crate::peer::Peer;
 use async_trait::async_trait;
 use serde_json::Value;
 use std::time::Duration;
-use tokio::sync::watch;
 
 const ENGINE: &str = "core/engine/engine.js";
 const CONNECT: &str = "core/engine/connect.js";
@@ -17,7 +16,9 @@ const CHANNEL: &str = "core/delivery/channel.js";
 
 #[async_trait]
 pub trait Engine: Send + Sync {
-    /// What the engine wants a hook's agent to hear, or None.
+    /// What the engine wants a hook's agent to hear, or None. `hook`,
+    /// `inbox` and `listen` may take the caller's messages: one dropped
+    /// before it answers stops waiting, and what it took is unread again.
     async fn hook(&self, _app: &str, _event: Option<&str>, _body: &Value) -> R<Option<Value>> {
         pending(ENGINE)
     }
@@ -87,10 +88,9 @@ pub trait Engine: Send + Sync {
     async fn view(&self, _me: &str) -> R<Option<Value>> {
         pending(ENGINE)
     }
-    /// `engine.listen(me, { ms, signal })`: a message for a session's Stop
-    /// hook, waiting up to `wait`; `gone` turns true when the hook stops
-    /// waiting. `{ decision, reason, ids }`, or None.
-    async fn listen(&self, _me: &str, _wait: Duration, _gone: watch::Receiver<bool>) -> R<Option<Value>> {
+    /// `engine.listen(me, { ms })`: a message for a session's Stop hook,
+    /// waiting up to `wait`. `{ decision, reason }`, or None.
+    async fn listen(&self, _me: &str, _wait: Duration) -> R<Option<Value>> {
         pending(ENGINE)
     }
     /// A handoff (docs/design/network.md, section 11): offered with
@@ -119,8 +119,19 @@ pub trait Engine: Send + Sync {
     async fn runs_sandbox_domains(&self, _action: &str, _domains: Vec<String>) -> R<Value> {
         pending(ENGINE)
     }
+    /// What runs here unattended, its limits and its off-switch (`xenonet runs
+    /// list|limits|stop`): `action` is list, limits, set-limits (`minutes`,
+    /// `steps`), clear-limits, stop (`run`) or stop-all.
+    async fn runs_bounds(&self, _action: &str, _body: Value) -> R<Value> {
+        pending(ENGINE)
+    }
+    /// What XenoNet noted of the runs in an app's sandbox as they printed
+    /// (`xenonet runs signs`): `{ runs: [{ run, session, signs, kept }] }`.
+    async fn run_evidence(&self) -> R<Value> {
+        pending(ENGINE)
+    }
     /// The person's wall, and the cell prepared behind it if there is one
-    /// (`xenonet cells`): `{ wall, supported, prepared }`.
+    /// (`xenonet cells`): `{ wall, supported, prepared, check }`.
     async fn cells(&self) -> R<Value> {
         pending(ENGINE)
     }
@@ -169,10 +180,6 @@ pub trait Engine: Send + Sync {
     async fn forks(&self) -> R<Value> {
         pending(ENGINE)
     }
-    /// `engine.store.markUnseen(me, ids)`.
-    fn mark_unseen(&self, _me: &str, _ids: &Value) -> R<()> {
-        pending(ENGINE)
-    }
     /// `engine.listening`, the sessions listening after a turn, as
     /// [agent, until] pairs.
     fn listening(&self) -> R<Vec<(String, Value)>> {
@@ -188,12 +195,14 @@ pub trait Connect: Send + Sync {
     async fn apply(&self, _apps: Value) -> R<Value> {
         pending(CONNECT)
     }
-    async fn remove(&self) -> R<Value> {
+    /// XenoNet out of the apps named, or of every one (null).
+    async fn remove(&self, _apps: Value) -> R<Value> {
         pending(CONNECT)
     }
-    /// XenoNet's hooks out of the folder `root`, which she named for `app`
-    /// and has taken away. `{ app, root, hooks: "removed" }`.
-    async fn remove_root_hooks(&self, _app: &str, _root: &str) -> R<Value> {
+    /// XenoNet's hooks and its MCP server out of the folder `root`, which
+    /// she named for `app` and has taken away. `{ app, root, hooks:
+    /// "removed" }`.
+    async fn remove_root(&self, _app: &str, _root: &str) -> R<Value> {
         pending(CONNECT)
     }
     /// Whether connect's own Claude Code hook for `event` is in Claude

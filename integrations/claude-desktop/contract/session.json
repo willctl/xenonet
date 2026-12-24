@@ -1,0 +1,21 @@
+{
+  "alwaysAllowedReasons": [],
+  "chromePermissionMode": "ask",
+  "classifierSummaryEnabled": true,
+  "cliSessionId": "0190d3e0-0000-7000-8000-000000000001",
+  "completedTurns": 3,
+  "createdAt": 1791230000000,
+  "cwd": "/w/atlas",
+  "effort": "max",
+  "enabledMcpTools": {},
+  "isArchived": false,
+  "lastActivityAt": 1791234567000,
+  "model": "claude-opus-4-7[1m]",
+  "originCwd": "/w/atlas",
+  "permissionMode": "default",
+  "remoteMcpServersConfig": [],
+  "sessionId": "local_0190d3e0-0000-7000-9000-000000000001",
+  "sessionPermissionUpdates": [],
+  "title": "Partial refunds",
+  "titleSource": "auto"
+}

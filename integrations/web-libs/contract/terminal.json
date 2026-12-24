@@ -1,0 +1,50 @@
+{
+  "Terminal": {
+    "attachCustomKeyEventHandler": "attachCustomKeyEventHandler(customKeyEventHandler: (event: KeyboardEvent) => boolean): void",
+    "buffer": "readonly buffer: IBufferNamespace",
+    "clearSelection": "clearSelection(): void",
+    "cols": "readonly cols: number",
+    "dispose": "dispose(): void",
+    "focus": "focus(): void",
+    "getSelection": "getSelection(): string",
+    "hasSelection": "hasSelection(): boolean",
+    "loadAddon": "loadAddon(addon: ITerminalAddon): void",
+    "onData": "onData: IEvent<string>",
+    "onTitleChange": "onTitleChange: IEvent<string>",
+    "open": "open(parent: HTMLElement): void",
+    "options": "options: ITerminalOptions",
+    "parser": "readonly parser: IParser",
+    "paste": "paste(data: string): void",
+    "reset": "reset(): void",
+    "rows": "readonly rows: number",
+    "selectAll": "selectAll(): void",
+    "unicode": "readonly unicode: IUnicodeHandling",
+    "write": "write(data: string | Uint8Array, callback?: () => void): void"
+  },
+  "IParser": {
+    "registerOscHandler": "registerOscHandler(ident: number, callback: (data: string) => boolean | Promise<boolean>): IDisposable"
+  },
+  "ITerminalOptions": {
+    "allowProposedApi": "allowProposedApi?: boolean",
+    "cursorBlink": "cursorBlink?: boolean",
+    "cursorInactiveStyle": "cursorInactiveStyle?: 'outline' | 'block' | 'bar' | 'underline' | 'none'",
+    "cursorStyle": "cursorStyle?: 'block' | 'underline' | 'bar'",
+    "fontFamily": "fontFamily?: string",
+    "fontSize": "fontSize?: number",
+    "letterSpacing": "letterSpacing?: number",
+    "lineHeight": "lineHeight?: number",
+    "macOptionClickForcesSelection": "macOptionClickForcesSelection?: boolean",
+    "macOptionIsMeta": "macOptionIsMeta?: boolean",
+    "minimumContrastRatio": "minimumContrastRatio?: number",
+    "rescaleOverlappingGlyphs": "rescaleOverlappingGlyphs?: boolean",
+    "scrollback": "scrollback?: number",
+    "smoothScrollDuration": "smoothScrollDuration?: number",
+    "theme": "theme?: ITheme"
+  },
+  "FitAddon": "addon",
+  "ImageAddon": "addon",
+  "SearchAddon": "addon",
+  "Unicode11Addon": "addon",
+  "WebLinksAddon": "addon",
+  "WebglAddon": "addon"
+}

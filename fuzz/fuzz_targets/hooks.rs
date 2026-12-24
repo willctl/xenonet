@@ -74,11 +74,17 @@ impl Listening for Quiet {
 }
 
 // A listening Stop hook waits until the clock passes its deadline, and
-// this clock stands still: the request is gone at once instead.
+// this clock stands still: the request is gone at once instead, so a
+// wait asks whether its message is there already, as it does once it is
+// in place, and ends either way.
 impl Waits for Quiet {
     fn wake_waiters(&self, _: &str) {}
-    fn wait(&self, _: &str, _: f64) {}
-    fn listen_wait(&self, _: &str, _: f64) {}
+    fn wait(&self, _: &str, _: f64, ready: &dyn Fn() -> bool) {
+        let _ = ready();
+    }
+    fn listen_wait(&self, _: &str, _: f64, ready: &dyn Fn() -> bool) {
+        let _ = ready();
+    }
     fn aborted(&self) -> bool {
         true
     }

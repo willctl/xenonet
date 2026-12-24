@@ -57,7 +57,11 @@ This prints the same summary as Markdown, ready to paste into an issue (`--json`
 
 **The doctor says Codex or Grok Build is "not installed".** That's a note, not a problem: XenoNet shows the app's sessions once it's installed, and the checks that need it are skipped until then. A Codex that isn't installed doesn't count against "XenoNet can read what it shows" or "XenoNet's parts are working" either.
 
-**The doctor says XenoNet's reader was last checked against an older version than the one installed.** Nothing is broken yet. Watch the map for that app's sessions; if one looks wrong, run `xenonet drift` to see what changed in the data and which version it was first seen with. The reader is checked against a new version when XenoNet's maintainers update it.
+**Codex's sessions stop updating, with "initialize timed out".** XenoNet started Codex to ask for its threads and got no answer in 20 seconds. It ended that Codex, keeps the sessions it had on the map, and tries again after a minute, then less often, up to every five minutes. If it goes on, run `codex app-server` in a terminal to see what it says, or set `XENONET_CODEX_BIN` to a Codex that works.
+
+**An app's sessions "took more than 5s to list".** The app, or the disk its sessions are on, is slow to answer. The map keeps that app's sessions as they last were, shows every other app's as usual, and is made again when the list comes. If it says so all the time for Codex, run `codex app-server` in a terminal to see what it says.
+
+**The doctor says XenoNet's reader was last checked against an older version than the one installed.** Nothing is broken yet. Watch the map for that app's sessions; if one looks wrong, run `xenonet drift` to see what changed in the data and which version it was first seen with. The reader is checked against a new version when XenoNet's maintainers [take it](integration-upkeep.md).
 
 **The doctor says "connected, but … is gone".** XenoNet's hooks run files that aren't there any more, often from a checkout that was moved or deleted. Run `xenonet connect`. Each XenoNet on the computer (the installed one, XenoNet Dev) keeps its own hooks and MCP server, so connecting one never removes the other's.
 

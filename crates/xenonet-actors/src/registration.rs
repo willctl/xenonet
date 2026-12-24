@@ -69,8 +69,6 @@ pub fn revoked_words(reason: &str) -> Option<&'static str> {
     })
 }
 
-pub const REVOKED_REASONS: [&str; 5] = ["rotated", "denied", "expired", "left", "removed"];
-
 /// The answer that holds an actor's token, and the one that holds its
 /// gateway token.
 pub const CREDENTIALS: &str = "actor/credentials/v2";

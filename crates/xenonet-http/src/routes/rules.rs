@@ -17,9 +17,10 @@
 //! **Who** (`Who`), checked here unless it says the handler does:
 //!
 //! - `Open`: no credential; the route has a check of its own (the row says
-//!   which).
+//!   which). A hook whose process can't be seen is refused, since nothing
+//!   else says who sent it.
 //! - `Tray`: the tray app's key, from your own process.
-//! - `Local`: any credential. A token alone is authenticated here.
+//! - `Local`: the file's or the window's credential, never an actor's token.
 //! - `Program`: the file's or the window's credential; `Authorization` is
 //!   the caller's own, for the service it calls.
 //! - `Hook`: a credential; the handler checks the process of the session
@@ -39,9 +40,10 @@
 //!   (ActorCaller, through xenonet-authz), with the right the row's act
 //!   names.
 //!
-//! A row lists the kinds it takes. With a token the caller is the actor;
-//! with x-xenonet-agent, that session; else the window or the file's
-//! holder.
+//! A row lists the kinds it takes. With a token the caller is the actor,
+//! whatever else came with it, so a token opens only the rows that list
+//! `Actor`; with x-xenonet-agent, that session; else the window or the
+//! file's holder.
 //!
 //! A layer that's off (actors, remote actors, A2A) answers 503 to anyone
 //! with a credential, before who's asking is looked at: it has no routes
@@ -136,6 +138,9 @@ const YOU: &[Who] = &[You];
 const WINDOW: &[Who] = &[Window];
 const ACTOR: &[Who] = &[Who::Actor];
 const AGENTS: &[Who] = &[Session, Who::Actor];
+/// Any local program, never an actor: with a token, the handler's own words
+/// say what to do instead.
+const PROGRAM_NOT_ACTOR: &[Who] = &[Local, Who::Actor];
 const MESSAGE: Doing = Doing::Act(Action::Message);
 
 /// Every route of the local API. The first row that matches is the
@@ -171,7 +176,6 @@ pub const RULES: &[Rule] = &[
     r("GET",    "/api/constellation/labels", LOCAL, Read(Map)),
     r("GET",    "/api/sessions", LOCAL, Read(Map)),
     far("GET",  "/api/session/*/stats", LOCAL, Read(Map)),
-    far("GET",  "/api/collision", LOCAL, Read(Map)),
     far("GET",  "/api/mcp", LOCAL, Read(Map)),
     r("GET",    "/api/system", LOCAL, Read(Map)),
     r("GET",    "/api/spend", LOCAL, Read(Map)),
@@ -183,18 +187,20 @@ pub const RULES: &[Rule] = &[
 
     // ---- reads that matter ----
     far("GET",  "/api/session/*/transcript", &[Checked(Transcripts)], Read(Transcripts)),
+    // The edits of two sessions, with their text.
+    far("GET",  "/api/collision", &[Checked(Transcripts)], Read(Transcripts)),
     r("GET",    "/api/search", &[Checked(Search)], Read(Search)),
     r("GET",    "/api/handoff", &[Checked(Transcripts)], Read(Transcripts)),
     r("GET",    "/api/engine/state", &[Checked(State)], Read(State)),
     r("GET",    "/api/delivery", &[Checked(State)], Read(State)),
 
     // ---- the window's console and its settings ----
-    r("POST",   "/api/ack", LOCAL, Nothing),
-    r("POST",   "/api/open", LOCAL, Nothing),
-    r("POST",   "/api/handoff", LOCAL, Doing::Act(Action::Handoff)),
+    r("POST",   "/api/ack", YOU, Nothing),
+    r("POST",   "/api/open", YOU, Nothing),
+    r("POST",   "/api/handoff", YOU, Doing::Act(Action::Handoff)),
     r("GET",    "/api/layout", LOCAL, Nothing),
-    r("POST",   "/api/layout", LOCAL, Nothing),
-    r("DELETE", "/api/layout", LOCAL, Nothing),
+    r("POST",   "/api/layout", YOU, Nothing),
+    r("DELETE", "/api/layout", YOU, Nothing),
     r("POST",   "/api/logs/page", LOCAL, Nothing),
     r("GET",    "/api/logs", YOU, Nothing),
     r("GET",    "/api/themes", LOCAL, Nothing),
@@ -298,7 +304,13 @@ pub const RULES: &[Rule] = &[
     r("GET",    "/api/runs/sandbox-domains", YOU, Nothing),
     r("PUT",    "/api/runs/sandbox-domains", YOU, Nothing),
     r("DELETE", "/api/runs/sandbox-domains", YOU, Nothing),
+    r("GET",    "/api/runs/list", YOU, Nothing),
+    r("GET",    "/api/runs/limits", YOU, Nothing),
+    r("PUT",    "/api/runs/limits", YOU, Nothing),
+    r("DELETE", "/api/runs/limits", YOU, Nothing),
+    r("POST",   "/api/runs/stop", YOU, Nothing),
     r("GET",    "/api/cells", YOU, Nothing),
+    r("GET",    "/api/runs/evidence", YOU, Nothing),
     r("GET",    "/api/cells/runs", YOU, Nothing),
     r("GET",    "/api/cells/runs/*/diff", YOU, Nothing),
     r("POST",   "/api/cells/runs/*/apply", YOU, Nothing),
@@ -320,7 +332,7 @@ pub const RULES: &[Rule] = &[
     r("POST",   "/api/actors", WINDOW, Doing::Act(Action::RegisterActor)),
     r("GET",    "/api/actors/events", LOCAL, Read(Map)),
     r("POST",   "/api/actors/events", ACTOR, Nothing),
-    r("POST",   "/api/actors/register", LOCAL, Nothing),
+    r("POST",   "/api/actors/register", PROGRAM_NOT_ACTOR, Nothing),
     r("GET",    "/api/actors/me", ACTOR, Nothing),
     r("DELETE", "/api/actors/me", ACTOR, Nothing),
     r("GET",    "/api/actors/me/stream", ACTOR, Nothing),
@@ -339,7 +351,7 @@ pub const RULES: &[Rule] = &[
     r("DELETE", "/api/actors/*/wake", YOU, Nothing),
     r("POST",   "/api/actors/*/gateway", WINDOW, Doing::Act(Action::RegisterActor)),
     r("DELETE", "/api/actors/*/gateway", YOU, Nothing),
-    r("POST",   "/api/actors/*/gateway/ask", LOCAL, Nothing),
+    r("POST",   "/api/actors/*/gateway/ask", PROGRAM_NOT_ACTOR, Nothing),
     r("PUT",    "/api/actors/*/allows", WINDOW, Doing::Act(Action::RegisterActor)),
     r("DELETE", "/api/actors/*/allows", YOU, Nothing),
     r("POST",   "/api/actors/*/token", WINDOW, Doing::Act(Action::RegisterActor)),
@@ -483,6 +495,7 @@ const NO_CREDENTIAL: &str =
     "XenoNet's API takes a credential: XenoNet's own programs read it from api-<port>.cred in its runtime folder (x-xenonet-credential), its window has its own, and an actor brings its token";
 const ACTOR_WINDOW: &str = "this is for XenoNet's own window, and an actor can't do it";
 const ACTOR_YOURS: &str = "this is yours to do, and an actor can't do it";
+const ACTOR_LOCAL: &str = "an actor's token doesn't open this: an actor reads and acts only through the routes its grant covers";
 const NO_SESSION: &str = "say which session is calling, in x-xenonet-agent (claude:<session id> or codex:<thread id>)";
 const NOT_WINDOW: &str = "this is for XenoNet's own window, and the request didn't come with its key";
 
@@ -700,21 +713,13 @@ pub async fn admit(ctx: &Ctx, req: &mut Req) -> Result<(), Reply> {
 async fn who(ctx: &Ctx, req: &Req, row: &Rule, creds: &Creds, by: &mut By) -> Result<Option<Caller>, Reply> {
     let has = |w: Who| row.who.contains(&w);
     let checked = row.who.iter().find_map(|w| if let Checked(s) = w { Some(*s) } else { None });
-    let surface = creds.window || creds.file || creds.own;
     // With a token, the caller is the actor.
     if creds.token && !row.who.iter().all(|w| matches!(w, Program | Hook)) {
         if has(Who::Actor) {
             return Ok(None);
         }
         if has(Local) {
-            if surface {
-                return Ok(Some(Caller::Agent(String::new(), Attestation::Unchecked)));
-            }
-            let Some(caller) = ctx.caller.as_ref() else { return Err(refused(401, "credential", NO_CREDENTIAL)) };
-            return match caller.authenticate(req, false).await {
-                Ok(_) => Ok(None),
-                Err(r) => Err(crate::ctx::fail(r.status, &r.code, r.error, &r.headers, &r.extra)),
-            };
+            return Err(refused(403, "not-allowed", ACTOR_LOCAL));
         }
         return Err(refused(403, "yours", if has(Window) && !has(You) { ACTOR_WINDOW } else { ACTOR_YOURS }));
     }
@@ -817,12 +822,22 @@ mod tests {
         assert_eq!(rule("POST", "/api/actors/you/message").unwrap().who, &[Window]);
         assert_eq!(rule("GET", "/api/actors/wren").unwrap().act, Read(Map));
         assert_eq!(rule("GET", "/api/cells").unwrap().who, &[You], "the person's wall is the person's to read, and not from under an agent");
-        for (m, p) in [("GET", "/api/cells/runs"), ("GET", "/api/cells/runs/cell_x/diff"), ("POST", "/api/cells/runs/cell_x/apply"), ("POST", "/api/cells/runs/cell_x/discard")] {
+        for (m, p) in [
+            ("GET", "/api/runs/evidence"),
+            ("GET", "/api/cells/runs"),
+            ("GET", "/api/cells/runs/cell_x/diff"),
+            ("POST", "/api/cells/runs/cell_x/apply"),
+            ("POST", "/api/cells/runs/cell_x/discard"),
+        ] {
             assert_eq!(rule(m, p).unwrap().who, &[You], "{m} {p}: what a cell brought back is the person's to look at and take in, never an agent's");
         }
         // A sign-in, for either app (Codex's is the same route, with app=codex), is the person's own and never an agent's.
         for m in ["GET", "POST", "DELETE"] {
             assert_eq!(rule(m, "/api/runs/sign-in").unwrap().who, &[You], "{m}: the key or token XenoNet's runs sign in with is the person's to give, and not from under an agent");
+        }
+        // What bounds a run, and what stops it, is out of reach of every run.
+        for (m, p) in [("GET", "/api/runs/list"), ("GET", "/api/runs/limits"), ("PUT", "/api/runs/limits"), ("DELETE", "/api/runs/limits"), ("POST", "/api/runs/stop")] {
+            assert_eq!(rule(m, p).unwrap().who, &[You], "{m} {p}: the limits on runs and the off-switch are the person's, and not from under an agent");
         }
         assert_eq!(rule("POST", "/api/assistant/gr_0123456789abcdef01234567/tunnel/stop").unwrap().who, &[You]);
         assert_eq!(rule("POST", "/api/assistant/gr_0123456789abcdef01234567/tunnel/start").unwrap().who, &[Window]);

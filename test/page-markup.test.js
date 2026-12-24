@@ -42,11 +42,18 @@ class El {
   get innerHTML() {
     return this._html;
   }
-  // A template's content: one element holding what was written into it.
+  // A template's content: one element holding what was written into it, and
+  // nothing to patch in place (src/reconcile.js).
   get content() {
     const el = new El();
     el._html = this._html;
-    return { firstElementChild: el };
+    return { firstElementChild: el, childNodes: [] };
+  }
+  get childNodes() {
+    return this.children;
+  }
+  get firstChild() {
+    return this.children[0] ?? null;
   }
   get firstElementChild() {
     return this.children[0] ?? null;
@@ -88,6 +95,9 @@ class El {
     return null;
   }
   matches() {
+    return false;
+  }
+  contains() {
     return false;
   }
   focus() {}

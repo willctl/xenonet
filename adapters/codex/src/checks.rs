@@ -2,20 +2,25 @@
 //! sign-in, the sessions folder, and whether its threads are connected.
 
 use async_trait::async_trait;
-use xenonet_adapter::check::{connected, folder, privacy_fix, release, s, Facts, Folder};
-use xenonet_adapter::{Check, CheckCtx, CheckRow, Slot, Stop, Verdict};
+use xenonet_adapter::check::{connected, folder, installed, privacy_fix, s, Facts, Folder, Release};
+use xenonet_adapter::{platform, Check, CheckCtx, CheckRow, Slot, Stop, Verdict};
 use xenonet_os::nodepath::{style_of, NATIVE};
 use xenonet_text::text::{display, truthy};
 
 /// The checks, in the order they show.
 pub fn all() -> Vec<Box<dyn Check>> {
-    vec![Box::new(Cli), Box::new(Release), Box::new(Auth), Box::new(Sessions), Box::new(Threads)]
+    vec![Box::new(Cli), Box::new(release()), Box::new(Auth), Box::new(Sessions), Box::new(Threads)]
+}
+
+/// Whether the installed one is the version the readers were checked with.
+fn release() -> Release<Command> {
+    let row = CheckRow { id: "codex.release", group: GROUP, title: "Codex is a version XenoNet's reader was checked against", slot: Slot::App };
+    Release { app: "codex", row, command: Command }
 }
 
 const GROUP: &str = "Codex";
 
 struct Cli;
-struct Release;
 struct Auth;
 struct Sessions;
 struct Threads;
@@ -45,28 +50,26 @@ pub async fn codex_bin(c: &dyn CheckCtx) -> Result<Option<String>, Stop> {
     })
 }
 
+/// Codex's command, wherever it is (`codex_bin`).
+pub struct Command;
+
+#[async_trait(?Send)]
+impl platform::Command for Command {
+    async fn find(&self, c: &dyn CheckCtx) -> Result<Option<String>, Stop> {
+        codex_bin(c).await
+    }
+}
+
 #[async_trait(?Send)]
 impl Check for Cli {
     fn row(&self) -> CheckRow {
         CheckRow { id: "codex.cli", group: GROUP, title: "Codex is installed", slot: Slot::App }
     }
     async fn run(&self, c: &dyn CheckCtx) -> Result<Verdict, Stop> {
-        let Some(bin) = codex_bin(c).await? else {
+        let Some(words) = installed(c, &Command).await?.words(c) else {
             return Ok(Verdict::info("not installed; XenoNet shows Codex's threads once it is", Some("To use Codex, install the ChatGPT desktop app or the Codex CLI.")));
         };
-        let v = c.run(&bin, &["--version"], 4000.0).await?;
-        let version = re!(r"\d+\.\d+\.\d+[A-Za-z0-9_.-]*").find(&s(v.get("stdout"))).map(|m| m.as_str().to_string());
-        Ok(Verdict::ok(format!("{}{}", version.map_or(String::new(), |v| format!("version {v}, ")), c.tilde(&bin))))
-    }
-}
-
-#[async_trait(?Send)]
-impl Check for Release {
-    fn row(&self) -> CheckRow {
-        CheckRow { id: "codex.release", group: GROUP, title: "Codex is a version XenoNet's reader was checked against", slot: Slot::App }
-    }
-    async fn run(&self, c: &dyn CheckCtx) -> Result<Verdict, Stop> {
-        release(c, "codex", codex_bin(c).await?).await
+        Ok(Verdict::ok(words))
     }
 }
 

@@ -17,8 +17,7 @@ fn show(found: &Value, home: &str) {
     for app in list(found, "apps") {
         print(c::bold(t(app, "name")));
         for r in list(app, "roots") {
-            let named = r.get("named") == Some(&Value::Bool(true));
-            let what = if named { "named" } else { "its own" };
+            let what = if str(r, "root").is_some() { "named" } else { "its own" };
             print(format!("  {} {} {}", c::green("●"), shown(home, &t(r, "folder")), c::dim(what)));
         }
         for cand in list(app, "candidates") {
@@ -29,13 +28,10 @@ fn show(found: &Value, home: &str) {
     for h in list(found, "hooks") {
         let root = shown(home, &t(h, "root"));
         if str(h, "hooks") == Some("removed") {
-            print(format!("{} XenoNet's hooks are out of {root}.", c::green("✓")));
+            print(format!("{} XenoNet's hooks and MCP server are out of {root}.", c::green("✓")));
         } else {
-            print(c::yellow(format!("! XenoNet's hooks are still in {root}: {}", t(h, "why"))));
+            print(c::yellow(format!("! XenoNet couldn't take all of itself out of {root}: {}", t(h, "why"))));
         }
-    }
-    if found.get("restart") == Some(&Value::Bool(true)) {
-        print(c::yellow("! The folders you named change when XenoNet's service starts again: xenonet service stop, then xenonet service start."));
     }
 }
 

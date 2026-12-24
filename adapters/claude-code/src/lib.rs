@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use xenonet_adapter::apps::{app, App};
 use xenonet_adapter::connect::{Format, Shared};
-use xenonet_adapter::delivery::{self, Finish, SignIn, Start, Ways};
+use xenonet_adapter::delivery::{self, Finish, SignIn, Start, StepWays, Ways};
 use xenonet_adapter::open::Opener;
 use xenonet_adapter::processes::Rules;
 use xenonet_adapter::reader::{Lister, ListerEnv, Tailed};
@@ -91,9 +91,44 @@ fn permission_tool(server: &str) -> Vec<String> {
     vec!["--permission-prompt-tool".into(), format!("mcp__{server}__permission")]
 }
 
-// Whether a run's output says Claude Code isn't signed in.
+// Whether a run's output says Claude Code isn't signed in, in Claude Code's
+// own words alone: a plain line, a result that is an error, or the error an
+// event carries. A session can say or read the same words (a file that
+// holds them, say), and that is not a refusal. A call tried again (a system
+// event) isn't one yet, and a line cut short of its JSON is nobody's word.
 fn signed_out(log: &str) -> bool {
-    re!(r"(?i)not logged in|oauth (session|token) (has )?expired|please run /login|invalid api key|authentication_error|token has expired|login required").is_match(log)
+    let refused = |s: &str| {
+        re!(r"(?i)not logged in|oauth (session|token) (has )?expired|please run /login|invalid api key|authentication_(error|failed)|token has expired|login required").is_match(s)
+    };
+    log.lines().map(str::trim).any(|line| {
+        if !line.starts_with('{') {
+            return refused(line);
+        }
+        let Ok(v) = serde_json::from_str::<Value>(line) else { return false };
+        let kind = v.get("type").and_then(Value::as_str);
+        let error = v.get("is_error").and_then(Value::as_bool) == Some(true) || v.get("subtype").and_then(Value::as_str).is_some_and(|s| s.starts_with("error"));
+        let said: &[&str] = match kind {
+            Some("result") if error => &["error", "errors", "result"],
+            Some("system") => &[],
+            _ => &["error"],
+        };
+        said.iter().filter_map(|k| v.get(k)).any(|w| refused(&w.to_string()))
+    })
+}
+
+// claude --max-turns <n>, which --help doesn't list (2.1.357 takes it): Claude
+// Code ends its turn after so many answers of its model, with a result
+// `error_max_turns`, or in text "Error: Reached max turns (n)". It counts its
+// own answers; a subagent's are counted by XenoNet alone (`step`).
+fn max_steps(n: u32) -> Vec<String> {
+    vec!["--max-turns".into(), n.to_string()]
+}
+
+// An answer of the model, by its message's id: the stream has a line for each
+// block of one, all with the same id.
+fn step(line: &str) -> Option<String> {
+    let v: Value = serde_json::from_str(line.trim()).ok()?;
+    (v["type"] == "assistant").then(|| v["message"]["id"].as_str().map(str::to_string))?
 }
 
 // Its session_id: the stream's first event, or its result.
@@ -128,6 +163,21 @@ fn channel_command(server: &str) -> String {
     format!("claude --dangerously-load-development-channels server:{server}")
 }
 
+// Listening after each turn: a session started with these settings has a
+// Stop hook that waits for a message for up to `seconds` once a turn ends,
+// and hands it over. Claude Code ends a turn its Stop hooks have carried on
+// eight times in a row without a tool call, and drops what the hook answered
+// then, a message XenoNet counts as handed over: the cap is raised past what
+// the wake budget lets through in an hour.
+fn listen_settings(port: f64, seconds: f64) -> Value {
+    let text = xenonet_text::json::number_string;
+    let url = format!("http://127.0.0.1:{}/api/hook/claude/listen?seconds={}", text(port), text(seconds));
+    serde_json::json!({
+        "env": { "CLAUDE_CODE_STOP_HOOK_BLOCK_CAP": "100" },
+        "hooks": { "Stop": [{ "hooks": [{ "type": "http", "url": url, "timeout": xenonet_text::json::number(seconds + 30.0) }] }] },
+    })
+}
+
 // claude --settings <listen file>
 fn listen_command(file: &str) -> String {
     format!("claude --settings {file}")
@@ -138,16 +188,18 @@ fn listen_command(file: &str) -> String {
 pub(crate) const SIGN_IN_VARIABLE: &str = "CLAUDE_CODE_OAUTH_TOKEN";
 
 /// The variable that makes Claude Code read that token from a descriptor
-/// (up to a newline) and delete the variable, as of 2.1.327.
+/// (up to a newline) and delete the variable, as of 2.1.357.
 pub(crate) const SIGN_IN_FD_VARIABLE: &str = "CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR";
 
 mod asked;
 pub mod checks;
 pub mod connect;
+mod connectors;
 pub mod map;
 mod open;
 pub mod reader;
 pub mod sandbox;
+pub mod usage;
 pub mod watch;
 
 /// The adapter.
@@ -167,6 +219,18 @@ impl Platform for Adapter {
 
     fn checks(&self) -> Vec<Box<dyn Check>> {
         checks::all()
+    }
+
+    fn plan_usage(&self) -> Option<Box<dyn xenonet_adapter::plan_usage::PlanUsage>> {
+        Some(Box::new(usage::Anthropic))
+    }
+
+    fn connectors(&self, desktop_dir: &str) -> Vec<(String, String)> {
+        connectors::declared(desktop_dir)
+    }
+
+    fn command(&self) -> Option<Box<dyn xenonet_adapter::platform::Command>> {
+        Some(Box::new(checks::COMMAND))
     }
 
     fn processes(&self) -> Option<Rules> {
@@ -194,8 +258,10 @@ impl Platform for Adapter {
             plan_used: Some(plan_used),
             version: Some(("claude", &["--version"])),
             channel_command: Some(channel_command),
+            listen_settings: Some(listen_settings),
             listen_command: Some(listen_command),
             sandbox: Some(sandbox::ways()),
+            steps: Some(StepWays { args: Some(max_steps), step, reached: delivery::reached_max_turns }),
             ..Ways::default()
         })
     }
@@ -243,6 +309,8 @@ impl Platform for Adapter {
     }
 
     fn sign_in_vars(&self) -> Vec<&'static str> {
+        // `claude auth status` names each USE_ provider and the API key rather
+        // than its folder's sign-in when they're set (2.1.357).
         [
             "ANTHROPIC_API_KEY",
             "ANTHROPIC_AUTH_TOKEN",
@@ -252,6 +320,8 @@ impl Platform for Adapter {
             "CLAUDE_CODE_USE_BEDROCK",
             "CLAUDE_CODE_USE_VERTEX",
             "CLAUDE_CODE_USE_FOUNDRY",
+            "CLAUDE_CODE_USE_MANTLE",
+            "CLAUDE_CODE_USE_ANTHROPIC_AWS",
         ]
         .to_vec()
     }
@@ -280,5 +350,65 @@ impl Platform for Adapter {
 
     fn signin(&self) -> Option<xenonet_adapter::platform::Signin> {
         Some(map::signin())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{delivery, listen_settings, max_steps, signed_out, step};
+    use serde_json::json;
+
+    #[test]
+    fn a_listening_sessions_stop_hook_outlasts_its_wait() {
+        let listen = listen_settings(47840.0, 300.0);
+        assert_eq!(listen["hooks"]["Stop"][0]["hooks"][0]["timeout"], json!(330));
+        // Without it, Claude Code drops the ninth message in a row.
+        assert_eq!(listen["env"], json!({ "CLAUDE_CODE_STOP_HOOK_BLOCK_CAP": "100" }));
+    }
+
+    #[test]
+    fn a_run_is_signed_out_by_what_claude_code_says_and_never_by_what_its_session_reads_or_says() {
+        let read = r#"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","content":"Not logged in. Please run /login: invalid api key, authentication_error"}]},"tool_use_result":{"stdout":"OAuth token expired"}}"#;
+        let said = r#"{"type":"assistant","message":{"content":[{"type":"text","text":"It prints Not logged in when the token has expired."}]}}"#;
+        let done = r#"{"type":"result","subtype":"success","is_error":false,"result":"The words are: Not logged in"}"#;
+        assert!(!signed_out(&[read, said, done].join("\n")));
+        // A line cut at the log's limit is still the session's, not Claude Code's.
+        assert!(!signed_out(&read[..read.len() - 60]));
+        let retry = r#"{"type":"system","subtype":"api_retry","attempt":1,"error":"authentication_failed"}"#;
+        assert!(!signed_out(retry), "it is tried again");
+
+        for refused in [
+            "Not logged in \u{b7} Please run /login",
+            "Error: OAuth session expired. Please run /login",
+            r#"{"type":"result","subtype":"success","is_error":true,"result":"Not logged in \u00b7 Please run /login"}"#,
+            r#"{"type":"result","subtype":"error_during_execution","errors":["Invalid API key"]}"#,
+            r#"{"type":"assistant","message":{"content":[{"type":"text","text":"Please sign in"}]},"error":"authentication_failed"}"#,
+            r#"{"type":"error","error":{"type":"authentication_error","message":"no"}}"#,
+        ] {
+            assert!(signed_out(&format!("{read}\n{refused}\n")), "{refused}");
+        }
+    }
+
+    #[test]
+    fn a_runs_steps_are_the_answers_of_its_model_and_its_end_at_the_limit_is_its_own_word() {
+        // Claude Code 2.1.357's stream with --max-turns 2, cut to what is read.
+        let run = r#"{"type":"system","subtype":"init","session_id":"0190d3e0-0000-7000-8000-00000000ab01"}
+{"type":"assistant","message":{"id":"msg_1","content":[{"type":"text","text":"Reading."}]},"parent_tool_use_id":null}
+{"type":"assistant","message":{"id":"msg_1","content":[{"type":"tool_use","name":"Read"}]},"parent_tool_use_id":null}
+{"type":"user","message":{"content":[{"type":"tool_result"}]},"parent_tool_use_id":null}
+{"type":"assistant","message":{"id":"msg_2","content":[{"type":"tool_use","name":"Read"}]},"parent_tool_use_id":"toolu_1"}
+{"type":"result","subtype":"error_max_turns","is_error":true,"num_turns":3,"errors":["Reached maximum number of turns (2)"]}"#;
+        assert_eq!(run.lines().filter_map(step).collect::<Vec<_>>(), ["msg_1", "msg_1", "msg_2"], "one answer in two lines has one id, and a subagent's counts");
+        assert!(delivery::reached_max_turns(run) && delivery::finish_claude_style(run, false).unwrap().error);
+        assert!(delivery::reached_max_turns("Error: Reached max turns (2)"), "in text, as a resumed turn answers");
+        for other in [
+            "It said: Error: Reached max turns (2)",
+            "Error: Reached max turns (many)",
+            r#"{"type":"result","subtype":"success","result":"error_max_turns"}"#,
+            r#"{"type":"user","subtype":"error_max_turns"}"#,
+        ] {
+            assert!(!delivery::reached_max_turns(other), "{other}");
+        }
+        assert_eq!(max_steps(40), ["--max-turns", "40"]);
     }
 }

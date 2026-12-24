@@ -7,19 +7,16 @@
 //! status is what is read. The token is in memory for the call alone, and
 //! nothing said of a failure holds it.
 
-use xenonet_codex::signin::CLIENT_ID;
-
-/// Where OpenAI revokes a token.
-pub const REVOKE_URL: &str = "https://auth.openai.com/oauth/revoke";
+use xenonet_codex::signin::{CLIENT_ID, ORIGINATOR, REVOKE_URL};
 
 /// How long the revoke may take, as Codex's own.
 const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
-/// What Codex calls itself to OpenAI (`login/src/auth/default_client.rs`):
-/// originator, version, then the machine and a terminal word, so a revoke
-/// looks like the client the session was made for.
+/// Codex's user agent (`login/src/auth/default_client.rs`): originator,
+/// version, then the machine and a terminal word, so a revoke looks like the
+/// client the session was made for.
 fn user_agent() -> String {
-    format!("codex_cli_rs/{} ({}; {}) xenonet", super::codex::PIN.version, std::env::consts::OS, std::env::consts::ARCH)
+    format!("{ORIGINATOR}/{} ({}; {}) xenonet", super::codex::PIN.version, std::env::consts::OS, std::env::consts::ARCH)
 }
 
 /// Revokes the refresh token of a session (`auth.json` text) at OpenAI.
@@ -48,6 +45,7 @@ pub fn revoke_at(endpoint: &str, session: &str) -> Result<(), String> {
                     let answer = client
                         .post(&endpoint)
                         .header("content-type", "application/json")
+                        .header("originator", ORIGINATOR)
                         .header("user-agent", user_agent())
                         .body(body.to_string())
                         .send()
@@ -114,7 +112,17 @@ mod tests {
         assert!(!request.to_lowercase().contains("authorization"), "{request}");
         // Codex's own form (originator, version, the machine, a terminal word), so OpenAI sees what it sees of Codex.
         let agent = request.lines().find_map(|l| l.to_lowercase().strip_prefix("user-agent:").map(|v| v.trim().to_owned())).expect("a user agent");
-        assert!(agent.starts_with("codex_cli_rs/0.171.0 (") && agent.contains("; ") && agent.contains(") "), "{agent}");
+        assert!(agent.starts_with(&format!("codex_cli_rs/{} (", super::super::codex::PIN.version)) && agent.contains("; ") && agent.contains(") "), "{agent}");
+        // The request a real `codex logout` made (the probe's), field for field.
+        let contract: serde_json::Value = serde_json::from_str(include_str!("../../../../integrations/openai/contract/sign-in.json")).expect("the contract");
+        let theirs = &contract["signIn"]["logout"]["revoke"];
+        assert_eq!((&theirs["method"], &theirs["path"], &theirs["type"]), (&"POST".into(), &"/oauth/revoke".into(), &"application/json".into()));
+        assert_eq!((&theirs["fields"]["token_type_hint"], &theirs["fields"]["client_id"]), (&body["token_type_hint"], &body["client_id"]));
+        assert_eq!(theirs["fields"].as_object().map(|f| f.keys().collect::<Vec<_>>()), body.as_object().map(|f| f.keys().collect::<Vec<_>>()));
+        let originator = request.lines().find_map(|l| l.to_lowercase().strip_prefix("originator:").map(|v| v.trim().to_owned()));
+        assert_eq!(originator.as_deref(), theirs["originator"].as_str());
+        assert!(theirs["userAgent"].as_str().is_some_and(|a| a.starts_with("codex_cli_rs/<version> (")));
+        assert!(contract["addresses"].as_array().is_some_and(|a| a.contains(&REVOKE_URL.into())));
     }
 
     #[test]

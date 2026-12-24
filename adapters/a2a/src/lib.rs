@@ -19,9 +19,12 @@
 //!   Serialize and no Clone, its Debug is masked, its header is marked
 //!   sensitive, and every word the remote agent sends back has it taken
 //!   out before XenoNet passes it on.
+//! - **An agent's JSON is read as ProtoJSON** (`wire`): what's empty may be
+//!   left out, and what's new is passed over.
 //! - **States arrive by streaming** (`client`): SendStreamingMessage, and
-//!   SubscribeToTask after a dropped connection, never GetTask in a loop.
-//!   Push notifications stay unused.
+//!   SubscribeToTask after a dropped connection. When that's refused, one
+//!   GetTask reads how the task ended, never in a loop. Push notifications
+//!   stay unused.
 //! - **States map to what XenoNet does next** (`outcome`): input-required
 //!   is a question for the agent that delegated, auth-required one for the
 //!   person; neither ever sends a credential. Everything the remote agent
@@ -33,8 +36,11 @@
 pub mod bearer;
 pub mod card;
 pub mod client;
+#[cfg(test)]
+mod contract;
 pub mod guard;
 pub mod outcome;
+mod wire;
 
 pub use bearer::Bearer;
 pub use card::{Card, Interface, Pinned};
@@ -52,7 +58,8 @@ pub struct A2aError {
     /// person didn't allow), `redirect`, `card` (no card, or one XenoNet
     /// can't use), `changed` (the card changed since it was pinned), `host`
     /// (the interface is on a host the person didn't approve), `transport`,
-    /// `remote` (the agent answered with an error), `protocol` (it answered
+    /// `remote` (the agent answered with an error), `gone` (it knows no such
+    /// task), `protocol` (it answered
     /// with something A2A doesn't say).
     pub code: &'static str,
     pub message: String,

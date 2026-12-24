@@ -101,9 +101,9 @@ neither the opening nor the gate. No release build enables it.
   keys' `testing` feature is enabled by dev-dependencies alone; no committed
   `.cargo` config names it. `test/throwaway-layers.test.js` tests it on
   metadata fixtures.
-- `npm run lint:rust` and the Linux CI job test and clippy the feature and
-  build the program with `--bin xenonet-throwaway`, so a feature build can't
-  rewrite `target/*/xenonet`. `scripts/throwaway-binaries.mjs` then fails when
+- `npm run lint:rust`, which CI runs once, on Linux, tests and clippies the
+  feature and builds the program with `--bin xenonet-throwaway`, so a feature
+  build can't rewrite `target/*/xenonet`. `scripts/throwaway-binaries.mjs` then fails when
   `xenonet` holds the mode's marker or the program lacks it. `rust:bin` removes
   a `xenonet` that holds it, the release step refuses one, and Desktop's and
   the MCP launcher's pickers skip a build that holds it.

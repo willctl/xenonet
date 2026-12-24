@@ -35,7 +35,7 @@
           "properties": {
             "sessionUpdate": {
               "type": "string",
-              "description": "user_message_chunk, agent_message_chunk, tool_call, tool_call_update, usage_update…"
+              "description": "user_message_chunk, agent_message_chunk, tool_call, tool_call_update…, or one of Grok's own: turn_completed, subagent_spawned…"
             },
             "content": {
               "description": "A chunk's content block, or a tool call's content",
@@ -108,7 +108,7 @@
               ]
             },
             "used": {
-              "description": "A usage update's tokens in the context",
+              "description": "A usage update's tokens in the context (ACP's; no Grok Build seen writes one)",
               "type": [
                 "number",
                 "null"
@@ -120,12 +120,40 @@
                 "number",
                 "null"
               ]
+            },
+            "stop_reason": {
+              "description": "Why a turn ended, on Grok's turn_completed: end_turn, cancelled, error, max_tokens…",
+              "type": [
+                "string",
+                "null"
+              ]
             }
           },
           "required": [
             "sessionUpdate"
           ],
           "additionalProperties": {}
+        },
+        "_meta": {
+          "description": "Grok's own notes on the notification",
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "totalTokens": {
+                  "description": "The tokens in the context as the update was written",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                }
+              },
+              "additionalProperties": {}
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": {}
@@ -141,7 +169,7 @@
       "properties": {
         "sessionUpdate": {
           "type": "string",
-          "description": "user_message_chunk, agent_message_chunk, tool_call, tool_call_update, usage_update…"
+          "description": "user_message_chunk, agent_message_chunk, tool_call, tool_call_update…, or one of Grok's own: turn_completed, subagent_spawned…"
         },
         "content": {
           "description": "A chunk's content block, or a tool call's content",
@@ -214,7 +242,7 @@
           ]
         },
         "used": {
-          "description": "A usage update's tokens in the context",
+          "description": "A usage update's tokens in the context (ACP's; no Grok Build seen writes one)",
           "type": [
             "number",
             "null"
@@ -224,6 +252,13 @@
           "description": "A usage update's context window",
           "type": [
             "number",
+            "null"
+          ]
+        },
+        "stop_reason": {
+          "description": "Why a turn ended, on Grok's turn_completed: end_turn, cancelled, error, max_tokens…",
+          "type": [
+            "string",
             "null"
           ]
         }

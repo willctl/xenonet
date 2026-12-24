@@ -35,7 +35,8 @@ use crate::compose::runtime::network::{clip, ms, net};
 use crate::compose::runtime::Runtime;
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use std::sync::{Condvar, Mutex};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 use xenonet_api::From;
 use xenonet_model::ops::{Kind as FrameKind, To};
@@ -378,7 +379,7 @@ pub fn ask(w: &Runtime, me: &str, title: Option<&str>, body: &Value, by: xenonet
         network: None,
         marked: false,
     };
-    let answer = hold(w, me, a, kind, by).map(|(d, by, _)| (d, by));
+    let answer = hold(w, me, a, kind, by, &AtomicBool::new(false)).map(|(d, by, _)| (d, by));
     let (decision, why) = said(answer.as_ref(), hold_ms(w));
     Ok(answer_json(&decision, &input, &why))
 }
@@ -491,8 +492,9 @@ type Heard = (String, String, Option<Box<xenonet_authz::Authorized>>);
 
 /// Holds an ask here until it's answered or the hold runs out: in Needs
 /// you, here and on every window host, and taken back from them when
-/// it's done. Its answer, or None when nobody answered.
-fn hold(w: &Runtime, me: &str, a: Ask, kind: xenonet_authz::PromptKind, by: xenonet_authz::Attestation) -> Option<Heard> {
+/// it's done. Its answer, or None when nobody answered. `gone` is set when
+/// whoever asked is no longer there to answer (`Withdraw`), which ends it.
+fn hold(w: &Runtime, me: &str, a: Ask, kind: xenonet_authz::PromptKind, by: xenonet_authz::Attestation, gone: &AtomicBool) -> Option<Heard> {
     let here = net(w).me().map(|m| m.host);
     let (id, tool, hold) = (a.id.clone(), a.tool.clone(), a.until - a.at);
     let shown = a.to_json(here.as_deref());
@@ -512,14 +514,17 @@ fn hold(w: &Runtime, me: &str, a: Ask, kind: xenonet_authz::PromptKind, by: xeno
             }
         }
         let left = deadline.saturating_duration_since(Instant::now());
-        if left.is_zero() {
+        if left.is_zero() || gone.load(Ordering::SeqCst) {
             break None;
         }
         held = side.answered.wait_timeout(held, left).map_or_else(|e| e.into_inner().0, |(g, _)| g);
     };
     held.remove(&id);
     drop(held);
-    let (decision, why) = said(answer.as_ref().map(|(d, by, _)| (d.clone(), by.clone())).as_ref(), hold);
+    let (decision, mut why) = said(answer.as_ref().map(|(d, by, _)| (d.clone(), by.clone())).as_ref(), hold);
+    if answer.is_none() && gone.load(Ordering::SeqCst) {
+        why = "the session that asked has gone".into();
+    }
     let done = json!({ "op": "done", "id": id, "decision": decision });
     w.emit(From::Engine, "ask-done", done.clone());
     to_windows(w, me, &done);
@@ -527,11 +532,41 @@ fn hold(w: &Runtime, me: &str, a: Ask, kind: xenonet_authz::PromptKind, by: xeno
     answer
 }
 
+/// Ends an ask held for an ACP session when it's dropped, answered or not:
+/// what waited on the answer has gone, and an Allow would reach nobody.
+pub struct Withdraw {
+    w: Arc<Runtime>,
+    gone: Arc<AtomicBool>,
+}
+
+impl Withdraw {
+    pub fn new(w: Arc<Runtime>) -> Withdraw {
+        Withdraw { w, gone: Arc::default() }
+    }
+
+    /// What `hold_acp` reads, on the thread that holds the ask.
+    pub fn gone(&self) -> Arc<AtomicBool> {
+        self.gone.clone()
+    }
+}
+
+impl Drop for Withdraw {
+    fn drop(&mut self) {
+        self.gone.store(true, Ordering::SeqCst);
+        // Through the lock, so a hold that has just read the flag is
+        // waiting by the time it's woken.
+        drop(self.w.asks.here.locked());
+        self.w.asks.answered.notify_all();
+    }
+}
+
 /// A permission prompt from a session XenoNet holds open over ACP (`me`,
 /// whose agent is XenoNet's own child, so its caller is checked): held as
 /// a run's ask is, by the ask id the ACP client made, until it's answered
-/// or the hold runs out. What decide allowed, for an Allow; None for a
-/// Deny, or nobody answering, which the client answers reject-once.
+/// or the hold runs out, or `gone` says its session went (`Withdraw`).
+/// What decide allowed, for an Allow; None for a Deny, or nobody
+/// answering, which the client answers reject-once.
+#[expect(clippy::too_many_arguments, reason = "the prompt's parts")]
 pub fn hold_acp(
     w: &Runtime,
     me: &str,
@@ -540,6 +575,7 @@ pub fn hold_acp(
     tool: &str,
     kind: xenonet_authz::PromptKind,
     input: &Value,
+    gone: &AtomicBool,
 ) -> Option<Box<xenonet_authz::Authorized>> {
     let label = net(w).me().map_or_else(|| "This machine".to_string(), |m| m.host);
     let session_title = title.map_or_else(|| me.to_string(), |t| xenonet_engine::delivery::policy::sanitize(t, true, 120.0));
@@ -558,7 +594,7 @@ pub fn hold_acp(
         network: None,
         marked: false,
     };
-    let (decision, _, allowed) = hold(w, me, a, kind, xenonet_authz::Attestation::ProcessChecked)?;
+    let (decision, _, allowed) = hold(w, me, a, kind, xenonet_authz::Attestation::ProcessChecked, gone)?;
     allowed.filter(|_| decision == "allow")
 }
 

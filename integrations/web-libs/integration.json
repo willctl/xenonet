@@ -1,0 +1,178 @@
+{
+  "schema": "integration/v1",
+  "id": "web-libs",
+  "name": "Page and build libraries",
+  "kind": "library",
+  "owner": [
+    "src/scene.js",
+    "src/fx.js",
+    "src/nodes.js",
+    "src/looks",
+    "src/terminal.js",
+    "vite.config.js",
+    "scripts/component-build.mjs",
+    "scripts/release.mjs"
+  ],
+  "upstream": [
+    {
+      "name": "three",
+      "registry": "npm",
+      "channel": "latest",
+      "verified": "0.188.0",
+      "checked": "2026-12-23"
+    },
+    {
+      "name": "3d-force-graph",
+      "registry": "npm",
+      "channel": "latest",
+      "verified": "1.81.7",
+      "checked": "2026-12-23"
+    },
+    {
+      "name": "three-spritetext",
+      "registry": "npm",
+      "channel": "latest",
+      "verified": "1.10.0",
+      "checked": "2026-12-23"
+    },
+    {
+      "name": "@xterm/xterm",
+      "registry": "npm",
+      "channel": "latest",
+      "verified": "6.0.0",
+      "checked": "2026-12-23"
+    },
+    {
+      "name": "@xterm/addon-fit",
+      "registry": "npm",
+      "channel": "latest",
+      "verified": "0.11.0",
+      "checked": "2026-12-23"
+    },
+    {
+      "name": "@xterm/addon-image",
+      "registry": "npm",
+      "channel": "latest",
+      "verified": "0.9.0",
+      "checked": "2026-12-23"
+    },
+    {
+      "name": "@xterm/addon-search",
+      "registry": "npm",
+      "channel": "latest",
+      "verified": "0.16.0",
+      "checked": "2026-12-23"
+    },
+    {
+      "name": "@xterm/addon-unicode11",
+      "registry": "npm",
+      "channel": "latest",
+      "verified": "0.9.0",
+      "checked": "2026-12-23"
+    },
+    {
+      "name": "@xterm/addon-web-links",
+      "registry": "npm",
+      "channel": "latest",
+      "verified": "0.12.0",
+      "checked": "2026-12-23"
+    },
+    {
+      "name": "@xterm/addon-webgl",
+      "registry": "npm",
+      "channel": "latest",
+      "verified": "0.19.0",
+      "checked": "2026-12-23"
+    },
+    {
+      "name": "@fontsource/chakra-petch",
+      "registry": "npm",
+      "channel": "latest",
+      "verified": "5.3.1",
+      "checked": "2026-12-23"
+    },
+    {
+      "name": "@fontsource/jetbrains-mono",
+      "registry": "npm",
+      "channel": "latest",
+      "verified": "5.3.1",
+      "checked": "2026-12-23"
+    },
+    {
+      "name": "vite",
+      "registry": "npm",
+      "channel": "latest",
+      "verified": "8.4.5",
+      "checked": "2026-12-23"
+    },
+    {
+      "name": "js-yaml",
+      "registry": "npm",
+      "channel": "latest",
+      "verified": "5.6.1",
+      "checked": "2026-12-23"
+    },
+    {
+      "name": "tar",
+      "registry": "npm",
+      "channel": "latest",
+      "verified": "8.1.12",
+      "checked": "2026-12-23"
+    },
+    {
+      "name": "ajv",
+      "registry": "npm",
+      "channel": "latest",
+      "verified": "8.20.0",
+      "checked": "2026-12-23"
+    },
+    {
+      "name": "ajv-formats",
+      "registry": "npm",
+      "channel": "latest",
+      "verified": "3.0.1",
+      "checked": "2026-12-23"
+    }
+  ],
+  "surfaces": [
+    {
+      "name": "map drawing (three.js and the force graph)",
+      "how": "live",
+      "used": [
+        "src/scene.js",
+        "src/fx.js",
+        "src/nodes.js",
+        "src/actors.js",
+        "src/hosts-draw.js"
+      ],
+      "snapshot": "contract/map.json",
+      "source": "the packages, loaded in Node",
+      "verified": "0.188.0"
+    },
+    {
+      "name": "terminal",
+      "how": "package",
+      "used": [
+        "src/terminal.js",
+        "src/osc52.js"
+      ],
+      "snapshot": "contract/terminal.json",
+      "source": "the type declarations of @xterm/xterm and its addons",
+      "verified": "6.0.0"
+    },
+    {
+      "name": "stylesheets and fonts",
+      "how": "package",
+      "used": [
+        "src/main.js",
+        "src/terminal.js"
+      ],
+      "snapshot": "contract/styles.json",
+      "source": "the packages' CSS",
+      "verified": "5.3.1"
+    }
+  ],
+  "minimum": null,
+  "unverified": [],
+  "notes": "src/scene.js runs the force graph's own frame (_animationCycle), which its types leave out, and src/fx.js reaches into three's bloom and output passes to draw them in one; both fall back when a part is missing, and the contract says so first. Since 1.81 the force graph no longer takes one more step after a change of what shows, so src/scene.js places each node and line as it makes it. xterm.js has no newer stable than 6.0.0; its betas are 6.1. ajv and ajv-formats are for the tests."
+}

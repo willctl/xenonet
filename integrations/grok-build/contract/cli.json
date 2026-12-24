@@ -1,0 +1,31 @@
+{
+  "flags": {
+    "--allow": true,
+    "--always-approve": true,
+    "--fork-session": true,
+    "--output-format": true,
+    "--permission-mode": true,
+    "--prompt-file": true,
+    "--resume": true,
+    "--session-id": true
+  },
+  "outputFormats": [
+    "json",
+    "plain",
+    "stream-json",
+    "streaming-json",
+    "streaming-messages-json"
+  ],
+  "permissionModes": [
+    "acceptEdits",
+    "auto",
+    "bypassPermissions",
+    "default",
+    "dontAsk",
+    "plan"
+  ],
+  "agent": {
+    "stdio": true,
+    "--no-leader": true
+  }
+}

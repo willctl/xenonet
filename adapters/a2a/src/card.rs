@@ -8,8 +8,8 @@
 //! it says, a field XenoNet doesn't read included, needs the person again.
 
 use crate::guard::{self, Private};
-use crate::A2aError;
-use ::a2a::{AgentCard, TRANSPORT_PROTOCOL_JSONRPC};
+use crate::{wire, A2aError};
+use ::a2a::{AgentCard, AgentInterface, TRANSPORT_PROTOCOL_JSONRPC};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::fmt::Write as _;
@@ -32,6 +32,9 @@ pub struct Interface {
     /// Whether that's the card's own host. When it isn't, the person
     /// approves it at the window, with presence, or nothing is called.
     pub same_host: bool,
+    /// The tenant each request names, when the agent serves several at one
+    /// address. It's the card's word, so the pin holds it too.
+    pub tenant: Option<String>,
 }
 
 /// A card as XenoNet fetched it.
@@ -150,13 +153,27 @@ pub(crate) async fn body(mut r: reqwest::Response, max: usize, what: &str) -> Re
     Ok(out)
 }
 
+/// The interface XenoNet calls, of those the card offers: JSON-RPC for A2A
+/// 1.0, or for a later 1.x when that's all there is, though it may turn 1.0
+/// down.
+pub(crate) fn called(card: &AgentCard) -> Option<&AgentInterface> {
+    let speaks = |version: &str| version == "1" || version.starts_with("1.");
+    let now = |version: &str| version == "1" || version == ::a2a::VERSION || version.starts_with("1.0.");
+    let mut offered = card.supported_interfaces.iter().filter(|i| i.protocol_binding.eq_ignore_ascii_case(TRANSPORT_PROTOCOL_JSONRPC) && speaks(&i.protocol_version));
+    let first = offered.clone().next();
+    offered.find(|i| now(&i.protocol_version)).or(first)
+}
+
 /// Fetches the card at `text` under the guard's rules, and reads its
 /// JSON-RPC interface for A2A 1.x.
 pub async fn fetch(text: &str, private: &Private, roots: Option<&[reqwest::Certificate]>) -> Result<Card, A2aError> {
     let url = card_url(text)?;
     guard::check(&url, private)?;
     let client = guard::client(&private.for_url(&url), roots, true)?;
-    let r = client.get(url.clone()).header("accept", "application/json").timeout(FETCH).send().await.map_err(|e| crate::transport(&e))?;
+    // With no version said, an agent that speaks 0.3 too answers with its
+    // 0.3 card.
+    let request = client.get(url.clone()).header("accept", "application/json").header(::a2a::SVC_PARAM_VERSION, ::a2a::VERSION);
+    let r = request.timeout(FETCH).send().await.map_err(|e| crate::transport(&e))?;
     if r.status().is_redirection() {
         return Err(A2aError::new("redirect", "the card's address redirects, which XenoNet doesn't follow"));
     }
@@ -167,21 +184,18 @@ pub async fn fetch(text: &str, private: &Private, roots: Option<&[reqwest::Certi
     let at = r.url().clone();
     let bytes = body(r, CARD_MAX, "the card").await?;
     let v: Value = serde_json::from_slice(&bytes).map_err(|e| A2aError::new("card", format!("the card isn't JSON: {e}")))?;
-    let card: AgentCard = serde_json::from_value(v.clone()).map_err(|e| A2aError::new("card", format!("that isn't an A2A 1.0 Agent Card: {e}")))?;
+    let card = wire::card(v.clone()).map_err(|e| A2aError::new("card", format!("that isn't an A2A 1.0 Agent Card: {e}")))?;
     if card.capabilities.streaming != Some(true) {
         return Err(A2aError::new("card", "this agent's card says it doesn't stream, and XenoNet follows a task only by its stream"));
     }
-    let Some(iface) = card
-        .supported_interfaces
-        .iter()
-        .find(|i| i.protocol_binding.eq_ignore_ascii_case(TRANSPORT_PROTOCOL_JSONRPC) && (i.protocol_version == "1" || i.protocol_version.starts_with("1.")))
-    else {
+    let Some(iface) = called(&card) else {
         return Err(A2aError::new("card", "this agent's card offers no JSON-RPC interface for A2A 1.x, the one XenoNet speaks"));
     };
     let iface_url = guard::https(&iface.url)?;
     let host = guard::host_of(&iface_url);
     let same_host = host == guard::host_of(&at);
-    Ok(Card { url: at, hash: pin(&v), card, interface: Interface { url: iface_url, host, same_host } })
+    let tenant = iface.tenant.clone().filter(|t| !t.is_empty());
+    Ok(Card { url: at, hash: pin(&v), card, interface: Interface { url: iface_url, host, same_host, tenant } })
 }
 
 #[cfg(test)]
@@ -200,6 +214,18 @@ mod tests {
             pin(&json!({ "name": "Scout", "skills": [{ "id": "s", "tags": ["x"] }], "version": "1", "iconUrl": "https://x" })),
             "a field XenoNet doesn't read counts too"
         );
+    }
+
+    #[test]
+    fn the_interface_called_is_the_one_for_1_0() {
+        let of = |offered: &[(&str, &str)]| {
+            let list: Vec<Value> = offered.iter().map(|(b, v)| json!({ "url": format!("https://a.example.com/{b}/{v}"), "protocolBinding": b, "protocolVersion": v })).collect();
+            let card = json!({ "name": "Scout", "description": "", "version": "1", "supportedInterfaces": list, "capabilities": {}, "defaultInputModes": [], "defaultOutputModes": [], "skills": [] });
+            called(&wire::card(card).unwrap()).map(|i| i.protocol_version.clone())
+        };
+        assert_eq!(of(&[("JSONRPC", "0.3"), ("GRPC", "1.0"), ("JSONRPC", "1.1"), ("JSONRPC", "1.0")]).as_deref(), Some("1.0"));
+        assert_eq!(of(&[("JSONRPC", "1.1")]).as_deref(), Some("1.1"), "the only one there is");
+        assert_eq!(of(&[("JSONRPC", "0.3"), ("HTTP+JSON", "1.0"), ("JSONRPC", "10.0")]), None);
     }
 
     #[test]

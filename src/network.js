@@ -22,7 +22,9 @@
 //
 // The state comes from GET /api/net/state, read again every few seconds in
 // a network, rarely out of one, and whenever the event stream says it
-// changed (net). Other machines' agents come from the engine's list (GET
+// changed (net). A read that fails (the service busy or starting again)
+// says nothing of the network, so what was last read stands and it's read
+// again shortly; only an answer changes it. Other machines' agents come from the engine's list (GET
 // /api/engine/agents), by their agt_ and machine. Starting, joining, invites,
 // removing, replacing and the setting go through the window's own calls,
 // with its key: they're yours, and marked so (data-yours). A machine on its
@@ -54,6 +56,8 @@ const START_MODES = [
   ["dontAsk", "Don't ask"],
 ];
 const EVERY_OUT = 60e3;
+// How long after a failed read it's read again, doubling up to EVERY_IN.
+const AGAIN = 2e3;
 const SECRET = "net-join";
 
 // The panel's looks, the Actors panel's and its own, loaded the first time
@@ -71,7 +75,7 @@ function sharedWords(sharing) {
 
 // `calls` are the window's own (actor-requests.js); `message(id)` opens the
 // box that writes to a session as you; `onChange(view)` hears each new read.
-export function createNetwork({ modals, calls, sfx = () => {}, toast = () => {}, onChange = () => {}, message = () => {}, projects = () => [], request = (...a) => globalThis.fetch(...a) }) {
+export function createNetwork({ modals, calls, sfx = () => {}, toast = () => {}, onChange = () => {}, message = () => {}, projects = () => [], request = (...a) => globalThis.fetch(...a), later = (fn, ms) => setTimeout(fn, ms), cancel = (t) => clearTimeout(t) }) {
   let state = stateOf(null);
   // The network the panel shows, by id, when this machine is in several:
   // the first until you pick another.
@@ -89,7 +93,12 @@ export function createNetwork({ modals, calls, sfx = () => {}, toast = () => {},
   // /api/net/forwards).
   let context = contextOf(null);
   let read = false;
-  let seq = 0;
+  // How many reads in a row have failed: while any have, what shows is how
+  // the network last stood.
+  let failures = 0;
+  // The read under way, and the one waiting for it to end.
+  let reading = null;
+  let waiting = null;
   let timer = null;
   let panel = null;
   let view = { name: "main" };
@@ -108,28 +117,35 @@ export function createNetwork({ modals, calls, sfx = () => {}, toast = () => {},
   const body = () => panel?.querySelector(".m-body");
 
   function schedule() {
-    clearTimeout(timer);
-    timer = setTimeout(() => void refresh().catch(() => {}), inNetwork(state) ? EVERY_IN : EVERY_OUT);
+    cancel(timer);
+    const ms = failures ? Math.min(AGAIN * 2 ** (failures - 1), EVERY_IN) : inNetwork(state) ? EVERY_IN : EVERY_OUT;
+    timer = later(() => void refresh(), ms);
   }
 
   // A read, with the window's key where this window has it: the network's
-  // routes are the owner's.
+  // routes are the owner's. Null is an answer: this XenoNet has no network,
+  // doesn't know the route, or won't say to this window. Anything else that
+  // isn't one (it didn't answer, it's starting again, it has a new key)
+  // throws, since it says nothing of what was asked.
   async function getJson(path) {
-    if (await calls.ready?.()) {
-      const r = await calls.call("GET", path);
-      return r.ok ? r.data : null;
+    let r;
+    if (await calls.ready?.()) r = await calls.call("GET", path);
+    else {
+      const res = await request(path);
+      r = { ok: res.ok, status: res.status, data: await res.json().catch(() => ({})) };
     }
-    const res = await request(path);
-    return res.ok ? res.json() : null;
+    if (r.ok) return r.data;
+    if (r.status === 403 || r.status === 404 || (r.code ?? r.data?.code) === "no-network") return null;
+    throw new Error(r.error ?? r.data?.error ?? "XenoNet didn't answer");
   }
 
   // Other machines' agents, as the engine has them: in its state, beside
   // this machine's, and else in its list of agents at work.
   async function engineAgents() {
-    const state = await getJson("/api/engine/state").catch(() => null);
+    const state = await getJson("/api/engine/state");
     const list = Array.isArray(state?.agents) ? state.agents : [];
     if (list.some((a) => typeof a?.host === "string" && a.host)) return list;
-    const at = await getJson("/api/engine/agents").catch(() => null);
+    const at = await getJson("/api/engine/agents");
     return Array.isArray(at) ? at : list;
   }
 
@@ -143,7 +159,7 @@ export function createNetwork({ modals, calls, sfx = () => {}, toast = () => {},
 
   // The projects of this machine's confirmed checkouts, by id.
   async function projectsHere() {
-    const r = await getJson("/api/checkouts").catch(() => null);
+    const r = await getJson("/api/checkouts");
     const seen = new Map();
     for (const c of Array.isArray(r?.checkouts) ? r.checkouts : []) {
       if (c && typeof c.project === "string" && c.project.startsWith("prj_") && c.confirmed !== false && !c.gone && !seen.has(c.project)) seen.set(c.project, { id: c.project, path: typeof c.path === "string" ? c.path : c.project });
@@ -152,7 +168,7 @@ export function createNetwork({ modals, calls, sfx = () => {}, toast = () => {},
   }
 
   async function actorsHere() {
-    const r = await getJson("/api/actors").catch(() => null);
+    const r = await getJson("/api/actors");
     const seen = new Map();
     for (const a of Array.isArray(r?.actors) ? r.actors : []) {
       if (a && typeof a.id === "string" && /^actor:[a-z0-9][a-z0-9-]{0,31}$/.test(a.id) && a.id !== "actor:you" && !seen.has(a.id)) seen.set(a.id, { id: a.id, name: typeof a.name === "string" && a.name ? a.name : a.id.slice(6) });
@@ -160,25 +176,42 @@ export function createNetwork({ modals, calls, sfx = () => {}, toast = () => {},
     return [...seen.values()];
   }
 
-  // The state and other machines' agents, read again.
-  async function refresh() {
-    const n = ++seq;
-    const raw = await getJson("/api/net/state").catch(() => null);
+  // The state and other machines' agents, read again: one read at a time,
+  // and at most one more after it, however many ask meanwhile. So every
+  // read that ends is shown, and whoever asks gets one that began after.
+  function refresh() {
+    if (!reading) return (reading = readAll().finally(() => (reading = null)));
+    const next = () => ((waiting = null), refresh());
+    return (waiting ??= reading.then(next, next));
+  }
+
+  async function readAll() {
+    let raw;
+    try {
+      raw = await getJson("/api/net/state");
+    } catch {
+      failures += 1;
+      schedule();
+      render();
+      return state;
+    }
     if (chosen && !networksOf(raw).some((x) => x.id === chosen)) chosen = null;
     const next = stateOf(raw, chosen);
-    const list = inNetwork(next) ? await engineAgents() : [];
+    const same = next.network?.id === state.network?.id;
+    // Each part as read, or as it was when only that read failed.
+    const part = (on, get, was, none) => (on ? get().catch(() => was) : none);
+    const joined = inNetwork(next);
+    const some = next.networks.length > 0;
     const svcPath = next.network?.id ? `/api/net/svc?network=${encodeURIComponent(next.network.id)}` : "/api/net/svc";
-    const published = inNetwork(next) ? servicesOf(await getJson(svcPath).catch(() => null)) : [];
-    const projects = next.networks.length ? await projectsHere() : [];
-    const actors = next.networks.length ? await actorsHere() : [];
-    const forwards = next.networks.length ? contextOf(await getJson("/api/net/forwards").catch(() => null)) : contextOf(null);
-    if (n !== seq) return state;
+    [agents, services, shareable, shareableActors, context] = await Promise.all([
+      part(joined, async () => remoteAgents(await engineAgents()), agents, []),
+      part(joined, async () => servicesOf(await getJson(svcPath)), same ? services : [], []),
+      part(some, projectsHere, shareable, []),
+      part(some, actorsHere, shareableActors, []),
+      part(some, async () => contextOf(await getJson("/api/net/forwards")), context, contextOf(null)),
+    ]);
     state = next;
-    agents = remoteAgents(list);
-    services = published;
-    context = forwards;
-    shareable = projects;
-    shareableActors = actors;
+    failures = 0;
     read = true;
     schedule();
     onChange(viewOf());
@@ -190,7 +223,7 @@ export function createNetwork({ modals, calls, sfx = () => {}, toast = () => {},
 
   // ---------- drawing ----------
 
-  const subText = () => (!read ? "Reading…" : inNetwork(state) ? `${state.network.name}${state.self ? ` · this machine is ${state.self.id}` : ""}` : "This machine only");
+  const subText = () => (!read ? "Reading…" : failures ? "XenoNet isn't answering: this is how it last stood" : inNetwork(state) ? `${state.network.name}${state.self ? ` · this machine is ${state.self.id}` : ""}` : "This machine only");
   const head = () => `<header class="m-head"><div><div class="m-chip">⬡ network</div><h2>Network</h2><div class="m-sub" data-net-sub>${h(subText())}</div></div><button class="act" data-mclose>Close ✕</button></header><div class="m-body"></div>`;
 
   const errorHtml = (e) => `<p class="ac-error bad" data-net-error ${e ? "" : "hidden"}>${h(e ?? "")}</p>`;
@@ -401,7 +434,7 @@ export function createNetwork({ modals, calls, sfx = () => {}, toast = () => {},
   function startHtml() {
     const lead = view.from === "add" ? `<p class="pj-note">A machine joins a network, so adding one starts with a network here.</p>` : "";
     return `<p class="ac-lead">Start a network here</p>${lead}
-      <div class="ac-form">
+      <div class="ac-form" data-yours-enter>
         <label class="ac-field"><span class="ac-k">Its name</span><input class="ac-input" data-net-name value="home" maxlength="64" spellcheck="false" autocomplete="off"></label>
         <label class="ac-field"><span class="ac-k">This machine's id</span><input class="ac-input" data-net-self placeholder="studio" maxlength="32" spellcheck="false" autocomplete="off"></label>
         <label class="ac-field"><span class="ac-k">Relay</span><select class="ac-input" data-net-relay-kind><option value="">None: the LAN and direct paths only</option><option value="own">Your own iroh-relay</option><option value="n0">n0's public relays (rate-limited, run by n0)</option></select></label>
@@ -419,7 +452,7 @@ export function createNetwork({ modals, calls, sfx = () => {}, toast = () => {},
       <p class="pj-note">On a machine that's in the network, choose Add a machine. It shows one line to run here, in a terminal:</p>
       <pre class="ac-message">xenonet net join &lt;invite&gt; &lt;code&gt;</pre>
       <p class="pj-note">Or paste that line, or its invite and code, here. The invite works once, for ten minutes.</p>
-      <div class="ac-form">
+      <div class="ac-form" data-yours-enter>
         <label class="ac-field"><span class="ac-k">Invite</span><input class="ac-input" data-net-join-invite placeholder="xni2_…" spellcheck="false" autocomplete="off"></label>
         <label class="ac-field"><span class="ac-k">Code</span><input class="ac-input" type="password" data-net-join-code data-yours placeholder="KX7Q-49MZ-T2" spellcheck="false" autocomplete="off"></label>
         <label class="ac-field"><span class="ac-k">Its address</span><input class="ac-input" data-net-join-at placeholder="192.168.1.20:47861, when the invite names no relay" spellcheck="false" autocomplete="off"></label>
@@ -430,7 +463,7 @@ export function createNetwork({ modals, calls, sfx = () => {}, toast = () => {},
 
   function addHtml() {
     return `<p class="ac-lead">Add a machine</p>
-      <div class="ac-form">
+      <div class="ac-form" data-yours-enter>
         <label class="ac-field"><span class="ac-k">Its id</span><input class="ac-input" data-net-add-host value="${h(view.host ?? "")}" placeholder="laptop" maxlength="32" spellcheck="false" autocomplete="off"></label>
       </div>
       <label class="net-check"><input type="checkbox" data-net-add-window ${view.window ? "checked" : ""}> I'll use a XenoNet window on it</label>
@@ -715,7 +748,7 @@ export function createNetwork({ modals, calls, sfx = () => {}, toast = () => {},
     joinCode = join.secret;
     sfx("success");
     go({ name: "line", host, window, expires: join.expires, replaces });
-    void refresh().catch(() => {});
+    void refresh();
     return { ok: true, host, expires: join.expires };
   }
 
@@ -1100,8 +1133,10 @@ export function createNetwork({ modals, calls, sfx = () => {}, toast = () => {},
         if (e.target.matches("[data-net-mdns]")) void lan(e.target.checked);
         if (e.target.matches("[data-net-share], [data-net-share-actor], [data-net-share-all]")) void share();
       });
+      // Enter in a form so marked presses its button, which is yours
+      // (electron/trust.js).
       panel.addEventListener("keydown", (e) => {
-        if (e.key !== "Enter" || !e.target.matches?.("input")) return;
+        if (e.key !== "Enter" || !e.target.matches?.("[data-yours-enter] input")) return;
         panel.querySelector("[data-net-make], [data-net-create], [data-net-join], [data-net-publish]")?.click();
       });
     }
@@ -1109,7 +1144,7 @@ export function createNetwork({ modals, calls, sfx = () => {}, toast = () => {},
     // Asked for, a view is drawn afresh, a form emptied of what was in it.
     drawn = "";
     render();
-    await refresh().catch(() => {});
+    await refresh();
     // Adding a machine starts with a network.
     if (view.name === "add" && !inNetwork(state)) go({ name: "start", from: "add" });
     return driverState();
@@ -1162,6 +1197,7 @@ export function createNetwork({ modals, calls, sfx = () => {}, toast = () => {},
     return {
       open: isOpen(),
       view: isOpen() ? view.name : null,
+      stale: failures > 0,
       inNetwork: inNetwork(state),
       simulated: !!state.simulated,
       network: state.network?.name ?? null,
@@ -1261,7 +1297,7 @@ export function createNetwork({ modals, calls, sfx = () => {}, toast = () => {},
     show,
     refresh,
     // The event stream said the network changed.
-    heard: () => void refresh().catch(() => {}),
+    heard: () => void refresh(),
     // An answer to a start you asked for (the start event).
     heardStart: (s) => {
       answers.unshift({ state: s.state, host: s.host ?? null, session: s.session ?? null, reason: s.reason ?? null, exit: s.exit ?? null, words: s.words ?? null });

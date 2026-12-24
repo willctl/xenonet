@@ -8,10 +8,14 @@ see and message the other sessions once you connect Grok Build.
 
 This note says what Grok Build keeps, how XenoNet reads it, what XenoNet
 writes into Grok Build's settings, how XenoNet starts Grok Build sessions,
-and what's still to do. It's checked against Grok Build 1.0.50, its source
-and the user guide that ships with it in `~/.grok/docs/user-guide/`, and
-the session files Grok Build 1.0.70 writes. The tests' Grok Build files
-are made up in the shapes the source writes.
+and what's still to do. It's checked against Grok Build 1.0.116 as npm has
+it (`@xai-official/grok`), run without signing in against a made-up model,
+and the user guide it writes to `~/.grok/docs/user-guide/`.
+[`integrations/grok-build`](../../integrations/grok-build/integration.json)
+records what XenoNet depends on and which version each part was checked
+with, and `npm run integrations -- probe grok-build --version latest` asks
+the current version again. The adapter's tests read files that version wrote
+(`adapters/grok-build/tests/fixtures/`).
 
 ## Where it sits
 
@@ -37,12 +41,14 @@ Everything lives under `~/.grok`, or the folder `GROK_HOME` names.
 | `…/summary.json` | The session's index entry: `info` (its id and folder), `generated_title`, `title_is_manual`, `session_summary`, `created_at`, `updated_at`, `last_active_at`, `current_model_id`, `parent_session_id`, `session_kind`, `hidden`, `source_workspace_dir`, `head_branch` and more |
 | `…/updates.jsonl` | The conversation, one ACP session update a line, each in an envelope: `{ timestamp, method, params: { sessionId, update } }`, with the time in Unix seconds |
 | `…/subagents/<subagent id>/meta.json` | A subagent the session ran, in snake case: `subagent_id`, `parent_session_id`, `child_session_id` (the subagent's own session, in the sessions folder like any other), `subagent_type`, `description`, `prompt`, `status`, `started_at` and more. Grok's cloud copy, `subagent.json`, has the same in camel case. |
+| `…/signals.json` | Counts of the session's own, written as each turn ends. XenoNet reads one, the model's context window (`contextWindowTokens`). |
 | `…/usage.json` | The session's tokens and cost, written as each turn ends: `{ sessionId, updatedAt, session, turns: [{ turnNumber, endedAt, turnId, …usage }] }`, each usage with `inputTokens`, `outputTokens`, `cachedReadTokens`, `cacheCreationTokens`, `reasoningTokens`, `modelCalls`, `costUsdTicks` and the same by model (`modelUsage`) |
-| `hooks/*.json` | Your own hooks, which Grok runs without asking |
+| `hooks/*.json` | Your own hooks, which Grok runs without asking about them, in the folders you trust |
+| `trusted_folders.toml` | The folders you trust (`/hooks-trust`) |
 | `config.toml` | Settings and MCP servers (`[mcp_servers.<name>]`) |
 | `auth.json` | Grok's sign-in, tokens included |
 | `disabled-hooks` | Hooks you turned off in `/hooks` |
-| `bin/`, `downloads/` | The `grok` command its installer puts there, and the binaries it links to |
+| `bin/`, `downloads/` | The `grok` command its installer puts there, and the binaries it links to. A global npm install puts `grok-<version>` in `bin/` and runs its own copy, `grok-native`, in the package. |
 
 ## Reading it
 
@@ -50,8 +56,9 @@ Everything lives under `~/.grok`, or the folder `GROK_HOME` names.
 
 `adapters/grok-build/src/reader/listing.rs` lists the session folders,
 and the watcher (`adapters/grok-build/src/watch.rs`) says when one
-changes. Grok Build has no listing to ask: `grok sessions
-list` prints one folder's sessions, for people.
+changes. `grok sessions list` prints one folder's sessions, for people.
+Its ACP agent can list them too (`session/list`), but that means running
+one, and the list names no parent, model or branch.
 
 - A session is `grok:<session id>`, the id in `summary.json`'s `info`, or
   else its folder's name.
@@ -60,9 +67,10 @@ list` prints one folder's sessions, for people.
 - Its folder is `info.cwd`, else its group decoded, else the group's
   `.cwd`. A session in one of Grok's worktrees (`source_workspace_dir`)
   belongs to the folder its work came from.
-- A session whose `session_kind` starts with `subagent` and names a
-  `parent_session_id` is that session's subagent, and so is one a
-  session's `subagents/*/meta.json` names as its `child_session_id`,
+- A session whose `session_kind` starts with `subagent` is a subagent. Its
+  own summary doesn't say whose (1.0.116 writes no `parent_session_id`
+  there; one that has it is read too). The parent's
+  `subagents/*/meta.json` does, naming it as its `child_session_id`,
   which Grok can write before the subagent's own summary. The meta.json
   gives its type (`subagent_type`, the session's `agentKind`), which the
   session's panel shows beside where it came from ("Grok Build subagent ·
@@ -93,8 +101,8 @@ the events the tailer, stats and search read for every app.
 | `agent_thought_chunk` | The agent's thinking, as Claude Code's is kept: shown folded in the session's transcript, and not indexed |
 | `tool_call` | A tool call. Its name is the one Grok gives its own tools (`_meta`'s `x.ai/tool`), or an MCP tool's `server__tool` title written `mcp__server__tool`, or else ACP's kind. Its input names its file as `file_path`, from the call's locations when the input doesn't. A call to one of Grok's edit tools (the registry's `editTools`: `search_replace`, `write`, `edit`, `hashline_edit`, `apply_patch`) is an edit: one given `content` is a write, another an edit, so the map draws collisions with it and other sessions are warned about the file. |
 | `tool_call_update` | How the call went, once it's completed or failed |
-| `usage_update` | How full the context is, and its window |
-| Grok's own `_x.ai/session/update` lines | Nothing |
+| `usage_update` | How full the context is, and its window. ACP has it, but no Grok Build tried (1.0.50, 1.0.77, 1.0.116) writes one. |
+| Grok's own `_x.ai/session/update` lines | Nothing. The live tailer reads `turn_completed` itself (below). |
 
 A run of chunks is one message with all its chunks' text, in the live
 tailer, stats, search and the session's transcript. The mapper reads a
@@ -106,15 +114,19 @@ the run; the context's fill doesn't. [blocks.md](blocks.md#grok-build-updates)
 has what each reader does with it. The activity feed names a message once,
 as it begins, by its first chunk's text.
 
-The updates don't say when a turn ends. Grok's hooks do. `Stop`,
-`StopCancelled` and `StopFailure` end it. A session XenoNet hasn't heard a
-hook from in the last hour ends a turn after a minute with no new line and
-no tool call open.
+A turn ends at the first of its hooks (`Stop`, `StopCancelled` or
+`StopFailure`) and its `turn_completed` line, which the live tailer reads
+for a session with no hooks, such as a subagent's. A turn whose process
+died writes neither: a session XenoNet hasn't heard a hook from in the last
+hour ends it after a minute with no new line and no tool call open.
+
+How full the context is comes with each update
+(`params._meta.totalTokens`), and the window from `signals.json`, from the
+first turn's end. Until then the window is the registry's.
 
 ### Tokens and cost
 
-The updates say how full the context is (`usage_update`), not what a call
-took. Grok keeps that in the session's `usage.json`, which it writes as
+The updates say how full the context is, not what a call took. Grok keeps that in the session's `usage.json`, which it writes as
 each turn ends, before the update that ends the turn
 (`session/usage_file.rs` in its source). XenoNet reads it with
 `usage_turns` (`adapters/grok-build/src/reader/usage.rs`), through
@@ -143,7 +155,8 @@ counts Claude Code's calls:
   was made (`forked_at`, else `created_at`) are the parent's and aren't
   counted again.
 - Grok adds a subagent's usage into the turn of its parent's that ran it,
-  and the subagent's own session writes its own ledger too. So the live
+  and the subagent's own session writes its own ledger too. A session whose
+  `session_kind` starts with `subagent` is one, parent named or not. So the live
   tailer, Token use and `xenonet spend` count a subagent's tokens once,
   through its parent, and the subagent's own stats show its own turns.
 
@@ -160,7 +173,8 @@ under "not counted". `xenonet spend` shows it as unknown.
 A session's stats put each turn's calls among its lines'
 events, when the turn ended. Their cost isn't split by kind of token, so
 the kinds' costs are null; a turn whose calls have no cost has a null
-cost; and the context's fill comes from the usage updates.
+cost; and the context's fill comes from the usage updates, so today it has
+none.
 
 ## What XenoNet writes
 
@@ -178,16 +192,21 @@ XenoNet tells by the `grok` command or its folder.
   `config.toml.before-xenonet` the first time. A server of that name
   written another way is left alone, and the panel says so.
 - `hooks/xenonet.json`, a file of XenoNet's own. Grok runs the hooks in
-  `~/.grok/hooks` without asking, unlike Codex. Every XenoNet on the
+  `~/.grok/hooks` without asking about them, unlike Codex. But a session in
+  a terminal runs none of your hooks until you trust its folder: Grok asks
+  the first time, or run `/hooks-trust`. A headless run and an ACP agent
+  run them in any folder. Every XenoNet on the
   machine shares the file, each with its own port. Disconnecting takes
   out its own entries, and the file goes with the last of them.
 
 The hooks run `xenonet hook grok`, which posts the event to
 `/api/hook/grok`. Grok's payload has camelCase keys (`sessionId`,
-`toolName`, `toolInput`, `stopHookActive`), with the event in Claude
+`toolName`, `toolInput`, `stopHookActive`), most of them again in Claude
+Code's spelling (`session_id`, `tool_name`), with the event in Claude
 Code's spelling in `hook_event_name`. Every event also says how the
-session asks before it acts (`permissionMode`: `default`, `acceptEdits`,
-`auto`, `dontAsk`, `bypassPermissions` or `plan`). The live tailer keeps
+session asks before it acts (`permissionMode`: `default`, `auto`,
+`bypassPermissions` or `plan`; a run started with `acceptEdits` or
+`dontAsk` says `default`). The live tailer keeps
 the last one a session's own hooks said (a subagent's, with its
 `subagentType`, isn't the session's), and the session's panel shows it as
 its permissions, as it does Claude Code's (`permission_mode` in its
@@ -206,6 +225,12 @@ Grok doesn't hear an answer at every event:
 So a Grok Build session doesn't hear who else works in its repo when it
 starts. It finds them with the `peers` tool.
 
+A subagent's hook events carry its own session's id, not its parent's, and
+its type (`subagentType`). It hears `SubagentStop` in place of `Stop`, which
+XenoNet doesn't connect. XenoNet answers one as it answers a Claude Code
+subagent's, with edit warnings and no messages. `SubagentStart` comes from
+the parent, under the parent's id.
+
 Grok also runs Claude Code's hooks (`[compat.claude] hooks`, on unless you
 turn it off), with its own payload. XenoNet's Claude Code routes pass over
 an event with Grok's camelCase keys (`hookEventName`, or `sessionId`
@@ -221,7 +246,8 @@ A server Grok started for a session serves no actor.
 Requests in a Grok Build session's name must come from a `grok` process,
 or from under one, as Codex's must come from Codex
 (`crates/xenonet-engine/src/verify.rs`). XenoNet tells Grok's processes
-apart by their program (the adapter's `processes` rules): `grok`, the `grok-<os>-<arch>` binaries in
+apart by their program (the adapter's `processes` rules): `grok`, npm's
+`grok-native` and `grok-<version>`, the `grok-<os>-<arch>` binaries in
 `~/.grok/downloads`, and what `~/.grok/bin` links, where the installer
 also puts an `agent` command that only counts there, since Cursor's CLI is
 called `agent` too.
@@ -244,6 +270,25 @@ The assistant protocol counts Grok Build as a source beside Claude Code
 and Codex (`crates/xenonet-actors/src/assistant`), and its session ids are
 `grok:<id>`. With no `~/.grok`, the source is ready with no sessions.
 
+## Taking up a session for a turn
+
+A message for a session whose process has gone can take it up for one turn
+([live-delivery.md](../guide/live-delivery.md)): `grok -r <id>
+--output-format streaming-messages-json --prompt-file <file>`. That format
+is Claude Code's stream, a line of JSON for each event, so XenoNet reads the
+session's id, its last words and whether it called `send` as it reads
+Claude Code's. (`json` prints one object over many lines, when the run
+ends.) What differs:
+
+- A turn that failed says why in the result's `errors`, with no `result`.
+- A headless run has nobody to ask, so the first tool that needs a yes
+  cancels the turn. The tool is named in that call's result, not in
+  `permission_denials`. XenoNet reports the turn as denied that tool.
+- An MCP tool is `<server>__<tool>`, called by that name or through
+  `use_tool`.
+- `--permission-mode acceptEdits` and `dontAsk` are taken and change
+  nothing in a headless run: an edit still cancels the turn. `auto` runs it.
+
 ## Starting a session
 
 XenoNet starts Grok Build sessions over ACP, with the generic client in
@@ -256,7 +301,9 @@ none of its credentials in the environment, opens a session in the folder
 and sends the first prompt as a turn, framed as who asked rather than as
 the user's words (`crates/xenonet-service/src/compose/runtime/acp.rs`). The session stays
 open between turns, and a message routed to it is its next turn, after the
-router's consent and wake checks.
+router's consent and wake checks. It closes after half an hour with no
+turn, or as soon as its agent ends: a message then takes another way (a
+resume), and a permission request it left waiting leaves Needs you.
 
 The agent's permission requests become prompts XenoNet holds until they're
 answered. An Allow picks the agent's allow-once option and nothing wider,
@@ -298,9 +345,8 @@ SpaceXAI's always-on agent, stays an actor.
 - Renaming a session, by its `summary.json`'s title.
 - Questions waiting on you read from the updates, as they are from Claude
   Code's transcripts.
-- Whether a subagent's hook events carry its own session's id or its
-  parent's. XenoNet answers a hook that names a `subagentType` as it answers
-  a Claude Code subagent's, with edit warnings and no messages.
+- The context's fill in a session's stats, from `params._meta.totalTokens`,
+  as the live tailer reads it.
 
 ## Checking it against a real install
 

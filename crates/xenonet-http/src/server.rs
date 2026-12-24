@@ -144,11 +144,17 @@ pub async fn poll_spotify(ctx: Arc<Ctx>, mut again: mpsc::UnboundedReceiver<u64>
             },
         }
         let s = &ctx.cores.spotify;
-        wait = if ctx.events.count() > 0 { 5000 } else { 30000 };
+        let watched = ctx.events.count() > 0;
+        wait = if watched { 5000 } else { 30000 };
         let looked: Result<(), CoreError> = async {
             let st = s.status().await?;
             if xenonet_text::text::truthy(st.get("connected")) {
                 let now = s.player().await?;
+                // Each look counts towards the quota of your Spotify
+                // developer account, so there are fewer while nothing plays.
+                if watched && !xenonet_text::text::truthy(now.get("playing")) {
+                    wait = 15000;
+                }
                 let text = xenonet_text::json::stringify(&now, 0);
                 let changed = {
                     let mut m = ctx.music.locked();

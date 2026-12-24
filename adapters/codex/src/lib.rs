@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use xenonet_adapter::apps::{app, App};
 use xenonet_adapter::connect::{Format, Shared};
-use xenonet_adapter::delivery::{self, Finish, Start, Ways};
+use xenonet_adapter::delivery::{self, Finish, Start, StepWays, Ways};
 use xenonet_adapter::open::Opener;
 use xenonet_adapter::processes::Rules;
 use xenonet_adapter::reader::{Lister, ListerEnv, Tailed};
@@ -32,15 +32,22 @@ fn script(args: &str) -> bool {
     args.contains("@openai/codex/")
 }
 
-// codex exec resume <id> -
+// `codex exec` refuses a folder that isn't in a git repository, even one
+// config.toml trusts, where the interactive Codex works: a turn there would
+// end before it began. The person picked the folder, or allowed the session
+// that ran in it, so XenoNet says so. It trusts nothing: a folder Codex
+// doesn't trust keeps its own .codex/config.toml, hooks and servers off.
+const ANY_FOLDER: &str = "--skip-git-repo-check";
+
+// codex exec resume --skip-git-repo-check <id> -
 fn resume(id: &str, _: Option<&str>) -> (String, Vec<String>) {
-    ("codex".into(), vec!["exec".into(), "resume".into(), id.to_string(), "-".into()])
+    ("codex".into(), ["exec", "resume", ANY_FOLDER, id, "-"].into_iter().map(str::to_string).collect())
 }
 
-// codex exec --json -C <folder> -: the prompt goes on standard input, and
-// Codex names the new thread in its first event.
+// codex exec --json --skip-git-repo-check -C <folder> -: the prompt goes on
+// standard input, and Codex names the new thread in its first event.
 fn start(s: &Start<'_>) -> (String, Vec<String>) {
-    ("codex".into(), ["exec", "--json", "-C", s.cwd, "-"].into_iter().map(str::to_string).collect())
+    ("codex".into(), ["exec", "--json", ANY_FOLDER, "-C", s.cwd, "-"].into_iter().map(str::to_string).collect())
 }
 
 // Sandboxed, a turn (a start or a resume) is
@@ -128,6 +135,10 @@ fn finish(log: &str) -> Option<Finish> {
         match v.get("type").and_then(Value::as_str).unwrap_or("") {
             "item.completed" if v["item"]["type"] == "agent_message" => last_message = delivery::clean(&v["item"]["text"]),
             "turn.completed" => out = Some(Finish { text: std::mem::take(&mut last_message), error: false, denied: Vec::new() }),
+            // A dropped connection Codex tries again ("Reconnecting... 2/5
+            // (…)") is written as an error too, and the turn goes on: only the
+            // last one, without that word, comes with the turn's end.
+            "error" if v["message"].as_str().is_some_and(|m| m.starts_with("Reconnecting...")) => {}
             "turn.failed" | "error" => {
                 let why = v.pointer("/error/message").or_else(|| v.get("message")).map(delivery::clean).unwrap_or_default();
                 out = Some(Finish { text: if why.is_empty() { std::mem::take(&mut last_message) } else { why }, error: true, denied: Vec::new() });
@@ -136,6 +147,15 @@ fn finish(log: &str) -> Option<Finish> {
         }
     }
     out
+}
+
+// Codex takes no limit on its answers (`codex exec --help`, no such switch) and
+// doesn't say which answer an item came from, so each thing it did or said
+// counts as a step. Its reasoning and its to-do list are not things it did.
+fn step(line: &str) -> Option<String> {
+    let v: Value = serde_json::from_str(line.trim()).ok()?;
+    let kind = v["item"]["type"].as_str()?;
+    (v["type"] == "item.completed" && !matches!(kind, "reasoning" | "todo_list" | "error")).then(|| v["item"]["id"].as_str().map(str::to_string))?
 }
 
 // A call of a xenonet MCP server's send tool.
@@ -166,10 +186,12 @@ fn plan_used(c: Option<&Value>, now: f64) -> Option<Vec<f64>> {
 }
 
 mod asked;
+mod bundled;
 pub mod checks;
 pub mod connect;
 pub mod map;
 mod open;
+mod own_turn;
 pub mod reader;
 pub mod sandbox;
 pub mod signin;
@@ -194,6 +216,14 @@ impl Platform for Adapter {
         checks::all()
     }
 
+    fn own_turn(&self) -> Option<Box<dyn xenonet_adapter::platform::OwnTurn>> {
+        Some(Box::new(own_turn::Exec))
+    }
+
+    fn command(&self) -> Option<Box<dyn xenonet_adapter::platform::Command>> {
+        Some(Box::new(checks::Command))
+    }
+
     fn processes(&self) -> Option<Rules> {
         Some(Rules { program, script: Some(script), ..Rules::NONE })
     }
@@ -213,6 +243,7 @@ impl Platform for Adapter {
             finish: Some(finish),
             reported: Some(reported),
             plan_used: Some(plan_used),
+            steps: Some(StepWays { args: None, step, reached: |_| false }),
             sandbox: Some(delivery::SandboxWays {
                 unavailable: sandbox_unavailable,
                 files: None,
@@ -312,6 +343,17 @@ impl Platform for Adapter {
         Some(map::program(env, platform, home, look))
     }
 
+    fn cli(
+        &self,
+        env: &xenonet_adapter::dirs::CliEnv,
+        platform: &str,
+        home: &str,
+        look: &mut dyn xenonet_adapter::dirs::Look,
+        can_run: &mut dyn FnMut(&str) -> bool,
+    ) -> Option<String> {
+        bundled::cli(env, platform, home, look, can_run)
+    }
+
     fn signin(&self) -> Option<xenonet_adapter::platform::Signin> {
         Some(map::signin())
     }
@@ -364,6 +406,41 @@ mod tests {
     }
 
     #[test]
+    fn a_turn_runs_in_a_folder_outside_git() {
+        // Codex 0.180.0 without the flag: "Not inside a trusted directory
+        // and --skip-git-repo-check was not specified."
+        let id = "0190d3e0-0000-7000-8000-0000000d0001";
+        assert_eq!(resume(id, None).1, ["exec", "resume", "--skip-git-repo-check", id, "-"]);
+        let sandboxed = sandbox_turn(&files(&[]), resume(id, None).1);
+        assert_eq!(sandboxed[sandboxed.len() - 3..], ["--skip-git-repo-check", id, "-"]);
+    }
+
+    #[test]
+    fn a_turn_ends_at_its_end_and_not_when_codex_reconnects() {
+        // As Codex 0.180.0 wrote them.
+        let again = r#"{"type":"turn.started"}
+{"type":"error","message":"Reconnecting... 1/5 (unexpected status 503 Service Unavailable, url: http://127.0.0.1:1/v1/responses)"}
+"#;
+        assert_eq!(finish(again), None, "still at it");
+        // A warning is an item, and ends nothing.
+        let done = format!(
+            "{again}{}",
+            r#"{"type":"item.completed","item":{"id":"item_0","type":"error","message":"Falling back from WebSockets to HTTPS transport.","severity":"warning"}}
+{"type":"item.completed","item":{"id":"item_1","type":"agent_message","text":"Done.","phase":"final_answer"}}
+{"type":"turn.completed","usage":{"input_tokens":1}}
+"#
+        );
+        assert_eq!(finish(&done), Some(Finish { text: "Done.".into(), error: false, denied: Vec::new() }));
+        let failed = format!(
+            "{again}{}",
+            r#"{"type":"error","message":"unexpected status 503"}
+{"type":"turn.failed","error":{"message":"unexpected status 503"}}
+"#
+        );
+        assert_eq!(finish(&failed), Some(Finish { text: "unexpected status 503".into(), error: true, denied: Vec::new() }));
+    }
+
+    #[test]
     fn a_sandboxed_resume_carries_the_sandbox_where_resume_takes_it() {
         let args = sandbox_turn(&files(&[]), ["exec", "resume", "0190d3e0-0000-7000-8000-0000000d0001", "-"].map(str::to_string).to_vec());
         let at = args.iter().position(|a| a == "resume").unwrap();
@@ -389,5 +466,16 @@ mod tests {
     fn a_guarded_codex_turn_is_refused_because_its_sandbox_names_no_file_to_deny() {
         let guarded = Plan { folder: "/w", home: "/h", domains: &[], port: "1", bin: "x", temp: None, reads: &[], guarded: true, imports: &[] };
         assert!(sandbox_unavailable(&guarded, false).is_some_and(|w| w.contains("guest network")));
+    }
+
+    #[test]
+    fn a_step_is_a_thing_codex_did_or_said_once_it_is_done() {
+        let item = |event: &str, kind: &str| step(&format!(r#"{{"type":"{event}","item":{{"id":"item_3","type":"{kind}"}}}}"#));
+        for done in ["command_execution", "file_change", "mcp_tool_call", "web_search", "agent_message"] {
+            assert_eq!(item("item.completed", done).as_deref(), Some("item_3"), "{done}");
+            assert_eq!(item("item.started", done), None);
+        }
+        assert_eq!((item("item.completed", "reasoning"), item("item.completed", "todo_list")), (None, None));
+        assert_eq!((step("not json"), step(r#"{"type":"turn.completed"}"#)), (None, None));
     }
 }

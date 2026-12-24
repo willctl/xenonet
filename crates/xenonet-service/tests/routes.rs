@@ -125,11 +125,12 @@ impl cores::Connect for Fake {
         self.note("apply", apps);
         Ok(json!({ "applied": true }))
     }
-    async fn remove(&self) -> R<Value> {
+    async fn remove(&self, apps: Value) -> R<Value> {
+        self.note("remove", apps);
         Ok(json!({ "removed": true }))
     }
-    async fn remove_root_hooks(&self, app: &str, root: &str) -> R<Value> {
-        self.note("removeRootHooks", json!([app, root]));
+    async fn remove_root(&self, app: &str, root: &str) -> R<Value> {
+        self.note("removeRoot", json!([app, root]));
         Ok(json!({ "app": app, "root": root, "hooks": "removed" }))
     }
     async fn hook_connected(&self, event: &str) -> R<bool> {
@@ -219,9 +220,11 @@ impl cores::State for Fake {
         let roots: Vec<Value> = std::iter::once(json!({ "root": null, "folder": "/h/.claude", "named": false }))
             .chain(named.iter().map(|r| json!({ "root": r, "folder": r, "named": true })))
             .collect();
-        Ok(json!({ "apps": [{ "app": "claude", "name": "Claude Code", "roots": roots, "candidates": [] }], "restart": false }))
+        Ok(json!({ "apps": [{ "app": "claude", "name": "Claude Code", "roots": roots, "candidates": [] }] }))
     }
     async fn set_app_roots(&self, _app: Value, roots: Value) -> R<Value> {
+        // Reading the folders takes a moment, in which the caller may go.
+        tokio::task::yield_now().await;
         *self.named_roots.lock().unwrap() = roots.as_array().into_iter().flatten().filter_map(|r| r.as_str().map(str::to_string)).collect();
         self.app_roots()
     }
@@ -310,6 +313,18 @@ impl cores::Integrations for Fake {
     }
 }
 
+#[async_trait]
+impl cores::Doctor for Fake {
+    async fn check(&self, _fresh: bool, _by_hand: bool) -> R<Value> {
+        self.note("doctor", json!("all"));
+        Ok(json!({ "results": [] }))
+    }
+    async fn check_only(&self, only: Vec<String>, by_hand: bool) -> R<Value> {
+        self.note("doctor", json!([only, by_hand]));
+        Ok(json!({ "results": [] }))
+    }
+}
+
 /// A service whose cores are this fake where it stands in, pending elsewhere.
 fn service() -> (Arc<Ctx>, Arc<Fake>) {
     let f = Arc::new(Fake::new());
@@ -324,6 +339,7 @@ fn service() -> (Arc<Ctx>, Arc<Fake>) {
     c.router = f.clone();
     c.store = f.clone();
     c.integrations = f.clone();
+    c.doctor = f.clone();
     (Ctx::for_tests(c), f)
 }
 
@@ -395,6 +411,15 @@ async fn the_console_and_the_commands_reads() {
 }
 
 #[tokio::test]
+async fn the_doctor_runs_only_the_checks_asked_for() {
+    let (ctx, f) = service();
+    assert_eq!(go(&ctx, "POST", "/api/doctor", &[], None).await.status, 200, "the page posts no body");
+    assert_eq!(go(&ctx, "POST", "/api/doctor", &[], Some(json!({}))).await.status, 200);
+    assert_eq!(go(&ctx, "POST", "/api/doctor", &[], Some(json!({ "only": ["service", "system.git"] }))).await.status, 200);
+    assert_eq!(f.was("doctor"), [json!("all"), json!("all"), json!([["service", "system.git"], true])]);
+}
+
+#[tokio::test]
 async fn connecting_agents_is_for_people_only() {
     let (ctx, f) = service();
     assert_eq!(go(&ctx, "GET", "/api/engine/connect", &[], None).await.body_json(), json!({ "apps": [] }));
@@ -450,6 +475,7 @@ async fn each_of_an_agents_tools_reaches_the_engine_with_what_it_needs() {
         ("who-has", json!({ "path": "src/a.js" })),
         ("send", json!({ "to": "repo", "text": "hi", "replyTo": 3 })),
         ("inbox", json!({ "waitSeconds": 500 })),
+        ("inbox", json!({})),
         ("claim", json!({ "paths": ["src/"], "note": "refactor", "minutes": 30 })),
         ("release", json!({ "paths": [] })),
         ("release", json!({ "paths": ["src/"] })),
@@ -463,6 +489,7 @@ async fn each_of_an_agents_tools_reaches_the_engine_with_what_it_needs() {
     // The envelope says how XenoNet knew: the session's own process.
     assert_eq!(f.was("send")[0][2]["method"], json!("session"));
     assert_eq!(f.was("inbox")[0][1], json!({ "waitMs": 120000 }), "two minutes at most");
+    assert_eq!(f.was("inbox")[1][1], json!({ "waitMs": 0 }), "no wait unless it asks for one");
     assert_eq!(f.was("claim")[0][1], json!({ "paths": ["src/"], "note": "refactor", "minutes": 30 }));
     let released: Vec<Value> = f.was("release").iter().map(|c| c[1].clone()).collect();
     assert_eq!(released, vec![json!({ "paths": null }), json!({ "paths": ["src/"] })]);
@@ -633,6 +660,56 @@ async fn managing_actors_is_the_windows_or_yours_never_an_actors() {
     assert_eq!(code(&r).1, json!("not-allowed"));
     assert_eq!(code(&go(&ctx, "POST", "/api/actors/wren/gateway/ask", &[], Some(json!({}))).await).1, json!("wrong-process"));
     assert_eq!(go(&ctx, "POST", "/api/actors/%20not%20a%20slug/gateway/ask", &[], Some(json!({}))).await.status, 404);
+}
+
+/// What the console writes: clearing an alert, opening a session in its app,
+/// handing one off, moving the map about. An agent that reads the file's
+/// credential does none of it.
+#[tokio::test]
+async fn the_consoles_own_writes_are_the_windows_or_yours() {
+    let (ctx, f) = service();
+    let key = ctx.window_key.reveal().to_string();
+    let writes = [("POST", "/api/ack"), ("POST", "/api/open"), ("POST", "/api/handoff"), ("POST", "/api/layout"), ("DELETE", "/api/layout")];
+    *f.person.lock().unwrap() = json!({ "ok": false, "reason": "it came from under a Claude Code process" });
+    for (m, p) in writes {
+        for with in [&[][..], &[AGENT][..]] {
+            let r = go(&ctx, m, p, with, Some(json!({}))).await;
+            assert_eq!((r.status, r.body_json()["code"].clone()), (403, json!("yours")), "{m} {p}: {}", r.body_json());
+        }
+        assert_ne!(go(&ctx, m, p, &[("x-xenonet-window", &key)], Some(json!({}))).await.status, 403, "{m} {p}: the window");
+    }
+    *f.person.lock().unwrap() = json!({ "ok": true });
+    for (m, p) in writes {
+        assert_ne!(go(&ctx, m, p, &[], Some(json!({}))).await.status, 403, "{m} {p}: from your terminal");
+    }
+}
+
+/// A token opens no row that doesn't list actors, alone or beside another
+/// credential: not the map, nor your record, nor opening a session.
+#[tokio::test]
+async fn an_actors_token_opens_only_the_rows_that_list_actors() {
+    use xenonet_http::routes::rules::{Who, RULES};
+    let (ctx, _) = with_actors();
+    let wren = token('a');
+    let file = ctx.api_key.reveal().to_string();
+    let open = |w: &Who| matches!(w, Who::Open(_) | Who::Program | Who::Hook);
+    let mut seen = 0;
+    for row in RULES.iter().filter(|r| !r.who.contains(&Who::Actor) && !r.who.iter().any(open)) {
+        let method = if row.method == "*" { "GET" } else { row.method };
+        let path = row.path.replace("**", "x/y").replace('*', "x");
+        for with in [&[("authorization", wren.as_str())][..], &[("authorization", wren.as_str()), ("x-xenonet-credential", file.as_str())]] {
+            // Straight to the API: `go` would add the file's credential.
+            let r = answered(&ctx, method, &path, api(&ctx, Req::fake(method, &path, with, Some("{}"))).await);
+            // 503: a layer that's off here answers so to anyone.
+            assert!(r.status == 403 || r.status == 503, "{method} {path}: {} {}", r.status, r.body_json());
+        }
+        seen += 1;
+    }
+    assert!(seen > 100, "the table was walked: {seen}");
+    let r = go(&ctx, "GET", "/api/graph", &[("authorization", &wren)], None).await;
+    assert_eq!((r.status, r.body_json()["code"].clone()), (403, json!("not-allowed")));
+    // The control: its own route takes it.
+    assert_ne!(go(&ctx, "GET", "/api/actors/me", &[("authorization", &wren)], None).await.status, 403);
 }
 
 #[tokio::test]
@@ -836,23 +913,50 @@ async fn from_your_terminal_the_folder_changes_and_goes_back() {
 }
 
 #[tokio::test]
-async fn a_folder_taken_away_loses_xenonets_hooks_and_the_answer_says_so() {
+async fn disconnecting_names_apps_or_with_no_body_every_one() {
+    let (ctx, f) = service();
+    for body in [None, Some(json!({})), Some(json!({ "apps": ["codex"] }))] {
+        assert_eq!(go(&ctx, "DELETE", "/api/engine/connect", &[], body).await.body_json(), json!({ "removed": true }));
+    }
+    assert_eq!(f.was("remove"), vec![Value::Null, Value::Null, json!(["codex"])]);
+}
+
+#[tokio::test]
+async fn a_folder_taken_away_loses_xenonet_and_the_answer_says_so() {
     let (ctx, f) = service();
     *f.named_roots.lock().unwrap() = vec!["/h/.claude-work".into(), "/h/.claude-play".into()];
     let put = |roots: Value| Some(json!({ "app": "claude", "roots": roots }));
     // Keeping one and adding none takes the other away, and only that.
     let r = go(&ctx, "PUT", "/api/workspace/app-roots", &[], put(json!(["/h/.claude-work"]))).await;
     assert_eq!(r.status, 200, "{:?}", r.body_json());
-    assert_eq!(f.was("removeRootHooks"), vec![json!(["claude", "/h/.claude-play"])]);
+    assert_eq!(f.was("removeRoot"), vec![json!(["claude", "/h/.claude-play"])]);
     assert_eq!(r.body_json()["hooks"], json!([{ "app": "claude", "root": "/h/.claude-play", "hooks": "removed" }]));
     // Naming one more takes none away: no hooks removed, none said.
     let r = go(&ctx, "PUT", "/api/workspace/app-roots", &[], put(json!(["/h/.claude-work", "/h/.claude-new"]))).await;
-    assert_eq!(f.was("removeRootHooks").len(), 1);
+    assert_eq!(f.was("removeRoot").len(), 1);
     assert!(r.body_json().get("hooks").is_none());
     // Naming none takes the rest away.
     let r = go(&ctx, "PUT", "/api/workspace/app-roots", &[], put(json!([]))).await;
-    assert_eq!(f.was("removeRootHooks").len(), 3);
+    assert_eq!(f.was("removeRoot").len(), 3);
     assert_eq!(r.body_json()["hooks"].as_array().map(Vec::len), Some(2));
+}
+
+#[tokio::test]
+async fn a_folder_taken_away_loses_xenonet_though_the_caller_hung_up() {
+    let (ctx, f) = service();
+    *f.named_roots.lock().unwrap() = vec!["/h/.claude-work".into()];
+    let mut asked = Box::pin(go(&ctx, "PUT", "/api/workspace/app-roots", &[], Some(json!({ "app": "claude", "roots": [] }))));
+    // Asked once, then dropped as hyper drops a request whose caller is gone.
+    std::future::poll_fn(|cx| {
+        assert!(std::future::Future::poll(asked.as_mut(), cx).is_pending());
+        std::task::Poll::Ready(())
+    })
+    .await;
+    drop(asked);
+    for _ in 0..100 {
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(f.was("removeRoot"), vec![json!(["claude", "/h/.claude-work"])]);
 }
 
 // ---------- reads of another machine ----------
@@ -1165,7 +1269,7 @@ async fn reads_that_matter_take_the_window_a_checked_session_or_you() {
     let (ctx, f) = service();
     let key = ctx.window_key.reveal().to_string();
     *f.person.lock().unwrap() = json!({ "ok": false, "reason": "this is yours to do, and it came from under a Claude Code process; run it in your own terminal or in XenoNet" });
-    for p in ["/api/engine/state", "/api/delivery", "/api/search?q=refunds", "/api/handoff?nodeId=x"] {
+    for p in ["/api/engine/state", "/api/delivery", "/api/search?q=refunds", "/api/handoff?nodeId=x", "/api/collision?a=claude:x&b=claude:y"] {
         // The file's credential alone, from under an agent: refused, as an
         // unchecked caller authz doesn't let read it.
         let r = go(&ctx, "GET", p, &[], None).await;

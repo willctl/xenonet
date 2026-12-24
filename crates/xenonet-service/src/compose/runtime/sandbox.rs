@@ -280,25 +280,31 @@ pub struct Turn {
     pub temp: Option<OwnTemp>,
 }
 
+/// The files outside the names the sandbox knows that a run for others is
+/// held from writing: what the folder's instruction files import.
+pub fn imports_for(w: &Runtime, rec: &Record) -> Vec<String> {
+    if rec.for_others.is_some() {
+        crate::compose::runtime::instructions::import_paths(&rec.folder, &w.setup.home)
+    } else {
+        Vec::new()
+    }
+}
+
 /// The arguments of a turn of `app` in a sandboxed run `run`, made to run
 /// in its sandbox, with the files it is given written; or why it can't be.
-pub fn turn(w: &Runtime, app: &str, rec: &Record, run: &str, args: Vec<String>) -> Result<Turn, String> {
+/// `imports` are what `imports_for` gave for the record.
+pub fn turn(w: &Runtime, app: &str, rec: &Record, imports: &[String], run: &str, args: Vec<String>) -> Result<Turn, String> {
     let ways = apps::of(app).and_then(|x| x.sandbox).ok_or_else(|| format!("{app} has no sandbox XenoNet can drive"))?;
     let port = w.setup.port.to_string();
     let bin = crate::compose::connect::bin(&w.setup);
     let reads = git_config_files(Path::new(&w.setup.home));
-    let imports = if rec.for_others.is_some() { crate::compose::runtime::instructions::import_paths(&rec.folder, &w.setup.home) } else { Vec::new() };
-    let given = Plan {
-        folder: &rec.folder,
-        home: &w.setup.home,
-        domains: &rec.domains,
-        port: &port,
-        bin: &bin,
-        temp: None,
-        reads: &reads,
-        guarded: rec.for_others.is_some(),
-        imports: &imports,
-    };
+    // A record kept before XenoNet refused a domain (an address, a metadata
+    // service) still names it: the session goes on without that one.
+    let (domains, not_now): (Vec<String>, Vec<String>) = rec.domains.iter().cloned().partition(|d| starts::allowed_domains(std::slice::from_ref(d)).is_ok());
+    if !not_now.is_empty() {
+        w.log("warn", "sandbox.domains", &format!("{run} was let reach {}, which no sandboxed run is now, so it goes without", not_now.join(", ")));
+    }
+    let given = Plan { folder: &rec.folder, home: &w.setup.home, domains: &domains, port: &port, bin: &bin, temp: None, reads: &reads, guarded: rec.for_others.is_some(), imports };
     if let Some(why) = (ways.unavailable)(&given, cfg!(windows)) {
         return Err(why);
     }
@@ -310,6 +316,12 @@ pub fn turn(w: &Runtime, app: &str, rec: &Record, run: &str, args: Vec<String>) 
         return Err(format!("{real} has a character the sandbox reads as a pattern (* ? [ ] {{ }}), so a sandboxed run isn't made there"));
     }
     let unmade = Plan { folder: &real, ..given };
+    // Looked for on every turn too: a remote may have been added since.
+    if rec.for_others.is_some() {
+        if let Some(why) = crate::compose::runtime::gitsecrets::refusal(Path::new(&real), &reads, &w.setup.home) {
+            return Err(why);
+        }
+    }
     // Claude Code loads the folder's own skills, agents and commands
     // whatever settings sources it is given, and their hooks run outside its
     // sandbox: looked for on every turn, since the folder may have changed
@@ -347,6 +359,12 @@ pub fn turn(w: &Runtime, app: &str, rec: &Record, run: &str, args: Vec<String>) 
     env.extend(git_guard());
     let words = (ways.words)(&plan);
     Ok(Turn { args, words, env, temp })
+}
+
+/// What a turn of a sandboxed run is watched for as it prints
+/// (evidence.rs): its folder and its temp folder, which it may write.
+pub fn watch(w: &Runtime, rec: &Record, temp: Option<&OwnTemp>) -> crate::evidence::Watch {
+    crate::evidence::Watch { state_dir: PathBuf::from(&w.setup.state_dir), folder: rec.folder.clone(), home: w.setup.home.clone(), temp: temp.map(|t| t.path().to_owned()) }
 }
 
 /// The temp folders of runs are named so.
@@ -513,8 +531,10 @@ fn sweep_temps(under: &Path, older_than_ms: f64) {
 fn sweep_runs(d: &Path, older_than_ms: f64) {
     let Ok(entries) = std::fs::read_dir(d) else { return };
     for e in entries.flatten() {
+        // A run's log is in the same folder and is kept longer, by the runner's own sweep.
+        let log = e.path().extension().is_some_and(|x| x == "log");
         let old = e.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age.as_millis() as f64 > older_than_ms);
-        if old {
+        if old && !log {
             let _ = std::fs::remove_file(e.path());
         }
     }
@@ -602,6 +622,20 @@ mod tests {
         assert!(!left.exists(), "one left behind goes once old");
         assert!(std::fs::symlink_metadata(d.join(format!("{TEMP_PREFIX}r2"))).is_ok(), "a link stays");
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_sweep_of_a_runs_files_leaves_its_log() {
+        let d = std::env::temp_dir().join(format!("xn-sweep-runs-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        for f in ["run_1.log", "a.settings.json", "a.mcp.json"] {
+            std::fs::write(d.join(f), "x").unwrap();
+        }
+        std::thread::sleep(Duration::from_millis(20));
+        sweep_runs(&d, 5.0);
+        let left: Vec<_> = std::fs::read_dir(&d).unwrap().flatten().map(|e| e.file_name()).collect();
+        assert_eq!(left, ["run_1.log"]);
+        let _ = std::fs::remove_dir_all(d);
     }
 
     #[test]

@@ -1,5 +1,5 @@
-//! JevRouter's route() (the jevrouter library's), as the routing preview
-//! uses it: one routing decision over a few candidates, single-stage, with
+//! JevRouter's route() (github.com/Arcobalneo/JevRouter), as the routing
+//! preview uses it: one routing decision over a few candidates, single-stage, with
 //! XenoNet's policy, no input to validate and "suggest" as the actor's
 //! only permission. The decision comes from the decision model
 //! (runtime/decide.rs) and is checked here as the library checks it: a Choice answer whose probabilities name the candidates, the
@@ -231,6 +231,37 @@ mod tests {
 
     fn answer(choice: &str, probs: Value, confidence: f64) -> Value {
         json!({ "answers": { "tool": { "type": "choice", "choice": choice, "probabilities": probs, "confidence": confidence } }, "model": "demo/jev" })
+    }
+
+    // What JevRouter itself answers, at the commit XenoNet follows
+    // (integrations/jev/probe.mjs runs it), but for the ids it makes up.
+    #[test]
+    fn routes_as_jevrouter_does() {
+        let contract: Value = serde_json::from_str(include_str!("../../../../../integrations/jev/contract/route.json")).unwrap();
+        assert_eq!(contract["policy"], policy());
+        let candidates = contract["candidates"].as_array().unwrap();
+        let ids = |list: &[Value]| list.iter().map(|c| c["id"].clone()).collect::<Vec<_>>();
+        assert_eq!(ids(candidates), ids(&self::candidates()), "the candidates XenoNet offers");
+        let cases = contract["cases"].as_array().unwrap();
+        assert!(cases.len() > 10);
+        for case in cases {
+            let answers = if case["answer"].is_null() { json!({}) } else { json!({ "tool": case["answer"] }) };
+            let mut got = route(candidates, &["suggest".to_string()], Ok(json!({ "answers": answers, "model": "made-up" })));
+            for made_up in ["request_id", "decision_id"] {
+                got.as_object_mut().unwrap().remove(made_up).expect("an id");
+            }
+            assert_eq!(numbers(&got), numbers(&case["result"]), "{}", case["name"]);
+        }
+    }
+
+    // Every number as a float, since JSON's 1 and 1.0 are one number.
+    fn numbers(v: &Value) -> Value {
+        match v {
+            Value::Number(n) => json!(n.as_f64()),
+            Value::Array(a) => Value::Array(a.iter().map(numbers).collect()),
+            Value::Object(m) => Value::Object(m.iter().map(|(k, v)| (k.clone(), numbers(v))).collect()),
+            other => other.clone(),
+        }
     }
 
     #[test]

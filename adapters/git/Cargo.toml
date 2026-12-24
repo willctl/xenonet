@@ -18,6 +18,8 @@ xenonet-model.workspace = true
 xenonet-os.workspace = true
 
 [dev-dependencies]
+# The probe's record of what git writes.
+serde_json.workspace = true
 # Watcher::inject, so the watch test needn't wait on the system's events.
 xenonet-adapter = { workspace = true, features = ["testing"] }
 

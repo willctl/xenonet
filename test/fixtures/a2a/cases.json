@@ -32,9 +32,7 @@
       "securityRequirements": [
         {
           "schemes": {
-            "gateway": {
-              "list": []
-            }
+            "gateway": {}
           }
         }
       ],
@@ -710,7 +708,7 @@
         "id": 7,
         "error": {
           "code": -32003,
-          "message": "Push Notification is not supported: XenoNet makes no outbound calls; poll GetTask or stream instead",
+          "message": "Push Notification is not supported: XenoNet makes no calls to an agent that calls in; poll GetTask or stream instead",
           "data": [
             {
               "@type": "type.googleapis.com/google.rpc.ErrorInfo",
@@ -942,24 +940,22 @@
         }
       },
       "status": 200,
-      "events": [
-        {
-          "jsonrpc": "2.0",
-          "id": 5,
-          "error": {
-            "code": -32004,
-            "message": "This operation is not supported: the task is TASK_STATE_COMPLETED; GetTask reads it",
-            "data": [
-              {
-                "@type": "type.googleapis.com/google.rpc.ErrorInfo",
-                "reason": "UNSUPPORTED_OPERATION",
-                "domain": "a2a-protocol.org",
-                "metadata": {}
-              }
-            ]
-          }
+      "answer": {
+        "jsonrpc": "2.0",
+        "id": 5,
+        "error": {
+          "code": -32004,
+          "message": "This operation is not supported: the task is TASK_STATE_COMPLETED; GetTask reads it",
+          "data": [
+            {
+              "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+              "reason": "UNSUPPORTED_OPERATION",
+              "domain": "a2a-protocol.org",
+              "metadata": {}
+            }
+          ]
         }
-      ]
+      }
     }
   ]
 }

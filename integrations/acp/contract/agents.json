@@ -1,0 +1,251 @@
+{
+  "about": "What each agent did with xenonet-acp's client (examples/probe.rs), a mock model on 127.0.0.1 that asks for one shell command, which was denied. None was signed in; those that ran a turn had the mock's address, and a made-up key where they need one, in their own settings.",
+  "agents": [
+    {
+      "package": "npm @agentclientprotocol/claude-agent-acp",
+      "version": "0.119.2",
+      "command": "claude-agent-acp",
+      "args": [],
+      "initialize": "ok",
+      "agent": {
+        "name": "@agentclientprotocol/claude-agent-acp",
+        "version": "0.119.2"
+      },
+      "loads": true,
+      "sessionCapabilities": [
+        "additionalDirectories",
+        "close",
+        "delete",
+        "list",
+        "options",
+        "resume",
+        "systemPrompt",
+        "title"
+      ],
+      "authMethods": [],
+      "loadMissing": "error -32002",
+      "new": "ok",
+      "turn": {
+        "ended": "end_turn",
+        "said": "ok",
+        "asked": 1
+      },
+      "reopen": "ok",
+      "updates": [
+        "agent_message_chunk",
+        "available_commands_update",
+        "tool_call",
+        "tool_call_update",
+        "usage_update"
+      ],
+      "refused": []
+    },
+    {
+      "package": "npm @agentclientprotocol/codex-acp",
+      "version": "2.17.0",
+      "command": "codex-acp",
+      "args": [],
+      "initialize": "ok",
+      "agent": {
+        "name": "@agentclientprotocol/codex-acp",
+        "version": "2.17.0"
+      },
+      "loads": true,
+      "sessionCapabilities": [
+        "additionalDirectories",
+        "close",
+        "delete",
+        "list",
+        "options",
+        "resume",
+        "systemPrompt",
+        "title"
+      ],
+      "authMethods": [
+        "api-key",
+        "chat-gpt"
+      ],
+      "loadMissing": "error -32002",
+      "new": "ok",
+      "turn": {
+        "ended": "end_turn",
+        "said": "Warning: Model metadata for `mock-1` not found. Defaulting to fallback metadata; this can degrade performance and cause issues.\n\nok",
+        "asked": 0
+      },
+      "reopen": "ok",
+      "updates": [
+        "agent_message_chunk",
+        "available_commands_update",
+        "session_info_update",
+        "tool_call",
+        "tool_call_update",
+        "usage_update"
+      ],
+      "refused": []
+    },
+    {
+      "package": "npm @github/copilot",
+      "version": "1.0.129",
+      "command": "copilot",
+      "args": [
+        "--acp"
+      ],
+      "initialize": "ok",
+      "agent": {
+        "name": "Copilot",
+        "version": "1.0.129"
+      },
+      "loads": true,
+      "sessionCapabilities": [
+        "close",
+        "list"
+      ],
+      "authMethods": [
+        "copilot-login"
+      ],
+      "loadMissing": "asks to sign in",
+      "new": "asks to sign in",
+      "updates": [],
+      "refused": []
+    },
+    {
+      "package": "npm @google/gemini-cli",
+      "version": "0.74.1",
+      "command": "gemini",
+      "args": [
+        "--acp"
+      ],
+      "initialize": "ok",
+      "agent": {
+        "name": "gemini-cli",
+        "version": "0.74.1"
+      },
+      "loads": true,
+      "sessionCapabilities": [
+        "close"
+      ],
+      "authMethods": [
+        "oauth-personal",
+        "gemini-api-key",
+        "vertex-ai",
+        "gateway"
+      ],
+      "loadMissing": "error -32603",
+      "new": "asks to sign in",
+      "updates": [],
+      "refused": []
+    },
+    {
+      "package": "npm @xai-official/grok",
+      "version": "1.0.116",
+      "command": "grok",
+      "args": [
+        "agent",
+        "--no-leader",
+        "stdio"
+      ],
+      "initialize": "ok",
+      "agent": null,
+      "loads": true,
+      "sessionCapabilities": [
+        "close",
+        "list",
+        "resume"
+      ],
+      "authMethods": [
+        "xai.api_key",
+        "grok.com"
+      ],
+      "loadMissing": "error -32603",
+      "new": "ok",
+      "turn": {
+        "ended": "cancelled",
+        "said": "",
+        "asked": 1
+      },
+      "reopen": "ok",
+      "updates": [
+        "available_commands_update",
+        "session_info_update",
+        "tool_call",
+        "tool_call_update"
+      ],
+      "refused": []
+    },
+    {
+      "package": "pypi hermes-agent[acp]",
+      "version": "0.19.0",
+      "command": "hermes",
+      "args": [
+        "acp"
+      ],
+      "initialize": "ok",
+      "agent": {
+        "name": "hermes-agent",
+        "version": "0.19.0"
+      },
+      "loads": true,
+      "sessionCapabilities": [
+        "list",
+        "resume"
+      ],
+      "authMethods": [
+        "custom",
+        "hermes-setup"
+      ],
+      "loadMissing": "error 0",
+      "new": "ok",
+      "turn": {
+        "ended": "end_turn",
+        "said": "ok",
+        "asked": 1
+      },
+      "reopen": "ok",
+      "updates": [
+        "agent_message_chunk",
+        "available_commands_update",
+        "tool_call",
+        "tool_call_update",
+        "usage_update"
+      ],
+      "refused": []
+    },
+    {
+      "package": "npm opencode-ai",
+      "version": "1.19.6",
+      "command": "opencode",
+      "args": [
+        "acp"
+      ],
+      "initialize": "ok",
+      "agent": {
+        "name": "OpenCode",
+        "version": "1.19.6"
+      },
+      "loads": true,
+      "sessionCapabilities": [
+        "close",
+        "list",
+        "resume"
+      ],
+      "authMethods": [
+        "opencode-login"
+      ],
+      "loadMissing": "error -32603",
+      "new": "ok",
+      "turn": {
+        "ended": "end_turn",
+        "said": "",
+        "asked": 1
+      },
+      "reopen": "ok",
+      "updates": [
+        "available_commands_update",
+        "tool_call",
+        "tool_call_update",
+        "usage_update"
+      ],
+      "refused": []
+    }
+  ]
+}

@@ -3,7 +3,7 @@
   "$id": "https://xenonet.dev/schemas/vendor/google/gemini-cli/chat-record/v1.json",
   "$comment": "Kept by hand: this file is the definition. docs/design/schemas.md says how vendor schemas change.",
   "title": "Gemini CLI's chat records",
-  "description": "The lines of Gemini CLI's chat records (~/.gemini/tmp/<project>/chats/session-*.jsonl, or GEMINI_CLI_HOME's): the session's metadata, its messages' ids, kinds and times, the file each write_file and replace call names, and the metadata updates. The project's folder is read from .project_root beside chats. The records carry no version.",
+  "description": "The lines of Gemini CLI's chat records (~/.gemini/tmp/<project>/chats/session-*.jsonl, or GEMINI_CLI_HOME's): the session's metadata, its messages' ids, kinds and times, the model of each reply, the file each write_file and replace call names, and the metadata updates. A $patch, which Gemini CLI writes when it compresses its context, is passed over. The project's folder is read from .project_root beside chats. The records carry no version.",
   "type": "object",
   "properties": {
     "sessionId": {
@@ -35,6 +35,10 @@
       "description": "user, gemini, info, error, warning",
       "type": "string"
     },
+    "model": {
+      "description": "The model of a gemini message",
+      "type": "string"
+    },
     "toolCalls": {
       "type": "array",
       "items": {
@@ -57,7 +61,7 @@
             "additionalProperties": {}
           },
           "status": {
-            "description": "success, error, cancelled…",
+            "description": "success once it has run; scheduled before it does, while it waits for you to approve it too; error, cancelled…",
             "type": "string"
           },
           "timestamp": {

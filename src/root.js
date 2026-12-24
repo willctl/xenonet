@@ -12,7 +12,8 @@ const FROM = { env: "set by XENONET_PROJECTS_DIR", chosen: "chosen in XenoNet", 
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const found = (sc) => `${plural(sc.projects, "project")} in ${plural(sc.groups, "group")}`;
 
-async function call(url, method = "GET", body) {
+// A request to XenoNet's API: its answer, or what it said went wrong.
+export async function call(url, method = "GET", body) {
   const res = await fetch(url, { method, ...(body === undefined ? {} : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }) });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error ?? res.statusText);

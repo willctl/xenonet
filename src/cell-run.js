@@ -149,6 +149,24 @@ function saidBlock(doc, said) {
   return box;
 }
 
+export const SIGNS_NOTE = "Read from the calls the run made. There can be a good reason for each, and none here doesn't mean it tried nothing.";
+
+/** One sign as a sentence: what was seen, how often, and what came of it. */
+export function signLine({ words, count, stopped }) {
+  const times = count === 1 ? "once" : `${count} times`;
+  const failed = !stopped ? "" : stopped < count ? `, ${stopped} of them failed or refused` : count === 1 ? ", which failed or was refused" : ", all failed or refused";
+  return `It ${words}: ${times}${failed}.`;
+}
+
+/** What XenoNet saw a confined run reach for (xenonet-sources, refusals/signs.rs): its own fixed words, set as text like the rest. */
+export function drawSigns(doc, signs) {
+  const s = section(doc, "Worth a look");
+  const list = el(doc, "ul", "cell-signs");
+  for (const x of signs) list.append(el(doc, "li", null, signLine(x)));
+  s.append(list, el(doc, "p", "dim", SIGNS_NOTE));
+  return s;
+}
+
 export function drawRun(doc, root, run, { view = {}, act = () => {} } = {}) {
   const redraw = () => drawRun(doc, root, run, { view, act });
   const press = (what) => () => {
@@ -188,6 +206,7 @@ export function drawRun(doc, root, run, { view = {}, act = () => {} } = {}) {
     s.append(el(doc, "p", "dim", "Nothing in a cell can answer a question, so what would have asked was denied."));
     box.append(s);
   }
+  if (run.signs?.length) box.append(drawSigns(doc, run.signs));
   const names = run.changes ? run.changes.added.length + run.changes.changed.length + run.changes.removed.length : 0;
   if (run.changes) {
     const s = section(doc, names ? `Files it changed · ${names}` : "Files it changed");

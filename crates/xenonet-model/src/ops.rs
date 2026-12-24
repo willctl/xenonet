@@ -336,8 +336,9 @@ pub trait Net: Send + Sync {
     /// only what's after. An author has a feed of its own in each network.
     fn ack(&self, _network: &str, _host: &str, _inc: u64, _high: u64) {}
     /// Asks `host` for the kept entries of its feed in `network` from
-    /// `from` of incarnation `inc` on: one arrived past a gap.
-    fn want(&self, _network: &str, _host: &str, _inc: u64, _from: u64) {}
+    /// `from` of incarnation `inc` on: one arrived past a gap, and is held
+    /// at `held` (its incarnation and place), so they're wanted up to there.
+    fn want(&self, _network: &str, _host: &str, _inc: u64, _from: u64, _held: (u64, u64)) {}
 }
 
 /// What the network calls in the engine.
@@ -348,6 +349,12 @@ pub trait Sink: Send + Sync {
     /// link/2 listens), or no longer does. On the way up the engine sends
     /// its full presence and claims.
     fn linked(&self, up: bool);
+    /// `host` is connected in `network`: it said where it stands there, and
+    /// what waited for it went, once a connection. The engine sends again
+    /// what still has no receipt from it.
+    fn peer_up(&self, host: &str, network: &str) {
+        let _ = (host, network);
+    }
     /// A host was removed from the roster: its agents, claims and waiting
     /// handoffs go.
     fn removed(&self, host: &str);

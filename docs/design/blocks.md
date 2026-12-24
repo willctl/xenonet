@@ -49,6 +49,14 @@ the system drops events.
   went wrong just now is a note, since it's tried again by itself. A
   block whose source `xenonet.sources` already reports as failed is left
   to that check, so a source that fails is said once.
+- The map's own block, `map`, is the refresh that makes it. Beside the
+  rest of its health it has `last` and `slowest`: when that refresh ended,
+  its `ms`, and the `phases` it spent them in, which add up to it. A
+  refresh that takes a second or more also leaves a `state.slow` line in
+  the service's log with its phases, longest first. It waits 5 seconds for
+  an app to list its sessions. One that takes longer keeps the sessions it
+  had, its source says so, and the map is made again when its list comes,
+  with never two lists of an app going at once.
 - Health is about the machinery, not the news it brings: a source that
   answers "nothing to report" (plan usage without a sign-in) is fine. An
   idle block isn't a problem: the Codex client stays idle until something
@@ -74,8 +82,8 @@ the system drops events.
   and leaves the reading to the caller, which may read several folders at
   once and look at each before the walk decides which subfolders to
   enter: `begin_breadth`, then per level `plan`, each folder's
-  `begin_read`, `read_failed` or `look_failed`, and `finish_read`, then
-  `end_level`, and `finish_breadth`. A cancelled walk reads no more
+  `begin_read`, `read_failed` when it can't be read, and `finish_read`,
+  then `end_level`, and `finish_breadth`. A cancelled walk reads no more
   folders and says nothing of the scanner's health.
 
 ## Gatherer
@@ -197,7 +205,8 @@ Where they read a line differently, each keeps its own way:
 | Assistant text | Each text block a message (main file only) | None | Text blocks joined with newlines |
 | A user line with tool results | Each result | Each result | Skipped whole, read only as far as its first result |
 | A message's usage | Once per id; the last 400 ids per session | Once per id, all of them | None |
-| Subagent files | `<id>/subagents/agent-<agent>.jsonl` | Any `.jsonl` in `<id>/subagents/`, `agent-` dropped from the id | Any `.jsonl` under `<id>/subagents/` |
+| Subagent files | `<id>/subagents/**/agent-<agent>.jsonl`: an Agent call's are in `subagents/`, a workflow's in `subagents/workflows/<run>/`, beside a journal that isn't a transcript | The same | The same |
+| A subagent's name | The `description` in `agent-<agent>.meta.json` beside its transcript; without one, that of the Agent call with its prompt, else of the first within a minute that no subagent has taken; else its first prompt | The same file; without one, the last Agent call before it started that no subagent has taken; else its first prompt | None |
 
 ### Codex rollouts
 

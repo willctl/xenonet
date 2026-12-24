@@ -2,8 +2,14 @@
 //! (scripts/cursor/hook.mjs) writes them. Each Cursor agent conversation is
 //! a session on the map, "`cursor:<conversation id>`", with Cursor's
 //! afterFileEdit files as its edits, ended at its sessionEnd.
+//!
+//! A subagent's edits come under a conversation of its own, which gets no
+//! sessionStart or sessionEnd and names no parent. Only the parent's
+//! subagentStop says whose it was (child_conversation_id), so that's what
+//! puts it under its parent and ends it.
 
 use serde_json::Value;
+use std::borrow::Cow;
 use xenonet_os::fs::FsError;
 use xenonet_os::nodepath::{Style, NATIVE};
 use xenonet_os::paths::path_style;
@@ -21,6 +27,9 @@ use xenonet_text::text::{display, is_blank};
 pub const SOURCE: &str = "anysphere/cursor/hook-input";
 const READ_MAX: f64 = (4u64 << 20) as f64;
 const CHECKS_MAX: usize = 32;
+// Cursor runs its hooks side by side, so a subagent's last edit can be
+// written this long after its stop.
+const SETTLE_MS: f64 = 5000.0;
 
 pub fn session_id_of(id: &str) -> Option<String> {
     fits_id(id, 128).then(|| format!("cursor:{id}"))
@@ -37,6 +46,31 @@ fn date_of(v: Option<&Value>) -> Option<f64> {
         Some(Value::String(s)) => xenonet_text::time::parse_iso(s),
         Some(other) => xenonet_text::time::parse_iso(&display(other)),
     }
+}
+
+/// A path as Cursor names it, as the system does: on Windows it can give a
+/// folder as VS Code's URIs have it, `/c:/Users/nova/atlas`. The drive's
+/// letter is upper case, as the other apps write it.
+fn system_path(p: &str) -> Cow<'_, str> {
+    let rest = p.strip_prefix('/').unwrap_or(p);
+    let b = rest.as_bytes();
+    let drive = b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && matches!(b[2], b'/' | b'\\');
+    if !drive {
+        return Cow::Borrowed(p);
+    }
+    Cow::Owned(format!("{}{}", b[0].to_ascii_uppercase() as char, rest[1..].replace('/', "\\")))
+}
+
+/// An absolute path Cursor named, in the system's own way.
+fn absolute(p: &str) -> Option<Cow<'_, str>> {
+    let p = system_path(p);
+    Style::from(path_style(&p)).is_absolute(&p).then_some(p)
+}
+
+/// A conversation's id: some text, since Cursor writes "" for one it
+/// doesn't know.
+fn named<'a>(e: &'a Value, k: &str) -> Option<&'a str> {
+    str_of(field(e, k)).filter(|s| !s.is_empty())
 }
 
 /// The file the hook writes: XENONET_CURSOR_EVENTS, else
@@ -72,6 +106,8 @@ pub struct Run {
     pub created_at: f64,
     pub updated_at: f64,
     pub ended_at: Option<f64>,
+    /// The session it ran in as a subagent.
+    pub parent_id: Option<String>,
     pub edits: Edits,
 }
 
@@ -131,6 +167,9 @@ impl Cursor {
 
     fn parse(&mut self, lines: &[String], now: f64, check: &mut Check<'_>) -> Result<(), Threw> {
         let mut runs: OrderedMap<Run> = OrderedMap::new();
+        // The subagents that stopped: each one's parent, and when. Hooks run
+        // on their own, so a subagent's last edit may be written after.
+        let mut stopped: Vec<(String, String, f64)> = Vec::new();
         let mut checked = 0;
         for line in lines {
             if is_blank(line) {
@@ -151,35 +190,53 @@ impl Cursor {
             if now - at > DAY_MS {
                 continue;
             }
-            let raw = field(&e, "conversation_id").filter(|v| !v.is_null()).or_else(|| field(&e, "session_id"));
-            let Some(raw) = str_of(raw) else { continue };
+            let hook = str_of(field(&e, "hook_event_name"));
+            let Some(raw) = named(&e, "conversation_id").or_else(|| named(&e, "session_id")) else { continue };
             let Some(id) = session_id_of(raw) else { continue };
             if runs.get(&id).is_none() {
-                runs.insert(&id, Run { id: id.clone(), raw_id: raw.to_string(), cwd: None, created_at: at, updated_at: at, ended_at: None, edits: Edits::new() });
+                runs.insert(&id, Run { id: id.clone(), raw_id: raw.to_string(), cwd: None, created_at: at, updated_at: at, ended_at: None, parent_id: None, edits: Edits::new() });
             }
             let run = runs.get_mut(&id).expect("just added");
             run.created_at = js_min(run.created_at, at);
             run.updated_at = js_max(run.updated_at, at);
             let root = match field(&e, "workspace_roots") {
-                Some(Value::Array(a)) => a.iter().filter_map(Value::as_str).find(|x| Style::from(path_style(x)).is_absolute(x)),
+                Some(Value::Array(a)) => a.iter().filter_map(Value::as_str).find_map(absolute),
                 _ => None,
             };
             if let Some(root) = root {
                 if run.cwd.as_deref().is_none_or(str::is_empty) {
-                    run.cwd = Some(root.to_string());
+                    run.cwd = Some(root.into_owned());
                 }
             }
-            let hook = str_of(field(&e, "hook_event_name"));
             if hook == Some("sessionEnd") {
                 run.ended_at = Some(at);
-            } else if run.ended_at.is_some_and(|end| at > end) {
+            } else if hook == Some("subagentStop") {
+                if let Some(child) = named(&e, "child_conversation_id").and_then(session_id_of) {
+                    let parent = named(&e, "parent_conversation_id").and_then(session_id_of).unwrap_or(id);
+                    if child != parent {
+                        stopped.push((child, parent, at));
+                    }
+                }
+            } else if hook != Some("stop") && run.ended_at.is_some_and(|end| at > end) {
+                // A stop ends a turn and never starts one: a run that fails
+                // has its stop after its sessionEnd.
                 run.ended_at = None;
             }
             if hook == Some("afterFileEdit") {
-                if let Some(p) = str_of(field(&e, "file_path")).filter(|p| Style::from(path_style(p)).is_absolute(p)) {
-                    let file = Style::from(path_style(p)).resolve(&[p]);
+                if let Some(p) = str_of(field(&e, "file_path")).and_then(absolute) {
+                    let file = Style::from(path_style(&p)).resolve(&[&p]);
                     push_edit(&mut run.edits, &file, js_min(at, now));
                 }
+            }
+        }
+        // A subagent that changed no file has no run, and gets none here.
+        for (child, parent, at) in stopped {
+            if let Some(run) = runs.get_mut(&child) {
+                // One that went on editing well after was resumed.
+                if run.updated_at - at < SETTLE_MS {
+                    run.ended_at = Some(js_max(run.updated_at, at));
+                }
+                run.parent_id = Some(parent);
             }
         }
         if runs.len() > SESSIONS_MAX {
@@ -245,7 +302,7 @@ impl NativeReader for Cursor {
                     archived: false,
                     model: None,
                     branch: None,
-                    subagent_of: None,
+                    subagent_of: r.parent_id.as_deref(),
                     usage: None,
                     via: Via::Reader,
                 }
@@ -264,6 +321,7 @@ impl NativeReader for Cursor {
                     ("cwd", Out::opt_str(r.cwd.as_deref())),
                     ("createdAt", Out::Num(r.created_at)),
                     ("updatedAt", Out::Num(r.updated_at)),
+                    ("parentId", Out::opt_str(r.parent_id.as_deref())),
                     ("endedAt", Out::opt_num(r.ended_at)),
                     ("edits", edits_out(&r.edits)),
                 ])
@@ -333,5 +391,109 @@ mod tests {
         if cfg!(unix) {
             assert_eq!(cursor_events_file(None, "/s"), "/s/cursor-hooks.ndjson");
         }
+    }
+
+    /// The runs of `lines`, read as the hook's file a second after the last.
+    fn read_lines(name: &str, lines: &str) -> Cursor {
+        let dir = std::env::temp_dir().join(format!("xenonet-cursor-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("cursor-hooks.ndjson").to_string_lossy().into_owned();
+        std::fs::write(&file, lines).unwrap();
+        let mut c = Cursor::new();
+        let now = xenonet_text::time::parse_iso("2026-10-16T12:01:00.000Z").unwrap();
+        c.read(Some(&file), now, &mut StdFiles, &mut no_check).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        c
+    }
+
+    fn contract(name: &str) -> String {
+        std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../integrations/cursor/contract").join(name)).unwrap()
+    }
+
+    const PARENT: &str = "cursor:6b0e5f1c-0000-4000-8000-000000000001";
+    const CHILD: &str = "cursor:6b0e5f1c-0000-4000-8000-000000000002";
+
+    /// What XenoNet's hook wrote of a turn Cursor's own agent ran
+    /// (integrations/cursor/probe.mjs).
+    #[test]
+    fn a_turn_cursors_agent_ran_is_its_session_and_its_subagents() {
+        let c = read_lines("contract", &contract("hook-lines.ndjson"));
+        assert_eq!(c.runs.keys().collect::<Vec<_>>(), [PARENT, CHILD]);
+        let at = |t: &str| xenonet_text::time::parse_iso(t);
+        let (parent, child) = (c.runs.get(PARENT).unwrap(), c.runs.get(CHILD).unwrap());
+        assert_eq!((parent.cwd.as_deref(), parent.parent_id.as_deref(), parent.ended_at), (Some("/w/atlas"), None, at("2026-10-16T12:00:05.000Z")));
+        assert_eq!(parent.edits.keys().collect::<Vec<_>>(), ["/w/atlas/parent.txt"]);
+        assert_eq!((child.cwd.as_deref(), child.parent_id.as_deref(), child.ended_at), (Some("/w/atlas"), Some(PARENT), at("2026-10-16T12:00:03.000Z")));
+        assert_eq!(child.edits.keys().collect::<Vec<_>>(), ["/w/atlas/child.txt"]);
+    }
+
+    /// The events and fields the reader goes by are ones Cursor has.
+    #[test]
+    fn the_events_and_fields_read_are_cursors() {
+        let events: Vec<String> = serde_json::from_str(&contract("hook-events.json")).unwrap();
+        for e in ["sessionStart", "afterFileEdit", "subagentStop", "stop", "sessionEnd"] {
+            assert!(events.iter().any(|x| x == e), "Cursor has no {e}");
+        }
+        let input: Value = serde_json::from_str(&contract("hook-input.json")).unwrap();
+        let common = [("conversation_id", "string"), ("session_id", "string"), ("cursor_version", "string"), ("workspace_roots", "array")];
+        for (event, own) in [
+            ("sessionStart", vec![]),
+            ("afterFileEdit", vec![("file_path", "string")]),
+            ("subagentStop", vec![("parent_conversation_id", "string"), ("child_conversation_id", "string"), ("status", "string")]),
+            ("stop", vec![("status", "string")]),
+            ("sessionEnd", vec![("reason", "string")]),
+        ] {
+            for (field, kind) in common.iter().copied().chain(own) {
+                assert_eq!(input[event][field], kind, "{event}'s {field}");
+            }
+        }
+    }
+
+    fn line(at: u32, hook: &str, id: &str, extra: &str) -> String {
+        format!("{{\"at\":\"2026-10-16T12:00:{at:02}.000Z\",\"hook_event_name\":\"{hook}\",\"conversation_id\":\"{id}\"{extra}}}\n")
+    }
+
+    #[test]
+    fn a_stop_after_the_end_starts_nothing_and_another_turn_does() {
+        // As Cursor's agent writes them when a run fails.
+        let failed = line(1, "sessionStart", "6b0e5f1c", "") + &line(2, "sessionEnd", "6b0e5f1c", ",\"reason\":\"error\"") + &line(3, "stop", "6b0e5f1c", ",\"status\":\"error\"");
+        assert_eq!(read_lines("failed", &failed).runs.get("cursor:6b0e5f1c").unwrap().ended_at, xenonet_text::time::parse_iso("2026-10-16T12:00:02.000Z"));
+        let again = failed + &line(4, "sessionStart", "6b0e5f1c", "");
+        assert_eq!(read_lines("again", &again).runs.get("cursor:6b0e5f1c").unwrap().ended_at, None);
+    }
+
+    #[test]
+    fn a_subagent_goes_by_its_parents_word() {
+        let edit = |at: u32, id: &str| line(at, "afterFileEdit", id, ",\"file_path\":\"/w/a.txt\"");
+        let stop = |at: u32| line(at, "subagentStop", "aaaaaaa1", ",\"parent_conversation_id\":\"aaaaaaa1\",\"child_conversation_id\":\"bbbbbbb2\"");
+        // Its last edit's hook wrote after its stop's.
+        let c = read_lines("late", &(edit(1, "aaaaaaa1") + &stop(2) + &edit(3, "bbbbbbb2")));
+        let child = c.runs.get("cursor:bbbbbbb2").unwrap();
+        assert_eq!((child.parent_id.as_deref(), child.ended_at), (Some("cursor:aaaaaaa1"), Some(child.updated_at)));
+        // Resumed, it's running until it stops again.
+        let c = read_lines("resumed", &(edit(1, "bbbbbbb2") + &stop(2) + &edit(30, "bbbbbbb2")));
+        assert_eq!(c.runs.get("cursor:bbbbbbb2").unwrap().ended_at, None);
+        // An end of its own, long after the stop, still ends it.
+        let c = read_lines("own-end", &(edit(1, "bbbbbbb2") + &stop(2) + &line(30, "sessionEnd", "bbbbbbb2", "")));
+        let child = c.runs.get("cursor:bbbbbbb2").unwrap();
+        assert_eq!(child.ended_at, Some(child.updated_at));
+        // One that changed no file adds no session.
+        assert_eq!(read_lines("quiet", &(edit(1, "aaaaaaa1") + &stop(2))).runs.keys().collect::<Vec<_>>(), ["cursor:aaaaaaa1"]);
+    }
+
+    #[test]
+    fn a_windows_folder_as_a_uri_has_it_is_the_folder() {
+        let extra = r#","workspace_roots":["/c:/Users/nova/atlas"],"file_path":"/c:/Users/nova/atlas/notes.txt""#;
+        let c = read_lines("windows", &line(1, "afterFileEdit", "6b0e5f1c", extra));
+        let run = c.runs.get("cursor:6b0e5f1c").unwrap();
+        assert_eq!(run.cwd.as_deref(), Some(r"C:\Users\nova\atlas"));
+        assert_eq!(run.edits.keys().collect::<Vec<_>>(), [r"C:\Users\nova\atlas\notes.txt"]);
+        assert_eq!((system_path("/w/atlas").as_ref(), system_path("/c:x").as_ref(), system_path(r"\\srv\share").as_ref()), ("/w/atlas", "/c:x", r"\\srv\share"));
+    }
+
+    #[test]
+    fn a_conversation_with_no_id_goes_by_its_sessions() {
+        let c = read_lines("blank", &line(1, "sessionEnd", "", ",\"session_id\":\"6b0e5f1c\""));
+        assert_eq!(c.runs.keys().collect::<Vec<_>>(), ["cursor:6b0e5f1c"]);
     }
 }

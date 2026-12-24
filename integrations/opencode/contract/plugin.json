@@ -1,0 +1,119 @@
+{
+  "events": {
+    "message.updated": {
+      "sessionID": "string",
+      "info": {
+        "id": "string",
+        "sessionID": "string",
+        "role": "assistant",
+        "cost": "number",
+        "tokens": {
+          "cache": {
+            "read": "number",
+            "write": "number"
+          },
+          "input": "number",
+          "output": "number",
+          "reasoning": "number",
+          "total?": "number"
+        },
+        "providerID": "string",
+        "modelID": "string",
+        "time": {
+          "completed?": "integer",
+          "created": "integer"
+        }
+      }
+    },
+    "permission.asked": {
+      "always": [
+        "string"
+      ],
+      "id": "string",
+      "metadata": "object",
+      "patterns": [
+        "string"
+      ],
+      "permission": "string",
+      "sessionID": "string",
+      "tool?": {
+        "callID": "string",
+        "messageID": "string"
+      }
+    },
+    "permission.replied": {
+      "reply": "once | always | reject",
+      "requestID": "string",
+      "sessionID": "string"
+    },
+    "question.asked": {
+      "id": "string",
+      "questions": [
+        {
+          "custom?": "boolean",
+          "header": "string",
+          "multiple?": "boolean",
+          "options": "array",
+          "question": "string"
+        }
+      ],
+      "sessionID": "string",
+      "tool?": {
+        "callID": "string",
+        "messageID": "string"
+      }
+    },
+    "question.rejected": {
+      "requestID": "string",
+      "sessionID": "string"
+    },
+    "question.replied": {
+      "answers": [
+        [
+          "string"
+        ]
+      ],
+      "requestID": "string",
+      "sessionID": "string"
+    },
+    "session.idle": {
+      "sessionID": "string"
+    },
+    "session.status": {
+      "sessionID": "string",
+      "status": [
+        {
+          "type": "idle"
+        },
+        {
+          "action?": {
+            "label": "string",
+            "link?": "string",
+            "message": "string",
+            "provider": "string",
+            "reason": "string",
+            "title": "string"
+          },
+          "attempt": "integer",
+          "message": "string",
+          "next": "integer",
+          "type": "retry"
+        },
+        {
+          "type": "busy"
+        }
+      ]
+    }
+  },
+  "hooks": {
+    "event": {
+      "event": "Event"
+    },
+    "tool.execute.after": {
+      "args": "any",
+      "callID": "string",
+      "sessionID": "string",
+      "tool": "string"
+    }
+  }
+}

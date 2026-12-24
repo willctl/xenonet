@@ -1,0 +1,39 @@
+{
+  "schema": "integration/v1",
+  "id": "rust-toolchain",
+  "name": "Rust",
+  "kind": "tool",
+  "owner": [
+    "rust-toolchain.toml",
+    "scripts/cargo.mjs",
+    "scripts/rust-lint.mjs"
+  ],
+  "upstream": [
+    {
+      "name": "rust-lang/rust",
+      "registry": "github",
+      "channel": "latest",
+      "verified": "1.100.1",
+      "checked": "2026-12-23"
+    }
+  ],
+  "surfaces": [
+    {
+      "name": "the release's components and targets",
+      "how": "live",
+      "used": [
+        "rust-toolchain.toml",
+        "xenolith/rust/rust-toolchain.toml",
+        "deny.toml",
+        "scripts/rust-coverage.mjs",
+        "scripts/rust-release.mjs"
+      ],
+      "snapshot": "contract/release.json",
+      "source": "static.rust-lang.org/dist/channel-rust-1.100.1.toml",
+      "verified": "1.100.1"
+    }
+  ],
+  "minimum": "1.91",
+  "unverified": [],
+  "notes": "minimum is the crates' rust-version. Two other places name a release of their own and are to follow this one: xenolith/rust/rust-toolchain.toml and the image in .oss-scanner/Dockerfile, both on 1.99.1."
+}

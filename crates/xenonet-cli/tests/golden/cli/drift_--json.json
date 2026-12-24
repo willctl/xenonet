@@ -40,7 +40,7 @@
           "dropped": 0,
           "stripped": 0,
           "versions": [
-            "0.3.287"
+            "0.3.357"
           ]
         },
         "drift": [],
@@ -62,7 +62,7 @@
           "dropped": 0,
           "stripped": 0,
           "versions": [
-            "0.3.287"
+            "0.3.357"
           ]
         },
         "drift": [],
@@ -221,7 +221,7 @@
           {
             "id": "vendor/nous/hermes-agent/cron-jobs/v1",
             "major": 1,
-            "range": "<1.0.0"
+            "range": "<2.0.0"
           }
         ],
         "read": null,
@@ -235,7 +235,7 @@
           {
             "id": "vendor/nous/hermes-agent/cron-ticker/v1",
             "major": 1,
-            "range": "<1.0.0"
+            "range": "<2.0.0"
           }
         ],
         "read": null,
@@ -249,7 +249,7 @@
           {
             "id": "vendor/nous/hermes-agent/gateway-state/v1",
             "major": 1,
-            "range": "<1.0.0"
+            "range": "<2.0.0"
           }
         ],
         "read": null,
@@ -277,7 +277,7 @@
           {
             "id": "vendor/nous/hermes-agent/processes/v1",
             "major": 1,
-            "range": "<1.0.0"
+            "range": "<2.0.0"
           }
         ],
         "read": null,
@@ -291,7 +291,7 @@
           {
             "id": "vendor/nous/hermes-agent/spawn-ledger/v1",
             "major": 1,
-            "range": "<1.0.0"
+            "range": "<2.0.0"
           }
         ],
         "read": null,
@@ -305,7 +305,7 @@
           {
             "id": "vendor/nous/hermes-agent/state-db/v1",
             "major": 1,
-            "range": "<=32"
+            "range": "<=35"
           }
         ],
         "read": null,

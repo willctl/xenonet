@@ -321,6 +321,7 @@ impl GatewayControl {
 
     async fn apply(self: &Arc<Self>, s: &Saved, take_over: bool) {
         self.gateway().set_host(s.host.as_deref());
+        self.gateway().set_tunnel(s.tunnel.as_ref().map(|(k, _, _)| k.as_str()));
         let had = self.problem.locked().take();
         let result = if s.on {
             self.gateway().start().await.map(|_| ())
@@ -362,7 +363,7 @@ impl GatewayControl {
         if let Err(e) = self.tunnel().up(&k, name.as_deref(), host.as_deref(), take_over).await {
             (self.log)("gateway.tunnel", &e);
         }
-        self.soon(if k == "own" || k == "tailscale" { 1500 } else { 10_000 });
+        self.soon(if kind(&k).is_some_and(super::tunnel::Kind::starts_slowly) { 10_000 } else { 1500 });
     }
 
     // The actors with a gateway token, or refused one lately, each with how

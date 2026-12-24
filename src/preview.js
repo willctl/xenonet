@@ -1,5 +1,6 @@
 import { escapeHtml as h, renderText, clock, stamp, timeAgo } from "./format.js";
 import { APP_LABEL } from "./theme.js";
+import { dialog } from "./dialog.js";
 
 const ROLE = {
   user: { tag: "USER", cls: "user" },
@@ -19,6 +20,13 @@ export function createPreview({ onOpenApp, read = (url) => fetch(url) }) {
   let entries = [];
   let cursor = null;
   let loading = false;
+  // Moves with each transcript opened, and as it closes: an answer to an
+  // earlier one is dropped. A close hides the panel once it has faded out,
+  // unless another opened before then.
+  let shown = 0;
+  let hiding = null;
+  // Gives the focus back to what had it before the panel (src/dialog.js).
+  let leave = null;
 
   function entryHtml(e, i) {
     const r = ROLE[e.role] ?? ROLE.system;
@@ -52,6 +60,7 @@ export function createPreview({ onOpenApp, read = (url) => fetch(url) }) {
 
   async function load(more = false) {
     if (loading) return;
+    const mine = shown;
     loading = true;
     root.classList.add("loading");
     try {
@@ -60,23 +69,31 @@ export function createPreview({ onOpenApp, read = (url) => fetch(url) }) {
       const url = `/api/session/${encodeURIComponent(node.id)}/transcript?${params}`;
       const res = await (node.host ? read(url) : fetch(url));
       const page = await res.json();
+      if (mine !== shown) return;
       if (!res.ok) throw new Error(page.error);
       entries = more ? [...page.entries, ...entries] : page.entries;
       cursor = page.cursor;
       render(more ? "keep" : "bottom");
     } catch (err) {
+      if (mine !== shown) return;
       root.querySelector(".p-list").innerHTML = `<div class="origin bad">Couldn't load the transcript: ${h(err.message)}</div>`;
     } finally {
-      loading = false;
-      root.classList.remove("loading");
+      if (mine === shown) {
+        loading = false;
+        root.classList.remove("loading");
+      }
     }
   }
 
   function open(n) {
+    shown++;
+    loading = false;
+    clearTimeout(hiding);
     node = n;
     entries = [];
     cursor = null;
     root.style.setProperty("--accent", n.app === "codex" || n.app === "grok" ? `var(--${n.app})` : "var(--claude)");
+    leave?.();
     root.innerHTML = `
       <div class="p-backdrop" data-pclose></div>
       <section class="p-panel">
@@ -93,18 +110,25 @@ export function createPreview({ onOpenApp, read = (url) => fetch(url) }) {
         </header>
         <div class="p-body">
           <nav class="p-strip" title="Jump to a message"></nav>
-          <div class="p-list"><div class="origin">Loading the transcript…</div></div>
+          <div class="p-list" tabindex="0"><div class="origin">Loading the transcript…</div></div>
         </div>
         <div class="p-scan"></div>
       </section>`;
     root.hidden = false;
     requestAnimationFrame(() => root.classList.add("open"));
+    leave = dialog(root.querySelector(".p-panel"));
+    // The messages have the focus, so the keys scroll them.
+    root.querySelector(".p-list").focus({ preventScroll: true });
     load();
   }
 
   function close() {
     root.classList.remove("open");
-    setTimeout(() => (root.hidden = true), 220);
+    leave?.();
+    leave = null;
+    clearTimeout(hiding);
+    hiding = setTimeout(() => (root.hidden = true), 220);
+    shown++;
     node = null;
   }
 

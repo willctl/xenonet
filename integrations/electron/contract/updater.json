@@ -1,0 +1,38 @@
+{
+  "properties": {
+    "allowDowngrade": "allowDowngrade: boolean",
+    "allowPrerelease": "allowPrerelease: boolean",
+    "autoDownload": "autoDownload: boolean",
+    "autoInstallOnAppQuit": "autoInstallOnAppQuit: boolean",
+    "disableWebInstaller": "disableWebInstaller: boolean",
+    "logger": "get logger(): Logger | null"
+  },
+  "methods": {
+    "checkForUpdates": "checkForUpdates(): Promise<UpdateCheckResult | null>",
+    "downloadUpdate": "downloadUpdate(cancellationToken?: CancellationToken): Promise<Array<string>>",
+    "quitAndInstall": "abstract quitAndInstall(isSilent?: boolean, isForceRunAfter?: boolean): void"
+  },
+  "events": {
+    "download-progress": "(info: ProgressInfo) => void",
+    "error": "(error: Error, message?: string) => void",
+    "update-available": "(info: UpdateInfo) => void",
+    "update-downloaded": "(event: UpdateDownloadedEvent) => void",
+    "update-not-available": "(info: UpdateInfo) => void"
+  },
+  "manifest": {
+    "BlockMapDataHolder": {
+      "sha512": "readonly sha512: string",
+      "size": "size?: number"
+    },
+    "ProgressInfo": {
+      "percent": "percent: number"
+    },
+    "UpdateFileInfo": {
+      "url": "url: string"
+    },
+    "UpdateInfo": {
+      "files": "readonly files: Array<UpdateFileInfo>",
+      "version": "readonly version: string"
+    }
+  }
+}

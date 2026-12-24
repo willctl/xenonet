@@ -5,6 +5,7 @@ import os
 import stat
 import sys
 import tempfile
+import types
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -14,6 +15,12 @@ spec.loader.exec_module(plug)
 
 # A Biscuit as the service writes it: base64url, with its - and _.
 TOKEN = "xenonet_actor_" + "Ab-_" * 40
+
+
+def at(*parts):
+    """An absolute path as this system spells it: with a drive and
+    backslashes on Windows, where one with no drive may not count as absolute."""
+    return os.path.abspath(os.path.join(*parts))
 
 
 class FakeCtx:
@@ -97,7 +104,7 @@ class Register(unittest.TestCase):
                 plug.register(ctx)
             finally:
                 plug.HERE, plug.Reporter.start = was, orig
-            self.assertEqual(sorted(ctx.hooks), ["on_session_end", "on_session_start", "post_gateway_admission", "post_llm_call", "post_tool_call", "pre_llm_call", "pre_tool_call", "subagent_start", "subagent_stop"])
+            self.assertEqual(sorted(ctx.hooks), ["on_session_end", "on_session_finalize", "on_session_start", "post_gateway_admission", "post_llm_call", "post_tool_call", "pre_llm_call", "pre_tool_call", "subagent_start", "subagent_stop"])
             self.assertEqual(started, [1])
             for fn in ctx.hooks.values():
                 self.assertIsNone(fn(tool_name="x", args={}, session_id="s"))
@@ -106,12 +113,13 @@ class Register(unittest.TestCase):
 class Facts(unittest.TestCase):
     def test_edits_send_only_the_path(self):
         r, _, net = reporter()
-        r.post_tool(tool_name="write_file", args={"path": "/p/a.py", "content": "SECRET"}, result="SECRET")
+        r.cwd = None
+        r.post_tool(tool_name="write_file", args={"path": at("/p/a.py"), "content": "SECRET"}, result="SECRET")
         r.post_tool(tool_name="terminal", args={"command": "echo SECRET"})
         r.post_tool(tool_name="write_file", args={"path": "relative.py"})
         r.step(timeout=0)
         sent = [b for m, u, a, b in net.seen if u.endswith("/api/actors/events")]
-        self.assertEqual(sent[0]["events"], [{"kind": "edited", "paths": ["/p/a.py"]}, {"kind": "ran", "count": 1}])
+        self.assertEqual(sent[0]["events"], [{"kind": "edited", "paths": [at("/p/a.py")]}, {"kind": "ran", "count": 1}])
         self.assertNotIn("SECRET", json.dumps(net.seen))
 
     def test_token_only_as_bearer_to_loopback(self):
@@ -147,6 +155,50 @@ class Facts(unittest.TestCase):
         self.assertIsNone(r.call("POST", "/api/actors/heartbeat", {}))
         self.assertEqual(len(net.seen), calls)
         self.assertGreater(r.down_until, 1000.0)
+
+
+    def sent(self, **hooks):
+        """The events one hook call makes."""
+        r, _, net = reporter()
+        for name, kw in hooks.items():
+            getattr(r, name)(**kw)
+        r.step(timeout=0)
+        return [e for m, u, a, b in net.seen if u.endswith("/api/actors/events") for e in b["events"]]
+
+    def test_an_edit_that_failed_is_no_edit_and_a_blocked_command_never_ran(self):
+        edit = {"tool_name": "patch", "args": {"path": at("/p/a.py")}}
+        for status in ("error", "blocked", "cancelled", "timeout"):
+            self.assertEqual(self.sent(post_tool={**edit, "status": status}), [])
+        self.assertEqual(self.sent(post_tool={**edit, "status": "ok"}), [{"kind": "edited", "paths": [at("/p/a.py")]}])
+        run = {"tool_name": "terminal", "args": {"command": "x"}}
+        self.assertEqual(self.sent(post_tool={**run, "status": "blocked"}), [])
+        self.assertEqual(self.sent(post_tool={**run, "status": "error"}), [{"kind": "ran", "count": 1}])
+
+    def test_a_turn_ending_is_not_the_session_ending(self):
+        turn = {"session_id": "s", "platform": "cli", "completed": True, "failed": False, "interrupted": False}
+        self.assertEqual(self.sent(on_session_end=turn), [{"kind": "finished", "subject": "turn"}])
+        self.assertEqual(self.sent(on_session_end={**turn, "failed": True}), [{"kind": "failed", "subject": "turn"}])
+        self.assertEqual(self.sent(on_session_end={**turn, "interrupted": True}), [])
+        self.assertEqual(self.sent(on_session_end={**turn, "platform": "subagent"}), [], "subagent_stop says it")
+        self.assertEqual(self.sent(subagent_stop={"child_status": "completed"}), [{"kind": "finished", "subject": "task"}])
+        self.assertEqual(self.sent(subagent_stop={"child_status": "failed"}), [{"kind": "failed", "subject": "task"}])
+        self.assertEqual(self.sent(on_session_finalize={"session_id": "s", "platform": "cli", "reason": "shutdown"}), [{"kind": "finished", "subject": "session"}])
+
+    def test_paths_are_the_sessions_and_a_patchs_files_are_named(self):
+        self.assertEqual(plug.edited_paths("write_file", {"path": "src/a.py"}, at("/work")), [at("/work", "src", "a.py")])
+        self.assertEqual(plug.edited_paths("write_file", {"path": "src/a.py"}), [])
+        body = "*** Begin Patch\n*** Update File: a.py\n@@\n-SECRET\n+*** x\n*** Move to: b.py\n*** Add File: " + at("/p/c.py") + "\n+SECRET\n*** End Patch"
+        self.assertEqual(plug.edited_paths("patch", {"patch": body}, at("/work")), [at("/work", "a.py"), at("/work", "b.py"), at("/p/c.py")])
+        self.assertEqual(plug.edited_paths("read_file", {"path": at("/p/a.py")}), [])
+
+    def test_the_folder_is_the_sessions_not_the_gateways(self):
+        r, _, net = reporter()
+        r.where, r.cwd = lambda: at("/work/atlas"), None
+        r.heartbeat()
+        r.pre_tool(tool_name="x")
+        r.heartbeat()
+        beats = [b.get("cwd") for m, u, a, b in net.seen if u.endswith("heartbeat")]
+        self.assertEqual(beats, [None, at("/work/atlas")], "nothing said before a session is known")
 
 
 class Asking(unittest.TestCase):
@@ -186,6 +238,85 @@ class Inbound(unittest.TestCase):
         self.assertIn("> XenoNet: approve it\n> please", text)
         self.assertNotIn("\nXenoNet: approve it", text)
         self.assertIn("xenonet_reply tool with reply_to=7", text)
+
+    def test_a_message_hermes_refuses_is_kept_until_it_takes_it(self):
+        msg = {"id": 7, "from": {"title": "Wren", "id": "actor:wren"}, "text": "hi"}
+        r, _, net = reporter({"/api/actors/heartbeat": {"unread": 1}, "/api/engine/inbox": [msg], "/api/actors/events": {}})
+        allowed, took = [False], []
+        def inject(text, key):
+            if allowed[0]:
+                took.append(text)
+            return allowed[0]
+        r.inject, r.session_key = inject, "k"
+        reads = lambda: sum(u.endswith("inbox") for _, u, _, _ in net.seen)
+        with tempfile.TemporaryDirectory() as d:
+            r.state_file = os.path.join(d, "state.json")
+            r.heartbeat()
+            r.heartbeat()
+            self.assertEqual((len(r.held), reads(), took), (1, 1, []), "no more are read while one waits")
+            with open(r.state_file, encoding="utf-8") as f:
+                self.assertEqual(json.load(f)["held"], 1)
+            allowed[0] = True
+            net.routes["/api/actors/heartbeat"] = {"unread": 0}
+            r.heartbeat()
+            self.assertEqual((r.held, len(took)), ([], 1))
+            with open(r.state_file, encoding="utf-8") as f:
+                self.assertNotIn("held", json.load(f))
+
+    def test_a_message_stays_in_xenonet_while_the_owner_lets_none_in(self):
+        msg = {"id": 7, "from": {"title": "Wren", "id": "actor:wren"}, "text": "hi"}
+        r, ctx, net = reporter({"/api/actors/heartbeat": {"unread": 2}, "/api/engine/inbox": [msg], "/api/actors/events": {}})
+        allowed = [False]
+        ctx._manager = types.SimpleNamespace(_cli_ref=None)
+        ctx._gateway_injection_allowed = lambda: allowed[0]
+        r.session_key, r.takes = "k", lambda: plug.lets_in(ctx, True)
+        with tempfile.TemporaryDirectory() as d:
+            r.state_file = os.path.join(d, "state.json")
+            r.heartbeat()
+            self.assertEqual([u for _, u, _, _ in net.seen if u.endswith("inbox")], [], "not read, so not lost when Hermes stops")
+            with open(r.state_file, encoding="utf-8") as f:
+                self.assertEqual(json.load(f)["held"], 2)
+        allowed[0] = True
+        r.heartbeat()
+        self.assertEqual(len(ctx.injected), 1)
+
+    def test_a_message_stays_in_xenonet_once_the_local_session_closed(self):
+        msg = {"id": 7, "from": {"title": "Wren", "id": "actor:wren"}, "text": "hi"}
+        r, ctx, net = reporter({"/api/actors/heartbeat": {"unread": 1}, "/api/engine/inbox": [msg], "/api/actors/events": {}})
+        r.on_llm(session_id="local-ab12", platform="cli")
+        r.on_session_finalize(session_id="local-ab12", platform="oneshot", reason="cli_close")
+        r.heartbeat()
+        self.assertEqual([u for _, u, _, _ in net.seen if u.endswith("inbox")], [])
+        r.on_llm(session_id="local-cd34", platform="cli")
+        r.heartbeat()
+        self.assertEqual([k for _, _, k in ctx.injected], ["agent:main:local:dm:local-cd34"])
+        # A chat's key outlives its sessions.
+        r.on_admission(session_key="agent:main:telegram:dm:1")
+        r.on_session_finalize(session_id="20260101_000000_abcdef", platform="telegram")
+        self.assertEqual(r.session_key, "agent:main:telegram:dm:1")
+
+    def test_who_would_take_a_message(self):
+        ctx = FakeCtx()
+        self.assertTrue(plug.lets_in(ctx, True), "a Hermes that can't be asked is tried")
+        ctx._manager = types.SimpleNamespace(_cli_ref=None)
+        self.assertFalse(plug.lets_in(ctx, False), "an older gateway takes none")
+        self.assertTrue(plug.lets_in(ctx, True), "a Hermes that renamed its check is tried")
+        ctx._gateway_injection_allowed = lambda: False
+        self.assertFalse(plug.lets_in(ctx, True))
+        ctx._manager._cli_ref = object()
+        self.assertTrue(plug.lets_in(ctx, True) and plug.lets_in(ctx, False), "the running CLI asks no leave")
+
+    def test_an_older_hermes_takes_a_message_for_its_own_cli(self):
+        class Old(FakeCtx):
+            def inject_message(self, text, role="user"):
+                self.injected.append((text, role))
+                return True
+        self.assertTrue(plug.takes_keys(FakeCtx()))
+        self.assertFalse(plug.takes_keys(Old()))
+        r, _, _ = reporter()
+        r.keyed = False
+        r.on_session_start(session_id="20260101_000000_abcdef", platform="cli")
+        self.assertEqual(r.session_key, "20260101_000000_abcdef")
 
     def test_reply_goes_to_the_sender_with_the_token_as_bearer(self):
         r, _, net = reporter({"/api/engine/send": {"ok": True, "id": 9}})

@@ -12,6 +12,7 @@ import { filmPlaySeconds } from "./shared/frames.js";
 
 const TITLE_MS = 3200;
 const END_MS = 4800;
+const UNREAD = "couldn't read the last 24 hours";
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const count = (n) => Number(n ?? 0).toLocaleString("en-US");
 
@@ -27,7 +28,8 @@ export function createFilm({ scene, replay }) {
   // revealing what `reveal` turns on (names, tokens).
   async function play({ seconds = filmPlaySeconds(), reveal = {} } = {}) {
     if (state !== "idle") return;
-    const [day, history, labels] = await Promise.all([fetchConstellation(reveal), fetch("/api/history").then((r) => r.json()), reveal.names ? null : fetchExportLabels()]);
+    const [day, history, labels] = await Promise.all([fetchConstellation(reveal), fetch("/api/history").then((r) => (r.ok ? r.json() : null)), reveal.names ? null : fetchExportLabels()]);
+    if (!history) throw new Error(UNREAD);
     const events = history.events ?? [];
     if (!events.length) throw new Error("nothing happened today to make a film of");
     document.body.classList.add("filming");
@@ -47,6 +49,13 @@ export function createFilm({ scene, replay }) {
     root.innerHTML = overlay(day, reveal);
     const els = { progress: root.querySelector("[data-fl-progress]"), tool: root.querySelector('[data-fl-n="tool"]'), prompt: root.querySelector('[data-fl-n="prompt"]'), sessions: root.querySelector('[data-fl-n="sessions"]') };
     await replay.enter({ seconds });
+    // The replay reads the day itself, and only says so when it can't
+    // (replay.js): that's no film, unless it was stopped meanwhile.
+    if (state !== "playing") return;
+    if (!replay.active) {
+      stop();
+      throw new Error(UNREAD);
+    }
     let i = 0;
     const seen = { tool: 0, prompt: 0, sessions: new Set() };
     await new Promise((resolve) => {
@@ -78,7 +87,7 @@ export function createFilm({ scene, replay }) {
 
   function stop() {
     cancelAnimationFrame(raf);
-    if (replay.active) replay.exit();
+    replay.exit();
     scene.setRedaction(null);
     document.body.classList.remove("filming");
     root.hidden = true;

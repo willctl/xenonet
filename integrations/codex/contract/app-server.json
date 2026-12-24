@@ -1,0 +1,301 @@
+{
+  "methods": {
+    "initialize": {
+      "capabilities?": "InitializeCapabilities|null",
+      "clientInfo": "ClientInfo"
+    },
+    "thread/items/list": {
+      "cursor?": "ThreadItemsListCursor|null",
+      "deferImages?": "boolean",
+      "deferOutput?": "ThreadItemOutputDeferral|null",
+      "limit?": "number|null",
+      "sortDirection?": "SortDirection|null",
+      "threadId": "string",
+      "turnId?": "string|null"
+    },
+    "thread/list": {
+      "ancestorThreadId?": "string|null",
+      "archived?": "boolean|null",
+      "attachedToThreadId?": "string|null",
+      "currentAccountOnly?": "boolean",
+      "cursor?": "string|null",
+      "cwd?": "ThreadListCwdFilter|null",
+      "excludedThreadIds?": "[string]|null",
+      "includeAttachedThreads?": "boolean",
+      "includedThreadIds?": "[string]|null",
+      "limit?": "number|null",
+      "modelProviders?": "[string]|null",
+      "originators?": "[string]|null",
+      "parentThreadId?": "string|null",
+      "projectId?": "string|null",
+      "searchTerm?": "string|null",
+      "sectionId?": "string|null",
+      "sortDirection?": "SortDirection|null",
+      "sortKey?": "ThreadSortKey|null",
+      "sourceKinds?": "[ThreadSourceKind]|null",
+      "useStateDbOnly?": "boolean"
+    },
+    "thread/name/set": {
+      "name": "string",
+      "threadId": "string"
+    }
+  },
+  "thread": {
+    "agentNickname?": "string|null",
+    "agentRole?": "string|null",
+    "attachedToThreadId?": "string|null",
+    "canAcceptDirectInput?": "boolean|null",
+    "cliVersion": "string",
+    "createdAt": "number",
+    "cwd": "AbsolutePathBuf",
+    "daybreakEnabled?": "boolean|null",
+    "daybreakProgramPropagationEnrolled?": "boolean|null",
+    "environments?": "[ThreadEnvironment]|null",
+    "ephemeral": "boolean",
+    "extra?": "ThreadExtra|null",
+    "forkedFromId?": "string|null",
+    "gitInfo?": "GitInfo|null",
+    "historyMode?": "ThreadHistoryMode",
+    "id": "string",
+    "model?": "string|null",
+    "modelProvider": "string",
+    "name?": "string|null",
+    "originator?": "string|null",
+    "parentThreadId?": "string|null",
+    "path?": "string|null",
+    "preview": "string",
+    "projectId": "string|null",
+    "reasoningEffort?": "ReasoningEffort|null",
+    "recencyAt?": "number|null",
+    "section?": "ThreadSection|null",
+    "sectionEnteredAt?": "number|null",
+    "sessionId": "string",
+    "source": "SessionSource",
+    "status": "ThreadStatus",
+    "threadSource?": "ThreadSource|null",
+    "turns": "[Turn]",
+    "updatedAt": "number"
+  },
+  "threadList": {
+    "backwardsCursor?": "string|null",
+    "data": "[Thread]",
+    "nextCursor?": "string|null",
+    "readStates?": "object|null"
+  },
+  "itemsList": {
+    "backwardsCursor?": "string|null",
+    "data": "[ThreadListEntry]",
+    "nextCursor?": "string|null"
+  },
+  "entry": {
+    "completedAtMs?": "number|null",
+    "item": "ThreadListItem",
+    "outputDeferred?": "boolean",
+    "startedAtMs?": "number|null",
+    "turnId": "string"
+  },
+  "items": {
+    "agentMessage": {
+      "delivery?": "AgentMessageDelivery|null",
+      "fileEnvironment?": "MessageFileEnvironment|null",
+      "id": "string",
+      "memoryCitation?": "MemoryCitation|null",
+      "moderation?": "AgentMessageModeration|null",
+      "phase?": "MessagePhase|null",
+      "questions?": "[AsyncUserInputQuestion]|null",
+      "text": "string"
+    },
+    "collabAgentToolCall": {
+      "agentsStates": "object",
+      "id": "string",
+      "model?": "string|null",
+      "prompt?": "string|null",
+      "reasoningEffort?": "ReasoningEffort|null",
+      "receiverThreadIds": "[string]",
+      "senderThreadId": "string",
+      "status": "CollabAgentToolCallStatus",
+      "tool": "CollabAgentTool"
+    },
+    "commandExecution": {
+      "aggregatedOutput?": "string|null",
+      "command": "string",
+      "commandActions": "[CommandAction]",
+      "cwd": "LegacyAppPathString",
+      "durationMs?": "number|null",
+      "exitCode?": "number|null",
+      "id": "string",
+      "pluginId?": "string|null",
+      "processId?": "string|null",
+      "scriptPath?": "string|null",
+      "source?": "CommandExecutionSource",
+      "status": "CommandExecutionStatus"
+    },
+    "contextCompaction": {
+      "id": "string"
+    },
+    "dynamicToolCall": {
+      "arguments": "any",
+      "contentItems?": "[DynamicToolCallOutputContentItem]|null",
+      "durationMs?": "number|null",
+      "id": "string",
+      "namespace?": "string|null",
+      "status": "DynamicToolCallStatus",
+      "success?": "boolean|null",
+      "tool": "string"
+    },
+    "enteredReviewMode": {
+      "id": "string",
+      "review": "string"
+    },
+    "exitedReviewMode": {
+      "id": "string",
+      "review": "string"
+    },
+    "fileChange": {
+      "changes": "[FileUpdateChange]",
+      "id": "string",
+      "status": "PatchApplyStatus"
+    },
+    "functionCallOutput": {
+      "id": "string",
+      "isSteer?": "boolean",
+      "kind?": "FunctionCallOutputKind|null",
+      "name": "string",
+      "namespace?": "string|null",
+      "output": "FunctionCallOutputBody"
+    },
+    "hookPrompt": {
+      "fragments": "[HookPromptFragment]",
+      "id": "string"
+    },
+    "imageGeneration": {
+      "failure?": "ImageGenerationFailure|null",
+      "generationId?": "string|null",
+      "id": "string",
+      "imageMetadata?": "object",
+      "inputImages?": "[ImageGenerationInputImage]",
+      "revisedPrompt?": "string|null",
+      "savedPath?": "AbsolutePathBuf|null",
+      "status": "string",
+      "transparentBackground?": "boolean|null"
+    },
+    "imageView": {
+      "id": "string",
+      "path": "LegacyAppPathString"
+    },
+    "mcpToolCall": {
+      "appContext?": "McpToolCallAppContext|null",
+      "arguments": "any",
+      "durationMs?": "number|null",
+      "environmentId?": "string|null",
+      "error?": "McpToolCallError|null",
+      "id": "string",
+      "mcpAppResourceUri?": "string|null",
+      "mcpAppUi?": "McpAppUi|null",
+      "pluginId?": "string|null",
+      "readOnlyHint?": "boolean|null",
+      "result?": "McpToolCallResult|null",
+      "server": "string",
+      "status": "McpToolCallStatus",
+      "tool": "string"
+    },
+    "plan": {
+      "id": "string",
+      "text": "string"
+    },
+    "reasoning": {
+      "content?": "[string]",
+      "id": "string",
+      "summary?": "[string]"
+    },
+    "sleep": {
+      "durationMs": "number",
+      "id": "string"
+    },
+    "subAgentActivity": {
+      "agentPath": "string",
+      "agentThreadId": "string",
+      "id": "string",
+      "kind": "SubAgentActivityKind",
+      "model?": "string|null",
+      "reasoningEffort?": "ReasoningEffort|null"
+    },
+    "userMessage": {
+      "clientId?": "string|null",
+      "content": "[UserInput]",
+      "id": "string"
+    },
+    "webSearch": {
+      "action?": "WebSearchAction|null",
+      "id": "string",
+      "query": "string",
+      "results?": "[any]|null"
+    }
+  },
+  "sourceKinds": [
+    "appServer",
+    "cli",
+    "exec",
+    "subAgent",
+    "subAgentCompact",
+    "subAgentOther",
+    "subAgentReview",
+    "subAgentThreadSpawn",
+    "unknown",
+    "vscode"
+  ],
+  "sources": [
+    "appServer",
+    "cli",
+    "custom",
+    "exec",
+    "subAgent",
+    "unknown",
+    "vscode"
+  ],
+  "subAgentSources": [
+    "compact",
+    "memory_consolidation",
+    "other",
+    "review",
+    "thread_spawn"
+  ],
+  "statuses": [
+    "active",
+    "idle",
+    "notLoaded",
+    "systemError"
+  ],
+  "activeFlags": [
+    "waitingOnApproval",
+    "waitingOnUserInput"
+  ],
+  "hookEvents": [
+    "interrupt",
+    "permissionRequest",
+    "postCompact",
+    "postModelRequest",
+    "postToolUse",
+    "preCompact",
+    "preModelRequest",
+    "preToolUse",
+    "sessionEnd",
+    "sessionStart",
+    "stop",
+    "subagentStart",
+    "subagentStop",
+    "userPromptSubmit"
+  ],
+  "serverRequests": [
+    "account/chatgptAuthTokens/refresh",
+    "applyPatchApproval",
+    "attestation/generate",
+    "execCommandApproval",
+    "item/commandExecution/requestApproval",
+    "item/fileChange/requestApproval",
+    "item/permissions/requestApproval",
+    "item/tool/call",
+    "item/tool/requestUserInput",
+    "mcpServer/elicitation/request"
+  ]
+}

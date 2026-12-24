@@ -167,9 +167,7 @@ pub trait DoctorHost {
     async fn statfs(&self, dir: &str) -> Option<Value>;
     /// Why the store in a folder can't be used (data from an earlier
     /// build, or another version's store), or None when it can.
-    async fn store(&self, _dir: &str) -> Option<String> {
-        None
-    }
+    async fn store(&self, dir: &str) -> Option<String>;
     /// The xenonet command on PATH: its file, whether it's installed and
     /// ours, what it runs, and whether that's gone.
     async fn command(&self) -> Value;
@@ -725,7 +723,7 @@ async fn command(c: &Ctx<'_>) -> Result<Value, Failure> {
     if !truthy(st.get("installed")) {
         return Ok(info(
             "not installed; once it is, xenonet doctor, xenonet agents and the rest work in a terminal",
-            Some("Install it from the palette (Install the xenonet command), or run node cli/xenonet.js install in a checkout of XenoNet."),
+            Some("Install it from the palette (Install the xenonet command), or run node scripts/xenonet.mjs install in a checkout of XenoNet."),
         ));
     }
     if !truthy(st.get("ours")) {
@@ -822,12 +820,12 @@ async fn gateway(c: &Ctx<'_>) -> Result<Value, Failure> {
     if let Some(p) = st.get("problem").filter(|v| truthy(Some(v))) {
         return Ok(warn(display(p), Some(fix)));
     }
-    // Funnel publishes /mcp alone: any other path it puts on the internet
-    // is a warning.
+    // A tunnel that publishes paths (Funnel) is given /mcp alone: any other
+    // path it puts on the internet is a warning.
     let tunnel = st.get("tunnel").cloned().unwrap_or(Value::Null);
-    let funnel = tunnel.get("kind").and_then(Value::as_str) == Some("tailscale");
+    let exposes = tunnel.get("exposes").and_then(Value::as_str);
     let public: Vec<String> = list(tunnel.get("public")).iter().map(display).collect();
-    if funnel && public.iter().any(|p| p != "/mcp") {
+    if exposes == Some("paths") && public.iter().any(|p| p != "/mcp") {
         return Ok(warn(
             format!("Tailscale Funnel puts more than the gateway's /mcp on the internet: {}", public.join(", ")),
             Some("In XenoNet's Actors panel, Repair sets Funnel back to /mcp alone. A path another program serves on port 443 has to move first."),
@@ -867,10 +865,10 @@ async fn gateway(c: &Ctx<'_>) -> Result<Value, Failure> {
     }
     let through = st.get("tunnel").and_then(|t| t.get("through")).filter(|v| truthy(Some(v))).map_or(String::new(), |t| format!(" through {}", display(t)));
     let local = if truthy(st["reach"].get("local")) { ", checked on this computer alone" } else { "" };
-    // What's public: Funnel's /mcp alone, or a port tunnel's everything.
-    let public = match tunnel.get("kind").and_then(Value::as_str) {
-        Some("tailscale") if tunnel.get("public").is_some_and(Value::is_array) => ", with /mcp alone public",
-        Some("cloudflare" | "cloudflare-quick" | "ngrok") => ", with the gateway's whole port public",
+    // What's public: /mcp alone, or a port tunnel's everything.
+    let public = match exposes {
+        Some("paths") if tunnel.get("public").is_some_and(Value::is_array) => ", with /mcp alone public",
+        Some("port") => ", with the gateway's whole port public",
         _ => "",
     };
     Ok(ok(format!("reachable at {}{through}{public}{local}", s(st.get("url")))))
@@ -927,7 +925,7 @@ async fn observers(c: &Ctx<'_>) -> Result<Value, Failure> {
     }
     if !bad.is_empty() {
         let fix = if f.platform() == "darwin" {
-            "A file that can't be read is usually macOS privacy or its permissions: check them, then restart XenoNet. One in another shape means the product changed it: update XenoNet, and npm run contracts in a checkout lists what changed."
+            "A file that can't be read is usually macOS privacy or its permissions: check them, then restart XenoNet. One in another shape means the product changed it: update XenoNet, and xenonet drift lists what changed."
         } else {
             "XenoNet observes these products on macOS for now."
         };
@@ -1031,32 +1029,40 @@ mod tests {
         json!({ "stdout": stdout, "stderr": "", "code": 0 })
     }
 
+    // The version the registry says an app's reader was checked against.
+    fn checked(app: &str) -> &'static str {
+        xenonet_adapter::apps::app(app).and_then(|a| a.checked.as_deref()).expect("a version it was checked against")
+    }
+
     #[test]
     fn a_newer_version_than_the_readers_were_checked_against_warns_with_both() {
-        let v = release("claude.release", says("2.1.340 (Claude Code)\n"), false);
+        let v = release("claude.release", says("9.0.0 (Claude Code)\n"), false);
         assert_eq!(v["status"], json!("warn"));
         assert_eq!(
             v["detail"],
-            json!("XenoNet's reader was last checked against Claude Code 2.1.327; 2.1.340 is installed. If the map shows something wrong for its sessions, that version is the first suspect.")
+            json!(format!(
+                "XenoNet's reader was last checked against Claude Code {}; 9.0.0 is installed. If the map shows something wrong for its sessions, that version is the first suspect.",
+                checked("claude")
+            ))
         );
         assert!(v["fix"].is_string());
         let v = release("codex.release", says("codex-cli 9.0.0\n"), false);
         assert_eq!(v["status"], json!("warn"));
-        assert!(v["detail"].as_str().unwrap().contains("Codex 0.171.0; 9.0.0 is installed"), "{v}");
+        assert!(v["detail"].as_str().unwrap().contains(&format!("Codex {}; 9.0.0 is installed", checked("codex"))), "{v}");
         let v = release("grok.release", says("grok 9.0.0 (50ca579fa996) [stable]\n"), false);
         assert_eq!(v["status"], json!("warn"));
-        assert!(v["detail"].as_str().unwrap().contains("Grok Build 1.0.77; 9.0.0 is installed"), "{v}");
+        assert!(v["detail"].as_str().unwrap().contains(&format!("Grok Build {}; 9.0.0 is installed", checked("grok"))), "{v}");
     }
 
     #[test]
     fn the_checked_version_is_ok_and_an_older_one_is_a_note() {
-        let v = release("claude.release", says("2.1.327 (Claude Code)\n"), false);
+        let v = release("claude.release", says(&format!("{} (Claude Code)\n", checked("claude"))), false);
         assert_eq!(v["status"], json!("ok"));
-        assert!(v["detail"].as_str().unwrap().contains("2.1.327"), "{v}");
+        assert!(v["detail"].as_str().unwrap().contains(checked("claude")), "{v}");
         let v = release("claude.release", says("2.0.9 (Claude Code)\n"), false);
         assert_eq!(v["status"], json!("info"));
         let d = v["detail"].as_str().unwrap();
-        assert!(d.contains("2.0.9") && d.contains("2.1.327") && d.contains("older"), "{d}");
+        assert!(d.contains("2.0.9") && d.contains(checked("claude")) && d.contains("older"), "{d}");
     }
 
     #[test]
@@ -1080,5 +1086,24 @@ mod tests {
         let d = v["detail"].as_str().unwrap();
         assert!(d.contains("message.id is string now (first seen with 2.1.340)"), "{d}");
         assert!(d.contains("uuid is string now") && !d.contains("uuid is string now (first"), "a record that names no version names none: {d}");
+    }
+
+    #[test]
+    fn every_app_with_a_command_is_held_to_the_version_its_record_has() {
+        xenonet_platforms::install();
+        let mut held = Vec::new();
+        for p in xenonet_adapter::platforms().iter().filter(|p| p.command().is_some()) {
+            let v = release(&format!("{}.release", p.id()), says("99.0.0\n"), false);
+            let (status, detail) = (v["status"].as_str().unwrap(), v["detail"].as_str().unwrap());
+            // An app whose record has no version yet has nothing to be held to.
+            match p.app().checked.as_deref() {
+                Some(checked) => assert!(status == "warn" && detail.contains(&format!("{checked}; 99.0.0 is installed")), "{v}"),
+                None => assert!(status == "skip" && detail.contains("hasn't recorded a version"), "{v}"),
+            }
+            held.push(p.id());
+        }
+        for app in ["claude", "codex", "grok", "opencode", "copilot"] {
+            assert!(held.contains(&app), "{app} isn't in {held:?}");
+        }
     }
 }

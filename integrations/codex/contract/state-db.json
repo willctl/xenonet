@@ -1,0 +1,17 @@
+{
+  "state_5.sqlite": {
+    "project_roots": [
+      "path",
+      "position",
+      "project_id"
+    ],
+    "projects": [
+      "created_at_ms",
+      "id",
+      "metadata",
+      "name",
+      "position",
+      "updated_at_ms"
+    ]
+  }
+}

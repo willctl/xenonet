@@ -42,9 +42,10 @@ command keeps its own copy of the units the page prints
 
 The root `Cargo.toml` takes every crate in `crates/*` and `adapters/*`,
 with cargo's resolver 3, which picks dependency versions that build on the
-declared `rust-version`. The crates are edition 2021 and declare Rust 1.89,
-the oldest that Adytum builds on (`rmcp` needs 1.88), except `xenonet-net` and every crate
-that depends on it, which declare 1.91, the oldest that iroh builds on. `fuzz/` is a workspace of its own, since
+declared `rust-version`. The crates are edition 2021 and all declare
+Rust 1.91, the oldest that iroh and `notify` build on: they ship as one
+binary, and cargo resolves for the oldest any member declares, so one crate
+declaring less holds the rest back. `fuzz/` is a workspace of its own, since
 libFuzzer needs a nightly Rust.
 
 ### Crates
@@ -89,6 +90,7 @@ Each crate has one job. "Depends on" lists the XenoNet crates it uses
 | `adapters/git` | What XenoNet knows of a git checkout, read from git's own files | adapter, model, os |
 | `adapters/a2a` | Outbound A2A: the agents XenoNet calls by their Agent Card, over A2A 1.0's JSON-RPC binding | authz |
 | `adapters/mcp-catalog` | The generic MCP adapter: what each MCP server on the map offers, collected from the apps the registry marks as listing their servers' status and from the one server already configured, with nothing of its configuration or credentials (the McpInfo core) | adapter, api, os, text |
+| `adapters/modelproxy` (`xenonet-modelproxy`) | The credential proxy a confined run could call its model through ([confinement.md](confinement.md#model-calls-and-the-sign-in-of-a-run)): holds the real sign-in, takes a placeholder, passes one provider's model calls and refuses one that would have the provider reach another server. Nothing uses it yet. It names two model APIs, each in a file of its own | none |
 | `adapters/all` (`xenonet-platforms`) | Every adapter, in the registry's order, and `install()`, which puts them in place; and `Registry`, the registry as the HTTP routes ask it (`xenonet-api`'s `Apps`) | adapter, api and every adapter |
 
 **The core's domains.**
@@ -99,12 +101,12 @@ Each crate has one job. "Depends on" lists the XenoNet crates it uses
 | `xenonet-state` | The map's data: the graph, search, stats and digests, projects and identities, the decision model's checks; and the map's runtime | adapter, api, blocks, components, demo, model, os, schema, text, sources |
 | `xenonet-engine` | Which process sent a request (`procs`, `verify`), messages, claims and views, the index of the agents it knows, live delivery, and the network's side of them; what it keeps goes through the `Store` trait it defines (`store`), and it depends on no store: the root's runtime implements it over the store's tables | adapter, model, os, text |
 | `xenonet-actors` | The programs you allow in XenoNet: their registry, registration, reports, wakes, remote connections and tokens; the cloud assistants among them (`assistant`, [cloud-assistants.md](cloud-assistants.md)): the projection a grant sees, the six reads and their checks, the audit, grant credentials on disk and the tunnels; and the secret stores | adapter, api, authz, model, os, text |
-| `xenonet-store` | The one store, `<state>/xenonet.sqlite`: one writer in WAL mode, the schema's hash as its `user_version` (another version, or an `engine.sqlite` from before it, is left on disk and refused: set the machine up again), one store order (`meta.stored`) every chain and feed entry is numbered in, and the chains' entries; the domains' tables come as each moves in (`engine`: messages, claims, actors, grants, the network's presence and handoffs; `net`: the networks by id, their links' status and published services, the people this machine holds, presence blocks taken and token roots, with rosters and person chains as chain entries; `state`: what XenoNet saves for you, the layout, acks, marks, your settings and each app's, the projects folder's rules and what you said of identities, which xenonet-saved's Store core serves; `delivery`: the policy's settings and consent, the wake budget, the bounded audit log, the runs and the sessions started under a delegation; `a2a`: A2A's tasks; `projects`: projects and their checkouts on each machine, minted ids found from session folders and the roots the person names, a candidate joining its project only when the person confirms it, or, for a linked worktree, when its main checkout is confirmed and shares its git common dir; `agents`: each session's `agt_` id with the app's own id, pending rows for the sessions XenoNet starts, and other machines' agents by the machine that first named them; `feed`: where this machine writes its feed in each network, the kept entries it wrote and each member's ack, and what it applied and holds of the other members' feeds, a `FeedStore` whose calls join the transaction the engine applies an entry in). The file is the owner's alone. SQLite's types stay inside it | id, log, model, os, text |
+| `xenonet-store` | The one store, `<state>/xenonet.sqlite`: one writer in WAL mode, the schema's hash as its `user_version` (another version, or an `engine.sqlite` from before it, is left on disk and refused: set the machine up again; an index that only makes a read cheaper goes in `engine::INDEXES`, made at each open and outside the hash), one store order (`meta.stored`) every chain and feed entry is numbered in, and the chains' entries; the domains' tables come as each moves in (`engine`: messages, claims, actors, grants, the network's presence and handoffs; `net`: the networks by id, their links' status and published services, the people this machine holds, presence blocks taken and token roots, with rosters and person chains as chain entries; `state`: what XenoNet saves for you, the layout, acks, marks, your settings and each app's, the projects folder's rules and what you said of identities, which xenonet-saved's Store core serves; `delivery`: the policy's settings and consent, the wake budget, the bounded audit log, the runs and the sessions started under a delegation; `a2a`: A2A's tasks; `projects`: projects and their checkouts on each machine, minted ids found from session folders and the roots the person names, a candidate joining its project only when the person confirms it, or, for a linked worktree, when its main checkout is confirmed and shares its git common dir; `agents`: each session's `agt_` id with the app's own id, pending rows for the sessions XenoNet starts, and other machines' agents by the machine that first named them; `feed`: where this machine writes its feed in each network, the kept entries it wrote and each member's ack, and what it applied and holds of the other members' feeds, a `FeedStore` whose calls join the transaction the engine applies an entry in). The file is the owner's alone. SQLite's types stay inside it | id, log, model, os, text |
 | `xenonet-net` | The networks across machines ([network.md](network.md)), on iroh with no gateway: a host's keys, sealing, the `xenonet-net/2` envelope, the roster chain, tickets and joining over `xenonet/join/2`, the endpoint with admission, `xenonet/link/2` (generic over its admission and groups, so Xenolith's sync/2 runs on it too), holders, mailboxes, presence, services and window reads over `xenonet/svc/2`, an actor's own protocol over `forward(alpn)`, the check of a space entry the window signs (`space_sign`), and what a machine keeps of its networks and person, through its `Persist` trait (the composition root's, in `compose::net`, is the store) | id, log, authz, keys, model, os, text |
 | `xenonet-components` | XenoNet's install: the command on PATH, the service's settings, the version, the Service and Tools packages (checked, unpacked, switched, rolled back), starting the service at login, and the launcher | os, text |
 | `xenonet-saved` | What XenoNet saves for you, as the routes and the map ask it (the Store core): the store's `state` domain with what each change does to it, and the checkouts it keeps, as the registry's version control finds them. Its own crate because it joins the api's trait, the store's tables and the registry, none of which the store depends on, and the map's tests run on it | adapter, api, model, os, store, text |
 | `xenonet-door` | This machine's local door (`LocalDoor`, which the rules table asks before a route's handler runs), decided through `xenonet-authz` with no network. Its own crate because the api can't take authz within its limit and authz can't see the api | api, authz, id |
-| `xenonet-doctor` | Each check's verdict and wording, the summary, new problems, the diagnostics bundle; and the Doctor and Diagnostics cores | components, adapter, os, text, schema, api, engine, net, sources |
+| `xenonet-doctor` | Each check's verdict and wording, the summary, new problems, the diagnostics bundle; the run on this machine (`machine`), which the service and an `xenonet doctor` with no XenoNet to ask share, so they can't differ; and the Doctor and Diagnostics cores. What it asks of the store, the keys, the network, git and the process lookups, the root gives it (`compose::doctor`) | components, adapter, os, text, schema, api |
 
 **The runtime.** What runs the domains on this machine: tokio tasks,
 timers, child processes, files and the waits between them. Most of it is a
@@ -176,12 +178,12 @@ one needs a reason too.
 | `reqwest`, `rustls` (on ring) | HTTPS to the APIs XenoNet calls, with the system's certificates and proxy |
 | `ring`, `x25519-dalek`, `base64` | The network's signatures, sealing, HMAC and hashes, and its keys on disk |
 | `sha2`, `getrandom` | Hashes and random values: ids, nonces and the keys made at each start |
-| `biscuit-auth` (6) | Actors' grants and their page cursors, in `xenonet-authz` |
+| `biscuit-auth` (7) | Actors' grants and their page cursors, in `xenonet-authz` |
 | `ruzstd`, `flate2` | Codex's archived rollouts, in Rust alone so no build needs a C compiler; the refusals' gzip context and the component packages |
 | `regex`, `url`, `unicode-normalization`, `icu_normalizer` | Patterns without lookaround, URLs as the WHATWG standard reads them, names compared after NFKC and NFD, labels in NFC |
 | `portable-pty` | The terminal drawer's shells, in the service (a pty, ConPTY on Windows) |
 | `libc`, `windows-sys` | The few system calls std doesn't wrap, and Windows's job objects |
-| `adytum` (path, beside this checkout until its rewrite is pushed) | Cells, walls and the process runner: see [confinement](confinement.md) |
+| `adytum` (git, at the commit `Cargo.toml` pins) | Cells, walls and the process runner: see [confinement](confinement.md) |
 
 ## The layering
 
@@ -195,7 +197,7 @@ The rules, from goal 6. Every crate in `crates/` is in one class:
   crates.
 - **Composition crates**: `xenonet-state` and `xenonet-doctor` each hold
   a domain's runtime and wire several domains together. Each has a
-  ceiling of 7, its count when the ceilings were set, tagged with phase 7
+  ceiling, 7 and 4, its count when it last came down, tagged with phase 7
   of [direction.md](direction.md#order-of-work), the next one, and why it
   needs that many.
 - **Surfaces**: `xenonet-http`, `xenonet-mcp` and `xenonet-console`
@@ -244,10 +246,9 @@ Some words are an app's id and something else too. `NOT_AN_APP`, at the
 top of the script, lists each such literal the check lets through: the
 file, the exact text on the line and why. They are `"cursor"` as a
 page cursor (the MCP catalog, the assistant's reads, the network's window
-reads),
-`"pi"` as the Integrations core's method name, and `"codex"` as a field
-name in the project detection answer the HTTP golden files pin. An entry goes there only where the word means something other
-than the app, never for a branch on it.
+reads) and `"codex"` as a field name in the project detection answer the
+HTTP golden files pin. An entry goes there only where the word means
+something other than the app, never for a branch on it.
 
 Adytum follows its own rule in the script: `adytum` with no features (types, wall rules, the process runner) is a library any crate may use, and its features (the Lima and OpenShell drivers, the doctor, the fakes) are for the root and `xenonet-doctor` alone ([confinement](confinement.md)).
 
@@ -475,7 +476,7 @@ launcher keeps its own copy of the Tools' binary at
 
 ## Toolchain
 
-`rust-toolchain.toml` pins the latest stable Rust, 1.99.1, with rustfmt and
+`rust-toolchain.toml` pins the latest stable Rust, 1.100.1, with rustfmt and
 clippy; rustup installs it for the checkout without changing anyone's
 default. It moves to each new stable release once the workspace builds,
 tests and lints clean on it. A PATH can name a toolchain's own `cargo`,

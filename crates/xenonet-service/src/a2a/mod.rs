@@ -44,14 +44,14 @@ pub use xenonet_store::a2a as store;
 pub mod tasks;
 
 use crate::actor_caller::{Rate, BUCKETS};
-use crate::borrowed::{attest, platform, random_uuid, Sender};
+use crate::borrowed::{attest, random_uuid, Sender};
 use crate::cores::{Actors, Engine};
 use crate::http::{parse_target, Reply, ReplyBody};
 use ::a2a::methods;
 use ::a2a::{CancelTaskRequest, GetTaskRequest, ListTasksRequest, ListTasksResponse, SubscribeToTaskRequest};
 use bytes::Bytes;
 use card::CardSettings;
-use rpc::{json_reply, result, sse_error, sse_frame, sse_headers, RpcError};
+use rpc::{json_reply, result, sse_frame, sse_headers, RpcError};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -162,6 +162,8 @@ pub struct A2aParts {
 pub struct A2a {
     cores: A2aCores,
     store: Mutex<A2aStore>,
+    /// The store under it, for `forget`.
+    db: Arc<Db>,
     problem: Option<String>,
     buckets: Mutex<Buckets>,
     watches: Mutex<HashMap<String, watch::Sender<u64>>>,
@@ -224,7 +226,7 @@ fn int(v: &Value) -> Option<i64> {
 }
 
 /// The messages an inbox answered: a list, or `{ messages }`.
-fn messages_of(v: &Value) -> Vec<Value> {
+pub(crate) fn messages_of(v: &Value) -> Vec<Value> {
     match v {
         Value::Array(l) => l.clone(),
         Value::Object(o) => o.get("messages").and_then(Value::as_array).cloned().unwrap_or_default(),
@@ -239,10 +241,11 @@ impl A2a {
             Some(db) => db,
             None => Arc::new(Db::memory().map_err(|e| e.message)?),
         };
-        let (store, problem) = (A2aStore::new(db), None);
+        let (store, problem) = (A2aStore::new(db.clone()), None);
         Ok(Arc::new(A2a {
             cores: parts.cores,
             store: Mutex::new(store),
+            db,
             problem,
             buckets: Mutex::new(Buckets::new(BUCKETS)),
             watches: Mutex::new(HashMap::new()),
@@ -284,9 +287,11 @@ impl A2a {
     }
 
     /// An actor was removed: its tasks, threads and default target go with
-    /// its record.
+    /// its record. It's asked inside the store transaction that removes the
+    /// actor, so it doesn't take `store`'s lock, which a call holds while it
+    /// waits for that transaction to end.
     pub fn forget(&self, actor: &str) {
-        let _ = self.store.locked().forget_agent(actor);
+        let _ = A2aStore::new(self.db.clone()).forget_agent(actor);
     }
 
     /// For the Actors panel: the switch, the card's and endpoint's
@@ -334,8 +339,8 @@ impl A2a {
     // ---------- the JSON-RPC binding ----------
 
     /// One request to `/a2a`, from `actor`, whose gateway token the front
-    /// door checked. A JSON answer, or an event stream for the streaming
-    /// methods.
+    /// door checked. A JSON answer, or an event stream for a streaming
+    /// method that took the request.
     pub async fn handle(self: &Arc<Self>, actor: &A2aActor, req: A2aRequest) -> Reply {
         let t = self.now();
         // As if there were no /a2a, whatever the front door checked.
@@ -360,8 +365,10 @@ impl A2a {
             Ok(x) => x,
             Err((id, e)) => return json_reply(200, &e.to_json(&id), &[]),
         };
-        let streaming = methods::is_streaming(&method);
-        let fail = |e: RpcError| if streaming { sse_error(&id, &e) } else { json_reply(e.status, &e.to_json(&id), &[]) };
+        // A streaming method refused before its stream began answers in JSON
+        // too, as the official SDKs' servers do: their JavaScript client
+        // reads which error it was only from that, not from an event.
+        let fail = |e: RpcError| json_reply(e.status, &e.to_json(&id), &[]);
         let (_, query) = parse_target(&req.target);
         let asked = rpc::asked_version(&req.headers, &query);
         if !rpc::speaks(&asked) {
@@ -529,12 +536,12 @@ impl A2a {
     // ---------- streams ----------
 
     fn send_streaming(self: &Arc<Self>, actor: &A2aActor, id: Value, params: &Value) -> Result<Reply, RpcError> {
-        config_of(params)?;
+        let shown = Shown { history: config_of(params)?.history, artifacts: true };
         let start = match self.prepare(actor, params)? {
             Prepared::Existing(task) => Start::Follow(task),
             Prepared::New(p) => Start::Deliver(p),
         };
-        Ok(self.stream(actor, id, start))
+        Ok(self.stream(actor, id, start, shown))
     }
 
     async fn subscribe(self: &Arc<Self>, actor: &A2aActor, id: Value, params: &Value) -> Result<Reply, RpcError> {
@@ -544,18 +551,19 @@ impl A2a {
         if store::terminal(&t.state) {
             return Err(RpcError::unsupported(&format!("the task is {}; GetTask reads it", t.state)));
         }
-        Ok(self.stream(actor, id, Start::Follow(task)))
+        Ok(self.stream(actor, id, Start::Follow(task), Shown::ALL))
     }
 
-    fn stream(self: &Arc<Self>, actor: &A2aActor, id: Value, start: Start) -> Reply {
+    /// `shown` is how the task its first event holds is shown.
+    fn stream(self: &Arc<Self>, actor: &A2aActor, id: Value, start: Start, shown: Shown) -> Reply {
         let (tx, rx) = mpsc::unbounded_channel();
         let me = self.clone();
         let actor = actor.clone();
-        tokio::spawn(async move { me.run_stream(actor, id, start, tx).await });
+        tokio::spawn(async move { me.run_stream(actor, id, start, shown, tx).await });
         Reply { status: 200, headers: sse_headers(), body: ReplyBody::Stream(rx) }
     }
 
-    async fn run_stream(self: Arc<Self>, actor: A2aActor, id: Value, start: Start, tx: mpsc::UnboundedSender<Bytes>) {
+    async fn run_stream(self: Arc<Self>, actor: A2aActor, id: Value, start: Start, shown: Shown, tx: mpsc::UnboundedSender<Bytes>) {
         let send = |v: Value| tx.send(sse_frame(&result(&id, v))).is_ok();
         let deadline = Instant::now() + self.limits.stream;
         // The task as it is first, then each change.
@@ -568,7 +576,7 @@ impl A2a {
         };
         let known = match self.load(&actor.id, &task) {
             Ok((t, r)) => {
-                send(tasks::task_event(&t, &r, Shown::ALL));
+                send(tasks::task_event(&t, &r, shown));
                 (t.state, r.len())
             }
             Err(e) => {
@@ -707,7 +715,7 @@ impl A2a {
         let info = self.cores.actors.info(&actor.id);
         let name = info.as_ref().and_then(|i| i.get("name")).and_then(Value::as_str).unwrap_or(&actor.slug).to_string();
         let product = info.as_ref().and_then(|i| i.get("product")).and_then(|p| p.get("id")).and_then(Value::as_str).map(str::to_string);
-        let mut env = attest(Sender { id: &actor.id, kind: "actor", name: Some(name), product }, "gateway", &Value::Null, &self.home, self.now(), platform());
+        let mut env = attest(Sender { id: &actor.id, kind: "actor", name: Some(name), product }, "gateway", &Value::Null, &self.home, self.now());
         // The task is the message: its id is the message's mid.
         env["mid"] = json!(mid);
         env
@@ -760,6 +768,17 @@ impl A2a {
     }
 
     // ---------- replies coming in ----------
+
+    /// How many messages are kept aside for the actor: none of its tasks
+    /// was theirs to answer, so A2A has no way to give them to it.
+    pub fn aside(&self, actor: &str) -> i64 {
+        self.store.locked().loose_count(actor).unwrap_or(0)
+    }
+
+    /// Those messages, for the actor's MCP inbox, which gives each once.
+    pub fn take_aside(&self, actor: &str) -> Vec<Value> {
+        self.store.locked().take_loose(actor).unwrap_or_default()
+    }
 
     fn watch(&self, actor: &str) -> watch::Receiver<u64> {
         self.watches.locked().entry(actor.to_string()).or_insert_with(|| watch::channel(0).0).subscribe()

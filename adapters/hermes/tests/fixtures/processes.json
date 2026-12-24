@@ -1,0 +1,31 @@
+[
+ {
+  "session_id": "proc_ea9b27eed60a",
+  "command": "sleep 45",
+  "pid": 8589,
+  "pid_scope": "host",
+  "host_start_time": 196254,
+  "systemd_unit": "",
+  "wsl_chain": false,
+  "cwd": "/home/nova/atlas",
+  "started_at": 1798047061.2051928,
+  "task_id": "session:agent:main:local:dm:local-abababababababababababababababababababababababababababababababab",
+  "owner_task_id": "local-abababababababababababababababababababababababababababababababab",
+  "session_key": "agent:main:local:dm:local-abababababababababababababababababababababababababababababababab",
+  "watcher_platform": "",
+  "watcher_chat_id": "",
+  "watcher_user_id": "",
+  "watcher_user_name": "",
+  "watcher_thread_id": "",
+  "watcher_message_id": "",
+  "watcher_interval": 0,
+  "parent_session_id": "local-abababababababababababababababababababababababababababababababab",
+  "notify_on_complete": false,
+  "completion_output_chars": 0,
+  "watch_patterns": [],
+  "heartbeat_seconds": 0,
+  "persist_on_release": false,
+  "output_log": "",
+  "owner_pid": 14617
+ }
+]

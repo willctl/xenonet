@@ -1,0 +1,1500 @@
+{
+  "candidates": [
+    {
+      "availability": {
+        "available": true
+      },
+      "description": "What Codex takes.",
+      "id": "codex",
+      "name": "Codex",
+      "permissions": [
+        "suggest"
+      ],
+      "policy": {
+        "requires_confirmation": true
+      },
+      "risk": {
+        "level": "low"
+      },
+      "type": "subagent",
+      "verification": {
+        "source": "XenoNet observed sessions",
+        "status": "verified"
+      }
+    },
+    {
+      "availability": {
+        "available": false
+      },
+      "description": "What Claude Code takes.",
+      "id": "claude",
+      "name": "Claude Code",
+      "permissions": [
+        "suggest"
+      ],
+      "policy": {
+        "requires_confirmation": true
+      },
+      "risk": {
+        "level": "low"
+      },
+      "type": "subagent",
+      "verification": {
+        "source": "XenoNet observed sessions",
+        "status": "verified"
+      }
+    },
+    {
+      "availability": {
+        "available": true
+      },
+      "description": "What Human review takes.",
+      "id": "review",
+      "name": "Human review",
+      "permissions": [
+        "suggest"
+      ],
+      "policy": {
+        "requires_confirmation": true
+      },
+      "risk": {
+        "level": "low"
+      },
+      "type": "skill",
+      "verification": {
+        "source": "XenoNet observed sessions",
+        "status": "verified"
+      }
+    }
+  ],
+  "cases": [
+    {
+      "answer": {
+        "choice": "codex",
+        "confidence": 0.9,
+        "probabilities": {
+          "claude": 0.1,
+          "codex": 0.8,
+          "review": 0.1
+        },
+        "type": "choice"
+      },
+      "name": "sure",
+      "result": {
+        "decision": {
+          "candidates": [
+            {
+              "id": "claude",
+              "jev_confidence": 0.9,
+              "jev_probability": 0.1,
+              "jev_stage": "single",
+              "name": "Claude Code",
+              "router": {
+                "allowed": false,
+                "available": false,
+                "filter_reason": "capability_unavailable",
+                "filtered": true,
+                "requires_confirmation": true,
+                "risk_level": "low",
+                "verification_source": "XenoNet observed sessions",
+                "verification_status": "verified",
+                "verified": true
+              },
+              "router_rank": 2,
+              "type": "subagent"
+            },
+            {
+              "id": "codex",
+              "jev_confidence": 0.9,
+              "jev_probability": 0.8,
+              "jev_stage": "single",
+              "name": "Codex",
+              "router": {
+                "allowed": true,
+                "available": true,
+                "filter_reason": null,
+                "filtered": false,
+                "requires_confirmation": true,
+                "risk_level": "low",
+                "verification_source": "XenoNet observed sessions",
+                "verification_status": "verified",
+                "verified": true
+              },
+              "router_rank": 1,
+              "type": "subagent"
+            },
+            {
+              "id": "review",
+              "jev_confidence": 0.9,
+              "jev_probability": 0.1,
+              "jev_stage": "single",
+              "name": "Human review",
+              "router": {
+                "allowed": true,
+                "available": true,
+                "filter_reason": null,
+                "filtered": false,
+                "requires_confirmation": true,
+                "risk_level": "low",
+                "verification_source": "XenoNet observed sessions",
+                "verification_status": "verified",
+                "verified": true
+              },
+              "router_rank": 3,
+              "type": "skill"
+            }
+          ],
+          "jev_choice": "codex",
+          "kind": "choice",
+          "question": "Which single capability should handle this request?",
+          "selected": "codex"
+        },
+        "execution": {
+          "enabled": false,
+          "status": "not_started"
+        },
+        "fallback": {
+          "reason": null,
+          "type": null
+        },
+        "mode": "decision_only",
+        "provenance": {
+          "candidate_snapshot_hash": "sha256:921e3e19a4c8b279d12d75d124cdf6892422fe22c11de38668d4eb1b48bcb1e6",
+          "jev_provider": "XenoNet OpenRouter",
+          "policy_hash": "sha256:215d7d249070e563b16cb3a7b9fc0a2f5aec6dd12f5b2e4745a53ba18ba6ef79"
+        },
+        "raw_jev": {
+          "answers": {
+            "tool": {
+              "choice": "codex",
+              "confidence": 0.9,
+              "probabilities": {
+                "claude": 0.1,
+                "codex": 0.8,
+                "review": 0.1
+              },
+              "type": "choice"
+            }
+          },
+          "model": "made-up"
+        },
+        "status": "needs_confirmation"
+      }
+    },
+    {
+      "answer": {
+        "choice": "codex",
+        "confidence": 0.75,
+        "probabilities": {
+          "claude": 0.05,
+          "codex": 0.75,
+          "review": 0.2
+        },
+        "type": "choice"
+      },
+      "name": "at the threshold",
+      "result": {
+        "decision": {
+          "candidates": [
+            {
+              "id": "claude",
+              "jev_confidence": 0.75,
+              "jev_probability": 0.05,
+              "jev_stage": "single",
+              "name": "Claude Code",
+              "router": {
+                "allowed": false,
+                "available": false,
+                "filter_reason": "capability_unavailable",
+                "filtered": true,
+                "requires_confirmation": true,
+                "risk_level": "low",
+                "verification_source": "XenoNet observed sessions",
+                "verification_status": "verified",
+                "verified": true
+              },
+              "router_rank": 3,
+              "type": "subagent"
+            },
+            {
+              "id": "codex",
+              "jev_confidence": 0.75,
+              "jev_probability": 0.75,
+              "jev_stage": "single",
+              "name": "Codex",
+              "router": {
+                "allowed": true,
+                "available": true,
+                "filter_reason": null,
+                "filtered": false,
+                "requires_confirmation": true,
+                "risk_level": "low",
+                "verification_source": "XenoNet observed sessions",
+                "verification_status": "verified",
+                "verified": true
+              },
+              "router_rank": 1,
+              "type": "subagent"
+            },
+            {
+              "id": "review",
+              "jev_confidence": 0.75,
+              "jev_probability": 0.2,
+              "jev_stage": "single",
+              "name": "Human review",
+              "router": {
+                "allowed": true,
+                "available": true,
+                "filter_reason": null,
+                "filtered": false,
+                "requires_confirmation": true,
+                "risk_level": "low",
+                "verification_source": "XenoNet observed sessions",
+                "verification_status": "verified",
+                "verified": true
+              },
+              "router_rank": 2,
+              "type": "skill"
+            }
+          ],
+          "jev_choice": "codex",
+          "kind": "choice",
+          "question": "Which single capability should handle this request?",
+          "selected": "codex"
+        },
+        "execution": {
+          "enabled": false,
+          "status": "not_started"
+        },
+        "fallback": {
+          "reason": null,
+          "type": null
+        },
+        "mode": "decision_only",
+        "provenance": {
+          "candidate_snapshot_hash": "sha256:921e3e19a4c8b279d12d75d124cdf6892422fe22c11de38668d4eb1b48bcb1e6",
+          "jev_provider": "XenoNet OpenRouter",
+          "policy_hash": "sha256:215d7d249070e563b16cb3a7b9fc0a2f5aec6dd12f5b2e4745a53ba18ba6ef79"
+        },
+        "raw_jev": {
+          "answers": {
+            "tool": {
+              "choice": "codex",
+              "confidence": 0.75,
+              "probabilities": {
+                "claude": 0.05,
+                "codex": 0.75,
+                "review": 0.2
+              },
+              "type": "choice"
+            }
+          },
+          "model": "made-up"
+        },
+        "status": "needs_confirmation"
+      }
+    },
+    {
+      "answer": {
+        "choice": "codex",
+        "confidence": 0.6,
+        "probabilities": {
+          "claude": 0.2,
+          "codex": 0.6,
+          "review": 0.2
+        },
+        "type": "choice"
+      },
+      "name": "unsure",
+      "result": {
+        "decision": {
+          "candidates": [
+            {
+              "id": "claude",
+              "jev_confidence": 0.6,
+              "jev_probability": 0.2,
+              "jev_stage": "single",
+              "name": "Claude Code",
+              "router": {
+                "allowed": false,
+                "available": false,
+                "filter_reason": "capability_unavailable",
+                "filtered": true,
+                "requires_confirmation": true,
+                "risk_level": "low",
+                "verification_source": "XenoNet observed sessions",
+                "verification_status": "verified",
+                "verified": true
+              },
+              "router_rank": 2,
+              "type": "subagent"
+            },
+            {
+              "id": "codex",
+              "jev_confidence": 0.6,
+              "jev_probability": 0.6,
+              "jev_stage": "single",
+              "name": "Codex",
+              "router": {
+                "allowed": true,
+                "available": true,
+                "filter_reason": null,
+                "filtered": false,
+                "requires_confirmation": true,
+                "risk_level": "low",
+                "verification_source": "XenoNet observed sessions",
+                "verification_status": "verified",
+                "verified": true
+              },
+              "router_rank": 1,
+              "type": "subagent"
+            },
+            {
+              "id": "review",
+              "jev_confidence": 0.6,
+              "jev_probability": 0.2,
+              "jev_stage": "single",
+              "name": "Human review",
+              "router": {
+                "allowed": true,
+                "available": true,
+                "filter_reason": null,
+                "filtered": false,
+                "requires_confirmation": true,
+                "risk_level": "low",
+                "verification_source": "XenoNet observed sessions",
+                "verification_status": "verified",
+                "verified": true
+              },
+              "router_rank": 3,
+              "type": "skill"
+            }
+          ],
+          "jev_choice": "codex",
+          "kind": "choice",
+          "question": "Which single capability should handle this request?",
+          "selected": null
+        },
+        "execution": {
+          "enabled": false,
+          "status": "not_started"
+        },
+        "fallback": {
+          "reason": "Jev confidence 0.600 is below 0.750",
+          "type": "low_confidence"
+        },
+        "mode": "decision_only",
+        "provenance": {
+          "candidate_snapshot_hash": "sha256:921e3e19a4c8b279d12d75d124cdf6892422fe22c11de38668d4eb1b48bcb1e6",
+          "jev_provider": "XenoNet OpenRouter",
+          "policy_hash": "sha256:215d7d249070e563b16cb3a7b9fc0a2f5aec6dd12f5b2e4745a53ba18ba6ef79"
+        },
+        "raw_jev": {
+          "answers": {
+            "tool": {
+              "choice": "codex",
+              "confidence": 0.6,
+              "probabilities": {
+                "claude": 0.2,
+                "codex": 0.6,
+                "review": 0.2
+              },
+              "type": "choice"
+            }
+          },
+          "model": "made-up"
+        },
+        "status": "no_decision"
+      }
+    },
+    {
+      "answer": {
+        "choice": "review",
+        "probabilities": {
+          "claude": 0.1,
+          "codex": 0.1,
+          "review": 0.8
+        },
+        "type": "choice"
+      },
+      "name": "no confidence given",
+      "result": {
+        "decision": {
+          "candidates": [
+            {
+              "id": "claude",
+              "jev_confidence": 0.8,
+              "jev_probability": 0.1,
+              "jev_stage": "single",
+              "name": "Claude Code",
+              "router": {
+                "allowed": false,
+                "available": false,
+                "filter_reason": "capability_unavailable",
+                "filtered": true,
+                "requires_confirmation": true,
+                "risk_level": "low",
+                "verification_source": "XenoNet observed sessions",
+                "verification_status": "verified",
+                "verified": true
+              },
+              "router_rank": 2,
+              "type": "subagent"
+            },
+            {
+              "id": "codex",
+              "jev_confidence": 0.8,
+              "jev_probability": 0.1,
+              "jev_stage": "single",
+              "name": "Codex",
+              "router": {
+                "allowed": true,
+                "available": true,
+                "filter_reason": null,
+                "filtered": false,
+                "requires_confirmation": true,
+                "risk_level": "low",
+                "verification_source": "XenoNet observed sessions",
+                "verification_status": "verified",
+                "verified": true
+              },
+              "router_rank": 3,
+              "type": "subagent"
+            },
+            {
+              "id": "review",
+              "jev_confidence": 0.8,
+              "jev_probability": 0.8,
+              "jev_stage": "single",
+              "name": "Human review",
+              "router": {
+                "allowed": true,
+                "available": true,
+                "filter_reason": null,
+                "filtered": false,
+                "requires_confirmation": true,
+                "risk_level": "low",
+                "verification_source": "XenoNet observed sessions",
+                "verification_status": "verified",
+                "verified": true
+              },
+              "router_rank": 1,
+              "type": "skill"
+            }
+          ],
+          "jev_choice": "review",
+          "kind": "choice",
+          "question": "Which single capability should handle this request?",
+          "selected": "review"
+        },
+        "execution": {
+          "enabled": false,
+          "status": "not_started"
+        },
+        "fallback": {
+          "reason": null,
+          "type": null
+        },
+        "mode": "decision_only",
+        "provenance": {
+          "candidate_snapshot_hash": "sha256:921e3e19a4c8b279d12d75d124cdf6892422fe22c11de38668d4eb1b48bcb1e6",
+          "jev_provider": "XenoNet OpenRouter",
+          "policy_hash": "sha256:215d7d249070e563b16cb3a7b9fc0a2f5aec6dd12f5b2e4745a53ba18ba6ef79"
+        },
+        "raw_jev": {
+          "answers": {
+            "tool": {
+              "choice": "review",
+              "probabilities": {
+                "claude": 0.1,
+                "codex": 0.1,
+                "review": 0.8
+              },
+              "type": "choice"
+            }
+          },
+          "model": "made-up"
+        },
+        "status": "needs_confirmation"
+      }
+    },
+    {
+      "answer": {
+        "choice": "claude",
+        "confidence": 0.9,
+        "probabilities": {
+          "claude": 0.6,
+          "codex": 0.3,
+          "review": 0.1
+        },
+        "type": "choice"
+      },
+      "name": "one that isn't available",
+      "result": {
+        "decision": {
+          "candidates": [
+            {
+              "id": "claude",
+              "jev_confidence": 0.9,
+              "jev_probability": 0.6,
+              "jev_stage": "single",
+              "name": "Claude Code",
+              "router": {
+                "allowed": false,
+                "available": false,
+                "filter_reason": "capability_unavailable",
+                "filtered": true,
+                "requires_confirmation": true,
+                "risk_level": "low",
+                "verification_source": "XenoNet observed sessions",
+                "verification_status": "verified",
+                "verified": true
+              },
+              "router_rank": 1,
+              "type": "subagent"
+            },
+            {
+              "id": "codex",
+              "jev_confidence": 0.9,
+              "jev_probability": 0.3,
+              "jev_stage": "single",
+              "name": "Codex",
+              "router": {
+                "allowed": true,
+                "available": true,
+                "filter_reason": null,
+                "filtered": false,
+                "requires_confirmation": true,
+                "risk_level": "low",
+                "verification_source": "XenoNet observed sessions",
+                "verification_status": "verified",
+                "verified": true
+              },
+              "router_rank": 2,
+              "type": "subagent"
+            },
+            {
+              "id": "review",
+              "jev_confidence": 0.9,
+              "jev_probability": 0.1,
+              "jev_stage": "single",
+              "name": "Human review",
+              "router": {
+                "allowed": true,
+                "available": true,
+                "filter_reason": null,
+                "filtered": false,
+                "requires_confirmation": true,
+                "risk_level": "low",
+                "verification_source": "XenoNet observed sessions",
+                "verification_status": "verified",
+                "verified": true
+              },
+              "router_rank": 3,
+              "type": "skill"
+            }
+          ],
+          "jev_choice": "claude",
+          "kind": "choice",
+          "question": "Which single capability should handle this request?",
+          "selected": "codex"
+        },
+        "execution": {
+          "enabled": false,
+          "status": "not_started"
+        },
+        "fallback": {
+          "reason": "Jev selected claude, which was filtered; router selected the highest-probability safe candidate",
+          "type": "manual_review"
+        },
+        "mode": "decision_only",
+        "provenance": {
+          "candidate_snapshot_hash": "sha256:921e3e19a4c8b279d12d75d124cdf6892422fe22c11de38668d4eb1b48bcb1e6",
+          "jev_provider": "XenoNet OpenRouter",
+          "policy_hash": "sha256:215d7d249070e563b16cb3a7b9fc0a2f5aec6dd12f5b2e4745a53ba18ba6ef79"
+        },
+        "raw_jev": {
+          "answers": {
+            "tool": {
+              "choice": "claude",
+              "confidence": 0.9,
+              "probabilities": {
+                "claude": 0.6,
+                "codex": 0.3,
+                "review": 0.1
+              },
+              "type": "choice"
+            }
+          },
+          "model": "made-up"
+        },
+        "status": "needs_confirmation"
+      }
+    },
+    {
+      "answer": {
+        "choice": "review",
+        "confidence": 0.8,
+        "probabilities": {
+          "claude": 0.1,
+          "codex": 0.45,
+          "review": 0.45
+        },
+        "type": "choice"
+      },
+      "name": "a tie",
+      "result": {
+        "decision": {
+          "candidates": [
+            {
+              "id": "claude",
+              "jev_confidence": 0.8,
+              "jev_probability": 0.1,
+              "jev_stage": "single",
+              "name": "Claude Code",
+              "router": {
+                "allowed": false,
+                "available": false,
+                "filter_reason": "capability_unavailable",
+                "filtered": true,
+                "requires_confirmation": true,
+                "risk_level": "low",
+                "verification_source": "XenoNet observed sessions",
+                "verification_status": "verified",
+                "verified": true
+              },
+              "router_rank": 3,
+              "type": "subagent"
+            },
+            {
+              "id": "codex",
+              "jev_confidence": 0.8,
+              "jev_probability": 0.45,
+              "jev_stage": "single",
+              "name": "Codex",
+              "router": {
+                "allowed": true,
+                "available": true,
+                "filter_reason": null,
+                "filtered": false,
+                "requires_confirmation": true,
+                "risk_level": "low",
+                "verification_source": "XenoNet observed sessions",
+                "verification_status": "verified",
+                "verified": true
+              },
+              "router_rank": 1,
+              "type": "subagent"
+            },
+            {
+              "id": "review",
+              "jev_confidence": 0.8,
+              "jev_probability": 0.45,
+              "jev_stage": "single",
+              "name": "Human review",
+              "router": {
+                "allowed": true,
+                "available": true,
+                "filter_reason": null,
+                "filtered": false,
+                "requires_confirmation": true,
+                "risk_level": "low",
+                "verification_source": "XenoNet observed sessions",
+                "verification_status": "verified",
+                "verified": true
+              },
+              "router_rank": 2,
+              "type": "skill"
+            }
+          ],
+          "jev_choice": "review",
+          "kind": "choice",
+          "question": "Which single capability should handle this request?",
+          "selected": "codex"
+        },
+        "execution": {
+          "enabled": false,
+          "status": "not_started"
+        },
+        "fallback": {
+          "reason": "Jev selected review, which was filtered; router selected the highest-probability safe candidate",
+          "type": "manual_review"
+        },
+        "mode": "decision_only",
+        "provenance": {
+          "candidate_snapshot_hash": "sha256:921e3e19a4c8b279d12d75d124cdf6892422fe22c11de38668d4eb1b48bcb1e6",
+          "jev_provider": "XenoNet OpenRouter",
+          "policy_hash": "sha256:215d7d249070e563b16cb3a7b9fc0a2f5aec6dd12f5b2e4745a53ba18ba6ef79"
+        },
+        "raw_jev": {
+          "answers": {
+            "tool": {
+              "choice": "review",
+              "confidence": 0.8,
+              "probabilities": {
+                "claude": 0.1,
+                "codex": 0.45,
+                "review": 0.45
+              },
+              "type": "choice"
+            }
+          },
+          "model": "made-up"
+        },
+        "status": "needs_confirmation"
+      }
+    },
+    {
+      "answer": {
+        "choice": "review",
+        "confidence": 0.8,
+        "probabilities": {
+          "claude": 0.1,
+          "codex": 0.7,
+          "review": 0.2
+        },
+        "type": "choice"
+      },
+      "name": "a choice that isn't the likeliest",
+      "result": {
+        "decision": {
+          "candidates": [
+            {
+              "id": "claude",
+              "jev_confidence": 0.8,
+              "jev_probability": 0.1,
+              "jev_stage": "single",
+              "name": "Claude Code",
+              "router": {
+                "allowed": false,
+                "available": false,
+                "filter_reason": "capability_unavailable",
+                "filtered": true,
+                "requires_confirmation": true,
+                "risk_level": "low",
+                "verification_source": "XenoNet observed sessions",
+                "verification_status": "verified",
+                "verified": true
+              },
+              "router_rank": 3,
+              "type": "subagent"
+            },
+            {
+              "id": "codex",
+              "jev_confidence": 0.8,
+              "jev_probability": 0.7,
+              "jev_stage": "single",
+              "name": "Codex",
+              "router": {
+                "allowed": true,
+                "available": true,
+                "filter_reason": null,
+                "filtered": false,
+                "requires_confirmation": true,
+                "risk_level": "low",
+                "verification_source": "XenoNet observed sessions",
+                "verification_status": "verified",
+                "verified": true
+              },
+              "router_rank": 1,
+              "type": "subagent"
+            },
+            {
+              "id": "review",
+              "jev_confidence": 0.8,
+              "jev_probability": 0.2,
+              "jev_stage": "single",
+              "name": "Human review",
+              "router": {
+                "allowed": true,
+                "available": true,
+                "filter_reason": null,
+                "filtered": false,
+                "requires_confirmation": true,
+                "risk_level": "low",
+                "verification_source": "XenoNet observed sessions",
+                "verification_status": "verified",
+                "verified": true
+              },
+              "router_rank": 2,
+              "type": "skill"
+            }
+          ],
+          "jev_choice": "review",
+          "kind": "choice",
+          "question": "Which single capability should handle this request?",
+          "selected": "codex"
+        },
+        "execution": {
+          "enabled": false,
+          "status": "not_started"
+        },
+        "fallback": {
+          "reason": "Jev selected review, which was filtered; router selected the highest-probability safe candidate",
+          "type": "manual_review"
+        },
+        "mode": "decision_only",
+        "provenance": {
+          "candidate_snapshot_hash": "sha256:921e3e19a4c8b279d12d75d124cdf6892422fe22c11de38668d4eb1b48bcb1e6",
+          "jev_provider": "XenoNet OpenRouter",
+          "policy_hash": "sha256:215d7d249070e563b16cb3a7b9fc0a2f5aec6dd12f5b2e4745a53ba18ba6ef79"
+        },
+        "raw_jev": {
+          "answers": {
+            "tool": {
+              "choice": "review",
+              "confidence": 0.8,
+              "probabilities": {
+                "claude": 0.1,
+                "codex": 0.7,
+                "review": 0.2
+              },
+              "type": "choice"
+            }
+          },
+          "model": "made-up"
+        },
+        "status": "needs_confirmation"
+      }
+    },
+    {
+      "answer": {
+        "choice": "gemini",
+        "confidence": 0.9,
+        "probabilities": {
+          "claude": 0.1,
+          "codex": 0.1,
+          "review": 0.8
+        },
+        "type": "choice"
+      },
+      "name": "nobody known",
+      "result": {
+        "decision": {
+          "candidates": [
+            {
+              "id": "claude",
+              "jev_confidence": null,
+              "jev_probability": null,
+              "jev_stage": null,
+              "name": "Claude Code",
+              "router": {
+                "allowed": false,
+                "available": false,
+                "filter_reason": "capability_unavailable",
+                "filtered": true,
+                "requires_confirmation": true,
+                "risk_level": "low",
+                "verification_source": "XenoNet observed sessions",
+                "verification_status": "verified",
+                "verified": true
+              },
+              "router_rank": null,
+              "type": "subagent"
+            },
+            {
+              "id": "codex",
+              "jev_confidence": null,
+              "jev_probability": null,
+              "jev_stage": null,
+              "name": "Codex",
+              "router": {
+                "allowed": true,
+                "available": true,
+                "filter_reason": null,
+                "filtered": false,
+                "requires_confirmation": true,
+                "risk_level": "low",
+                "verification_source": "XenoNet observed sessions",
+                "verification_status": "verified",
+                "verified": true
+              },
+              "router_rank": null,
+              "type": "subagent"
+            },
+            {
+              "id": "review",
+              "jev_confidence": null,
+              "jev_probability": null,
+              "jev_stage": null,
+              "name": "Human review",
+              "router": {
+                "allowed": true,
+                "available": true,
+                "filter_reason": null,
+                "filtered": false,
+                "requires_confirmation": true,
+                "risk_level": "low",
+                "verification_source": "XenoNet observed sessions",
+                "verification_status": "verified",
+                "verified": true
+              },
+              "router_rank": null,
+              "type": "skill"
+            }
+          ],
+          "jev_choice": null,
+          "kind": "choice",
+          "question": "Which single capability should handle this request?",
+          "selected": null
+        },
+        "error": {
+          "code": "jev_malformed_response",
+          "message": "Jev selected unknown capability gemini"
+        },
+        "execution": {
+          "enabled": false,
+          "status": "not_started"
+        },
+        "fallback": {
+          "reason": "Jev selected unknown capability gemini",
+          "type": "provider_error"
+        },
+        "mode": "decision_only",
+        "provenance": {
+          "candidate_snapshot_hash": "sha256:921e3e19a4c8b279d12d75d124cdf6892422fe22c11de38668d4eb1b48bcb1e6",
+          "jev_provider": "XenoNet OpenRouter",
+          "policy_hash": "sha256:215d7d249070e563b16cb3a7b9fc0a2f5aec6dd12f5b2e4745a53ba18ba6ef79"
+        },
+        "raw_jev": {
+          "answers": {
+            "tool": {
+              "choice": "gemini",
+              "confidence": 0.9,
+              "probabilities": {
+                "claude": 0.1,
+                "codex": 0.1,
+                "review": 0.8
+              },
+              "type": "choice"
+            }
+          },
+          "model": "made-up"
+        },
+        "status": "no_decision"
+      }
+    },
+    {
+      "answer": {
+        "choice": "codex",
+        "confidence": 0.9,
+        "probabilities": {
+          "codex": 1
+        },
+        "type": "choice"
+      },
+      "name": "a probability missing",
+      "result": {
+        "decision": {
+          "candidates": [
+            {
+              "id": "claude",
+              "jev_confidence": null,
+              "jev_probability": null,
+              "jev_stage": null,
+              "name": "Claude Code",
+              "router": {
+                "allowed": false,
+                "available": false,
+                "filter_reason": "capability_unavailable",
+                "filtered": true,
+                "requires_confirmation": true,
+                "risk_level": "low",
+                "verification_source": "XenoNet observed sessions",
+                "verification_status": "verified",
+                "verified": true
+              },
+              "router_rank": null,
+              "type": "subagent"
+            },
+            {
+              "id": "codex",
+              "jev_confidence": null,
+              "jev_probability": null,
+              "jev_stage": null,
+              "name": "Codex",
+              "router": {
+                "allowed": true,
+                "available": true,
+                "filter_reason": null,
+                "filtered": false,
+                "requires_confirmation": true,
+                "risk_level": "low",
+                "verification_source": "XenoNet observed sessions",
+                "verification_status": "verified",
+                "verified": true
+              },
+              "router_rank": null,
+              "type": "subagent"
+            },
+            {
+              "id": "review",
+              "jev_confidence": null,
+              "jev_probability": null,
+              "jev_stage": null,
+              "name": "Human review",
+              "router": {
+                "allowed": true,
+                "available": true,
+                "filter_reason": null,
+                "filtered": false,
+                "requires_confirmation": true,
+                "risk_level": "low",
+                "verification_source": "XenoNet observed sessions",
+                "verification_status": "verified",
+                "verified": true
+              },
+              "router_rank": null,
+              "type": "skill"
+            }
+          ],
+          "jev_choice": null,
+          "kind": "choice",
+          "question": "Which single capability should handle this request?",
+          "selected": null
+        },
+        "error": {
+          "code": "jev_malformed_response",
+          "message": "Jev response omitted probabilities for claude, review"
+        },
+        "execution": {
+          "enabled": false,
+          "status": "not_started"
+        },
+        "fallback": {
+          "reason": "Jev response omitted probabilities for claude, review",
+          "type": "provider_error"
+        },
+        "mode": "decision_only",
+        "provenance": {
+          "candidate_snapshot_hash": "sha256:921e3e19a4c8b279d12d75d124cdf6892422fe22c11de38668d4eb1b48bcb1e6",
+          "jev_provider": "XenoNet OpenRouter",
+          "policy_hash": "sha256:215d7d249070e563b16cb3a7b9fc0a2f5aec6dd12f5b2e4745a53ba18ba6ef79"
+        },
+        "raw_jev": {
+          "answers": {
+            "tool": {
+              "choice": "codex",
+              "confidence": 0.9,
+              "probabilities": {
+                "codex": 1
+              },
+              "type": "choice"
+            }
+          },
+          "model": "made-up"
+        },
+        "status": "no_decision"
+      }
+    },
+    {
+      "answer": {
+        "choice": "codex",
+        "confidence": 0.9,
+        "probabilities": {
+          "claude": 0,
+          "codex": 1.2,
+          "review": 0
+        },
+        "type": "choice"
+      },
+      "name": "a probability above one",
+      "result": {
+        "decision": {
+          "candidates": [
+            {
+              "id": "claude",
+              "jev_confidence": null,
+              "jev_probability": null,
+              "jev_stage": null,
+              "name": "Claude Code",
+              "router": {
+                "allowed": false,
+                "available": false,
+                "filter_reason": "capability_unavailable",
+                "filtered": true,
+                "requires_confirmation": true,
+                "risk_level": "low",
+                "verification_source": "XenoNet observed sessions",
+                "verification_status": "verified",
+                "verified": true
+              },
+              "router_rank": null,
+              "type": "subagent"
+            },
+            {
+              "id": "codex",
+              "jev_confidence": null,
+              "jev_probability": null,
+              "jev_stage": null,
+              "name": "Codex",
+              "router": {
+                "allowed": true,
+                "available": true,
+                "filter_reason": null,
+                "filtered": false,
+                "requires_confirmation": true,
+                "risk_level": "low",
+                "verification_source": "XenoNet observed sessions",
+                "verification_status": "verified",
+                "verified": true
+              },
+              "router_rank": null,
+              "type": "subagent"
+            },
+            {
+              "id": "review",
+              "jev_confidence": null,
+              "jev_probability": null,
+              "jev_stage": null,
+              "name": "Human review",
+              "router": {
+                "allowed": true,
+                "available": true,
+                "filter_reason": null,
+                "filtered": false,
+                "requires_confirmation": true,
+                "risk_level": "low",
+                "verification_source": "XenoNet observed sessions",
+                "verification_status": "verified",
+                "verified": true
+              },
+              "router_rank": null,
+              "type": "skill"
+            }
+          ],
+          "jev_choice": null,
+          "kind": "choice",
+          "question": "Which single capability should handle this request?",
+          "selected": null
+        },
+        "error": {
+          "code": "jev_malformed_response",
+          "message": "Invalid probability for codex"
+        },
+        "execution": {
+          "enabled": false,
+          "status": "not_started"
+        },
+        "fallback": {
+          "reason": "Invalid probability for codex",
+          "type": "provider_error"
+        },
+        "mode": "decision_only",
+        "provenance": {
+          "candidate_snapshot_hash": "sha256:921e3e19a4c8b279d12d75d124cdf6892422fe22c11de38668d4eb1b48bcb1e6",
+          "jev_provider": "XenoNet OpenRouter",
+          "policy_hash": "sha256:215d7d249070e563b16cb3a7b9fc0a2f5aec6dd12f5b2e4745a53ba18ba6ef79"
+        },
+        "raw_jev": null,
+        "status": "no_decision"
+      }
+    },
+    {
+      "answer": {
+        "choice": "codex",
+        "confidence": 1.5,
+        "probabilities": {
+          "claude": 0,
+          "codex": 1,
+          "review": 0
+        },
+        "type": "choice"
+      },
+      "name": "a confidence above one",
+      "result": {
+        "decision": {
+          "candidates": [
+            {
+              "id": "claude",
+              "jev_confidence": null,
+              "jev_probability": null,
+              "jev_stage": null,
+              "name": "Claude Code",
+              "router": {
+                "allowed": false,
+                "available": false,
+                "filter_reason": "capability_unavailable",
+                "filtered": true,
+                "requires_confirmation": true,
+                "risk_level": "low",
+                "verification_source": "XenoNet observed sessions",
+                "verification_status": "verified",
+                "verified": true
+              },
+              "router_rank": null,
+              "type": "subagent"
+            },
+            {
+              "id": "codex",
+              "jev_confidence": null,
+              "jev_probability": null,
+              "jev_stage": null,
+              "name": "Codex",
+              "router": {
+                "allowed": true,
+                "available": true,
+                "filter_reason": null,
+                "filtered": false,
+                "requires_confirmation": true,
+                "risk_level": "low",
+                "verification_source": "XenoNet observed sessions",
+                "verification_status": "verified",
+                "verified": true
+              },
+              "router_rank": null,
+              "type": "subagent"
+            },
+            {
+              "id": "review",
+              "jev_confidence": null,
+              "jev_probability": null,
+              "jev_stage": null,
+              "name": "Human review",
+              "router": {
+                "allowed": true,
+                "available": true,
+                "filter_reason": null,
+                "filtered": false,
+                "requires_confirmation": true,
+                "risk_level": "low",
+                "verification_source": "XenoNet observed sessions",
+                "verification_status": "verified",
+                "verified": true
+              },
+              "router_rank": null,
+              "type": "skill"
+            }
+          ],
+          "jev_choice": null,
+          "kind": "choice",
+          "question": "Which single capability should handle this request?",
+          "selected": null
+        },
+        "error": {
+          "code": "jev_malformed_response",
+          "message": "Invalid confidence"
+        },
+        "execution": {
+          "enabled": false,
+          "status": "not_started"
+        },
+        "fallback": {
+          "reason": "Invalid confidence",
+          "type": "provider_error"
+        },
+        "mode": "decision_only",
+        "provenance": {
+          "candidate_snapshot_hash": "sha256:921e3e19a4c8b279d12d75d124cdf6892422fe22c11de38668d4eb1b48bcb1e6",
+          "jev_provider": "XenoNet OpenRouter",
+          "policy_hash": "sha256:215d7d249070e563b16cb3a7b9fc0a2f5aec6dd12f5b2e4745a53ba18ba6ef79"
+        },
+        "raw_jev": null,
+        "status": "no_decision"
+      }
+    },
+    {
+      "answer": {
+        "score": 3,
+        "type": "score"
+      },
+      "name": "another kind of answer",
+      "result": {
+        "decision": {
+          "candidates": [
+            {
+              "id": "claude",
+              "jev_confidence": null,
+              "jev_probability": null,
+              "jev_stage": null,
+              "name": "Claude Code",
+              "router": {
+                "allowed": false,
+                "available": false,
+                "filter_reason": "capability_unavailable",
+                "filtered": true,
+                "requires_confirmation": true,
+                "risk_level": "low",
+                "verification_source": "XenoNet observed sessions",
+                "verification_status": "verified",
+                "verified": true
+              },
+              "router_rank": null,
+              "type": "subagent"
+            },
+            {
+              "id": "codex",
+              "jev_confidence": null,
+              "jev_probability": null,
+              "jev_stage": null,
+              "name": "Codex",
+              "router": {
+                "allowed": true,
+                "available": true,
+                "filter_reason": null,
+                "filtered": false,
+                "requires_confirmation": true,
+                "risk_level": "low",
+                "verification_source": "XenoNet observed sessions",
+                "verification_status": "verified",
+                "verified": true
+              },
+              "router_rank": null,
+              "type": "subagent"
+            },
+            {
+              "id": "review",
+              "jev_confidence": null,
+              "jev_probability": null,
+              "jev_stage": null,
+              "name": "Human review",
+              "router": {
+                "allowed": true,
+                "available": true,
+                "filter_reason": null,
+                "filtered": false,
+                "requires_confirmation": true,
+                "risk_level": "low",
+                "verification_source": "XenoNet observed sessions",
+                "verification_status": "verified",
+                "verified": true
+              },
+              "router_rank": null,
+              "type": "skill"
+            }
+          ],
+          "jev_choice": null,
+          "kind": "choice",
+          "question": "Which single capability should handle this request?",
+          "selected": null
+        },
+        "error": {
+          "code": "jev_malformed_response",
+          "message": "answers.tool is not a Choice answer"
+        },
+        "execution": {
+          "enabled": false,
+          "status": "not_started"
+        },
+        "fallback": {
+          "reason": "answers.tool is not a Choice answer",
+          "type": "provider_error"
+        },
+        "mode": "decision_only",
+        "provenance": {
+          "candidate_snapshot_hash": "sha256:921e3e19a4c8b279d12d75d124cdf6892422fe22c11de38668d4eb1b48bcb1e6",
+          "jev_provider": "XenoNet OpenRouter",
+          "policy_hash": "sha256:215d7d249070e563b16cb3a7b9fc0a2f5aec6dd12f5b2e4745a53ba18ba6ef79"
+        },
+        "raw_jev": null,
+        "status": "no_decision"
+      }
+    },
+    {
+      "answer": null,
+      "name": "no answer",
+      "result": {
+        "decision": {
+          "candidates": [
+            {
+              "id": "claude",
+              "jev_confidence": null,
+              "jev_probability": null,
+              "jev_stage": null,
+              "name": "Claude Code",
+              "router": {
+                "allowed": false,
+                "available": false,
+                "filter_reason": "capability_unavailable",
+                "filtered": true,
+                "requires_confirmation": true,
+                "risk_level": "low",
+                "verification_source": "XenoNet observed sessions",
+                "verification_status": "verified",
+                "verified": true
+              },
+              "router_rank": null,
+              "type": "subagent"
+            },
+            {
+              "id": "codex",
+              "jev_confidence": null,
+              "jev_probability": null,
+              "jev_stage": null,
+              "name": "Codex",
+              "router": {
+                "allowed": true,
+                "available": true,
+                "filter_reason": null,
+                "filtered": false,
+                "requires_confirmation": true,
+                "risk_level": "low",
+                "verification_source": "XenoNet observed sessions",
+                "verification_status": "verified",
+                "verified": true
+              },
+              "router_rank": null,
+              "type": "subagent"
+            },
+            {
+              "id": "review",
+              "jev_confidence": null,
+              "jev_probability": null,
+              "jev_stage": null,
+              "name": "Human review",
+              "router": {
+                "allowed": true,
+                "available": true,
+                "filter_reason": null,
+                "filtered": false,
+                "requires_confirmation": true,
+                "risk_level": "low",
+                "verification_source": "XenoNet observed sessions",
+                "verification_status": "verified",
+                "verified": true
+              },
+              "router_rank": null,
+              "type": "skill"
+            }
+          ],
+          "jev_choice": null,
+          "kind": "choice",
+          "question": "Which single capability should handle this request?",
+          "selected": null
+        },
+        "error": {
+          "code": "jev_malformed_response",
+          "message": "Jev response is missing answers.tool"
+        },
+        "execution": {
+          "enabled": false,
+          "status": "not_started"
+        },
+        "fallback": {
+          "reason": "Jev response is missing answers.tool",
+          "type": "provider_error"
+        },
+        "mode": "decision_only",
+        "provenance": {
+          "candidate_snapshot_hash": "sha256:921e3e19a4c8b279d12d75d124cdf6892422fe22c11de38668d4eb1b48bcb1e6",
+          "jev_provider": "XenoNet OpenRouter",
+          "policy_hash": "sha256:215d7d249070e563b16cb3a7b9fc0a2f5aec6dd12f5b2e4745a53ba18ba6ef79"
+        },
+        "raw_jev": null,
+        "status": "no_decision"
+      }
+    }
+  ],
+  "license": "MIT License",
+  "policy": {
+    "allowed_risk_levels": [
+      "low"
+    ],
+    "confirmation_risk_levels": [
+      "low"
+    ],
+    "min_confidence": 0.75,
+    "require_verified_candidates": true,
+    "single_stage_max_candidates": 32
+  }
+}

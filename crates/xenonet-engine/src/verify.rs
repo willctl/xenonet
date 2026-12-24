@@ -12,16 +12,22 @@
 //!   2. Claude Code sends its HTTP hooks from its own process, which makes
 //!      them the word on which process holds which session: when that
 //!      process is signed by Anthropic, they pin the session to it (its pid
-//!      and start time, since pids are reused).
+//!      and start time, since pids are reused). On Linux and Windows nothing
+//!      says who signed a program, so there its name is taken.
 //!   3. A request for a session pinned to a process that's still running
 //!      must come from under that process. A session with no such pin goes
 //!      to the first process that names it, until Claude Code's own hooks
-//!      say otherwise.
+//!      say otherwise, or until the session ends (its SessionEnd hook):
+//!      Codex runs every interactive thread in one background server, which
+//!      outlives them, so there a thread is held to that server and not to
+//!      its own terminal.
 //!
 //! What's yours (connecting your agents, removing actors) is refused from
 //! under any agent; the window's own routes only pass from XenoNet's own
-//! app with no agent nearer; actors' tokens are held to their processes;
-//! where XenoNet can look, a request whose process it can't see is refused.
+//! app with no agent nearer; actors' tokens are held to their processes (on
+//! Linux and Windows, only never under an agent); where XenoNet can look, a
+//! request whose process it can't see is refused, but for one in a session's
+//! name that brought a credential, which passes unchecked.
 //! The module's own comments say each rule in full.
 //!
 //! The pins are the engine store's own. The processes and the clock come
@@ -233,18 +239,24 @@ pub fn own_of(chain: &[Link]) -> &[Link] {
     }
 }
 
+/// Why an actor's request (or one to register an actor, `registering`) from
+/// under an agent is refused, or None when no agent is above it.
+fn under_agent(chain: &[Link], registering: bool) -> Option<String> {
+    let a = a_app(chain.iter().find_map(|p| p.agent)?);
+    Some(if registering {
+        format!("a session can't register an actor, only ask you to, and this came from under {a} process")
+    } else {
+        format!("an actor's token doesn't work from under a session, and this came from under {a} process")
+    })
+}
+
 /// Why an actor's request (or a request to register one, `registering`)
 /// can't come from this chain, nearest process first, or None when it can.
 /// `product`: the product the actor is one of, or None for one of your
 /// own; `pid`: the process the request names as the actor's, if any.
 pub fn actor_refusal(chain: &[Link], product: Option<&str>, pid: Option<f64>, registering: bool) -> Option<String> {
-    if let Some(agent) = chain.iter().find_map(|p| p.agent) {
-        let a = a_app(agent);
-        return Some(if registering {
-            format!("a session can't register an actor, only ask you to, and this came from under {a} process")
-        } else {
-            format!("an actor's token doesn't work from under a session, and this came from under {a} process")
-        });
+    if let Some(why) = under_agent(chain, registering) {
+        return Some(why);
     }
     if let Some(own) = chain.first().and_then(|p| p.product).filter(|pr| pr.role == "app") {
         let what = if registering { "register an actor" } else { "use an actor's token" };
@@ -399,16 +411,36 @@ impl Verifier {
 
     /// `hook`: the request is one of the app's hooks, which for Claude Code
     /// may come from Claude Code itself. { ok, checked, root?, reason? }.
+    /// Wherever XenoNet sees processes' chains; only on macOS can it also
+    /// say who signed them.
     pub fn check(&self, h: &mut dyn Host, agent: &str, hook: bool) -> Result<Verdict> {
         let app = agent.split(':').next().unwrap_or("");
         if app_name(app).is_none() {
             return Ok(self.refuse(h, Some(agent), &uncheckable(agent, app)));
         }
-        if !h.supported() {
+        if !h.chains() {
             return Ok(self.pass());
         }
-        let (pid, chain) = Self::see(h, false);
+        let signs = h.supported();
+        let own_hook = hook && rules(app).is_some_and(|r| r.pins_by_hook);
+        let (pid, mut chain) = Self::see(h, false);
+        // On Linux and Windows the table comes with each executable's path,
+        // so where no name says the app, the path may. The name comes first:
+        // an app starts helpers from its own executable (Codex's Linux
+        // sandbox), and the session is held by the app, not by one of them.
+        if let Some(pid) = pid.filter(|_| !signs && !chain.iter().any(|p| p.agent == Some(app))) {
+            chain = h.chain(pid, true, true);
+        }
         if pid.is_none() {
+            // The app's own hooks bring no credential: with no process to
+            // see, nothing at all says who sent this one.
+            if own_hook {
+                return Ok(self.unseen(
+                    h,
+                    Some(agent),
+                    &format!("{}'s hooks have to come from {} process, and XenoNet couldn't see which program sent this", app_name(app).unwrap_or(app), a_app(app)),
+                ));
+            }
             return Ok(self.pass());
         }
         if chain.is_empty() {
@@ -444,12 +476,14 @@ impl Verifier {
             }
         }
         // Claude Code itself, in one of its HTTP hooks: this process holds
-        // the session.
-        if hook && rules(app).is_some_and(|r| r.pins_by_hook) && chain[0].row.pid == holder.row.pid && h.signed(holder) {
+        // the session, even while another does (a session resumed in a
+        // second terminal). Where nothing says who signed it, the pin holds
+        // the same, but the verdict doesn't call the process signed.
+        if own_hook && chain[0].row.pid == holder.row.pid && (!signs || h.signed(holder)) {
             let t = h.now();
             self.store.pin(agent, root.0, root.1, true, t)?;
             self.store.drop_guesses(agent)?;
-            return Ok(ok(true));
+            return Ok(ok(signs));
         }
         if let Some((_, _, sure)) = held.iter().find(|(pid, start, _)| *pid == root.0 && *start == root.1) {
             let t = h.now();
@@ -507,15 +541,30 @@ impl Verifier {
         Some(format!("{name}'s actor {verb} only from under {name}'s app as {maker} signed it, and the app this came from isn't signed by {maker}"))
     }
 
+    /// Where XenoNet sees chains but can't tell an actor product's processes
+    /// (Linux, Windows: they're known mostly by their Mac app bundles), an
+    /// actor's request is held to one rule, that it never comes from under
+    /// an agent, and otherwise passes unchecked.
+    fn not_under_agent(&self, h: &mut dyn Host, id: Option<&str>, registering: bool) -> Verdict {
+        if h.chains() {
+            let (_, chain) = Self::see(h, true);
+            if let Some(why) = under_agent(&chain, registering) {
+                self.checked();
+                return self.refuse(h, id, &why);
+            }
+        }
+        self.pass()
+    }
+
     /// A request with an actor's token (`slug`: the actor's, `product`: the
     /// product it's one of, or None for one of your own), naming `pid` as
     /// its process or not. A `pid` that's no process's (NaN) names one the
     /// chain can't have.
     pub fn actor(&self, h: &mut dyn Host, slug: &str, product: Option<&str>, pid: Option<f64>) -> Verdict {
-        if !h.supported() {
-            return self.pass();
-        }
         let id = (!slug.is_empty()).then(|| format!("actor:{slug}"));
+        if !h.supported() {
+            return self.not_under_agent(h, id.as_deref(), false);
+        }
         let blind = "XenoNet couldn't see which program sent this, so it doesn't take the token from it";
         let Some(peer) = Self::peer_pid(h) else {
             return self.unseen(h, id.as_deref(), blind);
@@ -558,7 +607,7 @@ impl Verifier {
     /// of your own), naming `pid` or not.
     pub fn register(&self, h: &mut dyn Host, product: Option<&str>, pid: Option<f64>) -> Verdict {
         if !h.supported() {
-            return self.pass();
+            return self.not_under_agent(h, None, true);
         }
         let (peer, chain) = Self::see(h, true);
         if chain.is_empty() {
@@ -1004,8 +1053,7 @@ mod tests {
         assert_eq!(said(&v.person(t.from(30.0))), refused(under_claude));
         assert_eq!(v.person(t.from(31.0)).json(), json!({ "ok": true, "checked": true }));
         assert_eq!(said(&v.person(t.from(99.0))), refused("this is yours to do, and XenoNet couldn't see which program asked; run it in your own terminal or in XenoNet"));
-        // The rest stays as it was there: unchecked.
-        assert!(!v.check(t.from(30.0), "codex:a", false).unwrap().checked);
+        // The window's routes stay unchecked there.
         assert!(!v.window(t.from(101.0)).checked);
         // A Desktop with an agent above it passes unchecked, but isn't home.
         assert!(!v.desktop(t.from(101.0), true).checked);
@@ -1017,6 +1065,70 @@ mod tests {
         // Where XenoNet sees no chains at all, it passes, unchecked.
         t.sees = Some(false);
         assert_eq!(v.person(t.from(30.0)).json(), json!({ "ok": true, "checked": false }));
+    }
+
+    #[test]
+    fn on_linux_and_windows_a_session_is_held_to_its_apps_process_and_an_actor_kept_from_under_agents() {
+        xenonet_platforms::install();
+        let init = proc(1.0, "/usr/lib/systemd/systemd", None, None);
+        let claude = |pid: f64| proc(pid, "/home/me/.local/share/claude/versions/2.1.288", Some("claude"), None);
+        let mut t = Table::new(vec![
+            vec![proc(30.0, "/usr/bin/xenonet", None, None), claude(20.0), init.clone()],
+            vec![proc(31.0, "/usr/bin/xenonet", None, None), claude(21.0), init.clone()],
+            vec![proc(32.0, "/usr/bin/curl", None, None), proc(28.0, "/bin/bash", None, None), init.clone()],
+            vec![claude(20.0), init.clone()],
+            vec![claude(21.0), init.clone()],
+            vec![proc(33.0, "/usr/bin/xenonet", None, None), proc(23.0, "/usr/local/bin/codex", Some("codex"), None), init],
+        ]);
+        t.supported = false;
+        t.sees = Some(true);
+        let v = verifier(None);
+        let s = "claude:a";
+        // From under Claude Code it passes, checked; from a plain terminal,
+        // or as a session of another app, it's refused.
+        let r = v.check(t.from(30.0), s, false).unwrap();
+        assert_eq!(r.json(), json!({ "ok": true, "checked": true, "root": { "pid": 20, "start": 200 } }));
+        let not = "requests in claude:a's name have to come from a Claude Code process, and this one doesn't";
+        assert_eq!(said(&v.check(t.from(32.0), s, false).unwrap()), refused(not));
+        assert_eq!(said(&v.check(t.from(32.0), s, true).unwrap()), refused(not), "a hook from a plain shell");
+        assert_eq!(said(&v.check(t.from(33.0), s, false).unwrap()), refused(not));
+        // The other Claude Code, while the first to name the session runs.
+        let held = "claude:a belongs to another Claude Code process";
+        assert_eq!(said(&v.check(t.from(31.0), s, false).unwrap()), refused(held));
+        assert_eq!(said(&v.check(t.from(31.0), s, true).unwrap()), refused(held), "nor by a hook that isn't Claude Code's own process");
+        // Claude Code's own hook takes the session from a guess; nothing
+        // here says who signed it, so the verdict doesn't.
+        let r = v.check(t.from(21.0), s, true).unwrap();
+        assert_eq!((r.ok, r.checked, r.sure, r.root.map(|r| r.0)), (true, true, false, Some(21.0)));
+        assert_eq!(said(&v.check(t.from(31.0), s, false).unwrap()), passed());
+        assert_eq!(said(&v.check(t.from(30.0), s, false).unwrap()), refused(held), "the guess is gone");
+        // Resumed in a second terminal while the first runs, both keep it.
+        assert_eq!(said(&v.check(t.from(20.0), s, true).unwrap()), passed());
+        for pid in [30.0, 31.0, 20.0, 21.0] {
+            assert_eq!(said(&v.check(t.from(pid), s, pid < 25.0).unwrap()), passed(), "{pid}");
+        }
+        // A process that can't be seen (a container's, another account's)
+        // passes unchecked with a credential, but not as Claude Code's own
+        // hook, which brings none.
+        t.peer = None;
+        assert_eq!(v.check(&mut t, s, false).unwrap().json(), json!({ "ok": true, "checked": false }));
+        assert!(!v.check(&mut t, "codex:b", true).unwrap().checked, "Codex's hooks come through the command, with the credential");
+        let blind = v.check(&mut t, s, true).unwrap();
+        assert_eq!(said(&blind), refused("Claude Code's hooks have to come from a Claude Code process, and XenoNet couldn't see which program sent this"));
+        assert!(blind.unseen);
+
+        // An actor's token, and asking to register: never from under an
+        // agent, and otherwise unchecked, whatever product it says it is.
+        let hermes = Some("hermes-agent");
+        assert_eq!(said(&v.actor(t.from(30.0), "wren", None, None)), refused("an actor's token doesn't work from under a session, and this came from under a Claude Code process"));
+        assert_eq!(said(&v.register(t.from(33.0), None, None)), refused("a session can't register an actor, only ask you to, and this came from under a Codex process"));
+        for r in [v.actor(t.from(32.0), "hermes", hermes, None), v.register(t.from(32.0), hermes, None), v.actor(t.from(99.0), "wren", None, None)] {
+            assert_eq!(r.json(), json!({ "ok": true, "checked": false }));
+        }
+        // Where XenoNet sees no chains at all, everything passes, unchecked.
+        t.sees = Some(false);
+        assert!(!v.check(t.from(32.0), s, true).unwrap().checked);
+        assert!(!v.actor(t.from(30.0), "wren", None, None).checked && !v.register(t.from(30.0), None, None).checked);
     }
 
     #[test]

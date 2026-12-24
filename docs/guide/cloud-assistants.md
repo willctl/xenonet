@@ -46,7 +46,7 @@ Pairing happens only in XenoNet's window, and asks you once (Touch ID on a Mac),
 
 ## Connecting a dot through OpenAI's tunnel
 
-OpenAI's Secure MCP Tunnel lets ChatGPT, the Responses API and Codex call an MCP server on your computer through an outbound connection, so nothing listens on your network. You create the tunnel on OpenAI's side, following [OpenAI's current instructions](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels): a tunnel on the Tunnels page, a runtime API key restricted to Tunnels (Read and Use), and the plugin in ChatGPT.
+OpenAI's Secure MCP Tunnel lets ChatGPT, the Responses API and Codex call an MCP server on your computer through an outbound connection, so nothing listens on your network. You create the tunnel on OpenAI's side, following [OpenAI's current instructions](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels): a tunnel on the Tunnels page, a runtime API key restricted to Tunnels (Read and Use), and the plugin in ChatGPT. The tunnel has to be associated with the ChatGPT workspace you use it from, and whoever makes the plugin needs Tunnels Read and Use too; otherwise ChatGPT doesn't offer it.
 
 ### Letting XenoNet run it
 
@@ -76,6 +76,15 @@ The tunnel's API key then stays in the tunnel client's own configuration. If a p
 ### Who can call it
 
 A tunnel follows your OpenAI organization and ChatGPT workspace, so people in them may be able to call it, depending on your workspace's settings. Check that before you tick `I checked who can call this endpoint`, and say who can call it when you pair. The tunnel doesn't tell XenoNet which ChatGPT user or which dot is calling, so a dot's account stays unverified in XenoNet, or your word if you link it to a ChatGPT identity XenoNet knows.
+
+## Claude and Gemini
+
+Claude and the Gemini app can't use a connection yet. Both reach MCP servers from their own clouds at a public web address, over Streamable HTTP, and XenoNet serves a connection only to a program on this computer:
+
+- Claude takes a remote server as a custom connector, at an address its cloud can reach. Anthropic's MCP tunnels reach a private server without one, for Claude Enterprise organizations.
+- The Gemini app takes a custom app by its MCP server's address, for the personal accounts Google offers it to, and Gemini Enterprise takes one that an admin sets up.
+
+Don't put a web server in front of `xenonet mcp assistant` to get round this. It would answer whoever found the address.
 
 ## Trying it first
 

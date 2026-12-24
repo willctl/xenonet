@@ -1,0 +1,28 @@
+{
+  "SDKSessionInfo": [
+    "archived?: boolean",
+    "createdAt?: number",
+    "customTitle?: string",
+    "cwd?: string",
+    "fileSize?: number",
+    "firstPrompt?: string",
+    "gitBranch?: string",
+    "lastModified: number",
+    "sessionId: string",
+    "summary: string",
+    "tag?: string"
+  ],
+  "SessionMessage": [
+    "message: unknown",
+    "parent_agent_id: string | null",
+    "parent_tool_use_id: string | null",
+    "session_id: string",
+    "type: 'user' | 'assistant' | 'system'",
+    "uuid: string"
+  ],
+  "usageWindow": [
+    "resets_at: string | null",
+    "utilization: number | null",
+    "utilization_precise?: number | null"
+  ]
+}

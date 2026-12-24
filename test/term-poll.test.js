@@ -81,6 +81,37 @@ test("each terminal's own cursor; an exited one is told and let go, one that fai
   assert.equal(h.timers.length, 0, "nothing left to ask about");
 });
 
+test("a terminal watched afresh while a read of it is under way is replayed from the start", async () => {
+  const answers = [];
+  const delivered = [];
+  let next = null;
+  const p = createTermPoll({
+    read: (id, cursor) => new Promise((ok, fail) => answers.push({ cursor, ok, fail })),
+    deliver: (id, got, { replay }) => delivered.push([got.data, replay]),
+    later: (fn) => ((next = fn), fn),
+    cancel: () => (next = null),
+  });
+  p.watch(1);
+  let round = next();
+  answers.shift().ok({ data: "hello ", cursor: 6 });
+  await round;
+  round = next();
+  assert.equal(answers[0].cursor, 6);
+  p.watch(1, true);
+  answers.shift().ok({ data: "world", cursor: 11 });
+  await round;
+  round = next();
+  assert.equal(answers[0].cursor, 0, "the old read doesn't move the new watch on");
+  // A read that fails doesn't end a watch made after it began either.
+  p.watch(1, true);
+  answers.shift().fail(new Error("gone"));
+  await round;
+  round = next();
+  answers.shift().ok({ data: "hello world", cursor: 11 });
+  await round;
+  assert.deepEqual(delivered, [["hello ", false], ["hello world", true]]);
+});
+
 test("with no window to pass output to, nothing is read, so nothing is lost", async () => {
   let ready = false;
   const h = harness({ outputs: { t1: [{ data: "kept" }] }, ready: () => ready });

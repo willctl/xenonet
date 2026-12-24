@@ -13,9 +13,10 @@
 //! chain, the host is a member, the endpoint id is that member's transport
 //! key now, the signature is by that member's machine signing key, and the
 //! relay, if any, is one the network lists: a record never sends a peer to
-//! a relay the network didn't choose. A record past its time is dropped,
-//! and so is one made more than five minutes ahead of the receiver's
-//! clock, since it would hold longer than its TTL says.
+//! a relay the network didn't choose. A record past its time doesn't hold
+//! (checked as of when it was made, it's still a hint where the member
+//! was), and nor does one made more than five minutes ahead of the
+//! receiver's clock, since it would hold longer than its TTL says.
 
 use crate::chain::{ChainError, R};
 use crate::network::{is_host_id, is_network_id, is_relay_url, View};

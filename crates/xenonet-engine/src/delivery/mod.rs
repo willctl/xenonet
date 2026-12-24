@@ -9,7 +9,7 @@ pub mod apps;
 pub mod channel;
 pub mod delegation;
 mod hook_walk;
-pub mod opencode;
+pub mod limits;
 pub mod policy;
 pub mod resume;
 pub mod router;
@@ -47,9 +47,9 @@ impl From<&str> for Error {
 
 pub type Result<T> = std::result::Result<T, Error>;
 
-/// How a way in went: where the message went (a pane, a server, a pid),
-/// or why it didn't.
-pub type Delivered = std::result::Result<String, String>;
+// How a way in went: where the message went (a pane, a server, a pid), or
+// why it didn't.
+pub use xenonet_adapter::server::Delivered;
 
 /// The files delivery keeps and reads: the policy's, its audit log, the
 /// wake budget's counts and the listen settings. Errors are the system's

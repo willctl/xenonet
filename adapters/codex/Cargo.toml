@@ -3,8 +3,7 @@ name = "xenonet-codex"
 description = "Codex's adapter: how XenoNet tells its processes apart, reaches its threads and connects it."
 version.workspace = true
 edition.workspace = true
-# iroh, through xenonet-net, needs Rust 1.91.
-rust-version = "1.91"
+rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true

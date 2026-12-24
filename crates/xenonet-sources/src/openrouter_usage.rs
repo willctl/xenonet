@@ -94,4 +94,17 @@ mod tests {
         assert_eq!(reading(false, None, None, 0.0), json!({ "key": "missing" }));
         assert!(fresh(0.0, 59_999.0) && !fresh(0.0, 60_000.0));
     }
+
+    // Each field read is one OpenRouter's own client reads, from the probe of
+    // integrations/openrouter.
+    #[test]
+    fn fields_are_openrouters() {
+        let file = format!("{}/../../integrations/openrouter/contract/api.json", env!("CARGO_MANIFEST_DIR"));
+        let api: Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
+        assert_eq!(KEY_URL, format!("{}{}", api["base"].as_str().unwrap(), api["key"]["path"].as_str().unwrap()));
+        let fields = api["key"]["response"].as_array().unwrap();
+        for k in ["usage", "usage_daily", "usage_weekly", "usage_monthly", "limit", "limit_remaining", "limit_reset", "is_free_tier"] {
+            assert!(fields.contains(&json!(k)), "{k}");
+        }
+    }
 }
