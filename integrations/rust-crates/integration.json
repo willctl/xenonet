@@ -45,7 +45,7 @@
       "channel": "latest",
       "verified": "0.41.1",
       "checked": "2026-12-23",
-      "held": "A program links one SQLite, and Adytum's pinned revision takes rusqlite 0.41. Adytum's branch dev/containment takes 0.44 (347fab8), so this moves with the pin once that is on its main. The whole workspace's tests passed on 0.44 on 2026-12-23. The one change it needs is in crates/xenonet-store/src/sql.rs, where extended_code is a NonZero: read it with .get()."
+      "held": "A program links one SQLite, and Adytum's pinned revision takes rusqlite 0.41. Adytum's branch dev/containment takes 0.44 (29bec7b), so this moves with the pin once that is on its main. The whole workspace's tests passed on 0.44 on 2026-12-23. The one change it needs is in crates/xenonet-store/src/sql.rs, where extended_code is a NonZero: read it with .get()."
     },
     {
       "name": "notify",
