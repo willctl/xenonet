@@ -102,7 +102,8 @@ pub fn items(cfg: &Config, s: &Status, a: Option<&Autostart>) -> Vec<Item> {
     m.push(item("", format!("Copy MCP URL ({})", cfg.mcp_url()), "copy-url"));
     m.push(item("", "Restart service", "restart-service"));
     m.push(item("", "-", ""));
-    m.push(item("", "Quit", "quit"));
+    // Where this app hosts the curator, quitting it stops the filing. Elsewhere it is only the icon.
+    m.push(item("", if cfg.host_curator { "Quit (notes wait until it starts again)" } else { "Quit this icon (Xenolith keeps running)" }, "quit"));
     m
 }
 
