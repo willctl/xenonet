@@ -19,6 +19,8 @@ pub(crate) mod files;
 pub(crate) mod places;
 #[cfg(unix)]
 pub(crate) mod posix;
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod posix_app;
 pub(crate) mod sys;
 #[cfg(windows)]
 pub(crate) mod windows;
@@ -380,6 +382,11 @@ fn install(o: &Opts) -> Result<(), InstallError> {
 
     step("5", "Tray app and the Xenolith window");
     info(&format!("{}: {}", fwd(&p.tray_exe), replace_file(&pay.tray, &p.tray_exe)?));
+    if cfg!(target_os = "macos") {
+        for line in posix_app::finish(&p.tray_dir, &pay.icons, sandbox)? {
+            info(&line);
+        }
+    }
     if let Some(l) = &pay.loader {
         replace_file(l, &p.tray_dir.join("WebView2Loader.dll"))?;
     }

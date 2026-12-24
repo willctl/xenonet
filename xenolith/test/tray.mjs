@@ -68,6 +68,11 @@ describe('icons', () => {
     assert.deepEqual(dibPixel(down, 12, 3), [0xff, 0x5d, 0x73, 255], 'red badge');
     assert.deepEqual(dibPixel(down, 7, 10), [0x7d, 0x8c, 0x99, 255], 'grey stone when down');
     assert.ok(fs.statSync(path.join(out, 'preview.png')).size > 1000);
+    // The Mac app's: its length is in its head, and its first image is a PNG.
+    const icns = fs.readFileSync(path.join(out, 'xenolith.icns'));
+    assert.equal(icns.toString('ascii', 0, 4), 'icns');
+    assert.equal(icns.readUInt32BE(4), icns.length);
+    assert.equal(icns.toString('latin1', 17, 20), 'PNG');
   });
 });
 

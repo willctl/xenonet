@@ -1,6 +1,7 @@
 // Generates the tray icons from the SVG sources in assets/icon/:
 //   dist/icons/xenolith-<state>.ico   16, 20, 24, 32, 48, 64, 256 px (BMP frames up to 64, PNG at 256)
 //   dist/icons/xenolith-<state>.svg   the source with that state's colors applied
+//   dist/icons/xenolith.icns            the Mac app's icon, from xenolith-app.svg (16 to 512 px, at 1x and 2x)
 //   dist/icons/preview.png              every state and size on light and dark taskbars, plus 16 px at 8x
 // States: healthy, degraded (amber badge), down (grey page, red badge).
 //
@@ -331,6 +332,14 @@ export function ico(frames) {
   return Buffer.concat([head, ...blobs]);
 }
 
+/** A Mac app's icon: a PNG for each size, by the four letters macOS knows it by. */
+export function icns(pngs) {
+  const word = (n) => { const b = Buffer.alloc(4); b.writeUInt32BE(n); return b; };
+  const parts = pngs.map(([type, data]) => Buffer.concat([Buffer.from(type, 'ascii'), word(data.length + 8), data]));
+  return Buffer.concat([Buffer.from('icns', 'ascii'), word(8 + parts.reduce((n, p) => n + p.length, 0)), ...parts]);
+}
+const ICNS = { ic11: 32, ic12: 64, ic07: 128, ic13: 256, ic08: 256, ic14: 512, ic09: 512, ic10: 1024 };
+
 // ---------------------------------------------------------------- preview sheet
 
 function sheet(images) {
@@ -391,6 +400,9 @@ export function buildIcons({ outDir = OUT, preview = true } = {}) {
     fs.writeFileSync(path.join(outDir, `xenolith-${state}.svg`), stateSvg(fs.readFileSync(path.join(SRC, 'xenolith.svg'), 'utf8'), colors));
     fs.writeFileSync(path.join(outDir, `xenolith-${state}-256.png`), png(images[state][256], 256));
   }
+  const app = parseSvg(fs.readFileSync(path.join(SRC, 'xenolith-app.svg'), 'utf8'), STATES.healthy);
+  const at = Object.fromEntries([...new Set(Object.values(ICNS))].map((size) => [size, png(render(app, size), size)]));
+  fs.writeFileSync(path.join(outDir, 'xenolith.icns'), icns(Object.entries(ICNS).map(([type, size]) => [type, at[size]])));
   if (preview) fs.writeFileSync(path.join(outDir, 'preview.png'), sheet(images));
   return Object.keys(STATES).map((s) => path.join(outDir, `xenolith-${s}.ico`));
 }

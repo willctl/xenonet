@@ -74,7 +74,7 @@ function assemble(from, out, exe) {
   for (const f of [...programs, 'WebView2Loader.dll']) if (fs.existsSync(path.join(from, f))) fs.copyFileSync(path.join(from, f), path.join(out, f));
   fs.cpSync(path.join(REPO, 'dist', 'runtime', 'ui'), path.join(out, 'ui'), { recursive: true });
   fs.mkdirSync(path.join(out, 'icons'));
-  for (const f of fs.readdirSync(path.join(REPO, 'dist', 'icons'))) if (/^xenolith-[a-z]+(-256)?\.(ico|png|svg)$/.test(f)) fs.copyFileSync(path.join(REPO, 'dist', 'icons', f), path.join(out, 'icons', f));
+  for (const f of fs.readdirSync(path.join(REPO, 'dist', 'icons'))) if (/^xenolith(-[a-z]+(-256)?\.(ico|png|svg)|\.icns)$/.test(f)) fs.copyFileSync(path.join(REPO, 'dist', 'icons', f), path.join(out, 'icons', f));
 }
 
 /** Builds and assembles the payload. Returns {dir, built} or throws. */

@@ -18,6 +18,7 @@ pub struct Places {
     /// `xenolith-service`: the HTTP service, the curator and the Windows service.
     pub service: PathBuf,
     pub tray_dir: PathBuf,
+    /// On macOS inside `Xenolith.app`, which gives it a name and an icon.
     pub tray_exe: PathBuf,
     pub tray_ini: PathBuf,
     pub icons: PathBuf,
@@ -65,12 +66,13 @@ impl Places {
             agent: runtime.join(format!("xenolith{EXE}")),
             service: runtime.join(format!("xenolith-service{EXE}")),
             runtime,
-            tray_exe: tray_dir.join(format!("xenolith-tray{EXE}")),
+            tray_exe: if cfg!(target_os = "macos") { tray_dir.join(super::posix_app::EXE) } else { tray_dir.join(format!("xenolith-tray{EXE}")) },
             tray_ini: tray_dir.join("xenolith-tray.ini"),
             icons: tray_dir.join("icons"),
             webview: tray_dir.join("webview"),
             task_xml: tray_dir.join("XenolithTray.task.xml"),
-            legacy_tray_exe: tray_dir.join("XenolithTray.exe"),
+            // Windows: the C# tray's. macOS: the program on its own, before it was in an app.
+            legacy_tray_exe: tray_dir.join(if cfg!(target_os = "macos") { "xenolith-tray" } else { "XenolithTray.exe" }),
             legacy_tray_ini: tray_dir.join("XenolithTray.ini"),
             tray_dir,
             service_ini: service_dir.join("XenolithService.ini"),

@@ -113,7 +113,25 @@ fn default_service() -> &'static str {
     }
 }
 
-/// xenolith-tray.ini next to this program.
+/// xenolith-tray.ini next to this program, or next to the app it is in (Xenolith.app on macOS).
 pub fn default_ini() -> PathBuf {
-    std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("xenolith-tray.ini"))).unwrap_or_else(|| PathBuf::from("xenolith-tray.ini"))
+    std::env::current_exe().ok().and_then(|p| ini_beside(&p)).unwrap_or_else(|| PathBuf::from("xenolith-tray.ini"))
+}
+
+fn ini_beside(exe: &Path) -> Option<PathBuf> {
+    let dir = exe.parent()?;
+    let dir = if dir.ends_with("Contents/MacOS") { dir.ancestors().nth(3)? } else { dir };
+    Some(dir.join("xenolith-tray.ini"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_settings_are_beside_the_program_or_the_app_it_is_in() {
+        let at = |p: &str| ini_beside(Path::new(p)).unwrap();
+        assert_eq!(at("/x/tray/xenolith-tray"), Path::new("/x/tray/xenolith-tray.ini"));
+        assert_eq!(at("/x/tray/Xenolith.app/Contents/MacOS/xenolith-tray"), Path::new("/x/tray/xenolith-tray.ini"));
+    }
 }

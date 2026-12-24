@@ -30,6 +30,8 @@ mod curator_host;
 mod keyhandoff;
 mod log;
 mod menu;
+#[cfg(target_os = "macos")]
+mod notices;
 mod owner;
 mod platform;
 mod status;

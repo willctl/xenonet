@@ -70,6 +70,10 @@ pub fn window_line(cfg: &Config) -> String {
 }
 
 fn notify(title: &str, text: &str) {
+    #[cfg(target_os = "macos")]
+    if crate::notices::show(title, text) {
+        return;
+    }
     if cfg!(target_os = "macos") {
         let q = |s: &str| s.replace('\\', "\\\\").replace('"', "\\\"");
         let _ = std::process::Command::new("osascript").args(["-e", &format!("display notification \"{}\" with title \"{}\"", q(text), q(title))]).spawn();
@@ -250,6 +254,8 @@ pub fn run(cfg: Config, from: &str) -> i32 {
         let mut refresh_menu = false;
         match event {
             Event::NewEvents(StartCause::Init) => {
+                #[cfg(target_os = "macos")]
+                crate::notices::ask();
                 if cfg.show_icon {
                     let items = menu::items(&cfg, &status, auto.as_ref());
                     let (m, i) = build_menu(&items);
@@ -333,6 +339,10 @@ pub fn run(cfg: Config, from: &str) -> i32 {
                         }
                     }
                 }
+            }
+            // Xenolith.app opened again (Finder, Spotlight, a click on a notification).
+            Event::Reopen { .. } => {
+                let _ = proxy.send_event(User::Open);
             }
             Event::UserEvent(User::Menu(e)) => {
                 if let Some((_, action)) = ids.iter().find(|(id, _)| *id == e.id) {

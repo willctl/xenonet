@@ -90,7 +90,7 @@ export async function verifyArchive(file, { keep = false, log = (m) => console.l
     assert.equal(x.status, 0, `tar could not unpack ${file}: ${x.stderr}`);
     assert.deepEqual(fs.readdirSync(unpacked), [base], 'one folder at the top, named for the archive');
     const dir = path.join(unpacked, base);
-    for (const f of [`xenolith${EXE}`, `xenolith-service${EXE}`, `xenolith-tray${EXE}`, 'ui/index.html', 'icons/xenolith-healthy.ico', 'LICENSE', 'README.md']) assert.ok(fs.existsSync(path.join(dir, f)), `${f} is in the archive`);
+    for (const f of [`xenolith${EXE}`, `xenolith-service${EXE}`, `xenolith-tray${EXE}`, 'ui/index.html', 'icons/xenolith-healthy.ico', 'icons/xenolith.icns', 'LICENSE', 'README.md']) assert.ok(fs.existsSync(path.join(dir, f)), `${f} is in the archive`);
     if (process.platform !== 'win32') for (const f of ['xenolith', 'xenolith-service', 'xenolith-tray']) assert.ok(fs.statSync(path.join(dir, f)).mode & 0o100, `${f} is executable`);
     log(`unpacked into ${unpacked}`);
 
