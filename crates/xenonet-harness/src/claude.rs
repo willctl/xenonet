@@ -372,7 +372,7 @@ mod tests {
 in=false; [ -f "$(dirname "$0")/own" ] && in=true; [ -n "$CLAUDE_CODE_OAUTH_TOKEN" ] && in=true
 if [ "$1" = auth ]; then echo "{\"loggedIn\": $in}"; [ $in = true ]; exit; fi
 cat >/dev/null
-seen=$(env | sed -n 's/^\(ANTHROPIC_[A-Z_]*\|CLAUDE[A-Z_]*\|KEPT\)=.*/"\1"/p' | sort | paste -sd, -)
+seen=$(env | sed -nE 's/^(ANTHROPIC_[A-Z_]*|CLAUDE[A-Z_]*|KEPT)=.*/"\1"/p' | sort | paste -sd, -)
 echo '{"type":"system"}'
 echo "{\"type\":\"result\",\"is_error\":false,\"structured_output\":[$seen],\"usage\":{\"output_tokens\":1,\"other\":2}}"
 "#;

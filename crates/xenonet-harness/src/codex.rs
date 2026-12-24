@@ -368,7 +368,7 @@ mod tests {
         let script = r#"#!/bin/sh
 cat >/dev/null
 [ -f "$(dirname "$0")/fail" ] && exit 9
-seen=$(env | sed -n 's/^\(OPENAI_[A-Z_]*\|CODEX_API_KEY\|KEPT\)=.*/\\"\1\\"/p' | sort | paste -sd, -)
+seen=$(env | sed -nE 's/^(OPENAI_[A-Z_]*|CODEX_API_KEY|KEPT)=.*/\\"\1\\"/p' | sort | paste -sd, -)
 echo "{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"[$seen]\"}}"
 echo '{"type":"turn.completed","usage":{"output_tokens":1}}'
 "#;
