@@ -127,6 +127,9 @@ tree. If XenoNet is connected (the `xenonet` MCP tools are there), use them:
 
 - Commit messages are Conventional Commits (`feat:`, `fix:`, `docs:`), one
   per logical change: a plain subject, then a body saying why.
+- A commit message ends with its body, and so does a pull request's text: no
+  trailers, links or footers after it. The author and committer are Will, as
+  in `main`'s commits, whatever the machine's git config says.
 - Comments are plain and explain why, like the code around them.
 - No new dependencies without a reason.
 - Paths under the home folder show as `~` in the UI. Keep personal paths,
