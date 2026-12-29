@@ -12,6 +12,7 @@ import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
+import https from 'node:https';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
@@ -133,6 +134,91 @@ describe('tokens over HTTP', { timeout: 60_000 }, () => {
     writer = JSON.parse(cli(E.env, 'token', 'create', 'actor:hermes', '--scope', 'ctx:write', '--json').out).token;
   });
   after(() => server?.proc.kill());
+
+  test('remote configure keeps the grant private and refuses other destinations', () => {
+    const { env, home } = makeEnv();
+    const configure = (url, input = reader) => spawnSync(rustBin(), ['remote', 'configure', url], { env, input, encoding: 'utf8' });
+    const profile = path.join(home, 'remote.json');
+    assert.equal(cli(env, 'remote', 'serve').code, 1);
+    const url = 'https://memory.example/context/mcp';
+    const saved = configure(url);
+    assert.equal(saved.status, 0);
+    assert.equal(saved.stdout + saved.stderr, '');
+    ownerOnly(profile);
+    for (const bad of ['http://memory.example/mcp', 'https://user@memory.example/mcp', url + '?token=x', url + '#x', 'https://memory.example/api', 'https://{a,b}.example/mcp']) {
+      assert.equal(configure(bad).status, 1);
+    }
+    assert.equal(configure(url, 'xenolith_grant_bad"').status, 1);
+    assert.equal(JSON.parse(fs.readFileSync(profile)).url, url);
+  });
+
+  // Linux curl takes a temporary CA bundle. No changes to the system trust store.
+  test('remote hook and stdio use only the saved grant over HTTPS', { skip: process.platform !== 'linux' }, async (t) => {
+    const { env, dir, wikiDir } = makeEnv();
+    const key = path.join(dir, 'key');
+    const cert = path.join(dir, 'cert');
+    const pair = spawnSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', '/CN=localhost',
+      '-addext', 'subjectAltName=IP:127.0.0.1', '-keyout', key, '-out', cert]);
+    assert.equal(pair.status, 0);
+    env.NO_PROXY = '127.0.0.1';
+    let redirect = false;
+    const seen = [];
+    const proxy = https.createServer({ key: fs.readFileSync(key), cert: fs.readFileSync(cert) }, (req, res) => {
+      assert.equal(req.url, '/context/mcp');
+      assert.ok(req.headers.authorization?.startsWith('Bearer '));
+      assert.ok(req.headers.via);
+      if (redirect) return res.writeHead(307, { Location: '/other' }).end();
+      const headers = { ...req.headers, host: '127.0.0.1:' + server.port };
+      const upstream = http.request(server.url, { method: 'POST', headers }, (reply) => {
+        res.writeHead(reply.statusCode, reply.headers);
+        reply.pipe(res);
+      });
+      let body = '';
+      req.on('data', chunk => { body += chunk; });
+      req.on('end', () => seen.push({ msg: JSON.parse(body), sid: headers['mcp-session-id'] }));
+      req.pipe(upstream);
+    });
+    await new Promise(resolve => proxy.listen(0, '127.0.0.1', resolve));
+    t.after(() => proxy.close());
+    const url = 'https://127.0.0.1:' + proxy.address().port + '/context/mcp';
+    assert.equal(cli(E.env, 'grant', 'client:remote', 'ctx:read:project:atlas').code, 0);
+    const made = JSON.parse(cli(E.env, 'token', 'create', 'client:remote', '--json').out);
+    assert.equal(spawnSync(rustBin(), ['remote', 'configure', url], { env, input: made.token }).status, 0);
+    const hook = () => new Promise((resolve, reject) => {
+      const child = spawn(rustBin(), ['remote', 'hook'], { env });
+      child.stdin.end('{"session_id":"private-event"}');
+      let output = '';
+      child.stdout.on('data', chunk => { output += chunk; });
+      child.once('close', code => code ? reject(new Error('hook failed')) : resolve(output));
+    });
+    assert.match(await hook(), /could not be read/);
+    const page = path.join(E.wikiDir, 'spaces', 'project', 'atlas', 'pages', 'style.md');
+    fs.writeFileSync(page, '---\ntype: preference\nsummary: "Keep replies brief"\n---\nPrivate page body\n');
+    t.after(() => fs.rmSync(page, { force: true }));
+    env.CURL_CA_BUNDLE = cert;
+    const start = await hook();
+    assert.match(start, /Keep replies brief/);
+    assert.doesNotMatch(start, /Private page body|Atlas runs on Postgres|home lab/);
+    assert.deepEqual(seen[0].msg, toolCall('context_start', { app: 'hook' }));
+    const client = new Client({ name: 'remote', version: '1' });
+    await client.connect(new StdioClientTransport({ command: rustBin(), args: ['remote', 'serve'], env, stderr: 'pipe' }));
+    try {
+      const result = await call(client, 'context_start', { app: 'test' });
+      assert.match(result.text, /Atlas runs on Postgres/);
+      assert.doesNotMatch(result.text, /home lab/);
+      assert.ok(seen.at(-1).sid);
+      assert.ok((await call(client, 'context_log', { app: 'test', title: 'Denied', body: 'x' })).isError);
+      redirect = true;
+      assert.match(await hook(), /could not be read/);
+      redirect = false;
+      assert.equal(cli(E.env, 'token', 'revoke', made.id).code, 0);
+      assert.match(await hook(), /could not be read/);
+      await assert.rejects(call(client, 'context_start', { app: 'test' }));
+      assert.equal(fs.existsSync(wikiDir), false);
+    } finally {
+      await client.close();
+    }
+  });
 
   test('the resource metadata names the endpoint and its scopes', async () => {
     for (const p of ['/.well-known/oauth-protected-resource', '/.well-known/oauth-protected-resource/mcp']) {

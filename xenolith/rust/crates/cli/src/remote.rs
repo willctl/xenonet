@@ -1,0 +1,158 @@
+//! Keep the destination beside its token. A client cannot redirect a saved grant
+//! or become a local principal when the server is down.
+use serde_json::{Value, json};
+use std::io::{BufRead, IsTerminal, Write};
+use std::process::{Command, Stdio};
+use xenolith_core::{embed, grants, paths::AppPaths, wiki};
+
+struct Remote {
+    url: String,
+    token: String,
+    session: Option<String>,
+}
+
+impl Remote {
+    fn new(url: &str, token: &str) -> Option<Self> {
+        let (host, path) = url.strip_prefix("https://")?.split_once('/')?;
+        if host.is_empty()
+            || !host.bytes().all(|c| c.is_ascii_alphanumeric() || b".-:[]".contains(&c))
+            || path.split('/').any(|p| p.is_empty() || matches!(p, "." | "..") || !p.bytes().all(|c| c.is_ascii_alphanumeric() || b"._~-".contains(&c)))
+            || path.rsplit('/').next() != Some("mcp")
+            || !grants::looks_like_token(token)
+        {
+            return None;
+        }
+        Some(Self { url: url.into(), token: token.into(), session: None })
+    }
+
+    fn load() -> Option<Self> {
+        let text = std::fs::read_to_string(AppPaths::current().config_dir.join("remote.json")).ok()?;
+        let profile: Value = serde_json::from_str(&text).ok()?;
+        Self::new(profile["url"].as_str()?, profile["token"].as_str()?)
+    }
+
+    fn post(&mut self, msg: &Value, seconds: &str) -> Option<Value> {
+        // As for embeddings, neither the credential nor the message belongs on the command line.
+        let data = msg.to_string().replace('\\', "\\\\").replace('"', "\\\"");
+        let mut config = format!("header = \"Authorization: Bearer {}\"\ndata-binary = \"{data}\"\n", self.token);
+        let mut cmd = Command::new(embed::curl());
+        cmd.args([
+            "-q",
+            "-s",
+            "--globoff",
+            "--proto",
+            "=https",
+            "--max-time",
+            seconds,
+            "--max-filesize",
+            "16777216",
+            "-H",
+            "Content-Type: application/json",
+            "-H",
+            "Accept: application/json, text/event-stream",
+            "-H",
+            "Via: 1.1 xenolith",
+            "-w",
+            "\n%{http_code}\n%header{mcp-session-id}",
+            "-K",
+            "-",
+            "--url",
+            &self.url,
+        ]);
+        if let Some(id) = &self.session {
+            config.push_str(&format!("header = \"Mcp-Session-Id: {id}\"\n"));
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x0800_0000);
+        }
+        let mut child = cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
+        let sent = child.stdin.take()?.write_all(config.as_bytes());
+        let output = child.wait_with_output().ok()?;
+        if sent.is_err() || !output.status.success() {
+            return None;
+        }
+        let text = String::from_utf8(output.stdout).ok()?;
+        let (rest, session) = text.rsplit_once('\n')?;
+        let (body, status) = rest.rsplit_once('\n')?;
+        if status == "202" && msg.get("id").is_none() {
+            return Some(Value::Null);
+        }
+        if !matches!(status, "200" | "403") {
+            return None;
+        }
+        let response: Value = serde_json::from_str(body).ok()?;
+        if response["jsonrpc"] != "2.0" || response.get("id") != Some(msg.get("id")?) || (response.get("result").is_none() && response.get("error").is_none()) {
+            return None;
+        }
+        if msg["method"] == "initialize" && session.len() == 36 && session.bytes().all(|c| c.is_ascii_hexdigit() || c == b'-') {
+            self.session = Some(session.into());
+        }
+        Some(response)
+    }
+}
+
+fn configure(url: &str) -> Option<()> {
+    if std::io::stdin().is_terminal() {
+        return None;
+    }
+    let mut line = String::new();
+    std::io::stdin().read_line(&mut line).ok()?;
+    let remote = Remote::new(url, line.trim())?;
+    let dir = AppPaths::current().config_dir;
+    std::fs::create_dir_all(&dir).ok()?;
+    wiki::write_private(&dir.join("remote.json"), &json!({"url":remote.url,"token":remote.token}).to_string(), &[]).ok()
+}
+
+fn serve() -> Option<()> {
+    let mut remote = Remote::load()?;
+    for line in std::io::stdin().lock().lines() {
+        let line = line.ok()?;
+        if line.trim().is_empty() {
+            continue;
+        }
+        let msg: Value = serde_json::from_str(&line).ok()?;
+        let reply = remote.post(&msg, "60")?;
+        if !reply.is_null() {
+            writeln!(std::io::stdout().lock(), "{reply}").ok()?;
+        }
+    }
+    Some(())
+}
+
+fn collect() -> Option<String> {
+    // Never send the event, working directory or transcript. Leave the page list for context_start.
+    let request = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"context_start","arguments":{"app":"hook"}}});
+    let reply = Remote::load()?.post(&request, "4")?;
+    let result = &reply["result"];
+    if result["isError"] == true {
+        return None;
+    }
+    let text = result["content"][0]["text"].as_str()?;
+    let heading = format!("## {}\n\n", xenolith_core::start::WANTS);
+    let mut out = crate::hook::RULES.to_string();
+    if let Some((_, rest)) = text.split_once(&heading) {
+        out.push_str("\n\n");
+        out.push_str(&heading);
+        out.extend(rest.split("\n## ").next()?.trim().chars().take(2000));
+    }
+    Some(out)
+}
+
+pub fn run(args: &[String]) -> ! {
+    let args: Vec<_> = args.iter().map(String::as_str).collect();
+    let result = match args.as_slice() {
+        ["configure", url] => configure(url),
+        ["serve"] => serve(),
+        ["hook"] => crate::hook::run_with(collect),
+        ["hook", "stop"] => crate::hook::run_stop(),
+        ["hook", ..] => std::process::exit(0),
+        _ => crate::usage(),
+    };
+    if result.is_none() {
+        eprintln!("xenolith remote: check the HTTPS /mcp endpoint and grant. Pipe the token to xenolith remote configure <url>.");
+        std::process::exit(1)
+    }
+    std::process::exit(0)
+}
