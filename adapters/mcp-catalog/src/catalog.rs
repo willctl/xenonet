@@ -447,8 +447,8 @@ mod tests {
     #[test]
     fn the_demos_catalog_is_made_up() {
         let c = Catalog::new(&json!({ "homeDir": "/nowhere" }), "0.0.0", Arc::new(xenonet_api::cores::Pending), read_json);
-        let d = c.demo("agent-wiki").unwrap();
-        assert_eq!(d["server"], "agent-wiki");
+        let d = c.demo("xenolith").unwrap();
+        assert_eq!(d["server"], "xenolith");
     }
 
     #[cfg(unix)]

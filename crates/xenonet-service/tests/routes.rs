@@ -977,7 +977,7 @@ async fn another_machines_reads_are_the_windows_and_go_over_svc2() {
             format!("/api/session/{}/transcript", urlencode(&id)),
             format!("/api/session/{}/stats", urlencode(&id)),
             format!("/api/collision?a={}&b={}", urlencode("@vm1:claude:1"), urlencode("@vm1:claude:2")),
-            "/api/mcp?server=agent-wiki&host=vm1".to_string(),
+            "/api/mcp?server=xenolith&host=vm1".to_string(),
         ] {
             let r = go(&ctx, "GET", &path, headers, None).await;
             assert_eq!((r.status, r.body_json()["code"].clone()), (403, json!("window")), "{who}: {path}");
@@ -988,7 +988,7 @@ async fn another_machines_reads_are_the_windows_and_go_over_svc2() {
     assert_eq!(r.status, 404, "{}", r.body_json());
     assert_eq!(go(&ctx, "GET", &format!("/api/session/{}/stats", urlencode(&id)), &w, None).await.status, 404);
     // Another machine's MCP servers stay on it.
-    assert_eq!(go(&ctx, "GET", "/api/mcp?server=agent-wiki&host=vm1", &w, None).await.status, 404);
+    assert_eq!(go(&ctx, "GET", "/api/mcp?server=xenolith&host=vm1", &w, None).await.status, 404);
     assert_eq!(go(&ctx, "GET", "/api/hosts", &[], None).await.status, 404, "hosts over SSH are gone");
 }
 

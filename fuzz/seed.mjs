@@ -161,7 +161,7 @@ seed("sources", "usage", 5, JSON.stringify(VENDOR["anthropic/oauth/usage"].fits[
 seed("sources", "credentials", 5, JSON.stringify({ claudeAiOauth: { accessToken: "made-up", expiresAt: T + 3600e3 } }));
 seed("sources", "tool-edit", 6, JSON.stringify({ file_path: "/w/atlas/a.ts", old_string: "a", new_string: "b" }), "\0", "Edit");
 seed("sources", "tool-patch", 6, JSON.stringify({ input: "*** Begin Patch\n*** Update File: src/a.ts\n@@\n-a\n+b\n*** End Patch" }), "\0", "apply_patch");
-seed("sources", "tool-mcp", 6, JSON.stringify({ pages: ["atlas/refunds"] }), "\0", "mcp__agent-wiki__read");
+seed("sources", "tool-mcp", 6, JSON.stringify({ pages: ["atlas/refunds"] }), "\0", "mcp__xenolith__context_read");
 seed("sources", "refusals", 7, jsonl([{ id: "x", provider: "anthropic", kind: "refusal", at: T, model: "claude-opus-5-5" }]), "\0", JSON.stringify({ since: 0, limit: 5 }));
 seed("sources", "runs", 8, "actor:grok-bot\trun-1\tclaude\tFix it\tworking\nactor:grok-bot\trun-1\tclaude\t\tdone\n", "\0", '"a"\n"a"\nnull\n');
 
@@ -220,7 +220,7 @@ const snapshot = { t: "snapshot", at: T, graph, live: { at: T, sessions: [] }, e
 const frames = (fs) => fs.map((f) => JSON.stringify(f).replaceAll("<world>", "/home/nova")).join("\n") + "\n";
 seed("hosts", "link", 128, frames([hello, snapshot, { t: "event", name: "live", data: { sessions: [] } }, { t: "time", id: 1, now: T + 5 }, { t: "res", id: 1, status: 200, body: {} }, { t: "ping" }, { t: "bye", code: 0 }]));
 seed("hosts", "hello-only", 0, frames([hello]));
-seed("hosts", "relay", 1, frames([{ t: "get", id: 1, path: "/api/graph" }, { t: "get", id: 2, path: "/api/mcp?server=agent-wiki" }, { t: "time", id: 3 }, { t: "get", id: 4, path: "/api/../etc", target: "nova@devbox", id_: "vm1", port: 47840, since: "7d" }]), "xenonet relay --since 7d\n");
+seed("hosts", "relay", 1, frames([{ t: "get", id: 1, path: "/api/graph" }, { t: "get", id: 2, path: "/api/mcp?server=xenolith" }, { t: "time", id: 3 }, { t: "get", id: 4, path: "/api/../etc", target: "nova@devbox", id_: "vm1", port: 47840, since: "7d" }]), "xenonet relay --since 7d\n");
 
 // ---------- misc ----------
 seed("misc", "rpc", 1, jsonl([{ id: 1, result: { ok: true } }, { id: 2, method: "status", params: {} }, { event: "progress", value: 0.5 }]));

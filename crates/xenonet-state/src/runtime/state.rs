@@ -1661,18 +1661,14 @@ impl MapState {
             }
             "wiki-write" => {
                 ia?;
-                // A note logged through the server that owns the map's
-                // wiki: Xenolith's context_log, or wiki_log for a wiki from
-                // before it.
                 let server = self.cfg.wiki_server.as_str().unwrap_or("xenolith").to_string();
-                let tool = if server == "agent-wiki" { "wiki_log" } else { "context_log" };
                 acts.push((
                     a.clone().unwrap_or_default(),
                     f(vec![
                         ("kind", json!("tool")),
-                        ("tool", json!(format!("mcp__{server}__{tool}"))),
+                        ("tool", json!(format!("mcp__{server}__context_log"))),
                         ("category", json!("mcp")),
-                        ("detail", json!(format!("{server}.{tool}"))),
+                        ("detail", json!(format!("{server}.context_log"))),
                         ("server", json!(server)),
                         ("pages", json!(["xenonet", "ledger"])),
                         ("files", json!([])),

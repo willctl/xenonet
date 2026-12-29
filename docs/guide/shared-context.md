@@ -61,25 +61,15 @@ it next starts, so XenoNet takes that folder even before it's there. The
 
 When neither `XENOLITH_HOME` nor `XENOLITH_CONFIG_DIR` is set and that
 `config.json` isn't there, an older install's `~/.xenolith/config.json`
-counts. Without Xenolith, XenoNet looks for Agent Wiki, which Xenolith came
-from, the same way, taking only a folder that's there. `XENONET_WIKI_DIR`
-overrides both.
+counts. Set `XENONET_WIKI_DIR` to override this lookup.
 
 Xenolith writes a marker, `xenolith.json`, at the folder's root each time it
 starts. The marker names the MCP server that writes the folder and the
 version of the format the folder follows. When XenoNet starts, the shared
 context takes the server the marker names, so if you registered Xenolith
 under another name, sessions' calls to it still beam to the Xenolith node
-and the pages they name. Calls to `xenolith` and `agent-wiki` always count.
-
-A folder without a marker (Agent Wiki's, or one only an older Xenolith has
-opened) belongs to the server whose lookup found it, so a folder you
-moved keeps its server and the beams to it. For a folder `XENONET_WIKI_DIR`
-names, XenoNet checks whether Xenolith's lookup or Agent Wiki's names that
-folder. Only when neither does it read the folder's `PROTOCOL.md`, which you
-can edit: one that starts as Xenolith's shows as Xenolith, and any other as
-Agent Wiki. A marker XenoNet can't read, such as one that isn't JSON or has
-no `format`, counts as no marker.
+and the pages they name. When the marker is missing, unreadable or has no
+valid server name, XenoNet uses the default server name, `xenolith`.
 
 XenoNet reads version 1 of the format, and checks the marker each time it
 reads the folder. When the marker gives a later version, the folder may have

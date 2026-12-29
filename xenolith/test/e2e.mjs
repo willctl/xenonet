@@ -128,13 +128,6 @@ for (const mode of ['stdio', 'http']) {
       assert.match(byName.context_start.description, /^ALWAYS call this once at the start of every conversation/);
     });
 
-    test('the agent-wiki names (wiki_*) still answer for one release, unlisted', async () => {
-      const { tools } = await claude.listTools();
-      assert.ok(!tools.some((t) => t.name.startsWith('wiki_')), 'old names are not listed');
-      assert.match(await ok(claude, 'wiki_start', { app: 'claude-desktop', topic: 'anything' }), /Look before you ask/);
-      assert.match(await ok(claude, 'wiki_search', { query: 'anything' }), /^No results|result\(s\)/);
-    });
-
     test('the wiki skeleton is created', () => {
       for (const f of ['PROTOCOL.md', 'README.md', 'index.md', '.gitattributes', '.gitignore']) {
         assert.ok(fs.statSync(path.join(wikiDir, f)).isFile(), f);
@@ -412,7 +405,7 @@ describe('the Stop hook nudge (M7, opt-in)', () => {
     const long = path.join(tmp, 'long.jsonl');
     fs.writeFileSync(long, Array.from({ length: 40 }, (_, i) => line({ type: i % 2 ? 'assistant' : 'user', message: { content: `turn ${i}, which mentions context_log in passing` } })).join(''));
     const logged = path.join(tmp, 'logged.jsonl');
-    fs.writeFileSync(logged, fs.readFileSync(long, 'utf8') + line({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'mcp__xenolith__wiki_log', input: {} }] } }));
+    fs.writeFileSync(logged, fs.readFileSync(long, 'utf8') + line({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'mcp__xenolith__context_log', input: {} }] } }));
     const short = path.join(tmp, 'short.jsonl');
     fs.writeFileSync(short, line({ type: 'user' }));
     const config = (nudge) => fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ hooks: { nudge } }));

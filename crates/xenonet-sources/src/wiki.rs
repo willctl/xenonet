@@ -1,4 +1,4 @@
-//! core/wiki.js: the shared context's folder (Xenolith's, or Agent Wiki's)
+//! core/wiki.js: the shared context's folder (Xenolith)
 //! read for the map: its pages, their `[[links]]` and the projects they
 //! mention, the last two days' activity log, and the notes still waiting in
 //! the inbox for the curator.
@@ -992,13 +992,13 @@ mod tests {
     fn log_entries() {
         let date = json!("2026-10-02");
         let log = parse_log(
-            "## 13:27 · codex · Recovered Ledger\n\npages: [[ledger]], [[windows]]\n\n- 13:53 · curator · Page updated: Agent Wiki [[agent-wiki]]\nPAGES: [[later]]\n",
+            "## 13:27 · codex · Recovered Ledger\n\npages: [[ledger]], [[windows]]\n\n- 13:53 · curator · Page updated: Xenolith [[xenolith]]\nPAGES: [[later]]\n",
             Some(&date),
         )
         .unwrap();
         assert_eq!(
             log.iter().map(|e| (e.app.as_str(), e.title.as_str(), e.pages.clone())).collect::<Vec<_>>(),
-            [("codex", "Recovered Ledger", vec!["ledger".to_string(), "windows".to_string()]), ("curator", "Page updated: Agent Wiki", vec!["agent-wiki".to_string()])]
+            [("codex", "Recovered Ledger", vec!["ledger".to_string(), "windows".to_string()]), ("curator", "Page updated: Xenolith", vec!["xenolith".to_string()])]
         );
         assert_eq!(log[0].ts, local_time(2026.0, 9.0, 2.0, 13.0, 27.0));
         assert!(parse_log("## 13:27 · x · y", Some(&json!(5))).is_err());

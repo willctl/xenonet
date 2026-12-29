@@ -373,12 +373,12 @@ pub fn build_graph(input: &Value, parent_of: &HashMap<String, String>) -> Value 
     // server's resource id, so beams from calls to that server land on it.
     let mut relations: Vec<Value> = Vec::new();
     if let Some(w) = wiki.filter(|w| truthy(Some(w))) {
-        let server = get(w, "server").filter(|v| !v.is_null()).map_or_else(|| "agent-wiki".to_string(), display);
+        let server = get(w, "server").filter(|v| !v.is_null()).map_or_else(|| "xenolith".to_string(), display);
         let root = format!("resource:{server}");
         let pages = items(get(w, "pages"));
         let last_log = items(get(w, "log")).last().and_then(|l| get(l, "ts")).filter(|v| !v.is_null()).cloned().unwrap_or(Value::Null);
         let mut node = obj(
-            json!({ "id": root, "kind": "wiki", "name": xenonet_sources::xenolith::context_name(Some(&server)), "server": server, "path": get(w, "dir").cloned().unwrap_or(Value::Null), "pageCount": pages.len(), "inbox": get(w, "inbox").cloned().unwrap_or(Value::Null), "lastActivity": last_log }),
+            json!({ "id": root, "kind": "wiki", "name": "Xenolith", "server": server, "path": get(w, "dir").cloned().unwrap_or(Value::Null), "pageCount": pages.len(), "inbox": get(w, "inbox").cloned().unwrap_or(Value::Null), "lastActivity": last_log }),
         );
         // Its problem only when it has one (a format XenoNet doesn't read),
         // so a folder it reads stays as it was.

@@ -1406,9 +1406,8 @@ function TargetChip({ kind, target, title }) {
   return href ? <a className="link-chip small-chip" href={href}>{body}</a> : <span className="link-chip small-chip">{body}</span>;
 }
 
-// Questions asked before the tools were renamed keep their steps under the old names (wiki_*).
-const isSearch = (tool) => tool === 'context_search' || tool === 'wiki_search';
-const isRead = (tool) => tool === 'context_read' || tool === 'wiki_read';
+const isSearch = (tool) => tool === 'context_search';
+const isRead = (tool) => tool === 'context_read';
 
 function Step({ s }) {
   if (s.type === 'thought') {

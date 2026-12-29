@@ -399,27 +399,15 @@ fn queued(r: &inbox::Submitted) -> String {
     }
 }
 
-/// The tools' names before Xenolith, from agent-wiki. A call under one still works for this release,
-/// so sessions that listed the tools before an upgrade, and protocols written for them, keep working;
-/// tools/list shows only the new names. Remove them in the next release.
-pub const OLD_NAMES: [(&str, &str); 5] =
-    [("wiki_start", "context_start"), ("wiki_search", "context_search"), ("wiki_read", "context_read"), ("wiki_log", "context_log"), ("wiki_upsert_page", "context_upsert_page")];
-
-/// A tool's current name: itself, or the one an old name stands for.
-pub fn current_name(name: &str) -> &str {
-    OLD_NAMES.iter().find(|(old, _)| *old == name).map_or(name, |(_, new)| new)
-}
-
-/// Runs one tool; failures become isError results. Logs the call, under the name it was called by.
-pub fn call_tool(st: &State, ctx: &Ctx, called: &str, args: &Value) -> Value {
-    let name = current_name(called);
+/// Runs a listed tool and returns failures as isError results.
+pub fn call_tool(st: &State, ctx: &Ctx, name: &str, args: &Value) -> Value {
     let list = tools(st);
     let Some(def) = list.iter().find(|t| t["name"] == name) else {
-        return text_result(format!("MCP error -32602: Tool {called} not found"), true);
+        return text_result(format!("MCP error -32602: Tool {name} not found"), true);
     };
     let problems = validate(&def["inputSchema"], args);
     if !problems.is_empty() {
-        return text_result(format!("MCP error -32602: Input validation error: Invalid arguments for tool {called}: {}", problems.join("; ")), true);
+        return text_result(format!("MCP error -32602: Input validation error: Invalid arguments for tool {name}: {}", problems.join("; ")), true);
     }
     let t0 = now_ms();
     let mut used_space: Option<String> = None;
@@ -578,7 +566,7 @@ pub fn call_tool(st: &State, ctx: &Ctx, called: &str, args: &Value) -> Value {
         ("client", json!(clip_str(&ctx.client, 80))),
         ("app", clip(args.get("app").unwrap_or(&Value::Null), 40).map(Value::String).unwrap_or(Value::Null)),
         ("ask", std::env::var("XENOLITH_ASK").ok().filter(|s| !s.is_empty()).map(Value::String).unwrap_or(Value::Null)),
-        ("tool", json!(called)),
+        ("tool", json!(name)),
         ("space", used_space.map(Value::String).unwrap_or(Value::Null)),
         ("who", if ctx.principal == Principal::Local { Value::Null } else { json!(ctx.principal.name()) }),
         ("args", summarize_args(args).unwrap_or(Value::Null)),
@@ -693,17 +681,5 @@ mod tool_tests {
             let offered: Vec<&str> = t["inputSchema"]["properties"]["source"]["enum"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
             assert_eq!(offered, xenolith_core::inbox::SOURCES, "{}: keep the source enum equal to xenolith_core::inbox::SOURCES", t["name"]);
         }
-    }
-
-    #[test]
-    fn each_old_name_stands_for_a_listed_tool_and_none_is_listed() {
-        let listed: Vec<String> = tool_list(true).iter().map(|t| t["name"].as_str().unwrap().to_string()).collect();
-        for (old, new) in OLD_NAMES {
-            assert!(listed.iter().any(|n| n == new), "{old} stands for {new}, which tools.json does not have");
-            assert!(!listed.iter().any(|n| n == old), "{old} must not be listed");
-            assert_eq!(current_name(old), new);
-        }
-        assert_eq!(current_name("context_read"), "context_read");
-        assert_eq!(current_name("nope"), "nope");
     }
 }

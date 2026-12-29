@@ -42,8 +42,7 @@ impl Finds for Found<'_> {
         xenonet_sources::xenolith::find_context_dir(&env, self.home, xenonet_os::platform()).map_or(Value::Null, |(dir, server)| json!({ "dir": dir, "server": server }))
     }
     fn context_server(&mut self, dir: Option<&str>) -> Value {
-        let env = xenonet_sources::xenolith::env_of(&Value::Object(self.env.clone()));
-        dir.map_or(Value::Null, |d| json!(xenonet_sources::xenolith::context_server_of(d, &env, self.home, xenonet_os::platform())))
+        dir.map_or(Value::Null, |d| json!(xenonet_sources::xenolith::context_server_of(d)))
     }
     fn claude_desktop_dir(&mut self) -> Option<String> {
         let env = xenonet_adapter::dirs::Env {

@@ -306,7 +306,7 @@ pub struct InboxNote {
 
 crate::tag!(pub WikiKind = "wiki");
 
-/// The shared context: Xenolith, or Agent Wiki before it.
+/// The shared context: Xenolith.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct WikiNode {
@@ -314,7 +314,7 @@ pub struct WikiNode {
     pub id: String,
     pub kind: WikiKind,
     pub name: String,
-    /// The MCP server that writes to it: xenolith or agent-wiki, or the name the folder's marker (xenolith.json) gives
+    /// The MCP server that writes to it: xenolith or the name the folder's marker (xenolith.json) gives
     #[serde(default, skip_serializing_if = "Opt::is_none")]
     #[schemars(regex(pattern = r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"))]
     pub server: Opt<String>,
@@ -485,7 +485,7 @@ pub enum Node {
     Native(NativeNode),
     /// A folder outside the projects folder where sessions ran: the home folder, scratch folders, temp, or one folder
     Zone(ZoneNode),
-    /// The shared context: Xenolith, or Agent Wiki before it
+    /// The shared context: Xenolith
     Wiki(WikiNode),
     /// A context page: a page of the shared context
     Page(PageNode),

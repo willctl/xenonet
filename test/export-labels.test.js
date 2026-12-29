@@ -16,7 +16,7 @@ test("every labelled kind gets its star name in capitals, and a group its slash"
   assert.equal(exportLabel({ id: "resource:github", kind: "resource", name: "github" }, labels), "VRAE");
   assert.equal(exportLabel({ id: "host:dana-mbp.local", kind: "host", name: "dana-mbp.local" }, labels), "SHAESHUSHI");
   assert.equal(exportLabel({ id: "native:codex-1", kind: "native", name: "Codex" }, labels), "LIOR");
-  assert.equal(exportLabel({ id: "wiki:/home/dana/wiki", kind: "wiki", name: "Agent Wiki" }, labels), "FEIM");
+  assert.equal(exportLabel({ id: "wiki:/home/dana/wiki", kind: "wiki", name: "Xenolith" }, labels), "FEIM");
   for (const kind of LABELLED_KINDS) assert.ok(["core", "project", "zone", "native", "wiki", "page", "resource", "host"].includes(kind), kind);
 });
 

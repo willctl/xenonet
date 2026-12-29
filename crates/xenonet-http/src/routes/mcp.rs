@@ -28,7 +28,7 @@ async fn inner(ctx: &Ctx, req: &mut Req) -> Result<Reply, CoreError> {
     let nodes = state.nodes()?;
     let known = nodes.iter().any(|n| {
         (n["kind"] == "resource" && n.get("server").unwrap_or(&n["name"]) == &json!(server))
-            || (n["kind"] == "wiki" && server == n.get("server").and_then(Value::as_str).unwrap_or("agent-wiki"))
+            || (n["kind"] == "wiki" && server == n.get("server").and_then(Value::as_str).unwrap_or("xenolith"))
     });
     if !known {
         return Ok(Reply::error(404, "that MCP server isn't on this map"));

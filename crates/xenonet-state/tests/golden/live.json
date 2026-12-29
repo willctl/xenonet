@@ -530,7 +530,7 @@
      "files": [],
      "mcp": [
       {
-       "server": "agent-wiki",
+       "server": "xenolith",
        "ts": 1791027360000
       }
      ],
@@ -2031,10 +2031,6 @@
     {
      "server": "xenolith",
      "ts": 1791028590000
-    },
-    {
-     "server": "agent-wiki",
-     "ts": 1791027360000
     }
    ],
    "status": {
@@ -2506,11 +2502,11 @@
     "sessionId": "codex:0190d3e0-0000-7000-8000-0000000000e2",
     "app": "codex",
     "kind": "tool",
-    "tool": "mcp__agent-wiki__wiki_write",
+    "tool": "mcp__xenolith__context_log",
     "category": "mcp",
-    "detail": "agent-wiki.wiki_write",
+    "detail": "xenolith.context_log",
     "files": [],
-    "server": "agent-wiki",
+    "server": "xenolith",
     "pages": [
      "ledger"
     ],
@@ -4996,7 +4992,7 @@
     "files": [],
     "mcp": [
      {
-      "server": "agent-wiki",
+      "server": "xenolith",
       "ts": 1791027360000
      }
     ],
@@ -6522,10 +6518,6 @@
    {
     "server": "xenolith",
     "ts": 1791028590000
-   },
-   {
-    "server": "agent-wiki",
-    "ts": 1791027360000
    }
   ],
   "status": {

@@ -85,7 +85,7 @@ describe('spaces', { timeout: 60_000 }, () => {
     }
   });
 
-  test('context_start names the space and the others you can use; old tool names take a space too', async () => {
+  test('context_start names the space and the others you can use, and search stays in the chosen space', async () => {
     const E = makeEnv();
     const c = await connect(E.env);
     try {
@@ -96,7 +96,7 @@ describe('spaces', { timeout: 60_000 }, () => {
       assert.match(start, /^Space: actor:hermes\. Other spaces you can use: machine:local \(admin\)\. Pass `space` to any tool to work in one\.$/m);
       assert.match(start, /Hermes checked the backups/, 'its pending notes');
       assert.match(await ok(c, 'context_start', { app: 'codex' }), /^Space: machine:local\. Other spaces you can use: actor:hermes \(admin\)\./m);
-      assert.match(await ok(c, 'wiki_search', { space: 'actor:hermes', query: 'backups' }), /Hermes checked the backups/);
+      assert.match(await ok(c, 'context_search', { space: 'actor:hermes', query: 'backups' }), /Hermes checked the backups/);
     } finally {
       await c.close();
     }

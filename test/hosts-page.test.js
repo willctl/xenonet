@@ -318,8 +318,8 @@ function bigHost(h, { places = 4, sessions = 3 } = {}) {
       links.push({ source: place, target: id, kind: "session" });
     }
   }
-  nodes.push({ id: `@${h}:resource:agent-wiki`, kind: "wiki", host: h }, { id: `@${h}:wiki:refunds`, kind: "page", host: h });
-  links.push({ source: core, target: `@${h}:resource:agent-wiki`, kind: "wiki" }, { source: `@${h}:resource:agent-wiki`, target: `@${h}:wiki:refunds`, kind: "page" });
+  nodes.push({ id: `@${h}:resource:xenolith`, kind: "wiki", host: h }, { id: `@${h}:wiki:refunds`, kind: "page", host: h });
+  links.push({ source: core, target: `@${h}:resource:xenolith`, kind: "wiki" }, { source: `@${h}:resource:xenolith`, target: `@${h}:wiki:refunds`, kind: "page" });
   return { nodes, links };
 }
 const parentsOf = (links) => new Map(links.filter((l) => l.kind !== "host").map((l) => [l.target, l.source]));
@@ -342,7 +342,7 @@ test("the cap: the hosts you're not looking at share it in turn, places first, a
   assert.deepEqual(Object.fromEntries(r.hosts), { studio: { drawn: 10, of: 10 }, vm1: { drawn: 10, of: 18 } });
   assert.ok(["@vm1:claude:0-0", "@vm1:claude:1-0", "@vm1:claude:2-0", "@vm1:claude:3-0"].every((id) => !r.hidden.has(id)), "vm1's active sessions");
   assert.ok(!r.hidden.has("@vm1:claude:0-1") && !r.hidden.has("@vm1:claude:0-2"), "then its most recent sessions");
-  assert.ok(r.hidden.has("@vm1:claude:1-1") && r.hidden.has("@vm1:resource:agent-wiki"));
+  assert.ok(r.hidden.has("@vm1:claude:1-1") && r.hidden.has("@vm1:resource:xenolith"));
   // A session that waits on you is drawn even with no room, and so is the
   // place it's in, so it isn't cut off from its host.
   r = capHosts(nodes, { parentOf, cap: 0, attention: new Set(["@vm1:claude:3-2"]) });

@@ -111,7 +111,7 @@ fuzz_target!(|data: &[u8]| {
             if let Some(v) = &va {
                 let _ = xenolith::env_of(v);
             }
-            let _ = (xenolith::is_context_server(a), xenolith::is_context_call(a, Some(b), Some(a)), xenolith::context_name(Some(a)));
+            let _ = (xenolith::is_context_server(a), xenolith::is_context_call(a, Some(b), Some(a)));
             let records = values(a);
             let _ = query::query_refusals(&records, vb.as_ref().unwrap_or(&Value::Null));
             for r in &records {

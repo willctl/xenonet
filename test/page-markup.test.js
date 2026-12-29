@@ -228,14 +228,14 @@ test("an actor's lines in the activity feed escape its name and XenoNet's words,
 
 // This machine's nodes and a live session, with markup in fields whose
 // values are numbers and words from a set: whatever arrives is escaped.
-const P = "project:/p/atlas", G = "project:/p/labs", W = "resource:agent-wiki", Z = "zone:tmp", S = "claude:0190d3e0-0000-7000-8000-00000000aa01", C = "claude:0190d3e0-0000-7000-8000-00000000aa02";
+const P = "project:/p/atlas", G = "project:/p/labs", W = "resource:xenolith", Z = "zone:tmp", S = "claude:0190d3e0-0000-7000-8000-00000000aa01", C = "claude:0190d3e0-0000-7000-8000-00000000aa02";
 const hostile = {
   ...graph,
   nodes: [
     ...graph.nodes,
     { id: G, kind: "project", group: true, name: "labs", path: "/p/labs", sessionCount: MARK, activeCount: MARK, lastActivity: NOW, actions: [] },
     { id: P, kind: "project", group: false, name: "atlas", path: "/p/atlas", parent: "/p/labs", sessionCount: MARK, activeCount: MARK, lastActivity: NOW, actions: [], repo: { branch: "main", dirty: MARK, staged: MARK, modified: MARK, untracked: MARK, ahead: MARK, behind: MARK } },
-    { id: W, kind: "wiki", name: "Agent Wiki", path: "/w", pageCount: MARK, inbox: [], lastActivity: NOW },
+    { id: W, kind: "wiki", name: "Xenolith", path: "/w", pageCount: MARK, inbox: [], lastActivity: NOW },
     { id: Z, kind: "zone", name: "tmp", path: "/tmp", sessionCount: MARK, lastActivity: NOW },
     { id: S, kind: "session", app: MARK, activity: MARK, title: "parser", cwd: "/p/atlas", rawId: "aa01", updatedAt: NOW, createdAt: NOW, actions: [{ id: "open-app", label: "Open" }] },
     { id: C, kind: "session", app: MARK, activity: MARK, title: "child", cwd: "/p/atlas", rawId: "aa02", updatedAt: NOW, createdAt: NOW, parentId: S, actions: [] },

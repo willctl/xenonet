@@ -908,7 +908,7 @@
             "additionalProperties": {}
           },
           {
-            "description": "The shared context: Xenolith, or Agent Wiki before it",
+            "description": "The shared context: Xenolith",
             "type": "object",
             "properties": {
               "id": {
@@ -923,7 +923,7 @@
                 "type": "string"
               },
               "server": {
-                "description": "The MCP server that writes to it: xenolith or agent-wiki, or the name the folder's marker (xenolith.json) gives",
+                "description": "The MCP server that writes to it: xenolith or the name the folder's marker (xenolith.json) gives",
                 "type": "string",
                 "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
               },

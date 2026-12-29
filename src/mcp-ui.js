@@ -17,7 +17,7 @@ export function createMcpUi({ modals, toast, read = (url) => fetch(url) }) {
   const pending = new Map();
   let view = null;
   // A shared system's id, which its name replaces on the map when the id is a uuid.
-  const serverOf = (node) => node.kind === "wiki" ? node.server ?? "agent-wiki" : node.server ?? node.name;
+  const serverOf = (node) => node.kind === "wiki" ? node.server ?? "xenolith" : node.server ?? node.name;
   // Where a name that isn't the server's id came from; a guess says so.
   const NAMED_FROM = { declared: "named in Claude desktop", instructions: "named by its instructions", results: "name guessed from its results" };
   const titleOf = (node) => node.kind === "wiki" ? serverOf(node) : node.name;

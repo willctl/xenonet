@@ -69,7 +69,6 @@ export function appPaths({ env = process.env, platform = process.platform, home 
     ...dirs,
     configFile: path.join(dirs.configDir, 'config.json'),
     installState: path.join(dirs.stateDir, 'install-state.json'),
-    migrationJournal: path.join(dirs.stateDir, 'migration.json'),
     // In logs/, not state/: the service may write logs/ and nothing else of ours.
     httpSessions: path.join(dirs.logDir, 'http-sessions.json'),
     runtimeDir: path.join(dirs.dataDir, 'runtime'),

@@ -2,7 +2,7 @@
 //! from its command line and environment once, when it starts.
 //!
 //! What only its caller can find is asked for through `Finds`: the
-//! made-up world of the demo, Xenolith's (or Agent Wiki's) folder and
+//! made-up world of the demo, Xenolith's folder and
 //! server, and Claude desktop's folder, each only where it's needed.
 
 use serde_json::{Map, Value};

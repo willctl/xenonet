@@ -450,7 +450,6 @@ mod tests {
         assert_eq!(of("mcp__ctx__context_log", None), None, "no name in the config");
         assert_eq!(of("mcp__ctx__context_log", Some("xenolith")), None);
         assert_eq!(of("mcp__xenolith__write_page", Some("ctx")), refunds, "the known names, whatever the tool");
-        assert_eq!(of("mcp__agent-wiki__wiki_log", None), refunds);
     }
 
     #[test]
@@ -459,7 +458,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join(crate::xenolith::MARKER_FILE), "{\"format\":1,\"server\":\"team-ctx\"}").unwrap();
-        let named = crate::xenolith::context_server_of(dir.to_str().unwrap(), &crate::xenolith::Env::new(), "/nowhere", "linux");
+        let named = crate::xenolith::context_server_of(dir.to_str().unwrap());
         std::fs::remove_dir_all(&dir).unwrap();
         let pages = json!({ "pages": ["refunds"] });
         let of = |name: &str| wiki_pages_of(mcp_server_of(name).as_deref(), mcp_tool_of(name), Some(&named), Some(&pages));

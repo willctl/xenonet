@@ -89,7 +89,7 @@ fn nudge_reason(input: &str) -> Option<String> {
     }
     let transcript = std::fs::read_to_string(ev["transcript_path"].as_str()?).ok()?;
     let min_lines = config["hooks"]["nudgeMinLines"].as_u64().unwrap_or(30) as usize;
-    static LOGGED: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r#""(?:name|tool)"\s*:\s*"[^"]*(?:context_log|wiki_log)""#).unwrap());
+    static LOGGED: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r#""(?:name|tool)"\s*:\s*"[^"]*context_log""#).unwrap());
     let _ = std::fs::create_dir_all(&marks);
     if LOGGED.is_match(&transcript) {
         let _ = std::fs::write(&mark, "logged\n"); // nothing to ask, now or later
