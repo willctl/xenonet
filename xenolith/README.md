@@ -1084,8 +1084,14 @@ fitted to the 16 px grid that the tray uses at 100% scaling, and
 (16 to 256 px) and `dist/icons/preview.png`, which shows every state and size on
 light and dark taskbars.
 
-**The Xenolith window.** The window is a React app (`ui/`, built by
-`npm run build`) that the service serves at `http://127.0.0.1:47850/ui/`. The
+**The Xenolith window.** The browser and tray load the same Rust/WebAssembly
+application at `http://127.0.0.1:47850/ui/`. Select the stone to inspect it
+in 3D. Move the pointer across its facets to tilt it, or choose **Pause motion**
+to hold it still. The window respects the system’s reduced-motion setting.
+It tries WebGPU first, then WebGL2. If neither is available, the SVG stays
+in place and all five tabs still work.
+
+The
 tray shows it in its own small window: WebView2 on Windows, WKWebView on macOS
 and WebKitGTK on Linux, with its own data folder of a few MB. It opens above the
 tray, with the [owner key](#the-owner-key), so it can approve changes. Opened
@@ -1113,7 +1119,7 @@ not recorded). The window has a search box and five tabs:
 - **Status** shows the service, the curator (model, sign-in, last run), the
   queue and requests.
 
-The window follows the system's light or dark theme. It reads a small JSON API
+The window reads a small JSON API
 on the same port: `/api/status`, `/api/pages`, `/api/page?slug=`,
 `/api/search?q=`, `/api/activity?days=`, `/api/log?date=`, `/api/inbox`,
 `/api/held`, `/api/asks` and `/api/ask?id=&after=&thread=1`. The writes are
@@ -1247,7 +1253,22 @@ two things with Xenolith:
 
 The three Rust programs ship together. The CLI runs session hooks and
 stdio connections, the service handles HTTP and sync, and the tray opens
-the desktop window. Node is only needed to build the window. See the
+the desktop window. The published archive includes the compiled window and generated browser
+bindings. To build from source, run these commands from `xenolith/` with
+Rust installed through rustup and Node available.
+
+```sh
+cd ui
+rustup target add wasm32-unknown-unknown
+cargo install --locked wasm-bindgen-cli --version 0.2.130
+cd ..
+npm ci
+npm run build
+```
+
+The Rust app uses browser elements for text and controls, and a wgpu canvas
+for the stone. The build emits the JavaScript bindings and startup call
+alongside the Wasm module. See the
 [Rust build notes](docs/rust-plan.md) for the build and test workflow.
 
 ```
@@ -1269,7 +1290,7 @@ rust/crates/tray/      xenolith-tray: the tray or menu bar icon, its menu, and t
 protocol/PROTOCOL.md   rules every session follows (seeded into a new folder; you own its copy)
 protocol/POINTER.md    short global-instruction block
 FORMAT.md              the folder's format (version 1), for programs that read it
-ui/                    the Xenolith window (React): index.html, src/main.jsx, app.css, markdown.js, api.js
+ui/                    Rust/Wasm window, Markdown renderer, split stone mesh and WGSL shaders
 assets/icon/           icon sources (SVG)
 plugin/                plugin source; __PLACEHOLDERS__ are filled at install time
 scripts/               build (the window), icons, package (the payload and the release archives),

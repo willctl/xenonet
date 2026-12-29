@@ -74,7 +74,7 @@ glow = np.exp(-((xx-850)**2+(yy-550)**2)/360000)
 base = np.empty((H,W,3),dtype=np.uint8)
 for c,b in enumerate([8,13,17]): base[:,:,c] = b+glow*[3,27,21][c]
 BG = Image.fromarray(base)
-capture = Image.open(OUT/'demo-page.png').convert('RGB').crop((0,186,449,681))
+capture = Image.open(OUT/'demo-page.png').convert('RGB').crop((0,191,449,726))
 
 def background(t):
     im = BG.copy(); d = ImageDraw.Draw(im)
@@ -131,9 +131,9 @@ def scene(index, u, t):
         text(d,(139,326),typed,31)
         if u<1.7: d.line((143+d.textlength(typed,font=font(31)),330,143+d.textlength(typed,font=font(31)),366),fill=CYAN,width=2)
         offset=int(70*(1-ease((u-.8)/.9)))
-        shot=capture.resize((650,717),Image.Resampling.LANCZOS)
+        shot=capture.resize((608,725),Image.Resampling.LANCZOS)
         card(d,(202,438+offset,878,1181+offset),edge='#34756a',radius=20)
-        im.paste(shot,(215,451+offset))
+        im.paste(shot,(236,447+offset))
         text(d,(540,1200),'XENOLITH WINDOW  /  SAMPLE PROJECT',18,MUTED,anchor='ma')
     elif index == 3:
         text(d,(64,205+rise),'Switch to Codex.',76,bold=True)
@@ -155,8 +155,18 @@ def scene(index, u, t):
         text(d,(540,628),'Shared memory for AI agents',40,anchor='ma')
         text(d,(540,730),'Choose which spaces to share.',43,CYAN,anchor='ma')
         text(d,(540,798),'Keep your pages in Markdown.',38,MUTED,anchor='ma')
-        card(d,(155,960,925,1052),edge='#34756a')
-        text(d,(540,984),'github.com/willctl/xenonet/tree/main/xenolith',28,anchor='ma')
+        # Measure the actual face, including its bearings. Keep the full install
+        # link on a single line with padding, even when a fallback font is wider.
+        link = 'github.com/willctl/xenonet/tree/main/xenolith'
+        left, top, right, bottom = 84, 960, 996, 1052
+        card(d, (left, top, right, bottom), edge='#34756a')
+        size = 32
+        while size > 1:
+            x0, y0, x1, y1 = d.textbbox((0, 0), link, font=font(size))
+            if x1-x0 <= right-left-64 and y1-y0 <= bottom-top-32:
+                break
+            size -= 1
+        text(d, ((left+right-x0-x1)//2, (top+bottom-y0-y1)//2), link, size)
         text(d,(540,1130),'Run Xenolith on its own or alongside XenoNet.',29,MUTED,anchor='ma')
     return im
 
