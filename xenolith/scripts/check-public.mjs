@@ -32,16 +32,17 @@ for (const file of files) {
   if (!staged && !fs.existsSync(file)) continue;
   if (/(^|\/)\.env(?:\.|$)|\.(pem|pfx|p12|key|dump|sqlite|db|bundle)$/i.test(file)) failures.push(`${file}: private file type`);
   let text;
-  if (staged) { try { text = git('show', `:${file}`); } catch { continue; } }
+  if (staged) text = git('show', `:./${file}`);
   else text = fs.readFileSync(file, 'utf8');
   if (blocked.some(term => (file + '\n' + text).toLowerCase().includes(term.toLowerCase()))) failures.push(`${file}: contains a privately blocked term`);
+  if (/xenolith_grant_[A-Za-z0-9_-]{40}/.test(text)) failures.push(`${file}: possible Xenolith grant`);
   const normalized = text.replace(/\\+/g, '/');
   for (const match of normalized.matchAll(/(?:[a-z]:)?\/(?:Users|home)\/([^/\s"'`<>]+)/gi)) {
     if (!['example', 'x', 'w', 'A', 'test', 'user', 'runner', 'USERNAME', '$USER', '${USER}', 'linuxbrew'].includes(match[1])) failures.push(`${file}: contains a personal home directory`);
   }
 }
 for (const file of ['package.json','plugin/.claude-plugin/plugin.json','plugin/.codex-plugin/plugin.json']) {
-  const obj = JSON.parse(staged ? git('show', `:${file}`) : fs.readFileSync(file, 'utf8'));
+  const obj = JSON.parse(staged ? git('show', `:./${file}`) : fs.readFileSync(file, 'utf8'));
   if ((typeof obj.author === 'string' ? obj.author : obj.author?.name) !== 'willctl') failures.push(`${file}: author must be the public identity`);
 }
 if (failures.length) {
