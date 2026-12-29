@@ -1,56 +1,77 @@
 # Xenolith
 
-![Xenolith: a little less starting over](docs/showcase/xenolith.svg)
+![Xenolith — Shared memory for AI agents](docs/showcase/xenolith.svg)
 
-[Watch the 32-second demo](docs/showcase/xenolith-demo.mp4) · [Audit findings](docs/security-audit.md)
+**Save a decision in Claude Code. Ask Codex why you made it.** Xenolith
+keeps the decision, the reasoning behind it and the next step in a space
+both agents can use, even when they run on different machines.
 
-**Shared context for your apps and agents.**
+[Watch the 32-second example](docs/showcase/xenolith-demo.mp4) ·
+[Install Xenolith](#install-upgrade-uninstall) ·
+[Connect a remote client](#use-a-remote-xenolith-from-a-hook-or-desktop-app) ·
+[Security](SECURITY.md) · [Audit findings](docs/security-audit.md)
 
-Xenolith is shared context in plain Markdown: one folder that every session on
-your computer reads and writes, whatever app or model it runs on. Any MCP client
-can reach it through one local server (`xenolith`). The installer connects
-Claude Code, Claude desktop, Codex and ChatGPT desktop, and packages one plugin
-folder for the apps that take plugins. It needs nothing else to run; other
-programs that read the folder follow [FORMAT.md](FORMAT.md).
+## How a project moves between sessions
 
-For trusted local machines. The HTTP service does not isolate OS accounts. Read
-[Security](SECURITY.md) before installing on a shared machine or enabling external model calls.
+1. **Record what matters.** Ask an agent to save a decision, a preference or
+   an open question. Its `context_log` call writes a searchable note to the
+   inbox. For example, “We switched to weekly posts so we have time to
+   verify trail conditions. Check the lake trail bridge before publishing.”
+2. **Organize the record.** The [curator](#the-curator) uses Claude Code or
+   the Codex CLI to file notes into linked Markdown pages and an activity
+   log. You can read the files in any editor or review proposed changes in
+   the Xenolith window with manual approval enabled.
+3. **Continue in another app.** A connected agent calls `context_start` to
+   load preferences, recent activity and relevant pages. Ask “Why did we
+   switch to weekly posts?” and it can search the note even while it waits
+   for filing. In the window, [Search](#search) finds the text directly
+   and [Ask](#ask-agentic-search) gives an answer with sources.
 
-Sessions **tell the shared context what happened**, and a **curator** agent organizes it.
-The server accepts each write at once into a durable inbox. The curator then
-files the notes into pages, links, summaries and the activity log. It runs a
-model through Claude Code or the Codex CLI, with the sign-in you already use in
-a terminal: `claude-sonnet-5-6` at medium reasoning by default, or `gpt-6.1-sol`
-when only Codex can run (Status > Models in the window changes it). Reads are
-instant and deterministic, because no model runs on the read path.
+## Choose how to connect
 
-Everything users run is three Rust programs: `xenolith` (the MCP server over
-stdio, the session hook, the commands and the installer), `xenolith-service`
-(the HTTP service, the curator, sync between machines and the Windows
-service) and `xenolith-tray`
-(the tray or menu bar icon and the Xenolith window). The hook starts `xenolith`
-for every conversation, so it stays small and starts fast. You need Node only
-to build the window. [docs/rust-plan.md](docs/rust-plan.md) covers how
-the programs are built and checked.
+| Where you work | How to set it up |
+| --- | --- |
+| Several apps on one computer | [Install locally](#install-upgrade-uninstall). The installer connects Claude Code, Claude Desktop, Codex and ChatGPT Desktop. Other MCP clients can use the [same tools](#tools). |
+| A desktop app or hook that should use a central server | [Connect over HTTPS](#use-a-remote-xenolith-from-a-hook-or-desktop-app) with a separate token for each client. The client needs no local service or copy of the space. |
+| Two machines that each need a local copy | [Sync selected spaces](#sync-between-machines). Each machine can read its copy and add notes. One curator files them for both. |
+
+[Spaces](#spaces-and-access) keep projects, identities, agents and machines
+separate. Give a remote client access to just the spaces and actions it
+needs. The local HTTP service assumes a trusted machine and does not
+isolate OS accounts. Read [Security](SECURITY.md) before sharing a machine
+or enabling external model calls.
+
+### What a hook sends
+
+The session hook supplies instructions and preferences. The
+[remote hook](#use-a-remote-xenolith-from-a-hook-or-desktop-app) sends no
+session event or transcript to the server. Agents use the [MCP tools](#tools)
+to request context and save notes. A read-only client can look up a decision
+but cannot add a note. [Revoke its token](#tokens) to disconnect it.
+
+Xenolith runs independently of [XenoNet](#with-xenonet-optional). The
+[folder format](FORMAT.md) describes the files for other readers.
 
 ## Install, upgrade, uninstall
 
 ### With one command
 
-It asks nothing and builds nothing, so an agent can run it for you. macOS and Linux:
+The installer downloads the latest published release. For features on
+`main`, check that your release includes the command you need.
+
+On macOS and Linux, run the following in a terminal.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/willctl/xenonet/main/xenolith/install.sh | sh
 ```
 
-Windows, in a normal terminal (not one inside the Claude or ChatGPT desktop app):
+On Windows, open PowerShell outside Claude Desktop or ChatGPT Desktop.
 
 ```powershell
 irm https://raw.githubusercontent.com/willctl/xenonet/main/xenolith/install.ps1 | iex
 ```
 
-Either one gets the newest published release over HTTPS, checks it against the release's
-`SHA256SUMS`, and installs it. Windows asks for permission once, the first time, to register the
+Both installers verify the download against the release’s `SHA256SUMS`. Windows asks for permission once, the first time, to register the
 service. After that, on any system:
 
 ```bash
@@ -244,8 +265,8 @@ cannot reach them, even through DNS rebinding.
 | `context_start` | the rules in short, the user's preferences, the pages related to `topic`, notes not yet filed, the last things that happened (a line each), and what there is to search for. About 1,200 tokens on a folder of 200 pages: everything else is named with the call that opens it |
 | `context_search` | BM25 search over sections: each page's intro and its `##` and `###` sections, each log entry, and each note, plus the page's `aliases`. Results cite the section that matched. Filters: `scope` (`all`, `pages`, `log`, `notes`), `since` and `until` dates, and `app`. `queries` takes up to 5 other wordings, searched together and fused by reciprocal rank. With hybrid search on, results also rank by meaning (see Search) |
 | `context_read` | a page, a log day, a note (`note:<id>`, pending or filed, with what the curator did with it), or a file under `pages/`, `log/` or `inbox/`, or `index.md`, `PROTOCOL.md` or `README.md`. Never `.curator/`, `.history/`, `.locks/` or `spaces/`. `slug#section` (or `section`) returns one section with the page's header line |
-| `context_log` | tell the shared context what happened. The server queues it as a note for the curator, with its `source` |
-| `context_upsert_page` | hand over content for one page (`append` or `replace`). The server queues it for the curator |
+| `context_log` | save a decision, outcome, preference or next step with its `source`. The curator files the note later |
+| `context_upsert_page` | submit an addition or replacement for one page (`append` or `replace`) for the curator to review |
 
 Both write tools take an optional
 `idempotency_key`. Without one, the server stores the same note (same app, title
@@ -499,6 +520,9 @@ either one takes effect on connections already open.
 The secret guard refuses tokens in notes and pages.
 
 ### Use a remote Xenolith from a hook or desktop app
+
+This workflow requires a build with `xenolith remote`. The 2.4.0 release
+does not include it. The standard installer configures local connections.
 
 Run Xenolith on a trusted machine. Give each client its own grant. The
 client needs the `xenolith` executable and curl 7.84 or later. It needs no
@@ -954,7 +978,7 @@ keys, state, journal, done, audit, status, and `asks/` for
 
 ## Search
 
-Plain search is BM25 over sections and needs no model; it stays the default.
+By default, Xenolith ranks matching sections with BM25. This search runs locally without a model.
 Two additions make it find a page by other words than its own:
 
 - **Aliases.** The curator writes an `aliases` line on each page: the other
@@ -1000,9 +1024,8 @@ McNemar p < 0.001), and notes routed to their page went from 4 of 12 first to
 
 ## Ask (agentic search)
 
-The window's **Ask** tab (and the first row of every search) hands a question
-to an agent that searches and reads the shared context for you, then answers with the
-files it relied on. It runs in the curator process, as you, for the same reason
+Open **Ask** or choose **Ask Xenolith** from the search results. An agent
+reads matching pages, activity and notes, then cites the files it used. It runs in the curator process, as you, for the same reason
 the curator does: the service account must not have your model sign-in.
 
 - **The agent.** Ask uses the curator's isolated `codex exec`, with the same
@@ -1221,6 +1244,11 @@ two things with Xenolith:
   signed hello.
 
 ## Repo layout
+
+The three Rust programs ship together. The CLI runs session hooks and
+stdio connections, the service handles HTTP and sync, and the tray opens
+the desktop window. Node is only needed to build the window. See the
+[Rust build notes](docs/rust-plan.md) for the build and test workflow.
 
 ```
 rust/crates/core/      xenolith-core: paths, pages and frontmatter, index, log, search, read, inbox, locks,

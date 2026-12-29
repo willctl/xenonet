@@ -1,15 +1,15 @@
 # Shared context (Xenolith)
 
-Xenolith is XenoNet's shared context: one folder of plain-Markdown pages
-that every session on your machine reads and writes through a local MCP
-server, with a curator that files the notes sessions leave into pages. It
-lives in [`xenolith/`](../../xenolith/README.md) in this repository and runs
-on its own, with or without XenoNet. It builds on XenoNet's library crates
-(`xenonet-id`, `-log`, `-authz`, `-net`, `-model` and `-os`, with `-text`
-and `-keys` beneath them) and never on the app: not the service, the
-surfaces or the adapters. Its README covers installing it, its tools,
-spaces, access, tokens, sync between machines and the audit chain, and
-[its sync design](../../xenolith/docs/sync-design.md) how its spaces sync.
+[Xenolith](../../xenolith/README.md) gives AI agents shared memory across
+apps and machines. A decision saved in Claude Code can answer a question
+in Codex. Both agents use MCP to search notes and read the Markdown pages
+that Xenolith’s curator maintains.
+
+Xenolith runs independently. Connect clients to one service or
+[sync selected spaces](../../xenolith/README.md#sync-between-machines)
+between machines. XenoNet visualizes the pages and activity available in
+the local folder. A [remote client](../../xenolith/README.md#use-a-remote-xenolith-from-a-hook-or-desktop-app)
+doesn’t copy pages to that folder.
 
 ## On XenoNet's map
 

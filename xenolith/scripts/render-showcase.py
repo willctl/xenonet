@@ -74,7 +74,7 @@ glow = np.exp(-((xx-850)**2+(yy-550)**2)/360000)
 base = np.empty((H,W,3),dtype=np.uint8)
 for c,b in enumerate([8,13,17]): base[:,:,c] = b+glow*[3,27,21][c]
 BG = Image.fromarray(base)
-capture = Image.open(OUT/'demo-page.png').convert('RGB').crop((0,150,449,645))
+capture = Image.open(OUT/'demo-page.png').convert('RGB').crop((0,186,449,681))
 
 def background(t):
     im = BG.copy(); d = ImageDraw.Draw(im)
@@ -88,7 +88,7 @@ def background(t):
     text(d,(1010,71),'DEMO DATA',18,MUTED,anchor='ra')
     d.line((64,1260,1016,1260),fill='#294549',width=2)
     d.line((64,1260,64+952*t/DURATION,1260),fill=CYAN,width=3)
-    text(d,(64,1290),'SHARED CONTEXT / PLAIN MARKDOWN',17,MUTED)
+    text(d,(64,1290),'XENOLITH   /   MCP   /   MARKDOWN',17,MUTED)
     text(d,(1016,1290),f'{min(5,int(t//6.4)+1):02} / 05',17,MUTED,anchor='ra')
     return im
 
@@ -96,11 +96,11 @@ def scene(index, u, t):
     im = background(t); d = ImageDraw.Draw(im)
     rise = int(38*(1-ease(u/1.1)))
     if index == 0:
-        text(d,(64,210+rise),'A little less',80,bold=True)
-        text(d,(64,305+rise),'starting over.',80,CYAN,True)
-        text(d,(68,445),'Shared context for every app and agent.',35,MUTED)
+        text(d,(64,210+rise),'Shared memory',80,bold=True)
+        text(d,(64,305+rise),'for AI agents',80,CYAN,True)
+        text(d,(68,445),'Connect apps to the same project space.',35,MUTED)
         cx,cy = 540,850
-        for i,(label,angle) in enumerate([('Claude Code',-150),('Codex',-30),('Any MCP client',90)]):
+        for i,(label,angle) in enumerate([('Claude Code',-150),('Codex',-30),('MCP client',90)]):
             a=math.radians(angle)+.04*math.sin(t*.6)
             x,y = cx+330*math.cos(a),cy+250*math.sin(a)
             d.line((x,y,cx,cy),fill='#34756a',width=3)
@@ -113,20 +113,20 @@ def scene(index, u, t):
         card(d,(440,750,640,950),fill='#0b1519',edge='#348f72',radius=44)
         icon(im,461,771,158)
     elif index == 1:
-        text(d,(64,210+rise),'Keep the useful bits.',67,bold=True)
-        text(d,(68,315),'Decisions. Preferences. What comes next.',30,MUTED)
-        notes=[('A decision','Keep the first version small.'),('A preference','Warm colors. Plain language.'),('The next step','Pick three photos for the story.')]
+        text(d,(64,210+rise),'Save the decision.',67,bold=True)
+        text(d,(68,315),'Claude Code logs a note in the Weekend studio space.',30,MUTED)
+        notes=[('Decision','Publish one trail story a week.'),('Reason','Daily posts made trail checks difficult.'),('Next step','Check the bridge closure on the lake trail.')]
         for i,(label,body) in enumerate(notes):
             z=ease((u-i*.45)/.85); x=64+int((1-z)*180); y=460+i*207
             card(d,(x,y,1016+int((1-z)*180),y+168))
             text(d,(x+32,y+25),label.upper(),19,CYAN)
-            text(d,(x+32,y+72),body,35,bold=True)
+            text(d,(x+32,y+72),body,33,bold=True)
             d.ellipse((x+895,y+28,x+907,y+40),fill=MINT)
-        text(d,(68,1150),'One place to pick up the thread.',33,MUTED)
+        text(d,(68,1150),'The note is searchable before the curator files it.',33,MUTED)
     elif index == 2:
-        text(d,(64,190+rise),'Find it again.',76,bold=True)
+        text(d,(64,190+rise),'Read the project page.',67,bold=True)
         card(d,(64,310,1016,392),fill='#152229')
-        query='weekend studio'; typed=query[:min(len(query),int(max(0,u-.35)*15))]
+        query='bridge closure'; typed=query[:min(len(query),int(max(0,u-.35)*15))]
         d.ellipse((89,335,109,355),outline=MUTED,width=2); d.line((108,354,118,365),fill=MUTED,width=2)
         text(d,(139,326),typed,31)
         if u<1.7: d.line((143+d.textlength(typed,font=font(31)),330,143+d.textlength(typed,font=font(31)),366),fill=CYAN,width=2)
@@ -134,32 +134,30 @@ def scene(index, u, t):
         shot=capture.resize((650,717),Image.Resampling.LANCZOS)
         card(d,(202,438+offset,878,1181+offset),edge='#34756a',radius=20)
         im.paste(shot,(215,451+offset))
-        text(d,(540,1200),'ACTUAL APP • FICTIONAL NOTES',18,MUTED,anchor='ma')
+        text(d,(540,1200),'XENOLITH WINDOW  /  SAMPLE PROJECT',18,MUTED,anchor='ma')
     elif index == 3:
-        text(d,(64,205+rise),'You get a say.',76,bold=True)
-        text(d,(68,310),'Use manual approval to review changes.',32,MUTED)
+        text(d,(64,205+rise),'Switch to Codex.',76,bold=True)
+        text(d,(68,310),'On another machine, connect to the same space.',32,MUTED)
         card(d,(64,462,1016,1038))
-        text(d,(104,506),'WEEKEND STUDIO',21,CYAN)
-        text(d,(104,570),'A proposed update',44,bold=True)
-        text(d,(104,662),'Publish one story each week.',34)
-        text(d,(104,718),'Start with the three photos you picked.',32,MUTED)
-        for i,(label,color) in enumerate([('Review',CYAN),('Keep',MINT),('Undo',MUTED)]):
-            x=104+i*287
-            card(d,(x,860,x+250,954),fill='#131f25',edge=color)
-            text(d,(x+125,884),label,30,color,anchor='ma')
+        text(d,(104,506),'CODEX   /   WEEKEND STUDIO',21,CYAN)
+        text(d,(104,570),'Why did we go weekly?',44,bold=True)
+        text(d,(104,662),'Daily posts left too little time to verify trail',34)
+        text(d,(104,718),'conditions. The bridge closure still needs a check.',32,MUTED)
+        text(d,(104,857),'SOURCE',19,MINT)
+        text(d,(104,900),'Weekend studio  /  Decisions and Next time',32)
         q=ease((u-1)/1.3)
         d.line((104,803,104+850*q,803),fill=MINT,width=3)
-        text(d,(68,1127),'Your notes stay readable as Markdown.',33,MUTED)
-        text(d,(68,1180),'ILLUSTRATED WORKFLOW',17,MUTED)
+        text(d,(68,1127),'Sync the space or grant remote access over HTTPS.',33,MUTED)
+        text(d,(68,1180),'ILLUSTRATED CONVERSATION',17,MUTED)
     else:
         icon(im,445,250+rise,190)
         text(d,(540,500),'Xenolith',92,bold=True,anchor='ma')
-        text(d,(540,628),'Shared context for apps and agents.',40,anchor='ma')
-        text(d,(540,730),'A little more continuity.',43,CYAN,anchor='ma')
-        text(d,(540,798),'A little less explaining it again.',38,MUTED,anchor='ma')
+        text(d,(540,628),'Shared memory for AI agents',40,anchor='ma')
+        text(d,(540,730),'Choose which spaces to share.',43,CYAN,anchor='ma')
+        text(d,(540,798),'Keep your pages in Markdown.',38,MUTED,anchor='ma')
         card(d,(155,960,925,1052),edge='#34756a')
-        text(d,(540,984),'github.com/willctl/xenonet',32,anchor='ma')
-        text(d,(540,1130),'Xenolith is part of XenoNet. See if it fits.',29,MUTED,anchor='ma')
+        text(d,(540,984),'github.com/willctl/xenonet/tree/main/xenolith',28,anchor='ma')
+        text(d,(540,1130),'Run Xenolith on its own or alongside XenoNet.',29,MUTED,anchor='ma')
     return im
 
 def frame(t):
@@ -188,7 +186,7 @@ wav=OUT/'soundtrack.wav'
 with wave.open(str(wav),'wb') as f:
     f.setnchannels(2);f.setsampwidth(2);f.setframerate(rate);f.writeframes((stereo*32767).astype('<i2').tobytes())
 ffmpeg=imageio_ffmpeg.get_ffmpeg_exe()
-cmd=[ffmpeg,'-y','-loglevel','error','-f','rawvideo','-vcodec','rawvideo','-pix_fmt','rgb24','-s',f'{W}x{H}','-r',str(FPS),'-i','-','-i',str(wav),'-c:v','libx264','-preset','medium','-crf','20','-pix_fmt','yuv420p','-c:a','aac','-b:a','160k','-map_metadata','-1','-metadata','title=Xenolith: a little less starting over','-movflags','+faststart','-shortest',str(OUT/'xenolith-demo.mp4')]
+cmd=[ffmpeg,'-y','-loglevel','error','-f','rawvideo','-vcodec','rawvideo','-pix_fmt','rgb24','-s',f'{W}x{H}','-r',str(FPS),'-i','-','-i',str(wav),'-c:v','libx264','-preset','medium','-crf','20','-pix_fmt','yuv420p','-c:a','aac','-b:a','160k','-map_metadata','-1','-metadata','title=Xenolith: Shared memory for AI agents','-movflags','+faststart','-shortest',str(OUT/'xenolith-demo.mp4')]
 proc=subprocess.Popen(cmd,stdin=subprocess.PIPE)
 try:
     for n in range(FPS*DURATION):
