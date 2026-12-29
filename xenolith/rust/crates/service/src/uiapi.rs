@@ -333,6 +333,19 @@ pub fn handle(app: &App, st: &State, req: &Request, method: &str, path: &str, qu
         return refuse(caller, Some(Level::Read), "Reading the context", "", entry);
     }
     let by = decider(caller);
+    if path == "/api/reflection" && method == "POST" {
+        let body = req.body().ok().and_then(|b| serde_json::from_slice::<Value>(b).ok()).unwrap_or_default();
+        let (Some(id), Some(enable)) = (body["id"].as_str(), body["enable"].as_bool()) else { return json_reply(400, &json!({"error":"Choose a rule and setting."})) };
+        let paths = AppPaths::current();
+        match xenolith_core::reflection::choose(&paths, id, enable, &app.owner_readers) {
+            Ok(()) => {
+                audit::best_effort(&paths, "guidance", by, vec![("rule", json!(id)), ("enabled", json!(enable))]);
+                return json_reply(200, &json!({"ok":true}));
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::InvalidInput => return json_reply(400, &json!({"error":"Unknown guidance."})),
+            Err(_) => return json_reply(500, &json!({"error":"Could not save curator guidance."})),
+        }
+    }
 
     if path == "/api/curator" {
         if method != "POST" {
@@ -489,6 +502,12 @@ pub fn handle(app: &App, st: &State, req: &Request, method: &str, path: &str, qu
             let slug = body["slug"].as_str().unwrap_or("");
             if action == "ask" { held::undo_request(wiki_dir, batch, slug, by) } else { held::revert(wiki_dir, batch, slug) }
         };
+        if r.is_ok() {
+            let decision = if path == "/api/revert" { "revert" } else { action };
+            if matches!(decision, "undo" | "reject" | "approve" | "refile" | "revert") {
+                app.reqlog.write(vec![("kind", json!("review")), ("action", json!(decision))]);
+            }
+        }
         // Each decision goes in the audit chain with who made it, whatever came of it.
         let outcome = match &r {
             Ok(v) => v["status"].as_str().unwrap_or("done").to_string(),
@@ -857,6 +876,8 @@ pub fn handle(app: &App, st: &State, req: &Request, method: &str, path: &str, qu
                 if q.trim().is_empty() { vec![] } else { xenolith_core::search::search(wiki_dir, &q, &scope, limit, &filters).unwrap_or_default().iter().map(hit_json).collect() };
             json_reply(200, &json!({ "query": q, "terms": wiki::tokenize(&q), "results": results }))
         }
+        "/api/reflection" => json_reply(200, &xenolith_core::reflection::report(&AppPaths::current())),
+        "/api/worker-projects" => json_reply(200, &json!({"projects":xenolith_core::spaces::list(wiki_dir).iter().filter(|s|s.kind=="project").map(ToString::to_string).collect::<Vec<_>>()})),
         "/api/activity" => {
             let days = int_param(param(query, "days"), 14, 1, 90);
             let max = int_param(param(query, "max"), 200, 1, 1000) as usize;

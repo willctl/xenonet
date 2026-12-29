@@ -126,7 +126,12 @@ fn connect(url: &str) -> Option<()> {
     let result = &reply["result"];
     save(Remote::new(url, result["token"].as_str()?)?)?;
     eprintln!(
-        "Connected for up to 30 days. Use xenolith remote serve for MCP and xenolith remote hook for SessionStart. Token ID: {}",
+        "{} Token ID: {}",
+        if result["worker"] == true {
+            "Project reader connected for up to 24 hours. Use xenolith remote serve in an isolated worker profile."
+        } else {
+            "Connected for up to 30 days. Use xenolith remote serve for MCP and xenolith remote hook for SessionStart."
+        },
         result["id"].as_str().filter(|v| v.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')).unwrap_or("see xenolith access")
     );
     Some(())
@@ -162,6 +167,9 @@ fn collect() -> Option<String> {
         return None;
     }
     let text = result["content"][0]["text"].as_str()?;
+    if text.starts_with("Read-only project ") {
+        return Some(text.chars().take(300).collect());
+    }
     let heading = format!("## {}\n\n", xenolith_core::start::WANTS);
     let mut out = crate::hook::RULES.to_string();
     if let Some((_, rest)) = text.split_once(&heading) {

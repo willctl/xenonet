@@ -290,6 +290,35 @@ describe('tokens over HTTP', { timeout: 60_000 }, () => {
     }
   });
 
+  test('project workers see one project and cannot save or change memory', async () => {
+    const headers = { ...testOwner(E.env), 'X-Xenolith': 'ui' };
+    const issue = project => request(server.port, {path:'/api/pair-client',headers,body:{access:'worker',project}});
+    for (const bad of ['machine:local','project:missing','*','project:atlas:*']) assert.equal((await issue(bad)).status,400);
+    const issued = await issue('project:atlas');
+    assert.equal(issued.status,200);
+    const pair = await request(server.port, {headers:bearer(issued.json.code),body:{jsonrpc:'2.0',id:1,method:'xenolith/connect'}});
+    const grant=pair.json.result;
+    assert.equal(grant.worker,true);
+    assert.ok(grant.expiresAt<=Date.now()+86400000);
+    const rpc=body=>request(server.port,{headers:bearer(grant.token),body});
+    const list=await rpc({jsonrpc:'2.0',id:1,method:'tools/list'});
+    assert.deepEqual(list.json.result.tools.map(t=>t.name).sort(),['context_read','context_search','context_start']);
+    const start=textOf(await rpc(toolCall('context_start',{app:'worker'})));
+    assert.match(start,/Read-only project project:atlas/);
+    assert.doesNotMatch(start,/home lab|context_log/);
+    assert.match(textOf(await rpc(toolCall('context_search',{query:'postgres'}))),/Atlas runs on Postgres/);
+    const outside=await rpc(toolCall('context_search',{query:'home lab',space:'machine:local'}));
+    assert.ok(outside.json.result.isError);
+    assert.doesNotMatch(textOf(outside),/This machine has a home lab/);
+    const denied=await rpc(toolCall('context_log',{app:'x',title:'Do not save',body:'example'}));
+    assert.ok(denied.json.result.isError);
+    const review=await request(server.port,{method:'GET',path:'/api/reflection',headers});
+    assert.ok(review.json.workerCalls>=2);
+    assert.ok(!review.json.sessions.some(s=>s.app==='worker'));
+    assert.equal(cli(E.env,'token','revoke',grant.id).code,0);
+    assert.equal((await rpc(toolCall('context_search',{query:'postgres'}))).status,401);
+  });
+
   test('a missing or bad token always receives a 401', async () => {
     const plain = await request(server.port, { body: toolCall('context_search', { query: 'home lab' }) });
     assert.equal(plain.status, 401);

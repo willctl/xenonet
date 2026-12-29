@@ -249,12 +249,7 @@ pub fn search(r: &V, q: &str, filter: &str) -> String {
     h + "</div>"
 }
 pub fn activity(data: &V, list: &[V], day: &str, filter: &str) -> String {
-    let mut h = if day.is_empty() {
-        heading("History", "Notes and page changes from the last 14 days.")
-            + &filters(&[("all", "Everything".into()), ("notes", "Notes".into()), ("pages", "Page changes".into())], filter)
-    } else {
-        back()
-    };
+    let mut h = if day.is_empty() { history_heading(filter) } else { back() };
     let mut found = false;
     for d in arr(&data["days"]).iter().filter(|d| day.is_empty() || d["date"] == day) {
         let mut first = true;
@@ -658,4 +653,79 @@ pub fn status(v: &V, m: &V, owner: bool) -> String {
         h += "<p class=\"muted\">Open the window from the tray for owner controls.</p>";
     }
     h + "</div>"
+}
+
+fn history_heading(filter: &str) -> String {
+    heading("History", "See what changed, pick up a session or review how notes are filed.")
+        + &filters(
+            &[("all", "All changes".into()), ("notes", "Notes".into()), ("pages", "Page changes".into()), ("sessions", "Sessions".into()), ("review", "Curator review".into())],
+            filter,
+        )
+}
+pub fn workers(data: &V) -> String {
+    let mut html = String::from(
+        r#"<details class="card pair-card"><summary>Connect a subagent</summary><p>Give a worker 24 hours of read-only access to one project. It can search and read that project’s pages, notes and history. Send findings back to the parent session to save once.</p>"#,
+    );
+    if arr(&data["projects"]).is_empty() {
+        html += "<p>Create a project space first with <code>xenolith spaces add project:atlas</code>. Choose its name and add only material the worker needs.</p>";
+    } else {
+        html += r#"<label for="worker-project">Project space</label><select id="worker-project">"#;
+        for p in arr(&data["projects"]) {
+            write!(html, "<option>{}</option>", e(p)).unwrap()
+        }
+        html += r#"</select><p>Use a separate worker profile with <code>xenolith remote connect</code> and the trusted MCP URL. Keep the parent’s credentials and files outside the worker environment.</p><button class="btn" data-action="link-worker">Create worker code</button><output id="worker-output"></output>"#;
+    }
+    html + "</details>"
+}
+pub fn reflect(data: &V, filter: &str) -> String {
+    let mut h = history_heading(filter);
+    h += r#"<section class="reflection">"#;
+    if filter == "sessions" {
+        h += "<h3>Recent sessions</h3><p>Grouped by connection and space. A new conversation start opens another entry. Only activity that reached Xenolith appears here.</p>";
+        if data["workerCalls"].as_u64().unwrap_or(0) > 0 {
+            write!(h, r#"<p class="worker-count">{} subagent calls grouped separately</p>"#, e(&data["workerCalls"])).unwrap();
+        }
+        if arr(&data["sessions"]).is_empty() {
+            h += "<div class=\"card\">No sessions recorded yet. The next connected conversation will appear here.</div>";
+        }
+        for row in arr(&data["sessions"]) {
+            let number = |key: &str, label: &str| format!("{} {label}{}", e(&row[key]), if row[key] == 1 { "" } else { "s" });
+            let title = if s(&row["topic"]).is_empty() { "Memory activity".into() } else { e(&row["topic"]) };
+            write!(h,r#"<details class="card"><summary><span class="card-meta">{} · {} · {}</span><strong>{title}</strong><span>{} · {}</span></summary><p>Started {} · Last call {}</p>"#,date(&row["last"]),e(&row["app"]),e(&row["space"]),number("reads","lookup"),number("writes","save"),date(&row["start"]),date(&row["last"])).unwrap();
+            if arr(&row["saved"]).is_empty() {
+                h += "<p>No saved titles in this session.</p>";
+            } else {
+                h += "<ul>";
+                for title in arr(&row["saved"]) {
+                    write!(h, "<li>{}</li>", e(title)).unwrap()
+                }
+                h += "</ul>";
+            }
+            h += "</details>";
+        }
+    } else {
+        h += "<h3>How the curator can improve</h3><p>Review recurring patterns across spaces. Enabling guidance changes future filing instructions. Existing pages and approval settings stay as they are.</p>";
+        for rule in arr(&data["rules"]) {
+            let on = rule["enabled"] == true;
+            let state = if on {
+                "In use"
+            } else if rule["suggested"] == true {
+                "Worth reviewing"
+            } else {
+                "Watching"
+            };
+            let counts = |v: &V| if v[1] == 0 { "No data yet".to_owned() } else { format!("{} of {}", e(&v[0]), e(&v[1])) };
+            write!(
+                h,
+                r#"<article class="card" data-active="{on}"><div class="model-heading"><h3>{}</h3><span>{state}</span></div><p>{} · {}</p>"#,
+                e(&rule["title"]),
+                e(&rule["unit"]),
+                if on { format!("Before {} · Since enabling {}", counts(&rule["before"]), counts(&rule["after"])) } else { counts(&rule["before"]) }
+            )
+            .unwrap();
+            let action = btn(if on { "Disable guidance" } else { "Use this guidance" }, "guidance", json!({"id":rule["id"],"enable":!on}));
+            write!(h, "<blockquote>{}</blockquote>{action}</article>", e(&rule["text"])).unwrap();
+        }
+    }
+    h + "<p>Sampled from the latest 4 MiB of activity within 14 days. Counts describe the sample. Sessions show up to eight saved titles each.</p></section>"
 }

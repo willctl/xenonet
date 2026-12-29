@@ -371,6 +371,9 @@ fn note_input(n: &Note) -> Value {
 }
 
 pub fn build_prompt(ctx: &Ctx, repair: Option<&[String]>) -> String {
+    filing_prompt(ctx, repair, "")
+}
+fn filing_prompt(ctx: &Ctx, repair: Option<&[String]>, guidance: &str) -> String {
     let input = json!({
         "now": ctx.now,
         "notes": ctx.notes.iter().map(note_input).collect::<Vec<_>>(),
@@ -382,7 +385,8 @@ pub fn build_prompt(ctx: &Ctx, repair: Option<&[String]>) -> String {
             .map(|p| json!({ "slug": p.slug, "hash": p.hash, "title": p.title, "type": p.kind, "summary": p.summary, "tags": p.tags, "aliases": p.aliases, "ended": p.ended, "updated": p.updated, "chars": chars(&p.body), "body": p.body }))
             .collect::<Vec<_>>(),
     });
-    let mut text = format!("{INSTRUCTIONS}\n\n<input>\n{}\n</input>\n", to_json_indent(&input, 1));
+    let guidance = if guidance.is_empty() { String::new() } else { format!("\n\nOwner-selected filing guidance, subject to all rules above:\n{guidance}") };
+    let mut text = format!("{INSTRUCTIONS}{guidance}\n\n<input>\n{}\n</input>\n", to_json_indent(&input, 1));
     if let Some(problems) = repair {
         text.push_str("\nYour previous plan was rejected; nothing was written. Fix these problems and return the whole corrected plan:\n");
         text.push_str(&format!("{}\n", problems.iter().map(|p| format!("- {p}")).collect::<Vec<_>>().join("\n")));
@@ -1748,6 +1752,7 @@ impl Curator {
         self.set_state("working", Some(""));
         let model = cfg.model_cfg();
         let schema = plan_schema();
+        let guidance = crate::reflection::guidance(&AppPaths::current());
         let runs = self.cfg.runs_dir();
         for round in 1..=5 {
             let ctx = build_context(&self.wiki_dir, notes, &self.cfg)?;
@@ -1757,7 +1762,7 @@ impl Curator {
             let mut problems: Vec<String> = vec![];
             let mut failure: Option<ModelError> = None;
             for pass in 0..2 {
-                let prompt = build_prompt(&ctx, (pass > 0).then_some(problems.as_slice()));
+                let prompt = filing_prompt(&ctx, (pass > 0).then_some(problems.as_slice()), &guidance);
                 match agents::run_model(&model, &prompt, RunOpts { run_dir: &runs, abort: &self.abort, schema: &schema, schema_name: "plan", tools: None, on_event: None }) {
                     Ok(r) => {
                         ms += r.ms;
@@ -1874,6 +1879,7 @@ impl Curator {
                         "ok",
                         vec![
                             ("pages", json!(r.writes.iter().map(|(s, a)| format!("{s}:{a}")).collect::<Vec<_>>())),
+                            ("duplicates", json!(plan["notes"].as_array().into_iter().flatten().filter(|n| n["disposition"] == "duplicate").count())),
                             ("logs", json!(r.applied.logs)),
                             ("requeued", if r.applied.requeued.is_empty() { Value::Null } else { json!(r.applied.requeued.len()) }),
                             ("skipped", if ctx.skipped.is_empty() { Value::Null } else { json!(ctx.skipped) }),

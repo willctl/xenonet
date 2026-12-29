@@ -136,18 +136,29 @@ fn tool_list(curated: bool) -> Vec<Value> {
     all
 }
 
+fn worker(p: &Principal) -> bool {
+    matches!(p,Principal::Token{subject,..} if subject.starts_with("client:worker-"))
+}
+fn available(st: &State, p: &Principal) -> Vec<Value> {
+    let mut list = tools(st);
+    if worker(p) {
+        list.retain(|tool| matches!(tool["name"].as_str(), Some("context_start" | "context_search" | "context_read")));
+    }
+    list
+}
 pub fn tools(st: &State) -> Vec<Value> {
     tool_list(st.curated).into_iter().filter(|t| !st.read_only || ASK_TOOLS.contains(&t["name"].as_str().unwrap_or(""))).collect()
 }
 
 /// Per-connection (stdio) or per-request (HTTP) context.
 pub struct Ctx<'a> {
+    pub session: Option<String>,
     pub transport: &'a str,
     pub rid: Option<String>,
     pub client: String,
     pub reqlog: &'a RequestLog,
     pub on_error: Option<&'a (dyn Fn(&str) + Sync)>,
-    /// Who is asking: you (stdio, or HTTP from this machine without a token), or a token's holder.
+    /// Who is asking: an enrolled client, the owner or a grant holder.
     pub principal: Principal,
     /// Set when a call needed a level the token's scopes never reach: over HTTP that is a 403
     /// with insufficient_scope, so the client can ask for more (MCP's scope step-up).
@@ -156,7 +167,7 @@ pub struct Ctx<'a> {
 
 impl<'a> Ctx<'a> {
     pub fn new(transport: &'a str, rid: Option<String>, client: String, reqlog: &'a RequestLog, on_error: Option<&'a (dyn Fn(&str) + Sync)>, principal: Principal) -> Self {
-        Ctx { transport, rid, client, reqlog, on_error, principal, scope_needed: Mutex::new(None) }
+        Ctx { session: None, transport, rid, client, reqlog, on_error, principal, scope_needed: Mutex::new(None) }
     }
 }
 
@@ -401,7 +412,7 @@ fn queued(r: &inbox::Submitted) -> String {
 
 /// Runs a listed tool and returns failures as isError results.
 pub fn call_tool(st: &State, ctx: &Ctx, name: &str, args: &Value) -> Value {
-    let list = tools(st);
+    let list = available(st, &ctx.principal);
     let Some(def) = list.iter().find(|t| t["name"] == name) else {
         return text_result(format!("MCP error -32602: Tool {name} not found"), true);
     };
@@ -424,6 +435,11 @@ pub fn call_tool(st: &State, ctx: &Ctx, name: &str, args: &Value) -> Value {
             "context_start" => {
                 // A space chosen by default shows the rules this machine's own folder carries (the
                 // install keeps them current), not a copy made when the space was first held.
+                if worker(&ctx.principal) {
+                    return Ok(format!(
+                        "Read-only project {space}. Search with context_search, then use context_read for relevant sources. Return findings to the parent session to decide what to save."
+                    ));
+                }
                 let rules = if by_default && ctx.principal == Principal::Local { root } else { dir };
                 let spaces = start_spaces_line(root, &ctx.principal, &space);
                 let text = xenolith_core::start::session(dir, rules, &s(args, "app"), &s(args, "topic"), spaces.as_deref())?;
@@ -561,6 +577,9 @@ pub fn call_tool(st: &State, ctx: &Ctx, name: &str, args: &Value) -> Value {
     };
     ctx.reqlog.write(vec![
         ("kind", json!("tool")),
+        ("session", ctx.session.as_ref().map(|id| json!(xenolith_core::text::hash_text(&format!("{}:{id}", ctx.principal.name()), 24))).unwrap_or_default()),
+        ("worker", if worker(&ctx.principal) { json!(true) } else { Value::Null }),
+        ("duplicate", if text.starts_with("Already saved") { json!(true) } else { Value::Null }),
         ("rid", json!(ctx.rid.clone().unwrap_or_else(new_request_id))),
         ("transport", json!(ctx.transport)),
         ("client", json!(clip_str(&ctx.client, 80))),
@@ -569,7 +588,7 @@ pub fn call_tool(st: &State, ctx: &Ctx, name: &str, args: &Value) -> Value {
         ("tool", json!(name)),
         ("space", used_space.map(Value::String).unwrap_or(Value::Null)),
         ("who", if ctx.principal == Principal::Local { Value::Null } else { json!(ctx.principal.name()) }),
-        ("args", summarize_args(args).unwrap_or(Value::Null)),
+        ("args", if worker(&ctx.principal) { Value::Null } else { summarize_args(args).unwrap_or(Value::Null) }),
         ("ms", json!(now_ms() - t0)),
         // How many results a search had, and how much text went back: what the context costs a session.
         ("hits", json!(found)),
@@ -629,11 +648,11 @@ pub fn handle(st: &State, ctx: &Ctx, msg: &Value, client_info: &Mutex<Option<Str
                 "protocolVersion": version,
                 "capabilities": capabilities,
                 "serverInfo": { "name": "xenolith", "title": "Xenolith", "version": xenolith_core::VERSION },
-                "instructions": instructions_for(st, &ctx.principal),
+                "instructions": if worker(&ctx.principal){"Read only the assigned project. Return findings to the parent session. Only the parent should save durable outcomes.".to_string()}else{instructions_for(st, &ctx.principal)},
             })
         }
         "ping" => json!({}),
-        "tools/list" => json!({ "tools": tools(st) }),
+        "tools/list" => json!({ "tools": available(st,&ctx.principal) }),
         "tools/call" => {
             let name = params.get("name").and_then(Value::as_str).unwrap_or("");
             call_tool(st, ctx, name, params.get("arguments").unwrap_or(&Value::Null))

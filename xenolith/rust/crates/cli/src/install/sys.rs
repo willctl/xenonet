@@ -25,7 +25,9 @@ pub fn run_in(cmd: &Path, args: &[&str], dir: Option<&Path>, env: &[(&str, &str)
 }
 
 pub fn check_hook(cmd: &Path, args: &[&str], env: &[(&str, &str)]) -> Ran {
-    run_child(cmd, args, None, env, Duration::from_secs(20), true)
+    // Starting a cold Windows shell can take longer than the hook itself.
+    let timeout = if cfg!(windows) { 60 } else { 20 };
+    run_child(cmd, args, None, env, Duration::from_secs(timeout), true)
 }
 
 fn run_child(cmd: &Path, args: &[&str], dir: Option<&Path>, env: &[(&str, &str)], timeout: Duration, installed: bool) -> Ran {

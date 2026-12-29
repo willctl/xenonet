@@ -109,6 +109,18 @@ describe('the /ui and /api endpoints', { timeout: 60_000 }, () => {
     assert.equal(start(),1);
   });
 
+  test('curator review is private and accepts only fixed guidance', async () => {
+    const path='/api/reflection';
+    assert.equal((await req('GET',path,{signed:false})).status,401);
+    const headers={'X-Xenolith':'ui'};
+    const choice = (id,enable) => req('POST',path,{headers,body:{id,enable}});
+    assert.equal((await choice('new prompt',true)).status,400);
+    assert.equal((await choice('repeat',true)).status,200);
+    assert.ok((await req('GET',path)).json.rules.find(r=>r.id==='repeat').enabled);
+    assert.equal((await choice('repeat',false)).status,200);
+    assert.equal((await req('GET',path)).json.rules.find(r=>r.id==='repeat').enabled,false);
+  });
+
   test('static app: index, bundle and icon, with CSP; nothing outside ui/', async () => {
     assert.equal((await req('GET', '/ui')).status, 308);
     const index = await req('GET', '/ui/');

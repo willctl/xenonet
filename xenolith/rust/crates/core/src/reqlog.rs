@@ -196,7 +196,7 @@ impl RequestLog {
     }
 }
 
-fn parse_name(n: &str) -> Option<(String, u32)> {
+pub(crate) fn parse_name(n: &str) -> Option<(String, u32)> {
     let rest = n.strip_prefix("requests-")?.strip_suffix(".jsonl")?;
     let (date, part) = match rest.split_once('.') {
         Some((d, p)) => (d, p.parse().ok()?),

@@ -125,6 +125,14 @@ async function capture(port) {
     await tab('pages', '.page-card');
     await tab('ask', '#question');
     await tab('activity', '.filters');
+    await js("document.querySelectorAll('.filters button')[3].click()");
+    await waitFor("!!document.querySelector('.reflection')", 'session history');
+    await js("document.querySelectorAll('.filters button')[4].click()");
+    await waitFor("!!document.querySelector('[data-action=guidance]')", 'curator review');
+    await js("document.querySelector('[data-action=guidance]').click()");
+    await waitFor("!!document.querySelector('.reflection [data-active=true]')", 'enable guidance');
+    await js("document.querySelector('[data-action=guidance]').click()");
+    await waitFor("!!document.querySelector('[data-action=guidance]') && !document.querySelector('.reflection [data-active=true]')", 'disable guidance');
     await tab('inbox', 'fieldset:not([disabled])');
     await tab('status', '#models');
     for (const width of [320, 390, WIDTH, 820]) {

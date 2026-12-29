@@ -7,22 +7,38 @@ use std::time::{Duration, Instant};
 
 #[derive(Default)]
 pub(super) struct Pairs {
-    client: Mutex<Option<(String, Instant, bool)>>,
+    client: Mutex<Option<ClientCode>>,
     code: Mutex<Option<(String, Instant)>>,
     browsers: Mutex<Vec<(String, Instant)>>,
 }
 
+struct ClientCode {
+    code: String,
+    until: Instant,
+    append: bool,
+    project: Option<String>,
+}
 impl Pairs {
-    pub(super) fn client_code(&self, req: &Request) -> Reply {
+    pub(super) fn client_code(&self, app: &super::App, req: &Request) -> Reply {
         let body = req.body().ok().and_then(|b| serde_json::from_slice::<Value>(b).ok()).unwrap_or_default();
+        let mut project = None;
         let append = match body["access"].as_str() {
+            Some("worker") => {
+                use xenolith_core::spaces::{SpaceId, exists};
+                let state = app.state();
+                let Some(id) = body["project"].as_str().and_then(|s| SpaceId::parse(s).ok()).filter(|id| id.kind == "project" && state.wiki_dir.as_ref().is_some_and(|root| exists(root, id))) else {
+                    return Reply::json(400, &json!({"error":"Select an existing project."}));
+                };
+                project = Some(id.to_string());
+                false
+            }
             Some("read") => false,
             Some("append") => true,
             _ => return Reply::json(400, &json!({"error":"Choose read or append."})),
         };
         let Ok(random) = owner::secret() else { return unavailable() };
         let code = format!("xl_app_{}", &random[..32]);
-        *self.client.lock().unwrap() = Some((code.clone(), Instant::now() + Duration::from_secs(300), append));
+        *self.client.lock().unwrap() = Some(ClientCode { code: code.clone(), until: Instant::now() + Duration::from_secs(300), append, project });
         Reply::json(200, &json!({"code":code}))
     }
 
@@ -34,27 +50,29 @@ impl Pairs {
             return fail();
         }
         let mut slot = self.client.lock().unwrap();
-        let Some((code, until, append)) = slot.as_ref() else { return fail() };
+        let Some(ClientCode { code, until, append, project }) = slot.as_ref() else { return fail() };
         if *until <= Instant::now() || !owner::matches(code, shown) {
             return fail();
         }
+        let worker = project.is_some();
+        let target = project.as_deref().unwrap_or("machine:local").to_string();
         let level = if *append { "append" } else { "read" };
         *slot = None;
         drop(slot);
-        let Some(scope) = access::parse_scope(&format!("ctx:{level}:machine:local")) else { return unavailable() };
+        let Some(scope) = access::parse_scope(&format!("ctx:{level}:{target}")) else { return unavailable() };
         let Ok(id) = owner::secret() else { return unavailable() };
-        let subject = format!("client:device-{}", &id[..16]);
+        let subject = format!("client:{}-{}", if worker { "worker" } else { "device" }, &id[..16]);
         let now = now_ms();
-        let Ok((token, revocation, expires)) = app.mint(&subject, std::slice::from_ref(&scope), now + 30 * 86400000) else { return unavailable() };
+        let Ok((token, revocation, expires)) = app.mint(&subject, std::slice::from_ref(&scope), now + if worker { 86400000 } else { 30 * 86400000 }) else { return unavailable() };
         let paths = AppPaths::current();
         let Ok(rec) = access::update(&paths, |p| {
             p.grant(&subject, scope.clone(), expires - now, "owner", now)?;
-            p.record(&subject, vec![scope], "Paired app", &revocation, expires, now)
+            p.record(&subject, vec![scope], if worker { "Project worker" } else { "Paired app" }, &revocation, expires, now)
         }) else {
             return unavailable();
         };
         audit::best_effort(&paths, "token", "owner", vec![("subject", json!(subject)), ("level", json!(level)), ("revocation", json!(revocation))]);
-        Reply::json(200, &json!({"jsonrpc":"2.0","id":1,"result":{"token":token,"id":rec.id,"expiresAt":expires}}))
+        Reply::json(200, &json!({"jsonrpc":"2.0","id":1,"result":{"token":token,"id":rec.id,"worker":worker,"expiresAt":expires}}))
     }
     pub(super) fn issue(&self) -> Reply {
         let Ok(mut code) = owner::secret() else { return unavailable() };

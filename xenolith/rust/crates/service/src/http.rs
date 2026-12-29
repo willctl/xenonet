@@ -108,6 +108,7 @@ mod pairing;
 
 pub struct App {
     pairing: pairing::Pairs,
+    pub owner_readers: Vec<String>,
     pub state: RwLock<State>,
     pub reqlog: RequestLog,
     sessions: Sessions,
@@ -713,7 +714,7 @@ fn handle(app: &App, req: &Request, entry: &mut Entry) -> Reply {
         return Reply::json(401, &json!({"error":"Sign in to Xenolith."}));
     }
     if local && method == "POST" && path == "/api/pair-client" && req.header("x-xenolith").as_deref() == Some("ui") {
-        return app.pairing.client_code(req);
+        return app.pairing.client_code(app, req);
     }
     if local && method == "POST" && path == "/api/pair" && req.header("x-xenolith").is_some_and(|x| matches!(x.as_str(), "ui" | "cli")) {
         if req.header(owner::HEADER).is_none() {
@@ -839,7 +840,8 @@ fn handle(app: &App, req: &Request, entry: &mut Entry) -> Reply {
     let st = app.state();
     let client = sid.as_deref().and_then(|s| app.sessions.get(s)).unwrap_or_default();
     let on_error = |m: &str| app.counters.error(m);
-    let ctx = Ctx::new("http", Some(entry.rid.clone()), client, &app.reqlog, Some(&on_error), principal);
+    let mut ctx = Ctx::new("http", Some(entry.rid.clone()), client, &app.reqlog, Some(&on_error), principal);
+    ctx.session = sid.filter(|_| entry.client.is_some());
     let ci = Mutex::new(None);
     let responses: Vec<Value> = messages.iter().filter_map(|m| mcp::handle(&st, &ctx, m, &ci)).collect();
     let out = if responses.len() == 1 { responses[0].clone() } else { Value::Array(responses) };
@@ -985,6 +987,7 @@ pub fn serve(port: u16, stop: Arc<Waker>, watch_exe: bool, owner_sid: Option<Str
     }
     let app = Arc::new(App {
         pairing: pairing::Pairs::default(),
+        owner_readers,
         state: RwLock::new(state),
         reqlog,
         sessions: Sessions::load(AppPaths::current().http_sessions()),

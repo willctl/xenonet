@@ -113,3 +113,11 @@ fn page_links_can_only_open_a_local_page() {
     let h = detail(&json!({"title":"Test","slug":"sample","path":"private-path"}), &[], false);
     assert!(h.contains("xenolith://page/sample") && !h.contains("private-path") && !h.contains("data-action=\"copy\""));
 }
+
+#[test]
+fn sessions_escape_titles_and_worker_choices() {
+    let html = reflect(&json!({"workerCalls":3,"sessions":[{"topic":"<script>","saved":["<img>"],"app":"x","reads":3,"writes":1}]}), "sessions");
+    assert!(html.contains("3 subagent calls") && html.contains("&lt;script&gt;") && !html.contains("<img>"));
+    assert!(workers(&json!({"projects":[]})).contains("spaces add"));
+    assert!(!workers(&json!({"projects":["<input>"]})).contains("<input>"));
+}

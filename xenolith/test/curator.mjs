@@ -349,11 +349,12 @@ describe('many concurrent writers on both transports while the curator runs', ()
       }
     })();
     try {
-      const results = await Promise.all(
-        titles.map((title, i) =>
-          call(clients[i % 4], 'context_log', { app: `app-${i % 4}`, title, body: `body of ${title}`, pages: [slugs[i % 3]] }),
-        ),
-      );
+      // Keep work outstanding until an editor has seen the first page.
+      // A fast curator can otherwise drain every batch between editor polls.
+      const submit = (title, i) => call(clients[i % 4], 'context_log', { app: 'app-' + i % 4, title, body: 'body of ' + title, pages: [slugs[i % 3]] });
+      const results = await Promise.all(titles.slice(0, 12).map(submit));
+      await waitFor(() => humanEdits > 0, 30_000, 'the first editor save');
+      results.push(...await Promise.all(titles.slice(12).map(submit)));
       for (const r of results) assert.equal(r.isError, false, r.text);
       await waitFor(() => inboxFiles(E.wikiDir).length === 0, 90_000, 'inbox to drain');
       stopHuman = true;

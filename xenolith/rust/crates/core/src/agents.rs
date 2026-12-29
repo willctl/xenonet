@@ -217,9 +217,16 @@ pub fn installed_at(xenolith: &Path) {
 /// `xenolith` as a person types it in a terminal: the installed one, or the one beside this program,
 /// since the installer puts it on nobody's PATH.
 pub fn xenolith() -> String {
+    command_for(INSTALLED.get())
+}
+
+fn command_for(installed: Option<&PathBuf>) -> String {
+    if let Some(program) = installed.filter(|p| p.is_file()) {
+        return in_a_shell(program, &crate::paths::home_dir(&crate::paths::process_env()));
+    }
     static CMD: LazyLock<String> = LazyLock::new(|| {
         let beside = || std::env::current_exe().ok().and_then(|p| Some(p.parent()?.join(exe("xenolith"))));
-        let here = INSTALLED.get().cloned().or_else(beside).filter(|p| p.is_file());
+        let here = beside().filter(|p| p.is_file());
         here.map(|p| in_a_shell(&p, &crate::paths::home_dir(&crate::paths::process_env()))).unwrap_or_else(|| "xenolith".into())
     });
     CMD.clone()
@@ -666,8 +673,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let program = dir.join(exe("xenolith"));
         std::fs::write(&program, "").unwrap();
-        installed_at(&program);
-        assert_eq!(xenolith(), in_a_shell(&program, &crate::paths::home_dir(&crate::paths::process_env())), "not the one beside this test");
+        assert_eq!(command_for(Some(&program)), in_a_shell(&program, &crate::paths::home_dir(&crate::paths::process_env())), "not the one beside this test");
         let _ = std::fs::remove_dir_all(dir);
     }
 

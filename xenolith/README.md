@@ -604,6 +604,22 @@ reminder instead. Neither reads a local wiki. To rotate, repeat the pipe,
 restart the app and run `xenolith token revoke <old-id>` on the server.
 To disconnect, revoke the token, remove the entries and delete the profile.
 
+### Give a subagent project access
+
+From **Settings → Connect a subagent**, choose an existing project and
+create a worker code. Redeem it with the same `xenolith remote connect`
+command in a separate profile. The grant lasts up to 24 hours. Give the
+worker only `xenolith remote serve` with that profile. The worker can start,
+search and read within the selected project, including its notes and history.
+It cannot save notes or edit pages. Return findings to the parent, which
+decides what to save. Revoke early with `xenolith token revoke <id>`.
+
+The host launching the worker must isolate it from the parent's credentials,
+local files, MCP connections and inherited conversation. A worker that
+inherits the parent's connection has the parent's rights. Xenolith cannot
+infer a safe boundary from an app name. For workers that should contribute
+notes, use a separate manual append grant on a dedicated project.
+
 ### The audit chain
 
 Grants, revocations, tokens, refusals, writes and new spaces each add one JSON
@@ -1130,7 +1146,21 @@ not recorded). The window has a search box and five tabs:
   a link from another app requires an OS handler for the scheme.
 - **History** shows the log by day (notes, page changes, or
   everything), with each entry's app and linked pages, and its full text on a
-  click.
+  click. **Sessions** groups successful MCP calls by connection and space.
+  A new `context_start` begins another entry. Expand a row for the time
+  range and saved titles. Connections shared by multiple chats can group
+  unrelated work. Calls without a session identifier cannot be grouped.
+  Hook starts and Ask are excluded, and worker calls appear as one count.
+- **History → Curator review** measures notes marked duplicate, decisions
+  that reject or reverse changes, and searches with no matches. Two matching
+  events flag a pattern for review. A miss can mean a fact was never saved.
+  Use your judgment before changing how the curator files notes.
+  **Use this guidance** adds the displayed rule to future filing batches
+  across spaces. Compare the counts before and after, and disable the rule
+  at any time. The review uses up to 4 MiB from the last 14 days of existing
+  request logs and displays at most 60 sessions. It collects no transcript.
+  Only fixed rules can be enabled. Their IDs and activation times live in
+  `curator-guidance.json` in the state directory.
 - **Inbox** shows which notes are waiting to be filed and which changes need your review.
   Open **Filing settings** to pause filing, change approvals or schedule cleanup.
 - **Settings** shows what needs attention and how to fix it. Expand **Connection details**

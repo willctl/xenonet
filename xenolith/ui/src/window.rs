@@ -308,6 +308,9 @@ async fn load(route: &str, arg: &str, query: &str, filter: &str, owner: bool) ->
         }
         return Ok(html);
     }
+    if route == "activity" && matches!(filter, "sessions" | "review") {
+        return Ok(views::reflect(&get("reflection").await?, filter));
+    }
     let status = STATUS.with_borrow(Clone::clone);
     let cached = INDEX.with_borrow(Clone::clone);
     let pages = if route == "status" {
@@ -337,6 +340,7 @@ async fn load(route: &str, arg: &str, query: &str, filter: &str, owner: bool) ->
         "status" => {
             let mut html = views::status(&status, &get("models").await.unwrap_or_default(), owner);
             if owner {
+                html += &views::workers(&get("worker-projects").await.unwrap_or_default());
                 html += r#"<section class="card pair-card"><h3>Connect an app</h3><p>On the new device, run <code>xenolith remote connect https://&lt;server&gt;/mcp</code> with your server’s MCP address. Choose access to this server’s own memory for up to 30 days. Paste the code at the prompt within five minutes.</p><button class="btn" data-action="link-reader">Read only</button> <button class="btn" data-action="link-writer">Read and save notes</button><output id="app-output"></output></section>"#;
             }
             if browser_session().is_some() && OWNER.with(Option::is_none) {
@@ -413,6 +417,20 @@ async fn act(action: &str, mut data: V) -> Result<(), String> {
             storage.remove_item("xenolith-owner").ok();
             storage.set_item("xenolith-session", session).map_err(|_| "Allow tab storage to connect")?;
             win().location().reload().ok();
+            return Ok(());
+        }
+        "guidance" => {
+            post("reflection", &data).await?;
+            notice(if data["enable"] == true { "Guidance enabled for future batches" } else { "Guidance disabled" });
+            refresh(false);
+            return Ok(());
+        }
+        "link-worker" => {
+            let response = post("pair-client", &json!({"access":"worker","project":input("worker-project")})).await?;
+            if let Some(out) = doc().get_element_by_id("worker-output") {
+                out.set_text_content(Some(s(&response["code"])));
+                once(300000, move || out.set_text_content(None));
+            }
             return Ok(());
         }
         "link-reader" | "link-writer" => {

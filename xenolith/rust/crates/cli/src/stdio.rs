@@ -51,9 +51,11 @@ pub fn run(read_only: bool) -> ! {
     let subs = Arc::new(crate::resources::Subscriptions::default());
     let (tx, rx) = mpsc::channel::<Value>();
     let rx = Arc::new(Mutex::new(rx));
+    let session = xenolith_core::reqlog::new_request_id();
     let workers: Vec<_> = (0..WORKERS)
         .map(|_| {
             let (rx, st, reqlog, client_info, stdout, principal, subs) = (rx.clone(), st.clone(), reqlog.clone(), client_info.clone(), stdout.clone(), principal.clone(), subs.clone());
+            let session = session.clone();
             std::thread::spawn(move || {
                 loop {
                     let Ok(m) = rx.lock().unwrap().recv() else { break };
@@ -61,7 +63,8 @@ pub fn run(read_only: bool) -> ! {
                         std::process::exit(1)
                     }
                     let client = client_info.lock().unwrap().clone().unwrap_or_default();
-                    let ctx = Ctx::new("stdio", None, client, &reqlog, None, principal.clone());
+                    let mut ctx = Ctx::new("stdio", None, client, &reqlog, None, principal.clone());
+                    ctx.session = Some(session.clone());
                     let resp = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match m.get("method").and_then(Value::as_str) {
                         // Subscriptions belong to this connection, so they are answered here.
                         Some(method @ ("resources/subscribe" | "resources/unsubscribe")) if !st.read_only => {
