@@ -121,7 +121,7 @@ pub fn instructions_for(st: &State, who: &Principal) -> String {
     lead_in(&dir, st.curated)
 }
 
-fn tool_list(curated: bool) -> Vec<Value> {
+pub fn tool_list(curated: bool) -> Vec<Value> {
     let mut all: Vec<Value> = serde_json::from_str(TOOLS).unwrap_or_default();
     if !curated {
         let text: Value = serde_json::from_str(TOOLS_DIRECT_TEXT).unwrap_or_default();
@@ -153,6 +153,8 @@ pub fn tools(st: &State) -> Vec<Value> {
 /// Per-connection (stdio) or per-request (HTTP) context.
 pub struct Ctx<'a> {
     pub session: Option<String>,
+    pub tree: Option<String>,
+    pub setup_ms: u64,
     pub transport: &'a str,
     pub rid: Option<String>,
     pub client: String,
@@ -167,7 +169,7 @@ pub struct Ctx<'a> {
 
 impl<'a> Ctx<'a> {
     pub fn new(transport: &'a str, rid: Option<String>, client: String, reqlog: &'a RequestLog, on_error: Option<&'a (dyn Fn(&str) + Sync)>, principal: Principal) -> Self {
-        Ctx { session: None, transport, rid, client, reqlog, on_error, principal, scope_needed: Mutex::new(None) }
+        Ctx { tree: None, setup_ms: 0, session: None, transport, rid, client, reqlog, on_error, principal, scope_needed: Mutex::new(None) }
     }
 }
 
@@ -578,6 +580,12 @@ pub fn call_tool(st: &State, ctx: &Ctx, name: &str, args: &Value) -> Value {
     ctx.reqlog.write(vec![
         ("kind", json!("tool")),
         ("session", ctx.session.as_ref().map(|id| json!(xenolith_core::text::hash_text(&format!("{}:{id}", ctx.principal.name()), 24))).unwrap_or_default()),
+        ("tree", json!(ctx.tree)),
+        ("setupMs", json!(ctx.setup_ms)),
+        (
+            "lookup",
+            if name == "context_search" { ctx.tree.as_ref().map(|tree| json!(xenolith_core::text::hash_text(&format!("{tree}:{used_space:?}:{args}"), 24))).unwrap_or_default() } else { Value::Null },
+        ),
         ("worker", if worker(&ctx.principal) { json!(true) } else { Value::Null }),
         ("duplicate", if text.starts_with("Already saved") { json!(true) } else { Value::Null }),
         ("rid", json!(ctx.rid.clone().unwrap_or_else(new_request_id))),

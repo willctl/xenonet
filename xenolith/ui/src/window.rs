@@ -341,7 +341,7 @@ async fn load(route: &str, arg: &str, query: &str, filter: &str, owner: bool) ->
             let mut html = views::status(&status, &get("models").await.unwrap_or_default(), owner);
             if owner {
                 html += &views::workers(&get("worker-projects").await.unwrap_or_default());
-                html += r#"<section class="card pair-card"><h3>Connect an app</h3><p>On the new device, run <code>xenolith remote connect https://&lt;server&gt;/mcp</code> with your server’s MCP address. Choose access to this server’s own memory for up to 30 days. Paste the code at the prompt within five minutes.</p><button class="btn" data-action="link-reader">Read only</button> <button class="btn" data-action="link-writer">Read and save notes</button><output id="app-output"></output></section>"#;
+                html += r#"<section class="card pair-card"><h3>Connect an app</h3><p>On the new device, run <code>xenolith remote connect https://&lt;server&gt;/mcp</code> with your server’s MCP address. Choose access to this server’s own memory for up to 30 days. Paste the code at the prompt within five minutes.</p><button class="btn" data-action="link-reader">Read only</button> <button class="btn" data-action="link-writer">Read and save notes</button><p>For Claude Code or Codex, allow this trusted client to save personal notes and manage automatic Git project spaces. Workers can read the current project only. Use separate operating system accounts for untrusted workers.</p><button class="btn" data-action="link-projects">Pair with automatic projects</button><output id="app-output"></output></section>"#;
             }
             if browser_session().is_some() && OWNER.with(Option::is_none) {
                 html += r#"<button class="btn" data-action="sign-out">Sign out of this tab</button>"#;
@@ -433,8 +433,14 @@ async fn act(action: &str, mut data: V) -> Result<(), String> {
             }
             return Ok(());
         }
-        "link-reader" | "link-writer" => {
-            let level = if action == "link-reader" { "read" } else { "append" };
+        "link-reader" | "link-writer" | "link-projects" => {
+            let level = if action == "link-projects" {
+                "projects"
+            } else if action == "link-reader" {
+                "read"
+            } else {
+                "append"
+            };
             let response = post("pair-client", &json!({"access":level})).await?;
             if let Some(out) = doc().get_element_by_id("app-output") {
                 out.set_text_content(Some(s(&response["code"])));

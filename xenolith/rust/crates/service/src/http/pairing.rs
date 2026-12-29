@@ -16,6 +16,7 @@ struct ClientCode {
     code: String,
     until: Instant,
     append: bool,
+    broker: bool,
     project: Option<String>,
 }
 impl Pairs {
@@ -33,12 +34,12 @@ impl Pairs {
                 false
             }
             Some("read") => false,
-            Some("append") => true,
+            Some("append" | "projects") => true,
             _ => return Reply::json(400, &json!({"error":"Choose read or append."})),
         };
         let Ok(random) = owner::secret() else { return unavailable() };
         let code = format!("xl_app_{}", &random[..32]);
-        *self.client.lock().unwrap() = Some(ClientCode { code: code.clone(), until: Instant::now() + Duration::from_secs(300), append, project });
+        *self.client.lock().unwrap() = Some(ClientCode { code: code.clone(), until: Instant::now() + Duration::from_secs(300), append, broker: body["access"] == "projects", project });
         Reply::json(200, &json!({"code":code}))
     }
 
@@ -50,29 +51,53 @@ impl Pairs {
             return fail();
         }
         let mut slot = self.client.lock().unwrap();
-        let Some(ClientCode { code, until, append, project }) = slot.as_ref() else { return fail() };
+        let Some(ClientCode { code, until, append, broker, project }) = slot.as_ref() else { return fail() };
         if *until <= Instant::now() || !owner::matches(code, shown) {
             return fail();
         }
         let worker = project.is_some();
+        let broker = *broker;
         let target = project.as_deref().unwrap_or("machine:local").to_string();
         let level = if *append { "append" } else { "read" };
         *slot = None;
         drop(slot);
         let Some(scope) = access::parse_scope(&format!("ctx:{level}:{target}")) else { return unavailable() };
         let Ok(id) = owner::secret() else { return unavailable() };
-        let subject = format!("client:{}-{}", if worker { "worker" } else { "device" }, &id[..16]);
+        let subject = format!(
+            "client:{}-{}",
+            if broker {
+                "broker"
+            } else if worker {
+                "worker"
+            } else {
+                "device"
+            },
+            &id[..16]
+        );
         let now = now_ms();
         let Ok((token, revocation, expires)) = app.mint(&subject, std::slice::from_ref(&scope), now + if worker { 86400000 } else { 30 * 86400000 }) else { return unavailable() };
         let paths = AppPaths::current();
         let Ok(rec) = access::update(&paths, |p| {
             p.grant(&subject, scope.clone(), expires - now, "owner", now)?;
-            p.record(&subject, vec![scope], if worker { "Project worker" } else { "Paired app" }, &revocation, expires, now)
+            p.record(
+                &subject,
+                vec![scope],
+                if broker {
+                    "Project broker"
+                } else if worker {
+                    "Project worker"
+                } else {
+                    "Paired app"
+                },
+                &revocation,
+                expires,
+                now,
+            )
         }) else {
             return unavailable();
         };
         audit::best_effort(&paths, "token", "owner", vec![("subject", json!(subject)), ("level", json!(level)), ("revocation", json!(revocation))]);
-        Reply::json(200, &json!({"jsonrpc":"2.0","id":1,"result":{"token":token,"id":rec.id,"worker":worker,"expiresAt":expires}}))
+        Reply::json(200, &json!({"jsonrpc":"2.0","id":1,"result":{"token":token,"id":rec.id,"projects":broker,"worker":worker,"expiresAt":expires}}))
     }
     pub(super) fn issue(&self) -> Reply {
         let Ok(mut code) = owner::secret() else { return unavailable() };
@@ -106,4 +131,72 @@ impl Pairs {
 }
 fn unavailable() -> Reply {
     Reply::json(503, &json!({"error":"Cannot create a secure session."}))
+}
+
+// A project grant has its own signed scope, a short lifetime, and a live
+// dependency on the pairing that created it. No caller chooses a subject.
+pub(super) fn delegate(app: &super::App, who: &xenolith_core::access::Principal, msg: &Value) -> Option<Reply> {
+    use xenolith_core::{
+        access::{self, Level, Principal},
+        audit,
+        paths::AppPaths,
+        spaces::{self, SpaceId},
+        text::{now_ms, random_hex},
+    };
+    let Principal::Token { id, subject, .. } = who else { return None };
+    let paths = AppPaths::current();
+    let now = now_ms();
+    let p = access::load(&paths);
+    let parent = p.tokens.iter().find(|t| t.id == *id && t.subject == *subject && t.label == "Project broker" && subject.starts_with("client:broker-"))?;
+    if !p.allows(who, &SpaceId::local(), Level::Append, now) {
+        return None;
+    }
+    let link = format!("via:{}", xenolith_core::text::hash_text(&parent.revocation, 64));
+    let reply = |v: Value| Reply::json(200, &json!({"jsonrpc":"2.0","id":msg["id"],"result":v}));
+    let args = &msg["params"];
+    if msg["method"] == "xenolith/release" {
+        let key = args["id"].as_str()?;
+        access::update(&paths, |policy| {
+            if let Some(t) = policy.tokens.iter().find(|t| t.label == link && t.id == key) {
+                let sub = t.subject.clone();
+                policy.tokens.retain(|t| t.id != key);
+                policy.revoke(&sub, None);
+            }
+            Ok(())
+        })
+        .ok()?;
+        return Some(reply(json!({})));
+    }
+    let hash = args["repository"].as_str()?;
+    if hash.len() != 48 || !hash.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()) {
+        return None;
+    }
+    let project = SpaceId::parse(&format!("project:repo-{hash}")).ok()?;
+    let (role, level) = match args["mode"].as_str()? {
+        "worker" => ("worker", "read"),
+        "parent" => ("filing", "append"),
+        _ => return None,
+    };
+    let sub = format!("client:{role}-auto-{}", random_hex(12));
+    let scope = access::parse_scope(&format!("ctx:{level}:{project}"))?;
+    let until = parent.expires_at.min(now + 600_000);
+    let (token, rev, expires) = app.mint(&sub, std::slice::from_ref(&scope), until).ok()?;
+    let state = app.state();
+    let root = state.wiki_dir.as_ref()?;
+    let rec = access::update(&paths, |policy| {
+        if policy.current(who, now).is_none()
+            || policy.row_level(subject, &parent.scopes, &SpaceId::local(), now) < Some(Level::Append)
+            || policy.tokens.iter().filter(|t| t.label == link && t.expires_at > now).count() >= 128
+        {
+            return Err(xenolith_core::wiki::Error::Wiki("Project delegation unavailable".into()));
+        }
+        if !spaces::exists(root, &project) {
+            spaces::create(root, &project)?;
+        }
+        policy.grant(&sub, scope.clone(), expires - now, subject, now)?;
+        policy.record(&sub, vec![scope], &link, &rev, expires, now)
+    })
+    .ok()?;
+    audit::best_effort(&paths, "token", subject, vec![("subject", json!(sub)), ("space", json!(project.to_string())), ("level", json!(level))]);
+    Some(reply(json!({"id":rec.id,"token":token,"expiresAt":expires,"space":project.to_string()})))
 }

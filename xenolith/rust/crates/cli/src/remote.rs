@@ -5,7 +5,9 @@ use std::io::{BufRead, IsTerminal, Write};
 use std::process::{Command, Stdio};
 use xenolith_core::{embed, grants, paths::AppPaths, wiki};
 
+pub mod projects;
 struct Remote {
+    projects: bool,
     url: String,
     token: String,
     session: Option<String>,
@@ -25,13 +27,15 @@ impl Remote {
         {
             return None;
         }
-        Some(Self { url: url.into(), token: token.into(), session: None })
+        Some(Self { projects: false, url: url.into(), token: token.into(), session: None })
     }
 
     fn load() -> Option<Self> {
         let text = std::fs::read_to_string(AppPaths::current().config_dir.join("remote.json")).ok()?;
         let profile: Value = serde_json::from_str(&text).ok()?;
-        Self::new(profile["url"].as_str()?, profile["token"].as_str()?)
+        let mut client = Self::new(profile["url"].as_str()?, profile["token"].as_str()?)?;
+        client.projects = profile["projects"] == true;
+        Some(client)
     }
 
     fn post(&mut self, msg: &Value, seconds: &str) -> Option<Value> {
@@ -124,10 +128,14 @@ fn connect(url: &str) -> Option<()> {
     remote.token = code.into();
     let reply = remote.post(&json!({"jsonrpc":"2.0","id":1,"method":"xenolith/connect"}), "15")?;
     let result = &reply["result"];
-    save(Remote::new(url, result["token"].as_str()?)?)?;
+    let mut client = Remote::new(url, result["token"].as_str()?)?;
+    client.projects = result["projects"] == true;
+    save(client)?;
     eprintln!(
         "{} Token ID: {}",
-        if result["worker"] == true {
+        if result["projects"] == true {
+            "Automatic Git projects enabled. Use the Xenolith plugin with Claude Code or Codex."
+        } else if result["worker"] == true {
             "Project reader connected for up to 24 hours. Use xenolith remote serve in an isolated worker profile."
         } else {
             "Connected for up to 30 days. Use xenolith remote serve for MCP and xenolith remote hook for SessionStart."
@@ -139,11 +147,35 @@ fn connect(url: &str) -> Option<()> {
 fn save(remote: Remote) -> Option<()> {
     let dir = AppPaths::current().config_dir;
     std::fs::create_dir_all(&dir).ok()?;
-    wiki::write_private(&dir.join("remote.json"), &json!({"url":remote.url,"token":remote.token}).to_string(), &[]).ok()
+    wiki::write_private(
+        &dir.join("remote.json"),
+        &{
+            let mut v = json!({"url":remote.url,"token":remote.token});
+            if remote.projects {
+                v["projects"] = json!(true)
+            }
+            v.to_string()
+        },
+        &[],
+    )
+    .ok()
 }
 
+pub fn automatic() -> bool {
+    Remote::load().is_some_and(|r| r.projects)
+}
 fn serve() -> Option<()> {
     let mut remote = Remote::load()?;
+    if remote.projects {
+        let mut router = projects::Router::new(remote);
+        for line in std::io::stdin().lock().lines() {
+            let d: Value = serde_json::from_str(&line.ok()?).ok()?;
+            if d.get("id").is_some() {
+                writeln!(std::io::stdout().lock(), "{}", router.answer(&d)).ok()?;
+            }
+        }
+        return Some(());
+    }
     for line in std::io::stdin().lock().lines() {
         let line = line.ok()?;
         if line.trim().is_empty() {
@@ -186,6 +218,13 @@ pub fn run(args: &[String]) -> ! {
         ["connect", url] => connect(url),
         ["configure", url] => configure(url),
         ["serve"] => serve(),
+        ["hook", "role"] => {
+            let _ = projects::register();
+            std::process::exit(0)
+        }
+        ["hook"] if automatic() => crate::hook::run_with(|| {
+            Some("Parents: call context_start and save reusable Git decisions in project:current. Give workers explicit permission to read the project as needed. Workers: skip session setup and saves. Return findings to the parent.".into())
+        }),
         ["hook"] => crate::hook::run_with(collect),
         ["hook", "stop"] => crate::hook::run_stop(),
         ["hook", ..] => std::process::exit(0),

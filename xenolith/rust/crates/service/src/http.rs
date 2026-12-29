@@ -795,6 +795,9 @@ fn handle(app: &App, req: &Request, entry: &mut Entry) -> Reply {
             return Reply::json(400, &rpc_error(Value::Null, -32700, &format!("Parse error: {e}")));
         }
     };
+    if matches!(body["method"].as_str(), Some("xenolith/project" | "xenolith/release")) && body["jsonrpc"] == "2.0" && body.get("id").is_some() {
+        return pairing::delegate(app, &principal, &body).unwrap_or_else(|| Reply::json(403, &rpc_error(body["id"].clone(), -32001, "Project delegation unavailable")));
+    }
     entry.rpc = Some(describe_rpc(&body));
     let mut sid = req.header("mcp-session-id").filter(|s| !s.is_empty());
     let messages: Vec<Value> = match &body {
@@ -842,6 +845,22 @@ fn handle(app: &App, req: &Request, entry: &mut Entry) -> Reply {
     let on_error = |m: &str| app.counters.error(m);
     let mut ctx = Ctx::new("http", Some(entry.rid.clone()), client, &app.reqlog, Some(&on_error), principal);
     ctx.session = sid.filter(|_| entry.client.is_some());
+    if body["method"] == "tools/call"
+        && let Some(tag) = body["params"]["_meta"]["agent"].as_str().filter(|s| s.len() == 24 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+    {
+        let meta = &body["params"]["_meta"];
+        if let Some(tree) = meta["tree"].as_str().filter(|s| s.len() == 24 && s.bytes().all(|b| b.is_ascii_hexdigit())) {
+            ctx.tree = Some(tree.into());
+            ctx.session = Some(tag.to_owned());
+            ctx.setup_ms = meta["setupMs"].as_u64().unwrap_or_default().min(60000);
+            ctx.client = match meta["application"].as_str() {
+                Some("Claude Code") => "Claude Code",
+                Some("Codex") => "Codex",
+                _ => "MCP",
+            }
+            .into();
+        }
+    }
     let ci = Mutex::new(None);
     let responses: Vec<Value> = messages.iter().filter_map(|m| mcp::handle(&st, &ctx, m, &ci)).collect();
     let out = if responses.len() == 1 { responses[0].clone() } else { Value::Array(responses) };

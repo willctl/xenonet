@@ -97,6 +97,14 @@ fn main() {
         }
     }
     match args.first().map(String::as_str) {
+        Some("serve") if args.len() == 1 && remote::automatic() => remote::run(&args),
+        Some("hook") if args.get(1).is_some_and(|v| v == "role") => {
+            if remote::automatic() {
+                let _ = remote::projects::register();
+            }
+            std::process::exit(0)
+        }
+        Some("hook") if args.len() == 1 && remote::automatic() => remote::run(&args),
         Some("hook") if args.get(1).map(String::as_str) == Some("stop") => hook::run_stop(),
         Some("hook") if args.len() == 1 => hook::run(),
         // A newer plugin's hook, met by an older program (a downgrade): an answer for another event

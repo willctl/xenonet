@@ -604,6 +604,55 @@ reminder instead. Neither reads a local wiki. To rotate, repeat the pipe,
 restart the app and run `xenolith token revoke <old-id>` on the server.
 To disconnect, revoke the token, remove the entries and delete the profile.
 
+### Give workers automatic project access
+
+For a trusted Claude Code or Codex client, choose **Settings → Connect an app →
+Pair with automatic projects** once per client profile. This grants the parent
+read and note access to machine memory and permission to manage all automatic
+project spaces. A normal app or worker code cannot do that. Use
+`xenolith remote connect https://memory.example/mcp` in a fresh profile.
+Use the same profile for the plugin and its hooks. Plain `xenolith serve`
+and `xenolith hook` recognize this pairing. Restart the app after pairing.
+
+For a manual MCP registration, use `xenolith remote serve` from the working
+directory of the repository. Claude Code also needs the plugin's PreToolUse
+hook, or a command hook matching its Xenolith tools that runs
+`xenolith remote hook role`. Codex supplies role information with the call.
+These integrations require CLI versions that supply the relevant metadata.
+Missing role evidence refuses access. Other MCP clients should use ordinary
+app pairing. The service still checks a signed grant on each delegated call.
+
+- The parent keeps personal memory. Use `space: "project:current"` for
+  project searches and notes. Save a durable project decision there once.
+  Personal notes stay private unless the parent deliberately copies them.
+  An empty project starts without any previous machine history.
+- Tell a worker its task and that it may search this project's memory.
+  Workers can search and read on demand. They return findings to the parent
+  and cannot save notes or select machine memory. Deeper workers use the
+  same ceiling. A workspace without Git gives workers no access.
+- The first project call resolves the local Git origin. HTTPS and SSH
+  spellings of the same repository share a space. With no supported origin,
+  linked worktrees share the canonical Git common directory on this device.
+  Only a digest of the repository identifier is sent. A changed origin can
+  select a different space on the next connection. The project key is a
+  routing hint, not proof of repository ownership.
+- The client obtains a ten-minute grant on first use and renews on demand
+  within the parent pairing's lifetime. It releases grants on clean shutdown.
+  Revoking the parent invalidates its workers. A crashed client leaves a
+  grant valid until expiry or revocation.
+- **Trust boundary.** Use automatic pairing only in trusted workspaces.
+  A process with access to the parent account can change Git configuration,
+  call the broker directly or read parent credentials. CLI role metadata and
+  hook files do not isolate arbitrary shell commands. For untrusted code,
+  use an isolated OS account or sandbox with only a project reader. Keep
+  parent credentials, transcripts and other MCP channels out of that account.
+
+**History → Sessions → Delegation overhead** groups tool activity by
+conversation. It counts parent and worker calls, repeated searches in each
+space and response characters. Setup covers project selection and grant
+acquisition at the client. Server time covers tool work. Neither measures
+model processing. Workers never submit their transcript for this report.
+
 ### Give a subagent project access
 
 From **Settings → Connect a subagent**, choose an existing project and

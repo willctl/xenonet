@@ -260,6 +260,7 @@ fn is_ours(command: &str, hook: &str) -> bool {
 pub fn codex_hooks_set(text: Option<&str>, hook: &str) -> Result<Option<String>> {
     let ours: Value = serde_json::from_str(PLUGIN_FILES.iter().find(|(f, _)| *f == "hooks/hooks.json").map_or("{}", |f| f.1)).unwrap_or_default();
     let mut ours = ours["hooks"].clone();
+    ours.as_object_mut().unwrap().remove("PreToolUse");
     deep_replace(&mut ours, &[("__HOOK_COMMAND__", hook.to_string())]);
     let right: Vec<Value> = ours.as_object().into_iter().flat_map(|o| o.values()).filter_map(Value::as_array).flatten().cloned().collect();
     let mut c = codex_hooks_without(text, hook, &right)?;
@@ -442,7 +443,7 @@ mod tests {
         // program installed now. So these stay as they have been since 1.9: `xenolith hook` and
         // `xenolith hook stop`, at one path. If they have to change, keep the old commands working.
         let hooks = PLUGIN_FILES.iter().find(|(f, _)| *f == "hooks/hooks.json").unwrap().1.replace("\r\n", "\n");
-        assert_eq!(xenolith_core::text::sha256_hex(hooks.as_bytes()), "c19da2d1a008e2d59ff5528bded3cc7e0b09d929b2d3ad86ed5684286412b5bb");
+        assert_eq!(xenolith_core::text::sha256_hex(hooks.as_bytes()), "2d859241bf082b9d4ac6dcfe74a89aac26af91548f5250a348bd0a3c7a480710");
     }
 
     #[test]

@@ -438,7 +438,16 @@ impl Policy {
 
     /// The live row of a token, by its revocation id.
     fn row(&self, revocation: &str, now: i64) -> Option<&TokenRec> {
-        self.tokens.iter().find(|t| t.revocation == revocation && t.expires_at > now && !self.revoked.contains(&t.revocation))
+        let live = |t: &&TokenRec| t.expires_at > now && !self.revoked.contains(&t.revocation);
+        let row = self.tokens.iter().filter(live).find(|t| t.revocation == revocation)?;
+        if row.subject.starts_with("client:worker-auto-") || row.subject.starts_with("client:filing-auto-") {
+            let key = row.label.strip_prefix("via:")?;
+            let parent = self.tokens.iter().filter(live).find(|t| t.label == "Project broker" && crate::text::hash_text(&t.revocation, 64) == key && t.subject.starts_with("client:broker-"))?;
+            if self.row_level(&parent.subject, &parent.scopes, &SpaceId::local(), now) < Some(Level::Append) {
+                return None;
+            }
+        }
+        Some(row)
     }
 
     /// The principal a bearer token stands for: one of this Xenolith's tokens, checked against its

@@ -64,6 +64,9 @@ pub fn run_stop() -> ! {
         let _ = tx.send(String::from_utf8_lossy(&input).into_owned());
     });
     let input = rx.recv_timeout(Duration::from_secs(3)).unwrap_or_default();
+    if serde_json::from_str::<serde_json::Value>(&input).is_ok_and(|v| v.get("agent_id").is_some() || v["thread_source"] == "subagent" || v.get("parent_thread_id").is_some()) {
+        std::process::exit(0)
+    }
     if let Some(reason) = std::panic::catch_unwind(|| nudge_reason(&input)).ok().flatten() {
         let mut stdout = std::io::stdout().lock();
         let _ = writeln!(stdout, "{}", json!({ "decision": "block", "reason": reason }));

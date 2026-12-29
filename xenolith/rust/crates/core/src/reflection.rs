@@ -70,6 +70,8 @@ struct Summary {
     sessions: Vec<Value>,
     active: HashMap<(String, String), usize>,
     worker_calls: usize,
+    trees: HashMap<String, Value>,
+    seen: std::collections::HashSet<String>,
     measures: BTreeMap<&'static str, Vec<(i64, u64, u64)>>,
 }
 fn field<'a>(row: &'a Value, k: &str) -> &'a str {
@@ -88,6 +90,24 @@ impl Summary {
                 self.measures.entry("rework").or_default().push((t, u64::from(reversed), 1));
             }
             "tool" if row["result"] == "ok" && row["ask"].is_null() && row["app"] != "hook" => {
+                let tree = field(&row, "tree");
+                if !tree.is_empty() {
+                    let entry = self.trees.entry(tree.into()).or_insert_with(|| json!({"client":row["client"],"workers":0,"parent":0,"setup":0,"ms":0,"chars":0,"repeats":0,"lookups":0}));
+                    entry["last"] = row["t"].clone();
+                    let lookup = field(&row, "lookup");
+                    let repeated = !lookup.is_empty() && !self.seen.insert(lookup.to_owned());
+                    for (key, value) in [
+                        ("workers", u64::from(row["worker"] == true)),
+                        ("parent", u64::from(row["worker"] != true)),
+                        ("setup", row["setupMs"].as_u64().unwrap_or(0)),
+                        ("ms", row["ms"].as_u64().unwrap_or(0)),
+                        ("chars", row["chars"].as_u64().unwrap_or(0)),
+                        ("repeats", u64::from(repeated)),
+                        ("lookups", u64::from(!lookup.is_empty())),
+                    ] {
+                        entry[key] = json!(entry[key].as_u64().unwrap_or_default().saturating_add(value));
+                    }
+                }
                 if row["worker"] == true {
                     self.worker_calls += 1;
                     return;
@@ -141,7 +161,10 @@ impl Summary {
         }
         self.sessions.sort_by_key(|s| std::cmp::Reverse(parse_ms(field(s, "last"))));
         self.sessions.truncate(60);
-        json!({"rules":rules,"sessions":self.sessions,"workerCalls":self.worker_calls})
+        let mut trees = self.trees.into_values().collect::<Vec<_>>();
+        trees.sort_by_key(|s| std::cmp::Reverse(parse_ms(field(s, "last"))));
+        trees.truncate(60);
+        json!({"trees":trees,"rules":rules,"sessions":self.sessions,"workerCalls":self.worker_calls})
     }
 }
 // Read the newest four MiB across rotated files, ignoring partial records.

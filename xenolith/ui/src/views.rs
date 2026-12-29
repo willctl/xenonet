@@ -682,6 +682,13 @@ pub fn reflect(data: &V, filter: &str) -> String {
     h += r#"<section class="reflection">"#;
     if filter == "sessions" {
         h += "<h3>Recent sessions</h3><p>Grouped by connection and space. A new conversation start opens another entry. Only activity that reached Xenolith appears here.</p>";
+        if !arr(&data["trees"]).is_empty() {
+            h += r#"<details class="card"><summary>Delegation overhead</summary><p>One row per conversation. Times cover project access setup and server work. Model time and transfer time for results are excluded. Repeats count identical searches in the same space.</p>"#;
+            for t in arr(&data["trees"]) {
+                write!(h,r#"<article><span class="card-meta">{} · {}</span><p>Parent calls {} · Worker calls {} · Repeated searches {} of {}</p><p>Setup {} ms · Server {} ms · {} characters returned</p></article>"#,e(&t["client"]),date(&t["last"]),e(&t["parent"]),e(&t["workers"]),e(&t["repeats"]),e(&t["lookups"]),e(&t["setup"]),e(&t["ms"]),e(&t["chars"])).unwrap();
+            }
+            h += "</details>";
+        }
         if data["workerCalls"].as_u64().unwrap_or(0) > 0 {
             write!(h, r#"<p class="worker-count">{} subagent calls grouped separately</p>"#, e(&data["workerCalls"])).unwrap();
         }

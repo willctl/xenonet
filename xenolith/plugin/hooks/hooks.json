@@ -13,6 +13,18 @@
         ]
       }
     ],
+    "PreToolUse": [
+      {
+        "matcher": "^mcp__(plugin_xenolith_xenolith|xenolith)__",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "__HOOK_COMMAND__ role",
+            "timeout": 3
+          }
+        ]
+      }
+    ],
     "Stop": [
       {
         "hooks": [

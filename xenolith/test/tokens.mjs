@@ -290,6 +290,41 @@ describe('tokens over HTTP', { timeout: 60_000 }, () => {
     }
   });
 
+  test('project grants are bounded by their paired broker and disappear with it', async () => {
+    const headers = { ...testOwner(E.env), 'X-Xenolith': 'ui' };
+    const issued = await request(server.port, { path: '/api/pair-client', headers, body: {access:'projects'} });
+    const rpc = (token, body) => request(server.port,{ headers:bearer(token),body });
+    const pair = (await rpc(issued.json.code,{jsonrpc:'2.0',id:1,method:'xenolith/connect'})).json.result;
+    assert.equal(pair.projects,true);
+    const project = (mode,repository='a'.repeat(48)) => ({jsonrpc:'2.0',id:1,method:'xenolith/project',params:{mode,repository}});
+    assert.equal((await rpc(reader,project('worker'))).status,403);
+    for (const msg of [project('worker','machine:local'),project('admin'),project('parent','../outside')]) {
+      assert.equal((await rpc(pair.token,msg)).status,403);
+    }
+    const get = async (mode,repo) => (await rpc(pair.token,project(mode,repo))).json.result;
+    const writer = await get('parent');
+    const child = await get('worker');
+    const sibling = await get('worker','b'.repeat(48));
+    assert.ok(child.expiresAt<=Date.now()+600000);
+    assert.equal(child.space,writer.space);
+    assert.notEqual(child.space,sibling.space);
+    const save=toolCall('context_log',{app:'test',title:'Tangerine fixture',body:'private to the project'});
+    assert.equal((await rpc(writer.token,save)).json.result.isError,undefined);
+    const find=toolCall('context_search',{query:'Tangerine'});
+    assert.match(textOf(await rpc(child.token,find)),/Tangerine fixture/);
+    assert.doesNotMatch(textOf(await rpc(sibling.token,find)),/Tangerine fixture/);
+    for(const space of ['machine:local',sibling.space,'project:atlas']) {
+      assert.ok((await rpc(child.token,toolCall('context_search',{space,query:'launch'}))).json.result.isError);
+    }
+    assert.ok((await rpc(child.token,save)).json.result.isError);
+    assert.equal((await rpc(child.token,project('parent'))).status,403);
+    await rpc(pair.token,{jsonrpc:'2.0',id:1,method:'xenolith/release',params:{id:sibling.id}});
+    assert.equal((await rpc(sibling.token,find)).status,401);
+    assert.equal(cli(E.env,'token','revoke',pair.id).code,0);
+    assert.equal((await rpc(child.token,find)).status,401);
+    assert.equal((await rpc(writer.token,save)).status,401);
+  });
+
   test('project workers see one project and cannot save or change memory', async () => {
     const headers = { ...testOwner(E.env), 'X-Xenolith': 'ui' };
     const issue = project => request(server.port, {path:'/api/pair-client',headers,body:{access:'worker',project}});
