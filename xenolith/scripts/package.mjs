@@ -108,13 +108,14 @@ export function remapFlags({ home = os.homedir(), env = process.env, checkout = 
     [env.RUSTUP_HOME || path.join(home, '.rustup'), '/rustup'],
     [path.join(cargoHome, 'git'), '/cargo/git'],
     [path.join(cargoHome, 'registry'), '/cargo/registry'],
+    [path.dirname(checkout), '/xenonet'],
     [checkout, '/xenolith'],
   ];
   return pairs.flatMap(([from, to]) => slashes(from).map((f) => `--remap-path-prefix=${f}=${to}`));
 }
 
 /** Throws when a file under `dir` holds the home folder's or the checkout's path, in any form it is written. */
-export function checkNoLocalPaths(dir, { home = os.homedir(), checkout = REPO, platform = process.platform } = {}) {
+export function checkNoLocalPaths(dir, { home = os.homedir(), checkout = path.dirname(REPO), platform = process.platform } = {}) {
   const fold = platform === 'win32';
   const needles = [...new Set([home, checkout].flatMap((p) => [...slashes(p), p.replace(/\\/g, '\\\\')]))].filter((p) => p.length > 3);
   const forms = needles.flatMap((n) => {
