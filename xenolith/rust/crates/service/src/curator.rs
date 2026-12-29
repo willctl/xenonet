@@ -25,12 +25,12 @@ use std::sync::{Arc, Mutex};
 use xenolith_core::agents::{self, Harness};
 use xenolith_core::askworker::{AskCfg, AskWorker};
 use xenolith_core::curator::{self, Curator, CuratorCfg, log};
-use xenolith_core::inbox;
 use xenolith_core::paths::{AppPaths, process_env};
 use xenolith_core::reqlog::RequestLog;
 use xenolith_core::spaces::{self, SpaceId};
 use xenolith_core::waker::Waker;
 use xenolith_core::wiki;
+use xenolith_core::{distill, inbox};
 
 /// The spaces this process curates besides machine:local, each with its curator.
 type Others = Arc<Mutex<Vec<(SpaceId, Arc<Curator>, std::thread::JoinHandle<()>)>>>;
@@ -77,6 +77,15 @@ pub fn run(args: &[String]) -> ! {
         std::process::exit(0);
     }
     let cfg = CuratorCfg::from_config(&config, &paths, Some(&root));
+    if has("--distill") {
+        if !distill::enabled(&config, &root) {
+            fatal("Project briefs require an active curator and automatic approvals.")
+        }
+        cfg.agents.look(0);
+        let report = distill::refresh(&paths, &root, &cfg, &std::sync::atomic::AtomicBool::new(false), has("--apply")).unwrap_or_else(|e| fatal(&e.to_string()));
+        println!("{report}");
+        std::process::exit(if report["failures"] == 0 { 0 } else { 1 });
+    }
     xenolith_core::upgrade::open_folder(&paths, &root).unwrap_or_else(|e| fatal(&e.to_string()));
     // The maintenance commands work on one space: this machine's unless --space names another.
     let wiki_dir: PathBuf = match args.iter().position(|a| a == "--space").and_then(|i| args.get(i + 1)) {
@@ -222,6 +231,8 @@ pub fn run(args: &[String]) -> ! {
         std::thread::spawn(move || {
             let mut next = std::time::Instant::now();
             let mut previous = Vec::new();
+            let mut distilling = None::<std::thread::JoinHandle<()>>;
+            let mut next_brief = next;
             while !stopping.load(Ordering::SeqCst) {
                 if std::time::Instant::now() >= next {
                     next = std::time::Instant::now() + std::time::Duration::from_secs(60);
@@ -234,6 +245,17 @@ pub fn run(args: &[String]) -> ! {
                                 Err(_) => log("Project history refresh failed. Retrying in one minute."),
                             }
                         }
+                    }
+                }
+                // Never block filings, questions or the discovery of a new space on a model.
+                if std::time::Instant::now() >= next_brief && distilling.as_ref().is_none_or(|job| job.is_finished()) {
+                    next_brief = std::time::Instant::now() + std::time::Duration::from_secs(600);
+                    if distill::enabled(&config, &root) {
+                        let (root, cfg, stop) = (root.clone(), cfg.clone(), stopping.clone());
+                        distilling = Some(std::thread::spawn(move || match distill::refresh(&AppPaths::current(), &root, &cfg, &stop, true) {
+                            Ok(report) if report["failures"] == 0 => (),
+                            _ => log("Project briefing failed. Will retry on the next pass."),
+                        }));
                     }
                 }
                 start_space_curators(&root, &cfg, &reqlog, &others);

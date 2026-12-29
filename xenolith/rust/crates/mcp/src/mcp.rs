@@ -447,11 +447,13 @@ pub fn call_tool(st: &State, ctx: &Ctx, name: &str, args: &Value) -> Value {
         };
         let (space, dir, by_default) = open_space(st, ctx, root, args, needed_level(name, args))?;
         used_space = Some(space.to_string());
-        let topics = || {
-            if !matches!(&ctx.principal,Principal::Token{subject,..} if subject.starts_with("client:worker-auto-")||subject.starts_with("client:filing-auto-")) {
+        let automatic = matches!(&ctx.principal,Principal::Token{subject,..} if subject.starts_with("client:worker-auto-")||subject.starts_with("client:filing-auto-"));
+        let topics = || automatic.then(|| xenolith_core::project_history::topics(&AppPaths::current(), root, &space.to_string())).flatten();
+        let brief = |queries: &[String]| {
+            if !automatic || !xenolith_core::distill::enabled(&st.config, root) {
                 return None;
             }
-            xenolith_core::project_history::topics(&AppPaths::current(), root, &space.to_string())
+            xenolith_core::distill::lookup(&AppPaths::current(), root, &space.to_string(), queries)
         };
         let dir = &dir;
         match name {
@@ -462,7 +464,7 @@ pub fn call_tool(st: &State, ctx: &Ctx, name: &str, args: &Value) -> Value {
                 if worker(&ctx.principal) {
                     return Ok(format!(
                         "Read-only project {space}. Search with context_search, then use context_read for relevant sources. Return findings to the parent session to decide what to save.{}",
-                        topics().map(|s| format!(" {s}")).unwrap_or_default()
+                        [topics(), brief(&[])].into_iter().flatten().map(|s| format!("\n{s}")).collect::<String>()
                     ));
                 }
                 let rules = if by_default && ctx.principal == Principal::Local { root } else { dir };
@@ -497,16 +499,30 @@ pub fn call_tool(st: &State, ctx: &Ctx, name: &str, args: &Value) -> Value {
                     let list = if hits.is_empty() { "No matching private pages.".into() } else { wiki::format_search_results(&hits) };
                     return Ok(defang_remote_images(&format!("Private project history. Keep these results in the parent conversation. Read sources in machine:local.\n{list}")).into_owned());
                 }
-                if hits.is_empty()
+                if (hits.is_empty() || (hits.len() as i64) < limit)
                     && scope == "all"
                     && filters.since.is_none()
                     && filters.until.is_none()
                     && filters.app.is_none()
-                    && let Some(brief) = topics()
-                    && queries.iter().any(|q| matches!(q.trim().to_ascii_lowercase().as_str(), "overview" | "project overview" | "stack" | "architecture" | "technical topics" | "project history"))
+                    && let Some(brief) = brief(&queries).or_else(|| {
+                        if !hits.is_empty() {
+                            return None;
+                        }
+                        queries
+                            .iter()
+                            .any(|q| matches!(q.trim().to_ascii_lowercase().as_str(), "overview" | "project overview" | "stack" | "architecture" | "technical topics" | "project history"))
+                            .then(topics)
+                            .flatten()
+                    })
                 {
-                    found = Some(1);
-                    return Ok(brief);
+                    if hits.is_empty() {
+                        found = Some(1);
+                        return Ok(brief);
+                    }
+                    {
+                        let list = wiki::format_search_results(&hits);
+                        return Ok(defang_remote_images(&format!("{} result(s) for {what}:\n\n{list}\n\n{brief}", hits.len())).into_owned());
+                    }
                 }
                 if hits.is_empty() {
                     return Ok(format!("No results for {what}. The shared context has nothing on this yet, or it uses other words: try names, the broader topic, or what the answer would say."));

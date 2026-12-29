@@ -15,6 +15,7 @@ pub mod audit;
 pub mod chains;
 pub mod cron;
 pub mod curator;
+pub mod distill;
 pub mod embed;
 pub mod forget;
 pub mod frontmatter;
