@@ -57,7 +57,7 @@ fn set_if_unset(k: &str, v: &str) {
 
 fn usage() -> ! {
     eprintln!(
-        "usage: xenolith serve [--read-only | --init] | xenolith hook | xenolith remote configure <https-url> | xenolith remote serve | xenolith remote hook | xenolith forget \"<text>\" [--ignore-case] [--yes] | xenolith embeddings status|sync | xenolith models [set curator|ask <model> [--effort <level>] | reset curator|ask | check] | xenolith sign-in claude|codex | xenolith root [follow [<space>] | here] [--json] | xenolith spaces [add <space> | bind <space> [--project prj_…] [--run]] | xenolith grant <subject> <scope> | xenolith revoke <subject> [<scope>] | xenolith access | xenolith token create|revoke ... | xenolith audit [verify | tail] | xenolith held [...] | xenolith note \"<title>\" [--body <text>] | xenolith status [--port N] [--json] | xenolith update [--check] [--json] | xenolith upgrade [--run | --undo] [--json] | xenolith doctor [--json] | xenolith sync [status | grant] | xenolith invite <space>... [--level read|append|write] | xenolith join <invite> [--at <ip:port>]... | xenolith --version\n(the HTTP service, the curator and the Windows service: xenolith-service)"
+        "usage: xenolith serve [--read-only | --init] | xenolith hook | xenolith pair | xenolith remote connect <https-url> | xenolith remote configure <https-url> | xenolith remote serve | xenolith remote hook | xenolith forget \"<text>\" [--ignore-case] [--yes] | xenolith embeddings status|sync | xenolith models [set curator|ask <model> [--effort <level>] | reset curator|ask | check] | xenolith sign-in claude|codex | xenolith root [follow [<space>] | here] [--json] | xenolith spaces [add <space> | bind <space> [--project prj_…] [--run]] | xenolith grant <subject> <scope> | xenolith revoke <subject> [<scope>] | xenolith access | xenolith token create|revoke ... | xenolith audit [verify | tail] | xenolith held [...] | xenolith note \"<title>\" [--body <text>] | xenolith status [--port N] [--json] | xenolith update [--check] [--json] | xenolith upgrade [--run | --undo] [--json] | xenolith doctor [--json] | xenolith sync [status | grant] | xenolith invite <space>... [--level read|append|write] | xenolith join <invite> [--at <ip:port>]... | xenolith --version\n(the HTTP service, the curator and the Windows service: xenolith-service)"
     );
     std::process::exit(2)
 }
@@ -102,6 +102,19 @@ fn main() {
         // A newer plugin's hook, met by an older program (a downgrade): an answer for another event
         // would be wrong, and an error would show in every session.
         Some("hook") => std::process::exit(0),
+        Some("pair") if args.len() == 1 => {
+            match owner_client::post("/api/pair", &json!({})) {
+                Ok((200, v)) if v["code"].is_string() => {
+                    eprintln!("Browser owner access. Enter this code only in your Xenolith window within five minutes. It works once.");
+                    println!("{}", v["code"].as_str().unwrap());
+                }
+                _ => {
+                    eprintln!("Cannot pair. Start the local Xenolith service as the owner.");
+                    std::process::exit(1)
+                }
+            }
+            return;
+        }
         Some("remote") => remote::run(&args[1..]),
         Some(cmd @ ("service" | "curator")) => moved(cmd),
         Some(cmd @ ("install" | "uninstall" | "install-service" | "uninstall-service")) => install::main(cmd, &args[1..]),
@@ -125,6 +138,10 @@ fn main() {
         _ => usage(),
     }
     if has("--init") {
+        if let Err(e) = xenolith_core::owner::enroll(&xenolith_core::paths::AppPaths::current()) {
+            eprintln!("Cannot secure app access: {e}");
+            std::process::exit(1)
+        }
         let st = mcp::setup();
         let mut o = Map::new();
         o.insert("ok".into(), json!(st.setup_error.is_none()));

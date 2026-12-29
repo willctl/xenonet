@@ -18,11 +18,9 @@
 //!   never more than its Biscuit's rights: a token can't reach past what you granted, and a grant
 //!   does nothing without a token that asks for it. Every decision is xenonet-authz's.
 //!
-//! Local callers (stdio, and HTTP from a process on this machine without a token and without a
-//! proxy's Forwarded, X-Forwarded-* or Via header) have admin everywhere by default. Local is any
-//! process on this machine, not only the owner's own apps: tokens scope remote and other apps'
-//! access. `"local"` in access.json lowers that (read, append, write) or takes it away ("none");
-//! a value Xenolith doesn't know counts as "none".
+//! Local means an enrolled stdio client or an authenticated owner request.
+//! It has admin by default. The local policy limits enrolled clients and
+//! cannot grant access based on the request's network address.
 //! The policy is access.json in Xenolith's config folder, never in the wiki, whose files are
 //! data that sessions and models write.
 
@@ -275,7 +273,7 @@ impl std::fmt::Debug for Proof {
 /// Who is asking.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Principal {
-    /// You, or a session on this machine (stdio, or HTTP from this machine without a token).
+    /// An enrolled stdio client or a verified local owner.
     Local,
     /// A bearer token's holder.
     Token { id: String, subject: String, scopes: Vec<Scope>, proof: Proof },

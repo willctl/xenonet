@@ -1,6 +1,7 @@
 // The tray app (xenolith-tray) and its icons (any OS). The tray under test uses its own instance
 // name and a temp folder, so it never touches a real installed tray.
 
+import { testOwner } from '../test/impl.mjs';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import assert from 'node:assert/strict';
@@ -162,7 +163,7 @@ describe('tray app', { timeout: 180_000 }, () => {
     assert.match(out, /^tooltip=Xenolith \d+\.\d+\.\d+: OK · 0 queued$/m);
     assert.match(out, /^icons=3$/m);
     assert.match(out, new RegExp(`^ui=http://127\\.0\\.0\\.1:${port}/ui/$`, 'm'));
-    // The service's owner key, which the tray uses once /status shows the pid that wrote it.
+    // The tray verifies the service challenge before requesting /status.
     const key = JSON.parse(fs.readFileSync(path.join(home, 'runtime', 'owner.key'), 'utf8'));
     assert.equal(key.port, port);
     assert.match(out, new RegExp(`^owner=ok \\(pid ${key.pid}\\)$`, 'm'));
@@ -285,7 +286,7 @@ describe('tray app', { timeout: 180_000 }, () => {
   test('hosts the curator as the user: files a note, restarts it on upgrade, stops it on quit', { skip: !WIN && 'needs a desktop session' }, async () => {
     const tray = startTray(['curator=1', 'icon=0', 'window=0']);
     const client = new Client({ name: 'tray-test', version: '1' });
-    await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}/mcp`)));
+    await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}/mcp`), {requestInit:{headers:testOwner(env)}}));
     const curatorLog = path.join(home, 'logs', 'curator.log');
     const clog = () => (fs.existsSync(curatorLog) ? fs.readFileSync(curatorLog, 'utf8') : '');
     try {

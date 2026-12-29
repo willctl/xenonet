@@ -2,13 +2,8 @@
 //! window (/ui, /api). Never a web page: other Hosts and cross-origin requests
 //! are refused (DNS rebinding).
 //!
-//! Who a request is: a request is this machine's own (Local) only when it reaches the loopback
-//! listener directly, names a loopback Host and carries no Forwarded, X-Forwarded-* or Via header.
-//! Local is any process on this machine, not only the owner's own apps: tokens scope remote and
-//! other apps' access. /mcp takes Local or a bearer token (a grant: xenolith_core::grants);
-//! /status, /ui and /api are Local only and never take a token; /health is
-//! open and says nothing private. Deciding anything in /api also needs the owner key (owner.rs),
-//! which this service makes when it starts.
+//! Loopback is a routing restriction. MCP requires a grant or a verified local
+//! owner. All private browser, status and health requests require authentication.
 
 use crate::httpd::{self, Request, Response};
 use crate::mcp::{self, Ctx, State, log, rpc_error};
@@ -109,7 +104,10 @@ impl Sessions {
     }
 }
 
+mod pairing;
+
 pub struct App {
+    pairing: pairing::Pairs,
     pub state: RwLock<State>,
     pub reqlog: RequestLog,
     sessions: Sessions,
@@ -241,7 +239,7 @@ pub enum Caller {
     /// It showed this start's owner key: the window the tray opened ("owner"), or `xenolith` in a
     /// terminal ("cli", which says so in X-Xenolith).
     Owner(&'static str),
-    /// A process on this machine without the key, with what access.json gives local callers.
+    /// An unauthenticated request. It has no access to the window API.
     Local(Option<Level>),
 }
 
@@ -255,14 +253,17 @@ impl Caller {
 }
 
 impl App {
-    /// Who a local request is: the owner when it carries this start's owner key, else a local process.
+    /// Check the owner key or a paired browser session before routing private requests.
     pub fn caller(&self, req: &Request) -> Caller {
         if let (Ok(real), Some(shown)) = (&self.owner, req.header(owner::HEADER))
             && owner::matches(&real.key, shown.trim())
         {
             return Caller::Owner(if req.header("x-xenolith").as_deref() == Some("cli") { "cli" } else { "owner" });
         }
-        Caller::Local(access::load(&AppPaths::current()).local)
+        if req.header(owner::HEADER).is_none() && req.header("x-xenolith-session").is_some_and(|s| self.pairing.valid(&s)) {
+            return Caller::Owner("browser");
+        }
+        Caller::Local(None)
     }
 
     /// Why decisions can't be made in the window this start, if the owner key could not be written.
@@ -582,13 +583,11 @@ fn is_local(req: &Request) -> bool {
     !req.forwarded() && req.peer.is_none_or(|p| p.ip().is_loopback())
 }
 
-/// Who a request to /mcp comes from, or the challenge to answer it with. Without a token it is
-/// this machine's own when `local` (see is_local), unless access.json says "local": "none".
+/// Resolve the bearer grant. A missing grant is always challenged.
 fn principal_of(resource: &Resource, bearer: &Option<Option<String>>, local: bool, entry: &mut Entry) -> Result<Principal, Reply> {
     let policy = access::load(&AppPaths::current());
     let now = now_ms();
     match bearer {
-        None if local && policy.local.is_some() => Ok(Principal::Local),
         None => {
             entry.result = Some("unauthorized".into());
             Err(challenge(resource, None, None, if local { "This server needs a token." } else { "This server needs a token: a forwarded request is never this machine's own." }))
@@ -685,11 +684,59 @@ fn handle(app: &App, req: &Request, entry: &mut Entry) -> Reply {
         entry.result = Some("forbidden-token".into());
         return Reply::json(403, &json!({ "error": "Forbidden: tokens work at /mcp only" }));
     }
+    if local
+        && path == "/auth/proof"
+        && method == "GET"
+        && let Some(nonce) = req.header("x-xenolith-nonce")
+        && let Ok(key) = app.owner_key()
+        && let Some(proof) = owner::proof(key, &nonce)
+    {
+        entry.quiet = true;
+        return Reply::json(200, &json!({"proof":proof}));
+    }
+    if method == "POST"
+        && path == "/mcp"
+        && let Some(Some(code)) = &bearer
+        && code.starts_with("xl_app_")
+    {
+        return app.pairing.redeem(app, code, req);
+    }
+    let owner_ok = local && matches!(app.caller(req), Caller::Owner(_));
+    if local && path == "/api/connect" && method == "POST" && req.header("x-xenolith").as_deref() == Some("ui") {
+        return app.pairing.exchange(req);
+    }
+    if local && (matches!(path.as_str(), "/health" | "/status") || path.starts_with("/api/")) && !owner_ok {
+        entry.result = Some("unauthorized".into());
+        if method == "POST" && path.starts_with("/api/") {
+            audit::best_effort(&AppPaths::current(), "refused", "unauthenticated", vec![("why", json!("owner key")), ("transport", json!("window"))]);
+        }
+        return Reply::json(401, &json!({"error":"Sign in to Xenolith."}));
+    }
+    if local && method == "POST" && path == "/api/pair-client" && req.header("x-xenolith").as_deref() == Some("ui") {
+        return app.pairing.client_code(req);
+    }
+    if local && method == "POST" && path == "/api/pair" && req.header("x-xenolith").is_some_and(|x| matches!(x.as_str(), "ui" | "cli")) {
+        if req.header(owner::HEADER).is_none() {
+            return Reply::json(403, &json!({"error":"Use the tray or terminal to pair a device."}));
+        }
+        return app.pairing.issue();
+    }
+    if local
+        && method == "POST"
+        && path == "/api/disconnect"
+        && req.header("x-xenolith").as_deref() == Some("ui")
+        && let Some(key) = req.header("x-xenolith-session")
+    {
+        app.pairing.revoke(&key);
+        return Reply::json(200, &json!({"ok":true}));
+    }
+    if path == "/health" && !local {
+        return Reply::json(403, &json!({"error":"Local access only."}));
+    }
     if path == "/health" {
         if method != "GET" {
             return Reply::json(405, &json!({ "error": "Use GET" })).with("Allow", "GET");
         }
-        // Open to anyone who reaches the port, so nothing private: no folders, no setup error text.
         let st = app.state();
         let mut h = Map::new();
         h.insert("ok".into(), json!(st.setup_error.is_none()));
@@ -729,7 +776,7 @@ fn handle(app: &App, req: &Request, entry: &mut Entry) -> Reply {
     if app.closing.load(Ordering::SeqCst) {
         return Reply::json(503, &rpc_error(Value::Null, -32000, "xenolith is restarting; retry shortly."));
     }
-    let principal = match authenticate(app, req, &resource, &bearer, local, entry) {
+    let principal = match if owner_ok && req.header(owner::HEADER).is_some() && bearer.is_none() { Ok(Principal::Local) } else { authenticate(app, req, &resource, &bearer, local, entry) } {
         Ok(p) => p,
         Err(r) => return r,
     };
@@ -922,7 +969,7 @@ pub fn serve(port: u16, stop: Arc<Waker>, watch_exe: bool, owner_sid: Option<Str
     let owner_readers: Vec<String> = owner_sid.into_iter().collect();
     let owner = owner::create(&AppPaths::current(), actual, &owner_readers).map_err(|e| e.to_string());
     if let Err(e) = &owner {
-        log(&format!("the owner key could not be written ({e}); deciding held changes in the window waits for a restart"));
+        return Err(format!("Cannot secure the service: {e}"));
     }
     // The context signing key, the transport key and the standalone owner key, made the first time.
     // On Windows the installing user may read the context key too: the curator signs with it.
@@ -937,6 +984,7 @@ pub fn serve(port: u16, stop: Arc<Waker>, watch_exe: bool, owner_sid: Option<Str
         log(&format!("no token root this start, so no token can be made: {e}"));
     }
     let app = Arc::new(App {
+        pairing: pairing::Pairs::default(),
         state: RwLock::new(state),
         reqlog,
         sessions: Sessions::load(AppPaths::current().http_sessions()),

@@ -17,6 +17,7 @@
 // Live runs use their own Codex sign-in (XENOLITH_EVAL_CODEX_HOME, default <data>-dev/eval-codex-home),
 // never the curator's from inside an app package, where AppData writes are redirected.
 
+import { enrollTest, testOwner } from '../test/impl.mjs';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { spawn } from 'node:child_process';
@@ -195,6 +196,7 @@ export async function searchTier(set, { work, ms = null, review = false, embeddi
   }
   const routing = [];
   const client = new Client({ name: 'xenolith-eval', version: '1' });
+  enrollTest(childEnv(wikiDir, searchHome));
   await client.connect(new StdioClientTransport({ ...srvT('--read-only'), env: childEnv(wikiDir, searchHome), stderr: 'ignore' }));
   const rows = [];
   try {
@@ -251,11 +253,11 @@ function freePort() {
   });
 }
 
-function request(port, method, p, body) {
+function request(env, port, method, p, body) {
   return new Promise((resolve, reject) => {
     const data = body ? JSON.stringify(body) : null;
     const req = http.request(
-      { host: '127.0.0.1', port, method, path: p, headers: { 'X-Xenolith': 'ui', ...(data ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(data) } : {}) }, timeout: 15_000 },
+      { host: '127.0.0.1', port, method, path: p, headers: { ...testOwner(env), 'X-Xenolith': 'ui', ...(data ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(data) } : {}) }, timeout: 15_000 },
       (res) => {
         let s = '';
         res.on('data', (d) => (s += d));
@@ -293,18 +295,18 @@ async function stopProc(child) {
 }
 
 /** Asks one question through the HTTP API and waits for the result. */
-async function askOne(port, question, timeoutMs) {
+async function askOne(env, port, question, timeoutMs) {
   const t0 = Date.now();
   let posted;
   for (let i = 0; i < 30; i++) {
-    posted = await request(port, 'POST', '/api/ask', { question });
+    posted = await request(env, port, 'POST', '/api/ask', { question });
     if (posted.status !== 503) break; // the worker's first heartbeat may not be there yet
     await sleep(1000);
   }
   if (posted.status < 200 || posted.status > 299 || !posted.json?.id) return { error: `POST /api/ask: ${posted.status} ${JSON.stringify(posted.json || posted.text)}` };
   const id = posted.json.id;
   for (;;) {
-    const r = await request(port, 'GET', `/api/ask?id=${encodeURIComponent(id)}&after=0`);
+    const r = await request(env, port, 'GET', `/api/ask?id=${encodeURIComponent(id)}&after=0`);
     const a = r.json;
     if (a && ['done', 'error', 'cancelled'].includes(a.status)) return { id, ...a, seconds: Math.round((Date.now() - t0) / 100) / 10 };
     if (Date.now() - t0 > timeoutMs) return { id, error: 'timed out waiting for the answer' };
@@ -380,6 +382,7 @@ export async function askTier(set, { work, ms, concurrency, only }) {
   await writeHome(home, ms, { concurrency });
   const port = await freePort();
   const env = childEnv(wikiDir, home);
+  enrollTest(env);
   if (!ms.live) env.FAKE_CODEX_MODE = 'normal';
   const logs = [];
   const server = startProc(srv('--http', '--port', String(port), '--parent-stdin'), env, 'server', logs);
@@ -399,12 +402,12 @@ export async function askTier(set, { work, ms, concurrency, only }) {
     };
   }
   try {
-    for (let i = 0; i < 60 && !(await request(port, 'GET', '/health').catch(() => null))?.json?.ok; i++) await sleep(500);
+    for (let i = 0; i < 60 && !(await request(env, port, 'GET', '/health').catch(() => null))?.json?.ok; i++) await sleep(500);
     const queue = [...questions];
     await Promise.all(
       Array.from({ length: Math.max(1, concurrency) }, async () => {
         for (let q = queue.shift(); q; q = queue.shift()) {
-          const a = await askOne(port, q.question, ms.live ? 400_000 : 60_000);
+          const a = await askOne(env, port, q.question, ms.live ? 400_000 : 60_000);
           const steps = (a.events || []).filter((e) => e.type === 'tool' && e.status === 'done');
           const reads = steps.filter((s) => s.tool === 'context_read').map((s) => relOf(s.target, s.kind));
           const searched = steps.filter((s) => s.tool === 'context_search').flatMap((s) => (s.hits || []).map((h) => relOf(h.target, h.kind)));
@@ -595,6 +598,7 @@ export async function curateTier(set, { work, ms, concurrency, only }) {
         const home = path.join(dir, 'home');
         await writeHome(home, ms, { curator: s.curator });
         const env = childEnv(wikiDir, home);
+        enrollTest(env);
         if (!ms.live) env.FAKE_CODEX_MODE = 'normal';
         // Start the server once so the index exists before anything is filed.
         const client = new Client({ name: 'xenolith-eval', version: '1' });

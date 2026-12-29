@@ -1,3 +1,4 @@
+import { enrollTest } from './impl.mjs';
 // Sync between machines over xenolith/sync/2 (the Rust programs only), as Xenolith instances on
 // this one, each with its own temp home and folder and its own endpoint on 127.0.0.1: "studio"
 // curates project:atlas, and "laptop" (write) and "desk" (append) join it with invites.
@@ -40,6 +41,7 @@ async function machine(name) {
   const config = { writeMode: 'curated', curator: { claudePath: 'off', codexPath: fakeCodex, lint: 'off', debounceSeconds: 0.2, maxWaitSeconds: 1, maxAttempts: 2, timeoutSeconds: 30 }, sync: { bind: `127.0.0.1:${port}` } };
   fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify(config));
   const env = { ...process.env, XENOLITH_DIR: path.join(dir, 'wiki'), XENOLITH_HOME: home, FAKE_CODEX_LOG: path.join(dir, 'fake-codex.jsonl') };
+  enrollTest(env);
   delete env.XENOLITH_TOKEN;
   delete env.XENOLITH_WRITE_MODE;
   const atlas = path.join(dir, 'wiki', 'spaces', 'project', 'atlas');

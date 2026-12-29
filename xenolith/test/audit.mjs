@@ -1,3 +1,4 @@
+import { enrollTest } from './impl.mjs';
 // The audit chain (the Rust programs only): grants, tokens, refusals, writes and new spaces, one
 // line each, each carrying the hash of the line before it, so `xenolith audit verify` finds a
 // line that was changed, removed or put in between. It holds hashes of what sessions wrote,
@@ -26,6 +27,7 @@ function makeEnv() {
   fs.mkdirSync(home, { recursive: true });
   fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ writeMode: 'curated' }));
   const env = { ...process.env, XENOLITH_DIR: path.join(dir, 'wiki'), XENOLITH_HOME: home };
+  enrollTest(env);
   delete env.XENOLITH_TOKEN;
   return { dir, home, env, chain: path.join(home, 'audit', 'chain.jsonl') };
 }

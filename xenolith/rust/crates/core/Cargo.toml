@@ -13,6 +13,8 @@ serde_json.workspace = true
 regex.workspace = true
 fancy-regex.workspace = true
 sha2.workspace = true
+sha2-auth = { package = "sha2", version = "0.11" }
+hmac = "0.13"
 chrono.workspace = true
 getrandom.workspace = true
 unicode-normalization.workspace = true

@@ -1,12 +1,6 @@
-//! The window: the web app at /ui/ and the JSON API it reads, /api/*. Only this
-//! machine's own processes reach it (http.rs). What a caller may do:
-//!
-//! - read (GET), and ask a question: what access.json gives local callers (read), or the owner key;
-//! - pause the curator, choose models, look at the agents again, retry failed notes, set the
-//!   cleanup schedule: local admin, or the owner key;
-//! - decide held changes and proposals, revert or undo a change, change the approvals setting,
-//!   forget text, leave a note as the person, bind a space, make a token, run the upgrade from
-//!   1.x: the owner key only (owner.rs), audited with who.
+//! The service checks the owner key or a paired owner session before
+//! dispatching any private window request. Static UI assets contain no
+//! user data. Pairing is handled separately in http.rs.
 //!
 //! Every POST also needs the X-Xenolith header ("ui", or "cli" from `xenolith`), which a page from
 //! another site cannot send.

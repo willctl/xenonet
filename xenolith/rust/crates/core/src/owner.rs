@@ -3,7 +3,7 @@
 //! service makes a new random key each time it starts and writes it to <state>/runtime/owner.key,
 //! readable by the owner alone (wiki::write_private; on Windows, by the installing user the service ini
 //! names). The tray reads it and opens the window with it; `xenolith held approve` reads it too.
-//! A process that only sends the window's X-Xenolith header can read the window's API, not decide.
+//! The window marker alone never grants access.
 //!
 //! What this guarantees, and no more: a decision needs an explicit read of an owner-only file, and
 //! the audit chain records each one with who made it. A sandboxed agent that can't read the state
@@ -65,6 +65,63 @@ pub fn remove(paths: &AppPaths, key: &OwnerKey) {
 /// Whether a presented key is the real one, in time that doesn't depend on where they differ.
 pub fn matches(real: &str, presented: &str) -> bool {
     real.len() == presented.len() && real.bytes().zip(presented.bytes()).fold(0u8, |acc, (a, b)| acc | (a ^ b)) == 0
+}
+
+pub fn secret() -> std::io::Result<String> {
+    let mut bytes = [0; 32];
+    getrandom::fill(&mut bytes).map_err(std::io::Error::other)?;
+    Ok(crate::text::hex(&bytes))
+}
+
+// Only installation and explicit initialization enroll a local app. A client
+// missing either half must never silently create a replacement on first use.
+fn digest(key: &str) -> String {
+    use sha2::{Digest, Sha256};
+    crate::text::hex(&Sha256::digest(key.as_bytes()))
+}
+pub fn enroll(paths: &AppPaths) -> std::io::Result<()> {
+    if enrolled(paths) {
+        return Ok(());
+    }
+    let key = secret()?;
+    let readers = crate::paths::service_readers();
+    crate::wiki::write_private(&paths.config_dir.join("client.key"), &key, &readers)?;
+    crate::wiki::write_private(&paths.state_dir.join("client.sha256"), &digest(&key), &readers)
+}
+pub fn enrolled(paths: &AppPaths) -> bool {
+    let Ok(key) = std::fs::read_to_string(paths.config_dir.join("client.key")) else { return false };
+    let Ok(want) = std::fs::read_to_string(paths.state_dir.join("client.sha256")) else { return false };
+    is_key(&key) && matches(&want, &digest(&key))
+}
+
+// A port number and a reported pid are not service credentials. Before
+// handing the service a key, challenge it with a fresh random nonce.
+pub fn proof(key: &str, nonce: &str) -> Option<String> {
+    use hmac::{Hmac, KeyInit, Mac};
+    if !is_key(nonce) {
+        return None;
+    }
+    let mut mac = Hmac::<sha2_auth::Sha256>::new_from_slice(key.as_bytes()).ok()?;
+    mac.update(b"xenolith/service/v1/");
+    mac.update(nonce.as_bytes());
+    Some(crate::text::hex(&mac.finalize().into_bytes()))
+}
+
+pub fn verified(port: u16) -> Option<OwnerKey> {
+    use std::io::{Read, Write};
+    use std::time::Duration;
+    let key = read(&AppPaths::current()).filter(|k| k.port == port)?;
+    let nonce = secret().ok()?;
+    let t = Duration::from_secs(2);
+    let mut stream = std::net::TcpStream::connect_timeout(&([127, 0, 0, 1], port).into(), t).ok()?;
+    stream.set_read_timeout(Some(t)).ok()?;
+    stream.set_write_timeout(Some(t)).ok()?;
+    write!(stream, "GET /auth/proof HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-Xenolith-Nonce: {nonce}\r\nConnection: close\r\n\r\n").ok()?;
+    let mut raw = String::new();
+    stream.take(8192).read_to_string(&mut raw).ok()?;
+    let (head, body) = raw.split_once("\r\n\r\n")?;
+    let v: Value = serde_json::from_str(body).ok()?;
+    (head.starts_with("HTTP/1.1 200 ") && matches(&proof(&key.key, &nonce)?, v["proof"].as_str()?)).then_some(key)
 }
 
 #[cfg(test)]

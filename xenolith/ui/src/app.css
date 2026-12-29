@@ -2208,3 +2208,12 @@ body {
 
 .page-address { color:inherit; }
 .page-address:hover { color:var(--accent-text); text-decoration:underline; text-decoration-thickness:1px; text-underline-offset:5px; }
+
+#root[data-locked] :is(.search,#health,#tabs) { display:none; }
+.pair-box { max-width: 28rem; margin: clamp(1rem,10vh,6rem) auto; padding: clamp(1rem,4vw,2rem); border:1px solid #245148; border-radius:18px; background:linear-gradient(135deg,#10302a,#0c141c 55%); }
+.pair-box h2 { font-size:1.65rem; margin:0; }
+.pair-box p, .pair-card p { color:#b0c5cf; line-height:1.6; }
+.pair-box input { display:block; box-sizing:border-box; width:100%; margin-top:.5rem; padding:.85rem; }
+.pair-box .btn { width:100%; background:#55ffc1; color:#06251e; padding:.7rem; }
+.pair-card { margin-block:1rem; }
+:is(#pair-output,#app-output):not(:empty) { display:block; margin-top:1rem; padding:.8rem; background:#061111; color:#75ffd5; font-family:monospace; user-select:all; overflow-wrap:anywhere; }

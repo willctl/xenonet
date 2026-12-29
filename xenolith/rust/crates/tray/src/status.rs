@@ -1,6 +1,5 @@
 //! The service's read-only GET /status on 127.0.0.1: the only way the tray talks to the service.
-//! With "local": "none" in access.json, /status leaves out what the wiki says unless the owner key
-//! (owner.rs) comes with the request.
+//! Every poll authenticates both the local service and the tray.
 
 use crate::config::Config;
 use serde_json::Value;
@@ -35,27 +34,17 @@ fn http_get_as(port: u16, path: &str, key: Option<&str>) -> Result<(u16, String)
 
 impl Status {
     pub fn fetch(cfg: &Config) -> Status {
-        let s = Status::fetch_as(cfg, None);
-        // Without recent activity, /status may be holding it back ("local": "none"): ask again
-        // with the owner key, once /status has shown it is the service that wrote the key.
-        if s.reachable()
-            && s.get(&["recent"]).is_none()
-            && let Some(key) = crate::owner::key(cfg, &s)
-        {
-            let full = Status::fetch_as(cfg, Some(&key));
-            if full.reachable() {
-                return full;
-            }
-        }
-        s
+        let Some(k) = xenolith_core::owner::verified(cfg.port) else { return Status { data: None, error: Some("Cannot authenticate the local service".into()) } };
+        Status::fetch_as(cfg, Some(&k.key))
     }
 
     fn fetch_as(cfg: &Config, key: Option<&str>) -> Status {
         match http_get_as(cfg.port, cfg.status_url_path(), key) {
-            Ok((_, body)) => match serde_json::from_str::<Value>(&body) {
+            Ok((200, body)) => match serde_json::from_str::<Value>(&body) {
                 Ok(v @ Value::Object(_)) => Status { data: Some(v), error: None },
                 _ => Status { data: None, error: Some("not JSON".into()) },
             },
+            Ok((code, _)) => Status { data: None, error: Some(format!("HTTP {code}")) },
             Err(e) => Status { data: None, error: Some(e) },
         }
     }

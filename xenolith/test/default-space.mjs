@@ -1,3 +1,4 @@
+import { enrollTest, testOwner } from './impl.mjs';
 // A per-machine default space (the Rust programs only): the "laptop" follows the "studio"'s
 // machine:local, which it holds beside its own as machine:local~xxxxxx. With config.json's
 // defaultSpace set to that address, a call that names no space works there, over stdio and over
@@ -42,6 +43,7 @@ async function machine(name) {
   const curator = { claudePath: 'off', codexPath: fakeCodex, lint: 'off', debounceSeconds: 60, maxWaitSeconds: 120, maxAttempts: 2, timeoutSeconds: 30 };
   fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ writeMode: 'curated', curator, sync: { bind: `127.0.0.1:${port}` } }));
   const env = { ...process.env, XENOLITH_DIR: path.join(dir, 'wiki'), XENOLITH_HOME: home, FAKE_CODEX_LOG: path.join(dir, 'fake-codex.jsonl') };
+  enrollTest(env);
   delete env.XENOLITH_TOKEN;
   delete env.XENOLITH_WRITE_MODE;
   return { name, dir, home, wiki: path.join(dir, 'wiki'), env, port, service: null };
@@ -73,7 +75,7 @@ async function until(what, fn, ms = 20_000) {
 /** Runs `fn(call)` on a client over stdio, or over the machine's HTTP service. */
 async function session(m, transport, fn) {
   const c = new Client({ name: 'default-space-test', version: '1' });
-  await c.connect(transport === 'http' ? new StreamableHTTPClientTransport(new URL(m.service.url)) : new StdioClientTransport({ ...srvT(), env: m.env, stderr: 'pipe' }));
+  await c.connect(transport === 'http' ? new StreamableHTTPClientTransport(new URL(m.service.url), { requestInit: { headers: testOwner(m.env) } }) : new StdioClientTransport({ ...srvT(), env: m.env, stderr: 'pipe' }));
   try {
     return await fn(async (name, args) => {
       const r = await c.callTool({ name, arguments: args });
@@ -162,7 +164,7 @@ describe('a per-machine default space', { timeout: 180_000 }, () => {
     const proc = spawn(...curatorCmd('--parent-stdin'), { env: { ...laptop.env, FAKE_CODEX_MODE: 'signed-out' }, stdio: ['pipe', 'ignore', 'ignore'] });
     const ended = new Promise((r) => proc.on('exit', r));
     try {
-      const report = async () => (await fetch(`http://127.0.0.1:${laptop.service.port}/api/status`)).json();
+      const report = async () => (await fetch(`http://127.0.0.1:${laptop.service.port}/api/status`, {headers:testOwner(laptop.env)})).json();
       await until("the laptop's curator found no agent", async () => (await report()).curator?.signedIn === false);
       assert.deepEqual((await report()).attention, [], 'its notes go to the studio');
       assert.deepEqual([JSON.parse(ok(laptop, ['root', '--json']).out).root, JSON.parse(ok(studio, ['root', '--json']).out).root], [false, true]);

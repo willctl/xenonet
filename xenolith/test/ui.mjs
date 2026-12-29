@@ -5,7 +5,7 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import http from 'node:http';
@@ -13,7 +13,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { srv } from './impl.mjs';
+import { srv, rustBin } from './impl.mjs';
 
 const repo = fileURLToPath(new URL('..', import.meta.url));
 const dist = path.join(repo, 'dist', 'runtime');
@@ -60,9 +60,10 @@ describe('the /ui and /api endpoints', { timeout: 60_000 }, () => {
     await fsp.rm(tmp, { recursive: true, force: true, maxRetries: 5 }).catch(() => {});
   });
 
-  const req = (method, p, { headers = {}, body } = {}) =>
+  const owner = () => ({ 'X-Xenolith-Owner': JSON.parse(fs.readFileSync(path.join(tmp, 'home', 'runtime', 'owner.key'))).key });
+  const req = (method, p, { signed = true, headers = {}, body } = {}) =>
     new Promise((resolve, reject) => {
-      const r = http.request({ host: '127.0.0.1', port, path: p, method, headers: { Host: `127.0.0.1:${port}`, ...headers } }, (res) => {
+      const r = http.request({ host: '127.0.0.1', port, path: p, method, headers: { Host: `127.0.0.1:${port}`, ...(signed ? owner() : {}), ...headers } }, (res) => {
         let text = '';
         res.setEncoding('utf8');
         res.on('data', (c) => (text += c));
@@ -72,6 +73,41 @@ describe('the /ui and /api endpoints', { timeout: 60_000 }, () => {
       if (body !== undefined) r.write(typeof body === 'string' ? body : JSON.stringify(body));
       r.end();
     });
+
+  test('no implicit loopback access, single-use browser pairing and logout', async () => {
+    const anon = {signed:false, headers:{'X-Xenolith':'ui'}};
+    for(const url of ['/status','/health','/api/pages','/api/status','/api/held']){
+      assert.equal((await req('GET',url,anon)).status,401,url);
+      assert.equal((await req('GET',url,{headers:{'X-Xenolith-Owner':'wrong'}})).status,401);
+    }
+    assert.equal((await req('POST','/mcp',anon)).status,401);
+    assert.equal((await req('POST','/api/pair',anon)).status,401);
+    const env = {...process.env,XENOLITH_HOME:path.join(tmp,'home'),XENOLITH_DIR:wikiDir};
+    const code=execFileSync(rustBin(),['pair'],{env,encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim();
+    const connect = () => req('POST','/api/connect',{...anon,body:{code}});
+    const attempts=await Promise.all([connect(),connect()]);
+    assert.deepEqual(attempts.map(r=>r.status).sort(),[200,401]);
+    const session=attempts.find(r=>r.status===200).json.session;
+    const browser={signed:false,headers:{'X-Xenolith-Session':session,'X-Xenolith':'ui'}};
+    assert.equal((await req('GET','/api/pages',browser)).status,200);
+    assert.equal((await req('POST','/api/pair',browser)).status,403);
+    assert.equal((await req('POST','/mcp',browser)).status,401);
+    assert.equal((await req('POST','/api/disconnect',browser)).status,200);
+    assert.equal((await req('GET','/api/pages',browser)).status,401);
+  });
+
+  test('stdio requires enrollment and rejects a missing or replaced key', () => {
+    const home=path.join(tmp,'fresh');
+    const env={...process.env,XENOLITH_HOME:home,XENOLITH_DIR:path.join(tmp,'fresh-wiki')};
+    const start=()=>spawnSync(rustBin(),['serve'],{env,input:''}).status;
+    assert.equal(start(),1);
+    execFileSync(rustBin(),['serve','--init'],{env});
+    assert.equal(start(),0);
+    fs.writeFileSync(path.join(home,'client.key'),'0'.repeat(64));
+    assert.equal(start(),1);
+    fs.unlinkSync(path.join(home,'client.key'));
+    assert.equal(start(),1);
+  });
 
   test('static app: index, bundle and icon, with CSP; nothing outside ui/', async () => {
     assert.equal((await req('GET', '/ui')).status, 308);
@@ -154,7 +190,7 @@ describe('the /ui and /api endpoints', { timeout: 60_000 }, () => {
 
   test('inbox shows a note queued over MCP; status; pausing needs POST, JSON and the X-Xenolith header', async () => {
     const client = new Client({ name: 'ui-test', version: '1' });
-    await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}/mcp`)));
+    await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}/mcp`), {requestInit:{headers:owner()}}));
     await client.callTool({ name: 'context_log', arguments: { app: 'ui-test', title: 'Queued for the window', body: 'body', pages: ['alpha'] } });
     await client.close();
     const box = (await req('GET', '/api/inbox')).json;

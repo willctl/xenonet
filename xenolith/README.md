@@ -223,8 +223,8 @@ the folder's inbox as 1.x does, so no note is left only in 2.0's state.
 ## The service
 
 The installer registers a per-machine service that serves Streamable HTTP on
-`http://127.0.0.1:47850/mcp`. While the service is healthy, the plugin and
-Claude Code connect to it. Otherwise each app starts its own stdio server.
+`http://127.0.0.1:47850/mcp`. Installed apps use authenticated stdio. The service handles
+the tray, browser and HTTP clients.
 
 - **Windows:** the service `Xenolith` runs `xenolith-service service`, which hosts the
   HTTP server in that one process. It starts at boot and runs as the virtual
@@ -370,8 +370,7 @@ Access comes in four levels, each including the ones before it:
 | write | `context_upsert_page` with `mode: "replace"` |
 | admin | start a space |
 
-Local callers have admin in every space: stdio servers, and HTTP requests that
-come straight from a process on this machine ([who is local](#who-is-local)).
+The authenticated local client has admin access by default.
 Anyone else gets nothing until you grant it:
 
 ```bash
@@ -406,52 +405,50 @@ path it names or a link inside points to.
 
 ### Who is local
 
-Local is any process on this machine, not only your own apps. A request is
-local when it reaches the service's loopback port directly, names `127.0.0.1`
-or `localhost` as its Host, and carries no `Forwarded`, `X-Forwarded-*` or `Via`
-header. Tokens scope remote access and other apps' access. They don't separate
-your own agents from each other.
+Every client authenticates, including on loopback. The installer creates an
+owner-only credential for the local stdio client and SessionStart hook.
+The app configuration contains the executable and arguments. An explicit
+`xenolith serve --init` also enrolls a development install. Starting a
+client never enrolls it. If its key is missing or invalid, reinstall to
+recover. An explicit invalid `XENOLITH_TOKEN` cannot fall back to local access.
 
-| Endpoint | Who |
+| Endpoint | Required access |
 | --- | --- |
-| `/mcp` | a local request without a token, or a token |
-| `/status`, `/ui`, `/api` | local requests only, never a token |
-| `/health` | anyone: name, version, build, pid and uptime, nothing private |
+| `/mcp` | A scoped bearer grant, or the local owner for installation checks |
+| `/status`, `/health`, `/api/*` | The local owner or a paired browser session |
+| `/ui/` | The sign-in screen and static assets contain no private data |
 
-A forwarder that adds none of those headers, such as `ssh -L`, socat or a plain
-TCP tunnel, looks local. If anyone reaches the port that way, take local access
-away and give each client its own token:
-
-```bash
-xenolith access local none
-xenolith grant client:laptop ctx:append:project:atlas
-xenolith token create client:laptop
-```
-
-`xenolith access local read` (or `append`, `write`, `admin`) gives some of it
-back. In `access.json` this is `"local"`; a value Xenolith doesn't know counts
-as `"none"`.
+The service also answers discovery, a nonce challenge and single-use pairing
+exchanges before sign-in. A loopback address, proxy header or UI marker grants
+no access. `xenolith access local read` limits the enrolled local client.
+`xenolith access local none` disables its memory access. Changing this setting
+never enables anonymous requests.
 
 ### The owner key
 
-Approving a held change or a proposal, Undo, Revert, the Approvals setting and
-Forget are yours alone, so they need more than a local request: the owner key.
-Each time the service starts it writes a new random key to `runtime/owner.key`
-in Xenolith's state folder, readable by you alone (on Windows, by the user who
-installed the service). The tray reads it, checks that the service answering on
-its port has the pid the file names, and opens the window with the key in the
-URL fragment, which never reaches the server or its logs. The window sends it
-back in an `X-Xenolith-Owner` header. A process that sends only `X-Xenolith: ui`
-can read the window's API but not decide anything. `xenolith held approve`
-reads the key the same way and asks the service to decide.
+At startup the service writes a new random key to `runtime/owner.key`,
+accessible to the owner and service account. The tray and CLI challenge
+the service before sending credentials. Opening the tray window signs
+you in. A browser starts at the sign-in screen unless it already has a
+session or an authenticated gateway supplies the owner credential.
 
-Every decision goes in the audit chain with who made it: `owner` for the
-window, `cli` for the terminal. Refused attempts go there too.
+To connect a browser on Windows, macOS or Linux, open the trusted Xenolith
+address, then choose **Settings → Connect a browser** in the tray window.
+Alternatively run `xenolith pair` on the server as its owner. Paste the code
+only into that Xenolith sign-in screen. It grants full owner access, including
+approvals, deletion and app enrollment. It works once for five minutes.
+Creating another browser code cancels the previous code. Use **Settings →
+Sign out of this tab** to revoke the session. It also expires after 12 hours
+or a service restart. Bookmark the page URL without any credentials.
 
-What this guarantees: a decision needs an explicit read of a file only you can
-read, and the audit chain records it. A sandboxed agent that can't read
-Xenolith's state folder can't approve its own change. An agent running
-unsandboxed as you can read the file, as it can any of your files.
+Keep the listener on loopback. Use HTTPS for remote clients. Keep the
+browser and MCP routes separate. A proxy must strip consumer-supplied
+owner headers and enforce the public host, browser origin and request
+source before forwarding a browser request. Never publish an owner header
+or put it into a bookmark. A browser code does not work at the MCP endpoint.
+
+Software running with your OS account's file permissions can read your
+credentials and Markdown files. Use separate OS accounts for isolation.
 
 ### Keys
 
@@ -499,8 +496,8 @@ either one takes effect on connections already open.
   the scope it needs. A call its scopes reach but its grants don't is refused
   with the same answer whether the space exists or not. A token in a URL is
   refused, and a token at `/status`, `/health`, `/ui` or `/api` gets a 403,
-  since those belong to this machine. Without a token, a local request is this
-  machine's own ([who is local](#who-is-local)), and a forwarded one gets a 401.
+  since those belong to this machine. Missing credentials get a 401 even
+  from a local process.
 
   After 20 bad tokens in a minute from one source, every request with a token
   from it gets a 429 for a minute, and the audit chain records the block. A
@@ -521,8 +518,28 @@ The secret guard refuses tokens in notes and pages.
 
 ### Use a remote Xenolith from a hook or desktop app
 
-This workflow requires a build with `xenolith remote`. The 2.4.0 release
-does not include it. The standard installer configures local connections.
+The pairing commands below require a build newer than 2.5.0. The release
+archives for 2.5.0 support the manual token workflow further down.
+
+**On a new computer** extract the archive for your OS. Run the included
+`xenolith` executable directly (`./xenolith` on macOS and Linux,
+`.\xenolith.exe` in PowerShell). Use a stable folder. Skip the local
+installer when this computer should only connect to another server.
+
+1. In an authenticated window on the server, open **Settings → Connect an app**.
+2. Run `xenolith remote connect https://memory.example/mcp` on the new
+   computer, replacing the example with your trusted MCP endpoint.
+3. Choose **Read only** or **Read and save notes**. Both options cover the
+   server's own memory. Use the manual workflow for a project or other space.
+4. Paste the one-time app code at the prompt. Save the printed token ID for
+   `xenolith token revoke <id>` on the server. The code expires in five
+   minutes and the resulting grant lasts up to 30 days.
+5. Set the app's MCP command to `xenolith remote serve` and its SessionStart
+   command to `xenolith remote hook`. Use the full executable path. The
+   command refuses to overwrite a profile. Use a dedicated
+   `XENOLITH_CONFIG_DIR` for each app and set it in both commands.
+
+**Manual setup and server configuration**
 
 Run Xenolith on a trusted machine. Give each client its own grant. The
 client needs the `xenolith` executable and curl 7.84 or later. It needs no
@@ -543,7 +560,7 @@ location / { return 404; }
 ```
 
 The proxy must set the forwarding header itself on every request. Otherwise
-a caller without a token can look local. Keep Authorization and request
+the service must receive the proxy headers even on loopback. Keep Authorization and request
 bodies out of logs. Set `publicUrl` to `https://memory.example` in the
 server's config and restart it. Before issuing a token, check that
 `curl -i -X POST https://memory.example/mcp` gets 401 and that
@@ -1091,8 +1108,7 @@ the same space shows the SVG icon. The window respects reduced motion.
 The
 tray shows it in its own small window: WebView2 on Windows, WKWebView on macOS
 and WebKitGTK on Linux, with its own data folder of a few MB. It opens above the
-tray, with the [owner key](#the-owner-key), so it can approve changes. Opened
-anywhere else, such as in a browser, it can read but not decide. Links that leave `127.0.0.1` open in your browser. When you close the
+tray, with the [owner key](#the-owner-key), so it can approve changes. Opening the same address in a browser requires [sign-in](#the-owner-key). Links that leave `127.0.0.1` open in your browser. When you close the
 window, the tray hides it and frees it after five idle minutes, so the tray
 stays small: about 11 MB with the window closed, measured on Windows (run count
 not recorded). The window has a search box and five tabs:
@@ -1129,11 +1145,8 @@ on the same port: `/api/status`, `/api/pages`, `/api/page?slug=`,
 `/api/revert` and `/api/forget`. Each write needs the `X-Xenolith: ui` header,
 which another site's page cannot send.
 
-| Call | Needs |
-| --- | --- |
-| reads, Ask | `"local"` read or more, or the owner key |
-| pause the curator, models, cleanup schedule | `"local"` admin (the default), or the owner key |
-| decide, Undo, Revert, the Approvals setting, Forget | the owner key |
+Reads, Ask, settings and decisions require the owner key or an authenticated
+browser session. Only the tray or owner CLI can issue a browser code.
 
 The API takes local requests only ([who is local](#who-is-local)), refuses the
 same Hosts and Origins as `/mcp`, and any request a browser marks as sent by

@@ -83,7 +83,13 @@ async function capture(port) {
   nativeTheme.themeSource = 'dark';
   const win = new BrowserWindow({ width: WIDTH, height: HEIGHT, useContentSize: true, show: false, backgroundColor: '#15161b', webPreferences: { backgroundThrottling: false } });
   win.webContents.setAudioMuted(true);
-  await win.loadURL(`http://127.0.0.1:${port}/ui/#/page/weekend-studio`);
+  const key = JSON.parse(fs.readFileSync(path.join(home, 'runtime', 'owner.key'), 'utf8')).key;
+  const base = 'http://127.0.0.1:' + port;
+  await win.loadURL(base + '/ui/#/page/weekend-studio');
+  const pair = await fetch(base + '/api/pair', {method:'POST',headers:{'X-Xenolith':'ui','X-Xenolith-Owner':key}});
+  if (!pair.ok) throw new Error('Cannot create browser code');
+  const {code} = await pair.json();
+  await win.webContents.executeJavaScript('new Promise((resolve,reject)=>{const timer=setInterval(()=>{const input=document.querySelector("#pair-code");if(input){clearInterval(timer);input.value='+JSON.stringify(code)+';document.querySelector("[data-action=connect]").click();resolve()}},50);setTimeout(()=>{clearInterval(timer);reject(Error("No sign-in screen"))},5000)})');
   // Wait for the page and the service status to render, then for fonts and two frames.
   const ready = `(() => {
     const page = [...document.querySelectorAll('h1')].some((e) => e.textContent.includes('Weekend studio'));
@@ -119,7 +125,7 @@ async function capture(port) {
     await tab('pages', '.page-card');
     await tab('ask', '#question');
     await tab('activity', '.filters');
-    await tab('inbox', 'fieldset[disabled]');
+    await tab('inbox', 'fieldset:not([disabled])');
     await tab('status', '#models');
     for (const width of [320, 390, WIDTH, 820]) {
       win.setContentSize(width, HEIGHT);
@@ -138,7 +144,9 @@ async function capture(port) {
     await waitFor(ready, 'search result');
     // The key comes only from this test service. A fresh navigation simulates
     // the tray, and the window must remove its fragment before it renders.
-    const key = JSON.parse(fs.readFileSync(path.join(home, 'runtime', 'owner.key'), 'utf8')).key;
+    await tab('status','[data-action=sign-out]');
+    await js("document.querySelector('[data-action=sign-out]').click()");
+    await waitFor("!!document.querySelector('#pair-code')", 'sign out');
     await win.loadURL('about:blank');
     await win.loadURL('http://127.0.0.1:' + port + '/ui/#owner=' + key);
     await waitFor("location.hash === '#/library' && !!document.querySelector('.page-card')", 'tray session');
@@ -148,7 +156,7 @@ async function capture(port) {
     await tab('status', '#forget');
     await js("document.querySelector('#forget').value='lake trail'; document.querySelector('[data-action=find]').click()");
     await waitFor("!!document.querySelector('[data-action=redact]')", 'redaction preview');
-    console.log('Window checks passed for navigation, search, logo, read-only access and owner actions.');
+    console.log('Window checks passed for navigation, search, logo, browser pairing, sign-out and owner actions.');
   }
   win.destroy();
 }

@@ -16,10 +16,7 @@ fn key() -> Result<OwnerKey, String> {
     let paths = AppPaths::current();
     let file = owner::key_file(&paths);
     let key = owner::read(&paths).ok_or_else(|| format!("No running Xenolith service has left an owner key you can read ({}). Start the service, then try again.", wiki::disp(&file)))?;
-    let (code, status) = request(key.port, "GET", "/status", None, None).map_err(|e| format!("The Xenolith service on port {} is not answering ({e}). Start it, then try again.", key.port))?;
-    if code != 200 || status["pid"].as_u64() != Some(u64::from(key.pid)) {
-        return Err(format!("The owner key in {} is from a service that is no longer running (pid {}). Start the service again, then try again.", wiki::disp(&file), key.pid));
-    }
+    let key = owner::verified(key.port).ok_or("Cannot verify the local Xenolith service. Start it and try again.")?;
     Ok(key)
 }
 
@@ -29,11 +26,10 @@ pub fn post(path: &str, body: &Value) -> Result<(u16, Value), String> {
     request(key.port, "POST", path, Some(&key.key), Some(body))
 }
 
-/// GET `path` from the running service (the one whose owner key this user can read), without the
-/// owner key.
+/// GET `path` from the running service (the one whose owner key this user can read), with the owner key.
 pub fn get(path: &str) -> Result<(u16, Value), String> {
     let key = key()?;
-    request(key.port, "GET", path, None, None)
+    request(key.port, "GET", path, Some(&key.key), None)
 }
 
 /// One HTTP/1.1 request to 127.0.0.1:`port`, with the owner key when given.

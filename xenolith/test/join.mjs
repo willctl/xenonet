@@ -151,7 +151,7 @@ describe('join/1: an invite and its code', { timeout: 180_000 }, () => {
       [desk, '/api/sync/join', { invite: 'xlj1_x', code: 'x' }],
     ]) {
       const r = await fetch(`http://127.0.0.1:${m.service.port}${route}`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Xenolith': 'cli' }, body: JSON.stringify(body) });
-      assert.equal(r.status, 403, `${route}: ${await r.text()}`);
+      assert.equal(r.status, 401, `${route}: ${await r.text()}`);
     }
     // No command writes a share by hand: a join writes it.
     const r = cli(studio, ['sync', 'share', 'project:atlas', 'xns1_x', 'f'.repeat(64)]);

@@ -1,3 +1,4 @@
+import { enrollTest, testOwner } from './impl.mjs';
 // The agents behind the curator and Ask, end to end against stand-ins for Claude Code and Codex
 // (test/fixtures/): which one a default uses, how Claude Code is started, what happens when a
 // sign-in goes, and the ways out /status offers (xenolith_core::agents, attention).
@@ -60,6 +61,7 @@ async function start(name, { claude = 'normal', codex = 'normal', curator = {} }
     ANTHROPIC_BASE_URL: 'http://127.0.0.1:9',
     CLAUDE_CODE_USE_BEDROCK: '1',
   };
+  enrollTest(env);
   for (const k of ['XENOLITH_WRITE_MODE', 'XENOLITH_FAULT', 'FAKE_CODEX_MODE', 'FAKE_CLAUDE_MODE']) delete env[k];
   const server = spawn(...srv('--http', '--port', '0', '--parent-stdin'), { env, stdio: ['pipe', 'pipe', 'pipe'] });
   const port = await new Promise((resolve, reject) => {
@@ -79,7 +81,7 @@ async function start(name, { claude = 'normal', codex = 'normal', curator = {} }
   await client.connect(new StdioClientTransport({ ...srvT(), env, stderr: 'pipe' }));
   const req = (method, p, body, headers = { 'X-Xenolith': 'ui' }) =>
     new Promise((resolve, reject) => {
-      const r = http.request({ host: '127.0.0.1', port, path: p, method, headers: { 'Content-Type': 'application/json', ...headers } }, (res) => {
+      const r = http.request({ host: '127.0.0.1', port, path: p, method, headers: { 'Content-Type': 'application/json', ...testOwner(env), ...headers } }, (res) => {
         let text = '';
         res.on('data', (c) => (text += c));
         res.on('end', () => resolve({ status: res.statusCode, json: JSON.parse(text) }));

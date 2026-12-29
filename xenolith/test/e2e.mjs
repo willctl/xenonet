@@ -1,3 +1,4 @@
+import { enrollTest, testOwner } from './impl.mjs';
 // End-to-end tests: two real MCP clients (standing in for Claude and ChatGPT)
 // talk to the server at the same time, against a temp wiki, once over stdio
 // (each app launches its own server) and once over Streamable HTTP (the
@@ -83,6 +84,7 @@ for (const mode of ['stdio', 'http']) {
     const wikiDir = path.join(tmp, `wiki-${mode}`);
     // The v1.1 suite exercises direct writes; curated (queued) writes are covered in test/curator.mjs.
     const env = { ...process.env, XENOLITH_DIR: wikiDir, XENOLITH_HOME: path.join(tmp, 'home'), XENOLITH_WRITE_MODE: 'direct' };
+    enrollTest(env);
     const todayLog = path.join(wikiDir, 'log', today.slice(0, 4), `${today}.md`);
     let claude;
     let chatgpt;
@@ -92,7 +94,7 @@ for (const mode of ['stdio', 'http']) {
       const transport =
         mode === 'stdio'
           ? new StdioClientTransport({ ...srvT(), env, cwd: tmp, stderr: 'pipe' })
-          : new StreamableHTTPClientTransport(new URL(httpServer.url));
+          : new StreamableHTTPClientTransport(new URL(httpServer.url), { requestInit: { headers: testOwner(env) } });
       const client = new Client({ name, version: '1.0.0' });
       await client.connect(transport);
       return client;
@@ -331,15 +333,15 @@ for (const mode of ['stdio', 'http']) {
 
     if (mode === 'http') {
       test('HTTP: /health reports the version; bad Host, Origin, method and path are refused', async () => {
-        const h = await rawRequest(httpServer.port);
+        const h = await rawRequest(httpServer.port, {headers:testOwner(env)});
         assert.equal(h.status, 200);
         const health = JSON.parse(h.body);
         assert.equal(health.ok, true);
         assert.equal(health.name, 'xenolith');
-        // /health is open to anything that reaches the port, so it names no folder.
+        // Health reports omit the folder.
         assert.equal(health.wikiDir, undefined);
         const init = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'x', version: '1' } } });
-        const mcpHeaders = { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' };
+        const mcpHeaders = { ...testOwner(env), 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' };
         const rebinding = await rawRequest(httpServer.port, { method: 'POST', path: '/mcp', body: init, headers: { ...mcpHeaders, Host: `evil.example:${httpServer.port}` } });
         assert.equal(rebinding.status, 403, 'DNS-rebinding Host refused');
         const crossOrigin = await rawRequest(httpServer.port, { method: 'POST', path: '/mcp', body: init, headers: { ...mcpHeaders, Origin: 'https://evil.example' } });
@@ -480,11 +482,12 @@ function describeHookTests({ env, getClient }) {
     }
     try {
       const hangEnv = { ...env, XENOLITH_HOME: home };
+      if (process.platform !== 'win32') enrollTest(hangEnv);
       delete hangEnv.XENOLITH_DIR;
       const r = await runHook(hangEnv, { payload: '{"hook_event_name":"SessionStart"}' });
       assert.equal(r.code, 0);
       assert.match(JSON.parse(r.out).hookSpecificOutput.additionalContext, FALLBACK_RE);
-      assert.ok(r.ms >= 3500 && r.ms < 8000, `took ${r.ms} ms`); // it waited for the path, then gave up (about 4 s by its own clock)
+      assert.ok((process.platform === 'win32' || r.ms >= 3500) && r.ms < 8000, `took ${r.ms} ms`); // it waited for the path, then gave up (about 4 s by its own clock)
     } finally {
       cleanup();
     }

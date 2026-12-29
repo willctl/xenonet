@@ -1,3 +1,4 @@
+import { enrollTest, testOwner } from './impl.mjs';
 // Bearer tokens with ctx:* scopes (the Rust programs only): the HTTP service as an OAuth 2.1
 // resource server the way MCP's authorization spec has it (resource metadata, 401 and 403
 // challenges), XENOLITH_TOKEN for stdio, and the token commands. A token is a grant: a Biscuit
@@ -34,6 +35,7 @@ function makeEnv({ access } = {}) {
   fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ writeMode: 'curated' }));
   if (access) fs.writeFileSync(path.join(home, 'access.json'), JSON.stringify(access));
   const env = { ...process.env, XENOLITH_DIR: wikiDir, XENOLITH_HOME: home };
+  enrollTest(env);
   delete env.XENOLITH_WRITE_MODE;
   delete env.XENOLITH_TOKEN;
   return { dir, wikiDir, home, env };
@@ -215,6 +217,25 @@ describe('tokens over HTTP', { timeout: 60_000 }, () => {
       assert.match(await hook(), /could not be read/);
       await assert.rejects(call(client, 'context_start', { app: 'test' }));
       assert.equal(fs.existsSync(wikiDir), false);
+
+      const headers = { ...testOwner(E.env), 'X-Xenolith': 'ui' };
+      const issued = await request(server.port, {path:'/api/pair-client',headers,body:{access:'read'}});
+      assert.equal(issued.status,200);
+      const code=issued.json.code;
+      const pairApp = (profile) => new Promise(resolve => {
+        const child=spawn(rustBin(),['remote','connect',url],{env:{...env,XENOLITH_CONFIG_DIR:path.join(dir,profile)},stdio:['pipe','ignore','ignore']});
+        child.once('close',resolve);
+        child.stdin.end(code+'\n');
+      });
+      assert.equal(await pairApp('new-client'),0);
+      assert.equal(await pairApp('replay'),1);
+      const saved=JSON.parse(fs.readFileSync(path.join(dir,'new-client','remote.json')));
+      assert.equal(saved.url,url);
+      assert.ok(saved.token.startsWith('xenolith_grant_'));
+      const read = await request(server.port,{headers:bearer(saved.token),body:toolCall('context_search',{query:'home lab'})});
+      assert.match(textOf(read),/This machine has a home lab/);
+      const write = await request(server.port,{headers:bearer(saved.token),body:toolCall('context_log',{app:'test',title:'Denied',body:'x'})});
+      assert.equal(write.status,403);
     } finally {
       await client.close();
     }
@@ -269,10 +290,10 @@ describe('tokens over HTTP', { timeout: 60_000 }, () => {
     }
   });
 
-  test('without a token: this machine, unless "local" is "none"; a bad token is a 401', async () => {
+  test('a missing or bad token always receives a 401', async () => {
     const plain = await request(server.port, { body: toolCall('context_search', { query: 'home lab' }) });
-    assert.equal(plain.status, 200);
-    assert.match(textOf(plain), /This machine has a home lab/);
+    assert.equal(plain.status, 401);
+    assert.ok(!plain.text.includes("home lab"));
     for (const [headers, error] of [[bearer(`xenolith_${'0'.repeat(64)}`), 'invalid_token'], [bearer('nonsense'), 'invalid_token'], [{ Authorization: 'Basic eDp5' }, 'invalid_request']]) {
       const r = await request(server.port, { headers, body: toolCall('context_search', { query: 'x' }) });
       assert.equal(r.status, 401, JSON.stringify(headers));
@@ -341,7 +362,7 @@ describe('tokens over HTTP', { timeout: 60_000 }, () => {
 
   test('a request a proxy forwarded is never this machine\'s own, whatever address it comes from', async () => {
     const plain = await request(server.port, { body: toolCall('context_search', { query: 'home lab' }) });
-    assert.equal(plain.status, 200, 'loopback, no proxy headers: this machine');
+    assert.equal(plain.status, 401, 'loopback alone proves nothing');
     for (const via of [{ Forwarded: 'for=192.0.2.7;proto=https' }, { 'X-Forwarded-For': '192.0.2.7' }, { 'X-Forwarded-Host': 'studio.example' }, { Via: '1.1 gateway' }]) {
       const r = await request(server.port, { headers: via, body: toolCall('context_search', { query: 'home lab' }) });
       assert.equal(r.status, 401, JSON.stringify(via));
@@ -355,10 +376,9 @@ describe('tokens over HTTP', { timeout: 60_000 }, () => {
     const viaToken = await request(server.port, { headers: { ...bearer(reader), Forwarded: 'for=192.0.2.7' }, body: toolCall('context_search', { space: 'project:atlas', query: 'postgres' }) });
     assert.equal(viaToken.status, 200);
     assert.match(textOf(viaToken), /Atlas runs on Postgres 17/);
-    // /health is open and says nothing private.
+    // Health is private.
     const h = await request(server.port, { method: 'GET', path: '/health', headers: { Forwarded: 'for=192.0.2.7' } });
-    assert.equal(h.status, 200);
-    assert.equal(h.json.ok, true);
+    assert.equal(h.status, 403);
     assert.equal(h.json.wikiDir, undefined, 'no folder of this machine\'s');
     assert.ok(!h.text.includes(E.wikiDir) && !h.text.includes(E.home), h.text);
   });
@@ -377,7 +397,7 @@ describe('tokens over HTTP', { timeout: 60_000 }, () => {
       assert.ok(Number(limited.headers['retry-after']) > 50, limited.headers['retry-after']);
       // Behind a proxy, the client it names is its own source.
       assert.equal((await request(s4.port, { headers: { ...bad, Forwarded: 'for=192.0.2.9' }, body: toolCall('context_search', { query: 'x' }) })).status, 401);
-      assert.equal((await request(s4.port, { body: toolCall('context_search', { query: 'x' }) })).status, 200, 'this machine without a token is not a token guesser');
+      assert.equal((await request(s4.port, { body: toolCall('context_search', { query: 'x' }) })).status, 401, 'missing credentials are always rejected');
       const chain = fs.readFileSync(path.join(E4.home, 'audit', 'chain.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
       assert.equal(chain.filter((l) => l.why === 'too many bad tokens').length, 1, 'the block is in the audit chain, once');
     } finally {
@@ -405,7 +425,7 @@ describe('tokens over HTTP', { timeout: 60_000 }, () => {
   });
 
   test("the service's keys are files only you can read, and /status names them, never their secrets", async () => {
-    const st = (await request(server.port, { method: 'GET', path: '/status' })).json;
+    const st = (await request(server.port, { method: 'GET', path: '/status', headers:testOwner(E.env) })).json;
     const ids = ['context', 'transport', 'owner'].map((k) => st.keys?.[k]?.id);
     for (const id of ids) assert.match(String(id), /^xns1_[a-z2-7]{32}$/, JSON.stringify(st.keys));
     assert.equal(new Set(ids).size, 3, 'a key for each use');
@@ -425,7 +445,7 @@ describe('tokens over HTTP', { timeout: 60_000 }, () => {
     const s6 = await startHttp(E6.env);
     try {
       await request(s6.port, { headers: bearer(`xenolith_${'2'.repeat(64)}`), body: toolCall('context_search', { query: 'x' }) });
-      const st = (await request(s6.port, { method: 'GET', path: '/status' })).json;
+      const st = (await request(s6.port, { method: 'GET', path: '/status', headers:testOwner(E6.env) })).json;
       assert.equal(st.audit.ok, false);
       assert.equal(st.audit.writable, false);
       assert.ok(st.audit.failures >= 1);
@@ -451,25 +471,23 @@ describe('tokens over HTTP', { timeout: 60_000 }, () => {
       assert.equal(r.status, 401);
       // `xenolith access local` sets it in one line, and the service reads it on the next request.
       assert.deepEqual(JSON.parse(cli(E3.env, 'access', 'local', 'read', '--json').out), { local: 'read' });
-      assert.equal((await request(s3.port, { body: toolCall('context_search', { query: 'x' }) })).status, 200);
+      assert.equal((await request(s3.port, { body: toolCall('context_search', { query: 'x' }) })).status, 401);
       const write = await request(s3.port, { body: toolCall('context_log', { app: 'x', title: 'x' }) });
-      assert.match(textOf(write), /^Refused: /);
+      assert.equal(write.status, 401);
       assert.equal(cli(E3.env, 'access', 'local', 'everything').code, 1);
-      // The window's API follows it too: "read" reads, but pausing the curator needs admin or the owner key.
+      // The window always needs credentials.
       const owner = { 'X-Xenolith': 'ui', 'X-Xenolith-Owner': JSON.parse(fs.readFileSync(path.join(E3.home, 'runtime', 'owner.key'), 'utf8')).key };
-      assert.equal((await request(s3.port, { method: 'GET', path: '/api/pages' })).status, 200);
+      assert.equal((await request(s3.port, { method: 'GET', path: '/api/pages' })).status, 401);
       const pause = await request(s3.port, { path: '/api/curator', headers: { 'X-Xenolith': 'ui' }, body: { paused: true } });
-      assert.equal(pause.status, 403);
-      assert.match(pause.json.error, /needs admin access for this machine's processes \(access\.json says read\), or the owner key/);
+      assert.equal(pause.status, 401);
       assert.equal((await request(s3.port, { path: '/api/curator', headers: owner, body: { paused: false } })).status, 200);
       assert.equal(cli(E3.env, 'access', 'local', 'none').code, 0);
       assert.equal((await request(s3.port, { body: toolCall('context_search', { query: 'x' }) })).status, 401);
-      // "none": the window's API reads nothing without the key, and /status keeps the service's health only.
-      assert.equal((await request(s3.port, { method: 'GET', path: '/api/pages' })).status, 403);
+      // "none": the window's API reads nothing without the key, including /status.
+      assert.equal((await request(s3.port, { method: 'GET', path: '/api/pages' })).status, 401);
       assert.equal((await request(s3.port, { method: 'GET', path: '/api/pages', headers: owner })).status, 200);
       const bare = await request(s3.port, { method: 'GET', path: '/status' });
-      assert.equal(bare.status, 200);
-      assert.ok(bare.json.pid > 0 && bare.json.recent === undefined && bare.json.lastWrite === undefined, bare.text);
+      assert.equal(bare.status, 401);
       assert.ok(Array.isArray((await request(s3.port, { method: 'GET', path: '/status', headers: owner })).json.recent), 'the owner sees all of it');
     } finally {
       s3.proc.kill();

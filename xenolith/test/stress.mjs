@@ -9,6 +9,7 @@
 // every acknowledged note was filed exactly once, duplicates collapsed, the human edit survived,
 // no lock or temp file was left, and every request-log line is whole.
 
+import { enrollTest, testOwner } from '../test/impl.mjs';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
@@ -73,11 +74,16 @@ test('stress: 16 clients on 10 server processes and the curator, one server kill
   delete env.XENOLITH_WRITE_MODE;
   delete env.XENOLITH_FAULT;
 
-  const servers = await Promise.all(Array.from({ length: HTTP_SERVERS }, () => startHttp(env)));
+  enrollTest(env);
+  const servers = await Promise.all(Array.from({ length: HTTP_SERVERS }, async (_, i) => {
+    const instance = {...env, XENOLITH_STATE_DIR: path.join(home, 'state-' + i)};
+    const server = await startHttp(instance);
+    return {...server, headers: testOwner({...env, XENOLITH_HOME: instance.XENOLITH_STATE_DIR})};
+  }));
   const clients = [];
   for (let i = 0; i < HTTP_CLIENTS; i++) {
     const c = new Client({ name: `stress-http-${i}`, version: '1.0.0' });
-    await c.connect(new StreamableHTTPClientTransport(new URL(servers[i % HTTP_SERVERS].url)));
+    await c.connect(new StreamableHTTPClientTransport(new URL(servers[i % HTTP_SERVERS].url), {requestInit:{headers:servers[i % HTTP_SERVERS].headers}}));
     clients.push({ c, name: `http-${i}` });
   }
   for (let i = 0; i < STDIO_CLIENTS; i++) {

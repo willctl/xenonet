@@ -1,3 +1,4 @@
+import { enrollTest, testOwner } from './impl.mjs';
 // Ask (agentic search), end to end against the xenolith program and the fake model
 // (test/fixtures/fake-codex.mjs, which drives the real read-only MCP server the way Codex does):
 // the read-only server, the worker inside the curator process, the window's /api/ask endpoints,
@@ -51,6 +52,7 @@ function makeWiki(name) {
     FAKE_CODEX_PROMPTS: path.join(dir, 'prompts'),
     FAKE_CODEX_MODE_FILE: modeFile,
   };
+  enrollTest(env);
   delete env.XENOLITH_WRITE_MODE;
   delete env.XENOLITH_FAULT;
   delete env.FAKE_CODEX_MODE;
@@ -83,10 +85,10 @@ function startCurator(env) {
   return { proc, stderr: () => err, stop: () => (proc.stdin.end(), exited) };
 }
 
-function client(port) {
+function client(port, env) {
   const req = (method, p, { headers = {}, body } = {}) =>
     new Promise((resolve, reject) => {
-      const r = http.request({ host: '127.0.0.1', port, path: p, method, headers: { Host: `127.0.0.1:${port}`, ...headers } }, (res) => {
+      const r = http.request({ host: '127.0.0.1', port, path: p, method, headers: { Host: `127.0.0.1:${port}`, ...testOwner(env), ...headers } }, (res) => {
         let text = '';
         res.setEncoding('utf8');
         res.on('data', (c) => (text += c));
@@ -181,7 +183,7 @@ describe('Ask end to end: the window, the service and the curator', { timeout: 1
   before(async () => {
     W = makeWiki('e2e');
     server = await startHttp(W.env);
-    api = client(server.port);
+    api = client(server.port, W.env);
   });
   after(async () => {
     await curator?.stop();

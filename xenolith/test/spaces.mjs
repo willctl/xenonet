@@ -1,3 +1,4 @@
+import { enrollTest } from './impl.mjs';
 // Spaces (the Rust programs only): one wiki each for a project, an identity, an actor or a
 // machine, reached with the tools' `space` argument; who may use which, deny by default; and the
 // commands that start spaces and grant them.
@@ -30,6 +31,7 @@ export function makeEnv({ access, config = {} } = {}) {
   fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ writeMode: 'curated', curator: { claudePath: 'off', codexPath: fakeCodex, lint: 'off', debounceSeconds: 0.2, maxWaitSeconds: 1, maxAttempts: 2, timeoutSeconds: 30 }, ...config }));
   if (access) fs.writeFileSync(path.join(home, 'access.json'), JSON.stringify(access));
   const env = { ...process.env, XENOLITH_DIR: wikiDir, XENOLITH_HOME: home, FAKE_CODEX_LOG: path.join(dir, 'fake-codex.jsonl') };
+  enrollTest(env);
   delete env.XENOLITH_WRITE_MODE;
   delete env.XENOLITH_TOKEN;
   return { dir, wikiDir, home, env, logs: path.join(home, 'logs') };

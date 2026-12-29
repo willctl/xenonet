@@ -13,12 +13,15 @@ struct Remote {
 
 impl Remote {
     fn new(url: &str, token: &str) -> Option<Self> {
+        grants::looks_like_token(token).then_some(())?;
+        Self::endpoint(url, token)
+    }
+    fn endpoint(url: &str, token: &str) -> Option<Self> {
         let (host, path) = url.strip_prefix("https://")?.split_once('/')?;
         if host.is_empty()
             || !host.bytes().all(|c| c.is_ascii_alphanumeric() || b".-:[]".contains(&c))
             || path.split('/').any(|p| p.is_empty() || matches!(p, "." | "..") || !p.bytes().all(|c| c.is_ascii_alphanumeric() || b"._~-".contains(&c)))
             || path.rsplit('/').next() != Some("mcp")
-            || !grants::looks_like_token(token)
         {
             return None;
         }
@@ -100,6 +103,35 @@ fn configure(url: &str) -> Option<()> {
     let mut line = String::new();
     std::io::stdin().read_line(&mut line).ok()?;
     let remote = Remote::new(url, line.trim())?;
+    save(remote)
+}
+
+fn connect(url: &str) -> Option<()> {
+    let mut remote = Remote::endpoint(url, "")?;
+    let dest = AppPaths::current().config_dir.join("remote.json");
+    if dest.exists() {
+        eprintln!("A connection already exists. Choose another XENOLITH_CONFIG_DIR or use remote configure to replace it.");
+        return None;
+    }
+    eprintln!("Connecting to {url}. In Xenolith Settings choose Connect an app. Paste the one-time app code here and press Enter.");
+    let mut code = String::new();
+    std::io::stdin().read_line(&mut code).ok()?;
+    let code = code.trim();
+    let secret = code.strip_prefix("xl_app_")?;
+    if secret.len() != 32 || !secret.bytes().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    remote.token = code.into();
+    let reply = remote.post(&json!({"jsonrpc":"2.0","id":1,"method":"xenolith/connect"}), "15")?;
+    let result = &reply["result"];
+    save(Remote::new(url, result["token"].as_str()?)?)?;
+    eprintln!(
+        "Connected for up to 30 days. Use xenolith remote serve for MCP and xenolith remote hook for SessionStart. Token ID: {}",
+        result["id"].as_str().filter(|v| v.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')).unwrap_or("see xenolith access")
+    );
+    Some(())
+}
+fn save(remote: Remote) -> Option<()> {
     let dir = AppPaths::current().config_dir;
     std::fs::create_dir_all(&dir).ok()?;
     wiki::write_private(&dir.join("remote.json"), &json!({"url":remote.url,"token":remote.token}).to_string(), &[]).ok()
@@ -143,6 +175,7 @@ fn collect() -> Option<String> {
 pub fn run(args: &[String]) -> ! {
     let args: Vec<_> = args.iter().map(String::as_str).collect();
     let result = match args.as_slice() {
+        ["connect", url] => connect(url),
         ["configure", url] => configure(url),
         ["serve"] => serve(),
         ["hook"] => crate::hook::run_with(collect),

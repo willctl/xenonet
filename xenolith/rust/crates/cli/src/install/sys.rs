@@ -21,7 +21,24 @@ impl Ran {
 
 /// Runs a program (no shell) and waits up to `timeout`, without a console window.
 pub fn run_in(cmd: &Path, args: &[&str], dir: Option<&Path>, env: &[(&str, &str)], timeout: Duration) -> Ran {
+    run_child(cmd, args, dir, env, timeout, false)
+}
+
+pub fn check_hook(cmd: &Path, args: &[&str], env: &[(&str, &str)]) -> Ran {
+    run_child(cmd, args, None, env, Duration::from_secs(20), true)
+}
+
+fn run_child(cmd: &Path, args: &[&str], dir: Option<&Path>, env: &[(&str, &str)], timeout: Duration, installed: bool) -> Ran {
     let mut c = Command::new(cmd);
+    if installed {
+        // Check the installed credentials in the same profile as the stdio
+        // self-test, even if the parent shell uses a portable instance.
+        for (k, _) in std::env::vars_os() {
+            if k.to_string_lossy().starts_with("XENOLITH_") {
+                c.env_remove(k);
+            }
+        }
+    }
     c.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     if let Some(d) = dir {
         c.current_dir(d);
@@ -118,7 +135,8 @@ pub fn get_json(port: u16, path: &str) -> Option<Value> {
     let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
     let mut s = std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(2)).ok()?;
     let _ = s.set_read_timeout(Some(Duration::from_secs(2)));
-    write!(s, "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n").ok()?;
+    let k = xenolith_core::owner::verified(port)?;
+    write!(s, "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-Xenolith-Owner: {}\r\nConnection: close\r\n\r\n", k.key).ok()?;
     let mut raw = String::new();
     s.read_to_string(&mut raw).ok()?;
     serde_json::from_str(raw.split_once("\r\n\r\n")?.1).ok()
@@ -200,10 +218,11 @@ fn post(port: u16, body: &str, sid: Option<&str>) -> Result<(Option<String>, Val
     let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
     let mut s = std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(4)).map_err(|e| e.to_string())?;
     let _ = s.set_read_timeout(Some(Duration::from_secs(10)));
+    let k = xenolith_core::owner::verified(port).ok_or("Cannot verify service")?.key;
     let session = sid.map(|v| format!("Mcp-Session-Id: {v}\r\nMcp-Protocol-Version: 2025-06-18\r\n")).unwrap_or_default();
     write!(
         s,
-        "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\n{session}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        "POST /mcp HTTP/1.1\r\nX-Xenolith-Owner: {k}\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\n{session}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
     )
     .map_err(|e| e.to_string())?;

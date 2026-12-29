@@ -1,3 +1,4 @@
+import { enrollTest, testOwner } from './impl.mjs';
 // Curated writes, end to end, against the xenolith program and a fake model
 // (test/fixtures/fake-codex.mjs): notes queued over stdio and HTTP, the curator
 // filing them, concurrency, crashes mid-write, duplicates, secret leakage
@@ -42,6 +43,7 @@ function makeEnv(curator = {}, extra = {}) {
     }),
   );
   const env = { ...process.env, XENOLITH_DIR: wikiDir, XENOLITH_HOME: home, FAKE_CODEX_LOG: path.join(dir, 'fake-codex.jsonl'), ...extra };
+  enrollTest(env);
   delete env.XENOLITH_WRITE_MODE;
   delete env.XENOLITH_FAULT;
   return { dir, wikiDir, home, env, logs: path.join(home, 'logs') };
@@ -58,6 +60,7 @@ const ownerKey = (E) => JSON.parse(fs.readFileSync(path.join(E.home, 'runtime', 
 /** What the window the tray opens sends: its header and the owner key. */
 const asOwner = (E) => ({ 'X-Xenolith': 'ui', 'X-Xenolith-Owner': ownerKey(E) });
 
+const ownerByPort = new Map();
 function startHttp(env) {
   return new Promise((resolve, reject) => {
     const proc = spawn(...srv('--http', '--port', '0', '--parent-stdin'), { env, stdio: ['pipe', 'pipe', 'pipe'] });
@@ -69,6 +72,7 @@ function startHttp(env) {
       const m = err.match(/listening on (http:\/\/127\.0\.0\.1:(\d+)\/mcp)/);
       if (m) {
         clearTimeout(timer);
+        ownerByPort.set(Number(m[2]), env);
         resolve({ proc, url: m[1], port: Number(m[2]), stderr: () => err });
       }
     });
@@ -80,7 +84,7 @@ async function connect(mode, env, name, httpUrl) {
   const transport =
     mode === 'stdio'
       ? new StdioClientTransport({ ...srvT(), env, stderr: 'pipe' })
-      : new StreamableHTTPClientTransport(new URL(httpUrl));
+      : new StreamableHTTPClientTransport(new URL(httpUrl), { requestInit: { headers: testOwner(env) } });
   const client = new Client({ name, version: '9.1.0' });
   await client.connect(transport);
   return client;
@@ -136,7 +140,7 @@ const requestLines = (logs) =>
 function getJson(port, p, headers = {}) {
   return new Promise((resolve, reject) => {
     http
-      .get({ host: '127.0.0.1', port, path: p, headers }, (res) => {
+      .get({ host: '127.0.0.1', port, path: p, headers: {...testOwner(ownerByPort.get(port)), ...headers} }, (res) => {
         let body = '';
         res.setEncoding('utf8');
         res.on('data', (d) => (body += d));
@@ -690,13 +694,13 @@ describe('the trust gate (M2)', () => {
       assert.deepEqual(ch.notes.map((n) => [n.app, n.source]), [['codex', 'external']]);
       assert.ok(ch.diff.some(([k, l]) => k === '+' && /Forum says Harbor moved/.test(l)), JSON.stringify(ch.diff));
 
-      assert.equal((await postJson(server.port, '/api/held', { batch: ch.batch, index: 0, action: 'approve' })).status, 403, 'needs the window header');
-      // The window's header alone reads the window's API but decides nothing: approving needs the owner key.
+      assert.equal((await postJson(server.port, '/api/held', { batch: ch.batch, index: 0, action: 'approve' })).status, 401, 'needs the window header');
+      // The window marker alone never authenticates a request.
       const noKey = await postJson(server.port, '/api/held', { batch: ch.batch, index: 0, action: 'approve' }, { 'X-Xenolith': 'ui' });
-      assert.equal(noKey.status, 403);
-      assert.match(noKey.json.error, /^Deciding a change needs the owner key: open the window from the Xenolith tray, or run `xenolith held` in a terminal\.$/);
+      assert.equal(noKey.status, 401);
+      assert.match(noKey.json.error, /Sign in/);
       const wrongKey = await postJson(server.port, '/api/held', { batch: ch.batch, index: 0, action: 'approve' }, { 'X-Xenolith': 'ui', 'X-Xenolith-Owner': 'f'.repeat(64) });
-      assert.equal(wrongKey.status, 403, 'a key that is not this start\'s');
+      assert.equal(wrongKey.status, 401, 'a key that is not this start\'s');
       assert.equal(fs.readFileSync(page, 'utf8'), before, 'refused approvals change nothing');
       const r = await postJson(server.port, '/api/held', { batch: ch.batch, index: 0, action: 'approve' }, UI);
       assert.equal(r.status, 200, JSON.stringify(r.json));
@@ -761,7 +765,7 @@ describe('the trust gate (M2)', () => {
       // The same rule from the person goes straight in.
       const r = await postJson(server.port, '/api/note', { title: 'Deploy rule', body: '- Always deploy on Thursdays.', pages: ['deploys'] }, UI);
       assert.equal(r.status, 201, JSON.stringify(r.json));
-      assert.equal((await postJson(server.port, '/api/note', { title: 'x' }, { 'X-Xenolith': 'ui' })).status, 403, 'a note as the person needs the owner key');
+      assert.equal((await postJson(server.port, '/api/note', { title: 'x' }, { 'X-Xenolith': 'ui' })).status, 401, 'a note as the person needs the owner key');
       const inbox = fs.readFileSync(path.join(E.wikiDir, 'inbox', `${r.json.note}.md`), 'utf8');
       assert.match(inbox, /^source: user$/m);
       assert.match(inbox, /^by: owner$/m);
@@ -846,7 +850,7 @@ describe('the trust gate (M2)', () => {
     const E = makeEnv({ lint: 'on' });
     const server = await startHttp(E.env);
     const c = await connect('http', E.env, 'claude-code', server.url);
-    const UI = { 'X-Xenolith': 'ui' };
+    const UI = asOwner(E);
     const modelCalls = () => (fs.existsSync(E.env.FAKE_CODEX_LOG) ? fs.readFileSync(E.env.FAKE_CODEX_LOG, 'utf8').split('\n').filter((l) => l.includes('"exec"')).length : 0);
     const preview = (s) => getJson(server.port, `/api/cleanup-preview?schedule=${encodeURIComponent(s)}`);
     try {
@@ -867,7 +871,7 @@ describe('the trust gate (M2)', () => {
       assert.equal(bad.status, 400);
       assert.match(bad.json.error, /five fields/);
       // Saving needs the window's header and refuses a mistake.
-      assert.equal((await postJson(server.port, '/api/settings', { cleanupSchedule: 'off' })).status, 403);
+      assert.equal((await postJson(server.port, '/api/settings', { cleanupSchedule: 'off' })).status, 401);
       const refused = await postJson(server.port, '/api/settings', { cleanupSchedule: '0 25 * * *' }, UI);
       assert.equal(refused.status, 400);
       assert.match(refused.json.error, /hour: 25/);
@@ -931,7 +935,7 @@ describe('the trust gate (M2)', () => {
     const E = makeEnv({ codexHome }, { FAKE_CODEX_MODE_FILE: modeFile });
     const server = await startHttp(E.env);
     const c = await connect('http', E.env, 'claude-code', server.url);
-    const UI = { 'X-Xenolith': 'ui' };
+    const UI = asOwner(E);
     const models = async () => (await getJson(server.port, '/api/models')).json;
     const cli = (...args) => spawnSync(rustBin(), ['models', ...args], { env: E.env, encoding: 'utf8' });
     const lastExec = () =>
@@ -960,7 +964,7 @@ describe('the trust gate (M2)', () => {
       r = await postJson(server.port, '/api/models', { role: 'curator', model: 'gpt-6-luna', reasoningEffort: 'max' }, UI);
       assert.equal(r.status, 400);
       assert.match(r.json.error, /gpt-6-luna does not offer max reasoning \(it offers low, medium\)/);
-      assert.equal((await postJson(server.port, '/api/models', { role: 'curator', model: 'gpt-6-astra' })).status, 403);
+      assert.equal((await postJson(server.port, '/api/models', { role: 'curator', model: 'gpt-6-astra' })).status, 401);
       r = await postJson(server.port, '/api/models', { role: 'curator', model: 'gpt-6-astra', reasoningEffort: 'high' }, UI);
       assert.equal(r.status, 200, JSON.stringify(r.json));
       assert.deepEqual([r.json.curator.model, r.json.curator.reasoningEffort, r.json.ask.model, r.json.ask.reasoningEffort], ['gpt-6-astra', 'high', 'gpt-6-astra', 'low'], "Ask follows the curator's model");
@@ -1045,7 +1049,7 @@ describe('the trust gate (M2)', () => {
       assert.equal(a.undoable, true);
       assert.ok(a.diff.some(([k, l]) => k === '+' && /Forum says Harbor moved/.test(l)), 'the Inbox can show what changed');
 
-      assert.equal((await postJson(server.port, '/api/held', { batch: a.batch, index: a.index, action: 'undo' })).status, 403, 'needs the window header');
+      assert.equal((await postJson(server.port, '/api/held', { batch: a.batch, index: a.index, action: 'undo' })).status, 401, 'needs the window header');
       const u = await postJson(server.port, '/api/held', { batch: a.batch, index: a.index, action: 'undo' }, UI);
       assert.equal(u.status, 200, JSON.stringify(u.json));
       assert.equal(fs.readFileSync(page, 'utf8'), before, 'the page is back as it was');
@@ -1055,8 +1059,8 @@ describe('the trust gate (M2)', () => {
       assert.match(allLogText(E.wikiDir), /· window · Undid a change: Harbor \[\[harbor\]\]/);
 
       // "Ask me first": the next one waits; switching back to automatic applies it.
-      assert.equal((await postJson(server.port, '/api/settings', { approvals: 'manual' })).status, 403, 'needs the window header');
-      assert.equal((await postJson(server.port, '/api/settings', { approvals: 'manual' }, { 'X-Xenolith': 'ui' })).status, 403, 'and the owner key');
+      assert.equal((await postJson(server.port, '/api/settings', { approvals: 'manual' })).status, 401, 'needs the window header');
+      assert.equal((await postJson(server.port, '/api/settings', { approvals: 'manual' }, { 'X-Xenolith': 'ui' })).status, 401, 'and the owner key');
       assert.equal((await getJson(server.port, '/api/settings')).json.approvals, 'auto', 'a refused request changes nothing');
       assert.equal((await postJson(server.port, '/api/settings', { approvals: 'sometimes' }, UI)).status, 400);
       assert.equal((await postJson(server.port, '/api/settings', { approvals: 'manual' }, UI)).json.approvals, 'manual');
@@ -1215,10 +1219,10 @@ describe('the trust gate (M2)', () => {
       assert.equal(preview.status, 200);
       assert.ok(preview.json.found.length >= 3 && preview.json.found.some((f) => f.rel === 'pages/dana.md'), JSON.stringify(preview.json));
       assert.ok(preview.json.found.every((f) => !f.sample.includes(phone)), 'previews are masked');
-      assert.equal((await postJson(server.port, '/api/forget', { text: phone })).status, 403);
-      assert.equal((await postJson(server.port, '/api/forget', { text: phone, apply: true }, { 'X-Xenolith': 'ui' })).status, 403, 'forgetting needs the owner key');
-      assert.equal((await postJson(server.port, '/api/forget', { text: phone, apply: true })).status, 403, 'redacting needs the window header');
-      assert.equal((await postJson(server.port, '/api/forget', { batch: forget[0].batch, index: forget[0].index, action: 'approve' })).status, 403);
+      assert.equal((await postJson(server.port, '/api/forget', { text: phone })).status, 401);
+      assert.equal((await postJson(server.port, '/api/forget', { text: phone, apply: true }, { 'X-Xenolith': 'ui' })).status, 401, 'forgetting needs the owner key');
+      assert.equal((await postJson(server.port, '/api/forget', { text: phone, apply: true })).status, 401, 'redacting needs the window header');
+      assert.equal((await postJson(server.port, '/api/forget', { batch: forget[0].batch, index: forget[0].index, action: 'approve' })).status, 401);
       assert.ok(fs.readFileSync(path.join(E.wikiDir, 'pages', 'dana.md'), 'utf8').includes(phone), 'refused requests change nothing');
 
       const r = await postJson(server.port, '/api/forget', { batch: forget[0].batch, index: forget[0].index, action: 'approve' }, UI);

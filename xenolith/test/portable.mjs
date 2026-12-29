@@ -1,3 +1,4 @@
+import { enrollTest } from './impl.mjs';
 // What differs between Windows, Linux and macOS for the program: case-sensitive file names and
 // symlinked paths. Lock liveness and how codex is started and stopped have unit tests in
 // rust/crates/core.
@@ -22,6 +23,7 @@ describe('files and paths', () => {
   test('context_read finds INDEX.md and Xenolith on a case-sensitive filesystem', async () => {
     const wikiDir = path.join(tmp, 'wiki-case');
     const env = { ...process.env, XENOLITH_DIR: wikiDir, XENOLITH_HOME: path.join(tmp, 'home-case'), XENOLITH_WRITE_MODE: 'direct' };
+    enrollTest(env);
     const client = new Client({ name: 'portable-test', version: '1' });
     await client.connect(new StdioClientTransport({ ...srvT(), env, stderr: 'ignore' }));
     try {

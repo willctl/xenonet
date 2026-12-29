@@ -350,6 +350,7 @@ fn install(o: &Opts) -> Result<(), InstallError> {
     step("4", "Curator: the agent that files notes (Claude Code or Codex)");
     std::fs::create_dir_all(&codex_home).map_err(|e| InstallError(e.to_string()))?;
     let app_paths = xenolith_core::paths::AppPaths::from_env(&env);
+    xenolith_core::owner::enroll(&p.app).map_err(|e| InstallError(format!("Cannot secure app access: {e}")))?;
     let cfg = xenolith_core::curator::CuratorCfg::from_config(&config, &app_paths, Some(&wiki_dir));
     if write_mode != "curated" {
         info("writeMode is \"direct\": notes are written immediately; the curator has nothing to do");
@@ -414,9 +415,9 @@ fn install(o: &Opts) -> Result<(), InstallError> {
         ("__POINTER__", POINTER.trim().to_string()),
         ("__PROTOCOL__", xenolith_core::wiki::DEFAULT_PROTOCOL.replace("\r\n", "\n").trim().to_string()),
     ];
-    let server = if transport == "http" { json!({ "type": "http", "url": mcp_url }) } else { json!({ "command": fwd(&p.agent), "args": ["serve"] }) };
+    let server = json!({ "command": fwd(&p.agent), "args": ["serve"] });
     let rendered = render_plugin(&p.rendered, &map, &server)?;
-    info(&format!("plugin -> {} ({} files, {})", fwd(&p.rendered), rendered.len(), if transport == "http" { format!("MCP over HTTP {mcp_url}") } else { "MCP over stdio".into() }));
+    info(&format!("plugin -> {} ({} files, {})", fwd(&p.rendered), rendered.len(), "authenticated stdio"));
     info(&format!("hook command: {hook}"));
     let description = "Shared memory for AI agents across apps and machines.";
     write_lf(
@@ -1015,7 +1016,7 @@ fn self_test(p: &Places, wiki_dir: &Path, port: u16, transport: &str, hook: &str
     }
     for (shell, args) in shells {
         let a: Vec<&str> = args.iter().map(String::as_str).collect();
-        let r = run_in(&shell, &a, None, &env, Duration::from_secs(20));
+        let r = sys::check_hook(&shell, &a, &env);
         let ctx = serde_json::from_str::<Value>(&r.stdout).ok().and_then(|v| v["hookSpecificOutput"]["additionalContext"].as_str().map(String::from)).unwrap_or_default();
         if !r.ok || !ctx.starts_with(crate::hook::RULES) {
             return Err(InstallError(format!("hook command failed under {}: exit {:?}\n{}\n{}", shell.display(), r.code, r.stdout, r.stderr)));

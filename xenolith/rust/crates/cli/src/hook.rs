@@ -17,6 +17,10 @@ pub(crate) const RULES: &str = "Use the xenolith tools to share decisions, prefe
 const FALLBACK: &str = "Xenolith (the user's shared memory) is installed but could not be read just now; call context_start if the tools are available.";
 
 fn collect() -> Option<String> {
+    let paths = xenolith_core::paths::AppPaths::current();
+    if std::env::var_os("XENOLITH_TOKEN").is_some() || !xenolith_core::owner::enrolled(&paths) || xenolith_core::access::load(&paths).local.is_none() {
+        return None;
+    }
     let (root, _) = wiki::resolve_wiki_dir(&process_env()).ok()?;
     if !std::fs::metadata(&root).ok()?.is_dir() {
         return None;

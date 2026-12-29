@@ -19,6 +19,7 @@
 // - Memory is the resident set (working set on Windows) once the server has answered the calls.
 // - What runs is what ships: a release build of the program.
 
+import { enrollTest, testOwner } from '../test/impl.mjs';
 import { spawn, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -111,6 +112,7 @@ function freshWiki(side) {
   fs.mkdirSync(home);
   fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ writeMode: 'curated' }));
   const env = { ...process.env, ...PROGRAMS[side].env, XENOLITH_DIR: wikiDir, XENOLITH_HOME: home, CLAUDE_PROJECT_DIR: tmp };
+  enrollTest(env);
   delete env.XENOLITH_WRITE_MODE;
   return { tmp, wikiDir, env };
 }
@@ -329,7 +331,7 @@ async function httpRun(prog, env, calls, concurrency, tally, tag) {
     p.kill();
     return null;
   }
-  const headers = { 'content-type': 'application/json', accept: 'application/json, text/event-stream' };
+  const headers = { ...testOwner(env), 'content-type': 'application/json', accept: 'application/json, text/event-stream' };
   const post = async (msg) => {
     try {
       const r = await fetch(url, { method: 'POST', headers, body: JSON.stringify(msg), signal: AbortSignal.timeout(TIMEOUT_MS) });

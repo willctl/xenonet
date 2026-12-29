@@ -3,6 +3,7 @@
 // name another). The Node runtime is retired; XENOLITH_IMPL may still say "rust", and anything else
 // is a mistake worth stopping on.
 
+import { randomBytes, createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -76,4 +77,17 @@ export function startService(env) {
     });
     proc.on('exit', (code) => reject(new Error(`the service exited ${code}:\n${err}`)));
   });
+}
+
+// Use the same private state layout in isolated test homes as an install.
+export function testOwner(env) {
+  return { 'X-Xenolith-Owner': JSON.parse(fs.readFileSync(path.join(env.XENOLITH_HOME, 'runtime', 'owner.key'))).key };
+}
+export function enrollTest(env) {
+  const home = env.XENOLITH_HOME;
+  if (!home || !env.XENOLITH_DIR) throw new Error('Expected isolated test home');
+  fs.mkdirSync(home, {recursive:true});
+  const key = randomBytes(32).toString('hex');
+  fs.writeFileSync(path.join(home, 'client.key'), key, {mode:0o600});
+  fs.writeFileSync(path.join(home, 'client.sha256'), createHash('sha256').update(key).digest('hex'), {mode:0o600});
 }

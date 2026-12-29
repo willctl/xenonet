@@ -22,6 +22,10 @@ const WORKERS: usize = 8;
 /// Xenolith doesn't know ends the server at once, so the app says it failed to start.
 fn principal() -> Principal {
     let Some(token) = std::env::var("XENOLITH_TOKEN").ok().map(|t| t.trim().to_string()).filter(|t| !t.is_empty()) else {
+        if std::env::var_os("XENOLITH_TOKEN").is_some() || !xenolith_core::owner::enrolled(&xenolith_core::paths::AppPaths::current()) {
+            log("No valid local client credential. Run xenolith install or xenolith serve --init.");
+            std::process::exit(1)
+        }
         return Principal::Local;
     };
     match xenolith_core::access::load(&xenolith_core::paths::AppPaths::current()).principal_for(&token, xenolith_core::text::now_ms()) {
@@ -53,6 +57,9 @@ pub fn run(read_only: bool) -> ! {
             std::thread::spawn(move || {
                 loop {
                     let Ok(m) = rx.lock().unwrap().recv() else { break };
+                    if principal == Principal::Local && !xenolith_core::owner::enrolled(&xenolith_core::paths::AppPaths::current()) {
+                        std::process::exit(1)
+                    }
                     let client = client_info.lock().unwrap().clone().unwrap_or_default();
                     let ctx = Ctx::new("stdio", None, client, &reqlog, None, principal.clone());
                     let resp = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match m.get("method").and_then(Value::as_str) {
@@ -98,6 +105,9 @@ pub fn run(read_only: bool) -> ! {
         for m in messages {
             match m.get("method").and_then(Value::as_str) {
                 Some("notifications/initialized") => {
+                    if principal == Principal::Local && !xenolith_core::owner::enrolled(&xenolith_core::paths::AppPaths::current()) {
+                        std::process::exit(1)
+                    }
                     let client = client_info.lock().unwrap().clone().unwrap_or_default();
                     reqlog.write(vec![("kind", json!("session")), ("transport", json!("stdio")), ("client", json!(clip_str(&client, 80))), ("result", json!("initialized"))]);
                     if !read_only && !watching {

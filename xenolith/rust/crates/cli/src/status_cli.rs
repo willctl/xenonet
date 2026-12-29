@@ -4,21 +4,15 @@
 //! added. Exits 1 when the service is down or degraded, or the chain is broken or can't be written.
 
 use serde_json::{Value, json};
-use std::io::{Read, Write};
-use std::net::{SocketAddr, TcpStream};
-use std::time::Duration;
 use xenolith_core::audit;
 use xenolith_core::paths::AppPaths;
 
 fn get_status(port: u16) -> Result<Value, String> {
-    let addr = SocketAddr::from(([127, 0, 0, 1], port));
-    let mut s = TcpStream::connect_timeout(&addr, Duration::from_secs(2)).map_err(|e| e.to_string())?;
-    let _ = s.set_read_timeout(Some(Duration::from_secs(10)));
-    write!(s, "GET /status HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAccept: application/json\r\nConnection: close\r\n\r\n").map_err(|e| e.to_string())?;
-    let mut raw = String::new();
-    s.read_to_string(&mut raw).map_err(|e| e.to_string())?;
-    let body = raw.split_once("\r\n\r\n").map(|(_, b)| b).ok_or("malformed response")?;
-    serde_json::from_str(body).map_err(|_| "not JSON".to_string())
+    if xenolith_core::owner::read(&AppPaths::current()).is_none_or(|k| k.port != port) {
+        return Err("No key for this service".into());
+    }
+    let (code, body) = crate::owner_client::get("/status")?;
+    if code == 200 { Ok(body) } else { Err(format!("HTTP {code}")) }
 }
 
 pub fn run(args: &[String]) -> ! {

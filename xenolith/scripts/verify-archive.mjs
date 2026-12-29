@@ -49,9 +49,12 @@ function freePort() {
   });
 }
 
-function health(port) {
+function health(port, home) {
+  const file = walk(home).find(f => path.basename(f) === "owner.key");
+  if (!file) return null;
+  const headers = { "X-Xenolith-Owner": JSON.parse(fs.readFileSync(file)).key };
   return new Promise((resolve) => {
-    const req = http.get({ host: '127.0.0.1', port, path: '/health', timeout: 2000 }, (res) => {
+    const req = http.get({ host: '127.0.0.1', port, path: '/health', headers, timeout: 2000 }, (res) => {
       let body = '';
       res.on('data', (c) => (body += c));
       res.on('end', () => {
@@ -131,7 +134,7 @@ export async function verifyArchive(file, { keep = false, log = (m) => console.l
     server.stderr.on('data', (c) => (serverErr += c));
     let h = null;
     for (let i = 0; i < 100 && !(h && h.ok); i++) {
-      h = await health(port);
+      h = await health(port, home);
       if (!(h && h.ok)) await new Promise((r) => setTimeout(r, 200));
     }
     assert.ok(h && h.ok, `the server answered /health on ${port}: ${JSON.stringify(h)}\n${serverErr}`);

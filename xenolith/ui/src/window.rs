@@ -92,6 +92,7 @@ fn confirm(msg: &str) -> bool {
     win().confirm_with_message(msg).unwrap_or(false)
 }
 thread_local! {
+ static LOCKED:Cell<bool>=const{Cell::new(false)};
  static OWNER:Option<String>=owner_key();
  // The index can contain thousands of pages. Reuse it while navigating and
  // polling an Ask thread. A service write or a new session invalidates it.
@@ -120,6 +121,23 @@ fn owner_key() -> Option<String> {
     }
     storage?.get_item(name).ok().flatten()
 }
+fn browser_session() -> Option<String> {
+    win().session_storage().ok().flatten()?.get_item("xenolith-session").ok().flatten()
+}
+fn lock_window() {
+    if LOCKED.replace(true) {
+        return;
+    }
+    GENERATION.set(GENERATION.get() + 1);
+    INDEX.replace(None);
+    STATUS.replace(V::Null);
+    search().set_value("");
+    el("root").set_attribute("data-locked", "").ok();
+    el("sub").set_text_content(Some("Sign in"));
+    el("tabs").set_inner_html("");
+    el("notice").set_text_content(None);
+    el("view").set_inner_html(r#"<section class="pair-box"><h2>Connect this browser</h2><p>On the computer running Xenolith, open <strong>Settings → Connect a browser</strong> in the tray app or run <code>xenolith pair</code>.</p><label for="pair-code">One-time code</label><input id="pair-code" type="password" autocomplete="off" maxlength="64" placeholder="Paste your code"><p>Only use a code you requested. This grants owner access in this tab for up to 12 hours.</p><button class="btn" data-action="connect">Connect</button></section>"#);
+}
 type ResultV = Result<V, String>;
 async fn request(path: &str, body: Option<&V>) -> ResultV {
     let err = |_: JsValue| "Cannot reach Xenolith. Check the local service.".to_owned();
@@ -137,7 +155,16 @@ async fn request(path: &str, body: Option<&V>) -> ResultV {
         headers.set("X-Xenolith", "ui").map_err(err)?;
     }
     OWNER.with(|o| if let Some(key) = o { headers.set("X-Xenolith-Owner", key) } else { Ok(()) }).map_err(err)?;
+    if OWNER.with(Option::is_none)
+        && let Some(session) = browser_session()
+    {
+        headers.set("X-Xenolith-Session", &session).map_err(err)?;
+    }
     let res: Response = JsFuture::from(win().fetch_with_request(&req)).await.map_err(err)?.unchecked_into();
+    if res.status() == 401 && path != "connect" {
+        lock_window();
+        return Err("Sign in to Xenolith".into());
+    }
     let text = JsFuture::from(res.text().map_err(err)?).await.map_err(err)?.as_string().unwrap_or_default();
     let value: V = serde_json::from_str(&text).map_err(|_| format!("Invalid response (HTTP {})", res.status()))?;
     if res.ok() { Ok(value) } else { Err(format!("{} · {}", res.status(), value["error"].as_str().unwrap_or("Request failed"))) }
@@ -179,6 +206,9 @@ fn header(status: &V, route: &str) {
     }
 }
 fn refresh(quiet: bool) {
+    if LOCKED.get() {
+        return;
+    }
     let generation = GENERATION.get() + 1;
     GENERATION.set(generation);
     let (route, arg) = route();
@@ -187,7 +217,9 @@ fn refresh(quiet: bool) {
     let filter = FILTER.with_borrow(Clone::clone);
     // A client-authenticated gateway can keep the owner key on the server.
     // This hint only controls visibility. The API authorizes every operation.
-    let owner = OWNER.with(Option::is_some) || doc().document_element().and_then(|root| root.get_attribute("data-xenolith-role")).as_deref() == Some("owner");
+    let owner = browser_session().is_some()
+        || OWNER.with(Option::is_some)
+        || doc().document_element().and_then(|root| root.get_attribute("data-xenolith-role")).as_deref() == Some("owner");
     spawn_local(async move {
         let result = load(&route, &arg, &query, &filter, owner).await;
         if generation != GENERATION.get() {
@@ -302,7 +334,18 @@ async fn load(route: &str, arg: &str, query: &str, filter: &str, owner: bool) ->
             views::ask(&get(&path).await?, list, &status, arg)
         }
         "inbox" => views::inbox(&get("inbox").await?, &get("held").await?, &status, owner, list),
-        "status" => views::status(&status, &get("models").await.unwrap_or_default(), owner),
+        "status" => {
+            let mut html = views::status(&status, &get("models").await.unwrap_or_default(), owner);
+            if owner {
+                html += r#"<section class="card pair-card"><h3>Connect an app</h3><p>On the new device, run <code>xenolith remote connect https://&lt;server&gt;/mcp</code> with your server’s MCP address. Choose access to this server’s own memory for up to 30 days. Paste the code at the prompt within five minutes.</p><button class="btn" data-action="link-reader">Read only</button> <button class="btn" data-action="link-writer">Read and save notes</button><output id="app-output"></output></section>"#;
+            }
+            if browser_session().is_some() && OWNER.with(Option::is_none) {
+                html += r#"<button class="btn" data-action="sign-out">Sign out of this tab</button>"#;
+            } else if owner {
+                html += r#"<section class="card pair-card"><h3>Connect a browser</h3><p>Give another tab owner access for up to 12 hours. Paste the code only into your own Xenolith sign-in screen. It works once and expires in five minutes.</p><button class="btn" data-action="pair">Create one-time code</button><output id="pair-output"></output></section>"#;
+            }
+            html
+        }
         _ => {
             if pages.is_null() {
                 return Err("Cannot load the page index.".into());
@@ -313,6 +356,9 @@ async fn load(route: &str, arg: &str, query: &str, filter: &str, owner: bool) ->
 }
 async fn poll(force: bool) {
     let st = get("status").await.unwrap_or_default();
+    if LOCKED.get() {
+        return;
+    }
     let old = STATUS.replace(st.clone());
     let current = route().0;
     header(&st, &current);
@@ -360,6 +406,40 @@ fn forget_data() -> V {
 }
 async fn act(action: &str, mut data: V) -> Result<(), String> {
     match action {
+        "connect" => {
+            let response = post("connect", &json!({"code":input("pair-code").trim()})).await?;
+            let session = response["session"].as_str().filter(|s| s.len() == 64).ok_or("Invalid session")?;
+            let storage = win().session_storage().ok().flatten().ok_or("Allow tab storage to connect")?;
+            storage.remove_item("xenolith-owner").ok();
+            storage.set_item("xenolith-session", session).map_err(|_| "Allow tab storage to connect")?;
+            win().location().reload().ok();
+            return Ok(());
+        }
+        "link-reader" | "link-writer" => {
+            let level = if action == "link-reader" { "read" } else { "append" };
+            let response = post("pair-client", &json!({"access":level})).await?;
+            if let Some(out) = doc().get_element_by_id("app-output") {
+                out.set_text_content(Some(s(&response["code"])));
+                once(300000, move || out.set_text_content(None));
+            }
+            return Ok(());
+        }
+        "pair" => {
+            let response = post("pair", &json!({})).await?;
+            if let Some(out) = doc().get_element_by_id("pair-output") {
+                out.set_text_content(Some(s(&response["code"])));
+                once(300000, move || out.set_text_content(None));
+            }
+            return Ok(());
+        }
+        "sign-out" => {
+            post("disconnect", &json!({})).await?;
+            if let Some(st) = win().session_storage().ok().flatten() {
+                st.remove_item("xenolith-session").ok();
+            }
+            lock_window();
+            return Ok(());
+        }
         "copy" => return copy(s(&data)).await,
         "send" => {
             let id = route().1;
@@ -558,6 +638,15 @@ fn keys(ev: Event) {
     if ev.is_composing() {
         return;
     }
+    if LOCKED.get() {
+        if key == "Enter"
+            && id == "pair-code"
+            && let Ok(Some(b)) = doc().query_selector("[data-action=connect]")
+        {
+            b.unchecked_into::<web_sys::HtmlElement>().click()
+        }
+        return;
+    }
     if (key == "/" && !editing) || (ctrl && key.eq_ignore_ascii_case("k")) {
         ev.prevent_default();
         let _ = search().focus();
@@ -621,7 +710,11 @@ fn keys(ev: Event) {
 pub fn start() {
     OWNER.with(|_| {});
     el("root").set_inner_html(&views::chrome());
-    listen(&win(), "hashchange", |_| reset());
+    listen(&win(), "hashchange", |_| {
+        if !LOCKED.get() {
+            reset()
+        }
+    });
     listen(&doc(), "click", click);
     listen(&doc(), "keydown", keys);
     listen(&doc(), "input", |ev| {

@@ -405,8 +405,7 @@ pub fn run(cmd: &str, args: &[String]) -> ! {
             std::process::exit(0)
         }
         ("access", ["local", level]) => {
-            // What a process on this machine may do without a token. "none" when anyone reaches
-            // the port through a tunnel that looks local: give each client its own token instead.
+            // Permissions for an enrolled local client. HTTP always checks credentials.
             let want = match level.to_ascii_lowercase().as_str() {
                 "none" => None,
                 l => Some(access::Level::parse(l).unwrap_or_else(|| fail(&format!("\"{level}\" is not a level: use read, append, write, admin or none")))),
@@ -421,9 +420,9 @@ pub fn run(cmd: &str, args: &[String]) -> ! {
             if json_out {
                 println!("{}", json!({ "local": shown }));
             } else if want.is_none() {
-                println!("This machine's processes now need a token too.");
+                println!("Local client access disabled. Use a scoped token.");
             } else {
-                println!("This machine's processes may now {shown} without a token.");
+                println!("Authenticated local clients now have {shown} access.");
             }
             std::process::exit(0)
         }
@@ -451,7 +450,7 @@ fn print_policy(p: &Policy, now: i64) {
     if let Some(problem) = &p.problem {
         println!("! {problem}");
     }
-    println!("Processes on this machine, without a token: {}.", p.local.map_or("nothing (\"local\": \"none\")", |l| l.as_str()));
+    println!("Authenticated local clients: {}.", p.local.map_or("nothing (\"local\": \"none\")", |l| l.as_str()));
     if p.grants.is_empty() {
         println!("No grants: no token can reach any space.");
     }
