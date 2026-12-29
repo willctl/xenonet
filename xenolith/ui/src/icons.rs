@@ -1,0 +1,46 @@
+pub fn icon(name: &str) -> String {
+    let path = match name {
+        "pages" => {
+            r##"<path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" d="M3 7L12 2L21 7L12 12Z M3 12L12 17L21 12 M3 17L12 22L21 17" />"##
+        }
+        "inbox" => {
+            r##"<path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" d="M3 13L6 5H9 M15 5H18L21 13V20H3V13H8L10 16H14L16 13H21 M12 2V11 M9 8L12 11L15 8" />"##
+        }
+        "status" => {
+            r##"<path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" d="M12 2L21 7V17L12 22L3 17V7Z M3 7L12 12L21 7 M12 12V22 M8 5L17 10" />"##
+        }
+        "search" => {
+            r##"<path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" d="M3 8L8 3H14L18 7V13L13 18H7L3 14Z M15.5 15.5L21.5 21.5 M7 10L10 7H12" />"##
+        }
+        "back" => r##"<path d="M10.3 5.3 4.6 11a1.4 1.4 0 0 0 0 2l5.7 5.7 1.06-1.06-4.9-4.9H20v-1.5H6.46l4.9-4.9L10.3 5.3Z" />"##,
+        "close" => r##"<path d="m6.06 5 5.94 5.94L17.94 5 19 6.06 13.06 12 19 17.94 17.94 19 12 13.06 6.06 19 5 17.94 10.94 12 5 6.06 6.06 5Z" />"##,
+        "copy" => r##"<path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" d="M8 8H17L21 12V21H8Z M4 16H3V3H16V4" />"##,
+        "pause" => r##"<path d="M7 4.5h3.5v15H7v-15Zm6.5 0H17v15h-3.5v-15Z" />"##,
+        "play" => r##"<path d="M7 4.2c0-.8.86-1.28 1.53-.86l11.1 7.03c.63.4.63 1.32 0 1.72L8.53 19.12A1 1 0 0 1 7 18.27V4.2Z" />"##,
+        "page" => {
+            r##"<path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" d="M4 3H15L20 8V21H4Z M14 3V9H20 M8 13H16 M8 17H13" />"##
+        }
+        "note" => {
+            r##"<path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" d="M3 4H17L21 8V17H12L7 21V17H3Z M7 9H14 M7 13H17" />"##
+        }
+        "log" => {
+            r##"<path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" d="M3 13H7L10 5L14 19L17 11H22 M3 9V4H8 M16 20H21V15" />"##
+        }
+        "link" => {
+            r##"<path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" d="M10 7L14 3H19L21 5V10L17 14 M14 17L10 21H5L3 19V14L7 10 M8 16L16 8" />"##
+        }
+        "edit" => {
+            r##"<path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" d="M4 15L16 3L21 8L9 20L3 21Z M13 6L18 11 M4 15L9 20" />"##
+        }
+        "check" => r##"<path d="m9.5 16.4-4.2-4.2-1.06 1.06 5.26 5.26L20.76 7.26 19.7 6.2 9.5 16.4Z" />"##,
+        "spark" => {
+            r##"<path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" d="M3 14L6 7L12 3L10 10L14 12L21 9L18 17L11 21Z M3 14L11 16L18 13 M11 16V21 M15 3L20 5L16 8Z" />"##
+        }
+        "send" => r##"<path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" d="M3 11L21 3L13 21L10 14Z M10 14L21 3" />"##,
+        "stop" => r##"<path d="M8 6.5h8A1.5 1.5 0 0 1 17.5 8v8a1.5 1.5 0 0 1-1.5 1.5H8A1.5 1.5 0 0 1 6.5 16V8A1.5 1.5 0 0 1 8 6.5Z" />"##,
+        "retry" => r##"<path d="M12 4.5a7.5 7.5 0 0 1 6.9 4.55V5.5h1.5V11.5h-6V10h3.6A6 6 0 1 0 18 12h1.5A7.5 7.5 0 1 1 12 4.5Z" />"##,
+        "chevron" => r##"<path d="m7.06 9 4.94 4.94L16.94 9 18 10.06l-6 6-6-6L7.06 9Z" />"##,
+        _ => "",
+    };
+    format!(r#"<svg class="icon" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor">{path}</svg>"#)
+}

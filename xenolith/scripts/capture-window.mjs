@@ -1,6 +1,7 @@
 // electron scripts/capture-window.mjs [--bin <xenolith>] [--out <png>] [--tmp <dir>]
 // (xenolith-service, which serves the window, is the one beside --bin)
 //
+// --check also exercises the window and owner controls against that isolated instance.
 // Captures the window for the showcase (docs/showcase/demo-page.png) from a throwaway instance:
 // a temp wiki holding only the fictional docs/showcase/weekend-studio.md, served by the Rust
 // program (default rust/target/release/xenolith) on a free port, with the window from
@@ -99,6 +100,59 @@ async function capture(port) {
   if (image.getSize().width !== WIDTH) image = image.resize({ width: WIDTH, height: HEIGHT, quality: 'best' });
   fs.writeFileSync(out, image.toPNG());
   console.log(`captured ${image.getSize().width}x${image.getSize().height} -> ${out}`);
+  if (args.includes('--check')) {
+    const js = (code) => win.webContents.executeJavaScript(code);
+    const waitFor = async (predicate, label) => {
+      for (let i = 0; i < 100; i++) {
+        if (await js(predicate)) return;
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      throw new Error('Window timed out on ' + label);
+    };
+    const tab = async (name, selector) => {
+      await js("document.querySelector('nav [data-action=" + name + "]').click()");
+      await waitFor("document.querySelector('nav .on')?.dataset.action === '" + name + "' && !!document.querySelector('" + selector + "')", name);
+    };
+    await js("document.querySelector('#dock').click()");
+    await waitFor("!!document.querySelector('dialog[open] canvas')", 'crystal');
+    await js("document.querySelector('#play').click()");
+    await waitFor("document.querySelector('#brand').hasAttribute('data-still')", 'pause');
+    await js("document.querySelector('#play').click(); document.querySelector('dialog').close()");
+    await waitFor("!!document.querySelector('#dock canvas')", 'return to dock');
+    await tab('pages', '.page-card');
+    await tab('ask', '#question');
+    await tab('activity', '.filters');
+    await tab('inbox', 'fieldset[disabled]');
+    await tab('status', '#models');
+    for (const width of [320, 390, WIDTH, 820]) {
+      win.setContentSize(width, HEIGHT);
+      await win.webContents.executeJavaScript('new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))');
+      const fits = await js(`[...document.querySelectorAll('.location .btn')].every(b => {
+        const label = b.querySelector('span');
+        return getComputedStyle(label).whiteSpace === 'nowrap' && b.scrollWidth <= b.clientWidth &&
+          b.getBoundingClientRect().right <= b.closest('.card').getBoundingClientRect().right;
+      })`);
+      if (!fits) throw new Error('Address overflow at ' + width);
+    }
+    win.setContentSize(WIDTH, HEIGHT);
+    await js("const q=document.querySelector('#search'); q.value='bridge'; q.dispatchEvent(new Event('input',{bubbles:true}))");
+    await waitFor("!!document.querySelector('a.hit.selected mark')", 'search');
+    await js("document.querySelector('a.hit').click()");
+    await waitFor(ready, 'search result');
+    // The key comes only from this test service. A fresh navigation simulates
+    // the tray, and the window must remove its fragment before it renders.
+    const key = JSON.parse(fs.readFileSync(path.join(home, 'runtime', 'owner.key'), 'utf8')).key;
+    await win.loadURL('about:blank');
+    await win.loadURL('http://127.0.0.1:' + port + '/ui/#owner=' + key);
+    await waitFor("location.hash === '#/pages' && !!document.querySelector('.page-card')", 'tray session');
+    await tab('inbox', 'fieldset:not([disabled]) [data-action=settings]');
+    await js("document.querySelector('[data-action=settings]').click()");
+    await waitFor("document.querySelector('main').innerText.includes('Approvals · manual')", 'manual approvals');
+    await tab('status', '#forget');
+    await js("document.querySelector('#forget').value='lake trail'; document.querySelector('[data-action=find]').click()");
+    await waitFor("!!document.querySelector('[data-action=redact]')", 'redaction preview');
+    console.log('Window checks passed for navigation, search, motion, read-only access and owner actions.');
+  }
   win.destroy();
 }
 

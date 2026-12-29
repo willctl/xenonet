@@ -75,6 +75,8 @@ jobs:
         run: node scripts/xenolith-lock.mjs
       - name: cargo deny
         run: cargo deny --manifest-path xenolith/rust/Cargo.toml --config deny.toml --locked check
+      - name: Window dependencies
+        run: cargo deny --manifest-path xenolith/ui/Cargo.toml --config deny.toml --locked check
       - name: The hook's program and the tray stay light
         run: node xenolith/scripts/light.mjs
   checks:
@@ -128,6 +130,11 @@ jobs:
       - name: Build the programs
         working-directory: xenolith/rust
         run: cargo build --workspace --locked
+      - name: Window toolchain
+        working-directory: xenolith/rust
+        run: |
+          rustup target add wasm32-unknown-unknown
+          cargo install --locked wasm-bindgen-cli --version 0.2.130
       - run: npm ci
       # Builds the window and the icons, then runs every behaviour suite against the programs.
       - name: Behaviour suites

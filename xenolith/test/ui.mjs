@@ -13,55 +13,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { createRenderer, escapeHtml, highlight, plainText, snippetAround } from '../ui/src/markdown.js';
 import { srv } from './impl.mjs';
 
 const repo = fileURLToPath(new URL('..', import.meta.url));
 const dist = path.join(repo, 'dist', 'runtime');
 if (!fs.existsSync(path.join(dist, 'ui', 'app.js'))) throw new Error('Run `npm run build` first.');
 
-describe('markdown rendering', () => {
-  const render = createRenderer({ known: (s) => s === 'atlas' });
-  test('[[wikilinks]] link inside the window; unknown pages are marked', () => {
-    const html = render('See [[atlas]] and [[new-page|the new page]].');
-    assert.match(html, /<a class="wikilink" href="#\/page\/atlas" data-slug="atlas">atlas<\/a>/);
-    assert.match(html, /<a class="wikilink missing" href="#\/page\/new-page" data-slug="new-page">the new page<\/a>/);
-    const titled = createRenderer({ known: () => true, title: (s) => (s === 'atlas' ? 'Atlas <dev>' : '') });
-    assert.match(titled('[[atlas]], [[atlas|it]] and [[other]]'), /data-slug="atlas">Atlas &lt;dev&gt;<\/a>, .*data-slug="atlas">it<\/a> and .*data-slug="other">other<\/a>/, 'answers show titles, escaped');
-  });
-  test('nothing in a page runs: raw HTML is text, unsafe links are dropped, remote images become links', () => {
-    const html = render('<script>alert(1)</script>\n\nHi <img src=x onerror=alert(1)> there\n\n[a](javascript:alert(1)) [b](https://example.com "t") ![pic](https://example.com/x.png) [c](#/status)');
-    assert.ok(!/<script|<img/i.test(html), html);
-    assert.match(html, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
-    assert.match(html, /&lt;img src=x onerror=alert\(1\)&gt;/);
-    assert.ok(!/javascript:/i.test(html.replace(/&lt;[^&]*&gt;/g, '')), 'no javascript: href');
-    assert.match(html, /<a href="https:\/\/example\.com" title="t" target="_blank" rel="noopener noreferrer">b<\/a>/);
-    assert.match(html, /<a href="https:\/\/example\.com\/x\.png" target="_blank" rel="noopener noreferrer">pic<\/a>/);
-    assert.match(html, /<a href="#\/status">c<\/a>/);
-    const hrefs = [...render('[ok](https://e.example) [a](JAVASCRIPT:x) [b]( javascript:x) [c](data:text/html,x) [d](vbscript:x) [e](file:///etc/passwd)').matchAll(/href="([^"]*)"/g)].map((m) => m[1]);
-    assert.deepEqual(hrefs, ['https://e.example'], 'only safe link schemes survive');
-  });
-  test('tables, code and lists render (GFM)', () => {
-    const html = render('| a | b |\n| - | - |\n| 1 | 2 |\n\n```\n<x>\n```\n\n- one\n- two');
-    assert.match(html, /<table>/);
-    assert.match(html, /<code>&lt;x&gt;\n<\/code>/);
-    assert.match(html, /<li>one<\/li>/);
-  });
-  test('search helpers: highlight escapes then marks; snippets centre on the first match', () => {
-    assert.equal(highlight('a <b> Tray tray', ['tray']), 'a &lt;b&gt; <mark>Tray</mark> <mark>tray</mark>');
-    assert.equal(highlight('x', []), 'x');
-    assert.equal(escapeHtml(`"'&`), '&quot;&#39;&amp;');
-    const long = `${'word '.repeat(60)}the logon task is here ${'tail '.repeat(40)}`;
-    const s = snippetAround(long, ['logon'], 80);
-    assert.ok(s.startsWith('…') && s.endsWith('…'), s);
-    assert.ok(s.includes('logon task'), s);
-    assert.ok(s.length <= 82, `${s.length}`);
-    assert.equal(snippetAround('short [[slug|text]] **bold**', ['x']), 'short text bold');
-    assert.equal(plainText('# T\n\nSee [[a-b|A B]] and [x](http://y).', 100), 'T See A B and x.');
-    assert.equal(plainText('> call `context_start` and _then_ context_log', 100), 'call context_start and then context_log', 'snake_case names keep their underscores');
-  });
-});
-
+// Markdown and search tests live beside the Rust renderer in ui/src/markdown.rs.
 describe('the /ui and /api endpoints', { timeout: 60_000 }, () => {
   let tmp;
   let wikiDir;
@@ -127,7 +85,13 @@ describe('the /ui and /api endpoints', { timeout: 60_000 }, () => {
     const js = await req('GET', '/ui/app.js');
     assert.equal(js.status, 200);
     assert.match(js.headers['content-type'], /^text\/javascript/);
-    assert.ok(js.text.length > 10_000);
+    assert.match(index.text, /type="module"/);
+    assert.match(index.headers['content-security-policy'], /'wasm-unsafe-eval'/);
+    assert.ok(!index.headers['content-security-policy'].includes("'unsafe-eval'"));
+    const wasm = await req('GET', '/ui/app_bg.wasm');
+    assert.equal(wasm.status, 200);
+    assert.equal(wasm.headers['content-type'], 'application/wasm');
+    assert.equal(wasm.text.slice(0, 4), '\0asm');
     assert.equal((await req('GET', '/ui/app.css')).status, 200);
     assert.match((await req('GET', '/ui/icon.svg')).headers['content-type'], /image\/svg\+xml/);
     for (const p of ['/ui/..%2fserver.mjs', '/ui/..%5cserver.mjs', '/ui/%2e%2e/server.mjs', '/ui/.hidden', '/ui/nope.js']) {

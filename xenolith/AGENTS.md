@@ -25,7 +25,8 @@ its rules for working beside other agents.
   `<state>/sync/` and what its entries do to the folder are the core's `sync.rs`, what it holds of
   XenoNet (the grant, the chains, binding a peer to its machine) the core's `xenonet.rs`) and `crates/tray` (`xenolith-tray`). Nothing but xenolith-net and the
   service may reach tokio, reqwest, rustls or iroh (`scripts/light.mjs`).
-- `ui/`: the window (React), built by `npm run build` into `dist/runtime/ui`.
+- `ui/`: the shared browser and tray window. Rust compiles to Wasm, and wgpu renders the
+  crystal on WebGPU or WebGL2. `npm run build` places it in `dist/runtime/ui`.
 - `test/*.mjs`: the behaviour suites, run against the Rust programs. `eval/` and `scripts/eval.mjs`:
   the memory eval. `protocol/PROTOCOL.md`: what every connected app is told to do. `FORMAT.md`:
   the folder's format, for programs that read it (XenoNet among them).
@@ -36,6 +37,11 @@ its rules for working beside other agents.
 
 ## Build and check
 
+- In `ui/`, run `rustup target add wasm32-unknown-unknown` and
+  `cargo install --locked wasm-bindgen-cli --version 0.2.130` once. The CLI version must
+  match wasm-bindgen in `ui/Cargo.lock`. Run `cargo fmt --check`,
+  `cargo clippy --target wasm32-unknown-unknown --locked -- -D warnings` and
+  `cargo test --locked` there when changing the window.
 - `npm run build`: the window, and a check that `package.json` and `rust/Cargo.toml` agree on the
   version.
 - `scripts/check-rust.sh` (Linux, WSL or macOS): rustfmt, clippy for this OS and Windows (on a

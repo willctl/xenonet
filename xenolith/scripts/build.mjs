@@ -1,8 +1,7 @@
-// Builds the window's web app (ui/, React) into dist/runtime/ui/, which `xenolith-service serve --http`
-// serves at /ui/ (the installer copies it next to the program), after checking that package.json
-// and rust/Cargo.toml carry the same version.
-
-import { build } from 'esbuild';
+// Both window hosts use the same Rust/Wasm package. The binding generator
+// supplies the browser ABI and module loader.
+import { checkNoLocalPaths, remapFlags } from './package.mjs';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -19,27 +18,24 @@ const outdir = path.join(root, 'dist', 'runtime');
 
 await fs.rm(outdir, { recursive: true, force: true });
 const uiOut = path.join(outdir, 'ui');
-await build({
-  absWorkingDir: root,
-  entryPoints: { app: 'ui/src/main.jsx' },
-  outdir: uiOut,
-  bundle: true,
-  platform: 'browser',
-  format: 'iife',
-  target: ['chrome120', 'edge120'],
-  jsx: 'automatic',
-  // The fonts are copied beside app.css below; their urls stay as written.
-  external: ['fonts/*'],
-  minify: true,
-  charset: 'utf8',
-  legalComments: 'none',
-  logLevel: 'warning',
-  define: { 'process.env.NODE_ENV': '"production"', __XENOLITH_VERSION__: JSON.stringify(pkg.version) },
-});
+const cwd = path.join(root, 'ui');
+// Keep build paths out of Wasm panic locations as well as the native programs.
+const flags = process.env.CARGO_ENCODED_RUSTFLAGS?.split('\x1f') ?? (process.env.RUSTFLAGS || '').split(/\s+/);
+const env = { ...process.env, CARGO_ENCODED_RUSTFLAGS: [...flags.filter(Boolean), ...remapFlags()].join('\x1f') };
+delete env.RUSTFLAGS;
+const run = (exe, args) => execFileSync(exe, args, { cwd, env, stdio: 'inherit' });
+const target = 'wasm32-unknown-unknown';
+const build = path.join(cwd, 'target');
+run('cargo', ['build', '--release', '--locked', '--target', target, '--target-dir', build]);
+run('wasm-bindgen', ['--target', 'web', '--no-typescript', '--remove-name-section', '--out-dir', uiOut, '--out-name', 'app',
+  path.join(build, target, 'release', 'xenolith_window.wasm')]);
+await fs.appendFile(path.join(uiOut, 'app.js'), '\n__wbg_init();\n');
+await fs.copyFile(path.join(cwd, 'src', 'app.css'), path.join(uiOut, 'app.css'));
 await fs.copyFile(path.join(root, 'ui', 'index.html'), path.join(uiOut, 'index.html'));
 await fs.copyFile(path.join(root, 'assets', 'icon', 'xenolith.svg'), path.join(uiOut, 'icon.svg'));
 await fs.cp(path.join(root, 'ui', 'fonts'), path.join(uiOut, 'fonts'), { recursive: true });
 
+checkNoLocalPaths(uiOut);
 for (const f of await fs.readdir(uiOut, { withFileTypes: true })) {
   if (f.isDirectory()) continue;
   const { size } = await fs.stat(path.join(uiOut, f.name));

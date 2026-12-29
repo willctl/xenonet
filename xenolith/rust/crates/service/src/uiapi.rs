@@ -24,8 +24,7 @@ use xenolith_core::text::{collate_cmp, local_iso, strip_markers, take_chars};
 use xenolith_core::wiki::{self, DATE_RE, Page, SLUG_RE};
 use xenolith_core::{asks, held, inbox};
 
-const CSP: &str =
-    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+const CSP: &str = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
 /// The built window: `ui` next to this program, or XENOLITH_UI_DIR.
 pub fn ui_dir() -> PathBuf {
@@ -95,6 +94,7 @@ fn from_window(xh: Option<&str>) -> bool {
 fn content_type(name: &str) -> &'static str {
     match Path::new(name).extension().and_then(|e| e.to_str()).map(|e| e.to_lowercase()).as_deref() {
         Some("html") => "text/html; charset=utf-8",
+        Some("wasm") => "application/wasm",
         Some("js") => "text/javascript; charset=utf-8",
         Some("css") => "text/css; charset=utf-8",
         Some("svg") => "image/svg+xml",
