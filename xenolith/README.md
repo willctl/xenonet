@@ -653,6 +653,30 @@ space and response characters. Setup covers project selection and grant
 acquisition at the client. Server time covers tool work. Neither measures
 model processing. Workers never submit their transcript for this report.
 
+### Recover project history without copying personal notes
+
+The running curator checks for page changes once a minute. It builds a
+private index from the current machine library, including pages that predate
+automatic projects. Project names need support from a GitHub, GitLab or
+Bitbucket repository URL and a matching page or project component. The
+longest matching name wins. Ambiguous forks, conflicting links, preferences,
+outside material, explicitly private pages and ended pages stay out. Local
+repositories without a matching origin can still use their own project notes.
+
+- The parent can search earlier work with `context_search` and space
+  `project:history`. This uses the parent's existing machine permission.
+  Read the original page in `machine:local`. Keep these results private.
+- Use `project:current` for facts intended for workers. The curator never
+  copies private pages, summaries or snippets there. For automatic grants,
+  project startup and empty overview searches can show a short list of
+  recurring technologies. Each comes from a fixed vocabulary and needs two
+  distinct page bodies. These topics describe history, not the current stack.
+- Run `xenolith-service curator --project-history` for a read-only count.
+  Add `--apply` to refresh immediately. Repeating an unchanged pass writes
+  nothing. Deleting the private `project-history-v1.json` index loses no
+  notes. It contains hashed references and topic labels, never transcripts.
+  Search does not depend on a separate copy of a page.
+
 ### Give a subagent project access
 
 From **Settings → Connect a subagent**, choose an existing project and

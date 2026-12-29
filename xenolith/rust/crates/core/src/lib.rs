@@ -28,6 +28,7 @@ pub mod lock;
 pub mod models;
 pub mod owner;
 pub mod paths;
+pub mod project_history;
 pub mod readcache;
 pub mod reflection;
 pub mod reqlog;

@@ -71,6 +71,11 @@ pub fn run(args: &[String]) -> ! {
     xenolith_core::embed::configure(&config);
     let paths = AppPaths::current();
     let (root, _) = wiki::resolve_wiki_dir(&env).unwrap_or_else(|e| fatal(&e.to_string()));
+    if has("--project-history") {
+        let report = xenolith_core::project_history::refresh(&paths, &root, has("--apply")).unwrap_or_else(|e| fatal(&e.to_string()));
+        println!("{report}");
+        std::process::exit(0);
+    }
     let cfg = CuratorCfg::from_config(&config, &paths, Some(&root));
     xenolith_core::upgrade::open_folder(&paths, &root).unwrap_or_else(|e| fatal(&e.to_string()));
     // The maintenance commands work on one space: this machine's unless --space names another.
@@ -215,7 +220,22 @@ pub fn run(args: &[String]) -> ! {
     let watcher = (curator.is_some() && !once).then(|| {
         let (root, cfg, reqlog, others, stopping) = (root.clone(), cfg.clone(), reqlog.clone(), others.clone(), stopping.clone());
         std::thread::spawn(move || {
+            let mut next = std::time::Instant::now();
+            let mut previous = Vec::new();
             while !stopping.load(Ordering::SeqCst) {
+                if std::time::Instant::now() >= next {
+                    next = std::time::Instant::now() + std::time::Duration::from_secs(60);
+                    if let Ok(list) = wiki::files_in(&root, &root.join("pages")) {
+                        let mut files = list.into_iter().filter(|f| f.name.ends_with(".md")).map(|f| (f.name, f.len, f.mtime)).collect::<Vec<_>>();
+                        files.sort();
+                        if previous != files || previous.is_empty() {
+                            match xenolith_core::project_history::refresh(&AppPaths::current(), &root, true) {
+                                Ok(_) => previous = files,
+                                Err(_) => log("Project history refresh failed. Retrying in one minute."),
+                            }
+                        }
+                    }
+                }
                 start_space_curators(&root, &cfg, &reqlog, &others);
                 for _ in 0..50 {
                     if stopping.load(Ordering::SeqCst) {

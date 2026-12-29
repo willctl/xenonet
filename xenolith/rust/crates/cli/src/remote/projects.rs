@@ -158,7 +158,9 @@ fn tools() -> Vec<Value> {
     let mut list = xenolith_mcp::mcp::tool_list(true);
     for tool in &mut list {
         let description = match tool["name"].as_str() {
-            Some("context_search") => "Search memory. Workers may omit space to search only their current Git project.",
+            Some("context_search") => {
+                "Parents can privately search older project pages with space project:history. Never relay private results to workers. Workers may omit space to search only their current Git project."
+            }
             Some("context_read") => "Read a page, note or log entry. Workers can only read the current Git project.",
             Some("context_log") => "Parent only. Save durable facts once. Use project:current for repository decisions. Never include secrets.",
             Some("context_upsert_page") => "Parent only. Submit a page addition for filing. Use append mode. Never include secrets.",
@@ -216,8 +218,16 @@ impl Router {
                 let mut args = p.get("arguments").cloned().unwrap_or_else(|| json!({}));
                 let space = args.get("space").and_then(Value::as_str).unwrap_or("");
                 let project = space == "project:current";
+                let history = space == "project:history";
                 if r.worker && !space.is_empty() && !project {
                     return None;
+                }
+                if history {
+                    if name != "context_search" || r.worker {
+                        return None;
+                    }
+                    let hash = if let Some(s) = &self.project { s.clone() } else { repository()? };
+                    args["space"] = json!(format!("history:{hash}"));
                 }
                 if project {
                     args.as_object_mut()?.remove("space");

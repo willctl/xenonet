@@ -588,6 +588,24 @@ fn snippets(heading: &str, body: &str, words: &[String], max: usize) -> Vec<Stri
 /// files are fused by reciprocal rank (k = 60; Cormack et al., SIGIR 2009), so a file that any
 /// wording finds near the top ranks high. Each file keeps the section and snippets of the wording
 /// that ranked it best; its score is the fused score times 1000.
+pub fn history(root: &Path, keys: &std::collections::BTreeSet<String>, queries: &[String], limit: i64, filters: &Filters) -> Result<Vec<Hit>> {
+    if keys.is_empty() {
+        return Ok(vec![]);
+    }
+    let mut files = docs(root, "pages")?;
+    files.retain(|f| f.first().is_some_and(|d| keys.contains(&hash_text(&d.unit.target, 48))));
+    let mut hits = Vec::new();
+    for q in queries {
+        for hit in search_in(root, &files, q, limit, filters, None) {
+            if !hits.iter().any(|h: &Hit| h.rel == hit.rel) {
+                hits.push(hit)
+            }
+        }
+    }
+    hits.truncate(limit.max(1) as usize);
+    Ok(hits)
+}
+
 pub fn search_many(wiki_dir: &Path, queries: &[String], scope: &str, limit: i64, filters: &Filters) -> Result<Vec<Hit>> {
     if queries.len() == 1 {
         return search(wiki_dir, &queries[0], scope, limit, filters);

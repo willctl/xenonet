@@ -19,7 +19,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { rustBin, srv, srvT, startService } from './impl.mjs';
+import { rustBin, serviceBin, srv, srvT, startService } from './impl.mjs';
 
 const repo = fileURLToPath(new URL('..', import.meta.url));
 const runtime = path.join(repo, 'dist', 'runtime');
@@ -288,6 +288,48 @@ describe('tokens over HTTP', { timeout: 60_000 }, () => {
     } finally {
       await c.close();
     }
+  });
+
+  test('backfill links private pages once and sends only supported topics to workers', async () => {
+    const { createHash } = await import('node:crypto');
+    const repository = createHash('sha256').update('remote/github.com/demo/quartz').digest('hex').slice(0,48);
+    const pages=path.join(E.wikiDir,'pages');
+    const write=(name,text)=>fs.writeFileSync(path.join(pages,name+'.md'),'---\ntype: reference\ntitle: Quartz design\n---\n'+text);
+    write('quartz','https://github.com/demo/quartz Rust chartreuse person@example.invalid');
+    write('quartz-tests','Rust test suite chartreuse');
+    write('quartz-unrelated','https://github.com/other/unrelated Rust chartreuse');
+    const refresh=(...args)=>{
+      const res=spawnSync(serviceBin(),['curator','--project-history',...args],{env:E.env,encoding:'utf8'});
+      assert.equal(res.status,0,res.stderr);
+      return JSON.parse(res.stdout);
+    };
+    const preview=refresh();
+    assert.equal(preview.applied,false);
+    assert.equal(preview.linked,2);
+    assert.equal(refresh('--apply').applied,true);
+    assert.equal(refresh('--apply').changed,false);
+    const headers={...testOwner(E.env),'X-Xenolith':'ui'};
+    const issued=await request(server.port,{path:'/api/pair-client',headers,body:{access:'projects'}});
+    const rpc=(token,body)=>request(server.port,{headers:bearer(token),body});
+    const parent=(await rpc(issued.json.code,{jsonrpc:'2.0',id:1,method:'xenolith/connect'})).json.result;
+    const grant=(await rpc(parent.token,{jsonrpc:'2.0',id:1,method:'xenolith/project',params:{mode:'worker',repository}})).json.result;
+    const search=toolCall('context_search',{query:'chartreuse',space:'history:'+repository});
+    const hits=textOf(await rpc(parent.token,search));
+    assert.match(hits,/Private project history/);
+    assert.match(hits,/person@example.invalid/);
+    assert.doesNotMatch(hits,/quartz-unrelated/);
+    const start=toolCall('context_start',{app:'test'});
+    assert.match(textOf(await rpc(grant.token,start)),/Rust/);
+    for(const body of [start,search,toolCall('context_search',{query:'overview'}),toolCall('context_read',{target:'quartz'}),toolCall('context_search',{query:'chartreuse'})]){
+      const r=await rpc(grant.token,body);
+      assert.doesNotMatch(textOf(r),/person@example|Quartz design|demo\/quartz|suite chartreuse/);
+    }
+    assert.ok((await rpc(grant.token,search)).json.result.isError);
+    fs.unlinkSync(path.join(pages,'quartz-tests.md'));
+    assert.equal(refresh('--apply').linked,1);
+    assert.doesNotMatch(textOf(await rpc(grant.token,start)),/Rust/);
+    for(const slug of ['quartz','quartz-unrelated']) fs.unlinkSync(path.join(pages,slug+'.md'));
+    assert.equal(refresh('--apply').linked,0);
   });
 
   test('project grants are bounded by their paired broker and disappear with it', async () => {

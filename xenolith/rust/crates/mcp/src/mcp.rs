@@ -414,6 +414,22 @@ fn queued(r: &inbox::Submitted) -> String {
 
 /// Runs a listed tool and returns failures as isError results.
 pub fn call_tool(st: &State, ctx: &Ctx, name: &str, args: &Value) -> Value {
+    let history = if name == "context_search" {
+        args["space"]
+            .as_str()
+            .and_then(|s| s.strip_prefix("history:"))
+            .filter(|s| s.len() == 48 && s.bytes().all(|b| b.is_ascii_hexdigit()) && matches!(&ctx.principal,Principal::Token{subject,..} if subject.starts_with("client:broker-")))
+    } else {
+        None
+    };
+    let mut private;
+    let args = if history.is_some() {
+        private = args.clone();
+        private["space"] = json!("machine:local");
+        &private
+    } else {
+        args
+    };
     let list = available(st, &ctx.principal);
     let Some(def) = list.iter().find(|t| t["name"] == name) else {
         return text_result(format!("MCP error -32602: Tool {name} not found"), true);
@@ -431,6 +447,12 @@ pub fn call_tool(st: &State, ctx: &Ctx, name: &str, args: &Value) -> Value {
         };
         let (space, dir, by_default) = open_space(st, ctx, root, args, needed_level(name, args))?;
         used_space = Some(space.to_string());
+        let topics = || {
+            if !matches!(&ctx.principal,Principal::Token{subject,..} if subject.starts_with("client:worker-auto-")||subject.starts_with("client:filing-auto-")) {
+                return None;
+            }
+            xenolith_core::project_history::topics(&AppPaths::current(), root, &space.to_string())
+        };
         let dir = &dir;
         match name {
             // Read results never carry a remote image an app would fetch on its own (M2).
@@ -439,7 +461,8 @@ pub fn call_tool(st: &State, ctx: &Ctx, name: &str, args: &Value) -> Value {
                 // install keeps them current), not a copy made when the space was first held.
                 if worker(&ctx.principal) {
                     return Ok(format!(
-                        "Read-only project {space}. Search with context_search, then use context_read for relevant sources. Return findings to the parent session to decide what to save."
+                        "Read-only project {space}. Search with context_search, then use context_read for relevant sources. Return findings to the parent session to decide what to save.{}",
+                        topics().map(|s| format!(" {s}")).unwrap_or_default()
                     ));
                 }
                 let rules = if by_default && ctx.principal == Principal::Local { root } else { dir };
@@ -459,9 +482,32 @@ pub fn call_tool(st: &State, ctx: &Ctx, name: &str, args: &Value) -> Value {
                         queries.push(q);
                     }
                 }
-                let hits = xenolith_core::search::search_many(dir, &queries, &scope, limit, &filters)?;
+                let hits = if let Some(repository) = history {
+                    if !space.is_local() || !matches!(scope.as_str(), "all" | "pages") {
+                        return Err(Error::Wiki("Project history searches private pages only.".into()));
+                    }
+                    let keys = xenolith_core::project_history::members(&AppPaths::current(), root, repository);
+                    xenolith_core::search::history(root, &keys, &queries, limit, &filters)?
+                } else {
+                    xenolith_core::search::search_many(dir, &queries, &scope, limit, &filters)?
+                };
                 found = Some(hits.len());
                 let what = if queries.len() > 1 { format!("\"{query}\" and {} other wording(s)", queries.len() - 1) } else { format!("\"{query}\"") };
+                if history.is_some() {
+                    let list = if hits.is_empty() { "No matching private pages.".into() } else { wiki::format_search_results(&hits) };
+                    return Ok(defang_remote_images(&format!("Private project history. Keep these results in the parent conversation. Read sources in machine:local.\n{list}")).into_owned());
+                }
+                if hits.is_empty()
+                    && scope == "all"
+                    && filters.since.is_none()
+                    && filters.until.is_none()
+                    && filters.app.is_none()
+                    && let Some(brief) = topics()
+                    && queries.iter().any(|q| matches!(q.trim().to_ascii_lowercase().as_str(), "overview" | "project overview" | "stack" | "architecture" | "technical topics" | "project history"))
+                {
+                    found = Some(1);
+                    return Ok(brief);
+                }
                 if hits.is_empty() {
                     return Ok(format!("No results for {what}. The shared context has nothing on this yet, or it uses other words: try names, the broader topic, or what the answer would say."));
                 }
