@@ -14,8 +14,8 @@ use xenolith_core::{
     wiki,
 };
 
-fn git(args: &[&str]) -> Option<String> {
-    let mut c = Command::new("git");
+fn git(exe: &str, args: &[&str]) -> Option<String> {
+    let mut c = Command::new(exe);
     for key in ["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_CONFIG", "GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS"] {
         c.env_remove(key);
     }
@@ -51,12 +51,28 @@ fn origin(s: &str) -> Option<String> {
     Some(format!("remote/{host}/{p}"))
 }
 fn repository() -> Option<String> {
-    if git(&["rev-parse", "--is-inside-work-tree"])?.as_str() != "true" {
+    let inside = |exe| git(exe, &["rev-parse", "--is-inside-work-tree"]).as_deref() == Some("true");
+    // A linked worktree created by Windows Git can contain an absolute
+    // drive path that Linux Git cannot follow. Let its creator resolve it.
+    let exe = if inside("git") {
+        "git"
+    } else if cfg!(target_os = "linux") && std::env::var_os("WSL_DISTRO_NAME").is_some() && std::env::current_dir().ok()?.starts_with("/mnt") && inside("git.exe") {
+        "git.exe"
+    } else {
         return None;
-    }
-    let key = git(&["config", "--local", "--no-includes", "--get", "remote.origin.url"]).and_then(|s| origin(&s)).or_else(|| {
-        let dir = git(&["rev-parse", "--path-format=absolute", "--git-common-dir"])?;
-        Some(format!("local/{}", Path::new(&dir).canonicalize().ok()?.to_str()?))
+    };
+    let key = git(exe, &["config", "--local", "--no-includes", "--get", "remote.origin.url"]).and_then(|s| origin(&s)).or_else(|| {
+        let dir = git(exe, &["rev-parse", "--path-format=absolute", "--git-common-dir"])?;
+        let path = if exe == "git.exe" {
+            let out = Command::new("wslpath").args(["-u", &dir]).output().ok()?;
+            if !out.status.success() {
+                return None;
+            }
+            String::from_utf8(out.stdout).ok()?.trim().to_owned()
+        } else {
+            dir
+        };
+        Some(format!("local/{}", Path::new(&path).canonicalize().ok()?.to_str()?))
     })?;
     Some(hash_text(&key, 48))
 }
