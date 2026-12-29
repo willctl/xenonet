@@ -57,16 +57,14 @@ describe('icons', () => {
     }
     const [healthy, degraded, down] = files.map((f) => readIco(f)[0]);
     const MINT = [0x39, 0xff, 0x9f, 255];
-    assert.deepEqual(dibPixel(healthy, 7, 10), MINT, 'the base layer is solid mint');
-    assert.deepEqual(dibPixel(healthy, 7, 8), MINT, 'the middle layer');
-    assert.equal(dibPixel(healthy, 7, 5)[3], 0, 'a gap between layers');
-    assert.equal(dibPixel(healthy, 14, 7)[3], 0, 'transparent beside a narrower layer: no tile');
+    assert.deepEqual(dibPixel(healthy, 4, 6), MINT, 'mint edge');
+    assert.deepEqual(dibPixel(healthy, 11, 2), MINT, 'the loose corner');
+    assert.equal(dibPixel(healthy, 9, 2)[3], 0, 'daylight between the two pieces');
     assert.equal(dibPixel(healthy, 0, 0)[3], 0, 'transparent corner');
-    assert.deepEqual(dibPixel(healthy, 8, 3), MINT, 'no knockout ring when healthy');
     assert.deepEqual(dibPixel(degraded, 12, 3), [0xff, 0xb5, 0x47, 255], 'amber badge');
-    assert.ok(dibPixel(degraded, 8, 3)[3] < 128, 'a ring is knocked out around the badge');
+    assert.ok(dibPixel(degraded, 11, 7)[3] < 128, 'a ring is knocked out around the badge');
     assert.deepEqual(dibPixel(down, 12, 3), [0xff, 0x5d, 0x73, 255], 'red badge');
-    assert.deepEqual(dibPixel(down, 7, 10), [0x7d, 0x8c, 0x99, 255], 'grey stone when down');
+    assert.deepEqual(dibPixel(down, 4, 6), [0x7d, 0x8c, 0x99, 255], 'grey stone when down');
     assert.ok(fs.statSync(path.join(out, 'preview.png')).size > 1000);
     // The Mac app's: its length is in its head, and its first image is a PNG.
     const icns = fs.readFileSync(path.join(out, 'xenolith.icns'));

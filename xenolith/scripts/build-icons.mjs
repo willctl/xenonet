@@ -3,7 +3,7 @@
 //   dist/icons/xenolith-<state>.svg   the source with that state's colors applied
 //   dist/icons/xenolith.icns            the Mac app's icon, from xenolith-app.svg (16 to 512 px, at 1x and 2x)
 //   dist/icons/preview.png              every state and size on light and dark taskbars, plus 16 px at 8x
-// States: healthy, degraded (amber badge), down (grey page, red badge).
+// States: healthy, degraded (amber badge), down (grey stone, red badge).
 //
 // No dependencies: a small renderer for the SVG subset the sources use (rect with
 // rx, circle, path with M/L/H/V/C/S/Q/Z, class and display attributes, and the
@@ -19,15 +19,24 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 const SRC = path.join(root, 'assets', 'icon');
 const OUT = path.join(root, 'dist', 'icons');
 
-/** tile: the layers of stone (class "tile"); accent: unused by the current mark (class "accent"); badge: the status dot. */
+/** The stone's brightest facet and the status dot. */
 export const STATES = {
   healthy: { tile: '#39FF9F', accent: '#05070A', badge: null },
   degraded: { tile: '#39FF9F', accent: '#05070A', badge: '#FFB547' },
-  down: { tile: '#7D8C99', accent: '#05070A', badge: '#FF5D73' },
+  down: { muted: true, tile: '#7D8C99', accent: '#05070A', badge: '#FF5D73' },
 };
 export const SIZES = [16, 20, 24, 32, 48, 64, 256];
 /** Which source draws each size: the pixel-fitted design at 16 px; the full one above (class "detail" only from 32 px). */
 const sourceFor = (size) => (size <= 16 ? { file: 'xenolith-16.svg', detail: true } : { file: 'xenolith.svg', detail: size >= 32 });
+
+// The offline stone keeps the facets at their relative lightness.
+function facet(hex, state) {
+  if (hex === '#39FF9F') return state.tile;
+  if (!state.muted) return hex;
+  const [r, g, b] = hex.slice(1).match(/../g).map(v => parseInt(v, 16));
+  const grey = Math.round((r * 0.25 + g * 0.6 + b * 0.15) * 0.74);
+  return '#' + [0.91, 1, 1.08].map(k => Math.round(grey * k).toString(16).padStart(2, '0')).join('');
+}
 
 // ---------------------------------------------------------------- SVG subset
 
@@ -68,13 +77,13 @@ export function parseSvg(text, state, { detail = true } = {}) {
       if (!selfClose) stack.push({ classes: (a.class || '').split(/\s+/).filter(Boolean), display: a.display });
       continue;
     }
-    // State rules: the badge shows only when the state has one; the page, its fold and the dot take the state's colors.
+    // State rules: the badge shows only when the state has one; the stone and the dot take the state's colors.
     const isBadge = classes.includes('badge');
     if (isBadge ? !state.badge : hiddenByDefault) continue;
     if (!detail && classes.includes('detail')) continue;
     if (isBadge && knockouts.length) shapes.push(...knockouts.splice(0));
     const s = shape(tag, a, classes);
-    if (classes.includes('tile') || classes.includes('lines')) s.fill = state.tile;
+    s.fill = facet(s.fill, state);
     if (classes.includes('accent') && state.accent) s.fill = state.accent;
     if (classes.includes('badge-dot')) s.fill = state.badge;
     shapes.push(s);
@@ -84,7 +93,7 @@ export function parseSvg(text, state, { detail = true } = {}) {
 
 /** The source as a standalone SVG in a state's colors; with a badge, the glyph takes the knockout mask. */
 export function stateSvg(text, colors) {
-  let s = text.replace(/#39FF9F/g, colors.tile).replace(/#05070A/g, colors.accent);
+  let s = text.replace(/<path [^>]+>/g, path => path.replace(/#[0-9A-F]{6}/g, hex => facet(hex, colors)));
   if (colors.badge) {
     s = s
       .replace('<g class="badge" display="none">', '<g class="badge">')

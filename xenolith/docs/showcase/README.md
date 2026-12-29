@@ -10,7 +10,7 @@ The page shown in the video is a real capture of the Xenolith window from an iso
 
 ## Rendering
 
-From the `xenolith` folder:
+From the `xenolith` folder, run `npm run icons` first. The video uses the same stone as the tray.
 
 1. When the window has changed, capture it again. Build the window and the server (`npm run build`, then `cargo build --release` in `rust/`), and run the capture with the Electron from XenoNet's dev dependencies:
 

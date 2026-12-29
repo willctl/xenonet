@@ -97,20 +97,23 @@ async function copy(text, what) {
 // ---------------------------------------------------------------- icons
 
 const I = {
-  search: <path d="M10.5 4a6.5 6.5 0 0 1 5.18 10.43l4.45 4.44-1.06 1.06-4.44-4.45A6.5 6.5 0 1 1 10.5 4Zm0 1.5a5 5 0 1 0 0 10 5 5 0 0 0 0-10Z" />,
+  pages: <path fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" strokeLinecap="round" d="M3 7L12 2L21 7L12 12Z M3 12L12 17L21 12 M3 17L12 22L21 17" />,
+  inbox: <path fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" strokeLinecap="round" d="M3 13L6 5H9 M15 5H18L21 13V20H3V13H8L10 16H14L16 13H21 M12 2V11 M9 8L12 11L15 8" />,
+  status: <path fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" strokeLinecap="round" d="M12 2L21 7V17L12 22L3 17V7Z M3 7L12 12L21 7 M12 12V22 M8 5L17 10" />,
+  search: <path fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" strokeLinecap="round" d="M3 8L8 3H14L18 7V13L13 18H7L3 14Z M15.5 15.5L21.5 21.5 M7 10L10 7H12" />,
   back: <path d="M10.3 5.3 4.6 11a1.4 1.4 0 0 0 0 2l5.7 5.7 1.06-1.06-4.9-4.9H20v-1.5H6.46l4.9-4.9L10.3 5.3Z" />,
   close: <path d="m6.06 5 5.94 5.94L17.94 5 19 6.06 13.06 12 19 17.94 17.94 19 12 13.06 6.06 19 5 17.94 10.94 12 5 6.06 6.06 5Z" />,
-  copy: <path d="M8 3h9.5A2.5 2.5 0 0 1 20 5.5V17h-1.5V5.5c0-.55-.45-1-1-1H8V3Zm-2.5 3h9A2.5 2.5 0 0 1 17 8.5v10a2.5 2.5 0 0 1-2.5 2.5h-9A2.5 2.5 0 0 1 3 18.5v-10A2.5 2.5 0 0 1 5.5 6Zm0 1.5c-.55 0-1 .45-1 1v10c0 .55.45 1 1 1h9c.55 0 1-.45 1-1v-10c0-.55-.45-1-1-1h-9Z" />,
+  copy: <path fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" strokeLinecap="round" d="M8 8H17L21 12V21H8Z M4 16H3V3H16V4" />,
   pause: <path d="M7 4.5h3.5v15H7v-15Zm6.5 0H17v15h-3.5v-15Z" />,
   play: <path d="M7 4.2c0-.8.86-1.28 1.53-.86l11.1 7.03c.63.4.63 1.32 0 1.72L8.53 19.12A1 1 0 0 1 7 18.27V4.2Z" />,
-  page: <path d="M6.5 2h7.38L19 7.12V19.5A2.5 2.5 0 0 1 16.5 22h-10A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2Zm0 1.5c-.55 0-1 .45-1 1v15c0 .55.45 1 1 1h10c.55 0 1-.45 1-1V8h-4.5V3.5H6.5Zm8 .56V6.5h2.44L14.5 4.06ZM8 11h7v1.5H8V11Zm0 3.5h7V16H8v-1.5Z" />,
-  note: <path d="M5.5 3h13A2.5 2.5 0 0 1 21 5.5v9a2.5 2.5 0 0 1-2.5 2.5H11l-5 4v-4h-.5A2.5 2.5 0 0 1 3 14.5v-9A2.5 2.5 0 0 1 5.5 3Zm0 1.5c-.55 0-1 .45-1 1v9c0 .55.45 1 1 1h2v2.38l2.98-2.38h8.02c.55 0 1-.45 1-1v-9c0-.55-.45-1-1-1h-13Z" />,
-  log: <path d="M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18Zm0 1.5a7.5 7.5 0 1 0 0 15 7.5 7.5 0 0 0 0-15Zm-.75 2.5h1.5v4.69l3.03 3.03-1.06 1.06-3.47-3.47V7Z" />,
-  link: <path d="M9.5 7H7a5 5 0 0 0 0 10h2.5v-1.5H7a3.5 3.5 0 1 1 0-7h2.5V7Zm5 0H17a5 5 0 0 1 0 10h-2.5v-1.5H17a3.5 3.5 0 1 0 0-7h-2.5V7ZM8 11.25h8v1.5H8v-1.5Z" />,
-  edit: <path d="M15.6 3.6a2.5 2.5 0 0 1 3.54 0l1.26 1.26a2.5 2.5 0 0 1 0 3.54L9.12 19.68 3.5 20.5l.82-5.62L15.6 3.6Zm2.48 1.06a1 1 0 0 0-1.42 0L5.73 15.6l-.46 3.13 3.13-.46 10.93-10.93a1 1 0 0 0 0-1.42l-1.25-1.26Z" />,
+  page: <path fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" strokeLinecap="round" d="M4 3H15L20 8V21H4Z M14 3V9H20 M8 13H16 M8 17H13" />,
+  note: <path fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" strokeLinecap="round" d="M3 4H17L21 8V17H12L7 21V17H3Z M7 9H14 M7 13H17" />,
+  log: <path fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" strokeLinecap="round" d="M3 13H7L10 5L14 19L17 11H22 M3 9V4H8 M16 20H21V15" />,
+  link: <path fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" strokeLinecap="round" d="M10 7L14 3H19L21 5V10L17 14 M14 17L10 21H5L3 19V14L7 10 M8 16L16 8" />,
+  edit: <path fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" strokeLinecap="round" d="M4 15L16 3L21 8L9 20L3 21Z M13 6L18 11 M4 15L9 20" />,
   check: <path d="m9.5 16.4-4.2-4.2-1.06 1.06 5.26 5.26L20.76 7.26 19.7 6.2 9.5 16.4Z" />,
-  spark: <path d="M12 2.5c.3 3.7 1.8 5.2 5.5 5.5-3.7.3-5.2 1.8-5.5 5.5-.3-3.7-1.8-5.2-5.5-5.5 3.7-.3 5.2-1.8 5.5-5.5Zm6 9c.18 2.2 1.1 3.12 3.3 3.3-2.2.18-3.12 1.1-3.3 3.3-.18-2.2-1.1-3.12-3.3-3.3 2.2-.18 3.12-1.1 3.3-3.3Z" />,
-  send: <path d="M12 3.6 18.9 10.5l-1.06 1.06-5.09-5.09V20.4h-1.5V6.47l-5.09 5.09L5.1 10.5 12 3.6Z" />,
+  spark: <path fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" strokeLinecap="round" d="M3 14L6 7L12 3L10 10L14 12L21 9L18 17L11 21Z M3 14L11 16L18 13 M11 16V21 M15 3L20 5L16 8Z" />,
+  send: <path fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" strokeLinecap="round" d="M3 11L21 3L13 21L10 14Z M10 14L21 3" />,
   stop: <path d="M8 6.5h8A1.5 1.5 0 0 1 17.5 8v8a1.5 1.5 0 0 1-1.5 1.5H8A1.5 1.5 0 0 1 6.5 16V8A1.5 1.5 0 0 1 8 6.5Z" />,
   retry: <path d="M12 4.5a7.5 7.5 0 0 1 6.9 4.55V5.5h1.5V11.5h-6V10h3.6A6 6 0 1 0 18 12h1.5A7.5 7.5 0 1 1 12 4.5Z" />,
   chevron: <path d="m7.06 9 4.94 4.94L16.94 9 18 10.06l-6 6-6-6L7.06 9Z" />,
@@ -121,14 +124,7 @@ const Icon = ({ name, size = 16 }) => (
   </svg>
 );
 
-/** The window's mark: three layers of stone, widest at the base. */
-const Logo = ({ health }) => (
-  <svg className={`logo ${health}`} width="30" height="30" viewBox="0 0 256 256" aria-hidden="true">
-    <rect className="logo-page" x="88" y="40" width="80" height="48" />
-    <rect className="logo-page" x="56" y="104" width="144" height="48" />
-    <rect className="logo-page" x="24" y="168" width="208" height="48" />
-  </svg>
-);
+const Logo = ({ health }) => <img className={`logo ${health}`} src="icon.svg" width="36" height="36" alt="" />;
 
 const TYPE_LABEL = { project: 'Project', person: 'Person', preference: 'Preference', decision: 'Decision', howto: 'How-to', reference: 'Reference', topic: 'Topic' };
 const TypeChip = ({ type }) => <span className={`chip type-${type}`}>{TYPE_LABEL[type] || type}</span>;
@@ -237,7 +233,7 @@ function Tabs({ view, inboxCount, asking }) {
     <nav className="tabs" role="tablist">
       {tabs.map(([id, label, count]) => (
         <button key={id} role="tab" aria-selected={active === id} className={active === id ? 'on' : ''} onClick={() => go(`#/${id}`)}>
-          {id === 'ask' && <Icon name="spark" size={13} />}
+          <Icon name={id === 'ask' ? 'spark' : id === 'activity' ? 'log' : id} size={16} />
           {label}
           {count > 0 && <span className="count">{count}</span>}
           {id === 'ask' && asking && <span className="busy-dot" title="Answering a question" />}

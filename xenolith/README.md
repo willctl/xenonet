@@ -4,7 +4,7 @@
 
 [Watch the 32-second demo](docs/showcase/xenolith-demo.mp4) · [Audit findings](docs/security-audit.md)
 
-**Shared context for SI.**
+**Shared context for your apps and agents.**
 
 Xenolith is shared context in plain Markdown: one folder that every session on
 your computer reads and writes, whatever app or model it runs on. Any MCP client
@@ -1054,8 +1054,7 @@ Xenolith window (below). **Right click** shows the menu:
 - restart service;
 - quit.
 
-Starting the tray again while it runs opens the window. The icon is three layers of stone, widest at the base, in the square style of
-XenoNet's mark. It is mint when healthy, has an amber dot when it needs
+Starting the tray again while it runs opens the window. The icon is a split stone with a crystal inside. It is mint when healthy, has an amber dot when it needs
 attention, and is grey with a red dot when the service is down. `assets/icon/xenolith-16.svg` is
 fitted to the 16 px grid that the tray uses at 100% scaling, and
 `xenolith.svg` draws 20 px and up. `npm run icons` builds `dist/icons/*.ico`
