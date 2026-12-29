@@ -45,3 +45,36 @@ fn shader_vertex_layout_includes_crystal_and_detached_cap() {
     }
     assert_eq!(seen, [true; 3]);
 }
+
+#[test]
+fn one_page_preview_is_short_and_inert() {
+    let page = json!({"title":"Plan","body":format!("# Plan\n## Decisions\n<script>test</script>\n{}", "é".repeat(600))});
+    let h = preview(&page);
+    assert!(h.contains("Decisions") && h.contains("&lt;script&gt;") && h.contains("…"));
+    assert!(!h.contains("<script>") && !h.contains("# Plan") && h.matches('é').count() < 420);
+    assert!(preview(&V::Null).is_empty());
+}
+
+#[test]
+fn inbox_explains_filing_state_and_only_offers_relevant_actions() {
+    let mut notes = json!({"notes":[{"id":"n","title":"Pickup","app":"Desk","status":"pending","attempts":0}]});
+    let status = json!({"curator":{"running":false}});
+    let h = inbox(&notes, &V::Null, &status, true, &[]);
+    assert!(h.contains("Waiting to file") && h.contains("Saved by Desk") && h.contains("Open settings"));
+    assert!(!h.contains("Attempts 0") && !h.contains("Retry failed") && !h.contains("Pause filing"));
+    notes["notes"][0]["status"] = json!("dead");
+    notes["notes"][0]["attempts"] = json!(3);
+    let h = inbox(&notes, &V::Null, &status, true, &[]);
+    assert!(h.contains("Retry failed") && h.contains("Attempts 3") && h.contains("Filing failed"));
+    assert!(!inbox(&notes, &V::Null, &status, false, &[]).contains("Retry failed"));
+}
+
+#[test]
+fn settings_explains_waiting_notes_before_diagnostics() {
+    let nav = tabs("status", &V::Null);
+    assert!(nav.contains("Settings") && nav.contains("Library") && nav.contains("History"));
+    let st = json!({"queue":{"pending":2},"attention":[{"id":"curator-stopped","command":"restart"}]});
+    let html = status(&st, &V::Null, true, false);
+    assert!(html.contains("2 notes are waiting") && html.contains("Filing resumes"));
+    assert!(html.find("2 notes").unwrap() < html.find("Diagnostics").unwrap());
+}

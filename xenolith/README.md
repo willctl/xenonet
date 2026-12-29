@@ -776,9 +776,8 @@ in, and asks each whether it is signed in. It never reads a credential file.
   picks it up within a second (on a Mac, where Claude Code keeps its sign-in in the
   Keychain, within two minutes, or at once with **Check again**). `xenolith sign-in claude` (or `codex`) and the
   tray's Curator menu do it too.
-- **Needs attention.** Each problem in the window's Status tab has buttons for the
-  ways out of it: use the other agent, copy the sign-in command, choose a model, check
-  again, retry failed notes. `xenolith status` prints the command to run. A usage
+- **Needs attention.** Open **Settings** to see what needs fixing. You can switch agents,
+  copy a sign-in command, choose a model, check again or retry failed notes. `xenolith status` prints the command to run. A usage
   limit ends by itself, so it only shows once notes have waited 30 minutes.
 
 What a run gets:
@@ -901,12 +900,12 @@ What a run gets:
   or `off`. A schedule that cannot be read runs the default, and `/status`
   names the problem. `curator.lint: "off"` in one computer's `config.json`
   turns cleanups off there, whatever the folder's schedule says.
-- **Revert.** Each curator page change in the window's Activity has a **Revert**
+- **Revert.** Each curator page change in **History** has a **Revert**
   button. It restores the `.history/` copy if the page is still exactly what
   that batch wrote, which it checks against the audit record's hashes.
   Otherwise it offers to ask the curator, in a note from you, to undo the change
   on the current page.
-- **Forget.** The window's Status tab has a Forget box. It lists every copy of a
+- **Forget.** Open **Settings** and choose **Remove sensitive text**. It lists every copy of a
   piece of text, with the text masked: pages and their `.history/`, filed notes,
   audit records, held changes, Ask, the log, the inbox and the request logs.
   Then it redacts every copy and leaves a tombstone in `.curator/forgotten/` that
@@ -941,7 +940,7 @@ What a run gets:
 - **Audit.** The curator writes `.curator/audit/YYYY/MM/<id>.json` for every
   filed note. It records what changed, why, the base and new hashes, the
   `.history/` copy, the model and the batch.
-- **Models.** The window's Status tab has a **Models** card. For the curator
+- **Models.** Open **Settings** and choose **Models and sign-in**. For the curator
   and for Ask, pick any Claude or ChatGPT model your accounts offer and a reasoning
   level, or keep the default: `config.json`, then the [agents](#agents)' default with
   medium reasoning for the curator, and the curator's model with low reasoning for
@@ -1048,7 +1047,7 @@ the curator does: the service account must not have your model sign-in.
   with a 503 and the reason. It also refuses a question that contains a secret.
 - **Settings.** The `ask` object in `config.json` takes `model` (default: the
   curator's) and `reasoningEffort` (`low`), the defaults under the window's
-  choice (Status > Models), `timeoutSeconds` (180),
+  choice (Settings > Models and sign-in), `timeoutSeconds` (180),
   `maxConcurrent` (2), `queueSeconds` (600), `keepDays` (14) and `keepMax` (200).
 - **Request log.** The curator writes `kind: "ask"` lines (start, done with
   result, searches, reads, sources, usage). The agent's own tool calls appear as
@@ -1108,16 +1107,16 @@ not recorded). The window has a search box and five tabs:
   [Ask](#ask-agentic-search)). Each search and read appears as it happens, then
   the answer with numbered sources. Follow-ups keep the conversation, and the tab
   lists recent conversations.
-- **Pages** filters by type and renders each page from Markdown, with clickable
+- **Library** filters pages by type and renders each page from Markdown, with clickable
   `[[links]]`, **Linked from** (backlinks), **Links to**, earlier versions, and
   actions that copy the `[[link]]` or the file path.
-- **Activity** shows the log by day (what happened, page changes, or
+- **History** shows the log by day (notes, page changes, or
   everything), with each entry's app and linked pages, and its full text on a
   click.
-- **Inbox** lists notes waiting for the curator (waiting, retrying, or failed
-  with the last error), and has pause and resume.
-- **Status** shows the service, the curator (model, sign-in, last run), the
-  queue and requests.
+- **Inbox** shows which notes are waiting to be filed and which changes need your review.
+  Open **Filing settings** to pause filing, change approvals or schedule cleanup.
+- **Settings** shows what needs attention and how to fix it. Expand **Connection details**
+  for the host's local address and memory folder, or **Diagnostics** for the last run and queue.
 
 The window reads a small JSON API
 on the same port: `/api/status`, `/api/pages`, `/api/page?slug=`,

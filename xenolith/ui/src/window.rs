@@ -40,9 +40,23 @@ fn route() -> (String, String) {
     let hash = win().location().hash().unwrap_or_default();
     let path = hash.trim_start_matches("#/");
     let (k, v) = path.split_once('/').unwrap_or((path, ""));
-    (if k.is_empty() { "pages" } else { k }.into(), js_sys::decode_uri_component(v).map(String::from).unwrap_or_default())
+    let k = match k {
+        "settings" => "status",
+        "library" => "pages",
+        "history" => "activity",
+        "" => "pages",
+        other => other,
+    };
+    (k.into(), js_sys::decode_uri_component(v).map(String::from).unwrap_or_default())
 }
 fn go(path: &str) {
+    let path = match path {
+        "status" => "settings",
+        "pages" => "library",
+        "activity" => "history",
+        "status/models" => "settings/models",
+        other => other,
+    };
     search().set_value("");
     if win().location().hash().unwrap_or_default() == format!("#/{path}") {
         reset()
@@ -96,7 +110,7 @@ fn owner_key() -> Option<String> {
     let hash = win().location().hash().unwrap_or_default();
     if let Some(key) = hash.trim_start_matches('#').split('&').find_map(|p| p.strip_prefix("owner=")) {
         if let Ok(h) = win().history() {
-            let _ = h.replace_state_with_url(&JsValue::NULL, "", Some("#/pages"));
+            let _ = h.replace_state_with_url(&JsValue::NULL, "", Some("#/library"));
         }
         if key.len() == 64 && key.bytes().all(|b| b.is_ascii_hexdigit()) {
             if let Some(st) = storage {
@@ -158,15 +172,18 @@ fn reset() {
 }
 fn header(status: &V, route: &str) {
     let (kind, label) = match s(&status["health"]) {
-        "ok" => ("ok", "Healthy"),
+        "ok" => ("ok", "Connected"),
         "" => ("down", "Offline"),
-        _ => ("warn", "Degraded"),
+        _ if status["curator"]["paused"] == true => ("warn", "Filing paused"),
+        _ if status["curator"]["running"] == false => ("warn", "Filing stopped"),
+        _ => ("warn", "Needs attention"),
     };
     let health = el("health");
     health.set_class_name(&format!("pill pill-{kind}"));
     health.set_inner_html(&format!("<span class=\"dot\"></span>{label}"));
-    let sub = if status.is_null() { "Reconnecting…".into() } else { format!("{} · v{}", status["curator"]["state"].as_str().unwrap_or("curator"), s(&status["version"])) };
-    el("sub").set_text_content(Some(&sub));
+    let sub = if status.is_null() { "Reconnecting…" } else { "Shared memory" };
+    el("sub").set_text_content(Some(sub));
+    health.set_attribute("title", "Open settings and diagnostics").ok();
     let nav = views::tabs(route, status);
     let tabs = el("tabs");
     if tabs.get_attribute("data-key").as_deref() != Some(nav.as_str()) {
@@ -240,7 +257,20 @@ fn refresh(quiet: bool) {
 }
 async fn load(route: &str, arg: &str, query: &str, filter: &str, owner: bool) -> Result<String, String> {
     if !query.is_empty() {
-        return Ok(views::search(&get(&format!("search?q={}&scope={}&limit=30", enc(query), enc(filter))).await?, query, filter));
+        let hits = get(&format!("search?q={}&scope={}&limit=30", enc(query), enc(filter))).await?;
+        let mut html = views::search(&hits, query, filter);
+        if STATUS.with_borrow(|st| st["curator"]["running"] == false || st["curator"]["paused"] == true) {
+            html += r#"<button class="ghost waiting-link" data-action="inbox">Recent notes may still be in the inbox →</button>"#;
+        }
+        if let [hit] = arr(&hits["results"])
+            && hit["kind"] == "page"
+            && query.chars().count() >= 3
+            && let Some(slug) = s(&hit["target"]).split('#').next().filter(|id| !id.is_empty())
+            && let Ok(page) = get(&format!("page?slug={}", enc(slug))).await
+        {
+            html += &views::preview(&page);
+        }
+        return Ok(html);
     }
     let status = STATUS.with_borrow(Clone::clone);
     let cached = INDEX.with_borrow(Clone::clone);

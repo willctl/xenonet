@@ -15,7 +15,7 @@
   --border-strong: rgba(125, 140, 153, 0.3);
   --text: #dce6ee;
   --text-2: #b4c2cd;
-  --muted: #7d8c99;
+  --muted: #94a5b3;
   --accent: #39ff9f;
   --accent-2: #5fe1ff;
   --accent-soft: rgba(57, 255, 159, 0.1);
@@ -1985,3 +1985,43 @@ summary { cursor:pointer; color:var(--accent-text); margin:8px 0; }
   .row.location { flex-direction:column; align-items:stretch; gap:5px; }
 }
 .md pre code { white-space:pre; overflow-wrap:normal; }
+
+.filing {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  color: var(--warn);
+  background: var(--warn-soft);
+}
+.filing-settings > summary { font-weight: 600; }
+.filing-settings[open] > * + * { margin-top: 10px; }
+.note-card .card-meta { gap: 4px 18px; }
+.note-card .bad:empty { display: none; }
+.note-card .small-md { font-size: 14px; }
+.excerpt { padding: 4px 16px 16px; overflow-wrap: anywhere; line-height: 1.55; }
+.excerpt strong { display: block; margin-top: 12px; }
+.excerpt p { margin: 4px 0; color: var(--text-2); }
+.remedy > strong { color: var(--warn); }
+.remedy code { display: block; overflow-wrap: anywhere; margin-bottom: 10px; }
+
+.note-card .chip { text-transform: none; font-size: 12px; }
+.excerpt .section-label { margin: 14px 0 8px; }
+.filing .grow { flex: 1 1 240px; }
+.remedy code { white-space: pre-wrap; }
+@media (max-width: 420px) {
+  .top { flex-wrap: wrap; row-gap: 6px; }
+  .note-card .card-head { flex-wrap: wrap; }
+  .note-card .card-title { flex: 1 1 155px; white-space: normal; overflow-wrap: anywhere; }
+}
+
+.settings-title { margin: 2px 0 6px; font-size: 20px; line-height: 1.3; }
+.diagnostics > summary, .card details > summary { font-weight: 600; }
+.diagnostics > section { margin-top: 12px; }
+#models h3 { margin-top: 0; }
+.ask-hero { margin-bottom: 16px; }
+.composer + p:empty { display: none; }
+.composer + p { margin: 12px 0 6px; }
+
+#health::after { content: "›"; font-size: 16px; line-height: 1; }
+.waiting-link { margin: 12px 0 0; color: var(--accent-text); }

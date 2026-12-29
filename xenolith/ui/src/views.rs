@@ -44,9 +44,9 @@ pub fn chrome() -> String {
         r##"<div class="app"><div class="chrome">
  <header class="top"><button id="dock" aria-label="Inspect the Xenolith crystal" title="Inspect the crystal" data-action="inspect">
  <span id="mineral" class="mineral"><canvas id="stone" width="256" height="256" aria-hidden="true"></canvas><img src="icon.svg" alt=""></span>
- </button><button id="brand" class="brand" data-action="pages" title="Xenolith · Pages"><span class="brand-text"><span class="name">Xenolith</span><span class="sub" id="sub">Connecting…</span></span></button>
+ </button><button id="brand" class="brand" data-action="pages" title="Xenolith · Library"><span class="brand-text"><span class="name">Xenolith</span><span class="sub" id="sub">Connecting…</span></span></button>
  <button id="health" class="pill pill-wait" data-action="status"><span class="dot"></span>Connecting</button></header>
- <div class="search">{}<input id="search" type="search" autocomplete="off" maxlength="200" placeholder="Search pages, notes and the log" aria-label="Search shared context"><kbd>/</kbd></div>
+ <div class="search">{}<input id="search" type="search" autocomplete="off" maxlength="200" placeholder="Search pages, notes and history" aria-label="Search shared context"><kbd>/</kbd></div>
  <nav id="tabs" class="tabs" aria-label="Xenolith"></nav></div>
  <dialog id="observatory" aria-labelledby="stone-title"><div class="card-head"><span class="grow" id="stone-title">Xenolith</span><button class="btn" data-action="close" autofocus>Close</button></div>
  <div id="stage"></div><div class="card-head"><span class="grow" id="engine">SVG</span><button class="btn" data-action="motion" id="play">Pause motion</button></div></dialog>
@@ -63,7 +63,8 @@ pub fn tabs(route: &str, status: &V) -> String {
         r => r,
     };
     let mut h = String::new();
-    for (id, symbol, title) in [("pages", "pages", "Pages"), ("ask", "spark", "Ask"), ("activity", "log", "Activity"), ("inbox", "inbox", "Inbox"), ("status", "status", "Status")]
+    for (id, symbol, title) in
+        [("pages", "pages", "Library"), ("ask", "spark", "Ask"), ("activity", "log", "History"), ("inbox", "inbox", "Inbox"), ("status", "settings", "Settings")]
     {
         let active = if group == id { "class=\"on\" aria-current=\"page\"" } else { "" };
         let badge = if id == "inbox" && count > 0 {
@@ -110,7 +111,7 @@ pub fn detail(p: &V, list: &[V], note: bool) -> String {
     h += "</div><div class=\"page-head\"><div class=\"page-kicker\">";
     if note {
         h += if p["filed"] == true { "Filed note" } else { "In inbox" };
-        h += &format!(" · {} · {}", e(&p["app"]), e(&p["source"]));
+        h += &format!(" · App · {} · Source · {}", e(&p["app"]), e(&p["source"]));
     } else {
         h += &chip(p);
     }
@@ -119,7 +120,7 @@ pub fn detail(p: &V, list: &[V], note: bool) -> String {
     }
     h += &format!("</div><h1>{}</h1><p class=\"lede\">{}</p>", e(&p["title"]), e(&p["summary"]));
     if note {
-        h += &date(&p["submitted"]);
+        h += &format!("Saved {}", date(&p["submitted"]));
         h += &render(s(&p["status"]), list);
     } else {
         h += &format!("<div class=\"page-meta\">Updated {} {} · {} words", date(&p["updated"]), e(&p["updatedBy"]), e(&p["words"]));
@@ -179,8 +180,31 @@ pub fn question(q: &str) -> bool {
                 | "find"
         )
 }
+/// Show a bounded excerpt, with no links or interactive Markdown inside the preview.
+pub fn preview(page: &V) -> String {
+    let text = s(&page["body"]);
+    let body = text.strip_prefix(&format!("# {}\n", s(&page["title"]))).unwrap_or(text);
+    let mut lines = body.lines().map(str::trim).filter(|l| !l.is_empty());
+    let mut h = String::new();
+    let mut left = 420;
+    for line in lines.by_ref().take(7) {
+        if left == 0 {
+            break;
+        }
+        let tag = if line.starts_with('#') { "strong" } else { "p" };
+        let mut chars = line.trim_start_matches('#').trim_start().chars();
+        let part: String = chars.by_ref().take(left).collect();
+        left -= part.chars().count();
+        let end = if chars.next().is_some() { "…" } else { "" };
+        write!(h, "<{tag}>{}{end}</{tag}>", esc(&part)).unwrap();
+    }
+    if h.is_empty() {
+        return h;
+    }
+    format!(r#"<section class="excerpt"><h3 class="section-label">Page preview</h3>{h}</section>"#)
+}
 pub fn search(r: &V, q: &str, filter: &str) -> String {
-    let mut h = filters(&[("all", "All".into()), ("pages", "Pages".into()), ("log", "Activity".into()), ("notes", "Notes".into())], filter);
+    let mut h = filters(&[("all", "All".into()), ("pages", "Pages".into()), ("log", "History".into()), ("notes", "Notes".into())], filter);
     h += &format!(r#"<div class="list"><button class="card hit" data-action="ask-search">{} Ask Xenolith · {}</button>"#, icon("spark"), esc(q));
     for item in arr(&r["results"]) {
         let mut body = String::new();
@@ -201,7 +225,7 @@ pub fn search(r: &V, q: &str, filter: &str) -> String {
     h + "</div>"
 }
 pub fn activity(data: &V, list: &[V], day: &str, filter: &str) -> String {
-    let mut h = if day.is_empty() { filters(&[("all", "Everything".into()), ("notes", "What happened".into()), ("pages", "Page changes".into())], filter) } else { back() };
+    let mut h = if day.is_empty() { filters(&[("all", "Everything".into()), ("notes", "Notes".into()), ("pages", "Page changes".into())], filter) } else { back() };
     let mut found = false;
     for d in arr(&data["days"]).iter().filter(|d| day.is_empty() || d["date"] == day) {
         let mut first = true;
@@ -233,7 +257,7 @@ pub fn activity(data: &V, list: &[V], day: &str, filter: &str) -> String {
         }
     }
     if !found {
-        h += "<p>No activity for this period.</p>";
+        h += "<p>No entries here yet. <a href=\"#/inbox\">Check the inbox</a> for notes waiting to be filed.</p>";
     }
     h
 }
@@ -243,7 +267,7 @@ pub fn ask(a: &V, list: &[V], status: &V, id: &str) -> String {
     let live = matches!(s(&a["status"]), "running" | "queued" | "stalled");
     if id.is_empty() {
         h += &format!(
-            "<div class=\"ask-hero\"><div class=\"ask-hero-mark\">{}</div><div><h2>Ask Xenolith</h2><p>Search pages, activity and unfiled notes for an answer with sources.</p></div></div>",
+            "<div class=\"ask-hero\"><div class=\"ask-hero-mark\">{}</div><div><h2>Ask Xenolith</h2><p>Ask a question about your saved work. Follow the sources to check the answer.</p></div></div>",
             icon("spark")
         );
     } else {
@@ -251,7 +275,7 @@ pub fn ask(a: &V, list: &[V], status: &V, id: &str) -> String {
         for turn in arr(&a["thread"]).iter().chain([a]) {
             h += &format!("<section class=\"turn\"><div class=\"question\"><h2>{}</h2></div><span class=\"chip\">{}</span>", e(&turn["question"]), e(&turn["status"]));
             if !arr(&turn["events"]).is_empty() {
-                h += "<details class=\"trace\"><summary>Activity</summary>";
+                h += "<details class=\"trace\"><summary>How Xenolith searched</summary>";
                 for ev in arr(&turn["events"]) {
                     if matches!(s(&ev["type"]), "thought" | "tool" | "step" | "call" | "result" | "tool_start" | "tool_end") || !ev["tool"].is_null() {
                         h += &format!("<p class=\"small\">{} {} {} {} {}</p>", e(&ev["tool"]), e(&ev["text"]), e(&ev["args"]["query"]), e(&ev["args"]["target"]), e(&ev["status"]));
@@ -290,7 +314,7 @@ pub fn ask(a: &V, list: &[V], status: &V, id: &str) -> String {
         return h;
     }
     let blocker = if status["ask"]["running"] != true {
-        "Start the curator to ask a question."
+        "The curator needs to be running to answer questions."
     } else if status["ask"]["signedIn"] == false {
         status["ask"]["problem"].as_str().unwrap_or("Sign in to an agent to ask a question.")
     } else {
@@ -302,12 +326,17 @@ pub fn ask(a: &V, list: &[V], status: &V, id: &str) -> String {
         if blocker.is_empty() { "" } else { "disabled" },
         esc(blocker)
     );
-    if id.is_empty() {
+    if !blocker.is_empty() {
+        h += &btn("Open settings", "status", V::Null);
+    }
+    if id.is_empty() && blocker.is_empty() {
         h += &btn("What changed today?", "suggest", json!("What changed today?"));
         if let Some(p) = list.iter().find(|p| p["type"] == "project") {
             let q = format!("What is still open for {}?", s(&p["title"]));
             h += &btn(&q, "suggest", json!(q));
         }
+    }
+    if id.is_empty() && !arr(&a["asks"]).is_empty() {
         h += "<h3 class=\"section-label\">Recent questions</h3><div class=\"list\">";
         for q in arr(&a["asks"]) {
             h += &format!(
@@ -331,23 +360,44 @@ fn decision(item: &V, action: &str) -> V {
 pub fn inbox(boxed: &V, held: &V, status: &V, owner: bool, list: &[V]) -> String {
     let mut h = String::from("<div class=\"list\">");
     let pause = boxed["paused"] == true;
-    h += &format!(
-        "<div class=\"card\"><div class=\"card-head\"><strong class=\"grow\">Curator · {}</strong>{}{}</div></div>",
-        if pause { "paused".into() } else { esc(status["curator"]["state"].as_str().unwrap_or("not running")) },
-        btn(if pause { "Resume" } else { "Pause" }, "curator", json!({"paused":!pause})),
-        btn("Retry failed", "curator", json!({"retry":true}))
-    );
+    let stopped = status["curator"]["running"] == false;
+    let failed = arr(&boxed["notes"]).iter().any(|n| n["status"] == "dead") || status["queue"]["dead"].as_u64().unwrap_or(0) > 0;
+    if pause || stopped || failed {
+        let message = if pause {
+            "Filing is paused."
+        } else if stopped {
+            "Filing stopped. The curator will pick up waiting notes when it restarts."
+        } else {
+            "Some notes could not be filed."
+        };
+        write!(h, r#"<div class="card filing"><strong class="grow">{message}</strong>"#).unwrap();
+        if stopped || !owner {
+            h += &btn("Open settings", "status", V::Null);
+        }
+        if pause && owner {
+            h += &btn("Resume", "curator", json!({"paused":false}));
+        }
+        if failed && owner {
+            h += &btn("Retry failed", "curator", json!({"retry":true}));
+        }
+        h += "</div>";
+    }
     if !owner {
         h += "<p class=\"muted\">Open Xenolith from the tray to decide changes and edit settings.</p>";
     }
+    let mut settings = String::from(r#"<details class="card filing-settings"><summary>Filing settings</summary>"#);
+    if owner && !pause && !stopped {
+        settings += &btn("Pause filing", "curator", json!({"paused":true}));
+    }
+
     let cleanup = &status["cleanup"];
-    h += &format!("<fieldset class=\"card\" {}><strong>Approvals · {}</strong><p>{}</p>", controls(owner), e(&held["approvals"]), e(&held["approvalsProblem"]));
+    settings += &format!("<fieldset class=\"card\" {}><strong>Change approval · {}</strong><p>{}</p>", controls(owner), e(&held["approvals"]), e(&held["approvalsProblem"]));
     for (id, name) in [("manual", "Ask me first"), ("auto", "Automatic")] {
         if held["approvals"] != id {
-            h += &btn(name, "settings", json!({"approvals":id}));
+            settings += &btn(name, "settings", json!({"approvals":id}));
         }
     }
-    h += &format!(
+    settings += &format!(
         r#"</fieldset><fieldset class="card"><details id="schedule-editor"><summary>Cleanup · {}</summary><p>{} {}</p>
  <label>Frequency<select id="preset"><option value="custom">Custom schedule</option><option value="daily">Daily</option><option value="weekly">Weekly</option><option value="off">Off</option></select></label>
  <label>Time<input id="clock" type="time" value="03:00"></label><label>Day<select id="weekday">"#,
@@ -356,17 +406,22 @@ pub fn inbox(boxed: &V, held: &V, status: &V, owner: bool, list: &[V]) -> String
         date(&cleanup["next"])
     );
     for (i, day) in ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"].iter().enumerate() {
-        h += &format!("<option value=\"{}\">{day}</option>", (i + 1) % 7);
+        settings += &format!("<option value=\"{}\">{day}</option>", (i + 1) % 7);
     }
-    h += &format!(
+    settings += &format!(
         r#"</select></label><label>Custom cron<input id="cron" value="{}"></label><p id="preview"></p><button class="btn" data-action="preview">Preview</button><button class="btn" data-action="schedule">Save</button></details></fieldset>"#,
         e(&cleanup["schedule"])
     );
+    settings += "</details>";
+    if !s(&held["approvalsProblem"]).is_empty() || !s(&cleanup["problem"]).is_empty() {
+        h += "<p class=\"bad\">Check filing settings for approval or cleanup issues.</p>";
+    }
+    h += &settings;
     let clean: Vec<_> = arr(&held["changes"]).iter().filter(|c| c["kind"] == "lint").map(|c| decision(c, "approve")).collect();
     if owner && clean.len() > 1 {
         h += &btn(&format!("Approve {} cleanups", clean.len()), "bulk", V::Array(clean));
     }
-    for (kind, title) in [("forget", "Forget requests"), ("changes", "Needs your OK"), ("auto", "Applied automatically")] {
+    for (kind, title) in [("forget", "Removal requests"), ("changes", "Review changes"), ("auto", "Applied automatically")] {
         if arr(&held[kind]).is_empty() {
             continue;
         }
@@ -434,17 +489,14 @@ pub fn inbox(boxed: &V, held: &V, status: &V, owner: bool, list: &[V]) -> String
         h += "<p>No notes waiting.</p>";
     }
     for n in arr(&boxed["notes"]) {
-        h += &format!(
-            r##"<div class="card"><a class="card-title" href="#/note/{}">{}</a><div class="card-meta">{} · {} {} {}</div><div class="md small-md clamp">{}</div><p class="bad">{}</p></div>"##,
-            e(&n["id"]),
-            e(&n["title"]),
-            e(&n["app"]),
-            e(&n["status"]),
-            e(&n["attempts"]),
-            date(&n["submitted"]),
-            render(s(&n["body"]), list),
-            e(&n["lastError"])
-        );
+        let state = match s(&n["status"]) {
+            "pending" => "Waiting to file",
+            "dead" => "Filing failed",
+            "filed" => "Filed",
+            other => other,
+        };
+        let retries = n["attempts"].as_u64().filter(|a| *a > 0).map(|a| format!("<span>Attempts {a}</span>")).unwrap_or_default();
+        write!(h,r##"<article class="card note-card"><div class="card-head"><a class="card-title" href="#/note/{}">{}</a><span class="chip">{}</span></div><div class="md small-md clamp">{}</div><div class="card-meta"><span>Saved by {}<span class="app-kind"> (app)</span></span><span>Saved {}</span>{retries}</div><p class="bad">{}</p></article>"##,e(&n["id"]),e(&n["title"]),esc(state),render(s(&n["body"]),list),e(&n["app"]),date(&n["submitted"]),e(&n["lastError"])).unwrap();
     }
     h + "</div>"
 }
@@ -468,20 +520,38 @@ pub fn status(v: &V, m: &V, owner: bool, still: bool) -> String {
         return "<h2>Service offline</h2><p>Restart the service from the tray. Xenolith will reconnect automatically.</p>".into();
     }
     let mut h = String::from("<div class=\"list\">");
+    h += "<h2 class=\"settings-title\">Settings</h2>";
     for a in arr(&v["attention"]) {
-        h += &format!("<div class=\"card\"><strong>Needs attention</strong><p>{}</p><code>{}</code>", e(&a["text"]), e(&a["command"]));
+        h += &format!(
+            "<div class=\"card remedy\"><strong>{}</strong>",
+            if a["id"] == "curator-stopped" && !s(&a["command"]).is_empty() { "The curator is stopped. New notes stay in the inbox.".into() } else { e(&a["text"]) }
+        );
+        if a["id"] == "curator-stopped" {
+            let count = v["queue"]["pending"].as_u64().unwrap_or(0);
+            let waiting = match count {
+                0 => String::new(),
+                1 => "1 note is waiting. ".into(),
+                n => format!("{n} notes are waiting. "),
+            };
+            write!(h, "<p>{waiting}Filing resumes when the curator restarts. Check the inbox to confirm.</p>").unwrap();
+        }
+        if !s(&a["command"]).is_empty() {
+            h += &format!("<p>Run on the computer hosting Xenolith</p><code>{}</code>", e(&a["command"]));
+        }
         for fix in arr(&a["fixes"]) {
-            h += &btn(s(&fix["label"]), "fix", fix.clone());
+            let label = if fix["do"] == "copy" && fix["text"] == a["command"] && !s(&a["command"]).is_empty() { "Copy command" } else { s(&fix["label"]) };
+            h += &btn(label, "fix", fix.clone());
         }
         h += "</div>";
     }
     h += &format!(
-        "<section class=\"card\"><div class=\"card-head\"><strong class=\"grow\">Service · v{}</strong>{}</div><p>{} requests in the last 15 minutes</p>",
+        "<section class=\"card\"><div class=\"card-head\"><strong class=\"grow\">Xenolith · v{}</strong>{}</div><p>{} requests in the last 15 minutes</p>",
         e(&v["version"]),
         btn(if still { "Enable motion" } else { "Pause motion" }, "motion", V::Null),
         e(&v["requests"]["last15m"])
     );
-    for (label, k) in [("MCP URL", "mcpUrl"), ("Folder", "wikiDir")] {
+    h += r##"<p><a href="#/inbox">Manage filing, approvals and cleanup in the inbox</a></p><details><summary>Connection details</summary><p class="muted">These paths belong to the host. Remote apps need their own authenticated connection.</p>"##;
+    for (label, k) in [("Local MCP URL", "mcpUrl"), ("Memory folder", "wikiDir")] {
         h += &format!(
             r#"<div class="row location"><span class="k">{label}</span><button class="btn" data-action="copy" data-value="{}" title="{}" aria-label="Copy {label}"><span>{}</span>{}</button></div>"#,
             esc(&v[k].to_string()),
@@ -490,8 +560,9 @@ pub fn status(v: &V, m: &V, owner: bool, still: bool) -> String {
             icon("copy")
         );
     }
-    h += "</section>";
-    for (name, key) in [("Curator", "curator"), ("Ask", "ask"), ("Queue", "queue"), ("Last write", "lastWrite"), ("Write lock", "lock")] {
+    h += "</details></section>";
+    h += r#"<details class="card diagnostics"><summary>Diagnostics</summary>"#;
+    for (name, key) in [("Note filing", "curator"), ("Questions", "ask"), ("Waiting notes", "queue"), ("Last save", "lastWrite"), ("Write lock", "lock")] {
         let Some(o) = v[key].as_object() else { continue };
         h += &format!("<section class=\"card\"><strong>{name}</strong>");
         for (k, x) in o.iter().filter(|(_, v)| !v.is_null() && !v.is_array() && !v.is_object()) {
@@ -512,7 +583,8 @@ pub fn status(v: &V, m: &V, owner: bool, still: bool) -> String {
         }
         h += "</section>";
     }
-    h += r#"<section class="card" id="models"><h3>Models</h3>"#;
+    h += "</details>";
+    h += r#"<section class="card" id="models"><h3>Models and sign-in</h3>"#;
     for a in arr(&m["agents"]) {
         h += &format!("<p>{} · {} {}</p>", e(&a["account"]), if a["ready"] == true { "ready" } else { "unavailable" }, e(&a["trouble"]));
     }
@@ -522,7 +594,7 @@ pub fn status(v: &V, m: &V, owner: bool, still: bool) -> String {
         h += &format!("<option value=\"{}\">{}</option>", e(&model["slug"]), e(&model["name"]));
     }
     h += "</datalist>";
-    for (role, label) in [("curator", "Curator"), ("ask", "Ask")] {
+    for (role, label) in [("curator", "Filing notes"), ("ask", "Answering questions")] {
         let r = &m[role];
         h += &format!(
             r#"<fieldset><legend>{label} · {}</legend><label>Model<input id="model-{role}" list="model-list" value="{}" placeholder="Use default"></label><label>Reasoning<select id="effort-{role}"><option value="">Default</option>"#,
@@ -537,7 +609,7 @@ pub fn status(v: &V, m: &V, owner: bool, still: bool) -> String {
         h += "</fieldset>";
     }
     h += &format!(
-        r#"</section><fieldset class="card" {}><strong>Forget</strong><p>Find every copy before permanently redacting text.</p><input aria-label="Exact text to forget" id="forget" placeholder="Exact text to forget" autocomplete="off"><label><input id="case" type="checkbox"> Ignore case</label><button class="btn" data-action="find">Find</button><div id="matches"></div></fieldset>"#,
+        r#"</section><fieldset class="card" {}><strong>Remove sensitive text</strong><p>Review matches before permanently removing text from memory.</p><input aria-label="Exact text to forget" id="forget" placeholder="Exact text to forget" autocomplete="off"><label><input id="case" type="checkbox"> Ignore case</label><button class="btn" data-action="find">Review matches</button><div id="matches"></div></fieldset>"#,
         controls(owner)
     );
     if !owner {

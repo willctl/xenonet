@@ -6,8 +6,8 @@ pub fn icon(name: &str) -> String {
         "inbox" => {
             r##"<path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" d="M3 13L6 5H9 M15 5H18L21 13V20H3V13H8L10 16H14L16 13H21 M12 2V11 M9 8L12 11L15 8" />"##
         }
-        "status" => {
-            r##"<path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" d="M12 2L21 7V17L12 22L3 17V7Z M3 7L12 12L21 7 M12 12V22 M8 5L17 10" />"##
+        "settings" => {
+            r##"<path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" d="M3 6H6 M12 6H21 M3 18H12 M18 18H21 M6 6L9 3L12 6L9 9Z M12 18L15 15L18 18L15 21Z M3 12H21" />"##
         }
         "search" => {
             r##"<path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" d="M3 8L8 3H14L18 7V13L13 18H7L3 14Z M15.5 15.5L21.5 21.5 M7 10L10 7H12" />"##
