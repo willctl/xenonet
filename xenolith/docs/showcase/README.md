@@ -2,8 +2,7 @@
 
 Claude Code saves a publishing decision and its rationale in a project space.
 Codex uses the same space on another machine to answer a question about it.
-The [setup guide](../../README.md#spaces-and-access) covers both syncing a
-space and granting a client remote access.
+You can [sync a space](../sync.md) or [connect a remote client](../clients.md).
 
 - [xenolith-demo.mp4](xenolith-demo.mp4): the video, 32 seconds, 1080 × 1350 at 24 fps, H.264 with stereo AAC audio. It works muted: the story is written on screen.
 - [poster.png](poster.png): the portrait cover, 1080 × 1350, the video's frame at 3 seconds.

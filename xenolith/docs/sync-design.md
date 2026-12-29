@@ -1,6 +1,6 @@
 # Sync between Xenoliths: `xenolith/sync/2`
 
-Status: built in 2.0. The [README](../README.md#sync-between-machines) says
+Status: built in 2.0. The [sync guide](sync.md) says
 how to use it; this is how it works. "Not built yet" at the end lists what's
 left.
 
@@ -300,8 +300,8 @@ settings. Ask runs on the machine where it's asked, on that machine's copy.
 
 ## Related
 
-- [README: Sync between machines](../README.md#sync-between-machines) and
-  [From 1.x to 2.0](../README.md#from-1x-to-20)
+- [Sync between machines](sync.md) and
+  [From 1.x to 2.0](upgrade.md)
 - [FORMAT.md](../FORMAT.md): the folder, the space marker and the `~` folders
 - XenoNet's [network.md](../../docs/design/network.md) (link/2, join/2,
   holders, `forward(alpn)`), [authorization.md](../../docs/design/authorization.md)
