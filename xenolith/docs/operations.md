@@ -34,7 +34,7 @@ the tray, browser and HTTP clients.
   them up while you are signed out).
 
 On macOS and Linux the server runs with `--exit-on-upgrade`, so an install
-restarts it the same way. The HTTP endpoints refuse any Host other than
+restarts it the same way. The loopback endpoints refuse any Host other than
 `127.0.0.1` or `localhost`, and any cross-origin browser request, so web pages
 cannot reach them, even through DNS rebinding.
 
@@ -58,7 +58,7 @@ folder in your home. On Windows:
 
 | Path | What |
 | --- | --- |
-| `%APPDATA%\Xenolith\config.json` | `wikiDir`, `version`, `httpPort`, `writeMode`, `curator`, `logs`, `publicUrl`, `defaultSpace` |
+| `%APPDATA%\Xenolith\config.json` | `wikiDir`, `version`, `httpPort`, `writeMode`, `curator`, `logs`, `publicUrl`, `https`, `defaultSpace` |
 | `%APPDATA%\Xenolith\access.json` | who may use which space, and the tokens' revocation ids and rows (yours alone) |
 | `%LOCALAPPDATA%\Xenolith\runtime\` | `xenolith.exe`, `xenolith-service.exe` and `ui/` (the Xenolith window) |
 | `%LOCALAPPDATA%\Xenolith\service\` | the service's ini |

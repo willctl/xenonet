@@ -99,11 +99,11 @@ impl Pairs {
         audit::best_effort(&paths, "token", "owner", vec![("subject", json!(subject)), ("level", json!(level)), ("revocation", json!(revocation))]);
         Reply::json(200, &json!({"jsonrpc":"2.0","id":1,"result":{"token":token,"id":rec.id,"projects":broker,"worker":worker,"expiresAt":expires}}))
     }
-    pub(super) fn issue(&self) -> Reply {
+    pub(super) fn issue(&self, app: &super::App) -> Reply {
         let Ok(mut code) = owner::secret() else { return unavailable() };
         code.truncate(32);
         *self.code.lock().unwrap() = Some((code.clone(), Instant::now() + Duration::from_secs(300)));
-        Reply::json(200, &json!({"code":code}))
+        Reply::json(200, &json!({"code":code,"url":format!("{}/ui/",app.https_url.clone().unwrap_or_else(||format!("http://127.0.0.1:{}",app.port)))}))
     }
     pub(super) fn revoke(&self, key: &str) {
         self.browsers.lock().unwrap().retain(|(real, _)| !owner::matches(real, key));

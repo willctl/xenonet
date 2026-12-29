@@ -126,8 +126,8 @@ the service before sending credentials. Opening the tray window signs
 you in. A browser starts at the sign-in screen unless it already has a
 session or an authenticated gateway supplies the owner credential.
 
-To connect a browser on Windows, macOS or Linux, open the trusted Xenolith
-address, then choose **Settings → Connect a browser → Create one-time code**
+Open the browser address shown in Settings. On the same computer the
+default is `http://127.0.0.1:47850/ui/`. Choose **Settings → Connect a browser → Create one-time code**
 in the tray window.
 Alternatively run `xenolith pair` on the server as its owner. Paste the code
 only into that Xenolith sign-in screen. It grants full owner access, including
@@ -136,8 +136,12 @@ Creating another browser code cancels the previous code. Use **Settings →
 Sign out of this tab** to revoke the session. It also expires after 12 hours
 or a service restart. Bookmark the page URL without any credentials.
 
-Keep the listener on loopback. Use HTTPS for remote clients. Keep the
-browser and MCP routes separate. A proxy must strip consumer-supplied
+Keep plain HTTP on loopback. For another computer, use
+[direct HTTPS](clients.md#host-without-a-proxy). The service checks its
+configured hostname and browser origin. It refuses the local owner header
+on HTTPS and keeps `/auth/proof`, `/status` and `/health` on loopback.
+
+If you run your own proxy, keep the browser and MCP routes separate. A proxy must strip consumer-supplied
 owner headers and enforce the public host, browser origin and request
 source before forwarding a browser request. Never publish an owner header
 or put it into a bookmark. A browser code does not work at the MCP endpoint.

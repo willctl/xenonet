@@ -12,6 +12,7 @@
 mod curator;
 mod http;
 mod httpd;
+mod https;
 mod keypipe;
 mod service;
 mod uiapi;

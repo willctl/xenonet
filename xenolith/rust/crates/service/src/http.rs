@@ -114,6 +114,7 @@ pub struct App {
     sessions: Sessions,
     pub counters: Counters,
     pub port: u16,
+    https_url: Option<String>,
     closing: AtomicBool,
     inflight: AtomicUsize,
     /// This start's owner key, or why it could not be written (approvals then wait for a restart).
@@ -234,7 +235,7 @@ fn public_url(config: &Value) -> Option<String> {
     config.get("publicUrl").and_then(Value::as_str).map(|u| u.trim().trim_end_matches('/').to_string()).filter(|u| valid_url(u))
 }
 
-/// Who is calling /status or the window's API: a local request (http.rs refuses any other).
+/// Identity after validating the local key or a paired browser session.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Caller {
     /// It showed this start's owner key: the window the tray opened ("owner"), or `xenolith` in a
@@ -323,6 +324,9 @@ pub fn status_report(app: &App, st: &State) -> Value {
     s.insert("startedAt".into(), json!(local_iso(&from_ms(started))));
     s.insert("uptimeSec".into(), json!(((now_ms() - started) as f64 / 1000.0).round() as i64));
     s.insert("wikiDir".into(), st.wiki_dir.as_ref().map(|d| json!(wiki::disp(d))).unwrap_or(Value::Null));
+    if let Some(url) = &app.https_url {
+        s.insert("httpsUrl".into(), json!(url));
+    }
     s.insert("mcpUrl".into(), json!(format!("http://127.0.0.1:{}/mcp", app.port)));
     s.insert("writeMode".into(), json!(if st.curated { "curated" } else { "direct" }));
     // Where the upgrade from 1.x stands: while it waits the service works as a folder reader and
@@ -581,7 +585,7 @@ fn challenge(resource: &Resource, error: Option<&str>, scope: Option<&str>, why:
 /// check has already run) and no proxy says it passed it on. A forwarder that adds none of those
 /// headers (a plain TCP tunnel) is indistinguishable from a local process: README, Security.
 fn is_local(req: &Request) -> bool {
-    !req.forwarded() && req.peer.is_none_or(|p| p.ip().is_loopback())
+    req.https.is_none() && !req.forwarded() && req.peer.is_none_or(|p| p.ip().is_loopback())
 }
 
 /// Resolve the bearer grant. A missing grant is always challenged.
@@ -638,18 +642,24 @@ fn authenticate(app: &App, req: &Request, resource: &Resource, bearer: &Option<O
 
 fn handle(app: &App, req: &Request, entry: &mut Entry) -> Reply {
     let host = req.header("host").unwrap_or_default().to_lowercase();
-    if host != format!("127.0.0.1:{}", app.port) && host != format!("localhost:{}", app.port) {
-        entry.result = Some("forbidden-host".into());
-        return Reply::json(403, &json!({ "error": "Forbidden: unexpected Host header" }));
-    }
-    if let Some(origin) = req.header("origin") {
-        // Loopback is not an origin: a page on another local server is still cross-origin.
-        // The listener is plain HTTP, and the browser must use this exact host and port.
-        let authority = if app.port == 80 { host.trim_end_matches(":80") } else { &host };
-        if !origin.eq_ignore_ascii_case(&format!("http://{authority}")) {
-            entry.result = Some("forbidden-origin".into());
-            return Reply::json(403, &json!({ "error": "Forbidden: cross-origin request" }));
+    let secure = req.https.is_some();
+    let authority = if let Some(expected) = &req.https {
+        if host != expected.as_ref() || req.forwarded() || req.header(owner::HEADER).is_some() {
+            entry.result = Some("forbidden-https".into());
+            return Reply::json(403, &json!({"error":"Use the configured HTTPS address without forwarding or local credentials."}));
         }
+        format!("https://{expected}")
+    } else {
+        if host != format!("127.0.0.1:{}", app.port) && host != format!("localhost:{}", app.port) {
+            entry.result = Some("forbidden-host".into());
+            return Reply::json(403, &json!({"error":"Forbidden: unexpected Host header"}));
+        }
+        let h = if app.port == 80 { host.trim_end_matches(":80") } else { &host };
+        format!("http://{h}")
+    };
+    if req.header("origin").is_some_and(|s| !s.eq_ignore_ascii_case(&authority)) {
+        entry.result = Some("forbidden-origin".into());
+        return Reply::json(403, &json!({"error":"Forbidden: cross-origin request"}));
     }
     // Browsers say who sent a request: refuse what another site's page sent (an <img> or a form needs
     // no CORS approval, so the Origin check alone does not stop it). Apps and the tray send no such header.
@@ -663,9 +673,19 @@ fn handle(app: &App, req: &Request, entry: &mut Entry) -> Reply {
     entry.path = path.clone();
     let method = req.method.as_str();
     let local = is_local(req);
-    let also = format!("http://{host}");
+    // The TLS socket admits browser sessions and scoped MCP clients. Never
+    // confer local privileges, even for a loopback peer with a valid key.
+    if secure
+        && !matches!(path.as_str(), "/mcp" | "/ui" | "/.well-known/oauth-protected-resource" | "/.well-known/oauth-protected-resource/mcp")
+        && !path.starts_with("/ui/")
+        && !path.starts_with("/api/")
+    {
+        return Reply::json(404, &json!({"error":"Use /ui/ or /mcp."}));
+    }
+    let browser = local || secure;
+    let also = authority;
     // Forwarded callers see the configured public URL in the resource metadata, when there is one.
-    let public = public_url(&app.state.read().unwrap().config).filter(|_| !local);
+    let public = public_url(&app.state.read().unwrap().config).filter(|_| !local && !secure);
     let resource = Resource { base: public.clone().unwrap_or_else(|| also.clone()) };
     // Tokens travel in the Authorization header only (RFC 6750 5.3): logs and histories keep URLs.
     if query.split('&').any(|kv| kv.split('=').next().is_some_and(|k| k.eq_ignore_ascii_case("access_token") || k.eq_ignore_ascii_case("token"))) || url.contains(xenolith_core::grants::PREFIX) {
@@ -702,27 +722,27 @@ fn handle(app: &App, req: &Request, entry: &mut Entry) -> Reply {
     {
         return app.pairing.redeem(app, code, req);
     }
-    let owner_ok = local && matches!(app.caller(req), Caller::Owner(_));
-    if local && path == "/api/connect" && method == "POST" && req.header("x-xenolith").as_deref() == Some("ui") {
+    let owner_ok = browser && matches!(app.caller(req), Caller::Owner(_));
+    if browser && path == "/api/connect" && method == "POST" && req.header("x-xenolith").as_deref() == Some("ui") {
         return app.pairing.exchange(req);
     }
-    if local && (matches!(path.as_str(), "/health" | "/status") || path.starts_with("/api/")) && !owner_ok {
+    if browser && (matches!(path.as_str(), "/health" | "/status") || path.starts_with("/api/")) && !owner_ok {
         entry.result = Some("unauthorized".into());
         if method == "POST" && path.starts_with("/api/") {
             audit::best_effort(&AppPaths::current(), "refused", "unauthenticated", vec![("why", json!("owner key")), ("transport", json!("window"))]);
         }
         return Reply::json(401, &json!({"error":"Sign in to Xenolith."}));
     }
-    if local && method == "POST" && path == "/api/pair-client" && req.header("x-xenolith").as_deref() == Some("ui") {
+    if browser && method == "POST" && path == "/api/pair-client" && req.header("x-xenolith").as_deref() == Some("ui") {
         return app.pairing.client_code(app, req);
     }
-    if local && method == "POST" && path == "/api/pair" && req.header("x-xenolith").is_some_and(|x| matches!(x.as_str(), "ui" | "cli")) {
+    if browser && method == "POST" && path == "/api/pair" && req.header("x-xenolith").is_some_and(|x| matches!(x.as_str(), "ui" | "cli")) {
         if req.header(owner::HEADER).is_none() {
             return Reply::json(403, &json!({"error":"Use the tray or terminal to pair a device."}));
         }
-        return app.pairing.issue();
+        return app.pairing.issue(app);
     }
-    if local
+    if browser
         && method == "POST"
         && path == "/api/disconnect"
         && req.header("x-xenolith").as_deref() == Some("ui")
@@ -749,10 +769,10 @@ fn handle(app: &App, req: &Request, entry: &mut Entry) -> Reply {
         h.insert("writeMode".into(), json!(if st.curated { "curated" } else { "direct" }));
         return Reply::json(if st.setup_error.is_some() { 503 } else { 200 }, &Value::Object(h));
     }
-    // /status, the window and its API show this machine's folders and decide its changes: its
-    // own processes only, never a forwarded request.
+    // Forwarded requests cannot use the UI. Direct HTTPS clients reach
+    // private routes only with the session checked above.
     let own = path == "/status" || path == "/ui" || path.starts_with("/ui/") || path.starts_with("/api/");
-    if own && !local {
+    if own && !browser {
         entry.result = Some("forbidden-forwarded".into());
         return Reply::json(403, &json!({ "error": "Forbidden: this is for this machine's own processes; a forwarded request is never one of them" }));
     }
@@ -982,6 +1002,11 @@ pub fn serve(port: u16, stop: Arc<Waker>, watch_exe: bool, owner_sid: Option<Str
     started_ms();
     let state = mcp::setup();
     let reqlog = mcp::open_request_log("service", &state.config);
+    let https = crate::https::bind(&state.config).unwrap_or_else(|reason| {
+        log(&format!("HTTPS disabled: {reason}. Local access remains available."));
+        None
+    });
+    let https_url = https.as_ref().map(|(_, tls)| format!("https://{}", tls.authority));
     let listener = std::net::TcpListener::bind(("127.0.0.1", port)).map_err(|e| format!("cannot listen on 127.0.0.1:{port}: {e}"))?;
     let actual = listener.local_addr().map(|a| a.port()).unwrap_or(port);
     let mode = if state.curated { "curated" } else { "direct" };
@@ -1012,6 +1037,7 @@ pub fn serve(port: u16, stop: Arc<Waker>, watch_exe: bool, owner_sid: Option<Str
         sessions: Sessions::load(AppPaths::current().http_sessions()),
         counters: Counters::new(),
         port: actual,
+        https_url,
         closing: AtomicBool::new(false),
         inflight: AtomicUsize::new(0),
         owner,
@@ -1081,9 +1107,15 @@ pub fn serve(port: u16, stop: Arc<Waker>, watch_exe: bool, owner_sid: Option<Str
         }
         Response { status, headers: reply.headers, body: reply.body }
     };
+    let handler: Arc<httpd::Handler> = Arc::new(handler);
+    let encrypted = https.map(|(socket, tls)| {
+        let (stop, handler) = (stop.clone(), handler.clone());
+        log(&format!("Listening on https://{} for paired clients", tls.authority));
+        std::thread::spawn(move || httpd::listen(socket, handler, stop, Some(tls)))
+    });
     let acceptor = {
         let stop = stop.clone();
-        std::thread::spawn(move || httpd::serve(listener, Arc::new(handler), stop))
+        std::thread::spawn(move || httpd::serve(listener, handler, stop))
     };
     let mut ended = Ended::Stopped;
     while !stop.wait_stop(2000) {
@@ -1115,6 +1147,9 @@ pub fn serve(port: u16, stop: Arc<Waker>, watch_exe: bool, owner_sid: Option<Str
         owner::remove(&AppPaths::current(), k);
     }
     let _ = acceptor.join();
+    if let Some(t) = encrypted {
+        let _ = t.join();
+    }
     Ok(ended)
 }
 

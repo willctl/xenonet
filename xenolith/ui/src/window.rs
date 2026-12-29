@@ -105,6 +105,10 @@ thread_local! {
  static HIT:Cell<i32>=const{Cell::new(-1)};
 }
 fn owner_key() -> Option<String> {
+    // The local tray is the only place that uses an owner fragment.
+    if win().location().protocol().ok().as_deref() != Some("http:") {
+        return None;
+    }
     let storage = win().session_storage().ok().flatten();
     let name = "xenolith-owner";
     let hash = win().location().hash().unwrap_or_default();
@@ -136,7 +140,7 @@ fn lock_window() {
     el("sub").set_text_content(Some("Sign in"));
     el("tabs").set_inner_html("");
     el("notice").set_text_content(None);
-    el("view").set_inner_html(r#"<section class="pair-box"><h2>Connect this browser</h2><p>On the computer running Xenolith, open <strong>Settings → Connect a browser</strong> in the tray app or run <code>xenolith pair</code>.</p><label for="pair-code">One-time code</label><input id="pair-code" type="password" autocomplete="off" maxlength="64" placeholder="Paste your code"><p>Only use a code you requested. This grants owner access in this tab for up to 12 hours.</p><button class="btn" data-action="connect">Connect</button></section>"#);
+    el("view").set_inner_html(r#"<section class="pair-box"><h2>Connect this browser</h2><p>On the computer running Xenolith, open <strong>Settings → Connect a browser</strong> or run <code>xenolith pair</code>. Use the newest browser code. App codes work only with the CLI.</p><label for="pair-code">One-time code</label><input id="pair-code" type="password" autocomplete="off" maxlength="64" placeholder="Paste your code"><p>Only use a code you requested. This grants owner access in this tab for up to 12 hours.</p><button class="btn" data-action="connect">Connect</button></section>"#);
 }
 type ResultV = Result<V, String>;
 async fn request(path: &str, body: Option<&V>) -> ResultV {
@@ -341,12 +345,16 @@ async fn load(route: &str, arg: &str, query: &str, filter: &str, owner: bool) ->
             let mut html = views::status(&status, &get("models").await.unwrap_or_default(), owner);
             if owner {
                 html += &views::workers(&get("worker-projects").await.unwrap_or_default());
-                html += r#"<section class="card pair-card"><h3>Connect an app</h3><p>On the new device, run <code>xenolith remote connect https://&lt;server&gt;/mcp</code> with your server’s MCP address. Choose access to this server’s own memory for up to 30 days. Paste the code at the prompt within five minutes.</p><button class="btn" data-action="link-reader">Read only</button> <button class="btn" data-action="link-writer">Read and save notes</button><p>For Claude Code or Codex, allow this trusted client to save personal notes and manage automatic Git project spaces. Workers can read the current project only. Use separate operating system accounts for untrusted workers.</p><button class="btn" data-action="link-projects">Pair with automatic projects</button><output id="app-output"></output></section>"#;
+                html += r#"<section class="card pair-card"><h3>Connect an app</h3>"#;
+                html += &views::pairing_address(&status, false);
+                html += r#"<p>Choose access to this server’s own memory for up to 30 days. Paste the code at the prompt within five minutes.</p><button class="btn" data-action="link-reader">Read only</button> <button class="btn" data-action="link-writer">Read and save notes</button><p>For Claude Code or Codex, allow this trusted client to save personal notes and manage automatic Git project spaces. Workers can read the current project only. Use separate operating system accounts for untrusted workers.</p><button class="btn" data-action="link-projects">Pair with automatic projects</button><output id="app-output"></output></section>"#;
             }
             if browser_session().is_some() && OWNER.with(Option::is_none) {
                 html += r#"<button class="btn" data-action="sign-out">Sign out of this tab</button>"#;
             } else if owner {
-                html += r#"<section class="card pair-card"><h3>Connect a browser</h3><p>Give another tab owner access for up to 12 hours. Paste the code only into your own Xenolith sign-in screen. It works once and expires in five minutes.</p><button class="btn" data-action="pair">Create one-time code</button><output id="pair-output"></output></section>"#;
+                html += r#"<section class="card pair-card"><h3>Connect a browser</h3>"#;
+                html += &views::pairing_address(&status, true);
+                html += r#"<p>Open this address in your browser. Enter a one-time code within five minutes to give that tab owner access for up to 12 hours. A new code cancels the previous one.</p><button class="btn" data-action="pair">Create one-time code</button><output id="pair-output"></output></section>"#;
             }
             html
         }

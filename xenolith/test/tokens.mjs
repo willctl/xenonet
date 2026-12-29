@@ -154,6 +154,75 @@ describe('tokens over HTTP', { timeout: 60_000 }, () => {
     assert.equal(JSON.parse(fs.readFileSync(profile)).url, url);
   });
 
+  test('direct HTTPS pairs a browser and a remote app without local privileges', {skip: process.platform !== 'linux'}, async () => {
+    const {env,home,dir}=makeEnv();
+    const cert=path.join(dir,'chain.pem'), key=path.join(dir,'key.pem');
+    const created=spawnSync('openssl',['req','-x509','-newkey','rsa:2048','-nodes','-days','1','-subj','/CN=localhost',
+      '-addext','subjectAltName=IP:127.0.0.1','-keyout',key,'-out',cert]);
+    assert.equal(created.status,0);
+    const probe=http.createServer();
+    await new Promise(resolve=>probe.listen(0,'127.0.0.1',resolve));
+    const port=probe.address().port;
+    await new Promise(resolve=>probe.close(resolve));
+    const host='127.0.0.1',listen=host+':'+port, origin='https://'+listen;
+    const config=path.join(home,'config.json');
+    fs.writeFileSync(config,JSON.stringify({https:{host,listen,cert,key}}));
+    const ca=fs.readFileSync(cert);
+    const api=(path,headers={},body)=>new Promise((resolve,reject)=>{
+      const q=https.request(origin+path,{ca,agent:false,method:body?'POST':'GET',
+        headers:{'X-Xenolith':'ui',Origin:origin,'Content-Type':'application/json',...headers}},res=>{
+        let text='';
+        res.setEncoding('utf8');
+        res.on('data',chunk=>text+=chunk);
+        res.on('end',()=>resolve({status:res.statusCode,json:res.headers['content-type']?.includes('json')?JSON.parse(text):null}));
+      });
+      q.on('error',reject);
+      q.end(body?JSON.stringify(body):undefined);
+    });
+    const server=await startService(env);
+    try {
+      assert.equal((await api('/ui/')).status,200);
+      assert.equal((await api('/api/pages')).status,401);
+      assert.equal((await api('/api/status',testOwner(env))).status,403);
+      assert.equal((await api('/auth/proof')).status,404);
+      assert.equal((await api('/status')).status,404);
+      assert.equal((await api('/api/pages',{Host:'localhost:'+port})).status,403);
+      assert.equal((await api('/api/pages',{'X-Forwarded-For':host})).status,403);
+      assert.equal((await api('/mcp',{},{})).status,401);
+      const issued=cli(env,'pair');
+      assert.equal(issued.code,0);
+      assert.ok(issued.err.includes(origin+'/ui/'));
+      const code=issued.out.trim();
+      assert.equal((await api('/api/connect',{Origin:'https://other.example'},{code})).status,403);
+      const paired=await api('/api/connect',{},{code});
+      assert.equal(paired.status,200);
+      const auth={'X-Xenolith-Session':paired.json.session};
+      assert.equal((await api('/api/connect',{},{code})).status,401);
+      assert.equal((await api('/api/pages',auth)).status,200);
+      assert.equal((await api('/api/pair',auth,{})).status,403);
+      assert.equal((await api('/mcp',auth,{})).status,401);
+      const invite=await api('/api/pair-client',auth,{access:'read'});
+      assert.equal(invite.status,200);
+      const profile=path.join(dir,'laptop');
+      const client={...env,XENOLITH_CONFIG_DIR:profile,NO_PROXY:host,CURL_CA_BUNDLE:cert};
+      const connect=()=>spawnSync(rustBin(),['remote','connect',origin+'/ui/'],{env:client,input:invite.json.code+'\n'});
+      assert.equal(connect().status,0);
+      const saved=JSON.parse(fs.readFileSync(path.join(profile,'remote.json')));
+      assert.equal(saved.url,origin+'/mcp');
+      const bearer={Authorization:'Bearer '+saved.token,Accept:'application/json, text/event-stream'};
+      assert.equal((await api('/api/pages',bearer)).status,403);
+      assert.equal((await api('/mcp',bearer,{jsonrpc:'2.0',method:'tools/list',id:1})).status,200);
+      assert.equal((await api('/api/disconnect',auth,{})).status,200);
+      assert.equal((await api('/api/pages',auth)).status,401);
+    } finally { await server.stop(); }
+    fs.writeFileSync(config,JSON.stringify({https:{host,listen,cert,key:cert}}));
+    const invalid=await startService(env);
+    try {
+      assert.equal((await request(invalid.port,{method:'GET',path:'/status',headers:testOwner(env)})).status,200);
+      await assert.rejects(api('/ui/'));
+    } finally {await invalid.stop()}
+  });
+
   // Linux curl takes a temporary CA bundle. No changes to the system trust store.
   test('remote hook and stdio use only the saved grant over HTTPS', { skip: process.platform !== 'linux' }, async (t) => {
     const { env, dir, wikiDir } = makeEnv();

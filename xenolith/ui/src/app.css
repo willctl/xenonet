@@ -2229,3 +2229,6 @@ body {
 .reflection .model-heading { flex-wrap:wrap; }
 .reflection blockquote { margin:1rem 0; border-left:2px solid #3fcc99; padding:.2rem 1rem; line-height:1.6; }
 .pair-card select { display:block; width:100%; margin:.55rem 0; }
+
+.pair-address { display:flex; flex-wrap:wrap; gap:.65rem; align-items:center; margin:.75rem 0; padding:.7rem; background:#07151c; border:1px solid #245148; border-radius:12px; }
+.pair-address code { min-width:0; flex:1 1 14rem; overflow-wrap:anywhere; color:#94f5d0; }

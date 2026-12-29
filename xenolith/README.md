@@ -67,12 +67,12 @@ to see what changed.
 
 | I want to… | Start here |
 | --- | --- |
-| Use one library from another app or hook | [Connect a client over HTTPS](docs/clients.md) |
+| Use one library from another app or hook | [Set up direct HTTPS](docs/clients.md#host-without-a-proxy) or [pair an app](docs/clients.md#pair-an-app) |
 | Open the library in a browser | [Pair a browser](docs/access.md#pair-a-browser) |
 | Give a worker access to one repository | [Set up project access](docs/projects.md) |
 | Keep a local copy on both computers | [Sync selected spaces](docs/sync.md) |
 
-This README describes `main`. Browser and app pairing codes, automatic project
+This README describes `main`. Direct HTTPS hosting, pairing codes, automatic project
 access and worker summaries came after [2.5.0](docs/releases/2.5.0.md).
 For that release, use [manual client setup](docs/clients.md#manual-setup-and-server-configuration).
 

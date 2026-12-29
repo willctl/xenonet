@@ -1,4 +1,4 @@
-//! A small HTTP/1.1 server for 127.0.0.1: one thread per connection (bounded), keep-alive, whole
+//! A small HTTP/1.1 server for local HTTP and optional HTTPS: one thread per connection (bounded), keep-alive, whole
 //! request bodies read up front (Content-Length or chunked, capped), every response written in one
 //! piece with Content-Length and TCP_NODELAY. Strict where ambiguity could smuggle a request: no
 //! obsolete line folding, no Content-Length together with Transfer-Encoding, one Host.
@@ -20,7 +20,8 @@ const READ_TIMEOUT: Duration = Duration::from_secs(30);
 pub struct Request {
     pub method: String,
     pub url: String,
-    /// The other end of the connection (the listener is loopback only, so a loopback address).
+    /// Set only by the encrypted listener, including when a test client connects on loopback.
+    pub https: Option<Arc<str>>,
     pub peer: Option<SocketAddr>,
     headers: Vec<(String, String)>,
     body: Result<Vec<u8>, u16>,
@@ -41,7 +42,9 @@ impl Request {
     pub fn forwarded(&self) -> bool {
         self.headers.iter().any(|(k, _)| {
             let k = k.to_ascii_lowercase();
-            k == "forwarded" || k == "via" || k.starts_with("x-forwarded-")
+            // The remote CLI always marks MCP requests with Via, including
+            // direct TLS connections. Its peer can never be local.
+            k == "forwarded" || k.starts_with("x-forwarded-") || (k == "via" && !(self.https.is_some() && self.url == "/mcp"))
         })
     }
 }
@@ -56,6 +59,9 @@ pub type Handler = dyn Fn(&Request) -> Response + Send + Sync;
 
 /// Accepts connections until `stop`. Connections already open finish their current request.
 pub fn serve(listener: TcpListener, handler: Arc<Handler>, stop: Arc<Waker>) {
+    listen(listener, handler, stop, None)
+}
+pub fn listen(listener: TcpListener, handler: Arc<Handler>, stop: Arc<Waker>, tls: Option<crate::https::Https>) {
     let open = Arc::new(AtomicUsize::new(0));
     if let Ok(addr) = listener.local_addr() {
         let stop = stop.clone();
@@ -72,13 +78,17 @@ pub fn serve(listener: TcpListener, handler: Arc<Handler>, stop: Arc<Waker>) {
         }
         let Ok((stream, _)) = accepted else { continue };
         if open.load(Ordering::SeqCst) >= MAX_CONNECTIONS {
+            if tls.is_some() {
+                continue;
+            }
             let _ = (&stream).write_all(b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
             continue;
         }
         open.fetch_add(1, Ordering::SeqCst);
         let (count, handler) = (open.clone(), handler.clone());
+        let tls = tls.clone();
         let spawned = std::thread::Builder::new().name("http".into()).spawn(move || {
-            connection(stream, &*handler);
+            connection(stream, &*handler, tls);
             count.fetch_sub(1, Ordering::SeqCst);
         });
         if spawned.is_err() {
@@ -93,24 +103,41 @@ enum Next {
     Closed,
 }
 
-fn connection(stream: TcpStream, handler: &Handler) {
+fn connection(stream: TcpStream, handler: &Handler, tls: Option<crate::https::Https>) {
     let _ = stream.set_nodelay(true);
-    let peer = stream.peer_addr().ok();
     let _ = stream.set_write_timeout(Some(READ_TIMEOUT));
-    let Ok(write_half) = stream.try_clone() else { return };
-    let mut out = write_half;
-    let mut reader = BufReader::with_capacity(8192, stream);
+    if let Some(tls) = tls {
+        let Ok(conn) = rustls::ServerConnection::new(tls.config) else { return };
+        let mut io = rustls::StreamOwned::new(conn, &stream);
+        exchange(&mut io, &stream, handler, Some(tls.authority));
+        io.conn.send_close_notify();
+        let _ = io.flush();
+    } else {
+        exchange(&mut &stream, &stream, handler, None);
+    }
+}
+
+fn exchange(io: &mut (impl Read + Write), socket: &TcpStream, handler: &Handler, https: Option<Arc<str>>) {
+    let peer = socket.peer_addr().ok();
+    let mut reader = BufReader::with_capacity(8192, io);
     loop {
-        match read_request(&mut reader, &mut out, peer) {
+        let _ = socket.set_read_timeout(Some(Duration::from_secs(KEEP_ALIVE_SECS)));
+        if !matches!(reader.fill_buf(),Ok(buf) if !buf.is_empty()) {
+            return;
+        }
+        let _ = socket.set_read_timeout(Some(READ_TIMEOUT));
+        match read_request(&mut reader, peer) {
             Next::Closed => return,
             Next::Reject(status) => {
-                let _ = out.write_all(&encode(&Response { status, headers: vec![], body: vec![] }, false, false));
+                let _ = reader.get_mut().write_all(&encode(&Response { status, headers: vec![], body: vec![] }, false, false));
                 return;
             }
-            Next::Request(req, keep) => {
+            Next::Request(mut req, keep) => {
+                req.https = https.clone();
                 let resp = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| handler(&req))).unwrap_or_else(|_| Response { status: 500, headers: vec![], body: b"Internal error".to_vec() });
                 let keep = keep && req.body.is_ok() && !resp.headers.iter().any(|(k, v)| k.eq_ignore_ascii_case("connection") && v.eq_ignore_ascii_case("close"));
-                if out.write_all(&encode(&resp, keep, req.method == "HEAD")).is_err() || !keep {
+                let out = reader.get_mut();
+                if out.write_all(&encode(&resp, keep, req.method == "HEAD")).and_then(|_| out.flush()).is_err() || !keep {
                     return;
                 }
             }
@@ -170,7 +197,7 @@ fn reason(status: u16) -> &'static str {
 }
 
 /// One line of the request head, without its CRLF; `budget` is what is left of MAX_HEAD.
-fn read_line(r: &mut BufReader<TcpStream>, budget: &mut usize) -> Result<String, u16> {
+fn read_line(r: &mut BufReader<impl Read>, budget: &mut usize) -> Result<String, u16> {
     let mut line = Vec::new();
     let n = r.by_ref().take(*budget as u64 + 1).read_until(b'\n', &mut line).map_err(|_| 408u16)?;
     if n == 0 {
@@ -191,14 +218,7 @@ fn is_token(s: &str) -> bool {
     !s.is_empty() && s.bytes().all(|c| c.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&c))
 }
 
-fn read_request(r: &mut BufReader<TcpStream>, out: &mut TcpStream, peer: Option<SocketAddr>) -> Next {
-    // Idle keep-alive connections close after a few seconds; a request, once started, gets longer.
-    let _ = r.get_ref().set_read_timeout(Some(Duration::from_secs(KEEP_ALIVE_SECS)));
-    match r.fill_buf() {
-        Ok([]) | Err(_) => return Next::Closed,
-        Ok(_) => {}
-    }
-    let _ = r.get_ref().set_read_timeout(Some(READ_TIMEOUT));
+fn read_request(r: &mut BufReader<impl Read + Write>, peer: Option<SocketAddr>) -> Next {
     let mut budget = MAX_HEAD;
     let mut line = match read_line(r, &mut budget) {
         Ok(l) => l,
@@ -279,7 +299,7 @@ fn read_request(r: &mut BufReader<TcpStream>, out: &mut TcpStream, peer: Option<
     let body = if !chunked && length > MAX_BODY as u64 {
         Err(413) // not read: answered, then the connection closes
     } else {
-        if expects && (chunked || length > 0) && !http10 && out.write_all(b"HTTP/1.1 100 Continue\r\n\r\n").is_err() {
+        if expects && (chunked || length > 0) && !http10 && r.get_mut().write_all(b"HTTP/1.1 100 Continue\r\n\r\n").is_err() {
             return Next::Closed;
         }
         if chunked {
@@ -296,10 +316,10 @@ fn read_request(r: &mut BufReader<TcpStream>, out: &mut TcpStream, peer: Option<
             Ok(b)
         }
     };
-    Next::Request(Request { method, url, peer, headers, body }, keep)
+    Next::Request(Request { method, url, peer, headers, body, https: None }, keep)
 }
 
-fn read_chunked(r: &mut BufReader<TcpStream>) -> Result<Vec<u8>, u16> {
+fn read_chunked(r: &mut BufReader<impl Read>) -> Result<Vec<u8>, u16> {
     let mut body = Vec::new();
     let mut budget = MAX_HEAD;
     loop {

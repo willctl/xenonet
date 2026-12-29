@@ -6,6 +6,50 @@ archives for 2.5.0 support [manual setup](#manual-setup-and-server-configuration
 For Git projects with subagents, use [automatic project access](projects.md).
 To open the UI, follow [browser pairing](access.md#pair-a-browser).
 
+## Host without a proxy
+
+If you only want to open the library on the computer where Xenolith runs,
+[pair a local browser](access.md#pair-a-browser). No network setup is needed.
+
+For another device, choose an address on your private network and a DNS
+name that resolves to it. You need a certificate chain for that name
+that the other device trusts, plus its matching private key. Keep both
+files outside the release folder. Restrict the key to the owner and the
+service account. On Windows, grant `NT SERVICE\Xenolith` read access to
+the files if it doesn't already have access.
+
+Run the installer from an extracted release on the host. Substitute your
+own hostname, interface address, port and PEM paths.
+
+**Linux**
+
+```sh
+./xenolith install --https memory.example --listen 192.0.2.10:8443 \
+  --cert /etc/xenolith/chain.pem --key /etc/xenolith/key.pem
+```
+
+**Windows PowerShell**
+
+```powershell
+.\xenolith.exe install --https memory.example --listen 192.0.2.10:8443 --cert C:\TLS\chain.pem --key C:\TLS\key.pem
+```
+
+Only the selected address serves HTTPS. The installer leaves DNS, certificate
+issuance and firewall rules to you. Allow the port only from the networks
+you intend to use. The local HTTP service stays on loopback.
+
+- **Browser**. Open `https://memory.example:8443/ui/`. Run `xenolith pair`
+  on the host, check the address it prints and enter the code on that page.
+  A paired browser has full owner access.
+- **App**. Use the command in **Settings → Connect an app**. Follow the
+  steps below to grant only the permissions the app needs.
+
+If the certificate or socket fails, local access stays available and the
+installer reports the failure. Check the service log. Restart the service
+after replacing the certificate. Run `xenolith install --no-https` on the
+host to stop serving remote clients. This ends active browser sessions.
+Use [token revocation](access.md#tokens) to remove an app's grant.
+
 ## Pair an app
 
 On a new computer, extract the archive for your OS. Run the included
@@ -15,7 +59,8 @@ installer when this computer should only connect to another server.
 
 1. In an authenticated window on the server, open **Settings → Connect an app**.
 2. Run `xenolith remote connect https://memory.example/mcp` on the new
-   computer, replacing the example with your trusted MCP endpoint.
+   computer. You can also paste the HTTPS browser address ending in `/ui/`
+   or use the server origin. Check the hostname before entering the code.
 3. Choose **Read only** or **Read and save notes**. Both options cover the
    server's own memory. Use the manual workflow for a project or other space.
 4. Paste the one-time app code at the prompt. Save the printed token ID for
@@ -32,7 +77,7 @@ Run Xenolith on a trusted machine. Give each client its own grant. The
 client needs the `xenolith` executable and curl 7.84 or later. It needs no
 local service or copy of the shared context.
 
-**On the server**, keep the service on loopback. In a dedicated HTTPS
+For an existing reverse proxy or the 2.5.0 release, keep the service on loopback. In a dedicated HTTPS
 virtual host with a certificate your clients trust, forward only the exact
 MCP path. For example, inside an nginx TLS server block:
 

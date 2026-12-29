@@ -121,3 +121,14 @@ fn sessions_escape_titles_and_worker_choices() {
     assert!(workers(&json!({"projects":[]})).contains("spaces add"));
     assert!(!workers(&json!({"projects":["<input>"]})).contains("<input>"));
 }
+
+#[test]
+fn pairing_displays_the_running_endpoint() {
+    let mut st = json!({"mcpUrl":"http://127.0.0.1:49111/mcp"});
+    assert!(pairing_address(&st, true).contains("http://127.0.0.1:49111/ui/"));
+    st["httpsUrl"] = json!("https://memory.example:8443");
+    assert!(pairing_address(&st, true).contains("https://memory.example:8443/ui/"));
+    let command = pairing_address(&st, false);
+    assert!(command.contains("xenolith remote connect https://memory.example:8443/mcp"));
+    assert!(!command.contains("127.0.0.1"))
+}

@@ -111,6 +111,14 @@ fn configure(url: &str) -> Option<()> {
 }
 
 fn connect(url: &str) -> Option<()> {
+    let base = url.trim_end_matches('/');
+    let normalized;
+    let url = if let Some(authority) = base.strip_prefix("https://").map(|s| s.strip_suffix("/ui").unwrap_or(s)).filter(|s| !s.contains('/')) {
+        normalized = format!("https://{authority}/mcp");
+        &normalized
+    } else {
+        base
+    };
     let mut remote = Remote::endpoint(url, "")?;
     let dest = AppPaths::current().config_dir.join("remote.json");
     if dest.exists() {

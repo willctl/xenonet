@@ -44,6 +44,14 @@ test('the installer: a sandboxed install merges into your files, re-runs as a no
     assert.equal(r.status, 0, r.stdout + r.stderr);
     assert.match(r.stdout, /MCP over stdio OK: xenolith \d+\.\d+\.\d+, 5 tools, context_start OK/);
     assert.match(r.stdout, /hook OK under/);
+    const alias=path.join(sb,'.local','bin','xenolith');
+    const userPath=path.join(sb,'user-path.txt');
+    if(process.platform==='linux'){
+      assert.ok(fs.lstatSync(alias).isSymbolicLink());
+      const login=spawnSync('/bin/sh',['-c','. "$HOME/.profile" && xenolith --version'],{env:{HOME:sb,PATH:'/usr/bin:/bin'},encoding:'utf8'});
+      assert.equal(login.status,0,login.stderr);
+    }
+    if(process.platform==='win32')assert.ok(fs.readFileSync(userPath,'utf8').endsWith('runtime'));
     const text = fs.readFileSync(desktop, 'utf8');
     assert.ok(text.includes('\r\n'), 'your line endings are kept');
     const d = JSON.parse(text);
@@ -93,10 +101,22 @@ test('the installer: a sandboxed install merges into your files, re-runs as a no
     await fsp.rm(running);
 
     r = run('uninstall');
+    if(process.platform==='linux'){
+      assert.equal(fs.existsSync(alias),false);
+      assert.ok(!fs.readFileSync(path.join(sb,'.profile'),'utf8').includes('Xenolith CLI'));
+    }
+    if(process.platform==='win32')assert.equal(fs.readFileSync(userPath,'utf8'),'');
     assert.equal(r.status, 0, r.stdout + r.stderr);
     assert.equal(fs.readFileSync(claudeMd, 'utf8'), '# Mine\n\nBe terse.\n', 'your text, without the block');
     assert.equal(fs.readFileSync(desktop, 'utf8'), mine, 'your config as it was');
     assert.ok(fs.existsSync(path.join(sb, 'Xenolith', 'index.md')), 'the wiki is never deleted');
+    if(process.platform==='linux'){
+      await fsp.writeFile(alias,'existing command');
+      assert.equal(run('install').status,0);
+      assert.equal(run('uninstall').status,0);
+      assert.equal(fs.readFileSync(alias,'utf8'),'existing command');
+      await fsp.unlink(alias);
+    }
 
     // Another app's config that is valid JSON but not an object stops the install and names the file.
     await fsp.writeFile(desktop, '[]');

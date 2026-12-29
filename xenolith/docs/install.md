@@ -20,12 +20,26 @@ Use a regular terminal on Windows. A terminal inside a packaged app can
 redirect files to storage the service cannot see. Windows asks for permission
 to register the service on the first install.
 
+## Use the CLI
+
+Open a new terminal after installation. Run `xenolith doctor` to check
+the install or `xenolith pair` for a one-time browser code.
+
+- On Windows the installer adds the runtime directory to your user PATH.
+  Close the terminal application first so new shells inherit the change.
+- On Linux it links `~/.local/bin/xenolith` and adds that directory to
+  your login profile if needed. Until the next login you can run
+  `~/.local/bin/xenolith pair`. If the link name is taken, use the runtime
+  path printed by the installer. Uninstall removes only the managed entries.
+
 ## Installer options
 
 | Option | Effect |
 | --- | --- |
 | `--wiki-dir <path>` | Choose the Markdown folder. |
 | `--port N` | Choose the local HTTP port. |
+| `--https`, `--listen`, `--cert`, `--key` | [Serve browsers and apps directly over HTTPS](clients.md#host-without-a-proxy). Supply all four together. |
+| `--no-https` | Remove the optional HTTPS listener. |
 | `--no-approve` | Skip automatic tool approval in the supported apps. Unattended calls can fail without permission. |
 | `--approve` | Restore automatic approval after opting out. |
 

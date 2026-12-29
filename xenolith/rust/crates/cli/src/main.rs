@@ -113,6 +113,9 @@ fn main() {
         Some("pair") if args.len() == 1 => {
             match owner_client::post("/api/pair", &json!({})) {
                 Ok((200, v)) if v["code"].is_string() => {
+                    if let Some(url) = v["url"].as_str() {
+                        eprintln!("Open {url}");
+                    }
                     eprintln!("Browser owner access. Enter this code only in your Xenolith window within five minutes. It works once.");
                     println!("{}", v["code"].as_str().unwrap());
                 }

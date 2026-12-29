@@ -1,12 +1,12 @@
 # Security
 
-Xenolith is for a trusted local machine. The HTTP service binds to loopback and rejects other Hosts and unrelated browser origins. It does not authenticate OS users.
+Xenolith is for a trusted local machine. Plain HTTP binds to loopback. Optional [direct HTTPS](docs/clients.md#host-without-a-proxy) binds to one explicit address. Both listeners reject unexpected hosts and browser origins. It does not authenticate OS users.
 
 ## Who Xenolith trusts
 
 - **Every client authenticates.** The installer enrolls local stdio and hooks with a private credential. A loopback connection grants no access. The local policy limits an enrolled client.
 - **Tokens scope remote access and other apps' access.** They do not separate your own agents from each other: an agent that runs as you can read anything you can.
-- **Remote clients** use [a private profile](docs/clients.md) with one HTTPS endpoint and one bearer token. Anyone who can read that file can use its grant. Trust the server and the TLS proxy with the token, calls and replies. The client ignores curl settings files, refuses redirects and never falls back to local access. SessionStart sends only a fixed request for context. The server checks the grant on each call.
+- **Remote clients** use [a private profile](docs/clients.md) with one HTTPS endpoint and one bearer token. Anyone who can read that file can use its grant. Trust the server and any TLS proxy with the token, calls and replies. The client ignores curl settings files, refuses redirects and never falls back to local access. SessionStart sends only a fixed request for context. The server checks the grant on each call.
 - **Sync between machines is not HTTP.** It runs on `xenolith/sync/2` over QUIC, on Xenolith's own endpoint or XenoNet's, and admits only the endpoints and keys a space's chain shares it with, each proven by a signed hello bound to the connection ([docs/sync-design.md](docs/sync-design.md)). Health, status and browser data require credentials.
 - **Automatic project summaries** can disclose project decisions even without a verbatim excerpt. The curator sends reduced evidence to its configured model and checks proposed relationships against a fixed vocabulary. Model review can miss sensitive context. [Exclude private pages or disable summaries](docs/projects.md#how-workers-learn-from-older-pages) when needed.
 - **Browser pairing** grants owner access. Codes are single-use, expire after five minutes and are separate from app codes. Sign-out revokes the session. Restarting invalidates all browser sessions.

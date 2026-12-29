@@ -736,3 +736,20 @@ pub fn reflect(data: &V, filter: &str) -> String {
     }
     h + "<p>Sampled from the latest 4 MiB of activity within 14 days. Counts describe the sample. Sessions show up to eight saved titles each.</p></section>"
 }
+
+/// Only copy a public address or a command. The one-time code stays separate.
+pub fn pairing_address(status: &V, browser: bool) -> String {
+    let remote = s(&status["httpsUrl"]);
+    let (label, address) = if browser {
+        let local = s(&status["mcpUrl"]).strip_suffix("/mcp").unwrap_or_default();
+        if remote.is_empty() && local.is_empty() {
+            return String::new();
+        }
+        ("Copy address", format!("{}/ui/", if remote.is_empty() { local } else { remote }))
+    } else if remote.is_empty() {
+        return "<p>On the new device, run <code>xenolith remote connect https://&lt;server&gt;/mcp</code> with your server’s HTTPS address.</p>".into();
+    } else {
+        ("Copy command", format!("xenolith remote connect {remote}/mcp"))
+    };
+    format!(r#"<div class="pair-address"><code>{}</code>{}</div>"#, esc(&address), btn(label, "copy", json!(address)))
+}

@@ -13,6 +13,8 @@
 
 pub(crate) mod apps;
 pub(crate) mod files;
+#[cfg(any(target_os = "linux", windows))]
+mod launcher;
 pub(crate) mod places;
 #[cfg(unix)]
 pub(crate) mod posix;
@@ -53,6 +55,7 @@ const DEFAULT_PORT: u16 = 47850;
 const AUTHOR: &str = "willctl";
 
 struct Opts {
+    https: Option<Value>,
     wiki_dir: Option<PathBuf>,
     port: Option<u16>,
     no_approve: bool,
@@ -217,7 +220,39 @@ impl Results {
 pub fn main(cmd: &str, args: &[String]) -> ! {
     let has = |f: &str| args.iter().any(|a| a == f);
     let opt = |f: &str| args.iter().position(|a| a == f).and_then(|i| args.get(i + 1)).cloned();
+    let hosting = ["--https", "--listen", "--cert", "--key"];
+    let https = if cmd == "install" && hosting.iter().any(|k| has(k)) {
+        let required = |k: &str| {
+            opt(k).filter(|v| !v.starts_with("--") && !v.is_empty()).unwrap_or_else(|| {
+                eprintln!("HTTPS needs --https <host> --listen <ip:port> --cert <chain.pem> --key <key.pem>");
+                std::process::exit(2)
+            })
+        };
+        let host = required("--https").to_ascii_lowercase();
+        let listen = required("--listen");
+        if has("--no-https")
+            || host.contains(['/', '@', '?', '#', ' '])
+            || !host.is_ascii()
+            || !listen.parse::<std::net::SocketAddr>().is_ok_and(|a| a.port() > 0 && !a.ip().is_unspecified() && !a.ip().is_multicast())
+        {
+            eprintln!("Choose a certificate hostname and a specific interface IP and port, or use --no-https alone.");
+            std::process::exit(2)
+        }
+        let file = |k: &str| {
+            let path = std::path::absolute(required(k)).ok().filter(|f| f.is_file()).unwrap_or_else(|| {
+                eprintln!("{k} needs an existing PEM file.");
+                std::process::exit(2)
+            });
+            fwd(&path)
+        };
+        Some(json!({"host":host,"listen":listen,"cert":file("--cert"),"key":file("--key")}))
+    } else if has("--no-https") {
+        Some(Value::Null)
+    } else {
+        None
+    };
     let opts = Opts {
+        https,
         wiki_dir: opt("--wiki-dir").map(PathBuf::from),
         port: opt("--port").and_then(|p| p.parse().ok()),
         no_approve: has("--no-approve"),
@@ -277,6 +312,7 @@ fn install(o: &Opts) -> Result<(), InstallError> {
     let p = Places::new(&env);
     let sandbox = o.sandbox.is_some();
     let mut res = Results(vec![]);
+    let mut problems: Vec<String> = vec![];
     let mut state = load_state(&p);
     let mut created = created_list(&state);
     let mark_created = |f: &Path, created: &mut Vec<String>| {
@@ -316,6 +352,13 @@ fn install(o: &Opts) -> Result<(), InstallError> {
     c.insert("wikiDir".into(), json!(fwd(&wiki_dir)));
     c.insert("version".into(), json!(xenolith_core::VERSION));
     c.insert("httpPort".into(), json!(port));
+    if let Some(https) = &o.https {
+        if https.is_null() {
+            c.remove("https");
+        } else {
+            c.insert("https".into(), https.clone());
+        }
+    }
     let write_mode = prev_s("writeMode").unwrap_or_else(|| "curated".into());
     c.insert("writeMode".into(), json!(write_mode));
     c.insert("curator".into(), Value::Object(curator));
@@ -343,7 +386,28 @@ fn install(o: &Opts) -> Result<(), InstallError> {
     if sandbox {
         info("sandbox: no service; apps start the server themselves (stdio)");
     } else {
+        // The Windows service watches its executable. Reconfiguring HTTPS
+        // on the same build would otherwise leave the old listener active.
+        #[cfg(windows)]
+        if o.https.is_some() && windows::service_bin().is_some_and(|b| b == p.service) && windows::service_state().as_deref() == Some("RUNNING") {
+            windows::sc_ok(&["stop", windows::SERVICE_NAME])?;
+            if !windows::wait_state("STOPPED", Duration::from_secs(30)) {
+                return Err(InstallError("The previous service did not stop. Check its listening addresses before continuing.".into()));
+            }
+        }
         transport = service_step(&p, &wiki_dir, port, write_mode == "curated")?;
+    }
+    if !sandbox && o.https.as_ref().is_some_and(Value::is_null) && sys::get_json(port, "/status").is_some_and(|s| s["httpsUrl"].is_string()) {
+        return Err(InstallError("The previous HTTPS listener is still running. Restart the service.".into()));
+    }
+    if !sandbox && !config["https"].is_null() {
+        if let Some(url) = sys::get_json(port, "/status").and_then(|v| v["httpsUrl"].as_str().map(String::from)) {
+            info(&format!("Remote browser {url}/ui/   Apps {url}/mcp"));
+        } else {
+            let why = "HTTPS did not start. Check the service log, listen address and service account access to the PEM files.";
+            warn(why);
+            problems.push(why.into());
+        }
     }
     res.note("Server transport", if transport == "http" { "ok" } else { "stdio" }, if transport == "http" { format!("service at {mcp_url}") } else { "per-app stdio (service not running)".into() });
 
@@ -441,7 +505,7 @@ fn install(o: &Opts) -> Result<(), InstallError> {
     };
     // One app that can't be connected must not leave the others without their hooks, or this install
     // without its self-test: each is tried, and what failed is said at the end.
-    let mut problems: Vec<String> = vec![];
+
     let claude = app("claude");
     if let Some(cl) = &claude {
         for target in [&p.rendered, &p.market] {
@@ -626,6 +690,14 @@ fn install(o: &Opts) -> Result<(), InstallError> {
     self_test(&p, &wiki_dir, port, transport, &hook, &child_env)?;
 
     state["version"] = json!(xenolith_core::VERSION);
+    #[cfg(any(target_os = "linux", windows))]
+    let available = match launcher::change(&p, &mut state, true, sandbox) {
+        Ok(()) => true,
+        Err(InstallError(why)) => {
+            warn(&why);
+            false
+        }
+    };
     state["installedAt"] = json!(xenolith_core::text::local_iso(&xenolith_core::text::now()));
     state["wikiDir"] = json!(fwd(&wiki_dir));
     state["transport"] = json!(transport);
@@ -642,6 +714,15 @@ fn install(o: &Opts) -> Result<(), InstallError> {
     println!("  Server:  {}", if transport == "http" { format!("service at {mcp_url}") } else { "launched by each app over stdio".into() });
     println!("\n  Restart the Claude and ChatGPT desktop apps to load the plugin and server.");
     println!("  Paste {} into each app's personal instructions.", fwd(&p.paste));
+    if transport == "http" {
+        println!("  Browser: http://127.0.0.1:{port}/ui/  (Settings → Connect a browser)");
+        #[cfg(any(target_os = "linux", windows))]
+        if available {
+            println!("  In a new login shell, run xenolith pair to get a one-time browser code.");
+        } else {
+            println!("  Run the installed program with the pair command: {}", p.agent.display());
+        }
+    }
     if problems.is_empty() {
         return Ok(());
     }
@@ -1203,6 +1284,10 @@ fn uninstall(o: &Opts) -> Result<(), InstallError> {
     step("7", "Paste file");
     let _ = std::fs::remove_file(&p.paste);
 
+    #[cfg(any(target_os = "linux", windows))]
+    if let Err(InstallError(why)) = launcher::change(&p, &mut state, false, sandbox) {
+        warn(&why)
+    }
     state["uninstalledAt"] = json!(xenolith_core::text::local_iso(&xenolith_core::text::now()));
     state["created"] = json!(created.into_iter().filter(|f| Path::new(f).exists()).collect::<Vec<_>>());
     write_lf(&p.state, &to_json(&state))?;
