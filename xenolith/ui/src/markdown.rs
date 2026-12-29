@@ -7,6 +7,14 @@ pub fn esc(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;").replace('\'', "&#39;")
 }
 
+/// Only local page links belong to this window. Never reinterpret another space
+/// as local, or treat an address as an arbitrary route or filesystem path.
+pub fn page_slug(uri: &str) -> Option<&str> {
+    let path = uri.strip_prefix("xenolith://").or_else(|| uri.strip_prefix("xenolith::/")).or_else(|| uri.strip_prefix("xenolith:/"))?;
+    let slug = path.strip_prefix("page/").or_else(|| path.strip_prefix("machine/local/pages/"))?;
+    (slug.len() <= 120 && slug.as_bytes().first()?.is_ascii_alphanumeric() && slug.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')).then_some(slug)
+}
+
 fn options() -> Options {
     Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_WIKILINKS | Options::ENABLE_TASKLISTS
 }
@@ -30,6 +38,8 @@ pub fn render(text: &str, pages: &[Value]) -> String {
                             label = page.and_then(|p| p["title"].as_str());
                         }
                     }
+                } else if let Some(slug) = page_slug(url) {
+                    open = format!(r##"<a class="wikilink" href="#/page/{slug}">"##);
                 } else if url.starts_with("#/") {
                     open = format!("<a href=\"{}\">", esc(url));
                 } else if ["https://", "http://", "mailto:"].iter().any(|p| url.to_ascii_lowercase().starts_with(p)) {

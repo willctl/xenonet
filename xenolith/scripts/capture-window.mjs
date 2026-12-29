@@ -113,12 +113,9 @@ async function capture(port) {
       await js("document.querySelector('nav [data-action=" + name + "]').click()");
       await waitFor("document.querySelector('nav .on')?.dataset.action === '" + name + "' && !!document.querySelector('" + selector + "')", name);
     };
-    await js("document.querySelector('#dock').click()");
-    await waitFor("!!document.querySelector('dialog[open] canvas')", 'crystal');
-    await js("document.querySelector('#play').click()");
-    await waitFor("document.querySelector('#brand').hasAttribute('data-still')", 'pause');
-    await js("document.querySelector('#play').click(); document.querySelector('dialog').close()");
-    await waitFor("!!document.querySelector('#dock canvas')", 'return to dock');
+    await waitFor("!!document.querySelector('#mineral img')?.naturalWidth", 'SVG logo');
+    await js("document.querySelector('#mineral').click()");
+    if (await js("!!document.querySelector('dialog[open], [data-action=motion]')")) throw new Error('Unexpected logo controls');
     await tab('pages', '.page-card');
     await tab('ask', '#question');
     await tab('activity', '.filters');
@@ -144,14 +141,14 @@ async function capture(port) {
     const key = JSON.parse(fs.readFileSync(path.join(home, 'runtime', 'owner.key'), 'utf8')).key;
     await win.loadURL('about:blank');
     await win.loadURL('http://127.0.0.1:' + port + '/ui/#owner=' + key);
-    await waitFor("location.hash === '#/pages' && !!document.querySelector('.page-card')", 'tray session');
+    await waitFor("location.hash === '#/library' && !!document.querySelector('.page-card')", 'tray session');
     await tab('inbox', 'fieldset:not([disabled]) [data-action=settings]');
-    await js("document.querySelector('[data-action=settings]').click()");
-    await waitFor("document.querySelector('main').innerText.includes('Approvals · manual')", 'manual approvals');
+    await js("document.querySelector('.filing-settings').open=true; document.querySelector('[data-action=settings]').click()");
+    await waitFor("document.querySelector('main').textContent.includes('Change approval · manual')", 'manual approvals');
     await tab('status', '#forget');
     await js("document.querySelector('#forget').value='lake trail'; document.querySelector('[data-action=find]').click()");
     await waitFor("!!document.querySelector('[data-action=redact]')", 'redaction preview');
-    console.log('Window checks passed for navigation, search, motion, read-only access and owner actions.');
+    console.log('Window checks passed for navigation, search, logo, read-only access and owner actions.');
   }
   win.destroy();
 }

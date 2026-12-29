@@ -101,7 +101,6 @@ thread_local! {
  static GENERATION:Cell<u64>=const{Cell::new(0)};
  static TOAST:Cell<u64>=const{Cell::new(0)};
  static BUSY:Cell<bool>=const{Cell::new(false)};
- static STILL:Cell<bool>=const{Cell::new(false)};
  static HIT:Cell<i32>=const{Cell::new(-1)};
 }
 fn owner_key() -> Option<String> {
@@ -120,18 +119,6 @@ fn owner_key() -> Option<String> {
         }
     }
     storage?.get_item(name).ok().flatten()
-}
-fn motion(still: bool) {
-    STILL.set(still);
-    el("play").set_text_content(Some(if still { "Enable motion" } else { "Pause motion" }));
-    if still {
-        let _ = el("brand").set_attribute("data-still", "");
-    } else {
-        let _ = el("brand").remove_attribute("data-still");
-    }
-    if let Ok(Some(st)) = win().local_storage() {
-        let _ = st.set_item("xenolith-still", if still { "1" } else { "0" });
-    }
 }
 type ResultV = Result<V, String>;
 async fn request(path: &str, body: Option<&V>) -> ResultV {
@@ -198,7 +185,9 @@ fn refresh(quiet: bool) {
     STATUS.with_borrow(|st| header(st, &route));
     let query = input("search").trim().to_owned();
     let filter = FILTER.with_borrow(Clone::clone);
-    let owner = OWNER.with(Option::is_some);
+    // A client-authenticated gateway can keep the owner key on the server.
+    // This hint only controls visibility. The API authorizes every operation.
+    let owner = OWNER.with(Option::is_some) || doc().document_element().and_then(|root| root.get_attribute("data-xenolith-role")).as_deref() == Some("owner");
     spawn_local(async move {
         let result = load(&route, &arg, &query, &filter, owner).await;
         if generation != GENERATION.get() {
@@ -223,13 +212,21 @@ fn refresh(quiet: bool) {
         if quiet && route == "ask" && (!input("question").is_empty() || doc().active_element().is_some_and(|e| e.id() == "question")) {
             return;
         }
+        if quiet && view.query_selector(".role[data-edited]").ok().flatten().is_some() {
+            return;
+        }
         let pos = view.scroll_top();
+        if quiet {
+            view.remove_attribute("data-enter").ok();
+        } else {
+            view.set_attribute("data-enter", "").ok();
+        }
         view.set_inner_html(&html);
         if trace_open && let Ok(Some(trace)) = view.query_selector(".trace") {
             let _ = trace.set_attribute("open", "");
         }
         if !query.is_empty() {
-            let i = if views::question(&query) || view.query_selector("a.hit").ok().flatten().is_none() { 0 } else { 1 };
+            let i = if query.starts_with("xenolith:") || views::question(&query) || view.query_selector("a.hit").ok().flatten().is_none() { 0 } else { 1 };
             HIT.set(i);
             if let Some(hit) = view.query_selector_all(".hit").unwrap().item(i as u32) {
                 let _ = hit.unchecked_into::<Element>().class_list().add_1("selected");
@@ -257,6 +254,13 @@ fn refresh(quiet: bool) {
 }
 async fn load(route: &str, arg: &str, query: &str, filter: &str, owner: bool) -> Result<String, String> {
     if !query.is_empty() {
+        if query.starts_with("xenolith:") {
+            return Ok(if let Some(slug) = crate::markdown::page_slug(query) {
+                format!(r##"<a class="card hit" href="#/page/{slug}">Open page · {slug}</a>"##)
+            } else {
+                "<p>Use a page address such as <code>xenolith://page/weekend-studio</code>.</p>".into()
+            });
+        }
         let hits = get(&format!("search?q={}&scope={}&limit=30", enc(query), enc(filter))).await?;
         let mut html = views::search(&hits, query, filter);
         if STATUS.with_borrow(|st| st["curator"]["running"] == false || st["curator"]["paused"] == true) {
@@ -298,7 +302,7 @@ async fn load(route: &str, arg: &str, query: &str, filter: &str, owner: bool) ->
             views::ask(&get(&path).await?, list, &status, arg)
         }
         "inbox" => views::inbox(&get("inbox").await?, &get("held").await?, &status, owner, list),
-        "status" => views::status(&status, &get("models").await.unwrap_or_default(), owner, STILL.get()),
+        "status" => views::status(&status, &get("models").await.unwrap_or_default(), owner),
         _ => {
             if pages.is_null() {
                 return Err("Cannot load the page index.".into());
@@ -408,7 +412,17 @@ async fn act(action: &str, mut data: V) -> Result<(), String> {
                 let v = input(&format!("{id}-{role}"));
                 if v.trim().is_empty() { V::Null } else { json!(v.trim()) }
             };
-            post("models", &json!({"role":role,"model":val("model"),"reasoningEffort":val("effort")})).await?;
+            let model = val("model");
+            let effort = val("effort");
+            post("models", &json!({"role":role,"model":model,"reasoningEffort":effort})).await?;
+            if let Some(panel) = doc().get_element_by_id(&format!("role-{role}"))
+                && model == val("model")
+                && effort == val("effort")
+            {
+                panel.remove_attribute("data-edited").ok();
+                el(&format!("feedback-{role}")).set_text_content(Some("Saved"));
+            }
+            return Ok(());
         }
         "fix" => match s(&data["do"]) {
             "go" => {
@@ -482,6 +496,14 @@ async fn act(action: &str, mut data: V) -> Result<(), String> {
 }
 fn click(ev: Event) {
     let Some(target) = ev.target().and_then(|t| t.dyn_into::<Element>().ok()) else { return };
+    if let Some(link) = target.closest("a.page-address").ok().flatten()
+        && let Some(address) = link.get_attribute("href")
+        && let Some(slug) = crate::markdown::page_slug(&address)
+    {
+        ev.prevent_default();
+        go(&format!("page/{slug}"));
+        return;
+    }
     if let Some(a) = target.closest("a.hit").ok().flatten()
         && let Some(href) = a.get_attribute("href")
         && let Some(path) = href.strip_prefix("#/")
@@ -499,19 +521,6 @@ fn click(ev: Event) {
         "refresh" => {
             INDEX.replace(None);
             refresh(false);
-        }
-        "inspect" => {
-            let dialog = el("observatory").unchecked_into::<web_sys::HtmlDialogElement>();
-            if dialog.show_modal().is_ok() {
-                let _ = el("stage").append_child(&el("mineral"));
-            }
-        }
-        "close" => el("observatory").unchecked_into::<web_sys::HtmlDialogElement>().close(),
-        "motion" => {
-            motion(!STILL.get());
-            if route().0 == "status" {
-                refresh(false);
-            }
         }
         "filter" => {
             FILTER.replace(s(&data).to_owned());
@@ -531,7 +540,9 @@ fn click(ev: Event) {
                 if let Err(msg) = act(&action, data).await {
                     notice(&msg);
                 }
-                let _ = b.remove_attribute("disabled");
+                if !b.class_list().contains("save-model") || b.closest("[data-edited]").ok().flatten().is_some() {
+                    let _ = b.remove_attribute("disabled");
+                }
                 BUSY.set(false);
             });
         }
@@ -540,9 +551,6 @@ fn click(ev: Event) {
 fn keys(ev: Event) {
     let ev = ev.unchecked_into::<KeyboardEvent>();
     let key = ev.key();
-    if el("observatory").has_attribute("open") {
-        return;
-    }
     let active = doc().active_element();
     let id = active.as_ref().map(Element::id).unwrap_or_default();
     let editing = active.is_some_and(|a| matches!(a.tag_name().as_str(), "INPUT" | "TEXTAREA" | "SELECT"));
@@ -572,6 +580,13 @@ fn keys(ev: Event) {
         }
     } else if id == "search" && !input("search").trim().is_empty() && matches!(key.as_str(), "ArrowDown" | "ArrowUp" | "Enter") {
         ev.prevent_default();
+        let query = input("search");
+        if key == "Enter" && query.trim().starts_with("xenolith:") {
+            if let Some(slug) = crate::markdown::page_slug(query.trim()) {
+                go(&format!("page/{slug}"));
+            }
+            return;
+        }
         let items = doc().query_selector_all(".hit").unwrap();
         let n = items.length() as i32;
         if n == 0 {
@@ -606,10 +621,6 @@ fn keys(ev: Event) {
 pub fn start() {
     OWNER.with(|_| {});
     el("root").set_inner_html(&views::chrome());
-    motion(win().local_storage().ok().flatten().and_then(|st| st.get_item("xenolith-still").ok().flatten()).as_deref() == Some("1"));
-    listen(&el("observatory"), "close", |_| {
-        let _ = el("dock").append_child(&el("mineral"));
-    });
     listen(&win(), "hashchange", |_| reset());
     listen(&doc(), "click", click);
     listen(&doc(), "keydown", keys);
@@ -626,6 +637,17 @@ pub fn start() {
                         refresh(false)
                     }
                 });
+            }
+            "model-curator" | "model-ask" | "effort-curator" | "effort-ask" => {
+                if let Ok(Some(panel)) = t.closest(".role") {
+                    panel.set_attribute("data-edited", "").ok();
+                    if let Ok(Some(save)) = panel.query_selector(".save-model") {
+                        save.remove_attribute("disabled").ok();
+                    }
+                    if let Ok(Some(feedback)) = panel.query_selector("[role=status]") {
+                        feedback.set_text_content(Some("Unsaved"));
+                    }
+                }
             }
             "forget" | "case" => {
                 el("matches").set_inner_html("");

@@ -26,7 +26,7 @@ its rules for working beside other agents.
   XenoNet (the grant, the chains, binding a peer to its machine) the core's `xenonet.rs`) and `crates/tray` (`xenolith-tray`). Nothing but xenolith-net and the
   service may reach tokio, reqwest, rustls or iroh (`scripts/light.mjs`).
 - `ui/`: the shared browser and tray window. Rust compiles to Wasm, and wgpu renders the
-  crystal on WebGPU or WebGL2. `npm run build` places it in `dist/runtime/ui`.
+  crystal on WebGPU with an SVG fallback. `npm run build` places it in `dist/runtime/ui`.
 - `test/*.mjs`: the behaviour suites, run against the Rust programs. `eval/` and `scripts/eval.mjs`:
   the memory eval. `protocol/PROTOCOL.md`: what every connected app is told to do. `FORMAT.md`:
   the folder's format, for programs that read it (XenoNet among them).

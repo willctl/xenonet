@@ -9,27 +9,26 @@ use wgpu::{util::DeviceExt, *};
 
 pub async fn mount() -> Option<()> {
     let canvas = el("stone").dyn_into::<HtmlCanvasElement>().ok()?;
-    let instance = util::new_instance_with_webgpu_detection(&InstanceDescriptor { backends: Backends::BROWSER_WEBGPU | Backends::GL, ..Default::default() }).await;
+    // The SVG stays visible until a WebGPU frame is ready.
+    if !util::is_browser_webgpu_supported().await {
+        return None;
+    }
+    let instance = Instance::new(&InstanceDescriptor { backends: Backends::BROWSER_WEBGPU, ..Default::default() });
     let surface = instance.create_surface(SurfaceTarget::Canvas(canvas.clone())).ok()?;
     let adapter =
         instance.request_adapter(&RequestAdapterOptions { compatible_surface: Some(&surface), power_preference: PowerPreference::LowPower, ..Default::default() }).await.ok()?;
     let (device, queue) =
-        adapter.request_device(&DeviceDescriptor { required_limits: Limits::downlevel_webgl2_defaults().using_resolution(adapter.limits()), ..Default::default() }).await.ok()?;
+        adapter.request_device(&DeviceDescriptor { required_limits: Limits::downlevel_defaults().using_resolution(adapter.limits()), ..Default::default() }).await.ok()?;
     let mut cfg = surface.get_default_config(&adapter, 256, 256)?;
     if let Some(format) = surface.get_capabilities(&adapter).formats.into_iter().find(|f| !f.is_srgb()) {
         cfg.format = format;
     }
-    // The browser backend accepts premultiplied alpha even when only opaque
-    // is advertised. WebGL uses its own canvas alpha configuration.
-    if adapter.get_info().backend == Backend::BrowserWebGpu {
-        cfg.alpha_mode = CompositeAlphaMode::PreMultiplied;
-    }
+    cfg.alpha_mode = CompositeAlphaMode::PreMultiplied;
     surface.configure(&device, &cfg);
     let shader = device.create_shader_module(include_wgsl!("stone.wgsl"));
     let vertices = mesh::stone();
     let mesh = device.create_buffer_init(&util::BufferInitDescriptor { label: Some("Split stone"), contents: bytemuck::cast_slice(&vertices), usage: BufferUsages::VERTEX });
     let motion = device.create_buffer(&BufferDescriptor { label: None, size: 16, usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST, mapped_at_creation: false });
-    // Allocate the larger targets only while the inspector is open.
     let targets = |device: &Device, side, format| {
         device
             .create_texture(&TextureDescriptor {
@@ -44,8 +43,8 @@ pub async fn mount() -> Option<()> {
             })
             .create_view(&Default::default())
     };
-    let mut depth = targets(&device, cfg.width, TextureFormat::Depth24Plus);
-    let mut color = targets(&device, cfg.width, cfg.format);
+    let depth = targets(&device, cfg.width, TextureFormat::Depth24Plus);
+    let color = targets(&device, cfg.width, cfg.format);
     let pipeline = device.create_render_pipeline(&RenderPipelineDescriptor {
         label: None,
         layout: None,
@@ -89,25 +88,13 @@ pub async fn mount() -> Option<()> {
     listen(&el("mineral"), "mouseleave", move |_| t.set([0.; 3]));
     let mut state = [0f32; 4];
     let reduce = win().match_media("(prefers-reduced-motion: reduce)").ok().flatten()?;
-    let backend = if adapter.get_info().backend == Backend::Gl { "WebGL2" } else { "WebGPU" };
     let mut shown = false;
     let mut last = 0.;
     let draw = Closure::<dyn FnMut()>::new(move || {
         if doc().hidden() {
             return;
         }
-        let side = if el("observatory").has_attribute("open") { 512 } else { 256 };
-        if cfg.width != side {
-            cfg.width = side;
-            cfg.height = side;
-            canvas.set_width(side);
-            canvas.set_height(side);
-            surface.configure(&device, &cfg);
-            depth = targets(&device, side, TextureFormat::Depth24Plus);
-            color = targets(&device, side, cfg.format);
-            shown = false;
-        }
-        let still = reduce.matches() || el("brand").has_attribute("data-still");
+        let still = reduce.matches();
         if still && shown && state[0] == 0. {
             return;
         }
@@ -125,12 +112,13 @@ pub async fn mount() -> Option<()> {
         let output = match surface.get_current_texture() {
             Ok(v) => v,
             Err(SurfaceError::Lost | SurfaceError::Outdated) => {
+                canvas.remove_attribute("data-renderer").ok();
+                shown = false;
                 surface.configure(&device, &cfg);
                 return;
             }
             Err(_) => {
                 let _ = canvas.remove_attribute("data-renderer");
-                el("engine").set_text_content(Some("SVG"));
                 shown = false;
                 return;
             }
@@ -161,8 +149,7 @@ pub async fn mount() -> Option<()> {
         queue.submit([encoder.finish()]);
         output.present();
         if !shown {
-            let _ = canvas.set_attribute("data-renderer", backend);
-            el("engine").set_text_content(Some(backend));
+            let _ = canvas.set_attribute("data-renderer", "WebGPU");
             shown = true;
         }
     });

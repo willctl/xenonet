@@ -42,14 +42,12 @@ fn url(kind: &str, id: &str) -> String {
 pub fn chrome() -> String {
     format!(
         r##"<div class="app"><div class="chrome">
- <header class="top"><button id="dock" aria-label="Inspect the Xenolith crystal" title="Inspect the crystal" data-action="inspect">
+ <header class="top">
  <span id="mineral" class="mineral"><canvas id="stone" width="256" height="256" aria-hidden="true"></canvas><img src="icon.svg" alt=""></span>
- </button><button id="brand" class="brand" data-action="pages" title="Xenolith · Library"><span class="brand-text"><span class="name">Xenolith</span><span class="sub" id="sub">Connecting…</span></span></button>
+ <button id="brand" class="brand" data-action="pages" title="Xenolith · Library"><span class="brand-text"><span class="name">Xenolith</span><span class="sub" id="sub">Connecting…</span></span></button>
  <button id="health" class="pill pill-wait" data-action="status"><span class="dot"></span>Connecting</button></header>
  <div class="search">{}<input id="search" type="search" autocomplete="off" maxlength="200" placeholder="Search pages, notes and history" aria-label="Search shared context"><kbd>/</kbd></div>
  <nav id="tabs" class="tabs" aria-label="Xenolith"></nav></div>
- <dialog id="observatory" aria-labelledby="stone-title"><div class="card-head"><span class="grow" id="stone-title">Xenolith</span><button class="btn" data-action="close" autofocus>Close</button></div>
- <div id="stage"></div><div class="card-head"><span class="grow" id="engine">SVG</span><button class="btn" data-action="motion" id="play">Pause motion</button></div></dialog>
  <main id="view" class="view" tabindex="-1"></main><div id="notice" role="status"></div></div>"##,
         icon("search")
     )
@@ -86,6 +84,18 @@ fn filters(options: &[(&str, String)], active: &str) -> String {
     }
     h + "</div>"
 }
+// Topographic lines echo the cut faces of the crystal. The pattern is decorative.
+fn heading(title: &str, caption: &str) -> String {
+    let mut lines = String::new();
+    for i in 0..17 {
+        let y = 25 + 3 * i;
+        let peak = 70 - i * 3;
+        write!(lines, r#"<path d="M0 {y} Q52 {} 90 {y} T166 {peak} C215 {} 228 {} 320 {}"/>"#, y + 24, peak - 32, y + 12, y - 22).unwrap();
+    }
+    format!(
+        r#"<header class="section-title"><div><h2>{title}</h2><p>{caption}</p></div><svg viewBox="0 0 320 96" aria-hidden="true" preserveAspectRatio="none">{lines}</svg></header>"#
+    )
+}
 pub fn pages(list: &[V], filter: &str) -> String {
     if list.is_empty() {
         return "<h2>No pages yet</h2><p>Ask a connected agent to save a decision. You can search the note immediately. It appears here once the curator files it.</p>".into();
@@ -94,9 +104,20 @@ pub fn pages(list: &[V], filter: &str) -> String {
     for p in list {
         *counts.entry(s(&p["type"])).or_insert(0) += 1;
     }
-    let mut opts = vec![("all", format!("All {}", list.len()))];
-    opts.extend(counts.into_iter().map(|(t, n)| (t, format!("{t} {n}"))));
-    let mut h = filters(&opts, filter) + "<div class=\"list\">";
+    let mut h = heading("Library", "Browse the pages your apps share.");
+    h += r#"<div class="filters counted">"#;
+    for (id, label, n) in std::iter::once(("all", "All", list.len())).chain(counts.into_iter().map(|(t, n)| (t, t, n))) {
+        let current = filter == id;
+        write!(
+            h,
+            r#"<button class="filter {}" data-action="filter" data-value="{}" aria-pressed="{current}"><span>{}</span> <b>{n}</b></button>"#,
+            if current { "on" } else { "" },
+            esc(&json!(id).to_string()),
+            esc(label)
+        )
+        .unwrap();
+    }
+    h += r#"</div><div class="list library">"#;
     for p in list.iter().filter(|p| filter == "all" || p["type"] == filter) {
         write!(h,r##"<a class="card page-card" href="#/page/{}"><div class="card-head"><span class="card-title">{}</span>{}</div><p class="card-text">{}</p><div class="card-meta">{} · {} {} words</div></a>"##,e(&p["slug"]),e(&p["title"]),chip(p),e(&p["summary"]),date(&p["updated"]),e(&p["updatedBy"]),e(&p["words"])).unwrap();
     }
@@ -104,10 +125,6 @@ pub fn pages(list: &[V], filter: &str) -> String {
 }
 pub fn detail(p: &V, list: &[V], note: bool) -> String {
     let mut h = format!("<div class=\"backbar\">{}<span class=\"grow\"></span>", back());
-    if !note {
-        h += &btn("Link", "copy", json!(format!("[[{}]]", s(&p["slug"]))));
-        h += &btn("Path", "copy", p["path"].clone());
-    }
     h += "</div><div class=\"page-head\"><div class=\"page-kicker\">";
     if note {
         h += if p["filed"] == true { "Filed note" } else { "In inbox" };
@@ -118,7 +135,14 @@ pub fn detail(p: &V, list: &[V], note: bool) -> String {
     for t in arr(&p["tags"]) {
         h += &format!("<span class=\"tag\">#{}</span>", e(t));
     }
-    h += &format!("</div><h1>{}</h1><p class=\"lede\">{}</p>", e(&p["title"]), e(&p["summary"]));
+    let title = e(&p["title"]);
+    let address = format!("xenolith://page/{}", s(&p["slug"]));
+    let title = if !note && crate::markdown::page_slug(&address).is_some() {
+        format!(r#"<a class="page-address" href="{address}" title="Right-click to copy the Xenolith address">{title}</a>"#)
+    } else {
+        title
+    };
+    h += &format!("</div><h1>{title}</h1><p class=\"lede\">{}</p>", e(&p["summary"]));
     if note {
         h += &format!("Saved {}", date(&p["submitted"]));
         h += &render(s(&p["status"]), list);
@@ -225,7 +249,12 @@ pub fn search(r: &V, q: &str, filter: &str) -> String {
     h + "</div>"
 }
 pub fn activity(data: &V, list: &[V], day: &str, filter: &str) -> String {
-    let mut h = if day.is_empty() { filters(&[("all", "Everything".into()), ("notes", "Notes".into()), ("pages", "Page changes".into())], filter) } else { back() };
+    let mut h = if day.is_empty() {
+        heading("History", "Notes and page changes from the last 14 days.")
+            + &filters(&[("all", "Everything".into()), ("notes", "Notes".into()), ("pages", "Page changes".into())], filter)
+    } else {
+        back()
+    };
     let mut found = false;
     for d in arr(&data["days"]).iter().filter(|d| day.is_empty() || d["date"] == day) {
         let mut first = true;
@@ -266,10 +295,7 @@ pub fn ask(a: &V, list: &[V], status: &V, id: &str) -> String {
     let mut h = String::new();
     let live = matches!(s(&a["status"]), "running" | "queued" | "stalled");
     if id.is_empty() {
-        h += &format!(
-            "<div class=\"ask-hero\"><div class=\"ask-hero-mark\">{}</div><div><h2>Ask Xenolith</h2><p>Ask a question about your saved work. Follow the sources to check the answer.</p></div></div>",
-            icon("spark")
-        );
+        h += &heading("Ask Xenolith", "Get an answer with sources from your saved work.");
     } else {
         h += r##"<a class="ghost" href="#/ask">← All questions</a>"##;
         for turn in arr(&a["thread"]).iter().chain([a]) {
@@ -359,6 +385,7 @@ fn decision(item: &V, action: &str) -> V {
 }
 pub fn inbox(boxed: &V, held: &V, status: &V, owner: bool, list: &[V]) -> String {
     let mut h = String::from("<div class=\"list\">");
+    h += &heading("Inbox", "Review changes and track notes waiting to be filed.");
     let pause = boxed["paused"] == true;
     let stopped = status["curator"]["running"] == false;
     let failed = arr(&boxed["notes"]).iter().any(|n| n["status"] == "dead") || status["queue"]["dead"].as_u64().unwrap_or(0) > 0;
@@ -515,12 +542,12 @@ fn human_label(key: &str) -> String {
     }
     out
 }
-pub fn status(v: &V, m: &V, owner: bool, still: bool) -> String {
+pub fn status(v: &V, m: &V, owner: bool) -> String {
     if v.is_null() {
         return "<h2>Service offline</h2><p>Restart the service from the tray. Xenolith will reconnect automatically.</p>".into();
     }
     let mut h = String::from("<div class=\"list\">");
-    h += "<h2 class=\"settings-title\">Settings</h2>";
+    h += &heading("Settings", "Manage sign-in, models and how Xenolith runs.");
     for a in arr(&v["attention"]) {
         h += &format!(
             "<div class=\"card remedy\"><strong>{}</strong>",
@@ -544,10 +571,49 @@ pub fn status(v: &V, m: &V, owner: bool, still: bool) -> String {
         }
         h += "</div>";
     }
+    h += r#"<section id="models"><div class="model-heading"><h3>Models and sign-in</h3>"#;
+    h += &format!(r#"<button class="btn recheck" data-action="agents">{}Check sign-in</button></div><div class="accounts">"#, icon("retry"));
+    for a in arr(&m["agents"]) {
+        let trouble = s(&a["trouble"]);
+        let (kind, label) = if a["ready"] == true {
+            ("ready", "Signed in")
+        } else if trouble == "off" {
+            ("off", "Disabled")
+        } else {
+            ("issue", "Unavailable")
+        };
+        write!(h, r#"<div class="account {kind}">{}<strong>{}</strong><span class="state">{label}</span>"#, icon("account"), e(&a["account"])).unwrap();
+        if kind == "issue" && !trouble.is_empty() {
+            write!(h, "<small>{}</small>", esc(trouble)).unwrap();
+        }
+        h += "</div>";
+    }
+    if arr(&m["agents"]).is_empty() {
+        h += "<p class=\"muted\">No sign-in details available.</p>";
+    }
+    h += "</div><datalist id=\"model-list\">";
+    for model in arr(&m["available"]["models"]) {
+        write!(h, "<option value=\"{}\">{}</option>", e(&model["slug"]), e(&model["name"])).unwrap();
+    }
+    h += "</datalist><div class=\"roles\">";
+    for (role, symbol, label, description) in
+        [("curator", "filing", "Filing notes", "Turns saved notes into pages."), ("ask", "answers", "Answering questions", "Finds answers in your memory.")]
+    {
+        let r = &m[role];
+        let placeholder = if s(&r["model"]).is_empty() { "Use default".into() } else { format!("Default · {}", e(&r["model"])) };
+        write!(h,r#"<section class="role {symbol}" id="role-{role}" aria-labelledby="label-{role}"><header><span class="glyph">{}</span><div><h4 id="label-{role}">{label}</h4><p>{description}</p></div></header>
+        <label>Model<input id="model-{role}" list="model-list" value="{}" placeholder="{placeholder}" autocomplete="off" spellcheck="false"></label>
+        <label>Reasoning effort<select id="effort-{role}"><option value="">Default</option>"#,icon(symbol),e(&r["choice"]["model"])).unwrap();
+        for (level, name) in [("low", "Low"), ("medium", "Medium"), ("high", "High"), ("xhigh", "Extra high")] {
+            let selected = if r["choice"]["reasoningEffort"] == level { "selected" } else { "" };
+            write!(h, r#"<option value="{level}" {selected}>{name}</option>"#).unwrap();
+        }
+        write!(h,r#"</select></label><footer><span id="feedback-{role}" role="status"></span><button class="btn save-model" aria-label="Save model for {label}" data-action="model" data-value="{}" disabled>{}Save model</button></footer></section>"#,esc(&json!(role).to_string()),icon("check")).unwrap();
+    }
+    h += "</div></section>";
     h += &format!(
-        "<section class=\"card\"><div class=\"card-head\"><strong class=\"grow\">Xenolith · v{}</strong>{}</div><p>{} requests in the last 15 minutes</p>",
+        "<section class=\"card runtime\"><div class=\"card-head\"><strong class=\"grow\">Xenolith · v{}</strong></div><p>{} requests in the last 15 minutes</p>",
         e(&v["version"]),
-        btn(if still { "Enable motion" } else { "Pause motion" }, "motion", V::Null),
         e(&v["requests"]["last15m"])
     );
     h += r##"<p><a href="#/inbox">Manage filing, approvals and cleanup in the inbox</a></p><details><summary>Connection details</summary><p class="muted">These paths belong to the host. Remote apps need their own authenticated connection.</p>"##;
@@ -584,32 +650,8 @@ pub fn status(v: &V, m: &V, owner: bool, still: bool) -> String {
         h += "</section>";
     }
     h += "</details>";
-    h += r#"<section class="card" id="models"><h3>Models and sign-in</h3>"#;
-    for a in arr(&m["agents"]) {
-        h += &format!("<p>{} · {} {}</p>", e(&a["account"]), if a["ready"] == true { "ready" } else { "unavailable" }, e(&a["trouble"]));
-    }
-    h += &btn("Check sign-in", "agents", json!({}));
-    h += "<datalist id=\"model-list\">";
-    for model in arr(&m["available"]["models"]) {
-        h += &format!("<option value=\"{}\">{}</option>", e(&model["slug"]), e(&model["name"]));
-    }
-    h += "</datalist>";
-    for (role, label) in [("curator", "Filing notes"), ("ask", "Answering questions")] {
-        let r = &m[role];
-        h += &format!(
-            r#"<fieldset><legend>{label} · {}</legend><label>Model<input id="model-{role}" list="model-list" value="{}" placeholder="Use default"></label><label>Reasoning<select id="effort-{role}"><option value="">Default</option>"#,
-            e(&r["model"]),
-            e(&r["choice"]["model"])
-        );
-        for level in ["low", "medium", "high", "xhigh"] {
-            h += &format!("<option {}>{level}</option>", if r["choice"]["reasoningEffort"] == level { "selected" } else { "" });
-        }
-        h += "</select></label>";
-        h += &btn("Save model", "model", json!(role));
-        h += "</fieldset>";
-    }
     h += &format!(
-        r#"</section><fieldset class="card" {}><strong>Remove sensitive text</strong><p>Review matches before permanently removing text from memory.</p><input aria-label="Exact text to forget" id="forget" placeholder="Exact text to forget" autocomplete="off"><label><input id="case" type="checkbox"> Ignore case</label><button class="btn" data-action="find">Review matches</button><div id="matches"></div></fieldset>"#,
+        r#"<details class="card privacy"><summary>Remove sensitive text</summary><fieldset {}><strong>Remove sensitive text</strong><p>Review matches before permanently removing text from memory.</p><input aria-label="Exact text to forget" id="forget" placeholder="Exact text to forget" autocomplete="off"><label><input id="case" type="checkbox"> Ignore case</label><button class="btn" data-action="find">Review matches</button><div id="matches"></div></fieldset></details>"#,
         controls(owner)
     );
     if !owner {

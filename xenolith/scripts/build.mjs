@@ -33,7 +33,8 @@ await fs.appendFile(path.join(uiOut, 'app.js'), '\n__wbg_init();\n');
 await fs.copyFile(path.join(cwd, 'src', 'app.css'), path.join(uiOut, 'app.css'));
 await fs.copyFile(path.join(root, 'ui', 'index.html'), path.join(uiOut, 'index.html'));
 await fs.copyFile(path.join(root, 'assets', 'icon', 'xenolith.svg'), path.join(uiOut, 'icon.svg'));
-await fs.cp(path.join(root, 'ui', 'fonts'), path.join(uiOut, 'fonts'), { recursive: true });
+// The static route serves one path component. Keep the font licenses alongside the fonts.
+await fs.cp(path.join(root, 'ui', 'fonts'), uiOut, { recursive: true });
 
 checkNoLocalPaths(uiOut);
 for (const f of await fs.readdir(uiOut, { withFileTypes: true })) {

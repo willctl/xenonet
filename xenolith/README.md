@@ -1084,11 +1084,9 @@ fitted to the 16 px grid that the tray uses at 100% scaling, and
 light and dark taskbars.
 
 **The Xenolith window.** The browser and tray load the same Rust/WebAssembly
-application at `http://127.0.0.1:47850/ui/`. Select the stone to inspect it
-in 3D. Move the pointer across its facets to tilt it, or choose **Pause motion**
-to hold it still. The window respects the system’s reduced-motion setting.
-It tries WebGPU first, then WebGL2. If neither is available, the SVG stays
-in place and all five tabs still work.
+application at `http://127.0.0.1:47850/ui/`. With WebGPU available,
+the crystal turns in place and tilts toward the pointer. Without WebGPU,
+the same space shows the SVG icon. The window respects reduced motion.
 
 The
 tray shows it in its own small window: WebView2 on Windows, WKWebView on macOS
@@ -1108,8 +1106,12 @@ not recorded). The window has a search box and five tabs:
   the answer with numbered sources. Follow-ups keep the conversation, and the tab
   lists recent conversations.
 - **Library** filters pages by type and renders each page from Markdown, with clickable
-  `[[links]]`, **Linked from** (backlinks), **Links to**, earlier versions, and
-  actions that copy the `[[link]]` or the file path.
+  `[[links]]`, **Linked from**, **Links to** and earlier versions. Right-click a
+  page title and copy its address, such as `xenolith://page/weekend-studio`.
+  Paste it into search and press Enter, or use it in a Markdown link.
+  The window also accepts `xenolith::/page/weekend-studio` and local MCP
+  addresses like `xenolith://machine/local/pages/weekend-studio`. Opening
+  a link from another app requires an OS handler for the scheme.
 - **History** shows the log by day (notes, page changes, or
   everything), with each entry's app and linked pages, and its full text on a
   click.

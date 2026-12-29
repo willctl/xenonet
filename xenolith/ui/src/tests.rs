@@ -74,7 +74,42 @@ fn settings_explains_waiting_notes_before_diagnostics() {
     let nav = tabs("status", &V::Null);
     assert!(nav.contains("Settings") && nav.contains("Library") && nav.contains("History"));
     let st = json!({"queue":{"pending":2},"attention":[{"id":"curator-stopped","command":"restart"}]});
-    let html = status(&st, &V::Null, true, false);
+    let html = status(&st, &V::Null, true);
     assert!(html.contains("2 notes are waiting") && html.contains("Filing resumes"));
     assert!(html.find("2 notes").unwrap() < html.find("Diagnostics").unwrap());
+}
+
+#[test]
+fn library_counts_and_owner_controls_are_distinct() {
+    let library = pages(&vec![json!({"type":"project"}); 1148], "all");
+    assert!(library.contains(r#"aria-pressed="true"><span>All</span> <b>1148</b>"#));
+    assert!(library.contains(r#"aria-pressed="false"><span>project</span> <b>1148</b>"#));
+    let header = chrome();
+    assert!(header.contains("icon.svg") && !header.contains("<dialog"));
+    let html = status(&json!({}), &json!({"agents":[{"account":"Example","ready":false,"trouble":"off"}]}), true);
+    assert!(html.contains("Disabled") && !html.contains("unavailable off"));
+    assert!(html.contains("effort-ask") && html.contains("effort-curator") && !html.contains("Pause motion"));
+}
+
+#[test]
+fn page_links_can_only_open_a_local_page() {
+    use crate::markdown::{page_slug, render};
+    for uri in ["xenolith://page/weekend-studio", "xenolith::/page/weekend-studio", "xenolith:/page/weekend-studio", "xenolith://machine/local/pages/weekend-studio"] {
+        assert_eq!(page_slug(uri), Some("weekend-studio"));
+        assert!(render(&format!("[read]({uri})"), &[]).contains("href=\"#/page/weekend-studio\""));
+    }
+    for uri in [
+        "xenolith://project/sample/pages/other",
+        "xenolith://page/",
+        "xenolith://page/..",
+        "xenolith://page/%2e%2e",
+        "xenolith://page/abc#owner=0",
+        "xenolith://page/a?x",
+        "xenolith://page/Abc",
+        "xenolith://page/a/b",
+    ] {
+        assert_eq!(page_slug(uri), None);
+    }
+    let h = detail(&json!({"title":"Test","slug":"sample","path":"private-path"}), &[], false);
+    assert!(h.contains("xenolith://page/sample") && !h.contains("private-path") && !h.contains("data-action=\"copy\""));
 }
