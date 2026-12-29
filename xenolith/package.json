@@ -2,7 +2,7 @@
   "name": "xenolith",
   "version": "2.4.0",
   "private": true,
-  "description": "Shared context for every app and agent on a machine: plain Markdown files you own, served by one local MCP server.",
+  "description": "Share decisions, preferences and project history across AI agents through MCP. Xenolith organizes notes into searchable Markdown pages.",
   "author": "willctl",
   "license": "MIT",
   "type": "module",

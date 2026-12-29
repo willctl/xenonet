@@ -1,7 +1,7 @@
 {
   "name": "xenolith",
   "version": "__VERSION__",
-  "description": "Shared long-term memory for every app and agent on this computer: plain Markdown files you own, served by one local MCP server.",
+  "description": "Share decisions, preferences and project history across AI agents through MCP. Xenolith organizes notes into searchable Markdown pages.",
   "author": {
     "name": "willctl"
   },
@@ -11,15 +11,15 @@
   "hooks": { "hooks": {} },
   "interface": {
     "displayName": "Xenolith",
-    "shortDescription": "Shared memory for every app and agent on this computer",
-    "longDescription": "One plain-Markdown shared context that every session on this computer reads and writes, whatever app or model it runs on. Sessions load the index and recent activity at the start, search before asking you for context, and log decisions, outcomes, preferences and follow-ups. The files live in a folder you own and can open in any editor.",
+    "shortDescription": "Shared memory for AI agents across apps and machines",
+    "longDescription": "Save a decision in Claude Code and ask Codex why you made it. Agents can search notes as soon as you save them. A curator organizes them into Markdown pages. Keep projects in separate spaces and choose which spaces to share with other machines.",
     "developerName": "willctl",
     "category": "Productivity",
     "capabilities": ["Read", "Write"],
     "defaultPrompt": [
-      "What's in my xenolith?",
-      "Search my shared context for what we decided last week",
-      "Log what we just decided to my shared context"
+      "What changed on this project since my last session?",
+      "Find the decision we made last week and show me the source",
+      "Save what we decided, why, and what to do next"
     ]
   }
 }

@@ -268,12 +268,12 @@ function AskRow({ query, selected, setSelected, onAsk, canAsk }) {
         e.preventDefault();
         onAsk();
       }}
-      title={canAsk ? 'An agent searches and reads the shared context, then answers with sources' : 'Asking needs the curator (tray app)'}
+      title={canAsk ? 'Search notes and pages for an answer with sources' : 'Asking needs the curator (tray app)'}
     >
       <span className="result-icon k-ask"><Icon name="spark" /></span>
       <span className="result-body">
         <span className="result-title">
-          <span>Ask shared context</span>
+          <span>Ask Xenolith</span>
           <kbd>Ctrl ↵</kbd>
         </span>
         <span className="snippet">“{query.trim()}”: an agent searches and reads for you, then answers with sources</span>
@@ -310,7 +310,7 @@ function SearchResults({ query, selected, setSelected, onOpen, results, setResul
     return (
       <div className="results">
         {askRow}
-        <Empty icon="search" title={`Nothing found for “${query.trim()}”`}>Try fewer or different words, or ask: the agent tries other words too.</Empty>
+        <Empty icon="search" title={`Nothing found for “${query.trim()}”`}>Try a shorter search or ask Xenolith a question.</Empty>
       </div>
     );
   }
@@ -376,7 +376,7 @@ function PagesView({ pages }) {
   if (pages.error && !pages.data) return <Empty icon="page" title="Could not load the pages">{pages.error.message}</Empty>;
   if (!pages.data) return <Skeleton />;
   const list = pages.data.pages;
-  if (!list.length) return <Empty icon="page" title="No pages yet">Pages appear here as soon as the curator files the first notes.</Empty>;
+  if (!list.length) return <Empty icon="page" title="No pages yet">Ask a connected agent to save a decision. You can search the note immediately. It appears here once the curator files it.</Empty>;
   const counts = {};
   for (const p of list) counts[p.type] = (counts[p.type] || 0) + 1;
   const types = Object.keys(counts).sort((a, b) => counts[b] - counts[a]);
@@ -617,7 +617,7 @@ function ActivityView({ render, refreshKey }) {
   const [filter, setFilter] = useState('notes');
   if (act.error && !act.data) return <Empty icon="log" title="Could not load the activity log">{act.error.message}</Empty>;
   if (!act.data) return <Skeleton />;
-  if (!act.data.days.length) return <Empty icon="log" title="Nothing in the last two weeks" />;
+  if (!act.data.days.length) return <Empty icon="log" title="No activity in the past two weeks" />;
   return (
     <>
       <div className="filters">
@@ -1290,7 +1290,7 @@ function suggestions(pages) {
   const out = ['What changed today?'];
   if (project) out.push(`What is still open for ${project.title}?`);
   if (pref) out.push(`What are my standing preferences?`);
-  else if (list[0]) out.push(`What do I know about ${list[0].title}?`);
+  else if (list[0]) out.push(`What changed in ${list[0].title}?`);
   return out;
 }
 
@@ -1304,7 +1304,7 @@ const ASK_STATUS = {
 };
 
 function AskStatusChip({ status, found }) {
-  if (status === 'done' && found === false) return <span className="chip st-retrying">Not in shared context</span>;
+  if (status === 'done' && found === false) return <span className="chip st-retrying">No answer found</span>;
   const [label, cls] = ASK_STATUS[status] || [status, ''];
   return (
     <span className={`chip ${cls}`}>
@@ -1324,11 +1324,11 @@ function AskView({ status, offline, pages }) {
       <div className="ask-hero">
         <div className="ask-hero-mark"><Icon name="spark" size={22} /></div>
         <div>
-          <h2>Ask shared context</h2>
-          <p>An agent searches and reads your pages, the activity log and notes not yet filed, then answers with its sources.</p>
+          <h2>Ask Xenolith</h2>
+          <p>Ask about a decision or a next step. Xenolith searches pages, activity and unfiled notes, then cites the sources it used.</p>
         </div>
       </div>
-      <Composer autoFocus placeholder="Ask anything about your projects, decisions, setup…" blocker={blocker} onSubmit={(q) => startAsk(q)} />
+      <Composer autoFocus placeholder="What did we decide last week?" blocker={blocker} onSubmit={(q) => startAsk(q)} />
       {!blocker && (
         <div className="suggest">
           {suggestions(pages.data).map((s) => (
@@ -1504,7 +1504,7 @@ function Answer({ r, render }) {
     <div className={`answer${r.found === false ? ' not-found' : ''}`}>
       {r.found === false && (
         <div className="answer-flag">
-          <Icon name="search" size={13} /> Shared context does not say
+          <Icon name="search" size={13} /> No answer in your notes
         </div>
       )}
       <div className="md" dangerouslySetInnerHTML={{ __html: render(r.answer) }} />
@@ -2076,7 +2076,7 @@ function App() {
       (e) => Toast.show(e.message),
     );
   };
-  // Row 0 is "Ask shared context"; search results follow from 1.
+  // Row 0 is "Ask Xenolith"; search results follow from 1.
   const onSearchKey = (e) => {
     if (e.key === 'Escape') {
       if (query) setQuery('');

@@ -337,7 +337,7 @@ fn install(o: &Opts) -> Result<(), InstallError> {
         Err(e) => warn(&format!("PROTOCOL.md left as it is: {e}")),
     }
 
-    step("3", "The service (HTTP on 127.0.0.1 for every app)");
+    step("3", "Local MCP service (HTTP on 127.0.0.1)");
     let mcp_url = format!("http://127.0.0.1:{port}/mcp");
     let mut transport = "stdio";
     if sandbox {
@@ -418,7 +418,7 @@ fn install(o: &Opts) -> Result<(), InstallError> {
     let rendered = render_plugin(&p.rendered, &map, &server)?;
     info(&format!("plugin -> {} ({} files, {})", fwd(&p.rendered), rendered.len(), if transport == "http" { format!("MCP over HTTP {mcp_url}") } else { "MCP over stdio".into() }));
     info(&format!("hook command: {hook}"));
-    let description = "Shared long-term memory for every app and agent on this computer.";
+    let description = "Shared memory for AI agents across apps and machines.";
     write_lf(
         &p.market.join(".claude-plugin").join("marketplace.json"),
         &to_json(&json!({
@@ -1017,7 +1017,7 @@ fn self_test(p: &Places, wiki_dir: &Path, port: u16, transport: &str, hook: &str
         let a: Vec<&str> = args.iter().map(String::as_str).collect();
         let r = run_in(&shell, &a, None, &env, Duration::from_secs(20));
         let ctx = serde_json::from_str::<Value>(&r.stdout).ok().and_then(|v| v["hookSpecificOutput"]["additionalContext"].as_str().map(String::from)).unwrap_or_default();
-        if !r.ok || !ctx.starts_with("Xenolith is the user") {
+        if !r.ok || !ctx.starts_with(crate::hook::RULES) {
             return Err(InstallError(format!("hook command failed under {}: exit {:?}\n{}\n{}", shell.display(), r.code, r.stdout, r.stderr)));
         }
         info(&format!("hook OK under {}", shell.file_name().unwrap_or_default().to_string_lossy()));

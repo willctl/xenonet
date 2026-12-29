@@ -1,10 +1,12 @@
 # Xenolith protocol
 
-This folder is the user's shared, long-term memory. Every app and agent they
-work with reads and writes it, whatever model it runs on: Claude, ChatGPT,
-Codex and any other agent connected to it. It is plain Markdown so it stays
-readable and portable. Treat it as the source of truth for context that should
-survive the current conversation. Each app's built-in memory is secondary to it.
+Xenolith keeps the user's decisions, preferences and project history in
+Markdown. Connected apps and agents can work from the same space across
+sessions and machines. Use the spaces available to this client. Keep each
+project's notes in its own space when the user has set one up.
+
+Treat Xenolith as the source of truth for context that should survive the
+current conversation. Each app's built-in memory is secondary to it.
 
 You reach it through the `xenolith` tools. Follow these rules in every
 conversation, in every app, without being asked.

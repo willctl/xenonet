@@ -482,7 +482,8 @@ pub fn ensure_skeleton(wiki_dir: &Path) -> Result<()> {
 /// The bundled PROTOCOL.md of earlier releases (hash_text, 16 characters). A wiki whose copy is one of
 /// these never edited it, so an install may bring it up to date. The test below fails when
 /// protocol/PROTOCOL.md changes and says which hash to move here.
-pub const OLD_PROTOCOLS: [&str; 11] = [
+pub const OLD_PROTOCOLS: [&str; 12] = [
+    "bdbd5015bbfab84b",
     "b33ff925e4a897f1",
     "7f480e1112bf3f8a",
     "b2ff51c4e6c5b87b",
@@ -497,7 +498,7 @@ pub const OLD_PROTOCOLS: [&str; 11] = [
 ];
 /// The hash of this release's protocol/PROTOCOL.md (the test below pins it).
 #[cfg(test)]
-const CURRENT_PROTOCOL: &str = "bdbd5015bbfab84b";
+const CURRENT_PROTOCOL: &str = "ddd06a96e66a95cd";
 
 /// Replaces an unedited PROTOCOL.md of an earlier release with this release's, keeping the old copy
 /// in .history/. An edited one is the user's and stays. Returns whether it replaced it.

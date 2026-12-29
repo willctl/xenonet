@@ -13,7 +13,7 @@ use xenolith_core::wiki;
 
 /// All a session needs before it calls context_start, which has the rest: page names and headlines were
 /// here too, and came twice.
-pub(crate) const RULES: &str = "Xenolith is the user's shared long-term memory for every app and agent they use, reached through the xenolith tools. In every conversation, however small the request, call context_start once before your first reply, with a few words of topic, and follow what it returns: the rules in short, and what there is about the topic. Tell it what happened with context_log (decisions, outcomes, preferences, facts; never secrets).";
+pub(crate) const RULES: &str = "Use the xenolith tools to share decisions, preferences and project history across connected apps and machines. In every conversation, however small the request, call context_start once before your first reply, with a few words of topic, and follow what it returns: the rules in short, and what there is about the topic. Tell it what happened with context_log (decisions, outcomes, preferences, facts; never secrets).";
 const FALLBACK: &str = "Xenolith (the user's shared memory) is installed but could not be read just now; call context_start if the tools are available.";
 
 fn collect() -> Option<String> {

@@ -1,7 +1,7 @@
-## Xenolith (shared memory for every app and agent)
+## Xenolith (shared memory for AI agents)
 
-I keep one shared context for every app and agent I use, reached through the
-`xenolith` tools. In every conversation, in every app:
+Use the `xenolith` tools to share my decisions, preferences and next steps
+across connected apps and machines. In every conversation, in every app:
 
 1. Call `context_start` once before your first substantive reply (pass `app` and a
    short `topic`). Follow the protocol it returns.

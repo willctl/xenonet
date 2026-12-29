@@ -1,7 +1,7 @@
 {
   "name": "xenolith",
   "version": "__VERSION__",
-  "description": "Shared long-term memory for every app and agent on this computer: plain Markdown files you own, served by one local MCP server.",
+  "description": "Share decisions, preferences and project history across AI agents through MCP. Xenolith organizes notes into searchable Markdown pages.",
   "author": {
     "name": "willctl"
   },

@@ -102,7 +102,7 @@ fn lead_in(wiki_dir: &str, curated: bool) -> String {
         "Record decisions, outcomes, preferences, facts and follow-ups worth keeping with context_log, and keep topic pages current with context_upsert_page."
     };
     format!(
-        "The user's shared long-term memory, for every app and agent they use (folder: {wiki_dir}). Call context_start once at the beginning of a conversation, before your first substantive reply: it returns the rules to follow and what there is. Before asking the user for context they may have given before, call context_search. {writes} Never store secrets."
+        "Xenolith shares the user's decisions, preferences and project history across connected apps and machines (folder: {wiki_dir}). Call context_start once at the beginning of a conversation, before your first substantive reply: it returns the rules to follow and what there is. Before asking the user for context they may have given before, call context_search. {writes} Never store secrets."
     )
 }
 
