@@ -19,6 +19,40 @@ struct ClientCode {
     broker: bool,
     project: Option<String>,
 }
+pub(super) fn hours(config: &Value) -> u64 {
+    config["browserSessionHours"].as_u64().filter(|n| (1..=720).contains(n)).unwrap_or(12)
+}
+
+const COOKIE: &str = "__Host-xenolith";
+fn cookie(value: &str, seconds: u64) -> String {
+    format!("{COOKIE}={value}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age={seconds}")
+}
+
+// A cookie is ambient authority. Require the window's non-simple header even
+// for reads. Only use it on the direct HTTPS listener, never for MCP.
+pub(super) fn credential(req: &Request) -> Option<String> {
+    if let Some(key) = req.header("x-xenolith-session") {
+        return Some(key);
+    }
+    if req.https.is_none() || !req.url.starts_with("/api/") || req.header("x-xenolith").as_deref() != Some("ui") {
+        return None;
+    }
+    let cookies = req.header("cookie")?;
+    let mut keys = cookies.split(';').filter_map(|c| c.trim().split_once('=')).filter(|(name, _)| *name == COOKIE);
+    let (_, key) = keys.next()?;
+    keys.next().is_none().then(|| key.to_owned())
+}
+
+#[test]
+fn browser_limits() {
+    for bad in [json!(0), json!(-1), json!(721), json!("336"), Value::Null] {
+        assert_eq!(hours(&json!({"browserSessionHours":bad})), 12);
+    }
+    for n in [1, 336, 720] {
+        assert_eq!(hours(&json!({"browserSessionHours":n})), n);
+    }
+}
+
 impl Pairs {
     pub(super) fn client_code(&self, app: &super::App, req: &Request) -> Reply {
         let body = req.body().ok().and_then(|b| serde_json::from_slice::<Value>(b).ok()).unwrap_or_default();
@@ -105,13 +139,18 @@ impl Pairs {
         *self.code.lock().unwrap() = Some((code.clone(), Instant::now() + Duration::from_secs(300)));
         Reply::json(200, &json!({"code":code,"url":format!("{}/ui/",app.https_url.clone().unwrap_or_else(||format!("http://127.0.0.1:{}",app.port)))}))
     }
-    pub(super) fn revoke(&self, key: &str) {
+    pub(super) fn disconnect(&self, req: &Request, key: &str) -> Reply {
         self.browsers.lock().unwrap().retain(|(real, _)| !owner::matches(real, key));
+        let reply = Reply::json(200, &json!({"ok":true}));
+        if req.https.is_some() && req.header("x-xenolith-session").is_none() {
+            return reply.with("Set-Cookie", &cookie("", 0));
+        }
+        reply
     }
     pub(super) fn valid(&self, key: &str) -> bool {
         self.browsers.lock().unwrap().iter().any(|(real, until)| *until > Instant::now() && owner::matches(real, key))
     }
-    pub(super) fn exchange(&self, req: &Request) -> Reply {
+    pub(super) fn exchange(&self, req: &Request, hours: u64) -> Reply {
         let body = req.body().ok().filter(|b| b.len() < 512).and_then(|b| serde_json::from_slice::<Value>(b).ok()).unwrap_or_default();
         let shown = body["code"].as_str().unwrap_or("");
         let mut slot = self.code.lock().unwrap();
@@ -125,7 +164,11 @@ impl Pairs {
         if sessions.len() >= 32 {
             sessions.remove(0);
         }
-        sessions.push((session.clone(), Instant::now() + Duration::from_secs(12 * 3600)));
+        let seconds = hours * 3600;
+        sessions.push((session.clone(), Instant::now() + Duration::from_secs(seconds)));
+        if req.https.is_some() && body["remember"] == true {
+            return Reply::json(200, &json!({"remembered":true})).with("Set-Cookie", &cookie(&session, seconds));
+        }
         Reply::json(200, &json!({"session":session}))
     }
 }

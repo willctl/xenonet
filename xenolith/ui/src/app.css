@@ -2214,6 +2214,8 @@ body {
 .pair-box h2 { font-size:1.65rem; margin:0; }
 .pair-box p, .pair-card p { color:#b0c5cf; line-height:1.6; }
 .pair-box input { display:block; box-sizing:border-box; width:100%; margin-top:.5rem; padding:.85rem; }
+.pair-box .remember { display:flex; align-items:center; gap:.65rem; margin:1rem 0 1.4rem; cursor:pointer; }
+.pair-box .remember input { width:1.15rem; height:1.15rem; padding:0; margin:0; accent-color:#55ffc1; }
 .pair-box .btn { width:100%; background:#55ffc1; color:#06251e; padding:.7rem; }
 .pair-card { margin-block:1rem; }
 :is(#pair-output,#app-output,#worker-output):not(:empty) { display:block; margin-top:1rem; padding:.8rem; background:#061111; color:#75ffd5; font-family:monospace; user-select:all; overflow-wrap:anywhere; }

@@ -128,7 +128,18 @@ fn owner_key() -> Option<String> {
 fn browser_session() -> Option<String> {
     win().session_storage().ok().flatten()?.get_item("xenolith-session").ok().flatten()
 }
-fn lock_window() {
+fn https() -> bool {
+    win().location().protocol().ok().as_deref() == Some("https:")
+}
+fn duration(settings: &V) -> String {
+    match settings["browserSessionHours"].as_u64().unwrap_or(12) {
+        1 => "1 hour".into(),
+        24 => "1 day".into(),
+        n if n % 24 == 0 => format!("{} days", n / 24),
+        n => format!("{n} hours"),
+    }
+}
+fn lock_window(settings: &V) {
     if LOCKED.replace(true) {
         return;
     }
@@ -140,7 +151,8 @@ fn lock_window() {
     el("sub").set_text_content(Some("Sign in"));
     el("tabs").set_inner_html("");
     el("notice").set_text_content(None);
-    el("view").set_inner_html(r#"<section class="pair-box"><h2>Connect this browser</h2><p>On the computer running Xenolith, open <strong>Settings → Connect a browser</strong> or run <code>xenolith pair</code>. Use the newest browser code. App codes work only with the CLI.</p><label for="pair-code">One-time code</label><input id="pair-code" type="password" autocomplete="off" maxlength="64" placeholder="Paste your code"><p>Only use a code you requested. This grants owner access in this tab for up to 12 hours.</p><button class="btn" data-action="connect">Connect</button></section>"#);
+    let remember = if https() { r#"<label class="remember"><input type="checkbox" id="remember">Stay signed in on this browser</label>"# } else { "" };
+    el("view").set_inner_html(&format!(r#"<section class="pair-box"><h2>Connect this browser</h2><p>On the computer running Xenolith, open <strong>Settings → Connect a browser</strong> or run <code>xenolith pair</code>. Use the newest browser code. App codes work only with the CLI.</p><label for="pair-code">One-time code</label><input id="pair-code" type="password" autocomplete="off" maxlength="64" placeholder="Paste your code"><p>Only enter a code you requested. This grants owner access for up to {}.</p>{remember}<button class="btn" data-action="connect">Connect</button></section>"#,duration(settings)));
 }
 type ResultV = Result<V, String>;
 async fn request(path: &str, body: Option<&V>) -> ResultV {
@@ -156,8 +168,8 @@ async fn request(path: &str, body: Option<&V>) -> ResultV {
     headers.set("Accept", "application/json").map_err(err)?;
     if body.is_some() {
         headers.set("Content-Type", "application/json").map_err(err)?;
-        headers.set("X-Xenolith", "ui").map_err(err)?;
     }
+    headers.set("X-Xenolith", "ui").map_err(err)?;
     OWNER.with(|o| if let Some(key) = o { headers.set("X-Xenolith-Owner", key) } else { Ok(()) }).map_err(err)?;
     if OWNER.with(Option::is_none)
         && let Some(session) = browser_session()
@@ -165,12 +177,15 @@ async fn request(path: &str, body: Option<&V>) -> ResultV {
         headers.set("X-Xenolith-Session", &session).map_err(err)?;
     }
     let res: Response = JsFuture::from(win().fetch_with_request(&req)).await.map_err(err)?.unchecked_into();
-    if res.status() == 401 && path != "connect" {
-        lock_window();
-        return Err("Sign in to Xenolith".into());
-    }
     let text = JsFuture::from(res.text().map_err(err)?).await.map_err(err)?.as_string().unwrap_or_default();
     let value: V = serde_json::from_str(&text).map_err(|_| format!("Invalid response (HTTP {})", res.status()))?;
+    if res.status() == 401 && path != "connect" {
+        if let Some(storage) = win().session_storage().ok().flatten() {
+            storage.remove_item("xenolith-session").ok();
+        }
+        lock_window(&value);
+        return Err("Sign in to Xenolith".into());
+    }
     if res.ok() { Ok(value) } else { Err(format!("{} · {}", res.status(), value["error"].as_str().unwrap_or("Request failed"))) }
 }
 async fn get(path: &str) -> ResultV {
@@ -221,7 +236,8 @@ fn refresh(quiet: bool) {
     let filter = FILTER.with_borrow(Clone::clone);
     // A client-authenticated gateway can keep the owner key on the server.
     // This hint only controls visibility. The API authorizes every operation.
-    let owner = browser_session().is_some()
+    let owner = https()
+        || browser_session().is_some()
         || OWNER.with(Option::is_some)
         || doc().document_element().and_then(|root| root.get_attribute("data-xenolith-role")).as_deref() == Some("owner");
     spawn_local(async move {
@@ -349,12 +365,18 @@ async fn load(route: &str, arg: &str, query: &str, filter: &str, owner: bool) ->
                 html += &views::pairing_address(&status, false);
                 html += r#"<p>Choose access to this server’s own memory for up to 30 days. Paste the code at the prompt within five minutes.</p><button class="btn" data-action="link-reader">Read only</button> <button class="btn" data-action="link-writer">Read and save notes</button><p>For Claude Code or Codex, allow this trusted client to save personal notes and manage automatic Git project spaces. Workers can read the current project only. Use separate operating system accounts for untrusted workers.</p><button class="btn" data-action="link-projects">Pair with automatic projects</button><output id="app-output"></output></section>"#;
             }
-            if browser_session().is_some() && OWNER.with(Option::is_none) {
-                html += r#"<button class="btn" data-action="sign-out">Sign out of this tab</button>"#;
+            if (https() || browser_session().is_some()) && OWNER.with(Option::is_none) {
+                html += &format!(
+                    r#"<section class="card pair-card"><h3>Browser access</h3><p>Sessions last up to {}. Signing out revokes this session.</p><button class="btn" data-action="sign-out">Sign out</button></section>"#,
+                    duration(&status)
+                );
             } else if owner {
                 html += r#"<section class="card pair-card"><h3>Connect a browser</h3>"#;
                 html += &views::pairing_address(&status, true);
-                html += r#"<p>Open this address in your browser. Enter a one-time code within five minutes to give that tab owner access for up to 12 hours. A new code cancels the previous one.</p><button class="btn" data-action="pair">Create one-time code</button><output id="pair-output"></output></section>"#;
+                html += &format!(
+                    r#"<p>Open this address in your browser. Enter a one-time code within five minutes to give the browser owner access for up to {}. A new code cancels the previous one.</p><button class="btn" data-action="pair">Create one-time code</button><output id="pair-output"></output></section>"#,
+                    duration(&status)
+                );
             }
             html
         }
@@ -419,11 +441,14 @@ fn forget_data() -> V {
 async fn act(action: &str, mut data: V) -> Result<(), String> {
     match action {
         "connect" => {
-            let response = post("connect", &json!({"code":input("pair-code").trim()})).await?;
-            let session = response["session"].as_str().filter(|s| s.len() == 64).ok_or("Invalid session")?;
-            let storage = win().session_storage().ok().flatten().ok_or("Allow tab storage to connect")?;
-            storage.remove_item("xenolith-owner").ok();
-            storage.set_item("xenolith-session", session).map_err(|_| "Allow tab storage to connect")?;
+            let remember = https() && el("remember").unchecked_into::<HtmlInputElement>().checked();
+            let response = post("connect", &json!({"code":input("pair-code").trim(),"remember":remember})).await?;
+            if response["remembered"] != true {
+                let session = response["session"].as_str().filter(|s| s.len() == 64).ok_or("Invalid session")?;
+                let storage = win().session_storage().ok().flatten().ok_or("Allow tab storage to connect")?;
+                storage.remove_item("xenolith-owner").ok();
+                storage.set_item("xenolith-session", session).map_err(|_| "Allow tab storage to connect")?;
+            }
             win().location().reload().ok();
             return Ok(());
         }
@@ -469,7 +494,7 @@ async fn act(action: &str, mut data: V) -> Result<(), String> {
             if let Some(st) = win().session_storage().ok().flatten() {
                 st.remove_item("xenolith-session").ok();
             }
-            lock_window();
+            lock_window(&STATUS.with_borrow(Clone::clone));
             return Ok(());
         }
         "copy" => return copy(s(&data)).await,

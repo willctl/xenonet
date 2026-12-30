@@ -133,8 +133,17 @@ Alternatively run `xenolith pair` on the server as its owner. Paste the code
 only into that Xenolith sign-in screen. It grants full owner access, including
 approvals, deletion and app enrollment. It works once for five minutes.
 Creating another browser code cancels the previous code. Use **Settings →
-Sign out of this tab** to revoke the session. It also expires after 12 hours
-or a service restart. Bookmark the page URL without any credentials.
+Sign out** to revoke the session. Bookmark the page URL without credentials.
+
+Sessions last up to 12 hours by default. To allow two weeks, set
+`"browserSessionHours": 336` in the server's `config.json` and restart the
+service. Use a whole number from 1 to 720 hours. Other values use the default.
+The limit starts at pairing and does not slide. A restart ends every session.
+
+By default access stays in the current tab. On direct HTTPS, select
+**Stay signed in on this browser** only on a private device. That browser
+can reopen the bookmark until the session ends. Use a dedicated hostname
+for Xenolith. Cookies are shared across HTTPS ports on the same host.
 
 Keep plain HTTP on loopback. For another computer, use
 [direct HTTPS](clients.md#host-without-a-proxy). The service checks its

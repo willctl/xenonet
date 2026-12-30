@@ -166,7 +166,7 @@ describe('tokens over HTTP', { timeout: 60_000 }, () => {
     await new Promise(resolve=>probe.close(resolve));
     const host='127.0.0.1',listen=host+':'+port, origin='https://'+listen;
     const config=path.join(home,'config.json');
-    fs.writeFileSync(config,JSON.stringify({https:{host,listen,cert,key}}));
+    fs.writeFileSync(config,JSON.stringify({browserSessionHours:336,https:{host,listen,cert,key}}));
     const ca=fs.readFileSync(cert);
     const api=(path,headers={},body)=>new Promise((resolve,reject)=>{
       const q=https.request(origin+path,{ca,agent:false,method:body?'POST':'GET',
@@ -174,7 +174,7 @@ describe('tokens over HTTP', { timeout: 60_000 }, () => {
         let text='';
         res.setEncoding('utf8');
         res.on('data',chunk=>text+=chunk);
-        res.on('end',()=>resolve({status:res.statusCode,json:res.headers['content-type']?.includes('json')?JSON.parse(text):null}));
+        res.on('end',()=>resolve({status:res.statusCode,cookies:res.headers["set-cookie"],json:res.headers['content-type']?.includes('json')?JSON.parse(text):null}));
       });
       q.on('error',reject);
       q.end(body?JSON.stringify(body):undefined);
@@ -214,6 +214,20 @@ describe('tokens over HTTP', { timeout: 60_000 }, () => {
       assert.equal((await api('/mcp',bearer,{jsonrpc:'2.0',method:'tools/list',id:1})).status,200);
       assert.equal((await api('/api/disconnect',auth,{})).status,200);
       assert.equal((await api('/api/pages',auth)).status,401);
+      assert.equal(paired.cookies,undefined);
+      assert.equal((await api('/api/pages')).json.browserSessionHours,336);
+      const remember=await api('/api/connect',{},{code:cli(env,'pair').out.trim(),remember:true});
+      assert.deepEqual(remember.json,{remembered:true});
+      const cookie=remember.cookies[0];
+      assert.match(cookie,/^__Host-xenolith=[a-f0-9]{64}; Path=\/; Secure; HttpOnly; SameSite=Strict; Max-Age=1209600$/);
+      const browser={Cookie:cookie.split(';')[0]};
+      assert.equal((await api('/api/pages',browser)).status,200);
+      assert.equal((await api('/api/pages',{...browser,'X-Xenolith':''})).status,401);
+      assert.equal((await api('/api/pages',{...browser,Origin:'https://other.example'})).status,403);
+      assert.equal((await api('/mcp',browser,{})).status,401);
+      assert.equal((await api('/api/pair',browser,{})).status,403);
+      assert.match((await api('/api/disconnect',browser,{})).cookies[0],/Max-Age=0$/);
+      assert.equal((await api('/api/pages',browser)).status,401);
     } finally { await server.stop(); }
     fs.writeFileSync(config,JSON.stringify({https:{host,listen,cert,key:cert}}));
     const invalid=await startService(env);

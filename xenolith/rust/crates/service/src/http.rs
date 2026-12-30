@@ -262,7 +262,7 @@ impl App {
         {
             return Caller::Owner(if req.header("x-xenolith").as_deref() == Some("cli") { "cli" } else { "owner" });
         }
-        if req.header(owner::HEADER).is_none() && req.header("x-xenolith-session").is_some_and(|s| self.pairing.valid(&s)) {
+        if req.header(owner::HEADER).is_none() && pairing::credential(req).is_some_and(|s| self.pairing.valid(&s)) {
             return Caller::Owner("browser");
         }
         Caller::Local(None)
@@ -323,6 +323,7 @@ pub fn status_report(app: &App, st: &State) -> Value {
     s.insert("pid".into(), json!(std::process::id()));
     s.insert("startedAt".into(), json!(local_iso(&from_ms(started))));
     s.insert("uptimeSec".into(), json!(((now_ms() - started) as f64 / 1000.0).round() as i64));
+    s.insert("browserSessionHours".into(), json!(pairing::hours(&st.config)));
     s.insert("wikiDir".into(), st.wiki_dir.as_ref().map(|d| json!(wiki::disp(d))).unwrap_or(Value::Null));
     if let Some(url) = &app.https_url {
         s.insert("httpsUrl".into(), json!(url));
@@ -724,14 +725,14 @@ fn handle(app: &App, req: &Request, entry: &mut Entry) -> Reply {
     }
     let owner_ok = browser && matches!(app.caller(req), Caller::Owner(_));
     if browser && path == "/api/connect" && method == "POST" && req.header("x-xenolith").as_deref() == Some("ui") {
-        return app.pairing.exchange(req);
+        return app.pairing.exchange(req, pairing::hours(&app.state.read().unwrap().config));
     }
     if browser && (matches!(path.as_str(), "/health" | "/status") || path.starts_with("/api/")) && !owner_ok {
         entry.result = Some("unauthorized".into());
         if method == "POST" && path.starts_with("/api/") {
             audit::best_effort(&AppPaths::current(), "refused", "unauthenticated", vec![("why", json!("owner key")), ("transport", json!("window"))]);
         }
-        return Reply::json(401, &json!({"error":"Sign in to Xenolith."}));
+        return Reply::json(401, &json!({"error":"Sign in to Xenolith.","browserSessionHours":pairing::hours(&app.state.read().unwrap().config)}));
     }
     if browser && method == "POST" && path == "/api/pair-client" && req.header("x-xenolith").as_deref() == Some("ui") {
         return app.pairing.client_code(app, req);
@@ -746,10 +747,9 @@ fn handle(app: &App, req: &Request, entry: &mut Entry) -> Reply {
         && method == "POST"
         && path == "/api/disconnect"
         && req.header("x-xenolith").as_deref() == Some("ui")
-        && let Some(key) = req.header("x-xenolith-session")
+        && let Some(key) = pairing::credential(req)
     {
-        app.pairing.revoke(&key);
-        return Reply::json(200, &json!({"ok":true}));
+        return app.pairing.disconnect(req, &key);
     }
     if path == "/health" && !local {
         return Reply::json(403, &json!({"error":"Local access only."}));
