@@ -6,6 +6,31 @@ use std::process::{Command, Stdio};
 use xenolith_core::{embed, grants, paths::AppPaths, wiki};
 
 pub mod projects;
+#[derive(Debug)]
+enum Failure {
+    Client,
+    Transport(i32),
+    Http(u16),
+    Protocol,
+}
+impl Failure {
+    fn temporary(&self) -> bool {
+        matches!(self, Self::Transport(6 | 7 | 28 | 52 | 55 | 56) | Self::Http(502..=504))
+    }
+}
+impl std::fmt::Display for Failure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Client => f.write_str("could not run the HTTPS client"),
+            Self::Transport(28) => f.write_str("HTTPS request timed out"),
+            Self::Transport(60) => f.write_str("HTTPS certificate verification failed"),
+            Self::Transport(n) => write!(f, "HTTPS transport failed (curl {n})"),
+            Self::Http(401) => f.write_str("server rejected the app credential (HTTP 401)"),
+            Self::Http(n) => write!(f, "server returned HTTP {n}"),
+            Self::Protocol => f.write_str("invalid MCP reply"),
+        }
+    }
+}
 struct Remote {
     projects: bool,
     url: String,
@@ -39,6 +64,31 @@ impl Remote {
     }
 
     fn post(&mut self, msg: &Value, seconds: &str) -> Option<Value> {
+        self.send(msg, seconds).ok()
+    }
+
+    // Only the interactive stdio bridge retries. A lost response after a
+    // write, a pairing code exchange or a grant request is ambiguous.
+    fn interactive(&mut self, msg: &Value) -> Result<Value, Failure> {
+        let startup = matches!(msg["method"].as_str(), Some("initialize" | "notifications/initialized" | "tools/list" | "ping"));
+        let read = msg["method"] == "tools/call" && matches!(msg["params"]["name"].as_str(), Some("context_search" | "context_read" | "context_start"));
+        let timeout = if startup {
+            "6"
+        } else if read {
+            "25"
+        } else {
+            "60"
+        };
+        match self.send(msg, timeout) {
+            Err(e) if (startup || read) && e.temporary() => {
+                eprintln!("xenolith: {e}. Retrying once.");
+                std::thread::sleep(std::time::Duration::from_millis(300));
+                self.send(msg, timeout)
+            }
+            other => other,
+        }
+    }
+    fn send(&mut self, msg: &Value, seconds: &str) -> Result<Value, Failure> {
         // As for embeddings, neither the credential nor the message belongs on the command line.
         let data = msg.to_string().replace('\\', "\\\\").replace('"', "\\\"");
         let mut config = format!("header = \"Authorization: Bearer {}\"\ndata-binary = \"{data}\"\n", self.token);
@@ -74,29 +124,32 @@ impl Remote {
             use std::os::windows::process::CommandExt;
             cmd.creation_flags(0x0800_0000);
         }
-        let mut child = cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
-        let sent = child.stdin.take()?.write_all(config.as_bytes());
-        let output = child.wait_with_output().ok()?;
-        if sent.is_err() || !output.status.success() {
-            return None;
+        let mut child = cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|_| Failure::Client)?;
+        let sent = child.stdin.take().ok_or(Failure::Client)?.write_all(config.as_bytes());
+        let output = child.wait_with_output().map_err(|_| Failure::Client)?;
+        if !output.status.success() {
+            return Err(Failure::Transport(output.status.code().unwrap_or(-1)));
         }
-        let text = String::from_utf8(output.stdout).ok()?;
-        let (rest, session) = text.rsplit_once('\n')?;
-        let (body, status) = rest.rsplit_once('\n')?;
+        if sent.is_err() {
+            return Err(Failure::Client);
+        }
+        let text = String::from_utf8(output.stdout).map_err(|_| Failure::Protocol)?;
+        let (rest, session) = text.rsplit_once('\n').ok_or(Failure::Protocol)?;
+        let (body, status) = rest.rsplit_once('\n').ok_or(Failure::Protocol)?;
         if status == "202" && msg.get("id").is_none() {
-            return Some(Value::Null);
+            return Ok(Value::Null);
         }
         if !matches!(status, "200" | "403") {
-            return None;
+            return Err(Failure::Http(status.parse().unwrap_or(0)));
         }
-        let response: Value = serde_json::from_str(body).ok()?;
-        if response["jsonrpc"] != "2.0" || response.get("id") != Some(msg.get("id")?) || (response.get("result").is_none() && response.get("error").is_none()) {
-            return None;
+        let response: Value = serde_json::from_str(body).map_err(|_| Failure::Protocol)?;
+        if response["jsonrpc"] != "2.0" || response.get("id") != Some(msg.get("id").ok_or(Failure::Protocol)?) || (response.get("result").is_none() && response.get("error").is_none()) {
+            return Err(Failure::Protocol);
         }
         if msg["method"] == "initialize" && session.len() == 36 && session.bytes().all(|c| c.is_ascii_hexdigit() || c == b'-') {
             self.session = Some(session.into());
         }
-        Some(response)
+        Ok(response)
     }
 }
 
@@ -173,7 +226,10 @@ pub fn automatic() -> bool {
     Remote::load().is_some_and(|r| r.projects)
 }
 fn serve() -> Option<()> {
-    let mut remote = Remote::load()?;
+    let Some(mut remote) = Remote::load() else {
+        eprintln!("xenolith: missing or invalid remote profile");
+        return None;
+    };
     if remote.projects {
         let mut router = projects::Router::new(remote);
         for line in std::io::stdin().lock().lines() {
@@ -190,7 +246,19 @@ fn serve() -> Option<()> {
             continue;
         }
         let msg: Value = serde_json::from_str(&line).ok()?;
-        let reply = remote.post(&msg, "60")?;
+        let reply = match remote.interactive(&msg) {
+            Ok(value) => value,
+            Err(error) => {
+                eprintln!("xenolith: {error}");
+                // Keep the transport open after a temporary outage. Return
+                // an error for this request, never replay a possible write.
+                if error.temporary() && msg["method"] != "initialize" && msg.get("id").is_some() {
+                    json!({"jsonrpc":"2.0","id":msg["id"],"error":{"code":-32000,"message":format!("Xenolith unavailable. {error}.")}})
+                } else {
+                    return None;
+                }
+            }
+        };
         if !reply.is_null() {
             writeln!(std::io::stdout().lock(), "{reply}").ok()?;
         }
@@ -225,7 +293,7 @@ pub fn run(args: &[String]) -> ! {
     let result = match args.as_slice() {
         ["connect", url] => connect(url),
         ["configure", url] => configure(url),
-        ["serve"] => serve(),
+        ["serve"] => std::process::exit(i32::from(serve().is_none())),
         ["hook", "role"] => {
             let _ = projects::register();
             std::process::exit(0)

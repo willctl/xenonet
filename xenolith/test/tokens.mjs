@@ -247,11 +247,16 @@ describe('tokens over HTTP', { timeout: 60_000 }, () => {
     assert.equal(pair.status, 0);
     env.NO_PROXY = '127.0.0.1';
     let redirect = false;
+    let outages = 0;
     const seen = [];
     const proxy = https.createServer({ key: fs.readFileSync(key), cert: fs.readFileSync(cert) }, (req, res) => {
       assert.equal(req.url, '/context/mcp');
       assert.ok(req.headers.authorization?.startsWith('Bearer '));
       assert.ok(req.headers.via);
+      if (outages > 0) {
+        outages--;
+        return res.writeHead(503).end();
+      }
       if (redirect) return res.writeHead(307, { Location: '/other' }).end();
       const headers = { ...req.headers, host: '127.0.0.1:' + server.port };
       const upstream = http.request(server.url, { method: 'POST', headers }, (reply) => {
@@ -285,6 +290,7 @@ describe('tokens over HTTP', { timeout: 60_000 }, () => {
     assert.match(start, /Keep replies brief/);
     assert.doesNotMatch(start, /Private page body|Atlas runs on Postgres|home lab/);
     assert.deepEqual(seen[0].msg, toolCall('context_start', { app: 'hook' }));
+    outages = 1;
     const client = new Client({ name: 'remote', version: '1' });
     await client.connect(new StdioClientTransport({ command: rustBin(), args: ['remote', 'serve'], env, stderr: 'pipe' }));
     try {
@@ -293,6 +299,12 @@ describe('tokens over HTTP', { timeout: 60_000 }, () => {
       assert.doesNotMatch(result.text, /home lab/);
       assert.ok(seen.at(-1).sid);
       assert.ok((await call(client, 'context_log', { app: 'test', title: 'Denied', body: 'x' })).isError);
+      outages = 1;
+      assert.match((await call(client, 'context_search', {query:'postgres'})).text,/Atlas runs on Postgres/);
+      outages = 2;
+      await assert.rejects(call(client, 'context_log', {app:'test',title:'No retry',body:'x'}), /503/);
+      assert.equal(outages,1);
+      assert.match((await call(client,'context_search',{query:'postgres'})).text,/Atlas runs on Postgres/);
       redirect = true;
       assert.match(await hook(), /could not be read/);
       redirect = false;

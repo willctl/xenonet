@@ -6,6 +6,15 @@ archives for 2.5.0 support [manual setup](#manual-setup-and-server-configuration
 For Git projects with subagents, use [automatic project access](projects.md).
 To open the UI, follow [browser pairing](access.md#pair-a-browser).
 
+## Recovering a remote connection
+
+The standard `xenolith remote serve` client retries a temporary connection
+failure once during startup or a read. A write with an uncertain outcome
+is never retried automatically. Check the inbox before saving it again.
+An HTTP 401 indicates a rejected app credential. A timeout alone does
+not mean you need a new grant. If the host cannot launch the client,
+restore the host first, then reconnect the integration.
+
 ## Host without a proxy
 
 If you only want to open the library on the computer where Xenolith runs,
