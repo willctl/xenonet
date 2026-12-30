@@ -1,24 +1,33 @@
 # Security
 
-XenoNet runs on your machine and reads the files Claude Code and Codex already write. If you find a way to make it read, send or change something it shouldn't, tell Will before telling anyone else.
-
 ## Reporting a problem
 
-Email will@willctl.com. Don't open a public issue or pull request for a security problem, so that the fix can be out before the problem is.
+Email [will@willctl.com](mailto:will@willctl.com) privately. Keep details
+out of public issues and pull requests until the fix ships.
 
-Say what you found, how to reproduce it, which version you ran (`xenonet --version`, or Updates in the command palette) and which operating system. Say whether a program had to be running on the machine already, whether it ran under your account, and what it could read or change. A proof of concept helps, as text or a short script.
+Include your operating system, `xenonet --version` and steps to reproduce.
+Describe what a program could read, send or change and whether it needed
+to run locally under your account. Remove credentials and personal data
+from any example.
 
-You'll get an answer within seven days. The fix ships in a new release, and its notes credit you if you want that, by name, by handle or not at all. Please keep the details private until that release is out.
+Expect a reply within seven days. Say whether you'd like credit in the
+release notes and which name or handle to use.
 
 ## Supported versions
 
-XenoNet is at 0.x. Fixes go into the latest release only, and installed copies move to it: Windows downloads it, and a Mac links to its download (see [Install](docs/guide/install.md#updates)). Older versions don't get patches, so update first and check whether the problem is still there.
+Only the [latest release](https://github.com/willctl/xenonet/releases/latest)
+receives fixes. [Check for updates](docs/guide/install.md#updates) before reporting.
 
 ## What's in scope
 
-Everything in this repository as it ships from [GitHub Releases](https://github.com/willctl/xenonet/releases): the `xenonet` binary, built from `crates/` and `adapters/`, which is the background service, the `xenonet` command, the hooks it installs and the MCP servers; everything that reaches the service, which is its HTTP API, the actor gateway, a remote actor's tunnel and the network between your machines ([`xenolib/crates/xenolib-net`](https://github.com/willctl/xenolib/tree/main/crates/xenolib-net)); the keys and rules that decide who may do what ([`xenolib/crates/xenolib-keys`](https://github.com/willctl/xenolib/tree/main/crates/xenolib-keys), [`xenolib/crates/xenolib-log`](https://github.com/willctl/xenolib/tree/main/crates/xenolib-log), [`xenolib/crates/xenolib-authz`](https://github.com/willctl/xenolib/tree/main/crates/xenolib-authz)); the console page (`src/`); Desktop (`electron/`); the tray (`tray/`); the plugins (`plugins/`); the installers and the update path; and the Service and Tools archives, which hold that same binary. Report issues in [Xenolith](https://github.com/willctl/xenolith/security) or [XenoLib](https://github.com/willctl/xenolib/security) to the corresponding project.
+Report issues in the service, CLI, hooks, plugins, MCP servers, console,
+Desktop, tray, installers or update process. Include problems with the HTTP
+API, actor gateway, tunnels, machine network and permission checks.
 
-Examples of what to report:
+For issues confined to [Xenolith](https://github.com/willctl/xenolith/security)
+or [XenoLib](https://github.com/willctl/xenolib/security), contact that project.
+
+### Examples
 
 - A page, repo, transcript, actor or other machine that makes XenoNet run a program, or run script in the console.
 - A way to read transcripts, prompts, keys or tokens through the HTTP API, an MCP server, the gateway or a remote actor's endpoint, beyond what [Privacy and security](docs/guide/privacy.md) says each may read.

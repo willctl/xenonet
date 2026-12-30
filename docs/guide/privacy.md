@@ -2,10 +2,14 @@
 
 ## The server and the page
 
-- The server listens on `127.0.0.1` only. It rejects other `Host` headers, which blocks DNS rebinding, and it rejects cross-origin POST requests.
-- The page runs under a Content-Security-Policy. Its scripts come only from XenoNet's own server, and nothing inline or evaluated runs. It connects only to that server, and no other page can frame it. So a slip in escaping what it shows from transcripts, actors or other machines can't run script.
-- The terminal runs in the service, and reaches the page only through the desktop app: over the service's local socket, which only the desktop app's connection may use for it, then over IPC. The HTTP API never exposes it.
-- Every URL XenoNet opens is built from IDs it already knows. A handoff brief is the only text that reaches a URL, as an encoded query parameter.
+The console server listens on `127.0.0.1`. It checks the Host header
+and rejects cross-origin POST requests. The page's Content Security Policy
+limits scripts and connections to that server and blocks inline scripts,
+evaluated code and framing.
+
+Desktop reaches the terminal through IPC and the service's local socket.
+The HTTP API has no terminal endpoint. XenoNet builds links from known
+identifiers. A handoff can also include an encoded brief in the URL.
 
 ## What leaves this computer
 

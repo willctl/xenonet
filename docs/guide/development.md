@@ -36,8 +36,18 @@ git clone https://github.com/willctl/xenolith.git ../xenolith
 npm run cargo -- test -p xenonet-service --test xenolith
 ```
 
-For a different checkout, set `XENOLITH_RUST_BIN` to the absolute path to
-the CLI with `xenolith-service` beside it. CI and the lab use the commit
+The test looks for the release CLI before the debug CLI. If only the
+debug directory has both binaries, or you built them elsewhere, select
+a matching pair explicitly. In a POSIX shell, run these commands from XenoNet.
+
+```sh
+bin=$(cd ../xenolith/rust/target/debug && pwd)
+export XENOLITH_RUST_BIN="$bin/xenolith"
+export XENOLITH_SERVICE_BIN="$bin/xenolith-service"
+npm run cargo -- test -p xenonet-service --test xenolith
+```
+
+CI and the lab use the commit
 in `.github/workflows/ci.yml` and `scripts/lab/xenolith.sh`.
 
 When changing XenoLib, run its tests there first. Update the Git revisions

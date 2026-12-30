@@ -1,32 +1,42 @@
 # XenoNet user guide
 
-XenoNet helps actors, people and bots, take an intent to an outcome together. The work runs on hosts (your machines), as identities (your accounts), in running sessions (Claude Code, Codex, Grok Build and other agents), and every actor works within the grant it holds. Each actor gets the same kind of grant, to read and to act, scoped to the machines, projects and sessions you allow, and issuing or widening one takes you at the machine. [How it works](how-it-works.md) says how the pieces fit.
+[Install XenoNet](install.md) and open the [console](console.md).
+If the map is empty, check [which folders XenoNet scans](projects.md).
+If a session can't reach the service, run `xenonet doctor` and follow the
+[troubleshooting guide](troubleshooting.md).
 
-XenoNet is a background service on each machine, the `xenonet` command, MCP tools for agents and a desktop console. Start with the [front page](../../README.md), and come here for the detail behind it. Many steps here use the palette, the list of commands that `Ctrl+K` opens, or `⌘K` on a Mac.
+## Work with sessions
 
-- [Install](install.md) says how to build XenoNet's installers, and how to install and uninstall it on Windows and macOS.
-- [Components and updates](components.md) explains separate installs, the MCP servers and which processes keep running during an update.
-- [Keeping the service running](always-on.md) says how to have the service start at login, and start again if it stops, on macOS, Linux and Windows.
-- [Finding projects](projects.md) says how XenoNet turns your projects folder into projects and groups, and how to read another folder.
-- [Identities](identities.md) says how XenoNet links each session and project to your Claude, ChatGPT, GitHub and git accounts.
-- [Sessions working together](agents.md) says how to connect Claude Code, Codex and Grok Build to XenoNet, so each session can see and message the others on your machine.
-- [Live delivery and scopes](live-delivery.md) says how messages reach sessions as they're sent, how to choose who gets them with selectors such as `project:atlas app:opencode`, what actors may see, and the guards against misuse.
-- [Message another OpenCode session](opencode-messaging.md) by title or selector.
-- [Actors](actors.md) covers you at the console, always-on agents and your own programs, which XenoNet shows on a layer of their own.
-- [Remote actors](cloud-assistants.md) covers pairing an agent in the cloud, such as an OpenAI dot, so it can read session statuses here without changing anything, and stopping it.
-- [A network across your machines](network.md) covers joining the machines you use, so their sessions see and message each other and you can act from any of them: starting a network, adding and removing machines, relays and mailboxes, sharing projects with each network, every machine's load in the Machines panel, and what crosses between machines.
-- [Running your own relay](own-relay.md) covers what a relay for your machines needs, its config file and service, adding it to a network or to one machine, and trusting a relay with a certificate from your own CA.
-- [Sandboxed starts](sandbox.md) covers running a started session in its app's own sandbox: what is always sandboxed, what each app limits, and how to turn it on for your own starts.
-- [Delegating work to another machine](delegation.md) covers setting a machine to take delegated work once, handing it a task from an assistant, what runs without a question, and what always comes to you.
-- [Shared context](shared-context.md) covers Xenolith, the pages every session shares, and how they show on the map.
-- [Themes](themes.md) lists the themes that come with XenoNet, and says how to choose one or make your own.
-- [The xenonet command](cli.md) lists what the `xenonet` command does in a terminal.
-- [When something goes wrong](troubleshooting.md) covers XenoNet's error log, its doctor, and asking Codex or Claude Code about them.
-- [Provider refusals](refusals.md) covers the refusals XenoNet keeps, and exporting them for a dataset.
-- [Decision models](decisions.md) covers asking a decision model on OpenRouter some of what XenoNet asks Codex.
-- [Spotify](spotify.md) covers using XenoNet as a remote for Spotify, and its volume dip while you're needed.
-- [Privacy and security](privacy.md) says what XenoNet keeps, what it sends, and how it checks who is asking.
-- [How it works](how-it-works.md) lists where XenoNet's data comes from, where XenoNet keeps its files, and the environment variables it reads.
-- [Keeping the integrations correct](integration-upkeep.md) covers the versions XenoNet was verified with, and how to take a new one.
-- [Development](development.md) covers working on XenoNet itself, driving it from agents, scripts and tests, and the layout of the code.
-- [Related work](related-work.md) compares XenoNet with numbat and SPACE, and covers using them with XenoNet, with a table of the sessions and actors XenoNet detects today.
+| I want to | Start here |
+| --- | --- |
+| Find a waiting question or compare edits | [Read the map](console.md) |
+| Check who is editing a file | [Connect agents and claim files](agents.md) |
+| Send a message to the right session | [Delivery and recipients](live-delivery.md) or [OpenCode messages](opencode-messaging.md) |
+| See which account a session uses | [Identities](identities.md) |
+| Keep notes between sessions | [Shared context with Xenolith](shared-context.md) |
+| Work in a terminal | [Command reference](cli.md) |
+
+## Work across machines
+
+[Join your machines](network.md) to see their sessions in one console.
+[Delegate work](delegation.md) if a machine should accept tasks.
+Check [how a new session is sandboxed](sandbox.md) before starting one.
+
+For other programs, [review what an actor can do](actors.md) or
+[pair a remote assistant](cloud-assistants.md). Read
+[what leaves your machine](privacy.md) before granting access.
+
+## Configure XenoNet
+
+- [Run at login](always-on.md), [update individual components](components.md) or [run a relay](own-relay.md).
+- [Choose a theme](themes.md), [set up Spotify controls](spotify.md) or [record the demo](showcase.md).
+- [Choose a decision model](decisions.md) or [review provider refusals](refusals.md).
+
+<details>
+<summary>Data sources, integrations and development</summary>
+
+- [Data sources and storage](how-it-works.md) · [Architecture](../design/direction.md)
+- [Supported readers](related-work.md) · [Integrations](integrations.md) · [Managed Windows](managed-windows.md)
+- [Development](development.md) · [Check integration versions](integration-upkeep.md) · [Releases](releases.md)
+
+</details>

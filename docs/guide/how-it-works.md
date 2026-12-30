@@ -1,10 +1,14 @@
 # How it works
 
-XenoNet helps actors, people and bots, take an intent to an outcome. The work runs on hosts (your machines), as identities (the accounts it's done as), in running sessions (Claude Code, Codex, Grok Build and other agents), and each actor works only within the grant it holds. A background service on each machine does this: it reads what the agent apps write, keeps one store, decides every request against the grants, and links your machines into a network. The console, the `xenonet` command and the MCP servers all talk to that service. [goals.md](../design/goals.md) says what XenoNet is for, and [architecture](../design/direction.md) shows how the pieces fit together.
+The console, command line and MCP servers all use the same background
+service. Each machine runs its own service. It reads session records, indexes
+transcripts for search and checks permissions before handling requests.
 
-This page lists what the service reads, where it keeps its files and the environment variables it reads.
+Renaming a session updates its title in the app's records. Connecting an
+agent changes its settings. Check [privacy and security](privacy.md) for
+what the service can send to another machine.
 
-XenoNet reads Claude Code's, Codex's and Grok Build's files. It acts only when you ask it to open a session, hand one off, start a terminal or rename a session. Renaming is the one time it writes to the apps' session files, and connecting your agents is the one time it changes their settings.
+[Architecture](../design/direction.md) · [Design goals](../design/goals.md) · [User guide](README.md)
 
 ## Where the data comes from
 

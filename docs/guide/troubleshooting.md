@@ -1,6 +1,10 @@
-# When something goes wrong
+# Troubleshooting
 
-XenoNet keeps a log of what went wrong and checks its own setup every half hour. Codex or Claude Code on your computer can look at both with you.
+Run `xenonet doctor` to [check the setup](#check-the-setup).
+If the service won't start, `xenonet logs --errors` reads the files
+without a running service.
+
+[Common problems](#common-problems) · [Share diagnostics](#share-what-xenonet-can-tell)
 
 ## See what went wrong
 

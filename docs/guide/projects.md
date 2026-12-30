@@ -1,10 +1,11 @@
 # Finding projects
 
-XenoNet reads your projects folder, which is `~/Projects` unless you [choose another](#changing-the-projects-folder). It finds projects there in two steps.
+XenoNet scans `~/Projects` by default. [Choose another folder](#changing-the-projects-folder)
+if you keep your repositories elsewhere.
 
-First, XenoNet walks down the folder the way ghq walks its root. It stops at the first repo it meets, and looks into every other folder, breadth first.
-
-Then it works up from each folder a session ran in, the way git finds the repo you're in. This catches repos the walk didn't reach.
+The scan stops at the first repository in each branch of the directory tree.
+XenoNet also looks for a repository above each session's working directory.
+That second check can find projects the folder scan missed.
 
 ## Projects and checkouts
 

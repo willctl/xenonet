@@ -1,17 +1,8 @@
 # Themes
 
-A theme sets everything you see and hear in the console:
-
-- the colors of the panels, nodes, lines and alerts
-- the fonts
-- the sky through the day
-- what the stars, the floor, the sweep, the sonar and the lines between nodes are drawn as
-- the dust and the glow
-- the pace of things
-- the music
-- how actors look
-
-The terminal, posters, replays and the desktop window take its colors too.
+A theme changes the map, panels, terminal and exported images. It also
+controls the pace of the animation, the sky, the music and how actors
+appear. [Return to the console guide](console.md) for the alert meanings.
 
 ## Choosing the surroundings
 

@@ -1,22 +1,35 @@
 # XenoNet components
 
-XenoNet has three installed parts:
+The [bundle installer](install.md) includes Desktop, Service and Tools.
+You can also download Service and Tools separately for Windows x64,
+macOS arm64 or x64, and Linux x64.
 
-| Component | What it does |
+| Component | What it runs |
 | --- | --- |
-| Desktop | Shows the map, panels and terminals. |
-| Service | Tracks and coordinates sessions, stores state and runs terminal processes. |
-| Tools | Provides the `xenonet` command, the hooks sessions run and both MCP servers. |
+| Desktop | The map, panels and terminal interface |
+| Service | Session tracking, coordination, storage and terminal processes |
+| Tools | The `xenonet` command, hooks and both MCP servers |
 
-The bundle installer includes all three. Service and Tools also have separate downloads for Windows x64, macOS arm64 and x64, and Linux x64. Each is the `xenonet` binary for that system, in `bin/`. You do not need to install Node.
+Closing or updating Desktop leaves the service, terminals and connected
+MCP processes running. Reopening Desktop restores terminal tabs and recent
+output from memory. Restarting the service ends its terminals. If an update
+waits for open terminals, close them and choose Update again.
 
-On a Mac there's a fourth, the tray: XenoNet Tray.app, a menu bar app that shows whether XenoNet runs and what needs you while Desktop is closed. It's one download for both Mac CPUs, `XenoNet-tray-<version>-darwin-universal.tar.gz`, with a version of its own. The disk image brings it into XenoNet's runtime folder, and `xenonet service install` puts it in `~/Applications` and starts it at login. With the background service already on, run `xenonet service install` again after updating the Tools to get a newer tray. See [The tray on macOS](always-on.md#the-tray-on-macos).
+<details>
+<summary>Menu bar on macOS</summary>
 
-Closing or updating Desktop leaves the service, terminals and connected MCP processes running. Reopening Desktop restores terminal tabs and recent output. Terminal output stays in memory. A service restart ends its terminals. If terminals are running, XenoNet downloads the service update but leaves it uninstalled. Close the terminals and choose Update again to install it.
+XenoNet Tray.app shows requests while Desktop is closed. Both Mac
+architectures use `XenoNet-tray-<version>-darwin-universal.tar.gz`.
+The disk image places it in XenoNet's runtime folder.
+`xenonet service install` puts it in `~/Applications` and starts it at login.
+After updating Tools, repeat that command to update the
+[menu bar app](always-on.md#the-tray-on-macos).
+
+</details>
 
 ## Install without Desktop
 
-On Linux, [one command](install.md#linux) does what's below.
+On Linux, [check both archive checksums](install.md#linux) before setup.
 
 Download and extract the Service and Tools archives for your operating system and CPU from the same GitHub release. Compare their SHA-256 hashes with `SHA256SUMS.txt`.
 

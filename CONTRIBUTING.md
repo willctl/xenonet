@@ -1,51 +1,61 @@
 # Contributing to XenoNet
 
-Issues and pull requests are welcome. This page says how to run XenoNet from a checkout, how to check a change and how to send it. `AGENTS.md` says the same for coding agents, with how they can drive XenoNet to check their work. For a security problem, see [SECURITY.md](SECURITY.md) instead of opening an issue.
+[Report a security issue privately](SECURITY.md). For other bugs, include
+the platform, version and steps to reproduce with made-up data.
 
 ## Running from source
 
-You need [Node.js](https://nodejs.org) 22.13 or later (CI uses 24), git and [Rust](https://rustup.rs) through rustup. `npm run app` builds the `xenonet` binary first, with the Rust version the checkout pins.
+Install Git, [Node.js](https://nodejs.org) 22.13 or later and
+[Rust through rustup](https://rustup.rs). The build uses the pinned toolchain.
 
-```bash
+```sh
 git clone https://github.com/willctl/xenonet
 cd xenonet
-npm install
-npm run app    # the desktop app from source, as XenoNet Dev
-npm run dev    # the server and hot-reloading page alone, at http://127.0.0.1:47842
-npm run demo   # the same with made-up data, at http://127.0.0.1:47841
+npm ci
+npm run demo
 ```
 
-XenoNet Dev has its own settings, port and layout, so it runs beside an installed XenoNet, and it reloads as you save. Look at a change in the demo instance: its projects and sessions are made up, so nothing of yours ends up in a screenshot. [Development](docs/guide/development.md) covers the instances, driving XenoNet from a terminal or an agent, the VM lab and how the code is laid out.
+Open [the demo](http://127.0.0.1:47841) for screenshots and UI checks.
+It uses fictional sessions. Keep personal paths, session names and real
+screenshots out of issues, commits and pull requests.
+
+For Desktop, run `npm run app`. For the service and browser console with
+live reload, run `npm run dev` and open [the dev console](http://127.0.0.1:47842).
+Both use your sessions. XenoNet Dev has separate settings from the installed app.
 
 ## Checking a change
 
-```bash
-npm test            # unit tests, about half a minute
-npm run test:e2e    # end-to-end tests on a hidden XenoNet Dev, about five minutes
-npm run build       # the production page, which --prod and the installers use
+[Build the Xenolith test binaries](docs/guide/development.md#shared-libraries-and-xenolith)
+before running the Rust suite.
+
+```sh
+npm test
+npm run cargo -- test --workspace
 ```
 
-Run `npm test` after every change. Run `npm run test:e2e` too when a change touches the page, Desktop or the control channel. Run it on a machine with a GPU. In software rendering it takes much longer, and `XENONET_SOFTWARE_RENDERING=1` stretches its time limits to match, as CI does on Linux ([Development](docs/guide/development.md#linux-and-wsl2-checks)). A failing test saves a screenshot of what it saw to `.xenonet/`. For the JS there is no linter: the tests are the check, and the code's style is the code around it, with plain comments that say why, no new dependency without a reason, and paths under the home folder shown as `~`. A change under `crates/` also takes `cargo test --workspace` and `npm run lint:rust`, which runs rustfmt, clippy, the docs build, cargo deny and cargo shear.
+| Change | Additional checks |
+| --- | --- |
+| Rust crates or adapters | `npm run lint:rust` |
+| Console, Desktop, API, tokens or control channel | `npm run test:e2e` |
+| Production page | `npm run build` |
 
-The Checks workflow runs `npm test`, `npm run build`, the Rust tests and the binary's tests on Windows, macOS and Linux, the Rust lint, the updater's desktop tests on Windows, and the whole end-to-end suite on Linux in software rendering. Hosted runners skip the Desktop restart test, so run it before a release; [Releases](docs/guide/releases.md) says how.
+For end-to-end tests, use a GPU or follow the [software rendering instructions](docs/guide/development.md#linux-and-wsl2-checks).
+Failure screenshots go in `.xenonet/`.
 
 ## Sending a change
 
-1. Branch from `main`, with one logical change per branch.
-2. Write commit messages as [Conventional Commits](https://www.conventionalcommits.org): a plain subject such as `feat(ui): ...`, `fix(engine): ...`, `docs: ...` or `test: ...`, then a body that says why.
-3. Open a pull request against `main` that says what changed and how you checked it. The Checks workflow runs on it. A green run and a review are what merging takes.
-4. Keep personal paths, real session names and screenshots of real sessions out of it. The demo instance is there for pictures.
-
-By sending a pull request you agree that your change is under the [MIT license](LICENSE), like the rest of XenoNet.
+Branch from `main`. Keep each commit focused. Use a
+[Conventional Commit](https://www.conventionalcommits.org) subject and a body
+that explains why. Open a pull request against `main` with what changed
+and how you checked it. Contributions use the [MIT license](LICENSE).
 
 ## Writing copy
 
-Describe the action someone can take and the result they should expect.
-Use sentence case and the exact names of commands and controls. Check
-each claim against the implementation. Review public text with the
-[unslop guidance](https://github.com/cursor/plugins/blob/main/pstack/skills/unslop/SKILL.md).
+Name the action and its result. Match commands and labels to the current
+implementation. Use sentence case and review the
+[writing guidance](https://github.com/cursor/plugins/blob/main/pstack/skills/unslop/SKILL.md).
 
 ## Release notes
 
-Write user-visible changes, install limits and any required steps in the
-annotated tag message. See [Releasing XenoNet](docs/guide/releases.md).
+Write user-visible changes, installation limits and required steps in the
+annotated tag. Follow the [release checklist](docs/guide/releases.md).

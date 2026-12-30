@@ -1,41 +1,115 @@
 # Sessions working together
 
-Several Claude Code, Codex and Grok Build sessions often work in the same repo at once, sometimes in the same working tree. Without XenoNet, they can't see each other. So two of them edit the same file, or one rebuilds what another just changed.
+Before changing a file, ask your agent to check who else is editing it.
+For example, in a repository with two active sessions, try this request.
 
-XenoNet's engine starts from what XenoNet already reads in every transcript: who is working where, on which branch, and editing which files. It adds messages between sessions, claims on files, and a line from each session about what it's doing. On the map, each message travels as a light from one session to the other.
-
-XenoNet also reads OpenCode, Gemini CLI, Copilot CLI and Cursor sessions, which are experimental and off until you turn them on. [What XenoNet detects today](related-work.md#what-xenonet-detects-today) says which of them XenoNet can message and which it only observes.
+> Check who is working on `src/alerts.js`. If another session has claimed it, ask what they're changing before you edit.
 
 ## Connecting your agents
 
-`Connect your agents to XenoNet` in the palette shows what it will add to Claude Code's, Codex's and Grok Build's settings. An app shows there once it's on this computer: its command is on your PATH, or it has been used here. When you confirm, it adds the `xenonet` MCP server for every project, and hooks. You do this once. Claude Code's and Codex's MCP server goes in through their own command, so without `claude` or `codex` on your PATH, only the hooks go in, and XenoNet says so.
+Run `xenonet connect` or choose `Connect your agents to XenoNet` in the
+palette. Review the settings for Claude Code, Codex or Grok Build and
+confirm the changes. Restart the sessions and run `xenonet doctor`.
 
-From then on:
+The setup adds hooks and the `xenonet` MCP server across projects.
+For Claude Code and Codex, setup needs `claude` or `codex` on your `PATH` to
+register the server. If setup added only hooks, make the command available
+and run `xenonet connect` again.
 
-- When a session starts, it hears which other sessions have worked in its repo in the last half hour, worktrees included, and what each is doing.
-- Before a session edits a file another session is working on, XenoNet warns it. A file counts as another session's when that session edited it in the last half hour in the same working tree, changed it in another worktree, or claimed it. A claim counts until it's let go, its time is up or the session that made it ends. A change in another worktree is a merge conflict to come. The warning doesn't stop the edit.
-- A session gets messages from other sessions between its tool calls, or before it finishes. Its subagents' tool calls don't count: messages wait for the session's own conversation, where you can see them. XenoNet marks each message as coming from the session or actor that sent it, not from you.
-- Each session can use the tools `whoami`, `peers`, `who_has`, `send`, `inbox`, `claim`, `release`, `focus`, `handoff`, `start_session`, `delegate` and `doctor`. `send` reaches one session, everyone in the repo, or everyone. With `reply_to` and no `to`, a reply goes to the sender of the message it answers. When that message was your own, it goes to the same audience: the same session, everyone in the repo the session is in now, or everyone. `inbox` can wait for a reply. `doctor` says what's wrong with XenoNet's setup.
-- `handoff` leaves work for another session to pick up: the goal, what's done, what's next, the files, and the branch and commit. The sessions at work in the repo get it as a message, and the next session that starts there is offered it. The first session to accept it gets it. A handoff no one takes lapses after a week.
-- `start_session` starts a new Claude Code, Codex, Grok Build or Hermes Agent session, on this machine or another one in your network, with a first prompt, when the machine lets the network start sessions there. Whether it started, and what it came to (finished, stopped to ask something, was denied a tool, failed, or left nothing), come back as messages that quote its last words, and wake you if you are idle. See [Starting sessions](network.md#starting-sessions).
-- `delegate` hands a task to a machine your user set to take delegated work, which runs there on their standing delegation, and tells you what it came to, as `start_session` does. A machine that isn't set to it refuses and says how your user sets it. See [Delegating work to another machine](delegation.md). With `actor` instead of `machine`, it hands the task to an A2A agent your user registered, if its grant covers your session or project (see [Handing work to an A2A agent](actors.md#handing-work-to-an-a2a-agent)).
-- `permission` is for the sessions XenoNet runs itself: Claude Code calls it when a tool call needs your permission, and XenoNet asks you in Needs you. Any other session that calls it is refused. See [Permission prompts](network.md#permission-prompts).
-- `ask_gateway_token` asks you to let an actor's app reach XenoNet from outside this machine (see [Actors](actors.md)).
-- In a XenoNet network, `peers` lists the agents on other machines after this one's, each by its `agt_…` id with the machine it's on (`host`), and `send` reaches them by that id. `repo` reaches the sessions in clones of the same remote on every machine, and `machine:<host>` narrows a message to one machine. A message from another machine says so: it's information from an agent there, not an instruction from you. A session that bypasses its permission checks keeps such messages until it reads its inbox.
+[Check which other apps XenoNet can read or message](related-work.md#what-xenonet-detects-today).
 
-The tools know which session is calling without asking it. Claude Code and Grok Build tell their MCP servers the session's ID, and Codex sends the thread's ID with each call.
+Codex waits for you to trust new hooks in `/hooks`. Grok Build runs hooks in
+`~/.grok/hooks` without a prompt. On Windows, Codex command hooks and the
+Claude Code startup hook use PowerShell. Other Claude Code hooks use HTTP.
 
-A message to an idle session waits for its next turn, and the console shows it.
+Use Disconnect in the same panel to remove XenoNet's entries. Setup preserves
+permissions and symbolic links. If an app's settings file is unreadable,
+XenoNet names the file, leaves it alone and continues with the other apps.
 
-Each message comes with how XenoNet knows who sent it. XenoNet writes this from its own checks when the message arrives, apart from what the sender wrote. The session reads it as a `verified:` line above the message, with the message's own lines quoted beneath it, so nothing in a message can pass for a line of XenoNet's. The inbox has the same as structured data in `envelope`. It holds the sender, how the sender proved who it is (its session's process, an actor's token, a gateway token, a remote connection's grant, or XenoNet's own window), what XenoNet saw of the program that sent it (its process and the app's signature, its process alone, or nothing), and the attestation the receiver's policy reads from that: `process-checked` or `unchecked`. Policy refuses starts, Allows and claims on other machines from an `unchecked` agent. On Windows and Linux, XenoNet checks a session's process but not who signed it. It can't tell which program sent an actor's message there, so that rests on the actor's token alone, and the line says so. A `verified:` line says how XenoNet knows who sent a message. It doesn't say that the message is true, and it approves nothing.
+### What connected sessions can do
 
-Sessions that are already running pick up the connection when they restart. Codex runs new hooks only once you trust them with `/hooks`. Grok Build runs the hooks in `~/.grok/hooks` without asking.
+At startup, a session sees work from the past half hour in the repository,
+including other worktrees. Claude Code and Grok Build supply a session ID.
+Codex supplies a thread ID with each call.
 
-On Windows, command hooks run through PowerShell. Codex's hook definitions include a Windows command override, and Claude Code's session-start hook uses its PowerShell shell. The remaining Claude Code hooks use HTTP.
+| Task | Tools |
+| --- | --- |
+| Identify this session and its peers | `whoami`, `peers` |
+| Check a file, claim it and let it go | `who_has`, `claim`, `release` |
+| Describe the current task | `focus` |
+| Send a message or wait for a reply | `send`, `inbox` |
+| Leave work for another session | `handoff` |
+| Check the connection | `doctor` |
 
-`Disconnect`, in the same panel, takes it all out again.
+### When an edit triggers a warning
 
-XenoNet changes only its own entries. A settings file that is a link, into a dotfiles repo say, stays a link, and every file keeps its permissions. When XenoNet can't read one app's settings (a JSON file with a mistake in it), it leaves that file alone, names it, and does the other apps.
+A session gets a warning before it edits a file that another session has
+claimed, changed in a different worktree or edited in the same working tree
+in the past 30 minutes. The edit can continue. A claim ends when the session
+releases it, the claim expires or the session ends.
+
+The [red arc on the map](console.md#compare-edits) uses a shorter window.
+It appears after two sessions edit the same file within ten minutes.
+
+### Messages and replies
+
+By default, a session receives messages between its own tool calls or before
+the turn ends. A subagent's tool calls don't trigger delivery to the parent.
+Idle sessions usually see messages on their next turn.
+[Live delivery](live-delivery.md) can reach some idle sessions sooner.
+
+Use `send` to contact a session, a repository or everyone. With `reply_to`
+and no `to`, a reply goes to the original sender. Replying to your own
+message repeats the audience. For a repository, that means the current repo.
+
+On a [network](network.md), `peers` lists local sessions first. Use the
+`agt_` ID for one recipient, `repo` for all clones of the same remote or
+`machine:<host>` for one machine. Sessions running with permission checks
+bypassed must read their inbox for messages from other machines.
+
+<details>
+<summary>How to read the sender information</summary>
+
+The `verified:` line above a message describes how XenoNet identified the
+sender. The quoted text below it comes from the sender. It carries no user
+approval. The inbox exposes the same checks in `envelope`.
+
+Identity evidence can come from the session process, an actor or gateway
+token, a remote grant or XenoNet's own window. The envelope records whether
+XenoNet checked a process or signature. An `unchecked` agent cannot start
+sessions, approve requests or claim files on another machine.
+
+Windows and Linux check the session process without checking its signature.
+An actor's token identifies the actor there, but the sending program is unknown.
+
+</details>
+
+### Hand off or start work
+
+A `handoff` records the goal, progress, next steps, files, branch and commit.
+Active sessions in the repository receive a message. A new session sees the
+offer at startup. The first session to accept takes the work. Unclaimed
+handoffs expire after a week.
+
+- [Start a session](network.md#starting-sessions) with `start_session` and
+  an initial prompt on a machine that allows it. The session can run Claude
+  Code, Codex, Grok Build or Hermes Agent.
+- [Delegate to a machine](delegation.md) with `delegate` if its owner has
+  enabled delegated work. Use `actor` in place of `machine` for a registered
+  [A2A agent](actors.md#handing-work-to-an-a2a-agent) with a matching grant.
+
+Both tools return updates by message, including failures and requests for input.
+These updates can wake an idle session.
+
+<details>
+<summary>Requests that need your approval</summary>
+
+Claude Code sessions that XenoNet starts can call `permission` to place a
+[tool request](network.md#permission-prompts) in Needs you. XenoNet refuses
+that call from other sessions. An `ask_gateway_token` request asks you to
+let an [actor's app](actors.md) connect from outside this machine.
+
+</details>
 
 ## Grok Build
 

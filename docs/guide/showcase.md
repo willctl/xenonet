@@ -19,9 +19,9 @@ node scripts/xenonet.mjs console quit --instance showcase
 ```
 
 The script writes `docs/showcase.mp4`, `docs/showcase-poster.png` and a short
-`docs/showcase-preview.gif` for the README. GitHub displays the moving preview
-and links to the full video. Raw
-clips, chapter frames and capture metadata stay under `.xenonet/showcase`,
+`docs/showcase-preview.gif`. The README links the static poster to the full video.
+The [console guide](console.md) links to the animated preview.
+Raw clips, chapter frames and capture metadata stay under `.xenonet/showcase`,
 which Git ignores. FFmpeg needs the `libx264` encoder. The final video is
 1920 by 1080, 30 frames per second, H.264 with a streaming header and
 AAC stereo audio captured from XenoNet's own music and sound effects. Captions

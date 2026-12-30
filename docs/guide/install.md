@@ -1,13 +1,22 @@
-# Install
+# Install XenoNet
 
-On Windows and macOS, [download XenoNet](https://github.com/willctl/xenonet/releases/latest). Choose the bundle for an offline install. Desktop-only downloads fetch missing components on first launch. On Linux, one command installs it ([Linux](#linux)). None of them needs a separate Node.js installation.
+Choose a [release download](https://github.com/willctl/xenonet/releases/latest)
+for your system. The packaged apps run without a separate Node.js installation.
+
+| System | Download |
+| --- | --- |
+| [Windows](#windows) | `XenoNet-Setup` includes all components. `XenoNet-Desktop-Setup` downloads missing components on first launch. |
+| [macOS](#macos) | Choose the `arm64` disk image for Apple silicon or `x64` for Intel. |
+| [Linux](#linux) | Download the x64 Tools and Service archives and `SHA256SUMS.txt`. |
 
 ## First run
 
-1. Open XenoNet. Allow the background service if it asks.
-2. Run `Connect your agents to XenoNet` from the palette, or `xenonet connect` in a terminal. Either shows each change before it makes it. Restart sessions that were open, so they pick up the XenoNet tools.
-3. Run `xenonet doctor`. Each problem it finds comes with a fix. If it says XenoNet isn't running, open XenoNet or run `xenonet service start`.
-4. Ask a session to run `peers`. It lists the other sessions in its repo, and `send` messages one. These are tools sessions call, not terminal commands. `xenonet messages` shows what they said.
+1. Open XenoNet or start the service. Check that [your projects](projects.md) appear.
+2. To let sessions coordinate, run `xenonet connect` or choose `Connect your agents to XenoNet` in the palette. Review the changes and restart open sessions.
+3. Run `xenonet doctor`. If the service is stopped, run `xenonet service start`.
+4. Ask an agent to call `peers`. It should list other recent sessions in the same repository. Use `xenonet messages` in a terminal to read their messages.
+
+[Read the map](console.md) · [Check agent setup](agents.md) · [Troubleshoot](troubleshooting.md)
 
 ## Updates
 
@@ -21,29 +30,46 @@ Unsigned Mac builds show that a new release is available and link to its downloa
 
 ## Linux
 
-On Linux x64, run:
+Use the Linux x64 archives from the same release. In a directory with
+both archives and the checksum file, run the check below. Confirm that
+both archives show `OK` before installing.
 
 ```sh
-curl -fsSL https://github.com/willctl/xenonet/releases/latest/download/install.sh | sh
+sha256sum --check --ignore-missing SHA256SUMS.txt
 ```
 
-The releases after 0.8.7 have this script. With 0.8.7 the address answers 404 and nothing is installed: follow [Install without Desktop](components.md#install-without-desktop) instead.
+Extract each archive into a separate directory. Start with Tools, then
+repeat this command in the extracted Service directory.
 
-It downloads the Tools and the Service of the latest release, checks both against the release's `SHA256SUMS.txt`, installs them for your account and starts the service. It needs no administrator. With wget, use `wget -qO- <the same address> | sh`. To see what it does first, download [the script](../../scripts/install.sh) and read it.
+```sh
+./bin/xenonet setup
+```
 
-It ends with what to do next. If `~/.local/bin` isn't on your PATH, it prints the line to add to your shell's profile. Then:
+Follow the setup instructions to add `~/.local/bin` to your `PATH` if needed.
+Run `xenonet service start` and open the [console](http://127.0.0.1:47840)
+in a browser on that machine. Linux uses the browser for the console.
 
-1. Run `xenonet service install`, so the service starts when you log in. On a machine you reach only over SSH, also run `loginctl enable-linger $USER` once, which starts it at boot. See [Keeping the service running](always-on.md#linux).
-2. Run `xenonet connect` to connect your agents. It shows each change before it makes it.
-3. Run `xenonet doctor`. Each problem it finds comes with a fix.
+Run `xenonet service install` to start at login. For a headless machine
+that needs to start the service at boot, see [Linux startup](always-on.md#linux).
+Continue with [first run](#first-run). Use `xenonet update` for later updates.
 
-There's no Desktop for Linux. Open http://127.0.0.1:47840 in a browser on the same machine for [the console](components.md#the-console-in-a-browser). `xenonet update` updates the Tools and the Service later.
+<details>
+<summary>Uninstall on Linux</summary>
 
-To take it out, run `xenonet disconnect`, `xenonet service uninstall`, `xenonet service stop` and `xenonet uninstall`, then delete `~/.local/state/xenonet`, which also holds XenoNet's data.
+```sh
+xenonet disconnect
+xenonet service uninstall
+xenonet service stop
+xenonet uninstall
+```
+
+Delete `~/.local/state/xenonet` only if you also want to erase your data.
+
+</details>
 
 ## Windows
 
-`npm run dist:win` builds `release/XenoNet-Setup-<version>.exe`, a standard Windows installer. By default it installs XenoNet for you only, in `%LOCALAPPDATA%\Programs\XenoNet`, without an admin prompt. It adds a Start menu entry, an optional desktop shortcut, and an entry in Installed apps.
+Run `XenoNet-Setup-<version>.exe`. By default it installs XenoNet for you only, in `%LOCALAPPDATA%\Programs\XenoNet`, without an admin prompt. It adds a Start menu entry, an optional desktop shortcut, and an entry in Installed apps.
 
 The wizard asks who to install for, where, and whether to add a desktop shortcut and start XenoNet at sign-in. Both are on for a fresh install. If XenoNet is running, Setup closes it first. Reinstalling keeps your shortcut and sign-in choices.
 
@@ -53,7 +79,7 @@ Setup also adds `%LOCALAPPDATA%\XenoNet\bin` to your user Path, so the [xenonet 
 
 To uninstall Desktop, use Installed apps, or `Uninstall XenoNet.exe` in the install folder. It keeps Service, Tools and your data by default, and stops the service starting at sign-in if you'd turned that on. Choosing to remove data also stops the service and removes the installed components.
 
-The installer isn't code-signed yet, so SmartScreen may ask you to confirm the first time. Choose More info, then Run anyway.
+The Windows installer is unsigned. Check its source and release checksum before continuing if SmartScreen displays a warning.
 
 ### Silent install and uninstall
 
@@ -78,35 +104,28 @@ Add `/PURGE` after `/S` to delete the layout, alerts, search index and settings 
 
 ## macOS
 
-`npm run dist:mac` builds a disk image and an installer package for each kind of Mac, in `release/`. The `arm64` files are for Apple silicon, and the `x64` files are for Intel.
+Open the `arm64` disk image for Apple silicon or `x64` for Intel.
+Drag XenoNet to Applications and launch it from there.
 
-To install from the disk image, `XenoNet-<version>-arm64.dmg`, open it and drag XenoNet onto Applications. If you open XenoNet from somewhere else, such as the disk image or Downloads, it offers to move itself into Applications.
+Choose whether to open Desktop at login. You can also run the
+[background service](always-on.md) at login so sessions can coordinate
+while Desktop is closed. Closing the window leaves the menu bar icon
+available.
 
-The installer package, `XenoNet-<version>-arm64.pkg`, is a guided installer. It asks who to install for. Everyone on the Mac means `/Applications`, which needs an administrator password. Just you means `~/Applications`, which doesn't. If XenoNet is running, the installer closes it first, and it opens XenoNet when it's done.
-
-The first time XenoNet opens, it asks whether to open at login, waiting in the menu bar. You can change that later from the menu bar icon or the XenoNet menu. It also offers to start its service at login, so sessions keep coordinating while the window is closed. Background service in the palette changes that later. See [Keeping the service running](always-on.md).
-
-Closing the window keeps XenoNet running in the menu bar, the way Windows keeps it in the tray. The Dock icon shows only while the window is open. Reinstalling keeps your login choice.
-
-To uninstall, choose Uninstall XenoNet… from the XenoNet menu. It asks whether to remove your data too, and keeps it by default. Then it moves XenoNet to the Trash, and stops the service starting at login if you'd turned that on.
+To uninstall, choose Uninstall XenoNet from the app menu. The uninstaller
+keeps your data unless you choose to remove it.
 
 ### Opening XenoNet the first time
 
-The app isn't signed or notarized by Apple yet. So the first time you open it, macOS says it can't verify that XenoNet is free of malware. To open it anyway:
+The app is unsigned and hasn't been notarized by Apple. If macOS warns you
+on first launch, verify the release source and disk image checksum before
+deciding whether to open it. You can review the warning in System Settings
+under Privacy & Security.
 
-1. Click Done.
-2. Open System Settings, then Privacy & Security.
-3. Scroll down to Security, and click Open Anyway next to the message about XenoNet.
-4. Confirm.
-
-The `.pkg` works the same way. You do this once for each new version.
-
-### Command-line install and uninstall
+### Command-line uninstall
 
 | Command | Effect |
 | --- | --- |
-| `sudo installer -pkg XenoNet-<version>-arm64.pkg -target /` | Installs for all users, in `/Applications`. It doesn't start the app. |
-| `installer -pkg XenoNet-<version>-arm64.pkg -target CurrentUserHomeDirectory` | Installs for the current user, in `~/Applications`, without admin. |
 | `/Applications/XenoNet.app/Contents/MacOS/XenoNet --uninstall` | Uninstalls silently and keeps your data. If XenoNet is running, it quits first. |
 | `/Applications/XenoNet.app/Contents/MacOS/XenoNet --uninstall --purge` | Uninstalls, and deletes the layout, alerts, search index and settings. |
 

@@ -3,7 +3,7 @@
   "productName": "XenoNet",
   "version": "0.8.7",
   "private": true,
-  "description": "XenoNet helps people and bots take an intent to an outcome across machines. Claude Code, Codex and Grok Build sessions show on one live map, message each other, claim files and hand work to your other machines, and every actor works within a grant you set.",
+  "description": "Map coding sessions across machines. Find pending requests, compare edits and hand off work between Claude Code, Codex and Grok Build.",
   "author": "willctl",
   "license": "MIT",
   "type": "module",

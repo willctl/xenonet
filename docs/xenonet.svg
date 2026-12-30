@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 264" width="1200" height="264" role="img" aria-labelledby="title desc">
+  <title id="title">XenoNet</title>
+  <desc id="desc">Coding session map</desc>
+  <defs>
+    <radialGradient id="light" cx="76%" cy="51%" r="49%">
+      <stop stop-color="#113762"/><stop offset="1" stop-color="#091018"/>
+    </radialGradient>
+    <linearGradient id="fade">
+      <stop stop-color="#091018"/><stop offset=".32" stop-color="#091018"/>
+      <stop offset=".59" stop-color="#091018" stop-opacity="0"/>
+    </linearGradient>
+    <pattern id="dots" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1.05" fill="#9ce7f5" opacity=".18"/>
+    </pattern>
+    <clipPath id="frame"><rect width="1200" height="264" rx="18"/></clipPath>
+  </defs>
+  <g clip-path="url(#frame)">
+    <rect width="1200" height="264" fill="url(#light)"/>
+    <rect width="1200" height="264" fill="url(#dots)"/>
+    <g fill="none" stroke="#6295c2" stroke-width="1.2" opacity=".55">
+      <path d="M492 82 615 160 618 42 750 86 729 219 615 160 750 86 825 -19 967 14 1026 68 1152 23 1225 110 1121 184 1191 274 M1179 -65 1026 68 1067 224 1121 184 1152 23 M726 292 729 219 843 254 1067 224 988 302 M598 296 615 160 473 215"/>
+      <circle cx="901" cy="132" r="106"/><circle cx="901" cy="132" r="174"/>
+    </g>
+    <g fill="none" stroke-linecap="round" stroke-width="2.5">
+      <path stroke="#57d9fe" d="M491 139 Q597 233 729 219 Q844 208 901 132 T1026 68 Q1112 51 1224 147"/>
+      <path stroke="#51a2ea" d="M615 160 Q704 37 750 86 T901 132 Q1000 93 1067 224 Q1084 247 1111 289"/>
+      <path stroke="#8cb7f6" d="M750 86 Q812 70 901 132 T1121 184 Q1159 170 1193 98" opacity=".7"/>
+      <path stroke="#ffc064" d="M1026 68 Q1094 16 1152 23"/>
+    </g>
+    <circle cx="615" cy="160" r="12" fill="#97c4f9" opacity=".1"/><circle cx="615" cy="160" r="4" fill="#97c4f9"/>
+    <circle cx="618" cy="42" r="9" fill="#748da2" opacity=".1"/><circle cx="618" cy="42" r="3" fill="#748da2"/>
+    <circle cx="750" cy="86" r="24" fill="#76acff" opacity=".1"/><circle cx="750" cy="86" r="8" fill="#76acff"/>
+    <circle cx="729" cy="219" r="21" fill="#75e6ff" opacity=".1"/><circle cx="729" cy="219" r="7" fill="#75e6ff"/>
+    <circle cx="1026" cy="68" r="21" fill="#fee5a8" opacity=".1"/><circle cx="1026" cy="68" r="7" fill="#fee5a8"/>
+    <circle cx="1067" cy="224" r="18" fill="#80aefe" opacity=".1"/><circle cx="1067" cy="224" r="6" fill="#80aefe"/>
+    <circle cx="1121" cy="184" r="15" fill="#a7c6ee" opacity=".1"/><circle cx="1121" cy="184" r="5" fill="#a7c6ee"/>
+    <circle cx="1152" cy="23" r="12" fill="#ffbf6c" opacity=".1"/><circle cx="1152" cy="23" r="4" fill="#ffbf6c"/>
+    <circle cx="843" cy="254" r="9" fill="#91abd0" opacity=".1"/><circle cx="843" cy="254" r="3" fill="#91abd0"/>
+    <circle cx="967" cy="14" r="9" fill="#91abd0" opacity=".1"/><circle cx="967" cy="14" r="3" fill="#91abd0"/>
+    <circle cx="817" cy="196" r="9" fill="#cbfcff" opacity=".1"/><circle cx="817" cy="196" r="3" fill="#cbfcff"/>
+    <circle cx="1175" cy="93" r="9" fill="#91abd0" opacity=".1"/><circle cx="1175" cy="93" r="3" fill="#91abd0"/>
+    <circle cx="901" cy="132" r="76" fill="#53d8ff" opacity=".12"/>
+    <circle cx="901" cy="132" r="62" fill="#0a1c2d" stroke="#64dcff" stroke-width="2"/>
+    <path transform="translate(853 84) scale(1.5)" fill="#9deaff" d="M32 24L40 32L32 40L24 32Z M9 9H19V19H9Z M45 9H55V19H45Z M9 45H19V55H9Z M45 45H55V55H45Z M22.77 19.23L28.77 25.23L25.23 28.77L19.23 22.77Z M44.77 22.77L38.77 28.77L35.23 25.23L41.23 19.23Z M19.23 41.23L25.23 35.23L28.77 38.77L22.77 44.77Z M41.23 44.77L35.23 38.77L38.77 35.23L44.77 41.23Z"/>
+    <rect width="1200" height="264" fill="url(#fade)"/>
+    <g font-family="Arial, Liberation Sans, sans-serif">
+      <text x="62" y="147" font-size="110" font-weight="700" letter-spacing="-5" fill="#f1f8fa">Xeno<tspan fill="#74ddff">Net</tspan></text>
+      <text x="70" y="204" font-size="36" letter-spacing=".8" fill="#c2d2e0">Coding session map</text>
+    </g>
+  </g>
+</svg>
