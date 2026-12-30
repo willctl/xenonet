@@ -144,3 +144,20 @@ fn sign_in_separates_the_command_from_the_credential() {
     assert!(chrome().contains(SIGNAL));
     assert!(SIGNAL.contains("role=\"status\""));
 }
+
+#[test]
+fn sessions_distinguish_named_projects_and_local_sources() {
+    let row = json!({"id":"1234567890abcdef","space":"project:repo-deadbeef","app":"Codex","saved":["<draft>"],"writes":1,"last":"2026-02-01T03:04:05Z"});
+    let list = reflect(&json!({"sessions":[row],"projects":{"project:repo-deadbeef":"atlas"}}), "sessions");
+    assert!(list.contains("atlas") && list.contains("&lt;draft&gt;") && list.contains("#/history/sessions/1234567890abcdef"));
+    assert!(!list.contains("deadbeef"));
+    let detail = session_detail(&json!({"session":row,"events":[
+        {"space":"machine:local","tool":"context_read","subject":"pages/atlas.md"},
+        {"space":"project:atlas","tool":"context_read","subject":"pages/private.md"},
+        {"space":"machine:local","tool":"context_search","subject":"<img>","hits":0,"repeated":true},
+        {"space":"machine:local","tool":"context_log","note":"first-save"}
+    ]}));
+    assert!(detail.contains("#/page/atlas") && detail.contains("#/note/first-save") && !detail.contains("#/page/private"));
+    assert!(detail.contains("No matches") && detail.contains("Repeat") && !detail.contains("<img>"));
+    assert!(session_detail(&V::Null).contains("outside the available history"));
+}

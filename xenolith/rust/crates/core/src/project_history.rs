@@ -201,6 +201,39 @@ pub fn refresh(paths: &AppPaths, root: &Path, apply: bool) -> wiki::Result<Value
     }
     Ok(json!({"scanned":pages.len(),"linked":links,"unassigned":pages.len()-links,"projects":index.projects.len(),"topics":topics,"changed":changed,"applied":apply&&changed}))
 }
+// Resolve display names for the owner only. Use exact origins in unchanged
+// indexed sources, never an inferred topic or the contents of a note.
+pub(crate) fn labels(paths: &AppPaths, root: &Path, mut wanted: BTreeSet<&str>) -> BTreeMap<String, String> {
+    let mut names = BTreeMap::new();
+    if wanted.is_empty() {
+        return names;
+    }
+    let Some(index) = read(paths, root) else { return names };
+    wanted.retain(|id| index.projects.contains_key(*id));
+    if wanted.is_empty() {
+        return names;
+    }
+    let Ok(files) = wiki::files_in(root, &root.join("pages")) else { return names };
+    for f in files {
+        if wanted.is_empty() {
+            break;
+        }
+        let Some(slug) = f.name.strip_suffix(".md") else { continue };
+        let key = hash_text(slug, 48);
+        let Some((&id, revision)) = wanted.iter().find_map(|id| index.projects[*id].revisions.get(&key).map(|rev| (id, rev))) else { continue };
+        let Some(text) = crate::readcache::read(&f.path, f.len, f.mtime) else { continue };
+        let page = wiki::page_from_text(slug, &text, 0);
+        let body = active(&page);
+        if !ignore(&page)
+            && hash_text(&body, 48) == *revision
+            && let Some(name) = sources(&body).remove(id)
+        {
+            names.insert(format!("project:repo-{id}"), name);
+            wanted.remove(id);
+        }
+    }
+    names
+}
 pub fn members(paths: &AppPaths, root: &Path, id: &str) -> BTreeSet<String> {
     read(paths, root).and_then(|mut v| v.projects.remove(id)).unwrap_or_default().pages
 }

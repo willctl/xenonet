@@ -486,6 +486,8 @@ describe('tokens over HTTP', { timeout: 60_000 }, () => {
     assert.ok(denied.json.result.isError);
     const review=await request(server.port,{method:'GET',path:'/api/reflection',headers});
     assert.ok(review.json.workerCalls>=2);
+    const deniedHistory = await request(server.port, {method:'GET',path:'/api/reflection?session=test',headers:bearer(grant.token)});
+    assert.equal(deniedHistory.status, 403);
     assert.ok(!review.json.sessions.some(s=>s.app==='worker'));
     assert.equal(cli(E.env,'token','revoke',grant.id).code,0);
     assert.equal((await rpc(toolCall('context_search',{query:'postgres'}))).status,401);

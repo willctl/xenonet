@@ -70,6 +70,8 @@ struct Summary {
     sessions: Vec<Value>,
     active: HashMap<(String, String), usize>,
     worker_calls: usize,
+    detail: Option<String>,
+    events: std::collections::VecDeque<Value>,
     trees: HashMap<String, Value>,
     seen: std::collections::HashSet<String>,
     measures: BTreeMap<&'static str, Vec<(i64, u64, u64)>>,
@@ -91,11 +93,11 @@ impl Summary {
             }
             "tool" if row["result"] == "ok" && row["ask"].is_null() && row["app"] != "hook" => {
                 let tree = field(&row, "tree");
+                let lookup = field(&row, "lookup");
+                let repeated = !tree.is_empty() && !lookup.is_empty() && !self.seen.insert(lookup.to_owned());
                 if !tree.is_empty() {
                     let entry = self.trees.entry(tree.into()).or_insert_with(|| json!({"client":row["client"],"workers":0,"parent":0,"setup":0,"ms":0,"chars":0,"repeats":0,"lookups":0}));
                     entry["last"] = row["t"].clone();
-                    let lookup = field(&row, "lookup");
-                    let repeated = !lookup.is_empty() && !self.seen.insert(lookup.to_owned());
                     for (key, value) in [
                         ("workers", u64::from(row["worker"] == true)),
                         ("parent", u64::from(row["worker"] != true)),
@@ -110,44 +112,110 @@ impl Summary {
                 }
                 if row["worker"] == true {
                     self.worker_calls += 1;
-                    return;
-                }
-                let tool = field(&row, "tool");
-                if tool == "context_search" && row["hits"].is_number() {
+                } else if row["tool"] == "context_search" && row["hits"].is_number() {
                     self.measures.entry("miss").or_default().push((t, u64::from(row["hits"] == 0), 1));
                 }
-                let id = field(&row, "session");
-                if id.is_empty() {
-                    return;
-                }
-                let key = (id.to_owned(), field(&row, "space").to_owned());
-                if tool == "context_start" || !self.active.contains_key(&key) {
-                    self.active.insert(key.clone(), self.sessions.len());
-                    let app = if field(&row, "app").is_empty() { field(&row, "client") } else { field(&row, "app") };
-                    self.sessions
-                        .push(json!({"app":reqlog::clip_str(app,48),"space":key.1,"start":row["t"],"topic":reqlog::clip_str(field(&row["args"],"topic"),130),"reads":0,"writes":0,"saved":[]}));
-                }
-                let session = &mut self.sessions[self.active[&key]];
-                session["last"] = row["t"].clone();
-                if matches!(tool, "context_read" | "context_search") {
-                    session["reads"] = json!(session["reads"].as_u64().unwrap_or(0) + 1)
-                }
-                if matches!(tool, "context_log" | "context_upsert_page") && row["duplicate"] != true {
-                    session["writes"] = json!(session["writes"].as_u64().unwrap_or(0) + 1);
-                    let title = reqlog::clip_str(field(&row["args"], "title"), 120);
-                    if let Some(titles) = session["saved"].as_array_mut()
-                        && !title.is_empty()
-                        && titles.len() < 8
-                        && !titles.contains(&json!(title))
-                    {
-                        titles.push(json!(title))
-                    }
-                }
+                self.record(&row, repeated);
             }
             _ => {}
         }
     }
+
+    fn record(&mut self, row: &Value, repeated: bool) {
+        let tree = field(row, "tree");
+        let connection = field(row, "session");
+        let client = field(row, "client");
+        let space = field(row, "space");
+        let worker = row["worker"] == true;
+        let tool = field(row, "tool");
+        let args = if worker { &Value::Null } else { &row["args"] };
+        // A project grant changes the connection. Only an explicit conversation
+        // tag lets us join across connections and spaces, including workers.
+        let key = if !tree.is_empty() {
+            (format!("tree/{client}/{tree}"), String::new())
+        } else if !connection.is_empty() && !worker {
+            (format!("connection/{connection}"), space.to_owned())
+        } else {
+            return;
+        };
+        if (tree.is_empty() && tool == "context_start") || !self.active.contains_key(&key) {
+            let anchor = if tree.is_empty() { format!("{}/{}", field(row, "t"), field(row, "rid")) } else { String::new() };
+            let id = crate::text::hash_text(&format!("{key:?}/{anchor}"), 20);
+            self.active.insert(key.clone(), self.sessions.len());
+            self.sessions.push(json!({"id":id,"connection":tree.is_empty(),"space":space,"spaces":[],"start":row["t"],"reads":0,"writes":0,"saved":[]}));
+        }
+        let session = &mut self.sessions[self.active[&key]];
+        if !worker && field(session, "app").is_empty() {
+            let app = if client.is_empty() || (tree.is_empty() && tool != "context_search" && !field(row, "app").is_empty()) { field(row, "app") } else { client };
+            session["app"] = json!(reqlog::clip_str(app, 48));
+        }
+        if let Some(spaces) = session["spaces"].as_array_mut()
+            && !space.is_empty()
+            && !spaces.contains(&row["space"])
+            && spaces.len() < 16
+        {
+            spaces.push(row["space"].clone());
+            if space.starts_with("project:") && !field(session, "space").starts_with("project:") {
+                session["space"] = json!(space);
+            }
+        }
+        session["last"] = row["t"].clone();
+        let save = matches!(tool, "context_log" | "context_upsert_page") && row["duplicate"] != true;
+        let miss = tool == "context_search" && row["hits"] == 0;
+        for (key, n) in [
+            ("calls", 1),
+            ("workers", u64::from(worker)),
+            ("reads", u64::from(matches!(tool, "context_read" | "context_search"))),
+            ("writes", u64::from(save)),
+            ("repeats", u64::from(repeated)),
+            ("misses", u64::from(miss)),
+            ("setup", row["setupMs"].as_u64().unwrap_or(0)),
+            ("ms", row["ms"].as_u64().unwrap_or(0)),
+            ("chars", row["chars"].as_u64().unwrap_or(0)),
+        ] {
+            session[key] = json!(session[key].as_u64().unwrap_or_default().saturating_add(n));
+        }
+        if tool == "context_start" && field(session, "topic").is_empty() {
+            session["topic"] = json!(reqlog::clip_str(field(args, "topic"), 130));
+        }
+        if save
+            && let Some(saved) = session["saved"].as_array_mut()
+            && saved.len() < 8
+        {
+            let title = reqlog::clip_str(field(args, "title"), 120);
+            if !title.is_empty() && !saved.contains(&json!(title)) {
+                saved.push(json!(title));
+            }
+        }
+        if self.detail.as_deref() != Some(field(session, "id")) {
+            return;
+        }
+        // Never return raw arguments, bodies, errors, principals or worker subjects.
+        let (subject, extra) = match tool {
+            "context_start" => ("topic", ""),
+            "context_search" => ("query", "queries"),
+            "context_read" => ("target", "section"),
+            "context_log" => ("title", "pages"),
+            "context_upsert_page" => ("title", "slug"),
+            _ => return,
+        };
+        let label = |key: &str| if key.is_empty() { String::new() } else { reqlog::clip_str(field(args, key), 160) };
+        if self.events.len() == 100 {
+            self.events.pop_front();
+        }
+        self.events.push_back(json!({"at":row["t"],"tool":tool,"space":space,"worker":worker,"subject":label(subject),"extra":label(extra),
+            "hits":row["hits"].as_u64(),"ms":row["ms"].as_u64(),"repeated":repeated,"duplicate":row["duplicate"]==true,
+            "note":if !worker && space=="machine:local" && save {field(row,"note")}else{""}}));
+    }
     fn report(mut self, choices: Value) -> Value {
+        self.sessions.retain(|s| s["calls"] != s["workers"]);
+        if let Some(id) = self.detail {
+            let session = self.sessions.into_iter().find(|s| field(s, "id") == id);
+            if session.is_none() {
+                self.events.clear();
+            }
+            return json!({"session":session,"events":self.events});
+        }
         let mut rules = vec![];
         for (id, title, unit, text) in RULES {
             let since = choices[id].as_i64();
@@ -168,8 +236,8 @@ impl Summary {
     }
 }
 // Read the newest four MiB across rotated files, ignoring partial records.
-pub fn report(paths: &AppPaths) -> Value {
-    let mut summary = Summary::default();
+pub fn report(paths: &AppPaths, root: &Path, detail: Option<String>) -> Value {
+    let mut summary = Summary { detail, ..Summary::default() };
     let mut files = fs::read_dir(&paths.log_dir)
         .into_iter()
         .flatten()
@@ -199,7 +267,18 @@ pub fn report(paths: &AppPaths) -> Value {
             }
         }
     }
-    summary.report(selected(paths))
+    let mut result = summary.report(selected(paths));
+    let ids = result["sessions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .chain(result.get("session"))
+        .flat_map(|s| s["spaces"].as_array().into_iter().flatten())
+        .filter_map(|space| space.as_str()?.strip_prefix("project:repo-"))
+        .collect();
+    let labels = crate::project_history::labels(paths, root, ids);
+    result["projects"] = json!(labels);
+    result
 }
 fn tail(path: &Path, limit: u64) -> Option<Vec<u8>> {
     let mut f = fs::File::open(path).ok()?;
@@ -232,6 +311,41 @@ mod tests {
         assert!(!value.to_string().contains("PRIVATE"));
         assert!(!value.to_string().contains("internal"));
         assert_eq!(value["sessions"][0]["saved"][0], "Reading list");
+    }
+    #[test]
+    fn details_join_only_one_tree_and_never_expose_worker_queries_or_bodies() {
+        let rows = [
+            ("context_search", "tree-a", "project:atlas", true),
+            ("context_start", "tree-a", "machine:local", false),
+            ("context_search", "tree-a", "project:atlas", false),
+            ("context_log", "tree-a", "machine:local", false),
+            ("context_read", "tree-b", "machine:local", false),
+            ("context_read", "tree-c", "machine:local", true),
+        ];
+        let run = |detail| {
+            let mut summary = Summary { detail, ..Summary::default() };
+            for (tool, tree, space, worker) in rows {
+                summary.add(
+                    json!({"kind":"tool","tool":tool,"result":"ok","worker":worker,"tree":tree,"client":"Codex","session":space,
+                    "t":"2026-08-02T09:00:00Z","hits":0,"space":space,"args":{"title":"Plans","topic":"Build","body":"PRIVATE",
+                    "query":if worker{"PRIVATE"}else{"garden tools"},"target":"PRIVATE"}}),
+                    0,
+                );
+            }
+            summary.report(json!({}))
+        };
+        let list = run(None);
+        assert_eq!(list["sessions"].as_array().unwrap().len(), 2);
+        let row = &list["sessions"][0];
+        assert_eq!(row["workers"], 1);
+        assert_eq!(row["calls"], 4);
+        assert_eq!(row["space"], "project:atlas");
+        assert!(!list.to_string().contains("garden tools"));
+        let detail = run(Some(field(row, "id").into()));
+        assert_eq!(detail["events"][2]["subject"], "garden tools");
+        assert!(!detail.to_string().contains("PRIVATE"));
+        assert!(!detail.to_string().contains("tree-a"));
+        assert!(run(Some("bad".into()))["session"].is_null());
     }
     #[test]
     fn measurements_separate_the_period_after_a_change() {

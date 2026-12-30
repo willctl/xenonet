@@ -91,15 +91,30 @@ Paste it into search and press Enter. The window also accepts
 `xenolith::/page/weekend-studio` and `xenolith://machine/local/pages/weekend-studio`.
 Opening a link from another app requires an OS handler for the scheme.
 
+## Time zone
+
+Settings shows the IANA time zone detected on this device. Search for a
+city or enter a name such as `America/Chicago` and apply it to override
+that choice in this browser or tray window. Use device restores automatic
+detection. Session days and timestamps follow the selected zone, including
+daylight saving time. Dates and times written without an offset in Markdown
+stay as recorded.
+
 ## History and sessions
 
 - **History** shows the log by day (notes, page changes, or
   everything), with each entry's app and linked pages, and its full text on a
-  click. **Sessions** groups successful MCP calls by connection and space.
-  A new `context_start` begins another entry. Expand a row for the time
-  range and saved titles. Connections shared by multiple chats can group
-  unrelated work. Calls without a session identifier cannot be grouped.
-  Hook starts and Ask are excluded, and worker calls appear as one count.
+  click.
+- **Sessions** lets you filter by project, app, topic or saved title.
+  Open a session to see the latest 100 successful memory calls in order.
+  The owner can inspect clipped search terms, match counts, read targets
+  and saved titles. New personal saves link to the note when available.
+  Worker calls show timing and results without their search terms.
+  A repository name appears only when an indexed source still matches.
+- Clients that send a conversation identifier can switch spaces within one
+  session. A connection entry groups calls in one space until the next
+  session start. A shared connection may cover several chats. Calls without
+  either identifier, hook starts and Ask are excluded.
 - **History → Curator review** measures notes marked duplicate, decisions
   that reject or reverse changes, and searches with no matches. Two matching
   events flag a pattern for review. A miss can mean a fact was never saved.

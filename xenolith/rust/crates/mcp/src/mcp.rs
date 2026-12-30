@@ -604,11 +604,12 @@ pub fn call_tool(st: &State, ctx: &Ctx, name: &str, args: &Value) -> Value {
             _ => Err(Error::Wiki(format!("Tool {name} not found"))),
         }
     })();
+    let note =
+        outcome.as_ref().ok().and_then(|text| text.strip_prefix("Saved note ").or_else(|| text.strip_prefix("Already saved as note "))).and_then(|t| t.split_whitespace().next()).map(str::to_owned);
     // Every write goes in the audit chain: who, which space, which note, and a hash of the text.
     if let (Ok(text), Some(space)) = (&outcome, &used_space)
         && needed_level(name, args) >= Level::Append
     {
-        let note = text.strip_prefix("Saved note ").or_else(|| text.strip_prefix("Already saved as note ")).and_then(|t| t.split_whitespace().next());
         let content = format!("{}\n{}", s(args, "title"), if name == "context_log" { s(args, "body") } else { s(args, "content") });
         audit::best_effort(
             &AppPaths::current(),
@@ -617,7 +618,7 @@ pub fn call_tool(st: &State, ctx: &Ctx, name: &str, args: &Value) -> Value {
             vec![
                 ("space", json!(space)),
                 ("tool", json!(name)),
-                ("note", note.map(|n| json!(n)).unwrap_or(Value::Null)),
+                ("note", json!(note)),
                 ("duplicate", if text.starts_with("Already saved") { json!(true) } else { Value::Null }),
                 ("content", json!(audit::content_hash(&content))),
                 ("transport", json!(ctx.transport)),
@@ -661,6 +662,7 @@ pub fn call_tool(st: &State, ctx: &Ctx, name: &str, args: &Value) -> Value {
         ("args", if worker(&ctx.principal) { Value::Null } else { summarize_args(args).unwrap_or(Value::Null) }),
         ("ms", json!(now_ms() - t0)),
         // How many results a search had, and how much text went back: what the context costs a session.
+        ("note", json!(note)),
         ("hits", json!(found)),
         ("chars", json!(text.chars().count())),
         ("result", json!(result)),

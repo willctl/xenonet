@@ -1,8 +1,10 @@
+mod sessions;
 use crate::{
     icons::icon,
     markdown::{esc, render, snippet},
 };
 use serde_json::{Value as V, json};
+pub use sessions::session_detail;
 use std::fmt::Write;
 
 pub fn s(v: &V) -> &str {
@@ -18,8 +20,36 @@ pub fn e(v: &V) -> String {
         _ => esc(s(v)),
     }
 }
+fn stamp(v: &V) -> String {
+    #[cfg(target_arch = "wasm32")]
+    if let Some(text) = crate::zone::local(s(v)) {
+        return text;
+    }
+    s(v).to_owned()
+}
+fn zone_name() -> String {
+    #[cfg(target_arch = "wasm32")]
+    return esc(&crate::zone::name());
+    #[cfg(not(target_arch = "wasm32"))]
+    "UTC".into()
+}
+#[cfg(target_arch = "wasm32")]
+fn zone_picker() -> String {
+    let zone = zone_name();
+    let mode = if crate::zone::preferred().is_some() { "Custom" } else { "Automatic" };
+    let mut h = format!(
+        r#"<details class="zone-picker"><summary>{}Time zone <span>{mode}</span><b>{zone}</b></summary>
+    <label for="zone">Display times in this window</label><div><input id="zone" list="zones" autocomplete="off" spellcheck="false" placeholder="{}" maxlength="90"><button class="btn" data-action="zone-save">Apply</button><button class="ghost" data-action="zone-auto">Use device</button></div><output id="zone-result" role="status"></output><datalist id="zones">"#,
+        icon("timer"),
+        zone
+    );
+    for item in crate::zone::options() {
+        write!(h, r#"<option value="{}"></option>"#, esc(&item)).unwrap();
+    }
+    h + "</datalist></details>"
+}
 fn date(v: &V) -> String {
-    esc(&s(v).chars().take(16).collect::<String>().replace('T', " "))
+    esc(&stamp(v).chars().take(16).collect::<String>().replace('T', " "))
 }
 fn btn(label: &str, action: &str, data: V) -> String {
     format!(r#"<button class="btn" data-action="{action}" data-value="{}">{}</button>"#, esc(&data.to_string()), esc(label))
@@ -597,6 +627,10 @@ pub fn status(v: &V, m: &V, owner: bool) -> String {
         }
         h += "</div>";
     }
+    #[cfg(target_arch = "wasm32")]
+    {
+        h += &zone_picker();
+    }
     h += r#"<section id="models"><div class="model-heading"><h3>Models and sign-in</h3>"#;
     h += &format!(r#"<button class="btn recheck" data-action="agents">{}Check sign-in</button></div><div class="accounts">"#, icon("retry"));
     for a in arr(&m["agents"]) {
@@ -687,7 +721,7 @@ pub fn status(v: &V, m: &V, owner: bool) -> String {
 }
 
 fn history_heading(filter: &str) -> String {
-    heading("History", "See what changed, pick up a session or review how notes are filed.")
+    heading("History", "Explore changes, trace a conversation or review how notes are filed.")
         + &filters(
             &[("all", "All changes".into()), ("notes", "Notes".into()), ("pages", "Page changes".into()), ("sessions", "Sessions".into()), ("review", "Curator review".into())],
             filter,
@@ -710,62 +744,33 @@ pub fn workers(data: &V) -> String {
 }
 pub fn reflect(data: &V, filter: &str) -> String {
     let mut h = history_heading(filter);
-    h += r#"<section class="reflection">"#;
     if filter == "sessions" {
-        h += "<h3>Recent sessions</h3><p>Grouped by connection and space. A new conversation start opens another entry. Only activity that reached Xenolith appears here.</p>";
-        if !arr(&data["trees"]).is_empty() {
-            h += r#"<details class="card"><summary>Delegation overhead</summary><p>One row per conversation. Times cover project access setup and server work. Model time and transfer time for results are excluded. Repeats count identical searches in the same space.</p>"#;
-            for t in arr(&data["trees"]) {
-                write!(h,r#"<article><span class="card-meta">{} · {}</span><p>Parent calls {} · Worker calls {} · Repeated searches {} of {}</p><p>Setup {} ms · Server {} ms · {} characters returned</p></article>"#,e(&t["client"]),date(&t["last"]),e(&t["parent"]),e(&t["workers"]),e(&t["repeats"]),e(&t["lookups"]),e(&t["setup"]),e(&t["ms"]),e(&t["chars"])).unwrap();
-            }
-            h += "</details>";
-        }
-        if data["workerCalls"].as_u64().unwrap_or(0) > 0 {
-            write!(h, r#"<p class="worker-count">{} subagent calls grouped separately</p>"#, e(&data["workerCalls"])).unwrap();
-        }
-        if arr(&data["sessions"]).is_empty() {
-            h += "<div class=\"card\">No sessions recorded yet. The next connected conversation will appear here.</div>";
-        }
-        for row in arr(&data["sessions"]) {
-            let number = |key: &str, label: &str| format!("{} {label}{}", e(&row[key]), if row[key] == 1 { "" } else { "s" });
-            let title = if s(&row["topic"]).is_empty() { "Memory activity".into() } else { e(&row["topic"]) };
-            write!(h,r#"<details class="card"><summary><span class="card-meta">{} · {} · {}</span><strong>{title}</strong><span>{} · {}</span></summary><p>Started {} · Last call {}</p>"#,date(&row["last"]),e(&row["app"]),e(&row["space"]),number("reads","lookup"),number("writes","save"),date(&row["start"]),date(&row["last"])).unwrap();
-            if arr(&row["saved"]).is_empty() {
-                h += "<p>No saved titles in this session.</p>";
-            } else {
-                h += "<ul>";
-                for title in arr(&row["saved"]) {
-                    write!(h, "<li>{}</li>", e(title)).unwrap()
-                }
-                h += "</ul>";
-            }
-            h += "</details>";
-        }
-    } else {
-        h += "<h3>How the curator can improve</h3><p>Review recurring patterns across spaces. Enabling guidance changes future filing instructions. Existing pages and approval settings stay as they are.</p>";
-        for rule in arr(&data["rules"]) {
-            let on = rule["enabled"] == true;
-            let state = if on {
-                "In use"
-            } else if rule["suggested"] == true {
-                "Worth reviewing"
-            } else {
-                "Watching"
-            };
-            let counts = |v: &V| if v[1] == 0 { "No data yet".to_owned() } else { format!("{} of {}", e(&v[0]), e(&v[1])) };
-            write!(
-                h,
-                r#"<article class="card" data-active="{on}"><div class="model-heading"><h3>{}</h3><span>{state}</span></div><p>{} · {}</p>"#,
-                e(&rule["title"]),
-                e(&rule["unit"]),
-                if on { format!("Before {} · Since enabling {}", counts(&rule["before"]), counts(&rule["after"])) } else { counts(&rule["before"]) }
-            )
-            .unwrap();
-            let action = btn(if on { "Disable guidance" } else { "Use this guidance" }, "guidance", json!({"id":rule["id"],"enable":!on}));
-            write!(h, "<blockquote>{}</blockquote>{action}</article>", e(&rule["text"])).unwrap();
-        }
+        return h + &sessions::list(data);
     }
-    h + "<p>Sampled from the latest 4 MiB of activity within 14 days. Counts describe the sample. Sessions show up to eight saved titles each.</p></section>"
+    h += r#"<section class="reflection">"#;
+    h += "<h3>How the curator can improve</h3><p>Review recurring patterns across spaces. Enabling guidance changes future filing instructions. Existing pages and approval settings stay as they are.</p>";
+    for rule in arr(&data["rules"]) {
+        let on = rule["enabled"] == true;
+        let state = if on {
+            "In use"
+        } else if rule["suggested"] == true {
+            "Worth reviewing"
+        } else {
+            "Watching"
+        };
+        let counts = |v: &V| if v[1] == 0 { "No data yet".to_owned() } else { format!("{} of {}", e(&v[0]), e(&v[1])) };
+        write!(
+            h,
+            r#"<article class="card" data-active="{on}"><div class="model-heading"><h3>{}</h3><span>{state}</span></div><p>{} · {}</p>"#,
+            e(&rule["title"]),
+            e(&rule["unit"]),
+            if on { format!("Before {} · Since enabling {}", counts(&rule["before"]), counts(&rule["after"])) } else { counts(&rule["before"]) }
+        )
+        .unwrap();
+        let action = btn(if on { "Disable guidance" } else { "Use this guidance" }, "guidance", json!({"id":rule["id"],"enable":!on}));
+        write!(h, "<blockquote>{}</blockquote>{action}</article>", e(&rule["text"])).unwrap();
+    }
+    h + "<p>Sampled from the latest 4 MiB of activity within 14 days. Counts describe the sample.</p></section>"
 }
 
 /// Only copy a public address or a command. The one-time code stays separate.

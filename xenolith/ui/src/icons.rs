@@ -1,5 +1,11 @@
 pub fn icon(name: &str) -> String {
     let path = match name {
+        "orbit" => r#"<g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="m12 2 8 5v10l-8 5-8-5V7zM4 7l8 5 8-5m-8 5v10M8 5l8 5v4"/></g>"#,
+        "fork" => {
+            r#"<g fill="none" stroke="currentColor" stroke-width="1.7"><path d="M6 7v10m12-10v1q0 4-5 4t-7 3"/><circle cx="6" cy="5" r="2.4"/><circle cx="18" cy="5" r="2.4"/><circle cx="6" cy="19" r="2.4"/></g>"#
+        }
+        "record" => r#"<path d="M4 3h12l4 4v14H4zM8 3v6h7V3M8 21v-7h8v7" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linejoin="round"/>"#,
+        "open" => r#"<path d="m9 5 7 7-7 7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>"#,
         "access" => {
             r#"<path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" d="M12 2 21 6v6l-3 6-6 4-6-4-3-6V6zM9 11l3-3 3 3-3 3zM12 14v3"/>"#
         }

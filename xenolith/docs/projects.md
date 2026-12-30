@@ -45,9 +45,8 @@ app pairing. The service still checks a signed grant on each delegated call.
   use an isolated OS account or sandbox with only a project reader. Keep
   parent credentials, transcripts and other MCP channels out of that account.
 
-**History → Sessions → Delegation overhead** groups tool activity by
-conversation. It counts parent and worker calls, repeated searches in each
-space and response characters. Setup covers project selection and grant
+Open a conversation in **Sessions** to see its total calls, subagent calls,
+repeated searches within each space and response characters. Setup covers project selection and grant
 acquisition at the client. Server time covers tool work. Neither measures
 model processing. Workers never submit their transcript for this report.
 

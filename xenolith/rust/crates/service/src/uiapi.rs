@@ -876,7 +876,7 @@ pub fn handle(app: &App, st: &State, req: &Request, method: &str, path: &str, qu
                 if q.trim().is_empty() { vec![] } else { xenolith_core::search::search(wiki_dir, &q, &scope, limit, &filters).unwrap_or_default().iter().map(hit_json).collect() };
             json_reply(200, &json!({ "query": q, "terms": wiki::tokenize(&q), "results": results }))
         }
-        "/api/reflection" => json_reply(200, &xenolith_core::reflection::report(&AppPaths::current())),
+        "/api/reflection" => json_reply(200, &xenolith_core::reflection::report(&AppPaths::current(), wiki_dir, param(query, "session"))),
         "/api/worker-projects" => json_reply(200, &json!({"projects":xenolith_core::spaces::list(wiki_dir).iter().filter(|s|s.kind=="project").map(ToString::to_string).collect::<Vec<_>>()})),
         "/api/activity" => {
             let days = int_param(param(query, "days"), 14, 1, 90);

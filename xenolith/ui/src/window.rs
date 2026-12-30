@@ -98,6 +98,7 @@ thread_local! {
  // polling an Ask thread. A service write or a new session invalidates it.
  static INDEX:RefCell<Option<Rc<V>>>=const{RefCell::new(None)};
  static STATUS:RefCell<V>=const{RefCell::new(V::Null)};
+ static SESSION_QUERY:RefCell<String>=const {RefCell::new(String::new())};
  static FILTER:RefCell<String>=RefCell::new("all".into());
  static GENERATION:Cell<u64>=const{Cell::new(0)};
  static TOAST:Cell<u64>=const{Cell::new(0)};
@@ -243,7 +244,7 @@ fn refresh(quiet: bool) {
     let (route, arg) = route();
     STATUS.with_borrow(|st| header(st, &route));
     let query = input("search").trim().to_owned();
-    let filter = FILTER.with_borrow(Clone::clone);
+    let filter = if route == "activity" && query.is_empty() && !arg.is_empty() { arg.split('/').next().unwrap_or("all").to_owned() } else { FILTER.with_borrow(Clone::clone) };
     // A client-authenticated gateway can keep the owner key on the server.
     // This hint only controls visibility. The API authorizes every operation.
     let owner = https()
@@ -284,6 +285,11 @@ fn refresh(quiet: bool) {
             view.set_attribute("data-enter", "").ok();
         }
         view.set_inner_html(&html);
+        if let Some(field) = doc().get_element_by_id("session-filter") {
+            let query = SESSION_QUERY.with_borrow(Clone::clone);
+            field.unchecked_into::<HtmlInputElement>().set_value(&query);
+            filter_sessions(&query);
+        }
         if trace_open && let Ok(Some(trace)) = view.query_selector(".trace") {
             let _ = trace.set_attribute("open", "");
         }
@@ -339,6 +345,10 @@ async fn load(route: &str, arg: &str, query: &str, filter: &str, owner: bool) ->
         return Ok(html);
     }
     if route == "activity" && matches!(filter, "sessions" | "review") {
+        if let Some(id) = arg.strip_prefix("sessions/") {
+            let detail = get(&format!("reflection?session={}", enc(id))).await?;
+            return Ok(views::session_detail(&detail));
+        }
         return Ok(views::reflect(&get("reflection").await?, filter));
     }
     let status = STATUS.with_borrow(Clone::clone);
@@ -648,6 +658,26 @@ async fn act(action: &str, mut data: V) -> Result<(), String> {
     poll(true).await;
     Ok(())
 }
+fn filter_sessions(query: &str) {
+    let needle = query.trim().to_lowercase();
+    let rows = el("view").query_selector_all("[data-session]").unwrap();
+    let mut count = 0;
+    for i in 0..rows.length() {
+        let row = rows.item(i).unwrap().unchecked_into::<Element>();
+        if row.get_attribute("data-session").unwrap_or_default().contains(&needle) {
+            row.remove_attribute("hidden").ok();
+            count += 1;
+        } else {
+            row.set_attribute("hidden", "").ok();
+        }
+    }
+    el("session-count").set_text_content(Some(&count.to_string()));
+    if count == 0 {
+        el("session-empty").remove_attribute("hidden").ok();
+    } else {
+        el("session-empty").set_attribute("hidden", "").ok();
+    }
+}
 fn click(ev: Event) {
     let Some(target) = ev.target().and_then(|t| t.dyn_into::<Element>().ok()) else { return };
     if let Some(link) = target.closest("a.page-address").ok().flatten()
@@ -672,10 +702,25 @@ fn click(ev: Event) {
     match action.as_str() {
         "pages" | "ask" | "inbox" | "activity" | "status" => go(&action),
         "back" => back(),
+        "zone-auto" | "zone-save" => {
+            let value = input("zone");
+            if action == "zone-save" && value.trim().is_empty() {
+                el("zone-result").set_text_content(Some("Choose a time zone or use the device setting."));
+                return;
+            }
+            match crate::zone::choose(if action == "zone-auto" { "" } else { value.trim() }) {
+                Ok(()) => {
+                    notice(&format!("Times shown in {}", crate::zone::name()));
+                    refresh(false);
+                }
+                Err(message) => el("zone-result").set_text_content(Some(message)),
+            }
+        }
         "refresh" => {
             INDEX.replace(None);
             refresh(false);
         }
+        "filter" if route().0 == "activity" && input("search").trim().is_empty() => go(&format!("history/{}", s(&data))),
         "filter" => {
             FILTER.replace(s(&data).to_owned());
             refresh(false);
@@ -738,6 +783,11 @@ fn keys(ev: Event) {
     } else if key == "BrowserBack" || (ev.alt_key() && key == "ArrowLeft") {
         ev.prevent_default();
         back();
+    } else if id == "zone" && key == "Enter" {
+        ev.prevent_default();
+        if let Ok(Some(b)) = doc().query_selector("[data-action=zone-save]") {
+            b.unchecked_into::<web_sys::HtmlElement>().click();
+        }
     } else if id == "question" && key == "Enter" && !ev.shift_key() {
         ev.prevent_default();
         if let Ok(Some(btn)) = doc().query_selector("[data-action=send]") {
@@ -796,6 +846,11 @@ pub fn start() {
     listen(&doc(), "input", |ev| {
         let Some(t) = ev.target().and_then(|t| t.dyn_into::<Element>().ok()) else { return };
         match t.id().as_str() {
+            "session-filter" => {
+                let query = input("session-filter");
+                filter_sessions(&query);
+                SESSION_QUERY.replace(query);
+            }
             "search" => {
                 FILTER.replace("all".into());
                 HIT.set(-1);

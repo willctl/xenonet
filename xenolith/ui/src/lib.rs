@@ -11,3 +11,5 @@ mod tests;
 pub mod views;
 #[cfg(target_arch = "wasm32")]
 mod window;
+#[cfg(target_arch = "wasm32")]
+mod zone;
