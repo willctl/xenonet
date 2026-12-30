@@ -26,11 +26,11 @@
 
 use crate::apps::App;
 use serde_json::{json, Map, Value};
-use xenonet_os::nodepath::{Style, NATIVE};
-use xenonet_os::paths::tilde;
-use xenonet_text::json::{number, number_string, stringify};
-use xenonet_text::text::{display, to_number, truthy};
-use xenonet_text::utf16::{base64, base64_bytes, cmp_units, from_utf16le, key_order, utf16le};
+use xenolib_os::nodepath::{Style, NATIVE};
+use xenolib_os::paths::tilde;
+use xenolib_text::json::{number, number_string, stringify};
+use xenolib_text::text::{display, to_number, truthy};
+use xenolib_text::utf16::{base64, base64_bytes, cmp_units, from_utf16le, key_order, utf16le};
 
 /// A pattern compiled once.
 macro_rules! re {
@@ -245,7 +245,7 @@ fn ps_quote(s: &str) -> String {
 
 /// A path under a folder, on this machine.
 pub fn join(dir: &str, name: &str) -> String {
-    xenonet_os::nodepath::join(&[dir, name])
+    xenolib_os::nodepath::join(&[dir, name])
 }
 
 /// A port as text, as the entries carry it.
@@ -526,7 +526,7 @@ impl Shared {
     /// left alone too.
     pub fn read_json(&self, c: &mut dyn Machine, file: &str) -> Result<Value> {
         let Some(text) = self.read(c, file)? else { return Ok(json!({})) };
-        match xenonet_text::json::parse(&text) {
+        match xenolib_text::json::parse(&text) {
             Ok(v) => Ok(normalized(&v)),
             Err(_) => {
                 let message = match xenonet_schema::vendor::json_error_at(&text) {

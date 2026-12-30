@@ -72,7 +72,7 @@ Unsigned component archives rely on GitHub's HTTPS release channel and checksums
 
 Desktop, Service and Tools have separate release versions. Their interface versions are independent: service API 1, console API 1, and assistant API 1 for remote actors' adapters. Connections negotiate a shared version; incompatible components refuse to connect with an update instruction. HTTP clients send `x-xenonet-api-version: 1`, and a request without it is taken as version 1.
 
-The service owns persistent data, in one store per machine, `xenonet.sqlite` in the state folder. The store records its schema's hash, and a service refuses a store another build wrote, leaving it on disk. XenoNet has no migrations while its core is being rewritten ([direction.md](../design/direction.md)): after an update that changes the store, set the machine up again. Component packages declare data schema 1.
+The service owns persistent data, in one store per machine, `xenonet.sqlite` in the state folder. The store records its schema's hash, and a service refuses a store another build wrote, leaving it on disk. Set the machine up again if an update changes the store schema. Component packages declare data schema 1.
 
 Component files live under XenoNet's state folder in `runtime/components`. The private service connection file is restricted to the current account. Desktop serves its own frontend and proxies API calls to the service; its assets never come from a different service release. It passes on only its own window's API calls. Other programs call the service directly, so the service can see which program sent each request.
 

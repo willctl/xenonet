@@ -1,7 +1,7 @@
 // Outbound A2A actors, through the service's side (a2a/outbound.rs),
 // against the fake A2A agent xenonet-a2a's tests run (its tests/fake):
 // the person registers one with presence over exactly what they approved,
-// sessions hand it work as xenonet-authz decides, and what comes back is
+// sessions hand it work as xenolib-authz decides, and what comes back is
 // the task as it stands, framed as information, with the bearer nowhere.
 
 #![expect(clippy::unwrap_used, reason = "a test fails where its helpers unwrap")]
@@ -17,7 +17,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::Barrier;
-use xenonet_authz::Attestation;
+use xenolib_authz::Attestation;
 use xenonet_service::a2a::outbound::{Caller, Keep, Outbound, OutboundParts, Register};
 use xenonet_service::a2a::store::{A2aStore, DelegationRow};
 use xenonet_store::Db;

@@ -16,12 +16,12 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
+use xenolib_os::error::Failure;
 use xenonet_components::host::{self, Connected, Got, Spawn};
 use xenonet_components::install::{self, Ctx, Life};
 use xenonet_components::runtime::{self, Env, Machine};
 use xenonet_components::updates::Published;
 use xenonet_components::{firewall, protocol, supervisor, updates};
-use xenonet_os::error::Failure;
 use xenonet_service::rpc::{Handler, Rpc, MAX_LINE};
 
 /// How long a service gets to stop during an update (lifecycle.js's
@@ -75,7 +75,7 @@ impl Client {
 pub async fn connect_service(env: &Env, role: &str) -> Result<Client, Failure> {
     let (port, token) = runtime::read_descriptor(env, &machine())?;
     let socket = tokio::net::TcpStream::connect(("127.0.0.1", port as u16)).await.map_err(|e| {
-        let code = xenonet_os::fs::code_of(&e).unwrap_or("ECONNREFUSED");
+        let code = xenolib_os::fs::code_of(&e).unwrap_or("ECONNREFUSED");
         Failure::coded(format!("connect {code} 127.0.0.1:{port}"), code)
     })?;
     // The service asks nothing of the command.
@@ -133,7 +133,7 @@ fn spawn_detached(q: &Spawn) -> Result<std::process::Child, Failure> {
         use std::os::unix::fs::OpenOptionsExt;
         open.mode(0o600);
     }
-    let out = open.open(&log).map_err(|e| Failure::msg(xenonet_os::fs::FsError::of(e, "open", &log).message))?;
+    let out = open.open(&log).map_err(|e| Failure::msg(xenolib_os::fs::FsError::of(e, "open", &log).message))?;
     let err = out.try_clone().map_err(|e| Failure::msg(e.to_string()))?;
     let mut cmd = std::process::Command::new(&q.command);
     cmd.args(&q.args).stdin(std::process::Stdio::null()).stdout(out).stderr(err);
@@ -142,7 +142,7 @@ fn spawn_detached(q: &Spawn) -> Result<std::process::Child, Failure> {
     }
     cmd.env_clear();
     for (k, v) in &q.env {
-        cmd.env(k, xenonet_text::text::display(v));
+        cmd.env(k, xenolib_text::text::display(v));
     }
     #[cfg(unix)]
     {
@@ -157,7 +157,7 @@ fn spawn_detached(q: &Spawn) -> Result<std::process::Child, Failure> {
         cmd.creation_flags(0x0000_0008 | 0x0000_0200 | 0x0800_0000);
     }
     cmd.spawn().map_err(|e| {
-        let code = xenonet_os::fs::code_of(&e).unwrap_or("ENOENT");
+        let code = xenolib_os::fs::code_of(&e).unwrap_or("ENOENT");
         Failure::coded(format!("spawn {} {code}", q.command), code)
     })
 }
@@ -185,7 +185,7 @@ impl host::Starter for Ensure {
     async fn spawn(&self, spawn: &Spawn) -> Result<(), Failure> {
         // A service registered to start at login is started by its
         // supervisor, never beside the copy the supervisor keeps.
-        let port = spawn.env.get("XENONET_PORT").map(xenonet_text::text::display).filter(|p| !p.is_empty()).unwrap_or_else(|| "47840".into());
+        let port = spawn.env.get("XENONET_PORT").map(xenolib_text::text::display).filter(|p| !p.is_empty()).unwrap_or_else(|| "47840".into());
         if let Some(place) = super::supervisor::registered_for(&port) {
             supervisor::start(&place, &supervisor::Disk, &mut supervisor::System).map_err(Failure::msg)?;
             return Ok(());
@@ -209,8 +209,8 @@ impl host::Starter for Ensure {
 
 /// ensureService(runtime): "reused" or "started".
 async fn ensure(runtime: &Value) -> Result<Value, Failure> {
-    let root = runtime.get("root").map(xenonet_text::text::display).unwrap_or_default();
-    let exec = runtime.get("exec").map(xenonet_text::text::display).unwrap_or_default();
+    let root = runtime.get("root").map(xenolib_text::text::display).unwrap_or_default();
+    let exec = runtime.get("exec").map(xenolib_text::text::display).unwrap_or_default();
     let args = runtime::service_args(runtime.get("args"));
     let env: Env = runtime.get("env").and_then(Value::as_object).cloned().unwrap_or_default();
     runtime::ensure_service(&Ensure { env: env.clone(), child: RefCell::default() }, &root, &exec, &args, &env, START_MS, &machine()).await
@@ -434,14 +434,14 @@ fn download(item: &Value) -> Result<String, Fail> {
     if have {
         return Ok(file);
     }
-    let url = item.get("url").map(xenonet_text::text::display).unwrap_or_default();
+    let url = item.get("url").map(xenolib_text::text::display).unwrap_or_default();
     let res = block_on(fetch("GET", &url, &[], None, Some(300000.0))).map_err(Fail::error)?;
     let res = match res {
         Ok(r) if r.ok() => r,
         _ => return Err(Fail::error("XenoNet could not download this component.")),
     };
     let size = item.get("size").and_then(Value::as_f64).unwrap_or(f64::NAN);
-    let sha = item.get("sha256").map(xenonet_text::text::display).unwrap_or_default();
+    let sha = item.get("sha256").map(xenolib_text::text::display).unwrap_or_default();
     let mut d = updates::Download::new(&file, size, &sha).map_err(super::fs_fail)?;
     let done = d.write(&res.body).and_then(|()| d.finish());
     d.discard();
@@ -451,7 +451,7 @@ fn download(item: &Value) -> Result<String, Fail> {
 /// updateComponent(item): { component, status: "current", version } for
 /// one that isn't newer, else what activating its download came to.
 pub fn update_component(item: &Value) -> Result<Value, Fail> {
-    if !xenonet_text::text::truthy(item.get("available")) {
+    if !xenolib_text::text::truthy(item.get("available")) {
         let mut o = Map::new();
         if let Some(c) = item.get("component") {
             o.insert("component".into(), c.clone());

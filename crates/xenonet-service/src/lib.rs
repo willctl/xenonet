@@ -27,10 +27,10 @@ pub mod terminals;
 pub mod throwaway;
 
 // The HTTP API is xenonet-http's, the cores' traits and what the drivers
-// are given xenonet-api's, fetch and output lines xenonet-os's; the
+// are given xenonet-api's, fetch and output lines xenolib-os's; the
 // service's parts and its tests reach them at these paths.
+pub use xenolib_os::{lines, net};
 pub use xenonet_api::{cores, wire};
 pub use xenonet_http::{actor_caller, borrowed, config, ctx, events, glue, http, routes, server, static_files, upstream, window_key};
-pub use xenonet_os::{lines, net};
 
 pub use serve::run;

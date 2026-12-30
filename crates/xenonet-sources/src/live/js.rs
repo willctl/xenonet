@@ -5,9 +5,9 @@
 
 use serde_json::{Map, Value};
 use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
-use xenonet_text::json::{number, number_string};
-use xenonet_text::text::{display, to_number};
-use xenonet_text::utf16;
+use xenolib_text::json::{number, number_string};
+use xenolib_text::text::{display, to_number};
+use xenolib_text::utf16;
 
 use crate::lines::opt_prop;
 /// An event's fields as JS has them, in order: a field that's there with

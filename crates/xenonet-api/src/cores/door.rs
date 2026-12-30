@@ -1,6 +1,6 @@
 //! The local door: whether a caller on this machine may do what a route
 //! does, decided before the route's handler runs (the HTTP routes' rules
-//! table). The composition root decides through xenonet-authz; with
+//! table). The composition root decides through xenolib-authz; with
 //! nothing wired in, every act is refused.
 
 /// How an agent was checked: its process seen and passed, or not seen.
@@ -58,7 +58,7 @@ pub trait Apps: Send + Sync {
     /// XenoNet's id for a session named as a person or an app names it
     /// (OpenCode's `ses_…` is `opencode:ses-…`); any other id as it came.
     fn session_id_of(&self, named: &str) -> String {
-        xenonet_text::text::trim(named).to_string()
+        xenolib_text::text::trim(named).to_string()
     }
 
     /// The app XenoNet asks (runs a turn with) that `app` names, or

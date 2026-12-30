@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 pub const HELP: &str = include_str!("help/folders.txt");
 
 fn shown(home: &str, p: &str) -> String {
-    xenonet_os::paths::tilde(p, home)
+    xenolib_os::paths::tilde(p, home)
 }
 
 fn show(found: &Value, home: &str) {

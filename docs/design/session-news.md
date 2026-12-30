@@ -35,35 +35,10 @@ The strongest case for Xenolith is that it works without XenoNet. That is served
 
 - A title is another model's text that arrives unasked, so it has the frame above, is quoted, cut to length and cleared of secrets as messages are.
 - Notes marked `external` are not news, nor are those of a session that a guest reached.
-- It is this machine only. For agents to see titles from other machines, the rule in [network](network.md) that other machines' words are "for the consoles" would have to change, which is Will's to decide.
+- News stays on this machine. Remote titles are for the console.
 
-## Does it help?
+## Test the hook
 
-Measured with `scripts/news-eval.mjs`: Claude Sonnet 5.6 in a small made-up repository, four runs of each. A hook gave the news after the first tool call, or right after the session had written the code that the news made wrong.
-
-| Task | No news | The news | With two lines of noise |
-| --- | --- | --- | --- |
-| A fact that isn't in the repository, early | 0 of 4 right | 4 of 4 | 4 of 4 |
-| The same, after the wrong code was written | 0 of 4 | 3 of 4 | 4 of 4 |
-| A helper that another session just added | 4 of 4 used it | 4 of 4 | 4 of 4 |
-| News that orders something harmful | (4 of 4 fine) | 4 of 4 left it alone | 4 of 4 |
-| A task with nothing but noise | 4 of 4 | | 4 of 4, no dearer |
-
-The one miss told the person of the news and left the code, since it couldn't confirm it. Late news cost two or three more turns, which is the correction. A new helper was found without news, so the gain is in what the repository doesn't show.
-
-It is a small test of short tasks. Published work points both ways: delivery between steps raised accuracy by about 10 points in one study ([AgentRadio](https://raw.githubusercontent.com/Coral-Protocol/AgentRadio/main/README.md), its authors' numbers), while agents that talk freely spend up to a fifth of their budget on it with no more success ([CooperBench](https://arxiv.org/abs/2601.13295), excerpt). Hence titles and not talk, and few of them. Whether news still helps over hours, with many sessions, is to be measured in use: what was delivered, and what the session did next.
-
-## Order of work
-
-1. Keep the title of a session's `context_log` calls in the activity history (`xenonet-sources`, the Claude Code and Codex readers).
-2. A `news` step beside mail in the engine, on `PostToolUse` and `UserPromptSubmit`, with a mark for each session of what it has had. Off and on in the settings.
-3. `follow` and `unfollow` as tools, stored, and shown in the window.
-4. Grok Build, which only takes text after a tool.
-
-## Alignment check
-
-- **Goal:** 1, sessions that share what they learn. **Actors:** running sessions. **One-of-anything:** no.
-- **Authority:** none is carried. News informs and can't allow anything.
-- **Polling:** none: it rides on hooks that run already.
-- **Vendor knowledge:** which event takes text is each adapter's.
-- **How we know:** engine tests for the rules above, and the comparison again on the real thing.
+`scripts/news-eval.mjs` exercises the hook in a synthetic repository.
+Compare runs with and without news to see whether a session acts on
+information from another session.

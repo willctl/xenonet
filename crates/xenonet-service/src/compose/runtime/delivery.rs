@@ -15,6 +15,9 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use xenolib_os::sync::Locked;
+use xenolib_text::text::to_number;
+use xenolib_text::time::now_ms;
 use xenonet_adapter::server::Answer;
 use xenonet_api::cores::{Channels, CoreError, Policy, Router, R};
 use xenonet_api::From;
@@ -26,10 +29,7 @@ use xenonet_engine::delivery::router::{self, Delivery, Router as RouterCore};
 use xenonet_engine::delivery::tmux::Tmux;
 use xenonet_engine::delivery::usage::plan_usage_in;
 use xenonet_engine::delivery::{Delivered, Error, Files};
-use xenonet_os::sync::Locked;
 use xenonet_store::engine::Shared;
-use xenonet_text::text::to_number;
-use xenonet_text::time::now_ms;
 
 // ---------- files ----------
 
@@ -109,7 +109,7 @@ impl policy::Host for Here<'_> {
 /// term's (all of them must hold, as they do for sessions), or every
 /// project with a confirmed checkout here when the scope names none.
 pub fn grant_projects_of(store: &Shared, selector: &str) -> Vec<String> {
-    let Some(sel) = xenonet_model::selector::Selector::parse(selector) else { return Vec::new() };
+    let Some(sel) = xenolib_model::selector::Selector::parse(selector) else { return Vec::new() };
     let db = store.with(|s| s.db().clone());
     let names: Vec<&str> = sel.terms.iter().filter(|t| t.key == "project").map(|t| t.value.as_str()).collect();
     let mut out: Vec<String> = db.confirmed_projects(None).unwrap_or_default().iter().map(|p| p.as_str().to_string()).collect();
@@ -360,15 +360,15 @@ impl<'a> RouterHost<'a> {
     /// taken as given, so the answer is whether the network sees the
     /// session; without, whether the network's wake setting lets it alone.
     fn decides_wake(&self, via: &Via, agent: &str, consenting: bool) -> bool {
-        xenonet_net::ground::within(&via.network, || {
+        xenolib_net::ground::within(&via.network, || {
             let Some(mut g) = crate::compose::runtime::ground::ground(self.w, None) else { return false };
-            let (Ok(session), Ok(host)) = (xenonet_authz::SessionId::new(agent), crate::compose::runtime::ground::machine(&via.host)) else { return false };
+            let (Ok(session), Ok(host)) = (xenolib_authz::SessionId::new(agent), crate::compose::runtime::ground::machine(&via.host)) else { return false };
             g.place(self.w, agent);
             if consenting {
-                g.consents.insert(agent.to_string(), xenonet_authz::Consent { here: true, actors: true });
+                g.consents.insert(agent.to_string(), xenolib_authz::Consent { here: true, actors: true });
             }
             let request =
-                crate::compose::runtime::ground::remote(&g, xenonet_authz::Principal::Machine { id: host }, xenonet_authz::Resource::Session(session), xenonet_authz::Act::Wake);
+                crate::compose::runtime::ground::remote(&g, xenolib_authz::Principal::Machine { id: host }, xenolib_authz::Resource::Session(session), xenolib_authz::Act::Wake);
             crate::compose::runtime::ground::judge(&g, &request, None).is_ok()
         })
     }
@@ -546,7 +546,7 @@ fn run_quiet(cmd: &str, args: &[&str], ms: u64, max: usize) -> Result<String, St
 fn ask_server(w: &Runtime, method: &str, url: &str, body: Option<&str>, ms: f64) -> Result<Answer, String> {
     let headers = if body.is_some() { vec![("content-type".to_string(), "application/json".to_string())] } else { Vec::new() };
     let timeout = Duration::from_secs_f64(ms.max(0.0) / 1000.0);
-    let r = w.block_on(xenonet_os::net::fetch(method, url, &headers, body.map(|b| b.as_bytes().to_vec()), timeout))?;
+    let r = w.block_on(xenolib_os::net::fetch(method, url, &headers, body.map(|b| b.as_bytes().to_vec()), timeout))?;
     Ok(Answer { status: r.status, body: r.body })
 }
 
@@ -710,7 +710,7 @@ pub struct RouterDriver(pub Arc<Runtime>);
 
 impl Router for RouterDriver {
     fn usage(&self, app: &str) -> R<Value> {
-        Ok(usage(&self.0, app).map_or(Value::Null, xenonet_text::json::number))
+        Ok(usage(&self.0, app).map_or(Value::Null, xenolib_text::json::number))
     }
     fn list(&self, n: usize) -> R<Value> {
         Ok(Value::Array(self.0.router.core.list(n)))

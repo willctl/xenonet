@@ -2,7 +2,7 @@
 //! for the console's scripts. The frames and the posters' sizes are the
 //! page's and Desktop's alone.
 
-use xenonet_text::units::round;
+use xenolib_text::units::round;
 
 pub const FILM_SECONDS: (f64, f64, f64) = (15.0, 30.0, 20.0);
 pub const FILM_CARDS_MS: f64 = 8000.0;

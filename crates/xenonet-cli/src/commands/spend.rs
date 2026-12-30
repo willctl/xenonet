@@ -7,8 +7,8 @@ use crate::js::{amount, have, list, num, on, t};
 use crate::out::{c, json, plural, print, table, Done, Layout};
 use crate::reach::need;
 use serde_json::{json, Value};
-use xenonet_text::text::display;
-use xenonet_text::units::{money, tokens};
+use xenolib_text::text::display;
+use xenolib_text::units::{money, tokens};
 
 pub const HELP: &str = include_str!("help/spend.txt");
 

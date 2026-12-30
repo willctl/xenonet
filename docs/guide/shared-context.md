@@ -1,14 +1,14 @@
 # Shared context (Xenolith)
 
-[Xenolith](../../xenolith/README.md) gives AI agents shared memory across
+[Xenolith](https://github.com/willctl/xenolith/blob/main/README.md) gives AI agents shared memory across
 apps and machines. A decision saved in Claude Code can answer a question
 in Codex. Both agents use MCP to search notes and read the Markdown pages
 that Xenolith’s curator maintains.
 
 Xenolith runs independently. Connect clients to one service or
-[sync selected spaces](../../xenolith/README.md#sync-between-machines)
+[sync selected spaces](https://github.com/willctl/xenolith/blob/main/docs/sync.md)
 between machines. XenoNet visualizes the pages and activity available in
-the local folder. A [remote client](../../xenolith/README.md#use-a-remote-xenolith-from-a-hook-or-desktop-app)
+the local folder. A [remote client](https://github.com/willctl/xenolith/blob/main/README.md#connect-another-device)
 doesn’t copy pages to that folder.
 
 ## On XenoNet's map
@@ -30,7 +30,7 @@ when the folder's marker, `xenolith-space.json`, is signed by the context key
 Xenolith's grant names and the space's owner owns the project; a space about
 a project someone else owns shows "about it, owned by" them, tied to
 nothing; any other space is tied to the projects of its name
-([the space marker](../../xenolith/FORMAT.md#the-space-marker)). A space is
+([the space marker](https://github.com/willctl/xenolith/blob/main/FORMAT.md#the-space-marker)). A space is
 about its project's id only once it's bound, which takes the person's
 signature, and the window doesn't offer that yet, so spaces are tied by
 their names. A `context_log` or
@@ -46,7 +46,7 @@ the palette finds the page by them.
 ## Finding and reading the folder
 
 XenoNet reads the folder by the format Xenolith documents in
-[`FORMAT.md`](../../xenolith/FORMAT.md), and finds it as that file says:
+[`FORMAT.md`](https://github.com/willctl/xenolith/blob/main/FORMAT.md), and finds it as that file says:
 `XENOLITH_DIR`, then `wikiDir` in Xenolith's `config.json`, then
 `~/Xenolith`. Xenolith makes the folder either of the first two names when
 it next starts, so XenoNet takes that folder even before it's there. The
@@ -60,8 +60,7 @@ it next starts, so XenoNet takes that folder even before it's there. The
 - Windows: `%APPDATA%\Xenolith`
 
 When neither `XENOLITH_HOME` nor `XENOLITH_CONFIG_DIR` is set and that
-`config.json` isn't there, an older install's `~/.xenolith/config.json`
-counts. Set `XENONET_WIKI_DIR` to override this lookup.
+`config.json` isn't there, XenoNet checks `~/.xenolith/config.json`. Set `XENONET_WIKI_DIR` to override this lookup.
 
 Xenolith writes a marker, `xenolith.json`, at the folder's root each time it
 starts. The marker names the MCP server that writes the folder and the
@@ -88,7 +87,7 @@ The folder itself can be a link.
 ## Syncing over your network
 
 Xenolith syncs its spaces between machines on its own, by invite
-([its README](../../xenolith/README.md#sync-between-machines)). On a machine
+([sync guide](https://github.com/willctl/xenolith/blob/main/docs/sync.md)). On a machine
 in a XenoNet [network](network.md), it can sync over XenoNet's connections
 instead, with the network's members, and needs no invite for them. XenoNet
 carries Xenolith's protocol, `xenolith/sync/2`, for it

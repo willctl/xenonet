@@ -3,7 +3,7 @@
 //! shared systems and machines, and no label on a session.
 
 use serde_json::Value;
-use xenonet_text::text::{display, truthy};
+use xenolib_text::text::{display, truthy};
 
 pub const LABELLED_KINDS: [&str; 8] = ["core", "project", "zone", "native", "wiki", "page", "resource", "host"];
 

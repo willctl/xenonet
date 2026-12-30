@@ -5,10 +5,10 @@
 use serde_json::Value;
 
 /// Milliseconds since the epoch, as Date.now() gives them.
-pub use xenonet_text::time::now_ms;
-// crypto.randomUUID() and process.platform are xenonet-os's, which the
+pub use xenolib_text::time::now_ms;
+// crypto.randomUUID() and process.platform are xenolib-os's, which the
 // drivers use too.
-pub use xenonet_os::{platform, random_uuid};
+pub use xenolib_os::{platform, random_uuid};
 
 /// Who sent a message, for attest().
 pub struct Sender<'a> {

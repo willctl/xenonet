@@ -40,7 +40,7 @@ pub fn revoke_at(endpoint: &str, session: &str) -> Result<(), String> {
                 let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?;
                 rt.block_on(async {
                     // Makes the TLS provider reqwest needs here, as the other requests of the service do.
-                    let _ = xenonet_os::net::client();
+                    let _ = xenolib_os::net::client();
                     let client = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).timeout(TIMEOUT).build().map_err(|e| e.to_string())?;
                     let answer = client
                         .post(&endpoint)

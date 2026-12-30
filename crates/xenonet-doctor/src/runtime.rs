@@ -15,13 +15,13 @@ use serde_json::{json, Map, Value};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::watch;
+use xenolib_os::fx;
+use xenolib_os::sync::Locked;
+use xenolib_text::time::now_ms;
 use xenonet_api::cores::{CoreError, Cores, Diagnostics, Doctor, R};
 use xenonet_api::wire::{Emitter, GatewayStatus, Slot};
 use xenonet_api::From;
-use xenonet_os::fx;
-use xenonet_os::sync::Locked;
 use xenonet_schema::drift::DriftLog;
-use xenonet_text::time::now_ms;
 
 const EVERY_MS: u64 = 30 * 60 * 1000;
 const FIRST_AFTER_MS: u64 = 60 * 1000;
@@ -95,7 +95,7 @@ async fn facts(parts: &Parts, by_hand: bool) -> Value {
     });
     let connect = if parts.config.demo { Value::Null } else { c.connect.preview().await.unwrap_or(Value::Null) };
     json!({
-        "self": { "port": parts.config.port, "name": parts.config.name, "exe": xenonet_os::fs::running_exe() },
+        "self": { "port": parts.config.port, "name": parts.config.name, "exe": xenolib_os::fs::running_exe() },
         "health": health,
         "live": live,
         "connect": connect,
@@ -331,11 +331,11 @@ impl Diagnostics for Diagnose {
         let xenonet = json!({ "version": p.version, "instance": c.instance, "packaged": packaged, "running": true });
         let doctor = self.doctor.st.locked().last.clone();
         let errors =
-            if c.demo { Vec::new() } else { xenonet_os::log::read_logs(std::path::Path::new(&xenonet_os::log::log_dir(&c.state_dir)), now_ms() - DAY_MS, "warn", None, None, 500) };
+            if c.demo { Vec::new() } else { xenolib_os::log::read_logs(std::path::Path::new(&xenolib_os::log::log_dir(&c.state_dir)), now_ms() - DAY_MS, "warn", None, None, 500) };
         let connect = if c.demo { None } else { p.cores.connect.preview().await.ok() };
         let launcher = launcher().await.ok().filter(|l| !l.is_null());
         let env = fx::env_map();
-        let arch = xenonet_os::system::os::arch();
+        let arch = xenolib_os::system::os::arch();
         let rel = release();
         let g = crate::diagnostics::Gathered {
             xenonet: Some(&xenonet),
@@ -346,7 +346,7 @@ impl Diagnostics for Diagnose {
             env: &env,
             home: &c.home,
             now: now_ms(),
-            platform: xenonet_os::platform(),
+            platform: xenolib_os::platform(),
             arch,
             release: &rel,
             // The binary is its own runtime.
@@ -414,7 +414,7 @@ mod tests {
     async fn the_demo_checks_only_itself() {
         let d = DoctorService::new(parts(true, &tmp("demo")));
         let r = d.run(false, false).await;
-        let ids: Vec<String> = r["results"].as_array().unwrap().iter().map(|x| x.get("id").map(xenonet_text::text::display).unwrap_or_default()).collect();
+        let ids: Vec<String> = r["results"].as_array().unwrap().iter().map(|x| x.get("id").map(xenolib_text::text::display).unwrap_or_default()).collect();
         assert!(ids.iter().all(|id| DEMO_ONLY.iter().any(|o| run::kept(id, &[o.to_string()]))), "{ids:?}");
         let server = r["results"].as_array().unwrap().iter().find(|x| x["id"] == "xenonet.server").unwrap();
         assert_eq!(server["status"], "ok");
@@ -493,8 +493,8 @@ mod tests {
 
     #[test]
     fn local_times() {
-        let t = xenonet_os::clock::local_time(0.0);
+        let t = xenolib_os::clock::local_time(0.0);
         assert!(t.ends_with("AM") || t.ends_with("PM"), "{t}");
-        assert_eq!(xenonet_os::clock::local_time(f64::NAN), "Invalid Date");
+        assert_eq!(xenolib_os::clock::local_time(f64::NAN), "Invalid Date");
     }
 }

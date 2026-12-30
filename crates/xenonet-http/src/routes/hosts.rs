@@ -13,7 +13,7 @@ use crate::http::{decode_uri_component, Reply, Req};
 use serde_json::{json, Value};
 use std::fmt::Write as _;
 use std::sync::Arc;
-use xenonet_model::ids::AgentId;
+use xenolib_model::ids::AgentId;
 
 /// The refusal of another machine's transcript, stats or collision to
 /// anything but the window.

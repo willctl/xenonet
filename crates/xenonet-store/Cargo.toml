@@ -16,17 +16,17 @@ serde_json.workspace = true
 # The schema's hash, which is the database's version.
 sha2.workspace = true
 # The chains' entries the store keeps.
-xenonet-log.workspace = true
+xenolib-log.workspace = true
 # The model's ids, and numbers and JSON text as the domains' answers have
 # always had them.
-xenonet-model.workspace = true
-xenonet-text.workspace = true
+xenolib-model.workspace = true
+xenolib-text.workspace = true
 # The store's file, owner-only.
-xenonet-os.workspace = true
+xenolib-os.workspace = true
 
 [dev-dependencies]
 # Keys made from seeds, to sign the tests' chain entries.
-xenonet-id.workspace = true
+xenolib-id.workspace = true
 
 [lints]
 workspace = true

@@ -17,14 +17,14 @@ use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{ChildStdin, Command};
 use tokio::runtime::Handle;
 use tokio::sync::oneshot;
+use xenolib_text::json as js;
+use xenolib_text::text::{display, trim, truthy};
+use xenolib_text::time::now_ms;
 use xenonet_adapter::dirs;
 use xenonet_adapter::reader::{BlockHealth, Failed, Lister, ListerEnv, Renamed, VendorCheck};
 use xenonet_blocks::lifecycle::{Lifecycle, State};
 use xenonet_sources::lines::{opt_prop, Js};
 use xenonet_sources::record::{nn, obj_json, tpl, F};
-use xenonet_text::json as js;
-use xenonet_text::text::{display, trim, truthy};
-use xenonet_text::time::now_ms;
 
 /// The kinds of thread the listing asks for.
 pub const SOURCE_KINDS: [&str; 9] = ["cli", "vscode", "exec", "appServer", "subAgent", "subAgentReview", "subAgentCompact", "subAgentThreadSpawn", "subAgentOther"];
@@ -173,7 +173,7 @@ impl dirs::Look for Disk {
         Ok(out)
     }
     fn mtime(&mut self, p: &str) -> f64 {
-        std::fs::metadata(p).ok().and_then(|m| xenonet_os::fs::mtime_ms_of(&m).ok()).unwrap_or(f64::NAN)
+        std::fs::metadata(p).ok().and_then(|m| xenolib_os::fs::mtime_ms_of(&m).ok()).unwrap_or(f64::NAN)
     }
 }
 
@@ -297,7 +297,7 @@ impl Client {
         // start that fails fails too.
         lock(&self.inner).life.count("starts", 1.0);
         let mut cmd = Command::new(&self.bin);
-        xenonet_os::process::Background::no_window(cmd.as_std_mut());
+        xenolib_os::process::Background::no_window(cmd.as_std_mut());
         if let Some(home) = &self.home {
             cmd.env("CODEX_HOME", home);
         }
@@ -308,7 +308,7 @@ impl Client {
             Err(e) => {
                 lock(&self.inner).life.count("requests", 1.0);
                 // As Node words it: spawn <file> <code>.
-                let code = xenonet_os::fs::code_of(&e).map_or_else(|| e.to_string(), str::to_string);
+                let code = xenolib_os::fs::code_of(&e).map_or_else(|| e.to_string(), str::to_string);
                 return Err(Failed::said(format!("spawn {} {code}", self.bin)));
             }
         };
@@ -726,7 +726,7 @@ done
         let pids: Vec<u32> = std::fs::read_to_string(dir.join("pids")).unwrap_or_default().lines().filter_map(|l| l.parse().ok()).collect();
         let mut left = pids.clone();
         for _ in 0..200 {
-            left.retain(|p| xenonet_os::process::running(*p, true));
+            left.retain(|p| xenolib_os::process::running(*p, true));
             if left.is_empty() {
                 break;
             }

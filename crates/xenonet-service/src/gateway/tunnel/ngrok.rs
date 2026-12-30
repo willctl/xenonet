@@ -2,8 +2,8 @@
 
 use super::{Child, ChildAsk, Kind, Line, Run, Tool};
 use crate::gateway::actor_gateway::normal_host;
-use xenonet_text::json;
-use xenonet_text::text::{display, truthy};
+use xenolib_text::json;
+use xenolib_text::text::{display, truthy};
 
 static NGROK: Tool = Tool {
     name: "ngrok",

@@ -8,9 +8,9 @@ use crate::compose::integrations::common::{clean, fail, Fail};
 use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
-use xenonet_os::nodepath::NATIVE;
-use xenonet_text::json::number as num;
-use xenonet_text::text::to_number;
+use xenolib_os::nodepath::NATIVE;
+use xenolib_text::json::number as num;
+use xenolib_text::text::to_number;
 
 fn number(v: Option<&Value>) -> f64 {
     let n = to_number(v);
@@ -24,7 +24,7 @@ fn number(v: Option<&Value>) -> f64 {
 fn time(v: Option<&Value>) -> f64 {
     match v {
         Some(Value::String(s)) => {
-            let t = xenonet_text::time::parse_iso(s).unwrap_or(f64::NAN);
+            let t = xenolib_text::time::parse_iso(s).unwrap_or(f64::NAN);
             if t.is_finite() && t >= 0.0 {
                 t
             } else {
@@ -44,7 +44,7 @@ fn count(v: Option<&Value>) -> usize {
 }
 
 pub fn export_metadata(value: &Value) -> Result<Value, Fail> {
-    let run = value.get("run").filter(|r| xenonet_text::text::truthy(Some(r)));
+    let run = value.get("run").filter(|r| xenolib_text::text::truthy(Some(r)));
     let ok = run.is_some_and(|r| r.get("id").and_then(Value::as_str).is_some_and(|i| !i.is_empty()) && r.get("status").is_some_and(Value::is_string));
     let Some(run) = run.filter(|_| ok) else { return fail("Choose a pi-harness JSON run export.") };
     let finished = run.get("finishedAt").filter(|v| !v.is_null()).or_else(|| run.get("startedAt"));
@@ -68,11 +68,11 @@ pub fn export_metadata(value: &Value) -> Result<Value, Fail> {
 
 // A key for a Set or Map of JS values: its JSON.
 fn key(v: Option<&Value>) -> String {
-    v.map_or_else(|| "undefined".into(), |v| xenonet_text::json::stringify(v, 0))
+    v.map_or_else(|| "undefined".into(), |v| xenolib_text::json::stringify(v, 0))
 }
 
 fn truthy_or(a: Option<&Value>, b: String) -> Value {
-    match a.filter(|v| xenonet_text::text::truthy(Some(v))) {
+    match a.filter(|v| xenolib_text::text::truthy(Some(v))) {
         Some(v) => v.clone(),
         None => json!(b),
     }
@@ -82,10 +82,10 @@ pub fn session_metadata(content: &str, file: &str) -> Result<Value, Fail> {
     let mut skipped = 0;
     let mut entries: Vec<Value> = Vec::new();
     for line in content.split('\n').map(|l| l.strip_suffix('\r').unwrap_or(l)) {
-        if xenonet_text::text::trim(line).is_empty() {
+        if xenolib_text::text::trim(line).is_empty() {
             continue;
         }
-        match xenonet_text::json::parse(line) {
+        match xenolib_text::json::parse(line) {
             Ok(e) if e.is_object() || e.is_array() => entries.push(e),
             Ok(_) => {}
             Err(_) => skipped += 1,
@@ -100,7 +100,7 @@ pub fn session_metadata(content: &str, file: &str) -> Result<Value, Fail> {
     }
     let mut by_id: HashMap<String, usize> = HashMap::new();
     for (i, e) in entries.iter().enumerate() {
-        if xenonet_text::text::truthy(e.get("id")) {
+        if xenolib_text::text::truthy(e.get("id")) {
             by_id.insert(key(e.get("id")), i);
         }
     }
@@ -148,7 +148,7 @@ pub fn session_metadata(content: &str, file: &str) -> Result<Value, Fail> {
             provider = clean(Some(&truthy_or(m.get("provider"), provider.clone())), 160);
             spent(m.get("usage"));
             for c in m.get("content").and_then(Value::as_array).into_iter().flatten() {
-                if c.get("type").and_then(Value::as_str) == Some("toolCall") && xenonet_text::text::truthy(c.get("id")) {
+                if c.get("type").and_then(Value::as_str) == Some("toolCall") && xenolib_text::text::truthy(c.get("id")) {
                     tools += 1.0;
                     let k = key(c.get("id"));
                     if !pending.contains(&k) {
@@ -236,7 +236,7 @@ pub fn scan(root: &str, max_files: usize, max_bytes: u64) -> Value {
             };
             let mut entries: Vec<(String, std::fs::FileType)> =
                 rd.filter_map(Result::ok).filter_map(|e| Some((e.file_name().to_string_lossy().into_owned(), e.file_type().ok()?))).collect();
-            entries.sort_by(|a, b| xenonet_text::names::compare(&a.0, &b.0));
+            entries.sort_by(|a, b| xenolib_text::names::compare(&a.0, &b.0));
             for (name, kind) in entries {
                 self.visited += 1;
                 if self.visited > self.max_visited {

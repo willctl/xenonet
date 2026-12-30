@@ -5,7 +5,7 @@
 //! them.
 
 use std::sync::{Arc, Weak};
-use xenonet_os::paths::path_key;
+use xenolib_os::paths::path_key;
 use xenonet_store::projects::Owner;
 use xenonet_store::Db;
 
@@ -35,25 +35,25 @@ pub fn place(db: &Db, path: &str) -> Result<Option<xenonet_engine::host::Place>,
     }))
 }
 
-/// Whether `me` may claim in `project`, decided with xenonet-authz: an
+/// Whether `me` may claim in `project`, decided with xenolib-authz: an
 /// agent here may; an actor only in the projects its grant names, with
 /// the token it called with.
 pub fn may_claim(w: &crate::compose::runtime::Runtime, me: &str, project: &str, token: Option<&str>) -> Result<(), String> {
-    let Some(slug) = xenonet_model::ids::parse_actor_id(me) else { return Ok(()) };
+    let Some(slug) = xenolib_model::ids::parse_actor_id(me) else { return Ok(()) };
     let token = token.ok_or("an actor claims with its own token")?;
     let g = crate::compose::runtime::ground::ground(w, None).ok_or("this machine's governance isn't plugged in")?;
-    let token = xenonet_authz::Token::parse(token, xenonet_authz::ACTOR_PREFIX, &g, g.facts.now).map_err(|e| e.message)?;
-    let project = xenonet_authz::ProjectId::new(project).map_err(|e| e.message)?;
-    let slug = xenonet_authz::ActorSlug::new(slug).map_err(|e| e.message)?;
-    let request = xenonet_authz::Request::new(
-        xenonet_authz::Principal::Actor { slug, machine: g.facts.machine.clone() },
-        xenonet_authz::Resource::Project(project.clone()),
-        xenonet_authz::Act::Claim { project },
-        xenonet_authz::Door::Local,
+    let token = xenolib_authz::Token::parse(token, xenolib_authz::ACTOR_PREFIX, &g, g.facts.now).map_err(|e| e.message)?;
+    let project = xenolib_authz::ProjectId::new(project).map_err(|e| e.message)?;
+    let slug = xenolib_authz::ActorSlug::new(slug).map_err(|e| e.message)?;
+    let request = xenolib_authz::Request::new(
+        xenolib_authz::Principal::Actor { slug, machine: g.facts.machine.clone() },
+        xenolib_authz::Resource::Project(project.clone()),
+        xenolib_authz::Act::Claim { project },
+        xenolib_authz::Door::Local,
         g.facts.now,
         None,
     );
-    match xenonet_authz::decide(Some(&token), &request, &g, None) {
+    match xenolib_authz::decide(Some(&token), &request, &g, None) {
         d if d.is_allow() => Ok(()),
         d => Err(d.reason().map_or_else(|| "not allowed".to_string(), |r| r.text().to_string())),
     }
@@ -75,7 +75,7 @@ pub fn project_of(db: &Db, folder: &str) -> Option<String> {
     let ownerless = || db.place(&key).ok().flatten().and_then(|p| db.project(&p.checkout.project).ok().flatten()).is_some_and(|p| p.owner.is_none() && p.repo_key.is_some());
     if db.place(&key).ok()?.is_none() || (db.owner_known() && ownerless()) {
         let found = found_of(folder, Why::Session)?;
-        db.ensure(&found, xenonet_text::time::now_ms() as i64).ok()?;
+        db.ensure(&found, xenolib_text::time::now_ms() as i64).ok()?;
     }
     let at = db.place(&key).ok()??;
     if !at.checkout.confirmed {

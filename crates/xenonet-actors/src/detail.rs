@@ -8,9 +8,9 @@
 
 use serde_json::Value;
 use std::sync::OnceLock;
-use xenonet_text::text::trim;
-use xenonet_text::text::{template, truthy};
-use xenonet_text::utf16::whole_head;
+use xenolib_text::text::trim;
+use xenolib_text::text::{template, truthy};
+use xenolib_text::utf16::whole_head;
 
 /// The agent apps an actor's events name (those XenoNet hands sessions
 /// to: Claude Code and Codex), by their id.
@@ -236,7 +236,7 @@ pub fn one_line(s: &str) -> String {
     let mut out = String::with_capacity(b.len());
     let mut space = false;
     for c in b.chars() {
-        if xenonet_text::text::is_space(c) {
+        if xenolib_text::text::is_space(c) {
             if !space {
                 out.push(' ');
             }

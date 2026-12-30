@@ -1,4 +1,4 @@
-//! What this machine keeps as a mailbox of its networks (xenonet-net's
+//! What this machine keeps as a mailbox of its networks (xenolib-net's
 //! `mailbox`): sealed envelopes for members that are away, in one queue
 //! for each (network, recipient), oldest first, each by its entry's id,
 //! with when it was kept. The queue's caps, what a full one lets go and

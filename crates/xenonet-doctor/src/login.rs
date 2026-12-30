@@ -8,10 +8,10 @@
 
 use crate::checks::{fail, info, ok, skip, warn, Ctx};
 use serde_json::{json, Value};
+use xenolib_os::error::Failure;
+use xenolib_text::text::display;
+use xenolib_text::text::truthy;
 use xenonet_components::supervisor::no_systemd;
-use xenonet_os::error::Failure;
-use xenonet_text::text::display;
-use xenonet_text::text::truthy;
 
 /// The checks, in order: id, group and title.
 pub const CHECKS: [(&str, &str, &str); 4] = [

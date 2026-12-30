@@ -12,7 +12,7 @@
 //!   it from your device (Touch ID, or polkit, a passphrase or a PIN where
 //!   that's what the device has), which stands for your device's signature
 //!   too, so you're asked once. Here and from another machine, which sends
-//!   it as `network/operator/v2`. This machine decides it (xenonet-authz)
+//!   it as `network/operator/v2`. This machine decides it (xenolib-authz)
 //!   on its own copy of your identity, and takes each presence block once.
 //! - A Deny can only narrow, so it asks nothing: from this machine's window
 //!   it's the machine's own answer; from another machine's, that window
@@ -38,10 +38,10 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
+use xenolib_model::ops::{Kind as FrameKind, To};
+use xenolib_os::sync::Locked;
+use xenolib_text::time::now_ms;
 use xenonet_api::From;
-use xenonet_model::ops::{Kind as FrameKind, To};
-use xenonet_os::sync::Locked;
-use xenonet_text::time::now_ms;
 
 /// The reserved target an ask crosses to window hosts as.
 pub const TARGET: &str = "xenonet:ask";
@@ -121,12 +121,12 @@ impl Ask {
 /// it.
 struct Held {
     ask: Ask,
-    kind: xenonet_authz::PromptKind,
-    by: xenonet_authz::Attestation,
+    kind: xenolib_authz::PromptKind,
+    by: xenolib_authz::Attestation,
     answer: Option<(String, String)>,
     /// What decide allowed for the answer, which an ACP session's
     /// allow-once is picked on.
-    allowed: Option<Box<xenonet_authz::Authorized>>,
+    allowed: Option<Box<xenolib_authz::Authorized>>,
 }
 
 /// An ask waiting here, as the ground reads it: its session, its kind, how
@@ -135,8 +135,8 @@ struct Held {
 /// machine).
 pub struct Waiting {
     pub session: String,
-    pub kind: xenonet_authz::PromptKind,
-    pub by: xenonet_authz::Attestation,
+    pub kind: xenolib_authz::PromptKind,
+    pub by: xenolib_authz::Attestation,
     pub delegated_from: Option<Option<String>>,
     /// For a run started for an intent: the delegation that intent names,
     /// which alone answers its prompts.
@@ -144,8 +144,8 @@ pub struct Waiting {
 }
 
 /// A tool call's kind of prompt.
-pub fn prompt_kind(tool: &str) -> xenonet_authz::PromptKind {
-    xenonet_authz::PromptKind::parse(delegation::prompt_kind(tool)).unwrap_or(xenonet_authz::PromptKind::Tool)
+pub fn prompt_kind(tool: &str) -> xenolib_authz::PromptKind {
+    xenolib_authz::PromptKind::parse(delegation::prompt_kind(tool)).unwrap_or(xenolib_authz::PromptKind::Tool)
 }
 
 #[derive(Default)]
@@ -161,7 +161,7 @@ pub struct AskSide {
 pub fn input_words(input: &Value, home: &str) -> String {
     let pick = ["command", "file_path", "path", "url", "pattern", "query"].iter().find_map(|k| input.get(*k).and_then(Value::as_str).map(str::to_string));
     let text = pick.unwrap_or_else(|| input.to_string());
-    let text = xenonet_os::paths::tilde(&text, home);
+    let text = xenolib_os::paths::tilde(&text, home);
     clip(&xenonet_engine::delivery::policy::sanitize(&text, true, 300.0), 300)
 }
 
@@ -324,7 +324,7 @@ pub fn to_windows(w: &Runtime, me: &str, body: &Value) {
 /// Only a run XenoNet started asks, but the caller is that run only as far
 /// as the process check could see: where it saw nothing, the ask is
 /// recorded as unchecked, and nobody but the person may Allow it.
-pub fn ask(w: &Runtime, me: &str, title: Option<&str>, body: &Value, by: xenonet_authz::Attestation) -> Result<Value, (u16, String)> {
+pub fn ask(w: &Runtime, me: &str, title: Option<&str>, body: &Value, by: xenolib_authz::Attestation) -> Result<Value, (u16, String)> {
     let Some(run) = run_of_soon(w, me) else {
         return Err((403, "only the sessions XenoNet runs ask through this tool; anyone else asks in its own app".into()));
     };
@@ -332,7 +332,7 @@ pub fn ask(w: &Runtime, me: &str, title: Option<&str>, body: &Value, by: xenonet
     let tool = body.get("tool_name").and_then(Value::as_str).unwrap_or("a tool").to_string();
     // A call that asks to leave the sandbox is the person's alone to allow:
     // recorded as unchecked, which no delegation, grant or actor allows.
-    let by = if delegation::leaves_sandbox(&input) { xenonet_authz::Attestation::Unchecked } else { by };
+    let by = if delegation::leaves_sandbox(&input) { xenolib_authz::Attestation::Unchecked } else { by };
     // A session started under your delegation: what the delegation covers
     // is allowed here and now; the rest comes to you, with why it wasn't
     // covered.
@@ -488,13 +488,13 @@ fn said(answer: Option<&(String, String)>, hold: f64) -> (String, String) {
 
 /// What an ask held here came to: allow or deny, who gave it, and what
 /// decide allowed.
-type Heard = (String, String, Option<Box<xenonet_authz::Authorized>>);
+type Heard = (String, String, Option<Box<xenolib_authz::Authorized>>);
 
 /// Holds an ask here until it's answered or the hold runs out: in Needs
 /// you, here and on every window host, and taken back from them when
 /// it's done. Its answer, or None when nobody answered. `gone` is set when
 /// whoever asked is no longer there to answer (`Withdraw`), which ends it.
-fn hold(w: &Runtime, me: &str, a: Ask, kind: xenonet_authz::PromptKind, by: xenonet_authz::Attestation, gone: &AtomicBool) -> Option<Heard> {
+fn hold(w: &Runtime, me: &str, a: Ask, kind: xenolib_authz::PromptKind, by: xenolib_authz::Attestation, gone: &AtomicBool) -> Option<Heard> {
     let here = net(w).me().map(|m| m.host);
     let (id, tool, hold) = (a.id.clone(), a.tool.clone(), a.until - a.at);
     let shown = a.to_json(here.as_deref());
@@ -571,12 +571,12 @@ pub fn hold_acp(
     w: &Runtime,
     me: &str,
     title: Option<&str>,
-    ask: &xenonet_authz::AskId,
+    ask: &xenolib_authz::AskId,
     tool: &str,
-    kind: xenonet_authz::PromptKind,
+    kind: xenolib_authz::PromptKind,
     input: &Value,
     gone: &AtomicBool,
-) -> Option<Box<xenonet_authz::Authorized>> {
+) -> Option<Box<xenolib_authz::Authorized>> {
     let label = net(w).me().map_or_else(|| "This machine".to_string(), |m| m.host);
     let session_title = title.map_or_else(|| me.to_string(), |t| xenonet_engine::delivery::policy::sanitize(t, true, 120.0));
     let now = now_ms();
@@ -594,14 +594,14 @@ pub fn hold_acp(
         network: None,
         marked: false,
     };
-    let (decision, _, allowed) = hold(w, me, a, kind, xenonet_authz::Attestation::ProcessChecked, gone)?;
+    let (decision, _, allowed) = hold(w, me, a, kind, xenolib_authz::Attestation::ProcessChecked, gone)?;
     allowed.filter(|_| decision == "allow")
 }
 
 /// Your Allow or Deny for an ask here (`by` says from where: this
 /// machine's console, or another window host's). False for one that isn't
 /// waiting.
-pub fn decide(w: &Runtime, id: &str, decision: &str, by: &str, allowed: Box<xenonet_authz::Authorized>) -> bool {
+pub fn decide(w: &Runtime, id: &str, decision: &str, by: &str, allowed: Box<xenolib_authz::Authorized>) -> bool {
     let side = &w.asks;
     let mut held = side.here.locked();
     let Some(h) = held.get_mut(id).filter(|h| h.answer.is_none()) else { return false };
@@ -616,22 +616,22 @@ pub fn decide(w: &Runtime, id: &str, decision: &str, by: &str, allowed: Box<xeno
 fn granted(w: &Runtime, id: &str, a: Waiting) -> Result<(), String> {
     let (resource, act) = answer_act(&a.session, id, "allow")?;
     let g = crate::compose::runtime::ground::ground(w, Some((id, a))).ok_or("this machine's governance isn't plugged in")?;
-    let request = crate::compose::runtime::ground::local(&g, xenonet_authz::Principal::Machine { id: g.facts.machine.clone() }, resource, act);
+    let request = crate::compose::runtime::ground::local(&g, xenolib_authz::Principal::Machine { id: g.facts.machine.clone() }, resource, act);
     crate::compose::runtime::ground::judge(&g, &request, None)
 }
 
 /// An answer's resource and act: the session whose run asked, the ask and
 /// the decision, which a presence block for an Allow names.
-fn answer_act(session: &str, ask: &str, decision: &str) -> Result<(xenonet_authz::Resource, xenonet_authz::Act), String> {
-    let session = xenonet_authz::SessionId::new(session).map_err(|e| e.message)?;
-    let ask = xenonet_authz::AskId::new(ask).map_err(|e| e.message)?;
-    let decision = if decision == "allow" { xenonet_authz::AnswerDecision::Allow } else { xenonet_authz::AnswerDecision::Deny };
-    Ok((xenonet_authz::Resource::Session(session), xenonet_authz::Act::Answer { ask, decision }))
+fn answer_act(session: &str, ask: &str, decision: &str) -> Result<(xenolib_authz::Resource, xenolib_authz::Act), String> {
+    let session = xenolib_authz::SessionId::new(session).map_err(|e| e.message)?;
+    let ask = xenolib_authz::AskId::new(ask).map_err(|e| e.message)?;
+    let decision = if decision == "allow" { xenolib_authz::AnswerDecision::Allow } else { xenolib_authz::AnswerDecision::Deny };
+    Ok((xenolib_authz::Resource::Session(session), xenolib_authz::Act::Answer { ask, decision }))
 }
 
 /// The asks waiting here, for the ground's facts.
 pub fn waiting(w: &Runtime) -> Vec<(String, Waiting)> {
-    let held: Vec<(String, String, xenonet_authz::PromptKind, xenonet_authz::Attestation)> =
+    let held: Vec<(String, String, xenolib_authz::PromptKind, xenolib_authz::Attestation)> =
         w.asks.here.locked().iter().filter(|(_, h)| h.answer.is_none()).map(|(id, h)| (id.clone(), h.ask.session.clone(), h.kind, h.by)).collect();
     held.into_iter()
         .map(|(id, session, kind, by)| {
@@ -674,7 +674,7 @@ pub fn answer(w: &Runtime, id: &str, decision: &str) -> Result<Option<String>, S
             )?);
             (crate::compose::runtime::ground::person(w, &g, None, &carried, &resource, &act)?, carried.presence)
         } else {
-            (xenonet_authz::Principal::Machine { id: g.facts.machine.clone() }, None)
+            (xenolib_authz::Principal::Machine { id: g.facts.machine.clone() }, None)
         };
         let allowed = crate::compose::runtime::ground::judged_by(&g, &crate::compose::runtime::ground::local(&g, principal, resource, act), None, presence.as_ref())?;
         if decide(w, id, decision, &label, allowed) {
@@ -709,12 +709,12 @@ pub fn answer_as_actor(w: &Runtime, token: &str, id: &str, decision: &str) -> Re
         return Err("a network that isn't shown everything reached that session, so only you answer what it asks, in XenoNet's window".into());
     }
     let g = crate::compose::runtime::ground::ground(w, None).ok_or("this machine's governance isn't plugged in, so it answers nothing")?;
-    let token = xenonet_authz::Token::parse(token, xenonet_authz::ACTOR_PREFIX, &g, g.facts.now).map_err(|e| e.message)?;
+    let token = xenolib_authz::Token::parse(token, xenolib_authz::ACTOR_PREFIX, &g, g.facts.now).map_err(|e| e.message)?;
     let bearer = token.bearer().clone();
     if bearer.machine != g.facts.machine {
         return Err("that token isn't one of this machine's actors'".into());
     }
-    let principal = xenonet_authz::Principal::Actor { slug: bearer.slug.clone(), machine: bearer.machine.clone() };
+    let principal = xenolib_authz::Principal::Actor { slug: bearer.slug.clone(), machine: bearer.machine.clone() };
     let here = w.asks.here.locked().get(id).filter(|h| h.answer.is_none()).map(|h| h.ask.session.clone());
     if let Some(session) = here {
         let (resource, act) = answer_act(&session, id, decision)?;
@@ -729,10 +729,10 @@ pub fn answer_as_actor(w: &Runtime, token: &str, id: &str, decision: &str) -> Re
     }
     // That machine decides the act token minted for it; the actor's own
     // token must have the right first, as for a start.
-    if !token.rights().contains(&xenonet_authz::Action::Answer) {
+    if !token.rights().contains(&xenolib_authz::Action::Answer) {
         return Err("answering prompts needs the answer-prompts capability, which this actor wasn't allowed".into());
     }
-    let authority = crate::compose::runtime::ground::actor_authority(w, bearer.slug.as_str(), vec![xenonet_authz::Action::Answer])?;
+    let authority = crate::compose::runtime::ground::actor_authority(w, bearer.slug.as_str(), vec![xenolib_authz::Action::Answer])?;
     send_answer(w, &host, network, id, &session, decision, authority, g.facts.now)?;
     Ok(Some(host))
 }
@@ -758,7 +758,7 @@ fn send_answer(w: &Runtime, host: &str, network: Option<String>, id: &str, sessi
         "authority": authority,
         "at": ms(now as f64),
     });
-    let mut out = xenonet_model::ops::Outgoing::new(To::Host(host.to_string()), FrameKind::Operator, body);
+    let mut out = xenolib_model::ops::Outgoing::new(To::Host(host.to_string()), FrameKind::Operator, body);
     out.network = network;
     net(w).send(out)?;
     answer_sent(w, id, decision);
@@ -789,11 +789,11 @@ pub fn answer_sent(w: &Runtime, id: &str, decision: &str) {
 /// have not ended (`StartSide::names_run`). Any other is dropped, and
 /// logged. What it asks is information, shown on this console: the answer
 /// is decided on the ask's id and the person's presence, never on its text.
-pub fn ask_in(w: &Runtime, from: &str, agent: Option<&str>, body: &xenonet_authz::Information<String>) {
+pub fn ask_in(w: &Runtime, from: &str, agent: Option<&str>, body: &xenolib_authz::Information<String>) {
     let Ok(v) = serde_json::from_str::<Value>(body.read()) else { return };
     if v.get("op").and_then(Value::as_str) == Some("ask") {
         let session = Ask::of(&v, from).map(|a| a.session).unwrap_or_default();
-        let network = xenonet_net::ground::current();
+        let network = xenolib_net::ground::current();
         // A copy forked from a run asks under its own session and agent,
         // and says which run it was forked from: that run is the one that
         // must be named, by the machine that sends it.
@@ -816,7 +816,7 @@ pub fn take_ask(w: &Runtime, from: &str, v: &Value) {
     match v.get("op").and_then(Value::as_str) {
         Some("ask") => {
             let Some(mut a) = Ask::of(v, from) else { return };
-            a.network = xenonet_net::ground::current();
+            a.network = xenolib_net::ground::current();
             let shown = a.to_json(None);
             {
                 let mut there = side.there.locked();
@@ -898,7 +898,7 @@ pub fn answer_in(w: &Runtime, from: &str, body: &Value) {
         match crate::compose::runtime::ground::actor(&mut g, &machine, &carried) {
             Ok((p, token)) => {
                 let by = match &p {
-                    xenonet_authz::Principal::Actor { slug, .. } => format!("actor:{slug} on {from}"),
+                    xenolib_authz::Principal::Actor { slug, .. } => format!("actor:{slug} on {from}"),
                     _ => from.to_string(),
                 };
                 (by, crate::compose::runtime::ground::judged_by(&g, &crate::compose::runtime::ground::remote(&g, p, resource, act), Some(&token), None))
@@ -906,7 +906,7 @@ pub fn answer_in(w: &Runtime, from: &str, body: &Value) {
             Err(why) => (String::new(), Err(why)),
         }
     } else {
-        let p = xenonet_authz::Principal::Machine { id: machine };
+        let p = xenolib_authz::Principal::Machine { id: machine };
         (format!("{from}'s console"), crate::compose::runtime::ground::judged_by(&g, &crate::compose::runtime::ground::remote(&g, p, resource, act), None, None))
     };
     let allowed = match decided {

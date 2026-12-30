@@ -59,8 +59,8 @@ use std::time::{Duration, Instant};
 use store::{A2aStore, ReplyRow, TaskRow};
 use tasks::Shown;
 use tokio::sync::{mpsc, watch};
+use xenolib_os::sync::Locked;
 use xenonet_api::limits::Buckets;
-use xenonet_os::sync::Locked;
 use xenonet_store::{Db, StoreError};
 
 /// The most of a body XenoNet reads, as the gateway's own limit.
@@ -279,7 +279,7 @@ impl A2a {
     /// The target an actor's messages go to when they name none, set by
     /// the owner; None takes it away.
     pub fn set_default_target(&self, actor: &str, target: Option<&str>) -> Result<(), String> {
-        let target = target.map(xenonet_text::text::trim).filter(|t| !t.is_empty());
+        let target = target.map(xenolib_text::text::trim).filter(|t| !t.is_empty());
         if target.is_some_and(|t| t.len() > 300) {
             return Err("a target is at most 300 characters".into());
         }
@@ -463,7 +463,7 @@ impl A2a {
         };
         let after = match params.get("statusTimestampAfter") {
             None | Some(Value::Null) => None,
-            Some(Value::String(s)) => Some(xenonet_text::time::parse_iso(s).ok_or_else(|| RpcError::invalid_params("statusTimestampAfter", "must be an ISO 8601 time"))?),
+            Some(Value::String(s)) => Some(xenolib_text::time::parse_iso(s).ok_or_else(|| RpcError::invalid_params("statusTimestampAfter", "must be an ISO 8601 time"))?),
             Some(_) => return Err(RpcError::invalid_params("statusTimestampAfter", "must be an ISO 8601 time")),
         };
         let history = tasks::history_length(params.get("historyLength"), "historyLength")?;
@@ -475,7 +475,7 @@ impl A2a {
         // than RFC 3339) and handed on in RFC 3339.
         let mut typed = params.clone();
         if let Some(at) = after {
-            typed["statusTimestampAfter"] = json!(xenonet_text::time::iso(at));
+            typed["statusTimestampAfter"] = json!(xenolib_text::time::iso(at));
         }
         let req: ListTasksRequest = rpc::typed(&typed)?;
         let artifacts = req.include_artifacts.unwrap_or(false);
@@ -839,7 +839,7 @@ impl A2a {
             let Some(message) = int(&m["id"]) else { continue };
             let sender = m["from"]["id"].as_str().or_else(|| m["from"].as_str()).map(str::to_string);
             let name = m["from"]["title"].as_str().or_else(|| m["from"]["name"].as_str()).filter(|n| !n.is_empty()).map(str::to_string);
-            let text = xenonet_text::text::display(&m["text"]);
+            let text = xenolib_text::text::display(&m["text"]);
             let at = m["at"].as_f64().unwrap_or(now);
             let found = (|| -> xenonet_store::R<Option<TaskRow>> {
                 if let Some(r) = int(&m["replyTo"]) {
@@ -880,7 +880,7 @@ enum Start {
 
 /// A page's token: where the last task shown sorts.
 fn token_of(at: f64, seq: i64) -> String {
-    xenonet_text::utf16::hex(format!("{}:{seq}", at as i64).as_bytes())
+    xenolib_text::utf16::hex(format!("{}:{seq}", at as i64).as_bytes())
 }
 
 fn cursor_of(token: &str) -> Option<(f64, i64)> {
@@ -895,7 +895,7 @@ fn cursor_of(token: &str) -> Option<(f64, i64)> {
 
 /// The network's name, or this host's id in it, as this machine keeps
 /// it; None outside a network.
-pub fn network_name(kept: &dyn xenonet_net::persist::Persist) -> Option<String> {
+pub fn network_name(kept: &dyn xenolib_net::persist::Persist) -> Option<String> {
     let n = kept.network().ok()??;
     let pick = |s: &str| Some(s.trim()).filter(|s| !s.is_empty() && s.len() <= 64).map(str::to_string);
     pick(&n.name).or_else(|| pick(&n.host))

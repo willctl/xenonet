@@ -126,7 +126,7 @@ pub fn refusal(folder: &Path, yours: &[String], home: &str) -> Option<String> {
         let what = sign_in(&String::from_utf8_lossy(&std::fs::read(&f).ok()?))?;
         Some(format!(
             "{} holds {what}, which a run for someone else could read and pass on, so none is made there: take it out (`git remote set-url` with a plain address, and a credential helper to keep the sign-in), then ask again",
-            xenonet_os::paths::tilde(&f.to_string_lossy(), home)
+            xenolib_os::paths::tilde(&f.to_string_lossy(), home)
         ))
     })
 }

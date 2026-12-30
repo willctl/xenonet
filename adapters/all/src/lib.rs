@@ -42,7 +42,7 @@ impl xenonet_api::cores::Apps for Registry {
     }
 
     fn session_id_of(&self, named: &str) -> String {
-        xenonet_adapter::formats::opencode::xenonet_id(named)
+        xenonet_adapter::formats::opencode::xenolib_id(named)
     }
 
     fn asked(&self, what: &str, app: Option<&Value>, fallback: &'static str) -> Result<&'static str, String> {

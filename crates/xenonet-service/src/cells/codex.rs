@@ -399,12 +399,12 @@ mod tests {
         });
         let image = ImagePin::new("https://example.test/a.img".into(), format!("sha256:{}", "ab".repeat(32)), Arch::Aarch64).expect("a pin");
         let runner = CellRunner::with_drivers(Arc::new(driver.clone()), Kind::Lima(LimaOptions::new(image)), home, CellRunner::apps()).with_prefix("adytum-test-").expect("prefix");
-        let wall = wall_for_identity(&xenonet_authz::PersonId::new("git:x").unwrap()).expect("wall").to_string();
+        let wall = wall_for_identity(&xenolib_authz::PersonId::new("git:x").unwrap()).expect("wall").to_string();
         World { root, project, driver, runner, wall, how }
     }
 
     fn make_plan(w: &World, app: &str) -> CellPlan {
-        let person = xenonet_authz::PersonId::new("git:x").unwrap();
+        let person = xenolib_authz::PersonId::new("git:x").unwrap();
         let req = CellRequest {
             wall: &w.wall,
             signer_id: &person,

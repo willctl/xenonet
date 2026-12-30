@@ -18,11 +18,11 @@ use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::sync::{LazyLock, OnceLock};
 use unicode_normalization::UnicodeNormalization;
+use xenolib_model::ids::is_actor_slug;
+use xenolib_text::text::trim;
+use xenolib_text::text::{template, truthy};
+use xenolib_text::utf16::whole_head;
 use xenonet_adapter::products::{product_of, product_of_slug, PRODUCTS};
-use xenonet_model::ids::is_actor_slug;
-use xenonet_text::text::trim;
-use xenonet_text::text::{template, truthy};
-use xenonet_text::utf16::whole_head;
 
 fn re(p: &str) -> Regex {
     Regex::new(p).expect("a fixed pattern")

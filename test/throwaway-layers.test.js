@@ -11,14 +11,14 @@ const wired = () => [
   pkg("xenonet-http", { features: { throwaway: [] } }),
   pkg("xenonet-service", { features: { throwaway: ["xenonet-http/throwaway"] } }),
   pkg("xenonet-cli", { features: { throwaway: ["xenonet-service/throwaway"] }, targets: [{ name: "xenonet-throwaway", "required-features": ["throwaway"] }, { name: "xenonet" }] }),
-  pkg("xenonet-keys", { features: { testing: [] } }),
+  pkg("xenolib-keys", { features: { testing: [] } }),
 ];
 const breaches = (packages) => throwawayBreaches({ packages });
 const withExtra = (name, extra) => [...wired(), pkg(name, extra)];
 
 test("the exact wiring is allowed", () => {
   assert.deepEqual(breaches(wired()), []);
-  const service = wired().map((p) => (p.name === "xenonet-service" ? { ...p, dependencies: [dep("xenonet-keys", ["testing"], "dev")] } : p));
+  const service = wired().map((p) => (p.name === "xenonet-service" ? { ...p, dependencies: [dep("xenolib-keys", ["testing"], "dev")] } : p));
   assert.deepEqual(breaches(service), [], "the keys' testing feature in a dev-dependency");
 });
 
@@ -36,8 +36,8 @@ test("every other way to turn it on is a breach, whatever the manifest's spellin
 });
 
 test("the keys' testing feature is for dev-dependencies alone, in any table form", () => {
-  for (const kind of [null, "build"]) assert.ok(breaches(withExtra("xenonet-net", { dependencies: [dep("xenonet-keys", ["testing"], kind)] })).length > 0, `${kind}`);
-  assert.ok(breaches(withExtra("xenonet-net", { features: { x: ["xenonet-keys/testing"] } })).length > 0);
+  for (const kind of [null, "build"]) assert.ok(breaches(withExtra("xenolib-net", { dependencies: [dep("xenolib-keys", ["testing"], kind)] })).length > 0, `${kind}`);
+  assert.ok(breaches(withExtra("xenolib-net", { features: { x: ["xenolib-keys/testing"] } })).length > 0);
 });
 
 test("a committed cargo config that names it is a breach", () => {

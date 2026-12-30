@@ -6,9 +6,9 @@
 use serde_json::Value;
 use std::path::Path;
 use std::sync::Arc;
+use xenolib_net::doctor as net;
+use xenolib_net::files::Dir;
 use xenonet_doctor::machine::{Asks, Network, NetworkRow};
-use xenonet_net::doctor as net;
-use xenonet_net::files::Dir;
 
 /// The answers for an instance, by its name (None for the installed one)
 /// and whether it's the demo.
@@ -33,7 +33,7 @@ fn store_standing(state_dir: &str) -> Option<String> {
 
 /// The networks, as this machine keeps them in its state folder and the
 /// store.
-pub fn network(state_dir: &str, kept: Arc<dyn xenonet_net::persist::Persist>) -> Arc<dyn Network> {
+pub fn network(state_dir: &str, kept: Arc<dyn xenolib_net::persist::Persist>) -> Arc<dyn Network> {
     Arc::new(Kept(Dir::new(Path::new(state_dir).join("network"), kept)))
 }
 
@@ -47,7 +47,7 @@ impl Network for Kept {
     fn rows(&self) -> Vec<NetworkRow> {
         // The network as this machine keeps it, then how it asks the person
         // and keeps their root key, once an identity was set up here.
-        let ready = net::checks(&self.0, xenonet_text::time::now_ms()).into_iter().chain(net::identity_checks(&self.0));
+        let ready = net::checks(&self.0, xenolib_text::time::now_ms()).into_iter().chain(net::identity_checks(&self.0));
         // Each relay this machine has, asked as its endpoint would reach it.
         let relays = net::relays(&self.0).into_iter().map(|p| NetworkRow { id: p.id(), title: p.title(), verdict: Box::pin(p.check()) });
         ready.map(|(id, title, verdict)| NetworkRow::ready(id, title, verdict)).chain(relays).collect()
@@ -57,7 +57,7 @@ impl Network for Kept {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use xenonet_net::persist::Persist as _;
+    use xenolib_net::persist::Persist as _;
 
     // What the store keeps reaches the doctor as rows: here a machine in no
     // network with a relay of its own, which nothing answers at.

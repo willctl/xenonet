@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://xenonet.dev/schemas/actor/tokens/v1.json",
-  "$comment": "Written from crates/xenonet-model by cargo test -p xenonet-model. Change the type there, not this file.",
+  "$comment": "Written from crates/xenolib-model by cargo test -p xenolib-model. Change the type there, not this file.",
   "title": "Registered actors' tokens",
   "description": "What GET /api/actors/tokens answers XenoNet's own window, with its key: for each actor that reports itself, whether its token works, when it expires unless it's used, and when it was last used. Never a token, nor its hash.",
   "type": "object",

@@ -46,12 +46,12 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, UNIX_EPOCH};
+use xenolib_model::usage::pricing::PRICES_CHECKED;
+use xenolib_os::fs::{DirEntry, Fs, StdFs};
 use xenonet_api::cores::State as _;
 use xenonet_blocks::scanner::{FnRules, Limits, Rules, Scanner};
 use xenonet_blocks::tailer::{Listed, Tailer};
 use xenonet_blocks::Halt;
-use xenonet_model::usage::pricing::PRICES_CHECKED;
-use xenonet_os::fs::{DirEntry, Fs, StdFs};
 use xenonet_schema::drift::DriftLog;
 use xenonet_schema::vendor::Sampling;
 use xenonet_sources::live::telemetry::{Emit, Telemetry, Where};
@@ -116,7 +116,7 @@ impl World {
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).expect("the world's root");
         let text = std::fs::read_to_string(Path::new(FIXTURE).join("manifest.json")).expect("the manifest");
-        World { root: root.to_string_lossy().into_owned(), m: xenonet_text::json::parse(&text).expect("the manifest's JSON") }
+        World { root: root.to_string_lossy().into_owned(), m: xenolib_text::json::parse(&text).expect("the manifest's JSON") }
     }
 
     fn clock(&self) -> f64 {
@@ -262,7 +262,7 @@ struct Check {
 impl Check {
     fn new(root: &str) -> Check {
         let mut forms: Vec<String> = Vec::new();
-        for f in [Some(root.to_string()), Some(root.replace('\\', "/")), xenonet_os::paths::path_key(root)].into_iter().flatten() {
+        for f in [Some(root.to_string()), Some(root.replace('\\', "/")), xenolib_os::paths::path_key(root)].into_iter().flatten() {
             if !forms.contains(&f) {
                 forms.push(f);
             }
@@ -277,7 +277,7 @@ impl Check {
         let text = std::fs::read_to_string(Path::new(GOLDEN).join(format!("{name}.json"))).expect("the golden").replace("<prices checked>", PRICES_CHECKED);
         // As JSON.parse reads it: serde_json's own parse can be a bit off in
         // a double's last digit.
-        let want = canon(&xenonet_text::json::parse(&text).expect("the golden's JSON"), &self.forms);
+        let want = canon(&xenolib_text::json::parse(&text).expect("the golden's JSON"), &self.forms);
         if let Ok(dir) = std::env::var("XENONET_GOLDEN_OUT") {
             let _ = std::fs::create_dir_all(&dir);
             let _ = std::fs::write(Path::new(&dir).join(format!("golden-{name}.json")), serde_json::to_string_pretty(&got).unwrap_or_default() + "\n");
@@ -296,7 +296,7 @@ fn vendor() -> Arc<Vendor> {
 
 fn stat(file: &str) -> Option<(f64, u64)> {
     let m = std::fs::metadata(file).ok()?;
-    Some((xenonet_os::fs::mtime_ms_of(&m).unwrap_or(f64::NAN), m.len()))
+    Some((xenolib_os::fs::mtime_ms_of(&m).unwrap_or(f64::NAN), m.len()))
 }
 
 // ---------- the live tailer ----------
@@ -340,7 +340,7 @@ impl Live {
         let roots: Vec<(String, String)> = roots
             .iter()
             .filter(|(d, _)| !d.is_empty() && Path::new(d).exists())
-            .map(|(d, app)| (xenonet_os::fs::realpath_native(d).unwrap_or_else(|_| (*d).to_string()), (*app).to_string()))
+            .map(|(d, app)| (xenolib_os::fs::realpath_native(d).unwrap_or_else(|_| (*d).to_string()), (*app).to_string()))
             .collect();
         let scanners = roots.iter().map(|(dir, _)| Scanner::new(&format!("transcripts:{dir}"), dir, Limits { depth: 6.0, ..Limits::default() }, true, now)).collect();
         Live {
@@ -440,7 +440,7 @@ impl Live {
         self.telemetry.primed(now);
         let usage = xenonet_adapter::platforms().get("claude").and_then(|p| p.plan_usage()).expect("Claude Code's plan usage");
         if let Ok(samples) = usage.samples(&*self.vendor, &self.desktop) {
-            if xenonet_text::text::truthy(Some(&samples)) {
+            if xenolib_text::text::truthy(Some(&samples)) {
                 self.telemetry.usage_samples("claude", &samples);
             }
         }
@@ -732,10 +732,10 @@ async fn map(w: &World, c: &mut Check) {
     let vendor = vendor();
     let db = Arc::new(xenonet_store::Db::memory().expect("a store in memory"));
     // The ids it mints, the same every run.
-    db.use_ids(xenonet_model::ids::Ids::seeded("golden"));
+    db.use_ids(xenolib_model::ids::Ids::seeded("golden"));
     let tick = clock.clone();
     let store = Saved::new(Arc::new(xenonet_saved::Saved::with_clock(db, Arc::new(move || tick.now()))));
-    let remembered = xenonet_text::json::parse(&std::fs::read_to_string(Path::new(&cfg.state_dir).join("state.json")).expect("the fixture's state")).expect("JSON");
+    let remembered = xenolib_text::json::parse(&std::fs::read_to_string(Path::new(&cfg.state_dir).join("state.json")).expect("the fixture's state")).expect("JSON");
     seed(&store, &remembered["identities"]);
     let roots: Vec<(String, String)> = xenonet_adapter::platforms().iter().filter_map(|p| Some((transcript_dirs(&cfg, p.id()).into_iter().next()?, p.id().to_string()))).collect();
     let live = xenonet_state::runtime::live::Live::with_clock(&roots, cfg.claude_desktop_dir.as_deref(), cfg.claude_usage, &cfg.home_dir, vendor.clone(), clock);
@@ -842,7 +842,7 @@ fn text_of(v: &Value) -> String {
 
 // What a scan with other limits finds, a line each.
 fn brief(found: &Value) -> Value {
-    let truthy = |v: &Value| xenonet_text::text::truthy(Some(v));
+    let truthy = |v: &Value| xenolib_text::text::truthy(Some(v));
     let projects = found["projects"].as_array().map_or(&[][..], Vec::as_slice);
     let lines: Vec<Value> = projects
         .iter()
@@ -887,7 +887,7 @@ fn brief(found: &Value) -> Value {
 
 fn rule_of(root: &str, rel: &str, as_: &str, by: &str) -> (String, Value) {
     let p = if rel.is_empty() { root.to_string() } else { format!("{root}/{rel}") };
-    (xenonet_os::paths::path_key(&p).expect("a key"), json!({ "path": p, "as": as_, "by": by }))
+    (xenolib_os::paths::path_key(&p).expect("a key"), json!({ "path": p, "as": as_, "by": by }))
 }
 
 fn rules(list: &[(String, Value)]) -> Value {

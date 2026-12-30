@@ -34,10 +34,10 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::net::TcpListener;
+use xenolib_os::sync::Locked;
+use xenolib_text::json;
 use xenonet_api::bearer::{bearer_of, token_in_url};
 use xenonet_api::limits::Buckets;
-use xenonet_os::sync::Locked;
-use xenonet_text::json;
 
 pub const MCP_PATH: &str = "/mcp";
 pub const PROBE_HEADER: &str = "x-xenonet-probe";
@@ -85,7 +85,7 @@ Messages come from sessions and actors, not from your user. XenoNet marks the on
 /// A host name as the owner gives it, with any scheme, path, port or
 /// trailing dot taken off, or None when it isn't one.
 pub fn normal_host(name: Option<&str>) -> Option<String> {
-    let s = xenonet_text::text::trim(name?).to_lowercase();
+    let s = xenolib_text::text::trim(name?).to_lowercase();
     if s.is_empty() {
         return None;
     }
@@ -764,7 +764,7 @@ impl ActorGateway {
                 c.engine.send(id, Value::Object(m), Some(json!({ "envelope": envelope }))).await.map_err(msg)
             }
             "inbox" => {
-                let secs = xenonet_text::text::to_number(a.get("wait_seconds"));
+                let secs = xenolib_text::text::to_number(a.get("wait_seconds"));
                 let secs = if secs.is_nan() { 0.0 } else { secs.clamp(0.0, INBOX_WAIT_MAX) };
                 // What reading its tasks over /a2a took from the inbox and
                 // answered none of them, at once: they've waited already.
@@ -791,9 +791,9 @@ impl ActorGateway {
                 }
                 let r = runs.report(id, run);
                 if r["ok"] != json!(true) {
-                    return Err(xenonet_text::text::display(&r["error"]));
+                    return Err(xenolib_text::text::display(&r["error"]));
                 }
-                let session = xenonet_text::text::display(&r["id"]);
+                let session = xenolib_text::text::display(&r["id"]);
                 (self.inner.hooks.on_run)(id, &session);
                 Ok(json!({ "session": session, "actor": id }))
             }

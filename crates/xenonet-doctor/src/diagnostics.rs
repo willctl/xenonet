@@ -12,15 +12,15 @@
 //! anything: what it can do for anyone else is write issue-draft.md.
 
 use serde_json::{json, Map, Value};
+use xenolib_os::files::{self, FsError};
+use xenolib_os::log::{scrub, summarize, unsafe_text};
+use xenolib_os::nodepath::NATIVE;
+use xenolib_text::json::{number_string, stringify};
+use xenolib_text::text::truthy;
+use xenolib_text::text::{display, join, to_number};
+use xenolib_text::time::iso;
+use xenolib_text::value::{less, raw};
 use xenonet_adapter::platform::Ask;
-use xenonet_os::files::{self, FsError};
-use xenonet_os::log::{scrub, summarize, unsafe_text};
-use xenonet_os::nodepath::NATIVE;
-use xenonet_text::json::{number_string, stringify};
-use xenonet_text::text::truthy;
-use xenonet_text::text::{display, join, to_number};
-use xenonet_text::time::iso;
-use xenonet_text::value::{less, raw};
 
 pub const SCHEMA: &str = "diagnostics/bundle/v1";
 
@@ -64,7 +64,7 @@ fn or_null(v: Option<&Value>) -> Value {
 // new Date(v).toISOString(), which throws for a time that isn't one.
 fn iso_of(v: Option<&Value>) -> Result<String, String> {
     let ms = match v {
-        Some(Value::String(s)) => xenonet_text::time::parse_iso(s).unwrap_or(f64::NAN),
+        Some(Value::String(s)) => xenolib_text::time::parse_iso(s).unwrap_or(f64::NAN),
         Some(Value::Null) => 0.0,
         other => to_number(other),
     };

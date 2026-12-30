@@ -3,10 +3,10 @@
 //! long ones cut.
 
 use serde_json::Value;
+use xenolib_text::text::{display, to_number, truthy};
+use xenolib_text::{json, time};
 use xenonet_sources::lines::{opt_prop, prop, Js, TypeError};
 use xenonet_sources::record::{excerpt, excerpt_json, js_max0, nn, slice_index, tpl, Obj, F};
-use xenonet_text::text::{display, to_number, truthy};
-use xenonet_text::{json, time};
 
 /// The page of `len` messages to show, newest first: (start, end, cursor
 /// further back). `cursor` is the count of messages already shown from

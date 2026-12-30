@@ -74,8 +74,7 @@ fn read_json(file: &Path) -> Value {
 // moves each time they are, and nothing else a golden holds does.
 fn read_golden(file: &str) -> Value {
     let text = std::fs::read_to_string(tests_dir().join("golden").join(file)).unwrap_or_else(|e| panic!("{file}: {e}"));
-    let prices = read_json(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../xenonet-model/src/usage/pricing.json"));
-    serde_json::from_str(&text.replace("<prices checked>", prices["checked"].as_str().unwrap())).unwrap()
+    serde_json::from_str(&text.replace("<prices checked>", xenolib_model::usage::pricing::PRICES_CHECKED)).unwrap()
 }
 
 // ---------- the fixture home ----------
@@ -97,7 +96,7 @@ fn fill(text: &str, home: &str, now: f64) -> String {
         let at = i + k;
         out.push_str(&text[i..at]);
         if let Some((n, end)) = placeholder(&text, at, "iso") {
-            out.push_str(&xenonet_text::time::iso(now + n as f64 * 1000.0));
+            out.push_str(&xenolib_text::time::iso(now + n as f64 * 1000.0));
             i = end;
         } else if let Some((n, end)) = placeholder(&text, at, "unix") {
             out.push_str(&(((now + n as f64 * 1000.0) / 1000.0).floor() as i64).to_string());
@@ -754,5 +753,5 @@ fn what_differs_from_run_to_run_is_set_aside_as_rust_diff_sets_it_aside() {
     let v = serde_json::json!({ "pid": 12, "at": 1_786_000_100_000_u64, "old": 1_000_000_000_000_u64, "list": { "ms": [1, 2] }, "n": 3 });
     assert_eq!(n.walk(&v, None), serde_json::json!({ "pid": "<pid>", "at": "<time>", "old": 1_000_000_000_000_u64, "list": { "ms": ["<ms>", "<ms>"] }, "n": 3 }));
     let filled = fill("{{home}}/a {{iso:-60}} {{unix:-60}} {{other}}", "/h", 1_786_000_000_000.0);
-    assert_eq!(filled, format!("/h/a {} 1785999940 {{{{other}}}}", xenonet_text::time::iso(1_785_999_940_000.0)));
+    assert_eq!(filled, format!("/h/a {} 1785999940 {{{{other}}}}", xenolib_text::time::iso(1_785_999_940_000.0)));
 }

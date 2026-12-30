@@ -12,11 +12,11 @@ use async_trait::async_trait;
 use serde_json::{json, Map, Value};
 use std::cell::RefCell;
 use std::rc::Rc;
-use xenonet_os::error::Failure;
-use xenonet_os::files;
-use xenonet_os::nodepath::NATIVE;
-use xenonet_text::text::display;
-use xenonet_text::text::truthy;
+use xenolib_os::error::Failure;
+use xenolib_os::files;
+use xenolib_os::nodepath::NATIVE;
+use xenolib_text::text::display;
+use xenolib_text::text::truthy;
 
 /// The label every sandbox of this integration carries, and is listed by.
 const JOB_LABEL: &str = "xenonet-job";
@@ -210,7 +210,7 @@ async fn call(host: &dyn ShellHost, s: &Shared, profile: &Value, args: &[String]
 }
 
 fn parsed(text: &str) -> Result<Value, CallErr> {
-    xenonet_text::json::parse(text).map_err(|e| CallErr::Own(Fail { status: 0, code: String::new(), message: e.message }))
+    xenolib_text::json::parse(text).map_err(|e| CallErr::Own(Fail { status: 0, code: String::new(), message: e.message }))
 }
 
 fn name_of(name: &str) -> Result<shell::SandboxName, Failure> {
@@ -257,7 +257,7 @@ async fn job(host: &dyn ShellHost, id: &Value) -> Result<Value, Failure> {
     list.as_array()
         .into_iter()
         .flatten()
-        .find(|r| xenonet_text::value::same(r.get("id"), Some(id)) && r.get("kind").and_then(Value::as_str) == Some("sandbox"))
+        .find(|r| xenolib_text::value::same(r.get("id"), Some(id)) && r.get("kind").and_then(Value::as_str) == Some("sandbox"))
         .cloned()
         .ok_or_else(|| failure(Fail { status: 404, code: "missing".into(), message: "No such sandbox job.".into() }))
 }
@@ -500,7 +500,7 @@ pub async fn inspect(host: &dyn ShellHost, s: &Shared, id: &Value) -> Result<Val
     let name = name_of(&display(&value["name"]))?;
     let profile = &value["profile"];
     let got = call(host, s, profile, &shell::get(&name), Value::Null).await.map_err(CallErr::thrown)?;
-    let sandbox = xenonet_text::json::parse(&display(&got["stdout"])).map_err(|e| Failure::with(e.message, Map::new()))?;
+    let sandbox = xenolib_text::json::parse(&display(&got["stdout"])).map_err(|e| Failure::with(e.message, Map::new()))?;
     // The sandbox itself answered, so one of these refusing (a sandbox with
     // no policy yet, say) is shown in its place.
     let policy = said_by(call(host, s, profile, &shell::policy_full(&name), Value::Null).await);
@@ -508,7 +508,7 @@ pub async fn inspect(host: &dyn ShellHost, s: &Shared, id: &Value) -> Result<Val
     // A deletion still pending stays pending: seeing the sandbox doesn't undo the request.
     let status = if value.get("status").and_then(Value::as_str) == Some("deletion-requested") { value["status"].clone() } else { json!("observed") };
     let t = host.now().await;
-    update(host, id, json!({ "status": status, "checkedAt": xenonet_text::json::number(t) })).await?;
+    update(host, id, json!({ "status": status, "checkedAt": xenolib_text::json::number(t) })).await?;
     let phase = json!(phase_said(&sandbox));
     // Logs are shown on request and never copied to the record store.
     Ok(
@@ -558,7 +558,7 @@ pub async fn retrieve(host: &dyn ShellHost, s: &Shared, id: &Value) -> Result<Va
         .await?;
         let got = parsed(&display(&out["stdout"]))?;
         let result = reviews::accept(host, &host.reviews(), &value["reviewId"], &got, &host.env()).await.map_err(CallErr::Thrown)?;
-        let t = xenonet_text::json::number(host.now().await);
+        let t = xenolib_text::json::number(host.now().await);
         let complete = truthy(result.get("result").and_then(|r| r.get("complete")));
         host.records_update(id, &json!({ "retrieval": if complete { "retrieved" } else { "incomplete" }, "retrievedAt": t })).await.map_err(CallErr::Thrown)?;
         Ok::<Value, CallErr>(result)
@@ -574,7 +574,7 @@ pub async fn retrieve(host: &dyn ShellHost, s: &Shared, id: &Value) -> Result<Va
         }
         Err(err) => {
             let t = host.now().await;
-            update(host, id, json!({ "retrieval": "unavailable", "retrievalCheckedAt": xenonet_text::json::number(t) })).await?;
+            update(host, id, json!({ "retrieval": "unavailable", "retrievalCheckedAt": xenolib_text::json::number(t) })).await?;
             if ["retrieval-invalid", "review-too-large", "review-capacity"].contains(&err.code().as_str()) {
                 return Err(err.thrown());
             }

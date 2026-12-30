@@ -11,10 +11,10 @@ pub mod checkouts;
 
 use serde_json::Value;
 use std::sync::Arc;
+use xenolib_os::paths::{is_under, path_key};
+use xenolib_text::units::to_fixed;
 use xenonet_api::cores::{CoreError, Store, R};
-use xenonet_os::paths::{is_under, path_key};
 use xenonet_store::{Db, StoreError};
-use xenonet_text::units::to_fixed;
 
 /// The store's state domain, stamping what it keeps with `clock`.
 pub struct Saved {
@@ -24,7 +24,7 @@ pub struct Saved {
 
 impl Saved {
     pub fn new(db: Arc<Db>) -> Saved {
-        Saved::with_clock(db, Arc::new(xenonet_text::time::now_ms))
+        Saved::with_clock(db, Arc::new(xenolib_text::time::now_ms))
     }
 
     pub fn with_clock(db: Arc<Db>, clock: Arc<dyn Fn() -> f64 + Send + Sync>) -> Saved {
@@ -42,7 +42,7 @@ fn failed(e: StoreError) -> CoreError {
 pub fn layout_changes(positions: &Value) -> Vec<(String, Option<[f64; 3]>)> {
     let Value::Object(m) = positions else { return Vec::new() };
     let mut out = Vec::new();
-    for (id, p) in xenonet_text::utf16::key_order(m.clone()) {
+    for (id, p) in xenolib_text::utf16::key_order(m.clone()) {
         if p.is_null() {
             out.push((id, None));
             continue;
@@ -140,7 +140,7 @@ impl Store for Saved {
         Ok(self.db.space_tie(marker, (self.clock)() as i64).map_err(failed)?.to_json())
     }
     fn confirm_checkout(&self, id: &str) -> R<Value> {
-        let Ok(id) = xenonet_model::ids::CheckoutId::parse(id) else {
+        let Ok(id) = xenolib_model::ids::CheckoutId::parse(id) else {
             return Err(CoreError::status(400, format!("{id} isn't a checkout's id")));
         };
         match self.db.confirm(&id) {

@@ -40,11 +40,12 @@ By sending a pull request you agree that your change is under the [MIT license](
 
 ## Writing copy
 
-Text people read, in the console, the `xenonet` command, the guide and the release notes, follows two rules.
-
-- XenoNet is "The network for SI". SI (super intelligence) belongs in the tagline and in the first sentence of a page or a release's notes. Everywhere else, say what the thing is: sessions, Claude Code and Codex by name, and each actor by its name. Never write "AI" or "artificial intelligence". Product names, command names and tool names stay as they are.
-- Plain words, sentence case, no em dashes, colons only before a list, one idea per sentence, and a mechanism or a number in each claim. Say what the app does and what the person should do next. The [unslop guidance](https://github.com/cursor/plugins/blob/main/pstack/skills/unslop/SKILL.md) is the checklist.
+Describe the action someone can take and the result they should expect.
+Use sentence case and the exact names of commands and controls. Check
+each claim against the implementation. Review public text with the
+[unslop guidance](https://github.com/cursor/plugins/blob/main/pstack/skills/unslop/SKILL.md).
 
 ## Release notes
 
-Release notes live in `docs/releases/<version>.md`, one file per version, written for the person using XenoNet: what changed, any install limits and anything they must do. A change people will notice gets its line there, in the same pull request or in the release's own `chore: prepare XenoNet <version>` commit. [Releases](docs/guide/releases.md) has the whole release process.
+Write user-visible changes, install limits and any required steps in the
+annotated tag message. See [Releasing XenoNet](docs/guide/releases.md).

@@ -5,7 +5,7 @@ and a health report: scanners walk folders, gatherers take snapshots from
 sources, tailers read files as they grow, normalizers turn a vendor's
 records into XenoNet's, and the versioned file store keeps what isn't in
 the one SQLite store. They live in `crates/xenonet-blocks`, which depends
-only on `xenonet-os` and `xenonet-text` ([rust-core.md](rust-core.md)).
+only on `xenolib-os` and `xenolib-text` ([rust-core.md](rust-core.md)).
 
 Each block holds what it knows and decides, and leaves the doing to
 whoever runs it: the runtime reads the files, keeps the timers and passes

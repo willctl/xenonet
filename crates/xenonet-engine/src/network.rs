@@ -6,8 +6,8 @@
 
 use serde_json::Value;
 use std::sync::{Arc, RwLock};
-use xenonet_model::ops::{Me, Net, NoNet};
-use xenonet_os::sync::ReadWrite;
+use xenolib_model::ops::{Me, Net, NoNet};
+use xenolib_os::sync::ReadWrite;
 
 /// The network as the engine holds it: `NoNet` until the service puts its
 /// link here.
@@ -61,7 +61,7 @@ pub fn network_host(envelope: &Value) -> Option<String> {
 /// sessions' and actors' ids, since the edge maps their `agt_` to those,
 /// so an `agt_` the engine sees is another machine's.
 pub fn is_remote(id: &str) -> bool {
-    xenonet_model::ids::AgentId::parse(id).is_ok()
+    xenolib_model::ids::AgentId::parse(id).is_ok()
 }
 
 /// A fresh id across the network: `<prefix>_<uuid v4>` (msg_, hof_).
@@ -70,7 +70,7 @@ pub fn new_id(prefix: &str) -> Result<String, crate::engine::Thrown> {
     getrandom::fill(&mut b).map_err(|e| crate::engine::Thrown::new(format!("no random bytes: {e}")))?;
     b[6] = (b[6] & 0x0f) | 0x40;
     b[8] = (b[8] & 0x3f) | 0x80;
-    let h = xenonet_text::utf16::hex(&b);
+    let h = xenolib_text::utf16::hex(&b);
     Ok(format!("{prefix}_{}-{}-{}-{}-{}", &h[0..8], &h[8..12], &h[12..16], &h[16..20], &h[20..32]))
 }
 

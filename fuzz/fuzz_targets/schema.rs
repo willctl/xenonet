@@ -11,12 +11,12 @@ use libfuzzer_sys::fuzz_target;
 use serde_json::Value;
 use std::path::PathBuf;
 use std::sync::OnceLock;
-use xenonet_model::{actor, graph, system};
+use xenolib_model::{actor, graph, system};
+use xenolib_text::version::Version;
 use xenonet_schema::drift::DriftLog;
 use xenonet_schema::lenient;
 use xenonet_schema::typed;
 use xenonet_schema::vendor::VendorReader;
-use xenonet_text::version::Version;
 
 struct Schemas {
     dir: PathBuf,

@@ -32,10 +32,10 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use xenolib_net::dial::Fut;
+use xenolib_net::node::{now_ms, Options};
+use xenolib_os::log::Log;
 use xenonet_api::cores::{self, Cores};
-use xenonet_net::dial::Fut;
-use xenonet_net::node::{now_ms, Options};
-use xenonet_os::log::Log;
 use xenonet_service::config::Config;
 use xenonet_service::ctx::Ctx;
 use xenonet_service::gateway::actor_gateway::GatewayCores;
@@ -110,12 +110,12 @@ fn options(dir: &Path, who: &str) -> Options {
         }),
     );
     // Fake keys: a test never touches the machine's own, or prompts.
-    o.vault = Some(Arc::new(xenonet_keys::Fake { allow: true }));
+    o.vault = Some(Arc::new(xenolib_keys::Fake { allow: true }));
     // A caller waits 6 s here, not 90, so the timeout shows quickly.
     o.svc_ms = 6000;
     // svc/2 runs on each machine's endpoint, on loopback, with no mDNS.
     o.bind = Some("127.0.0.1:0".parse().unwrap());
-    o.lan = xenonet_net::endpoint::LanLookup::Off;
+    o.lan = xenolib_net::endpoint::LanLookup::Off;
     o
 }
 
@@ -124,7 +124,7 @@ fn options(dir: &Path, who: &str) -> Options {
 #[derive(Default)]
 struct Reads(Mutex<Vec<String>>);
 
-impl xenonet_net::svc2::LocalReads for Reads {
+impl xenolib_net::svc2::LocalReads for Reads {
     fn get(&self, path: &str) -> Fut<'_, Result<(u16, Value), (String, u16)>> {
         self.0.lock().unwrap().push(path.to_string());
         let body = if path.contains("/transcript") {
@@ -446,7 +446,7 @@ async fn a_program_on_one_host_reaches_a_service_another_host_published() {
     let reads = Arc::new(Reads::default());
     a.svc.nodes().common().set_reads(reads.clone());
     let presence = json!({ "schema": "network/presence/v1", "counter": 1, "full": true, "agents": [{ "id": ABC, "app": "claude", "title": "abc", "waitsOnYou": false }], "removed": [], "you": false, "roster": "" });
-    a.svc.net().send(xenonet_model::ops::Outgoing::new(xenonet_model::ops::To::All, xenonet_model::ops::Kind::Presence, presence)).unwrap();
+    a.svc.net().send(xenolib_model::ops::Outgoing::new(xenolib_model::ops::To::All, xenolib_model::ops::Kind::Presence, presence)).unwrap();
     until("studio's agent at the gateway's host and laptop", 10, || async {
         gw.svc.nodes().host_of_agent(ABC).as_deref() == Some("studio") && b.svc.nodes().host_of_agent(ABC).as_deref() == Some("studio")
     })

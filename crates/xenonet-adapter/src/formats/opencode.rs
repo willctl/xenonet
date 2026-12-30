@@ -8,7 +8,7 @@
 //! and never has two dashes together. Any other id is x-- and its UTF-8
 //! bytes in hex, which always has.
 
-use xenonet_text::utf16::hex;
+use xenolib_text::utf16::hex;
 
 // Letters and digits in runs, joined by single underscores.
 fn plain(id: &str) -> bool {
@@ -26,8 +26,8 @@ pub fn local_id(id: &str) -> String {
 
 /// XenoNet's id for a session named the way OpenCode shows it (ses_…, or
 /// opencode:ses_…). Any other id comes back as it was, trimmed.
-pub fn xenonet_id(id: &str) -> String {
-    let s = xenonet_text::text::trim(id);
+pub fn xenolib_id(id: &str) -> String {
+    let s = xenolib_text::text::trim(id);
     let named = s.strip_prefix("opencode:").unwrap_or(s);
     // /^(?:opencode:)?(ses(?:_[0-9A-Za-z]+)+)$/
     let ours = named.strip_prefix("ses").and_then(|r| r.strip_prefix('_')).is_some_and(plain);

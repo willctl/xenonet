@@ -1,5 +1,5 @@
 //! A JSON value read as one of XenoNet's document types
-//! (crates/xenonet-model): the type is the check. What fails is the first
+//! (crates/xenolib-model): the type is the check. What fails is the first
 //! problem serde meets, with the path to it as a message names it
 //! (`events.0.kind`) and serde's own words ("missing field `kind`").
 
@@ -68,7 +68,7 @@ fn whole_numbers(v: &mut Value) {
     match v {
         Value::Number(n) => {
             if let Some(f) = n.as_f64().filter(|_| !n.is_i64() && !n.is_u64()) {
-                *v = xenonet_text::json::number(f);
+                *v = xenolib_text::json::number(f);
             }
         }
         Value::Array(a) => a.iter_mut().for_each(whole_numbers),

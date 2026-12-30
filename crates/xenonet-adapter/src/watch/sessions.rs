@@ -193,7 +193,7 @@ mod tests {
         let d = std::env::temp_dir().join(format!("xenonet-sessions-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
-        let d = PathBuf::from(xenonet_os::fs::realpath_native(&d.to_string_lossy()).unwrap());
+        let d = PathBuf::from(xenolib_os::fs::realpath_native(&d.to_string_lossy()).unwrap());
         let (tx, rx) = channel();
         let p: Arc<dyn Platform> = Arc::new(Lines(app("claude").unwrap().clone()));
         let s = Sessions::start(vec![(p, vec![WatchSpec::tree("t", &d, &["*.jsonl"])])], move |r| {
@@ -238,7 +238,7 @@ mod tests {
         let d = std::env::temp_dir().join(format!("xenonet-sessions-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
-        let d = PathBuf::from(xenonet_os::fs::realpath_native(&d.to_string_lossy()).unwrap());
+        let d = PathBuf::from(xenolib_os::fs::realpath_native(&d.to_string_lossy()).unwrap());
         let (tx, rx) = channel();
         let p: Arc<dyn Platform> = Arc::new(Lines(app("claude").unwrap().clone()));
         let s = Sessions::start_with(cap, vec![(p, vec![WatchSpec::tree("t", &d, &["*.jsonl"])])], move |r| {

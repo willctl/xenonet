@@ -22,10 +22,10 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
+use xenolib_model::ops::{Kind, Outgoing, To};
+use xenolib_net::node::{now_ms, Options};
+use xenolib_os::log::Log;
 use xenonet_api::cores::{self, Cores, SelfApi, State, R};
-use xenonet_model::ops::{Kind, Outgoing, To};
-use xenonet_net::node::{now_ms, Options};
-use xenonet_os::log::Log;
 use xenonet_service::config::Config;
 use xenonet_service::ctx::Ctx;
 use xenonet_service::gateway::network::NetService;
@@ -170,7 +170,7 @@ fn options(dir: &Path, who: &str) -> Options {
         }),
     );
     // Fake keys: a test never touches the machine's own, or prompts.
-    o.vault = Some(Arc::new(xenonet_keys::Fake { allow: true }));
+    o.vault = Some(Arc::new(xenolib_keys::Fake { allow: true }));
     // link/2's and join/2's endpoints on loopback alone.
     o.bind = Some("127.0.0.1:0".parse().unwrap());
     o

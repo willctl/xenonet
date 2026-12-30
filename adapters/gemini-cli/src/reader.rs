@@ -8,16 +8,16 @@
 
 use serde_json::{Map, Value};
 use std::collections::HashSet;
-use xenonet_os::nodepath::NATIVE;
+use xenolib_os::nodepath::NATIVE;
+use xenolib_text::json;
+use xenolib_text::ordered::OrderedMap;
+use xenolib_text::text::{is_blank, trim, trim_start, truthy};
 use xenonet_sources::native::files::Files;
 use xenonet_sources::native::{
     by_num, edit_file, edits_out, fits_id, js_max, js_min, ms_of, push_edit, str_of, titled, Check, Checked, Edits, FileCache, NativeReader, Out, Threw, Vendor, DAY_MS,
     EDIT_KEEP_MS, SESSIONS_MAX, VENDOR_FAILED,
 };
 use xenonet_sources::session::{RunSession, Via};
-use xenonet_text::json;
-use xenonet_text::ordered::OrderedMap;
-use xenonet_text::text::{is_blank, trim, trim_start, truthy};
 
 pub const SOURCE: &str = "google/gemini-cli/chat-record";
 /// The tools whose calls are edits, as the app registry has them.
@@ -443,7 +443,7 @@ mod tests {
         assert_eq!(c.id, "8f1d2c3b-1111");
         assert_eq!(c.summary.as_deref(), Some("Partial refunds"));
         assert_eq!(c.edits.iter().map(|e| e.path.as_str()).collect::<Vec<_>>(), ["/w/a.txt"]);
-        assert_eq!(c.updated_at, xenonet_text::time::parse_iso("2026-10-16T11:59:30Z"));
+        assert_eq!(c.updated_at, xenolib_text::time::parse_iso("2026-10-16T11:59:30Z"));
         assert_eq!(c.model, None);
         let old = json!({ "sessionId": "8f1d2c3b-1111", "projectHash": "x", "messages": [{ "id": "g", "timestamp": "2026-10-16T11:58:00Z", "toolCalls": [call("write_file", "/a/b", "success")] }] }).to_string();
         assert_eq!(read_chat(&old, &mut same).unwrap().unwrap().edits[0].path, "/a/b");
@@ -463,7 +463,7 @@ mod tests {
         .join("\n");
         let c = read_chat(&again, &mut same).unwrap().unwrap();
         assert_eq!(c.edits.iter().map(|e| e.path.as_str()).collect::<Vec<_>>(), ["/w/a.txt", "/w/b.txt"]);
-        assert_eq!((c.model.as_deref(), c.updated_at), (Some("gemini-2.5-flash"), xenonet_text::time::parse_iso("2026-10-16T12:00:00Z")));
+        assert_eq!((c.model.as_deref(), c.updated_at), (Some("gemini-2.5-flash"), xenolib_text::time::parse_iso("2026-10-16T12:00:00Z")));
         assert_eq!(read_chat("not json", &mut same).unwrap(), None);
         assert_eq!(read_chat("{\"id\":\"m\"}\n", &mut same).unwrap(), None);
     }

@@ -421,14 +421,14 @@ pub fn reading_number(v: Option<&Value>) -> f64 {
         Some(Value::Null) => 0.0,
         Some(Value::Bool(b)) => f64::from(u8::from(*b)),
         Some(Value::Number(n)) => n.as_f64().unwrap_or(f64::NAN),
-        Some(v @ Value::String(_)) => xenonet_text::text::to_number(Some(v)),
+        Some(v @ Value::String(_)) => xenolib_text::text::to_number(Some(v)),
         Some(_) => f64::NAN,
     }
 }
 
 /// `x && x <= now`: a plan window's reset that's passed.
 pub fn reset_passed(x: Option<&Value>, now: f64) -> bool {
-    xenonet_text::text::truthy(x) && reading_number(x) <= now
+    xenolib_text::text::truthy(x) && reading_number(x) <= now
 }
 
 /// A plan reading's percent, when it's a finite number.

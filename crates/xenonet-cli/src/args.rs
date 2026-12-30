@@ -9,8 +9,8 @@
 //! repeat, under the flag's name in camelCase.
 
 use serde_json::{Map, Value};
+use xenolib_text::text::{display, to_number, truthy};
 use xenonet_api::client::Pick;
-use xenonet_text::text::{display, to_number, truthy};
 
 const TAKES_VALUE: &[&str] = &[
     "port",

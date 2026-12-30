@@ -8,8 +8,8 @@ use crate::themes::{themes, DEFAULT_THEME};
 use regex::Regex;
 use serde_json::{Map, Value};
 use std::sync::OnceLock;
-use xenonet_os::files::{self, FsError};
-use xenonet_os::nodepath::NATIVE;
+use xenolib_os::files::{self, FsError};
+use xenolib_os::nodepath::NATIVE;
 
 fn id_re() -> &'static Regex {
     static R: OnceLock<Regex> = OnceLock::new();
@@ -29,7 +29,7 @@ pub fn read_themes(dir: &str) -> (Map<String, Value>, Vec<String>) {
             problems.push(format!("{f}: a theme's file name is its id: lowercase letters, digits and dashes"));
             continue;
         }
-        let parsed = files::read_text(&NATIVE.join(&[dir, &f])).map_err(|e| e.message).and_then(|text| xenonet_text::json::parse(&text).map_err(|e| e.to_string()));
+        let parsed = files::read_text(&NATIVE.join(&[dir, &f])).map_err(|e| e.message).and_then(|text| xenolib_text::json::parse(&text).map_err(|e| e.to_string()));
         match parsed {
             Ok(t @ Value::Object(_)) => {
                 custom.insert(id, t);
@@ -55,8 +55,8 @@ pub fn copy_theme(dir: &str, from: Option<&str>, id: &str, name: Option<&Value>)
     let base = from.and_then(|f| all.get(f)).or_else(|| all.get(DEFAULT_THEME)).cloned().unwrap_or(Value::Null);
     let mut out = Map::new();
     out.insert("name".into(), name.filter(|n| !n.is_null()).cloned().unwrap_or_else(|| Value::String(id.into())));
-    out.insert("about".into(), Value::String(format!("Starts from {}", base.get("name").map_or_else(|| "undefined".into(), xenonet_text::text::display))));
-    let built_in = xenonet_text::text::truthy(base.get("builtIn"));
+    out.insert("about".into(), Value::String(format!("Starts from {}", base.get("name").map_or_else(|| "undefined".into(), xenolib_text::text::display))));
+    let built_in = xenolib_text::text::truthy(base.get("builtIn"));
     match (built_in, from) {
         (true, Some(f)) => {
             out.insert("extends".into(), Value::String(f.into()));
@@ -74,7 +74,7 @@ pub fn copy_theme(dir: &str, from: Option<&str>, id: &str, name: Option<&Value>)
         }
     }
     files::mkdir_p(dir, None)?;
-    files::write_file(&file, format!("{}\n", xenonet_text::json::stringify(&Value::Object(out), 2)).as_bytes(), None)?;
+    files::write_file(&file, format!("{}\n", xenolib_text::json::stringify(&Value::Object(out), 2)).as_bytes(), None)?;
     Ok(file)
 }
 

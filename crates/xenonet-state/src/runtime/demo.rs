@@ -66,7 +66,7 @@ impl DemoWorld {
     /// The demo for the instance on `port`: one world per port, so demo
     /// servers running side by side don't wipe each other's.
     pub fn new(port: u16) -> DemoWorld {
-        let tmp = xenonet_os::paths::real_path(&std::env::temp_dir());
+        let tmp = xenolib_os::paths::real_path(&std::env::temp_dir());
         DemoWorld {
             demo: Mutex::new(Demo::new(&tmp.to_string_lossy(), &port.to_string(), &local_day(now_ms()))),
             world: Mutex::new(None),
@@ -109,10 +109,10 @@ impl DemoWorld {
         let Some(by_path) = self.remembered().and_then(|r| r.get("rulesByPath").and_then(Value::as_object).cloned()) else { return Vec::new() };
         let mut found = Vec::new();
         for (path, rule) in &by_path {
-            let key = xenonet_os::paths::path_key(path);
+            let key = xenolib_os::paths::path_key(path);
             let node = nodes
                 .iter()
-                .find(|n| n.get("kind").and_then(Value::as_str) == Some("project") && n.get("path").and_then(Value::as_str).and_then(xenonet_os::paths::path_key) == key);
+                .find(|n| n.get("kind").and_then(Value::as_str) == Some("project") && n.get("path").and_then(Value::as_str).and_then(xenolib_os::paths::path_key) == key);
             if let Some(id) = node.and_then(|n| n.get("id").and_then(Value::as_str)) {
                 found.push((id.to_string(), rule.clone()));
             }
@@ -160,7 +160,7 @@ impl DemoWorld {
                         tokio::spawn(async move {
                             for args in &steps {
                                 let mut git = tokio::process::Command::new("git");
-                                xenonet_os::process::Background::no_window(git.as_std_mut());
+                                xenolib_os::process::Background::no_window(git.as_std_mut());
                                 let ok = git
                                     .args(args)
                                     .current_dir(&r.dir)

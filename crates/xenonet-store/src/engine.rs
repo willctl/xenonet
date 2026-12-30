@@ -19,7 +19,7 @@ use crate::sql::{self, Bind, Cell, Changes, Result, Row, SqlError};
 use crate::Db;
 use serde_json::{json, Value};
 use std::sync::Arc;
-use xenonet_model::ids::YOU;
+use xenolib_model::ids::YOU;
 
 const DAY_MS: f64 = 24.0 * 3600e3;
 const WEEK_MS: f64 = 7.0 * DAY_MS;
@@ -253,8 +253,8 @@ fn num(c: &Cell) -> Bind {
 /// A cell as the engine reads it: every integer a number.
 fn cell_json(c: &Cell) -> Value {
     match c {
-        Cell::Int(i) => xenonet_text::json::number(*i as f64),
-        Cell::Real(f) => xenonet_text::json::number(*f),
+        Cell::Int(i) => xenolib_text::json::number(*i as f64),
+        Cell::Real(f) => xenolib_text::json::number(*f),
         Cell::Text(s) => Value::String(s.clone()),
         Cell::Null => Value::Null,
         Cell::Blob(b) => Value::Object(b.iter().enumerate().map(|(i, x)| (i.to_string(), Value::from(*x))).collect()),
@@ -638,7 +638,7 @@ impl EngineStore {
     /// is kept as its JSON text. Stored for all of them or not at all.
     pub fn send(&self, m: &Value, now: f64) -> Result<f64> {
         let envelope = match m.get("envelope") {
-            Some(e) if xenonet_text::text::truthy(Some(e)) => Bind::Text(xenonet_text::json::stringify(e, 0)),
+            Some(e) if xenolib_text::text::truthy(Some(e)) => Bind::Text(xenolib_text::json::stringify(e, 0)),
             _ => Bind::Null,
         };
         self.transaction(|| {
@@ -1368,7 +1368,7 @@ mod tests {
         // Its claim holds while its machine lists it at work; before it was
         // ever listed, too.
         let x = "agt_laptopsxaaaaaaaaaaaaaaaaaaaaaaaa";
-        s.db().remote_agent(&xenonet_model::ids::AgentId::parse(x).unwrap(), "xns1_laptop", None, 1000).unwrap();
+        s.db().remote_agent(&xenolib_model::ids::AgentId::parse(x).unwrap(), "xns1_laptop", None, 1000).unwrap();
         for (counter, agents, holds) in [
             (7.0, "[]".to_string(), true),
             (8.0, json!([{ "id": x, "state": "idle" }]).to_string(), true),

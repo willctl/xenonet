@@ -2,12 +2,11 @@
 
 How XenoNet's machines work together, as the code on `main` has it: one
 iroh endpoint per machine, and the machines of each network talking to
-each other straight, over QUIC. The code is `crates/xenonet-net`, with the
-chains and feeds in `crates/xenonet-log` and the HLC in `crates/xenonet-id`.
+each other straight, over QUIC. The code is [`xenolib/crates/xenolib-net`](https://github.com/willctl/xenolib/tree/main/crates/xenolib-net), with the
+chains and feeds in [`xenolib/crates/xenolib-log`](https://github.com/willctl/xenolib/tree/main/crates/xenolib-log) and the HLC in [`xenolib/crates/xenolib-id`](https://github.com/willctl/xenolib/tree/main/crates/xenolib-id).
 The person's guide is [docs/guide/network.md](../guide/network.md);
 [authorization.md](authorization.md) says how each act is decided, and
-[direction.md](direction.md) where this stands against
-[goals.md](goals.md).
+the [architecture](direction.md) relates these parts to [goals.md](goals.md).
 
 **In short:**
 
@@ -97,7 +96,7 @@ most, and acts carrying the person's presence never rest anywhere.
 
 ## The network chain
 
-The roster is `xenonet-log`'s `Chain<NetworkPolicy>` (schema
+The roster is `xenolib-log`'s `Chain<NetworkPolicy>` (schema
 `network/roster-entry/v2`): a hash chain of entries, each with its index,
 the hash of the entry before, an `op`, the machine it's about (id,
 transport keys, window flag, device, machine signing key), the op's own
@@ -122,8 +121,7 @@ the person's device on that machine.
 | `mailboxes` that only drop | | any admin, or each mailbox it drops |
 | `rekey` | the machine's new transport keys | the machine itself, with presence (`admit`) |
 
-The policy still reads a `gateway` op, which nothing writes
-([Not built yet](#not-built-yet)).
+The policy still reads a `gateway` op. No writer emits it.
 
 - **Presence.** An admin's signature counts toward an admit or a
   widening only with a presence block from the device its `add` entry
@@ -295,11 +293,11 @@ xenonet-net/2
 - **Replays.** A copy of an envelope already taken is refused within a
   window of 65,536 recent ids; past it, the feed takes each entry once.
 
-`test/fixtures/net/known-answers.json` has a live envelope (`envelope`)
+[XenoLib's test vector](https://github.com/willctl/xenolib/blob/main/test/fixtures/net/known-answers.json) has a live envelope (`envelope`)
 and a sealed one (`sealedEnvelope`), with the keys, the code's hash and
 the roster.
 
-**Feeds** (`xenonet-feed/1`, `xenonet-log/src/feed.rs`). A machine writes
+**Feeds** (`xenonet-feed/1`, `xenolib-log/src/feed.rs`). A machine writes
 one feed in each group it's in. An entry names its author, the group, the
 incarnation and a sequence number, its kind, its time and a body, and is
 signed over its header (the body as its hash); its id is the hash of the
@@ -673,7 +671,7 @@ for each answer (`nodes.rs`, `endpoint_tests.rs`) and the answer's way
 from the routes into the store (`net_many.rs`); none binds a multicast
 socket.
 
-**Address records** (`xenonet-address/1`, `xenonet-log/src/address.rs`)
+**Address records** (`xenonet-address/1`, `xenolib-log/src/address.rs`)
 carry the network, the host, its endpoint id, at most one home relay, up
 to 16 direct addresses, a time and a TTL of up to a day, signed by the
 machine signing key, so a copied `host.key` can't say where the machine
@@ -697,7 +695,7 @@ WireGuard address is just another direct address.
 
 ## Clocks
 
-Each machine keeps a hybrid logical clock (`xenonet-id/src/hlc.rs`): 48
+Each machine keeps a hybrid logical clock (`xenolib-id/src/hlc.rs`): 48
 bits of Unix milliseconds and a 16-bit counter, for display order only.
 Nothing drops, refuses or reorders delivery on it.
 
@@ -882,11 +880,11 @@ among them.
 
 Xenolith's sync/2 runs `link2.rs`'s engine (`Protocol`, with spaces as its
 groups) over a `Mesh` with its own `Admission`, on its own endpoint or
-through this forward ([xenolith/README.md](../../xenolith/README.md)).
+through this forward ([xenolith/README.md](https://github.com/willctl/xenolith/blob/main/README.md)).
 
 ## The engine across machines
 
-The engine reaches the networks through `xenonet_model::ops::{Net, Sink}`:
+The engine reaches the networks through `xenolib_model::ops::{Net, Sink}`:
 it sends bodies naming a network or a host and receives them. It knows
 nothing of envelopes or keys. The composition root's runtime drives it
 (`crates/xenonet-service/src/compose/runtime/network.rs`), and that's
@@ -1175,7 +1173,7 @@ xenonet svc list
 What acts on one network takes `--network <id|name>` when the machine is
 in several.
 
-**The doctor** (`crates/xenonet-net/src/doctor.rs` and
+**The doctor** ([`xenolib/crates/xenolib-net/src/doctor.rs`](https://github.com/willctl/xenolib/blob/main/crates/xenolib-net/src/doctor.rs) and
 `crates/xenonet-doctor`):
 
 | Row | Says |
@@ -1195,7 +1193,7 @@ in several.
 
 ## Tests
 
-- `crates/xenonet-net`: each module's unit tests; `endpoint_tests.rs` (two
+- [`xenolib/crates/xenolib-net`](https://github.com/willctl/xenolib/tree/main/crates/xenolib-net): each module's unit tests; `endpoint_tests.rs` (two
   endpoints on loopback, unknown keys refused, removal); `relay_tests.rs`
   (iroh's relay server on loopback with a test CA); `link2_tests.rs`,
   `holder_tests.rs`, `mailbox_tests.rs`, `presence_tests.rs`,
@@ -1237,43 +1235,3 @@ in several.
   and `feed_decode`.
 - The lab runs the transport across Linux Adytum cells, with three real
   iroh-relays in one ([scripts/lab/README.md](../../scripts/lab/README.md)).
-
-## Not built yet
-
-- **Relays.** No command installs `relay-ca.pem` or sets a relay's auth
-  token.
-- **Past 50 machines.** Connections are kept to every member up to 50;
-  the lazy dial past that isn't built.
-- **The engine in several networks.** Presence is one body for every
-  network, carrying the narrowest settings of them (a per-network presence
-  is not built), prompts go to the window hosts of the network their run was started through, and the
-  engine's views name this machine by the first network, so a peer in two
-  networks with this machine shows twice.
-- **Concurrent admin writes** can take the same place in the chain. The
-  members then hold different heads, which `rosterMismatch` and the
-  doctor show, and an admin writes again from one window.
-- **The chain's `gateway` op** is still parsed, and the founder counts as
-  its holder.
-- **Collisions and MCP servers' details** across machines.
-- **An actor's Allow from another machine:** an allow scope is a row on
-  the actor's own machine, so from another machine it can only Deny.
-- **Other machines' sessions in the activity feed,** and another
-  machine's platform.
-- **Takes** prove the person confirmed a checkout, not that it still
-  exists.
-- Later, by design ([direction.md](direction.md)): gossip fan-out when
-  iroh-gossip reaches 1.0, a per-start endpoint key, an embedded relay,
-  DNS or pkarr lookup, CBOR/COSE.
-
-## Open questions for the owner
-
-[direction.md](direction.md) holds the questions across phases. These are
-this design's own:
-
-1. **A2A's tokens.** The A2A side uses gateway tokens. Should it later take
-   A2A's own OAuth flows?
-2. **Codex.** Should Codex's full-access mode also hold messages from
-   other machines, as Claude Code's bypass mode does?
-3. **Recovery.** Should creating a network print a recovery key that can
-   stand in for the founder, so losing that machine doesn't mean making
-   the network again?

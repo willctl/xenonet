@@ -1,7 +1,7 @@
-// Xenolith's shared mode over the forward (phase 6, commit 16), end to
+// Xenolith's shared mode over the forward, end to
 // end: three XenoNets in this process and three Xenoliths beside them, the
 // real `xenolith-service` programs (XENOLITH_RUST_BIN names `xenolith`,
-// with `xenolith-service` beside it; else xenolith/rust/target's). laptop
+// with `xenolith-service` beside it; else the sibling checkout at xenolith/rust/target's). laptop
 // founds N1 with studio and N2 with desk, so laptop alone is in both. Each
 // XenoNet forwards xenolith/sync/2 for its Xenolith (the registration in
 // compose/forward.rs, the owner-only socket) and hands out its chains.
@@ -29,14 +29,14 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use xenolib_authz::{Action, ActorGrant, ActorSlug, Binding, Ground, Schema, Token, ACTOR_PREFIX};
+use xenolib_model::ops::{Kind, Outgoing, To};
+use xenolib_net::forward::{Forwardable, Forwards, Grant, Grants};
+use xenolib_net::node::{now_ms, Options};
+use xenolib_net::space_sign::{Asked, Level};
+use xenolib_net::{NetError, R};
+use xenolib_os::log::Log;
 use xenonet_api::cores::{self, Cores};
-use xenonet_authz::{Action, ActorGrant, ActorSlug, Binding, Ground, Schema, Token, ACTOR_PREFIX};
-use xenonet_model::ops::{Kind, Outgoing, To};
-use xenonet_net::forward::{Forwardable, Forwards, Grant, Grants};
-use xenonet_net::node::{now_ms, Options};
-use xenonet_net::space_sign::{Asked, Level};
-use xenonet_net::{NetError, R};
-use xenonet_os::log::Log;
 use xenonet_service::compose::context::Context;
 use xenonet_service::config::Config;
 use xenonet_service::ctx::Ctx;
@@ -59,12 +59,12 @@ impl cores::Verify for You {
 }
 
 /// `xenolith` and `xenolith-service`: XENOLITH_RUST_BIN (and
-/// XENOLITH_SERVICE_BIN), else xenolith/rust/target/{release,debug}. A
+/// XENOLITH_SERVICE_BIN), else the sibling checkout at xenolith/rust/target/{release,debug}. A
 /// missing binary fails the test: it never skips.
 fn bins() -> (PathBuf, PathBuf) {
     let exe = std::env::consts::EXE_SUFFIX;
     let cli = std::env::var("XENOLITH_RUST_BIN").ok().filter(|b| !b.is_empty()).map(PathBuf::from).or_else(|| {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../xenolith/rust/target");
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../xenolith/rust/target");
         ["release", "debug"].iter().map(|p| root.join(p).join(format!("xenolith{exe}"))).find(|f| f.exists())
     });
     let cli = cli.filter(|c| c.exists());
@@ -144,7 +144,7 @@ fn options(dir: &Path, forwards: Arc<Forwards>) -> Options {
         }),
     );
     o.clock = Arc::new(now_ms);
-    o.vault = Some(Arc::new(xenonet_keys::Fake { allow: true }));
+    o.vault = Some(Arc::new(xenolib_keys::Fake { allow: true }));
     o.bind = Some("127.0.0.1:0".parse().unwrap());
     o.forwards = Some(forwards);
     o
@@ -273,6 +273,20 @@ struct Lith {
 }
 
 impl Lith {
+    fn command(bin: &Path, env: &[(String, String)]) -> Command {
+        let mut cmd = Command::new(bin);
+        // Never take a real grant or an override for one of the user's folders.
+        for (key, _) in std::env::vars_os() {
+            if key.to_string_lossy().starts_with("XENOLITH_") {
+                cmd.env_remove(key);
+            }
+        }
+        for (key, value) in env {
+            cmd.env(key, value);
+        }
+        cmd
+    }
+
     fn start(name: &'static str, host: &Host) -> Lith {
         let (cli, service) = bins();
         let home = host.dir.join("xl");
@@ -281,11 +295,11 @@ impl Lith {
         let config = json!({ "sync": { "bind": "127.0.0.1:0", "xenonet": { "socket": host.socket.to_string_lossy() } } });
         std::fs::write(home.join("config.json"), config.to_string()).unwrap();
         let env = vec![("XENOLITH_HOME".to_string(), home.to_string_lossy().into_owned()), ("XENOLITH_DIR".to_string(), wiki.to_string_lossy().into_owned())];
-        let mut cmd = Command::new(&service);
-        cmd.args(["serve", "--http", "--port", "0", "--parent-stdin"]).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped()).env_remove("XENOLITH_TOKEN");
-        for (k, v) in &env {
-            cmd.env(k, v);
-        }
+        // Enroll the test client before launching either program, as the installer does.
+        let enrolled = Self::command(&cli, &env).args(["serve", "--init"]).output().unwrap();
+        assert!(enrolled.status.success(), "{name}: local enrollment failed: {}", String::from_utf8_lossy(&enrolled.stderr));
+        let mut cmd = Self::command(&service, &env);
+        cmd.args(["serve", "--http", "--port", "0", "--parent-stdin"]).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped());
         let mut child = cmd.spawn().unwrap();
         let log = Arc::new(Mutex::new(String::new()));
         let (tx, rx) = std::sync::mpsc::channel();
@@ -309,11 +323,8 @@ impl Lith {
     }
 
     fn run(&self, args: &[&str], stdin: Option<&str>) -> Value {
-        let mut cmd = Command::new(&self.cli);
+        let mut cmd = Self::command(&self.cli, &self.env);
         cmd.args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
-        for (k, v) in &self.env {
-            cmd.env(k, v);
-        }
         let mut c = cmd.spawn().unwrap();
         if let Some(s) = stdin {
             c.stdin.take().unwrap().write_all(s.as_bytes()).unwrap();
@@ -338,11 +349,8 @@ impl Lith {
 
     /// What an app on this machine gets from a tool, over the stdio server.
     fn tool(&self, name: &str, args: Value) -> String {
-        let mut cmd = Command::new(&self.cli);
+        let mut cmd = Self::command(&self.cli, &self.env);
         cmd.arg("serve").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
-        for (k, v) in &self.env {
-            cmd.env(k, v);
-        }
         let mut c = cmd.spawn().unwrap();
         let mut stdin = c.stdin.take().unwrap();
         for m in [
@@ -355,7 +363,7 @@ impl Lith {
         let answer = std::io::BufReader::new(c.stdout.take().unwrap()).lines().map_while(Result::ok).filter_map(|l| serde_json::from_str::<Value>(&l).ok()).find(|v| v["id"] == 2);
         drop(stdin);
         let _ = c.wait();
-        let r = answer.unwrap()["result"].clone();
+        let r = answer.expect("the enrolled stdio client returns a tool response")["result"].clone();
         assert_ne!(r["isError"], true, "{name}: {r}");
         r["content"][0]["text"].as_str().unwrap_or_default().to_string()
     }

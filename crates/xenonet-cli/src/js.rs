@@ -4,7 +4,7 @@
 
 use serde_json::Value;
 use std::fmt::Write as _;
-use xenonet_text::text::{display, to_number, truthy};
+use xenolib_text::text::{display, to_number, truthy};
 
 /// `${v}`, for a value that may not be there.
 pub fn text(v: Option<&Value>) -> String {

@@ -25,12 +25,12 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
+use xenolib_os::fs::StdFs;
 use xenonet_adapter::plan_usage::PlanUsage;
 use xenonet_adapter::watch::{self, Report, SessionEvent, Sessions, WatchSpec};
 use xenonet_adapter::Platform;
 use xenonet_blocks::scanner::{FnRules, Limits, Scanner};
 use xenonet_blocks::tailer::{Followed, Listed, Swept, Tailer};
-use xenonet_os::fs::StdFs;
 use xenonet_schema::vendor::Sampling;
 use xenonet_sources::live::names::with_declared;
 use xenonet_sources::live::telemetry::{Emit, Telemetry, Where};
@@ -244,7 +244,7 @@ fn emits(out: Vec<Emit>) -> Vec<Event> {
 
 fn stat(file: &str) -> Option<(f64, u64)> {
     let m = std::fs::metadata(file).ok()?;
-    Some((xenonet_os::fs::mtime_ms_of(&m).unwrap_or(f64::NAN), m.len()))
+    Some((xenolib_os::fs::mtime_ms_of(&m).unwrap_or(f64::NAN), m.len()))
 }
 
 #[expect(clippy::case_sensitive_file_extension_comparisons, reason = "a transcript is .jsonl, never .JSONL")]
@@ -544,7 +544,7 @@ impl Live {
         let mut out = Vec::new();
         {
             let mut t = lock(&self.tail);
-            let mut cursor = xenonet_text::ordered::Cursor::of(None);
+            let mut cursor = xenolib_text::ordered::Cursor::of(None);
             while let Some((c, file)) = t.tailer.next_followed(cursor) {
                 cursor = c;
                 let size = stat(&file).map(|s| s.1);
@@ -921,7 +921,7 @@ impl Live {
         }
         if let Some((d, dir)) = &usage.desktop {
             let samples = d.get(false, None, || usage.source.samples(&*self.vendor, dir));
-            if xenonet_text::text::truthy(Some(&samples)) {
+            if xenolib_text::text::truthy(Some(&samples)) {
                 lock(&self.telemetry).usage_samples(&usage.app.id, &samples);
             }
         }
@@ -956,7 +956,7 @@ impl Live {
         let limits_name = usage.map_or("", Usage::limits);
         for (dir, a) in usage.map(|u| lock(&u.roots).clone()).unwrap_or_default() {
             let r = a.value();
-            let one = match r.get("usage").filter(|u| xenonet_text::text::truthy(Some(u))) {
+            let one = match r.get("usage").filter(|u| xenolib_text::text::truthy(Some(u))) {
                 Some(u) => {
                     json!({ "fiveHour": u.get("fiveHour"), "sevenDay": u.get("sevenDay"), "resets": u.get("resets"), "observedAt": u.get("observedAt"), "source": u.get("source") })
                 }
@@ -1050,7 +1050,7 @@ impl Live {
     /// Whether a live session waits on you now.
     pub fn someone_waits(&self, now: f64) -> bool {
         let t = lock(&self.telemetry);
-        t.ids().iter().filter_map(|id| t.find(id)).any(|i| xenonet_text::text::truthy(Some(&t.at(i).needs_you(now))))
+        t.ids().iter().filter_map(|id| t.find(id)).any(|i| xenolib_text::text::truthy(Some(&t.at(i).needs_you(now))))
     }
 
     /// The tailer's health, as a block.
@@ -1096,7 +1096,7 @@ mod tests {
     const ID: &str = "0190d3e0-0000-7000-8000-000000000001";
 
     fn line(o: Value) -> String {
-        format!("{}\n", xenonet_text::json::stringify(&o, 0))
+        format!("{}\n", xenolib_text::json::stringify(&o, 0))
     }
 
     fn append(file: &Path, text: &str) {
@@ -1115,7 +1115,7 @@ mod tests {
     }
 
     fn real(p: PathBuf) -> PathBuf {
-        PathBuf::from(xenonet_os::fs::realpath_native(&p.to_string_lossy()).unwrap())
+        PathBuf::from(xenolib_os::fs::realpath_native(&p.to_string_lossy()).unwrap())
     }
 
     #[test]
@@ -1142,7 +1142,7 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         let root = real(root);
         let file = root.join(format!("{ID}.jsonl"));
-        let ts = |ago: f64| xenonet_text::time::iso(now_ms() - ago);
+        let ts = |ago: f64| xenolib_text::time::iso(now_ms() - ago);
         std::fs::write(&file, line(json!({ "type": "user", "timestamp": ts(60e3), "message": { "role": "user", "content": "Add a test" } }))).unwrap();
         let live = Live::new(&[(home.join(".claude").join("projects").to_string_lossy().into_owned(), "claude".into())], None, false, &home.to_string_lossy(), vendor());
         let heard: Arc<Mutex<Vec<Event>>> = Arc::default();
@@ -1272,7 +1272,7 @@ mod tests {
         std::fs::create_dir_all(projects.join("demo-x")).unwrap();
         let projects = real(projects);
         let file = projects.join("demo-x").join(format!("{ID}.jsonl"));
-        let ts = |ago: f64| xenonet_text::time::iso(now_ms() - ago);
+        let ts = |ago: f64| xenolib_text::time::iso(now_ms() - ago);
         std::fs::write(&file, line(json!({ "type": "user", "timestamp": ts(60e3), "message": { "role": "user", "content": "Add a test" } }))).unwrap();
         let vendor = vendor();
         let claude = xenonet_adapter::platforms().get("claude").expect("claude's adapter").clone();
@@ -1329,7 +1329,7 @@ mod tests {
             if let Some(t) = ticks {
                 row["costUsdTicks"] = json!(t);
             }
-            json!({ "turnNumber": n, "endedAt": xenonet_text::time::iso(ended), "modelUsage": { "grok-build": row } })
+            json!({ "turnNumber": n, "endedAt": xenolib_text::time::iso(ended), "modelUsage": { "grok-build": row } })
         };
         std::fs::write(dir.join("usage.json"), json!({ "turns": [turn(1, now_ms() - 50e3, 3000, None)] }).to_string()).unwrap();
         let live = Live::new(&[(sessions.to_string_lossy().into_owned(), "grok".into())], None, false, &home.to_string_lossy(), vendor());

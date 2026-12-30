@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://xenonet.dev/schemas/drift/record/v1.json",
-  "$comment": "Written from crates/xenonet-model by cargo test -p xenonet-model. Change the type there, not this file.",
+  "$comment": "Written from crates/xenolib-model by cargo test -p xenolib-model. Change the type there, not this file.",
   "title": "A drift record",
   "description": "Vendor data that differs from XenoNet's schema for it: a new or missing field, a field of another type, a new variant, a new version, or a line that isn't JSON.",
   "type": "object",

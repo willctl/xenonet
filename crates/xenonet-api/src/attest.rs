@@ -10,7 +10,7 @@
 //!   process    what XenoNet saw of the program that sent it: signed,
 //!              checked, unchecked, or n/a
 //!   attestation how the agent was checked, as policy reads it
-//!              (xenonet-authz's Attestation): process-checked,
+//!              (xenolib-authz's Attestation): process-checked,
 //!              unchecked, or n/a for the person and the gateway's word
 //!   client     the program it came from, when XenoNet saw it (home as ~)
 //!   line       the same in a sentence, for people and agents
@@ -19,7 +19,7 @@
 //! approval of anything the message asks.
 
 use serde_json::{json, Value};
-use xenonet_text::text::{object_member, template, truthy};
+use xenolib_text::text::{object_member, template, truthy};
 
 pub const SCHEMA: &str = "message/envelope/v1";
 
@@ -67,8 +67,8 @@ pub fn attest(sender: Sender<'_>, method: &str, verdict: &Value, home: &str, now
     let client = match exe {
         Some(exe) => {
             let text = template(Some(exe));
-            let shown = if home.is_empty() { text.clone() } else { xenonet_os::paths::tilde(&text, home) };
-            json!({ "exe": shown, "name": xenonet_os::nodepath::basename(&text) })
+            let shown = if home.is_empty() { text.clone() } else { xenolib_os::paths::tilde(&text, home) };
+            json!({ "exe": shown, "name": xenolib_os::nodepath::basename(&text) })
         }
         None => Value::Null,
     };
@@ -79,8 +79,8 @@ pub fn attest(sender: Sender<'_>, method: &str, verdict: &Value, home: &str, now
     };
     let mut env = json!({
         "schema": SCHEMA,
-        "mid": format!("msg_{}", xenonet_os::random_uuid()),
-        "at": xenonet_text::json::number(now),
+        "mid": format!("msg_{}", xenolib_os::random_uuid()),
+        "at": xenolib_text::json::number(now),
         "sender": { "id": sender.id, "kind": sender.kind, "name": sender.name, "product": sender.product },
         "auth": { "method": method, "process": process, "attestation": attestation },
         "client": client,

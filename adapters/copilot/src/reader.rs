@@ -8,18 +8,18 @@
 use serde_json::{Map, Value};
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
+use xenolib_os::nodepath::NATIVE;
+use xenolib_text::json::{self, number_string};
+use xenolib_text::ordered::OrderedMap;
+use xenolib_text::text::{is_blank, truthy};
+use xenolib_text::utf16::is_array_index;
 use xenonet_adapter::formats::patch;
-use xenonet_os::nodepath::NATIVE;
 use xenonet_sources::native::files::Files;
 use xenonet_sources::native::{
     by_num, edit_file, edits_out, fits_id, js_max, js_min, ms_of, push_edit, str_of, titled, Check, Checked, Edits, FileCache, NativeReader, Out, Threw, Vendor, DAY_MS,
     EDIT_KEEP_MS, SESSIONS_MAX, VENDOR_FAILED,
 };
 use xenonet_sources::session::{RunSession, Via};
-use xenonet_text::json::{self, number_string};
-use xenonet_text::ordered::OrderedMap;
-use xenonet_text::text::{is_blank, truthy};
-use xenonet_text::utf16::is_array_index;
 
 pub const SOURCE: &str = "github/copilot-cli/session-event";
 /// Copilot CLI's built-in file tools, as the app registry has them;
@@ -526,7 +526,7 @@ mod tests {
     }
 
     fn at(t: &str) -> Option<f64> {
-        xenonet_text::time::parse_iso(&format!("2026-10-16T12:00:{t}Z"))
+        xenolib_text::time::parse_iso(&format!("2026-10-16T12:00:{t}Z"))
     }
 
     #[test]
@@ -661,7 +661,7 @@ mod tests {
             std::fs::write(format!("{root}/{id}/{file}"), contract(&format!("edited/{file}"))).unwrap();
         };
         write("events.jsonl");
-        let now = xenonet_os::fs::mtime_ms_of(&std::fs::metadata(format!("{root}/{id}/events.jsonl")).unwrap()).unwrap();
+        let now = xenolib_os::fs::mtime_ms_of(&std::fs::metadata(format!("{root}/{id}/events.jsonl")).unwrap()).unwrap();
         let mut c = CopilotCli::new();
         let titled = |c: &mut CopilotCli| {
             c.read(Some(&root), now, &mut StdFiles, &mut no_check);

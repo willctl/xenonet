@@ -93,7 +93,7 @@ impl Store for Tables {
         let db = self.0.with(|s| s.db().clone());
         db.agent_known(session).map(|a| a.map(|a| a.as_str().to_string())).map_err(kept)
     }
-    fn session_of(&self, agent: &xenonet_model::ids::AgentId) -> Kept<Option<String>> {
+    fn session_of(&self, agent: &xenolib_model::ids::AgentId) -> Kept<Option<String>> {
         let db = self.0.with(|s| s.db().clone());
         db.session_of(agent).map_err(kept)
     }

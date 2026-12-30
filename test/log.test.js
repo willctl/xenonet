@@ -20,7 +20,7 @@ test("scrubbed as written: the home folder as ~, in each of its forms, and keys 
 });
 
 test("written as JSON lines, the same code with the same words once every ten seconds", () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "xenonet-log-"));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "xenolib-log-"));
   try {
     let t = 1_000_000;
     const log = createLog({ dir, component: "service", version: "0.8.0", home: HOME, now: () => t });
@@ -48,7 +48,7 @@ test("written as JSON lines, the same code with the same words once every ten se
 });
 
 test("a log past its size moves aside, two are kept, and a log with no folder writes nothing", () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "xenonet-log-"));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "xenolib-log-"));
   try {
     let t = 0;
     const log = createLog({ dir, component: "cli", home: HOME, now: () => (t += 20_000), maxBytes: 300 });

@@ -7,7 +7,7 @@
 use regex::Regex;
 use serde_json::{json, Value};
 use std::sync::OnceLock;
-use xenonet_text::text::{display, truthy};
+use xenolib_text::text::{display, truthy};
 
 /// What opens a session or project in an app (its `open` capability).
 #[derive(Clone, Copy)]
@@ -168,7 +168,7 @@ pub fn url_for(node: &Value, action: &str) -> Option<Value> {
                 null
             }
         }
-        "open-vscode" => Some(folder_text().map_or(Value::Null, |f| Value::String(xenonet_os::open::vscode_url(&f)))),
+        "open-vscode" => Some(folder_text().map_or(Value::Null, |f| Value::String(xenolib_os::open::vscode_url(&f)))),
         // An app's new session in the folder.
         other => match openers().into_iter().filter_map(|o| o.new_session).find(|n| n.id == other) {
             Some(n) => Some(folder_text().map_or(Value::Null, |f| Value::String((n.url)(&f)))),
@@ -182,7 +182,7 @@ pub const MAX_BRIEF: usize = 6000;
 /// A new session in the other (or the same) app, filled in with a handoff
 /// brief.
 pub fn handoff_url(target: &str, folder: Option<&str>, brief: &str) -> Option<String> {
-    let text = xenonet_text::utf16::head(brief, MAX_BRIEF);
+    let text = xenolib_text::utf16::head(brief, MAX_BRIEF);
     let folder = folder.filter(|f| !f.is_empty());
     opener(Some(target)).map(|o| (o.handoff)(folder, &text))
 }

@@ -1,79 +1,9 @@
 # The actor interface
 
-How actors report to XenoNet, and how XenoNet holds them to it: the
-registration API on top of the snapshot and event shapes
-[contracts.md](../contracts.md) section 3 fixes. It also maps the products
-studied in this folder onto it: Hermes Agent ([hermes.md](hermes.md)),
-Grok Bot ([grok-bot.md](grok-bot.md)), Muse ([muse.md](muse.md)) and dots
-([dots.md](dots.md)).
-
-## Status
-
-Built:
-
-- **The registry** (`crates/xenonet-actors/src/registry.rs`): actors kept
-  in the store (`xenonet.sqlite`), their snapshots and the list, presence
-  on a 5-second clock, events and targets, and the demo's three.
-- **You** (`crates/xenonet-actors/src/you.rs`, `src/you.js`): the window
-  key, `POST`, `GET` and `DELETE /api/actors/you`, the desktop app's word
-  on whether its window shows, and the placeholder everywhere else.
-- **Registering** (`crates/xenonet-actors/src/registration.rs`, the routes
-  in `crates/xenonet-http/src/routes/actors.rs`): requests and your Allow,
-  adding from the window, tokens (each actor's one grant, a Biscuit minted
-  at this machine, rotated in the window and revoked after 30 days unused),
-  heartbeats, events, targets, `me` and leaving, the limits, and the
-  window's view of the tokens (`GET /api/actors/tokens`).
-- **The process checks** (`actor`, `register`, `window` and `person` in
-  `crates/xenonet-engine/src/verify.rs`), with each product's adapter
-  knowing its app's processes by their executables' real paths
-  (`adapters/hermes`, `adapters/grok-bot`, `adapters/muse`).
-- **The engine's ties**: actors as callers, in peers and briefings, in
-  edit warnings and `who_has`, and in the framing of messages.
-- **`xenonet actor`** and the `actor_*` tools on the `xenonet` MCP server.
-- **The observers** of Hermes Agent (observed and attributed, with its
-  vendor schemas), Grok Bot and Muse (presence alone), each an `Observer`
-  over `xenonet_adapter::observe`, and the attribution of sessions started
-  under them (`crates/xenonet-adapter/src/observe/attribution.rs`),
-  registered actors' spawned reports included.
-- **The doctor's checks**: tokens left in repos, tokens that expired, what
-  the observers read, and the process check.
-- **The layer and its panels** (`src/actors*.js`, `src/actor-*.js`): the
-  Actors panel, the request card, actors in the activity feed, an actor
-  waiting on you in the attention strip, `data-yours`; the driver's
-  `actors()`, `actorRequests()`, `actorTokens()` and `feed()`, the
-  console's `actors` and `feed` tools, `simulate`'s actor kinds, and the
-  end-to-end tests.
-- **Grok Bot and Muse reporting themselves**: each registers from a
-  command its app runs on the Mac, joins its observed actor, and messages
-  other actors. Their tokens are held to their apps as their makers signed
-  them: rule 4 below, plus `codesign` on the app process
-  ([grok-bot.md](grok-bot.md), [muse.md](muse.md)). `npm run test:real`
-  checks a round trip between the two on a real Mac.
-- **The actor gateway** (`crates/xenonet-service/src/gateway`): an MCP
-  server over HTTP for actors outside this machine, with its own gateway
-  tokens (the actor's grant narrowed to the gateway, made in the window,
-  accepted nowhere else), its tools (`whoami`, `peers`, `send`, `inbox`,
-  `report_run`, `heartbeat`), the envelope method `gateway`, and a switch
-  that's yours. A tunnel the person picks (Tailscale Funnel, Cloudflare,
-  ngrok or their own) puts it on the internet; XenoNet runs it, checks the
-  address and says which apps need a new one ([gateway.md](gateway.md)).
-  Muse, which runs nothing on the Mac, reports itself only this way. A
-  session may ask for a token (`ask_gateway_token`, `xenonet gateway
-  token`), which holds none: the window makes it on Allow.
-- **Waking actors** (`crates/xenonet-actors/src/wake.rs`): when a message
-  arrives, a program of an actor's own hears of it over a stream
-  (`xenonet actor listen`), a webhook the person sets is called (a Grok
-  Bot routine's), or the person is notified (Muse). A wake says how many
-  messages wait, nothing more ([wake.md](wake.md)).
-- **Hermes's registered mode** (`plugins/hermes/xenonet`): a plugin that
-  `xenonet connect hermes` installs and the person turns on and gives a
-  token ([hermes.md](hermes.md), section 6).
-- **Remote actors** that read through a connection
-  ([cloud-assistants.md](../cloud-assistants.md)), and outbound A2A actors
-  ([network.md](../network.md), section 12), hold the same grant.
-
-Not built: Connect registering a product's actor and writing its token
-itself, dots, and what section 5 leaves open.
+The local actor API covers registration, presence, events and permissions.
+For setup, see [Actors](../../guide/actors.md). For connections over HTTPS,
+see the [gateway](gateway.md). A [wake](wake.md) tells an actor that it has
+messages waiting.
 
 ## In short
 
@@ -583,7 +513,7 @@ That's today's `{error}`, with a code a program can test.
 ### Tokens
 
 An actor's token is its grant ([authorization.md](../authorization.md),
-"The actor grant"), minted and decided by `xenonet-authz`
+"The actor grant"), minted and decided by `xenolib-authz`
 (`crates/xenonet-actors/src/tokens.rs`).
 
 - **Made.** A Biscuit rooted at a key this machine's service makes in
@@ -1092,24 +1022,6 @@ The actor API adds no route that reads transcripts.
     the process check takes those as your own terminal. So a command an agent
     types there, such as `xenonet live resume`, passes as yours.
 
-### Left open
-
-- **The map's reads take the API's credential.** An actor's token doesn't
-  open `/api/graph` and `/api/live`, but any program of the account can
-  read the credential from its file and send that instead. Reads that matter (search, transcripts) are
-  checked: the window, your terminal or a session whose process passes
-  ([authorization.md](../authorization.md), "The local API").
-- **Telling a hardware click from a posted one.**
-  - Apple documents an event field that "contains the event source Unix
-    process ID" ([Apple][cg-source-pid]).
-  - Whether the desktop app can read it for a click on Allow, and what it
-    holds for real input, is to check.
-  - If it works, Allow and Connect could refuse clicks posted by another
-    process.
-- **Claims on `/` or the home folder** are possible for agents today. The
-  rule actors get (inside a project or a folder XenoNet knows) could apply to
-  agents too.
-
 ## 6. The person at the console (`actor:you`)
 
 ### Presence
@@ -1204,119 +1116,12 @@ server writes the detail from its own graph.
   message agents, that's a design of its own with its own review. It would
   come from the window only, framed as yours.
 
-## 7. The four products
+## Local observation
 
-| Actor | `via` | Presence from | Targets and events | Registered mode |
-|---|---|---|---|---|
-| `actor:hermes`, and `actor:hermes-<profile>` per named profile | observed, attributed, registered | The spawn ledger and the process table, `gateway_state.json` (60 s, stale after 120 s), the cron ticker, `/api/status` | `works-on` from sessions' folders, `watches` from cron folders, `spawned` from ancestry, `processes.json` and Codex's `originator`; all nine kinds | The XenoNet plugin for Hermes, through Connect |
-| `actor:grok-bot` | observed, attributed, registered | The app running (`idle`), a command under it (`working`), else `unknown`; `heartbeatMs` null | `works-on` from commands' folders, `spawned` for `claude` or `codex` under it; `presence`, `status`, `ran`, `spawned` | A command its app runs, through the gateway |
-| `actor:dots` | not built | The ChatGPT app running (`idle`), one of its threads active (`working`), else `unknown` | `spawned` to `codex:<thread>` by its marker (`threadSource`, to confirm), `works-on` | None |
-| `actor:muse` | observed, registered | The app running (`idle`), else `unknown`; never `working` | None | Through the gateway |
-| Your own programs | registered | Heartbeats | Their reports | This document |
-| `actor:you` | observed | The window | Section 6 | |
-| The demo's three | demo | Scripted | Scripted | |
+| Integration | What the observer can establish |
+| --- | --- |
+| [Hermes](hermes.md) | Profile, gateway health and sessions |
+| [Grok Bot](grok-bot.md) | Desktop activity and local commands |
+| [Muse](muse.md) | Desktop presence |
 
-**Hermes** ([hermes.md](hermes.md), `adapters/hermes`):
-
-- **Observed and attributed** needs no install and no change to Hermes's
-  settings.
-- **Its observer reads:**
-  - `state.db` metadata, with short read-only connections and named
-    columns;
-  - the spawn ledger, `gateway_state.json` and the cron ticker;
-  - `processes.json` and `install-stamp.json`;
-  - the public `/api/status`.
-
-  It never reads the secrets, content or process environments that
-  `hermes.md` lists.
-- **Registered mode**, with your OK, through Connect:
-  - **The plugin:** `~/.hermes/plugins/xenonet/`, and `plugins.enabled` in
-    `config.yaml`. Connect shows the preview, and keeps
-    `config.yaml.before-xenonet`.
-  - **The token:** a token file in the plugin's folder, 0600, one per
-    profile.
-  - **One actor per profile.** Every Hermes process (the CLI, the TUI's
-    backend, the desktop backend, the gateway) reads the same token and
-    reports as one instance of that actor, named for its purpose and pid.
-  - **Its check:** calls must come from under a Hermes agent host.
-  - **What it sends:** tool names become kinds (`terminal` is `ran`,
-    `write_file` and `patch` are `edited`), and a launch of `claude` or
-    `codex` is a `spawned` report that waits for its session. Never
-    arguments, results or prompts.
-- **Waiting on you** is `idle` with a status: there's no presence value
-  of its own.
-- **`actor:hermes-<profile>`:** the profile's slug is cut to fit 32
-  characters, with four hex digits added when it's cut.
-- **Several processes as one actor:** instances, as above.
-
-**Grok Bot** ([grok-bot.md](grok-bot.md), `adapters/grok-bot`):
-
-- Observed presence, plus attribution by ancestry: commands whose ancestry
-  reaches the app, and whose program lies outside its bundle.
-- With the app closed, it's `unknown`, never `offline`, and it stays
-  listed that way for as long as the app is installed, where other
-  installed products are listed as offline once they stop running.
-- Its version is `CFBundleShortVersionString` from the app's
-  `Info.plist`, that one key, read again only when the file changes.
-- While the app runs, its observer looks at what it runs every 3 s with
-  `pgrep`; the whole process table is read with the other observers',
-  every 5 s.
-- The app's own processes are refused on every actor and engine route
-  (section 5).
-- **Self-report** is `xenonet actor` run by a Bot through local
-  execution, each command approved on its card, or the actor gateway.
-  - Its token lives with the Bot, in the cloud.
-  - Its check (from under the Grok Bot app) stops it working elsewhere on
-    this Mac.
-
-**dots** ([dots.md](dots.md)), not built:
-
-- When it goes ahead, the first step:
-  - read `threadSource`, and declare it a discriminator;
-  - add the doctor check for threads `thread/list` can't return.
-- Then one test task confirms the marker.
-- XenoNet must never become the `originator` of a shared Codex app-server.
-- Codex hooks don't fire for a dot's local steps, so OpenTelemetry export
-  is the documented extra channel. That's a change to Codex's config, so
-  it's your call.
-
-**Muse** ([muse.md](muse.md), `adapters/muse`):
-
-- Presence only, if it's installed anywhere XenoNet maps.
-- No events or targets, since nothing it does here can be traced.
-- Its app's own process is refused like Grok Bot's.
-
-## Sources
-
-In this repository:
-
-- [contracts.md](../contracts.md), sections 1 to 3;
-- the deep-dives in this folder: [hermes.md](hermes.md),
-  [grok-bot.md](grok-bot.md), [muse.md](muse.md) and [dots.md](dots.md),
-  whose own sources back what this doc takes from them;
-- the code: `crates/xenonet-actors`, `crates/xenonet-engine`'s
-  `engine.rs`, `verify.rs` and `procs.rs`, the store's engine tables
-  (`crates/xenonet-store/src/engine.rs`), the routes in
-  `crates/xenonet-http/src/routes/actors.rs` and `engine.rs`, the MCP
-  servers in `crates/xenonet-mcp`, the observers in `adapters/hermes`,
-  `adapters/grok-bot` and `adapters/muse`, and the page's `src/actors*.js`.
-
-Measured on a development Mac, read-only: the times of
-`netstat -anv -p tcp`, and of `ps -axo` with and without program paths.
-
-Elsewhere, official:
-
-- [RFC 6750, Bearer Token Usage][rfc6750], sections 2.1 and 5.3.
-- [The Fetch standard, CORS-safelisted request headers][fetch-safelist].
-- [Behind GitHub's new authentication token formats][gh-tokens], GitHub,
-  2021.
-- [curl's `--user`][curl-user], on credentials in command lines, and
-  [curl's manual][curl-manpage], on `-H @file`.
-- [CGEventField][cg-source-pid], Apple: `eventSourceUnixProcessID`.
-
-[rfc6750]: https://www.rfc-editor.org/rfc/rfc6750
-[fetch-safelist]: https://fetch.spec.whatwg.org/#cors-safelisted-request-header
-[gh-tokens]: https://github.blog/engineering/platform-security/behind-githubs-new-authentication-token-formats/
-[curl-user]: https://github.com/curl/curl/blob/master/docs/cmdline-opts/user.md
-[curl-manpage]: https://curl.se/docs/manpage.html
-[cg-source-pid]: https://developer.apple.com/documentation/coregraphics/cgeventfield
+[Remote assistants](../cloud-assistants.md) use a separate connection.

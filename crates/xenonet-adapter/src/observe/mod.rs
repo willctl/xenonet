@@ -18,7 +18,7 @@ pub use core::{Core, Gather, Keep, Say, CAPABILITIES, KEEPALIVE_MS, LOOK_MS};
 use crate::apps::App;
 use crate::products::Product;
 use serde_json::Value;
-use xenonet_text::text::display;
+use xenolib_text::text::display;
 
 /// What a call on the host threw: its message and, for a file or a
 /// database, the error's code (ENOENT, EACCES, SQLITE_BUSY).

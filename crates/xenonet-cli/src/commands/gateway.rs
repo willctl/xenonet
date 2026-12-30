@@ -82,7 +82,7 @@ fn connection(a: &Value) -> String {
         bits.push(c::yellow(format!("! last called {}, an older address: xenonet gateway address {}", t(a, "lastHost"), id.strip_prefix("actor:").unwrap_or(&id))));
     }
     if on(a, "token") && on(a, "expiring") {
-        let at = xenonet_text::time::iso(num(a, "expiresAt"));
+        let at = xenolib_text::time::iso(num(a, "expiresAt"));
         bits.push(c::yellow(format!("! its token stops working on {} unless it calls", &at[..at.len().min(10)])));
     }
     if bits.is_empty() {

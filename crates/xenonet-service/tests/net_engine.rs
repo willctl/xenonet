@@ -26,7 +26,7 @@ use serde_json::{json, Value};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
-use xenonet_net::node::now_ms;
+use xenolib_net::node::now_ms;
 use xenonet_service::http::Req;
 use xenonet_service::routes::api;
 
@@ -143,8 +143,8 @@ fn guest_claim(t: &TwoNetworks, project: &str, path: &str) -> Value {
     json!({ "schema": "network/claim/v1", "op": "claim", "project": project, "path": path, "agent": t.contractor.agt(VM_ATLAS) })
 }
 
-fn guest_sends(t: &TwoNetworks, kind: xenonet_model::ops::Kind, body: Value) {
-    use xenonet_model::ops::{Outgoing, To};
+fn guest_sends(t: &TwoNetworks, kind: xenolib_model::ops::Kind, body: Value) {
+    use xenolib_model::ops::{Outgoing, To};
     t.contractor.svc.net().send(Outgoing { network: None, authority: None, to: To::Host("desk".into()), kind, body }).unwrap();
 }
 
@@ -159,7 +159,7 @@ fn desk_claims(t: &TwoNetworks, project: &str) -> usize {
 /// into atlas, which N2 is shown, work.
 #[tokio::test(flavor = "multi_thread", worker_threads = 6)]
 async fn a_guest_reaches_a_project_its_network_doesnt_see() {
-    use xenonet_model::ops::Kind;
+    use xenolib_model::ops::Kind;
     let root = std::env::temp_dir().join(format!("xenonet-guest-reach-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
@@ -237,7 +237,7 @@ async fn a_session_a_network_isnt_shown_refuses_in_the_words_of_one_that_isnt_th
             match kind {
                 "person" => {
                     m["senderKind"] = json!("person");
-                    m["sender"] = json!(xenonet_model::ids::YOU);
+                    m["sender"] = json!(xenolib_model::ids::YOU);
                     m["agent"] = Value::Null;
                 }
                 "actor" => {
@@ -252,7 +252,7 @@ async fn a_session_a_network_isnt_shown_refuses_in_the_words_of_one_that_isnt_th
                 s.set_message_net(id, None, m["mid"].as_str().unwrap()).unwrap();
             });
             {
-                use xenonet_model::ops::{Kind, Outgoing, To};
+                use xenolib_model::ops::{Kind, Outgoing, To};
                 t.contractor.svc.net().send(Outgoing { network: None, authority, to: To::Host("desk".into()), kind: Kind::Message, body: m }).unwrap();
             }
             let got = heard.next("message-receipt", 20, |r| r["agent"] == json!(target)).await;
@@ -268,7 +268,7 @@ async fn a_session_a_network_isnt_shown_refuses_in_the_words_of_one_that_isnt_th
     }
     // The same into atlas, as an agent, is stored: the words aren't the
     // refusal of everything.
-    guest_sends(&t, xenonet_model::ops::Kind::Message, guest_message(&t, 90, &t.desk.agt(DESK_ATLAS), "Is it there?"));
+    guest_sends(&t, xenolib_model::ops::Kind::Message, guest_message(&t, 90, &t.desk.agt(DESK_ATLAS), "Is it there?"));
     until("atlas is messaged", 20, || async { stored_for(&t.desk, DESK_ATLAS).iter().any(|m| m == "Is it there?") }).await;
     // And into the actor, from tower in N1, which is shown everything.
     const TOWER_SESSION: &str = "claude:ffffffff-0001";
@@ -276,7 +276,7 @@ async fn a_session_a_network_isnt_shown_refuses_in_the_words_of_one_that_isnt_th
     from_tower["sender"] = json!(TOWER_SESSION);
     from_tower["agent"] = json!(t.tower.agt(TOWER_SESSION));
     {
-        use xenonet_model::ops::{Kind, Outgoing, To};
+        use xenolib_model::ops::{Kind, Outgoing, To};
         t.tower.svc.net().send(Outgoing { network: None, authority: None, to: To::Host("desk".into()), kind: Kind::Message, body: from_tower }).unwrap();
     }
     until("the actor is messaged from N1", 20, || async { texts(&t.desk.ctx.cores.engine.inbox(&wren, Duration::ZERO).await.unwrap()).iter().any(|m| m == "Is the mix done?") })
@@ -290,7 +290,7 @@ async fn a_session_a_network_isnt_shown_refuses_in_the_words_of_one_that_isnt_th
 /// and a wake in the words of a session that isn't there, while N1 (shown
 /// everything) still reaches it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 6)]
-async fn a_partly_shared_network_reaches_only_a_confined_session() {
+async fn the_service_routes_partial_network_delivery_only_to_confined_sessions() {
     use xenonet_engine::delivery::router::Host;
     use xenonet_service::compose::runtime::delivery::{RouterHost, Via};
     let root = std::env::temp_dir().join(format!("xenonet-guest-confined-{}", std::process::id()));
@@ -322,7 +322,7 @@ async fn a_partly_shared_network_reaches_only_a_confined_session() {
         let id = s.send(&json!({ "sender": VM_ATLAS, "target": target, "body": "Is the login branch yours?", "recipients": [target] }), now_ms()).unwrap();
         s.set_message_net(id, None, "msg_00000000-0000-4000-8000-000000000120").unwrap();
     });
-    guest_sends(&t, xenonet_model::ops::Kind::Message, m);
+    guest_sends(&t, xenolib_model::ops::Kind::Message, m);
     let got = heard.next("message-receipt", 20, |r| r["agent"] == json!(target)).await;
     assert_eq!((&got["state"], &got["reason"]), (&json!("refused"), &json!("no session or actor here has that id")), "{got}");
     assert!(texts(&t.desk.ctx.cores.engine.inbox(DESK_ATLAS, Duration::ZERO).await.unwrap()).is_empty(), "nothing reached the session");
@@ -336,7 +336,7 @@ async fn a_partly_shared_network_reaches_only_a_confined_session() {
 /// window's, unsharing is anyone's, and removing the actor takes its share
 /// with it, so one made again under its slug doesn't inherit it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 6)]
-async fn a_partly_shared_network_reaches_an_actor_shared_into_it_by_name() {
+async fn the_service_routes_messages_using_stored_actor_shares() {
     let root = std::env::temp_dir().join(format!("xenonet-guest-actor-share-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
@@ -355,7 +355,7 @@ async fn a_partly_shared_network_reaches_an_actor_shared_into_it_by_name() {
             let id = s.send(&json!({ "sender": VM_ATLAS, "target": target, "body": "Is the mix done?", "recipients": [target] }), now_ms()).unwrap();
             s.set_message_net(id, None, m["mid"].as_str().unwrap()).unwrap();
         });
-        guest_sends(&t, xenonet_model::ops::Kind::Message, m);
+        guest_sends(&t, xenolib_model::ops::Kind::Message, m);
         target
     };
     let refused = "no session or actor here has that id";
@@ -395,8 +395,8 @@ async fn a_partly_shared_network_reaches_an_actor_shared_into_it_by_name() {
     assert_eq!(texts(&t.desk.ctx.cores.engine.inbox(&heron, Duration::ZERO).await.unwrap()), Vec::<String>::new());
     // Nor is a shared actor a project: a guest's claim in a "project" named
     // actor:wren is refused, while the claim in atlas (a positive control) lands.
-    guest_sends(&t, xenonet_model::ops::Kind::Claims, guest_claim(&t, "actor:wren", "src/"));
-    guest_sends(&t, xenonet_model::ops::Kind::Claims, guest_claim(&t, &t.atlas, "src/"));
+    guest_sends(&t, xenolib_model::ops::Kind::Claims, guest_claim(&t, "actor:wren", "src/"));
+    guest_sends(&t, xenolib_model::ops::Kind::Claims, guest_claim(&t, &t.atlas, "src/"));
     until("the claim in atlas is kept", 20, || async { desk_claims(&t, &t.atlas) == 1 }).await;
     assert_eq!(desk_claims(&t, "actor:wren"), 0);
     // Sharing the actor opens no session: ledger's is still refused.
@@ -468,7 +468,7 @@ async fn a_wake_asks_what_the_network_the_message_came_in_is_shown() {
 /// desk's session; with home's on and work's off, it doesn't.
 #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
 async fn a_message_wakes_a_session_under_the_wake_setting_of_the_network_it_came_in() {
-    use xenonet_model::ops::Kind;
+    use xenolib_model::ops::Kind;
     let root = std::env::temp_dir().join(format!("xenonet-guest-wake-path-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
@@ -507,7 +507,7 @@ async fn a_message_wakes_a_session_under_the_wake_setting_of_the_network_it_came
 /// the one it is in (a window host there) does.
 #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
 async fn a_network_a_machine_was_removed_from_stops_counting() {
-    use xenonet_model::ops::{Kind, Outgoing, To};
+    use xenolib_model::ops::{Kind, Outgoing, To};
     let root = std::env::temp_dir().join(format!("xenonet-removed-network-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
@@ -629,7 +629,7 @@ async fn vm_is_told(t: &TwoNetworks, told: &mut Vec<String>, what: &str) -> Stri
 /// that doesn't exist, and the three refusals say the same words, which
 /// aren't a missing id's (a receipt in those is rewritten as an old XenoNet).
 #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
-async fn a_start_reaches_a_folder_only_in_a_project_the_network_is_shown() {
+async fn the_service_resolves_start_folders_against_its_shared_project_roots() {
     let root = std::env::temp_dir().join(format!("xenonet-guest-starts-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
@@ -686,7 +686,7 @@ fn handoff_by(h: &Host, id: &str) -> Option<String> {
 /// isn't shown by naming its id.
 #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
 async fn what_desk_hands_off_or_claims_leaves_only_into_networks_that_see_its_project() {
-    use xenonet_model::ops::{Kind, Outgoing, To};
+    use xenolib_model::ops::{Kind, Outgoing, To};
     let root = std::env::temp_dir().join(format!("xenonet-leave-shown-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
@@ -711,8 +711,8 @@ async fn what_desk_hands_off_or_claims_leaves_only_into_networks_that_see_its_pr
         kind: Kind::Claims,
         body: json!({ "schema": "network/claim/v1", "op": "claim", "project": project, "path": "src/", "agent": agent }),
     };
-    xenonet_net::ground::within(&t.n2, || net.send(claim(&t.ledger, &t.desk.agt(DESK_LEDGER)))).unwrap();
-    xenonet_net::ground::within(&t.n2, || net.send(claim(&t.atlas, &t.desk.agt(DESK_ATLAS)))).unwrap();
+    xenolib_net::ground::within(&t.n2, || net.send(claim(&t.ledger, &t.desk.agt(DESK_LEDGER)))).unwrap();
+    xenolib_net::ground::within(&t.n2, || net.send(claim(&t.atlas, &t.desk.agt(DESK_ATLAS)))).unwrap();
     let kept = |h: &Host, project: &str| h.world.store.with(|s| s.claims_in(project, now_ms()).unwrap().len());
     until("contractor-vm has desk's atlas claim", 20, || async { kept(&t.contractor, &t.atlas) == 1 }).await;
     tokio::time::sleep(Duration::from_millis(500)).await;
@@ -798,7 +798,7 @@ async fn asks_shown(h: &Host) -> Vec<String> {
 /// session of its own, and can for the run desk started on it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
 async fn an_ask_from_another_machine_is_taken_only_for_a_run_it_was_asked_to_start() {
-    use xenonet_model::ops::Kind;
+    use xenolib_model::ops::Kind;
     let root = std::env::temp_dir().join(format!("xenonet-guest-asks-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
@@ -856,7 +856,7 @@ async fn an_ask_from_another_machine_is_taken_only_for_a_run_it_was_asked_to_sta
 /// network of the frame.
 #[tokio::test(flavor = "multi_thread", worker_threads = 6)]
 async fn a_body_for_everyone_goes_in_one_named_network_and_never_the_first() {
-    use xenonet_model::ops::{Kind, Outgoing, To};
+    use xenolib_model::ops::{Kind, Outgoing, To};
     let root = std::env::temp_dir().join(format!("xenonet-all-networks-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
@@ -887,7 +887,7 @@ async fn a_body_for_everyone_goes_in_one_named_network_and_never_the_first() {
     net.send(Outgoing { network: Some(t.n2.clone()), ..offer_for_all(2) }).unwrap();
     until("contractor-vm has the offer sent into N2", 20, || async { has_handoff(&t.contractor, 2) }).await;
     // Made while handling a frame of N1: into N1, tower hears it.
-    xenonet_net::ground::within(&t.n1, || net.send(offer_for_all(3))).unwrap();
+    xenolib_net::ground::within(&t.n1, || net.send(offer_for_all(3))).unwrap();
     until("tower has the offer sent in N1", 20, || async { has_handoff(&t.tower, 3) }).await;
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert!(!has_handoff(&t.tower, 2), "N1's tower isn't in N2");
@@ -912,7 +912,7 @@ async fn a_call_with_no_frame_and_two_networks_decides_in_neither() {
     assert_eq!(s, 200, "{v}");
     let net = t.desk.svc.net();
     let governance = xenonet_service::compose::runtime::ground::governance(&t.desk.world).unwrap();
-    use xenonet_net::ground::within;
+    use xenolib_net::ground::within;
     let n1 = within(&t.n1, || (net.reach(), governance.facts().network().map(|n| n.as_str().to_string())));
     assert_eq!((n1.0.wake.as_str(), n1.0.start.as_str(), n1.1.as_deref()), ("network", "network", Some(t.n1.as_str())));
     let n2 = within(&t.n2, || (net.reach(), governance.facts().network().map(|n| n.as_str().to_string())));
@@ -933,9 +933,9 @@ async fn a_call_with_no_frame_and_two_networks_decides_in_neither() {
 /// A `Net` that keeps what is sent through it, and passes it on, unless it
 /// `loses` it.
 struct Recording {
-    inner: Arc<dyn xenonet_model::ops::Net>,
+    inner: Arc<dyn xenolib_model::ops::Net>,
     sends: Sends,
-    sent: std::sync::Mutex<Vec<xenonet_model::ops::Outgoing>>,
+    sent: std::sync::Mutex<Vec<xenolib_model::ops::Outgoing>>,
 }
 
 /// What becomes of what a `Recording` is given to send.
@@ -954,20 +954,20 @@ enum Sends {
     },
 }
 
-impl xenonet_model::ops::Net for Recording {
+impl xenolib_model::ops::Net for Recording {
     fn unshare_actor(&self, slug: &str) -> Result<(), String> {
         self.inner.unshare_actor(slug)
     }
     fn unshare_actor_then(&self, slug: &str, then: &mut dyn FnMut() -> Result<(), String>) -> Result<(), String> {
         self.inner.unshare_actor_then(slug, then)
     }
-    fn networks(&self) -> Vec<xenonet_model::ops::Me> {
+    fn networks(&self) -> Vec<xenolib_model::ops::Me> {
         self.inner.networks()
     }
-    fn live_networks(&self) -> Vec<xenonet_model::ops::Me> {
+    fn live_networks(&self) -> Vec<xenolib_model::ops::Me> {
         self.inner.live_networks()
     }
-    fn me(&self) -> Option<xenonet_model::ops::Me> {
+    fn me(&self) -> Option<xenolib_model::ops::Me> {
         self.inner.me()
     }
     fn networks_with(&self, host: &str) -> Vec<String> {
@@ -979,13 +979,13 @@ impl xenonet_model::ops::Net for Recording {
     fn networks_for_actor(&self, slug: &str) -> Vec<String> {
         self.inner.networks_for_actor(slug)
     }
-    fn hosts(&self) -> Vec<xenonet_model::ops::Host> {
+    fn hosts(&self) -> Vec<xenolib_model::ops::Host> {
         self.inner.hosts()
     }
-    fn hosts_in(&self, network: &str) -> Vec<xenonet_model::ops::Host> {
+    fn hosts_in(&self, network: &str) -> Vec<xenolib_model::ops::Host> {
         self.inner.hosts_in(network)
     }
-    fn send(&self, out: xenonet_model::ops::Outgoing) -> Result<(), String> {
+    fn send(&self, out: xenolib_model::ops::Outgoing) -> Result<(), String> {
         self.sent.lock().unwrap().push(out.clone());
         if self.sends == Sends::Lost {
             return Ok(());
@@ -1010,7 +1010,7 @@ impl xenonet_model::ops::Net for Recording {
     fn is_window_host(&self) -> bool {
         self.inner.is_window_host()
     }
-    fn reach(&self) -> xenonet_model::ops::Reach {
+    fn reach(&self) -> xenolib_model::ops::Reach {
         self.inner.reach()
     }
     fn host_can(&self, host: &str, what: &str) -> bool {
@@ -1074,7 +1074,7 @@ async fn a_runs_prompt_goes_only_to_the_window_hosts_of_the_network_its_start_ca
     until("the ask is sent", 20, || async { !to_asks(&recording).is_empty() }).await;
     tokio::time::sleep(Duration::from_millis(500)).await;
     let sent = to_asks(&recording);
-    let host = |h: &str| xenonet_model::ops::To::Host(h.into());
+    let host = |h: &str| xenolib_model::ops::To::Host(h.into());
     assert!(sent.iter().any(|(_, to)| *to == host("tower")), "tower asked for the run: {sent:?}");
     assert!(sent.iter().all(|(n, to)| *to == host("tower") && n.as_deref() == Some(t.n1.as_str())), "only tower, in N1: {sent:?}");
     asked.abort();
@@ -1492,13 +1492,13 @@ async fn a_device_revoked_from_another_machine_signs_nothing_desk_takes() {
     // Two messages as you from laptop to desk, signed by laptop's device
     // while it could sign, as they'd come in its frames.
     let identity = b.svc.node().shared().identity().clone();
-    let desk = xenonet_authz::Resource::Machine(xenonet_authz::MachineId::new("desk").unwrap());
-    let authority = xenonet_service::compose::runtime::ground::authority(&identity, true, &desk, &xenonet_authz::Act::Message, "", now_ms() as i64).unwrap();
+    let desk = xenolib_authz::Resource::Machine(xenolib_authz::MachineId::new("desk").unwrap());
+    let authority = xenonet_service::compose::runtime::ground::authority(&identity, true, &desk, &xenolib_authz::Act::Message, "", now_ms() as i64).unwrap();
     // A message as you from laptop, signed by laptop's device: an entry of
     // laptop's feed, with that signature beside it.
     let as_you = |mid: &str, text: &str| {
-        let body = json!({ "schema": "network/send/v1", "mid": mid, "sender": xenonet_model::ids::YOU, "senderKind": "person", "target": D1, "body": text, "replyTo": null, "scope": null, "kind": "message", "hops": 0, "at": now_ms() });
-        let e = b.svc.node().shared().write_entry(xenonet_net::feed::Kind::Message, body).unwrap();
+        let body = json!({ "schema": "network/send/v1", "mid": mid, "sender": xenolib_model::ids::YOU, "senderKind": "person", "target": D1, "body": text, "replyTo": null, "scope": null, "kind": "message", "hops": 0, "at": now_ms() });
+        let e = b.svc.node().shared().write_entry(xenolib_net::feed::Kind::Message, body).unwrap();
         hand(&b, &c, &e, Some(&authority));
     };
     let inbox = || async { texts(&c.agent(D1, "inbox", json!({})).await) };
@@ -1591,7 +1591,7 @@ async fn who_may_start_and_wake_is_narrowed_from_any_window_host_and_widened_by_
     // Read from the folder, as the doctor would with the service down.
     let kept = common::kept(&c.dir.join("state"));
     let net = kept.network().unwrap().expect("in a network");
-    let roster: Vec<Value> = kept.roster(&net.id).unwrap().iter().map(xenonet_net::roster::Entry::to_json).collect();
+    let roster: Vec<Value> = kept.roster(&net.id).unwrap().iter().map(xenolib_net::roster::Entry::to_json).collect();
     let last = roster.last().unwrap().clone();
     assert_eq!((last["op"].clone(), last["host"]["id"].clone(), last["settings"]["wake"].clone()), (json!("settings"), json!("desk"), json!("consent")), "{last}");
     drop((a, b, c));
@@ -1801,7 +1801,7 @@ async fn sessions_start_on_other_machines_from_window_hosts_and_answer_with_rece
     let mid = v["request"].as_str().unwrap().to_string();
     let _ = studio.next("start", 15, |d| d["state"] == "started").await;
     let refusal = json!({ "schema": "network/receipt/v1", "mid": mid, "agent": "xenonet:start", "state": "refused", "reason": "no session or actor here has that id", "at": now_ms() as i64 });
-    let e = b.svc.node().shared().write_entry(xenonet_net::feed::Kind::Receipt, refusal).unwrap();
+    let e = b.svc.node().shared().write_entry(xenolib_net::feed::Kind::Receipt, refusal).unwrap();
     hand(&b, &a, &e, None);
     let old = studio.next("start", 10, |d| d["state"] == "refused").await;
     assert_eq!(old["reason"], "laptop's XenoNet is too old to start sessions: update it there", "{old}");
@@ -1959,6 +1959,9 @@ async fn a_runs_prompt_shows_on_the_window_host_that_asked_for_the_run_and_is_an
     // Nobody answers: a deny that says so, when the hold runs out.
     let (s, answer) = ask(run.clone(), json!({ "command": "rm -rf build" })).await.unwrap();
     assert_eq!((s, answer), (200, json!({ "behavior": "deny", "message": "nobody answered in a minute" })));
+    // The denial returns before its dismissal reaches the remote window.
+    // Check cleanup separately so the spoof assertion only observes the new request.
+    until("the expired ask gone at studio", 10, || async { shown(&a).await.is_empty() }).await;
     // A session XenoNet didn't start is refused.
     let (s, v) = ask(D1.to_string(), json!({ "command": "ls" })).await.unwrap();
     assert_eq!((s, v["code"].clone()), (403, json!("not-a-run")), "{v}");
@@ -2028,7 +2031,7 @@ async fn a_machine_on_delegate_allows_what_it_covers_and_asks_about_the_rest() {
     let (s, v) = as_agent(&b, ASKER, "POST", "/api/start", json!({ "machine": "desk", "folder": at("desk"), "prompt": "hold-on: update XenoNet", "delegate": true })).await;
     assert_eq!((s, v["state"].clone()), (200, json!("sent")), "{v}");
     let (args, prompt) = ran(&c, 1).await;
-    let day = xenonet_text::time::iso(now_ms()).chars().take(10).collect::<String>();
+    let day = xenolib_text::time::iso(now_ms()).chars().take(10).collect::<String>();
     let (prompt, sandboxed) = without_sandbox_line(&prompt);
     assert!(sandboxed, "a delegated start is sandboxed");
     assert_eq!(
@@ -2152,16 +2155,16 @@ fn offer(n: u32) -> Value {
 /// `e`, an entry of `from`'s feed (with what its act rests on), sealed for
 /// `to` as link/2 sends it, and handed to `to`'s node as `from`'s
 /// connection would hand it on.
-fn hand(from: &Host, to: &Host, e: &xenonet_net::feed::FeedEntry, authority: Option<&Value>) {
+fn hand(from: &Host, to: &Host, e: &xenolib_net::feed::FeedEntry, authority: Option<&Value>) {
     let n = to.svc.node().shared().clone();
     let machine = n.identity().machine_key().unwrap().public().id();
     let keys = *n.key().unwrap().public();
-    let env = xenonet_net::envelope::Envelope::seal_act(e, &machine, &keys, None, authority).unwrap();
+    let env = xenolib_net::envelope::Envelope::seal_act(e, &machine, &keys, None, authority).unwrap();
     n.envelope_from(from.name, env);
 }
 
 /// Whether `h` applied its author's feed as far as `e`.
-fn took(h: &Host, e: &xenonet_net::feed::FeedEntry) -> bool {
+fn took(h: &Host, e: &xenolib_net::feed::FeedEntry) -> bool {
     h.world.store.with(|s| s.db().feed_heads(&e.group).unwrap().iter().any(|(author, at)| *author == e.author && *at >= e.pos()))
 }
 
@@ -2175,7 +2178,7 @@ fn handoff_state(h: &Host, n: u32) -> Option<String> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 6)]
 async fn a_compaction_ends_what_its_live_set_no_longer_holds() {
-    use xenonet_net::feed::Kind as EntryKind;
+    use xenolib_net::feed::Kind as EntryKind;
     let root = std::env::temp_dir().join(format!("xenonet-net-compact-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
@@ -2226,7 +2229,7 @@ async fn all_done(finished: std::sync::mpsc::Receiver<&'static str>, n: usize, s
 
 fn close_links(h: &Host) {
     for l in h.svc.node().shared().link2().unwrap().links.mesh().links() {
-        l.close(xenonet_net::dial::Close::Done);
+        l.close(xenolib_net::dial::Close::Done);
     }
 }
 
@@ -2237,8 +2240,8 @@ fn close_links(h: &Host) {
 /// lock it, so the transaction never waits for them.
 #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
 async fn nothing_waits_for_the_store_while_it_holds_what_a_transaction_reads() {
+    use xenolib_net::feed::Kind as EntryKind;
     use xenonet_engine::delivery::policy::Guard;
-    use xenonet_net::feed::Kind as EntryKind;
     let root = std::env::temp_dir().join(format!("xenonet-net-store-order-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
@@ -2256,7 +2259,7 @@ async fn nothing_waits_for_the_store_while_it_holds_what_a_transaction_reads() {
                 // The threads below are waiting for the store by now.
                 std::thread::sleep(Duration::from_millis(1500));
                 let g = xenonet_service::compose::runtime::ground::governance(&world).unwrap();
-                let facts = xenonet_net::ground::within(&network, || g.facts());
+                let facts = xenolib_net::ground::within(&network, || g.facts());
                 assert!(facts.view.is_some());
                 let _ = g.identity().person_id();
                 g.identity().with_seen(|_| Ok(())).unwrap();
@@ -2302,8 +2305,8 @@ async fn nothing_waits_for_the_store_while_it_holds_what_a_transaction_reads() {
 /// answered with a receipt, and nobody waits for good.
 #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
 async fn machines_that_send_to_each_other_over_a_link_that_drops_never_stop() {
+    use xenolib_model::ops::{Kind, Outgoing, To};
     use xenonet_engine::delivery::policy::Guard;
-    use xenonet_model::ops::{Kind, Outgoing, To};
     const THREADS: usize = 3;
     const EACH: usize = 60;
     let root = std::env::temp_dir().join(format!("xenonet-net-both-ways-{}", std::process::id()));
@@ -2391,7 +2394,7 @@ async fn messages_with_no_receipt_go_again_when_their_recipient_comes_back() {
 /// range as a Compacted answer.
 #[tokio::test(flavor = "multi_thread", worker_threads = 6)]
 async fn a_compaction_keeps_a_claim_that_was_made_again() {
-    use xenonet_net::feed::Kind as EntryKind;
+    use xenolib_net::feed::Kind as EntryKind;
     let root = std::env::temp_dir().join(format!("xenonet-net-compact-claim-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
@@ -2444,8 +2447,8 @@ async fn a_compaction_keeps_a_claim_that_was_made_again() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 6)]
 async fn feeds_fill_a_gap_take_a_repeat_once_resend_after_a_restart_and_freeze_on_a_fork() {
-    use xenonet_id::sign::{KeyHome, SeedSigner, Signer};
-    use xenonet_net::feed::{FeedEntry, Kind as EntryKind, Link, Writer};
+    use xenolib_id::sign::{KeyHome, SeedSigner, Signer};
+    use xenolib_net::feed::{FeedEntry, Kind as EntryKind, Link, Writer};
     let root = std::env::temp_dir().join(format!("xenonet-net-feeds-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
@@ -2476,7 +2479,7 @@ async fn feeds_fill_a_gap_take_a_repeat_once_resend_after_a_restart_and_freeze_o
     let foreign = w.write(&stranger, EntryKind::Handoff, now_ms() as u64, offer(3)).unwrap();
     hand(&b, &c, &foreign, None);
     let mut forged = FeedEntry { seq: 3, prev: Some(Link::to(e2.pos(), e2.hash())), body: offer(4), ..e2.clone() };
-    forged.sig = stranger.sign(xenonet_id::sign::Purpose::FEED, b"another entry").unwrap();
+    forged.sig = stranger.sign(xenolib_id::sign::Purpose::FEED, b"another entry").unwrap();
     hand(&b, &c, &forged, None);
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert!(!has_handoff(&c, 3) && !has_handoff(&c, 4), "neither taken");
@@ -2503,7 +2506,7 @@ async fn feeds_fill_a_gap_take_a_repeat_once_resend_after_a_restart_and_freeze_o
     let frozen = c.state().await["frozen"][0].clone();
     assert_eq!((frozen["author"].clone(), frozen["at"]["seq"].clone()), (json!(key.public().id()), json!(2)));
     let kept = xenonet_service::serve::kept_network(&c.ctx.cores).unwrap();
-    let doctor = xenonet_net::doctor::checks(&xenonet_net::files::Dir::new(c.dir.join("state").join("network"), kept), now_ms());
+    let doctor = xenolib_net::doctor::checks(&xenolib_net::files::Dir::new(c.dir.join("state").join("network"), kept), now_ms());
     let feeds = doctor.iter().find(|(id, _, _)| *id == "network.feeds").unwrap();
     assert_eq!(feeds.2["status"], "fail", "{}", feeds.2);
     assert!(feeds.2["detail"].as_str().unwrap().starts_with("laptop (at "), "{}", feeds.2);
@@ -2574,10 +2577,10 @@ async fn device(h: &Host) -> String {
 /// `h`'s window (its presence and its signature), once every machine holds
 /// it.
 async fn delegate<'a>(h: &Host, id: &str, devices: Vec<String>, all: impl IntoIterator<Item = &'a Host>) {
-    let mut d = xenonet_net::identity::person::Delegation::standard(id.into(), now_ms() as i64 + 3_600_000);
+    let mut d = xenolib_net::identity::person::Delegation::standard(id.into(), now_ms() as i64 + 3_600_000);
     let mut devices = devices;
     devices.sort();
-    d.devices = xenonet_net::identity::person::DeviceSet::Only(devices);
+    d.devices = xenolib_net::identity::person::DeviceSet::Only(devices);
     h.svc.node().shared().identity().delegate(true, d, now_ms() as i64).unwrap();
     for x in all {
         until(&format!("{} holds {id}", x.name), 10, || async { x.svc.node().shared().identity().chain().person().is_some_and(|p| p.delegations.contains_key(id)) }).await;
@@ -2625,7 +2628,7 @@ fn signed_intent_at(b: &Host, machine: &str, goal: &str, target: &str, project: 
         agent: None,
         note: None,
         outcome: None,
-        nonce: xenonet_id::codec::b64(&xenonet_id::codec::random::<16>().unwrap()),
+        nonce: xenolib_id::codec::b64(&xenolib_id::codec::random::<16>().unwrap()),
         authority: String::new(),
         made_at: now,
         ended_at: None,
@@ -2640,7 +2643,7 @@ fn signed_intent_at(b: &Host, machine: &str, goal: &str, target: &str, project: 
 }
 
 /// An entry of `from`'s feed, written now and handed to `to` alone.
-fn entry_to(from: &Host, to: &Host, kind: xenonet_net::feed::Kind, body: Value) {
+fn entry_to(from: &Host, to: &Host, kind: xenolib_net::feed::Kind, body: Value) {
     let e = from.svc.node().shared().write_entry(kind, body).unwrap();
     hand(from, to, &e, None);
 }
@@ -2659,8 +2662,8 @@ fn confirmation(h: &Host, project: &str) -> Value {
     let identity = h.svc.node().shared().identity().clone();
     let (person, device, at) = (identity.person_id().unwrap(), identity.device_id().unwrap(), now_ms() as i64);
     let words = format!("{person}\n{project}\n{device}\n{at}");
-    let (device, sig) = identity.sign_as_person(true, xenonet_id::sign::Purpose::CHECKOUT, words.as_bytes(), "").unwrap();
-    json!({ "project": project, "device": device, "at": at, "sig": xenonet_id::codec::b64(&sig) })
+    let (device, sig) = identity.sign_as_person(true, xenolib_id::sign::Purpose::CHECKOUT, words.as_bytes(), "").unwrap();
+    json!({ "project": project, "device": device, "at": at, "sig": xenolib_id::codec::b64(&sig) })
 }
 
 /// The person confirms `h`'s checkout of `project` at its window (the
@@ -2672,7 +2675,7 @@ fn confirm(h: &Host, project: &str) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
 async fn an_intent_made_on_one_machine_is_worked_on_the_one_it_names_and_reports_back() {
-    use xenonet_net::feed::Kind as EntryKind;
+    use xenolib_net::feed::Kind as EntryKind;
     let root = std::env::temp_dir().join(format!("xenonet-net-intents-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
@@ -2780,7 +2783,7 @@ async fn an_intent_made_on_one_machine_is_worked_on_the_one_it_names_and_reports
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
 async fn an_intent_for_any_machine_goes_to_one_taker_by_its_arbiter_alone() {
-    use xenonet_net::feed::Kind as EntryKind;
+    use xenolib_net::feed::Kind as EntryKind;
     let root = std::env::temp_dir().join(format!("xenonet-net-intents-any-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
@@ -2880,7 +2883,7 @@ async fn an_intent_for_any_machine_goes_to_one_taker_by_its_arbiter_alone() {
 /// names its machine.
 #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
 async fn a_take_and_an_assign_that_were_kept_and_not_sent_are_sent_later() {
-    use xenonet_net::feed::Kind as EntryKind;
+    use xenolib_net::feed::Kind as EntryKind;
     let root = std::env::temp_dir().join(format!("xenonet-net-intents-late-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
@@ -2999,7 +3002,7 @@ async fn an_intent_whose_run_printed_more_than_its_log_keeps_has_the_runs_last_w
 /// The person's cancel of the intent `id`, worked on `target`, signed by
 /// `h`'s device at its window.
 fn signed_cancel(h: &Host, id: &str, target: &str) -> Value {
-    use xenonet_authz::{Act, IntentId, IntentStep, MachineId, Resource};
+    use xenolib_authz::{Act, IntentId, IntentStep, MachineId, Resource};
     let identity = h.svc.node().shared().identity().clone();
     let intent = IntentId::new(id).unwrap();
     let resource = Resource::Intent { machine: MachineId::new(target).unwrap(), id: Some(intent.clone()) };
@@ -3015,7 +3018,7 @@ fn signed_cancel(h: &Host, id: &str, target: &str) -> Value {
 /// one it works are kept.
 #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
 async fn a_cancel_or_a_report_that_comes_before_its_intent_counts_once_the_intent_does() {
-    use xenonet_net::feed::Kind as EntryKind;
+    use xenolib_net::feed::Kind as EntryKind;
     let root = std::env::temp_dir().join(format!("xenonet-net-early-cancel-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
@@ -3293,7 +3296,7 @@ async fn what_a_restart_cut_short_is_ended_and_what_outlived_it_can_be_stopped()
 /// a copy that names a run another machine started.
 #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
 async fn a_resumed_turn_and_a_fork_of_a_run_desk_asked_for_still_reach_desk() {
-    use xenonet_model::ops::Kind;
+    use xenolib_model::ops::Kind;
     const CHILD: &str = "claude:0190d3e0-0000-7000-8000-0000000f0f01";
     let root = std::env::temp_dir().join(format!("xenonet-guest-resumed-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
@@ -3352,7 +3355,7 @@ async fn a_resumed_turn_and_a_fork_of_a_run_desk_asked_for_still_reach_desk() {
 /// names no such run is still dropped.
 #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
 async fn the_runs_a_machine_named_are_still_named_after_it_restarts() {
-    use xenonet_model::ops::Kind;
+    use xenolib_model::ops::Kind;
     let root = std::env::temp_dir().join(format!("xenonet-named-restart-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
@@ -3498,7 +3501,7 @@ async fn a_runs_prompt_is_taken_by_the_window_host_that_asked_for_it_and_not_by_
 /// kept there stays; the same release for atlas, which N2 is shown, works.
 #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
 async fn a_claim_release_in_a_project_the_network_is_not_shown_is_refused() {
-    use xenonet_model::ops::Kind;
+    use xenolib_model::ops::Kind;
     let root = std::env::temp_dir().join(format!("xenonet-release-unshown-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
@@ -3613,7 +3616,7 @@ async fn an_intent_runs_prompt_outside_the_delegation_reaches_the_machine_that_m
 /// started either.
 #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
 async fn an_intent_is_kept_taken_and_worked_only_for_a_project_its_network_is_shown() {
-    use xenonet_net::feed::Kind as EntryKind;
+    use xenolib_net::feed::Kind as EntryKind;
     let root = std::env::temp_dir().join(format!("xenonet-intent-shown-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
@@ -3669,7 +3672,7 @@ async fn an_intent_is_kept_taken_and_worked_only_for_a_project_its_network_is_sh
 /// members of that network get them.
 fn handoffs_written(h: &Host, network: &str) -> Vec<Value> {
     let kept = xenonet_service::serve::kept_network(&h.ctx.cores).unwrap();
-    kept.feed_out_after(network, xenonet_net::feed::Pos::ORIGIN, 1000).unwrap().into_iter().filter(|e| e.kind == xenonet_net::feed::Kind::Handoff).map(|e| e.body).collect()
+    kept.feed_out_after(network, xenolib_net::feed::Pos::ORIGIN, 1000).unwrap().into_iter().filter(|e| e.kind == xenolib_net::feed::Kind::Handoff).map(|e| e.body).collect()
 }
 
 fn ops_of(h: &Host, network: &str, id: &str) -> Vec<Value> {
@@ -3684,7 +3687,7 @@ fn ops_of(h: &Host, network: &str, id: &str) -> Vec<Value> {
 /// it was.
 #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
 async fn a_handoffs_accept_and_answer_go_only_where_the_offer_went_and_carry_none_of_it() {
-    use xenonet_model::ops::Kind;
+    use xenolib_model::ops::Kind;
     let root = std::env::temp_dir().join(format!("xenonet-handoff-nets-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
@@ -3739,7 +3742,7 @@ fn messages_to(recording: &Recording, host: &str, text: &str) -> Vec<Option<Stri
         .lock()
         .unwrap()
         .iter()
-        .filter(|o| o.kind == xenonet_model::ops::Kind::Message && o.to == xenonet_model::ops::To::Host(host.into()) && o.body["body"] == text)
+        .filter(|o| o.kind == xenolib_model::ops::Kind::Message && o.to == xenolib_model::ops::To::Host(host.into()) && o.body["body"] == text)
         .map(|o| o.network.clone())
         .collect()
 }
@@ -3822,7 +3825,7 @@ async fn a_message_goes_through_a_network_shown_both_projects_and_never_the_firs
 /// for hours: stored claims are held to what is shared now, as presence is.
 #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
 async fn a_claim_stored_before_its_project_was_unshared_warns_no_one() {
-    use xenonet_model::ops::Kind;
+    use xenolib_model::ops::Kind;
     let root = std::env::temp_dir().join(format!("xenonet-claim-unshared-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
@@ -3950,11 +3953,11 @@ async fn an_answer_to_a_prompt_goes_into_the_network_the_prompt_came_in() {
     let recording = Arc::new(Recording { inner: t.contractor.world.engine.net.get(), sends: Sends::On, sent: std::sync::Mutex::new(Vec::new()) });
     t.contractor.world.engine.net.set(recording.clone());
     let ask = json!({ "op": "ask", "id": "ask_answer_network", "session": "claude:ffffffff-0001", "run": "run_1", "title": "a run", "tool": "Bash", "input": "npm test", "at": now_ms(), "until": now_ms() + 60e3 });
-    xenonet_net::ground::within(&t.n2, || xenonet_service::compose::runtime::asks::take_ask(&t.contractor.world, "desk", &ask));
+    xenolib_net::ground::within(&t.n2, || xenonet_service::compose::runtime::asks::take_ask(&t.contractor.world, "desk", &ask));
     assert_eq!(asks_shown(&t.contractor).await, ["ask_answer_network"]);
     let (s, v) = t.contractor.window("POST", "/api/runs/answer", json!({ "ask": "ask_answer_network", "decision": "deny" })).await;
     assert_eq!((s, v["host"].clone()), (200, json!("desk")), "{v}");
-    let answers: Vec<Option<String>> = recording.sent.lock().unwrap().iter().filter(|o| o.kind == xenonet_model::ops::Kind::Operator).map(|o| o.network.clone()).collect();
+    let answers: Vec<Option<String>> = recording.sent.lock().unwrap().iter().filter(|o| o.kind == xenolib_model::ops::Kind::Operator).map(|o| o.network.clone()).collect();
     assert_eq!(answers, vec![Some(t.n2.clone())], "the answer goes into N2, where the prompt came in");
     drop(t);
     let _ = std::fs::remove_dir_all(root);
@@ -4026,7 +4029,7 @@ async fn work_on_a_project_unshared_since_is_still_cancelled_and_stops_by_itself
 /// still hears that it was taken.
 #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
 async fn a_handoff_taken_or_lapsed_is_heard_after_its_project_is_unshared() {
-    use xenonet_model::ops::Kind;
+    use xenolib_model::ops::Kind;
     let root = std::env::temp_dir().join(format!("xenonet-settled-unshared-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
@@ -4125,8 +4128,8 @@ async fn a_message_waiting_in_the_outbox_is_held_to_what_is_shared_when_it_is_se
 /// the intent out, in N1 or anywhere.
 #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
 async fn a_take_from_another_network_is_not_kept_nor_does_it_assign_the_intent() {
-    use xenonet_model::ops::Kind;
-    use xenonet_net::feed::Kind as EntryKind;
+    use xenolib_model::ops::Kind;
+    use xenolib_net::feed::Kind as EntryKind;
     let root = std::env::temp_dir().join(format!("xenonet-take-network-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
@@ -4205,7 +4208,7 @@ async fn a_handoff_taken_is_told_only_to_the_networks_the_offer_went_to() {
 /// a later tick finishes it, once.
 #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
 async fn a_handoff_taken_as_xenonet_stopped_is_still_told() {
-    use xenonet_model::ops::Kind;
+    use xenolib_model::ops::Kind;
     let root = std::env::temp_dir().join(format!("xenonet-settled-late-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
@@ -4271,7 +4274,7 @@ async fn a_network_whose_send_failed_is_told_later_that_a_handoff_was_taken() {
 /// ledger and would learn that session of desk's exists.
 #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
 async fn an_accept_names_a_session_only_to_a_network_that_knows_it() {
-    use xenonet_model::ops::Kind;
+    use xenolib_model::ops::Kind;
     let root = std::env::temp_dir().join(format!("xenonet-accept-known-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
@@ -4304,8 +4307,8 @@ async fn an_accept_names_a_session_only_to_a_network_that_knows_it() {
 #[derive(Default)]
 struct Reads(std::sync::Mutex<Vec<String>>);
 
-impl xenonet_net::svc2::LocalReads for Reads {
-    fn get(&self, path: &str) -> xenonet_net::dial::Fut<'_, Result<(u16, Value), (String, u16)>> {
+impl xenolib_net::svc2::LocalReads for Reads {
+    fn get(&self, path: &str) -> xenolib_net::dial::Fut<'_, Result<(u16, Value), (String, u16)>> {
         self.0.lock().unwrap().push(path.to_string());
         Box::pin(async move { Ok((200, json!({ "entries": [{ "role": "user", "text": "hello" }], "cursor": null }))) })
     }
@@ -4417,7 +4420,7 @@ async fn a_guest_starts_nothing_on_desk_until_desk_lets_its_network_and_then_onl
 /// that setting is, through the whole path.
 #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
 async fn a_message_from_the_guest_wakes_an_ended_atlas_session_and_never_a_ledger_one() {
-    use xenonet_model::ops::Kind;
+    use xenolib_model::ops::Kind;
     let root = std::env::temp_dir().join(format!("xenonet-guest-wake-ledger-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
@@ -4612,7 +4615,7 @@ async fn only_a_sandbox_that_keeps_the_disk_out_counts_as_confined() {
 /// one that isn't there. A network shown everything is not held to this.
 #[tokio::test(flavor = "multi_thread", worker_threads = 6)]
 async fn a_handoff_from_a_partly_shared_network_is_served_only_to_confined_sessions() {
-    use xenonet_model::ops::Kind;
+    use xenolib_model::ops::Kind;
     let root = std::env::temp_dir().join(format!("xenonet-guest-offers-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
@@ -4640,7 +4643,7 @@ async fn a_handoff_from_a_partly_shared_network_is_served_only_to_confined_sessi
 /// a_message_from_the_guest_wakes_an_ended_atlas_session_and_never_a_ledger_one.)
 #[tokio::test(flavor = "multi_thread", worker_threads = 6)]
 async fn a_partly_shared_networks_message_is_withheld_from_the_sessions_own_reads() {
-    use xenonet_model::ops::Kind;
+    use xenolib_model::ops::Kind;
     let root = std::env::temp_dir().join(format!("xenonet-guest-withheld-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
@@ -4655,7 +4658,7 @@ async fn a_partly_shared_networks_message_is_withheld_from_the_sessions_own_read
     from_tower["sender"] = json!(TOWER_SESSION);
     from_tower["agent"] = json!(t.tower.agt(TOWER_SESSION));
     {
-        use xenonet_model::ops::{Outgoing, To};
+        use xenolib_model::ops::{Outgoing, To};
         t.tower.svc.net().send(Outgoing { network: None, authority: None, to: To::Host("desk".into()), kind: Kind::Message, body: from_tower }).unwrap();
     }
     until("the tower's message is stored", 20, || async { stored_for(&t.desk, DESK_ATLAS).iter().any(|m| m == "From the tower.") }).await;
@@ -4762,7 +4765,7 @@ fn confine(t: &TwoNetworks, session: &str, folder: &Path) {
 /// outlasts the process, and the same session unmarked reaches all.
 #[tokio::test(flavor = "multi_thread", worker_threads = 6)]
 async fn a_session_a_partly_shared_network_reached_passes_nothing_on_outside_its_project() {
-    use xenonet_model::ops::Kind;
+    use xenolib_model::ops::Kind;
     let root = std::env::temp_dir().join(format!("xenonet-guest-taint-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
@@ -4821,7 +4824,7 @@ async fn a_session_a_partly_shared_network_reached_passes_nothing_on_outside_its
 /// console.
 #[tokio::test(flavor = "multi_thread", worker_threads = 6)]
 async fn an_actor_a_partly_shared_network_reached_reaches_only_what_that_network_is_shown() {
-    use xenonet_model::ops::Kind;
+    use xenolib_model::ops::Kind;
     let root = std::env::temp_dir().join(format!("xenonet-guest-taint-actor-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
@@ -4856,7 +4859,7 @@ async fn an_actor_a_partly_shared_network_reached_reaches_only_what_that_network
 /// marked session to it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 6)]
 async fn the_mark_a_partly_shared_network_left_survives_a_restart() {
-    use xenonet_model::ops::Kind;
+    use xenolib_model::ops::Kind;
     let root = std::env::temp_dir().join(format!("xenonet-guest-taint-restart-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
@@ -4883,8 +4886,8 @@ async fn the_mark_a_partly_shared_network_left_survives_a_restart() {
 /// positive control over the routes that take a session).
 #[tokio::test(flavor = "multi_thread", worker_threads = 6)]
 async fn a_marked_caller_may_use_only_the_routes_the_door_lists() {
+    use xenolib_model::ops::Kind;
     use xenonet_http::routes::rules::{marked_may, RULES};
-    use xenonet_model::ops::Kind;
     let root = std::env::temp_dir().join(format!("xenonet-guest-taint-door-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
@@ -4948,7 +4951,7 @@ async fn a_marked_caller_may_use_only_the_routes_the_door_lists() {
 /// Its title, to others, is words of XenoNet's own.
 #[tokio::test(flavor = "multi_thread", worker_threads = 6)]
 async fn what_a_marked_session_sends_marks_its_recipient_and_goes_round_no_rule() {
-    use xenonet_model::ops::Kind;
+    use xenolib_model::ops::Kind;
     let root = std::env::temp_dir().join(format!("xenonet-guest-taint-send-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
@@ -4994,7 +4997,7 @@ async fn what_a_marked_session_sends_marks_its_recipient_and_goes_round_no_rule(
 /// a session that accepts it is marked.
 #[tokio::test(flavor = "multi_thread", worker_threads = 6)]
 async fn a_guests_handoff_is_listed_in_fixed_words_and_accepting_it_marks() {
-    use xenonet_model::ops::Kind;
+    use xenolib_model::ops::Kind;
     let root = std::env::temp_dir().join(format!("xenonet-guest-taint-handoff-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
@@ -5022,7 +5025,7 @@ async fn a_guests_handoff_is_listed_in_fixed_words_and_accepting_it_marks() {
 /// that forgets whose copy it is leaves it held.
 #[tokio::test(flavor = "multi_thread", worker_threads = 6)]
 async fn a_marked_session_is_never_forked_and_a_copy_of_one_is_marked_in_the_store() {
-    use xenonet_model::ops::Kind;
+    use xenolib_model::ops::Kind;
     use xenonet_service::compose::runtime::{delivery, starts, taint};
     let root = std::env::temp_dir().join(format!("xenonet-guest-taint-fork-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
@@ -5061,7 +5064,7 @@ async fn a_marked_session_is_never_forked_and_a_copy_of_one_is_marked_in_the_sto
 /// window keeps all of it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 6)]
 async fn a_session_reading_the_engine_is_not_shown_a_guests_messages_or_a_marked_sessions_transcript() {
-    use xenonet_model::ops::Kind;
+    use xenolib_model::ops::Kind;
     let root = std::env::temp_dir().join(format!("xenonet-guest-taint-reads-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
@@ -5137,7 +5140,7 @@ async fn a_share_naming_an_actor_waits_for_that_actors_removal_to_finish() {
 /// (a plain `claude --resume`) is told so at its start, in fixed words.
 #[tokio::test(flavor = "multi_thread", worker_threads = 6)]
 async fn a_marked_session_opened_outside_a_xenonet_run_is_warned_at_its_start() {
-    use xenonet_model::ops::Kind;
+    use xenolib_model::ops::Kind;
     let root = std::env::temp_dir().join(format!("xenonet-guest-taint-start-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
@@ -5176,8 +5179,8 @@ fn reply_text(r: &xenonet_service::http::Reply) -> String {
 /// same way, does see it. A new route is covered when it joins the table.
 #[tokio::test(flavor = "multi_thread", worker_threads = 6)]
 async fn nothing_a_guest_authored_reaches_a_read_or_the_event_stream_of_a_caller_that_is_not_the_window() {
+    use xenolib_model::ops::Kind;
     use xenonet_http::routes::rules::RULES;
-    use xenonet_model::ops::Kind;
     use xenonet_service::http::ReplyBody;
     const S: &str = "SNTL7Q";
     let root = std::env::temp_dir().join(format!("xenonet-guest-sweep-{}", std::process::id()));
@@ -5406,7 +5409,7 @@ async fn sweep_call(h: &Host, method: &str, path: &str, headers: &[(&str, &str)]
 /// session in its app. The same asked of an unmarked session goes on.
 #[tokio::test(flavor = "multi_thread", worker_threads = 6)]
 async fn a_marked_session_is_not_handed_off_or_opened_in_an_app() {
-    use xenonet_model::ops::Kind;
+    use xenolib_model::ops::Kind;
     let root = std::env::temp_dir().join(format!("xenonet-guest-open-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
@@ -5444,7 +5447,7 @@ async fn a_marked_session_is_not_handed_off_or_opened_in_an_app() {
 /// receives it shows no agent or actor more than that.
 #[tokio::test(flavor = "multi_thread", worker_threads = 6)]
 async fn the_presence_of_a_marked_session_carries_no_detail_and_says_it_is_marked() {
-    use xenonet_model::ops::Kind;
+    use xenolib_model::ops::Kind;
     let root = std::env::temp_dir().join(format!("xenonet-guest-presence-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
@@ -5500,7 +5503,7 @@ async fn a_marked_session_with_no_sandbox_is_not_resumed_bare() {
 /// session says back, and anything else a guest wrote, is not in what either door answers.
 #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
 async fn a_marked_sessions_words_do_not_reach_an_actor_over_a2a_or_the_gateway() {
-    use xenonet_model::ops::Kind;
+    use xenolib_model::ops::Kind;
     use xenonet_service::a2a::{A2a, A2aCores, A2aParts, Limits};
     use xenonet_service::gateway::actor_gateway::{ActorGateway, GatewayCores, GatewayHooks, GatewayRequest};
     use xenonet_service::http::ReplyBody;
@@ -5657,13 +5660,13 @@ async fn shut(h: Host, state: &Path) {
 
 /// The next entry of the feed `state` holds, written with `key` while no
 /// service runs on it.
-fn write_offline(state: &Path, key: &dyn xenonet_id::sign::Signer, network: &str, n: u32) {
-    use xenonet_net::feed::Writer;
-    use xenonet_net::persist::{Persist, WriterAt};
+fn write_offline(state: &Path, key: &dyn xenolib_id::sign::Signer, network: &str, n: u32) {
+    use xenolib_net::feed::Writer;
+    use xenolib_net::persist::{Persist, WriterAt};
     let kept = xenonet_service::compose::net::StorePersist(Arc::new(xenonet_store::Db::open(state).unwrap()));
     let (author, at) = (key.public().id(), kept.feed_writer(network).unwrap().unwrap());
     let mut w = Writer::resume(author.clone(), network, at.inc, at.kept, at.loose, at.link, at.head);
-    let e = w.write(key, xenonet_net::feed::Kind::Handoff, now_ms() as u64, offer(n)).unwrap();
+    let e = w.write(key, xenolib_net::feed::Kind::Handoff, now_ms() as u64, offer(n)).unwrap();
     let at = WriterAt { inc: w.inc(), kept: w.kept(), loose: w.loose(), link: w.link(), head: w.head() };
     kept.put_feed_writer(network, &author, at, Some(&e)).unwrap();
 }
@@ -5674,7 +5677,7 @@ fn write_offline(state: &Path, key: &dyn xenonet_id::sign::Signer, network: &str
 /// from a new incarnation, and nothing freezes.
 #[tokio::test(flavor = "multi_thread", worker_threads = 6)]
 async fn a_machine_restored_from_a_backup_that_wrote_before_it_met_anyone_is_taken_again() {
-    use xenonet_net::feed::Kind as EntryKind;
+    use xenolib_net::feed::Kind as EntryKind;
     let root = std::env::temp_dir().join(format!("xenonet-net-restored-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
@@ -5738,7 +5741,7 @@ async fn a_machine_restored_from_a_backup_that_wrote_before_it_met_anyone_is_tak
 #[tokio::test(flavor = "multi_thread", worker_threads = 6)]
 async fn a_machine_back_after_its_presence_ended_shows_its_sessions_again() {
     use std::sync::atomic::Ordering;
-    use xenonet_model::ops::Net as _;
+    use xenolib_model::ops::Net as _;
     let root = std::env::temp_dir().join(format!("xenonet-net-presence-back-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
@@ -5760,7 +5763,7 @@ async fn a_machine_back_after_its_presence_ended_shows_its_sessions_again() {
     }
     for h in [&a, &b] {
         for l in link(h).mesh.links() {
-            l.close(xenonet_net::dial::Close::Done);
+            l.close(xenolib_net::dial::Close::Done);
         }
     }
     until("the connection goes", 20, || async { link(&a).links.peers().is_empty() && link(&b).links.peers().is_empty() }).await;

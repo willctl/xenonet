@@ -10,16 +10,16 @@ use async_trait::async_trait;
 use serde_json::{json, Map as JsonMap, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use xenolib_os::sync::Locked;
+use xenolib_text::time::now_ms;
 use xenonet_actors::demo::{Demo, Resolve, STEP_MS};
 use xenonet_actors::registry::{self, Actors as Registry, Fail, Host, CLOCK_MS, LIST_THROTTLE_MS, PRUNE_MS};
 use xenonet_actors::store::{self as rows, Tx};
 use xenonet_api::cores::{Actors, CoreError, R};
 use xenonet_api::From;
 use xenonet_engine::engine::Thrown;
-use xenonet_os::sync::Locked;
 use xenonet_store::engine::{row_json, EngineStore, Shared};
 use xenonet_store::sql::{self, Row, SqlError};
-use xenonet_text::time::now_ms;
 
 type Result<T> = std::result::Result<T, Thrown>;
 
@@ -151,11 +151,11 @@ impl DemoNames {
             let found = crate::compose::runtime::checkouts::found_of(dir, crate::compose::runtime::checkouts::Why::Repo)?;
             db.ensure(&found, now_ms() as i64).ok().map(|(c, _)| c.id.as_str().to_string())
         });
-        format!("project:{}", checkout.unwrap_or_else(|| xenonet_os::paths::path_key(dir).unwrap_or_default()))
+        format!("project:{}", checkout.unwrap_or_else(|| xenolib_os::paths::path_key(dir).unwrap_or_default()))
     }
 
     fn resolve(&self, kind: &str, what: &str) -> Value {
-        let file = || what.split('/').fold(self.projects_dir.clone(), |p, part| xenonet_os::paths::join(&p, part));
+        let file = || what.split('/').fold(self.projects_dir.clone(), |p, part| xenolib_os::paths::join(&p, part));
         match kind {
             "project" => json!(self.project(&file())),
             "session" => self.sessions.iter().find(|(t, _)| t == what).map_or(Value::Null, |(_, id)| json!(id)),
@@ -438,9 +438,9 @@ impl Actors for ActorsDriver {
     fn events(&self, since: Option<f64>, only: Option<&str>, view: Option<&str>, limit: f64) -> R<Value> {
         let mut o = JsonMap::new();
         if let Some(since) = since {
-            o.insert("since".into(), xenonet_text::json::number(since));
+            o.insert("since".into(), xenolib_text::json::number(since));
         }
-        o.insert("limit".into(), xenonet_text::json::number(limit));
+        o.insert("limit".into(), xenolib_text::json::number(limit));
         if let Some(view) = view {
             o.insert("view".into(), json!(view));
         }
@@ -456,7 +456,7 @@ impl Actors for ActorsDriver {
     }
     fn you_window(&self, state: &Value) {
         if let Ok(a) = self.side() {
-            let s = xenonet_text::text::display(state);
+            let s = xenolib_text::text::display(state);
             let _ = a.with(&self.0, |r, h| r.you_window(&s, now_ms(), h));
         }
     }
@@ -481,8 +481,8 @@ impl Actors for ActorsDriver {
     }
     fn said(&self, message: &Value) {
         let Ok(a) = self.side() else { return };
-        let to: Vec<String> = message.get("to").and_then(Value::as_array).map(|l| l.iter().map(xenonet_text::text::display).collect()).unwrap_or_default();
-        let from = xenonet_text::text::display(message.get("from").unwrap_or(&Value::Null));
+        let to: Vec<String> = message.get("to").and_then(Value::as_array).map(|l| l.iter().map(xenolib_text::text::display).collect()).unwrap_or_default();
+        let from = xenolib_text::text::display(message.get("from").unwrap_or(&Value::Null));
         let ts = message.get("ts").and_then(Value::as_f64);
         let _ = a.with(&self.0, |r, h| r.said(&from, &to, ts, h));
     }

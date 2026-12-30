@@ -30,7 +30,7 @@ pub struct Checkout {
     pub common: PathBuf,
     /// origin's URL, as its config writes it (url, never pushurl).
     pub origin: Option<String>,
-    /// origin's URL normalized (`xenonet_model::ids::normalize_remote`).
+    /// origin's URL normalized (`xenolib_model::ids::normalize_remote`).
     pub key: Option<String>,
     /// A linked worktree's main checkout.
     pub worktree_of: Option<PathBuf>,

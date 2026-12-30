@@ -15,7 +15,7 @@ use crate::ctx::{Answer, Ctx};
 use crate::http::{Reply, ReplyBody, Req, TOO_BIG};
 use crate::parts::{SvcAnswer, SvcCall};
 use std::sync::Arc;
-use xenonet_model::network::SVC_REQUEST_BODY;
+use xenolib_model::network::SVC_REQUEST_BODY;
 
 /// `/api/svc/…`, or None for any other path.
 pub async fn route(ctx: &Arc<Ctx>, req: &mut Req) -> Option<Answer> {

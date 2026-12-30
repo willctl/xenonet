@@ -198,12 +198,12 @@ mod tests {
         let mut apps = CellRunner::apps();
         apps.push(CellApp { app: "fake-agent".into(), program: "/bin/sh".into() });
         let runner = CellRunner::with_drivers(Arc::new(driver.clone()), Kind::Lima(LimaOptions::new(image)), home, apps).with_prefix("adytum-test-").expect("prefix");
-        let wall = wall_for_identity(&xenonet_authz::PersonId::new("git:x").unwrap()).expect("wall").to_string();
+        let wall = wall_for_identity(&xenolib_authz::PersonId::new("git:x").unwrap()).expect("wall").to_string();
         World { root, project, driver, runner, wall, how }
     }
 
     fn make_plan(w: &World, app: &str, prompt: &str) -> CellPlan {
-        let person = xenonet_authz::PersonId::new("git:x").unwrap();
+        let person = xenolib_authz::PersonId::new("git:x").unwrap();
         let req = CellRequest {
             wall: &w.wall,
             signer_id: &person,

@@ -105,7 +105,7 @@ fn read_token(codex: bool) -> String {
         let _ = std::io::stdin().read_to_end(&mut bytes);
         text = String::from_utf8_lossy(&bytes).into_owned();
     }
-    xenonet_text::text::trim(&text).to_string()
+    xenolib_text::text::trim(&text).to_string()
 }
 
 /// What the person is told to do for a ChatGPT sign-in: open OpenAI's page and enter the code.
@@ -185,7 +185,7 @@ fn list(flags: &Flags) -> Done {
     }
     let runs = v["runs"].as_array().cloned().unwrap_or_default();
     for r in &runs {
-        print(run_words(r, xenonet_text::time::now_ms()));
+        print(run_words(r, xenolib_text::time::now_ms()));
     }
     if runs.is_empty() {
         print("Nothing runs here unattended.");

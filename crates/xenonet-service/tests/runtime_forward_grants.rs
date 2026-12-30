@@ -3,13 +3,13 @@
 //! key with their presence, the actor collects grants under it, and only
 //! the one collected last forwards. Approving without presence, or from
 //! anywhere but the window, is refused; taking it back ends it. The
-//! person's device is a fake (xenonet-keys' `Fake`), never the machine's own.
+//! person's device is a fake (xenolib-keys' `Fake`), never the machine's own.
 
 use serde_json::{json, Value};
 use std::sync::Arc;
+use xenolib_authz::{Action, ActorGrant, ActorSlug, Binding, Schema, ACTOR_PREFIX};
 use xenonet_api::cores::{Cores, Grants, State, R};
 use xenonet_api::wire::WireEnv;
-use xenonet_authz::{Action, ActorGrant, ActorSlug, Binding, Schema, ACTOR_PREFIX};
 use xenonet_service::compose::runtime::grants::GrantsDriver;
 use xenonet_service::compose::runtime::{Runtime, Setup};
 
@@ -33,13 +33,13 @@ impl State for Empty {
 }
 
 /// The governance of a machine in no network.
-struct Alone(Arc<xenonet_net::identity::Identity>);
+struct Alone(Arc<xenolib_net::identity::Identity>);
 
-impl xenonet_net::ground::Governance for Alone {
-    fn facts(&self) -> xenonet_net::ground::Facts {
-        let now = xenonet_text::time::now_ms() as i64;
-        xenonet_net::ground::Facts {
-            machine: xenonet_authz::MachineId::new("local").expect("a machine's id"),
+impl xenolib_net::ground::Governance for Alone {
+    fn facts(&self) -> xenolib_net::ground::Facts {
+        let now = xenolib_text::time::now_ms() as i64;
+        xenolib_net::ground::Facts {
+            machine: xenolib_authz::MachineId::new("local").expect("a machine's id"),
             view: None,
             identity: self.0.clone(),
             synced_at: None,
@@ -47,7 +47,7 @@ impl xenonet_net::ground::Governance for Alone {
             narrowed: None,
         }
     }
-    fn identity(&self) -> Arc<xenonet_net::identity::Identity> {
+    fn identity(&self) -> Arc<xenolib_net::identity::Identity> {
         self.0.clone()
     }
     fn want_person(&self, _host: &str, _person: &str) {}
@@ -55,7 +55,7 @@ impl xenonet_net::ground::Governance for Alone {
 
 // A machine whose person's device says `yes` to every presence it's asked
 // for, or no to every one.
-fn world(name: &str, yes: bool) -> (Arc<Runtime>, Arc<xenonet_net::identity::Identity>, std::path::PathBuf) {
+fn world(name: &str, yes: bool) -> (Arc<Runtime>, Arc<xenolib_net::identity::Identity>, std::path::PathBuf) {
     let dir = std::env::temp_dir().join(format!("xenonet-runtime-fwd-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("a temp folder");
@@ -79,10 +79,10 @@ fn world(name: &str, yes: bool) -> (Arc<Runtime>, Arc<xenonet_net::identity::Ide
     cores.state = Arc::new(Empty);
     xenonet_platforms::install();
     let w = xenonet_service::compose::runtime::runtime(&cores, setup, &WireEnv::new("0.0.0")).expect("the area's parts");
-    let identity = xenonet_net::identity::Identity::open(
+    let identity = xenolib_net::identity::Identity::open(
         dir.join("state").join("identity"),
-        Arc::new(xenonet_net::persist::Memory::default()),
-        Some(Arc::new(xenonet_keys::Fake { allow: yes })),
+        Arc::new(xenolib_net::persist::Memory::default()),
+        Some(Arc::new(xenolib_keys::Fake { allow: yes })),
     )
     .expect("an identity");
     xenonet_service::compose::runtime::ground::set_governance(&w, Some(Arc::new(Alone(identity.clone()))));
@@ -90,8 +90,8 @@ fn world(name: &str, yes: bool) -> (Arc<Runtime>, Arc<xenonet_net::identity::Ide
 }
 
 fn key(byte: u8) -> String {
-    use xenonet_id::sign::Signer as _;
-    xenonet_id::sign::SeedSigner::from_seed(&[byte; 32], xenonet_id::sign::KeyHome::File).expect("a key").public().id()
+    use xenolib_id::sign::Signer as _;
+    xenolib_id::sign::SeedSigner::from_seed(&[byte; 32], xenolib_id::sign::KeyHome::File).expect("a key").public().id()
 }
 
 fn rights() -> Vec<String> {
@@ -119,11 +119,11 @@ async fn a_forward_grant_is_issued_with_presence_at_the_window_collected_renewed
     let first = g.collect_forward("xenolith", ALPN, &lith).expect("collected");
     let f = g.forward(&first, ALPN).expect("it forwards");
     assert_eq!((f.actor.as_str(), f.networks.clone()), ("xenolith", Some(nets.clone())));
-    assert!(f.until - xenonet_text::time::now_ms() as i64 > 29 * 86_400_000, "thirty days");
+    assert!(f.until - xenolib_text::time::now_ms() as i64 > 29 * 86_400_000, "thirty days");
     assert_eq!(g.forward_grants()[0]["state"], "granted");
     assert!(!g.forward_grants().to_string().contains(&first), "the window's list holds no grant");
     let db = w.store.with(|s| s.db().clone());
-    assert!(db.context_key(&lith, xenonet_text::time::now_ms() as i64).unwrap(), "the context key is recorded for the map");
+    assert!(db.context_key(&lith, xenolib_text::time::now_ms() as i64).unwrap(), "the context key is recorded for the map");
 
     // A renewal: the new one forwards, the one before is revoked.
     let second = g.collect_forward("xenolith", ALPN, &lith).expect("renewed");

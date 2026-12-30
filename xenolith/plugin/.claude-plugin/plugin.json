@@ -1,9 +1,0 @@
-{
-  "name": "xenolith",
-  "version": "__VERSION__",
-  "description": "Share decisions, preferences and project history across AI agents through MCP. Xenolith organizes notes into searchable Markdown pages.",
-  "author": {
-    "name": "willctl"
-  },
-  "keywords": ["memory", "shared-context", "mcp", "markdown", "shared-memory", "agents"]
-}

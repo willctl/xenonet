@@ -11,7 +11,7 @@ XenoNet is a background service on each machine, the `xenonet` command, MCP tool
 - [Identities](identities.md) says how XenoNet links each session and project to your Claude, ChatGPT, GitHub and git accounts.
 - [Sessions working together](agents.md) says how to connect Claude Code, Codex and Grok Build to XenoNet, so each session can see and message the others on your machine.
 - [Live delivery and scopes](live-delivery.md) says how messages reach sessions as they're sent, how to choose who gets them with selectors such as `project:atlas app:opencode`, what actors may see, and the guards against misuse.
-- [OpenCode sessions messaging each other](opencode-messaging.md) has a demo of OpenCode sessions messaging each other by title and by selector, with its measured times, and says how to set it up in your own projects.
+- [Message another OpenCode session](opencode-messaging.md) by title or selector.
 - [Actors](actors.md) covers you at the console, always-on agents and your own programs, which XenoNet shows on a layer of their own.
 - [Remote actors](cloud-assistants.md) covers pairing an agent in the cloud, such as an OpenAI dot, so it can read session statuses here without changing anything, and stopping it.
 - [A network across your machines](network.md) covers joining the machines you use, so their sessions see and message each other and you can act from any of them: starting a network, adding and removing machines, relays and mailboxes, sharing projects with each network, every machine's load in the Machines panel, and what crosses between machines.

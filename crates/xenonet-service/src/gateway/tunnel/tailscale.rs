@@ -5,8 +5,8 @@ use super::{version_in, Found, Kind, Run, Tool, Tunnel};
 use crate::gateway::actor_gateway::normal_host;
 use serde_json::{json, Value};
 use std::time::Duration;
-use xenonet_os::sync::Locked;
-use xenonet_text::json;
+use xenolib_os::sync::Locked;
+use xenolib_text::json;
 
 static TAILSCALE: Tool = Tool {
     name: "tailscale",
@@ -39,7 +39,7 @@ pub(super) const KIND: Kind = Kind {
 pub fn tailscale_self(text: &str) -> Value {
     let Ok(s) = json::parse(text) else { return json!({ "up": false, "why": "Tailscale's status isn't JSON" }) };
     let state = s.get("BackendState").and_then(Value::as_str);
-    let version = s.get("Version").map(xenonet_text::text::display).and_then(|v| version_in(&v));
+    let version = s.get("Version").map(xenolib_text::text::display).and_then(|v| version_in(&v));
     if state != Some("Running") {
         let why = match state {
             Some("NeedsLogin") => "Tailscale isn't signed in on this computer".to_string(),
@@ -54,7 +54,7 @@ pub fn tailscale_self(text: &str) -> Value {
     }
     let me = &s["Self"];
     let mut caps: Vec<String> = me["CapMap"].as_object().map(|m| m.keys().cloned().collect()).unwrap_or_default();
-    caps.extend(me["Capabilities"].as_array().cloned().unwrap_or_default().iter().map(xenonet_text::text::display));
+    caps.extend(me["Capabilities"].as_array().cloned().unwrap_or_default().iter().map(xenolib_text::text::display));
     let funnel = caps.iter().any(|c| c == "funnel" || c.starts_with("https://tailscale.com/cap/funnel"));
     json!({ "up": true, "version": version, "host": normal_host(me["DNSName"].as_str()), "funnel": funnel })
 }
@@ -84,7 +84,7 @@ pub fn funnel_of(conf: &Value, host: &str, port: u16) -> Value {
     if handlers.is_empty() {
         return json!({ "state": "none", "public": public });
     }
-    let proxy = |m: &str| handlers.get(m).and_then(|h| h.get("Proxy")).filter(|p| !p.is_null()).map(xenonet_text::text::display);
+    let proxy = |m: &str| handlers.get(m).and_then(|h| h.get("Proxy")).filter(|p| !p.is_null()).map(xenolib_text::text::display);
     let to_us = |m: &str, path: &str| proxy(m).is_some_and(|p| p.replacen("localhost", "127.0.0.1", 1).trim_end_matches('/') == format!("http://127.0.0.1:{port}{path}"));
     let ours = |m: &str| (m == FUNNEL_PATH && to_us(m, FUNNEL_PATH)) || (m == "/" && to_us(m, ""));
     if mounts.iter().any(|m| !ours(m)) {
@@ -115,7 +115,7 @@ impl Tunnel {
         let mut me = None;
         for t in &found {
             let out = self.host.run(&t.path, &["status".into(), "--json".into()], Duration::from_secs(5)).await;
-            if xenonet_text::text::trim(&out.stdout).is_empty() {
+            if xenolib_text::text::trim(&out.stdout).is_empty() {
                 continue;
             }
             me = Some(tailscale_self(&out.stdout));
@@ -126,7 +126,7 @@ impl Tunnel {
         let bin = found.iter().find(|t| t.version.is_some() && t.version.as_deref() == version).cloned().unwrap_or_else(|| found[0].clone());
         self.inner.locked().tailscale_bin = Some((self.host.now(), bin.clone()));
         if me["up"] != json!(true) {
-            let why = xenonet_text::text::display(&me["why"]);
+            let why = xenolib_text::text::display(&me["why"]);
             return (Some(bin), Some(me), Some(why));
         }
         if !me["host"].is_string() {
@@ -173,14 +173,14 @@ impl Tunnel {
         }
         let mut f = self.funnel_now(&bin, &host).await;
         if f["state"] == "shared" {
-            return self.set_state("failed", Some(format!("Tailscale already serves other paths on this computer's port 443 ({}), and Funnel would put them on the internet with the gateway: pick another tunnel, or move them", xenonet_text::text::display(&f["target"]))));
+            return self.set_state("failed", Some(format!("Tailscale already serves other paths on this computer's port 443 ({}), and Funnel would put them on the internet with the gateway: pick another tunnel, or move them", xenolib_text::text::display(&f["target"]))));
         }
         if f["state"] == "elsewhere" && !take_over {
             return self.set_state(
                 "failed",
                 Some(format!(
                     "Tailscale Funnel on this computer already forwards to {}, not to this XenoNet's gateway: Repair points it here instead",
-                    xenonet_text::text::display(&f["target"])
+                    xenolib_text::text::display(&f["target"])
                 )),
             );
         }
@@ -197,7 +197,7 @@ impl Tunnel {
             }
             f = self.funnel_now(&bin, &host).await;
             if f["state"] != "ours" {
-                let last = xenonet_text::text::trim(&said).split('\n').next_back().filter(|l| !l.is_empty()).unwrap_or("it said nothing").to_string();
+                let last = xenolib_text::text::trim(&said).split('\n').next_back().filter(|l| !l.is_empty()).unwrap_or("it said nothing").to_string();
                 return self.set_state("failed", Some(format!("tailscale funnel didn't take: {last}")));
             }
             (self.hooks.log)("gateway.tunnel", &format!("Tailscale Funnel forwards {host}{FUNNEL_PATH} alone to port {}", self.port));

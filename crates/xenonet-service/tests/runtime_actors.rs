@@ -68,10 +68,10 @@ fn world(name: &str, demo: bool) -> (Arc<Runtime>, Arc<Empty>, std::path::PathBu
     // A machine in no network, with its own identity: what roots and
     // decides its actors' tokens.
     // Its person's device is a fake that says yes, never the machine's own.
-    let identity = xenonet_net::identity::Identity::open(
+    let identity = xenolib_net::identity::Identity::open(
         dir.join("state").join("identity"),
-        Arc::new(xenonet_net::persist::Memory::default()),
-        Some(Arc::new(xenonet_keys::Fake { allow: true })),
+        Arc::new(xenolib_net::persist::Memory::default()),
+        Some(Arc::new(xenolib_keys::Fake { allow: true })),
     )
     .expect("an identity");
     xenonet_service::compose::runtime::ground::set_governance(&w, Some(Arc::new(Alone(identity))));
@@ -79,13 +79,13 @@ fn world(name: &str, demo: bool) -> (Arc<Runtime>, Arc<Empty>, std::path::PathBu
 }
 
 /// The governance of a machine in no network.
-struct Alone(Arc<xenonet_net::identity::Identity>);
+struct Alone(Arc<xenolib_net::identity::Identity>);
 
-impl xenonet_net::ground::Governance for Alone {
-    fn facts(&self) -> xenonet_net::ground::Facts {
-        let now = xenonet_text::time::now_ms() as i64;
-        xenonet_net::ground::Facts {
-            machine: xenonet_authz::MachineId::new("local").expect("a machine's id"),
+impl xenolib_net::ground::Governance for Alone {
+    fn facts(&self) -> xenolib_net::ground::Facts {
+        let now = xenolib_text::time::now_ms() as i64;
+        xenolib_net::ground::Facts {
+            machine: xenolib_authz::MachineId::new("local").expect("a machine's id"),
             view: None,
             identity: self.0.clone(),
             synced_at: None,
@@ -93,7 +93,7 @@ impl xenonet_net::ground::Governance for Alone {
             narrowed: None,
         }
     }
-    fn identity(&self) -> Arc<xenonet_net::identity::Identity> {
+    fn identity(&self) -> Arc<xenolib_net::identity::Identity> {
         self.0.clone()
     }
     fn want_person(&self, _host: &str, _person: &str) {}

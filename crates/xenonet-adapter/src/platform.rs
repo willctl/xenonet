@@ -23,8 +23,8 @@ use crate::watch::{Cursor, SessionEvent, WatchSpec};
 use serde_json::Value;
 use std::path::PathBuf;
 use std::sync::Arc;
-use xenonet_model::actions::HookEvent;
-use xenonet_os::paths::Zone;
+use xenolib_model::actions::HookEvent;
+use xenolib_os::paths::Zone;
 
 /// A hook an app sent, read into what the engine acts on.
 #[derive(Clone, Debug, PartialEq)]
@@ -297,7 +297,7 @@ pub trait Platform: Send + Sync {
     fn acp(&self, env: &dirs::CliEnv, platform: &str, home: &str, look: &mut dyn dirs::Look, can_run: &mut dyn FnMut(&str) -> bool) -> Option<AcpCommand> {
         let acp = self.app().acp.as_ref()?;
         let windows = platform == "win32";
-        let program = xenonet_os::paths::on_path(&acp.command, &env.path, env.pathext.as_deref(), windows, can_run).or_else(|| self.program(&env.dirs, platform, home, look))?;
+        let program = xenolib_os::paths::on_path(&acp.command, &env.path, env.pathext.as_deref(), windows, can_run).or_else(|| self.program(&env.dirs, platform, home, look))?;
         Some(AcpCommand { program, args: acp.args.clone() })
     }
 
@@ -373,8 +373,8 @@ pub fn sibling_roots(home: &str, prefix: &str, markers: &[&str], look: &mut dyn 
     let mut out: Vec<String> = names
         .into_iter()
         .filter(|n| n.starts_with(prefix) && n != prefix && !n.to_ascii_lowercase().contains(".json"))
-        .map(|n| xenonet_os::paths::join(home, &n))
-        .filter(|dir| markers.iter().any(|m| look.exists(&xenonet_os::paths::join(dir, m))))
+        .map(|n| xenolib_os::paths::join(home, &n))
+        .filter(|dir| markers.iter().any(|m| look.exists(&xenolib_os::paths::join(dir, m))))
         .collect();
     out.sort();
     out
@@ -437,7 +437,7 @@ impl Command for OnPath {
 }
 
 /// A zone of the map that groups the throwaway folders an app makes: its
-/// id, its name, and whether a folder's key (`xenonet_os::paths::path_key`)
+/// id, its name, and whether a folder's key (`xenolib_os::paths::path_key`)
 /// is one of them.
 #[derive(Clone, Copy, Debug)]
 pub struct Scratch {
@@ -454,7 +454,7 @@ pub fn scratch_zone(key: &str) -> Option<Zone> {
         return None;
     }
     let apps = platforms().iter().find_map(|p| p.scratch().filter(|s| (s.holds)(key)).map(|s| Zone { id: s.id, name: s.name, app: Some(p.id()) }));
-    apps.or_else(|| xenonet_os::paths::temp_zone(key).copied())
+    apps.or_else(|| xenolib_os::paths::temp_zone(key).copied())
 }
 
 /// A hook in Claude Code's shape (`session_id`, `cwd`, `tool_name`,
@@ -585,7 +585,7 @@ mod tests {
     #[test]
     fn sibling_roots_are_folders_that_hold_what_the_app_keeps() {
         // Built with the platform's own join, since that is what the code under test uses.
-        let at = |a: &str, b: &str| xenonet_os::paths::join(&xenonet_os::paths::join("/h", a), b);
+        let at = |a: &str, b: &str| xenolib_os::paths::join(&xenolib_os::paths::join("/h", a), b);
         let mut look = Home(vec![
             Box::leak(at(".claude-work", "projects").into_boxed_str()),
             Box::leak(at(".claude", "projects").into_boxed_str()),

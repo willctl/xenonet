@@ -30,7 +30,7 @@ xenonet-git.workspace = true
 [dev-dependencies]
 # tests/native.rs makes an OpenCode database to read.
 rusqlite.workspace = true
-xenonet-text.workspace = true
+xenolib-text.workspace = true
 xenonet-sources.workspace = true
 xenonet-adapter = { workspace = true, features = ["testing"] }
 # tests/watch.rs: a lister's environment names the service's runtime.

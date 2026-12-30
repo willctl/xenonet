@@ -10,10 +10,10 @@ use regex::Regex;
 use serde_json::{json, Value};
 use std::io::Write;
 use std::sync::OnceLock;
-use xenonet_os::error::Failure;
-use xenonet_os::files::{self, FsError};
-use xenonet_os::nodepath::NATIVE;
-use xenonet_text::text::display;
+use xenolib_os::error::Failure;
+use xenolib_os::files::{self, FsError};
+use xenolib_os::nodepath::NATIVE;
+use xenolib_text::text::display;
 
 pub const FEED: &str = "https://github.com/willctl/xenonet/releases/latest/download/components.json";
 const DOWNLOADS: &str = "https://github.com/willctl/xenonet/releases/latest/download/";
@@ -60,7 +60,7 @@ pub async fn component_updates(feed: &dyn Feed, env: &Env, m: &Machine) -> Resul
     if !res.ok() {
         return Err(Failure::msg("XenoNet could not check component updates. Try again later."));
     }
-    let manifest = xenonet_text::json::parse(&String::from_utf8_lossy(&res.body)).map_err(|e| Failure::with(e.to_string(), syntax_error()))?;
+    let manifest = xenolib_text::json::parse(&String::from_utf8_lossy(&res.body)).map_err(|e| Failure::with(e.to_string(), syntax_error()))?;
     let packages = match (manifest.get("format"), manifest.get("packages")) {
         (Some(f), Some(Value::Array(p))) if f == &json!(1) => p.clone(),
         _ => return Err(Failure::msg("Invalid component update manifest.")),
@@ -136,7 +136,7 @@ impl Download {
     pub fn new(file: &str, size: f64, sha256: &str) -> Result<Self, FsError> {
         let mut b = [0u8; 16];
         getrandom::fill(&mut b).expect("the system's random numbers");
-        let tmp = format!("{file}.{}.tmp", xenonet_text::utf16::hex(&b));
+        let tmp = format!("{file}.{}.tmp", xenolib_text::utf16::hex(&b));
         let mut o = std::fs::OpenOptions::new();
         o.write(true).create_new(true);
         #[cfg(unix)]

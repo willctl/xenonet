@@ -1,4 +1,4 @@
-//! Actors' grants (docs/design/direction.md, "Authorization"), for the
+//! Actors' grants (docs/design/authorization.md), for the
 //! cores outside the engine (the remote actors' connections and reads):
 //! one kind for every actor, a bot or a cloud assistant, minted from this
 //! start's token root, issued or widened with the person there, and
@@ -9,9 +9,9 @@ use crate::compose::runtime::ground::{ground, EngineGround};
 use crate::compose::runtime::Runtime;
 use serde_json::{json, Value};
 use std::sync::Arc;
+use xenolib_authz::{decide, Act, Action, ActorGrant, ActorSlug, Door, Principal, ReadScope, Request, Resource, Schema, Token, ACTOR_PREFIX};
+use xenolib_id::codec::sha256;
 use xenonet_api::cores::{Forwarding, Grants};
-use xenonet_authz::{decide, Act, Action, ActorGrant, ActorSlug, Door, Principal, ReadScope, Request, Resource, Schema, Token, ACTOR_PREFIX};
-use xenonet_id::codec::sha256;
 
 pub struct GrantsDriver(pub Arc<Runtime>);
 
@@ -128,7 +128,7 @@ impl Grants for GrantsDriver {
     }
 
     fn forward_grants(&self) -> Value {
-        let now = xenonet_text::time::now_ms() as i64;
+        let now = xenolib_text::time::now_ms() as i64;
         let rows = self.0.store.with(|s| s.db().forward_grants()).unwrap_or_default();
         Value::Array(
             rows.iter()
@@ -187,7 +187,7 @@ pub fn forward_scopes(key: &str, alpn: &str, networks: &[String]) -> Result<[u8;
     n.sort();
     n.dedup();
     let rows = scopes_hash(&json!({ "networks": n }));
-    Ok(xenonet_authz::Binding::new(Some(key), Some(alpn)).map_err(|e| e.message)?.scopes(&rows))
+    Ok(xenolib_authz::Binding::new(Some(key), Some(alpn)).map_err(|e| e.message)?.scopes(&rows))
 }
 
 /// The person approves a forward grant for `actor` (`Grants::approve_forward`):
@@ -202,7 +202,7 @@ pub fn approve_forward(w: &Runtime, at_window: bool, actor: &str, alpn: &str, ke
     if nets.is_empty() {
         return Err("a forward grant reaches at least one network".into());
     }
-    if let Some(n) = nets.iter().find(|n| xenonet_authz::NetworkId::new(n).is_err()) {
+    if let Some(n) = nets.iter().find(|n| xenolib_authz::NetworkId::new(n).is_err()) {
         return Err(format!("{n} isn't a network id (net_…)"));
     }
     let scopes = forward_scopes(key, alpn, &nets)?;
@@ -210,7 +210,7 @@ pub fn approve_forward(w: &Runtime, at_window: bool, actor: &str, alpn: &str, ke
     crate::compose::runtime::ground::present(w, at_window, actor, rights_of, scopes, reason)?;
     let db = w.store.with(|s| s.db().clone());
     let had = db.forward_grant(actor).map_err(|e| e.message)?;
-    let now = xenonet_text::time::now_ms() as i64;
+    let now = xenolib_text::time::now_ms() as i64;
     let g = xenonet_store::spaces::ForwardGrant { actor: actor.into(), alpn: alpn.into(), key: key.into(), networks: nets, rights: rights.to_vec(), approved: now, token: None };
     db.approve_forward(&g).map_err(|e| e.message)?;
     if let Some((id, _, _)) = had.and_then(|h| h.token) {
@@ -244,10 +244,10 @@ pub fn collect_forward(w: &Runtime, actor: &str, alpn: &str, key: &str) -> Resul
     let root = facts.identity.token_root(&facts.machine, facts.now).map_err(|_| "unapproved")?;
     let until = (facts.now + FORWARD_GRANT_MS).min(root.certificate().until());
     let grant = ActorGrant { actor: ActorSlug::new(actor).map_err(|_| "unapproved")?, network: None, rights: actions(&g.rights).map_err(|_| "unapproved")?, until };
-    let binding = xenonet_authz::Binding::new(Some(key), Some(alpn)).map_err(|_| "unapproved")?;
+    let binding = xenolib_authz::Binding::new(Some(key), Some(alpn)).map_err(|_| "unapproved")?;
     let token = root.mint_actor_with(&grant, &Schema::XENONET, &binding).map_err(|_| "unapproved")?;
     let text = token.encode(ACTOR_PREFIX).map_err(|_| "unapproved")?;
-    let ids: Vec<String> = token.revocation_ids().iter().map(|i| xenonet_id::codec::hex(i)).collect();
+    let ids: Vec<String> = token.revocation_ids().iter().map(|i| xenolib_id::codec::hex(i)).collect();
     db.set_forward_token(actor, &token.id(), &ids, until).map_err(|_| "unapproved")?;
     if let Some((old, _, _)) = &g.token {
         let _ = revoke(w, actor, old, "renewed");
@@ -261,7 +261,7 @@ pub fn collect_forward(w: &Runtime, actor: &str, alpn: &str, key: &str) -> Resul
 // Revokes the token whose first revocation id is `id`: the store records
 // it, and what it forwards ends.
 fn revoke(w: &Runtime, actor: &str, id: &str, reason: &str) -> Result<(), String> {
-    let at = xenonet_text::time::now_ms();
+    let at = xenolib_text::time::now_ms();
     w.store.with(|s| s.revoke_token(&json!({ "id": id, "actor": format!("actor:{actor}"), "reason": reason, "at": at }))).map_err(|e| e.to_string())
 }
 
@@ -279,7 +279,7 @@ pub struct Forward {
 /// A grant to forward `alpn` (`Grants::forward`): this machine's own
 /// actor's token, in its time and not revoked by `g`, whose `forward(alpn)`
 /// names exactly that ALPN.
-pub fn forward_grant(g: &dyn xenonet_authz::Ground, now: i64, text: &str, alpn: &str) -> Result<Forward, &'static str> {
+pub fn forward_grant(g: &dyn xenolib_authz::Ground, now: i64, text: &str, alpn: &str) -> Result<Forward, &'static str> {
     let token = match Token::parse(text, ACTOR_PREFIX, g, now) {
         Ok(t) => t,
         Err(e) if e.code == "revoked" => return Err("revoked"),
@@ -303,11 +303,11 @@ pub fn forward_grant(g: &dyn xenonet_authz::Ground, now: i64, text: &str, alpn: 
 }
 
 /// Whether `a` lets an actor Allow nothing more than `b`.
-fn within(a: &xenonet_authz::AllowScope, b: &xenonet_authz::AllowScope) -> bool {
+fn within(a: &xenolib_authz::AllowScope, b: &xenolib_authz::AllowScope) -> bool {
     let sessions = match (&a.sessions, &b.sessions) {
-        (_, xenonet_authz::Set::All) => true,
-        (xenonet_authz::Set::All, _) => false,
-        (xenonet_authz::Set::Only(x), xenonet_authz::Set::Only(y)) => x.iter().all(|s| y.contains(s)),
+        (_, xenolib_authz::Set::All) => true,
+        (xenolib_authz::Set::All, _) => false,
+        (xenolib_authz::Set::Only(x), xenolib_authz::Set::Only(y)) => x.iter().all(|s| y.contains(s)),
     };
     sessions && a.kinds.iter().all(|k| b.kinds.contains(k)) && a.until <= b.until
 }
@@ -354,7 +354,7 @@ pub fn set_allows(w: &Runtime, at_window: bool, slug: &str, scope: Option<&Value
         let scopes = serde_json::json!({ "allows": scope });
         crate::compose::runtime::ground::present(w, at_window, slug, rights, scopes_hash(&scopes), reason)?;
     }
-    let now = xenonet_text::time::now_ms();
+    let now = xenolib_text::time::now_ms();
     let allows = scope.map_or(Value::Null, |v| Value::String(v.to_string()));
     w.store.with(|s| s.put_scope(&serde_json::json!({ "token": token, "actor": format!("actor:{slug}"), "allows": allows, "at": now }))).map_err(|e| e.to_string())
 }
@@ -363,9 +363,9 @@ pub fn set_allows(w: &Runtime, at_window: bool, slug: &str, scope: Option<&Value
 mod tests {
     use super::*;
     use std::collections::BTreeSet;
-    use xenonet_authz::{ActorGrant, ActorSlug, Binding, Consent, Device, MachineId, NetworkId, RootCertificate, Schema, Settings, StandingGrant, TokenRoot};
-    use xenonet_id::codec::hex;
-    use xenonet_id::sign::{KeyHome, SeedSigner, Signer, VerifyingKey};
+    use xenolib_authz::{ActorGrant, ActorSlug, Binding, Consent, Device, MachineId, NetworkId, RootCertificate, Schema, Settings, StandingGrant, TokenRoot};
+    use xenolib_id::codec::hex;
+    use xenolib_id::sign::{KeyHome, SeedSigner, Signer, VerifyingKey};
 
     const NOW: i64 = 1_800_000_000_000;
 
@@ -377,29 +377,29 @@ mod tests {
         revoked: BTreeSet<String>,
     }
 
-    impl xenonet_authz::Ground for One {
+    impl xenolib_authz::Ground for One {
         fn own_machine(&self) -> &MachineId {
             &self.machine
         }
-        fn sees(&self, _: &NetworkId, _: Option<&xenonet_authz::ProjectId>) -> bool {
+        fn sees(&self, _: &NetworkId, _: Option<&xenolib_authz::ProjectId>) -> bool {
             false
         }
-        fn sees_actor(&self, _: &NetworkId, _: &xenonet_authz::ActorSlug) -> bool {
+        fn sees_actor(&self, _: &NetworkId, _: &xenolib_authz::ActorSlug) -> bool {
             false
         }
-        fn session_confined(&self, _: &xenonet_authz::SessionId) -> bool {
+        fn session_confined(&self, _: &xenolib_authz::SessionId) -> bool {
             false
         }
-        fn role(&self, _: &NetworkId, _: &MachineId) -> Option<xenonet_authz::Role> {
+        fn role(&self, _: &NetworkId, _: &MachineId) -> Option<xenolib_authz::Role> {
             None
         }
         fn settings(&self, _: Option<&NetworkId>) -> Settings {
             Settings::default()
         }
-        fn own_person(&self) -> Option<xenonet_authz::PersonId> {
+        fn own_person(&self) -> Option<xenolib_authz::PersonId> {
             None
         }
-        fn device(&self, _: &xenonet_authz::PersonId, _: &xenonet_authz::DeviceId) -> Option<Device> {
+        fn device(&self, _: &xenolib_authz::PersonId, _: &xenolib_authz::DeviceId) -> Option<Device> {
             None
         }
         fn revoked(&self, id: &[u8]) -> bool {
@@ -411,19 +411,19 @@ mod tests {
         fn signing_key(&self, machine: &MachineId) -> Option<VerifyingKey> {
             (machine == &self.machine).then(|| self.key.clone())
         }
-        fn consent(&self, _: &xenonet_authz::SessionId) -> Consent {
+        fn consent(&self, _: &xenolib_authz::SessionId) -> Consent {
             Consent::default()
         }
-        fn device_of(&self, _: &MachineId) -> Option<xenonet_authz::DeviceId> {
+        fn device_of(&self, _: &MachineId) -> Option<xenolib_authz::DeviceId> {
             None
         }
         fn delegations(&self) -> Vec<StandingGrant> {
             Vec::new()
         }
-        fn allow_scope(&self, _: &[u8]) -> Option<xenonet_authz::AllowScope> {
+        fn allow_scope(&self, _: &[u8]) -> Option<xenolib_authz::AllowScope> {
             None
         }
-        fn ask(&self, _: &xenonet_authz::AskId) -> Option<xenonet_authz::Asked> {
+        fn ask(&self, _: &xenolib_authz::AskId) -> Option<xenolib_authz::Asked> {
             None
         }
         fn governance_synced_at(&self) -> Option<i64> {

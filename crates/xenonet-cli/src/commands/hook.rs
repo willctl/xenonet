@@ -14,10 +14,10 @@ use crate::out::Done;
 use crate::sys;
 use std::io::{Read, Write};
 use std::time::Duration;
+use xenolib_os::log::{log_dir, Log, MAX_BYTES};
+use xenolib_text::json::Value;
+use xenolib_text::text::to_number;
 use xenonet_api::http;
-use xenonet_os::log::{log_dir, Log, MAX_BYTES};
-use xenonet_text::json::Value;
-use xenonet_text::text::to_number;
 
 pub const HELP: &str = include_str!("help/hook.txt");
 
@@ -34,7 +34,7 @@ pub fn port(flag: Option<&str>, env: Option<&str>) -> Option<u16> {
 #[expect(clippy::unnecessary_wraps, reason = "every command's run has the dispatcher's signature, and a hook never fails")]
 pub fn run(args: &[String], flags: &Flags) -> Done {
     // --port as JS's Number() reads the flag: on its own, it's 1.
-    let port_flag = flags.get("port").map(|v| if *v == Value::Bool(true) { "1".to_string() } else { xenonet_text::text::display(v) });
+    let port_flag = flags.get("port").map(|v| if *v == Value::Bool(true) { "1".to_string() } else { xenolib_text::text::display(v) });
     let plugin = flags.get("via").and_then(Value::as_str) == Some("plugin");
     Ok(hook(args.first().map(String::as_str), port_flag.as_deref(), plugin))
 }

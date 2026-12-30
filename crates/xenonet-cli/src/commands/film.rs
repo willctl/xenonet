@@ -11,8 +11,8 @@ use crate::reach::find;
 use crate::sys;
 use serde_json::{json, Map, Value};
 use std::time::Duration;
+use xenolib_text::units::{round, to_fixed};
 use xenonet_api::instances::instance;
-use xenonet_text::units::{round, to_fixed};
 
 pub const HELP: &str = include_str!("help/film.txt");
 
@@ -24,15 +24,15 @@ const CARDS_MS: f64 = 8000.0;
 
 /// filmSeconds(total): how long the film is, cards included.
 pub fn film_seconds(total: Option<&Value>) -> f64 {
-    let n = round(xenonet_text::text::to_number(total));
+    let n = round(xenolib_text::text::to_number(total));
     let n = if n == 0.0 || n.is_nan() { SECONDS.2 } else { n };
     n.clamp(SECONDS.0, SECONDS.1)
 }
 
 /// The frame --size names, WIDTHxHEIGHT, or None when it isn't one.
 pub fn frame(size: Option<&Value>) -> Option<(f64, f64)> {
-    let text = size.map_or_else(|| format!("{}x{}", STORY.0, STORY.1), xenonet_text::text::display);
-    let parts: Vec<f64> = text.split('x').map(|p| xenonet_text::text::to_number(Some(&Value::String(p.into())))).collect();
+    let text = size.map_or_else(|| format!("{}x{}", STORY.0, STORY.1), xenolib_text::text::display);
+    let parts: Vec<f64> = text.split('x').map(|p| xenolib_text::text::to_number(Some(&Value::String(p.into())))).collect();
     let (w, h) = (parts.first().copied().unwrap_or(f64::NAN), parts.get(1).copied().unwrap_or(f64::NAN));
     (w >= 320.0 && h >= 240.0).then_some((w, h))
 }
@@ -61,7 +61,7 @@ pub fn run(_args: &[String], flags: &Flags) -> Done {
         Some(th) => Some(th.clone()),
         None => find(&dev_flags).and_then(|dev| dev.get("/api/theme").ok()).and_then(|th| th.get("id").cloned()),
     }
-    .filter(|th| xenonet_text::text::truthy(Some(th)));
+    .filter(|th| xenolib_text::text::truthy(Some(th)));
     if let Some(theme) = &theme {
         // Drawn in place, without a reload: the driver returns once it's drawn.
         let port = instance(&id).map_or(f64::NAN, |i| f64::from(i.port));
@@ -75,11 +75,11 @@ pub fn run(_args: &[String], flags: &Flags) -> Done {
     start.insert("action".into(), json!("start"));
     start.insert("size".into(), json!([w, h]));
     start.insert("width".into(), json!(w));
-    if let Some(out) = flags.get("out").filter(|o| xenonet_text::text::truthy(Some(o))) {
+    if let Some(out) = flags.get("out").filter(|o| xenolib_text::text::truthy(Some(o))) {
         start.insert("file".into(), out.clone());
     }
     let started = cores::control_record(&id, &Value::Object(start))?;
-    print(c::dim(format!("Recording {} seconds…", xenonet_text::json::number_string(total))));
+    print(c::dim(format!("Recording {} seconds…", xenolib_text::json::number_string(total))));
     let since = now();
     let filmed = (|| -> Result<(), Fail> {
         cores::control_driver(&id, "film", &json!({ "seconds": seconds, "reveal": reveal }))?;
@@ -118,7 +118,7 @@ pub fn run(_args: &[String], flags: &Flags) -> Done {
         return Ok(0);
     }
     let wide = if on(&started, "width") { format!(", {} wide", t(&started, "width")) } else { String::new() };
-    let mb = to_fixed(have(&result, "bytes").map_or(f64::NAN, |b| xenonet_text::text::to_number(Some(b))) / 1e6, 1);
+    let mb = to_fixed(have(&result, "bytes").map_or(f64::NAN, |b| xenolib_text::text::to_number(Some(b))) / 1e6, 1);
     print(format!("{} {} {}", c::green("✓"), sys::tilde(&t(&result, "file")), c::dim(format!("({} s, {mb} MB{wide})", t(&result, "seconds")))));
     Ok(0)
 }

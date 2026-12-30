@@ -12,11 +12,11 @@ use regex::Regex;
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use std::sync::OnceLock;
-use xenonet_os::error::Failure;
-use xenonet_os::files::{self, FsError};
-use xenonet_os::nodepath::NATIVE;
-use xenonet_text::text::display;
-use xenonet_text::time::now_ms;
+use xenolib_os::error::Failure;
+use xenolib_os::files::{self, FsError};
+use xenolib_os::nodepath::NATIVE;
+use xenolib_text::text::display;
+use xenolib_text::time::now_ms;
 
 pub const COMPONENTS: [&str; 2] = ["service", "tools"];
 /// The macOS tray (XenoNet Tray.app) is a component too, though not one
@@ -66,7 +66,7 @@ pub fn is_sha(v: Option<&Value>) -> bool {
 
 /// The SHA-256 of bytes, in hex.
 pub fn digest(data: &[u8]) -> String {
-    xenonet_text::utf16::hex(&Sha256::digest(data))
+    xenolib_text::utf16::hex(&Sha256::digest(data))
 }
 
 /// Whether version a is newer than b.
@@ -112,7 +112,7 @@ pub fn current_component(component: &str, env: &Env, m: &Machine) -> Result<Opti
         Err(e) if e.is("ENOENT") => return Ok(None),
         Err(e) => return Err(e),
     };
-    let current = xenonet_text::json::parse(&text).map_err(|e| files::said(e.to_string()))?;
+    let current = xenolib_text::json::parse(&text).map_err(|e| files::said(e.to_string()))?;
     if current.is_null() {
         return Err(files::said("Cannot read properties of null (reading 'sha256')"));
     }
@@ -134,7 +134,7 @@ fn random_uuid() -> String {
     getrandom::fill(&mut b).expect("the system's random numbers");
     b[6] = (b[6] & 0x0f) | 0x40;
     b[8] = (b[8] & 0x3f) | 0x80;
-    let h = xenonet_text::utf16::hex(&b);
+    let h = xenolib_text::utf16::hex(&b);
     format!("{}-{}-{}-{}-{}", &h[..8], &h[8..12], &h[12..16], &h[16..20], &h[20..])
 }
 
@@ -151,7 +151,7 @@ pub fn select_component(component: &str, value: &Value, env: &Env, m: &Machine) 
             pointer.insert(k.into(), v.clone());
         }
     }
-    files::write_file(&tmp, xenonet_text::json::stringify(&Value::Object(pointer), 0).as_bytes(), Some(0o600))?;
+    files::write_file(&tmp, xenolib_text::json::stringify(&Value::Object(pointer), 0).as_bytes(), Some(0o600))?;
     files::rename(&tmp, &file)
 }
 
@@ -167,7 +167,7 @@ fn with_root(manifest: Value, root: &str, sha256: &Value) -> Value {
 
 fn read_json(file: &str) -> Result<Value, Failure> {
     let text = files::read_text(file)?;
-    xenonet_text::json::parse(&text).map_err(|e| Failure::msg(e.to_string()))
+    xenolib_text::json::parse(&text).map_err(|e| Failure::msg(e.to_string()))
 }
 
 /// Checks and unpacks a downloaded package beside the other versions of
@@ -239,7 +239,7 @@ async fn unpack_to(host: &dyn Lifecycle, bytes: &[u8], staging: &str, dest: &str
                 if files::exists(dest) {
                     break;
                 }
-                let code = xenonet_os::fs::code_of(&e);
+                let code = xenolib_os::fs::code_of(&e);
                 let mut err = FsError::of(e, "rename", staging);
                 if err.code.is_some() {
                     err.message = format!("{} -> '{dest}'", err.message);
@@ -299,7 +299,7 @@ pub async fn lock(host: &dyn Lifecycle, env: &Env, m: &Machine) -> Result<String
             return Err(e.into());
         }
         let text = files::read_text(&file)?;
-        let pid = xenonet_text::text::to_number(Some(&Value::String(text)));
+        let pid = xenolib_text::text::to_number(Some(&Value::String(text)));
         if pid > 0.0 {
             // There, or not (ESRCH); anything else is passed on.
             match host.alive(pid).await {

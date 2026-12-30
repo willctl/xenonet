@@ -10,9 +10,9 @@
 pub mod toml;
 
 use serde_json::{json, Map, Value};
+use xenolib_os::paths::tilde;
 use xenonet_adapter::apps::App;
 use xenonet_adapter::connect::{cli_json, event_list, events_of, hook_set, join, list_strings, Format, Found, Machine, Problem, Result, Shared};
-use xenonet_os::paths::tilde;
 
 /// The app's config format, for a connect.
 pub fn format(app: &App, shared: &Shared) -> Box<dyn Format> {
@@ -213,7 +213,7 @@ mod tests {
         let before = c.preview(&mut m);
         let entry = &before["apps"][0];
         assert_eq!((entry["installed"].as_bool(), entry["cli"].as_str()), (Some(false), None));
-        assert_eq!(entry["changes"][0]["where"], json!(xenonet_os::nodepath::join(&["~", ".grok", "config.toml"])));
+        assert_eq!(entry["changes"][0]["where"], json!(xenolib_os::nodepath::join(&["~", ".grok", "config.toml"])));
         assert_eq!(entry["notes"][0], json!("XenoNet can't find the grok command. Connecting writes Grok Build's settings all the same, for when you install it."));
 
         // Its folder is here (the fake machine knows paths, folders too).
@@ -244,7 +244,7 @@ mod tests {
             foreign["apps"][0]["notes"][1],
             json!(format!(
                 "{} names mcp_servers.xenonet in a form XenoNet doesn't edit. Take it out, or write it as a [mcp_servers.xenonet] table, and connect again.",
-                xenonet_os::nodepath::join(&["~", ".grok", "config.toml"])
+                xenolib_os::nodepath::join(&["~", ".grok", "config.toml"])
             ))
         );
         assert!(c.apply(&mut m, &["grok".to_string()]).unwrap_err().message.contains("doesn't edit"));

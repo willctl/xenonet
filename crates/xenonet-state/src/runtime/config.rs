@@ -8,8 +8,8 @@ use crate::runtime::util::lock;
 use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
+use xenolib_text::text::display;
 use xenonet_components::config::{config, Field, Finds};
-use xenonet_text::text::display;
 
 /// Longer than an app that works takes, a Codex server's start included.
 const LIST_WITHIN: std::time::Duration = std::time::Duration::from_secs(5);
@@ -98,7 +98,7 @@ impl xenonet_adapter::dirs::Look for Disk {
         Ok(out)
     }
     fn mtime(&mut self, p: &str) -> f64 {
-        std::fs::metadata(p).ok().and_then(|m| xenonet_os::fs::mtime_ms_of(&m).ok()).unwrap_or(f64::NAN)
+        std::fs::metadata(p).ok().and_then(|m| xenolib_os::fs::mtime_ms_of(&m).ok()).unwrap_or(f64::NAN)
     }
 }
 
@@ -169,9 +169,9 @@ impl MapConfig {
         let c = config(&argv, &env, home, platform, &mut finds);
         let json = |k: &str| match c.get(k) {
             Some(Field::Json(v)) => v.clone(),
-            Some(Field::Num(n)) => xenonet_text::json::number(*n),
+            Some(Field::Num(n)) => xenolib_text::json::number(*n),
             Some(Field::Set(list)) => json!(list),
-            Some(Field::Nums(ns)) => Value::Object(ns.iter().map(|(k, v)| (k.to_string(), xenonet_text::json::number(*v))).collect()),
+            Some(Field::Nums(ns)) => Value::Object(ns.iter().map(|(k, v)| (k.to_string(), xenolib_text::json::number(*v))).collect()),
             None => Value::Null,
         };
         let text = |k: &str| match json(k) {

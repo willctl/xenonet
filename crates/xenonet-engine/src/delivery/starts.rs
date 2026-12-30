@@ -67,7 +67,7 @@ pub const FRESH_MS: f64 = 120e3;
 /// nothing said), `off`, `vendor` with the domains the run may reach, or
 /// `cell`. It never holds a wall: a cell start runs behind the wall of the
 /// identity that signs it, which the machine that runs it works out from
-/// the verified act (`xenonet_authz::Confine` is what is signed).
+/// the verified act (`xenolib_authz::Confine` is what is signed).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum ConfineAsk {
     #[default]
@@ -645,7 +645,7 @@ pub fn clipped(text: &str) -> String {
 
 // What the requester is told of an answer, and the Allow card's warning,
 // are the data model's: the routes' made-up network says them too.
-pub use xenonet_model::starts::{answer_words, ENV_WARNING};
+pub use xenolib_model::starts::{answer_words, ENV_WARNING};
 
 /// Where your computer's credential store keeps the long-lived Claude Code
 /// token XenoNet's runs sign in with (`claude setup-token`'s), which goes

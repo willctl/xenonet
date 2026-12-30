@@ -7,7 +7,7 @@
 //!
 //! A run is held to the limits it starts with (`delivery::limits`). At its
 //! time or its steps, or when it is stopped, it and all it started are ended,
-//! what it started in a group of its own included (`xenonet_os::tree`), its
+//! what it started in a group of its own included (`xenolib_os::tree`), its
 //! record says what ended it, and its session is kept as ended for good.
 
 use crate::compose::runtime::platform;
@@ -20,15 +20,15 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use xenolib_os::process::Left;
+use xenolib_os::sync::Locked;
+use xenolib_text::time::now_ms;
 use xenonet_adapter::dirs::{self, CliEnv, Look, Unreadable};
 use xenonet_engine::delivery::limits::{self, Ended, Limits};
 use xenonet_engine::delivery::runs::{self, Run};
 use xenonet_engine::delivery::starts;
-use xenonet_os::process::Left;
-use xenonet_os::sync::Locked;
 use xenonet_store::delivery::RunRow;
 use xenonet_store::Db;
-use xenonet_text::time::now_ms;
 
 /// The disk as it is.
 struct Disk;
@@ -44,7 +44,7 @@ impl Look for Disk {
         Ok(out)
     }
     fn mtime(&mut self, p: &str) -> f64 {
-        std::fs::metadata(p).ok().and_then(|m| xenonet_os::fs::mtime_ms_of(&m).ok()).unwrap_or(f64::NAN)
+        std::fs::metadata(p).ok().and_then(|m| xenolib_os::fs::mtime_ms_of(&m).ok()).unwrap_or(f64::NAN)
     }
 }
 
@@ -68,7 +68,7 @@ fn cli_env() -> CliEnv {
 /// How an app is started as an ACP agent here, as its adapter finds it on
 /// this process's PATH or where its installer puts it under `home`.
 pub(crate) fn acp_command(app: &dyn xenonet_adapter::Platform, home: &str) -> Option<xenonet_adapter::AcpCommand> {
-    app.acp(&cli_env(), platform(), home, &mut Disk, &mut xenonet_os::paths::can_run)
+    app.acp(&cli_env(), platform(), home, &mut Disk, &mut xenolib_os::paths::can_run)
 }
 
 /// Opens a file only you can read: made with mode 0600 on unix, so it's
@@ -308,7 +308,7 @@ pub const SIGN_IN_FD: i32 = 3;
 enum Proc {
     Group(Spawned),
     #[cfg(unix)]
-    Held(xenonet_os::process::Held),
+    Held(xenolib_os::process::Held),
 }
 
 impl Proc {
@@ -369,7 +369,7 @@ impl Proc {
         match self {
             Proc::Group(s) => {
                 if matches!(s.try_wait(), Ok(None)) {
-                    xenonet_os::tree::kill_tree(s.pid());
+                    xenolib_os::tree::kill_tree(s.pid());
                 }
                 s.kill_group();
             }
@@ -416,7 +416,7 @@ fn spawn(how: &runs::Launch, cwd: &str, env: &[(String, String)], token: Option<
 fn spawn_held(how: &runs::Launch, cwd: &str, env: &[(String, String)], token: &str, deadline: Duration) -> Result<Proc, adytum::Error> {
     let mut c = std::process::Command::new(&how.program);
     c.args(&how.args).env_clear().envs(env.iter().map(|(k, v)| (k, v))).current_dir(cwd);
-    xenonet_os::process::Held::start(c, Some(deadline), Some(xenonet_os::process::Give { line: token, at: SIGN_IN_FD }))
+    xenolib_os::process::Held::start(c, Some(deadline), Some(xenolib_os::process::Give { line: token, at: SIGN_IN_FD }))
         .map(Proc::Held)
         .map_err(|source| adytum::Error::Spawn { program: how.program.clone().into(), source })
 }
@@ -472,7 +472,7 @@ fn row_of(r: &Run) -> RunRow {
 }
 
 fn alive(pid: f64) -> bool {
-    pid >= 0.0 && pid <= f64::from(u32::MAX) && xenonet_os::process::running(pid as u32, true)
+    pid >= 0.0 && pid <= f64::from(u32::MAX) && xenolib_os::process::running(pid as u32, true)
 }
 
 impl Runner {
@@ -528,7 +528,7 @@ impl Runner {
     fn drop_prompts(&self) {
         let Some(names) = self.dir.as_ref().and_then(|d| std::fs::read_dir(d.join("runs")).ok()) else { return };
         for e in names.flatten() {
-            let old = e.metadata().ok().and_then(|m| xenonet_os::fs::mtime_ms_of(&m).ok()).is_some_and(|at| at < self.since);
+            let old = e.metadata().ok().and_then(|m| xenolib_os::fs::mtime_ms_of(&m).ok()).is_some_and(|at| at < self.since);
             if old && e.path().extension().is_some_and(|x| x == "prompt") {
                 let _ = std::fs::remove_file(e.path());
             }
@@ -590,7 +590,7 @@ impl Runner {
     }
 
     fn keep_for_good(&self, session: String, why: Ended, at: f64) {
-        let kept = json!({ "ended": why.as_str(), "at": xenonet_text::json::number(at) });
+        let kept = json!({ "ended": why.as_str(), "at": xenolib_text::json::number(at) });
         let stored = self.db.as_ref().is_some_and(|db| db.set_setting(&format!("{}{session}", limits::FOR_GOOD), Some(&kept)).is_ok());
         if !stored {
             self.state.locked().for_good.insert(session, kept);
@@ -689,7 +689,7 @@ impl Runner {
         let Ok(names) = std::fs::read_dir(logs) else { return };
         let files: Vec<(String, f64)> = names
             .filter_map(Result::ok)
-            .map(|e| (e.file_name().to_string_lossy().into_owned(), e.metadata().ok().and_then(|m| xenonet_os::fs::mtime_ms_of(&m).ok()).unwrap_or(f64::NAN)))
+            .map(|e| (e.file_name().to_string_lossy().into_owned(), e.metadata().ok().and_then(|m| xenolib_os::fs::mtime_ms_of(&m).ok()).unwrap_or(f64::NAN)))
             .collect();
         for name in runs::stale_logs(&files, now_ms()) {
             let _ = std::fs::remove_file(logs.join(name));
@@ -716,8 +716,8 @@ impl Runner {
         // An app find_cli doesn't know (Grok Build) is on the PATH, or
         // where its adapter finds it.
         let env = cli_env();
-        let found = dirs::find_cli(t.app, &env, platform(), home, &mut Disk, &mut xenonet_os::paths::can_run)
-            .or_else(|| xenonet_os::paths::on_path(t.app, &env.path, env.pathext.as_deref(), cfg!(windows), &mut xenonet_os::paths::can_run))
+        let found = dirs::find_cli(t.app, &env, platform(), home, &mut Disk, &mut xenolib_os::paths::can_run)
+            .or_else(|| xenolib_os::paths::on_path(t.app, &env.path, env.pathext.as_deref(), cfg!(windows), &mut xenolib_os::paths::can_run))
             .or_else(|| xenonet_adapter::platforms().get(t.app)?.program(&env.dirs, platform(), home, &mut Disk));
         let started = match found {
             Some(program) => self.start(t, &program),
@@ -772,7 +772,7 @@ impl Runner {
         let pid = child.pid();
         // A job object: Adytum's exec has no process group on Windows.
         #[cfg(windows)]
-        let tree = xenonet_os::process::Tree::of(child.child_mut());
+        let tree = xenolib_os::process::Tree::of(child.child_mut());
         let run = Run {
             id: id.clone(),
             key: key.to_string(),
@@ -881,7 +881,7 @@ mod tests {
             std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o700)).unwrap();
         }
         let cwd = dir.to_string_lossy().into_owned();
-        let found = dirs::find_cli("claude", &CliEnv { path: cwd.clone(), ..CliEnv::default() }, platform(), "/nowhere", &mut Disk, &mut xenonet_os::paths::can_run).unwrap();
+        let found = dirs::find_cli("claude", &CliEnv { path: cwd.clone(), ..CliEnv::default() }, platform(), "/nowhere", &mut Disk, &mut xenolib_os::paths::can_run).unwrap();
         assert_eq!(found, bin.to_string_lossy());
         let db = Arc::new(Db::memory().unwrap());
         let r = Runner::new(Some(dir.clone()), Some(db.clone()));

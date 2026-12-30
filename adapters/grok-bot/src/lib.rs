@@ -1,5 +1,4 @@
-//! Grok Bot's adapter (docs/design/direction.md, "Adapters and
-//! surfaces"): its observer, which sees Grok Bot's app on this Mac and
+//! Grok Bot's adapter (docs/design/rust-core.md): its observer, which sees Grok Bot's app on this Mac and
 //! the commands it runs.
 
 use std::sync::{Arc, OnceLock};

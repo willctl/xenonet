@@ -9,9 +9,9 @@ use crate::out::{c, now, print, Done, Fail};
 use crate::sys;
 use serde_json::Value;
 use std::path::Path;
-use xenonet_os::log::{log_dir, read_logs, summarize, COMPONENTS, LEVELS};
-use xenonet_text::json::stringify;
-use xenonet_text::text::{display, is_space, trim};
+use xenolib_os::log::{log_dir, read_logs, summarize, COMPONENTS, LEVELS};
+use xenolib_text::json::stringify;
+use xenolib_text::text::{display, is_space, trim};
 
 pub const HELP: &str = include_str!("help/logs.txt");
 

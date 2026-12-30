@@ -22,18 +22,18 @@ serde_json.workspace = true
 tokio.workspace = true
 # An Allow is an Authorized that decide made for this ask; prompts' and
 # messages' text is Information.
-xenonet-authz.workspace = true
+xenolib-authz.workspace = true
 # The framing every delivered message and started prompt carries.
 xenonet-engine.workspace = true
 # Random ids.
-xenonet-os.workspace = true
+xenolib-os.workspace = true
 
 [dev-dependencies]
 # The registry, whose ACP commands the matrix of real agents must hold.
 xenonet-adapter.workspace = true
 serde.workspace = true
 # Presence for the Allow the tests make with decide.
-xenonet-id.workspace = true
+xenolib-id.workspace = true
 
 # The fake agent is this test binary run again with `fake-agent`, so the
 # test has a main of its own (libtest's would print on the agent's stdout).

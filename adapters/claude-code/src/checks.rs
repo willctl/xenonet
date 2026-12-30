@@ -4,11 +4,11 @@
 
 use async_trait::async_trait;
 use serde_json::{json, Value};
+use xenolib_text::text::{display, truthy};
+use xenolib_text::units::plural;
 use xenonet_adapter::check::{connected, folder, installed, privacy_fix, s, Facts, Folder, Release};
 use xenonet_adapter::platform::OnPath;
 use xenonet_adapter::{Check, CheckCtx, CheckRow, Slot, Stop, Verdict};
-use xenonet_text::text::{display, truthy};
-use xenonet_text::units::plural;
 
 /// The checks, in the order they show.
 pub fn all() -> Vec<Box<dyn Check>> {
@@ -60,7 +60,7 @@ impl Check for Auth {
         if truthy(r.get("timedOut")) {
             return Ok(Verdict::warn("claude auth status didn't answer in 6 seconds", None));
         }
-        let st = xenonet_text::json::parse(&s(r.get("stdout"))).ok();
+        let st = xenolib_text::json::parse(&s(r.get("stdout"))).ok();
         if let Some(st) = &st {
             if truthy(st.get("loggedIn")) {
                 let by = st.get("authMethod").filter(|v| truthy(Some(v))).map_or(String::new(), |m| format!(" with {}", display(m)));

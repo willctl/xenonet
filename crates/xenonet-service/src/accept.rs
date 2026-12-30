@@ -54,7 +54,7 @@ impl Accept {
 mod tests {
     use super::*;
     use std::sync::{Arc, Mutex};
-    use xenonet_os::sync::Locked;
+    use xenolib_os::sync::Locked;
 
     #[tokio::test(start_paused = true)]
     async fn a_failed_accept_waits_is_said_once_and_the_next_connection_is_taken() {

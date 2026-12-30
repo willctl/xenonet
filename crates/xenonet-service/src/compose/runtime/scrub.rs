@@ -5,7 +5,7 @@
 //! why it seems stuck) goes through it.
 
 use serde_json::{Map, Value};
-use xenonet_os::paths::path_key;
+use xenolib_os::paths::path_key;
 
 fn word(c: char) -> bool {
     c.is_ascii_alphanumeric() || c == '_'
@@ -121,13 +121,13 @@ impl Scrubber {
         let h = home.unwrap_or("").trim_end_matches(['\\', '/']).to_string();
         let mut swaps = Vec::new();
         let mut lengths = Vec::new();
-        if xenonet_text::utf16::len(&h) >= 2 {
+        if xenolib_text::utf16::len(&h) >= 2 {
             let mut forms = vec![h.clone(), h.replace('\\', "/")];
             if let Some(k) = path_key(&h) {
                 forms.push(k);
             }
             let forms = unique(forms);
-            lengths.extend(forms.iter().map(|f| xenonet_text::utf16::len(f)));
+            lengths.extend(forms.iter().map(|f| xenolib_text::utf16::len(f)));
             swaps.push(Swap::Whole { forms, stops: stop_wdd });
             swaps.push(Swap::Whole { forms: vec![dashed(&h)], stops: stop_wd });
         }
@@ -139,14 +139,14 @@ impl Scrubber {
             let parents = unique(vec![parent.to_string(), parent.replace('\\', "/")]);
             swaps.push(Swap::Named { parents, seps: &['\\', '/'], name: name.to_string(), stops: stop_wdd });
             swaps.push(Swap::Named { parents: vec![format!("{}-", dashed(parent))], seps: &[], name: name.to_string(), stops: stop_wd });
-            lengths.push(xenonet_text::utf16::len(f));
+            lengths.push(xenolib_text::utf16::len(f));
         }
         let shortest = if swaps.is_empty() { usize::MAX } else { lengths.into_iter().min().unwrap_or(usize::MAX) };
         Scrubber { swaps, shortest }
     }
 
     pub fn text(&self, s: &str) -> String {
-        if xenonet_text::utf16::len(s) < self.shortest {
+        if xenolib_text::utf16::len(s) < self.shortest {
             return s.to_string();
         }
         self.swaps.iter().fold(s.to_string(), |t, sw| sw.replace(&t))

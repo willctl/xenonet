@@ -28,7 +28,7 @@ use std::collections::HashMap;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
-use xenonet_text::text::{trim, truthy};
+use xenolib_text::text::{trim, truthy};
 
 /// The Agent SDK release whose readings these are, as the lenient
 /// readers pick their schema by it.
@@ -38,7 +38,7 @@ const CHUNK: u64 = 65536;
 const SCAN_MAX: u64 = 16 * 1024 * 1024;
 
 fn sorted_names(dir: &Path) -> Vec<std::fs::DirEntry> {
-    xenonet_os::paths::read_dir_sorted(dir).unwrap_or_default()
+    xenolib_os::paths::read_dir_sorted(dir).unwrap_or_default()
 }
 
 // ---------- the head and tail of a file ----------
@@ -105,7 +105,7 @@ fn head_tail(file: &Path) -> Option<HeadTail> {
         return None;
     }
     // To the nearest millisecond, as Node makes a Date of a file's time.
-    let mtime = xenonet_os::fs::mtime_ms_of(&meta).map_or(0.0, f64::round);
+    let mtime = xenolib_os::fs::mtime_ms_of(&meta).map_or(0.0, f64::round);
     let head = String::from_utf8_lossy(&head).into_owned();
     let tail = if size > CHUNK { Some(String::from_utf8_lossy(&read_at(&mut f, size - CHUNK, CHUNK).ok()?).into_owned()) } else { None };
     Some(HeadTail { mtime, size, stamp: Stamp::of(&meta), head, tail })
@@ -133,7 +133,7 @@ fn unescaped(raw: &str) -> String {
     if !raw.contains('\\') {
         return raw.to_string();
     }
-    xenonet_text::json::parse(&format!("\"{raw}\"")).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_else(|| raw.to_string())
+    xenolib_text::json::parse(&format!("\"{raw}\"")).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_else(|| raw.to_string())
 }
 
 fn starts(text: &str, pat: &str) -> Vec<usize> {
@@ -189,7 +189,7 @@ enum Said {
 }
 
 fn said(line: &str, key: &str, kind: Option<&str>) -> Said {
-    let Ok(v) = xenonet_text::json::parse(line) else { return Said::Broken };
+    let Ok(v) = xenolib_text::json::parse(line) else { return Said::Broken };
     if kind.is_some_and(|k| v.get("type").and_then(Value::as_str) != Some(k)) {
         return Said::Nothing;
     }
@@ -258,7 +258,7 @@ fn clean_title(raw: &str) -> String {
         out.push_str(&cut[from..m.start()]);
         from = m.end();
         let run = m.as_str();
-        let beside = |c: Option<char>| c.is_some_and(|c| !c.is_ascii() && !xenonet_text::text::is_space(c));
+        let beside = |c: Option<char>| c.is_some_and(|c| !c.is_ascii() && !xenolib_text::text::is_space(c));
         let holds =
             (beside(cut[..m.start()].chars().next_back()) || beside(cut[from..].chars().next())) && !run.chars().any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'));
         out.push(run.chars().find(|c| holds && joiner(*c)).unwrap_or(' '));
@@ -314,7 +314,7 @@ fn between<'a>(text: &'a str, open: &str, close: &str, line: bool) -> Option<&'a
     let mut from = 0;
     while let Some(s) = text[from..].find(open).map(|i| from + i + open.len()) {
         let e = text[s..].find(close)? + s;
-        if !line || !text[s..e].contains(xenonet_text::text::is_line_terminator) {
+        if !line || !text[s..e].contains(xenolib_text::text::is_line_terminator) {
             return Some(&text[s..e]);
         }
         from = s;
@@ -327,19 +327,19 @@ fn is_markup(text: &str) -> bool {
     if text.starts_with("[Request interrupted by user") && text.contains(']') {
         return true;
     }
-    let Some(tag) = xenonet_text::text::trim_start(text).strip_prefix('<') else { return false };
+    let Some(tag) = xenolib_text::text::trim_start(text).strip_prefix('<') else { return false };
     if !tag.starts_with(|c: char| c.is_ascii_lowercase()) {
         return false;
     }
     let after = tag.trim_start_matches(|c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-');
-    after.starts_with(|c: char| c == '>' || xenonet_text::text::is_space(c))
+    after.starts_with(|c: char| c == '>' || xenolib_text::text::is_space(c))
 }
 
 fn cut_200(text: &str) -> String {
-    if xenonet_text::utf16::len(text) <= 200 {
+    if xenolib_text::utf16::len(text) <= 200 {
         return text.to_string();
     }
-    format!("{}…", trim(xenonet_text::utf16::whole_head(text, 200)))
+    format!("{}…", trim(xenolib_text::utf16::whole_head(text, 200)))
 }
 
 // What someone typed in a user line. What to show when no line has a
@@ -396,7 +396,7 @@ fn first_prompt(head: &str) -> String {
         if line.contains("\"isCompactSummary\":true") || line.contains("\"isCompactSummary\": true") {
             continue;
         }
-        let Ok(obj) = xenonet_text::json::parse(line) else { continue };
+        let Ok(obj) = xenolib_text::json::parse(line) else { continue };
         if let Some(p) = prompt_of(&obj, &mut instead) {
             return p;
         }
@@ -435,7 +435,7 @@ fn continued_in(tail: &str) -> Option<String> {
         if !(line.contains("\"type\":\"continued-in\"") || line.contains("\"type\":\"user\"") || line.contains("\"type\":\"assistant\"")) {
             continue;
         }
-        let Ok(v) = xenonet_text::json::parse(line) else { continue };
+        let Ok(v) = xenolib_text::json::parse(line) else { continue };
         match v.get("type").and_then(Value::as_str) {
             Some("continued-in") => return v.get("continuedInSessionId").and_then(Value::as_str).filter(|i| is_uuid(i)).map(str::to_string),
             Some("assistant") if !truthy(v.get("isApiErrorMessage")) && v.get("message").and_then(|m| m.get("stop_reason")).is_some_and(Value::is_string) => return None,
@@ -484,8 +484,8 @@ fn continued_elsewhere(file: &Path, id: &str) -> bool {
 // A file Claude Code keeps beside the transcript, in the session's own
 // folder.
 fn sidecar(file: &Path, id: &str, name: &str) -> Option<Value> {
-    let bytes = xenonet_os::fs::read_capped(&file.parent()?.join(id).join(name), SIDECAR_MAX).ok()?;
-    xenonet_text::json::parse(&String::from_utf8_lossy(&bytes)).ok()
+    let bytes = xenolib_os::fs::read_capped(&file.parent()?.join(id).join(name), SIDECAR_MAX).ok()?;
+    xenolib_text::json::parse(&String::from_utf8_lossy(&bytes)).ok()
 }
 
 // The most of one that's read: they're a few hundred bytes.
@@ -500,14 +500,14 @@ fn sidecar_title(file: &Path, id: &str) -> Option<String> {
 fn archived_at(file: &Path, id: &str) -> Option<(bool, f64)> {
     let v = sidecar(file, id, "archived.json")?;
     let at = v.get("at").and_then(Value::as_str).filter(|a| a.contains('T') && (a.ends_with('Z') || a.contains('+') || a.rfind('-') > a.find('T')))?;
-    Some((v.get("archived")?.as_bool()?, xenonet_text::time::parse_iso(at)?))
+    Some((v.get("archived")?.as_bool()?, xenolib_text::time::parse_iso(at)?))
 }
 
 // When the last prompt in the text was sent: one unarchives a session.
 fn last_prompted(text: &str) -> Option<f64> {
     text.split('\n')
         .filter(|l| (l.contains("\"user\"") || l.contains("\"queued_command\"")) && !l.contains("\"tool_result\""))
-        .filter_map(|l| prompted_at(&xenonet_text::json::parse(l).ok()?))
+        .filter_map(|l| prompted_at(&xenolib_text::json::parse(l).ok()?))
         .fold(None, |a: Option<f64>, b| Some(a.map_or(b, |a| a.max(b))))
 }
 
@@ -559,7 +559,7 @@ fn prompted_at(e: &Value) -> Option<f64> {
     if blocks.iter().any(|b| is(b, "tool_result")) {
         return None;
     }
-    let texts: Vec<&str> = blocks.iter().map(|b| xenonet_text::text::trim_start(b.get("text").and_then(Value::as_str).unwrap_or(""))).collect();
+    let texts: Vec<&str> = blocks.iter().map(|b| xenolib_text::text::trim_start(b.get("text").and_then(Value::as_str).unwrap_or(""))).collect();
     let typed = if origin.is_some() {
         texts.iter().any(|t| !t.is_empty()) && !texts.iter().any(|t| t.starts_with("<command-name>"))
     } else {
@@ -568,7 +568,7 @@ fn prompted_at(e: &Value) -> Option<f64> {
     if !typed && !blocks.iter().any(|b| is(b, "image") || is(b, "document")) {
         return None;
     }
-    xenonet_text::time::parse_iso(e.get("timestamp").and_then(Value::as_str)?)
+    xenolib_text::time::parse_iso(e.get("timestamp").and_then(Value::as_str)?)
 }
 
 // ---------- listSessions ----------
@@ -620,7 +620,7 @@ impl Seen {
             sidechain: first_line.contains("\"isSidechain\":true") || first_line.contains("\"isSidechain\": true"),
             tail_title: title(tail),
             later_title: nonempty(title(head)).or_else(|| named(tail)).or_else(|| named(head)),
-            created: first_value(head, "timestamp").and_then(|s| xenonet_text::time::parse_iso(&s)),
+            created: first_value(head, "timestamp").and_then(|s| xenolib_text::time::parse_iso(&s)),
             later_summary: nonempty(last_said(tail, "lastPrompt", &[], None))
                 .or_else(|| nonempty(last_said(tail, "summary", &[], None)))
                 .or_else(|| first.clone())
@@ -649,7 +649,7 @@ fn listing(id: &str, file: &Path, t: &Seen) -> Option<Value> {
     let mut m = Map::new();
     m.insert("sessionId".into(), json!(id));
     m.insert("summary".into(), json!(summary));
-    m.insert("lastModified".into(), xenonet_text::json::number(t.mtime));
+    m.insert("lastModified".into(), xenolib_text::json::number(t.mtime));
     m.insert("fileSize".into(), json!(t.size));
     let mut put = |k: &str, v: Option<Value>| {
         if let Some(v) = v {
@@ -665,7 +665,7 @@ fn listing(id: &str, file: &Path, t: &Seen) -> Option<Value> {
     // Not the SDK's own field: the reader adds what the transcript says
     // started the session.
     put("entrypoint", text(&t.entrypoint));
-    put("createdAt", t.created.map(xenonet_text::json::number));
+    put("createdAt", t.created.map(xenolib_text::json::number));
     put("archived", archived.map(Value::Bool));
     Some(Value::Object(m))
 }
@@ -775,13 +775,13 @@ pub fn rename_session(projects_dir: &str, id: &str, title: &str) -> Result<(), S
     if title.is_empty() {
         return Err("title must be non-empty".into());
     }
-    let line = format!("{}\n", xenonet_text::json::stringify(&json!({ "type": "custom-title", "customTitle": title, "sessionId": id }), 0));
-    let folders = xenonet_os::paths::read_dir_sorted(Path::new(projects_dir)).map_err(|_| format!("Session {id} not found (no projects directory)"))?;
+    let line = format!("{}\n", xenolib_text::json::stringify(&json!({ "type": "custom-title", "customTitle": title, "sessionId": id }), 0));
+    let folders = xenolib_os::paths::read_dir_sorted(Path::new(projects_dir)).map_err(|_| format!("Session {id} not found (no projects directory)"))?;
     for d in folders {
         let file = d.path().join(format!("{id}.jsonl"));
         let mut f = match std::fs::OpenOptions::new().append(true).open(&file) {
             Ok(f) => f,
-            Err(e) if matches!(xenonet_os::fs::code_of(&e), Some("ENOENT" | "ENOTDIR")) => continue,
+            Err(e) if matches!(xenolib_os::fs::code_of(&e), Some("ENOENT" | "ENOTDIR")) => continue,
             Err(e) => return Err(e.to_string()),
         };
         if f.metadata().map_err(|e| e.to_string())?.len() == 0 {
@@ -801,7 +801,7 @@ mod tests {
 
     fn write(dir: &Path, id: &str, lines: &[Value]) {
         std::fs::create_dir_all(dir).expect("a folder");
-        let text: String = lines.iter().map(|l| xenonet_text::json::stringify(l, 0) + "\n").collect();
+        let text: String = lines.iter().map(|l| xenolib_text::json::stringify(l, 0) + "\n").collect();
         std::fs::write(dir.join(format!("{id}.jsonl")), text).expect("a transcript");
     }
 

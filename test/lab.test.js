@@ -82,8 +82,8 @@ test("a VM's settings file and guest.sh's values are quoted for the shell", { sk
 
 test("versions.json pins Node with its checksum, Claude Code, Codex, and iroh-relay at the workspace's iroh", () => {
   const v = JSON.parse(fs.readFileSync(lab("versions.json"), "utf8"));
-  const iroh = fs.readFileSync(path.join(root, "Cargo.toml"), "utf8").match(/^iroh = \{ version = "([^"]+)"/m)?.[1];
-  assert.ok(iroh, "Cargo.toml pins iroh");
+  const iroh = fs.readFileSync(path.join(root, "Cargo.lock"), "utf8").match(/^name = "iroh"\nversion = "([^"]+)"/m)?.[1];
+  assert.ok(iroh, "Cargo.lock pins iroh");
   assert.equal(v["iroh-relay"], iroh, "the relay check's iroh-relay is the iroh XenoNet uses");
   assert.match(v.node.version, /^22\.\d+\.\d+$/);
   assert.match(v.node.sha256["linux-arm64"], /^[0-9a-f]{64}$/);
@@ -134,20 +134,19 @@ test("the made-up repos: atlas-api on every host with one remote, the rest on on
 
 // ---------- the transport checks ----------
 
-// Subjects of commits on main before link/2, and the ones the plan names
-// for the pieces the checks wait on.
+// Synthetic subject lists for builds with different transport capabilities.
 const BEFORE = ["feat(net): the xenonet-net/2 envelope", "feat(log): relays, mailboxes and rekey chain ops; AddressRecord", "feat(net): Dial, the iroh endpoint and admission", "test(net): the turmoil harness"];
-const PLANNED = ["feat(net): link/2: hello, kept/loose/live streams, Want/Ack", "feat(net): fetch from any holder", "feat(net): mailboxes and Held receipts", "feat(net)!: several networks per machine", "feat(net): self-hosted relays: your own CA, listed relays only, doctor rows"];
+const CAPABILITIES = ["feat(net): link/2: hello, kept/loose/live streams, Want/Ack", "feat(net): fetch from any holder", "feat(net): mailboxes and Held receipts", "feat(net)!: several networks per machine", "feat(net): self-hosted relays: your own CA, listed relays only, doctor rows"];
 
-test("a transport check waits on the phase 5 commits it needs, found by their subjects", () => {
+test("a transport check waits on the capabilities it needs, found by their subjects", () => {
   assert.deepEqual(missing(Object.keys(LANDS), BEFORE), ["link/2", "holders", "mailboxes", "networks", "own relays"]);
-  assert.deepEqual(missing(Object.keys(LANDS), [...BEFORE, ...PLANNED]), []);
+  assert.deepEqual(missing(Object.keys(LANDS), [...BEFORE, ...CAPABILITIES]), []);
   assert.deepEqual(missing(["link/2"], ["docs: link/2 in the plan", "feat(net): link/2"]), [], "a feat(net) commit lands it");
   assert.deepEqual(missing(["mailboxes"], ["docs(net): mailboxes"]), ["mailboxes"], "only a feat(net) commit lands a piece");
-  assert.deepEqual(Object.values(LANDS).map((l) => l.commit), [9, 10, 11, 13, "13b"]);
+  assert.equal(new Set(Object.values(LANDS).map((l) => l.subject.source)).size, Object.keys(LANDS).length);
 });
 
-test("the transport checks: the plan's eight, the LAN's two and the own relay's four, each saying what it needs and changes", () => {
+test("the transport checks: LAN, relays and networks, each saying what it needs and changes", () => {
   const ids = CHECKS.map((c) => c.id);
   assert.deepEqual(ids, ["lan-udp", "lan-multicast", "mdns", "lan-message", ...RELAY_CHECKS, "mailbox", "gap", "skew", "networks", "restore"]);
   for (const c of CHECKS) {
@@ -170,7 +169,7 @@ test("the transport checks: the plan's eight, the LAN's two and the own relay's 
 // A made-up lab that answers each check as it should: two VMs in one
 // network (and vm1 in a second one), stand-ins whose messages and handoffs
 // arrive, and the firewall, clock and relay the checks change.
-function fakeLab({ subjects = [...BEFORE, ...PLANNED], network = true, relays = true } = {}) {
+function fakeLab({ subjects = [...BEFORE, ...CAPABILITIES], network = true, relays = true } = {}) {
   const sent = new Map();
   const goals = new Set();
   const lab = { nft: {}, clock: 0, off: new Set(), bytes: 0, own: [], ca: [], away: new Set() };
@@ -244,9 +243,9 @@ test("a transport check skips without both VMs, waits on missing code, and asks 
   const restore = CHECKS.find((c) => c.id === "restore");
   const skip = await runCheck(CHECKS.find((c) => c.id === "mdns"), { ...fakeLab({ subjects: BEFORE }), both: false });
   assert.equal(skip.status, "skip");
-  assert.match(skip.detail, /needs vm1 and vm2 running; this checkout waits on link\/2 \(phase 5 commit 9\)/);
+  assert.match(skip.detail, /needs vm1 and vm2 running; this checkout waits on link\/2/);
   const wait = await runCheck(CHECKS.find((c) => c.id === "gap"), fakeLab({ subjects: BEFORE }));
-  assert.deepEqual(wait, { status: "wait", detail: "not in this build yet: waits on link/2 (phase 5 commit 9), holders (phase 5 commit 10)" });
+  assert.deepEqual(wait, { status: "wait", detail: "not in this build yet: waits on link/2, holders" });
   // No network yet: what the owner runs, never a failure.
   assert.deepEqual(await runCheck(restore, fakeLab({ network: false })), { status: "owner", detail: OWNER.join });
   for (const id of RELAY_CHECKS) {
@@ -355,6 +354,14 @@ test("guest.sh parses, and so does each Node script it runs in a VM", { skip: !b
 });
 
 // ---------- Xenolith in the lab ----------
+
+test("the lab and CI build the same standalone Xenolith revision", () => {
+  const ci = fs.readFileSync(path.join(root, ".github/workflows/ci.yml"), "utf8");
+  const lab = fs.readFileSync(path.join(root, "scripts/lab/xenolith.sh"), "utf8");
+  const revision = ci.match(/repository: willctl\/xenolith\s+ref: ([0-9a-f]{40})\s/)?.[1];
+  assert.ok(revision, "CI pins the standalone checkout");
+  assert.equal(lab.match(/^  head=([0-9a-f]{40})$/m)?.[1], revision);
+});
 
 // The subjects of the commits on main that land Xenolith's pieces, and the one the grant's
 // minting will need (not built yet).
@@ -504,12 +511,12 @@ test("every Xenolith check passes on a lab that behaves; the code never goes int
 test("a Xenolith check skips without its VMs, waits on missing code, and says what the owner runs", async () => {
   const skip = await runXCheck(xcheck("xenolith-join"), fakeXenolith({ running: { vm2: false }, subjects: XLANDED.slice(0, 1) }));
   assert.equal(skip.status, "skip");
-  assert.match(skip.detail, /^needs vm1 and vm2 running; this checkout waits on sync\/2 \(phase 6 commit 13\), join\/1 \(phase 6 commit 14\)$/);
+  assert.match(skip.detail, /^needs vm1 and vm2 running; this checkout waits on sync\/2, join\/1$/);
   assert.deepEqual(await runXCheck(xcheck("xenolith-holder"), fakeXenolith({ vm3: false, subjects: XLANDED })), { status: "skip", detail: "the lab has no vm3 running" });
   // The rehearsal needs vm1 alone.
   assert.equal((await runXCheck(xcheck("xenolith-rehearsal"), fakeXenolith({ running: { vm2: false } }))).status, "ok");
   // Shared mode waits on the grant's minting, which main hasn't built.
-  assert.deepEqual(await runXCheck(xcheck("xenolith-shared"), fakeXenolith({ subjects: XLANDED })), { status: "wait", detail: "not in this build yet: waits on Xenolith's grant (not built yet: XenoNet minting Xenolith's grant)" });
+  assert.deepEqual(await runXCheck(xcheck("xenolith-shared"), fakeXenolith({ subjects: XLANDED })), { status: "wait", detail: "not in this build yet: waits on Xenolith's grant" });
   const shared = (o) => runXCheck(xcheck("xenolith-shared"), fakeXenolith(o));
   assert.deepEqual(await shared({ network: false }), { status: "owner", detail: OWNER.join });
   const detached = await shared({ attached: false });

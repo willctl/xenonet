@@ -37,7 +37,7 @@ fn pick(from: &Value, keys: &[&str]) -> Value {
 /// sessions in its adapter's words, as the doctor says them.
 fn reads(sources: &[Value]) -> Vec<String> {
     let count = |name: &str| sources.iter().find(|x| str(x, "name") == Some(name) && on(x, "ok")).and_then(|x| have(x, "count"));
-    let projects = count("projects").map(|n| plural(xenonet_text::text::to_number(Some(n)), "project"));
+    let projects = count("projects").map(|n| plural(xenolib_text::text::to_number(Some(n)), "project"));
     projects.into_iter().chain(xenonet_adapter::platforms().iter().filter_map(|p| p.counted_words(count(p.id())?))).collect()
 }
 

@@ -23,7 +23,6 @@
       "how": "live",
       "used": [
         "rust-toolchain.toml",
-        "xenolith/rust/rust-toolchain.toml",
         "deny.toml",
         "scripts/rust-coverage.mjs",
         "scripts/rust-release.mjs"
@@ -35,5 +34,5 @@
   ],
   "minimum": "1.91",
   "unverified": [],
-  "notes": "minimum is the crates' rust-version. Two other places name a release of their own and are to follow this one: xenolith/rust/rust-toolchain.toml and the image in .oss-scanner/Dockerfile, both on 1.99.1."
+  "notes": "The workspace sets the minimum Rust version. Xenolith and XenoLib pin their own toolchains."
 }

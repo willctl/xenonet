@@ -2,7 +2,7 @@
 // plan rows 1 and 3).
 //
 // What a holder of a space does with the entries it has
-// (crates/xenonet-log/src/space.rs, `Space::rebuild` and `Space::level`):
+// (crates/xenolib-log/src/space.rs, `Space::rebuild` and `Space::level`):
 // sequenced entries (the owner's shares, appended by the curator of their
 // epoch) and side entries (the owner's unshares, takes and moves) give the
 // effective chain by one rule, whatever order they came in. Each epoch's

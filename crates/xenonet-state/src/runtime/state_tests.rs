@@ -557,7 +557,7 @@ async fn a_push_and_a_confirmed_checkout_reach_the_page() {
     let atlas = of(&s.graph().expect("graph").expect("a map"), "atlas-api").expect("atlas-api");
     let path = s_of(&atlas, "path").expect("its folder").to_string();
     let git = |dir: &str, args: &[&str]| {
-        use xenonet_os::process::Background as _;
+        use xenolib_os::process::Background as _;
         let out = std::process::Command::new("git").no_window().args(xenonet_demo::GIT).args(args).current_dir(dir).output().expect("git");
         assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
         String::from_utf8_lossy(&out.stdout).trim().to_string()
@@ -610,7 +610,7 @@ async fn a_repos_watch_reads_it_again_when_its_head_moves() {
     let p = home.join("Projects").join("atlas");
     std::fs::create_dir_all(&p).expect("a project");
     let git = |args: &[&str]| {
-        use xenonet_os::process::Background as _;
+        use xenolib_os::process::Background as _;
         std::process::Command::new("git").no_window().args(xenonet_demo::GIT).args(args).current_dir(&p).output().expect("git")
     };
     git(&["init", "-q", "-b", "main"]);
@@ -679,12 +679,12 @@ async fn a_home_folders_own_sessions_and_projects() {
     let id = "0190d3e0-0000-7000-8000-00000000aaaa";
     let folder = home.join(".claude").join("projects").join(cwd.replace(|c: char| !c.is_ascii_alphanumeric(), "-"));
     std::fs::create_dir_all(&folder).expect("Claude Code's folder");
-    let ts = |ago: f64| xenonet_text::time::iso(now_ms() - ago);
+    let ts = |ago: f64| xenolib_text::time::iso(now_ms() - ago);
     let lines = [
         json!({ "type": "user", "uuid": "u1", "parentUuid": null, "sessionId": id, "cwd": cwd, "gitBranch": "main", "version": "2.0.1", "timestamp": ts(60e3), "message": { "role": "user", "content": "Add a health check route" } }),
         json!({ "type": "assistant", "uuid": "a1", "parentUuid": "u1", "sessionId": id, "cwd": cwd, "version": "2.0.1", "timestamp": ts(50e3), "message": { "id": "m1", "role": "assistant", "model": "claude-sonnet-4-5", "stop_reason": "end_turn", "usage": { "input_tokens": 10, "output_tokens": 20 }, "content": [{ "type": "text", "text": "Added GET /health." }] } }),
     ];
-    let text: String = lines.iter().map(|l| xenonet_text::json::stringify(l, 0) + "\n").collect();
+    let text: String = lines.iter().map(|l| xenolib_text::json::stringify(l, 0) + "\n").collect();
     std::fs::write(folder.join(format!("{id}.jsonl")), text).expect("a transcript");
     let mut env = process_env();
     env.insert("XENONET_CODEX_BIN".into(), json!("/nonexistent/codex"));
@@ -723,14 +723,14 @@ async fn a_home_folders_own_sessions_and_projects() {
     clean_up(&home);
 }
 
-// The gate of revision 9: a project space whose marker holds by the
+// A project space whose marker holds by the
 // context key Xenolith's grant names is tied to its project by prj_; an
 // edited marker, or one about the project from someone who doesn't own
 // it, ties nothing beyond the space's name. The space is named apart from
 // the project (atlas-notes), so a tie by name would find nothing.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_project_space_is_tied_by_its_signed_marker_not_its_folder() {
-    use xenonet_id::sign::{KeyHome, SeedSigner, Signer};
+    use xenolib_id::sign::{KeyHome, SeedSigner, Signer};
     const WILL: &str = "prs_wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww";
     let home = std::env::temp_dir().join(format!("xenonet-state-space-tie-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&home);
@@ -782,7 +782,7 @@ async fn a_project_space_is_tied_by_its_signed_marker_not_its_folder() {
     assert!(!tied, "no marker: by its name, atlas-notes, which no project has");
     let prj = s_of(&atlas, "projectId").expect("atlas's id").to_string();
     let marker = |about: &str, owner: &str, by: &SeedSigner| {
-        xenonet_log::space::marker::sign_parts("spc_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", about, "Z2VuZXNpcw", owner, true, by).expect("a marker")
+        xenolib_log::space::marker::sign_parts("spc_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", about, "Z2VuZXNpcw", owner, true, by).expect("a marker")
     };
     let write = |m: &Value| std::fs::write(space.join("xenolith-space.json"), m.to_string()).expect("the marker");
     let valid = marker(&prj, &format!("person:{WILL}"), &lith);
@@ -812,13 +812,13 @@ fn two_folders_world(tag: &str, named: &[&str], id: &str) -> (std::path::PathBuf
     std::fs::create_dir_all(&p).expect("a project");
     // As a person's home is named, and the folders in it are saved: without
     // the \\?\ that canonicalize puts in front on Windows.
-    let home_s = xenonet_os::fs::realpath_native(&home.to_string_lossy()).expect("the home");
+    let home_s = xenolib_os::fs::realpath_native(&home.to_string_lossy()).expect("the home");
     let cwd = std::path::Path::new(&home_s).join("Projects").join("atlas").to_string_lossy().into_owned();
-    let line = json!({ "type": "user", "uuid": "u1", "parentUuid": null, "sessionId": id, "cwd": cwd, "version": "2.0.1", "timestamp": xenonet_text::time::iso(now_ms() - 60e3), "message": { "role": "user", "content": "Add a health check route" } });
+    let line = json!({ "type": "user", "uuid": "u1", "parentUuid": null, "sessionId": id, "cwd": cwd, "version": "2.0.1", "timestamp": xenolib_text::time::iso(now_ms() - 60e3), "message": { "role": "user", "content": "Add a health check route" } });
     for folder in named {
         let at = std::path::Path::new(&home_s).join(folder).join("projects").join(cwd.replace(|c: char| !c.is_ascii_alphanumeric(), "-"));
         std::fs::create_dir_all(&at).expect("Claude Code's folder");
-        std::fs::write(at.join(format!("{id}.jsonl")), xenonet_text::json::stringify(&line, 0) + "\n").expect("a transcript");
+        std::fs::write(at.join(format!("{id}.jsonl")), xenolib_text::json::stringify(&line, 0) + "\n").expect("a transcript");
     }
     let mut env = process_env();
     env.insert("XENONET_CODEX_BIN".into(), json!("/nonexistent/codex"));
@@ -1071,7 +1071,7 @@ async fn a_folder_is_read_once_its_named_and_no_more_once_its_taken_away() {
     // Its next line is live. (Handed to the watcher, as its folder's watch
     // would say it: until that's up, it isn't heard.)
     let line = |text: &str| {
-        xenonet_text::json::stringify(&json!({ "type": "user", "timestamp": xenonet_text::time::iso(now_ms()), "message": { "role": "user", "content": text } }), 0) + "\n"
+        xenolib_text::json::stringify(&json!({ "type": "user", "timestamp": xenolib_text::time::iso(now_ms()), "message": { "role": "user", "content": text } }), 0) + "\n"
     };
     let append = |text: &str| std::io::Write::write_all(&mut std::fs::OpenOptions::new().append(true).open(&file).expect("its transcript"), line(text).as_bytes()).expect("a line");
     append("And a readiness one");
@@ -1336,7 +1336,7 @@ async fn a_root_on_a_drive_thats_out_holds_up_no_other_root() {
     let (home, home_s, cfg) = two_folders_world("drive", &[".claude"], id);
     let home_at = std::path::PathBuf::from(&home_s);
     let git = |dir: &std::path::Path, args: &[&str]| {
-        use xenonet_os::process::Background as _;
+        use xenolib_os::process::Background as _;
         let ran = std::process::Command::new("git").no_window().args(xenonet_demo::GIT).args(args).current_dir(dir).output().expect("git");
         assert!(ran.status.success(), "{ran:?}");
     };
@@ -1359,10 +1359,10 @@ async fn a_root_on_a_drive_thats_out_holds_up_no_other_root() {
     #[cfg(not(unix))]
     let ext = drive.join("work");
     let ran_in = drive.join("work").join("ledger").join("src").to_string_lossy().into_owned();
-    let line = json!({ "type": "user", "uuid": "u2", "parentUuid": null, "sessionId": "0190d3e0-0000-7000-8000-00000000eeee", "cwd": ran_in, "version": "2.0.1", "timestamp": xenonet_text::time::iso(now_ms() - 50e3), "message": { "role": "user", "content": "Close the month" } });
+    let line = json!({ "type": "user", "uuid": "u2", "parentUuid": null, "sessionId": "0190d3e0-0000-7000-8000-00000000eeee", "cwd": ran_in, "version": "2.0.1", "timestamp": xenolib_text::time::iso(now_ms() - 50e3), "message": { "role": "user", "content": "Close the month" } });
     let at = home_at.join(".claude").join("projects").join("-ledger");
     std::fs::create_dir_all(&at).expect("its folder");
-    std::fs::write(at.join("0190d3e0-0000-7000-8000-00000000eeee.jsonl"), xenonet_text::json::stringify(&line, 0) + "\n").expect("a transcript");
+    std::fs::write(at.join("0190d3e0-0000-7000-8000-00000000eeee.jsonl"), xenolib_text::json::stringify(&line, 0) + "\n").expect("a transcript");
 
     let store = crate::runtime::saved::in_memory();
     store.set_roots(&[ext.to_string_lossy().into_owned()]).expect("named");

@@ -24,8 +24,8 @@ pub mod state;
 
 use serde_json::{json, Value};
 use std::sync::Arc;
-use xenonet_model::ops::Net;
-use xenonet_net::sink::SinkSlot;
+use xenolib_model::ops::Net;
+use xenolib_net::sink::SinkSlot;
 
 pub use actors::{Actors, Registration, Reports, Runs, Spend, Wakes};
 pub use assistant::{AssistantService, AssistantSource, Audit, Connections, Forwarding, Grants, Tunnels};
@@ -134,7 +134,7 @@ pub fn reason(v: &Value) -> String {
     match v.get("reason") {
         Some(Value::String(s)) => s.clone(),
         Some(Value::Null) | None => "undefined".into(),
-        Some(other) => xenonet_text::text::display(other),
+        Some(other) => xenolib_text::text::display(other),
     }
 }
 
@@ -184,7 +184,7 @@ pub struct Cores {
     /// The person's intents, made here and heard of from the network.
     pub intents: Arc<dyn Intents>,
     /// The local door's decisions, and the app registry as the routes ask
-    /// it: the composition root's (xenonet-authz, the adapters).
+    /// it: the composition root's (xenolib-authz, the adapters).
     pub door: Arc<dyn LocalDoor>,
     pub apps: Arc<dyn Apps>,
     /// The actors' forwards over this machine's endpoint.
@@ -204,7 +204,7 @@ pub trait NetLink {
     fn sinks(&self) -> &Arc<SinkSlot>;
     /// The network's chains and the person on this machine, which the
     /// engine decides every incoming act on.
-    fn governance(&self) -> Option<Arc<dyn xenonet_net::ground::Governance>> {
+    fn governance(&self) -> Option<Arc<dyn xenolib_net::ground::Governance>> {
         None
     }
 }

@@ -38,14 +38,14 @@ use crate::re;
 use crate::secret_store::SECRET;
 use crate::store::{self, Tx};
 use serde_json::{json, Map, Value};
-use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
-use xenonet_os::sync::Locked;
-use xenonet_text::json::{number, stringify};
-use xenonet_text::text::display;
-use xenonet_text::text::truthy;
-use xenonet_text::utf16::{base64, base64_bytes};
+use xenolib_model::ids::hmac_sha256;
+use xenolib_os::sync::Locked;
+use xenolib_text::json::{number, stringify};
+use xenolib_text::text::display;
+use xenolib_text::text::truthy;
+use xenolib_text::utf16::{base64, base64_bytes};
 
 pub const WAKE_KINDS: [&str; 3] = ["webhook", "notify", "none"];
 const META: &str = "wakes";
@@ -205,7 +205,7 @@ fn num_text(n: f64) -> String {
 /// host), or a 400.
 pub fn check_wake_url(host: &mut dyn Host, raw: &Value) -> Result<(String, String)> {
     let s = if raw.is_null() { String::new() } else { display(raw) };
-    let s = xenonet_text::text::trim(&s);
+    let s = xenolib_text::text::trim(&s);
     if s.encode_utf16().count() > 2048 {
         return fail(400.0, "bad-request", "that URL is over 2,048 characters");
     }
@@ -222,18 +222,6 @@ pub fn check_wake_url(host: &mut dyn Host, raw: &Value) -> Result<(String, Strin
         return fail(400.0, "bad-request", "that address is link-local, which a wake never goes to");
     }
     Ok((u.href, u.host))
-}
-
-fn hmac_sha256(key: &[u8], msg: &[u8]) -> [u8; 32] {
-    let mut k = [0u8; 64];
-    if key.len() > 64 {
-        k[..32].copy_from_slice(&Sha256::digest(key));
-    } else {
-        k[..key.len()].copy_from_slice(key);
-    }
-    let pad = |x: u8| k.iter().map(|b| b ^ x).collect::<Vec<u8>>();
-    let inner = Sha256::new().chain_update(pad(0x36)).chain_update(msg).finalize();
-    Sha256::new().chain_update(pad(0x5c)).chain_update(inner).finalize().into()
 }
 
 /// Standard Webhooks' signature: v1, then the base64 HMAC-SHA256 of
@@ -264,7 +252,7 @@ pub fn wake_request(key: &str, actor: &str, unread: f64, version: &str, now: f64
     if !now.is_finite() || now.abs() > 8.64e15 {
         return Err(store::Error::new("Invalid time value"));
     }
-    let body = stringify(&json!({ "type": "xenonet.inbox", "timestamp": xenonet_text::time::iso(now), "data": { "actor": actor, "unread": number(unread) } }), 0);
+    let body = stringify(&json!({ "type": "xenonet.inbox", "timestamp": xenolib_text::time::iso(now), "data": { "actor": actor, "unread": number(unread) } }), 0);
     let stamp = num_text(timestamp);
     let mut headers = vec![
         ("content-type".to_string(), "application/json".to_string()),
@@ -814,7 +802,7 @@ impl Wakes {
             }
         });
         if !ok {
-            Self::log(h, &format!("{id}: {}", xenonet_text::text::template(out.get("why"))));
+            Self::log(h, &format!("{id}: {}", xenolib_text::text::template(out.get("why"))));
         }
         out
     }
@@ -1015,7 +1003,7 @@ impl Wakes {
                 None | Some(Value::Null) => String::new(),
                 Some(k) => display(k),
             };
-            let key = xenonet_text::text::trim(&key).to_string();
+            let key = xenolib_text::text::trim(&key).to_string();
             if !secret_ok(&key) {
                 return fail(400.0, "bad-request", "a webhook's key is 8 to 1,024 printable characters, without spaces, quotes or backslashes");
             }

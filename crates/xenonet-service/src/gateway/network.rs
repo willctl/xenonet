@@ -1,20 +1,20 @@
 //! The networks in the service (docs/design/network.md): this machine's
-//! nodes (xenonet-net), one per network it's in. No door serves the
+//! nodes (xenolib-net), one per network it's in. No door serves the
 //! network between machines: they reach each other on link/2.
 //!
-//! The engine reaches the networks through `net()` (`xenonet_model::ops::
+//! The engine reaches the networks through `net()` (`xenolib_model::ops::
 //! Net`) and plugs its `Sink` in with `sinks().set(…)`. Until it does, a
 //! sink that logs takes what arrives.
 
 use serde_json::Value;
 use std::path::Path;
 use std::sync::Arc;
-use xenonet_model::ops::Net;
-use xenonet_net::node::{Node, Options};
-use xenonet_net::nodes::Nodes;
-use xenonet_net::persist::Persist;
-use xenonet_net::sink::{LogFn, LogSink, SinkSlot};
-use xenonet_net::R;
+use xenolib_model::ops::Net;
+use xenolib_net::node::{Node, Options};
+use xenolib_net::nodes::Nodes;
+use xenolib_net::persist::Persist;
+use xenolib_net::sink::{LogFn, LogSink, SinkSlot};
+use xenolib_net::R;
 
 pub struct NetService {
     nodes: Arc<Nodes>,
@@ -83,7 +83,7 @@ impl xenonet_api::cores::NetLink for NetService {
         NetService::sinks(self)
     }
 
-    fn governance(&self) -> Option<Arc<dyn xenonet_net::ground::Governance>> {
+    fn governance(&self) -> Option<Arc<dyn xenolib_net::ground::Governance>> {
         Some(self.nodes.clone())
     }
 }

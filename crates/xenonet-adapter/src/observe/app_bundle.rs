@@ -9,11 +9,11 @@
 use super::{Fail, ObserverHost, Result};
 use serde_json::{json, Value};
 use std::sync::Mutex;
-use xenonet_os::nodepath::style_of;
-use xenonet_os::paths::tilde;
-use xenonet_os::sync::Locked;
-use xenonet_text::json::number_string;
-use xenonet_text::text::SPACE;
+use xenolib_os::nodepath::style_of;
+use xenolib_os::paths::tilde;
+use xenolib_os::sync::Locked;
+use xenolib_text::json::number_string;
+use xenolib_text::text::SPACE;
 
 /// A key's string from an Info.plist written as XML, that key alone, or
 /// None.
@@ -79,7 +79,7 @@ impl AppBundle {
 
     /// Where the app would be: /Applications, then ~/Applications.
     pub fn apps(&self, h: &dyn ObserverHost) -> Vec<String> {
-        ["/Applications".to_string(), xenonet_os::paths::join(h.home(), "Applications")].iter().map(|d| xenonet_os::paths::join(d, self.bundle)).collect()
+        ["/Applications".to_string(), xenolib_os::paths::join(h.home(), "Applications")].iter().map(|d| xenolib_os::paths::join(d, self.bundle)).collect()
     }
 
     /// Where the app is, or None.

@@ -17,9 +17,9 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::Path;
 use usage::{usage_subagent, usage_turns};
+use xenolib_model::usage::{Speed, TokenUsage};
 use xenonet_adapter::reader::{Call, Classified, Emit, LineFormat, Tail, Tailed, TypeError, UsageTurn, VendorCheck, Where};
 use xenonet_claude_code::reader::claude_line;
-use xenonet_model::usage::{Speed, TokenUsage};
 use xenonet_sources::line_events::{self, LineFile, OpenRun};
 use xenonet_sources::lines::{grok_kind_of, GrokLine};
 use xenonet_sources::live::js::{ev, nv, sv};
@@ -80,7 +80,7 @@ impl Reader {
             return;
         }
         s.usage_stamp = Some(stamp);
-        let json = |name: &str| std::fs::read_to_string(dir.join(name)).ok().and_then(|t| xenonet_text::json::parse(&t).ok());
+        let json = |name: &str| std::fs::read_to_string(dir.join(name)).ok().and_then(|t| xenolib_text::json::parse(&t).ok());
         let usage = json("usage.json").and_then(|raw| vendor.sample(USAGE, raw, None, None, 16));
         let summary = json("summary.json");
         if usage_subagent(summary.as_ref()) {
@@ -135,7 +135,7 @@ fn turn_completed(raw: &Value) -> Option<String> {
 /// A file's stamp, to read it again only when it was written since.
 fn stamp_of(file: &Path) -> Option<String> {
     let m = std::fs::metadata(file).ok()?;
-    Some(format!("{}:{}", m.len(), xenonet_os::fs::mtime_ms_of(&m).unwrap_or(f64::NAN)))
+    Some(format!("{}:{}", m.len(), xenolib_os::fs::mtime_ms_of(&m).unwrap_or(f64::NAN)))
 }
 
 impl Reader {
@@ -150,7 +150,7 @@ impl Reader {
             return;
         }
         s.window_stamp = Some(stamp);
-        let said = std::fs::read_to_string(file).ok().and_then(|t| xenonet_text::json::parse(&t).ok());
+        let said = std::fs::read_to_string(file).ok().and_then(|t| xenolib_text::json::parse(&t).ok());
         if let Some(w) = said.as_ref().and_then(|v| v.get("contextWindowTokens")).filter(|w| w.as_f64().is_some_and(|w| w > 0.0)) {
             t.set_context_window(i, w.clone());
         }

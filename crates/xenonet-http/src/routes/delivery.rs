@@ -8,7 +8,7 @@ use crate::ctx::pending_reply;
 use crate::http::{Reply, Req};
 use serde_json::{json, Value};
 use std::sync::Arc;
-use xenonet_text::text::{display, to_number, truthy};
+use xenolib_text::text::{display, to_number, truthy};
 
 pub struct DeliveryRoutes {
     pub policy: Arc<dyn Policy>,

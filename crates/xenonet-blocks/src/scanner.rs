@@ -28,10 +28,10 @@
 //! clock may move each time it's read.
 
 use crate::lifecycle::Lifecycle;
-use xenonet_os::fs::{DirEntry, Fs, FsError};
-use xenonet_os::paths::join;
-use xenonet_text::json::number_string;
-use xenonet_text::ordered::OrderedMap;
+use xenolib_os::fs::{DirEntry, Fs, FsError};
+use xenolib_os::paths::join;
+use xenolib_text::json::number_string;
+use xenolib_text::ordered::OrderedMap;
 
 /// How close to a folder's mtime a read of it is racy: wide enough for the
 /// coarsest clocks, FAT's 2 s, and either side, for a filesystem whose
@@ -422,7 +422,7 @@ impl Breadth {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use xenonet_os::fs::StdFs;
+    use xenolib_os::fs::StdFs;
 
     #[test]
     fn walks_depth_and_breadth_first_alike() {

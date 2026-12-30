@@ -13,7 +13,7 @@
 use crate::supervisor::{Files, Ran, Runner};
 use regex::Regex;
 use std::sync::OnceLock;
-use xenonet_os::nodepath::Style;
+use xenolib_os::nodepath::Style;
 
 // A Mac's paths, whatever machine reads them (the doctor's tests run on
 // Windows too).

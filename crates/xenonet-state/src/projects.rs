@@ -15,11 +15,11 @@ use jsre::{line_starts_with, read_text};
 use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
-use xenonet_model::ids;
-use xenonet_os::nodepath::{self, NATIVE};
-use xenonet_os::paths;
+use xenolib_model::ids;
+use xenolib_os::nodepath::{self, NATIVE};
+use xenolib_os::paths;
+use xenolib_text::{json as js_json, text, utf16};
 use xenonet_sources::lines::{prop, TypeError};
-use xenonet_text::{json as js_json, text, utf16};
 
 const STACK_MARKERS: [(&str, &str); 12] = [
     ("package.json", "node"),
@@ -640,7 +640,7 @@ impl Scan {
             let group = groups.contains(key);
             let git = if f.facts.vcs == Some(".git") { git_of(&f.path) } else { None };
             let (stack, description) = describe(&f.path, &f.facts);
-            let modified = std::fs::metadata(&f.path).ok().and_then(|m| xenonet_os::fs::mtime_ms_of(&m).ok());
+            let modified = std::fs::metadata(&f.path).ok().and_then(|m| xenolib_os::fs::mtime_ms_of(&m).ok());
             let detected =
                 if group { Value::String((if self.rule_is(key, "group") { "rule" } else { "contains" }).into()) } else { f.why.map_or(Value::Null, |w| Value::String(w.into())) };
             let parent = self.nearest(key, false, &|x| kept.contains(&x.key));

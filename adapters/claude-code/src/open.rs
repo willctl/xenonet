@@ -17,7 +17,7 @@ fn action(node: &Value) -> Option<&'static str> {
 
 fn url(node: &Value) -> Option<String> {
     if desktop_at(node) {
-        Some(format!("claude://code/continue?session={}", xenonet_text::url::component(&as_text(node.get("desktopId")))))
+        Some(format!("claude://code/continue?session={}", xenolib_text::url::component(&as_text(node.get("desktopId")))))
     } else if uuid_at(node, "rawId") {
         Some(format!("claude://resume?session={}", as_text(node.get("rawId"))))
     } else {
@@ -26,7 +26,7 @@ fn url(node: &Value) -> Option<String> {
 }
 
 fn new_session(folder: &str) -> String {
-    format!("claude://code/new?folder={}", xenonet_text::url::component(folder))
+    format!("claude://code/new?folder={}", xenolib_text::url::component(folder))
 }
 
 fn handoff(folder: Option<&str>, text: &str) -> String {
@@ -35,7 +35,7 @@ fn handoff(folder: Option<&str>, text: &str) -> String {
         pairs.push(("folder", f));
     }
     pairs.push(("q", text));
-    format!("claude://code/new?{}", xenonet_text::url::form(&pairs))
+    format!("claude://code/new?{}", xenolib_text::url::form(&pairs))
 }
 
 pub fn opener() -> Opener {

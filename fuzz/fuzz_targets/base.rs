@@ -9,12 +9,12 @@
 
 use libfuzzer_sys::fuzz_target;
 use serde_json::Value;
+use xenolib_model::usage::{Speed, TokenUsage};
+use xenolib_model::{ids, usage::pricing};
+use xenolib_os::nodepath::Style;
+use xenolib_os::{log, paths};
+use xenolib_text::{text, time, units, utf16};
 use xenonet_adapter::{apps, formats::patch, platform};
-use xenonet_model::usage::{Speed, TokenUsage};
-use xenonet_model::{ids, usage::pricing};
-use xenonet_os::nodepath::Style;
-use xenonet_os::{log, paths};
-use xenonet_text::{text, time, units, utf16};
 
 fn num(s: &str) -> f64 {
     text::to_number(Some(&Value::String(s.to_string())))

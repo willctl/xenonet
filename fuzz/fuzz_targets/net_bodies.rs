@@ -27,19 +27,19 @@ use libfuzzer_sys::fuzz_target;
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
+use xenolib_id::sign::Signer as _;
+use xenolib_model::ids::AgentId;
+use xenolib_model::ops::{Host, Incoming, Kind, Me, Net, Outgoing, To};
+use xenolib_net::ground::within;
+use xenolib_net::share::Sharing;
+use xenolib_text::time::now_ms;
 use xenonet_fuzz::net::{body_for, clock, entry_after, overlay, Choices, AGENTS, DESK, LAPTOP, NET};
-use xenonet_id::sign::Signer as _;
-use xenonet_model::ids::AgentId;
-use xenonet_model::ops::{Host, Incoming, Kind, Me, Net, Outgoing, To};
-use xenonet_net::ground::within;
-use xenonet_net::share::Sharing;
 use xenonet_service::compose::runtime::engine::EngineDriver;
 use xenonet_service::compose::runtime::network;
 use xenonet_service::compose::runtime::{Runtime, Setup};
 use xenonet_service::config::Config;
 use xenonet_service::cores::{Cores, Engine as _, State, R};
 use xenonet_service::wire::WireEnv;
-use xenonet_text::time::now_ms;
 
 const A: &str = "claude:aaaaaaaa-0001";
 const B: &str = "codex:cccccccc-0001";
@@ -151,7 +151,7 @@ struct Engine {
     /// Each host's next kept and loose entry.
     seqs: std::collections::HashMap<&'static str, (u64, u64)>,
     /// Each host's last kept entry in order, which its next one names.
-    heads: std::collections::HashMap<&'static str, xenonet_net::feed::Link>,
+    heads: std::collections::HashMap<&'static str, xenolib_net::feed::Link>,
 }
 
 /// What other hosts name of studio's: its two sessions' `agt_`, and the
@@ -209,10 +209,10 @@ fn engine() -> Engine {
     // The fixed network's chain and its owner's, as studio holds them.
     let identity_dir = dir.join("state").join("identity");
     std::fs::create_dir_all(&identity_dir).expect("the identity's folder");
-    let kept: Arc<dyn xenonet_net::persist::Persist> = Arc::new(xenonet_net::persist::Memory::default());
+    let kept: Arc<dyn xenolib_net::persist::Persist> = Arc::new(xenolib_net::persist::Memory::default());
     let owner = xenonet_fuzz::net::person();
     kept.put_person(owner.id().expect("the owner"), true, owner.entries()).expect("the owner's chain");
-    let identity = xenonet_net::identity::Identity::open(identity_dir, kept, None).expect("the identity");
+    let identity = xenolib_net::identity::Identity::open(identity_dir, kept, None).expect("the identity");
     xenonet_service::compose::runtime::ground::set_governance(&w, Some(Arc::new(Gov(identity))));
     let db = w.setup.db.as_ref().expect("the engine's store");
     let here = Here {
@@ -223,12 +223,12 @@ fn engine() -> Engine {
 }
 
 /// studio's governance: the fixed network's chain, its owner's.
-struct Gov(Arc<xenonet_net::identity::Identity>);
+struct Gov(Arc<xenolib_net::identity::Identity>);
 
-impl xenonet_net::ground::Governance for Gov {
-    fn facts(&self) -> xenonet_net::ground::Facts {
-        xenonet_net::ground::Facts {
-            machine: xenonet_authz::MachineId::new("studio").expect("an id"),
+impl xenolib_net::ground::Governance for Gov {
+    fn facts(&self) -> xenolib_net::ground::Facts {
+        xenolib_net::ground::Facts {
+            machine: xenolib_authz::MachineId::new("studio").expect("an id"),
             view: Some(xenonet_fuzz::net::roster().view()),
             identity: self.0.clone(),
             synced_at: Some(now_ms() as i64),
@@ -237,7 +237,7 @@ impl xenonet_net::ground::Governance for Gov {
             narrowed: None,
         }
     }
-    fn identity(&self) -> Arc<xenonet_net::identity::Identity> {
+    fn identity(&self) -> Arc<xenolib_net::identity::Identity> {
         self.0.clone()
     }
     fn sharing(&self, network: &str) -> Sharing {
@@ -266,7 +266,7 @@ fn body(kind: Kind, here: &Here, c: &mut Choices<'_>) -> Value {
         Kind::Message => {
             // The person's signature beside it, as one that doesn't check.
             if c.bool() {
-                b["authority"] = json!({ "person": { "person": xenonet_fuzz::net::person().id(), "device": xenonet_fuzz::net::device(xenonet_fuzz::net::STUDIO).public().id(), "sig": xenonet_net::codec::b64(&[1u8; 64]) } });
+                b["authority"] = json!({ "person": { "person": xenonet_fuzz::net::person().id(), "device": xenonet_fuzz::net::device(xenonet_fuzz::net::STUDIO).public().id(), "sig": xenolib_net::codec::b64(&[1u8; 64]) } });
             }
             b["agent"] = json!(*c.pick(&agents));
             b["target"] = json!(*c.pick(&[ours, ours2, A, "claude:zzzzzzzz-0009", "actor:you", "actor:wren", "@laptop:claude:aaaaaaaa-0001", "hello"]));
@@ -359,12 +359,12 @@ fuzz_target!(|data: &[u8]| {
         let from = *c.pick(&["laptop", "laptop", "desk", "vm1"]);
         let window = HOSTS.iter().find(|(h, _)| *h == from).is_some_and(|(_, win)| *win) || c.rarely(16);
         let b = body(kind, &e.here, &mut c);
-        if let (Some(fed), true) = (xenonet_net::sink::entry_kind(kind), b.is_object()) {
+        if let (Some(fed), true) = (xenolib_net::sink::entry_kind(kind), b.is_object()) {
             // An entry of `from`'s feed: its next one, or a place picked
             // from the input, so some come past a gap, again, or forked.
             let i = xenonet_fuzz::net::index_of(from).unwrap_or(0);
             let at = e.seqs.entry(from).or_insert((1, 1));
-            let kept = fed.class() == xenonet_net::feed::Class::Kept;
+            let kept = fed.class() == xenolib_net::feed::Class::Kept;
             let seq = if c.rarely(8) {
                 u64::from(c.u8() % 6) + 1
             } else if kept {
@@ -391,10 +391,10 @@ fuzz_target!(|data: &[u8]| {
             let prev = if next { e.heads.get(from).copied() } else { None };
             let made = entry_after(i, fed, seq, prev, Value::Object(inner.as_object().cloned().unwrap_or_default()));
             if next {
-                e.heads.insert(from, xenonet_net::feed::Link::to(made.pos(), made.hash()));
+                e.heads.insert(from, xenolib_net::feed::Link::to(made.pos(), made.hash()));
             }
             let v = made.verify(&xenonet_fuzz::net::machine(i)).expect("its own key");
-            let arrived = xenonet_net::sink::Arrived { host: from.into(), entry: v, authority, window };
+            let arrived = xenolib_net::sink::Arrived { host: from.into(), entry: v, authority, window };
             xenonet_fuzz::run(data, || within(NET, || network::entry_in(w, arrived.clone())));
         } else {
             let incoming = Incoming { network: NET.into(), from: from.into(), kind, body: b.clone(), at: now_ms(), from_window_host: window };

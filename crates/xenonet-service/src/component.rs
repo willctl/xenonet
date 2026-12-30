@@ -33,7 +33,7 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::net::TcpListener;
-use xenonet_os::sync::Locked;
+use xenolib_os::sync::Locked;
 
 const HELLO: Duration = Duration::from_secs(5);
 // Desktop's answers to the service's requests: rpc.js's default.
@@ -138,7 +138,7 @@ impl Components {
         }
         self.hooks.terminals.kill_all();
         // Its descriptor, if it's still this process's.
-        let mine = std::fs::read_to_string(&self.file).ok().and_then(|t| xenonet_text::json::parse(&t).ok()).and_then(|v| v["pid"].as_u64()) == Some(u64::from(std::process::id()));
+        let mine = std::fs::read_to_string(&self.file).ok().and_then(|t| xenolib_text::json::parse(&t).ok()).and_then(|v| v["pid"].as_u64()) == Some(u64::from(std::process::id()));
         if mine {
             let _ = std::fs::remove_file(&self.file);
         }
@@ -189,8 +189,8 @@ impl Components {
             // starting the service at login, asks here first.
             "yours" => return Ok((self.hooks.on_person)(conn.peer).await),
             "stop" => {
-                let running = self.hooks.terminals.list().as_array().is_some_and(|l| l.iter().any(|t| !xenonet_text::text::truthy(t.get("exited"))));
-                if running && !xenonet_text::text::truthy(params.get("force")) {
+                let running = self.hooks.terminals.list().as_array().is_some_and(|l| l.iter().any(|t| !xenolib_text::text::truthy(t.get("exited"))));
+                if running && !xenolib_text::text::truthy(params.get("force")) {
                     return Err("XenoNet has running terminals. Close them first, or use --force.".into());
                 }
                 let shutdown = self.hooks.shutdown.clone();
@@ -259,7 +259,7 @@ struct Conn {
 
 /// Writes the descriptor where only this account can read it.
 fn write_descriptor(file: &Path, port: u16, token: &str, version: &str) -> std::io::Result<()> {
-    write_private(file, xenonet_text::json::stringify(&json!({ "port": port, "token": token, "pid": std::process::id(), "version": version }), 0).as_bytes())
+    write_private(file, xenolib_text::json::stringify(&json!({ "port": port, "token": token, "pid": std::process::id(), "version": version }), 0).as_bytes())
 }
 
 /// Starts the component service and writes its descriptor.
@@ -382,7 +382,7 @@ mod tests {
         }
         async fn next(&mut self) -> Value {
             let line = tokio::time::timeout(Duration::from_secs(5), self.lines.next_line()).await.unwrap().unwrap().unwrap();
-            xenonet_text::json::parse(&line).unwrap()
+            xenolib_text::json::parse(&line).unwrap()
         }
     }
 

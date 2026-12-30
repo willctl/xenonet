@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://xenonet.dev/schemas/network/operator/v2.json",
-  "$comment": "Written from crates/xenonet-model by cargo test -p xenonet-model. Change the type there, not this file.",
+  "$comment": "Written from crates/xenolib-model by cargo test -p xenolib-model. Change the type there, not this file.",
   "title": "An answer from another machine",
   "description": "Allow or deny for a run's permission prompt, from another machine: an Allow with the person's presence there, a Deny from its window or an actor with the right.",
   "type": "object",
@@ -139,7 +139,7 @@
                 "null"
               ],
               "pattern": "^[A-Za-z0-9_-]*$",
-              "description": "The device's signature over the act's hash (xenonet-authz's act_hash), base64url; left out when the presence block stands for it"
+              "description": "The device's signature over the act's hash (xenolib-authz's act_hash), base64url; left out when the presence block stands for it"
             }
           },
           "required": [

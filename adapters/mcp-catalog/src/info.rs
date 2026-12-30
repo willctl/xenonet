@@ -13,10 +13,10 @@ use regex::Regex;
 use serde_json::{json, Map, Value};
 use std::sync::OnceLock;
 use url::Url;
-use xenonet_os::nodepath::NATIVE;
-use xenonet_text::text::truthy;
-use xenonet_text::text::{display, to_number};
-use xenonet_text::value::{get, key_count, object, or, raw};
+use xenolib_os::nodepath::NATIVE;
+use xenolib_text::text::truthy;
+use xenolib_text::text::{display, to_number};
+use xenolib_text::value::{get, key_count, object, or, raw};
 
 /// The settings collecting reads: claudeConfigFile, claudeDesktopDir and
 /// homeDir, as core/config.js has them.
@@ -31,7 +31,7 @@ pub const FRESH_MS: f64 = 30000.0;
 /// A URI as the console may show it: no user or password, and no query or
 /// fragment unless it's a template with an optional part ({?x}).
 fn public_uri(value: Option<&Value>) -> Value {
-    let raw = xenonet_text::value::cut(value, 1000);
+    let raw = xenolib_text::value::cut(value, 1000);
     let Some(r) = raw.as_str().filter(|r| !r.is_empty()) else { return Value::Null };
     match Url::parse(r) {
         Ok(mut u) => {
@@ -93,7 +93,7 @@ pub fn display_schema(value: Option<&Value>, depth: usize) -> Value {
     let mut out = Map::new();
     for k in SCHEMA_KEYS {
         if let Some(x) = v.get(k) {
-            if xenonet_text::utf16::len(&xenonet_text::json::stringify(x, 0)) < 8000 {
+            if xenolib_text::utf16::len(&xenolib_text::json::stringify(x, 0)) < 8000 {
                 out.insert(k.into(), x.clone());
             }
         }
@@ -142,10 +142,10 @@ fn list(v: Option<&Value>) -> Vec<Value> {
 fn resource(r: &Value) -> Value {
     let r = Some(r);
     json!({
-        "name": xenonet_text::value::cut(raw(r, "name"), 200),
-        "title": xenonet_text::value::cut(raw(r, "title"), 200),
-        "description": xenonet_text::value::cut(raw(r, "description"), 4000),
-        "mimeType": xenonet_text::value::cut(raw(r, "mimeType"), 200),
+        "name": xenolib_text::value::cut(raw(r, "name"), 200),
+        "title": xenolib_text::value::cut(raw(r, "title"), 200),
+        "description": xenolib_text::value::cut(raw(r, "description"), 4000),
+        "mimeType": xenolib_text::value::cut(raw(r, "mimeType"), 200),
         "uri": public_uri(get(r, "uri").or_else(|| raw(r, "uriTemplate"))),
     })
 }
@@ -168,18 +168,18 @@ pub fn display_catalog(raw_v: Option<&Value>) -> Value {
             let ann = raw(t, "annotations");
             let annotations: Map<String, Value> = HINTS.iter().filter_map(|k| raw(ann, k).filter(|x| x.is_boolean()).map(|x| (k.to_string(), x.clone()))).collect();
             json!({
-                "name": xenonet_text::value::cut(raw(t, "name"), 200),
-                "title": xenonet_text::value::cut(raw(t, "title"), 200),
-                "description": xenonet_text::value::cut(raw(t, "description"), 4000),
+                "name": xenolib_text::value::cut(raw(t, "name"), 200),
+                "title": xenolib_text::value::cut(raw(t, "title"), 200),
+                "description": xenolib_text::value::cut(raw(t, "description"), 4000),
                 "inputSchema": display_schema(raw(t, "inputSchema"), 0),
                 "annotations": annotations,
             })
         })
         .collect();
     json!({
-        "title": xenonet_text::value::cut(get(info_r, "title").or_else(|| raw(info_r, "name")), 200),
-        "version": xenonet_text::value::cut(raw(info_r, "version"), 100),
-        "description": xenonet_text::value::cut(raw(info_r, "description"), 4000),
+        "title": xenolib_text::value::cut(get(info_r, "title").or_else(|| raw(info_r, "name")), 200),
+        "version": xenolib_text::value::cut(raw(info_r, "version"), 100),
+        "description": xenolib_text::value::cut(raw(info_r, "description"), 4000),
         "website": public_url_of(raw(info_r, "websiteUrl"), false),
         "status": one_of(raw(raw_v, "runtimeStatus"), &STATUSES),
         "auth": one_of(raw(raw_v, "authStatus"), &AUTHS),
@@ -189,7 +189,7 @@ pub fn display_catalog(raw_v: Option<&Value>) -> Value {
         "resources": list(get(raw_v, "resources")).iter().take(500).map(resource).collect::<Vec<_>>(),
         "templates": list(get(raw_v, "resourceTemplates")).iter().take(500).map(resource).collect::<Vec<_>>(),
         "discoveryFailed": truthy(raw(raw_v, "toolsError")),
-        "instructions": xenonet_text::value::cut(raw(raw_v, "instructions"), 12000),
+        "instructions": xenolib_text::value::cut(raw(raw_v, "instructions"), 12000),
     })
 }
 
@@ -207,13 +207,13 @@ fn package_info(spec: &Value, read: &mut Read<'_>) -> Map<String, Value> {
             let vr = Some(&v);
             if truthy(raw(vr, "name")) && (truthy(raw(vr, "author")) || truthy(raw(vr, "description"))) {
                 let author = match raw(vr, "author") {
-                    Some(a @ Value::String(_)) => xenonet_text::value::cut(Some(a), 200),
-                    a => xenonet_text::value::cut(raw(a, "name"), 200),
+                    Some(a @ Value::String(_)) => xenolib_text::value::cut(Some(a), 200),
+                    a => xenolib_text::value::cut(raw(a, "name"), 200),
                 };
                 let mut m = Map::new();
                 m.insert("author".into(), author);
-                m.insert("description".into(), xenonet_text::value::cut(raw(vr, "description"), 4000));
-                m.insert("version".into(), xenonet_text::value::cut(raw(vr, "version"), 100));
+                m.insert("description".into(), xenolib_text::value::cut(raw(vr, "description"), 4000));
+                m.insert("version".into(), xenolib_text::value::cut(raw(vr, "version"), 100));
                 m.insert("website".into(), public_url_of(raw(vr, "homepage"), false));
                 return m;
             }
@@ -357,7 +357,7 @@ impl Collect {
                 }
             }
         }
-        r.insert("lastCall".into(), if latest == 0.0 || latest.is_nan() { Value::Null } else { xenonet_text::json::number(latest) });
+        r.insert("lastCall".into(), if latest == 0.0 || latest.is_nan() { Value::Null } else { xenolib_text::json::number(latest) });
         let sessions: Vec<Value> = using
             .iter()
             .map(|s| {
@@ -370,7 +370,7 @@ impl Collect {
                 if let Some(a) = app {
                     o.insert("app".into(), a);
                 }
-                o.insert("title".into(), xenonet_text::value::cut(raw(sr, "title"), 300));
+                o.insert("title".into(), xenolib_text::value::cut(raw(sr, "title"), 300));
                 if let Some(st) = raw(sr, "status") {
                     o.insert("status".into(), st.clone());
                 }
@@ -459,12 +459,12 @@ pub fn begin(server: &str, sessions: &[Value], settings: &Settings, now: f64, re
                 let manifest = read(Some(&NATIVE.join(&[&install, ".claude-plugin", "plugin.json"])));
                 let mr = Some(&manifest);
                 let author = match raw(mr, "author") {
-                    Some(a @ Value::String(_)) => xenonet_text::value::cut(Some(a), 200),
-                    a => xenonet_text::value::cut(raw(a, "name"), 200),
+                    Some(a @ Value::String(_)) => xenolib_text::value::cut(Some(a), 200),
+                    a => xenolib_text::value::cut(raw(a, "name"), 200),
                 };
                 let r = c.result();
                 for (k, v) in
-                    [("author", author), ("description", xenonet_text::value::cut(raw(mr, "description"), 4000)), ("version", xenonet_text::value::cut(raw(mr, "version"), 100))]
+                    [("author", author), ("description", xenolib_text::value::cut(raw(mr, "description"), 4000)), ("version", xenolib_text::value::cut(raw(mr, "version"), 100))]
                 {
                     if r.get(k).is_none_or(Value::is_null) {
                         r.insert(k.into(), v);
@@ -547,7 +547,7 @@ pub fn step(mut c: Collect, answer: Answer, settings: &Settings, read: &mut Read
                     let next_cursor = raw(Some(&p), "nextCursor").cloned();
                     let i = c.state.get("page").and_then(Value::as_u64).unwrap_or(0) + 1;
                     c.state.insert("page".into(), json!(i));
-                    if !truthy(next_cursor.as_ref()) || xenonet_text::value::same(next_cursor.as_ref(), cursor.as_ref()) || i >= 10 {
+                    if !truthy(next_cursor.as_ref()) || xenolib_text::value::same(next_cursor.as_ref(), cursor.as_ref()) || i >= 10 {
                         let server = c.server();
                         let found = list(c.state.get("rows")).into_iter().find(|r| raw(Some(r), "name").and_then(Value::as_str) == Some(server.as_str()));
                         if let Some(rawv) = found {

@@ -8,12 +8,12 @@
 use async_trait::async_trait;
 use serde_json::{json, Value};
 use std::sync::Mutex;
+use xenolib_os::error::Failure;
 use xenonet_actors::assistant::fixtures;
 use xenonet_actors::assistant::service::{self, Config, Inflight, ReadHost, LIMITS};
 use xenonet_api::limits::Buckets;
 use xenonet_mcp::fixture::contract as schema;
 use xenonet_mcp::fixture::Answer;
-use xenonet_os::error::Failure;
 use xenonet_service::compose::assistant::pages::Standalone;
 
 /// The made-up session's grant, actor and connection.
@@ -37,7 +37,7 @@ pub struct Fixture {
 }
 
 fn now() -> f64 {
-    xenonet_text::time::now_ms()
+    xenolib_text::time::now_ms()
 }
 
 impl Fixture {

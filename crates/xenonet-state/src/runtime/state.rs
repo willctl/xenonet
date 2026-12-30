@@ -37,6 +37,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, SystemTime};
 use tokio::sync::watch;
+use xenolib_os::paths::path_key;
+use xenolib_text::text::{display, truthy};
 use xenonet_adapter::apps::{tailed_or_text, untailed, App};
 use xenonet_adapter::reader::{Lister, ListerEnv};
 use xenonet_adapter::watch::WatchSpec;
@@ -44,9 +46,7 @@ use xenonet_adapter::Platform;
 use xenonet_api::cores::{CoreError, Decider, Runs, State, R};
 use xenonet_api::wire::{Emitter, Slot, WireEnv};
 use xenonet_api::From;
-use xenonet_os::paths::path_key;
 use xenonet_sources::reported_runs::ReportedRuns;
-use xenonet_text::text::{display, truthy};
 
 // An event's fields, as the telemetry takes them (undefined as None).
 type Fields = Vec<(String, Option<Value>)>;
@@ -571,7 +571,7 @@ impl MapState {
             .iter()
             .filter_map(|c| {
                 let key = c.get("pathKey").and_then(Value::as_str)?;
-                xenonet_os::paths::is_under(want, key).then_some((key.len(), c))
+                xenolib_os::paths::is_under(want, key).then_some((key.len(), c))
             })
             .collect();
         let best = above.iter().max_by_key(|(len, c)| (ruled(c), *len)).map(|(_, c)| *c);
@@ -1910,7 +1910,7 @@ impl State for MapState {
         self.detection().await
     }
     async fn set_project_rule(&self, dir: Value, as_: Value) -> R<Value> {
-        let full = xenonet_os::paths::resolve(&match &dir {
+        let full = xenolib_os::paths::resolve(&match &dir {
             Value::Null => String::new(),
             v => display(v),
         });
@@ -2040,7 +2040,7 @@ impl State for MapState {
             .filter(|n| n.get("kind").and_then(Value::as_str) == Some("project"))
             .filter_map(|n| {
                 let key = path_key(n.get("path").and_then(Value::as_str)?)?;
-                xenonet_os::paths::is_under(&want, &key).then_some((key.len(), n))
+                xenolib_os::paths::is_under(&want, &key).then_some((key.len(), n))
             })
             .max_by_key(|(len, _)| *len)
             .map(|(_, n)| n);

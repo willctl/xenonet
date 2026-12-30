@@ -1,27 +1,18 @@
-// The transport lab: the checks of phase 5's plan (section 4b) across the
-// lab's cells, which `npm run lab -- check` runs after each cell's own checks,
-// and across the peers (containers in one cell, `npm run lab -- peers check`),
-// for the ones that need only a network. Each check needs its pair of
-// machines running: vm1 and vm2, or the peers' p1 and p2 (`ctx.pair`). A check that waits on phase 5 code
-// says "not in this build yet" when the cells' XenoNet was built without it,
-// and one that needs a network says what the owner runs, since joining
-// machines is the owner's (XenoNet refuses it from under an agent). Neither
-// counts as a failure.
+// Transport checks run between cells or between container peers.
+// A missing build capability or an owner-only setup step is reported separately.
 //
 // lab.mjs gives each check `ctx`, which does the work in the cells (`Ctx`
 // below); everything else here is pure, so the tests can check it.
 import { randomBytes } from "node:crypto";
 import { VMS, shellLine } from "./config.mjs";
 
-// The phase 5 pieces the checks wait on, by the subject of the commit that
-// lands each one on main (Conventional Commits, scope net). The lab looks
-// for them in the history the VM's XenoNet was built from.
+// Match the capabilities present in each cell build by commit subject.
 export const LANDS = {
-  "link/2": { commit: 9, subject: /^feat\(net\)!?: .*\blink\/2\b/i },
-  holders: { commit: 10, subject: /^feat\(net\)!?: .*\bholders?\b/i },
-  mailboxes: { commit: 11, subject: /^feat\(net\)!?: .*\bmailbox(es)?\b/i },
-  networks: { commit: 13, subject: /^feat\(net\)!?: .*\bseveral networks\b/i },
-  "own relays": { commit: "13b", subject: /^feat\(net\)!?: .*\bself-hosted relays\b/i },
+  "link/2": { subject: /^feat\(net\)!?: .*\blink\/2\b/i },
+  holders: { subject: /^feat\(net\)!?: .*\bholders?\b/i },
+  mailboxes: { subject: /^feat\(net\)!?: .*\bmailbox(es)?\b/i },
+  networks: { subject: /^feat\(net\)!?: .*\bseveral networks\b/i },
+  "own relays": { subject: /^feat\(net\)!?: .*\bself-hosted relays\b/i },
 };
 
 // The pieces of `needs` the history doesn't have yet.
@@ -29,7 +20,7 @@ export function missing(needs, subjects) {
   return needs.filter((n) => !subjects.some((s) => LANDS[n].subject.test(s)));
 }
 
-export const waitsOn = (pieces) => `waits on ${pieces.map((p) => `${p} (phase 5 commit ${LANDS[p].commit})`).join(", ")}`;
+export const waitsOn = (pieces) => `waits on ${pieces.join(", ")}`;
 
 // What the owner sets up, which an agent can't: XenoNet refuses creating
 // and joining networks, and widening them (a relay, a mailbox), from under
@@ -75,7 +66,7 @@ export const nonce = (what) => `lab-${what}-${randomBytes(6).toString("hex")}`;
 // ---------- reading a VM's network ----------
 
 // The networks a VM's XenoNet is in, from `xenonet net status --json`:
-// `networks`, a list, once a machine may be in several (phase 5 commit 13),
+// `networks`, a list, once a machine may be in several,
 // and `network` with `hosts` before.
 export function networksOf(state) {
   if (Array.isArray(state?.networks)) return state.networks.filter((n) => n?.id);
@@ -424,7 +415,7 @@ export const CHECKS = [
     what: "with UDP between vm1 and vm2 dropped, they link through the lab's own iroh-relay in vm1, its TLS from the lab's CA, and the doctor says so",
     needs: ["link/2", "own relays"],
     owner: `${OWNER.join}; then ${OWNER.relays(RELAY_URLS)}`,
-    standIn: "none: the relay tests (crates/xenonet-net/src/relay_tests.rs)",
+    standIn: "none: the relay tests (crates/xenolib-net/src/relay_tests.rs)",
     changes: "runs the lab's relays in vm1, puts the lab's CA in each VM's relay-ca.pem, and drops UDP between the VMs; the relays stop and the UDP comes back afterwards",
     reads: "the network's relays (URLs), hosts[].path, and the relays' rows in xenonet doctor --json",
     run: (ctx) =>
@@ -446,7 +437,7 @@ export const CHECKS = [
     what: "what crosses the relay is sealed: the text of a message through it is nowhere on vm1's LAN, the relay's own traffic included",
     needs: ["link/2", "own relays"],
     owner: `${OWNER.join}; then ${OWNER.relays(RELAY_URLS)}`,
-    standIn: "none: a_relay_sees_who_talks_never_what (crates/xenonet-net/src/relay_tests.rs), which reads what the relay itself sees",
+    standIn: "none: a_relay_sees_who_talks_never_what (crates/xenolib-net/src/relay_tests.rs), which reads what the relay itself sees",
     changes: "as relay, and a packet capture on vm1's LAN while one message goes, deleted afterwards",
     reads: "a capture of vm1's LAN (tcpdump, as root), and the relays' byte counters (their metrics, on 127.0.0.1 in vm1)",
     run: (ctx) =>
@@ -475,7 +466,7 @@ export const CHECKS = [
     what: "a relay the network doesn't list is never used for it: vm2 adds one of its own, and vm1 never contacts it",
     needs: ["link/2", "own relays"],
     owner: `${OWNER.join}; then ${OWNER.relays(RELAY_URLS)}`,
-    standIn: "none: a_relay_the_network_doesnt_list_is_never_used (crates/xenonet-net/src/relay_tests.rs)",
+    standIn: "none: a_relay_the_network_doesnt_list_is_never_used (crates/xenolib-net/src/relay_tests.rs)",
     changes: "as relay, and a third relay in vm1 that vm2 adds as its own (xenonet net relay add --mine), taken out afterwards",
     reads: "the unlisted relay's unique_client_keys (its metrics), and messages through stand-ins",
     run: (ctx) =>
@@ -504,7 +495,7 @@ export const CHECKS = [
     what: "when vm2's home relay stops, vm2 moves to the other listed relay, messages still come, and vm2's doctor names the one that's down",
     needs: ["link/2", "own relays"],
     owner: `${OWNER.join}; then ${OWNER.relays(RELAY_URLS)}`,
-    standIn: "none: a_relay_going_down_moves_relay_only_machines_to_another_listed_one and a_relay_going_down_leaves_direct_paths_and_the_doctor_names_it (crates/xenonet-net/src/relay_tests.rs)",
+    standIn: "none: a_relay_going_down_moves_relay_only_machines_to_another_listed_one and a_relay_going_down_leaves_direct_paths_and_the_doctor_names_it (crates/xenolib-net/src/relay_tests.rs)",
     changes: "as relay, and stops vm2's home relay; every relay stops afterwards",
     reads: "relaysHere.url (vm2's home relay), hosts[].path, and the relays' rows in xenonet doctor --json",
     run: (ctx) =>
@@ -592,7 +583,7 @@ export const CHECKS = [
     what: "after a partition, the second machine fills its gap from the first",
     needs: ["link/2", "holders"],
     owner: OWNER.join,
-    standIn: "none: the turmoil tests (crates/xenonet-net/src/sim_tests.rs)",
+    standIn: "none: the turmoil tests (crates/xenolib-net/src/sim_tests.rs)",
     changes: "cuts vm2 off the lab's LAN and the Mac's (a peer: off its bridge, by its MAC address), then lets vm1 alone back in, then puts it back",
     reads: "the engine's handoff tool, through stand-in sessions",
     run: async (ctx) => {

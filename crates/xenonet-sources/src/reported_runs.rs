@@ -10,10 +10,10 @@ use crate::session::{RunSession, Via};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::{HashSet, VecDeque};
+use xenolib_text::ordered::OrderedMap;
+use xenolib_text::text::trim;
+use xenolib_text::utf16;
 use xenonet_adapter::apps::{is_session_app, session_apps};
-use xenonet_text::ordered::OrderedMap;
-use xenonet_text::text::trim;
-use xenonet_text::utf16;
 
 const STALE_MS: f64 = 3600e3;
 const ENDED_KEEP_MS: f64 = 10.0 * 60e3;

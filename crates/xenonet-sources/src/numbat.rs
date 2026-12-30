@@ -14,14 +14,14 @@ use crate::native::{by_num, edits_out, fits_id, js_max, js_min, older, prune_edi
 use crate::session::{RunSession, Via};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
+use xenolib_os::fs::FsError;
+use xenolib_os::nodepath::Style;
+use xenolib_os::paths::path_style;
+use xenolib_text::json::{self, number_string};
+use xenolib_text::ordered::OrderedMap;
+use xenolib_text::text::{display, is_blank};
+use xenolib_text::utf16;
 use xenonet_adapter::apps::{is_session_app, session_apps, with};
-use xenonet_os::fs::FsError;
-use xenonet_os::nodepath::Style;
-use xenonet_os::paths::path_style;
-use xenonet_text::json::{self, number_string};
-use xenonet_text::ordered::OrderedMap;
-use xenonet_text::text::{display, is_blank};
-use xenonet_text::utf16;
 
 pub const SCHEMA_VERSIONS: [&str; 4] = ["0.2.0", "0.3.0", "0.4.0", "0.5.0"];
 /// numbat's names that aren't a run's app.
@@ -100,8 +100,8 @@ pub fn read_record(line: &str) -> Result<Event, &'static str> {
     let Some(session) = nonempty(r.get("session_id")) else { return Err("no-session") };
     let at = match r.get("timestamp") {
         None | Some(Value::Null) => None,
-        Some(Value::String(s)) => xenonet_text::time::parse_iso(s),
-        Some(other) => xenonet_text::time::parse_iso(&display(other)),
+        Some(Value::String(s)) => xenolib_text::time::parse_iso(s),
+        Some(other) => xenolib_text::time::parse_iso(&display(other)),
     };
     let project = nonempty(r.get("project_path"));
     let mut file = if EDITS.contains(&kind.as_str()) { nonempty(r.get("file_path")) } else { None };
@@ -438,7 +438,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("xenonet-numbat-rs-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("records.ndjson").to_string_lossy().into_owned();
-        let now = xenonet_text::time::parse_iso("2026-10-16T12:00:00Z").unwrap();
+        let now = xenolib_text::time::parse_iso("2026-10-16T12:00:00Z").unwrap();
         let line = |f: &str| {
             event(
                 json!({ "event_type": "file.write", "session_id": "g-0000002", "project_path": "/w/atlas", "file_path": format!("/w/atlas/{f}"), "timestamp": "2026-10-16T12:00:00.000Z" }),

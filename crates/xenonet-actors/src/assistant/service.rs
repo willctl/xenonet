@@ -17,10 +17,10 @@ use crate::assistant::projection::{self as p, Visible};
 use async_trait::async_trait;
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
-use xenonet_os::error::Failure;
-use xenonet_text::text::display;
-use xenonet_text::text::truthy;
-use xenonet_text::value::less;
+use xenolib_os::error::Failure;
+use xenolib_text::text::display;
+use xenolib_text::text::truthy;
+use xenolib_text::value::less;
 
 pub struct Limits {
     pub input_bytes: usize,
@@ -79,7 +79,7 @@ pub fn error_envelope(schema: &str, request_id: Option<&Value>, code: &str, retr
         "code": code,
         "message": message_of(code),
         "retryable": retry.is_some(),
-        "retry_after_ms": retry.map_or(Value::Null, |r| xenonet_text::json::number(xenonet_text::units::round(r).max(0.0))),
+        "retry_after_ms": retry.map_or(Value::Null, |r| xenolib_text::json::number(xenolib_text::units::round(r).max(0.0))),
     })
 }
 
@@ -132,7 +132,7 @@ pub fn begin(cfg: &Config, request: &Value) -> Begun {
         return b;
     }
     b.args = m.get("arguments").filter(|a| !a.is_null()).cloned().unwrap_or_else(|| json!({}));
-    if xenonet_text::json::stringify(&b.args, 0).len() > cfg.limits.input_bytes {
+    if xenolib_text::json::stringify(&b.args, 0).len() > cfg.limits.input_bytes {
         b.no = Some(No { code: "INVALID_ARGUMENT", reason: "too-big" });
     }
     b
@@ -176,7 +176,7 @@ fn refuse(code: &str, reason: &str) -> Failure {
 
 fn iso(ms: f64) -> Result<Value, Failure> {
     if ms.is_finite() && ms.abs() <= 8.64e15 {
-        Ok(json!(xenonet_text::time::iso(ms)))
+        Ok(json!(xenolib_text::time::iso(ms)))
     } else {
         Err(Failure::msg("Invalid time value"))
     }
@@ -196,7 +196,7 @@ impl For<'_> {
     /// the filters as JSON writes them. The revision isn't: a cursor of the
     /// one before is refused as expired, not as another read's.
     pub fn bound(&self) -> String {
-        format!("{}\n{}\n{}", display(self.grant), self.op, xenonet_text::json::stringify(self.filters, 0))
+        format!("{}\n{}\n{}", display(self.grant), self.op, xenolib_text::json::stringify(self.filters, 0))
     }
 }
 
@@ -234,7 +234,7 @@ pub trait ReadHost {
 fn cmp(a: &[Value], b: &Value) -> i32 {
     for (i, x) in a.iter().enumerate() {
         let y = b.get(i);
-        if !xenonet_text::value::same(Some(x), y) {
+        if !xenolib_text::value::same(Some(x), y) {
             return if less(Some(x), y) { -1 } else { 1 };
         }
     }
@@ -290,7 +290,7 @@ impl Ctx<'_> {
     }
 
     fn place_of(&self, project: &Value) -> Option<Value> {
-        p::pairs(self.policy.get("places")).into_iter().rev().find(|(k, _)| xenonet_text::value::same(Some(k), Some(project))).map(|(_, v)| v)
+        p::pairs(self.policy.get("places")).into_iter().rev().find(|(k, _)| xenolib_text::value::same(Some(k), Some(project))).map(|(_, v)| v)
     }
 
     // A project id the grant names, or NOT_FOUND, as for one that doesn't exist.
@@ -306,7 +306,7 @@ impl Ctx<'_> {
     // Every place a project is read through: one per confirmed checkout.
     fn targets_of(&self, project: &Value) -> Vec<Value> {
         if truthy(Some(project)) {
-            p::pairs(self.policy.get("places")).into_iter().filter(|(k, _)| xenonet_text::value::same(Some(k), Some(project))).map(|(_, v)| v).collect()
+            p::pairs(self.policy.get("places")).into_iter().filter(|(k, _)| xenolib_text::value::same(Some(k), Some(project))).map(|(_, v)| v).collect()
         } else {
             vec![]
         }
@@ -325,7 +325,7 @@ fn status(c: &Ctx<'_>) -> Out {
         "mode": "read_only",
         "connection": "connected",
         "assistant_api": 1,
-        "service_version": xenonet_text::utf16::head(&c.cfg.version, 32),
+        "service_version": xenolib_text::utf16::head(&c.cfg.version, 32),
         "capabilities": c.cfg.operations.iter().map(|(t, _)| t.clone()).collect::<Vec<_>>(),
         "actor": { "actor_id": policy.get("actorId"), "product_id": or_null("productId"), "account_link_state": policy.get("accountLink"), "participation": "read_only", "messaging": "disabled" },
         "device": { "id": policy.get("deviceId"), "alias": or_null("deviceAlias") },
@@ -341,25 +341,25 @@ fn status(c: &Ctx<'_>) -> Out {
 
 fn projects(c: &Ctx<'_>) -> Result<Out, Failure> {
     let policy = c.policy;
-    let lb = policy.get("lookbackMs").filter(|v| !v.is_null()).map_or(p::WINDOW_MS, |v| xenonet_text::text::to_number(Some(v)));
+    let lb = policy.get("lookbackMs").filter(|v| !v.is_null()).map_or(p::WINDOW_MS, |v| xenolib_text::text::to_number(Some(v)));
     let window_start = c.t - if lb.is_nan() { f64::NAN } else { p::WINDOW_MS.min(lb) };
     let filters = json!({});
     let after = c.after("projects", &filters)?;
     let projects: Vec<Value> = policy.get("projects").and_then(Value::as_array).cloned().unwrap_or_default();
     let mut counts: Vec<(Value, Map<String, Value>)> = Vec::new();
     for pr in &projects {
-        match counts.iter_mut().find(|(k, _)| xenonet_text::value::same(Some(k), Some(pr))) {
+        match counts.iter_mut().find(|(k, _)| xenolib_text::value::same(Some(k), Some(pr))) {
             Some(slot) => slot.1 = p::empty_counts(),
             None => counts.push((pr.clone(), p::empty_counts())),
         }
     }
     for v in p::visible_sessions(c.view, policy, c.t) {
         if v.updated >= window_start {
-            let Some((_, m)) = counts.iter_mut().find(|(k, _)| xenonet_text::value::same(Some(k), Some(&v.project))) else {
+            let Some((_, m)) = counts.iter_mut().find(|(k, _)| xenolib_text::value::same(Some(k), Some(&v.project))) else {
                 return Err(Failure::msg("Cannot read properties of undefined"));
             };
             let n = m.get(v.status).and_then(Value::as_f64).unwrap_or(0.0);
-            m.insert(v.status.into(), xenonet_text::json::number(n + 1.0));
+            m.insert(v.status.into(), xenolib_text::json::number(n + 1.0));
         }
     }
     let f = p::freshness_of(c.view, c.t, &p::all_sources());
@@ -374,13 +374,13 @@ fn projects(c: &Ctx<'_>) -> Result<Out, Failure> {
             let label = if labels {
                 let place = c.place_of(&pr);
                 let name = place
-                    .and_then(|pl| places.iter().rev().find(|(k, _)| xenonet_text::value::same(Some(k), Some(&pl))).map(|(_, v)| v.clone()))
+                    .and_then(|pl| places.iter().rev().find(|(k, _)| xenolib_text::value::same(Some(k), Some(&pl))).map(|(_, v)| v.clone()))
                     .and_then(|v| v.get("name").cloned());
                 p::label_of(name.as_ref())
             } else {
                 Value::Null
             };
-            let sc = counts.iter().find(|(k, _)| xenonet_text::value::same(Some(k), Some(&pr))).map(|(_, m)| Value::Object(m.clone()));
+            let sc = counts.iter().find(|(k, _)| xenolib_text::value::same(Some(k), Some(&pr))).map(|(_, m)| Value::Object(m.clone()));
             let mut m = Map::new();
             m.insert("project_id".into(), pr.clone());
             m.insert("label".into(), label);
@@ -400,7 +400,7 @@ fn sessions(c: &Ctx<'_>) -> Result<Out, Failure> {
     let project = c.own_project()?;
     let lookback = p::lookback(policy);
     let since = match c.args.get("updated_since").filter(|v| truthy(Some(v))) {
-        Some(s) => xenonet_text::time::parse_iso(&display(s)).unwrap_or(f64::NAN),
+        Some(s) => xenolib_text::time::parse_iso(&display(s)).unwrap_or(f64::NAN),
         None => c.t - p::WINDOW_MS.min(lookback),
     };
     if !since.is_finite() || since > c.t || c.t - since > lookback {
@@ -424,17 +424,17 @@ fn sessions(c: &Ctx<'_>) -> Result<Out, Failure> {
     let after = c.after("sessions", &filters)?;
     let upd = |v: &Visible<'_>| match v.s.get("updatedAt") {
         None | Some(Value::Null) => 0.0,
-        other => xenonet_text::text::to_number(other),
+        other => xenolib_text::text::to_number(other),
     };
     let mut list: Vec<Visible<'_>> = p::visible_sessions(c.view, policy, c.t)
         .into_iter()
         .filter(|v| {
-            (!truthy(Some(&project)) || xenonet_text::value::same(Some(&v.project), Some(&project)))
+            (!truthy(Some(&project)) || xenolib_text::value::same(Some(&v.project), Some(&project)))
                 && statuses.as_ref().is_none_or(|s| s.iter().any(|x| x == v.status))
                 && v.updated >= since
         })
         .collect();
-    xenonet_text::sort::sort_by(&mut list, |a, b| {
+    xenolib_text::sort::sort_by(&mut list, |a, b| {
         let d = upd(b) - upd(a);
         if let Some(o) = d.partial_cmp(&0.0).filter(|o| o.is_ne()) {
             return o;
@@ -445,7 +445,7 @@ fn sessions(c: &Ctx<'_>) -> Result<Out, Failure> {
     let keyed: Vec<(Visible<'_>, Vec<Value>)> = list
         .into_iter()
         .map(|v| {
-            let k = vec![xenonet_text::json::number(-upd(&v)), v.s.get("id").cloned().unwrap_or(Value::Null)];
+            let k = vec![xenolib_text::json::number(-upd(&v)), v.s.get("id").cloned().unwrap_or(Value::Null)];
             (v, k)
         })
         .collect();
@@ -476,12 +476,12 @@ fn attention(c: &Ctx<'_>, id_key: &[u8]) -> Result<Out, Failure> {
     }
     let filters = json!({ "project": project, "kinds": sorted });
     let after = c.after("attention", &filters)?;
-    let id_of = |parts: &str| format!("att_{}", &crate::assistant::crypto::hex(&crate::assistant::crypto::hmac_sha256(id_key, parts.as_bytes()))[..24]);
+    let id_of = |parts: &str| crate::assistant::crypto::attention_id(id_key, parts);
     let index = |k: &str| c.cfg.attention_kinds.iter().position(|x| x == k).map_or(-1.0, |i| i as f64);
     let mut items: Vec<(Value, Vec<Value>)> = p::attention_items(c.view, c.policy, c.t, &id_of)
         .into_iter()
         .filter(|i| {
-            (!truthy(Some(&project)) || xenonet_text::value::same(i.get("project_id"), Some(&project)))
+            (!truthy(Some(&project)) || xenolib_text::value::same(i.get("project_id"), Some(&project)))
                 && kinds.as_ref().is_none_or(|k| k.iter().any(|x| Some(x.as_str()) == i.get("kind").and_then(Value::as_str)))
         })
         .map(|i| {
@@ -489,12 +489,12 @@ fn attention(c: &Ctx<'_>, id_key: &[u8]) -> Result<Out, Failure> {
             (i, k)
         })
         .collect();
-    xenonet_text::sort::sort_by(&mut items, |x, y| {
+    xenolib_text::sort::sort_by(&mut items, |x, y| {
         let d = x.1[0].as_f64().unwrap_or(0.0) - y.1[0].as_f64().unwrap_or(0.0);
         if let Some(o) = d.partial_cmp(&0.0).filter(|o| o.is_ne()) {
             return o;
         }
-        xenonet_text::names::compare(&display(&x.1[1]), &display(&y.1[1]))
+        xenolib_text::names::compare(&display(&x.1[1]), &display(&y.1[1]))
     });
     let (shown, next) = page(items, after.as_ref(), c.limit);
     let f = p::freshness_of(c.view, c.t, &p::all_sources());
@@ -509,16 +509,16 @@ fn actors(c: &Ctx<'_>) -> Result<Out, Failure> {
     let mut list: Vec<(Value, Vec<Value>)> = p::actor_summaries(c.view, c.policy, c.t, Some(&project).filter(|p| !p.is_null()))
         .into_iter()
         .map(|a| {
-            let k = vec![json!(i32::from(!xenonet_text::value::same(a.get("actor_id"), me))), a.get("actor_id").cloned().unwrap_or(Value::Null)];
+            let k = vec![json!(i32::from(!xenolib_text::value::same(a.get("actor_id"), me))), a.get("actor_id").cloned().unwrap_or(Value::Null)];
             (a, k)
         })
         .collect();
-    xenonet_text::sort::sort_by(&mut list, |x, y| {
+    xenolib_text::sort::sort_by(&mut list, |x, y| {
         let d = x.1[0].as_f64().unwrap_or(0.0) - y.1[0].as_f64().unwrap_or(0.0);
         if let Some(o) = d.partial_cmp(&0.0).filter(|o| o.is_ne()) {
             return o;
         }
-        xenonet_text::names::compare(&display(&x.1[1]), &display(&y.1[1]))
+        xenolib_text::names::compare(&display(&x.1[1]), &display(&y.1[1]))
     });
     let (shown, next) = page(list, after.as_ref(), c.limit);
     let f = p::freshness_of(c.view, c.t, &p::all_sources());
@@ -528,7 +528,7 @@ fn actors(c: &Ctx<'_>) -> Result<Out, Failure> {
 async fn session(host: &dyn ReadHost, c: &Ctx<'_>, fixture: bool) -> Result<Out, Failure> {
     let id = c.args.get("session_id");
     let visible = p::visible_sessions(c.view, c.policy, c.t);
-    let Some(v) = visible.iter().find(|x| xenonet_text::value::same(x.s.get("id"), id)) else { return Err(refuse("NOT_FOUND", "session-not-visible")) };
+    let Some(v) = visible.iter().find(|x| xenolib_text::value::same(x.s.get("id"), id)) else { return Err(refuse("NOT_FOUND", "session-not-visible")) };
     let app = v.s.get("app").map_or_else(|| "undefined".into(), display);
     let mut f = p::freshness_of(c.view, c.t, &[app]);
     let mut stats = Value::Null;
@@ -560,7 +560,7 @@ async fn view_for(host: &dyn ReadHost, policy0: &Value) -> Result<(Value, Value)
     let actor_id = policy0.get("actorId").cloned().unwrap_or(Value::Null);
     if policy0.get("dataMode").and_then(Value::as_str) != Some("fixture") {
         let mut view = host.view().await?;
-        let has = view.get("actors").and_then(Value::as_array).is_some_and(|a| a.iter().any(|x| xenonet_text::value::same(x.get("id"), Some(&actor_id))));
+        let has = view.get("actors").and_then(Value::as_array).is_some_and(|a| a.iter().any(|x| xenolib_text::value::same(x.get("id"), Some(&actor_id))));
         if !has {
             let me = host.actor(&actor_id).await?;
             if truthy(Some(&me)) {
@@ -595,7 +595,7 @@ async fn view_for(host: &dyn ReadHost, policy0: &Value) -> Result<(Value, Value)
 pub async fn answer(host: &dyn ReadHost, cfg: &Config, pages: &dyn Pages, op: &str, tool: &str, args: &Value, policy0: &Value, request_id: &Value) -> Result<Value, Failure> {
     let (view, policy) = view_for(host, policy0).await?;
     let fixture_view = truthy(view.get("fixture"));
-    let given = args.get("limit").filter(|v| !v.is_null()).map_or(cfg.limits.page, |v| xenonet_text::text::to_number(Some(v)));
+    let given = args.get("limit").filter(|v| !v.is_null()).map_or(cfg.limits.page, |v| xenolib_text::text::to_number(Some(v)));
     let limit_of = given.min(cfg.limits.page_max);
     let mut limit = limit_of;
     let id_key = if op == "attention" { host.id_key().await? } else { Vec::new() };
@@ -635,7 +635,7 @@ pub async fn answer(host: &dyn ReadHost, cfg: &Config, pages: &dyn Pages, op: &s
         if !host.check(tool, &envelope).await? {
             return Err(refuse("INTERNAL_ERROR", "result-off-contract"));
         }
-        let bytes = xenonet_text::json::stringify(&envelope, 0).len();
+        let bytes = xenolib_text::json::stringify(&envelope, 0).len();
         if bytes <= cfg.limits.output_bytes {
             let targets: Vec<Value> = if fixture_view { vec![] } else { out.targets.into_iter().filter(|x| truthy(Some(x))).collect() };
             let reach: Vec<Value> = if fixture_view {

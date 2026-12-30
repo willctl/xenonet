@@ -20,9 +20,9 @@ use std::fmt::Write as _;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
-use xenonet_os::sync::Locked as _;
+use xenolib_os::sync::Locked as _;
+use xenolib_text::time::now_ms;
 use xenonet_sources::refusals::signs::{self, Bounds, Signs};
-use xenonet_text::time::now_ms;
 
 /// Records older than this go. A run's log goes sooner, and its record says
 /// so.
@@ -166,7 +166,7 @@ impl Witness {
         folders.extend(watch.temp.clone());
         let record = json!({
             "schema": "evidence/v1", "run": run, "session": session, "app": app, "at": now_ms(), "ended": null,
-            "folder": xenonet_os::paths::tilde(&watch.folder, &watch.home),
+            "folder": xenolib_os::paths::tilde(&watch.folder, &watch.home),
         });
         Witness {
             file: dir.join(format!("{run}.json")),

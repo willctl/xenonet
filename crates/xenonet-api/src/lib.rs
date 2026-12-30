@@ -1,5 +1,5 @@
 //! The typed local protocol between the service and the binary's drivers
-//! for its cores (docs/design/direction.md, "The target shape"): the core
+//! for its cores (docs/design/rust-core.md): the core
 //! traits the routes call, JSON-shaped for now (cores/); who an event is
 //! from, the sink a driver's events and log lines reach the service
 //! through, and what every driver is given (wire.rs); who sent a request

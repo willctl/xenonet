@@ -1,6 +1,6 @@
 # OpenCode sessions messaging each other
 
-OpenCode sessions on one machine can message each other by name through XenoNet. One session asks "docs site" a question, and the session with that title gets it in its TUI right away, starts a turn and answers. This page covers a demo that shows it with real OpenCode TUIs, what it measured, and how to set it up in your own projects. [Live delivery and scopes](live-delivery.md) covers how messages get in, for every harness.
+OpenCode sessions on one machine can message each other by name through XenoNet. This demo shows how to deliver a question to a running session and get its answer. See [Live delivery and scopes](live-delivery.md) for how delivery works in each app.
 
 ## What the demo shows
 
@@ -50,21 +50,6 @@ The sessions can read files and use XenoNet's tools, and nothing else. Their con
 
 XenoNet puts a message into an OpenCode session only once you allow that session. The demo runs `xenonet live allow` for each session it starts, which works when you run the demo in your own terminal. XenoNet refuses it from under an agent, such as Claude Code, Codex or OpenCode, since consent is yours to give. Then the demo prints the commands to run in your own terminal and waits for them. `--seed-consent` writes the same allowance into the demo XenoNet's own state and starts it again instead. That XenoNet is always a new one in the demo's folder, so nothing else is changed.
 
-## What it measured
-
-On a Mac with Apple silicon, OpenCode 1.18.15 and `opencode/big-pickle`, three sessions and three rounds made 21 messages and 24 deliveries. Every answer was right, and all 24 deliveries went in through OpenCode's server. Times are from the moment the sender's tool call started:
-
-| Step | Median | Range |
-|---|---|---|
-| XenoNet takes the message | 66 ms | 13 to 112 ms |
-| OpenCode's server takes it | 84 ms | 27 to 155 ms |
-| The recipient's turn starts | 90 ms | 45 ms to 3.0 s |
-| The answer is back at XenoNet, for the 12 answers | 0.9 s | 0.6 to 8.5 s |
-
-Most of XenoNet's time is reading the process table, to check that the message came from an OpenCode process. It keeps what it read for a second and a half, so a message that soon after another is taken in 13 to 30 ms. OpenCode's server takes the message some 15 to 20 ms later. An idle recipient starts its turn at once. The slow starts, up to 3.0 s, were recipients still finishing a turn of their own. OpenCode holds the message until that turn ends. The rest is the model, reading its notes and answering.
-
-A second run, with two sessions, two rounds and `opencode/deepseek-v4.1-flash-free`, made 8 messages. XenoNet took them in a median of 68 ms and OpenCode's server in 85 ms, the recipient's turn started in 86 ms, and the answers took 2.2 to 6.6 s.
-
 ## In your own projects
 
 1. Start each OpenCode TUI with a server XenoNet can reach: `opencode --hostname 127.0.0.1`. Add `--port <n>` to pick the port.
@@ -91,16 +76,9 @@ XenoNet goes by the plugin while it is speaking, and by OpenCode's database when
 
 The calls are `POST /api/engine/opencode-event`, with `x-xenonet-agent` set to the session, like the tools' calls. XenoNet checks that they come from under an OpenCode process, and only an OpenCode session can send them.
 
-## Starting OpenCode sessions remotely
-
-Not built. XenoNet can wake a session you allowed, but it can't start one. What it would take:
-
-1. Find a server, as delivery does. OpenCode's server makes a session with `POST /session` (a title, and the folder it works in, as the server's own `/path`), and starts its first turn with `POST /session/:id/prompt_async`.
-2. Pick the server. A TUI's server runs turns in its own process, so a session made through `opencode serve` has no TUI to show it. XenoNet would start one in a folder you choose, or use one you started with `--port`.
-3. Ask you first. Starting a session spends money and runs a model, so it needs your allowance, as starting a Claude Code or Codex session does, and a folder the allowance covers.
-4. Report what happened. Starting a session reports back what it did (asked, finished or failed), which needs the plugin above to say when the first turn ends.
-
 ## Good to know
+
+- XenoNet can wake a session you allow. Start the session in OpenCode first.
 
 - XenoNet lists the OpenCode sessions you allowed, and those that used its tools, with the titles OpenCode gives them. It doesn't list every OpenCode session it can see.
 - The OpenCodes you run read the same database, unless you give them different data folders, so each OpenCode's server knows every session. XenoNet posts to the OpenCode that is running a turn of the session, or else to one started in the session's folder. One server can run sessions of other folders than its own (`opencode serve` does), and XenoNet asks it about the session's folder too. When no TUI was started there, another OpenCode may run the turn, out of sight of the TUI that shows the session.

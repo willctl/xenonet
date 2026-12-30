@@ -13,11 +13,11 @@ use std::collections::HashSet;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use xenonet_os::{log, paths};
-use xenonet_text::json::{number, parse, stringify};
-use xenonet_text::text::{display, is_blank, truthy};
-use xenonet_text::time;
-use xenonet_text::utf16;
+use xenolib_os::{log, paths};
+use xenolib_text::json::{number, parse, stringify};
+use xenolib_text::text::{display, is_blank, truthy};
+use xenolib_text::time;
+use xenolib_text::utf16;
 
 pub const SCHEMA: &str = "refusal/record/v1";
 const CONTEXT_MAX: usize = 16 << 20;
@@ -33,7 +33,7 @@ pub struct StoreError {
 
 impl StoreError {
     fn io(e: std::io::Error, syscall: &str, path: &Path) -> Self {
-        let f = xenonet_os::fs::FsError::of(e, syscall, &path.to_string_lossy());
+        let f = xenolib_os::fs::FsError::of(e, syscall, &path.to_string_lossy());
         StoreError { message: f.message.clone(), code: f.code }
     }
 }
@@ -463,7 +463,7 @@ impl Refusals {
                     && kind.is_none_or(|k| is(r, "kind", k))
             })
             .collect();
-        xenonet_text::sort::sort_by(&mut out, |a, b| {
+        xenolib_text::sort::sort_by(&mut out, |a, b| {
             let t = |r: &Value| get(r, "at").and_then(Value::as_f64).unwrap_or(f64::NAN);
             t(b).partial_cmp(&t(a)).unwrap_or(std::cmp::Ordering::Equal)
         });

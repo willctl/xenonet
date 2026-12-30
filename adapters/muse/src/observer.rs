@@ -14,11 +14,11 @@
 
 use serde_json::{json, Value};
 use std::sync::Mutex;
+use xenolib_os::sync::Locked;
+use xenolib_text::text::display;
 use xenonet_adapter::observe::attribution::census;
 use xenonet_adapter::observe::{known, AppBundle, Core, Keep, Observer, ObserverHost, Result, Say};
 use xenonet_adapter::products::Product;
-use xenonet_os::sync::Locked;
-use xenonet_text::text::display;
 
 pub const ID: &str = "actor:muse";
 const MAIN: &str = "/Muse.app/Contents/MacOS/Muse";

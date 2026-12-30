@@ -2,8 +2,8 @@
 //! saved in the session's own app.
 
 use serde_json::Value;
-use xenonet_text::text::{trim, truthy};
-use xenonet_text::utf16;
+use xenolib_text::text::{trim, truthy};
+use xenolib_text::utf16;
 
 /// Long enough for any title the apps make, short enough to show whole.
 pub const MAX_TITLE: usize = 120;

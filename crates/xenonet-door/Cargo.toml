@@ -1,6 +1,6 @@
 [package]
 name = "xenonet-door"
-description = "This machine's local door: what the HTTP routes' rules table asks before a route's handler runs, decided through xenonet-authz with no network."
+description = "This machine's local door: what the HTTP routes' rules table asks before a route's handler runs, decided through xenolib-authz with no network."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -13,9 +13,9 @@ publish.workspace = true
 # The LocalDoor it is, as the routes ask it.
 xenonet-api.workspace = true
 # Each local act decided as every act is, on this machine's own ground.
-xenonet-authz.workspace = true
+xenolib-authz.workspace = true
 # The ground's key type.
-xenonet-id.workspace = true
+xenolib-id.workspace = true
 
 [lints]
 workspace = true

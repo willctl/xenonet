@@ -30,13 +30,13 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::LazyLock;
 use std::time::Duration;
+use xenolib_os::fs as xfs;
+use xenolib_text::text::{to_number, trim, truthy};
+use xenolib_text::{json, utf16};
 use xenonet_adapter::reader::LineFormat;
-use xenonet_os::fs as xfs;
 use xenonet_sources::line_events::{self, Broken, Field, Kind, Line, LineEvent, LineFile, OpenRun};
 use xenonet_sources::lines::{prop, CodexLine, Js, TypeError};
 use xenonet_sources::wiki::{to_str_or_empty, Out};
-use xenonet_text::text::{to_number, trim, truthy};
-use xenonet_text::{json, utf16};
 
 const MAX_TEXT: usize = 6000;
 const VERSION: i64 = 2;
@@ -315,7 +315,7 @@ pub fn session_of(file: &str, app: &str) -> Option<String> {
 /// *.jsonl.zst, six folders down.
 #[expect(clippy::case_sensitive_file_extension_comparisons, reason = "the JS's endsWith is case-sensitive, and so is this")]
 pub fn list_transcripts(dir: &str) -> Vec<String> {
-    xenonet_os::paths::list_files(dir, &mut |name| name.ends_with(".jsonl") || name.ends_with(".jsonl.zst"), 6)
+    xenolib_os::paths::list_files(dir, &mut |name| name.ends_with(".jsonl") || name.ends_with(".jsonl.zst"), 6)
 }
 
 /// `text.split("\n")`, without the blank lines.
@@ -838,7 +838,7 @@ impl Search {
                 s.snippets.push(Out::obj(vec![("role", sql_out(&role)), ("ts", Out::Num(sql_number(&ts))), ("text", sql_out(&snip))]));
             }
         }
-        xenonet_text::sort::sort_by(&mut by, |a, b| {
+        xenolib_text::sort::sort_by(&mut by, |a, b| {
             let d = a.score - b.score;
             let r = if d != 0.0 && !d.is_nan() { d } else { b.hits - a.hits };
             r.partial_cmp(&0.0).unwrap_or(std::cmp::Ordering::Equal)
@@ -869,7 +869,7 @@ fn private(file: &str) {
     use std::os::unix::fs::OpenOptionsExt;
     let _ = std::fs::OpenOptions::new().create(true).append(true).mode(0o600).open(file);
     for end in ["", "-wal", "-shm", "-journal"] {
-        let _ = xenonet_os::private_file::chmod_600(Path::new(&format!("{file}{end}")));
+        let _ = xenolib_os::private_file::chmod_600(Path::new(&format!("{file}{end}")));
     }
 }
 

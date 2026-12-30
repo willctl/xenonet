@@ -226,7 +226,7 @@ pub fn check_session(file: &str) -> Result<(String, Session), String> {
     }
     let plan = auth_claim(&claims, "chatgpt_plan_type").map(|p| plan_name(&p));
     let login = raw("/tokens/login_owner_id").filter(|l| !l.is_empty()).map(str::to_owned);
-    let last_refresh = text(&v, "/last_refresh").and_then(xenonet_text::time::parse_iso).filter(|ms| *ms >= 0.0).map(|ms| ms as u64);
+    let last_refresh = text(&v, "/last_refresh").and_then(xenolib_text::time::parse_iso).filter(|ms| *ms >= 0.0).map(|ms| ms as u64);
     let line = serde_json::to_string(&v).map_err(|e| e.to_string())?;
     Ok((line, Session { account_id, user_id, login, plan, last_refresh }))
 }
@@ -254,7 +254,7 @@ pub fn tokens_of(file: &str) -> Vec<String> {
 pub fn aged(file: &str, days: u32, now_ms: f64) -> Option<String> {
     let mut v: Value = serde_json::from_str(file).ok()?;
     let then = now_ms - f64::from(days) * 86_400_000.0;
-    *v.get_mut("last_refresh")? = Value::String(xenonet_text::time::iso(then));
+    *v.get_mut("last_refresh")? = Value::String(xenolib_text::time::iso(then));
     serde_json::to_string(&v).ok()
 }
 
@@ -350,7 +350,7 @@ mod tests {
         let (line, s) = check_session(&file).expect("a session");
         assert!(!line.contains('\n') && serde_json::from_str::<Value>(&line).expect("json") == serde_json::from_str::<Value>(&file).expect("json"), "one line, the same JSON");
         assert_eq!((s.account_id.as_str(), s.user_id.as_str(), s.plan.as_deref()), ("acct-made-up-1", "user-made-up-1", Some("Plus")));
-        assert_eq!(s.last_refresh, xenonet_text::time::parse_iso("2026-11-30T09:15:00.123Z").map(|ms| ms as u64));
+        assert_eq!(s.last_refresh, xenolib_text::time::parse_iso("2026-11-30T09:15:00.123Z").map(|ms| ms as u64));
         assert!(!format!("{s:?}").contains("made-up-refresh") && !format!("{s:?}").contains("made-up-access"));
         assert_eq!(tokens_of(&file).len(), 3);
         assert!(tokens_of(&file).iter().any(|t| t == "made-up-refresh-token-0123"));
@@ -430,7 +430,7 @@ mod tests {
     #[test]
     fn a_refresh_can_be_forced_by_ageing_the_copy_and_only_its_last_refresh_changes() {
         let file = check_session(&session_file("a", "u", "made-up-refresh-token-0123", "2026-11-30T09:15:00Z")).expect("session").0;
-        let now = xenonet_text::time::parse_iso("2026-11-30T12:00:00Z").expect("now");
+        let now = xenolib_text::time::parse_iso("2026-11-30T12:00:00Z").expect("now");
         let old = aged(&file, 9, now).expect("aged");
         let (a, b): (Value, Value) = (serde_json::from_str(&file).expect("json"), serde_json::from_str(&old).expect("json"));
         assert_eq!(b["last_refresh"], "2026-11-21T12:00:00.000Z");

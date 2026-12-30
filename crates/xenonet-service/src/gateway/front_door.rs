@@ -28,7 +28,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::time::Instant;
-use xenonet_os::sync::Locked;
+use xenolib_os::sync::Locked;
 
 pub const A2A_PATH: &str = "/a2a";
 pub const AGENT_CARD_PATH: &str = "/.well-known/agent-card.json";

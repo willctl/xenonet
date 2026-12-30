@@ -13,9 +13,9 @@
 use crate::assistant::tunnel_client::{is_runtime_key, is_tunnel_id, log_line, mask_keys};
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
-use xenonet_text::json::number as num;
-use xenonet_text::text::display;
-use xenonet_text::text::truthy;
+use xenolib_text::json::number as num;
+use xenolib_text::text::display;
+use xenolib_text::text::truthy;
 
 pub const TUNNEL_TRANSPORT: &str = "openai-secure-mcp-tunnel";
 pub const GUIDE: &str = "https://developers.openai.com/api/docs/guides/secure-mcp-tunnels";
@@ -57,7 +57,7 @@ pub struct Binding {
 /// A connection's transport_binding, as kept (JSON text, or none);
 /// `target_ok` is the credential store's check of an item's name.
 pub fn binding_of(text: Option<&str>, target_ok: &dyn Fn(&str) -> bool) -> Binding {
-    let b = text.filter(|t| !t.is_empty()).and_then(|t| xenonet_text::json::parse(t).ok()).unwrap_or_else(|| json!({}));
+    let b = text.filter(|t| !t.is_empty()).and_then(|t| xenolib_text::json::parse(t).ok()).unwrap_or_else(|| json!({}));
     let s = |k: &str| b.get(k).filter(|v| !v.is_null()).map_or_else(String::new, display);
     let t = s("tunnel_id");
     let k = s("key_target");
@@ -71,7 +71,7 @@ pub fn key_target_of(b: &Binding) -> Option<String> {
 impl Binding {
     /// As transport_binding keeps it.
     pub fn text(&self) -> String {
-        xenonet_text::json::stringify(&json!({ "tunnel_id": self.tunnel_id, "key_target": self.key_target, "autostart": self.autostart }), 0)
+        xenolib_text::json::stringify(&json!({ "tunnel_id": self.tunnel_id, "key_target": self.key_target, "autostart": self.autostart }), 0)
     }
 }
 
@@ -104,7 +104,7 @@ pub fn runtime_key(b: &Binding, key: Option<&Value>) -> Result<String, Refused> 
         return fail(409, "no-tunnel", "say which tunnel it is first");
     }
     let k = key.filter(|v| !v.is_null()).map_or_else(String::new, display);
-    let k = xenonet_text::text::trim(&k).to_string();
+    let k = xenolib_text::text::trim(&k).to_string();
     if !is_runtime_key(&k) {
         return fail(400, "bad-request", "that isn't an OpenAI API key (sk-…)");
     }
@@ -138,7 +138,7 @@ pub fn readyz_of(health: Option<&str>) -> Option<String> {
 /// The health address a run wrote, as the URL to poll, or None for one
 /// that isn't on this machine.
 pub fn health_url(written: &str) -> Option<String> {
-    let u = xenonet_text::text::trim(written);
+    let u = xenolib_text::text::trim(written);
     let rest = u.strip_prefix("http://")?;
     let rest = rest.strip_suffix('/').unwrap_or(rest);
     let (host, port) = rest.rsplit_once(':')?;
@@ -155,9 +155,9 @@ pub fn check_lines(text: &str, home: &str) -> Vec<String> {
         .map(|l| l.strip_suffix('\r').unwrap_or(l))
         .map(|l| {
             let l: String = mask_keys(l).chars().filter(|c| !matches!(*c as u32, 0..=8 | 0x0b..=0x1f)).collect();
-            xenonet_os::paths::tilde(&l, home).trim_end_matches(xenonet_text::text::is_space).to_string()
+            xenolib_os::paths::tilde(&l, home).trim_end_matches(xenolib_text::text::is_space).to_string()
         })
-        .filter(|l| !xenonet_text::text::trim(l).is_empty())
+        .filter(|l| !xenolib_text::text::trim(l).is_empty())
         .take(80)
         .collect()
 }
@@ -249,11 +249,11 @@ impl Tunnels {
     /// A line of the run's log, kept as XenoNet shows it; what to log of
     /// it (its errors and warnings).
     pub fn line(&mut self, grant: &str, raw: &str, now: f64, home: &str) -> Option<String> {
-        let line = log_line(xenonet_text::text::trim(raw))?;
+        let line = log_line(xenolib_text::text::trim(raw))?;
         let r = self.runs.get_mut(grant)?;
         let level = display(&line["level"]);
         let msg = display(&line["msg"]);
-        r.lines.push(json!({ "at": num(now), "level": level, "msg": xenonet_os::paths::tilde(&msg, home) }));
+        r.lines.push(json!({ "at": num(now), "level": level, "msg": xenolib_os::paths::tilde(&msg, home) }));
         if r.lines.len() > LINES {
             let extra = r.lines.len() - LINES;
             r.lines.drain(..extra);
@@ -296,7 +296,7 @@ impl Tunnels {
             return After { changed: self.set(grant, "failed", Some(said), now), retry_ms: None, log };
         }
         let wait = BACKOFF_MS[n - 1];
-        let changed = self.set(grant, "failed", Some(format!("{said}; trying again in {} s", xenonet_text::units::round(wait / 1000.0))), now);
+        let changed = self.set(grant, "failed", Some(format!("{said}; trying again in {} s", xenolib_text::units::round(wait / 1000.0))), now);
         After { changed, retry_ms: Some(wait), log }
     }
 

@@ -23,9 +23,9 @@
 
 use libfuzzer_sys::fuzz_target;
 use serde_json::{json, Value};
+use xenolib_net::svc::{answer_headers, normalize, request_headers, Answer, Published, Request, Target, PASSED};
+use xenolib_net::svc2::{window_path, WindowRead};
 use xenonet_fuzz::net::{overlay, Choices};
-use xenonet_net::svc::{answer_headers, normalize, request_headers, Answer, Published, Request, Target, PASSED};
-use xenonet_net::svc2::{window_path, WindowRead};
 
 fn path(text: &str) {
     let Ok(n) = normalize(text) else { return };

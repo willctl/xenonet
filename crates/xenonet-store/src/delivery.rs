@@ -9,7 +9,7 @@
 use crate::{Db, StoreError, R};
 use rusqlite::{params, OptionalExtension};
 use serde_json::{Map, Value};
-use xenonet_text::json::{parse, stringify};
+use xenolib_text::json::{parse, stringify};
 
 /// The audit log's lines kept, the oldest going first.
 pub const AUDIT_LINES: i64 = 10_000;

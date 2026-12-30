@@ -41,9 +41,9 @@ use crate::store::Store;
 use serde_json::{Map, Value};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
+use xenolib_os::sync::Locked;
+use xenolib_text::json::number;
 use xenonet_adapter::products;
-use xenonet_os::sync::Locked;
-use xenonet_text::json::number;
 
 /// What a check reads of the machine: procs' lookups and the clock.
 pub trait Host {
@@ -193,8 +193,8 @@ fn app_lookup(app: &str) -> Option<String> {
     app_name(app).map(str::to_string).or_else(|| object_member(app))
 }
 
-// What a name every plain record has reads as is xenonet-text's.
-pub use xenonet_text::text::object_member;
+// What a name every plain record has reads as is xenolib-text's.
+pub use xenolib_text::text::object_member;
 
 fn a_app(app: &str) -> String {
     let an = app_name(app).is_some_and(|n| n.starts_with(['A', 'E', 'I', 'O', 'U', 'a', 'e', 'i', 'o', 'u']));
@@ -351,7 +351,7 @@ fn key_of(pid: f64) -> u64 {
 
 /// A number as a reason or a key writes it.
 fn num_text(n: f64) -> String {
-    xenonet_text::json::number_string(n)
+    xenolib_text::json::number_string(n)
 }
 
 impl Verifier {

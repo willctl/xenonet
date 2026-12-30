@@ -5,8 +5,8 @@ builds one binary, `xenonet`. That binary is the service, the command, the
 hooks and the MCP servers. This doc says how the workspace is laid out,
 which crate may depend on which and how that's checked, which processes
 run, and what the service, the MCP servers and the hooks hold to.
-[direction.md](direction.md) says where the core is going and
-[goals.md](goals.md) what it's for; [development.md](../guide/development.md)
+See the [architecture](direction.md) for how these parts fit together.
+[development.md](../guide/development.md)
 has the commands, the golden files and coverage.
 
 ## What the core is and isn't
@@ -23,12 +23,11 @@ another language, is what runs in a window or drives one:
   (`test/real/`).
 - `scripts/`: the build and development tools.
 - `tray/macos/`: XenoNet Tray, in Swift.
-- `xenolith/`: Xenolith, with a Rust workspace of its own
-  (`xenolith/rust/`, edition 2024), excluded from this one. It may depend
-  on XenoNet's library crates (`xenonet-id`, `-log`, `-authz`, `-net`) and
-  the base crates, never on the app (the service, the surfaces or
-  the adapters), and it runs on its own
-  ([The layering](#the-layering)).
+- [XenoLib](https://github.com/willctl/xenolib) contains the `xenolib-*`
+  crates in the tables below. Cargo fetches a single pinned revision.
+  [Xenolith](https://github.com/willctl/xenolith) is a separate application.
+  The service integration test runs its CLI and service as external programs.
+  See [Shared libraries and Xenolith](../guide/development.md#shared-libraries-and-xenolith).
 
 Where the Rust needs data the JS defines, a script writes it and a test
 checks it is current: `node scripts/apps.mjs` writes
@@ -36,7 +35,7 @@ checks it is current: `node scripts/apps.mjs` writes
 `node crates/xenonet-console/themes.mjs` writes
 `crates/xenonet-console/src/themes.json` from `src/shared/themes.js`. The
 command keeps its own copy of the units the page prints
-(`xenonet-text`'s `units`).
+(`xenolib-text`'s `units`).
 
 ## The workspace
 
@@ -57,16 +56,16 @@ Each crate has one job. "Depends on" lists the XenoNet crates it uses
 
 | Crate | Its job | Depends on |
 | --- | --- | --- |
-| `xenonet-text` | The formats XenoNet writes and reads, which its files, answers and the golden files pin character for character: JSON (numbers, key order, escapes), text, UTF-16 strings, ISO times, units, orderings, URL encoding, JSON values read field by field | nothing |
-| `xenonet-model` | The data model: typed ids, every document XenoNet keeps, serves or carries between machines as a serde type, the operations' kinds and the action vocabulary, the seam between the engine and the network (`ops`: `Net`, `Sink`), the selector grammar, the words a start says to its asker, a call's tokens and their API prices. `schemas/` is written from these types ([schemas.md](schemas.md)) | text |
+| `xenolib-text` | The formats XenoNet writes and reads, which its files, answers and the golden files pin character for character: JSON (numbers, key order, escapes), text, UTF-16 strings, ISO times, units, orderings, URL encoding, JSON values read field by field | nothing |
+| `xenolib-model` | The data model: typed ids, every document XenoNet keeps, serves or carries between machines as a serde type, the operations' kinds and the action vocabulary, the seam between the engine and the network (`ops`: `Net`, `Sink`), the selector grammar, the words a start says to its asker, a call's tokens and their API prices. `schemas/` is written from these types ([schemas.md](schemas.md)) | text |
 | `xenonet-schema` | Vendor data read leniently against `schemas/vendor/`, which keys are fields, the vendor readers, the drift log, and XenoNet's own documents read as their types | os, text |
 
 **The machine.**
 
 | Crate | Its job | Depends on |
 | --- | --- | --- |
-| `xenonet-os` | Files, paths, processes started with no window, locks that outlive a panic (`sync`), the error log, XenoNet's own folders, the home folder and platform, random ids, `fetch()` over HTTPS, a program's output lines, the programs that open things, the system panel's numbers, and `Failure`, why something didn't give its value | text |
-| `xenonet-harness` | The agent programs on the machine, Claude Code and Codex, one module each: found, asked whether they are signed in, given a clean environment, and called once in isolation (a prompt and a JSON schema in, the answer, its usage or the kind of failure out). Synchronous; Xenolith's curator and Ask run on it | nothing |
+| `xenolib-os` | Files, paths, processes started with no window, locks that outlive a panic (`sync`), the error log, XenoNet's own folders, the home folder and platform, random ids, `fetch()` over HTTPS, a program's output lines, the programs that open things, the system panel's numbers, and `Failure`, why something didn't give its value | text |
+| `xenolib-harness` | Standalone runner used by Xenolith for Claude Code and Codex. XenoNet uses its own adapters. |
 | `xenonet-blocks` | The building blocks the subsystems are made of ([blocks.md](blocks.md)): lifecycle and health, scanners, tailers, normalizers and JSON stores | os, text |
 
 **Trust.** Who signed what, who may do what, and where the keys live
@@ -74,10 +73,10 @@ Each crate has one job. "Depends on" lists the XenoNet crates it uses
 
 | Crate | Its job | Depends on |
 | --- | --- | --- |
-| `xenonet-id` | Keys and signatures bound to their purpose, the `Signer` and `Vault` traits, presence blocks, `did:key` and the hybrid logical clock | os |
-| `xenonet-log` | Signed hash chains (`Chain<P: Policy>`: the network's roster, the person's devices and delegations, a shared-context space), address records, and feeds, each author's sequenced log of signed entries | id, model |
-| `xenonet-authz` | `decide`: whether an act arriving here is allowed, held or refused, from a closed `Request`, the receiver's `Ground` and a Biscuit token; `Information<T>` and the compile-fail tests | id |
-| `xenonet-keys` | Where this machine's keys live and how it asks the person: the Secure Enclave with Touch ID on a Mac, the TPM and Windows Hello on Windows, polkit or a passphrase on Linux, and fakes for test instances. Only the composition root uses it | id, os |
+| `xenolib-id` | Keys and signatures bound to their purpose, the `Signer` and `Vault` traits, presence blocks, `did:key` and the hybrid logical clock | os |
+| `xenolib-log` | Signed hash chains (`Chain<P: Policy>`: the network's roster, the person's devices and delegations, a shared-context space), address records, and feeds, each author's sequenced log of signed entries | id, model |
+| `xenolib-authz` | `decide`: whether an act arriving here is allowed, held or refused, from a closed `Request`, the receiver's `Ground` and a Biscuit token; `Information<T>` and the compile-fail tests | id |
+| `xenolib-keys` | Where this machine's keys live and how it asks the person: the Secure Enclave with Touch ID on a Mac, the TPM and Windows Hello on Windows, polkit or a passphrase on Linux, and fakes for test instances. Only the composition root uses it | id, os |
 
 **The registry and the adapters.**
 
@@ -103,10 +102,10 @@ Each crate has one job. "Depends on" lists the XenoNet crates it uses
 | `xenonet-engine` | Which process sent a request (`procs`, `verify`), messages, claims and views, the index of the agents it knows, live delivery, and the network's side of them; what it keeps goes through the `Store` trait it defines (`store`), and it depends on no store: the root's runtime implements it over the store's tables | adapter, model, os, text |
 | `xenonet-actors` | The programs you allow in XenoNet: their registry, registration, reports, wakes, remote connections and tokens; the cloud assistants among them (`assistant`, [cloud-assistants.md](cloud-assistants.md)): the projection a grant sees, the six reads and their checks, the audit, grant credentials on disk and the tunnels; and the secret stores | adapter, api, authz, model, os, text |
 | `xenonet-store` | The one store, `<state>/xenonet.sqlite`: one writer in WAL mode, the schema's hash as its `user_version` (another version, or an `engine.sqlite` from before it, is left on disk and refused: set the machine up again; an index that only makes a read cheaper goes in `engine::INDEXES`, made at each open and outside the hash), one store order (`meta.stored`) every chain and feed entry is numbered in, and the chains' entries; the domains' tables come as each moves in (`engine`: messages, claims, actors, grants, the network's presence and handoffs; `net`: the networks by id, their links' status and published services, the people this machine holds, presence blocks taken and token roots, with rosters and person chains as chain entries; `state`: what XenoNet saves for you, the layout, acks, marks, your settings and each app's, the projects folder's rules and what you said of identities, which xenonet-saved's Store core serves; `delivery`: the policy's settings and consent, the wake budget, the bounded audit log, the runs and the sessions started under a delegation; `a2a`: A2A's tasks; `projects`: projects and their checkouts on each machine, minted ids found from session folders and the roots the person names, a candidate joining its project only when the person confirms it, or, for a linked worktree, when its main checkout is confirmed and shares its git common dir; `agents`: each session's `agt_` id with the app's own id, pending rows for the sessions XenoNet starts, and other machines' agents by the machine that first named them; `feed`: where this machine writes its feed in each network, the kept entries it wrote and each member's ack, and what it applied and holds of the other members' feeds, a `FeedStore` whose calls join the transaction the engine applies an entry in). The file is the owner's alone. SQLite's types stay inside it | id, log, model, os, text |
-| `xenonet-net` | The networks across machines ([network.md](network.md)), on iroh with no gateway: a host's keys, sealing, the `xenonet-net/2` envelope, the roster chain, tickets and joining over `xenonet/join/2`, the endpoint with admission, `xenonet/link/2` (generic over its admission and groups, so Xenolith's sync/2 runs on it too), holders, mailboxes, presence, services and window reads over `xenonet/svc/2`, an actor's own protocol over `forward(alpn)`, the check of a space entry the window signs (`space_sign`), and what a machine keeps of its networks and person, through its `Persist` trait (the composition root's, in `compose::net`, is the store) | id, log, authz, keys, model, os, text |
+| `xenolib-net` | The networks across machines ([network.md](network.md)), on iroh with no gateway: a host's keys, sealing, the `xenonet-net/2` envelope, the roster chain, tickets and joining over `xenonet/join/2`, the endpoint with admission, `xenonet/link/2` (generic over its admission and groups, so Xenolith's sync/2 runs on it too), holders, mailboxes, presence, services and window reads over `xenonet/svc/2`, an actor's own protocol over `forward(alpn)`, the check of a space entry the window signs (`space_sign`), and what a machine keeps of its networks and person, through its `Persist` trait (the composition root's, in `compose::net`, is the store) | id, log, authz, keys, model, os, text |
 | `xenonet-components` | XenoNet's install: the command on PATH, the service's settings, the version, the Service and Tools packages (checked, unpacked, switched, rolled back), starting the service at login, and the launcher | os, text |
 | `xenonet-saved` | What XenoNet saves for you, as the routes and the map ask it (the Store core): the store's `state` domain with what each change does to it, and the checkouts it keeps, as the registry's version control finds them. Its own crate because it joins the api's trait, the store's tables and the registry, none of which the store depends on, and the map's tests run on it | adapter, api, model, os, store, text |
-| `xenonet-door` | This machine's local door (`LocalDoor`, which the rules table asks before a route's handler runs), decided through `xenonet-authz` with no network. Its own crate because the api can't take authz within its limit and authz can't see the api | api, authz, id |
+| `xenonet-door` | This machine's local door (`LocalDoor`, which the rules table asks before a route's handler runs), decided through `xenolib-authz` with no network. Its own crate because the api can't take authz within its limit and authz can't see the api | api, authz, id |
 | `xenonet-doctor` | Each check's verdict and wording, the summary, new problems, the diagnostics bundle; the run on this machine (`machine`), which the service and an `xenonet doctor` with no XenoNet to ask share, so they can't differ; and the Doctor and Diagnostics cores. What it asks of the store, the keys, the network, git and the process lookups, the root gives it (`compose::doctor`) | components, adapter, os, text, schema, api |
 
 **The runtime.** What runs the domains on this machine: tokio tasks,
@@ -179,7 +178,7 @@ one needs a reason too.
 | `reqwest`, `rustls` (on ring) | HTTPS to the APIs XenoNet calls, with the system's certificates and proxy |
 | `ring`, `x25519-dalek`, `base64` | The network's signatures, sealing, HMAC and hashes, and its keys on disk |
 | `sha2`, `getrandom` | Hashes and random values: ids, nonces and the keys made at each start |
-| `biscuit-auth` (7) | Actors' grants and their page cursors, in `xenonet-authz` |
+| `biscuit-auth` (7) | Actors' grants and their page cursors, in `xenolib-authz` |
 | `ruzstd`, `flate2` | Codex's archived rollouts, in Rust alone so no build needs a C compiler; the refusals' gzip context and the component packages |
 | `regex`, `url`, `unicode-normalization`, `icu_normalizer` | Patterns without lookaround, URLs as the WHATWG standard reads them, names compared after NFKC and NFD, labels in NFC |
 | `portable-pty` | The terminal drawer's shells, in the service (a pty, ConPTY on Windows) |
@@ -190,7 +189,7 @@ one needs a reason too.
 
 The rules, from goal 6. Every crate in `crates/` is in one class:
 
-- **Base crates**: `xenonet-text`, `xenonet-os` and `xenonet-model`, the
+- **Base crates**: `xenolib-text`, `xenolib-os` and `xenolib-model`, the
   formats, the machine and the shared vocabulary every crate uses. They
   count toward no limit.
 - **Core library crates**: every crate not classed below, a new one
@@ -198,9 +197,7 @@ The rules, from goal 6. Every crate in `crates/` is in one class:
   crates.
 - **Composition crates**: `xenonet-state` and `xenonet-doctor` each hold
   a domain's runtime and wire several domains together. Each has a
-  ceiling, 7 and 4, its count when it last came down, tagged with phase 7
-  of [direction.md](direction.md#order-of-work), the next one, and why it
-  needs that many.
+  dependency limit enforced by `scripts/rust-layers.mjs`.
 - **Surfaces**: `xenonet-http`, `xenonet-mcp` and `xenonet-console`
   import `xenonet-api` and the base crates and nothing else. What else a
   surface needs the root gives it, as a trait or the data it reads, or it
@@ -218,10 +215,8 @@ And for every crate but the surfaces and the root:
   Build, Hermes and the rest comes through `xenonet_adapter::platforms()`,
   the adapters the binary installed at its start
   (`xenonet_platforms::install()`, the first thing each `main` does).
-  `xenonet-adapter`, which is the registry, `xenonet-demo`, which makes
-  sessions for named apps, and `xenonet-harness`, whose job is the programs
-  themselves, are exempt, and each adapter may name its own
-  platform.
+  The registry (`xenonet-adapter`) and demo (`xenonet-demo`) are exempt.
+  Each adapter may name its own platform.
 
 `scripts/rust-layers.mjs` checks them, and `npm run lint:rust` runs it
 first (in CI's `rust-lint` job too). `node scripts/rust-layers.mjs` fails on
@@ -348,7 +343,7 @@ and whenever the watcher says events were lost. The map is made again a
 second after an app's sessions change, and when the clock alone would
 change it.
 
-Each line is parsed whole, as `JSON.parse` reads it (`xenonet_text::json`),
+Each line is parsed whole, as `JSON.parse` reads it (`xenolib_text::json`),
 and read through its app's views. Drift is checked on a sample: the 1st,
 2nd, 4th, 8th and so on of each kind of line in a file is checked whole
 against the vendor schema (`xenonet_schema::vendor::Sampling`). On a 15 MB
@@ -519,10 +514,10 @@ sees each platform's own code only there.
 why with `#[expect(unsafe_code, reason = …)]`. It is all calls to the
 system that std doesn't wrap: libc (`localtime_r`, `access`, `sysctlbyname`,
 `kill`) and the Mach and Windows APIs for processes, CPU and memory, mostly
-in `xenonet-os` and `xenonet-engine`'s `procs_native.rs`. Miri can't run
+in `xenolib-os` and `xenonet-engine`'s `procs_native.rs`. Miri can't run
 those, so the tests exercise them on each platform in CI instead.
 
-Locks go through `xenonet_os::sync` (`locked()`, `reading()`,
+Locks go through `xenolib_os::sync` (`locked()`, `reading()`,
 `writing()`) rather than `lock().unwrap()`. std poisons a lock whose holder
 panicked, and every later `unwrap` would panic too, taking the service down
 with one bad request. The state under XenoNet's locks is plain data that
@@ -580,12 +575,11 @@ lists what XenoNet holds to now, not a promise for every release.
   "The actor grant"). The local API's credential, the window key and the
   component service's token (new at each start), the assistant's page
   cursors (its grant narrowed to one read), and every id format in
-  `xenonet-model`'s `ids`.
+  `xenolib-model`'s `ids`.
 - **SQLite.** `xenonet.sqlite`, the one store (`xenonet-store`: WAL,
   foreign keys, `user_version` the hash of its schema, never migrated:
   another version is left on disk and refused, and the machine is set up
-  again); an `engine.sqlite` from an earlier build is left on disk and
-  refused, and the doctor says so. `search.sqlite`, in the cache folder,
+  again). `search.sqlite`, in the cache folder,
   is an index (FTS5 with `porter unicode61 remove_diacritics 2`, its own
   `user_version`), re-indexed where its version moves on.
 - **State files.** `drift.json`, `doctor.json`, the logs
@@ -602,7 +596,7 @@ lists what XenoNet holds to now, not a promise for every release.
   (`xenonet-actors`' `secret_store.rs`: `security` on macOS, the Windows
   credential manager, `secret-tool` on Linux), never in a file.
 - **Schemas.** `schemas/` is the source of truth for what goes over the
-  wire and into files: XenoNet's own written from `xenonet-model`, the
+  wire and into files: XenoNet's own written from `xenolib-model`, the
   vendors' hand-kept ([schemas.md](schemas.md)).
 - **Desktop and older Services.** Desktop still runs a Service from before
   0.4.0, with its own node, until it can be replaced

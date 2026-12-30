@@ -57,7 +57,7 @@ impl SelfApi for HttpApi {
         if text.is_empty() {
             return Ok((a.status, Value::Null));
         }
-        Ok(match xenonet_text::json::parse(&text) {
+        Ok(match xenolib_text::json::parse(&text) {
             Ok(v) => (a.status, v),
             Err(_) => (502, serde_json::json!({ "error": "XenoNet answered with something that isn't JSON" })),
         })

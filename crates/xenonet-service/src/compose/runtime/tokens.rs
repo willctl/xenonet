@@ -14,11 +14,11 @@ use crate::compose::runtime::Runtime;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Condvar, Mutex};
+use xenolib_os::sync::Locked;
+use xenolib_text::json::number;
+use xenolib_text::time::now_ms;
 use xenonet_actors::tokens::{GATEWAY_PREFIX, TOKEN_GREP, TOKEN_PREFIX};
 use xenonet_api::token_file::HEAVY_FOLDERS;
-use xenonet_os::sync::Locked;
-use xenonet_text::json::number;
-use xenonet_text::time::now_ms;
 
 pub const TOKEN_SCAN_MS: f64 = 24.0 * 3600e3;
 const BUDGET_MS: f64 = 5000.0;
@@ -62,7 +62,7 @@ fn matches(out: &str) -> Vec<(&str, &str)> {
 /// the store keeps of a token it issued.
 fn id_of(token: &str) -> Option<String> {
     let prefix = if token.starts_with(GATEWAY_PREFIX) { GATEWAY_PREFIX } else { TOKEN_PREFIX };
-    xenonet_authz::Token::ids_of(token, prefix)?.into_iter().next()
+    xenolib_authz::Token::ids_of(token, prefix)?.into_iter().next()
 }
 
 /// The files in these working trees that hold an actor's token XenoNet
@@ -116,7 +116,7 @@ pub fn find_token_files(repos: &[String], issued: Option<&HashSet<String>>) -> V
         let mut f = found.locked();
         f.0 += 1;
         for n in names {
-            let full = xenonet_os::paths::join(&repo, &n);
+            let full = xenolib_os::paths::join(&repo, &n);
             let shown = match &anywhere {
                 Some(re) => re.replace_all(&full, |m: &regex::Captures<'_>| {
                     let t = &m[0];
@@ -133,7 +133,7 @@ pub fn find_token_files(repos: &[String], issued: Option<&HashSet<String>>) -> V
         }
     });
     let (checked, mut files) = found.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner);
-    files.sort_by(|a, b| xenonet_text::sort::utf16_cmp(a, b));
+    files.sort_by(|a, b| xenolib_text::sort::utf16_cmp(a, b));
     let mut out = json!({ "checked": checked, "files": files });
     if issued.is_none() {
         out["unchecked"] = json!(true);
@@ -176,7 +176,7 @@ impl TokenScan {
             .nodes()
             .unwrap_or_default()
             .iter()
-            .filter(|n| n["kind"] == "project" && xenonet_text::text::truthy(Some(&n["git"])) && n["path"].as_str().is_some_and(|p| !p.is_empty()))
+            .filter(|n| n["kind"] == "project" && xenolib_text::text::truthy(Some(&n["git"])) && n["path"].as_str().is_some_and(|p| !p.is_empty()))
             .filter_map(|n| n["path"].as_str().map(str::to_string))
             .collect();
         // The tokens that work now, read for each look: None when the
@@ -198,8 +198,8 @@ impl TokenScan {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use xenonet_authz::{Action, ActorGrant, ActorSlug, MachineId, TokenRoot};
-    use xenonet_id::sign::{KeyHome, SeedSigner};
+    use xenolib_authz::{Action, ActorGrant, ActorSlug, MachineId, TokenRoot};
+    use xenolib_id::sign::{KeyHome, SeedSigner};
 
     // A token as XenoNet mints them, from a test key: its text and id.
     fn minted(prefix: &str, slug: &str) -> (String, String) {
@@ -264,15 +264,15 @@ mod tests {
             let t = root
                 .mint_actor(&ActorGrant { actor: ActorSlug::new("lark").unwrap(), network: None, rights: vec![Action::Read, Action::UseGateway], until: 4_000_000_000_000 })
                 .unwrap();
-            let cursor = t.cursor(xenonet_authz::ReadScope::Map, &[1; 32], 1000, Some("WzVd")).unwrap().encode(TOKEN_PREFIX).unwrap();
-            (t.attenuate(&xenonet_authz::Narrowing::Door(xenonet_authz::Door::Gateway)).unwrap().encode(GATEWAY_PREFIX).unwrap(), cursor)
+            let cursor = t.cursor(xenolib_authz::ReadScope::Map, &[1; 32], 1000, Some("WzVd")).unwrap().encode(TOKEN_PREFIX).unwrap();
+            (t.attenuate(&xenolib_authz::Narrowing::Door(xenolib_authz::Door::Gateway)).unwrap().encode(GATEWAY_PREFIX).unwrap(), cursor)
         };
         let anywhere = regex::Regex::new(TOKEN_GREP).unwrap();
         for token in [actor.as_str(), gateway.0.as_str(), gateway.1.as_str()] {
             let line = format!("connected with {token} at noon");
             // The log's scrub, the actors' check of what they report, and
             // the doctor's (and the MCP server's) look for tokens.
-            let logged = xenonet_os::log::scrub(&line, "/nowhere");
+            let logged = xenolib_os::log::scrub(&line, "/nowhere");
             assert!(!logged.contains(&token[20..]), "{logged}");
             assert!(xenonet_actors::detail::looks_like_key(token));
             assert_eq!(anywhere.find(&line).map(|m| m.as_str()), Some(token));

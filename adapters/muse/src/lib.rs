@@ -1,4 +1,4 @@
-//! Muse's adapter (docs/design/direction.md, "Adapters and surfaces"):
+//! Muse's adapter (docs/design/rust-core.md):
 //! its observer, which sees whether Meta's Muse app is open on this Mac.
 
 use std::sync::{Arc, OnceLock};

@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://xenonet.dev/schemas/network/send/v1.json",
-  "$comment": "Written from crates/xenonet-model by cargo test -p xenonet-model. Change the type there, not this file.",
+  "$comment": "Written from crates/xenolib-model by cargo test -p xenolib-model. Change the type there, not this file.",
   "title": "A message between hosts",
   "description": "One message from an agent, actor or the person on one host to an agent or actor on another: the body of a message entry in its machine's feed, whose frame carries the authority the act rests on.",
   "type": "object",

@@ -44,7 +44,7 @@ pub fn run_in(file: &str, args: &[String], timeout_ms: f64, input: Option<&str>,
     let mut child = match cmd.spawn() {
         Ok(c) => c,
         Err(e) => {
-            let code = xenonet_os::fs::code_of(&e).unwrap_or("ENOENT");
+            let code = xenolib_os::fs::code_of(&e).unwrap_or("ENOENT");
             return Ran { code: None, stdout: String::new(), stderr: String::new(), error: Some(format!("spawn {file} {code}")) };
         }
     };
@@ -103,19 +103,19 @@ fn hide_window(_: &mut Command) {}
 pub fn on_path(cmd: &str) -> Option<String> {
     let path = std::env::var("PATH").unwrap_or_default();
     let pathext = std::env::var("PATHEXT").ok();
-    xenonet_os::paths::on_path(cmd, &path, pathext.as_deref(), cfg!(windows), &mut xenonet_os::paths::can_run)
+    xenolib_os::paths::on_path(cmd, &path, pathext.as_deref(), cfg!(windows), &mut xenolib_os::paths::can_run)
 }
 
 /// onPath(cmd) with `canRun` as fs.accessSync(f): any file that's there.
 pub fn on_path_existing(cmd: &str) -> Option<String> {
     let path = std::env::var("PATH").unwrap_or_default();
     let pathext = std::env::var("PATHEXT").ok();
-    xenonet_os::paths::on_path(cmd, &path, pathext.as_deref(), cfg!(windows), &mut |f| std::fs::metadata(f).is_ok())
+    xenolib_os::paths::on_path(cmd, &path, pathext.as_deref(), cfg!(windows), &mut |f| std::fs::metadata(f).is_ok())
 }
 
 /// Date.now().
 pub fn now() -> f64 {
-    xenonet_text::time::now_ms()
+    xenolib_text::time::now_ms()
 }
 
 /// A GET to a server on this machine, within `ms`: its status and body.

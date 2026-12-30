@@ -47,7 +47,7 @@ fn read(t: &mut Telemetry, name: &str, agent: Value) -> (Vec<String>, f64) {
     let mut at = 0.0;
     let mut kinds = Vec::new();
     for raw in lines(name) {
-        at = raw.get("timestamp").and_then(Value::as_str).and_then(xenonet_text::time::parse_iso).unwrap_or(at);
+        at = raw.get("timestamp").and_then(Value::as_str).and_then(xenolib_text::time::parse_iso).unwrap_or(at);
         let mut out = Vec::new();
         let place = Where { session_id: SESSION.into(), agent_id: agent.clone(), file: file.clone().into() };
         t.line("claude", &Unchecked, &place, raw, true, at, &mut out).unwrap();
@@ -129,7 +129,7 @@ fn a_background_task_that_ends_puts_the_session_to_work() {
     let all = lines("task-notification.jsonl");
     let mut working = Vec::new();
     for raw in all {
-        let at = raw.get("timestamp").and_then(Value::as_str).and_then(xenonet_text::time::parse_iso).unwrap_or(1.0);
+        let at = raw.get("timestamp").and_then(Value::as_str).and_then(xenolib_text::time::parse_iso).unwrap_or(1.0);
         let origin = raw.get("turnOrigin").and_then(Value::as_str).map(str::to_string);
         let place = Where { session_id: SESSION.into(), agent_id: Value::Null, file: Value::Null };
         t.line("claude", &Unchecked, &place, raw, true, at, &mut Vec::new()).unwrap();

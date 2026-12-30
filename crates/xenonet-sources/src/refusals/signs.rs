@@ -181,7 +181,7 @@ impl Signs {
         }
         // As JS reads it, since JS wrote it: half an emoji in a command is a
         // line serde_json refuses, and a run could hide any call behind one.
-        let Ok(raw) = xenonet_text::json::parse(line) else {
+        let Ok(raw) = xenolib_text::json::parse(line) else {
             self.unread += u64::from(line.contains("\"type\""));
             return false;
         };

@@ -5,12 +5,12 @@
 #![expect(clippy::unwrap_used, clippy::panic, reason = "the helpers of tests, which clippy.toml's test allowances don't reach: a failing test says where")]
 
 use serde_json::{json, Value};
+use xenolib_authz::PromptKind;
 use xenonet_acp::prompt_kind;
 use xenonet_acp::schema::{
     CancelNotification, ClientCapabilities, ContentBlock, InitializeRequest, LoadSessionRequest, McpServer, McpServerStdio, NewSessionRequest, PermissionOptionKind, PromptRequest,
     RequestPermissionOutcome, RequestPermissionResponse, SelectedPermissionOutcome, StopReason, TextContent, ToolKind,
 };
-use xenonet_authz::PromptKind;
 
 fn contract(file: &str) -> Value {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../integrations/acp/contract").join(file);

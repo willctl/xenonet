@@ -2,7 +2,7 @@
 // docs/design/rust-core.md, "The layering"). Every crate in crates/ is in
 // one class, and each class has its rules:
 //
-// - Base crates (BASE): xenonet-text, xenonet-os and xenonet-model, the
+// - Base crates (BASE): xenolib-text, xenolib-os and xenolib-model, the
 //   formats, the machine and the shared vocabulary every crate uses. They
 //   count toward no limit.
 // - Core library crates: every crate in crates/ not classed below, a new
@@ -39,8 +39,6 @@
 //
 // xenonet-adapter is the registry itself, and adapters (adapters/*) may
 // name their own platform; the demo names the apps it makes sessions for.
-// xenonet-harness is a library of the programs themselves, a module each,
-// which Xenolith takes without the registry.
 // A generic adapter (GENERIC: one protocol, for whichever apps the
 // registry names, as xenonet-acp, xenonet-a2a and xenonet-mcp-catalog
 // are) may not: it's held
@@ -59,17 +57,14 @@
 // `constant!`, `pattern!`): there an id is a document's wire name, written
 // into its schema, not a branch on a platform.
 //
-// Xenolith (XENOLITH: xenolith/rust, its own workspace) takes XenoNet's
-// libraries, never its app: its crates, and its workspace's dependency
-// table, name no XenoNet crate but xenonet-id, -log, -authz, -net and -harness
-// and the base crates. No crate of XenoNet's depends on a crate of Xenolith's.
+// Count shared XenoLib dependencies against the same ceilings as local crates.
 import fs from "node:fs";
 import path from "node:path";
 import { workspaceBreaches } from "./throwaway-rule.mjs";
 
 const root = path.resolve(new URL("..", import.meta.url).pathname);
 const report = process.argv.includes("--report");
-const BASE = new Set(["xenonet-text", "xenonet-os", "xenonet-model"]);
+const BASE = new Set(["xenolib-text", "xenolib-os", "xenolib-model"]);
 // The composition crates' ceilings, the phase each is to come down in, and
 // why it needs that many now.
 const COMPOSITION = {
@@ -88,19 +83,17 @@ const ROOT = new Set(["xenonet-service", "xenonet-cli"]);
 const DEMO_USERS = new Set([...Object.keys(SURFACES), ...ROOT, "xenonet-state"]);
 // Crates whose literals aren't the core's: the registry, the demo, and the
 // library that runs the agent programs.
-const NAMING = new Set(["xenonet-adapter", "xenonet-demo", "xenonet-harness"]);
+const NAMING = new Set(["xenonet-adapter", "xenonet-demo"]);
 // The generic adapters, by package name.
 const GENERIC = new Set(["xenonet-acp", "xenonet-a2a", "xenonet-mcp-catalog"]);
 // What Xenolith may take of XenoNet's: the libraries, and the base crates
 // they bring.
-const XENOLITH = { dir: "xenolith/rust", may: new Set(["xenonet-id", "xenonet-log", "xenonet-authz", "xenonet-net", "xenonet-harness", ...BASE]) };
 
 // Words that are an app's id and also something else: a literal the check
 // would count, kept because there it isn't an app. Each entry is a file, the
 // exact text on the line, and why. Add one only where the word means
 // something other than the app; never for a branch on the app.
 const NOT_AN_APP = [
-  { file: "crates/xenonet-net/src/svc2.rs", text: `"cursor" => (1..=200)`, why: "a transcript page's cursor parameter in a window read" },
   { file: "adapters/mcp-catalog/src/info.rs", text: `"cursor": self.state.get("cursor")`, why: "the MCP status listing's page cursor" },
   { file: "adapters/mcp-catalog/src/info.rs", text: `c.state.insert("cursor".into(), Value::Null);`, why: "the MCP status listing's page cursor" },
   { file: "adapters/mcp-catalog/src/info.rs", text: `let cursor = c.state.get("cursor").cloned();`, why: "the MCP status listing's page cursor" },
@@ -135,7 +128,7 @@ function crates(dir) {
 
 // A crate's dependencies on XenoNet's own crates (or, with prefix
 // "xenolith", Xenolith's), dev-dependencies left out unless `dev`.
-function deps(cargoToml, { prefix = "xenonet", dev = false } = {}) {
+function deps(cargoToml, { prefix = "xeno(?:net|lib)", dev = false } = {}) {
   const text = fs.readFileSync(cargoToml, "utf8");
   const out = new Set();
   let section = "";
@@ -185,7 +178,7 @@ const counts = [];
 // The files of NOT_MOVED_YET that do hold one.
 const addressed = new Set();
 const names = new Set(crates("crates").map((c) => c.name));
-for (const n of [...BASE, ...Object.keys(COMPOSITION), ...Object.keys(SURFACES), ...ROOT]) {
+for (const n of [...Object.keys(COMPOSITION), ...Object.keys(SURFACES), ...ROOT]) {
   if (!names.has(n)) breaches.push(`${n} is classed in scripts/rust-layers.mjs, and there's no such crate: take it out`);
 }
 for (const c of crates("crates")) {
@@ -243,21 +236,11 @@ for (const c of crates("adapters")) {
   literalBreaches(c.dir);
 }
 
-// Xenolith: the libraries and the base crates, never the app, and nothing
-// of XenoNet's depends on it. Its dev-dependencies count too: a test that
-// links the service links the app.
+// Xenolith is a separate application, including in integration tests.
 {
-  const may = [...XENOLITH.may].join(", ");
-  const manifests = [{ name: `${XENOLITH.dir}'s workspace`, file: path.join(root, XENOLITH.dir, "Cargo.toml") }, ...crates(`${XENOLITH.dir}/crates`).map((c) => ({ name: packageName(c.dir), file: path.join(c.dir, "Cargo.toml") }))];
-  for (const m of manifests) {
-    const all = deps(m.file, { dev: true });
-    const others = [...all].filter((d) => !XENOLITH.may.has(d)).sort();
-    if (others.length) breaches.push(`${m.name} is Xenolith's, which takes ${may} alone of XenoNet's, and depends on ${others.join(", ")}`);
-    if (!m.name.endsWith("workspace")) counts.push(`${m.name}: ${[...all].filter((d) => !BASE.has(d)).length} (Xenolith: ${may} only)`);
-  }
   for (const c of [...crates("crates"), ...crates("adapters")]) {
     const theirs = [...deps(path.join(c.dir, "Cargo.toml"), { prefix: "xenolith", dev: true })];
-    if (theirs.length) breaches.push(`${packageName(c.dir)} depends on Xenolith's ${theirs.join(", ")}: Xenolith takes XenoNet's libraries, never the other way`);
+    if (theirs.length) breaches.push(`${packageName(c.dir)} depends on Xenolith's ${theirs.join(", ")}: share code through XenoLib`);
   }
 }
 

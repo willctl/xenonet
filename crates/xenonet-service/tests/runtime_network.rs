@@ -20,15 +20,15 @@ use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use xenolib_id::sign::Signer;
+use xenolib_log::network::{Member, View};
+use xenolib_model::ops::{Host, Incoming, Kind, Me, Net, Outgoing, To};
+use xenolib_net::feed::{FeedEntry, Writer};
+use xenolib_net::ground::{Facts, Governance};
+use xenolib_net::identity::Identity;
+use xenolib_net::sink::{Arrived, Feeds};
 use xenonet_api::cores::{Cores, Engine, State, R};
 use xenonet_api::wire::{EventSink, From as Source, WireEnv};
-use xenonet_id::sign::Signer;
-use xenonet_log::network::{Member, View};
-use xenonet_model::ops::{Host, Incoming, Kind, Me, Net, Outgoing, To};
-use xenonet_net::feed::{FeedEntry, Writer};
-use xenonet_net::ground::{Facts, Governance};
-use xenonet_net::identity::Identity;
-use xenonet_net::sink::{Arrived, Feeds};
 use xenonet_service::compose::runtime::engine::EngineDriver;
 use xenonet_service::compose::runtime::network;
 use xenonet_service::compose::runtime::Runtime;
@@ -80,7 +80,7 @@ impl Hub {
 
 /// A machine's side of the stand-in: what it sends as messages,
 /// receipts and handoffs goes as entries of its feed, signed by its
-/// machine key, as xenonet-net makes them.
+/// machine key, as xenolib-net makes them.
 struct FakeNet {
     host: String,
     hub: Arc<Hub>,
@@ -98,9 +98,9 @@ impl FakeNet {
 
     /// The next entry of this machine's feed.
     fn entry(&self, kind: Kind, body: Value) -> FeedEntry {
-        let kind = xenonet_net::sink::entry_kind(kind).unwrap();
+        let kind = xenolib_net::sink::entry_kind(kind).unwrap();
         let e = self.writer.lock().unwrap().write(self.key.as_ref(), kind, now() as u64, body).unwrap();
-        if e.class() == xenonet_net::feed::Class::Kept {
+        if e.class() == xenolib_net::feed::Class::Kept {
             self.kept.lock().unwrap().push(e.clone());
         }
         e
@@ -142,7 +142,7 @@ impl Net for FakeNet {
         if self.networks().len() < 2 {
             return None;
         }
-        xenonet_net::ground::current().map(|n| format!("the head of {n}"))
+        xenolib_net::ground::current().map(|n| format!("the head of {n}"))
     }
     fn titles_only(&self) -> bool {
         self.hub.titles.lock().unwrap().contains(&self.host)
@@ -165,7 +165,7 @@ impl Net for FakeNet {
         sent.push((self.host.clone(), seen));
         let out = if out.kind.fed() {
             let e = self.entry(out.kind, out.body.clone());
-            let to = if e.class() == xenonet_net::feed::Class::Kept { To::All } else { out.to };
+            let to = if e.class() == xenolib_net::feed::Class::Kept { To::All } else { out.to };
             Outgoing { network: None, to, kind: out.kind, body: json!({ "entry": e.to_json() }), authority: out.authority }
         } else {
             out
@@ -179,7 +179,7 @@ impl Net for FakeNet {
         Ok(())
     }
     fn want(&self, _network: &str, host: &str, inc: u64, from: u64, _held: (u64, u64)) {
-        let at = xenonet_net::feed::Pos::new(inc, from.saturating_sub(1));
+        let at = xenolib_net::feed::Pos::new(inc, from.saturating_sub(1));
         for e in self.kept.lock().unwrap().iter().filter(|e| e.pos() > at) {
             let out = Outgoing { network: None, to: To::Host(host.into()), kind: Kind::Handoff, body: json!({ "entry": e.to_json() }), authority: None };
             self.hub.queue.lock().unwrap().push_back((self.host.clone(), out));
@@ -276,7 +276,7 @@ struct Gov {
 impl Governance for Gov {
     fn facts(&self) -> Facts {
         Facts {
-            machine: xenonet_authz::MachineId::new(&self.machine).unwrap(),
+            machine: xenolib_authz::MachineId::new(&self.machine).unwrap(),
             view: Some(self.view.clone()),
             identity: self.identity.clone(),
             synced_at: Some(now() as i64),
@@ -290,9 +290,9 @@ impl Governance for Gov {
     fn want_person(&self, _host: &str, _person: &str) {}
     /// Every machine shares everything into the one network here, until a
     /// test says one shares nothing.
-    fn sharing(&self, _network: &str) -> xenonet_net::share::Sharing {
+    fn sharing(&self, _network: &str) -> xenolib_net::share::Sharing {
         assert!(!self.hub.breaks.swap(false, std::sync::atomic::Ordering::SeqCst), "deciding broke, as the test asked");
-        xenonet_net::share::Sharing::default_for(!self.hub.unshared.lock().unwrap().contains(&self.machine))
+        xenolib_net::share::Sharing::default_for(!self.hub.unshared.lock().unwrap().contains(&self.machine))
     }
     fn host_of_machine(&self, machine: &str) -> Option<String> {
         self.view.members.values().find(|m| m.machine.id() == machine).map(|m| m.id.clone())
@@ -302,15 +302,15 @@ impl Governance for Gov {
 /// One person, founded on studio, with laptop's and vm1's devices paired
 /// in: each machine's identity, and the network's view.
 fn people(dir: &Path) -> (HashMap<String, Arc<Identity>>, View) {
-    let vault = || -> Arc<dyn xenonet_id::vault::Vault> { Arc::new(xenonet_keys::Fake { allow: true }) };
-    let open = |h: &str| Identity::open(dir.join(h).join("state").join("identity"), Arc::new(xenonet_net::persist::Memory::default()), Some(vault())).unwrap();
+    let vault = || -> Arc<dyn xenolib_id::vault::Vault> { Arc::new(xenolib_keys::Fake { allow: true }) };
+    let open = |h: &str| Identity::open(dir.join(h).join("state").join("identity"), Arc::new(xenolib_net::persist::Memory::default()), Some(vault())).unwrap();
     let studio = open("studio");
     studio.found(true, "studio", now() as i64).unwrap();
     let mut out = HashMap::from([("studio".to_string(), studio.clone())]);
     for h in ["laptop", "vm1"] {
         let id = open(h);
         let key = id.device_key().unwrap().unwrap().signer.public();
-        studio.pair(true, xenonet_log::person::NewDevice { key, kind: xenonet_log::person::DeviceKind::Weaker, label: h.into() }, now() as i64).unwrap();
+        studio.pair(true, xenolib_log::person::NewDevice { key, kind: xenolib_log::person::DeviceKind::Weaker, label: h.into() }, now() as i64).unwrap();
         out.insert(h.to_string(), id);
     }
     for h in ["laptop", "vm1"] {
@@ -319,7 +319,7 @@ fn people(dir: &Path) -> (HashMap<String, Arc<Identity>>, View) {
     let mut view =
         View { network: "net_0123456789abcdef0123456789abcdef".into(), founder: "studio".into(), owner: studio.person_id(), gateway: "studio".into(), ..View::default() };
     for (h, id) in &out {
-        let keys = *xenonet_id::keys::HostKey::generate().unwrap().public();
+        let keys = *xenolib_id::keys::HostKey::generate().unwrap().public();
         view.members.insert(
             h.clone(),
             Member {
@@ -328,7 +328,7 @@ fn people(dir: &Path) -> (HashMap<String, Arc<Identity>>, View) {
                 window: true,
                 device: id.device_id(),
                 machine: id.machine_key().unwrap().public(),
-                settings: xenonet_log::network::Settings::default(),
+                settings: xenolib_log::network::Settings::default(),
                 settings_by: None,
                 since: 0,
             },
@@ -368,12 +368,12 @@ impl Net3 {
                 let Some(w) = self.worlds.get(&t).cloned() else { continue };
                 if out.kind.fed() {
                     let a = self.arrived(&from, &out.body["entry"], out.authority.clone());
-                    tokio::task::spawn_blocking(move || xenonet_net::ground::within("net_00000000", || network::entry_in(&w, a))).await.unwrap();
+                    tokio::task::spawn_blocking(move || xenolib_net::ground::within("net_00000000", || network::entry_in(&w, a))).await.unwrap();
                     continue;
                 }
                 let net = self.hub.network_of(&from);
                 let inc = Incoming { network: net.into(), from: from.clone(), kind: out.kind, body: out.body.clone(), at: now(), from_window_host: true };
-                tokio::task::spawn_blocking(move || xenonet_net::ground::within(net, || network::receive(&w, inc))).await.unwrap();
+                tokio::task::spawn_blocking(move || xenolib_net::ground::within(net, || network::receive(&w, inc))).await.unwrap();
             }
         }
     }
@@ -392,7 +392,7 @@ impl Net3 {
         let e = self.nets[from].entry(kind, body);
         let a = self.arrived(from, &e.to_json(), authority);
         let w = self.w(to).clone();
-        tokio::task::spawn_blocking(move || xenonet_net::ground::within("net_00000000", || network::entry_in(&w, a))).await.unwrap();
+        tokio::task::spawn_blocking(move || xenolib_net::ground::within("net_00000000", || network::entry_in(&w, a))).await.unwrap();
     }
 
     async fn on(&self, host: &str, f: impl FnOnce(&Runtime) + Send + 'static) {
@@ -617,7 +617,7 @@ async fn a_message_goes_both_ways_with_receipts_and_its_reply() {
 
 // An agent's id is its machine's: the receiver keeps it as the author's of
 // the first entry that names it, and refuses another machine's entry that
-// names it as its sender (phase 4's revision 5).
+// names it as its sender.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_agent_is_its_own_machines_and_no_other_speaks_as_it() {
     let n = net3("agents");
@@ -854,7 +854,7 @@ async fn a_claim_needs_a_confirmed_checkout_and_names_its_authors_own_agent() {
     assert!(refused.message.contains("hasn't confirmed it there yet"), "{}", refused.message);
     // Confirmed at the window, it's in.
     let ch = xenonet_service::compose::runtime::checkouts::place(&db, &copy).unwrap().unwrap();
-    db.confirm(&xenonet_model::ids::CheckoutId::parse(&ch.checkout).unwrap()).unwrap();
+    db.confirm(&xenolib_model::ids::CheckoutId::parse(&ch.checkout).unwrap()).unwrap();
     n.e("studio").claim(A2, json!({ "paths": [format!("{copy}/src/refunds.ts")] })).await.unwrap();
     // vm1 claims for an agent it names as studio's: refused where it lands.
     let project = ch.project.clone();
@@ -1051,7 +1051,7 @@ async fn a_handoff_works_on_one_machine_alone() {
     let n = net3("handoff-alone");
     let studio = n.e("studio");
     // Out of the network: this machine alone.
-    network::set_net(n.w("studio"), Arc::new(xenonet_model::ops::NoNet));
+    network::set_net(n.w("studio"), Arc::new(xenolib_model::ops::NoNet));
     let made = studio.handoff(A, json!({ "goal": "Finish partial refunds", "next": "The API route" }), None).await.unwrap();
     let id = made["id"].as_str().unwrap().to_string();
     assert_eq!(made["toldNow"], json!([A2]));
@@ -1111,7 +1111,7 @@ async fn an_entry_that_comes_twice_gets_its_receipt_again() {
 /// thread it broke on.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_entry_whose_applying_panics_is_taken_when_it_comes_again() {
-    use xenonet_net::sink::Feeds as _;
+    use xenolib_net::sink::Feeds as _;
     let n = net3("panics");
     n.link_up().await;
     n.e("studio").send(A, json!({ "to": n.agt("laptop", B), "text": "Refunds are in." }), None).await.unwrap();
@@ -1187,7 +1187,7 @@ async fn you_reach_a_session_on_another_machine_from_your_console() {
         ("b0", json!({})),
         ("b1", {
             let mut a = frame["authority"].clone();
-            a["person"]["sig"] = json!(xenonet_id::codec::b64(&[7u8; 64]));
+            a["person"]["sig"] = json!(xenolib_id::codec::b64(&[7u8; 64]));
             a
         }),
         ("b2", {

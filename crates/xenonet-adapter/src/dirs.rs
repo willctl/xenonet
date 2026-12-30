@@ -5,7 +5,7 @@
 //! asks says the platform, the home folder and the environment, and how to
 //! look at disk.
 
-use xenonet_os::paths::join_all;
+use xenolib_os::paths::join_all;
 
 /// A folder that couldn't be read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -160,7 +160,7 @@ pub struct CliEnv {
 pub fn find_cli(app: &str, env: &CliEnv, platform: &str, home: &str, look: &mut dyn Look, can_run: &mut dyn FnMut(&str) -> bool) -> Option<String> {
     let windows = platform == "win32";
     match app {
-        "claude" => xenonet_os::paths::on_path("claude", &env.path, env.pathext.as_deref(), windows, can_run)
+        "claude" => xenolib_os::paths::on_path("claude", &env.path, env.pathext.as_deref(), windows, can_run)
             .or_else(|| Some(installed_claude_code(platform, home)).filter(|f| look.exists(f)))
             .or_else(|| find_claude_desktop_dir(&env.dirs, platform, home, look).and_then(|d| bundled_claude_code(&d, platform, look).into_iter().next()))
             .or_else(|| env.claude_bin.clone().filter(|b| !b.is_empty())),

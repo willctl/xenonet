@@ -1,16 +1,10 @@
 # Authorization: who may do what
 
-Status: built in phase 3 of the rewrite, with spaces of shared context,
-forwards and outbound actors from phase 6 ([direction.md](direction.md),
-"Order of work"). This is how XenoNet decides who may do what, as the code
-stands. The goals it answers to are in [goals.md](goals.md); the network it
-runs over is in [network.md](network.md).
-
 ## In short
 
 - **The receiver decides.** Every act that reaches a machine, from its own
   surfaces, another machine, the actor gateway or A2A, is decided there by
-  one function, `xenonet_authz::decide`, on facts that machine holds
+  one function, `xenolib_authz::decide`, on facts that machine holds
   itself. What a sender says of its own strength is never an input.
 - **Four kinds of principal:** a machine, an agent (a harness session), an
   actor (a bot, a cloud assistant, a program of yours) and the person.
@@ -37,16 +31,16 @@ runs over is in [network.md](network.md).
 
 | Crate | Holds | Depends on |
 |---|---|---|
-| `xenonet-id` | Keys and signatures bound to a purpose, the `Signer`, `KeyStore` and `Vault` traits, presence blocks and their check, did:key | nothing of XenoNet's |
-| `xenonet-log` | `Chain<P: Policy>`, the network policy (`xenonet-roster/2`), the person policy (`xenonet-person/1`) and a space's policy (`xenolith-space/1`) | `xenonet-id` |
-| `xenonet-authz` | `decide`, `Request` and its vocabulary, `Ground`, tokens and their roots, `Information<T>` | `xenonet-id` |
-| `xenonet-keys` | The platform keys and checks: the Secure Enclave and Touch ID, Windows Hello, polkit and a passphrase, and `Fake` | `xenonet-id`, `xenonet-os` |
+| `xenolib-id` | Keys and signatures bound to a purpose, the `Signer`, `KeyStore` and `Vault` traits, presence blocks and their check, did:key | nothing of XenoNet's |
+| `xenolib-log` | `Chain<P: Policy>`, the network policy (`xenonet-roster/2`), the person policy (`xenonet-person/1`) and a space's policy (`xenolith-space/1`) | `xenolib-id` |
+| `xenolib-authz` | `decide`, `Request` and its vocabulary, `Ground`, tokens and their roots, `Information<T>` | `xenolib-id` |
+| `xenolib-keys` | The platform keys and checks: the Secure Enclave and Touch ID, Windows Hello, polkit and a passphrase, and `Fake` | `xenolib-id`, `xenolib-os` |
 
-Only the composition root uses `xenonet-keys`. The installed XenoNet and
+Only the composition root uses `xenolib-keys`. The installed XenoNet and
 XenoNet Dev's `dev` instance get the machine's own keys (`System`); the
 demo, the tests and every other instance get `Fake`, which never prompts
 or touches the hardware (`crates/xenonet-service/src/compose/keys.rs`).
-The network crate (`crates/xenonet-net`) holds the person on the machine
+The network crate ([`xenolib/crates/xenolib-net`](https://github.com/willctl/xenolib/tree/main/crates/xenolib-net)) holds the person on the machine
 (`identity.rs`) and its facts for a decision (`ground.rs`); the runtime
 (`crates/xenonet-service/src/compose/runtime/ground.rs`) adds what only the engine holds.
 
@@ -65,7 +59,7 @@ else assumes one network.
 
 ## The person: their chain and devices
 
-**The chain** (`xenonet-person/1`, `crates/xenonet-log/src/person.rs`) is
+**The chain** (`xenonet-person/1`, [`xenolib/crates/xenolib-log/src/person.rs`](https://github.com/willctl/xenolib/blob/main/crates/xenolib-log/src/person.rs)) is
 the person's root key and the device keys it, or their devices, add:
 
 | op | Signed by |
@@ -128,7 +122,7 @@ a `rekey` entry replaces a stolen transport key.
 A presence block is a device's signature over what it approves (`answer`,
 `admit`, `widen`, `publish`, `revoke`, `pair`, `delegate` or `grant`), the
 SHA-256 of the one act, a random nonce and the time
-(`crates/xenonet-id/src/presence.rs`). It can't be lifted onto another act,
+([`xenolib/crates/xenolib-id/src/presence.rs`](https://github.com/willctl/xenolib/blob/main/crates/xenolib-id/src/presence.rs)). It can't be lifted onto another act,
 since the act's hash is in what's signed. A live receiver takes each block
 once, within 60 seconds of its time, and remembers it across restarts. A
 chain checks the blocks in its entries for what they sign, never their
@@ -183,7 +177,7 @@ a device's act signature asks nothing: there only presence blocks ask.
 ## The network chain
 
 A network's chain is the roster (`xenonet-roster/2`,
-`crates/xenonet-log/src/network.rs`, schema
+[`xenolib/crates/xenolib-log/src/network.rs`](https://github.com/willctl/xenolib/blob/main/crates/xenolib-log/src/network.rs), schema
 `schemas/network/roster-entry/v2.json`): its machines, their keys, their
 settings and who signed each entry. `found` names the network's owner,
 the person it's theirs. Each `add` entry carries the host's transport
@@ -230,7 +224,7 @@ Biscuit signs only with a key in memory, and the machine signing key may
 never leave a secure element. So each service start makes a token root in
 memory the first time it mints, and the machine signing key certifies it:
 "this root speaks for this machine from `from` to `until`", for a year
-(`crates/xenonet-net/src/roots.rs`). The certificates are public: they're
+([`xenolib/crates/xenolib-net/src/roots.rs`](https://github.com/willctl/xenolib/blob/main/crates/xenolib-net/src/roots.rs)). The certificates are public: they're
 kept in `<state>/identity/token-roots.json`, so tokens outlive a restart,
 and travel with an act that uses them. A root's private half never touches
 a disk. A root is made again once it has less than 330 days left.
@@ -243,7 +237,7 @@ another machine's from that machine's `add` entry in the network chain.
 
 Every actor holds one grant: a local actor, a bot such as Grok Bot or
 Hermes, a cloud assistant. It's a Biscuit v6 token rooted at the actor's
-machine (`crates/xenonet-authz/src/token.rs`), written as
+machine ([`xenolib/crates/xenolib-authz/src/token.rs`](https://github.com/willctl/xenolib/blob/main/crates/xenolib-authz/src/token.rs)), written as
 `xenonet_actor_` and the base64url of the token. Its authority block holds
 exactly these facts, and parsing refuses any other:
 
@@ -299,7 +293,6 @@ revocation id:
 | `projects` | The projects a cloud assistant reads | The remote connections |
 | `allows` | Its allow scope: sessions (`all` or a list), kinds of prompt (`read`, `edit`, `command`, `web`, `tool`) and an end | Answers |
 | `identities` | Reserved for the accounts it may act as; no code yet | |
-| `intents` | Reserved for phase 4's intents; no code yet | |
 
 Beside the row, `grant_projects` lists the projects (`prj_` ids) the grant
 may claim in, read through `Ground::grant_projects`. They're resolved when
@@ -336,7 +329,7 @@ decided at the gateway door. An actor token without `use-gateway` doesn't
 work there, and a gateway token doesn't work at a local door.
 
 **Forward grants** are the grant with `forward(alpn)`, so XenoNet carries
-that ALPN over its endpoint for the actor (`xenonet_net::forward`), and
+that ALPN over its endpoint for the actor (`xenolib_net::forward`), and
 `key(id)`, the context key it speaks with: Xenolith's, for its shared
 mode. Xenolith asks for one on XenoNet's owner-only forward socket with
 `collect`, proving it holds the context key by signing XenoNet's
@@ -364,7 +357,7 @@ project is shared into, "from the project"), and an unshare. Signing
 (`POST /api/net/forwards/sign`, a WINDOW row) asks Xenolith to draft the
 entry, reads the draft back and signs it only when it does exactly the
 act asked, to that space, with its act hash its own
-(`xenonet_net::space_sign`), then hands it back to be sequenced. What
+(`xenolib_net::space_sign`), then hands it back to be sequenced. What
 widens takes a presence block for the act hash; an unshare takes the
 device's signature alone. When what a network sees of this machine's
 projects changes (`PUT /api/net/sharing`), Xenolith is told (`sharing`),
@@ -395,7 +388,7 @@ chain and decides the act as that actor.
 
 Delegation is a standing grant the person signs to a set of their own
 devices: a `delegate` entry in their chain
-(`crates/xenonet-log/src/person.rs`). It holds:
+([`xenolib/crates/xenolib-log/src/person.rs`](https://github.com/willctl/xenolib/blob/main/crates/xenolib-log/src/person.rs)). It holds:
 
 - `id`: `dlg_…`; a `delegate` with an id the person already has replaces
   that one;
@@ -447,7 +440,7 @@ isn't started.
 ## `decide` and its rule table
 
 `decide(token, request, ground, presence) -> Allow | Hold | Refuse`
-(`crates/xenonet-authz/src/decide.rs`). A request is a closed struct:
+([`xenolib/crates/xenolib-authz/src/decide.rs`](https://github.com/willctl/xenolib/blob/main/crates/xenolib-authz/src/decide.rs)). A request is a closed struct:
 principal, resource (a machine, a network, a run, a session here, a space,
 an outbound actor, an intent), act,
 door (local, network, gateway, A2A), time and the network its envelope
@@ -635,11 +628,11 @@ presence. Publishing a service is the act `publish` on the network, by the
 person at this machine's own door, with a presence block bound to the
 publication: its name and the hash of its address, paths and callers, so
 a presence for one publication can't stand for a wider one
-(`crates/xenonet-net/src/node.rs`, `decide_publish`). It's done from the
+([`xenolib/crates/xenolib-net/src/node.rs`](https://github.com/willctl/xenolib/blob/main/crates/xenolib-net/src/node.rs), `decide_publish`). It's done from the
 window (Network settings › Publish a service); `xenonet svc publish` says
 so and does nothing. Taking a service off needs nothing.
 
-**How it's tested** (`crates/xenonet-authz/tests/authz/`): an exhaustive
+**How it's tested** ([`xenolib/crates/xenolib-authz/tests/authz/`](https://github.com/willctl/xenolib/tree/main/crates/xenolib-authz/tests/authz/)): an exhaustive
 matrix of 102,400 decisions (every action by every kind of principal, here
 and from another machine in every role, under every start and wake
 setting, consent, delegation and governance age) against a separately
@@ -652,7 +645,7 @@ device, a Deny without one. `spaces.rs` decides every ctx act by every
 kind of principal, here and from another member, at every level a chain
 may give, and checks that a grant's context key binds only over its own
 machine's connection and that Xenolith's schema refuses `forward`;
-`delegate.rs` covers handing work to an outbound actor. `xenonet-id`'s own tests hold that a block
+`delegate.rs` covers handing work to an outbound actor. `xenolib-id`'s own tests hold that a block
 approves the one act it names, once and for a minute.
 
 ## `Information<T>` and the compile-fail tests
@@ -671,7 +664,7 @@ The types hold that:
   and no public constructor: only `decide` makes an `Authorized`, and only
   a checked signature or block makes the other two.
 
-`crates/xenonet-authz/tests/ui/` holds the proof as trybuild compile-fail
+[`xenolib/crates/xenolib-authz/tests/ui/`](https://github.com/willctl/xenolib/tree/main/crates/xenolib-authz/tests/ui/) holds the proof as trybuild compile-fail
 tests: information isn't authorized, isn't a request, an act or a
 principal, isn't a token and can't be read as one, and an `Authorized`
 can't be built outside the crate or changed after `decide` made it.
@@ -684,7 +677,7 @@ prompt, which is taken out of the request before the start is decided and
 handed to the run only once it was allowed (`starts.rs`, `apart`,
 `run_here`). It's read where it's stored and shown, never where a request
 is made. The engine's own crate keeps plain text: it stays out of
-`xenonet-authz`.
+`xenolib-authz`.
 
 ## The local API: the credential and the rules table
 
@@ -782,8 +775,7 @@ check that the window called, so no prompt starts from anywhere else.
   person. There's no recovery phrase yet.
 - **Revocation is local.** An actor's grant is revoked on its own machine,
   where its acts start; a receiver doesn't read the person chain's token
-  revocations yet, and a per-act token lasts its eight days. Store-order
-  revocation comes with feeds in phase 4.
+  revocations yet, and a per-act token lasts its eight days.
 - **An actor's Allow stays on its machine.** Allow scopes are rows on the
   actor's own machine, so from another machine an actor can only Deny.
 - **The process check.** XenoNet sees the calling process on macOS, Linux
@@ -805,49 +797,3 @@ check that the window called, so no prompt starts from anywhere else.
   nothing. A space its standalone owner key owns is weaker: it shares into
   no network and moves only to a person.
 - **Hardware keys** (FIDO2) for the widest acts aren't built.
-
-## Alignment check
-
-- **Which goal?** Goal 3 first: one authorizer, explicit and narrow
-  authority that can be revoked, and the person in charge of what admits,
-  widens or publishes by presence. Goal 6: `xenonet-id`, `-log` and
-  `-authz` are usable alone. Goal 9: the matrix, the property tests and
-  the compile-fail tests. Goal 8: Biscuit, adopted, not invented.
-- **Intents, hosts, identities and sessions.** Every act names the host it
-  runs on (a machine or a run there), and a grant's hosts are in its
-  token. Sessions are what a grant reaches and what an allow scope covers.
-  Identities have a reserved scope and reach grants today through the
-  sessions selector's `identity:` terms. Intents have a reserved scope,
-  and delegation names devices so that an intent made on one device can be
-  worked on the others in phase 4.
-- **One-of-anything.** One person per machine, as Will decided for the
-  first cut; the person chain and `Policy` hold many. Tokens name their
-  network, so nothing assumes one.
-- **Who, under what authority.** Every act carries its authority (a
-  device signature, a presence block, or a token and its root's
-  certificate), and the receiver checks it against its own chains.
-  Nothing trusts a sender's strength.
-- **Poll or push.** Nothing new polls. Person entries are pushed on
-  append, and asked for by head when an act names a newer one.
-- **Vendor or surface knowledge in a core crate.** None: capabilities are
-  actions, and the platform keys sit in `xenonet-keys`, outside the core.
-- **Reuse.** biscuit-auth 7, ring, trybuild and proptest. The chain is
-  XenoNet's own, as the direction says, since nothing small fits.
-- **Properties.** A narrowed token never allows more; a revocation holds;
-  a presence block counts once, for one act, for a minute; no message
-  text reaches a decision; an allow scope is never decided wider than it
-  is. Each has a test named above.
-
-## Related
-
-- [goals.md](goals.md): what XenoNet is for, and the alignment check.
-- [direction.md](direction.md): the target shape, the order of work and
-  Will's decisions.
-- [network.md](network.md): the network these acts cross.
-- [actors/interface.md](actors/interface.md): how actors register and get
-  their grants.
-- [cloud-assistants.md](cloud-assistants.md): the remote connections'
-  reads.
-- [../guide/network.md](../guide/network.md),
-  [../guide/delegation.md](../guide/delegation.md),
-  [../guide/actors.md](../guide/actors.md): the same, for the person.

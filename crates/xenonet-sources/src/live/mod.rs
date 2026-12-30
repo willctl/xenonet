@@ -16,8 +16,8 @@ use regex::Regex;
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use std::sync::LazyLock;
-use xenonet_text::text::{display, is_line_terminator, is_space, trim, truthy};
-use xenonet_text::utf16;
+use xenolib_text::text::{display, is_line_terminator, is_space, trim, truthy};
+use xenolib_text::utf16;
 
 /// `String(v ?? "")`.
 pub fn string_of(v: Option<&Value>) -> String {
@@ -184,7 +184,7 @@ pub fn looks_like_question(text: &str) -> bool {
 /// home as "~".
 fn tilde_value(v: Option<&Value>, home: Option<&str>) -> Option<Value> {
     match (home.filter(|h| !h.is_empty()), v.filter(|v| truthy(Some(v)))) {
-        (Some(h), Some(value)) => Some(Value::String(xenonet_os::paths::tilde(&display(value), h))),
+        (Some(h), Some(value)) => Some(Value::String(xenolib_os::paths::tilde(&display(value), h))),
         _ => v.cloned(),
     }
 }
@@ -338,7 +338,7 @@ pub fn codex_edits(changes: Option<&Value>) -> Vec<Value> {
 /// 0 for none.
 pub fn median(xs: &[f64]) -> f64 {
     let mut s = xs.to_vec();
-    xenonet_text::sort::sort_by(&mut s, |a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    xenolib_text::sort::sort_by(&mut s, |a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
     if s.is_empty() {
         0.0
     } else {
@@ -383,7 +383,7 @@ fn ordered(v: &Value) -> Value {
 /// What tells one tool call from another: its name and a digest of its
 /// whole input, so no other copy of the input is kept.
 pub fn tool_key(name: &str, input: Option<&Value>) -> String {
-    let text = xenonet_text::json::stringify(&ordered(input.unwrap_or(&Value::Null)), 0);
+    let text = xenolib_text::json::stringify(&ordered(input.unwrap_or(&Value::Null)), 0);
     let digest = Sha256::digest(text.as_bytes());
     format!("{name}|{}", utf16::hex(&digest))
 }

@@ -1,9 +1,9 @@
 //! A2A out of XenoNet: outbound actors, the agents XenoNet calls (by their
 //! Agent Card, over A2A 1.0's JSON-RPC binding and its event stream), on
 //! a2a-lf's types and the reqwest the service has (rustls on ring). Not
-//! a2a-client-lf, which brings gRPC and a prebuilt protoc (revision 27).
+//! a2a-client-lf, which brings gRPC and a prebuilt protoc.
 //!
-//! Revision 26's rules, each where it's kept:
+//! Where each rule is enforced:
 //!
 //! - **The card is pinned** (`card`): fetched once when the person
 //!   registers the agent, its hash kept, and checked again before each
@@ -30,7 +30,7 @@
 //!   person; neither ever sends a credential. Everything the remote agent
 //!   says is `Information`.
 //!
-//! Who may call an outbound actor at all is xenonet-authz's to decide
+//! Who may call an outbound actor at all is xenolib-authz's to decide
 //! (`Act::Delegate` on `Resource::Actor`), before this crate is asked.
 
 pub mod bearer;

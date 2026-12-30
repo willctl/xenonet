@@ -48,7 +48,7 @@ fn mark_key(session: &str) -> String {
 /// A mark is never taken back: the session may be resumed as long as it
 /// exists.
 fn mark(w: &Runtime, session: &str, who: &str) -> Result<(), String> {
-    let v = json!({ "level": "vendor", "for": who, "at": xenonet_net::node::now_ms() });
+    let v = json!({ "level": "vendor", "for": who, "at": xenolib_net::node::now_ms() });
     w.store
         .0
         .db()
@@ -61,7 +61,7 @@ fn mark(w: &Runtime, session: &str, who: &str) -> Result<(), String> {
 /// on this machine, so the session is never resumed, copied, woken or
 /// messaged here.
 pub fn mark_cell(w: &Runtime, session: &str) -> Result<(), String> {
-    let v = json!({ "level": "cell", "for": "you, in a cell", "at": xenonet_net::node::now_ms() });
+    let v = json!({ "level": "cell", "for": "you, in a cell", "at": xenolib_net::node::now_ms() });
     w.store
         .0
         .db()
@@ -515,7 +515,7 @@ fn sweep_temps(under: &Path, older_than_ms: f64) {
         #[cfg(unix)]
         {
             use std::os::unix::fs::MetadataExt;
-            if meta.uid() != xenonet_os::paths::own_uid() {
+            if meta.uid() != xenolib_os::paths::own_uid() {
                 continue;
             }
         }

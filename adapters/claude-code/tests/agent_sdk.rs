@@ -19,7 +19,7 @@ fn contract(name: &str) -> Value {
 
 fn read(file: &Path) -> Value {
     let text = std::fs::read_to_string(file).expect("a file to read");
-    xenonet_text::json::parse(&text).expect("JSON")
+    xenolib_text::json::parse(&text).expect("JSON")
 }
 
 fn list<'a>(v: &'a Value, key: &str) -> &'a [Value] {
@@ -31,7 +31,7 @@ fn text<'a>(v: &'a Value, key: &str) -> &'a str {
 }
 
 fn line(l: &Value) -> String {
-    format!("{}\n", l.as_str().map_or_else(|| xenonet_text::json::stringify(l, 0), str::to_string))
+    format!("{}\n", l.as_str().map_or_else(|| xenolib_text::json::stringify(l, 0), str::to_string))
 }
 
 // A case's files, as the probe writes them.
@@ -42,7 +42,7 @@ fn write(root: &Path, case: &Value) {
         std::fs::create_dir_all(&beside).expect("a session's folder");
         for (key, name) in [("sidecar", "custom-title.json"), ("archived", "archived.json")] {
             if let Some(v) = s.get(key) {
-                std::fs::write(beside.join(name), xenonet_text::json::stringify(v, 0)).expect("a sidecar");
+                std::fs::write(beside.join(name), xenolib_text::json::stringify(v, 0)).expect("a sidecar");
             }
         }
         let content: String =

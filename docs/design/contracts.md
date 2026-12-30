@@ -1,5 +1,10 @@
 # Contracts
 
+The model crate and schema generation commands on this page live in
+[XenoLib](https://github.com/willctl/xenolib). After updating the pin,
+copy the generated schemas into this repository and run `node scripts/xenolib.mjs`.
+Keep `schemas/vendor/` here.
+
 What XenoNet's parts and the programs around it rely on staying the same:
 schema ids and versions, host-qualified and stored ids, what an actor
 looks like on the wire, the theme tokens, what XenoNet writes into other
@@ -42,10 +47,7 @@ reason in the commit.
 
 - The `$id` carries the major version. Adding an optional field, a new
   value of an enum or a new variant keeps the major. Removing, renaming
-  or retyping a field makes a new major. XenoNet keeps no compatibility
-  with data an earlier build wrote: the store refuses a file of another
-  schema, and the machine is set up again
-  ([direction.md](direction.md), "Order of work").
+  or retyping a field makes a new major. The store refuses a mismatched schema.
 - A vendor schema carries
   `"x-xenonet": {"vendorVersions": "<semver range>", "lenient": true}`.
   When a vendor changes a format, the schema gets a new major with its
@@ -58,13 +60,13 @@ reason in the commit.
 
 ### Layout
 
-- `crates/xenonet-model/src/`: the definitions, the source of truth, one
+- [`xenolib/crates/xenolib-model/src/`](https://github.com/willctl/xenolib/tree/main/crates/xenolib-model/src/): the definitions, the source of truth, one
   module per area, as Rust types with serde and schemars; `ids.rs` builds
   `$id`s and parses and qualifies ids (section 2). The vendor schemas
   are hand-kept JSON Schema under `schemas/vendor/`.
 - `schemas/`: XenoNet's own JSON Schema files, written from the types,
   mirroring the `$id` paths, committed. `XENONET_SCHEMAS_WRITE=1 cargo test
-  -p xenonet-model` writes them, and the same test fails when they're out
+  -p xenolib-model` writes them, and the same test fails when they're out
   of date.
 - [schemas.md](schemas.md): the layout and the rules.
 
@@ -146,7 +148,7 @@ reason in the commit.
   for example `repo:github.com/willctl/xenonet`. The `repoKey` is computed
   on the machine that has the checkout: SSH aliases resolved, `ssh://`,
   ports and user names dropped, then `normalize_remote`
-  (`crates/xenonet-model/src/ids.rs`).
+  ([`xenolib/crates/xenolib-model/src/ids.rs`](https://github.com/willctl/xenolib/blob/main/crates/xenolib-model/src/ids.rs)).
 - Identities have no host: account ids are already global, so one Claude
   account signed in on two machines is one identity. The exception is
   `openai:api-key`, which belongs to its machine and is qualified. Plan
@@ -484,7 +486,7 @@ streams and envelopes these cross in).
   signing key `xns1_<32 base32>`, a person `prs_<32 base32>` and a
   delegation `dlg_<hex>`. Remote agents are named by their
   `agt_<32 base32>`, as targets and senders, never callers.
-- The engine reaches the network through `xenonet_model::ops` (`Net` and
+- The engine reaches the network through `xenolib_model::ops` (`Net` and
   `Sink`). With no network nothing is behind it.
 
 ## 8. The tray app

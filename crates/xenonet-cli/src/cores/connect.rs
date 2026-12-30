@@ -7,8 +7,8 @@ use super::native::{on_path_existing, run_in};
 use crate::out::Fail;
 use crate::sys;
 use serde_json::Value;
+use xenolib_os::fs::FsError;
 use xenonet_adapter::connect::{Connect, Instance, Machine, Options, Problem};
-use xenonet_os::fs::FsError;
 use xenonet_service::compose::runtime::fs;
 
 /// This computer: its files, and the agents' CLIs on PATH.
@@ -52,7 +52,7 @@ impl Machine for Here {
         match r.error {
             None => Ok(r.stdout),
             Some(message) => {
-                let said = xenonet_text::text::trim(&r.stderr).to_string();
+                let said = xenolib_text::text::trim(&r.stderr).to_string();
                 Err(Problem::new(if said.is_empty() { message } else { said }))
             }
         }
@@ -63,9 +63,9 @@ impl Machine for Here {
 /// the command was given: its home folder, where the environment moves the
 /// apps' folders, and the instances XenoNet Dev runs as.
 fn core(opts: &Value) -> Connect {
-    let t = |k: &str| opts.get(k).map(xenonet_text::text::display).unwrap_or_default();
+    let t = |k: &str| opts.get(k).map(xenolib_text::text::display).unwrap_or_default();
     Connect::new(Options {
-        port: xenonet_text::text::to_number(opts.get("port")),
+        port: xenolib_text::text::to_number(opts.get("port")),
         demo: false,
         bin: t("bin"),
         home: sys::home(),

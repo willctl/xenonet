@@ -2,7 +2,7 @@
 //! the tests use them; no one's transcripts.
 
 use serde_json::{json, Map, Value};
-use xenonet_text::json::number;
+use xenolib_text::json::number;
 
 // The made-up rows (provider, the app it ran in, kind, model, category,
 // explanation), kept as data.

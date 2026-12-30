@@ -13,10 +13,10 @@ use crate::compose::runtime::Setup;
 use async_trait::async_trait;
 use serde_json::Value;
 use std::sync::Arc;
+use xenolib_os::fs::FsError;
 use xenonet_adapter::connect::{named_roots, Connect as Core, Instance, Machine, Options, Problem};
 use xenonet_api::cores::{Connect, CoreError, R};
 use xenonet_api::instances::INSTANCES;
-use xenonet_os::fs::FsError;
 use xenonet_store::Db;
 
 /// This machine: its files, and the agents' CLIs on PATH.
@@ -54,14 +54,14 @@ impl Machine for Here {
     /// A CLI on PATH (XenoNet's PATH is your login shell's).
     fn cli(&mut self, name: &str) -> Option<String> {
         let path = std::env::var("PATH").unwrap_or_default();
-        xenonet_os::paths::on_path(name, &path, std::env::var("PATHEXT").ok().as_deref(), cfg!(windows), &mut |f: &str| std::path::Path::new(f).exists())
+        xenolib_os::paths::on_path(name, &path, std::env::var("PATHEXT").ok().as_deref(), cfg!(windows), &mut |f: &str| std::path::Path::new(f).exists())
     }
     /// A CLI's output, or what it said went wrong.
     fn run(&mut self, bin: &str, args: &[String], env: &[(String, String)]) -> Result<String, Problem> {
         let mut s = Spec::new(bin, args, 20000);
         s.env = std::iter::once(("ELECTRON_RUN_AS_NODE".into(), None)).chain(env.iter().map(|(k, v)| (k.clone(), Some(v.clone())))).collect();
         exec::run_full(&s).map(|(out, _)| out).map_err(|f| {
-            let said = xenonet_text::text::trim(&f.stderr).to_string();
+            let said = xenolib_text::text::trim(&f.stderr).to_string();
             Problem::new(if said.is_empty() { f.message } else { said })
         })
     }

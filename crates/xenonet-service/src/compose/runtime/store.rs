@@ -93,7 +93,7 @@ impl Engine for Store {
         let db = self.0.with(|s| s.db().clone());
         db.agent_known(session).map(|a| a.map(|a| a.as_str().to_string())).map_err(kept)
     }
-    fn session_of(&self, agent: &xenonet_model::ids::AgentId) -> Kept<Option<String>> {
+    fn session_of(&self, agent: &xenolib_model::ids::AgentId) -> Kept<Option<String>> {
         let db = self.0.with(|s| s.db().clone());
         db.session_of(agent).map_err(kept)
     }
@@ -139,7 +139,7 @@ impl Trait for Store {
         Ok(match v {
             Value::Null => None,
             Value::String(s) => Some(s),
-            other => Some(xenonet_text::text::display(&other)),
+            other => Some(xenolib_text::text::display(&other)),
         })
     }
     fn set_meta(&self, key: &str, value: &str) -> R<()> {
@@ -165,7 +165,7 @@ impl Trait for Store {
 /// A building block's health, as /api/health lists it: its name and kind,
 /// then what its lifecycle says.
 pub fn block_health(name: &str, kind: &str, l: &xenonet_blocks::lifecycle::Lifecycle) -> Value {
-    let n = xenonet_text::json::number;
+    let n = xenolib_text::json::number;
     let counters: Map<String, Value> = l.counters.iter().map(|(k, v)| (k.to_string(), n(v))).collect();
     serde_json::json!({
         "name": name,

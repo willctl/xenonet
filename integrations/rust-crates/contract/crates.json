@@ -9,18 +9,8 @@
     "links": null,
     "yanked": false
   },
-  "biscuit-auth": {
-    "rust": null,
-    "links": null,
-    "yanked": false
-  },
   "bytes": {
     "rust": "1.57",
-    "links": null,
-    "yanked": false
-  },
-  "chrono": {
-    "rust": "1.62.0",
     "links": null,
     "yanked": false
   },
@@ -59,21 +49,6 @@
     "links": null,
     "yanked": false
   },
-  "iroh": {
-    "rust": "1.91",
-    "links": null,
-    "yanked": false
-  },
-  "iroh-mdns-address-lookup": {
-    "rust": "1.91",
-    "links": null,
-    "yanked": false
-  },
-  "iroh-relay": {
-    "rust": "1.91",
-    "links": null,
-    "yanked": false
-  },
   "libc": {
     "rust": "1.65",
     "links": null,
@@ -81,11 +56,6 @@
   },
   "notify": {
     "rust": "1.91",
-    "links": null,
-    "yanked": false
-  },
-  "rcgen": {
-    "rust": "1.88",
     "links": null,
     "yanked": false
   },
@@ -119,11 +89,6 @@
     "links": null,
     "yanked": false
   },
-  "schemars": {
-    "rust": "1.74",
-    "links": null,
-    "yanked": false
-  },
   "serde": {
     "rust": "1.71",
     "links": null,
@@ -149,11 +114,6 @@
     "links": null,
     "yanked": false
   },
-  "turmoil": {
-    "rust": null,
-    "links": null,
-    "yanked": false
-  },
   "unicode-normalization": {
     "rust": "1.36",
     "links": null,
@@ -165,11 +125,6 @@
     "yanked": false
   },
   "windows-sys": {
-    "rust": "1.85",
-    "links": null,
-    "yanked": false
-  },
-  "x25519-dalek": {
     "rust": "1.85",
     "links": null,
     "yanked": false

@@ -23,11 +23,11 @@ throwaway = []
 xenonet-api.workspace = true
 # Ids, the selector grammar, the network's documents and the words a
 # start says, which the routes check and the made-up network writes.
-xenonet-model.workspace = true
+xenolib-model.workspace = true
 # Home, platform, random ids, the error log and locks.
-xenonet-os.workspace = true
+xenolib-os.workspace = true
 # JSON, text and times as XenoNet writes them.
-xenonet-text.workspace = true
+xenolib-text.workspace = true
 # The parts and the cores are async traits, on tokio.
 async-trait.workspace = true
 tokio.workspace = true

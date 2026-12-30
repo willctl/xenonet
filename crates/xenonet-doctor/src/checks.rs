@@ -8,13 +8,13 @@
 use async_trait::async_trait;
 use serde_json::{json, Map, Value};
 use std::fmt::Write as _;
+use xenolib_os::error::Failure;
+use xenolib_os::nodepath::{Style, NATIVE};
+use xenolib_text::text::display;
+use xenolib_text::text::truthy;
+use xenolib_text::units::{duration, plural};
 use xenonet_adapter::check::{self, CheckRow, Slot, Status, Stop, Verdict};
 use xenonet_adapter::Check;
-use xenonet_os::error::Failure;
-use xenonet_os::nodepath::{Style, NATIVE};
-use xenonet_text::text::display;
-use xenonet_text::text::truthy;
-use xenonet_text::units::{duration, plural};
 
 pub const STATUSES: [&str; 5] = ["ok", "info", "warn", "fail", "skip"];
 const MIN_NODE: (f64, f64) = (22.0, 13.0);
@@ -252,7 +252,7 @@ impl Ctx<'_> {
         self.host.run(file, args, ms).await
     }
     pub(crate) fn tilde(&self, p: &str) -> String {
-        xenonet_os::paths::tilde(p, &self.f.home())
+        xenolib_os::paths::tilde(p, &self.f.home())
     }
     async fn now(&self) -> f64 {
         self.host.now().await
@@ -349,7 +349,7 @@ fn names(ids: &[&str]) -> Vec<String> {
 }
 
 fn n(v: Option<&Value>) -> f64 {
-    xenonet_text::text::to_number(v)
+    xenolib_text::text::to_number(v)
 }
 
 fn s(v: Option<&Value>) -> String {
@@ -409,7 +409,7 @@ pub async fn run_with(host: &dyn DoctorHost, id: String, facts: Facts, adapters:
             let absent = absent_sources(&c).await;
             let gone = |b: &Value| b.get("source").and_then(Value::as_str).is_some_and(|src| absent.contains(&src));
             let reported: Vec<Value> = failed_sources(Some(health), &absent).iter().map(|x| x.get("name").cloned().unwrap_or(Value::Null)).collect();
-            let has = |b: &Value| b.get("source").is_some_and(|src| reported.iter().any(|r| xenonet_text::value::same(Some(r), Some(src))));
+            let has = |b: &Value| b.get("source").is_some_and(|src| reported.iter().any(|r| xenolib_text::value::same(Some(r), Some(src))));
             let wrong: Vec<&Value> = blocks.iter().filter(|b| matches!(b.get("state").and_then(Value::as_str), Some("failed" | "degraded"))).collect();
             let mut bad: Vec<&Value> = wrong.iter().copied().filter(|b| !has(b) && !gone(b)).collect();
             bad.sort_by_key(|b| u8::from(b.get("state").and_then(Value::as_str) != Some("failed")));
@@ -494,7 +494,7 @@ pub async fn run_with(host: &dyn DoctorHost, id: String, facts: Facts, adapters:
                     }),
                 ),
                 check::Folder::Denied(code) => fail(format!("can't read {shown} ({code})"), Some(&check::privacy_fix(&c, &shown))),
-                check::Folder::Ok(count) => ok(format!("{shown}, {} {}", xenonet_text::units::locale(count as f64, 0, 3), if count == 1 { "entry" } else { "entries" })),
+                check::Folder::Ok(count) => ok(format!("{shown}, {} {}", xenolib_text::units::locale(count as f64, 0, 3), if count == 1 { "entry" } else { "entries" })),
             })
         }
         "system.git" => {
@@ -519,7 +519,7 @@ pub async fn run_with(host: &dyn DoctorHost, id: String, facts: Facts, adapters:
                 return Ok(ok(format!("Electron {} (Node {})", display(e), s(f.get("node")))));
             }
             let node = s(f.get("node"));
-            let mut parts = node.split('.').map(|p| xenonet_text::text::to_number(Some(&json!(p))));
+            let mut parts = node.split('.').map(|p| xenolib_text::text::to_number(Some(&json!(p))));
             let (major, minor) = (parts.next().unwrap_or(f64::NAN), parts.next().unwrap_or(f64::NAN));
             if major < MIN_NODE.0 || (major == MIN_NODE.0 && minor < MIN_NODE.1) {
                 return Ok(fail(format!("Node {node}; XenoNet needs 22.13 or later"), Some("Update Node.js.")));
@@ -530,7 +530,7 @@ pub async fn run_with(host: &dyn DoctorHost, id: String, facts: Facts, adapters:
             let entries = c.host.errors().await;
             let Some(entries) = Some(entries).filter(|e| truthy(Some(e))) else { return Ok(skip("needs XenoNet's state folder")) };
             let kept: Vec<Value> = list(Some(&entries)).into_iter().filter(|e| !s(e.get("code")).starts_with("doctor.")).collect();
-            let rows = xenonet_os::log::summarize(&kept);
+            let rows = xenolib_os::log::summarize(&kept);
             if rows.is_empty() {
                 return Ok(ok("none in the last day"));
             }
@@ -546,7 +546,7 @@ pub async fn run_with(host: &dyn DoctorHost, id: String, facts: Facts, adapters:
         "xenonet.launcher" => {
             let l = c.host.launcher().await?;
             let Some(l) = Some(l).filter(|v| truthy(Some(v))) else { return Ok(skip("no launcher here: XenoNet runs from a checkout")) };
-            if xenonet_text::value::less(l.get("version"), l.get("ships")) {
+            if xenolib_text::value::less(l.get("version"), l.get("ships")) {
                 return Ok(warn(format!("launcher {}; this XenoNet ships {}", s(l.get("version")), s(l.get("ships"))), Some("XenoNet replaces it the next time it starts.")));
             }
             let Some(said) = l.get("said").filter(|v| truthy(Some(v))) else {
@@ -707,7 +707,7 @@ async fn state(c: &Ctx<'_>) -> Result<Value, Failure> {
         let free = n(st.get("bavail")) * n(st.get("bsize"));
         if free < 1e9 {
             return Ok(warn(
-                format!("{} GB free where XenoNet keeps its state", xenonet_text::units::to_fixed(free / 1e9, 1)),
+                format!("{} GB free where XenoNet keeps its state", xenolib_text::units::to_fixed(free / 1e9, 1)),
                 Some("Free some disk space; posters and replay clips need room too."),
             ));
         }
@@ -800,7 +800,7 @@ async fn repos(c: &Ctx<'_>) -> Result<Value, Failure> {
     let checked = n(found.get("checked"));
     if checked < count {
         return Ok(info(
-            format!("none in the {} looked in; the other {} didn't answer in time{when}", plural(checked, "repo", None), xenonet_text::json::number_string(count - checked)),
+            format!("none in the {} looked in; the other {} didn't answer in time{when}", plural(checked, "repo", None), xenolib_text::json::number_string(count - checked)),
             None,
         ));
     }
@@ -857,7 +857,7 @@ async fn gateway(c: &Ctx<'_>) -> Result<Value, Failure> {
             if !t.is_finite() {
                 return Err(Failure::with("Invalid time value", Map::new()));
             }
-            said.push(format!("{name}'s gateway token stops working on {} unless it calls before then", &xenonet_text::time::iso(t)[..10]));
+            said.push(format!("{name}'s gateway token stops working on {} unless it calls before then", &xenolib_text::time::iso(t)[..10]));
         }
     }
     if !said.is_empty() {

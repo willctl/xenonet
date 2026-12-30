@@ -13,9 +13,9 @@ use crate::gateway::network::NetService;
 use async_trait::async_trait;
 use serde_json::{json, Value};
 use std::sync::Arc;
+use xenolib_net::node::Change;
+use xenolib_net::{svc, NetError, R};
 use xenonet_http::parts::{self, NetChange, NetResult, SvcAnswer, SvcCall};
-use xenonet_net::node::Change;
-use xenonet_net::{svc, NetError, R};
 
 #[async_trait]
 impl parts::Gateway for GatewayControl {
@@ -110,8 +110,8 @@ impl parts::A2aOut for Outbound {
     }
     async fn delegate(&self, agent: &str, attestation: DoorAttestation, project: Option<String>, actor: &str, text: Option<&str>, task: Option<&str>) -> Result<Value, String> {
         let attestation = match attestation {
-            DoorAttestation::Unchecked => xenonet_authz::Attestation::Unchecked,
-            DoorAttestation::ProcessChecked => xenonet_authz::Attestation::ProcessChecked,
+            DoorAttestation::Unchecked => xenolib_authz::Attestation::Unchecked,
+            DoorAttestation::ProcessChecked => xenolib_authz::Attestation::ProcessChecked,
         };
         // The routes hold it as a trait object; the stream it starts holds
         // its own reference.
@@ -131,7 +131,7 @@ fn answered(r: R<Value>) -> NetResult {
 
 impl NetService {
     // The node of the network a call names, or the one this machine is in.
-    fn on(&self, network: Option<&str>) -> Result<Arc<xenonet_net::node::Node>, CoreError> {
+    fn on(&self, network: Option<&str>) -> Result<Arc<xenolib_net::node::Node>, CoreError> {
         self.nodes().pick(network).map_err(refusal)
     }
 }

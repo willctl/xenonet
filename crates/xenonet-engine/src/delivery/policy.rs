@@ -25,9 +25,9 @@ use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::sync::Arc;
-use xenonet_os::sync::Locked;
+use xenolib_os::sync::Locked;
 
-pub const YOU: &str = xenonet_model::ids::YOU;
+pub const YOU: &str = xenolib_model::ids::YOU;
 
 /// The policy's clock, and the actors' grants' sessions scopes.
 pub trait Host {
@@ -164,7 +164,7 @@ pub fn sanitize(text: &str, one_line: bool, max: f64) -> String {
     let mut s = regex_replace(r"[\x00-\x08\x0b-\x1f\x7f-\x{9f}]", &s, "");
     if one_line {
         s = crate::re!(r"[\s\x{FEFF}--\x{85}]{2,}").replace_all(&s, " ").into_owned();
-        s = xenonet_text::text::trim(&s).to_string();
+        s = xenolib_text::text::trim(&s).to_string();
     }
     let len = s.encode_utf16().count();
     if len as f64 > max {
@@ -215,7 +215,7 @@ pub fn framed(id: &str, from: &str, verified: Option<&str>, text: &str, user: bo
 }
 
 pub fn hash_text(text: &str) -> String {
-    xenonet_text::utf16::hex(&Sha256::digest(text.as_bytes())[..8])
+    xenolib_text::utf16::hex(&Sha256::digest(text.as_bytes())[..8])
 }
 
 /// How a policy call went wrong: a refusal the sender can read (with its
@@ -241,7 +241,7 @@ fn num(v: Option<&Value>) -> f64 {
         Some(Value::Null) => 0.0,
         Some(Value::Bool(b)) => f64::from(u8::from(*b)),
         Some(Value::Number(n)) => n.as_f64().unwrap_or(f64::NAN),
-        Some(v @ Value::String(_)) => xenonet_text::text::to_number(Some(v)),
+        Some(v @ Value::String(_)) => xenolib_text::text::to_number(Some(v)),
         Some(_) => f64::NAN,
     }
 }
@@ -417,9 +417,9 @@ impl Policy {
         let at = h.now();
         let ttl = if ttl.is_nan() { f64::NAN } else { ttl.max(60e3) };
         let expires_at = h.now() + ttl;
-        let g = json!({ "selector": Selector::format(Some(&sel)), "at": xenonet_text::json::number(at), "expiresAt": xenonet_text::json::number(expires_at) });
+        let g = json!({ "selector": Selector::format(Some(&sel)), "at": xenolib_text::json::number(at), "expiresAt": xenolib_text::json::number(expires_at) });
         h.set_sessions(actor, Some(&g)).map_err(Fail::Error)?;
-        self.audit(h, json!({ "kind": "grant", "actor": actor, "selector": g["selector"], "expiresAt": xenonet_text::json::number(expires_at), "by": by }))?;
+        self.audit(h, json!({ "kind": "grant", "actor": actor, "selector": g["selector"], "expiresAt": xenolib_text::json::number(expires_at), "by": by }))?;
         Ok(g)
     }
 
@@ -546,8 +546,8 @@ impl Policy {
             Some(id) => template(id),
         };
         let mut ids: Vec<String> = recipients.iter().map(id_of).collect();
-        ids.sort_by(|a, b| xenonet_text::sort::utf16_cmp(a, b));
-        let hash = xenonet_text::utf16::hex(&Sha256::digest(format!("{sender}|{}|{text}", ids.join(",")).as_bytes()));
+        ids.sort_by(|a, b| xenolib_text::sort::utf16_cmp(a, b));
+        let hash = xenolib_text::utf16::hex(&Sha256::digest(format!("{sender}|{}|{text}", ids.join(",")).as_bytes()));
         if self.recent.iter().any(|(k, _)| *k == hash) {
             return refuse(self, h, "you sent the same message to the same sessions under a minute ago".into(), "duplicate");
         }
@@ -562,7 +562,7 @@ impl Policy {
                 return refuse(self, h, format!("{id} is getting too many messages; try again in a minute"), "target-rate");
             }
             let mut pair = [sender.to_string(), id.clone()];
-            pair.sort_by(|a, b| xenonet_text::sort::utf16_cmp(a, b));
+            pair.sort_by(|a, b| xenolib_text::sort::utf16_cmp(a, b));
             let per_pair = self.limits.pair_per_ten_minutes;
             if !self.take(h, &format!("p:{}", pair.join("|")), per_pair, 600e3) {
                 return refuse(
@@ -596,10 +596,10 @@ impl Policy {
         let ttl = ttl_ms.unwrap_or(self.limits.consent_ms);
         let until = h.now() + ttl;
         let at = h.now();
-        let consent = json!({ "until": xenonet_text::json::number(until), "remote": remote, "at": xenonet_text::json::number(at) });
+        let consent = json!({ "until": xenolib_text::json::number(until), "remote": remote, "at": xenolib_text::json::number(at) });
         self.table("consent")?.insert(session.to_string(), consent.clone());
         self.save()?;
-        self.audit(h, json!({ "kind": "consent", "session": session, "until": xenonet_text::json::number(until), "remote": remote, "by": by }))?;
+        self.audit(h, json!({ "kind": "consent", "session": session, "until": xenolib_text::json::number(until), "remote": remote, "by": by }))?;
         Ok(consent)
     }
 
@@ -658,7 +658,7 @@ impl Policy {
     /// The line: { at, ...entry }.
     pub fn audit(&mut self, h: &mut dyn Host, entry: Value) -> Result<Value> {
         let mut line = Map::new();
-        line.insert("at".into(), xenonet_text::json::number(h.now()));
+        line.insert("at".into(), xenolib_text::json::number(h.now()));
         if let Value::Object(f) = entry {
             for (k, v) in f {
                 line.insert(k, v);
@@ -875,7 +875,7 @@ mod tests {
             p.grants(&mut c),
             vec![
                 json!({ "actor": muse, "selector": "all", "at": 1_000_000, "expiresAt": 1_060_000, "expired": true }),
-                json!({ "actor": wren, "selector": "by:wren", "at": 1_000_000, "expiresAt": xenonet_text::json::number(1_000_000.0 + 30.0 * 24.0 * 3600e3), "expired": false }),
+                json!({ "actor": wren, "selector": "by:wren", "at": 1_000_000, "expiresAt": xenolib_text::json::number(1_000_000.0 + 30.0 * 24.0 * 3600e3), "expired": false }),
             ],
             "in the order the host keeps them"
         );

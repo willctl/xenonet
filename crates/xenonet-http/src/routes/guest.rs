@@ -123,10 +123,10 @@ pub fn reply_for(ctx: &Ctx, req: &Req, mut reply: Reply) -> Reply {
         return reply;
     }
     if let ReplyBody::Full(b) = &reply.body {
-        if let Ok(mut v) = xenonet_text::json::parse(&String::from_utf8_lossy(b)) {
+        if let Ok(mut v) = xenolib_text::json::parse(&String::from_utf8_lossy(b)) {
             scrub(ctx, &mut v);
             let at = reply.headers.iter().position(|(k, _)| k.eq_ignore_ascii_case("content-length"));
-            let data = xenonet_text::json::stringify(&v, 0).into_bytes();
+            let data = xenolib_text::json::stringify(&v, 0).into_bytes();
             if let Some(i) = at {
                 reply.headers[i].1 = data.len().to_string();
             }

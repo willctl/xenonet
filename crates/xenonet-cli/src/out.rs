@@ -6,11 +6,11 @@ use serde_json::Value;
 use std::io::{IsTerminal, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
+use xenolib_text::json::{self, number_string};
+use xenolib_text::units::round;
 use xenonet_api::client::Refused;
-use xenonet_text::json::{self, number_string};
-use xenonet_text::units::round;
 
-pub use xenonet_text::units::plural as plural_with;
+pub use xenolib_text::units::plural as plural_with;
 
 /// A failure the command explains itself: printed without a stack trace,
 /// and with its own exit code. `expected` is a JS Fail's: one that says how

@@ -43,7 +43,7 @@ url.workspace = true
 xenonet-platforms.workspace = true
 xenonet-adapter.workspace = true
 xenonet-actors.workspace = true
-xenonet-text.workspace = true
+xenolib-text.workspace = true
 # XenoNet's plugin for Hermes, which xenonet connect hermes puts in place.
 xenonet-hermes.workspace = true
 # The doctor's groups of checks, which xenonet doctor --help lists.
@@ -53,7 +53,7 @@ xenonet-schema.workspace = true
 xenonet-service.workspace = true
 # The core traits, which the service shares with the drivers, and fetch.
 xenonet-api.workspace = true
-xenonet-os.workspace = true
+xenolib-os.workspace = true
 # The cores the commands call, run natively (src/cores).
 xenonet-components.workspace = true
 xenonet-engine.workspace = true
@@ -72,6 +72,9 @@ libc = "0.2"
 # show (std has no echo switch, and Windows has no stty).
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_Console"] }
+
+[dev-dependencies]
+xenolib-model.workspace = true
 
 [lints]
 workspace = true

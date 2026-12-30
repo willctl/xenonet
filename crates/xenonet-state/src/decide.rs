@@ -12,8 +12,8 @@
 use regex::Regex;
 use serde_json::{json, Map, Value};
 use std::sync::OnceLock;
-use xenonet_text::text::to_number;
-use xenonet_text::units::to_fixed;
+use xenolib_text::text::to_number;
+use xenolib_text::units::to_fixed;
 
 pub const DECISIONS_URL: &str = "https://openrouter.ai/api/v1/decisions";
 pub const DEFAULT_MODEL: &str = "~typesafe/jev-latest";
@@ -56,7 +56,7 @@ pub fn settings(url: Option<&str>, model: Option<&str>) -> (String, String) {
 
 /// A key as given, trimmed, if it's an OpenRouter one.
 pub fn check_key(k: &str) -> Result<String, DecisionError> {
-    let k = xenonet_text::text::trim(k);
+    let k = xenolib_text::text::trim(k);
     if !key_re().is_match(k) {
         return Err(fail(400, "bad-request", "that isn't an OpenRouter key (sk-or-…)"));
     }
@@ -83,13 +83,13 @@ pub fn request(model: &str, key: &str, state: Option<&Value>, questions: Option<
         body.insert("questions".into(), q.clone());
     }
     body.insert("provider".into(), json!({ "zdr": true }));
-    (headers, xenonet_text::json::stringify(&Value::Object(body), 0))
+    (headers, xenolib_text::json::stringify(&Value::Object(body), 0))
 }
 
 /// OpenRouter couldn't be reached: what's logged and the error.
 pub fn unreachable(url: &str, kind: &str, timed_out: bool, message: &str) -> (LogLine, DecisionError) {
     let why = if timed_out { "it took too long" } else { message };
-    let host = xenonet_text::url::host(url).unwrap_or_default();
+    let host = xenolib_text::url::host(url).unwrap_or_default();
     (
         LogLine { level: "warn", code: "decide.unreachable".into(), message: format!("couldn't reach {host} for a {kind} decision: {why}") },
         fail(502, "unreachable", format!("couldn't reach OpenRouter: {why}")),
@@ -100,7 +100,7 @@ pub fn unreachable(url: &str, kind: &str, timed_out: bool, message: &str) -> (Lo
 /// the person's to fix (409); anything else is upstream's (502).
 pub fn refused(status: u16, body: Option<&Value>, kind: &str) -> (LogLine, DecisionError) {
     let why = match body.and_then(|b| b.get("error")).and_then(|e| e.get("message")) {
-        Some(Value::String(m)) => xenonet_text::utf16::head(m, 200),
+        Some(Value::String(m)) => xenolib_text::utf16::head(m, 200),
         _ => format!("HTTP {status}"),
     };
     let to = if status == 401 || status == 403 { 409 } else { 502 };
@@ -118,20 +118,20 @@ pub fn answered(body: Option<&Value>, model: &str, kind: &str, questions: usize,
     let answered_by = field("model").cloned().unwrap_or_else(|| json!(model));
     let by = match &answered_by {
         Value::String(s) => s.clone(),
-        v => xenonet_text::text::display(v),
+        v => xenolib_text::text::display(v),
     };
     let plural = if questions == 1 { "" } else { "s" };
     let line = LogLine {
         level: "info",
         code: format!("decide.{kind}"),
-        message: format!("{by} answered {questions} question{plural} in {} ms, ${}", xenonet_text::json::number_string(ms), to_fixed(cost, 5)),
+        message: format!("{by} answered {questions} question{plural} in {} ms, ${}", xenolib_text::json::number_string(ms), to_fixed(cost, 5)),
     };
     let mut out = Map::new();
     out.insert("answers".into(), field("answers").cloned().unwrap_or_else(|| json!({})));
     out.insert("model".into(), answered_by);
     out.insert("provider".into(), field("provider").cloned().unwrap_or(Value::Null));
-    out.insert("cost".into(), xenonet_text::json::number(cost));
-    out.insert("ms".into(), xenonet_text::json::number(ms));
+    out.insert("cost".into(), xenolib_text::json::number(cost));
+    out.insert("ms".into(), xenolib_text::json::number(ms));
     (line, Value::Object(out))
 }
 

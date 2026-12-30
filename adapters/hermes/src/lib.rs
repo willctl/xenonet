@@ -1,5 +1,4 @@
-//! Hermes Agent's adapter (docs/design/direction.md, "Adapters and
-//! surfaces"): its observer, which reads Hermes's state on this machine
+//! Hermes Agent's adapter (docs/design/rust-core.md): its observer, which reads Hermes's state on this machine
 //! for metadata only, XenoNet's plugin for Hermes (`plugin`), and the
 //! doctor's check on that plugin.
 
@@ -50,7 +49,7 @@ impl Platform for Adapter {
         if platform == "win32" {
             return None;
         }
-        let at = xenonet_os::paths::join_all(&[home, ".local", "bin", "hermes"]);
+        let at = xenolib_os::paths::join_all(&[home, ".local", "bin", "hermes"]);
         look.exists(&at).then_some(at)
     }
 }

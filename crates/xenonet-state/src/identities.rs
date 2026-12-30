@@ -13,11 +13,11 @@ use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::sync::LazyLock;
+use xenolib_os::paths;
+use xenolib_text::text::{display, is_line_terminator, to_number, trim, trim_start, truthy, DOT, SPACE};
+use xenolib_text::{json as js_json, utf16};
 use xenonet_adapter::apps::App;
-use xenonet_os::paths;
 use xenonet_sources::lines::{opt_prop, prop, Js, TypeError};
-use xenonet_text::text::{display, is_line_terminator, to_number, trim, trim_start, truthy, DOT, SPACE};
-use xenonet_text::{json as js_json, utf16};
 
 // A sign-in's span is extended this often while it lasts, so the store
 // isn't written on every refresh.
@@ -1417,19 +1417,19 @@ pub fn repo_config_file(dir: &str) -> Option<String> {
     if std::fs::metadata(&git_dir).ok()?.is_file() {
         let text = String::from_utf8_lossy(&std::fs::read(&git_dir).ok()?).into_owned();
         let to = jsre::rest_after(&text, "gitdir:")?;
-        git_dir = xenonet_os::nodepath::resolve(&[dir, trim(&to)]);
+        git_dir = xenolib_os::nodepath::resolve(&[dir, trim(&to)]);
     }
     let common_file = paths::join(&git_dir, "commondir");
     let common = if std::path::Path::new(&common_file).exists() { Some(trim(&String::from_utf8_lossy(&std::fs::read(&common_file).ok()?)).to_string()) } else { None };
     let base = match common.filter(|c| !c.is_empty()) {
-        Some(c) => xenonet_os::nodepath::resolve(&[git_dir.as_str(), c.as_str()]),
+        Some(c) => xenolib_os::nodepath::resolve(&[git_dir.as_str(), c.as_str()]),
         None => git_dir,
     };
     Some(paths::join(&base, "config"))
 }
 
 fn mtime_of(file: &str) -> Option<f64> {
-    std::fs::metadata(file).ok().and_then(|m| xenonet_os::fs::mtime_ms_of(&m).ok())
+    std::fs::metadata(file).ok().and_then(|m| xenolib_os::fs::mtime_ms_of(&m).ok())
 }
 
 /// The mtime of a repo's config file, or None.
@@ -1540,7 +1540,7 @@ impl TranscriptOwners {
     /// Read once per session, again only while the file is still short
     /// enough for the entry to turn up. An error other than a missing file
     /// when it's looked at is thrown, as statSync throws it.
-    pub fn owner(&mut self, id: &str, now: f64) -> Result<Value, xenonet_os::fs::FsError> {
+    pub fn owner(&mut self, id: &str, now: f64) -> Result<Value, xenolib_os::fs::FsError> {
         let hit = self.owners.get(id).cloned();
         if let Some((owner, size)) = &hit {
             if !owner.is_null() || *size >= HEAD_BYTES as f64 {
@@ -1553,7 +1553,7 @@ impl TranscriptOwners {
             Some(f) => match std::fs::metadata(f) {
                 Ok(m) => m.len() as f64,
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => 0.0,
-                Err(e) => return Err(xenonet_os::fs::FsError::of(e, "stat", f)),
+                Err(e) => return Err(xenolib_os::fs::FsError::of(e, "stat", f)),
             },
         };
         if hit.as_ref().is_some_and(|(_, s)| *s == size) {

@@ -5,8 +5,8 @@
 
 use crate::compose::runtime::exec::{self, Spec};
 use crate::compose::runtime::fs;
+use xenolib_text::time::now_ms;
 use xenonet_adapter::server::{Answer, Machine, Server};
-use xenonet_text::time::now_ms;
 
 /// Each app's server, by the app's id, kept so what it found stays known.
 pub struct Servers(Vec<(String, Box<dyn Server>)>);

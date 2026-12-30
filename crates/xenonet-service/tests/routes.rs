@@ -580,7 +580,7 @@ async fn an_actors_calls_need_its_token_its_own_process_and_what_you_allowed_it(
 }
 
 // A checkout joins a project that has one only by the person's word at the
-// window (docs/design/direction.md, phase 4's revision 3): never the file's
+// window: never the file's
 // credential (an agent on this account reads it), an actor or a program run
 // in XenoNet.
 #[tokio::test]
@@ -1212,7 +1212,7 @@ async fn the_trays_routes_need_its_key_and_you_never_an_agent_or_an_actor() {
     assert_eq!((s["schema"].clone(), s["running"].clone(), s["working"].clone(), s["needsYou"]["count"].clone()), (json!("tray/status/v1"), json!(true), json!(2), json!(1)));
     assert_eq!((s["needsYou"]["items"][0]["title"].clone(), s["needsYou"]["items"][0]["words"].clone()), (json!("Rate-limit the API"), json!("asks")));
     assert_eq!((s["gateway"]["state"].clone(), s["network"]["link"].clone(), s["desktop"].clone()), (json!("off"), json!("off"), json!(false)));
-    assert!(xenonet_schema::typed::fits::<xenonet_model::tray::Status>(&s), "{s}");
+    assert!(xenonet_schema::typed::fits::<xenolib_model::tray::Status>(&s), "{s}");
     // The events: a stream.
     let r = go(&ctx, "GET", "/api/tray/v1/events", &[tray], None).await;
     assert_eq!((r.status, r.header("content-type")), (200, Some("text/event-stream")));

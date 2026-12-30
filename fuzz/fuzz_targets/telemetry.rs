@@ -9,11 +9,11 @@
 
 use libfuzzer_sys::fuzz_target;
 use serde_json::Value;
+use xenolib_text::json;
 use xenonet_adapter::reader::{Tail, Unchecked, Where};
 use xenonet_sources::lines;
 use xenonet_sources::live::telemetry::Telemetry;
 use xenonet_sources::refusals::{detect, store};
-use xenonet_text::json;
 
 const NOW: f64 = 1_791_230_000_000.0;
 

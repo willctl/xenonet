@@ -6,10 +6,10 @@
 //! limits, the poll, the identities…) are theirs to read.
 
 use std::path::{Path, PathBuf};
-use xenonet_os::dirs::app_dir;
-use xenonet_os::nodepath;
-use xenonet_text::json::Value;
-use xenonet_text::text::to_number;
+use xenolib_os::dirs::app_dir;
+use xenolib_os::nodepath;
+use xenolib_text::json::Value;
+use xenolib_text::text::to_number;
 
 #[derive(Clone, Debug)]
 pub struct Config {
@@ -79,7 +79,7 @@ pub fn old_gateway_port_of(port: u16) -> u16 {
 }
 
 /// os.homedir(), which the drivers read too.
-pub use xenonet_os::home_dir;
+pub use xenolib_os::home_dir;
 
 fn platform() -> &'static str {
     crate::borrowed::platform()
@@ -216,7 +216,7 @@ impl Config {
     /// would be in, in the temp folder, so a demo never writes to your own
     /// state.
     pub fn demo_folders(&mut self) {
-        let tmp = xenonet_os::paths::real_path(&std::env::temp_dir());
+        let tmp = xenolib_os::paths::real_path(&std::env::temp_dir());
         let root = tmp.join(format!("xenonet-demo-{}", self.port));
         self.home = root.join("home").to_string_lossy().into_owned();
         self.projects_dir = root.join("home").join("Projects").to_string_lossy().into_owned();
@@ -245,7 +245,7 @@ impl Config {
     pub fn version(&self, built: &str) -> String {
         std::fs::read_to_string(self.root.join("package.json"))
             .ok()
-            .and_then(|t| xenonet_text::json::parse(&t).ok())
+            .and_then(|t| xenolib_text::json::parse(&t).ok())
             .and_then(|v| v.get("version").and_then(Value::as_str).map(str::to_string))
             .unwrap_or_else(|| built.to_string())
     }

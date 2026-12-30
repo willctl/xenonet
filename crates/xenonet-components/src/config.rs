@@ -6,9 +6,9 @@
 //! server, and Claude desktop's folder, each only where it's needed.
 
 use serde_json::{Map, Value};
-use xenonet_os::dirs;
-use xenonet_os::nodepath;
-use xenonet_text::text::{to_number, trim};
+use xenolib_os::dirs;
+use xenolib_os::nodepath;
+use xenolib_text::text::{to_number, trim};
 
 /// The variables of the environment, as process.env has them.
 pub type Env = Map<String, Value>;
@@ -131,7 +131,7 @@ pub fn config(argv: &[String], env: &Env, home: &str, platform: &str, finds: &mu
         _ => Value::Null,
     };
     let readers = if demo { Vec::new() } else { list(var(env, "XENONET_READERS").unwrap_or("")) };
-    let world_home = world.and_then(|w| w.get("home")).map(xenonet_text::text::display);
+    let world_home = world.and_then(|w| w.get("home")).map(xenolib_text::text::display);
     let claude_config_file = match &world_home {
         Some(h) => path.join(&[h, ".claude.json"]),
         None => path.join(&[claude_config_dir.unwrap_or(home), ".claude.json"]),

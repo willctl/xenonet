@@ -21,10 +21,10 @@ use crate::registration::{ActorError, Fail, Result};
 use crate::registry::node_kind;
 use crate::store;
 use serde_json::{json, Map, Value};
+use xenolib_os::nodepath::{style_of, NATIVE};
+use xenolib_text::json::number;
+use xenolib_text::text::{display, truthy};
 use xenonet_adapter::apps::is_session_id;
-use xenonet_os::nodepath::{style_of, NATIVE};
-use xenonet_text::json::number;
-use xenonet_text::text::{display, truthy};
 
 const DAY_MS: f64 = 24.0 * 3600e3;
 const AHEAD_MS: f64 = 60e3;
@@ -110,7 +110,7 @@ fn word(kind: Option<&str>) -> &'static str {
 
 /// Number(v), as a time in a report is compared with the clock.
 fn to_number(v: &Value) -> f64 {
-    xenonet_text::text::to_number(Some(v))
+    xenolib_text::text::to_number(Some(v))
 }
 
 /// Whether a field is missing or null.

@@ -14,10 +14,38 @@ npm run drive -- launch shot:overview  # drive XenoNet Dev from a terminal (see 
 npm run lab -- status  # macOS: the lab, Linux cells to try other machines in (see below)
 npm run dist      # the installers for this OS, in release/ (dist:win, dist:mac)
 npm run lint:rust   # the layering check, formatting, clippy, docs and the dependency checks
-npm run cargo -- test --workspace  # the Rust tests, golden files included, on the pinned toolchain (build xenolith/rust's xenolith-cli and xenolith-service first for the service's Xenolith test)
+npm run cargo -- test --workspace  # the Rust tests, golden files included, on the pinned toolchain (build the Xenolith programs first, as below)
 npm run coverage:rust  # how much of the Rust core the tests run, crate by crate (see Coverage)
 npm run formal    # the Quint model of feed delivery: scenarios, random runs, seeded bugs (formal/README.md)
 ```
+
+## Shared libraries and Xenolith
+
+The app and the fuzz targets use the same Git revision of
+[XenoLib](https://github.com/willctl/xenolib). Paths under `crates/xenolib-*`
+in the design references are relative to that repository. No local copy
+is needed to build XenoNet.
+
+For the service integration test, check out
+[Xenolith](https://github.com/willctl/xenolith) beside XenoNet. From the
+XenoNet root, build the two programs with Xenolith's pinned toolchain.
+
+```sh
+git clone https://github.com/willctl/xenolith.git ../xenolith
+(cd ../xenolith/rust && cargo build --locked -p xenolith-cli -p xenolith-service)
+npm run cargo -- test -p xenonet-service --test xenolith
+```
+
+For a different checkout, set `XENOLITH_RUST_BIN` to the absolute path to
+the CLI with `xenolith-service` beside it. CI and the lab use the commit
+in `.github/workflows/ci.yml` and `scripts/lab/xenolith.sh`.
+
+When changing XenoLib, run its tests there first. Update the Git revisions
+in `Cargo.toml` and `fuzz/Cargo.toml` together, refresh both locks and run
+`npm run lint:rust`. It checks the shipped schemas against the exact revision Cargo
+fetched. XenoLib owns the network fixtures and protocol tests. XenoNet's
+`xenonet-sources` tests compare the published rates in `integrations/`
+with the model library. The cross-application tests run here only.
 
 ## How work runs
 
@@ -120,43 +148,10 @@ cargo install --locked cargo-llvm-cov
 rustup component add llvm-tools --toolchain 1.100.1  # the channel rust-toolchain.toml pins
 ```
 
-The instrumented builds go to `target/llvm-cov-target`, apart from the usual ones, so `cargo test` and `npm run lint:rust` don't build again after a run. From nothing, a run took about two and a half minutes on a 16-core Mac. llvm-cov counts the `#[cfg(test)]` modules in a crate's own files among its lines. The table has a row for each crate in `crates/`, and one row for all of `adapters/`.
-
-Last measured on 2026-11-12, the tests ran this share of each crate's lines:
-
-| Crate | Lines | Run |
-| --- | --- | --- |
-| adapters (all fifteen) | 12,248 | 74.9% |
-| xenonet-actors | 8,481 | 58.7% |
-| xenonet-adapter | 4,221 | 75.6% |
-| xenonet-api | 2,157 | 64.0% |
-| xenonet-authz | 1,413 | 90.2% |
-| xenonet-blocks | 856 | 86.4% |
-| xenonet-cli | 8,009 | 29.4% |
-| xenonet-components | 4,076 | 86.5% |
-| xenonet-console | 2,245 | 53.0% |
-| xenonet-demo | 780 | 94.5% |
-| xenonet-doctor | 2,490 | 65.0% |
-| xenonet-door | 90 | 55.6% |
-| xenonet-engine | 6,542 | 83.9% |
-| xenonet-http | 6,521 | 67.0% |
-| xenonet-id | 702 | 93.6% |
-| xenonet-keys | 1,020 | 62.5% |
-| xenonet-log | 3,189 | 91.1% |
-| xenonet-mcp | 3,287 | 58.7% |
-| xenonet-model | 1,976 | 85.9% |
-| xenonet-net | 10,421 | 88.3% |
-| xenonet-os | 3,292 | 81.1% |
-| xenonet-saved | 245 | 89.8% |
-| xenonet-schema | 1,603 | 76.0% |
-| xenonet-service | 20,385 | 69.7% |
-| xenonet-sources | 7,059 | 88.5% |
-| xenonet-state | 10,579 | 84.5% |
-| xenonet-store | 3,960 | 90.9% |
-| xenonet-text | 1,634 | 93.6% |
-| All | 129,481 | 73.9% |
-
-The least covered, where a change most needs a test of its own, are `xenonet-cli`, `xenonet-console`, `xenonet-door`, `xenonet-actors`, `xenonet-mcp` and `xenonet-keys`. Rerun `npm run coverage:rust` after a large change and replace the table.
+Instrumented builds use `target/llvm-cov-target`. Measure coverage in the
+workspace that owns the code. XenoNet reports its own crates and adapters.
+Run the [shared crate checks](https://github.com/willctl/xenolib#verify-a-change)
+in XenoLib.
 
 ## Fuzzing
 
@@ -246,7 +241,7 @@ The `xenonet` command, the MCP servers, the hooks and the e2e harness (`apiCrede
 
 ### Keys and your identity in development
 
-The installed XenoNet and the `dev` instance use the machine's own keys: the Secure Enclave and Touch ID on a Mac, Windows Hello, polkit or a passphrase elsewhere. Every other instance (`demo`, `test`, `film`, `showcase`, and any `XENONET_INSTANCE` of your own) gets fake keys (`xenonet_keys::Fake`): key files in its own state folder and a presence check that answers yes, so nothing ever prompts or touches the hardware. Use those to try acts that ask you. In `dev`, an act that asks you shows the real prompt, so leave it to the person.
+The installed XenoNet and the `dev` instance use the machine's own keys: the Secure Enclave and Touch ID on a Mac, Windows Hello, polkit or a passphrase elsewhere. Every other instance (`demo`, `test`, `film`, `showcase`, and any `XENONET_INSTANCE` of your own) gets fake keys (`xenolib_keys::Fake`): key files in its own state folder and a presence check that answers yes, so nothing ever prompts or touches the hardware. Use those to try acts that ask you. In `dev`, an act that asks you shows the real prompt, so leave it to the person.
 
 The person's keys live in `identity/` in the instance's state folder: the root key (`root.json`) and, where they are files, the device and machine signing keys (`device-sign.key`, `machine-sign.key`). Everything else XenoNet keeps of the person and the network is in the instance's one store, `xenonet.sqlite` in its state folder: the person's chain, the other people's chains, the presence blocks taken and the token roots' certificates. XenoNet Dev's `dev` instance has its own, apart from the installed XenoNet's, so its identity and the tokens it mints are its own. There's no upgrade path between builds: when a change to the store, the chains or the tokens lands, delete a test instance's state folder and set it up again.
 
@@ -295,7 +290,7 @@ The console page and Desktop share the modules in `src/shared/`, which have no N
 
 ### `crates/` and `adapters/`
 
-`crates/` and `adapters/` are the Rust core, one cargo workspace that builds the `xenonet` binary. [Rust core](../design/rust-core.md) lists every crate, its job and what it may depend on. In short: the model and formats (`xenonet-text`, `xenonet-model`, `xenonet-schema`), keys, chains and authorization (`xenonet-id`, `xenonet-log`, `xenonet-authz`, `xenonet-keys`), the machine (`xenonet-os`, `xenonet-blocks`), the registry (`xenonet-adapter`), the one store (`xenonet-store`), the domains (`xenonet-sources`, `xenonet-state`, `xenonet-engine`, `xenonet-actors`, `xenonet-net`, `xenonet-saved`, `xenonet-door`, `xenonet-components`, `xenonet-doctor`), the demo's world (`xenonet-demo`), the local protocol (`xenonet-api`), the surfaces (`xenonet-http`, the local HTTP API on `xenonet-api` alone; `xenonet-mcp`; `xenonet-console`), and the composition root (`xenonet-service` and `xenonet-cli`, whose `serve()` composes with `crates/xenonet-service/src/compose/`, which holds the engine's runtime, remote actors' cores and the integrations). `node scripts/rust-layers.mjs --report` lists each crate's class and dependency count.
+`crates/` and `adapters/` are the Rust core, one cargo workspace that builds the `xenonet` binary. [Rust core](../design/rust-core.md) lists every crate, its job and what it may depend on. In short: the model and formats (`xenolib-text`, `xenolib-model`, `xenonet-schema`), keys, chains and authorization (`xenolib-id`, `xenolib-log`, `xenolib-authz`, `xenolib-keys`), the machine (`xenolib-os`, `xenonet-blocks`), the registry (`xenonet-adapter`), the one store (`xenonet-store`), the domains (`xenonet-sources`, `xenonet-state`, `xenonet-engine`, `xenonet-actors`, `xenolib-net`, `xenonet-saved`, `xenonet-door`, `xenonet-components`, `xenonet-doctor`), the demo's world (`xenonet-demo`), the local protocol (`xenonet-api`), the surfaces (`xenonet-http`, the local HTTP API on `xenonet-api` alone; `xenonet-mcp`; `xenonet-console`), and the composition root (`xenonet-service` and `xenonet-cli`, whose `serve()` composes with `crates/xenonet-service/src/compose/`, which holds the engine's runtime, remote actors' cores and the integrations). `node scripts/rust-layers.mjs --report` lists each crate's class and dependency count.
 
 `adapters/` holds one crate per platform: Claude Code, Codex, Grok Build and OpenCode; the readers of Cursor's, Gemini CLI's and Copilot CLI's records; the actor products Hermes Agent, Grok Bot and Muse; and three that serve every platform: `acp`, the ACP client that starts and drives Grok Build and Hermes Agent sessions, `a2a`, outbound A2A actors, and `git`, which reads checkouts. `modelproxy` is the credential proxy for confined runs, which knows two model APIs and nothing uses yet. Each implements `xenonet_adapter::Platform`: how its processes are told apart, how live delivery reaches its sessions, how it's connected, its readers, its doctor checks, and for an actor product its observer (`xenonet_adapter::observe`). `adapters/all` (`xenonet-platforms`) is every adapter, which the binary installs at start. The core asks `xenonet_adapter::platforms()` and never names a platform itself: `npm run lint:rust` fails when a core crate depends on a surface or an adapter crate or holds a registry id literal, or a crate leaves its class's limit on internal dependencies (`scripts/rust-layers.mjs`; `node scripts/rust-layers.mjs --report` lists every breach and each crate's count without failing). [Rust core](../design/rust-core.md#the-layering) has the classes.
 
@@ -307,9 +302,9 @@ Golden files hold its contract with the outside, and the Rust tests replay them.
 | `crates/xenonet-cli/tests/golden/` | The HTTP API's reads and the command's output, over the made-up home in `tests/fixtures/home/` | `crates/xenonet-cli/tests/golden.rs` |
 | `crates/xenonet-state/tests/golden/` | What XenoNet makes of a fixed world (`tests/fixtures/golden-world/`, with its clock and mtimes in `manifest.json`): the live state and history, each session's stats, search, the map's refresh (`state.json`: the map, identities, projects, repos and the saved state, through `MapState` with its clock and ids fixed and git answered from the fixture) and the projects scan | `crates/xenonet-state/tests/golden.rs` |
 | `crates/xenonet-service/tests/fixtures/gateway.json` | The actor gateway's answers to 69 requests, byte for byte: the status, the headers that matter and the body | `crates/xenonet-service/tests/gateway.rs` |
-| `test/fixtures/net/` | The network's keys, chain, envelopes and sealing, as known answers | `crates/xenonet-net/tests/known_answers.rs` |
+| [XenoLib fixtures](https://github.com/willctl/xenolib/tree/main/test/fixtures/net) | The network's keys, chain, envelopes and sealing, as known answers | [`xenolib/crates/xenolib-net/tests/known_answers.rs`](https://github.com/willctl/xenolib/blob/main/crates/xenolib-net/tests/known_answers.rs) |
 
-`schemas/` holds the JSON Schema of every record XenoNet reads or writes. XenoNet's own are written from the types in `crates/xenonet-model` (`XENONET_SCHEMAS_WRITE=1 cargo test -p xenonet-model` rewrites them, and the same test fails when a file is stale); the vendors' under `schemas/vendor/` are hand-kept. `crates/xenonet-schema` checks against them, and so do the page's tests (`test/harness/schema.js`).
+`schemas/` holds the JSON Schema of every record XenoNet reads or writes. XenoNet's own are written from the types in [`xenolib/crates/xenolib-model`](https://github.com/willctl/xenolib/tree/main/crates/xenolib-model) (in XenoLib, `XENONET_SCHEMAS_WRITE=1 cargo test -p xenolib-model` rewrites them, and the same test fails when a file is stale); the vendors' under `schemas/vendor/` are hand-kept. `crates/xenonet-schema` checks against them, and so do the page's tests (`test/harness/schema.js`).
 
 ### `src/`
 

@@ -1,12 +1,12 @@
 //! How a request carries an actor's token (docs/design/actors/interface.md,
 //! section 2, "Tokens"): as `Authorization: Bearer`, and never in a URL,
 //! where logs and history keep it. The routes and the actor gateway read
-//! it so; xenonet-authz says whether it's a token.
+//! it so; xenolib-authz says whether it's a token.
 
-use xenonet_text::text::is_space;
+use xenolib_text::text::is_space;
 
 /// The prefixes a token's text starts with: an actor's, and a gateway
-/// token's (xenonet-authz's `ACTOR_PREFIX` and `GATEWAY_PREFIX`, which a
+/// token's (xenolib-authz's `ACTOR_PREFIX` and `GATEWAY_PREFIX`, which a
 /// test holds these to).
 pub const TOKEN_PREFIXES: [&str; 2] = ["xenonet_actor_", "xenonet_gateway_"];
 
@@ -51,7 +51,7 @@ mod tests {
 
     #[test]
     fn the_prefixes_are_authzs() {
-        assert_eq!(TOKEN_PREFIXES, [xenonet_authz::ACTOR_PREFIX, xenonet_authz::GATEWAY_PREFIX]);
+        assert_eq!(TOKEN_PREFIXES, [xenolib_authz::ACTOR_PREFIX, xenolib_authz::GATEWAY_PREFIX]);
     }
 
     #[test]

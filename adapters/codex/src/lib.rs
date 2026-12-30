@@ -1,4 +1,4 @@
-//! Codex's adapter (docs/design/direction.md, "Adapters and surfaces"):
+//! Codex's adapter (docs/design/rust-core.md):
 //! its processes, its ways in for live delivery, its connect through
 //! Codex's hooks and MCP settings, and what opens its threads in the
 //! ChatGPT app, and where its sessions are written, for the watcher.
@@ -170,7 +170,7 @@ fn reported(log: &str) -> bool {
 // reset; none when it was observed more than six hours ago.
 fn plan_used(c: Option<&Value>, now: f64) -> Option<Vec<f64>> {
     const FRESH_MS: f64 = 6.0 * 3600e3;
-    if !xenonet_text::text::truthy(c) || now - c.and_then(|c| c.get("observedAt")).filter(|v| !v.is_null()).map_or(0.0, |v| delivery::reading_number(Some(v))) > FRESH_MS {
+    if !xenolib_text::text::truthy(c) || now - c.and_then(|c| c.get("observedAt")).filter(|v| !v.is_null()).map_or(0.0, |v| delivery::reading_number(Some(v))) > FRESH_MS {
         return None;
     }
     let mut pcts = Vec::new();
@@ -316,7 +316,7 @@ impl Platform for Adapter {
     }
 
     fn root_paths(&self, root: &str) -> Option<xenonet_adapter::platform::RootPaths> {
-        Some(xenonet_adapter::platform::RootPaths { folder: root.to_string(), signin: xenonet_os::paths::join(root, "auth.json") })
+        Some(xenonet_adapter::platform::RootPaths { folder: root.to_string(), signin: xenolib_os::paths::join(root, "auth.json") })
     }
 
     fn root_candidates(&self, home: &str, look: &mut dyn xenonet_adapter::dirs::Look) -> Vec<String> {

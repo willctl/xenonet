@@ -31,9 +31,9 @@ use serde_json::Value;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::OnceLock;
+use xenolib_model::usage::{Figure, Speed, TokenUsage};
+use xenolib_text::text::{join, to_number, trim, trim_start, truthy, type_of};
 use xenonet_adapter::reader::LineFormat;
-use xenonet_model::usage::{Figure, Speed, TokenUsage};
-use xenonet_text::text::{join, to_number, trim, trim_start, truthy, type_of};
 
 /// A field a line's events couldn't be read past.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -807,7 +807,7 @@ const GROK_QUIET: [&str; 4] = ["usage_update", "plan", "current_mode_update", "a
 fn grok_run_key(o: &GrokLine) -> String {
     let m = o.update().get("_meta");
     let p = match opt_prop(m, "promptIndex") {
-        Some(Value::Number(n)) => xenonet_text::json::number_string(n.as_f64().unwrap_or(f64::NAN)),
+        Some(Value::Number(n)) => xenolib_text::json::number_string(n.as_f64().unwrap_or(f64::NAN)),
         Some(Value::String(s)) => s.clone(),
         _ => String::new(),
     };

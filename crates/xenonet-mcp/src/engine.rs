@@ -9,9 +9,9 @@ use std::fmt::Write as _;
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
+use xenolib_text::json::{self, number_string, Value};
+use xenolib_text::text::display;
 use xenonet_api::client::{Refused, Server};
-use xenonet_text::json::{self, number_string, Value};
-use xenonet_text::text::display;
 
 struct Answer {
     status: u16,

@@ -332,7 +332,7 @@ mod tests {
         let runner = Arc::new(
             CellRunner::with_drivers(Arc::new(driver.clone()), Kind::Lima(LimaOptions::new(image)), root.clone(), CellRunner::apps()).with_prefix("adytum-test-").expect("prefix"),
         );
-        let wall = wall_for_identity(&xenonet_authz::PersonId::new("git:x").unwrap()).expect("wall");
+        let wall = wall_for_identity(&xenolib_authz::PersonId::new("git:x").unwrap()).expect("wall");
         runner.prepare(&wall).expect("prepared");
         World { root, driver, runner, wall, how, parked }
     }

@@ -11,9 +11,9 @@
 //! step is done or has failed. Whoever runs it makes the calls.
 
 use serde_json::{json, Map, Value};
-use xenonet_text::text::truthy;
-use xenonet_text::text::{display, to_number};
-use xenonet_text::value::raw;
+use xenolib_text::text::truthy;
+use xenolib_text::text::{display, to_number};
+use xenolib_text::value::raw;
 
 pub const STEPS: &str = r#"  launch[:inactive|front|hidden]  start it unless it's running, and wait until it's ready
   launch:restart[:…]              quit it if it's running, or end a copy stuck holding its
@@ -183,7 +183,7 @@ fn length(x: Option<&Value>) -> Result<Option<Value>, String> {
     read(x, "length")?;
     Ok(match x {
         Some(Value::Array(a)) => Some(json!(a.len())),
-        Some(Value::String(s)) => Some(json!(xenonet_text::utf16::len(s))),
+        Some(Value::String(s)) => Some(json!(xenolib_text::utf16::len(s))),
         _ => None,
     })
 }
@@ -226,7 +226,7 @@ fn number(s: &str) -> f64 {
 }
 
 fn num(n: f64) -> Value {
-    xenonet_text::json::number(n)
+    xenolib_text::json::number(n)
 }
 
 // `arg.split(",").map(Number)`, with a part that isn't there undefined.
@@ -585,7 +585,7 @@ fn resume_in(r: &mut Run, answer: Answer) -> Result<Then, String> {
                 None | Some(Value::Null) => Vec::new(),
                 t => list(t)?,
             };
-            let gate = |id: Option<&Value>| tunnels.iter().rev().find(|x| xenonet_text::value::same(raw(Some(x), "actor"), id)).cloned();
+            let gate = |id: Option<&Value>| tunnels.iter().rev().find(|x| xenolib_text::value::same(raw(Some(x), "actor"), id)).cloned();
             for a in list(read(g, "actors")?)? {
                 let a = Some(&a);
                 let status = if truthy(raw(a, "status")) { format!(" · {}", t(raw(a, "status"))) } else { String::new() };
@@ -646,7 +646,7 @@ fn resume_in(r: &mut Run, answer: Answer) -> Result<Then, String> {
         }
         ("shot", _) => {
             let notes = list(read(g, "notes")?)?;
-            let notes = if notes.is_empty() { String::new() } else { format!(" {}", xenonet_text::text::join(notes.iter().map(Some), "; ")) };
+            let notes = if notes.is_empty() { String::new() } else { format!(" {}", xenolib_text::text::join(notes.iter().map(Some), "; ")) };
             r.say(json!(format!("shot {} ({}×{}){notes}", t(read(g, "file")?), t(read(g, "width")?), t(read(g, "height")?))));
             Then::Done
         }

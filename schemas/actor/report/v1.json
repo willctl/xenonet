@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://xenonet.dev/schemas/actor/report/v1.json",
-  "$comment": "Written from crates/xenonet-model by cargo test -p xenonet-model. Change the type there, not this file.",
+  "$comment": "Written from crates/xenolib-model by cargo test -p xenolib-model. Change the type there, not this file.",
   "title": "An actor's report",
   "description": "What a registered actor posts with its token: a heartbeat (POST /api/actors/heartbeat), what it did (POST /api/actors/events) or what it's acting on (POST /api/actors/targets).",
   "type": "object",

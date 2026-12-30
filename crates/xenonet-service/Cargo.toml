@@ -32,7 +32,7 @@ a2a-lf.workspace = true
 # A2A out: the agents XenoNet calls (a2a/outbound.rs), and the decision
 # each delegation to one takes.
 xenonet-a2a.workspace = true
-xenonet-authz.workspace = true
+xenolib-authz.workspace = true
 xenonet-console.workspace = true
 # Starts confined in a cell (cells.rs) and OpenShell's commands, profiles
 # and pinned policy file (compose/integrations/openshell.rs): Adytum's
@@ -61,7 +61,7 @@ xenonet-api.workspace = true
 # which the service listens with and hands its parts to (parts.rs).
 xenonet-http.workspace = true
 # Home, platform, random ids, fetch and output lines.
-xenonet-os.workspace = true
+xenolib-os.workspace = true
 # The adapters the binary runs with (adapters/*), put in place at start,
 # and the registry as the routes ask it (serve.rs's wire_root).
 xenonet-platforms.workspace = true
@@ -71,7 +71,7 @@ xenonet-codex.workspace = true
 xenonet-adapter.workspace = true
 xenonet-actors.workspace = true
 # JSON, text and times as XenoNet writes them.
-xenonet-text.workspace = true
+xenolib-text.workspace = true
 # A2A's targets are the engine's selectors (a2a/tasks.rs).
 xenonet-engine.workspace = true
 # The engine's tables, which the composition hands the remote actors
@@ -79,15 +79,15 @@ xenonet-engine.workspace = true
 xenonet-store.workspace = true
 # One network across machines: the gateway's routes behind the front door,
 # the link, and the node /api/net reaches (parts.rs).
-xenonet-net.workspace = true
+xenolib-net.workspace = true
 # The machine's own keys (the Secure Enclave, polkit) for the installed and
 # dev instances, fakes for every other: given to the network's node as its
 # vault (compose/keys.rs).
-xenonet-keys.workspace = true
-xenonet-id.workspace = true
+xenolib-keys.workspace = true
+xenolib-id.workspace = true
 # The engine's seam to the network (gateway/network.rs), and the drift
 # log's file (serve.rs).
-xenonet-model.workspace = true
+xenolib-model.workspace = true
 xenonet-schema.workspace = true
 # The local door's decisions, which every service's cores get (serve.rs's
 # wire_root), and what XenoNet saves for you, which the engine's runtime
@@ -126,8 +126,9 @@ xenonet-acp.workspace = true
 futures.workspace = true
 
 [dev-dependencies]
+xenolib-os = { workspace = true, features = ["testing"] }
 # A vault that never marks its chains, for a test with a machine of each kind.
-xenonet-keys = { workspace = true, features = ["testing"] }
+xenolib-keys = { workspace = true, features = ["testing"] }
 # Adytum's fake driver, for the cell runner's tests (cells.rs).
 adytum = { workspace = true, features = ["testing"] }
 # The demo's world, which tests/runtime_actors.rs names its nodes from.
@@ -135,7 +136,7 @@ xenonet-demo.workspace = true
 # Paused time, for the tunnel's waits between restarts.
 tokio = { workspace = true, features = ["test-util"] }
 # The network tests' person chain entries (a revocation, a new device).
-xenonet-log.workspace = true
+xenolib-log.workspace = true
 # The fake A2A agent the outbound tests call (adapters/a2a/tests/fake)
 # serves TLS with rustls's own stream.
 rustls.workspace = true

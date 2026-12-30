@@ -15,9 +15,9 @@
 //! private local connection.
 
 use serde_json::{json, Map, Value};
-use xenonet_os::files::{self, FsError};
-use xenonet_os::nodepath::NATIVE;
-use xenonet_text::text::display;
+use xenolib_os::files::{self, FsError};
+use xenolib_os::nodepath::NATIVE;
+use xenolib_text::text::display;
 
 /// Whether a credential holds an actor's grant's shape (`xenonet_actor_`
 /// and base64url); the service checks the grant itself.
@@ -86,7 +86,7 @@ pub fn write_credential(dir: &str, grant: &Value, token: &Value, device: Option<
         }
         doc.insert("expires_at".into(), expires_at.clone());
         doc.insert("token".into(), token.clone());
-        files::write_file(&file, format!("{}\n", xenonet_text::json::stringify(&Value::Object(doc), 0)).as_bytes(), None).map_err(|e| e.message)?;
+        files::write_file(&file, format!("{}\n", xenolib_text::json::stringify(&Value::Object(doc), 0)).as_bytes(), None).map_err(|e| e.message)?;
         let others = private.readers(&file)?;
         if !others.is_empty() {
             return Err(format!("others could read it ({})", others.iter().take(3).cloned().collect::<Vec<_>>().join(", ")));
@@ -104,13 +104,13 @@ pub fn write_credential(dir: &str, grant: &Value, token: &Value, device: Option<
 /// none (revoked, or never written on this computer).
 pub fn read_credential(dir: &str, grant: &Value) -> Option<Value> {
     let g = check_grant(grant).ok()?;
-    let c = xenonet_text::json::parse(&files::read_text(&credential_file(dir, &g)).ok()?).ok()?;
+    let c = xenolib_text::json::parse(&files::read_text(&credential_file(dir, &g)).ok()?).ok()?;
     let token = c.get("token").and_then(Value::as_str).filter(|t| is_token(t))?;
-    if !xenonet_text::value::same(c.get("grant_id"), Some(grant)) {
+    if !xenolib_text::value::same(c.get("grant_id"), Some(grant)) {
         return None;
     }
     let expires = c.get("expires_at").and_then(Value::as_f64).filter(|n| n.is_finite());
-    Some(json!({ "token": token, "device": c.get("device_id").cloned().unwrap_or(Value::Null), "expiresAt": expires.map_or(Value::Null, xenonet_text::json::number) }))
+    Some(json!({ "token": token, "device": c.get("device_id").cloned().unwrap_or(Value::Null), "expiresAt": expires.map_or(Value::Null, xenolib_text::json::number) }))
 }
 
 pub fn delete_credential(dir: &str, grant: &Value) -> Result<(), FsError> {
@@ -130,7 +130,7 @@ pub fn mark_revision(dir: &str, grant: &Value, revision: &Value) -> Result<(), F
 pub fn revision_of(dir: &str, grant: &Value) -> Option<f64> {
     let g = check_grant(grant).ok()?;
     let text = files::read_text(&NATIVE.join(&[dir, "revisions", &g])).ok()?;
-    let n = xenonet_text::text::to_number(Some(&Value::String(xenonet_text::text::trim(&text).to_string())));
+    let n = xenolib_text::text::to_number(Some(&Value::String(xenolib_text::text::trim(&text).to_string())));
     (n.fract() == 0.0 && n > 0.0 && n.is_finite()).then_some(n)
 }
 
@@ -140,7 +140,7 @@ pub fn mark_revoked(dir: &str, grant: &Value, at: f64) -> Result<(), FsError> {
     let g = check_grant(grant)?;
     let file = NATIVE.join(&[dir, "revoked", &g]);
     files::mkdir_p(&NATIVE.dirname(&file), Some(0o700))?;
-    match write_new(&file, format!("{}\n", xenonet_text::json::stringify(&json!({ "at": xenonet_text::json::number(at) }), 0)).as_bytes(), 0o600) {
+    match write_new(&file, format!("{}\n", xenolib_text::json::stringify(&json!({ "at": xenolib_text::json::number(at) }), 0)).as_bytes(), 0o600) {
         Err(e) if !e.is("EEXIST") => Err(e),
         _ => Ok(()),
     }
@@ -157,7 +157,7 @@ pub fn marked_revoked(dir: &str) -> Vec<String> {
 
 pub fn mark_disabled(dir: &str, at: f64) -> Result<(), FsError> {
     files::mkdir_p(dir, Some(0o700))?;
-    files::write_file(&NATIVE.join(&[dir, "disabled"]), format!("{}\n", xenonet_text::json::stringify(&json!({ "at": xenonet_text::json::number(at) }), 0)).as_bytes(), Some(0o600))
+    files::write_file(&NATIVE.join(&[dir, "disabled"]), format!("{}\n", xenolib_text::json::stringify(&json!({ "at": xenolib_text::json::number(at) }), 0)).as_bytes(), Some(0o600))
 }
 
 pub fn is_disabled(dir: &str) -> bool {

@@ -1,4 +1,4 @@
-//! Agents (docs/design/direction.md, "Domain model"): a harness session as
+//! Agents (docs/design/contracts.md): a harness session as
 //! the store knows it, by an `agt_` id minted the first time XenoNet sees
 //! it, with the stored mapping to the id its app gave it, so the id stays
 //! the same however the app names the session.
@@ -24,7 +24,7 @@
 use crate::projects::LOCAL;
 use crate::{Db, StoreError, R};
 use rusqlite::{params, Connection, OptionalExtension, Row};
-use xenonet_model::ids::{AgentId, Ids};
+use xenolib_model::ids::{AgentId, Ids};
 
 pub(crate) const TABLES: &[&str] = &[
     // Not STRICT: the engine binds its times as REALs, which the columns'

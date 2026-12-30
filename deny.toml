@@ -1,9 +1,4 @@
-# What `cargo deny check` holds the Rust core's dependencies to
-# (docs/design/rust-core.md, "Static analysis"): known advisories, licenses
-# that fit XenoNet's MIT, no wildcards, and crates only from crates.io.
-# Xenolith's lock (xenolith/rust/Cargo.lock) is held to this file too, so
-# there's one list of exceptions: those that only Xenolith's tray brings say
-# so, and XenoNet's own check warns that it doesn't meet them.
+# XenoNet dependency policy. Pin shared Git dependencies in Cargo.toml.
 [graph]
 # The platforms XenoNet ships for.
 targets = [
@@ -22,16 +17,7 @@ unmaintained = "all"
 unsound = "all"
 yanked = "deny"
 ignore = [
-  # chrono is unmaintained, with no fixed version and no vulnerability
-  # named. a2a-lf and iroh's netwatch depend on it, and Xenolith uses it
-  # directly; moving off it is its own change, not a lint fix.
   { id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained; it comes in through a2a-lf and iroh's netwatch" },
-  # Xenolith's tray on Linux: gtk 0.18, which tray-icon, muda and wry build
-  # on. glib's VariantStrIter is unsound; the tray never iterates a variant's
-  # strings. proc-macro-error is unmaintained, a build-time macro under
-  # glib-macros.
-  { id = "RUSTSEC-2024-0429", reason = "Xenolith's tray: glib 0.18 under gtk, and the tray never uses VariantStrIter" },
-  { id = "RUSTSEC-2024-0370", reason = "Xenolith's tray: a build-time macro under glib-macros 0.18" },
 ]
 
 [licenses]
@@ -82,20 +68,6 @@ allow = ["CDLA-Permissive-2.0"]
 crate = "spez"
 allow = ["BSD-2-Clause"]
 
-[[licenses.exceptions]]
-# option-ext, through dirs, which Xenolith's tray takes for the system's
-# folders (tray-icon, wry). MPL-2.0 applies file by file to the crate's own
-# files, used here unchanged, and asks nothing of the code beside them.
-crate = "option-ext"
-allow = ["MPL-2.0"]
-
-[[licenses.exceptions]]
-# target-lexicon, which system-deps reads target triples with in the build
-# scripts of Xenolith's tray on Linux (GTK). The LLVM exception only lifts
-# Apache-2.0's conditions on compiled code.
-crate = "target-lexicon"
-allow = ["Apache-2.0 WITH LLVM-exception"]
-
 [licenses.private]
 # XenoNet's own crates aren't published.
 ignore = true
@@ -109,5 +81,5 @@ allow-wildcard-paths = true
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
-# Adytum comes from its repository.
-allow-git = ["https://github.com/willctl/adytum"]
+# Only the two pinned repositories can supply Git dependencies.
+allow-git = ["https://github.com/willctl/adytum", "https://github.com/willctl/xenolib"]

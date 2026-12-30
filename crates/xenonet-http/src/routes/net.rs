@@ -34,7 +34,7 @@
 //!   chain, signed here (with presence where they widen); `approve` signs
 //!   one that waits, by its id.
 //! - `GET forwards`: the actors whose grants forward an ALPN over this
-//!   machine's endpoint (`xenonet_net::forward`), and their connections.
+//!   machine's endpoint (`xenolib_net::forward`), and their connections.
 //! - `GET svc`, `POST svc/publish`, `POST svc/unpublish`: the services this
 //!   host publishes to the network. Other hosts reach them at
 //!   `/api/svc/…` (routes/svc.rs). Publishing widens what the network
@@ -473,7 +473,7 @@ mod tests {
         let mut config = crate::config::Config::from(&["--demo".to_string()], &|k: &str| (k == "HOME" || k == "USERPROFILE").then(|| "/home/nova".to_string()));
         config.throwaway = on;
         let ctx =
-            Arc::new(Ctx::new(config, "0.0.0".into(), crate::cores::Cores::pending(true, true), xenonet_os::log::Log::new(None, "service", None, None, "/home/nova", 1 << 20)));
+            Arc::new(Ctx::new(config, "0.0.0".into(), crate::cores::Cores::pending(true, true), xenolib_os::log::Log::new(None, "service", None, None, "/home/nova", 1 << 20)));
         let net: Arc<dyn Network> = Arc::new(Untouchable);
         assert!(ctx.net.set(net).is_ok());
         ctx

@@ -4,7 +4,7 @@
   "name": "Anthropic API",
   "kind": "provider",
   "owner": [
-    "crates/xenonet-model/src/usage/pricing.json",
+    "scripts/model-prices.mjs",
     "adapters/modelproxy"
   ],
   "upstream": [
@@ -21,8 +21,7 @@
       "name": "model prices",
       "how": "docs",
       "used": [
-        "crates/xenonet-model/src/usage/pricing.rs",
-        "crates/xenonet-model/src/usage/pricing.json"
+        "scripts/model-prices.mjs"
       ],
       "snapshot": "contract/prices.json",
       "source": "https://platform.claude.com/docs/en/about-claude/pricing.md",
@@ -32,7 +31,7 @@
       "name": "default context windows in Claude Code",
       "how": "docs",
       "used": [
-        "crates/xenonet-model/src/usage/pricing.json",
+        "scripts/model-prices.mjs",
         "crates/xenonet-sources/src/live/telemetry.rs"
       ],
       "source": "https://code.claude.com/docs/en/model-config, \"Extended context\"",
@@ -56,5 +55,5 @@
     "Whether every platform that serves Claude (Bedrock, Google Cloud, Foundry) charges the same: XenoNet prices each call at the Claude API's global rate.",
     "The credential proxy (adapters/modelproxy, which nothing uses yet) against Anthropic's API itself: it was tried with the real program, a stand-in for the API and a made-up sign-in."
   ],
-  "notes": "To change a price, edit crates/xenonet-model/src/usage/pricing.json: add a price with the day it began to its model, or add the model, then set the source's `checked` and the file's. The tests in pricing.rs hold it to contract/prices.json, which the probe writes. The days prices began are in the release notes: https://platform.claude.com/docs/en/release-notes/overview."
+  "notes": "To change a price, edit XenoLib's crates/xenolib-model/src/usage/pricing.json: add a price with the day it began to its model, or add the model, then set the source's `checked` and the file's. The tests in pricing.rs hold it to contract/prices.json, which the probe writes. The days prices began are in the release notes: https://platform.claude.com/docs/en/release-notes/overview."
 }

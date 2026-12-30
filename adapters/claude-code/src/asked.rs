@@ -4,9 +4,9 @@
 //! folders.
 
 use serde_json::Value;
+use xenolib_text::text::to_number;
+use xenolib_text::units::plural;
 use xenonet_adapter::platform::{Ask, Scratch};
-use xenonet_text::text::to_number;
-use xenonet_text::units::plural;
 
 /// Claude Code in plan mode, with the model chosen and XenoNet's docs and
 /// code to read; it reads CLAUDE.md, the brief's copy.

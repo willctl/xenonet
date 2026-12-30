@@ -9,18 +9,18 @@
 pub mod events;
 
 use serde_json::{json, Map, Value};
+use xenolib_os::nodepath::Style;
+use xenolib_os::paths::path_style;
+use xenolib_text::json;
+use xenolib_text::ordered::OrderedMap;
+use xenolib_text::text::{display, to_number, truthy};
 use xenonet_adapter::formats::patch;
-use xenonet_os::nodepath::Style;
-use xenonet_os::paths::path_style;
 use xenonet_schema::drift::clean_version;
 use xenonet_sources::native::files::Files;
 use xenonet_sources::native::{
     edit_file, edits_out, js_max, js_min, push_edit, str_of, titled, Checked, Edits, NativeReader, Out, Threw, Vendor, DAY_MS, EDIT_KEEP_MS, SESSIONS_MAX, VENDOR_FAILED,
 };
 use xenonet_sources::session::{RunSession, Via};
-use xenonet_text::json;
-use xenonet_text::ordered::OrderedMap;
-use xenonet_text::text::{display, to_number, truthy};
 
 pub const SOURCE: &str = "anomaly/opencode/db";
 /// The tools whose calls are edits, as the app registry has them.

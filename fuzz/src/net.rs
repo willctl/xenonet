@@ -12,13 +12,13 @@
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
-use xenonet_id::presence::PresenceBlock;
-use xenonet_id::sign::{KeyHome, Purpose, SeedSigner, Signer, VerifyingKey};
-use xenonet_log::feed::{Class, FeedEntry, Kind as FeedKind, Link, Pos};
-use xenonet_log::person::{self, DeviceKind, NewDevice, PersonChain};
-use xenonet_net::codec::b64;
-use xenonet_net::keys::{HostKey, PublicKeys};
-use xenonet_net::roster::{found, HostRef, NetworkPolicy, Op, Roster};
+use xenolib_id::presence::PresenceBlock;
+use xenolib_id::sign::{KeyHome, Purpose, SeedSigner, Signer, VerifyingKey};
+use xenolib_log::feed::{Class, FeedEntry, Kind as FeedKind, Link, Pos};
+use xenolib_log::person::{self, DeviceKind, NewDevice, PersonChain};
+use xenolib_net::codec::b64;
+use xenolib_net::keys::{HostKey, PublicKeys};
+use xenolib_net::roster::{found, HostRef, NetworkPolicy, Op, Roster};
 
 pub const NET: &str = "net_0123456789abcdef0123456789abcdef";
 /// When the network was made. The machines' clock starts a day later.
@@ -157,7 +157,7 @@ pub fn roster() -> Roster {
             for (i, window) in [(DESK, true), (LAPTOP, false), (GONE, false)] {
                 let mut e = r.draft(Op::Add, host_ref(i, window), None, T0 + r.len() as i64);
                 e.person_head = p.head();
-                let block = presence(STUDIO, xenonet_net::roster::ADMIT, e.digest(), T0);
+                let block = presence(STUDIO, xenolib_net::roster::ADMIT, e.digest(), T0);
                 e.sign_with("studio", &machine_key(STUDIO), Some(block)).expect("a signature");
                 r.offer(e).expect("an add");
             }

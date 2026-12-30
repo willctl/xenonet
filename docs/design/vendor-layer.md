@@ -111,7 +111,7 @@ and one that has moved must leave the list).
 
 What several adapters need is shared rather than copied:
 
-- **A version** is `xenonet_text::version::Version`: found in what a
+- **A version** is `xenolib_text::version::Version`: found in what a
   program prints (`find`), read whole (`parse`), and ordered as semver
   orders it. The schemas' ranges, the doctor and the adapters use the one.
 - **An installed app's version** is `check::installed`, asked of the
@@ -165,7 +165,7 @@ the live tailer, a session's stats and search, and the refusals.
   field fails as it would reading the line itself, and one that wouldn't
   goes on.
 
-Tokens are one type, `TokenUsage` (`xenonet_model::usage`): input, cache
+Tokens are one type, `TokenUsage` (`xenolib_model::usage`): input, cache
 reads, cache writes for 5 minutes and 1 hour, output, and the call's
 speed. One parser (`xenonet_adapter::formats::patch`) reads `apply_patch` text into the paths it adds,
 updates, deletes and moves to, for live, the engine and the native

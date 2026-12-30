@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://xenonet.dev/schemas/integration/v1.json",
-  "$comment": "Written from crates/xenonet-model by cargo test -p xenonet-model. Change the type there, not this file.",
+  "$comment": "Written from crates/xenolib-model by cargo test -p xenolib-model. Change the type there, not this file.",
   "title": "An integration",
   "description": "What XenoNet keeps about one thing it integrates with (integrations/<id>/integration.json): the versions it was verified with, where new ones are published, the parts of it XenoNet depends on and the files that do.",
   "type": "object",

@@ -1,6 +1,5 @@
-//! Whose keys an instance gets (docs/design/direction.md, "The machine
-//! key"): the installed XenoNet and XenoNet Dev's dev instance use the
-//! machine's own (xenonet-keys' `System`: the Secure Enclave and Touch ID
+//! Whose keys an instance gets (docs/design/authorization.md): the installed XenoNet and XenoNet Dev's dev instance use the
+//! machine's own (xenolib-keys' `System`: the Secure Enclave and Touch ID
 //! on a Mac, the TPM and Windows Hello on Windows, polkit or a passphrase
 //! on Linux), since they act for the person. The demo, the tests and every
 //! other instance get fakes, which never prompt or touch the hardware:
@@ -8,15 +7,15 @@
 //! yes.
 
 use std::sync::Arc;
-use xenonet_id::vault::Vault;
+use xenolib_id::vault::Vault;
 
 /// The vault for an instance, by its name (None for the installed one)
 /// and whether it's the demo.
 pub fn vault(instance: Option<&str>, demo: bool) -> Arc<dyn Vault> {
     if machines_own(instance, demo) {
-        Arc::new(xenonet_keys::System)
+        Arc::new(xenolib_keys::System)
     } else {
-        Arc::new(xenonet_keys::Fake { allow: true })
+        Arc::new(xenolib_keys::Fake { allow: true })
     }
 }
 
@@ -24,9 +23,9 @@ pub fn vault(instance: Option<&str>, demo: bool) -> Arc<dyn Vault> {
 /// fake's never asks the TPM or the Secure Enclave.
 pub fn machine_standing(instance: Option<&str>, demo: bool) -> fn(&std::path::Path) -> Option<serde_json::Value> {
     if machines_own(instance, demo) {
-        xenonet_keys::machine_standing
+        xenolib_keys::machine_standing
     } else {
-        xenonet_keys::Fake::machine_standing
+        xenolib_keys::Fake::machine_standing
     }
 }
 

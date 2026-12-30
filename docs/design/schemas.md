@@ -1,21 +1,26 @@
 # Schemas
 
+The model crate and schema generation commands on this page live in
+[XenoLib](https://github.com/willctl/xenolib). After updating the pin,
+copy the generated schemas into this repository and run `node scripts/xenolib.mjs`.
+Keep `schemas/vendor/` here.
+
 XenoNet's own data, and the vendor data it reads, as versioned JSON Schemas.
 [contracts.md](contracts.md), section 1, fixes the ids and the version
-rules. The definitions are Rust types in `crates/xenonet-model`, and the
+rules. The definitions are Rust types in [`xenolib/crates/xenolib-model`](https://github.com/willctl/xenolib/tree/main/crates/xenolib-model), and the
 files are written from them.
 
 ## Layout
 
 | Where | What |
 |---|---|
-| `crates/xenonet-model/src/` | The definitions, the source of truth: plain Rust types with serde and schemars, one module per area (`actor.rs`, `network.rs`, `live.rs`, `graph.rs`…), with no IO and no vendor in them |
+| [`xenolib/crates/xenolib-model/src/`](https://github.com/willctl/xenolib/tree/main/crates/xenolib-model/src/) | The definitions, the source of truth: plain Rust types with serde and schemars, one module per area (`actor.rs`, `network.rs`, `live.rs`, `graph.rs`…), with no IO and no vendor in them |
 | `schemas/<path>/v<major>.json` | XenoNet's own JSON Schema files, written from the types and committed. The path is the `$id`'s |
 | `schemas/vendor/<vendor>/<product>/…` | The vendor schemas, hand-kept JSON Schema (see [Vendor data](#vendor-data)) |
-| `crates/xenonet-model/tests/schemas.rs` | Every file is what its type writes, none is stale and none is left over. `XENONET_SCHEMAS_WRITE=1 cargo test -p xenonet-model` writes the missing and stale ones |
-| `crates/xenonet-model/src/ids.rs` | Typed ids: `$id`s and short ids (`SchemaId`), host-qualified ids (`parse_qualified`, `qualify`), sessions (`SessionId`), actors (`ActorId`, `YOU`), repos (`RepoId`), and the store's ids (`ProjectId`, `CheckoutId`, `AgentId`, `IntentId`, `SpaceId`) |
+| [`xenolib/crates/xenolib-model/tests/schemas.rs`](https://github.com/willctl/xenolib/blob/main/crates/xenolib-model/tests/schemas.rs) | Every file is what its type writes, none is stale and none is left over. `XENONET_SCHEMAS_WRITE=1 cargo test -p xenolib-model` writes the missing and stale ones |
+| [`xenolib/crates/xenolib-model/src/ids.rs`](https://github.com/willctl/xenolib/blob/main/crates/xenolib-model/src/ids.rs) | Typed ids: `$id`s and short ids (`SchemaId`), host-qualified ids (`parse_qualified`, `qualify`), sessions (`SessionId`), actors (`ActorId`, `YOU`), repos (`RepoId`), and the store's ids (`ProjectId`, `CheckoutId`, `AgentId`, `IntentId`, `SpaceId`) |
 
-In `crates/xenonet-model/src/schema.rs`:
+In [`xenolib/crates/xenolib-model/src/schema.rs`](https://github.com/willctl/xenolib/blob/main/crates/xenolib-model/src/schema.rs):
 
 | Item | What |
 |---|---|
@@ -60,8 +65,7 @@ Where the code is loose, the schema is too:
   an enum, a new variant of a union. Change the schema file in place.
 - Anything else makes a new major, defined beside the old one: removing,
   renaming or retyping a field, making an optional field required, or
-  taking a value away. XenoNet keeps no compatibility with data an
-  earlier build stored ([direction.md](direction.md), "Order of work").
+  taking a value away. The store checks the schema hash before opening the data.
 - Every object is loose: unknown keys pass, and the files allow them. So
   a reader checking against v1 isn't broken by a field a later v1 adds.
 - Enums in the internal schemas list the values XenoNet produces, so a test
@@ -85,7 +89,7 @@ Where the code is loose, the schema is too:
 1. A new internal schema goes in the contracts first
    ([contracts.md](contracts.md), section 1). A vendor schema goes under `schemas/vendor/`, made as
    [Vendor data](#vendor-data) says.
-2. Define it as a type in its area's module of `crates/xenonet-model`,
+2. Define it as a type in its area's module of [`xenolib/crates/xenolib-model`](https://github.com/willctl/xenolib/tree/main/crates/xenolib-model),
    deriving `Serialize`, `Deserialize` and `JsonSchema`, and implement
    `Document` for it:
 
@@ -115,7 +119,7 @@ Where the code is loose, the schema is too:
    - A string's pattern or length, a number's range: schemars's `regex`,
      `length` and `range` attributes.
 3. Add `schema::file::<Thing>` to the module's `DOCUMENTS` list.
-4. Write the file: `XENONET_SCHEMAS_WRITE=1 cargo test -p xenonet-model`,
+4. Write the file: `XENONET_SCHEMAS_WRITE=1 cargo test -p xenolib-model`,
    and commit it with the type.
 5. Check what XenoNet really produces against it (the route and golden
    tests do, through `xenonet_schema::typed`).

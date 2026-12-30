@@ -17,7 +17,7 @@ fn temp(name: &str) -> Temp {
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
     // The real path, as git writes it into a worktree's files.
-    Temp(PathBuf::from(xenonet_os::fs::realpath_native(&d.to_string_lossy()).unwrap()))
+    Temp(PathBuf::from(xenolib_os::fs::realpath_native(&d.to_string_lossy()).unwrap()))
 }
 
 fn git_in(dir: &Path, args: &[&str]) -> String {
@@ -104,7 +104,7 @@ fn keys_a_repo_by_its_origin_as_project_ids_are_made() {
     git_in(&app, &["remote", "add", "origin", "git@github.com:Willctl/XenoNet.git"]);
     assert_eq!(r.remotes().len(), 2);
     assert_eq!(r.key().as_deref(), Some("github.com/willctl/xenonet"));
-    assert_eq!(r.key(), Some(xenonet_model::ids::normalize_remote("git@github.com:Willctl/XenoNet.git")), "the normalization project ids are made with");
+    assert_eq!(r.key(), Some(xenolib_model::ids::normalize_remote("git@github.com:Willctl/XenoNet.git")), "the normalization project ids are made with");
     assert_eq!(repo_key("https://user@github.com/willctl/xenonet"), Some("github.com/willctl/xenonet".into()));
     assert_eq!(repo_key(""), None);
 }
@@ -236,7 +236,7 @@ fn a_commit_and_a_checkout_are_pushed() {
         }
         panic!("no batch named {}, only {all:?}", file.display());
     };
-    let git = PathBuf::from(xenonet_os::fs::realpath_native(&app.join(".git").to_string_lossy()).unwrap());
+    let git = PathBuf::from(xenolib_os::fs::realpath_native(&app.join(".git").to_string_lossy()).unwrap());
     let before = files_under(&git);
     std::fs::write(app.join("b.txt"), "b\n").unwrap();
     git_in(&app, &["add", "b.txt"]);

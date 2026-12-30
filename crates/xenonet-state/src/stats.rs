@@ -21,16 +21,16 @@ use std::cmp::Ordering;
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
+use xenolib_model::usage::pricing;
+use xenolib_model::usage::{Figure, Speed, TokenUsage};
+use xenolib_os::{fs as xfs, paths};
+use xenolib_text::text::{to_number, trim, truthy};
+use xenolib_text::{json, utf16};
 use xenonet_adapter::reader::LineFormat;
-use xenonet_model::usage::pricing;
-use xenonet_model::usage::{Figure, Speed, TokenUsage};
-use xenonet_os::{fs as xfs, paths};
 use xenonet_sources::line_events::{self as le, command_of, usage_of, Broken, Command, End, Field, Line, LineEvent, LineFile};
 use xenonet_sources::lines::{opt_prop, Js, TypeError};
 use xenonet_sources::live::{categorize, clip, mcp_server_of};
 use xenonet_sources::wiki::{to_str, to_str_or_empty, Out};
-use xenonet_text::text::{to_number, trim, truthy};
-use xenonet_text::{json, utf16};
 
 const CONTEXT_POINTS: usize = 400;
 
@@ -449,7 +449,7 @@ pub fn session_events(app: &str, files: Vec<File>, ids: &mut EventIds) -> Result
     }
     // Claude Code's lines, its subagents' among them, are put in time order.
     if format == LineFormat::Claude {
-        xenonet_text::sort::sort_by(&mut events, |a, b| order(a.t - b.t));
+        xenolib_text::sort::sort_by(&mut events, |a, b| order(a.t - b.t));
     }
     Ok(events)
 }
@@ -938,7 +938,7 @@ pub fn summarize(events: &[Event], app: Js<'_>) -> Result<Out, TypeError> {
 
     let mut model_list: Vec<&ModelSum> = models.items.iter().collect();
     let cost_of = |m: &ModelSum| if m.priced { m.cost } else { -1.0 };
-    xenonet_text::sort::sort_by(&mut model_list, |a, b| {
+    xenolib_text::sort::sort_by(&mut model_list, |a, b| {
         let by_cost = cost_of(b) - cost_of(a);
         order(if by_cost != 0.0 && !by_cost.is_nan() { by_cost } else { b.tokens.num() - a.tokens.num() })
     });
@@ -976,7 +976,7 @@ pub fn summarize(events: &[Event], app: Js<'_>) -> Result<Out, TypeError> {
         .collect();
 
     let mut tool_list: Vec<&ToolSum> = tools.items.iter().collect();
-    xenonet_text::sort::sort_by(&mut tool_list, |a, b| order(b.calls - a.calls));
+    xenolib_text::sort::sort_by(&mut tool_list, |a, b| order(b.calls - a.calls));
     let tools_out = tool_list
         .into_iter()
         .map(|t| {
@@ -992,7 +992,7 @@ pub fn summarize(events: &[Event], app: Js<'_>) -> Result<Out, TypeError> {
         .collect();
 
     let mut subs: Vec<&SubSum> = subagents.items.iter().collect();
-    xenonet_text::sort::sort_by(&mut subs, |a, b| order(a.from - b.from));
+    xenolib_text::sort::sort_by(&mut subs, |a, b| order(a.from - b.from));
     let subagents_out = name_subagents(&subs, &named, &spawns, &labels)?;
 
     Ok(Out::obj(vec![
@@ -1155,7 +1155,7 @@ pub struct GrokFiles<'a> {
 
 /// The files beside a Grok Build session's updates that its stats read.
 pub fn grok_files(updates: &str) -> [String; 2] {
-    let dir = xenonet_os::nodepath::dirname(updates);
+    let dir = xenolib_os::nodepath::dirname(updates);
     ["usage.json", "summary.json"].map(|name| paths::join(&dir, name))
 }
 
@@ -1185,7 +1185,7 @@ pub fn with_turns(events: Vec<Event>, turns: &[xenonet_adapter::reader::UsageTur
             ev
         })
         .collect();
-    xenonet_text::sort::sort_by(&mut calls, |a, b| order(a.t - b.t));
+    xenolib_text::sort::sort_by(&mut calls, |a, b| order(a.t - b.t));
     let mut out = Vec::with_capacity(events.len() + calls.len());
     let mut calls = calls.into_iter().peekable();
     for e in events {
@@ -1254,8 +1254,8 @@ mod tests {
     }
 
     fn at(min: f64) -> Value {
-        let noon = xenonet_text::time::parse_iso("2026-10-01T12:00:00Z").unwrap();
-        json!(xenonet_text::time::iso(noon + min * 60e3))
+        let noon = xenolib_text::time::parse_iso("2026-10-01T12:00:00Z").unwrap();
+        json!(xenolib_text::time::iso(noon + min * 60e3))
     }
 
     #[test]

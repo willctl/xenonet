@@ -79,7 +79,7 @@ export const slugFrom = (name) =>
     .replace(/-+$/, "");
 
 // Whether a project can be approved by name: the grant takes only names like
-// these (xenonet-authz's ids), so a folder called "My App" can't be one.
+// these (xenolib-authz's ids), so a folder called "My App" can't be one.
 const nameable = (name) => /^[A-Za-z0-9._:@/+=~-]{1,128}$/.test(name);
 
 // The form before anything's typed; for one that's here already (`a`), as

@@ -1,34 +1,23 @@
 # Working on XenoNet
 
-XenoNet maps the Claude Code, Codex and Grok Build sessions on this
-machine, and on the other machines of its network. It runs as one Rust
-binary, `xenonet` (`crates/`, with a crate per platform in `adapters/`):
-the core, the service, the command, the hooks and the MCP servers.
-Desktop is Electron (`electron/`) around a three.js page (`src/`), with
-the modules both use in `src/shared/`. Golden files hold the contract of
-the HTTP API and the command (`crates/xenonet-cli/tests/golden/`), the MCP
-servers (`crates/xenonet-mcp/tests/golden/`), the actor gateway
-(`crates/xenonet-service/tests/fixtures/gateway.json`), the map
-(`crates/xenonet-state/tests/golden/`) and the network
-(`test/fixtures/net/`). The README's Development section has the
-commands, `docs/guide/development.md` has the layout, the golden files
-and how to drive XenoNet Dev, and `docs/design/rust-core.md` has the
-crates and which may depend on which.
+Read [goals](docs/design/goals.md) and [architecture](docs/design/direction.md)
+before a design or substantial change. Answer the alignment questions in
+the design review or PR. Change goals only at the owner's request.
 
-## The goals come first
-
-`docs/design/goals.md` is what XenoNet is for, in Will's words, and
-`docs/design/direction.md` is where the code stands against it and what to
-build next. Read both before a design, a plan or a non-trivial change, and
-answer the alignment check in `goals.md` in the design doc or the PR.
+Keep docs about current behavior. Leave plans outside Git and put release
+notes on annotated tags. Keep tests with the code they exercise. XenoLib
+owns shared crate tests and vectors. Xenolith owns its app and installers.
+XenoNet owns its adapters, app, packaged contracts and cross-app tests.
+See [development](docs/guide/development.md) for the layout and golden files.
 
 ## Checking your work
 
 - `npm run cargo -- test --workspace` runs the Rust tests, the golden
   files included, on the pinned toolchain (a plain `cargo` may be an older
   Rust). The service's Xenolith test needs Xenolith's programs built first:
-  `cargo build -p xenolith-cli -p xenolith-service` in `xenolith/rust`, with
-  its pinned toolchain first on the PATH. `npm test` runs the page's, Desktop's and the scripts' unit tests.
+  `cargo build -p xenolith-cli -p xenolith-service` in `../xenolith/rust`, with
+  its pinned toolchain first on the PATH. [XenoLib](https://github.com/willctl/xenolib)
+  owns the shared crates. Keep both [Git pins](docs/guide/development.md#shared-libraries-and-xenolith) in sync. `npm test` runs the page's, Desktop's and the scripts' unit tests.
   Run both after every change, and `npm run lint:rust` before a commit
   that touches `crates/` or `adapters/`. It runs the layering check first
   (`scripts/rust-layers.mjs`), which fails when a core crate depends on a
@@ -81,33 +70,15 @@ answer the alignment check in `goals.md` in the design doc or the PR.
   control client the end-to-end tests use (`test/harness/control.js`) and
   the tests (`test/e2e/`), so this stays the one way to drive XenoNet.
 
-## Iterate fast
+## Local checks and delivery
 
-XenoNet is a prototype only Will uses, so treat it as one, not as a
-production app. He wants quick local feedback loops and as little process
-as possible.
+Use targeted tests while editing and run the full checks before pushing.
+Run `npm run test:e2e` for changes to the page, API or tokens. Test security
+rules and get a review for changes to the security model.
 
-- While you build, run only the tests for what you touched
-  (`npm run cargo -- test -p <crate>`, one test file, one e2e spec), so a
-  loop takes seconds to a minute.
-- Run the full suite (below) once before a push, with independent parts in
-  parallel, and `npm run test:e2e` when the change reaches the page, the
-  API or tokens.
-- Land work on `main` in small Conventional Commits, and push in batches
-  at the end of a step. No pull request per change: open one only for a
-  change Will wants to read before it lands.
-- Never wait on CI or report its status. It is a backstop for what can't
-  run here (Windows-only code, paths refused under an agent): fix what it
-  finds in the next commit.
-- Use the lab (`scripts/lab/`, Linux Adytum cells that each run XenoNet) for
-  changes that span machines.
-- Skip ceremony a prototype doesn't need: a reviewer pass only for a
-  design that changes the security model, no tests for cases nobody hits
-  yet, docs once at a phase's end. Security rules (presence, grants,
-  refusals) always get their tests.
-- Cut a release only at the end of a phase or when Will asks.
-
-`docs/design/direction.md` says how this applies to the rewrite.
+Push small commits to `main` in batches. Open a PR only when requested.
+Keep working while hosted checks run. Fix any failures in the next commit.
+Cut releases when requested.
 
 ## Working alongside other agents
 

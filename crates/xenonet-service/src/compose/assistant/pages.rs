@@ -1,4 +1,4 @@
-//! The lists' page cursors (docs/design/direction.md, "Authorization"): a
+//! The lists' page cursors (docs/design/authorization.md): a
 //! cursor is the actor's own grant narrowed to one read, its filters and
 //! five minutes, holding where the last page ended and the grant's
 //! revision then. So it can't be changed or made up, it ends with the
@@ -9,15 +9,15 @@
 //! the pairing's preview) and for tests.
 
 use serde_json::{json, Value};
-use xenonet_actors::assistant::crypto::{b64url, b64url_decode};
-use xenonet_actors::assistant::service::{For, Pages};
-use xenonet_api::cores::Grants;
-use xenonet_authz::{
+use xenolib_authz::{
     decide, Act, Action, ActorGrant, ActorSlug, Consent, Device, Door, Ground, MachineId, NetworkId, PersonId, Principal, ReadScope, Request, Resource, Role, RootCertificate,
     Settings, StandingGrant, Token, TokenRoot, ACTOR_PREFIX,
 };
-use xenonet_id::codec::sha256;
-use xenonet_id::sign::{KeyHome, SeedSigner, Signer, VerifyingKey};
+use xenolib_id::codec::sha256;
+use xenolib_id::sign::{KeyHome, SeedSigner, Signer, VerifyingKey};
+use xenonet_actors::assistant::crypto::{b64url, b64url_decode};
+use xenonet_actors::assistant::service::{For, Pages};
+use xenonet_api::cores::Grants;
 
 /// The cursors of one read: its actor's grant, narrowed.
 pub struct Granted<'a> {
@@ -31,17 +31,17 @@ pub struct Granted<'a> {
 impl Pages for Granted<'_> {
     fn make(&self, f: &For<'_>, after: &Value) -> Result<String, &'static str> {
         let held = json!({ "r": f.revision, "a": after });
-        let held = b64url(xenonet_text::json::stringify(&held, 0).as_bytes());
+        let held = b64url(xenolib_text::json::stringify(&held, 0).as_bytes());
         self.grants.cursor(self.token, &f.bound(), Some(&held)).map_err(|_| "SERVICE_UNAVAILABLE")
     }
 
     fn read(&self, cursor: &str, f: &For<'_>) -> Result<Option<Value>, &'static str> {
         let Some(held) = self.grants.page(self.slug, cursor, &f.bound())? else { return Ok(None) };
         let text = String::from_utf8(b64url_decode(&held)).map_err(|_| "INVALID_ARGUMENT")?;
-        let held = xenonet_text::json::parse(&text).map_err(|_| "INVALID_ARGUMENT")?;
+        let held = xenolib_text::json::parse(&text).map_err(|_| "INVALID_ARGUMENT")?;
         // Only its holder makes a cursor, so the revision it says is the
         // one it read under.
-        if !xenonet_text::value::same(held.get("r"), Some(f.revision)) {
+        if !xenolib_text::value::same(held.get("r"), Some(f.revision)) {
             return Err("CURSOR_EXPIRED");
         }
         Ok(held.get("a").cloned())
@@ -69,13 +69,13 @@ impl Ground for Facts {
         &self.machine
     }
     /// Never a network's: this ground is for decisions at a local door.
-    fn sees(&self, _: &NetworkId, _: Option<&xenonet_authz::ProjectId>) -> bool {
+    fn sees(&self, _: &NetworkId, _: Option<&xenolib_authz::ProjectId>) -> bool {
         false
     }
     fn sees_actor(&self, _: &NetworkId, _: &ActorSlug) -> bool {
         false
     }
-    fn session_confined(&self, _: &xenonet_authz::SessionId) -> bool {
+    fn session_confined(&self, _: &xenolib_authz::SessionId) -> bool {
         false
     }
     fn role(&self, _: &NetworkId, _: &MachineId) -> Option<Role> {
@@ -87,7 +87,7 @@ impl Ground for Facts {
     fn own_person(&self) -> Option<PersonId> {
         None
     }
-    fn device(&self, _: &PersonId, _: &xenonet_authz::DeviceId) -> Option<Device> {
+    fn device(&self, _: &PersonId, _: &xenolib_authz::DeviceId) -> Option<Device> {
         None
     }
     fn revoked(&self, _: &[u8]) -> bool {
@@ -99,19 +99,19 @@ impl Ground for Facts {
     fn signing_key(&self, machine: &MachineId) -> Option<VerifyingKey> {
         (machine == &self.machine).then(|| self.key.clone())
     }
-    fn consent(&self, _: &xenonet_authz::SessionId) -> Consent {
+    fn consent(&self, _: &xenolib_authz::SessionId) -> Consent {
         Consent::default()
     }
-    fn device_of(&self, _: &MachineId) -> Option<xenonet_authz::DeviceId> {
+    fn device_of(&self, _: &MachineId) -> Option<xenolib_authz::DeviceId> {
         None
     }
     fn delegations(&self) -> Vec<StandingGrant> {
         Vec::new()
     }
-    fn allow_scope(&self, _: &[u8]) -> Option<xenonet_authz::AllowScope> {
+    fn allow_scope(&self, _: &[u8]) -> Option<xenolib_authz::AllowScope> {
         None
     }
-    fn ask(&self, _: &xenonet_authz::AskId) -> Option<xenonet_authz::Asked> {
+    fn ask(&self, _: &xenolib_authz::AskId) -> Option<xenolib_authz::Asked> {
         None
     }
     fn governance_synced_at(&self) -> Option<i64> {
@@ -127,7 +127,7 @@ impl Memory {
     pub fn new() -> Memory {
         let mut seed = [0u8; 32];
         getrandom::fill(&mut seed).expect("the system's random numbers");
-        Memory::with(&seed, Box::new(|| xenonet_text::time::now_ms() as i64))
+        Memory::with(&seed, Box::new(|| xenolib_text::time::now_ms() as i64))
     }
 
     /// With the key made from `seed`, on `clock` (milliseconds since 1970).
@@ -247,7 +247,7 @@ mod tests {
     use super::*;
     use std::sync::atomic::{AtomicI64, Ordering};
     use std::sync::Arc;
-    use xenonet_authz::CURSOR_MS;
+    use xenolib_authz::CURSOR_MS;
 
     const SLUG: &str = "dots";
     const GRANT: &str = "gr_0123456789abcdef01234567";

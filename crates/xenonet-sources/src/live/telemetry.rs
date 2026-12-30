@@ -24,14 +24,14 @@ use crate::lines::{opt_prop, prop};
 use serde_json::{Map, Value};
 use std::cmp::Ordering;
 use std::collections::HashMap;
+use xenolib_model::usage::pricing;
+use xenolib_os::paths;
+use xenolib_text::json::{number, number_string};
+use xenolib_text::ordered::OrderedMap;
+use xenolib_text::text::{display, to_number, trim, truthy};
+use xenolib_text::utf16;
 use xenonet_adapter::apps;
 pub use xenonet_adapter::reader::{Call, Classified, Emit, Fields, Run, Tail, Tailed, ToolCall, ToolRecord, TypeError, VendorCheck, Where};
-use xenonet_model::usage::pricing;
-use xenonet_os::paths;
-use xenonet_text::json::{number, number_string};
-use xenonet_text::ordered::OrderedMap;
-use xenonet_text::text::{display, to_number, trim, truthy};
-use xenonet_text::utf16;
 
 pub const PRIME_WINDOW_MS: f64 = 24.0 * 3600e3;
 const RATE_WINDOW_S: f64 = 300.0;
@@ -1882,7 +1882,7 @@ mod tests {
     const NOW: f64 = 1_791_000_000_000.0;
 
     fn at(ms: f64) -> Value {
-        Value::String(xenonet_text::time::iso(ms))
+        Value::String(xenolib_text::time::iso(ms))
     }
 
     // A telemetry with the adapters' readers in place.

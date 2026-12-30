@@ -42,12 +42,12 @@ use std::path::Path;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use tokio::sync::OnceCell;
+use xenolib_os::error::Failure;
+use xenolib_os::fx;
+use xenolib_os::fx::RunOptions;
+use xenolib_os::sync::Locked;
+use xenolib_text::time::now_ms;
 use xenonet_api::cores::{CoreError, Decider, Integrations, Kind, State, R};
-use xenonet_os::error::Failure;
-use xenonet_os::fx;
-use xenonet_os::fx::RunOptions;
-use xenonet_os::sync::Locked;
-use xenonet_text::time::now_ms;
 
 fn fail(f: Fail) -> CoreError {
     if f.status == 0 {
@@ -65,7 +65,7 @@ fn thrown(e: Failure) -> CoreError {
         let code = e.code().unwrap_or("failed").to_string();
         return CoreError::of(Kind::Integration, status, &code, e.message);
     }
-    let code = e.fields.get("code").map(xenonet_text::text::display);
+    let code = e.fields.get("code").map(xenolib_text::text::display);
     let mut c = CoreError::new(e.message);
     c.code = code;
     c
@@ -170,7 +170,7 @@ impl Integrated {
 
     fn shared(&self, collect: String) -> impl FnOnce() -> (openshell::Shared, reviews::Shared) + Send + 'static {
         let (id, demo, dir) = (self.id, self.parts.demo, self.reviews_dir());
-        move || local(id, xenonet_os::platform(), &collect, dir, demo)
+        move || local(id, xenolib_os::platform(), &collect, dir, demo)
     }
 
     // The demo's made-up decision, export and sandboxes, once.
@@ -189,7 +189,7 @@ impl Integrated {
                 }
                 let collect = Self::collect_text();
                 for pair in made["sandboxes"].as_array().cloned().unwrap_or_default() {
-                    let (name, options) = (xenonet_text::text::display(&pair[0]), pair[1].clone());
+                    let (name, options) = (xenolib_text::text::display(&pair[0]), pair[1].clone());
                     let shared = me.shared(collect.clone());
                     let o = options.clone();
                     let seed = fx::local(move || async move {
@@ -235,11 +235,11 @@ impl Integrated {
     // A route: the preview's task to the decider, its answer checked and
     // made a decision by JevRouter's rules (jev.rs), and the record kept.
     async fn route(&self, ticket: &Value) -> R<Value> {
-        let held = self.tickets.locked().take(&xenonet_text::text::display(ticket), now_ms()).map_err(fail)?;
-        if xenonet_text::json::stringify(&held["candidates"], 0) != xenonet_text::json::stringify(&self.inventory(), 0) {
+        let held = self.tickets.locked().take(&xenolib_text::text::display(ticket), now_ms()).map_err(fail)?;
+        if xenolib_text::json::stringify(&held["candidates"], 0) != xenolib_text::json::stringify(&self.inventory(), 0) {
             return Err(CoreError::of(Kind::Integration, 409, "changed", "The available agents changed. Preview again."));
         }
-        let request = xenonet_text::text::display(&held["request"]);
+        let request = xenolib_text::text::display(&held["request"]);
         let candidates = held["candidates"].as_array().cloned().unwrap_or_default();
         let mut metrics = json!({ "model": self.model(), "cost": 0, "ms": 0 });
         let payload = routing::payload(&request, &candidates);
@@ -309,7 +309,7 @@ impl ReviewHost for Here {
         self.on(git(args, env, timeout, input, allow)).await
     }
     async fn snapshot(&self, source: &Value) -> Result<Value, Failure> {
-        reviews::source_snapshot(self, &xenonet_text::text::display(source), &fx::env_map()).await
+        reviews::source_snapshot(self, &xenolib_text::text::display(source), &fx::env_map()).await
     }
 }
 
@@ -364,8 +364,8 @@ impl Integrations for IntegrationsCore {
         match method {
             "status" => {
                 let profiles = if me.parts.demo {
-                    json!([{ "backend": if xenonet_os::platform() == "win32" { "wsl" } else { "native" }, "distro": "Demo-Linux" }])
-                } else if xenonet_os::platform() != "win32" {
+                    json!([{ "backend": if xenolib_os::platform() == "win32" { "wsl" } else { "native" }, "distro": "Demo-Linux" }])
+                } else if xenolib_os::platform() != "win32" {
                     json!([{ "backend": "native", "distro": "" }])
                 } else {
                     let r = fx::exec_file(&openshell::wsl_file(fx::env_set("SystemRoot").as_deref()), &["--list".into(), "--quiet".into()], 15000, RunOptions::default()).await;
@@ -376,7 +376,7 @@ impl Integrations for IntegrationsCore {
                     }
                 };
                 Ok(
-                    json!({ "decision": me.decider_status().await?, "piOn": *me.pi_on.locked(), "piRoot": index::pi_root_shown(&me.parts.home), "profiles": profiles, "platform": xenonet_os::platform(), "demo": me.parts.demo }),
+                    json!({ "decision": me.decider_status().await?, "piOn": *me.pi_on.locked(), "piRoot": index::pi_root_shown(&me.parts.home), "profiles": profiles, "platform": xenolib_os::platform(), "demo": me.parts.demo }),
                 )
             }
             "history" => Ok(index::history(&me.records()?, &arg(0))),

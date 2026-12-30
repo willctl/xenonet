@@ -5,7 +5,7 @@
 
 use std::fs::File;
 use std::io::Read;
-use xenonet_text::text::{is_line_terminator, is_space};
+use xenolib_text::text::{is_line_terminator, is_space};
 
 fn at(chars: &[char], i: usize, lit: &str) -> bool {
     lit.chars().enumerate().all(|(k, c)| chars.get(i + k) == Some(&c))

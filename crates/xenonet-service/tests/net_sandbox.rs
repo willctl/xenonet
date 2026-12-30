@@ -1,4 +1,4 @@
-// Sandboxed starts, end to end (docs/design/daily-use.md): a start from
+// Sandboxed starts, end to end (docs/guide/sandbox.md): a start from
 // another machine that isn't the person's own runs in the app's own
 // sandbox or doesn't run. Three services in this process, as in
 // net_engine.rs, with the fake CLI keeping the settings file and the
@@ -17,8 +17,8 @@ use engine::*;
 
 use serde_json::{json, Value};
 use std::time::Duration;
-use xenonet_model::ops::{Kind, Outgoing, To};
-use xenonet_net::node::now_ms;
+use xenolib_model::ops::{Kind, Outgoing, To};
+use xenolib_net::node::now_ms;
 use xenonet_service::http::Req;
 use xenonet_service::routes::api;
 
@@ -800,7 +800,7 @@ fn cells_on(root: &std::path::Path) -> (adytum::testing::FakeDriver, std::sync::
 /// The wall of the person at `desk`, whose own starts run behind it.
 fn desk_wall(w: &xenonet_service::compose::runtime::Runtime) -> adytum::Wall {
     let g = xenonet_service::compose::runtime::ground::ground(w, None).expect("governance");
-    let person = xenonet_authz::PersonId::new(&g.facts.identity.person_id().expect("a person")).expect("an id");
+    let person = xenolib_authz::PersonId::new(&g.facts.identity.person_id().expect("a person")).expect("an id");
     xenonet_engine::confine::wall_for_identity(&person).expect("a wall")
 }
 
@@ -1190,18 +1190,18 @@ async fn a_cell_start_from_an_intent_or_another_machine_is_refused() {
     let before = driver.calls().len();
     t.desk.world.starts.set_cells(runner);
     t.desk.world.starts.set_sign_in("sk-ant-oat01-made-up-token");
-    let by = json!({ "kind": "you", "id": xenonet_model::ids::YOU, "title": "you" });
+    let by = json!({ "kind": "you", "id": xenolib_model::ids::YOU, "title": "you" });
     let answer: Answer = Arc::new(|_, _, _| {});
     let start = |intent: Option<Intended>, text: &str| Apart {
         request: Request { folder: atlas.clone(), app: "claude".into(), mode: None, prompt: String::new(), delegate: false, confine: ConfineAsk::Cell },
-        prompt: xenonet_authz::Information::new(text.to_string()),
+        prompt: xenolib_authz::Information::new(text.to_string()),
         intent,
         defaulted: false,
     };
     let intended = Intended { id: "int_nova".into(), delegation: "dlg_0123456789abcdef".into(), from: None };
-    let why = run_here(&t.desk.world, &by, None, Kind::You, xenonet_model::ids::YOU, &start(Some(intended), "Tidy atlas"), answer.clone()).unwrap_err();
+    let why = run_here(&t.desk.world, &by, None, Kind::You, xenolib_model::ids::YOU, &start(Some(intended), "Tidy atlas"), answer.clone()).unwrap_err();
     assert!(why.contains("cell") && why.contains("intent"), "{why}");
-    let why = run_here(&t.desk.world, &by, Some("contractor-vm"), Kind::You, xenonet_model::ids::YOU, &start(None, "Tidy atlas again"), answer.clone()).unwrap_err();
+    let why = run_here(&t.desk.world, &by, Some("contractor-vm"), Kind::You, xenolib_model::ids::YOU, &start(None, "Tidy atlas again"), answer.clone()).unwrap_err();
     assert!(why.contains("cell") && why.contains("another machine"), "{why}");
     assert_eq!(driver.calls().len(), before, "no cell was made");
     drop(t);
@@ -1498,15 +1498,15 @@ async fn an_intents_run_is_checked_as_a_run_that_is_not_the_persons() {
     let root = root("sandbox-intent");
     let t = two_networks(&root).await;
     let atlas = root.join("desk/home/atlas").to_string_lossy().into_owned();
-    let by = json!({ "kind": "you", "id": xenonet_model::ids::YOU, "title": "you" });
+    let by = json!({ "kind": "you", "id": xenolib_model::ids::YOU, "title": "you" });
     let answer: Answer = Arc::new(|_, _, _| {});
     let intent = |n: u32, app: &str, domains: Vec<String>| Apart {
         request: Request { folder: atlas.clone(), app: app.into(), mode: None, prompt: String::new(), delegate: true, confine: ConfineAsk::Vendor(domains) },
-        prompt: xenonet_authz::Information::new(format!("Tidy atlas {n}")),
+        prompt: xenolib_authz::Information::new(format!("Tidy atlas {n}")),
         intent: Some(Intended { id: "int_nova".into(), delegation: "dlg_0123456789abcdef".into(), from: None }),
         defaulted: false,
     };
-    let run = |a: &Apart| run_here(&t.desk.world, &by, None, Kind::You, xenonet_model::ids::YOU, a, answer.clone());
+    let run = |a: &Apart| run_here(&t.desk.world, &by, None, Kind::You, xenolib_model::ids::YOU, a, answer.clone());
     // Codex's sandbox reads the whole disk: not for a run that reports its last words.
     let why = run(&intent(1, "codex", Vec::new())).unwrap_err();
     assert!(why.contains("Codex") && why.contains("anyone but you"), "{why}");

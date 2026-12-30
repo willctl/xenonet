@@ -20,7 +20,7 @@
 //! stays the reconcile path.
 
 pub mod cursor;
-pub use xenonet_os::follow;
+pub use xenolib_os::follow;
 pub mod runner;
 pub mod sessions;
 
@@ -102,7 +102,7 @@ pub fn canonical(path: &Path) -> PathBuf {
     let mut missing = Vec::new();
     let mut at = path;
     loop {
-        if let Ok(real) = xenonet_os::fs::realpath_native(&at.to_string_lossy()) {
+        if let Ok(real) = xenolib_os::fs::realpath_native(&at.to_string_lossy()) {
             let mut out = PathBuf::from(real);
             out.extend(missing.iter().rev());
             return out;
@@ -298,7 +298,7 @@ mod tests {
     fn a_missing_folder_keeps_the_part_that_isnt_there() {
         let dir = std::env::temp_dir().join(format!("xenonet-watch-canonical-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let real = PathBuf::from(xenonet_os::fs::realpath_native(&dir.to_string_lossy()).unwrap());
+        let real = PathBuf::from(xenolib_os::fs::realpath_native(&dir.to_string_lossy()).unwrap());
         assert_eq!(canonical(&dir.join("not").join("yet")), real.join("not").join("yet"));
         std::fs::remove_dir_all(&dir).unwrap();
     }

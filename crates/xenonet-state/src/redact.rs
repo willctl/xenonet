@@ -1,16 +1,16 @@
-//! core/redact.js: what an export of the day may say. Projects show as star
+//! What an export of the day may say. Projects show as star
 //! names made from a keyed hash of each one's id: the same all day, new the
 //! next day. The key is a salt kept in XenoNet's state folder.
 
 use crate::export_labels::is_labelled;
 use serde_json::{json, Map, Value};
-use sha2::{Digest, Sha256};
 use std::path::Path;
 use std::sync::Mutex;
-use xenonet_os::sync::Locked;
-use xenonet_text::json::number;
-use xenonet_text::text::{display, truthy};
-use xenonet_text::utf16;
+use xenolib_model::ids::hmac_sha256;
+use xenolib_os::sync::Locked;
+use xenolib_text::json::number;
+use xenolib_text::text::{display, truthy};
+use xenolib_text::utf16;
 
 const ONSETS: [&str; 20] = ["b", "d", "f", "g", "h", "k", "l", "m", "n", "p", "r", "s", "t", "v", "z", "th", "sh", "kr", "dr", "vr"];
 const VOWELS: [&str; 10] = ["a", "e", "i", "o", "u", "ae", "ai", "ei", "io", "ou"];
@@ -19,22 +19,6 @@ const CODAS: [&str; 8] = ["", "", "n", "r", "s", "l", "th", "x"];
 /// The day a name holds for, as the local date.
 pub fn day_key(now: f64) -> String {
     utf16::local_day(now)
-}
-
-fn hmac_sha256(key: &[u8], msg: &[u8]) -> [u8; 32] {
-    let mut k = [0u8; 64];
-    if key.len() > 64 {
-        k[..32].copy_from_slice(&Sha256::digest(key));
-    } else {
-        k[..key.len()].copy_from_slice(key);
-    }
-    let (mut ipad, mut opad) = ([0x36u8; 64], [0x5cu8; 64]);
-    for i in 0..64 {
-        ipad[i] ^= k[i];
-        opad[i] ^= k[i];
-    }
-    let inner = Sha256::new().chain_update(ipad).chain_update(msg).finalize();
-    Sha256::new().chain_update(opad).chain_update(inner).finalize().into()
 }
 
 fn digest(salt: &str, day: &str, id: &str) -> [u8; 32] {
@@ -113,7 +97,7 @@ pub fn poster_salt(dir: Option<&str>) -> std::io::Result<String> {
     let file = Path::new(dir).join("poster-salt");
     if let Ok(b) = std::fs::read(&file) {
         let kept = String::from_utf8_lossy(&b);
-        let kept = xenonet_text::text::trim(&kept);
+        let kept = xenolib_text::text::trim(&kept);
         if kept.len() == 64 && kept.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c)) {
             return Ok(kept.to_string());
         }
@@ -237,10 +221,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn hmac_is_rfc_4231s() {
-        // RFC 4231, test case 2.
-        let mac = hmac_sha256(b"Jefe", b"what do ya want for nothing?");
-        assert_eq!(utf16::hex(&mac), "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843");
+    fn a_day_and_project_are_separate_fields_in_an_export() {
+        assert_ne!(digest("test", "ab", "c"), digest("test", "a", "bc"));
     }
 
     #[test]

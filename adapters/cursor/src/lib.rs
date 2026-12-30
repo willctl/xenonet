@@ -1,4 +1,4 @@
-//! Cursor's adapter (docs/design/direction.md, "Adapters and surfaces"):
+//! Cursor's adapter (docs/design/rust-core.md):
 //! the reader of the runs its XenoNet hook reports, whose file the
 //! watcher watches.
 use std::path::PathBuf;

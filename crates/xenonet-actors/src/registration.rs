@@ -19,7 +19,7 @@
 //!     observes stays, as observed, and one XenoNet only observes can't be
 //!     removed.
 //!
-//! Tokens are Biscuits minted and decided by xenonet-authz, through
+//! Tokens are Biscuits minted and decided by xenolib-authz, through
 //! `Host`: XenoNet keeps only a token's revocation id, and the capability
 //! words it was minted for. A token unused for 30 days is revoked. Limits: 16 registered actors, 4 registrations waiting and 20
 //! an hour.
@@ -35,11 +35,11 @@ use crate::store::{self, Tx};
 use crate::tokens::{is_gateway_token, is_token};
 use serde_json::{json, Map, Value};
 use std::sync::Arc;
+use xenolib_model::ids::YOU;
+use xenolib_os::paths::tilde;
+use xenolib_text::text::display;
+use xenolib_text::text::truthy;
 use xenonet_adapter::products::{product_of, PRODUCTS, WHY_NOT};
-use xenonet_model::ids::YOU;
-use xenonet_os::paths::tilde;
-use xenonet_text::text::display;
-use xenonet_text::text::truthy;
 
 pub const REQUEST_MS: f64 = 10.0 * 60e3;
 /// A token unused for 30 days stops working.
@@ -210,7 +210,7 @@ fn id_of(slug: &str) -> String {
 }
 
 fn parse(s: Option<&str>) -> Value {
-    s.and_then(|s| xenonet_text::json::parse(s).ok()).unwrap_or(Value::Null)
+    s.and_then(|s| xenolib_text::json::parse(s).ok()).unwrap_or(Value::Null)
 }
 
 /// A column of a row, as text.
@@ -230,12 +230,12 @@ fn col(r: &Value, k: &str) -> Value {
 
 /// `${v}` of a field, undefined when it isn't there.
 fn template(v: Option<&Value>) -> String {
-    xenonet_text::text::template(v)
+    xenolib_text::text::template(v)
 }
 
 // Number(v), as a value compares with a number.
 pub fn to_number(v: &Value) -> f64 {
-    xenonet_text::text::to_number(Some(v))
+    xenolib_text::text::to_number(Some(v))
 }
 
 const B64URL: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
@@ -527,7 +527,7 @@ impl Registration {
             let waiting = me.store.waiting_actor_requests(t)?;
             // The same program asking again with the same name takes its old
             // request's place, and the old token stops working.
-            let program_of = |who: &Value| if truthy(Some(who)) { Some(xenonet_text::json::stringify(&json!([who.get("program"), who.get("parents")]), 0)) } else { None };
+            let program_of = |who: &Value| if truthy(Some(who)) { Some(xenolib_text::json::stringify(&json!([who.get("program"), who.get("parents")]), 0)) } else { None };
             let mine = program_of(asker);
             let same = waiting.iter().position(|r| {
                 text(r, "slug") == Some(ask.slug.as_str())
@@ -560,9 +560,9 @@ impl Registration {
             let row = json!({
                 "id": id,
                 "slug": ask.slug,
-                "ask": xenonet_text::json::stringify(&ask.json(), 0),
+                "ask": xenolib_text::json::stringify(&ask.json(), 0),
                 "token_id": token_id,
-                "asker": if asker.is_null() { Value::Null } else { Value::String(xenonet_text::json::stringify(asker, 0)) },
+                "asker": if asker.is_null() { Value::Null } else { Value::String(xenolib_text::json::stringify(asker, 0)) },
                 "created_at": num(t),
                 "expires_at": num(t + REQUEST_MS),
             });
@@ -699,7 +699,7 @@ impl Registration {
             c.upsert(&Value::Object(def))?;
             // The token it was given when it asked works from now: it was
             // minted for what it asked, which is what you allowed.
-            me.store.set_actor_token(&slug, &col(&r, "token_id"), &xenonet_text::json::stringify(&capabilities, 0), t)?;
+            me.store.set_actor_token(&slug, &col(&r, "token_id"), &xenolib_text::json::stringify(&capabilities, 0), t)?;
             me.store.decide_actor_request(&col(&r, "id"), "allow", t)?;
             if let Some(pid) = ask.get("pid").filter(|p| truthy(Some(p))) {
                 c.watch_pid(&id, pid)?;
@@ -745,7 +745,7 @@ impl Registration {
             });
             c.upsert(&def)?;
             let (token, token_id) = c.mint(&ask.slug, &ask.capabilities, false)?;
-            me.store.set_actor_token(&ask.slug, &Value::String(token_id), &xenonet_text::json::stringify(&json!(ask.capabilities), 0), t)?;
+            me.store.set_actor_token(&ask.slug, &Value::String(token_id), &xenolib_text::json::stringify(&json!(ask.capabilities), 0), t)?;
             Ok(json!({ "schema": CREDENTIALS, "id": id, "token": token, "state": "allowed", "ignored": ask.ignored }))
         })
     }
@@ -767,7 +767,7 @@ impl Registration {
                 me.revoke(&col(&old, "token_id"), &id, "rotated", t)?;
             }
             let (token, token_id) = c.mint(&slug, &capabilities, false)?;
-            me.store.set_actor_token(&slug, &Value::String(token_id), &xenonet_text::json::stringify(&json!(capabilities), 0), t)?;
+            me.store.set_actor_token(&slug, &Value::String(token_id), &xenolib_text::json::stringify(&json!(capabilities), 0), t)?;
             c.allow(&id, t)?;
             Ok(json!({ "schema": CREDENTIALS, "id": id, "token": token, "state": "allowed", "ignored": [] }))
         })
@@ -1175,7 +1175,7 @@ impl Registration {
         }
         let t = c.now();
         let made = (|| -> Result<Value> {
-            let raw = a.filter(|s| !xenonet_text::text::trim(s).is_empty()).unwrap_or("Heron");
+            let raw = a.filter(|s| !xenolib_text::text::trim(s).is_empty()).unwrap_or("Heron");
             let name = check_name(Some(raw), None).or_else(bad)?;
             let base = slug_from(&name);
             let slug = if slug_refusal(Some(&base), None).is_none() && !self.taken_by(c, &base, None, None, Some(t))? {
@@ -1228,7 +1228,7 @@ fn with_registered(there: &Value) -> Vec<Value> {
 }
 
 fn num(n: f64) -> Value {
-    xenonet_text::json::number(n)
+    xenolib_text::json::number(n)
 }
 
 #[cfg(test)]

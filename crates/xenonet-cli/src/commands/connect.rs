@@ -116,7 +116,7 @@ fn none_here() -> i32 {
 /// installed XenoNet's launcher, which never moves, else this binary
 /// (cores::xenonet_bin).
 pub fn local_options(port: f64) -> Value {
-    json!({ "port": xenonet_text::json::number(port), "bin": cores::xenonet_bin() })
+    json!({ "port": xenolib_text::json::number(port), "bin": cores::xenonet_bin() })
 }
 
 // The XenoNet on that port runs elsewhere, so it can't write this
@@ -139,7 +139,7 @@ fn here(named: &[&str], flags: &Flags) -> Done {
         return Ok(none_here());
     }
     let todo = todo(&preview, apps);
-    let who = format!("the XenoNet on port {}", xenonet_text::json::number_string(port));
+    let who = format!("the XenoNet on port {}", xenolib_text::json::number_string(port));
     render(&parts(&preview, apps));
     if todo.is_empty() {
         print(c::green(format!("Already connected to {who}.")));
@@ -165,7 +165,7 @@ pub fn connected() -> Vec<&'static str> {
 
 /// The plugin's state in Hermes Agent, as --json has it.
 pub fn hermes_state(st: &xenonet_hermes::plugin::State, home: &str) -> Value {
-    json!({ "dir": xenonet_os::paths::tilde(&st.dir.display().to_string(), home), "installed": st.installed, "current": st.current, "enabled": st.enabled, "token": st.token })
+    json!({ "dir": xenolib_os::paths::tilde(&st.dir.display().to_string(), home), "installed": st.installed, "current": st.current, "enabled": st.enabled, "token": st.token })
 }
 
 /// The apps the words name, by their ids, or why `command` can't take them:
@@ -189,7 +189,7 @@ fn hermes(flags: &Flags) -> Done {
     let home = crate::sys::home();
     let hh = std::env::var("HERMES_HOME").ok();
     let before = hp::inspect(&home, hh.as_deref(), crate::out::now());
-    let shown = |p: &std::path::Path| xenonet_os::paths::tilde(&p.display().to_string(), &home);
+    let shown = |p: &std::path::Path| xenolib_os::paths::tilde(&p.display().to_string(), &home);
     if flags.on("json") {
         json(&hermes_state(&before, &home));
         return Ok(0);

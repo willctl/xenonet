@@ -755,7 +755,7 @@ mod tests {
         let image = ImagePin::new("https://example.test/a.img".into(), format!("sha256:{}", "ab".repeat(32)), Arch::Aarch64).expect("a pin");
         let runner =
             CellRunner::with_drivers(Arc::new(driver.clone()), Kind::Lima(LimaOptions::new(image)), root.clone(), CellRunner::apps()).with_prefix("adytum-test-").expect("prefix");
-        let wall = wall_for_identity(&xenonet_authz::PersonId::new("git:x").unwrap()).expect("wall");
+        let wall = wall_for_identity(&xenolib_authz::PersonId::new("git:x").unwrap()).expect("wall");
         (root, driver, runner, wall)
     }
 

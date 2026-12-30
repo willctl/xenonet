@@ -19,12 +19,12 @@
 
 use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
+use xenolib_model::ids::normalize_remote;
+use xenolib_os::paths::{base_name, is_under, path_key, tilde};
+use xenolib_text::json::number;
+use xenolib_text::text::{display, to_number, truthy};
 use xenonet_adapter::platform::scratch_zone;
-use xenonet_model::ids::normalize_remote;
-use xenonet_os::paths::{base_name, is_under, path_key, tilde};
 use xenonet_sources::live::names::{is_opaque, short_name};
-use xenonet_text::json::number;
-use xenonet_text::text::{display, to_number, truthy};
 
 fn get<'a>(v: &'a Value, k: &str) -> Option<&'a Value> {
     v.as_object().and_then(|m| m.get(k))
@@ -426,7 +426,7 @@ pub fn build_graph(input: &Value, parent_of: &HashMap<String, String>) -> Value 
             for l in items(get(p, "links")) {
                 let to = id_of(space.as_deref(), &display(l));
                 let mut pair = [id.clone(), to.clone()];
-                pair.sort_by(|a, b| xenonet_text::utf16::cmp_units(a, b));
+                pair.sort_by(|a, b| xenolib_text::utf16::cmp_units(a, b));
                 let k = pair.join("|");
                 if ids.contains(&to) && !seen.contains(&k) {
                     seen.insert(k);
@@ -617,7 +617,7 @@ mod tests {
         let base = std::env::temp_dir().join(format!("xenonet-graph-worktree-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         std::fs::create_dir_all(&base).unwrap();
-        let base = std::path::PathBuf::from(xenonet_os::fs::realpath_native(&base.to_string_lossy()).unwrap());
+        let base = std::path::PathBuf::from(xenolib_os::fs::realpath_native(&base.to_string_lossy()).unwrap());
         let projects_dir = base.join("Projects");
         let (atlas, ledger) = (projects_dir.join("atlas"), base.join("elsewhere/ledger"));
         repo_with_commit(&atlas);

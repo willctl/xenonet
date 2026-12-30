@@ -9,13 +9,13 @@ use async_trait::async_trait;
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use xenolib_os::sync::Locked;
+use xenolib_text::time::now_ms;
 use xenonet_actors::secrets::Secrets;
 use xenonet_api::cores::{CoreError, Decider, Kind, OpenRouter, R};
 use xenonet_api::wire::Emitter;
-use xenonet_os::sync::Locked;
 use xenonet_sources::openrouter_usage as usage;
 use xenonet_state::decide;
-use xenonet_text::time::now_ms;
 
 fn decision_error(e: decide::DecisionError) -> CoreError {
     CoreError::of(Kind::Decision, e.status, e.code, e.message)
@@ -52,7 +52,7 @@ impl Decisions {
         let started = now_ms();
         let (headers, body) = decide::request(&self.model, &k, Some(state), Some(questions));
         let headers: Vec<(String, String)> = headers.into_iter().map(|(h, v)| (h.to_string(), v)).collect();
-        let res = match xenonet_os::net::fetch("POST", &self.url, &headers, Some(body.into_bytes()), Duration::from_millis(decide::TIMEOUT_MS as u64)).await {
+        let res = match xenolib_os::net::fetch("POST", &self.url, &headers, Some(body.into_bytes()), Duration::from_millis(decide::TIMEOUT_MS as u64)).await {
             Ok(r) => r,
             Err(m) => {
                 let (line, e) = decide::unreachable(&self.url, kind, m.contains("aborted due to timeout"), &m);
@@ -60,7 +60,7 @@ impl Decisions {
                 return Err(decision_error(e));
             }
         };
-        let body = xenonet_text::json::parse(&res.text()).ok();
+        let body = xenolib_text::json::parse(&res.text()).ok();
         if !res.ok() {
             let (line, e) = decide::refused(res.status, body.as_ref(), kind);
             self.say(&line);
@@ -95,7 +95,7 @@ impl Decider for Decisions {
     async fn store_key(&self, key: &Value) -> R<Value> {
         let given = match key {
             Value::Null => String::new(),
-            v => xenonet_text::text::display(v),
+            v => xenolib_text::text::display(v),
         };
         let checked = decide::check_key(&given).map_err(decision_error)?;
         self.secrets.set(decide::KEY_TARGET, &checked, decide::KEY_COMMENT).await.map_err(CoreError::new)?;
@@ -110,7 +110,7 @@ impl Decider for Decisions {
     }
 
     async fn decide(&self, request: Value) -> R<Value> {
-        let kind = request.get("kind").map(xenonet_text::text::display).unwrap_or_default();
+        let kind = request.get("kind").map(xenolib_text::text::display).unwrap_or_default();
         self.decide_on(&kind, request.get("state").unwrap_or(&Value::Null), request.get("questions").unwrap_or(&Value::Null)).await
     }
 }
@@ -131,7 +131,7 @@ impl Spent {
     async fn read(&self) -> Value {
         let Some(key) = self.secrets.get(decide::KEY_TARGET).await.ok().flatten() else { return usage::reading(false, None, None, 0.0) };
         let headers = vec![("authorization".to_string(), format!("Bearer {key}")), ("accept".to_string(), "application/json".to_string())];
-        let res = match xenonet_os::net::fetch("GET", usage::KEY_URL, &headers, None, Duration::from_secs(10)).await {
+        let res = match xenolib_os::net::fetch("GET", usage::KEY_URL, &headers, None, Duration::from_secs(10)).await {
             Ok(r) => r,
             Err(m) => {
                 self.emitter.log("warn", "openrouter.usage", &format!("Couldn't reach OpenRouter for the key's usage: {m}"));
@@ -139,7 +139,7 @@ impl Spent {
             }
         };
         let refused = res.status == 401 || res.status == 403;
-        let body = if refused || !res.ok() { None } else { xenonet_text::json::parse(&res.text()).ok() };
+        let body = if refused || !res.ok() { None } else { xenolib_text::json::parse(&res.text()).ok() };
         let status = json!(res.status);
         usage::reading(true, Some((&status, res.ok())), body.as_ref(), if refused || !res.ok() { 0.0 } else { now_ms() })
     }

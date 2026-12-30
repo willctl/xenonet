@@ -4,7 +4,7 @@
 
 use serde_json::{json, Value};
 use std::time::Duration;
-use xenonet_os::error::Failure;
+use xenolib_os::error::Failure;
 
 fn failure(v: Value) -> Failure {
     Failure::from_value(&v)
@@ -72,7 +72,7 @@ async fn fetched(method: &str, url: &str, headers: &[(String, String)], body: Op
             }
         };
     }
-    let r = xenonet_os::net::fetch(method, url, headers, body, timeout.unwrap_or(Duration::from_secs(300))).await.map_err(|m| {
+    let r = xenolib_os::net::fetch(method, url, headers, body, timeout.unwrap_or(Duration::from_secs(300))).await.map_err(|m| {
         if m.contains("timeout") {
             json!({ "message": m, "name": "TimeoutError" })
         } else {

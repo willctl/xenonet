@@ -9,9 +9,9 @@
 use serde_json::Value;
 use std::fs;
 use std::path::Path;
+use xenolib_text::text::trim;
+use xenolib_text::utf16;
 use xenonet_sources::live::names::is_uuid;
-use xenonet_text::text::trim;
-use xenonet_text::utf16;
 
 // The newest records say what the account has now; older ones only repeat
 // them, and there are hundreds.
@@ -45,7 +45,7 @@ fn records(dir: &str) -> Vec<String> {
                 }
             } else if kind.is_file() && is_record(&name) {
                 if let (Some(full), Ok(meta)) = (path.to_str(), ent.metadata()) {
-                    found.push((full.to_string(), xenonet_os::fs::mtime_ms_of(&meta).unwrap_or(0.0)));
+                    found.push((full.to_string(), xenolib_os::fs::mtime_ms_of(&meta).unwrap_or(0.0)));
                 }
             }
         }

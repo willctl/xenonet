@@ -87,7 +87,7 @@ fn from_file(all: bool, flags: &Flags, mark: bool) -> Result<Value, Fail> {
         None => cfg.cache_dir.clone(),
     };
     let mut log = DriftLog::default();
-    log.open(&xenonet_os::paths::join(&dir, DRIFT_FILE));
+    log.open(&xenolib_os::paths::join(&dir, DRIFT_FILE));
     let mut report = drift_report(&mut log, all, schemas_dir().as_deref(), Some(&cfg.home_dir), now());
     if mark {
         log.looked(report["at"].as_f64().unwrap_or(0.0));

@@ -11,7 +11,7 @@
 use crate::{next_stored, Db, StoreError, R};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::Value;
-use xenonet_log::chain::{Entry, Policy};
+use xenolib_log::chain::{Entry, Policy};
 
 pub(crate) const TABLES: &[&str] = &[
     // Each network this machine is in: this machine's id in it, who

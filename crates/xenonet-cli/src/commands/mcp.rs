@@ -10,7 +10,7 @@
 
 use crate::args::Flags;
 use crate::out::{Done, Fail};
-use xenonet_text::text::{display, to_number};
+use xenolib_text::text::{display, to_number};
 
 pub const HELP: &str = include_str!("help/mcp.txt");
 

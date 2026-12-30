@@ -8,17 +8,17 @@
 //! read freely and tokens get committed, unless you say so.
 //!
 //! Whether what a file holds is a token is the service's to decide
-//! (xenonet-authz): here it's only named by its prefix.
+//! (xenolib-authz): here it's only named by its prefix.
 //!
 //! The doctor's look for tokens left in repos (findTokenFiles) moves with
 //! the doctor.
 
 use crate::credentials::TOKEN_PREFIX;
 use std::path::Path;
-use xenonet_os::fs::FsError;
-use xenonet_os::paths::{is_under, path_key, resolve};
-use xenonet_os::private_file::{acl_of, chmod_600, mode_of, others_in, protect_file, run_command, user_sid, Error, Run};
-use xenonet_text::text::trim;
+use xenolib_os::fs::FsError;
+use xenolib_os::paths::{is_under, path_key, resolve};
+use xenolib_os::private_file::{acl_of, chmod_600, mode_of, others_in, protect_file, run_command, user_sid, Error, Run};
+use xenolib_text::text::trim;
 
 /// Folders of dependencies, builds and caches, whose ignored files are many
 /// and none of them yours: the doctor's look past .gitignore leaves them
@@ -110,7 +110,7 @@ pub fn token_file_refusal(file: &str, force: bool, projects_dir: Option<&str>) -
         return None;
     }
     let full = resolve(file);
-    if let Some(tree) = git_tree_of(&xenonet_os::nodepath::dirname(&full)) {
+    if let Some(tree) = git_tree_of(&xenolib_os::nodepath::dirname(&full)) {
         return Some(format!("{full} is inside a git working tree ({tree}), where agents read freely and tokens get committed. Pick a file elsewhere, such as ~/.config/<name>/xenonet.token, or pass --force"));
     }
     let projects = projects_dir.filter(|p| !p.is_empty()).and_then(path_key);
@@ -147,7 +147,7 @@ pub fn write_token_file(file: &str, token: &str, windows: bool, run: &mut Run<'_
         return Err(said(why));
     }
     let full = resolve(file);
-    let dir = xenonet_os::nodepath::dirname(&full);
+    let dir = xenolib_os::nodepath::dirname(&full);
     let mut b = std::fs::DirBuilder::new();
     b.recursive(true);
     #[cfg(unix)]

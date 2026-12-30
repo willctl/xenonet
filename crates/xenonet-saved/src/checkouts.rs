@@ -5,7 +5,7 @@
 
 use serde_json::{json, Value};
 use std::path::Path;
-use xenonet_os::paths::path_key;
+use xenolib_os::paths::path_key;
 use xenonet_store::projects::{Checkout, CheckoutKind, Found};
 
 /// How a folder came to be looked at: a project the map's scan found
@@ -89,7 +89,7 @@ pub fn json_of(ch: &Checkout) -> Value {
         "pathKey": ch.path_key,
         "kind": ch.kind.as_str(),
         "branch": ch.branch,
-        "parent": ch.parent.as_ref().map(xenonet_model::ids::CheckoutId::as_str),
+        "parent": ch.parent.as_ref().map(xenolib_model::ids::CheckoutId::as_str),
         "confirmed": ch.confirmed,
         "gone": ch.gone_at.is_some(),
     })

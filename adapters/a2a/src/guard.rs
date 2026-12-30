@@ -1,4 +1,4 @@
-//! Where XenoNet may connect when it calls an outside agent (revision 26):
+//! Where XenoNet may connect when it calls an outside agent:
 //! https only; a name resolved by XenoNet's own resolver, so the addresses
 //! it checks are the ones it connects to; no loopback, private, link-local
 //! or otherwise non-public address unless the person allowed that one host
@@ -183,7 +183,7 @@ impl Resolve for Checked {
 /// system's, as the service's client does. Redirects are followed only
 /// within the same https host, three at most.
 pub fn client(private: &Private, roots: Option<&[reqwest::Certificate]>, redirects: bool) -> Result<reqwest::Client, A2aError> {
-    #[expect(deprecated, reason = "ring, as xenonet_os::net::tls_provider says")]
+    #[expect(deprecated, reason = "ring, as xenolib_os::net::tls_provider says")]
     let _ = rustls::crypto::ring::default_provider().install_default();
     let policy = if redirects {
         reqwest::redirect::Policy::custom(|attempt| {

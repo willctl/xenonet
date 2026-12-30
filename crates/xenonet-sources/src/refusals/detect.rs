@@ -20,9 +20,9 @@
 use crate::line_events::{self, Kind, LineEvent, LineFile};
 use crate::lines::{opt_prop, ClaudeLine, CodexLine};
 use serde_json::{Map, Value};
-use xenonet_text::text::{display, join, truthy};
-use xenonet_text::time::parse_iso;
-use xenonet_text::utf16;
+use xenolib_text::text::{display, join, truthy};
+use xenolib_text::time::parse_iso;
+use xenolib_text::utf16;
 
 // /policy|cyber|bio|misalignment|safety|content_filter/i, without the u
 // flag: ASCII letters only, any case.
@@ -70,7 +70,7 @@ fn text_of(content: Option<&Value>) -> Value {
 fn time_of(t: Option<&Value>) -> Value {
     match t {
         Some(Value::String(s)) => match parse_iso(s) {
-            Some(ms) if ms != 0.0 => xenonet_text::json::number(ms),
+            Some(ms) if ms != 0.0 => xenolib_text::json::number(ms),
             _ => Value::Null,
         },
         _ => Value::Null,

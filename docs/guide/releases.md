@@ -2,19 +2,18 @@
 
 XenoNet ships a first-install bundle and a Desktop-only update, plus separate Service and Tools archives. Desktop runs on Windows x64 and macOS arm64/x64. Service and Tools also ship for Linux x64. See [components](components.md) for installation and migration. GitHub Releases holds the installers, ZIP update payloads, blockmaps and update manifests. The app reads published stable releases from `willctl/xenonet`. It ignores drafts and prereleases and does not downgrade.
 
-During the rewrite, a release is cut at the end of a phase or when Will asks, not for each change. Between releases the installed service runs a local build. A release that changes the store, the chains or the tokens doesn't read what an earlier one made, so its notes say to set each machine up again.
-
 ## Prepare a version
 
 1. Choose a new version. Use a patch for fixes and a minor version for new behavior while XenoNet is below 1.0.
 2. Run `npm version 0.1.1 --no-git-tag-version`, with the Desktop version you chose. Update `components/versions.json` for each changed Service or Tools package. Keep unchanged component versions unchanged; changing their runtime or shared code requires a new component version. This updates both package files, and the version of XenoNet's plugin for Claude Code in `plugins/xenonet/.claude-plugin/plugin.json`.
-3. Write `docs/releases/0.1.1.md`. Describe what changed for the person using XenoNet, any install limits and anything they must do. Review public copy with the [unslop guidance](https://github.com/cursor/plugins/blob/main/pstack/skills/unslop/SKILL.md).
+3. Prepare the tag message. Explain user-visible changes, setup requirements and any limits on upgrades. GitHub uses the annotation as the draft release notes.
 4. Run `npm run release:check`, `npm test` and `npm run test:e2e`. The release check stops if the package files and the plugin's manifest name different versions. Check the desktop UI in the demo instance when it changed.
 5. Commit the changes, push them, then create and push an annotated tag that matches the package version.
 
 ```sh
-git tag -a v0.1.1 -m "XenoNet 0.1.1"
-git push origin v0.1.1
+version=$(node -p "require('./package.json').version")
+git tag -a "v$version"
+git push origin "v$version"
 ```
 
 The Release workflow runs the Checks workflow: unit tests, the Rust tests and the binary's tests on Windows, macOS and Linux, the Rust lint, the updater's desktop UI tests on Windows, and the end-to-end suite on Linux in software rendering. Run the full `npm run test:e2e` suite on a machine with a GPU before tagging. The Desktop restart test, `test/e2e/components.test.js`, is part of that suite and verifies a persistent shell and a live console MCP connection across Desktop restarts. Hosted runners skip it: they have lost the service or Desktop part way through it, so it stays in this local checklist, and `XENONET_E2E_RESTART=1` runs it on a hosted runner anyway. It also runs against an unpacked Windows build by setting `XENONET_TEST_PACKAGED_EXE` to its executable. Drawn in software, the map makes about a frame a second, so the end-to-end tests check the map's frame rates only where a GPU draws; those checks stay in the local release checklist too.

@@ -14,13 +14,13 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
+use xenolib_os::sync::Locked;
+use xenolib_text::text::{display, to_number};
+use xenolib_text::time::now_ms;
 use xenonet_api::cores::{CoreError, Engine, Kind, R};
 use xenonet_api::From;
 use xenonet_engine::engine::{Fail, ACTIVE_MS};
 use xenonet_engine::host::{self, Collaborators, IndexEntry, Repo, StatusSet};
-use xenonet_os::sync::Locked;
-use xenonet_text::text::{display, to_number};
-use xenonet_text::time::now_ms;
 
 const CLAIM_MINUTES: f64 = 60.0;
 
@@ -115,7 +115,7 @@ impl Mail {
     }
 
     pub fn listening(&self) -> Vec<(String, Value)> {
-        self.listening.locked().iter().map(|(a, u)| (a.clone(), xenonet_text::json::number(*u))).collect()
+        self.listening.locked().iter().map(|(a, u)| (a.clone(), xenolib_text::json::number(*u))).collect()
     }
 
     fn set_listening(&self, id: &str, until: f64) {
@@ -330,7 +330,7 @@ impl host::MapReader for Side<'_> {
 impl host::Projects for Side<'_> {
     fn ensure(&self, folder: &str) -> xenonet_engine::engine::Result<()> {
         let Some(db) = &self.w.setup.db else { return Ok(()) };
-        let Some(key) = xenonet_os::paths::path_key(folder) else { return Ok(()) };
+        let Some(key) = xenolib_os::paths::path_key(folder) else { return Ok(()) };
         if db.place(&key).map_err(store_fail)?.is_some() {
             return Ok(());
         }
@@ -504,7 +504,7 @@ pub fn event(w: &Runtime, name: &str, payload: &Value) {
             w.emit(From::Engine, "message", payload.clone());
             // A message from another machine to a session that holds them
             // waits until the session asks.
-            if xenonet_text::text::truthy(Some(&payload["held"])) {
+            if xenolib_text::text::truthy(Some(&payload["held"])) {
                 return;
             }
             // Agents on other hosts get it there, through the network.
@@ -699,7 +699,7 @@ impl Engine for EngineDriver {
     }
     async fn claim(&self, me: &str, args: Value) -> R<Value> {
         let me = me.to_string();
-        let minutes = args.get("minutes").cloned().unwrap_or_else(|| xenonet_text::json::number(CLAIM_MINUTES));
+        let minutes = args.get("minutes").cloned().unwrap_or_else(|| xenolib_text::json::number(CLAIM_MINUTES));
         let ask = fields(vec![("paths", args.get("paths").cloned()), ("note", Some(or_null(args.get("note")))), ("minutes", Some(minutes))]);
         // An actor's own token, which the route took from its call: each
         // project its claim is in is decided with it.
@@ -726,7 +726,7 @@ impl Engine for EngineDriver {
         self.now(|e, c| e.touch(c, me, &ask))
     }
     fn session_of_agent(&self, id: &str) -> R<Option<String>> {
-        let Ok(id) = xenonet_model::ids::AgentId::parse(id) else { return Ok(None) };
+        let Ok(id) = xenolib_model::ids::AgentId::parse(id) else { return Ok(None) };
         self.0.store.with(|s| s.db().session_of(&id)).map_err(|e| CoreError::new(e.message))
     }
     fn marked(&self, id: &str) -> bool {
@@ -790,8 +790,8 @@ impl Engine for EngineDriver {
     async fn permission(&self, me: &str, title: Option<String>, body: Value, by: xenonet_api::cores::door::Attestation) -> R<Value> {
         let (w, me) = (self.0.clone(), me.to_string());
         let by = match by {
-            xenonet_api::cores::door::Attestation::Unchecked => xenonet_authz::Attestation::Unchecked,
-            xenonet_api::cores::door::Attestation::ProcessChecked => xenonet_authz::Attestation::ProcessChecked,
+            xenonet_api::cores::door::Attestation::Unchecked => xenolib_authz::Attestation::Unchecked,
+            xenonet_api::cores::door::Attestation::ProcessChecked => xenolib_authz::Attestation::ProcessChecked,
         };
         let out = tokio::task::spawn_blocking(move || crate::compose::runtime::asks::ask(&w, &me, title.as_deref(), &body, by)).await.map_err(|e| CoreError::new(e.to_string()))?;
         out.map_err(|(status, why)| CoreError::status(status, why))

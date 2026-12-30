@@ -39,11 +39,11 @@ use crate::tokens::is_token;
 use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
+use xenolib_model::ids::YOU;
+use xenolib_os::sync::Locked;
+use xenolib_text::json::{number, stringify};
+use xenolib_text::text::{display, truthy};
 use xenonet_adapter::products::{product_of, Product};
-use xenonet_model::ids::YOU;
-use xenonet_os::sync::Locked;
-use xenonet_text::json::{number, stringify};
-use xenonet_text::text::{display, truthy};
 
 const DAY_MS: f64 = 24.0 * 3600e3;
 pub const GRANT_DAYS: [f64; 6] = [1.0, 7.0, 14.0, 30.0, 60.0, 90.0];
@@ -141,7 +141,7 @@ pub trait Host {
     fn marked_revoked(&mut self) -> Vec<String>;
     fn mark_disabled(&mut self, at: f64) -> Result<()>;
     fn clear_disabled(&mut self) -> Result<()>;
-    // The actors' grants (xenonet-authz's Biscuits, minted from this
+    // The actors' grants (xenolib-authz's Biscuits, minted from this
     // machine's token root), by the actor's slug.
     /// You, there, for issuing `slug` a grant with these rights and scopes
     /// or widening one to them: Ok, or why not.
@@ -239,7 +239,7 @@ fn num(v: &Value) -> f64 {
     match v {
         Value::Null => 0.0,
         Value::Number(n) => n.as_f64().unwrap_or(f64::NAN),
-        Value::String(_) => xenonet_text::text::to_number(Some(v)),
+        Value::String(_) => xenolib_text::text::to_number(Some(v)),
         _ => f64::NAN,
     }
 }
@@ -267,7 +267,7 @@ fn parse(c: &Value, fallback: Value) -> Value {
 fn iso(c: &Value) -> Value {
     match c {
         Value::Null => Value::Null,
-        c => Value::String(xenonet_text::time::iso(num(c))),
+        c => Value::String(xenolib_text::time::iso(num(c))),
     }
 }
 
@@ -309,7 +309,7 @@ fn words(value: Option<&Value>, what: &str, max: usize) -> Result<Option<String>
     };
     let blanked = re!(r"[\u0000-\u001f\u007f-\u009f\u2028\u2029\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]").replace_all(text, " ");
     let line = re!(r"[\s\x{FEFF}--\x{85}]+").replace_all(&blanked, " ");
-    let line = xenonet_text::text::trim(&line);
+    let line = xenolib_text::text::trim(&line);
     if line.is_empty() {
         return Ok(None);
     }
@@ -716,7 +716,7 @@ impl Connections {
                     Some(p) => product_of(p).map_or("undefined", |p| p.name).to_string(),
                     None => "an actor of your own".to_string(),
                 };
-                return fail(400.0, "bad-request", format!("{} isn't {wanted}", xenonet_text::text::template(info.get("name"))));
+                return fail(400.0, "bad-request", format!("{} isn't {wanted}", xenolib_text::text::template(info.get("name"))));
             }
             return Ok(Plan { id, create: None });
         }
@@ -843,7 +843,7 @@ impl Connections {
         }
         let asserted = link.as_str() == Some("owner_asserted");
         let identity = account_link.and_then(|a| a.get("identity"));
-        if asserted && !h.identities_has(&xenonet_text::text::template(identity)) {
+        if asserted && !h.identities_has(&xenolib_text::text::template(identity)) {
             return fail(400.0, "bad-request", "pick one of the identities XenoNet knows");
         }
         if self.active_grants(h, t)? >= CONNECTIONS_MAX {

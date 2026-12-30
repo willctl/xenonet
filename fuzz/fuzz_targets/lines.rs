@@ -7,10 +7,10 @@
 // says of a line: its kind and the app's version.
 
 use libfuzzer_sys::fuzz_target;
+use xenolib_text::json;
 use xenonet_adapter::reader::Tailed;
 use xenonet_sources::line_events::{self, LineFile};
 use xenonet_sources::lines::{self, ClaudeLine, CodexLine};
-use xenonet_text::json;
 
 // The tailed apps' readers, made once: what they say of a line doesn't
 // change them.

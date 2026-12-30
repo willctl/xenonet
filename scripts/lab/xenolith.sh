@@ -1,8 +1,8 @@
 # Xenolith's steps inside a lab cell, run as the lab user, for the Xenolith checks
 # (xenolith.mjs). lab.mjs sends this through `adytum exec` to `bash -s`, with the values a step
-# needs set above this text, as it does guest.sh. Xenolith is built from the checkout lab.mjs pushed XenoNet to
-# (~/xenonet/xenolith), and 1.10.0, for the rehearsal, from the tag pushed beside it into a
-# worktree of its own (~/xenolith-1x). Each Xenolith here has its own home and folder under
+# needs set above this text. The current build comes from the same revision as CI.
+# The historical 1.x build comes from a tag in XenoNet's own history.
+# Each Xenolith here has its own home and folder under
 # ~/.local/share/xenonet-lab, runs as a transient user service, and is never installed: nothing
 # here touches a Xenolith a person uses.
 set -euo pipefail
@@ -13,7 +13,7 @@ export XDG_RUNTIME_DIR="/run/user/$(id -u)"
 export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
 
 LAB="$HOME/.local/share/xenonet-lab"
-NEW="$HOME/xenonet/xenolith/rust/target/debug"
+NEW="$HOME/xenonet/.integration/xenolith/rust/target/debug"
 OLD="$HOME/xenolith-1x/xenolith/rust/target/debug"
 # Where the lab's Xenoliths live, and the prefix of their services' names: the rehearsal keeps
 # its own.
@@ -83,17 +83,23 @@ xinit() {
 
 # ---------- the steps xenolith.mjs runs ----------
 
-# 2.0 from the pushed checkout, once per commit: the CLI and the service, without the tray.
+# The pinned checkout, once per commit: the CLI and the service, without the tray.
 xbuild() {
   local head stamp="$NEW/.lab-built"
-  head="$(git -C "$HOME/xenonet" rev-parse HEAD)"
+  local repo="$HOME/xenonet/.integration/xenolith"
+  head=2f61ec44000b81d03552d862ca737a31c0d4c383
+  if [ ! -d "$repo/.git" ]; then
+    git clone -q --no-checkout https://github.com/willctl/xenolith.git "$repo"
+  fi
+  git -C "$repo" cat-file -e "$head^{commit}" 2>/dev/null || git -C "$repo" fetch -q origin "$head"
+  git -C "$repo" checkout -q --detach "$head"
   if [ -x "$NEW/xenolith" ] && [ -x "$NEW/xenolith-service" ] && [ "$(cat "$stamp" 2>/dev/null)" = "$head" ]; then
     echo "built=$head"
     return 0
   fi
-  cd "$HOME/xenonet/xenolith/rust"
+  cd "$HOME/xenonet/.integration/xenolith/rust"
   rustup toolchain install >/dev/null
-  CARGO_PROFILE_DEV_DEBUG=0 cargo build -q -p xenolith-cli -p xenolith-service
+  CARGO_PROFILE_DEV_DEBUG=0 cargo build --locked -q -p xenolith-cli -p xenolith-service
   echo "$head" >"$stamp"
   echo "built=$head"
 }
@@ -186,7 +192,7 @@ console.log(JSON.stringify(out));
 EOF
 }
 
-# ---------- the rehearsal (phase 6 revision 33g) ----------
+# ---------- rollback test ----------
 
 stage() { echo "stage=$1 $2 ${*:3}"; }
 die() {

@@ -5,9 +5,9 @@
 use serde_json::{json, Map, Value};
 use std::collections::hash_map::Entry;
 use std::fmt::Write as _;
-use xenonet_text::json::{number, number_string};
-use xenonet_text::text::{display, to_number, truthy};
-use xenonet_text::utf16;
+use xenolib_text::json::{number, number_string};
+use xenolib_text::text::{display, to_number, truthy};
+use xenolib_text::utf16;
 
 fn base(p: &Value) -> String {
     let s = display(p);
@@ -30,7 +30,7 @@ fn get<'a>(v: &'a Value, k: &str) -> Option<&'a Value> {
 
 // A JS Map key for a value: values of different types stay apart.
 fn map_key(v: Option<&Value>) -> String {
-    v.map_or_else(|| "u".into(), |v| xenonet_text::json::stringify(v, 0))
+    v.map_or_else(|| "u".into(), |v| xenolib_text::json::stringify(v, 0))
 }
 
 struct Per {
@@ -137,7 +137,7 @@ pub fn summarize<E>(events: &[Value], since: f64, until: f64, title_of: &mut dyn
             (s.tool_calls + s.turns * 5.0, Value::Object(m))
         })
         .collect();
-    xenonet_text::sort::sort_by(&mut sessions, |a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+    xenolib_text::sort::sort_by(&mut sessions, |a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
     let mut t = [0.0f64; 6];
     for (_, s) in &sessions {
         t[0] += 1.0;
@@ -165,7 +165,7 @@ pub fn long_date(ms: f64) -> String {
         return "Invalid Date".into();
     }
     let days = ((ms + utf16::local_offset_ms(ms)) / 86_400_000.0).floor() as i64;
-    let (_, m, d) = xenonet_text::time::civil_from_days(days);
+    let (_, m, d) = xenolib_text::time::civil_from_days(days);
     format!("{}, {} {d}", WEEKDAYS[days.rem_euclid(7) as usize], MONTHS[(m - 1) as usize])
 }
 
@@ -226,7 +226,7 @@ pub fn day_log<E>(events: &[Value], now: f64, hooks: DayHooks<'_, E>, live: Opti
     let busiest = hours.iter().position(|&h| h == max).unwrap_or(0);
     let today: Vec<&Value> = events.iter().filter(|e| to_number(get(e, "ts")) >= midnight).collect();
     let ts_of = |e: Option<&&Value>| e.and_then(|e| get(e, "ts")).filter(|v| !v.is_null()).cloned().unwrap_or(Value::Null);
-    xenonet_text::sort::sort_by(&mut projects, |a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+    xenolib_text::sort::sort_by(&mut projects, |a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
     let mut top = Vec::new();
     let mut name_of = hooks.name_of;
     for (id, n) in projects.into_iter().take(5) {
@@ -260,7 +260,7 @@ pub fn summary_text(sum: &Value, label: &str) -> String {
     let mut lines = vec![format!("{label}: {} sessions, {} turns, {} tool calls, {} files edited, {} errors.", t("sessions"), t("turns"), t("toolCalls"), t("files"), t("errors"))];
     for s in sum.get("sessions").and_then(Value::as_array).map_or(&[][..], Vec::as_slice).iter().take(12) {
         let tools = get(s, "tools").and_then(Value::as_object).map_or_else(String::new, |m| m.iter().map(|(k, v)| format!("{k} {}", display(v))).collect::<Vec<_>>().join(", "));
-        let files: Vec<String> = get(s, "files").and_then(Value::as_array).map_or_else(Vec::new, |f| f.iter().map(|x| xenonet_text::text::join_item(Some(x))).collect());
+        let files: Vec<String> = get(s, "files").and_then(Value::as_array).map_or_else(Vec::new, |f| f.iter().map(|x| xenolib_text::text::join_item(Some(x))).collect());
         let mut line = format!(
             "- {} \"{}\": {} turns, {} tool calls ({})",
             tpl(get(s, "app")),

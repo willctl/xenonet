@@ -249,9 +249,9 @@ A request's body and an answer are 8 MiB at most each, or the caller gets 413. E
 
 ### Xenolith between machines
 
-Xenolith isn't a published service. It syncs spaces on its own protocol, `xenolith/sync/2`: on its own endpoint, or, in shared mode, through XenoNet's forward, which carries it to the machines of your networks for Xenolith once you allow its grant in **Network settings › Shared context**. [Sync between machines](../../xenolith/README.md#sync-between-machines) has the steps.
+Xenolith isn't a published service. It syncs spaces on its own protocol, `xenolith/sync/2`: on its own endpoint, or, in shared mode, through XenoNet's forward, which carries it to the machines of your networks for Xenolith once you allow its grant in **Network settings › Shared context**. [Sync between machines](https://github.com/willctl/xenolith/blob/main/docs/sync.md) has the steps.
 
-On the map, a project space is tied to its project by the project's id only when its folder's `xenolith-space.json` is signed by the context key Xenolith's grant names, and the space's owner owns the project. Any other space shows by its folder's name, and one about a project someone else owns says so ([the space marker](../../xenolith/FORMAT.md#the-space-marker)).
+On the map, a project space is tied to its project by the project's id only when its folder's `xenolith-space.json` is signed by the context key Xenolith's grant names, and the space's owner owns the project. Any other space shows by its folder's name, and one about a project someone else owns says so ([the space marker](https://github.com/willctl/xenolith/blob/main/FORMAT.md#the-space-marker)).
 
 ## When a machine is away
 

@@ -6,8 +6,7 @@ Lima cell that runs Claude Code, the Codex CLI and a headless XenoNet,
 which joins a network with the Mac's
 ([network.md](../../docs/guide/network.md)). The cells reach each other on a
 LAN of their own, so the checks can test XenoNet's transport between
-machines: direct paths, your own relays, mailboxes and catch-up, which phase
-5 of the rewrite builds ([direction.md](../../docs/design/direction.md)).
+machines: direct paths, your own relays, mailboxes and catch-up.
 mDNS can't cross the cells' LAN (below). The lab has two Linux cells, and
 a third that holds many peers in containers (below).
 
@@ -184,13 +183,8 @@ The ones that need only a network also run across the peers with no owner
 (`peers check`, below). Each prints one line:
 
 - `ok` or `FAIL`;
-- `wait`: not in this build yet. The check needs phase 5 code that the
-  cells' XenoNet was built without. The lab looks for the commit that lands
-  each piece in the history the cell was built from, by its subject
-  (`LANDS` in `transport.mjs`): `feat(net): … link/2 …` (commit 9),
-  `… holder …` (10), `… mailboxes …` (11), `… several networks …` (13)
-  and `… self-hosted relays …` (13b, the own relays the relay checks need).
-  `push` the cells once it lands;
+- `wait` means the build lacks a required capability. Check the cell's
+  revision and run `push` to install the current build.
 - `owner`: the check needs something only you can set up, and says what;
   with the stand-in an agent uses instead;
 - `skip`: vm1 and vm2 aren't both running. The line still says what this
@@ -247,8 +241,7 @@ what's there today (`network`, `hosts[].id`, `hosts[].online`, `frozen`):
 hello) and `self.hlcAheadMs` (this machine's HLC ahead of its own clock).
 The skew check also looks for vm2 in `xenonet doctor --json`, and the relay
 checks read its relay rows (`network.relay.<host:port>`), `relaysHere.url`
-(the machine's home relay) and the relays' metrics. The phase 5
-commit that adds each one names it so, or changes `transport.mjs` with it.
+(the machine's home relay) and the relays' metrics.
 
 ### Setting up the network (you)
 
@@ -373,17 +366,13 @@ npm run lab -- peers rm       # removes adytum-lab-peers and its containers, by 
 
 After the transport checks, `check` runs Xenolith's (`xenolith.mjs`, with
 the steps inside a cell in `xenolith.sh`). They print the same five words.
-A check waits (`wait`) until the history the cell was built from has the
-commit that lands what it needs, found by its subject (`XLANDS` in
-`xenolith.mjs`): `feat(xenolith): … upgrade …`, `… sync/2 …`, `… join/1 …`,
-`… holding …` (holders), `feat(xenolith,…): … shared mode …`, and one that
-isn't built yet, the commit that lets XenoNet mint Xenolith's grant
-(`key(id)` and `forward(xenolith/sync/2)`), whose subject names
-"Xenolith's grant".
+The lab checks the capabilities of the cell build before starting a
+scenario. A missing grant or unavailable machine can prevent a scenario
+from running. Read the result for each check.
 
-**How Xenolith gets into a cell.** As XenoNet does: from the checkout `push`
-put in `~/xenonet`. The first Xenolith check builds `xenolith` and
-`xenolith-service` in `~/xenonet/xenolith/rust` (debug, without the tray),
+**How Xenolith gets into a cell.** The lab fetches the pinned revision
+from [Xenolith](https://github.com/willctl/xenolith). The first Xenolith check builds `xenolith` and
+`xenolith-service` in `~/xenonet/.integration/xenolith/rust` (debug, without the tray),
 once per commit; the first build takes several minutes. Nothing is
 installed. Each lab Xenolith has its own home and folder in
 `~/.local/share/xenonet-lab/xenolith/<name>/` (`curator` in vm1, `member` in
@@ -400,37 +389,12 @@ run instead.
 
 | Check | What it shows | Needs | You set up | An agent uses instead | What it changes |
 |---|---|---|---|---|---|
-| `xenolith-join` | vm2 joins vm1's `project:atlas-api` in own mode, by `xenolith invite` on vm1 and `xenolith join` on vm2, and vm1's page reaches vm2; vm1's share names vm2's endpoint at write | vm1, vm2; sync/2, join/1 | nothing, unless the invite is refused | `crates/net/tests/join.rs`, `xenolith/test/join.mjs` | a new curator in vm1 and member in vm2, which stay for the next checks |
-| `xenolith-notes` | a note left on vm2 reaches vm1's inbox by sync, stamped `key:<vm2's key>`, source `agent`; the page vm1 files comes back to vm2 | as above | as above | `xenolith/test/sync.mjs` | a note and a page in vm1, which stay |
-| `xenolith-offline` | vm2's Xenolith stopped while vm1's page changes catches up when it's back; a note left on vm2 with vm1 stopped reaches vm1 when it's back | as above | as above | `xenolith/test/sync.mjs` | stops vm2's Xenolith, then vm1's, and starts both again |
-| `xenolith-holder` | with vm1's Xenolith stopped, vm2 fills its gap from vm3's holder copy | vm1, vm2, vm3; holders | a third cell: the lab has none, so this skips | `crates/net/tests/holders.rs` | a member in vm3 at read; stops vm2's, then vm1's, and starts both again |
+| `xenolith-join` | vm2 joins vm1's `project:atlas-api` in own mode, by `xenolith invite` on vm1 and `xenolith join` on vm2, and vm1's page reaches vm2; vm1's share names vm2's endpoint at write | vm1, vm2; sync/2, join/1 | nothing, unless the invite is refused | [join.rs](https://github.com/willctl/xenolith/blob/main/rust/crates/net/tests/join.rs), [join.mjs](https://github.com/willctl/xenolith/blob/main/test/join.mjs) | a new curator in vm1 and member in vm2, which stay for the next checks |
+| `xenolith-notes` | a note left on vm2 reaches vm1's inbox by sync, stamped `key:<vm2's key>`, source `agent`; the page vm1 files comes back to vm2 | as above | as above | [sync.mjs](https://github.com/willctl/xenolith/blob/main/test/sync.mjs) | a note and a page in vm1, which stay |
+| `xenolith-offline` | vm2's Xenolith stopped while vm1's page changes catches up when it's back; a note left on vm2 with vm1 stopped reaches vm1 when it's back | as above | as above | [sync.mjs](https://github.com/willctl/xenolith/blob/main/test/sync.mjs) | stops vm2's Xenolith, then vm1's, and starts both again |
+| `xenolith-holder` | with vm1's Xenolith stopped, vm2 fills its gap from vm3's holder copy | vm1, vm2, vm3; holders | a third cell: the lab has none, so this skips | [holders.rs](https://github.com/willctl/xenolith/blob/main/rust/crates/net/tests/holders.rs) | a member in vm3 at read; stops vm2's, then vm1's, and starts both again |
 | `xenolith-shared` | with both cells in a XenoNet network and Xenolith's grant in each, a space shared into the network reaches vm2 over XenoNet's forward, vm1 a bound, connected peer | vm1, vm2; shared mode, Xenolith's grant | the network, the grants, the share (below) | `crates/xenonet-service/tests/xenolith.rs` | the lab's Xenoliths, when the checks before haven't made them |
-| `xenolith-rehearsal` | the cutover's rehearsal: a 1.x curator and satellite with a queued note, 2.0's `upgrade --run`, `upgrade --undo`, and 1.x syncing again | vm1; the upgrade gate | 1.10.0's tag in this checkout | the upgrade tests in `xenolith/test/spaces.mjs` | builds 1.10.0 in `~/xenolith-1x`; two Xenoliths on vm1's 127.0.0.1, deleted afterwards |
-
-**The rehearsal** (phase 6's revision 33, step g) runs in vm1 alone,
-since 1.x serves only on 127.0.0.1. `check` pushes the tag
-`xenolith-v1.10.0` to the branch `xenolith-1x` in vm1, builds it in a
-worktree of its own, `~/xenolith-1x`, and then, in
-`~/.local/share/xenonet-lab/xenolith-rehearsal/`, one line a stage:
-
-1. `built`: both builds are there;
-2. `1x-synced`: a 1.x curator ("desk", HTTP on 127.0.0.1:47863) with a page,
-   and a 1.x satellite ("tower", 47864) paired with `pair offer` and
-   `pair join`, holding the page;
-3. `queued`: desk stopped, a note left on tower waits in its inbox;
-4. `upgraded`: both stopped and copied (folder, config and state), 2.0
-   started on each (sync on 127.0.0.1:47861 and 47862), its dry run says
-   the upgrade waits and the folders are untouched, `upgrade --run` on
-   desk then tower; desk's space has its marker, and tower's copy is moved aside
-   with the queued note in it;
-5. `rolledback`: the written rollback order, `upgrade --undo` on both with
-   2.0 running, 2.0 stopped, the config and state put back from the copy;
-   both folders are as 1.x left them, byte for byte;
-6. `1x-again`: 1.x started again on both, and tower's queued note reaches
-   desk.
-
-The first FAIL ends it. Everything it made is deleted afterwards; the
-worktree and its build stay for the next run.
+| `xenolith-rehearsal` | verifies rollback with a queued note and an isolated compatibility fixture | vm1 | access to the fixture tag | [upgrade tests](https://github.com/willctl/xenolith/blob/main/test/spaces.mjs) | two temporary loopback services |
 
 ### What you set up for Xenolith
 
@@ -440,7 +404,7 @@ worktree and its build stay for the next run.
   `npm run lab -- check --only xenolith-rehearsal`.
 - **A join by hand**, only when vm1's invite is refused. In vm1
   (`LIMA_HOME=~/.adytum/lima limactl shell adytum-lab-vm1 sudo -iu cell`), with the lab curator's home and folder,
-  `XENOLITH_HOME=~/.local/share/xenonet-lab/xenolith/curator/home XENOLITH_DIR=~/.local/share/xenonet-lab/xenolith/curator/wiki ~/xenonet/xenolith/rust/target/debug/xenolith invite project:atlas-api --level write`.
+  `XENOLITH_HOME=~/.local/share/xenonet-lab/xenolith/curator/home XENOLITH_DIR=~/.local/share/xenonet-lab/xenolith/curator/wiki ~/xenonet/.integration/xenolith/rust/target/debug/xenolith invite project:atlas-api --level write`.
   In vm2, the same with `member` for `curator`:
   `… xenolith join <the invite> --at <vm1's eth0 address>:47851`, and type
   the code vm1 showed when it asks. The code works once, for ten minutes.

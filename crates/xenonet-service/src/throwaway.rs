@@ -12,8 +12,8 @@
 
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
-use xenonet_id::keys::HostKey;
-use xenonet_id::sign::{KeyHome, SeedSigner, Signer};
+use xenolib_id::keys::HostKey;
+use xenolib_id::sign::{KeyHome, SeedSigner, Signer};
 
 pub const FILE: &str = "throwaway.json";
 /// The binary's name, which it checks of itself.
@@ -72,10 +72,10 @@ fn key_files(state: &Path) -> [(&'static str, PathBuf); 3] {
 /// hardware one, which no test run has).
 fn key_id(file: &Path) -> Option<String> {
     let v: Value = serde_json::from_str(&std::fs::read_to_string(file).ok()?).ok()?;
-    if let Some(seed) = v["seed"].as_str().and_then(xenonet_id::codec::unb64_n::<32>) {
+    if let Some(seed) = v["seed"].as_str().and_then(xenolib_id::codec::unb64_n::<32>) {
         return Some(SeedSigner::from_seed(&seed, KeyHome::File).ok()?.public().id());
     }
-    let (sign, seal) = (v["sign"].as_str().and_then(xenonet_id::codec::unb64_n::<32>)?, v["seal"].as_str().and_then(xenonet_id::codec::unb64_n::<32>)?);
+    let (sign, seal) = (v["sign"].as_str().and_then(xenolib_id::codec::unb64_n::<32>)?, v["seal"].as_str().and_then(xenolib_id::codec::unb64_n::<32>)?);
     Some(HostKey::from_secrets(&sign, seal).ok()?.key_id())
 }
 
@@ -156,7 +156,7 @@ pub fn check(s: &Start<'_>) -> Result<Run, String> {
             keys.insert(name.into(), json!(key_id(&path).ok_or("the run's key can't be read back")?));
         }
         let text = json!({ "v": 1, "run": s.run, "until": until, "keys": keys });
-        xenonet_id::keys::write_private(&file, format!("{}\n", serde_json::to_string_pretty(&text).unwrap_or_default()).as_bytes()).map_err(|e| e.message)?;
+        xenolib_id::keys::write_private(&file, format!("{}\n", serde_json::to_string_pretty(&text).unwrap_or_default()).as_bytes()).map_err(|e| e.message)?;
         return Ok(Run { run: s.run.into(), until });
     }
     let Ok(text) = std::fs::read_to_string(&file) else {
@@ -203,7 +203,7 @@ pub fn defaults(home: &str, xdg_state: Option<&str>, xdg_cache: Option<&str>) ->
     let mut out = Vec::new();
     for name in ["XenoNet", "XenoNet Dev"] {
         for (kind, xdg) in [("state", xdg_state), ("cache", xdg_cache)] {
-            out.push(PathBuf::from(xenonet_os::dirs::app_dir(kind, xdg, None, "linux", home, name)));
+            out.push(PathBuf::from(xenolib_os::dirs::app_dir(kind, xdg, None, "linux", home, name)));
         }
     }
     out
@@ -217,7 +217,7 @@ pub fn prepare(config: &mut xenonet_http::config::Config, exe: &str) -> Result<(
     let run = get("XENONET_THROWAWAY").unwrap_or_default();
     let hours = get("XENONET_THROWAWAY_HOURS").and_then(|h| h.parse::<i64>().ok()).unwrap_or(DEFAULT_HOURS);
     let defaults = defaults(&config.home, get("XDG_STATE_HOME").as_deref(), get("XDG_CACHE_HOME").as_deref());
-    let now = xenonet_net::node::now_ms() as i64;
+    let now = xenolib_net::node::now_ms() as i64;
     let start = Start {
         exe,
         linux: cfg!(target_os = "linux"),
@@ -385,7 +385,7 @@ mod tests {
         let d = dir("rootid");
         check(&start(&d, &[])).unwrap();
         let root = d.join("identity").join("root.json");
-        let write = |seed: [u8; 32]| std::fs::write(&root, json!({ "v": 1, "kind": "file", "seed": xenonet_id::codec::b64(&seed) }).to_string()).unwrap();
+        let write = |seed: [u8; 32]| std::fs::write(&root, json!({ "v": 1, "kind": "file", "seed": xenolib_id::codec::b64(&seed) }).to_string()).unwrap();
         write([1; 32]);
         assert!(check(&start(&d, &[])).is_ok(), "founded: recorded");
         let kept: Value = serde_json::from_str(&std::fs::read_to_string(d.join(FILE)).unwrap()).unwrap();

@@ -1,13 +1,6 @@
-// Xenolith in the lab: the checks of phase 6's commit 27, which `npm run lab -- check` runs
-// after the transport's. vm1 curates a space and vm2 joins it in own mode, by `xenolith invite`
-// on vm1 and `xenolith join` on vm2 over xenolith/join/1; a page and a note go between them; vm2
-// is offline, then catches up; a third VM, when the lab has one, fills vm2 from its holder copy
-// with vm1 stopped; shared mode over XenoNet's forward, once the owner has the VMs in a network
-// and Xenolith's grant can be minted; and the cutover's rehearsal (phase 6 revision 33g): a 1.x
-// curator and satellite with a queued note, 2.0's `upgrade --run`, `upgrade --undo`, and 1.x
-// syncing again.
+// Verify joining, offline delivery, holders, forwarding and rollback across lab cells.
 //
-// Xenolith is built in each VM from the checkout lab.mjs pushed there, as XenoNet is, and 1.10.0
+// Xenolith is built in each VM from the revision pinned by CI, and 1.10.0
 // from its tag (xenolith.sh). Each lab Xenolith has its own home and folder in the VM and runs as
 // a transient user service; nothing is installed.
 //
@@ -20,24 +13,21 @@ import { randomBytes } from "node:crypto";
 import { OWNER as NET_OWNER, sharedNetwork } from "./transport.mjs";
 import { VMS, shellLine } from "./config.mjs";
 
-// The pieces the checks wait on, by the subject of the commit that lands each on main, which the
-// lab looks for in the history the VM's checkout was built from. The last isn't built: the commit
-// that lets XenoNet mint Xenolith's grant (key(id) and forward(xenolith/sync/2)) names "Xenolith's
-// grant" in its subject.
+// Match the capabilities available in the lab build.
 export const XLANDS = {
-  upgrade: { where: "phase 6, the upgrade gate", subject: /^feat\(xenolith\)!?: .*\bupgrade\b/i },
-  "sync/2": { where: "phase 6 commit 13", subject: /^feat\(xenolith\)!?: .*\bsync\/2\b/i },
-  "join/1": { where: "phase 6 commit 14", subject: /^feat\(xenolith\)!?: .*\bjoin\/1\b/i },
-  holders: { where: "phase 6 commit 15", subject: /^feat\(xenolith\)!?: .*\b(holders?|holding)\b/i },
-  "shared mode": { where: "phase 6 commit 16", subject: /^feat\([^)]*\bxenolith\b[^)]*\)!?: .*\bshared mode\b/i },
-  "Xenolith's grant": { where: "not built yet: XenoNet minting Xenolith's grant", subject: /^feat\([^)]*\)!?: .*\bXenolith'?s grant\b/i },
+  upgrade: { subject: /^feat\(xenolith\)!?: .*\bupgrade\b/i },
+  "sync/2": { subject: /^feat\(xenolith\)!?: .*\bsync\/2\b/i },
+  "join/1": { subject: /^feat\(xenolith\)!?: .*\bjoin\/1\b/i },
+  holders: { subject: /^feat\(xenolith\)!?: .*\b(holders?|holding)\b/i },
+  "shared mode": { subject: /^feat\([^)]*\bxenolith\b[^)]*\)!?: .*\bshared mode\b/i },
+  "Xenolith's grant": { subject: /^feat\([^)]*\)!?: .*\bXenolith'?s grant\b/i },
 };
 
 export function xmissing(needs, subjects) {
   return needs.filter((n) => !subjects.some((s) => XLANDS[n].subject.test(s)));
 }
 
-export const xwaitsOn = (pieces) => `waits on ${pieces.map((p) => `${p} (${XLANDS[p].where})`).join(", ")}`;
+export const xwaitsOn = (pieces) => `waits on ${pieces.join(", ")}`;
 
 export const SPACE = "project:atlas-api";
 export const SYNC_PORT = 47851;
@@ -48,7 +38,7 @@ export const OLD_BRANCH = "xenolith-1x";
 export const NAMES = { vm1: "curator", vm2: "member", vm3: "holder" };
 export const REHEARSAL = ["built", "1x-synced", "queued", "upgraded", "rolledback", "1x-again"];
 
-const XBIN = "~/xenonet/xenolith/rust/target/debug/xenolith";
+const XBIN = "~/xenonet/.integration/xenolith/rust/target/debug/xenolith";
 const as = (vm) => `XENOLITH_HOME=~/.local/share/xenonet-lab/xenolith/${NAMES[vm]}/home XENOLITH_DIR=~/.local/share/xenonet-lab/xenolith/${NAMES[vm]}/wiki ${XBIN}`;
 
 // What the owner runs, which the lab can't.

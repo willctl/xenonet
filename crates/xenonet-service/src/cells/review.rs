@@ -133,7 +133,7 @@ pub fn open(runs: &Path, id: &str) -> Result<RunFiles, String> {
 /// A name or a line as one safe line: control characters and the invisible
 /// ones that reorder or hide text shown as `\x1b`, `\u{202e}` and the like.
 pub fn escape(text: &str) -> String {
-    xenonet_text::shown::escape(text, false)
+    xenolib_text::shown::escape(text, false)
 }
 
 /// One file of the change, before it is shown or written.
@@ -705,7 +705,7 @@ const SHOW_MAX: u64 = 512 * 1024;
 
 /// A unified diff of `old` to `new`, three lines of context. Lines are compared as
 /// bytes, so two lines that are shown alike but differ never compare equal; each is
-/// rendered (see `xenonet_text::shown::render`) only to be written out.
+/// rendered (see `xenolib_text::shown::render`) only to be written out.
 fn unified(path: &str, kind: Kind, old: &[u8], new: &[u8]) -> Option<String> {
     use std::fmt::Write as _;
     let a: Vec<&[u8]> = old.split_inclusive(|b| *b == b'\n').collect();
@@ -775,7 +775,7 @@ fn unified(path: &str, kind: Kind, old: &[u8], new: &[u8]) -> Option<String> {
         for (o, line) in slice {
             let bare = line.strip_suffix(b"\n");
             out.push(*o);
-            out.push_str(&xenonet_text::shown::render(bare.unwrap_or(line), true));
+            out.push_str(&xenolib_text::shown::render(bare.unwrap_or(line), true));
             out.push('\n');
             if bare.is_none() {
                 out.push_str("\\ No newline at end of file\n");

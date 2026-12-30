@@ -10,9 +10,12 @@
 
 use serde_json::Value;
 use std::borrow::Cow;
-use xenonet_os::fs::FsError;
-use xenonet_os::nodepath::{Style, NATIVE};
-use xenonet_os::paths::path_style;
+use xenolib_os::fs::FsError;
+use xenolib_os::nodepath::{Style, NATIVE};
+use xenolib_os::paths::path_style;
+use xenolib_text::json::{self, number_string};
+use xenolib_text::ordered::OrderedMap;
+use xenolib_text::text::{display, is_blank};
 use xenonet_schema::drift::clean_version;
 use xenonet_sources::native::files::Files;
 use xenonet_sources::native::{
@@ -20,9 +23,6 @@ use xenonet_sources::native::{
     VENDOR_FAILED,
 };
 use xenonet_sources::session::{RunSession, Via};
-use xenonet_text::json::{self, number_string};
-use xenonet_text::ordered::OrderedMap;
-use xenonet_text::text::{display, is_blank};
 
 pub const SOURCE: &str = "anysphere/cursor/hook-input";
 const READ_MAX: f64 = (4u64 << 20) as f64;
@@ -43,8 +43,8 @@ fn field<'a>(v: &'a Value, k: &str) -> Option<&'a Value> {
 fn date_of(v: Option<&Value>) -> Option<f64> {
     match v {
         None | Some(Value::Null) => None,
-        Some(Value::String(s)) => xenonet_text::time::parse_iso(s),
-        Some(other) => xenonet_text::time::parse_iso(&display(other)),
+        Some(Value::String(s)) => xenolib_text::time::parse_iso(s),
+        Some(other) => xenolib_text::time::parse_iso(&display(other)),
     }
 }
 
@@ -369,7 +369,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("cursor-hooks.ndjson").to_string_lossy().into_owned();
         let at = "2026-10-16T12:00:00.000Z";
-        let now = xenonet_text::time::parse_iso(at).unwrap();
+        let now = xenolib_text::time::parse_iso(at).unwrap();
         let line = |hook: &str, extra: &str| {
             format!("{{\"hook_event_name\":\"{hook}\",\"conversation_id\":\"6b0e5f1c-1111\",\"workspace_roots\":[\"/w/atlas\"],\"at\":\"{at}\"{extra}}}\n")
         };
@@ -400,7 +400,7 @@ mod tests {
         let file = dir.join("cursor-hooks.ndjson").to_string_lossy().into_owned();
         std::fs::write(&file, lines).unwrap();
         let mut c = Cursor::new();
-        let now = xenonet_text::time::parse_iso("2026-10-16T12:01:00.000Z").unwrap();
+        let now = xenolib_text::time::parse_iso("2026-10-16T12:01:00.000Z").unwrap();
         c.read(Some(&file), now, &mut StdFiles, &mut no_check).unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
         c
@@ -419,7 +419,7 @@ mod tests {
     fn a_turn_cursors_agent_ran_is_its_session_and_its_subagents() {
         let c = read_lines("contract", &contract("hook-lines.ndjson"));
         assert_eq!(c.runs.keys().collect::<Vec<_>>(), [PARENT, CHILD]);
-        let at = |t: &str| xenonet_text::time::parse_iso(t);
+        let at = |t: &str| xenolib_text::time::parse_iso(t);
         let (parent, child) = (c.runs.get(PARENT).unwrap(), c.runs.get(CHILD).unwrap());
         assert_eq!((parent.cwd.as_deref(), parent.parent_id.as_deref(), parent.ended_at), (Some("/w/atlas"), None, at("2026-10-16T12:00:05.000Z")));
         assert_eq!(parent.edits.keys().collect::<Vec<_>>(), ["/w/atlas/parent.txt"]);
@@ -457,7 +457,7 @@ mod tests {
     fn a_stop_after_the_end_starts_nothing_and_another_turn_does() {
         // As Cursor's agent writes them when a run fails.
         let failed = line(1, "sessionStart", "6b0e5f1c", "") + &line(2, "sessionEnd", "6b0e5f1c", ",\"reason\":\"error\"") + &line(3, "stop", "6b0e5f1c", ",\"status\":\"error\"");
-        assert_eq!(read_lines("failed", &failed).runs.get("cursor:6b0e5f1c").unwrap().ended_at, xenonet_text::time::parse_iso("2026-10-16T12:00:02.000Z"));
+        assert_eq!(read_lines("failed", &failed).runs.get("cursor:6b0e5f1c").unwrap().ended_at, xenolib_text::time::parse_iso("2026-10-16T12:00:02.000Z"));
         let again = failed + &line(4, "sessionStart", "6b0e5f1c", "");
         assert_eq!(read_lines("again", &again).runs.get("cursor:6b0e5f1c").unwrap().ended_at, None);
     }

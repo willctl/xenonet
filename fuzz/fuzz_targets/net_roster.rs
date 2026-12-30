@@ -17,8 +17,8 @@
 
 use libfuzzer_sys::fuzz_target;
 use serde_json::Value;
+use xenolib_net::roster::{Entry, GatewayAt, Offered, Op, Roster, Settings, Start, Wake};
 use xenonet_fuzz::net::{self, Choices};
-use xenonet_net::roster::{Entry, GatewayAt, Offered, Op, Roster, Settings, Start, Wake};
 
 const OPS: [Op; 9] = Op::ALL;
 const RELAYS: [&str; 4] = ["https://relay.example.net", "http://192.168.1.20:3340", "https://u:t@relay.example.net", "https://relay.example.net/?token=x"];
@@ -44,7 +44,7 @@ fn holds(r: &Roster) {
     assert!(v.is_window(&v.founder));
     assert!(v.member(&v.gateway).is_some(), "the gateway's host left the network");
     assert!(v.mailboxes.iter().all(|m| v.member(m).is_some()), "a mailbox isn't a member");
-    assert!(v.relays.iter().all(|u| xenonet_net::roster::is_relay_url(u)), "a relay URL carries a credential");
+    assert!(v.relays.iter().all(|u| xenolib_net::roster::is_relay_url(u)), "a relay URL carries a credential");
     let back = Roster::from_json_with(net::policy(), &r.to_json()).expect("a roster reads back from its own JSON");
     assert_eq!(back.view(), r.view());
     assert_eq!(back.head(), r.head());
@@ -200,7 +200,7 @@ fuzz_target!(|data: &[u8]| {
                 let s = c.below(net::HOSTS.len());
                 let _ = b.sign_by(net::HOSTS[s], &net::machine_key(s));
                 a.merge_signers(&b);
-                assert!(a.signers.len() <= xenonet_net::roster::MAX_SIGNERS);
+                assert!(a.signers.len() <= xenolib_net::roster::MAX_SIGNERS);
                 offer(&mut r, a);
             }
             _ => {

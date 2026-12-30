@@ -15,7 +15,7 @@
 //! machine's wake setting and your consent for the session (`may_wake`); a
 //! message that may not wake anything still waits for the next turn. Who
 //! may send the message at all was decided where it came in (a message
-//! from another machine by xenonet-authz, at the receiver).
+//! from another machine by xenolib-authz, at the receiver).
 //!
 //! The records are the router's; what it asks of the machine and the other
 //! cores (the clock, the engine's views and store, the policy, the
@@ -26,7 +26,7 @@ use super::{template, text_of, truthy, Delivered, Result};
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 use std::sync::Mutex;
-use xenonet_os::sync::Locked;
+use xenolib_os::sync::Locked;
 
 pub const ACK_MS: f64 = 60e3;
 
@@ -206,8 +206,8 @@ impl Rec {
         m.insert("from".into(), Value::String(self.from.clone()));
         m.insert("state".into(), Value::String(self.state.into()));
         m.insert("how".into(), self.how.map_or(Value::Null, |h| Value::String(h.into())));
-        m.insert("at".into(), xenonet_text::json::number(self.at));
-        m.insert("ackedAt".into(), self.acked_at.map_or(Value::Null, xenonet_text::json::number));
+        m.insert("at".into(), xenolib_text::json::number(self.at));
+        m.insert("ackedAt".into(), self.acked_at.map_or(Value::Null, xenolib_text::json::number));
         m.insert("why".into(), self.why.clone().map_or(Value::Null, Value::String));
         if let Some(n) = &self.from_name {
             m.insert("fromName".into(), Value::String(n.clone()));
@@ -880,7 +880,7 @@ mod tests {
         let id = store.send(&json!({ "sender": "you", "target": S, "body": "hi", "recipients": [S] }), 1.0).unwrap();
         (
             Fake { router, store, typed, hooked, took: vec![], pushes: 0, armed: 0, ended: false, for_good: None, resumed: 0 },
-            json!({ "id": id, "from": xenonet_model::ids::YOU, "to": [S], "text": "hi" }),
+            json!({ "id": id, "from": xenolib_model::ids::YOU, "to": [S], "text": "hi" }),
         )
     }
 
@@ -915,7 +915,7 @@ mod tests {
         assert_eq!((resumed, way), (0, false), "{rec}");
         // Not even with the end of a start it asked for, which wakes without your allowance.
         assert_eq!(went(other, true, true).0, 0);
-        assert_eq!((went("you", true, false).0, went(xenonet_model::ids::YOU, true, false).0), (1, 1), "your message is your word");
+        assert_eq!((went("you", true, false).0, went(xenolib_model::ids::YOU, true, false).0), (1, 1), "your message is your word");
     }
 
     #[test]

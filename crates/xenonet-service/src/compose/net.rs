@@ -1,5 +1,5 @@
 //! What this machine keeps of its network and its person
-//! (`xenonet_net::persist::Persist`), in the store: the network's row, its
+//! (`xenolib_net::persist::Persist`), in the store: the network's row, its
 //! roster and each person's chain as chain entries, how this machine stood
 //! in it, the services published, the presence blocks taken and the token
 //! roots' certificates
@@ -10,16 +10,16 @@
 
 use serde_json::Value;
 use std::sync::Arc;
-use xenonet_id::codec::{b64, unb64_n};
-use xenonet_net::feed::{Compacted, FeedEntry, Fork, Pos};
-use xenonet_net::files::NetFile;
-use xenonet_net::holder::Held;
-use xenonet_net::identity::person::{self, PersonPolicy};
-use xenonet_net::mailbox::Mail;
-use xenonet_net::persist::{Persist, Person, Seen, WriterAt};
-use xenonet_net::roster::{self, NetworkPolicy};
-use xenonet_net::share::Sharing;
-use xenonet_net::{NetError, R};
+use xenolib_id::codec::{b64, unb64_n};
+use xenolib_net::feed::{Compacted, FeedEntry, Fork, Pos};
+use xenolib_net::files::NetFile;
+use xenolib_net::holder::Held;
+use xenolib_net::identity::person::{self, PersonPolicy};
+use xenolib_net::mailbox::Mail;
+use xenolib_net::persist::{Persist, Person, Seen, WriterAt};
+use xenolib_net::roster::{self, NetworkPolicy};
+use xenolib_net::share::Sharing;
+use xenolib_net::{NetError, R};
 use xenonet_store::net::{self as kept, Network};
 use xenonet_store::{Db, StoreError};
 
@@ -204,7 +204,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let open = || -> Arc<dyn Persist> { Arc::new(StorePersist(Arc::new(Db::open(&dir).unwrap()))) };
         let kept = open();
-        let identity = xenonet_net::identity::Identity::open(dir.join("identity"), kept.clone(), Some(Arc::new(xenonet_keys::Fake { allow: true }))).unwrap();
+        let identity = xenolib_net::identity::Identity::open(dir.join("identity"), kept.clone(), Some(Arc::new(xenolib_keys::Fake { allow: true }))).unwrap();
         identity.found(true, "studio", 1).unwrap();
         let n = NetFile { id: "net_0".into(), name: "home".into(), host: "studio".into(), founder: "studio".into(), titles_only: true, share_load: false, joined: 7 };
         kept.put_network(&n).unwrap();
@@ -213,7 +213,7 @@ mod tests {
         let again = open();
         assert_eq!(again.network().unwrap(), Some(n));
         assert_eq!(again.presence_seen().unwrap(), [("xns1_a".to_string(), [3; 16], 9)]);
-        let back = xenonet_net::identity::Identity::open(dir.join("identity"), again.clone(), None).unwrap();
+        let back = xenolib_net::identity::Identity::open(dir.join("identity"), again.clone(), None).unwrap();
         assert!(back.person_id().is_some(), "the person's chain is kept");
         again.forget("net_0").unwrap();
         assert_eq!(again.network().unwrap(), None);

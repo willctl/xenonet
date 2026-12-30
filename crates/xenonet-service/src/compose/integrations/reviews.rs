@@ -20,11 +20,11 @@ use std::cell::RefCell;
 use std::fmt::Write;
 use std::rc::Rc;
 use std::sync::OnceLock;
-use xenonet_os::error::Failure;
-use xenonet_os::files;
-use xenonet_os::nodepath::NATIVE;
-use xenonet_text::text::truthy;
-use xenonet_text::text::{display, DOT};
+use xenolib_os::error::Failure;
+use xenolib_os::files;
+use xenolib_os::nodepath::NATIVE;
+use xenolib_text::text::truthy;
+use xenolib_text::text::{display, DOT};
 
 pub const FILES: usize = 512;
 pub const FILE_BYTES: usize = 256 * 1024;
@@ -55,8 +55,8 @@ fn hash(s: &str) -> String {
 /// The files' digest: [path, content] pairs, sorted by path.
 pub fn digest(files: &[Value]) -> String {
     let mut pairs: Vec<(String, Value)> = files.iter().map(|f| (f.get("path").map(display).unwrap_or_default(), json!([f.get("path"), f.get("content")]))).collect();
-    pairs.sort_by(|a, b| xenonet_text::names::compare(&a.0, &b.0));
-    hash(&xenonet_text::json::stringify(&Value::Array(pairs.into_iter().map(|(_, p)| p).collect()), 0))
+    pairs.sort_by(|a, b| xenolib_text::names::compare(&a.0, &b.0));
+    hash(&xenolib_text::json::stringify(&Value::Array(pairs.into_iter().map(|(_, p)| p).collect()), 0))
 }
 
 fn excluded_res() -> &'static [Regex; 4] {
@@ -231,7 +231,7 @@ pub async fn source_snapshot(host: &dyn ReviewHost, source: &str, env: &Map<Stri
     let base: Vec<String> = ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=", "-C", &source].iter().map(ToString::to_string).collect();
     let with = |more: &[&str]| -> Vec<String> { base.iter().cloned().chain(more.iter().map(ToString::to_string)).collect() };
     let root = git(host, with(&["rev-parse", "--show-toplevel"]), &env).await?;
-    if realpath_native(xenonet_text::text::trim(&root))? != source {
+    if realpath_native(xenolib_text::text::trim(&root))? != source {
         return Err(refused(Fail { status: 400, code: "bad-request".into(), message: "Change review needs the root of a Git working tree.".into() }));
     }
     let listed = git(host, with(&["ls-files", "--cached", "--others", "--exclude-standard", "-z"]), &env).await?;
@@ -251,7 +251,7 @@ pub async fn source_snapshot(host: &dyn ReviewHost, source: &str, env: &Map<Stri
         if excluded.len() >= FILES {
             return Err(f("Too many exclusions to review. Choose a smaller project."));
         }
-        excluded.push(json!({ "path": xenonet_text::utf16::head(name, 240), "reason": reason }));
+        excluded.push(json!({ "path": xenolib_text::utf16::head(name, 240), "reason": reason }));
         Ok(())
     };
     let changed = || refused(Fail { status: 409, code: "changed".into(), message: "The project changed while preparing its snapshot. Preview again.".into() });
@@ -342,7 +342,7 @@ pub async fn source_snapshot(host: &dyn ReviewHost, source: &str, env: &Map<Stri
     }
     let ignored = git(host, with(&["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "--no-empty-directory", "-z"]), &env).await?;
     let omitted: Vec<String> = ignored.split('\0').filter(|n| !n.is_empty()).map(String::from).collect();
-    if omitted.len() > FILES || omitted.iter().any(|n| xenonet_text::utf16::len(n) > 241) {
+    if omitted.len() > FILES || omitted.iter().any(|n| xenolib_text::utf16::len(n) > 241) {
         return Err(f("Too many existing ignored paths to freeze the review scope."));
     }
     let d = digest(&files);
@@ -403,8 +403,8 @@ pub fn validate_result(value: &Value) -> Result<Value, Fail> {
     }
     for entry in problems.iter().chain(omissions) {
         let ok = truthy(Some(entry))
-            && entry.get("path").and_then(Value::as_str).is_some_and(|p| xenonet_text::utf16::len(p) <= 240)
-            && entry.get("reason").and_then(Value::as_str).is_some_and(|r| xenonet_text::utf16::len(r) <= 160);
+            && entry.get("path").and_then(Value::as_str).is_some_and(|p| xenolib_text::utf16::len(p) <= 240)
+            && entry.get("reason").and_then(Value::as_str).is_some_and(|r| xenolib_text::utf16::len(r) <= 160);
         if !ok {
             return invalid("The gateway returned invalid retrieval diagnostics.");
         }
@@ -415,7 +415,7 @@ pub fn validate_result(value: &Value) -> Result<Value, Fail> {
 // ---------- the patch ----------
 
 fn quote(name: &str) -> String {
-    xenonet_text::json::stringify(&json!(name), 0)
+    xenolib_text::json::stringify(&json!(name), 0)
 }
 
 fn lines(content: &str, prefix: &str) -> String {
@@ -585,7 +585,7 @@ impl Reviews {
         let mut m: Map<String, Value> = value.as_object().cloned().unwrap_or_default();
         m.insert("generation".into(), json!(b64::uuid()));
         let value = Value::Object(m);
-        let serialized = xenonet_text::json::stringify(&value, 0);
+        let serialized = xenolib_text::json::stringify(&value, 0);
         let bytes = serialized.len() as u64;
         let folder = self.location(&value["id"])?;
         if bytes > RECORD_BYTES as u64 {
@@ -608,7 +608,7 @@ impl Reviews {
     }
 
     pub fn load(&mut self, id: &Value) -> R<Value> {
-        if let Some(v) = self.memory.iter().find(|v| xenonet_text::value::same(v.get("id"), Some(id))).cloned() {
+        if let Some(v) = self.memory.iter().find(|v| xenolib_text::value::same(v.get("id"), Some(id))).cloned() {
             return Ok(self.cache(v));
         }
         let file = NATIVE.join(&[&self.location(id)?, "review.json"]);
@@ -617,8 +617,8 @@ impl Reviews {
             if !st.is_file() || st.file_type().is_symlink() || st.len() > RECORD_BYTES as u64 {
                 return None;
             }
-            let v = xenonet_text::json::parse(&files::read_text(&file).ok()?).ok()?;
-            xenonet_text::value::same(v.get("id"), Some(id)).then_some(v)
+            let v = xenolib_text::json::parse(&files::read_text(&file).ok()?).ok()?;
+            xenolib_text::value::same(v.get("id"), Some(id)).then_some(v)
         };
         match read() {
             Some(v) => Ok(self.cache(v)),
@@ -638,7 +638,7 @@ impl Reviews {
     }
 
     pub fn forget(&mut self, id: &Value) -> R<Value> {
-        self.memory.retain(|v| !xenonet_text::value::same(v.get("id"), Some(id)));
+        self.memory.retain(|v| !xenolib_text::value::same(v.get("id"), Some(id)));
         files::rm_rf(&self.location(id)?)?;
         Ok(json!({ "forgotten": true }))
     }
@@ -680,7 +680,7 @@ impl Reviews {
         } else {
             let mut m: Map<String, Value> = comparison.as_object().cloned().unwrap_or_default();
             m.insert("revision".into(), json!(b64::uuid()));
-            m.insert("at".into(), xenonet_text::json::number(now));
+            m.insert("at".into(), xenolib_text::json::number(now));
             m.insert("sourceState".into(), options.get("sourceState").filter(|v| !v.is_null()).cloned().unwrap_or_else(|| json!("unchanged")));
             m.insert("complete".into(), json!(problems.as_array().is_some_and(Vec::is_empty)));
             m.insert("problems".into(), problems);
@@ -691,7 +691,7 @@ impl Reviews {
         };
         let bytes: usize = files.iter().map(|f| b64::byte_length(&display(&f["content"]))).sum();
         let d = digest(&files);
-        let saved = self.save(&json!({ "id": b64::uuid(), "at": xenonet_text::json::number(now), "launched": true, "source": "", "files": files, "excluded": [], "bytes": bytes, "digest": d, "result": result }))?;
+        let saved = self.save(&json!({ "id": b64::uuid(), "at": xenolib_text::json::number(now), "launched": true, "source": "", "files": files, "excluded": [], "bytes": bytes, "digest": d, "result": result }))?;
         Ok(saved["id"].clone())
     }
 
@@ -713,7 +713,7 @@ impl Reviews {
     pub fn export(&mut self, id: &Value, revision: &Value) -> R<Value> {
         let v = self.load(id)?;
         let r = v.get("result").filter(|r| truthy(Some(r)));
-        let Some(r) = r.filter(|r| xenonet_text::value::same(r.get("revision"), Some(revision))) else {
+        let Some(r) = r.filter(|r| xenolib_text::value::same(r.get("revision"), Some(revision))) else {
             return failed("The reviewed result changed. Open it again before exporting.", "changed", 409);
         };
         if !truthy(r.get("complete")) {
@@ -753,7 +753,7 @@ pub async fn prepare(host: &dyn ReviewHost, r: &Shared, source: &Value, env: &Ma
     for id in files::read_dir_names(&root).map_err(fs_fail)?.into_iter().filter(|n| is_uuid(n)) {
         let mut rv = r.borrow_mut();
         if let Ok(v) = rv.load(&json!(id)) {
-            if !truthy(v.get("launched")) && xenonet_text::text::to_number(v.get("at")) + PREVIEW_MS <= now {
+            if !truthy(v.get("launched")) && xenolib_text::text::to_number(v.get("at")) + PREVIEW_MS <= now {
                 let _ = rv.forget(&json!(id));
             }
         }
@@ -762,7 +762,7 @@ pub async fn prepare(host: &dyn ReviewHost, r: &Shared, source: &Value, env: &Ma
         return Err(fail_of(Fail { status: 409, code: "review-capacity".into(), message: "Local review storage is full. Forget an old review before preparing another.".into() }));
     }
     let selected = host.snapshot(source).await?;
-    let sel_bytes = xenonet_text::text::to_number(selected.get("bytes"));
+    let sel_bytes = xenolib_text::text::to_number(selected.get("bytes"));
     if (r.borrow_mut().disk_bytes(None).map_err(fail_of)? as f64) + sel_bytes * 3.0 > STORE_BYTES as f64 {
         return Err(fail_of(Fail { status: 409, code: "review-capacity".into(), message: "Local review storage is full. Forget an old review before preparing another.".into() }));
     }
@@ -770,7 +770,7 @@ pub async fn prepare(host: &dyn ReviewHost, r: &Shared, source: &Value, env: &Ma
     let mut m: Map<String, Value> = selected.as_object().cloned().unwrap_or_default();
     m.insert("id".into(), json!(b64::uuid()));
     m.insert("source".into(), source.clone());
-    m.insert("at".into(), xenonet_text::json::number(now));
+    m.insert("at".into(), xenolib_text::json::number(now));
     m.insert("launched".into(), json!(false));
     m.insert("result".into(), Value::Null);
     let value = r.borrow_mut().save(&Value::Object(m)).map_err(fail_of)?;
@@ -799,7 +799,7 @@ async fn prepare_ignores(host: &dyn ReviewHost, r: &Shared, v: &Value, env: &Map
     files::mkdir(&folder, Some(0o700)).map_err(fs_fail)?;
     for f in v["files"].as_array().into_iter().flatten() {
         let p = display(&f["path"]);
-        if xenonet_os::nodepath::Style::Posix.basename(&p, None) != ".gitignore" {
+        if xenolib_os::nodepath::Style::Posix.basename(&p, None) != ".gitignore" {
             continue;
         }
         let mut parts: Vec<&str> = vec![&folder];
@@ -819,14 +819,14 @@ pub async fn launch(host: &dyn ReviewHost, r: &Shared, id: &Value) -> Result<Val
     let v = r.borrow_mut().load(&id).map_err(fail_of)?;
     let now = host.now().await;
     let changed = |m: &str| fail_of(Fail { status: 409, code: "changed".into(), message: m.into() });
-    if truthy(v.get("launched")) || now >= xenonet_text::text::to_number(v.get("at")) + PREVIEW_MS {
+    if truthy(v.get("launched")) || now >= xenolib_text::text::to_number(v.get("at")) + PREVIEW_MS {
         return Err(fail_of(Fail { status: 409, code: "expired".into(), message: "The snapshot preview expired or was already launched.".into() }));
     }
     let fresh = host.snapshot(v.get("source").unwrap_or(&Value::Null)).await?;
-    if !xenonet_text::value::same(fresh.get("digest"), v.get("digest")) {
+    if !xenolib_text::value::same(fresh.get("digest"), v.get("digest")) {
         return Err(changed("The project changed after preview. Preview the upload again."));
     }
-    if !xenonet_text::value::same(r.borrow_mut().load(&id).map_err(fail_of)?.get("generation"), v.get("generation")) {
+    if !xenolib_text::value::same(r.borrow_mut().load(&id).map_err(fail_of)?.get("generation"), v.get("generation")) {
         return Err(changed("This local review changed or was forgotten."));
     }
     // Check the staged bytes too: the live project is never uploaded here.
@@ -926,11 +926,11 @@ pub async fn accept(host: &dyn ReviewHost, r: &Shared, id: &Value, input: &Value
     let v = r.borrow_mut().load(id).map_err(fail_of)?;
     let value = filter_scope(host, r, &v, &valid, env).await?;
     let state = match host.snapshot(v.get("source").unwrap_or(&Value::Null)).await {
-        Ok(s) if xenonet_text::value::same(s.get("digest"), v.get("digest")) => "unchanged",
+        Ok(s) if xenolib_text::value::same(s.get("digest"), v.get("digest")) => "unchanged",
         Ok(_) => "changed",
         Err(_) => "unknown",
     };
-    if !xenonet_text::value::same(r.borrow_mut().load(id).map_err(fail_of)?.get("generation"), v.get("generation")) {
+    if !xenolib_text::value::same(r.borrow_mut().load(id).map_err(fail_of)?.get("generation"), v.get("generation")) {
         return Err(fail_of(Fail { status: 409, code: "changed".into(), message: "This local review changed or was forgotten.".into() }));
     }
     let comparison = text_patch(v["files"].as_array().map_or(&[][..], Vec::as_slice), value["files"].as_array().map_or(&[][..], Vec::as_slice));
@@ -938,7 +938,7 @@ pub async fn accept(host: &dyn ReviewHost, r: &Shared, id: &Value, input: &Value
     let now = host.now().await;
     let mut res = Map::new();
     res.insert("revision".into(), json!(b64::uuid()));
-    res.insert("at".into(), xenonet_text::json::number(now));
+    res.insert("at".into(), xenolib_text::json::number(now));
     res.insert("sourceState".into(), json!(state));
     res.insert("complete".into(), json!(complete));
     res.insert("omissions".into(), value["omissions"].clone());
@@ -1248,7 +1248,7 @@ mod tests {
                 "linked/notes.txt Links and non-regular files are excluded"
             ]
         );
-        assert!(!xenonet_text::json::stringify(&s, 0).contains(&b64::encode(b"not the project's")));
+        assert!(!xenolib_text::json::stringify(&s, 0).contains(&b64::encode(b"not the project's")));
         // A .gitignore that's a link can't have its rules frozen.
         std::os::unix::fs::symlink(dir.join("outside/notes.txt"), at(".gitignore")).unwrap();
         assert_eq!(

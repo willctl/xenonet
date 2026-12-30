@@ -170,7 +170,7 @@ fuzz_target!(|data: &[u8]| {
         }
     }
     let text = String::from_utf8_lossy(&body);
-    let _ = (opencode::xenonet_id(&text), opencode::open_code_id(&text));
+    let _ = (opencode::xenolib_id(&text), opencode::open_code_id(&text));
     let _ = (tunnel::version_in(&text), tunnel::tailscale_self(&text));
     // A line as each tunnel XenoNet runs as its child would write it.
     for kind in &tunnel::KINDS {

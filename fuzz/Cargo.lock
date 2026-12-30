@@ -4768,6 +4768,117 @@ dependencies = [
 ]
 
 [[package]]
+name = "xenolib-authz"
+version = "0.2.0"
+source = "git+https://github.com/willctl/xenolib.git?rev=7021800758b949261a1665aa632b6b867b45827f#7021800758b949261a1665aa632b6b867b45827f"
+dependencies = [
+ "biscuit-auth",
+ "serde_json",
+ "xenolib-id",
+]
+
+[[package]]
+name = "xenolib-id"
+version = "0.2.0"
+source = "git+https://github.com/willctl/xenolib.git?rev=7021800758b949261a1665aa632b6b867b45827f#7021800758b949261a1665aa632b6b867b45827f"
+dependencies = [
+ "base64 0.23.1",
+ "ring",
+ "serde_json",
+ "x25519-dalek",
+ "xenolib-os",
+]
+
+[[package]]
+name = "xenolib-keys"
+version = "0.2.0"
+source = "git+https://github.com/willctl/xenolib.git?rev=7021800758b949261a1665aa632b6b867b45827f#7021800758b949261a1665aa632b6b867b45827f"
+dependencies = [
+ "core-foundation",
+ "libc",
+ "ring",
+ "security-framework",
+ "security-framework-sys",
+ "serde_json",
+ "windows",
+ "windows-future",
+ "xenolib-id",
+ "xenolib-os",
+]
+
+[[package]]
+name = "xenolib-log"
+version = "0.2.0"
+source = "git+https://github.com/willctl/xenolib.git?rev=7021800758b949261a1665aa632b6b867b45827f#7021800758b949261a1665aa632b6b867b45827f"
+dependencies = [
+ "serde_json",
+ "xenolib-id",
+ "xenolib-model",
+]
+
+[[package]]
+name = "xenolib-model"
+version = "0.2.0"
+source = "git+https://github.com/willctl/xenolib.git?rev=7021800758b949261a1665aa632b6b867b45827f#7021800758b949261a1665aa632b6b867b45827f"
+dependencies = [
+ "getrandom 0.4.4",
+ "regex",
+ "schemars 1.2.3",
+ "serde",
+ "serde_json",
+ "sha2",
+ "xenolib-text",
+]
+
+[[package]]
+name = "xenolib-net"
+version = "0.2.0"
+source = "git+https://github.com/willctl/xenolib.git?rev=7021800758b949261a1665aa632b6b867b45827f#7021800758b949261a1665aa632b6b867b45827f"
+dependencies = [
+ "futures",
+ "iroh",
+ "iroh-mdns-address-lookup",
+ "reqwest",
+ "ring",
+ "rustls",
+ "serde_json",
+ "tokio",
+ "x25519-dalek",
+ "xenolib-authz",
+ "xenolib-id",
+ "xenolib-log",
+ "xenolib-model",
+ "xenolib-os",
+ "xenolib-text",
+]
+
+[[package]]
+name = "xenolib-os"
+version = "0.2.0"
+source = "git+https://github.com/willctl/xenolib.git?rev=7021800758b949261a1665aa632b6b867b45827f#7021800758b949261a1665aa632b6b867b45827f"
+dependencies = [
+ "getrandom 0.4.4",
+ "libc",
+ "notify",
+ "regex",
+ "reqwest",
+ "rustls",
+ "serde_json",
+ "tokio",
+ "windows-sys 0.101.0",
+ "xenolib-text",
+]
+
+[[package]]
+name = "xenolib-text"
+version = "0.2.0"
+source = "git+https://github.com/willctl/xenolib.git?rev=7021800758b949261a1665aa632b6b867b45827f#7021800758b949261a1665aa632b6b867b45827f"
+dependencies = [
+ "libc",
+ "serde_json",
+]
+
+[[package]]
 name = "xenonet-a2a"
 version = "0.2.0"
 dependencies = [
@@ -4778,7 +4889,7 @@ dependencies = [
  "sha2",
  "tokio",
  "url",
- "xenonet-authz",
+ "xenolib-authz",
 ]
 
 [[package]]
@@ -4790,9 +4901,9 @@ dependencies = [
  "futures",
  "serde_json",
  "tokio",
- "xenonet-authz",
+ "xenolib-authz",
+ "xenolib-os",
  "xenonet-engine",
- "xenonet-os",
 ]
 
 [[package]]
@@ -4807,12 +4918,12 @@ dependencies = [
  "sha2",
  "tokio",
  "unicode-normalization",
+ "xenolib-authz",
+ "xenolib-model",
+ "xenolib-os",
+ "xenolib-text",
  "xenonet-adapter",
  "xenonet-api",
- "xenonet-authz",
- "xenonet-model",
- "xenonet-os",
- "xenonet-text",
 ]
 
 [[package]]
@@ -4826,11 +4937,11 @@ dependencies = [
  "serde_json",
  "sha2",
  "tokio",
+ "xenolib-model",
+ "xenolib-os",
+ "xenolib-text",
  "xenonet-blocks",
- "xenonet-model",
- "xenonet-os",
  "xenonet-schema",
- "xenonet-text",
 ]
 
 [[package]]
@@ -4840,20 +4951,11 @@ dependencies = [
  "async-trait",
  "serde_json",
  "tokio",
- "xenonet-model",
- "xenonet-net",
- "xenonet-os",
+ "xenolib-model",
+ "xenolib-net",
+ "xenolib-os",
+ "xenolib-text",
  "xenonet-schema",
- "xenonet-text",
-]
-
-[[package]]
-name = "xenonet-authz"
-version = "0.2.0"
-dependencies = [
- "biscuit-auth",
- "serde_json",
- "xenonet-id",
 ]
 
 [[package]]
@@ -4861,8 +4963,8 @@ name = "xenonet-blocks"
 version = "0.2.0"
 dependencies = [
  "serde_json",
- "xenonet-os",
- "xenonet-text",
+ "xenolib-os",
+ "xenolib-text",
 ]
 
 [[package]]
@@ -4872,10 +4974,10 @@ dependencies = [
  "async-trait",
  "regex",
  "serde_json",
+ "xenolib-os",
+ "xenolib-text",
  "xenonet-adapter",
- "xenonet-os",
  "xenonet-sources",
- "xenonet-text",
 ]
 
 [[package]]
@@ -4888,13 +4990,13 @@ dependencies = [
  "rusqlite",
  "serde_json",
  "tokio",
+ "xenolib-model",
+ "xenolib-os",
+ "xenolib-text",
  "xenonet-adapter",
  "xenonet-blocks",
- "xenonet-model",
- "xenonet-os",
  "xenonet-schema",
  "xenonet-sources",
- "xenonet-text",
 ]
 
 [[package]]
@@ -4908,8 +5010,8 @@ dependencies = [
  "regex",
  "serde_json",
  "sha2",
- "xenonet-os",
- "xenonet-text",
+ "xenolib-os",
+ "xenolib-text",
 ]
 
 [[package]]
@@ -4922,9 +5024,9 @@ dependencies = [
  "serde_json",
  "sha2",
  "tokio",
+ "xenolib-os",
+ "xenolib-text",
  "xenonet-api",
- "xenonet-os",
- "xenonet-text",
 ]
 
 [[package]]
@@ -4932,10 +5034,10 @@ name = "xenonet-copilot"
 version = "0.2.0"
 dependencies = [
  "serde_json",
+ "xenolib-os",
+ "xenolib-text",
  "xenonet-adapter",
- "xenonet-os",
  "xenonet-sources",
- "xenonet-text",
 ]
 
 [[package]]
@@ -4943,11 +5045,11 @@ name = "xenonet-cursor"
 version = "0.2.0"
 dependencies = [
  "serde_json",
+ "xenolib-os",
+ "xenolib-text",
  "xenonet-adapter",
- "xenonet-os",
  "xenonet-schema",
  "xenonet-sources",
- "xenonet-text",
 ]
 
 [[package]]
@@ -4956,8 +5058,8 @@ version = "0.2.0"
 dependencies = [
  "serde_json",
  "sha2",
- "xenonet-os",
- "xenonet-text",
+ "xenolib-os",
+ "xenolib-text",
 ]
 
 [[package]]
@@ -4969,21 +5071,21 @@ dependencies = [
  "libc",
  "serde_json",
  "tokio",
+ "xenolib-os",
+ "xenolib-text",
  "xenonet-adapter",
  "xenonet-api",
  "xenonet-components",
- "xenonet-os",
  "xenonet-schema",
- "xenonet-text",
 ]
 
 [[package]]
 name = "xenonet-door"
 version = "0.2.0"
 dependencies = [
+ "xenolib-authz",
+ "xenolib-id",
  "xenonet-api",
- "xenonet-authz",
- "xenonet-id",
 ]
 
 [[package]]
@@ -4995,11 +5097,11 @@ dependencies = [
  "regex",
  "serde_json",
  "sha2",
+ "xenolib-authz",
+ "xenolib-model",
+ "xenolib-os",
+ "xenolib-text",
  "xenonet-adapter",
- "xenonet-authz",
- "xenonet-model",
- "xenonet-os",
- "xenonet-text",
 ]
 
 [[package]]
@@ -5010,10 +5112,16 @@ dependencies = [
  "libfuzzer-sys",
  "serde_json",
  "tokio",
+ "xenolib-authz",
+ "xenolib-id",
+ "xenolib-log",
+ "xenolib-model",
+ "xenolib-net",
+ "xenolib-os",
+ "xenolib-text",
  "xenonet-actors",
  "xenonet-adapter",
  "xenonet-api",
- "xenonet-authz",
  "xenonet-blocks",
  "xenonet-claude-code",
  "xenonet-codex",
@@ -5023,12 +5131,7 @@ dependencies = [
  "xenonet-cursor",
  "xenonet-engine",
  "xenonet-gemini-cli",
- "xenonet-id",
- "xenonet-log",
- "xenonet-model",
- "xenonet-net",
  "xenonet-opencode",
- "xenonet-os",
  "xenonet-platforms",
  "xenonet-saved",
  "xenonet-schema",
@@ -5036,7 +5139,6 @@ dependencies = [
  "xenonet-sources",
  "xenonet-state",
  "xenonet-store",
- "xenonet-text",
 ]
 
 [[package]]
@@ -5044,19 +5146,19 @@ name = "xenonet-gemini-cli"
 version = "0.2.0"
 dependencies = [
  "serde_json",
+ "xenolib-os",
+ "xenolib-text",
  "xenonet-adapter",
- "xenonet-os",
  "xenonet-sources",
- "xenonet-text",
 ]
 
 [[package]]
 name = "xenonet-git"
 version = "0.2.0"
 dependencies = [
+ "xenolib-model",
+ "xenolib-os",
  "xenonet-adapter",
- "xenonet-model",
- "xenonet-os",
 ]
 
 [[package]]
@@ -5064,9 +5166,9 @@ name = "xenonet-grok-bot"
 version = "0.2.0"
 dependencies = [
  "serde_json",
+ "xenolib-os",
+ "xenolib-text",
  "xenonet-adapter",
- "xenonet-os",
- "xenonet-text",
 ]
 
 [[package]]
@@ -5076,12 +5178,12 @@ dependencies = [
  "async-trait",
  "regex",
  "serde_json",
+ "xenolib-model",
+ "xenolib-os",
+ "xenolib-text",
  "xenonet-adapter",
  "xenonet-claude-code",
- "xenonet-model",
- "xenonet-os",
  "xenonet-sources",
- "xenonet-text",
 ]
 
 [[package]]
@@ -5091,11 +5193,11 @@ dependencies = [
  "async-trait",
  "regex",
  "serde_json",
+ "xenolib-os",
+ "xenolib-text",
  "xenonet-actors",
  "xenonet-adapter",
- "xenonet-os",
  "xenonet-schema",
- "xenonet-text",
 ]
 
 [[package]]
@@ -5109,46 +5211,10 @@ dependencies = [
  "hyper",
  "serde_json",
  "tokio",
+ "xenolib-model",
+ "xenolib-os",
+ "xenolib-text",
  "xenonet-api",
- "xenonet-model",
- "xenonet-os",
- "xenonet-text",
-]
-
-[[package]]
-name = "xenonet-id"
-version = "0.2.0"
-dependencies = [
- "base64 0.23.1",
- "ring",
- "serde_json",
- "x25519-dalek",
- "xenonet-os",
-]
-
-[[package]]
-name = "xenonet-keys"
-version = "0.2.0"
-dependencies = [
- "core-foundation",
- "libc",
- "ring",
- "security-framework",
- "security-framework-sys",
- "serde_json",
- "windows",
- "windows-future",
- "xenonet-id",
- "xenonet-os",
-]
-
-[[package]]
-name = "xenonet-log"
-version = "0.2.0"
-dependencies = [
- "serde_json",
- "xenonet-id",
- "xenonet-model",
 ]
 
 [[package]]
@@ -5160,23 +5226,10 @@ dependencies = [
  "serde_json",
  "tokio",
  "url",
+ "xenolib-os",
+ "xenolib-text",
  "xenonet-adapter",
  "xenonet-api",
- "xenonet-os",
- "xenonet-text",
-]
-
-[[package]]
-name = "xenonet-model"
-version = "0.2.0"
-dependencies = [
- "getrandom 0.4.4",
- "regex",
- "schemars 1.2.3",
- "serde",
- "serde_json",
- "sha2",
- "xenonet-text",
 ]
 
 [[package]]
@@ -5184,30 +5237,9 @@ name = "xenonet-muse"
 version = "0.2.0"
 dependencies = [
  "serde_json",
+ "xenolib-os",
+ "xenolib-text",
  "xenonet-adapter",
- "xenonet-os",
- "xenonet-text",
-]
-
-[[package]]
-name = "xenonet-net"
-version = "0.2.0"
-dependencies = [
- "futures",
- "iroh",
- "iroh-mdns-address-lookup",
- "reqwest",
- "ring",
- "rustls",
- "serde_json",
- "tokio",
- "x25519-dalek",
- "xenonet-authz",
- "xenonet-id",
- "xenonet-log",
- "xenonet-model",
- "xenonet-os",
- "xenonet-text",
 ]
 
 [[package]]
@@ -5217,27 +5249,11 @@ dependencies = [
  "regex",
  "rusqlite",
  "serde_json",
+ "xenolib-os",
+ "xenolib-text",
  "xenonet-adapter",
- "xenonet-os",
  "xenonet-schema",
  "xenonet-sources",
- "xenonet-text",
-]
-
-[[package]]
-name = "xenonet-os"
-version = "0.2.0"
-dependencies = [
- "getrandom 0.4.4",
- "libc",
- "notify",
- "regex",
- "reqwest",
- "rustls",
- "serde_json",
- "tokio",
- "windows-sys 0.101.0",
- "xenonet-text",
 ]
 
 [[package]]
@@ -5265,12 +5281,12 @@ name = "xenonet-saved"
 version = "0.2.0"
 dependencies = [
  "serde_json",
+ "xenolib-model",
+ "xenolib-os",
+ "xenolib-text",
  "xenonet-adapter",
  "xenonet-api",
- "xenonet-model",
- "xenonet-os",
  "xenonet-store",
- "xenonet-text",
 ]
 
 [[package]]
@@ -5280,8 +5296,8 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_path_to_error",
- "xenonet-os",
- "xenonet-text",
+ "xenolib-os",
+ "xenolib-text",
 ]
 
 [[package]]
@@ -5309,12 +5325,18 @@ dependencies = [
  "tokio",
  "unicode-normalization",
  "url",
+ "xenolib-authz",
+ "xenolib-id",
+ "xenolib-keys",
+ "xenolib-model",
+ "xenolib-net",
+ "xenolib-os",
+ "xenolib-text",
  "xenonet-a2a",
  "xenonet-acp",
  "xenonet-actors",
  "xenonet-adapter",
  "xenonet-api",
- "xenonet-authz",
  "xenonet-blocks",
  "xenonet-codex",
  "xenonet-components",
@@ -5324,19 +5346,13 @@ dependencies = [
  "xenonet-engine",
  "xenonet-grok-build",
  "xenonet-http",
- "xenonet-id",
- "xenonet-keys",
  "xenonet-mcp-catalog",
- "xenonet-model",
- "xenonet-net",
- "xenonet-os",
  "xenonet-platforms",
  "xenonet-saved",
  "xenonet-schema",
  "xenonet-sources",
  "xenonet-state",
  "xenonet-store",
- "xenonet-text",
 ]
 
 [[package]]
@@ -5349,12 +5365,12 @@ dependencies = [
  "ruzstd",
  "serde_json",
  "sha2",
+ "xenolib-model",
+ "xenolib-os",
+ "xenolib-text",
  "xenonet-adapter",
  "xenonet-api",
- "xenonet-model",
- "xenonet-os",
  "xenonet-schema",
- "xenonet-text",
 ]
 
 [[package]]
@@ -5368,16 +5384,16 @@ dependencies = [
  "serde_json",
  "sha2",
  "tokio",
+ "xenolib-model",
+ "xenolib-os",
+ "xenolib-text",
  "xenonet-adapter",
  "xenonet-api",
  "xenonet-blocks",
  "xenonet-components",
  "xenonet-demo",
- "xenonet-model",
- "xenonet-os",
  "xenonet-schema",
  "xenonet-sources",
- "xenonet-text",
 ]
 
 [[package]]
@@ -5387,18 +5403,10 @@ dependencies = [
  "rusqlite",
  "serde_json",
  "sha2",
- "xenonet-log",
- "xenonet-model",
- "xenonet-os",
- "xenonet-text",
-]
-
-[[package]]
-name = "xenonet-text"
-version = "0.2.0"
-dependencies = [
- "libc",
- "serde_json",
+ "xenolib-log",
+ "xenolib-model",
+ "xenolib-os",
+ "xenolib-text",
 ]
 
 [[package]]

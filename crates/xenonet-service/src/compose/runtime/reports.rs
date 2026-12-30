@@ -1,6 +1,6 @@
 //! What a registered actor reports, taken into the registry a part at a
 //! time (crates/xenonet-actors/src/reports.rs), and the checks on it: an
-//! event or a target read as its type (xenonet-model's ReportEvent and
+//! event or a target read as its type (xenolib-model's ReportEvent and
 //! ReportTarget), a status line (detail.rs) and the processes below the
 //! first app in a verdict's chain (verify.ownOf).
 
@@ -8,15 +8,15 @@ use crate::compose::runtime::Runtime;
 use async_trait::async_trait;
 use serde_json::{Map, Value};
 use std::sync::Arc;
+use xenolib_model::actor::{ReportEvent, ReportTarget};
+use xenolib_os::sync::Locked;
+use xenolib_text::time::now_ms;
 use xenonet_actors::registration::Fail;
 use xenonet_actors::reports;
 use xenonet_api::cores::{CoreError, Reports, R};
 use xenonet_engine::engine::Thrown;
-use xenonet_model::actor::{ReportEvent, ReportTarget};
-use xenonet_os::sync::Locked;
 use xenonet_schema::typed;
 use xenonet_store::sql::Bind;
-use xenonet_text::time::now_ms;
 
 /// What a report reads besides the registry: the actor's processes as
 /// given, how to read a process's lineage, the indexes already dropped,
@@ -86,7 +86,7 @@ impl reports::Host for ReportHost<'_> {
         let r = match Bind::scalar(r) {
             Some(Bind::Text(t)) => t,
             Some(Bind::Null) => return Ok(false),
-            _ => xenonet_text::text::display(r),
+            _ => xenolib_text::text::display(r),
         };
         self.store(|s| s.has_actor_ref(id, &r, since))
     }
@@ -105,7 +105,7 @@ impl reports::Host for ReportHost<'_> {
     }
     fn lineage(&mut self, pid: &Value) -> Option<Vec<Value>> {
         let line = self.w.checks.lineage(pid.as_f64())?;
-        Some(line.into_iter().map(xenonet_text::json::number).collect())
+        Some(line.into_iter().map(xenolib_text::json::number).collect())
     }
     fn skipped(&mut self, index: usize) -> bool {
         self.skip.contains(&index)
@@ -113,7 +113,7 @@ impl reports::Host for ReportHost<'_> {
     fn await_session(&mut self, id: &str, app: &Value, place: &Value, at: &Value) -> Result<(), Fail> {
         let a = self.actors("awaitSession")?;
         let own: Vec<f64> = self.own.clone().unwrap_or_default().into_iter().map(f64::from).collect();
-        let at = xenonet_text::text::to_number(Some(at));
+        let at = xenolib_text::text::to_number(Some(at));
         a.in_turn(|| a.reg.locked().await_session(id, app.clone(), place.clone(), own, at, now_ms()));
         Ok(())
     }

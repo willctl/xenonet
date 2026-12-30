@@ -131,7 +131,7 @@ pub struct SvcAnswer {
 impl SvcAnswer {
     /// XenoNet's own answer: `{ error, code }`, with the refused header.
     pub fn refused(status: u16, code: &str, message: &str) -> SvcAnswer {
-        let (headers, body) = xenonet_model::network::svc_refusal(code, message);
+        let (headers, body) = xenolib_model::network::svc_refusal(code, message);
         SvcAnswer { status, headers, body }
     }
 }

@@ -16,9 +16,9 @@
 use libfuzzer_sys::fuzz_target;
 use serde_json::{json, Value};
 use std::sync::OnceLock;
+use xenolib_id::sign::{KeyHome, SeedSigner, Signer};
+use xenolib_log::feed::{Class, Feed, FeedEntry, MemoryStore, Offer, Writer};
 use xenonet_fuzz::net::{Choices, KINDS};
-use xenonet_id::sign::{KeyHome, SeedSigner, Signer};
-use xenonet_log::feed::{Class, Feed, FeedEntry, MemoryStore, Offer, Writer};
 
 const NET: &str = "net_0123456789abcdef0123456789abcdef";
 const T: u64 = 1_792_512_000_000;

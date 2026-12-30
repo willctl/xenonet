@@ -63,7 +63,7 @@ fn show_status(st: &Value) {
             "  {}  delegated by {} on {}: what its sessions and actors start here runs under your delegation",
             c::dim("        "),
             t(d, "by"),
-            xenonet_text::time::iso(num(d, "at")).chars().take(10).collect::<String>()
+            xenolib_text::time::iso(num(d, "at")).chars().take(10).collect::<String>()
         ));
     }
     for p in list(st, "proposals") {

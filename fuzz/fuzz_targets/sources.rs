@@ -9,6 +9,7 @@
 
 use libfuzzer_sys::fuzz_target;
 use serde_json::{json, Value};
+use xenolib_text::json;
 use xenonet_claude_code::reader::{desktop, listing, transcript};
 use xenonet_claude_code::usage as claude_usage;
 use xenonet_codex::reader::app_server::{self, Stderr, Stdout};
@@ -17,7 +18,6 @@ use xenonet_codex::reader::{state_db, threads};
 use xenonet_sources::refusals::query;
 use xenonet_sources::reported_runs::{self, ReportedRuns};
 use xenonet_sources::{git, live, openrouter_usage, xenolith};
-use xenonet_text::json;
 
 const NOW: f64 = 1_791_230_000_000.0;
 

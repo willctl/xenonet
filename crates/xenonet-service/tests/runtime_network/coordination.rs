@@ -13,12 +13,12 @@
 use super::*;
 use std::cell::Cell;
 use std::collections::BTreeMap;
+use xenolib_log::feed::{live_set, Pos, VerifiedCompacted};
+use xenolib_net::compaction::{drops, open_set};
+use xenolib_net::sink::CompactedIn;
 use xenonet_api::cores::door::Attestation;
 use xenonet_api::cores::Reporter;
 use xenonet_engine::host::{Clock, Collaborators};
-use xenonet_log::feed::{live_set, Pos, VerifiedCompacted};
-use xenonet_net::compaction::{drops, open_set};
-use xenonet_net::sink::CompactedIn;
 use xenonet_service::compose::runtime::engine::Side;
 use xenonet_service::compose::runtime::{ground, intents};
 use xenonet_store::feed::WriterAt;
@@ -270,7 +270,7 @@ impl Case<'_> {
         self.wrote(host, &e);
         for to in (0..3).filter(|t| *t != host) {
             let queue = self.frames.entry((host, to)).or_default();
-            let has = xenonet_net::feed::Feed::new(lab.db(to).feeds()).ack(&e.author, NET).unwrap().map_or(Pos::new(0, 0), |a| Pos::new(a.inc, a.high));
+            let has = xenolib_net::feed::Feed::new(lab.db(to).feeds()).ack(&e.author, NET).unwrap().map_or(Pos::new(0, 0), |a| Pos::new(a.inc, a.high));
             match lab.db(host).feed_compacted(NET, has).unwrap() {
                 Some(range) if away => *queue = vec![Frame::Range(range.verify(&net.key.public()).unwrap())],
                 _ => queue.push(Frame::One(lab.n.arrived(HOSTS[host], &e.to_json(), None))),
@@ -280,7 +280,7 @@ impl Case<'_> {
 
     fn take(&mut self, from: usize, to: usize, frame: Frame) {
         let w = self.lab.n.w(HOSTS[to]);
-        xenonet_net::ground::within(NET, || match frame {
+        xenolib_net::ground::within(NET, || match frame {
             Frame::One(a) => network::entry_in(w, a),
             Frame::Range(compacted) => network::compacted_in(w, CompactedIn { host: HOSTS[from].into(), compacted, window: true }),
         });
@@ -448,8 +448,8 @@ fn every_machine_ends_with_the_same_claims_and_the_same_end_of_every_intent() {
     clone(&n.dir.join("vm1/atlas"), "git@github.com:acme/atlas.git", "main");
     rt.shutdown_background();
     let identity = |n: &Net3, host: &str| ground::governance(n.w(host)).unwrap().identity();
-    let mut d = xenonet_net::identity::person::Delegation::standard(DLG.into(), now() as i64 + 24 * 3_600_000);
-    d.devices = xenonet_net::identity::person::DeviceSet::All;
+    let mut d = xenolib_net::identity::person::Delegation::standard(DLG.into(), now() as i64 + 24 * 3_600_000);
+    d.devices = xenolib_net::identity::person::DeviceSet::All;
     identity(&n, "studio").delegate(true, d, now() as i64).unwrap();
     let lab = Lab { project: n.project(), cases: Cell::new(0), n };
     for (h, host) in HOSTS.iter().enumerate() {

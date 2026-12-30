@@ -1,6 +1,6 @@
 //! Actors' tokens (docs/design/actors/interface.md, section 2, "Tokens";
-//! docs/design/direction.md, "Authorization"): Biscuits rooted at this
-//! machine, minted and decided by xenonet-authz, written as
+//! docs/design/authorization.md): Biscuits rooted at this
+//! machine, minted and decided by xenolib-authz, written as
 //! `xenonet_actor_<base64url>`. The prefix makes a leaked token easy to
 //! recognize, by people and by secret scanners. XenoNet keeps only a
 //! token's revocation id, never the token. A token is shown once and
@@ -19,9 +19,9 @@
 //! reporting it. Which sessions and identities it may use are its grant's
 //! scopes, rows kept beside the token by its revocation id.
 
-use xenonet_authz::Action;
+use xenolib_authz::Action;
 
-pub use xenonet_authz::{ACTOR_PREFIX as TOKEN_PREFIX, GATEWAY_PREFIX};
+pub use xenolib_authz::{ACTOR_PREFIX as TOKEN_PREFIX, GATEWAY_PREFIX};
 /// Either kind anywhere in a file, as `git grep -E` reads it: a prefix and
 /// the base64url of a Biscuit, which is never shorter than this.
 pub const TOKEN_GREP: &str = "xenonet_(actor|gateway)_[A-Za-z0-9_-]{64,}";
@@ -34,7 +34,7 @@ fn b64url(s: &str) -> bool {
 }
 
 /// Whether `s` is written as an actor's token: its prefix and base64url.
-/// Only xenonet-authz says whether it is one.
+/// Only xenolib-authz says whether it is one.
 pub fn is_token(s: &str) -> bool {
     s.strip_prefix(TOKEN_PREFIX).is_some_and(b64url)
 }

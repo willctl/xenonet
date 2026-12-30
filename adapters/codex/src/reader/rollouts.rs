@@ -6,13 +6,13 @@
 use super::threads::{base, is_object, mcp_text, reasoning, spread, text_of, with};
 use serde_json::{json, Value};
 use std::sync::Mutex;
+use xenolib_text::text::{display, truthy};
+use xenolib_text::{json as js, units};
 use xenonet_adapter::reader::VendorCheck;
 use xenonet_sources::archive;
 use xenonet_sources::lines::{opt_prop, prop, CodexLine, Js, TypeError};
 use xenonet_sources::live::command_text;
 use xenonet_sources::record::{excerpt, excerpt_json, js_max0, nn, obj_json, slice_index, tpl, Obj, F};
-use xenonet_text::text::{display, truthy};
-use xenonet_text::{json as js, units};
 
 fn lock<T: ?Sized>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -246,7 +246,7 @@ impl Rollouts {
             // A compressed archive is read whole, and again only when it
             // changes.
             let meta = std::fs::metadata(file).map_err(|e| e.to_string())?;
-            let stamp = format!("{}:{}", meta.len(), xenonet_os::fs::mtime_ms_of(&meta).unwrap_or(f64::NAN));
+            let stamp = format!("{}:{}", meta.len(), xenolib_os::fs::mtime_ms_of(&meta).unwrap_or(f64::NAN));
             if r.stamp.as_deref() != Some(stamp.as_str()) {
                 let data = archive::read(file).map_err(|e| e.to_string())?;
                 *r = Rollout::new(file, 0);

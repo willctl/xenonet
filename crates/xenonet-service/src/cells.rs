@@ -148,7 +148,7 @@ impl CellRunner {
     }
 
     fn asked(&self) -> std::sync::MutexGuard<'_, std::collections::HashMap<String, Ended>> {
-        xenonet_os::sync::Locked::locked(&self.stopping)
+        xenolib_os::sync::Locked::locked(&self.stopping)
     }
 
     /// The folder every run's staging folders are made in.
@@ -337,7 +337,7 @@ pub fn remove_result_under(stage_root: &Path, result: &Path) -> Result<(), Confi
     std::fs::remove_dir_all(run_dir).map_err(|e| ConfineError::Host(e.to_string()))
 }
 
-pub use xenonet_text::shown::unsafe_char;
+pub use xenolib_text::shown::unsafe_char;
 
 /// Removes the cell when it goes out of scope with the cell still there:
 /// an early `?`, a panic. The normal end calls [`Guard::remove`] and the
@@ -665,11 +665,11 @@ mod tests {
     }
 
     fn make_plan(r: &CellRunner, project: &Path, keep: bool, copy_out: bool) -> CellPlan {
-        let wall = xenonet_engine::confine::wall_for_identity(&xenonet_authz::PersonId::new("git:x").unwrap()).expect("wall").to_string();
+        let wall = xenonet_engine::confine::wall_for_identity(&xenolib_authz::PersonId::new("git:x").unwrap()).expect("wall").to_string();
         let args = ["agent.sh".to_owned()];
         let req = CellRequest {
             wall: &wall,
-            signer_id: &xenonet_authz::PersonId::new("git:x").unwrap(),
+            signer_id: &xenolib_authz::PersonId::new("git:x").unwrap(),
             app: "fake-agent",
             args: &args,
             stdin: Some(b"prompt"),
@@ -703,7 +703,7 @@ mod tests {
         let name: CellName = run.cell.parse().expect("a name");
         let spec = driver.created.lock().expect("lock").iter().find(|s| s.name == name).cloned().expect("the spec");
         assert!(spec.sealed && spec.mounts.is_empty() && spec.ports.is_empty() && spec.network.is_none());
-        assert_eq!(spec.wall, xenonet_engine::confine::wall_for_identity(&xenonet_authz::PersonId::new("git:x").unwrap()).expect("wall"));
+        assert_eq!(spec.wall, xenonet_engine::confine::wall_for_identity(&xenolib_authz::PersonId::new("git:x").unwrap()).expect("wall"));
         let execs = execs.lock().expect("lock");
         assert_eq!(execs[0].argv, ["mkdir", "-p", "--", "/tmp/xn-home"], "the cell's user makes its home");
         let ran = execs[1].argv.join(" ");

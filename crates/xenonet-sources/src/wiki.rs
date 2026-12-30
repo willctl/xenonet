@@ -12,9 +12,9 @@ use crate::live::day_key;
 use regex::Regex;
 use serde_json::{Map, Value};
 use std::sync::LazyLock;
-use xenonet_os::paths;
-use xenonet_text::text::{is_line_terminator, is_space, to_number, trim, DOT, SPACE};
-use xenonet_text::{json, time, utf16};
+use xenolib_os::paths;
+use xenolib_text::text::{is_line_terminator, is_space, to_number, trim, DOT, SPACE};
+use xenolib_text::{json, time, utf16};
 
 /// A JS value as an answer is built: what JSON can't hold too (undefined,
 /// NaN, bytes), and objects with keys made as it goes.
@@ -84,7 +84,7 @@ pub fn to_str_or_empty(v: Option<&Value>) -> Result<String, TypeError> {
 }
 
 fn truthy(v: Option<&Value>) -> bool {
-    xenonet_text::text::truthy(v)
+    xenolib_text::text::truthy(v)
 }
 
 // ---------- frontmatter ----------
@@ -526,7 +526,7 @@ const TEXT_MAX: u64 = 8 * 1024 * 1024;
 
 // A file's text, as fs.readFile(f, "utf8") reads it; None when it can't be.
 fn read_text(file: &str) -> Option<String> {
-    xenonet_os::fs::read_capped(std::path::Path::new(file), TEXT_MAX).ok().map(|b| String::from_utf8_lossy(&b).into_owned())
+    xenolib_os::fs::read_capped(std::path::Path::new(file), TEXT_MAX).ok().map(|b| String::from_utf8_lossy(&b).into_owned())
 }
 
 // `v || fallback`.
@@ -566,7 +566,7 @@ fn marker_of(dir: &str) -> Option<Value> {
     if linked(&file) {
         return None;
     }
-    let bytes = xenonet_os::fs::read_capped(std::path::Path::new(&file), MARKER_MAX).ok()?;
+    let bytes = xenolib_os::fs::read_capped(std::path::Path::new(&file), MARKER_MAX).ok()?;
     serde_json::from_slice(&bytes).ok()
 }
 
@@ -770,7 +770,7 @@ pub fn read_wiki(dir: &str, projects: Option<&Value>, root: Option<&Value>, now:
         let title = if truthy(meta.get("title")) { Out::of(meta.get("title")) } else { Out::Str(first.filter(|t| !t.is_empty()).unwrap_or_else(|| f.clone())) };
         inbox.push(Out::obj(vec![("id", Out::Str(f[..f.len() - 3].to_string())), ("title", title), ("app", or(meta.get("app"), Out::Null))]));
     }
-    xenonet_text::sort::sort_by(&mut log, |a, b| (a.ts - b.ts).partial_cmp(&0.0).unwrap_or(std::cmp::Ordering::Equal));
+    xenolib_text::sort::sort_by(&mut log, |a, b| (a.ts - b.ts).partial_cmp(&0.0).unwrap_or(std::cmp::Ordering::Equal));
     let pages = pages
         .into_iter()
         .map(|p| {

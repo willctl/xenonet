@@ -17,11 +17,11 @@
 use super::{text, Core, ObserverHost, Result};
 use serde_json::{json, Value};
 use std::collections::HashSet;
-use xenonet_os::paths::path_key;
-use xenonet_os::sync::Locked;
-use xenonet_text::json::{number, number_string};
-use xenonet_text::text::truthy;
-use xenonet_text::utf16::whole_head;
+use xenolib_os::paths::path_key;
+use xenolib_os::sync::Locked;
+use xenolib_text::json::{number, number_string};
+use xenolib_text::text::truthy;
+use xenolib_text::utf16::whole_head;
 
 pub const SPAWN_WAIT_MS: f64 = 2.0 * 60e3;
 // ps gives a process's start to the second, and a transcript's first line
@@ -249,7 +249,7 @@ pub fn session_of(state: &SpawnsState, h: &dyn ObserverHost, s: &Pending) -> Res
         })
         .collect();
     if !pins.is_empty() {
-        xenonet_text::sort::sort_by(&mut pins, |a, b| {
+        xenolib_text::sort::sort_by(&mut pins, |a, b| {
             let d = |k: &str| num(b.get(k)) - num(a.get(k));
             let first = d("sure");
             let v = if first != 0.0 && !first.is_nan() { first } else { d("at") };

@@ -7,7 +7,7 @@
 use crate::runtime::Env;
 use async_trait::async_trait;
 use serde_json::Value;
-use xenonet_os::error::Failure;
+use xenolib_os::error::Failure;
 
 /// A connection to the running service, after its hello: its handle, and
 /// what the service said of itself.

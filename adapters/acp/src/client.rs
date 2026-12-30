@@ -22,8 +22,8 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::{oneshot, watch};
-use xenonet_authz::Information;
-use xenonet_os::sync::Locked as _;
+use xenolib_authz::Information;
+use xenolib_os::sync::Locked as _;
 
 /// How long a closed agent has to exit by itself, once its input is
 /// closed, before its tree is stopped. Real agents take up to two seconds
@@ -178,7 +178,7 @@ struct Process {
     spawned: Spawned,
     /// A job object: Adytum's exec has no process group on Windows.
     #[cfg(windows)]
-    tree: xenonet_os::process::Tree,
+    tree: xenolib_os::process::Tree,
 }
 
 impl Process {
@@ -187,7 +187,7 @@ impl Process {
         #[cfg(windows)]
         let mut spawned = spawned;
         #[cfg(windows)]
-        let tree = xenonet_os::process::Tree::of(spawned.child_mut());
+        let tree = xenolib_os::process::Tree::of(spawned.child_mut());
         Process {
             spawned,
             #[cfg(windows)]
@@ -215,7 +215,7 @@ impl Process {
         #[cfg(not(windows))]
         {
             if !self.exited() {
-                xenonet_os::tree::kill_tree(self.spawned.pid());
+                xenolib_os::tree::kill_tree(self.spawned.pid());
             }
             self.spawned.kill_group();
         }

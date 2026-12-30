@@ -12,7 +12,7 @@
 
 use crate::engine::Thrown;
 use serde_json::{Map, Value};
-use xenonet_model::ids::AgentId;
+use xenolib_model::ids::AgentId;
 
 pub type Kept<T> = Result<T, Thrown>;
 

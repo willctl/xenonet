@@ -119,7 +119,7 @@ impl Roots {
     /// The default folder, under the home folder `home`.
     pub fn under(&self, home: &str) -> String {
         match self.default.strip_prefix("~/") {
-            Some(rest) => xenonet_os::nodepath::join(&[home, rest]),
+            Some(rest) => xenolib_os::nodepath::join(&[home, rest]),
             None if self.default == "~" => home.to_string(),
             None => self.default.clone(),
         }

@@ -1,5 +1,4 @@
-//! The hashes the assistant's JS took from node:crypto: SHA-256, HMAC
-//! with it, and base64url both ways.
+//! Hashes, attention identifiers and base64url for the assistant protocol.
 
 use sha2::{Digest, Sha256};
 
@@ -8,25 +7,13 @@ pub fn sha256(data: &[u8]) -> [u8; 32] {
 }
 
 pub fn hex(bytes: &[u8]) -> String {
-    xenonet_text::utf16::hex(bytes)
+    xenolib_text::utf16::hex(bytes)
 }
 
-/// crypto.createHmac("sha256", key).update(data).digest() (RFC 2104).
-pub fn hmac_sha256(key: &[u8], data: &[u8]) -> [u8; 32] {
-    const BLOCK: usize = 64;
-    let mut k = [0u8; BLOCK];
-    if key.len() > BLOCK {
-        k[..32].copy_from_slice(&sha256(key));
-    } else {
-        k[..key.len()].copy_from_slice(key);
-    }
-    let mut inner = Sha256::new();
-    inner.update(k.map(|b| b ^ 0x36));
-    inner.update(data);
-    let mut outer = Sha256::new();
-    outer.update(k.map(|b| b ^ 0x5c));
-    outer.update(inner.finalize());
-    outer.finalize().into()
+/// Stable within one assistant's view, without exposing the underlying IDs.
+pub fn attention_id(key: &[u8], parts: &str) -> String {
+    let mac = xenolib_model::ids::hmac_sha256(key, parts.as_bytes());
+    format!("att_{}", hex(&mac[..12]))
 }
 
 const B64URL: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
@@ -74,11 +61,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn hmac_as_rfc_4231_has_it() {
-        let mac = hmac_sha256(b"Jefe", b"what do ya want for nothing?");
-        assert_eq!(hex(&mac), "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843");
-        let long = hmac_sha256(&[0xaa; 131], b"Test Using Larger Than Block-Size Key - Hash Key First");
-        assert_eq!(hex(&long), "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54");
+    fn attention_ids_keep_the_wire_format_and_depend_on_the_assistant_key() {
+        let id = attention_id(b"test scope", "project:atlas");
+        assert_eq!(id, "att_837d22f469710f40f328db76");
+        assert_ne!(id, attention_id(b"other scope", "project:atlas"));
     }
 
     #[test]

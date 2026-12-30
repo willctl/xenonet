@@ -45,7 +45,7 @@ impl TunnelHost for SystemHost {
     async fn run(&self, file: &str, args: &[String], timeout: Duration) -> RunOut {
         let mut cmd = tokio::process::Command::new(file);
         cmd.args(args).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).kill_on_drop(true);
-        xenonet_os::process::Background::no_window(cmd.as_std_mut());
+        xenolib_os::process::Background::no_window(cmd.as_std_mut());
         let mut child = match cmd.spawn() {
             Ok(c) => c,
             Err(e) => return RunOut { stderr: e.to_string(), ..Default::default() },
@@ -79,8 +79,8 @@ impl TunnelHost for SystemHost {
     fn spawn(&self, file: &str, args: &[String]) -> Result<Spawned, String> {
         let mut cmd = tokio::process::Command::new(file);
         cmd.args(args).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
-        xenonet_os::process::Background::no_window(cmd.as_std_mut());
-        let mut child = cmd.spawn().map_err(|e| xenonet_os::fs::code_of(&e).map_or_else(|| e.to_string(), str::to_string))?;
+        xenolib_os::process::Background::no_window(cmd.as_std_mut());
+        let mut child = cmd.spawn().map_err(|e| xenolib_os::fs::code_of(&e).map_or_else(|| e.to_string(), str::to_string))?;
         let pid = child.id();
         let (tx, lines) = mpsc::unbounded_channel();
         for out in [

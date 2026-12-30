@@ -1,5 +1,4 @@
-//! Claude Code's adapter (docs/design/direction.md, "Adapters and
-//! surfaces"): its processes, its ways in for live delivery, its connect
+//! Claude Code's adapter (docs/design/rust-core.md): its processes, its ways in for live delivery, its connect
 //! through Claude Code's settings, and what opens its sessions in Claude
 //! desktop, and where its sessions are written, for the watcher.
 use serde_json::Value;
@@ -144,7 +143,7 @@ fn finish(log: &str) -> Option<Finish> {
 // Claude Code's limits reading: its five-hour and seven-day percents, each
 // with its reset; none while the reading is stale.
 fn plan_used(c: Option<&Value>, now: f64) -> Option<Vec<f64>> {
-    if !xenonet_text::text::truthy(c) || xenonet_text::text::truthy(c.and_then(|c| c.get("stale"))) {
+    if !xenolib_text::text::truthy(c) || xenolib_text::text::truthy(c.and_then(|c| c.get("stale"))) {
         return None;
     }
     let mut pcts = Vec::new();
@@ -170,11 +169,11 @@ fn channel_command(server: &str) -> String {
 // then, a message XenoNet counts as handed over: the cap is raised past what
 // the wake budget lets through in an hour.
 fn listen_settings(port: f64, seconds: f64) -> Value {
-    let text = xenonet_text::json::number_string;
+    let text = xenolib_text::json::number_string;
     let url = format!("http://127.0.0.1:{}/api/hook/claude/listen?seconds={}", text(port), text(seconds));
     serde_json::json!({
         "env": { "CLAUDE_CODE_STOP_HOOK_BLOCK_CAP": "100" },
-        "hooks": { "Stop": [{ "hooks": [{ "type": "http", "url": url, "timeout": xenonet_text::json::number(seconds + 30.0) }] }] },
+        "hooks": { "Stop": [{ "hooks": [{ "type": "http", "url": url, "timeout": xenolib_text::json::number(seconds + 30.0) }] }] },
     })
 }
 
@@ -333,7 +332,7 @@ impl Platform for Adapter {
     }
 
     fn root_paths(&self, root: &str) -> Option<xenonet_adapter::platform::RootPaths> {
-        Some(xenonet_adapter::platform::RootPaths { folder: xenonet_os::paths::join(root, "projects"), signin: xenonet_os::paths::join(root, ".claude.json") })
+        Some(xenonet_adapter::platform::RootPaths { folder: xenolib_os::paths::join(root, "projects"), signin: xenolib_os::paths::join(root, ".claude.json") })
     }
 
     fn root_candidates(&self, home: &str, look: &mut dyn xenonet_adapter::dirs::Look) -> Vec<String> {

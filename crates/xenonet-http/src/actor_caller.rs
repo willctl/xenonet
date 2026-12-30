@@ -13,9 +13,9 @@ use crate::http::Req;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
+use xenolib_os::sync::Locked;
 use xenonet_api::bearer::bearer_of;
 use xenonet_api::limits::Buckets;
-use xenonet_os::sync::Locked;
 
 /// A bucket's rate (xenonet_api::limits): up to `burst` at once, filled
 /// again at `rate` a second.
@@ -130,7 +130,7 @@ impl ActorCaller {
                 Some(r) if !r.is_null() && r != &json!("") && r != &json!(false) => json!({ "reason": r }),
                 _ => json!({}),
             };
-            return Err(unauthorized(&code, xenonet_text::text::display(&auth["error"]), extra));
+            return Err(unauthorized(&code, xenolib_text::text::display(&auth["error"]), extra));
         }
         if auth["state"] == "waiting" && !waiting {
             return Err(no(403, "waiting", "this actor is waiting for you to allow it in XenoNet's window; try again later"));

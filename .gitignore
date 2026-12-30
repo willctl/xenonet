@@ -20,3 +20,6 @@ build/*
 
 # Python, as it runs the Hermes plugin.
 __pycache__/
+
+# Standalone Xenolith checkout for cross-application tests.
+/.integration/

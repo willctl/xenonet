@@ -7,10 +7,10 @@ use crate::compose::integrations::b64::uuid;
 use regex::Regex;
 use serde_json::{json, Map, Value};
 use std::sync::OnceLock;
-use xenonet_os::files;
-use xenonet_os::nodepath::NATIVE;
-use xenonet_text::text::truthy;
-use xenonet_text::text::{display, SPACE};
+use xenolib_os::files;
+use xenolib_os::nodepath::NATIVE;
+use xenolib_text::text::truthy;
+use xenolib_text::text::{display, SPACE};
 
 /// An error with its HTTP status and code (IntegrationError).
 #[derive(Clone, Debug, PartialEq)]
@@ -58,13 +58,13 @@ pub fn clean(value: Option<&Value>, max: usize) -> String {
     let s = value.filter(|v| !v.is_null()).map_or_else(String::new, display);
     let s = secrets().replace_all(&s, "[redacted]");
     let s: String = s.chars().map(|c| if (c as u32) < 0x20 || c == '\u{7f}' { ' ' } else { c }).collect();
-    xenonet_text::utf16::head(&s, max)
+    xenolib_text::utf16::head(&s, max)
 }
 
 /// text(value, name, max): text, trimmed, of at most `max` units, or why not.
 pub fn text(value: Option<&Value>, name: &str, max: usize) -> Result<String, Fail> {
     match value {
-        Some(Value::String(s)) if !xenonet_text::text::trim(s).is_empty() && xenonet_text::utf16::len(s) <= max && !s.contains('\0') => Ok(xenonet_text::text::trim(s).to_string()),
+        Some(Value::String(s)) if !xenolib_text::text::trim(s).is_empty() && xenolib_text::utf16::len(s) <= max && !s.contains('\0') => Ok(xenolib_text::text::trim(s).to_string()),
         _ => fail(format!("{name} must be text, at most {max} characters.")),
     }
 }
@@ -100,7 +100,7 @@ impl Tickets {
         self.check(now)?;
         let (ticket, expires) = (uuid(), now + TICKET_MS);
         self.held.push((ticket.clone(), value, expires));
-        Ok(json!({ "ticket": ticket, "expires": xenonet_text::json::number(expires) }))
+        Ok(json!({ "ticket": ticket, "expires": xenolib_text::json::number(expires) }))
     }
 
     pub fn take(&mut self, id: &str, now: f64) -> Result<Value, Fail> {
@@ -126,7 +126,7 @@ fn newest_first(a: &Value, b: &Value) -> std::cmp::Ordering {
     if let Some(o) = d.partial_cmp(&0.0).filter(|o| o.is_ne()) {
         return o;
     }
-    xenonet_text::names::compare(&display(&a["id"]), &display(&b["id"]))
+    xenolib_text::names::compare(&display(&a["id"]), &display(&b["id"]))
 }
 
 /// The records of decisions and sandbox jobs: a folder of one JSON file
@@ -148,7 +148,7 @@ impl Records {
     pub fn list(&self) -> Result<Vec<Value>, Fail> {
         let Some(dir) = &self.dir else {
             let mut all = self.memory.clone();
-            xenonet_text::sort::sort_by(&mut all, newest_first);
+            xenolib_text::sort::sort_by(&mut all, newest_first);
             return Ok(all);
         };
         let mut out = Vec::new();
@@ -159,13 +159,13 @@ impl Records {
                 continue;
             }
             let Ok(text) = files::read_text(&file) else { continue };
-            let Ok(r) = xenonet_text::json::parse(&text) else { continue };
+            let Ok(r) = xenolib_text::json::parse(&text) else { continue };
             if r.get("id").and_then(Value::as_str) != Some(&name[..36]) || !r.get("at").and_then(Value::as_f64).is_some_and(f64::is_finite) {
                 continue;
             }
             out.push(r);
         }
-        xenonet_text::sort::sort_by(&mut out, newest_first);
+        xenolib_text::sort::sort_by(&mut out, newest_first);
         Ok(out)
     }
 
@@ -175,7 +175,7 @@ impl Records {
             Some(dir) => {
                 let tmp = NATIVE.join(&[dir, &format!("{id}.{}.tmp", uuid())]);
                 let r =
-                    write_new(&tmp, xenonet_text::json::stringify(&record, 0).as_bytes(), 0o600).and_then(|()| files::rename(&tmp, &NATIVE.join(&[dir, &format!("{id}.json")])));
+                    write_new(&tmp, xenolib_text::json::stringify(&record, 0).as_bytes(), 0o600).and_then(|()| files::rename(&tmp, &NATIVE.join(&[dir, &format!("{id}.json")])));
                 let _ = std::fs::remove_file(&tmp);
                 r?;
             }
@@ -190,7 +190,7 @@ impl Records {
     pub fn add(&mut self, value: &Value, now: f64) -> Result<Value, Fail> {
         let mut m: Map<String, Value> = value.as_object().cloned().unwrap_or_default();
         m.insert("id".into(), json!(uuid()));
-        m.insert("at".into(), xenonet_text::json::number(now));
+        m.insert("at".into(), xenolib_text::json::number(now));
         let record = self.save(Value::Object(m))?;
         // A saved live job is the owner's way to inspect or delete its
         // remote sandbox: retention never orphans it.
@@ -207,7 +207,7 @@ impl Records {
     }
 
     pub fn update(&mut self, id: &Value, fields: &Value) -> Result<Value, Fail> {
-        let Some(record) = self.list()?.into_iter().find(|r| xenonet_text::value::same(r.get("id"), Some(id))) else { return failed("No such record.", "missing", 404) };
+        let Some(record) = self.list()?.into_iter().find(|r| xenolib_text::value::same(r.get("id"), Some(id))) else { return failed("No such record.", "missing", 404) };
         let mut m: Map<String, Value> = record.as_object().cloned().unwrap_or_default();
         for (k, v) in fields.as_object().into_iter().flatten() {
             m.insert(k.clone(), v.clone());
@@ -241,41 +241,41 @@ pub fn query(records: &[Value], q: &Value) -> Value {
         .filter(|v| !v.is_null())
         .map_or_else(String::new, display)
         .to_lowercase()
-        .split(xenonet_text::text::is_space)
+        .split(xenolib_text::text::is_space)
         .filter(|w| !w.is_empty())
         .map(String::from)
         .collect();
     let kind = q.get("kind").filter(|v| truthy(Some(v)));
     let status = q.get("status").filter(|v| truthy(Some(v)));
-    let kept: Vec<&Value> = records.iter().filter(|r| kind.is_none_or(|k| xenonet_text::value::same(r.get("kind"), Some(k)))).collect();
+    let kept: Vec<&Value> = records.iter().filter(|r| kind.is_none_or(|k| xenolib_text::value::same(r.get("kind"), Some(k)))).collect();
     let mut found: Vec<Value> = kept
         .iter()
-        .filter(|r| status.is_none_or(|s| xenonet_text::value::same(r.get("status"), Some(s))))
+        .filter(|r| status.is_none_or(|s| xenolib_text::value::same(r.get("status"), Some(s))))
         .filter(|r| {
-            let text = xenonet_text::json::stringify(r, 0).to_lowercase();
+            let text = xenolib_text::json::stringify(r, 0).to_lowercase();
             words.iter().all(|w| text.contains(w.as_str()))
         })
         .map(|r| (*r).clone())
         .collect();
     if q.get("sort").and_then(Value::as_str) == Some("oldest") {
-        xenonet_text::sort::sort_by(&mut found, |a, b| {
+        xenolib_text::sort::sort_by(&mut found, |a, b| {
             let at = |r: &Value| r.get("at").and_then(Value::as_f64).unwrap_or(f64::NAN);
             let d = at(a) - at(b);
             if let Some(o) = d.partial_cmp(&0.0).filter(|o| o.is_ne()) {
                 return o;
             }
-            xenonet_text::names::compare(&display(&a["id"]), &display(&b["id"]))
+            xenolib_text::names::compare(&display(&a["id"]), &display(&b["id"]))
         });
     } else {
-        xenonet_text::sort::sort_by(&mut found, newest_first);
+        xenolib_text::sort::sort_by(&mut found, newest_first);
     }
     let pages = (found.len() as f64 / 50.0).ceil();
-    let given = q.get("page").map_or(1.0, |p| xenonet_text::text::to_number(Some(p)));
+    let given = q.get("page").map_or(1.0, |p| xenolib_text::text::to_number(Some(p)));
     let given = if given.is_nan() || given == 0.0 { 1.0 } else { given };
     let page = (if pages == 0.0 { 1.0 } else { pages }).min(given.floor()).max(1.0);
     let start = ((page - 1.0) * 50.0) as usize;
     let shown: Vec<Value> = found.iter().skip(start).take(50).cloned().collect();
-    json!({ "total": kept.len(), "matched": found.len(), "page": xenonet_text::json::number(page), "pages": xenonet_text::json::number(pages), "records": shown })
+    json!({ "total": kept.len(), "matched": found.len(), "page": xenolib_text::json::number(page), "pages": xenolib_text::json::number(pages), "records": shown })
 }
 
 #[cfg(test)]

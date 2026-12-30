@@ -1,5 +1,5 @@
 // The Rust core's static analysis (docs/design/rust-core.md, "Static
-// analysis"), its layering and Xenolith's lockfile beside it, each check in
+// analysis"), its layering and packaged schemas, each check in
 // turn, as CI runs them. Stops
 // at the end, not at the first failure, and exits 1 if any failed.
 //
@@ -25,20 +25,16 @@ const checks = [
   ["docs", ["doc", "--workspace", "--no-deps", "--locked"], { RUSTDOCFLAGS: "-D warnings" }],
   // Advisories, licenses, bans and sources, from deny.toml.
   ["dependencies", ["deny", "--locked", "check"], {}, "cargo install --locked cargo-deny"],
-  // Xenolith's lock, under the same deny.toml.
-  ["Xenolith's dependencies", ["deny", "--manifest-path", "xenolith/rust/Cargo.toml", "--config", "deny.toml", "--locked", "check"], {}, "cargo install --locked cargo-deny"],
   ["unused dependencies", ["shear", ...(fix ? ["--fix"] : [])], {}, "cargo install --locked cargo-shear"],
 ];
 
 let failed = 0;
 // The core's layering (scripts/rust-layers.mjs): no core crate depends on a
 // surface or an adapter crate, or names a platform by its id, and each crate
-// keeps to its class's limit on internal dependencies. Then the two
-// lockfiles (scripts/xenolith-lock.mjs): Xenolith builds XenoNet's libraries
-// on the packages the root's lock tests them on.
+// keeps to its class's limit on internal dependencies.
 const scripts = [
   ["layering", "rust-layers.mjs"],
-  ["Xenolith's lockfile", "xenolith-lock.mjs"],
+  ["packaged schemas", "xenolib.mjs"],
 ];
 for (const [name, file] of scripts) {
   process.stderr.write(`\n== ${name}: node scripts/${file}\n`);

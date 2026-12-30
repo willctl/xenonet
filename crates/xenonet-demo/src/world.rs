@@ -9,11 +9,11 @@
 //! can run, the ids identities.js gives accounts, and the local clock.
 
 use serde_json::{json, Map, Value};
-use xenonet_os::files;
-use xenonet_os::nodepath::NATIVE;
-use xenonet_os::process::Background as _;
-use xenonet_text::json::stringify;
-use xenonet_text::time::iso;
+use xenolib_os::files;
+use xenolib_os::nodepath::NATIVE;
+use xenolib_os::process::Background as _;
+use xenolib_text::json::stringify;
+use xenolib_text::time::iso;
 
 const MIN: f64 = 60e3;
 
@@ -266,7 +266,7 @@ fn line(o: &Value) -> String {
 }
 
 fn n(x: f64) -> Value {
-    xenonet_text::json::number(x)
+    xenolib_text::json::number(x)
 }
 
 fn s<'a>(v: &'a Value, k: &str) -> &'a str {
@@ -274,7 +274,7 @@ fn s<'a>(v: &'a Value, k: &str) -> &'a str {
 }
 
 fn flag(v: &Value, k: &str) -> bool {
-    xenonet_text::text::truthy(v.get(k))
+    xenolib_text::text::truthy(v.get(k))
 }
 
 /// Where the made-up world lives.
@@ -351,7 +351,7 @@ impl Writer {
         } else if app == "grok" {
             // As Grok Build keeps a session: a folder of its own, in its
             // working folder's group, with its summary and its updates.
-            dir = NATIVE.join(&[&world.grok_home, "sessions", &xenonet_text::url::component(&cwd), &id]);
+            dir = NATIVE.join(&[&world.grok_home, "sessions", &xenolib_text::url::component(&cwd), &id]);
             NATIVE.join(&[&dir, "updates.jsonl"])
         } else {
             let [y, m, d, _, _] = around.local(now);
@@ -397,8 +397,8 @@ impl Writer {
         let reset = (ts / 1000.0).floor() + 2.4 * 3600.0;
         let out = u["output_tokens"].as_f64().unwrap_or(0.0);
         // As Codex writes it: cached input is part of input_tokens.
-        let last = json!({ "input_tokens": n(self.ctx), "cached_input_tokens": u["cache_read_input_tokens"], "output_tokens": n(out), "reasoning_output_tokens": n(xenonet_text::units::round(out * 0.4)), "total_tokens": n(self.ctx + out) });
-        self.write(&[json!({ "type": "event_msg", "timestamp": iso(ts), "payload": { "type": "token_count", "info": { "total_token_usage": { "total_tokens": n(self.tokens), "output_tokens": n(out) }, "last_token_usage": last, "model_context_window": 258400 }, "rate_limits": { "primary": { "used_percent": n(xenonet_text::units::round(used)), "window_minutes": 300, "resets_at": n(reset) }, "secondary": { "used_percent": 58, "window_minutes": 10080, "resets_at": n(reset + 3.0 * 86400.0) } } } })]);
+        let last = json!({ "input_tokens": n(self.ctx), "cached_input_tokens": u["cache_read_input_tokens"], "output_tokens": n(out), "reasoning_output_tokens": n(xenolib_text::units::round(out * 0.4)), "total_tokens": n(self.ctx + out) });
+        self.write(&[json!({ "type": "event_msg", "timestamp": iso(ts), "payload": { "type": "token_count", "info": { "total_token_usage": { "total_tokens": n(self.tokens), "output_tokens": n(out) }, "last_token_usage": last, "model_context_window": 258400 }, "rate_limits": { "primary": { "used_percent": n(xenolib_text::units::round(used)), "window_minutes": 300, "resets_at": n(reset) }, "secondary": { "used_percent": 58, "window_minutes": 10080, "resets_at": n(reset + 3.0 * 86400.0) } } } })]);
     }
 
     fn turns(&self) -> Vec<Value> {
@@ -488,11 +488,11 @@ impl Writer {
         let at = |i: usize| step.get(i).cloned();
         let kind = at(0).and_then(|k| k.as_str().map(String::from)).unwrap_or_default();
         let a = at(1);
-        let a_s = a.as_ref().map_or_else(|| "undefined".into(), xenonet_text::text::display);
+        let a_s = a.as_ref().map_or_else(|| "undefined".into(), xenolib_text::text::display);
         let b = at(2);
-        let b_s = b.as_ref().map_or_else(|| "undefined".into(), xenonet_text::text::display);
+        let b_s = b.as_ref().map_or_else(|| "undefined".into(), xenolib_text::text::display);
         let c = at(3);
-        let c_s = c.as_ref().map_or_else(|| "undefined".into(), xenonet_text::text::display);
+        let c_s = c.as_ref().map_or_else(|| "undefined".into(), xenolib_text::text::display);
         let file = matches!(kind.as_str(), "read" | "edit").then(|| NATIVE.join(&[&self.cwd, &a_s]));
         let title = match kind.as_str() {
             "read" => format!("Read {a_s}"),
@@ -526,7 +526,7 @@ impl Writer {
             }
             "run" => {
                 self.codex_tokens(ts, around);
-                let ok = xenonet_text::text::truthy(b.as_ref());
+                let ok = xenolib_text::text::truthy(b.as_ref());
                 self.write(&[json!({ "type": "event_msg", "timestamp": iso(ts), "payload": { "type": "item_completed", "item": { "type": "CommandExecution", "command": ["pwsh", "-Command", a.unwrap_or(Value::Null)], "exit_code": i32::from(!ok), "status": if ok { "completed" } else { "failed" }, "aggregatedOutput": if ok { "ok" } else { "1 failed, 23 passed" } } } })]);
             }
             "mcp" => self.write(&[json!({ "type": "event_msg", "timestamp": iso(ts), "payload": { "type": "item_completed", "item": { "type": "McpToolCall", "server": a.unwrap_or(Value::Null), "tool": b.clone().unwrap_or(Value::Null), "arguments": c.clone().unwrap_or(Value::Null), "status": "completed" } } })]),
@@ -541,7 +541,7 @@ impl Writer {
             "read" => ("Read".to_string(), json!({ "file_path": file })),
             "edit" => ("Edit".to_string(), json!({ "file_path": file, "old_string": b, "new_string": c })),
             "run" => ("Bash".to_string(), json!({ "command": a })),
-            "mcp" => (format!("mcp__{a}__{}", b.map_or_else(|| "undefined".into(), xenonet_text::text::display)), c.filter(|x| !x.is_null()).cloned().unwrap_or_else(|| json!({}))),
+            "mcp" => (format!("mcp__{a}__{}", b.map_or_else(|| "undefined".into(), xenolib_text::text::display)), c.filter(|x| !x.is_null()).cloned().unwrap_or_else(|| json!({}))),
             "agent" => ("Task".to_string(), json!({ "description": a, "prompt": a })),
             _ => ("AskUserQuestion".to_string(), json!({ "questions": [{ "question": a }] })),
         };
@@ -702,7 +702,7 @@ fn s_of(v: &Value, k: &str) -> String {
 fn cwd_of(s: &Value, home: &str) -> String {
     match s.get("cwd").and_then(Value::as_array) {
         Some(parts) => {
-            let parts: Vec<String> = parts.iter().map(xenonet_text::text::display).collect();
+            let parts: Vec<String> = parts.iter().map(xenolib_text::text::display).collect();
             let mut all = vec![home];
             all.extend(parts.iter().map(String::as_str));
             NATIVE.join(&all)
@@ -1013,7 +1013,7 @@ impl Demo {
             ),
         )?;
         // An ID token in the shape Codex keeps, unsigned, and no real tokens.
-        let jwt = |claims: &Value| format!("e30.{}.demo", xenonet_text::utf16::base64url(stringify(claims, 0).as_bytes()));
+        let jwt = |claims: &Value| format!("e30.{}.demo", xenolib_text::utf16::base64url(stringify(claims, 0).as_bytes()));
         let signed_in = ((now - 20.0 * 86400e3) / 1000.0).floor();
         home_file(
             &NATIVE.join(&[".codex", "auth.json"]),
@@ -1088,7 +1088,7 @@ impl Demo {
             }
             let Some(w) = self.writers.get(i) else { return Err(files::said("Cannot read properties of undefined (reading 'file')")) };
             let meta = std::fs::metadata(&w.file).map_err(|e| files::FsError::of(e, "stat", &w.file))?;
-            let updated = xenonet_os::fs::mtime_ms_of(&meta).unwrap_or(0.0);
+            let updated = xenolib_os::fs::mtime_ms_of(&meta).unwrap_or(0.0);
             let parent = s.get("parent").and_then(Value::as_u64).map(|p| format!("{}:{}", s_of(&self.sessions[p as usize], "app"), id_of(p as usize)));
             let subagent = flag(s, "subagent");
             let desktop = flag(s, "desktop");
@@ -1226,7 +1226,7 @@ mod tests {
             format!("git:{e}")
         }
         fn local(&mut self, ms: f64) -> [i64; 5] {
-            let (y, m, d) = xenonet_text::time::civil_from_days((ms / 86400e3).floor() as i64);
+            let (y, m, d) = xenolib_text::time::civil_from_days((ms / 86400e3).floor() as i64);
             [y, i64::from(m), i64::from(d), 12, 5]
         }
         fn random(&mut self) -> f64 {
@@ -1261,7 +1261,7 @@ mod tests {
             ["Add dark mode to the storefront", "Check contrast on every page", "Map the depot loading rules"]
         );
         assert_eq!((grok[1]["source"].as_str(), grok[1]["parentId"].as_str()), (Some("subagent"), Some(format!("grok:{}", id_of(14)).as_str())));
-        let folder = std::path::Path::new(w["grokHome"].as_str().unwrap()).join("sessions").join(xenonet_text::url::component(grok[1]["cwd"].as_str().unwrap())).join(id_of(15));
+        let folder = std::path::Path::new(w["grokHome"].as_str().unwrap()).join("sessions").join(xenolib_text::url::component(grok[1]["cwd"].as_str().unwrap())).join(id_of(15));
         let summary: Value = serde_json::from_str(&std::fs::read_to_string(folder.join("summary.json")).unwrap()).unwrap();
         assert_eq!((summary["parent_session_id"].as_str(), summary["session_kind"].as_str()), (Some(id_of(14).as_str()), Some("subagent")));
         let first: Value = serde_json::from_str(std::fs::read_to_string(folder.join("updates.jsonl")).unwrap().lines().next().unwrap()).unwrap();

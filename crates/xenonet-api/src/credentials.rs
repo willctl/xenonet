@@ -1,13 +1,13 @@
 //! What a client of XenoNet holds as its credential, by its shape: an
 //! actor's token (`xenonet_actor_` and base64url), the pattern secret
 //! scanners grep for, and a paired assistant's grant id. Whether a token
-//! is one is xenonet-authz's to decide, in the service; a client only
+//! is one is xenolib-authz's to decide, in the service; a client only
 //! tells its shape, to name a file's contents or withhold one from an
 //! answer.
 
 use crate::bearer::TOKEN_PREFIXES;
 
-/// An actor's token's prefix (xenonet-authz's `ACTOR_PREFIX`).
+/// An actor's token's prefix (xenolib-authz's `ACTOR_PREFIX`).
 pub const TOKEN_PREFIX: &str = TOKEN_PREFIXES[0];
 /// Either kind of token anywhere in a text, as `git grep -E` reads it: a
 /// prefix and the base64url of a Biscuit, which is never shorter than

@@ -17,8 +17,8 @@ use std::sync::Arc;
 use std::task::{Context, Poll};
 use std::time::Duration;
 use tokio::sync::mpsc;
-use xenonet_os::log::ErrInfo;
-use xenonet_os::sync::Locked;
+use xenolib_os::log::ErrInfo;
+use xenolib_os::sync::Locked;
 
 /// What an answer's body is to hyper: all of it, or a stream.
 pub enum OutBody {
@@ -148,14 +148,14 @@ pub async fn poll_spotify(ctx: Arc<Ctx>, mut again: mpsc::UnboundedReceiver<u64>
         wait = if watched { 5000 } else { 30000 };
         let looked: Result<(), CoreError> = async {
             let st = s.status().await?;
-            if xenonet_text::text::truthy(st.get("connected")) {
+            if xenolib_text::text::truthy(st.get("connected")) {
                 let now = s.player().await?;
                 // Each look counts towards the quota of your Spotify
                 // developer account, so there are fewer while nothing plays.
-                if watched && !xenonet_text::text::truthy(now.get("playing")) {
+                if watched && !xenolib_text::text::truthy(now.get("playing")) {
                     wait = 15000;
                 }
-                let text = xenonet_text::json::stringify(&now, 0);
+                let text = xenolib_text::json::stringify(&now, 0);
                 let changed = {
                     let mut m = ctx.music.locked();
                     let changed = m.last != text;
@@ -165,7 +165,7 @@ pub async fn poll_spotify(ctx: Arc<Ctx>, mut again: mpsc::UnboundedReceiver<u64>
                 if changed {
                     ctx.broadcast("spotify", &now);
                 }
-                if xenonet_text::text::truthy(st.get("duck")) {
+                if xenolib_text::text::truthy(st.get("duck")) {
                     let waiting = ctx.cores.state.someone_waits(now_ms()).unwrap_or(false);
                     let held = ctx.music.locked().held.clone();
                     let plan = s.duck_plan(waiting, &now, st.get("device").unwrap_or(&Value::Null), &held)?;

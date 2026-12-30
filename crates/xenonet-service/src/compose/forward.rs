@@ -1,16 +1,16 @@
-//! The actors' forwards (`xenonet_net::forward`), at the composition root:
+//! The actors' forwards (`xenolib_net::forward`), at the composition root:
 //! which ALPNs this machine forwards (registered here, as data, so no
 //! library crate names another program's protocol), how a grant to
-//! forward one is decided (the engine's grants, over xenonet-authz), the
+//! forward one is decided (the engine's grants, over xenolib-authz), the
 //! revocations that end them (the store's), and the owner-only socket in
 //! the runtime folder the actors reach them on.
 
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use xenolib_net::forward::{Forwardable, Forwards, Grant, Grants};
+use xenolib_net::{NetError, R};
 use xenonet_api::cores::{CoreError, Cores, Forwards as ForwardsCore, Grants as GrantsCore};
-use xenonet_net::forward::{Forwardable, Forwards, Grant, Grants};
-use xenonet_net::{NetError, R};
 
 /// The protocols this machine carries for an actor whose grant names one:
 /// Xenolith's sync/2, for its shared mode.
@@ -112,7 +112,7 @@ impl ForwardsCore for Core {
         Ok(serde_json::json!({ "space": out }))
     }
 
-    fn on_net(&self, nodes: &Arc<xenonet_net::nodes::Nodes>) {
+    fn on_net(&self, nodes: &Arc<xenolib_net::nodes::Nodes>) {
         self.context.set_nodes(nodes);
     }
 
@@ -146,7 +146,7 @@ pub fn wire(cores: &mut Cores) {
 /// each network's roster, the person chains of their owners and this
 /// machine's own person, and its token roots' certificates. Public
 /// records, each verified by the actor from genesis; nothing secret.
-pub fn chains_of(nodes: &xenonet_net::nodes::Nodes) -> Value {
+pub fn chains_of(nodes: &xenolib_net::nodes::Nodes) -> Value {
     let common = nodes.common();
     let identity = &common.identity;
     let mut networks = Vec::new();
@@ -162,7 +162,7 @@ pub fn chains_of(nodes: &xenonet_net::nodes::Nodes) -> Value {
         networks.push(serde_json::json!({ "id": n.id, "chain": roster.to_json() }));
     }
     let persons: Vec<Value> = owners.iter().filter_map(|p| identity.chain_of(p).map(|c| serde_json::json!({ "person": p, "chain": c.to_json() }))).collect();
-    let roots: Vec<Value> = identity.all_token_roots().iter().map(xenonet_authz::RootCertificate::to_json).collect();
+    let roots: Vec<Value> = identity.all_token_roots().iter().map(xenolib_authz::RootCertificate::to_json).collect();
     serde_json::json!({ "networks": networks, "persons": persons, "roots": roots })
 }
 
@@ -182,7 +182,7 @@ pub fn listen(forwards: Arc<Forwards>, path: &Path, log: impl Fn(&str) + Send + 
     }
     let listener = tokio::net::UnixListener::bind(path)?;
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
-    let me = xenonet_os::paths::own_uid();
+    let me = xenolib_os::paths::own_uid();
     let log = Arc::new(log);
     let said = log.clone();
     let mut accept = crate::accept::Accept::new("the forward socket", move |w| said(w));
@@ -250,8 +250,8 @@ mod tests {
         let forwards = Forwards::new(Forwardable::new(FORWARDED).unwrap(), Arc::new(Decided(Arc::new(xenonet_api::cores::Pending))));
         let task = listen(forwards, &path, |_| {}).unwrap();
         assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
-        let alpn = xenonet_net::dial::Alpn::App(b"xenolith/sync/2");
-        let refused = xenonet_net::forward::ForwardDial::attach(xenonet_net::forward::unix(path.clone()), "xenonet_actor_none", alpn).await.err().map(|e| e.code);
+        let alpn = xenolib_net::dial::Alpn::App(b"xenolith/sync/2");
+        let refused = xenolib_net::forward::ForwardDial::attach(xenolib_net::forward::unix(path.clone()), "xenonet_actor_none", alpn).await.err().map(|e| e.code);
         assert_eq!(refused, Some("no-grant"));
         // A start after a crash finds its old socket and takes the place.
         task.abort();

@@ -23,10 +23,10 @@ use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
+use xenolib_text::time::now_ms;
 use xenonet_engine::confine::{plan, wall_for_identity, CellRequest, ConfineError};
 use xenonet_engine::delivery::limits::{self, Ended};
 use xenonet_engine::delivery::starts;
-use xenonet_text::time::now_ms;
 
 /// The most of a run's stream-json output that is kept: 1 MiB, cut at a
 /// line, with the record saying so.
@@ -97,7 +97,7 @@ pub(crate) fn runner(w: &Runtime) -> Result<Arc<CellRunner>, String> {
 pub(crate) fn wall_of(w: &Runtime) -> Result<adytum::Wall, String> {
     let Some(g) = crate::compose::runtime::ground::ground(w, None) else { return Err("this machine's governance isn't plugged in".into()) };
     let person =
-        g.facts.identity.person_id().and_then(|p| xenonet_authz::PersonId::new(&p).ok()).ok_or("this machine has no identity of yours yet, and your cells are behind your wall")?;
+        g.facts.identity.person_id().and_then(|p| xenolib_authz::PersonId::new(&p).ok()).ok_or("this machine has no identity of yours yet, and your cells are behind your wall")?;
     wall_for_identity(&person).map_err(|e| e.to_string())
 }
 
@@ -106,7 +106,7 @@ pub(crate) fn wall_of(w: &Runtime) -> Result<adytum::Wall, String> {
 pub fn status(w: &Runtime) -> Result<Value, String> {
     let Some(g) = crate::compose::runtime::ground::ground(w, None) else { return Err("this machine's governance isn't plugged in".into()) };
     let person =
-        g.facts.identity.person_id().and_then(|p| xenonet_authz::PersonId::new(&p).ok()).ok_or("this machine has no identity of yours yet, and your cells are behind your wall")?;
+        g.facts.identity.person_id().and_then(|p| xenolib_authz::PersonId::new(&p).ok()).ok_or("this machine has no identity of yours yet, and your cells are behind your wall")?;
     let wall = wall_for_identity(&person).map_err(|e| e.to_string())?;
     if cfg!(windows) {
         return Ok(json!({ "wall": wall.as_str(), "supported": false, "prepared": null }));
@@ -140,7 +140,7 @@ pub fn start(w: &Runtime, by: &Value, cwd: &str, prompt: &str, app: &str, answer
     sweep(w);
     let Some(g) = crate::compose::runtime::ground::ground(w, None) else { return Err("this machine's governance isn't plugged in, so it starts nothing".into()) };
     let person =
-        g.facts.identity.person_id().and_then(|p| xenonet_authz::PersonId::new(&p).ok()).ok_or("this machine has no identity of yours yet, and a cell run is behind your wall")?;
+        g.facts.identity.person_id().and_then(|p| xenolib_authz::PersonId::new(&p).ok()).ok_or("this machine has no identity of yours yet, and a cell run is behind your wall")?;
     let wall = wall_for_identity(&person).map_err(|e| e.to_string())?;
     // Refused here, in words, before anything is made: the same two
     // refusals the runner would make.
@@ -212,7 +212,7 @@ pub fn start(w: &Runtime, by: &Value, cwd: &str, prompt: &str, app: &str, answer
     // Marked by the id it has on the map too, so it is refused under either.
     crate::compose::runtime::sandbox::mark_cell(w, &id)?;
     crate::compose::runtime::sandbox::mark_cell(w, &format!("{app}:{id}"))?;
-    let folder = xenonet_os::paths::tilde(cwd, &w.setup.home);
+    let folder = xenolib_os::paths::tilde(cwd, &w.setup.home);
     let now = now_ms();
     // The folder as the plan resolved it, with its device and inode, so what the
     // run brings back is only ever taken in to that same folder. The cell's name is

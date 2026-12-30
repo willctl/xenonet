@@ -24,9 +24,9 @@ tokio.workspace = true
 # the shapes of tokens and grants; the base crates, and the assistant's
 # ids from the model.
 xenonet-api.workspace = true
-xenonet-model.workspace = true
-xenonet-os.workspace = true
-xenonet-text.workspace = true
+xenolib-model.workspace = true
+xenolib-os.workspace = true
+xenolib-text.workspace = true
 
 # Whether a pid still runs (kill with signal 0), as process.kill(pid, 0).
 

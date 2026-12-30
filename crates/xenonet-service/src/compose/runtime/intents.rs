@@ -29,7 +29,7 @@
 //!   Never given again: a stuck one ends with the person's cancel. While
 //!   the arbiter is away, it stays made, and the list says on whom it
 //!   waits.
-//! - **The target** decides `Act::Intend` (xenonet-authz) under the
+//! - **The target** decides `Act::Intend` (xenolib-authz) under the
 //!   delegation the intent names, from the maker's device, then starts a
 //!   provider session in a checkout of the project the person confirmed
 //!   there, delegated from the maker: its permission prompts are judged
@@ -62,14 +62,14 @@ use crate::compose::runtime::Runtime;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
+use xenolib_authz::{Act, AppId, DelegationId, Information, IntentId, IntentStep, MachineId, NetworkId, Principal, ProjectId, Resource};
+use xenolib_id::codec::{b64, random, sha256, unb64_n};
+use xenolib_model::ops::{Kind, To};
+use xenolib_os::sync::Locked;
+use xenolib_text::time::now_ms;
 use xenonet_api::cores::{CoreError, Reporter, R};
-use xenonet_authz::{Act, AppId, DelegationId, Information, IntentId, IntentStep, MachineId, NetworkId, Principal, ProjectId, Resource};
-use xenonet_id::codec::{b64, random, sha256, unb64_n};
-use xenonet_model::ops::{Kind, To};
-use xenonet_os::sync::Locked;
 use xenonet_store::intents::{IntentRow, ANY};
 use xenonet_store::Db;
-use xenonet_text::time::now_ms;
 
 /// The body schema of every intent entry, told apart by its op.
 pub const SCHEMA: &str = "network/intent/v1";
@@ -163,7 +163,7 @@ pub fn json_of(i: &IntentRow, here: Option<&str>) -> Value {
 /// The act that makes an intent, and the resource it's done to: what the
 /// person's device signs, and whose hash is its id.
 pub fn intend_of(i: &IntentRow) -> Result<(Resource, Act), String> {
-    let e = |e: xenonet_authz::AuthzError| e.message;
+    let e = |e: xenolib_authz::AuthzError| e.message;
     let nonce = unb64_n::<16>(&i.nonce).ok_or("an intent's nonce isn't 16 bytes")?;
     let act = Act::Intend {
         goal: sha256(i.goal.as_bytes()),
@@ -180,7 +180,7 @@ pub fn intend_of(i: &IntentRow) -> Result<(Resource, Act), String> {
 
 /// An intent's id: its act's hash.
 pub fn id_of(resource: &Resource, act: &Act) -> String {
-    xenonet_model::ids::IntentId::of_act(&xenonet_authz::act_hash(resource, act)).as_str().to_string()
+    xenolib_model::ids::IntentId::of_act(&xenolib_authz::act_hash(resource, act)).as_str().to_string()
 }
 
 /// A report's act on the intent `i`, and what it's done to: the intent on
@@ -201,7 +201,7 @@ fn signed(w: &Runtime, at_window: bool, resource: &Resource, act: &Act, reason: 
     let gov = ground::governance(w).ok_or_else(|| status(409, "this machine's governance isn't plugged in, so it makes no intents"))?;
     let identity = gov.identity();
     if !at_window {
-        return match identity.prove(false, "intend", &xenonet_authz::act_hash(resource, act), reason, gov.facts().now) {
+        return match identity.prove(false, "intend", &xenolib_authz::act_hash(resource, act), reason, gov.facts().now) {
             Err(e) => Err(status(403, format!("an intent is signed as you: in XenoNet's window your device signs it, and anywhere else it needs your presence ({})", e.message))),
             Ok(_) => Err(status(403, "an intent is signed as you, in XenoNet's window")),
         };
@@ -219,7 +219,7 @@ fn pick_delegation(w: &Runtime, target: &str, named: Option<&str>) -> Result<Str
     let facts = gov.facts();
     let identity = gov.identity();
     let here = identity.device_id().ok_or_else(|| status(409, "this machine has no device of yours, so it makes no intents"))?;
-    let theirs = MachineId::new(target).ok().and_then(|m| xenonet_authz::Ground::device_of(&facts, &m)).map(|d| d.as_str().to_string());
+    let theirs = MachineId::new(target).ok().and_then(|m| xenolib_authz::Ground::device_of(&facts, &m)).map(|d| d.as_str().to_string());
     let chain = identity.chain();
     let person = chain.person().ok_or_else(|| status(409, "this machine has no identity of yours yet: make or join a network from XenoNet's window"))?;
     let found = person.delegations.values().map(|(d, _)| d).find(|d| {
@@ -254,7 +254,7 @@ pub fn make(w: &Runtime, body: &Value, at_window: bool) -> R<Value> {
             _ => return Err(status(409, format!("two of this machine's networks are called {n}: say which by its id"))),
         },
     };
-    xenonet_net::ground::within(&network, || make_in_network(w, body, at_window))
+    xenolib_net::ground::within(&network, || make_in_network(w, body, at_window))
 }
 
 fn make_in_network(w: &Runtime, body: &Value, at_window: bool) -> R<Value> {
@@ -274,7 +274,7 @@ fn make_in_network(w: &Runtime, body: &Value, at_window: bool) -> R<Value> {
     }
     let arbiter = text(body, "arbiter").unwrap_or_else(|| here.clone());
     let project = text(body, "project").ok_or_else(|| status(400, "say which project it's worked in: a prj_ id"))?;
-    xenonet_model::ids::ProjectId::parse(&project).map_err(|_| status(400, format!("{project} isn't a project's id")))?;
+    xenolib_model::ids::ProjectId::parse(&project).map_err(|_| status(400, format!("{project} isn't a project's id")))?;
     // Its goal travels in the network, so only one that is shown the project.
     if !shown_in(w, network.as_str(), &project) {
         return Err(status(409, format!("{project} isn't shared into this network, so an intent for it can't travel there: share it first, or pick another network")));
@@ -377,7 +377,7 @@ fn send_take(w: &Runtime, i: &IntentRow, evidence: &Value) {
 /// kept (`network::send_in`), so a stop between the two leaves the state
 /// alone. The tick then sends it, and one sent twice is taken once.
 fn told(db: &Db, i: &IntentRow, op: &str) -> bool {
-    db.feed_out_on_intent(&i.network, xenonet_net::feed::Kind::Assign, &i.id).map_or(true, |l| l.iter().any(|e| e.body["op"] == op))
+    db.feed_out_on_intent(&i.network, xenolib_net::feed::Kind::Assign, &i.id).map_or(true, |l| l.iter().any(|e| e.body["op"] == op))
 }
 
 /// The person's cancel of an intent, from this machine's window: kept,
@@ -390,7 +390,7 @@ pub fn cancel(w: &Runtime, id: &str, at_window: bool) -> R<Value> {
     }
     // Told in the network the intent belongs to, and no other.
     let network = i.network.clone();
-    xenonet_net::ground::within(&network, || cancel_here(w, &db, i, at_window))
+    xenolib_net::ground::within(&network, || cancel_here(w, &db, i, at_window))
 }
 
 fn cancel_here(w: &Runtime, db: &Db, i: IntentRow, at_window: bool) -> R<Value> {
@@ -451,7 +451,7 @@ pub fn list(w: &Runtime) -> R<Value> {
         .unwrap_or_default()
         .into_iter()
         .filter(|d| d.until > now && d.covers("start"))
-        .map(|d| json!({ "id": d.id, "until": d.until, "devices": match &d.devices { xenonet_net::identity::person::DeviceSet::All => json!("all"), xenonet_net::identity::person::DeviceSet::Only(l) => json!(l) } }))
+        .map(|d| json!({ "id": d.id, "until": d.until, "devices": match &d.devices { xenolib_net::identity::person::DeviceSet::All => json!("all"), xenolib_net::identity::person::DeviceSet::Only(l) => json!(l) } }))
         .collect();
     // `signed`: the person's device confirmed this machine's checkout of
     // it (`checkout`, which the window confirms again to sign it), so this
@@ -485,8 +485,8 @@ fn shown_in(w: &Runtime, network: &str, project: &str) -> bool {
 }
 
 /// The project an intent is for, as what a frame about it reaches.
-fn project_of(i: &IntentRow) -> Result<xenonet_authz::Reaching, String> {
-    ProjectId::new(&i.project).map(xenonet_authz::Reaching::Project).map_err(|e| e.message)
+fn project_of(i: &IntentRow) -> Result<xenolib_authz::Reaching, String> {
+    ProjectId::new(&i.project).map(xenolib_authz::Reaching::Project).map_err(|e| e.message)
 }
 
 /// An `intent` entry of `host`'s feed: an intent made there, or the
@@ -544,7 +544,7 @@ fn make_in(w: &Runtime, host: &str, b: &Value) -> Result<(), String> {
     // Neither kept nor passed on for a project its network isn't shown, in
     // the words of an id nobody has.
     if !shown_in(w, &row.network, &row.project) {
-        return Err(xenonet_authz::NOT_SEEN.to_string());
+        return Err(xenolib_authz::NOT_SEEN.to_string());
     }
     // Only from the feed of the machine whose device signed it.
     let authority = b.get("authority").cloned().unwrap_or_else(|| json!({}));
@@ -574,7 +574,7 @@ fn make_in(w: &Runtime, host: &str, b: &Value) -> Result<(), String> {
     db.put_intent(&row).map_err(|e| e.message)?;
     // The person cancelled it at another machine, whose feed came first: the
     // cancel is decided now, before anything can be done about the intent.
-    came_before(w, &db, &row, xenonet_net::feed::Kind::Intent, cancel_in);
+    came_before(w, &db, &row, xenolib_net::feed::Kind::Intent, cancel_in);
     // Assigns that came before it, decided now as they would have been.
     for (from, target) in db.take_held_assigns(&row.id).unwrap_or_default() {
         let b = json!({ "schema": SCHEMA, "op": "assign", "intent": row.id, "target": target });
@@ -594,7 +594,7 @@ fn make_in(w: &Runtime, host: &str, b: &Value) -> Result<(), String> {
     // What the machine working it said of it before it came here. For one for
     // any machine, that is decided once it's known who works it (`given_in`).
     if !row.any() {
-        came_before(w, &db, &row, xenonet_net::feed::Kind::Report, report_in);
+        came_before(w, &db, &row, xenolib_net::feed::Kind::Report, report_in);
     }
     changed(w);
     Ok(())
@@ -604,7 +604,7 @@ fn make_in(w: &Runtime, host: &str, b: &Value) -> Result<(), String> {
 /// could decide them, each decided now by `take`, as its author's, while the
 /// intent is open. The feeds of the machines that speak of an intent travel
 /// apart from its maker's, and an entry is offered once.
-fn came_before(w: &Runtime, db: &Db, i: &IntentRow, kind: xenonet_net::feed::Kind, take: fn(&Runtime, &str, &Value) -> Result<(), String>) {
+fn came_before(w: &Runtime, db: &Db, i: &IntentRow, kind: xenolib_net::feed::Kind, take: fn(&Runtime, &str, &Value) -> Result<(), String>) {
     let Some(view) = ground::ground(w, None).and_then(|g| g.facts.view) else { return };
     for e in db.feed_in_on_intent(&i.network, kind, &i.id).unwrap_or_default() {
         let Some(host) = view.by_machine(&e.author).map(|m| m.id.clone()) else { continue };
@@ -662,8 +662,8 @@ fn given_in(w: &Runtime, host: &str, b: &Value) -> Result<(), String> {
         }
         // A cancel and a report name the machine it's worked on, so one that
         // came before this assign couldn't be decided until now.
-        came_before(w, &db, &i, xenonet_net::feed::Kind::Intent, cancel_in);
-        came_before(w, &db, &i, xenonet_net::feed::Kind::Report, report_in);
+        came_before(w, &db, &i, xenolib_net::feed::Kind::Intent, cancel_in);
+        came_before(w, &db, &i, xenolib_net::feed::Kind::Report, report_in);
     } else {
         if target != i.target {
             return Err(format!("an assign of {id} to another machine than it names"));
@@ -697,7 +697,7 @@ pub fn confirm_signed(w: &Runtime, project: &str) -> Result<(), String> {
     let (device, sig) = identity
         .sign_as_person(
             true,
-            xenonet_id::sign::Purpose::CHECKOUT,
+            xenolib_id::sign::Purpose::CHECKOUT,
             &confirmation_words(&person, project, &device, at),
             "confirm this checkout is yours, so it can take your intents",
         )
@@ -707,7 +707,7 @@ pub fn confirm_signed(w: &Runtime, project: &str) -> Result<(), String> {
 
 /// Whether the person's delegation `delegation` names `device`, covers
 /// starts, and holds at `now`.
-fn names_device(identity: &xenonet_net::identity::Identity, person: &str, delegation: &str, device: &str, now: i64) -> bool {
+fn names_device(identity: &xenolib_net::identity::Identity, person: &str, delegation: &str, device: &str, now: i64) -> bool {
     identity
         .chain_of(person)
         .and_then(|c| c.person().and_then(|p| p.delegations.get(delegation).map(|(d, _)| d.until > now && d.covers("start") && d.devices.has(device))))
@@ -724,7 +724,7 @@ fn check_take(w: &Runtime, i: &IntentRow, host: &str, evidence: &Value) -> Resul
         return Err(format!("{} isn't an open intent for any machine", i.id));
     }
     if !shown_in(w, &i.network, &i.project) {
-        return Err(xenonet_authz::NOT_SEEN.to_string());
+        return Err(xenolib_authz::NOT_SEEN.to_string());
     }
     let g = ground::ground(w, None).ok_or("this machine's governance isn't plugged in")?;
     let device = g.facts.view.as_ref().and_then(|v| v.member(host)).and_then(|m| m.device.clone()).ok_or_else(|| format!("{host} has no device of the person's"))?;
@@ -735,12 +735,12 @@ fn check_take(w: &Runtime, i: &IntentRow, host: &str, evidence: &Value) -> Resul
     }
     let no = || format!("a take of {} from {host} without the person's confirmation of a checkout of {} there", i.id, i.project);
     let (project, by, at, sig) = (text(evidence, "project"), text(evidence, "device"), evidence.get("at").and_then(Value::as_i64), text(evidence, "sig"));
-    let (Some(project), Some(by), Some(at), Some(sig)) = (project, by, at, sig.and_then(|s| xenonet_id::codec::unb64(&s))) else { return Err(no()) };
+    let (Some(project), Some(by), Some(at), Some(sig)) = (project, by, at, sig.and_then(|s| xenolib_id::codec::unb64(&s))) else { return Err(no()) };
     if project != i.project || by != device {
         return Err(no());
     }
     let key = identity.active_device(&i.person, &by).ok_or_else(no)?.key;
-    if !key.verify(xenonet_id::sign::Purpose::CHECKOUT, &confirmation_words(&i.person, &project, &by, at), &sig) {
+    if !key.verify(xenolib_id::sign::Purpose::CHECKOUT, &confirmation_words(&i.person, &project, &by, at), &sig) {
         return Err(no());
     }
     Ok(())
@@ -785,7 +785,7 @@ fn offer(w: &Runtime, db: &Db, id: &str) {
 /// taken and given out only in its own network, and a take or an assign that
 /// came in another is none of its business.
 fn in_its_network(i: &IntentRow) -> Result<(), String> {
-    match xenonet_net::ground::current() {
+    match xenolib_net::ground::current() {
         Some(n) if n == i.network => Ok(()),
         _ => Err(format!("{} belongs to another network than the one this came in", i.id)),
     }
@@ -806,9 +806,9 @@ fn take_in(w: &Runtime, host: &str, b: &Value) -> Result<(), String> {
         // Before the intent: the project the take names is the one it
         // vouches for, which the network it came in must be shown.
         None => {
-            let network = xenonet_net::ground::current().ok_or("a take outside a network's frame")?;
+            let network = xenolib_net::ground::current().ok_or("a take outside a network's frame")?;
             if text(&evidence, "project").is_some_and(|p| !shown_in(w, &network, &p)) {
-                return Err(xenonet_authz::NOT_SEEN.to_string());
+                return Err(xenolib_authz::NOT_SEEN.to_string());
             }
         }
     }
@@ -835,7 +835,7 @@ fn arbitrate(w: &Runtime, db: &Db, id: &str) {
             return;
         }
         // In the intent's network, whichever network the take came in.
-        xenonet_net::ground::within(&i.network, || send_assign(w, &i, &t.machine));
+        xenolib_net::ground::within(&i.network, || send_assign(w, &i, &t.machine));
         w.log("info", "intent", &format!("{here} gave {id} to {}", t.machine));
         changed(w);
         if t.machine == here {
@@ -864,7 +864,7 @@ fn cancel_in(w: &Runtime, host: &str, b: &Value) -> Result<(), String> {
     // A cancel carries nothing of the project and only narrows, so it is
     // held to no sharing: a project unshared since the intent started can
     // still be stopped by the person who asked for it.
-    ground::judge(&g, &ground::remote(&g, p, resource, act).reaching(xenonet_authz::Reaching::Nothing), None)?;
+    ground::judge(&g, &ground::remote(&g, p, resource, act).reaching(xenolib_authz::Reaching::Nothing), None)?;
     db.move_intent(&id, &["made", "assigned", "running"], "cancelled", now_ms() as i64).map_err(|e| e.message)?;
     if me(w).is_some_and(|m| i.worked_on() == Some(m.as_str())) {
         stop_run(w, &id);
@@ -892,7 +892,7 @@ pub(crate) fn report_in(w: &Runtime, host: &str, b: &Value) -> Result<(), String
     if step == IntentStep::Start
         && me(w).is_some_and(|m| i.machine == m || i.arbiter == m)
         && i.worked_on() == Some(host)
-        && xenonet_net::ground::current().is_none_or(|n| n == i.network)
+        && xenolib_net::ground::current().is_none_or(|n| n == i.network)
     {
         w.starts.note_intent_run(host, &i.network, text(b, "agent").as_deref().filter(|a| a.starts_with("agt_")));
     }
@@ -958,7 +958,7 @@ pub fn work(w: &Runtime, id: &str) {
     // On the thread that works it, in the network the intent belongs to.
     let network = db(w).ok().and_then(|d| d.intent(id).ok().flatten()).map(|i| i.network);
     let outcome = match network {
-        Some(n) => xenonet_net::ground::within(&n, || work_now(w, id)),
+        Some(n) => xenolib_net::ground::within(&n, || work_now(w, id)),
         None => Ok(()),
     };
     w.intents.working.locked().remove(id);
@@ -1007,12 +1007,12 @@ fn work_now(w: &Runtime, id: &str) -> Result<(), Worked> {
     let p = ground::person(w, &g, from, &carried, &resource, &act).map_err(failed)?;
     let request = if from.is_some() { ground::remote(&g, p, resource, act) } else { ground::local(&g, p, resource, act) };
     match ground::decide_with(&g, &request, None) {
-        xenonet_authz::Decision::Allow(_) => {}
-        d @ xenonet_authz::Decision::Hold(_) => return Err(Worked::Held(ground::why(&d))),
-        d @ xenonet_authz::Decision::Refuse(_) => return Err(Worked::Failed(format!("{here} refused it: {}", ground::why(&d)))),
+        xenolib_authz::Decision::Allow(_) => {}
+        d @ xenolib_authz::Decision::Hold(_) => return Err(Worked::Held(ground::why(&d))),
+        d @ xenolib_authz::Decision::Refuse(_) => return Err(Worked::Failed(format!("{here} refused it: {}", ground::why(&d)))),
     }
     // A checkout of its project the person confirmed here.
-    let project = xenonet_model::ids::ProjectId::parse(&i.project).map_err(|_| Worked::Failed(format!("{} isn't a project's id", i.project)))?;
+    let project = xenolib_model::ids::ProjectId::parse(&i.project).map_err(|_| Worked::Failed(format!("{} isn't a project's id", i.project)))?;
     let project = db.resolve(&project).ok().flatten().unwrap_or(project);
     let folder = db
         .checkouts()
@@ -1023,7 +1023,7 @@ fn work_now(w: &Runtime, id: &str) -> Result<(), Worked> {
         .ok_or_else(|| Worked::Failed(format!("{here} has no checkout of {} you confirmed, so it starts nothing there", i.project)))?;
     let goal = Information::new(i.goal.clone());
     let _one = w.intents.starting.locked();
-    if let Some(why) = crate::compose::runtime::starts::waits(w, from, xenonet_model::ids::YOU, &folder, &goal) {
+    if let Some(why) = crate::compose::runtime::starts::waits(w, from, xenolib_model::ids::YOU, &folder, &goal) {
         return Err(Worked::Held(why));
     }
     if !db.move_intent(id, &["assigned"], "running", now_ms() as i64).map_err(|e| Worked::Failed(e.message))? {
@@ -1043,10 +1043,10 @@ fn work_now(w: &Runtime, id: &str) -> Result<(), Worked> {
         intent: Some(Intended { id: i.id.clone(), delegation: i.delegation.clone(), from: from.map(str::to_string) }),
         defaulted: false,
     };
-    let by = json!({ "kind": "you", "id": xenonet_model::ids::YOU, "title": "you" });
+    let by = json!({ "kind": "you", "id": xenolib_model::ids::YOU, "title": "you" });
     let key = i.id.clone();
     let answer: crate::compose::runtime::starts::Answer = Arc::new(move |w: &Runtime, state: &str, a: Value| ran(w, &key, state, &a));
-    match crate::compose::runtime::starts::run_here(w, &by, from, crate::compose::runtime::starts::Kind::You, xenonet_model::ids::YOU, &start, answer) {
+    match crate::compose::runtime::starts::run_here(w, &by, from, crate::compose::runtime::starts::Kind::You, xenolib_model::ids::YOU, &start, answer) {
         Ok(v) => {
             let agent = v.get("agent").and_then(Value::as_str).map(str::to_string);
             w.log("info", "intent", &format!("{id} runs here, for {}", from.unwrap_or("this machine")));
@@ -1058,7 +1058,7 @@ fn work_now(w: &Runtime, id: &str) -> Result<(), Worked> {
             }
             Ok(())
         }
-        Err(why) => match crate::compose::runtime::starts::no_room(w, from, xenonet_model::ids::YOU, &folder) {
+        Err(why) => match crate::compose::runtime::starts::no_room(w, from, xenolib_model::ids::YOU, &folder) {
             // Something else took the room meanwhile. No machine was told it
             // runs, so it waits here as it did.
             Some(later) => {
@@ -1094,7 +1094,7 @@ fn report_here(w: &Runtime, id: &str, step: IntentStep, body: &Value) {
     let Ok(Some(i)) = db.intent(id) else { return };
     // Told in the network the intent belongs to: the thread that reports
     // may be a run's, with no frame in hand.
-    xenonet_net::ground::within(&i.network, || report_in_network(w, &db, &i, id, step, body));
+    xenolib_net::ground::within(&i.network, || report_in_network(w, &db, &i, id, step, body));
 }
 
 fn report_in_network(w: &Runtime, db: &Db, i: &IntentRow, id: &str, step: IntentStep, body: &Value) {
@@ -1162,14 +1162,14 @@ pub fn report(w: &Runtime, by: Reporter, id: &str, step: &str, body: &Value) -> 
             // session it hasn't seen, which isn't the one working it.
             let agent = w.store.0.db().agent_known(&session).ok().flatten().ok_or_else(|| status(403, format!("{session} isn't the session working {id}")))?;
             let attestation = match attestation {
-                xenonet_api::cores::door::Attestation::ProcessChecked => xenonet_authz::Attestation::ProcessChecked,
-                xenonet_api::cores::door::Attestation::Unchecked => xenonet_authz::Attestation::Unchecked,
+                xenonet_api::cores::door::Attestation::ProcessChecked => xenolib_authz::Attestation::ProcessChecked,
+                xenonet_api::cores::door::Attestation::Unchecked => xenolib_authz::Attestation::Unchecked,
             };
-            let agent = xenonet_authz::AgentId::new(agent.as_str()).map_err(|e| status(400, e.message))?;
+            let agent = xenolib_authz::AgentId::new(agent.as_str()).map_err(|e| status(400, e.message))?;
             (Principal::Agent { id: agent, machine: g.facts.machine.clone(), attestation }, None)
         }
         Reporter::Actor { token } => {
-            let t = xenonet_authz::Token::parse(&token, xenonet_authz::ACTOR_PREFIX, &g, g.facts.now).map_err(|e| status(403, e.message))?;
+            let t = xenolib_authz::Token::parse(&token, xenolib_authz::ACTOR_PREFIX, &g, g.facts.now).map_err(|e| status(403, e.message))?;
             let b = t.bearer().clone();
             (Principal::Actor { slug: b.slug, machine: b.machine }, Some(t))
         }
@@ -1204,7 +1204,7 @@ pub fn tick(w: &Runtime) {
     // Each intent is looked after in the network it belongs to, as this
     // machine is named there.
     for i in db.intents_past(now).unwrap_or_default() {
-        xenonet_net::ground::within(&i.network, || {
+        xenolib_net::ground::within(&i.network, || {
             let here = me(w);
             if db.move_intent(&i.id, &["made", "assigned", "running"], "expired", now).unwrap_or(false) {
                 if here.is_some() && here.as_deref() == i.worked_on() {
@@ -1218,7 +1218,7 @@ pub fn tick(w: &Runtime) {
     let intents = db.intents().unwrap_or_default();
     w.intents.waiting.locked().retain(|id, _| intents.iter().any(|i| i.id == *id && i.state == "assigned"));
     for i in intents {
-        xenonet_net::ground::within(&i.network, || {
+        xenolib_net::ground::within(&i.network, || {
             let Some(here) = me(w) else { return };
             // A project this machine no longer shares into the network the
             // intent belongs to isn't worked for it: the run is stopped and

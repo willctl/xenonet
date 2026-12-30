@@ -13,7 +13,7 @@
 use crate::{Db, StoreError, R};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Map, Value};
-use xenonet_text::json::{number, parse, stringify};
+use xenolib_text::json::{number, parse, stringify};
 
 pub(crate) const TABLES: &[&str] = &[
     // Your settings: the projects folder (`workspace.root`), the theme and

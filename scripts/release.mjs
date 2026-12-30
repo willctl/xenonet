@@ -103,8 +103,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
     const tag = process.env.GITHUB_REF_TYPE === "tag" ? process.env.GITHUB_REF_NAME : `v${pkg.version}`;
     checkVersion(pkg, JSON.parse(fs.readFileSync("package-lock.json", "utf8")), tag);
     checkPlugin(pkg, JSON.parse(fs.readFileSync(PLUGIN_MANIFEST, "utf8")));
-    const notes = fs.readFileSync(`docs/releases/${pkg.version}.md`, "utf8");
-    if (!notes.trim() || /\b(TODO|TBD)\b/.test(notes)) throw new Error("Write release notes before tagging.");
     console.log(`Ready to build XenoNet ${pkg.version}.`);
   } else if (process.argv[2] === "plugin") {
     // npm version runs this once it has set the package's version.

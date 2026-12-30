@@ -4,7 +4,7 @@
   "name": "OpenAI API",
   "kind": "provider",
   "owner": [
-    "crates/xenonet-model/src/usage/pricing.json",
+    "scripts/model-prices.mjs",
     "adapters/modelproxy"
   ],
   "upstream": [
@@ -28,8 +28,7 @@
       "name": "model prices",
       "how": "docs",
       "used": [
-        "crates/xenonet-model/src/usage/pricing.rs",
-        "crates/xenonet-model/src/usage/pricing.json"
+        "scripts/model-prices.mjs"
       ],
       "snapshot": "contract/prices.json",
       "source": "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json, which cites OpenAI's pricing page; read against web searches over OpenAI's own pages",
@@ -39,7 +38,7 @@
       "name": "the models Codex offers",
       "how": "package",
       "used": [
-        "crates/xenonet-model/src/usage/pricing.json"
+        "scripts/model-prices.mjs"
       ],
       "snapshot": "contract/codex-models.json",
       "source": "codex-rs/models-manager/models.json at the version's tag",
@@ -63,5 +62,5 @@
     "The priority-tier rates of the Codex models retired in 2026 (GPT-5 Codex, GPT-5.1 Codex and Codex Max, GPT-5.2 Codex), which stand as they were on 2026-10-03, and of GPT-5.1 Codex mini and codex-mini, which have none, so a priority call to them has no price.",
     "The credential proxy (adapters/modelproxy, which nothing uses yet) against OpenAI's API itself: it was tried with the real program, a stand-in for the API and a made-up sign-in."
   ],
-  "notes": "To change a price, edit crates/xenonet-model/src/usage/pricing.json: add a price with the day it began to its model, or add the model, then set the source's `checked` and the file's. The tests in pricing.rs hold it to contract/prices.json, which the probe writes. LiteLLM's table is a second reader of the page, not OpenAI's word: when a rate moves in it, look at the page. Codex says each session's context window itself. The 12-hour cache write (2x the 30-minute one) and the ultrafast tier aren't told apart in its records."
+  "notes": "To change a price, edit XenoLib's crates/xenolib-model/src/usage/pricing.json: add a price with the day it began to its model, or add the model, then set the source's `checked` and the file's. The tests in pricing.rs hold it to contract/prices.json, which the probe writes. LiteLLM's table is a second reader of the page, not OpenAI's word: when a rate moves in it, look at the page. Codex says each session's context window itself. The 12-hour cache write (2x the 30-minute one) and the ultrafast tier aren't told apart in its records."
 }

@@ -4,11 +4,11 @@
 
 use serde_json::{json, Value};
 use std::path::Path;
+use xenolib_os::paths;
+use xenolib_text::text::{display, trim};
 use xenonet_adapter::platform::{SessionFiles, Signin};
 use xenonet_adapter::reader::VendorCheck;
-use xenonet_os::paths;
 use xenonet_sources::lines::{opt_prop, Js};
-use xenonet_text::text::{display, trim};
 
 /// `typeof v === "string" && v.trim() ? v.trim() : null`
 fn str_of(v: Js<'_>) -> Option<String> {

@@ -8,9 +8,9 @@
 use regex::Regex;
 use serde_json::{json, Map, Value};
 use std::sync::OnceLock;
-use xenonet_text::text::display;
-use xenonet_text::text::truthy;
-use xenonet_text::value::{get, raw};
+use xenolib_text::text::display;
+use xenolib_text::text::truthy;
+use xenolib_text::value::{get, raw};
 
 pub const TIMEOUT_MS: u32 = 8000;
 pub const SIGNAL_MS: u32 = 12000;
@@ -144,7 +144,7 @@ fn sendable(env: &Map<String, Value>) -> Map<String, Value> {
 // keys Codex and Grok Build both have that name a variable rather than hold
 // the credential.
 fn headers(spec: Option<&Value>, env: &Map<String, Value>) -> Map<String, Value> {
-    let table = |k: &str| xenonet_text::value::object(raw(spec, k)).clone();
+    let table = |k: &str| xenolib_text::value::object(raw(spec, k)).clone();
     let named = |v: &Value| v.as_str().and_then(|name| env.get(name)).filter(|v| !v.is_null()).map(display);
     let mut out: Map<String, Value> = table("headers").into_iter().map(|(k, v)| (k, Value::String(env_value(&v, env)))).collect();
     out.extend(table("http_headers").into_iter().map(|(k, v)| (k, Value::String(display(&v)))));
@@ -169,7 +169,7 @@ pub fn transport(spec: &Value, env: &Map<String, Value>) -> Value {
         return json!({ "kind": kind, "url": url.map(|u| env_value(u, &env)), "headers": headers(s, &env) });
     }
     let args: Vec<String> = raw(s, "args").and_then(Value::as_array).into_iter().flatten().map(|a| env_value(a, env)).collect();
-    let vars: Map<String, Value> = xenonet_text::value::object(raw(s, "env")).iter().map(|(k, v)| (k.clone(), Value::String(env_value(v, env)))).collect();
+    let vars: Map<String, Value> = xenolib_text::value::object(raw(s, "env")).iter().map(|(k, v)| (k.clone(), Value::String(env_value(v, env)))).collect();
     let command = raw(s, "command").filter(|c| c.is_string()).map(|c| env_value(c, env));
     json!({ "kind": "stdio", "command": command, "args": args, "cwd": raw(s, "cwd").cloned().unwrap_or(Value::Null), "env": vars })
 }
@@ -177,7 +177,7 @@ pub fn transport(spec: &Value, env: &Map<String, Value>) -> Value {
 /// Whether to ask for another page after `pages` pages, `rows` rows so far,
 /// the cursor this page was asked with and the one it gave.
 pub fn another_page(pages: usize, rows: usize, cursor: Option<&Value>, next: Option<&Value>) -> bool {
-    pages < MAX_PAGES && truthy(next) && !xenonet_text::value::same(cursor, next) && rows < MAX_ROWS
+    pages < MAX_PAGES && truthy(next) && !xenolib_text::value::same(cursor, next) && rows < MAX_ROWS
 }
 
 /// The answer, from what the client found.

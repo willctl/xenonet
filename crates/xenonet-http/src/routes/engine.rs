@@ -24,10 +24,10 @@ use crate::http::{Reply, Req};
 use serde_json::{json, Value};
 use std::sync::Arc;
 use std::time::Duration;
+use xenolib_model::selector::Selector;
+use xenolib_os::nodepath::NATIVE;
+use xenolib_text::text::{to_number, truthy};
 use xenonet_api::bearer::token_in_url;
-use xenonet_model::selector::Selector;
-use xenonet_os::nodepath::NATIVE;
-use xenonet_text::text::{to_number, truthy};
 
 const ACTOR_BODY: usize = 16 << 10;
 
@@ -230,7 +230,7 @@ impl EngineRoutes<'_> {
         if req.method == "POST" && route == "/api/hook/codex" {
             let body = req.json_body().await.unwrap_or_else(|_| json!({}));
             if truthy(body.get("session_id")) {
-                let id = format!("codex:{}", xenonet_text::text::display(&body["session_id"]));
+                let id = format!("codex:{}", xenolib_text::text::display(&body["session_id"]));
                 let verdict = self.verify.check(req.peer, &id, true).await;
                 if !ok(&verdict) {
                     return Ok(Reply::send(403, &json!({ "error": verdict.get("reason").cloned().unwrap_or(Value::Null) }), &[]));
@@ -286,7 +286,7 @@ impl EngineRoutes<'_> {
         let body = req.json_body().await?;
         // The agent's own process, where XenoNet could see it; else what the
         // MCP server says.
-        let pid = verdict.get("root").and_then(|r| r.get("pid")).filter(|p| !p.is_null()).cloned().unwrap_or_else(|| xenonet_text::json::number(to_number(body.get("pid"))));
+        let pid = verdict.get("root").and_then(|r| r.get("pid")).filter(|p| !p.is_null()).cloned().unwrap_or_else(|| xenolib_text::json::number(to_number(body.get("pid"))));
         let cwd = body.get("cwd").filter(|c| c.is_string()).cloned().unwrap_or(Value::Null);
         self.engine.touch(&me, json!({ "app": me.split(':').next().unwrap_or(""), "cwd": cwd, "via": "mcp", "pid": pid }))?;
         let extra = if name == "send" || name == "handoff" {
@@ -302,6 +302,6 @@ impl EngineRoutes<'_> {
 fn js_string_or_empty(v: &Value) -> String {
     match v {
         Value::Null => String::new(),
-        v => xenonet_text::text::display(v),
+        v => xenolib_text::text::display(v),
     }
 }

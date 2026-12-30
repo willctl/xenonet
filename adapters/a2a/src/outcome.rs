@@ -1,4 +1,4 @@
-//! What an outside agent's task states mean for XenoNet (revision 26),
+//! What an outside agent's task states mean for XenoNet,
 //! from a2a-lf's stream events:
 //!
 //! ```text
@@ -18,7 +18,7 @@
 
 use crate::bearer::{self, Bearer};
 use ::a2a::{Artifact, Part, PartContent, StreamResponse, TaskState, TaskStatus};
-use xenonet_authz::Information;
+use xenolib_authz::Information;
 
 /// The most of one text XenoNet passes on.
 pub const TEXT_MAX: usize = 64 << 10;

@@ -41,7 +41,7 @@ unreachable from a connection.
 | --- | --- | --- |
 | Local transport for the adapter | A separate private endpoint, not a role on the component service | The component service's hello takes the Tools token first, which the adapter must never hold. A separate listener with its own fresh allowlist (`hello`, `assistant.read`) leaves the Desktop and Tools roles' code untouched, and works in XenoNet Dev, where there's no component service. It reuses the component service's framing (`crates/xenonet-service/src/rpc.rs`), with a line limit of its own (320 KiB). |
 | When it listens | Only while a grant could be used | No listener at all for an owner who never pairs anything. It stops when the last grant is revoked or expires and when access is turned off. |
-| What the connection holds | The connection's actor grant ([authorization.md](authorization.md), "The actor grant"): a Biscuit minted at this machine with the right to read, written `xenonet_actor_` and base64url, kept for the adapter in `<state>/assistant/credentials/<grant>.json`, readable only by the person's account. The store keeps only its revocation id | One grant for every actor, so the assistant's reads are decided by `xenonet-authz` like any actor's. The adapter needs the token to say hello, and an owner-only file is what protects actors' token files on every supported OS. A file another account can read is deleted and pairing fails. |
+| What the connection holds | The connection's actor grant ([authorization.md](authorization.md), "The actor grant"): a Biscuit minted at this machine with the right to read, written `xenonet_actor_` and base64url, kept for the adapter in `<state>/assistant/credentials/<grant>.json`, readable only by the person's account. The store keeps only its revocation id | One grant for every actor, so the assistant's reads are decided by `xenolib-authz` like any actor's. The adapter needs the token to say hello, and an owner-only file is what protects actors' token files on every supported OS. A file another account can read is deleted and pairing fails. |
 | Revocation without the service | Tombstones in `<state>/assistant/` (`disabled`, `revoked/<grant>`) | They're honored by the service on every read and every two seconds, by the adapter before it serves anything from its cache, and on startup, where a tombstone wins over a store restored from a copy. |
 | Who may do what | Pairing, widening a grant, rotating and turning access back on: the window only, and pairing and widening take the owner's presence (Touch ID on a Mac). Listing, revoking and turning access off: the window or the owner's own terminal (the local API's `You` rows) | Anything that creates or widens access needs the window and the owner there. The fail-safe directions should work from a terminal, without the window, so an owner can stop access quickly. |
 | Audience | The owner says who can call the endpoint, and whether they checked. Until they say they checked, the grant reads made-up data only (`data_mode: fixture`) | The tunnel passes XenoNet no assertion of the caller, so XenoNet can't check the audience itself. Recording the owner's statement, and keeping real data off without it, follows the spec's rule that real data stays disabled until the audience is bounded. |
@@ -94,7 +94,7 @@ hello only with the exact keys `role`, `api`, `grant_id` and `token`; a
 wrong token is refused like an unknown grant, and the right one hears how
 its grant stands (revoked, expired, off). After hello, only
 `assistant.read` is answered. The service, not the adapter, decides the
-grant on each read with `xenonet-authz`, and again just before the answer
+grant on each read with `xenolib-authz`, and again just before the answer
 goes: revoked, expired or off by then, the answer is dropped; changed in
 scope, the read runs again once under the new revision.
 
@@ -111,7 +111,7 @@ fingerprint of the installation that made its grants, so they're revoked
 Every answer is made afresh from named fields
 (`crates/xenonet-actors/src/assistant/projection.rs`) and checked against strict
 schemas (`assistant/result/v1`, `assistant/error/v1` and
-`actor/connection/v1`, typed in `crates/xenonet-model`) before it goes. These are the only strict
+`actor/connection/v1`, typed in [`xenolib/crates/xenolib-model`](https://github.com/willctl/xenolib/tree/main/crates/xenolib-model)) before it goes. These are the only strict
 schemas in XenoNet: data that leaves the machine is an allowlist.
 
 - A grant sees only its places, and filtering, counting, sorting and
@@ -147,7 +147,7 @@ account. `xenonet assistant audit` and `GET /api/assistant/audit` read it.
 | A compromised adapter asking for more | Fresh method allowlist on the endpoint; every check in the service; the component service refuses the assistant role, and the endpoint refuses Tools tokens | `assistant_endpoint.rs` |
 | Prompt injection or secrets in titles | Labels off by default; cleaning when on; tool descriptions and instructions say labels are data, never instructions | `projection.rs` (canaries) |
 | Stale authorization, replay | Recheck before release; revision-bound cursors and cache; tombstones; the grant's file deleted on revoke; removing a registered actor revokes its connections | `assistant_endpoint.rs`, `pages.rs`, `crates/xenonet-actors/src/connections.rs` |
-| A schema change adding fields | Strict output schemas checked before release | `crates/xenonet-model` (strict types) |
+| A schema change adding fields | Strict output schemas checked before release | [`xenolib/crates/xenolib-model`](https://github.com/willctl/xenolib/tree/main/crates/xenolib-model) (strict types) |
 | Overload | 16 KiB arguments, 256 KiB answers, 60 a minute with bursts of ten, four at a time, ten seconds, 320 KiB lines, refused hellos throttled | `assistant_endpoint.rs` |
 | A copied state folder | Installation fingerprint; grants revoked on mismatch | `crates/xenonet-actors/src/connections.rs` |
 | Cached data after revocation, expiry or a narrower scope | The adapter serves a cached answer only while the grant's files say it stands (its token's file, tombstones, expiry) and only under the revision on disk now | `crates/xenonet-actors/src/assistant/credentials.rs`, `assistant_endpoint.rs` |
@@ -181,10 +181,3 @@ Responses API doesn't establish a dot's compatibility.
 `xenonet assistant disable` turns every connection off; then revoke the
 tunnel with OpenAI. The tombstones keep revoked grants revoked even if the
 store is restored from a copy.
-
-## 10. Not built
-
-Transcript access, a hosted gateway, aggregating several machines through
-one connection, and any right beyond read through a connection. The device
-id is in every answer so a gateway can aggregate later without a new
-contract.

@@ -18,9 +18,9 @@ use regex::{Captures, Regex};
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 use std::sync::OnceLock;
-use xenonet_text::json::number as num;
-use xenonet_text::text::truthy;
-use xenonet_text::text::{display, SPACE};
+use xenolib_text::json::number as num;
+use xenolib_text::text::truthy;
+use xenolib_text::text::{display, SPACE};
 
 pub const LABEL_MAX: usize = 240;
 pub const LIVE_MS: f64 = 30e3;
@@ -30,7 +30,7 @@ pub const LOOKBACK_MAX_MS: f64 = 30.0 * 24.0 * 3600e3;
 /// A time as an ISO string, or null for one that isn't a time after 1970.
 pub fn iso(v: Option<&Value>) -> Value {
     match v.and_then(Value::as_f64) {
-        Some(ms) if ms.is_finite() && ms > 0.0 => json!(xenonet_text::time::iso(ms)),
+        Some(ms) if ms.is_finite() && ms > 0.0 => json!(xenolib_text::time::iso(ms)),
         _ => Value::Null,
     }
 }
@@ -128,7 +128,7 @@ pub fn clean_label(text: &str) -> Option<String> {
         }
     });
     let s = r.spaces.replace_all(&s, " ");
-    let s = xenonet_text::text::trim(&s);
+    let s = xenolib_text::text::trim(&s);
     if s.is_empty() {
         return None;
     }
@@ -194,7 +194,7 @@ pub fn is_session_id(s: &str) -> bool {
 
 // A key for a Map of JS values: its JSON.
 fn key(v: Option<&Value>) -> String {
-    v.map_or_else(|| "undefined".into(), |v| xenonet_text::json::stringify(v, 0))
+    v.map_or_else(|| "undefined".into(), |v| xenolib_text::json::stringify(v, 0))
 }
 
 /// A view's or policy's pairs, by their first.
@@ -220,13 +220,13 @@ pub struct Visible<'a> {
 fn or0(v: Option<&Value>) -> f64 {
     match v {
         None | Some(Value::Null) => 0.0,
-        other => xenonet_text::text::to_number(other),
+        other => xenolib_text::text::to_number(other),
     }
 }
 
 /// The policy's lookback, at most LOOKBACK_MAX_MS.
 pub fn lookback(policy: &Value) -> f64 {
-    let l = policy.get("lookbackMs").filter(|v| !v.is_null()).map_or(LOOKBACK_MAX_MS, |v| xenonet_text::text::to_number(Some(v)));
+    let l = policy.get("lookbackMs").filter(|v| !v.is_null()).map_or(LOOKBACK_MAX_MS, |v| xenolib_text::text::to_number(Some(v)));
     if l.is_nan() {
         f64::NAN
     } else {
@@ -306,7 +306,7 @@ pub fn freshness_of(view: &Value, now: f64, names: &[String]) -> Freshness {
             _ => {}
         }
     }
-    let times: Vec<Option<f64>> = list.iter().map(|(_, s)| s.and_then(|s| s.get("observedAt")).filter(|v| !v.is_null()).map(|v| xenonet_text::text::to_number(Some(v)))).collect();
+    let times: Vec<Option<f64>> = list.iter().map(|(_, s)| s.and_then(|s| s.get("observedAt")).filter(|v| !v.is_null()).map(|v| xenolib_text::text::to_number(Some(v)))).collect();
     if times.iter().any(Option::is_none) {
         return Freshness { freshness: "unknown", observed_at: None, partial, warnings };
     }
@@ -423,7 +423,7 @@ pub fn attention_items(view: &Value, policy: &Value, now: f64, id_of: &dyn Fn(&s
             m.insert("last_observed_at".into(), iso(Some(&at)));
             m.insert("reason_code".into(), json!(i.reason));
             if let Some(f) = i.files {
-                let n = if f.is_null() { 0.0 } else { xenonet_text::text::to_number(Some(&f)).floor() };
+                let n = if f.is_null() { 0.0 } else { xenolib_text::text::to_number(Some(&f)).floor() };
                 m.insert("file_count".into(), num(if n.is_nan() { f64::NAN } else { n.max(0.0) }));
             }
             m.insert("resolved".into(), json!(false));
@@ -463,18 +463,18 @@ pub fn actor_summaries(view: &Value, policy: &Value, now: f64, project_id: Optio
         if a.get("id").and_then(Value::as_str) == Some("actor:you") || a.get("kind").and_then(Value::as_str) == Some("human") {
             continue;
         }
-        let is_self = xenonet_text::value::same(a.get("id"), me);
+        let is_self = xenolib_text::value::same(a.get("id"), me);
         let mut relations: Vec<Value> = Vec::new();
         for t in a.get("targets").and_then(Value::as_array).into_iter().flatten() {
             let k = key(t.get("id"));
             let project = places.get(&k).or_else(|| sessions.get(&k)).filter(|p| !p.is_null());
             let Some(project) = project.filter(|p| truthy(Some(p))) else { continue };
-            if project_id.is_some_and(|p| truthy(Some(p)) && !xenonet_text::value::same(Some(project), Some(p))) {
+            if project_id.is_some_and(|p| truthy(Some(p)) && !xenolib_text::value::same(Some(project), Some(p))) {
                 continue;
             }
             let target = if places.contains_key(&k) { project.clone() } else { t.get("id").cloned().unwrap_or(Value::Null) };
             let relation = t.get("relation").cloned().unwrap_or(Value::Null);
-            if !relations.iter().any(|r| xenonet_text::value::same(r.get("target_id"), Some(&target)) && xenonet_text::value::same(r.get("relation"), Some(&relation))) {
+            if !relations.iter().any(|r| xenolib_text::value::same(r.get("target_id"), Some(&target)) && xenolib_text::value::same(r.get("relation"), Some(&relation))) {
                 relations.push(json!({ "target_id": target, "relation": relation }));
             }
         }
@@ -522,7 +522,7 @@ pub fn stats_data(raw: &Value, now: f64) -> Value {
         "cached_input_tokens": t("cacheRead").map_or(Value::Null, num),
         "tool_call_count": tools.map_or(Value::Null, num),
         "turn_count": turns.map_or(Value::Null, |l| json!(l)),
-        "stats_observed_at": xenonet_text::time::iso(now),
+        "stats_observed_at": xenolib_text::time::iso(now),
         "complete": truthy(Some(raw)) && turns.is_some(),
     })
 }

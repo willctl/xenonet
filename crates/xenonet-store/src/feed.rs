@@ -1,4 +1,4 @@
-//! The network's feeds in the store (xenonet-log's `feed`): this machine's
+//! The network's feeds in the store (xenolib-log's `feed`): this machine's
 //! own feed in each network, as its author, and what it holds and has
 //! applied of every other member's.
 //!
@@ -26,7 +26,7 @@
 
 use crate::{next_stored, Db, StoreError, R};
 use rusqlite::{params, Connection, OptionalExtension};
-use xenonet_log::feed::{Compacted, FeedEntry, FeedStore, Fork, Head, Header, Kind, Link, Open, Pos};
+use xenolib_log::feed::{Compacted, FeedEntry, FeedStore, Fork, Head, Header, Kind, Link, Open, Pos};
 
 pub(crate) const TABLES: &[&str] = &[
     // Where this machine writes its feed in each network.
@@ -116,7 +116,7 @@ pub(crate) const TABLES: &[&str] = &[
     ) STRICT",
 ];
 
-/// Where this machine writes its feed in a network (xenonet-log's
+/// Where this machine writes its feed in a network (xenolib-log's
 /// `Writer::resume` takes it back).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WriterAt {

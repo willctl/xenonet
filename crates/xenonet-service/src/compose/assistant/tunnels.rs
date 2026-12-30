@@ -16,16 +16,16 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
+use xenolib_os::fx;
+use xenolib_os::fx::RunOptions;
+use xenolib_os::sync::Locked;
+use xenolib_text::time::now_ms;
 use xenonet_actors::assistant::tunnel_client as client;
 use xenonet_actors::assistant::tunnels::{self as core, Binding};
 use xenonet_actors::secrets::Secrets;
 use xenonet_api::cores::{CoreError, Kind, Tunnels, R};
 use xenonet_api::wire::Emitter;
 use xenonet_api::From;
-use xenonet_os::fx;
-use xenonet_os::fx::RunOptions;
-use xenonet_os::sync::Locked;
-use xenonet_text::time::now_ms;
 
 fn fail(status: u16, code: &str, message: impl Into<String>) -> CoreError {
     CoreError::of(Kind::Tunnel, status, code, message)
@@ -98,7 +98,7 @@ impl Runner {
         tokio::spawn(async move {
             while let Some((name, data)) = events.recv().await {
                 let Some(t) = me.upgrade() else { return };
-                let grant = xenonet_text::text::display(&data["grant"]);
+                let grant = xenolib_text::text::display(&data["grant"]);
                 match name.as_str() {
                     "revoked" => t.stop_run(&grant, Some("its connection was revoked")),
                     "expired" => t.stop_run(&grant, Some("its grant expired")),
@@ -148,8 +148,8 @@ impl Runner {
     // ---------- what's set up ----------
 
     fn binding_of(&self, connection: &Value) -> Binding {
-        let row = self.store.with(|s| s.connection(&xenonet_text::text::display(connection))).ok().flatten();
-        let text = row.as_ref().map(|r| xenonet_text::text::display(super::row_json(r).get("transport_binding").unwrap_or(&Value::Null)));
+        let row = self.store.with(|s| s.connection(&xenolib_text::text::display(connection))).ok().flatten();
+        let text = row.as_ref().map(|r| xenolib_text::text::display(super::row_json(r).get("transport_binding").unwrap_or(&Value::Null)));
         core::binding_of(text.as_deref().filter(|t| !t.is_empty() && *t != "null"), &target_ok)
     }
 
@@ -162,7 +162,7 @@ impl Runner {
             return Err(fail(400, "bad-request", "that connection doesn't go through a tunnel"));
         }
         if active && v["state"] != json!("active") {
-            return Err(fail(409, "not-active", format!("that connection is {}", xenonet_text::text::display(&v["state"]))));
+            return Err(fail(409, "not-active", format!("that connection is {}", xenolib_text::text::display(&v["state"]))));
         }
         Ok(v)
     }
@@ -183,7 +183,7 @@ impl Runner {
         if self.demo {
             return fx::env_set("XENONET_TUNNEL_CLIENT");
         }
-        client::find_client(&fx::env_map(), xenonet_os::platform(), &self.home, &mut |f| Ok(std::fs::metadata(f).is_ok_and(|m| m.is_file())))
+        client::find_client(&fx::env_map(), xenolib_os::platform(), &self.home, &mut |f| Ok(std::fs::metadata(f).is_ok_and(|m| m.is_file())))
     }
 
     async fn client(&self) -> (Option<String>, Option<String>) {
@@ -214,15 +214,15 @@ impl Runner {
                 std::fs::read_to_string(file).map_err(|_| ())
             }
             fn mtime(&mut self, file: &str) -> Result<f64, ()> {
-                std::fs::metadata(file).ok().and_then(|m| xenonet_os::fs::mtime_ms_of(&m).ok()).ok_or(())
+                std::fs::metadata(file).ok().and_then(|m| xenolib_os::fs::mtime_ms_of(&m).ok()).ok_or(())
             }
         }
-        let dirs = client::profile_dirs(&fx::env_map(), xenonet_os::platform(), &self.home);
+        let dirs = client::profile_dirs(&fx::env_map(), xenolib_os::platform(), &self.home);
         client::find_profiles(&dirs, &mut Disk)
     }
 
     async fn probe(url: &str, ms: u64) -> Option<String> {
-        let r = xenonet_os::net::fetch("GET", url, &[], None, Duration::from_millis(ms)).await.ok()?;
+        let r = xenolib_os::net::fetch("GET", url, &[], None, Duration::from_millis(ms)).await.ok()?;
         r.ok().then(|| r.text())
     }
 
@@ -232,7 +232,7 @@ impl Runner {
         for p in self.profiles().into_iter().filter(|p| p["grant"] == json!(grant)) {
             let Some(url) = core::readyz_of(p.get("health").and_then(Value::as_str)) else { continue };
             if Self::probe(&url, 1000).await.is_some() {
-                return Some(xenonet_text::text::display(&p["name"]));
+                return Some(xenolib_text::text::display(&p["name"]));
             }
         }
         None
@@ -299,11 +299,11 @@ impl Runner {
     }
 
     fn write_private(file: &str, text: &str) -> R<()> {
-        xenonet_os::files::write_file(file, text.as_bytes(), Some(0o600)).map_err(|e| CoreError::new(e.message))
+        xenolib_os::files::write_file(file, text.as_bytes(), Some(0o600)).map_err(|e| CoreError::new(e.message))
     }
 
     fn launch_run(self: &Arc<Self>, grant: &str, v: &Value, tunnel_id: &str, file: &str, key: &str) -> R<()> {
-        xenonet_os::files::mkdir_p(&self.tdir, Some(0o700)).map_err(|e| CoreError::new(e.message))?;
+        xenolib_os::files::mkdir_p(&self.tdir, Some(0o700)).map_err(|e| CoreError::new(e.message))?;
         let profile = self.file_of(grant, "yaml");
         let url_file = self.file_of(grant, "url");
         Self::write_private(&profile, &self.profile_text(grant, tunnel_id, &v["label"])?)?;
@@ -313,7 +313,7 @@ impl Runner {
             self.changed();
         }
         let mut cmd = tokio::process::Command::new(file);
-        xenonet_os::process::Background::no_window(cmd.as_std_mut());
+        xenolib_os::process::Background::no_window(cmd.as_std_mut());
         cmd.args(["run", "--profile-file", &profile, "--health.url-file", &url_file])
             .env_clear()
             .envs(fx::env_pairs(&env))
@@ -348,7 +348,7 @@ impl Runner {
             let (me, g) = (self.me.clone(), grant.to_string());
             tokio::spawn(async move {
                 let (mut r, mut buf) = (tokio::io::BufReader::new(stream), Vec::new());
-                while let Some(line) = xenonet_os::lines::next_line(&mut r, &mut buf).await {
+                while let Some(line) = xenolib_os::lines::next_line(&mut r, &mut buf).await {
                     let Some(t) = me.upgrade() else { return };
                     let said = t.core.locked().line(&g, &line, now_ms(), &t.home);
                     if let Some(s) = said {
@@ -396,7 +396,7 @@ impl Runner {
             if !current(&t) {
                 return;
             }
-            let health = body.and_then(|b| xenonet_text::json::parse(&b).ok());
+            let health = body.and_then(|b| xenolib_text::json::parse(&b).ok());
             if t.core.locked().health(&g, health.as_ref(), now_ms()) {
                 t.changed();
             }
@@ -490,11 +490,11 @@ impl Tunnels for TunnelsCore {
             let target = core::key_target_of(&b);
             let yours = found.iter().find(|p| p["grant"] == x["grant_id"]).cloned();
             let stored = t.has_key(target.as_deref()).await;
-            let run = t.view(&xenonet_text::text::display(&x["grant_id"]));
+            let run = t.view(&xenolib_text::text::display(&x["grant_id"]));
             tunnels.push(core::status_entry(x, &b, stored, yours.as_ref(), &run));
         }
         Ok(json!({
-            "client": { "found": path.is_some(), "path": path.map(|p| xenonet_os::paths::tilde(&p, &t.home)), "version": version },
+            "client": { "found": path.is_some(), "path": path.map(|p| xenolib_os::paths::tilde(&p, &t.home)), "version": version },
             "store": { "kind": t.secrets.kind(), "available": t.secrets.available() },
             "links": { "releases": client::RELEASES, "tunnels": client::TUNNELS_PAGE, "guide": core::GUIDE },
             "tunnels": tunnels,
@@ -538,7 +538,7 @@ impl Tunnels for TunnelsCore {
             None => None,
         };
         let Some(key) = key else { return Err(fail(409, "no-key", "XenoNet has no runtime key for this tunnel yet")) };
-        xenonet_os::files::mkdir_p(&t.tdir, Some(0o700)).map_err(|e| CoreError::new(e.message))?;
+        xenolib_os::files::mkdir_p(&t.tdir, Some(0o700)).map_err(|e| CoreError::new(e.message))?;
         let profile = t.file_of(grant, "check.yaml");
         Runner::write_private(&profile, &t.profile_text(grant, &tunnel_id, &v["label"])?)?;
         let env = core::child_env(&fx::env_map(), &key, &json!(t.launch.port), false);
@@ -574,7 +574,7 @@ impl Tunnels for TunnelsCore {
         let b = t.binding_of(&v["connection_id"]);
         let some = |k: &str| spec.get(k).filter(|x| !x.is_null());
         let next = core::configure(&b, some("tunnelId"), some("keyTarget"), some("autostart"), &target_ok).map_err(refused)?;
-        t.store.with(|s| s.set_transport_binding(&xenonet_text::text::display(&v["connection_id"]), Some(&next.text()))).map_err(|e| CoreError::new(e.to_string()))?;
+        t.store.with(|s| s.set_transport_binding(&xenolib_text::text::display(&v["connection_id"]), Some(&next.text()))).map_err(|e| CoreError::new(e.to_string()))?;
         t.changed();
         Ok(json!({ "grant": grant, "tunnel_id": next.tunnel_id, "key_target": core::key_target_of(&next), "autostart": next.autostart }))
     }
@@ -588,7 +588,7 @@ impl Tunnels for TunnelsCore {
             if x["transport_kind"] != json!(core::TUNNEL_TRANSPORT) || x["state"] != json!("active") || !t.binding_of(&x["connection_id"]).autostart {
                 continue;
             }
-            let grant = xenonet_text::text::display(&x["grant_id"]);
+            let grant = xenolib_text::text::display(&x["grant_id"]);
             if let Err(e) = t.start_run(&grant).await {
                 t.log(&format!("tunnel {grant}: didn't start with XenoNet: {}", e.message));
             }

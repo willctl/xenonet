@@ -3,9 +3,9 @@
 
 use serde_json::{Map, Value};
 use std::cmp::Ordering;
-use xenonet_text::json::number;
-use xenonet_text::text::{display, to_number, trim, truthy};
-use xenonet_text::utf16::{collapse_space, locale_compare};
+use xenolib_text::json::number;
+use xenolib_text::text::{display, to_number, trim, truthy};
+use xenolib_text::utf16::{collapse_space, locale_compare};
 
 pub const REFUSAL_SORTS: [&str; 6] = ["newest", "oldest", "provider", "model", "category", "kind"];
 
@@ -142,7 +142,7 @@ pub fn query_refusals(records: &[Value], q: &Value) -> Value {
         .collect();
     let sort = qv("sort").and_then(Value::as_str).filter(|s| REFUSAL_SORTS.contains(s)).unwrap_or("newest");
     let id = |r: &Value| r["id"].as_str().unwrap_or("").to_string();
-    xenonet_text::sort::sort_by(&mut found, |a, b| {
+    xenolib_text::sort::sort_by(&mut found, |a, b| {
         let by_field = if sort == "newest" || sort == "oldest" {
             Ordering::Equal
         } else {

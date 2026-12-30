@@ -6,11 +6,11 @@
 use crate::compose::integrations::common::{clean, fail, query, Fail};
 use serde_json::{json, Map, Value};
 use std::sync::OnceLock;
-use xenonet_os::files;
+use xenolib_os::files;
 
 /// Whether settings.json says to read Pi's sessions.
 pub fn pi_on(settings_file: Option<&str>) -> bool {
-    settings_file.and_then(|f| files::read_text(f).ok()).and_then(|t| xenonet_text::json::parse(&t).ok()).is_some_and(|s| s.get("piOn") == Some(&json!(true)))
+    settings_file.and_then(|f| files::read_text(f).ok()).and_then(|t| xenolib_text::json::parse(&t).ok()).is_some_and(|s| s.get("piOn") == Some(&json!(true)))
 }
 
 /// Keeps whether to read Pi's sessions, readable by you alone.
@@ -18,14 +18,14 @@ pub fn set_pi(settings_file: Option<&str>, on: &Value) -> Result<Value, Fail> {
     let Some(on) = on.as_bool() else { return fail("Choose whether to read Pi sessions.") };
     if let Some(file) = settings_file {
         let tmp = format!("{file}.tmp");
-        files::write_file(&tmp, xenonet_text::json::stringify(&json!({ "piOn": on }), 0).as_bytes(), Some(0o600))?;
+        files::write_file(&tmp, xenolib_text::json::stringify(&json!({ "piOn": on }), 0).as_bytes(), Some(0o600))?;
         files::rename(&tmp, file)?;
     }
     Ok(json!({ "piOn": on }))
 }
 
 pub fn pi_root(home: &str) -> String {
-    crate::compose::integrations::pi::root(home, xenonet_os::fx::env_set)
+    crate::compose::integrations::pi::root(home, xenolib_os::fx::env_set)
 }
 
 pub fn pi_root_shown(home: &str) -> String {
@@ -53,7 +53,7 @@ pub fn pi(records: &[Value], scanned: &Value, enabled: bool, params: &Value) -> 
 pub fn import_plan(records: &[Value], value: &Value) -> Result<Value, Fail> {
     let mut fields: Map<String, Value> = crate::compose::integrations::pi::export_metadata(value)?.as_object().cloned().unwrap_or_default();
     let source_id = fields.shift_remove("id").unwrap_or(Value::Null);
-    let existing = records.iter().find(|r| xenonet_text::value::same(r.get("sourceId"), Some(&source_id)));
+    let existing = records.iter().find(|r| xenolib_text::value::same(r.get("sourceId"), Some(&source_id)));
     Ok(match existing {
         Some(r) => json!({ "update": r["id"], "fields": fields }),
         None => {
@@ -84,10 +84,10 @@ pub fn demo_run(args: &[Value]) -> Result<String, String> {
         }
         let problems = if has("demo-partial") { json!([{ "path": "image.png", "reason": "Binary file" }]) } else { json!([]) };
         let out = json!({ "files": [{ "path": "hello.txt", "content": crate::compose::integrations::b64::encode(b"Hello from the sandbox.\n") }], "omissions": [], "problems": problems });
-        return Ok(xenonet_text::json::stringify(&out, 0));
+        return Ok(xenolib_text::json::stringify(&out, 0));
     }
     if has("get") && has("json") {
-        return Ok(xenonet_text::json::stringify(&json!({ "phase": "Ready" }), 0));
+        return Ok(xenolib_text::json::stringify(&json!({ "phase": "Ready" }), 0));
     }
     if has("policy") {
         return Ok("Demo policy: /workspace writable; network limited to the selected provider.".into());
@@ -108,7 +108,7 @@ pub fn demo_records() -> Value {
 pub fn demo_sandbox(name: &str, options: &Value, review_id: &Value) -> Value {
     let retrieval = if options.get("unavailable") == Some(&json!(true)) {
         "unavailable"
-    } else if options.get("problems").is_some_and(|p| xenonet_text::text::truthy(Some(p))) {
+    } else if options.get("problems").is_some_and(|p| xenolib_text::text::truthy(Some(p))) {
         "incomplete"
     } else {
         "retrieved"

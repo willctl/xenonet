@@ -1,12 +1,12 @@
 //! The chains' entries this machine holds: a network's roster, a person's
-//! devices and delegations. The chain (xenonet-log) decides whether an
+//! devices and delegations. The chain (xenolib-log) decides whether an
 //! entry may be taken; the store keeps what it took, each with its number
 //! in the store's order, and gives the entries back to rebuild the chain.
 //! A chain's name is its kind and id, such as `person:prs_…`.
 
 use crate::{next_stored, Db, StoreError, R};
 use rusqlite::{params, OptionalExtension};
-use xenonet_log::chain::{Entry, Policy};
+use xenolib_log::chain::{Entry, Policy};
 
 /// What storing an entry did.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

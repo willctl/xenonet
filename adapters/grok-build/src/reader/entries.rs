@@ -3,10 +3,10 @@
 //! and each tool call with how it went, a page at a time.
 
 use serde_json::{Map, Value};
+use xenolib_text::text::{display, trim};
+use xenolib_text::units;
 use xenonet_sources::line_events::{self, Kind, LineFile};
 use xenonet_sources::lines::GrokLine;
-use xenonet_text::text::{display, trim};
-use xenonet_text::units;
 
 fn nonempty(v: Option<&Value>) -> Option<&str> {
     v.and_then(Value::as_str).filter(|s| !s.is_empty())
@@ -20,7 +20,7 @@ fn nonempty(v: Option<&Value>) -> Option<&str> {
 pub fn entries(lines: &[GrokLine]) -> Vec<Value> {
     let mut out: Vec<Map<String, Value>> = Vec::new();
     let file = LineFile::default();
-    let at = |o: &GrokLine| o.ts().ok().filter(|t| t.is_finite()).map_or(Value::Null, xenonet_text::json::number);
+    let at = |o: &GrokLine| o.ts().ok().filter(|t| t.is_finite()).map_or(Value::Null, xenolib_text::json::number);
     // Where the entry of the run of chunks still open is, which its later
     // chunks carry on.
     let mut open: Option<usize> = None;

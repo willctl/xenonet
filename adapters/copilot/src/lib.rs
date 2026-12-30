@@ -1,5 +1,4 @@
-//! Copilot CLI's adapter (docs/design/direction.md, "Adapters and
-//! surfaces"): the reader of its session logs, which the watcher
+//! Copilot CLI's adapter (docs/design/rust-core.md): the reader of its session logs, which the watcher
 //! watches.
 use std::path::PathBuf;
 use std::sync::Arc;

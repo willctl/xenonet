@@ -1,5 +1,4 @@
-//! Projects and their checkouts (docs/design/direction.md, "Domain
-//! model"): a project is a minted id, never a path; a checkout is one
+//! Projects and their checkouts (docs/design/contracts.md): a project is a minted id, never a path; a checkout is one
 //! folder of it on one machine. A machine holds many checkouts, and a
 //! project has many, on many machines.
 //!
@@ -31,8 +30,8 @@
 use crate::{Db, StoreError, R};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use std::sync::Arc;
-use xenonet_model::ids::{CheckoutId, Ids, ProjectId, ProjectSalt};
-use xenonet_os::paths::is_under;
+use xenolib_model::ids::{CheckoutId, Ids, ProjectId, ProjectSalt};
+use xenolib_os::paths::is_under;
 
 /// Who this machine's projects are owned by, as the runtime answers it.
 pub type OwnerFn = Arc<dyn Fn() -> Owner + Send + Sync>;
@@ -180,7 +179,7 @@ pub struct Checkout {
 pub struct Found {
     /// The folder, spelled as on disk.
     pub path: String,
-    /// Its path key (`xenonet_os::paths::path_key`).
+    /// Its path key (`xenolib_os::paths::path_key`).
     pub path_key: String,
     pub vcs: Option<String>,
     pub branch: Option<String>,

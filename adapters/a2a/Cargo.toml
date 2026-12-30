@@ -22,7 +22,7 @@ sha2.workspace = true
 tokio.workspace = true
 url.workspace = true
 # What a remote agent says is Information: it informs, never authorizes.
-xenonet-authz.workspace = true
+xenolib-authz.workspace = true
 
 [lints]
 workspace = true

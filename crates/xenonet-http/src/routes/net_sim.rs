@@ -38,8 +38,8 @@ use crate::http::{Body, Reply, Req};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
-use xenonet_model::ids::is_host_id;
-use xenonet_os::sync::Locked;
+use xenolib_model::ids::is_host_id;
+use xenolib_os::sync::Locked;
 
 /// The simulations, for the console tools' list.
 pub const KINDS: [&str; 9] = ["net-none", "net-founder", "net-member", "net-away", "net-invite", "net-mismatch", "net-remote-waiting", "net-approval", "net-frozen"];
@@ -619,7 +619,7 @@ fn host_row(m: &Machine, online: bool, seen: Option<f64>, agents: usize, you: bo
         // rack runs an older XenoNet, which says neither: starts there are
         // refused as too old.
         "reach": if m.id == "rack" { Value::Null } else { json!({ "start": "you", "wake": "consent", "pending": [] }) },
-        "can": if m.id == "rack" { json!([]) } else { json!(xenonet_model::ops::CAN) },
+        "can": if m.id == "rack" { json!([]) } else { json!(xenolib_model::ops::CAN) },
     })
 }
 
@@ -846,7 +846,7 @@ pub fn made_up_reading(host: &str, at: f64) -> Option<Value> {
         "gpus": gpus,
         "gpu": if b.platform == "darwin" { "ioreg" } else { "nvidia-smi" },
     });
-    r["hardware"] = xenonet_os::stats::hardware_of(&r);
+    r["hardware"] = xenolib_os::stats::hardware_of(&r);
     Some(r)
 }
 
@@ -1174,7 +1174,7 @@ fn apply(sim: &mut Sim, path: &str, body: &Value, now: f64) -> Reply {
                 let sharing = body.get("sharing").cloned().unwrap_or(Value::Null);
                 let ok = sharing == "all"
                     || sharing.as_array().is_some_and(|a| {
-                        a.iter().all(|p| p.as_str().is_some_and(|p| p.starts_with("prj_") || p.strip_prefix("actor:").is_some_and(xenonet_model::ids::is_actor_slug)))
+                        a.iter().all(|p| p.as_str().is_some_and(|p| p.starts_with("prj_") || p.strip_prefix("actor:").is_some_and(xenolib_model::ids::is_actor_slug)))
                     });
                 if !ok {
                     return fail(400, "bad-request", "sharing is \"all\" or a list of project ids (prj_…) and actors (actor:<slug>)");
@@ -1265,7 +1265,7 @@ fn apply(sim: &mut Sim, path: &str, body: &Value, now: f64) -> Reply {
 /// A permission prompt of a made-up run on laptop, as its machine would
 /// send it (asks.rs); `env`, one that may read the run's environment.
 fn made_up_ask(now: f64, env: bool) -> Value {
-    let (input, warning) = if env { ("printenv | grep -i token", json!(xenonet_model::starts::ENV_WARNING)) } else { ("cargo test --package billing", Value::Null) };
+    let (input, warning) = if env { ("printenv | grep -i token", json!(xenolib_model::starts::ENV_WARNING)) } else { ("cargo test --package billing", Value::Null) };
     json!({
         "id": format!("ask_{}", random_uuid()),
         "host": "laptop",
@@ -1298,7 +1298,7 @@ async fn asks(ctx: &Arc<Ctx>, req: &mut Req, answer: bool) -> Result<Option<Repl
         return Ok(Some(Reply::json(200, real)));
     }
     let bytes = req.bytes(4 << 10).await?;
-    let body = xenonet_text::json::parse(&String::from_utf8_lossy(&bytes)).unwrap_or(Value::Null);
+    let body = xenolib_text::json::parse(&String::from_utf8_lossy(&bytes)).unwrap_or(Value::Null);
     let id = body.get("ask").and_then(Value::as_str).unwrap_or("").to_string();
     let decision = body.get("decision").and_then(Value::as_str).unwrap_or("").to_string();
     let made = sims().locked().get(&key(ctx)).is_some_and(|s| s.asks.iter().any(|a| a["id"] == id.as_str()));
@@ -1327,7 +1327,7 @@ async fn asks(ctx: &Arc<Ctx>, req: &mut Req, answer: bool) -> Result<Option<Repl
 /// back.
 async fn start(ctx: &Arc<Ctx>, req: &mut Req) -> Result<Option<Reply>, CoreError> {
     let bytes = req.bytes(64 << 10).await?;
-    let body = xenonet_text::json::parse(&String::from_utf8_lossy(&bytes)).unwrap_or(Value::Null);
+    let body = xenolib_text::json::parse(&String::from_utf8_lossy(&bytes)).unwrap_or(Value::Null);
     let machine = body.get("machine").and_then(Value::as_str).unwrap_or("").to_string();
     let Some(state) = simulated_net_state(ctx) else { return Ok(None) };
     let row = state["hosts"].as_array().and_then(|l| l.iter().find(|h| h["id"] == machine.as_str() && h["self"] != true).cloned());
@@ -1372,15 +1372,15 @@ async fn start(ctx: &Arc<Ctx>, req: &mut Req) -> Result<Option<Reply>, CoreError
         tokio::spawn(async move {
             tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
             let started = json!({ "session": session, "folder": folder });
-            let words = xenonet_model::starts::answer_words("started", &machine, &started);
+            let words = xenolib_model::starts::answer_words("started", &machine, &started);
             c.broadcast(
                 "start",
-                &json!({ "state": "started", "host": machine, "session": session, "folder": folder, "words": words, "at": xenonet_text::json::number(c.now()), "simulated": true }),
+                &json!({ "state": "started", "host": machine, "session": session, "folder": folder, "words": words, "at": xenolib_text::json::number(c.now()), "simulated": true }),
             );
             tokio::time::sleep(std::time::Duration::from_millis(4000)).await;
             let ended = json!({ "session": session, "exit": 0, "minutes": 0 });
-            let words = xenonet_model::starts::answer_words("ended", &machine, &ended);
-            c.broadcast("start", &json!({ "state": "ended", "host": machine, "session": session, "exit": 0, "minutes": 0, "words": words, "at": xenonet_text::json::number(c.now()), "simulated": true }));
+            let words = xenolib_model::starts::answer_words("ended", &machine, &ended);
+            c.broadcast("start", &json!({ "state": "ended", "host": machine, "session": session, "exit": 0, "minutes": 0, "words": words, "at": xenolib_text::json::number(c.now()), "simulated": true }));
         });
     }
     Ok(Some(Reply::json(
@@ -1399,7 +1399,7 @@ fn set_reach(state: &mut Value, body: &Value, now: f64) -> Result<(), (u16, &'st
     let text = |k: &str| body.get(k).and_then(Value::as_str).map(str::to_string);
     let me = state["self"]["id"].as_str().unwrap_or("").to_string();
     let bad = |k: &str, v: &str, allowed: &[&str]| (!allowed.contains(&v)).then(|| (400, "bad-request", format!("{k} is one of {}", allowed.join(", "))));
-    for (k, allowed) in [("start", &xenonet_model::ops::STARTS[..]), ("wake", &xenonet_model::ops::WAKES[..])] {
+    for (k, allowed) in [("start", &xenolib_model::ops::STARTS[..]), ("wake", &xenolib_model::ops::WAKES[..])] {
         if let Some(e) = text(k).and_then(|v| bad(k, &v, allowed)) {
             return Err(e);
         }
@@ -1485,7 +1485,7 @@ fn note_delegated(reach: &mut Value, start: &str, by: &str, now: f64) {
 // away. Anything else goes on to the real route, with its body put back.
 async fn message(ctx: &Ctx, req: &mut Req) -> Result<Option<Reply>, CoreError> {
     let bytes = req.bytes(16 << 10).await?;
-    let body = xenonet_text::json::parse(&String::from_utf8_lossy(&bytes)).unwrap_or(Value::Null);
+    let body = xenolib_text::json::parse(&String::from_utf8_lossy(&bytes)).unwrap_or(Value::Null);
     let to = body.get("to").and_then(Value::as_str).unwrap_or("").to_string();
     let host = simulated_remote_agents(ctx).and_then(|l| l.into_iter().find(|a| a["id"] == to.as_str())).and_then(|a| a["host"].as_str().map(str::to_string));
     let Some(host) = host else {
@@ -1568,7 +1568,7 @@ mod tests {
             well_formed(&s);
             let me = s["self"]["id"].as_str().unwrap_or("");
             for a in &agents {
-                assert!(xenonet_model::ids::AgentId::parse(a["id"].as_str().unwrap()).is_ok(), "{kind}: {a}");
+                assert!(xenolib_model::ids::AgentId::parse(a["id"].as_str().unwrap()).is_ok(), "{kind}: {a}");
                 let host = a["host"].as_str().unwrap();
                 assert!(host != me && has_host(&s, host), "{kind}: {a}");
                 assert!(a["app"] == "claude" || a["app"] == "codex");
@@ -1810,7 +1810,7 @@ mod tests {
         let tmp = std::env::temp_dir().join(format!("xenonet-net-sim-test-{}", std::process::id()));
         config.state_dir = tmp.join("state").to_string_lossy().into_owned();
         config.cache_dir = tmp.join("cache").to_string_lossy().into_owned();
-        Arc::new(Ctx::new(config, "0.0.0".into(), cores, xenonet_os::log::Log::new(None, "service", None, None, "/home/nova", 1 << 20)))
+        Arc::new(Ctx::new(config, "0.0.0".into(), cores, xenolib_os::log::Log::new(None, "service", None, None, "/home/nova", 1 << 20)))
     }
 
     #[tokio::test]
@@ -1893,7 +1893,7 @@ mod tests {
         let mut threads = Vec::new();
         for host in ["studio", "laptop", "rack"] {
             let r = made_up_reading(host, now).unwrap();
-            assert!(xenonet_schema::typed::fits::<xenonet_model::system::System>(&r), "{host}: {r}");
+            assert!(xenonet_schema::typed::fits::<xenolib_model::system::System>(&r), "{host}: {r}");
             threads.push(r["cpu"]["threads"].as_u64().unwrap());
         }
         assert_eq!(threads, [24, 12, 32], "each its own machine");

@@ -1,4 +1,4 @@
-//! The actors' forwards (`xenonet_net::forward`): an actor whose grant
+//! The actors' forwards (`xenolib_net::forward`): an actor whose grant
 //! names `forward(<alpn>)` has XenoNet carry its connections on that ALPN
 //! to and from the members of this machine's networks. The composition
 //! root makes them, registers the forwardable ALPNs, and hands the node
@@ -42,13 +42,13 @@ pub trait Forwards: Send + Sync {
     }
     /// The network's nodes, once they run: whose identity signs, and what
     /// each network sees of this machine's projects.
-    fn on_net(&self, _nodes: &Arc<xenonet_net::nodes::Nodes>) {}
+    fn on_net(&self, _nodes: &Arc<xenolib_net::nodes::Nodes>) {}
     /// What a network sees of this machine's projects may have changed: the
     /// actor is told when it did.
     fn changed(&self) {}
     /// The forwards themselves, for the node and the local socket; None in
     /// a XenoNet that forwards nothing.
-    fn net(&self) -> Option<Arc<xenonet_net::forward::Forwards>> {
+    fn net(&self) -> Option<Arc<xenolib_net::forward::Forwards>> {
         None
     }
 }

@@ -55,7 +55,7 @@ pub fn phase_at(t: f64) -> (i64, f64) {
 
 pub fn fixture_view(t: f64) -> Value {
     let (phase, since) = phase_at(t);
-    let num = xenonet_text::json::number;
+    let num = xenolib_text::json::number;
     // The work session, the second app's, and the quiet one, in
     // fixture.json's order.
     let mut parts = data()["sessions"].as_object().into_iter().flatten().map(|(role, _)| part(role));
@@ -82,7 +82,7 @@ pub fn fixture_view(t: f64) -> Value {
     json!({
         "at": num(t),
         "fixture": true,
-        "sources": data()["sources"].as_array().into_iter().flatten().map(|app| (xenonet_text::text::display(app), ready.clone())).collect::<Map<String, Value>>(),
+        "sources": data()["sources"].as_array().into_iter().flatten().map(|app| (xenolib_text::text::display(app), ready.clone())).collect::<Map<String, Value>>(),
         "places": [[ATLAS, { "name": "atlas-api (made up)" }], [LEDGER, { "name": "ledger (made up)" }]],
         "sessions": [
             { "id": work, "app": work_app, "place": ATLAS, "title": "Add partial refunds (made up)", "updatedAt": num(since + 5e3), "archived": false, "live": work_live },
@@ -125,7 +125,7 @@ pub fn standalone_policy(labels: bool) -> Value {
         "productId": null,
         "accountLink": "unverified",
         "labels": labels,
-        "lookbackMs": xenonet_text::json::number(30.0 * 24.0 * 3600e3),
+        "lookbackMs": xenolib_text::json::number(30.0 * 24.0 * 3600e3),
         "transportScope": "other_approved_scope",
         "audienceLabel": "fixture",
         "permissions": ["read"],

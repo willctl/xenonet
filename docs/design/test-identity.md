@@ -7,7 +7,7 @@ widening are refused from under an agent
 (`crates/xenonet-cli/src/cores/supervisor.rs` `refusal`,
 `crates/xenonet-engine/src/verify.rs` `person` and `window`), and widening
 acts need a presence block from the person's device
-(`crates/xenonet-authz/src/proof.rs` `VerifiedPresence::check`). The in-process
+([`xenolib/crates/xenolib-authz/src/proof.rs`](https://github.com/willctl/xenolib/blob/main/crates/xenolib-authz/src/proof.rs) `VerifiedPresence::check`). The in-process
 tests get round this with a fake verifier and a fake vault
 (`crates/xenonet-service/tests/common/engine.rs`).
 
@@ -41,7 +41,7 @@ instance's own person chain on disk (`Identity::open` doesn't tie it to
 
 ## 1. The identity and its mark
 
-- A person chain's entry 0 (`Op::Found`, `crates/xenonet-log/src/person.rs`)
+- A person chain's entry 0 (`Op::Found`, [`xenolib/crates/xenolib-log/src/person.rs`](https://github.com/willctl/xenolib/blob/main/crates/xenolib-log/src/person.rs))
   carries `"throwaway": true`, written only when set. A real chain's JSON,
   hash and id are unchanged. `parse_body` refuses a `throwaway` key with any
   value but `true`. The id is the hash of entry 0, so the mark can't be added
@@ -54,11 +54,11 @@ instance's own person chain on disk (`Identity::open` doesn't tie it to
   vault. The test harness's "real" side uses a test-only `FakeUnmarked`.
 - **Keys and presence.** The `Fake` vault's file keys and `FixedCheck(true)`.
   The block is a real signature over the real act hash and verifies through
-  the unchanged `proof.rs` path. `decide.rs` and `xenonet-authz` don't change,
+  the unchanged `proof.rs` path. `decide.rs` and `xenolib-authz` don't change,
   and the device kind stays `Weaker`.
 - **Old binaries** reject a marked chain, which is the right failure: a
   chain's signatures are over the re-serialized parsed body
-  (`crates/xenonet-log/src/chain.rs`), so a parser that drops the field fails
+  ([`xenolib/crates/xenolib-log/src/chain.rs`](https://github.com/willctl/xenolib/blob/main/crates/xenolib-log/src/chain.rs)), so a parser that drops the field fails
   entry 0's root signature. No version bump is needed.
 
 ## 2. One place enforces the mark: `Identity`
@@ -196,11 +196,11 @@ reachable only from inside the container; the agent uses `docker exec`.
 
 ## 6. Tests
 
-`xenonet-log`: a marked `found` round-trips and changes the id; an unmarked
+`xenolib-log`: a marked `found` round-trips and changes the id; an unmarked
 chain's JSON, hash and golden files are identical; `throwaway: false` or a
 string is refused.
 
-`xenonet-net` (`identity.rs`): `found` marks as the vault says; `offer`,
+`xenolib-net` (`identity.rs`): `found` marks as the vault says; `offer`,
 `adopt` and `open` refuse or drop the other mark, own and held, writing
 nothing before they refuse; a join request of the other kind is refused (`same_kind_as`), and in `xenonet-service/tests/net_engine.rs` a machine of each kind side by side refuse to join each other.
 
@@ -243,9 +243,3 @@ Linux. What the run showed about the setup:
   peers with `net create`, `invite` and `join`, and sets `net share`, each
   from inside a container over the file credential, and takes them out again.
   Only `start=delegate` and n0's relays are refused (section 4).
-
-## 7. Decided
-
-Feature, separately named binary and layering rule. The `Fake` vault marks;
-`test/fixtures/net/` is re-recorded on purpose. The minimal allowlist above.
-`until` auto-stop. No chain-format version bump.

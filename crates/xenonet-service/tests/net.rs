@@ -17,10 +17,10 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
+use xenolib_model::ops::{Incoming, Kind, Net, Outgoing, Sink, To};
+use xenolib_net::node::{now_ms, Options};
+use xenolib_os::log::Log;
 use xenonet_api::cores::{self, Cores};
-use xenonet_model::ops::{Incoming, Kind, Net, Outgoing, Sink, To};
-use xenonet_net::node::{now_ms, Options};
-use xenonet_os::log::Log;
 use xenonet_service::config::Config;
 use xenonet_service::ctx::Ctx;
 use xenonet_service::gateway::network::NetService;
@@ -99,7 +99,7 @@ struct Host {
     shift: f64,
 }
 
-fn options_kept(dir: &std::path::Path, shift: f64, kept: Arc<dyn xenonet_net::persist::Persist>) -> Options {
+fn options_kept(dir: &std::path::Path, shift: f64, kept: Arc<dyn xenolib_net::persist::Persist>) -> Options {
     let who = dir.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
     let mut o = Options::new(
         dir.join("state").join("network"),
@@ -114,7 +114,7 @@ fn options_kept(dir: &std::path::Path, shift: f64, kept: Arc<dyn xenonet_net::pe
     );
     o.clock = Arc::new(move || now_ms() + shift);
     // Fake keys: a test never touches the machine's own, or prompts.
-    o.vault = Some(Arc::new(xenonet_keys::Fake { allow: true }));
+    o.vault = Some(Arc::new(xenolib_keys::Fake { allow: true }));
     // join/2's endpoints on loopback alone, and link/2's.
     o.bind = Some("127.0.0.1:0".parse().unwrap());
     o
@@ -133,7 +133,7 @@ impl Host {
         Host::open_kept(dir, shift, kept).await
     }
 
-    async fn open_kept(dir: PathBuf, shift: f64, kept: Arc<dyn xenonet_net::persist::Persist>) -> Host {
+    async fn open_kept(dir: PathBuf, shift: f64, kept: Arc<dyn xenolib_net::persist::Persist>) -> Host {
         let home = dir.join("home").to_string_lossy().into_owned();
         let state = dir.join("state").to_string_lossy().into_owned();
         let env = move |k: &str| match k {
@@ -155,15 +155,15 @@ impl Host {
     }
 
     /// What this machine keeps of its network, as the doctor reads it.
-    fn kept(&self) -> xenonet_net::files::Dir {
-        xenonet_net::files::Dir::new(self.dir.join("state").join("network"), common::kept(&self.dir.join("state")))
+    fn kept(&self) -> xenolib_net::files::Dir {
+        xenolib_net::files::Dir::new(self.dir.join("state").join("network"), common::kept(&self.dir.join("state")))
     }
 
     /// The roster's entries this machine keeps, as JSON.
     fn roster(&self) -> Vec<Value> {
         let kept = self.kept();
         let net = kept.read_network().unwrap().expect("in a network");
-        kept.persist.roster(&net.id).unwrap().iter().map(xenonet_net::roster::Entry::to_json).collect()
+        kept.persist.roster(&net.id).unwrap().iter().map(xenolib_net::roster::Entry::to_json).collect()
     }
 
     /// The same machine started again: its files as they were.
@@ -339,8 +339,8 @@ async fn what_goes_names_its_network_and_presence_shows_only_what_is_shared_into
 #[derive(Default)]
 struct HeldFeeds(Mutex<Vec<(String, Value, Value)>>);
 
-impl xenonet_net::sink::Feeds for HeldFeeds {
-    fn entry(&self, a: xenonet_net::sink::Arrived) {
+impl xenolib_net::sink::Feeds for HeldFeeds {
+    fn entry(&self, a: xenolib_net::sink::Arrived) {
         self.0.lock().unwrap().push((a.host.clone(), a.entry.body.clone(), a.authority.clone()));
     }
     fn unfreeze(&self, _author: &str, _network: &str) -> Result<usize, String> {
@@ -479,8 +479,8 @@ async fn a_network_runs_on_link2_alone_its_chain_messages_and_acts_included() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn admits_count_only_presence_for_them_from_a_live_device_at_a_fresh_head() {
-    use xenonet_log::person;
-    use xenonet_net::roster::{HostRef, Op, ADMIT};
+    use xenolib_log::person;
+    use xenolib_net::roster::{HostRef, Op, ADMIT};
     let (a, b, c) = network("presence").await;
     let n = a.svc.node().shared().clone();
     let id = n.identity().clone();
@@ -491,12 +491,12 @@ async fn admits_count_only_presence_for_them_from_a_live_device_at_a_fresh_head(
         let st = h.state().await;
         assert_eq!((st["person"]["id"].as_str(), st["person"]["acts"].clone(), st["person"]["owner"].clone()), (Some(person.as_str()), json!(true), json!(true)), "{st}");
     }
-    let key = |seed: u8| xenonet_id::sign::Signer::public(&xenonet_id::sign::SeedSigner::from_seed(&[seed; 32], xenonet_id::sign::KeyHome::File).unwrap());
-    let spare = || HostRef { id: "spare".into(), keys: *xenonet_net::keys::HostKey::generate().unwrap().public(), window: false, device: None, machine: key(9) };
+    let key = |seed: u8| xenolib_id::sign::Signer::public(&xenolib_id::sign::SeedSigner::from_seed(&[seed; 32], xenolib_id::sign::KeyHome::File).unwrap());
+    let spare = || HostRef { id: "spare".into(), keys: *xenolib_net::keys::HostKey::generate().unwrap().public(), window: false, device: None, machine: key(9) };
     // Entries are signed by the machine signing key, never host.key.
     let machine = id.machine_key().unwrap();
     let now = now_ms() as i64;
-    let admit = |e: &xenonet_net::roster::Entry| id.prove(true, ADMIT, &e.digest(), "", now).unwrap();
+    let admit = |e: &xenolib_net::roster::Entry| id.prove(true, ADMIT, &e.digest(), "", now).unwrap();
     // With presence for it: taken. Without, or with a block lifted off
     // another entry: refused, as presence.
     let mut e = n.draft(Op::Add, spare());
@@ -516,8 +516,8 @@ async fn admits_count_only_presence_for_them_from_a_live_device_at_a_fresh_head(
     // laptop and desk, pushed; an entry made under the old head is stale
     // to a live receiver, though the chain itself would take it.
     let old = n.draft(Op::Add, spare());
-    let tablet = xenonet_id::sign::SeedSigner::from_seed(&[11; 32], xenonet_id::sign::KeyHome::File).unwrap();
-    id.pair(true, person::NewDevice { key: xenonet_id::sign::Signer::public(&tablet), kind: person::DeviceKind::Weaker, label: "tablet".into() }, now).unwrap();
+    let tablet = xenolib_id::sign::SeedSigner::from_seed(&[11; 32], xenolib_id::sign::KeyHome::File).unwrap();
+    id.pair(true, person::NewDevice { key: xenolib_id::sign::Signer::public(&tablet), kind: person::DeviceKind::Weaker, label: "tablet".into() }, now).unwrap();
     let head = id.head();
     for h in [&b, &c] {
         until("the new head pushed", 10, || h.svc.node().shared().identity().head() == head).await;
@@ -535,7 +535,7 @@ async fn admits_count_only_presence_for_them_from_a_live_device_at_a_fresh_head(
     id.offer(&person, &[revoke.to_json()]).unwrap();
     assert!(!id.can_act());
     let mut e = n.draft(Op::Add, spare());
-    let block = xenonet_id::presence::prove(device.signer.as_ref(), device.check.as_deref(), ADMIT, &e.digest(), "", now).unwrap();
+    let block = xenolib_id::presence::prove(device.signer.as_ref(), device.check.as_deref(), ADMIT, &e.digest(), "", now).unwrap();
     e.sign_with("studio", machine.as_ref(), Some(block)).unwrap();
     assert_eq!(n.roster().would_take(&e).unwrap_err().code, "presence", "a revoked device's presence");
     let (s, v) = a.call("POST", "/api/net/invite", json!({ "host": "spare" }), true).await;

@@ -21,7 +21,7 @@
 //! narrow readers, the actors, live delivery, the policy, the repos, the
 //! sessions listening after a turn, the waits on mail, the events and the
 //! network. An agent's view, a message and a claim are JSON documents,
-//! their keys in the order the schemas (xenonet-model's engine module)
+//! their keys in the order the schemas (xenolib-model's engine module)
 //! list them.
 
 use crate::attest::quoted;
@@ -34,13 +34,13 @@ use crate::store::Kept;
 use serde_json::{Map, Value};
 use std::collections::HashMap;
 use std::sync::Mutex;
+use xenolib_model::ids::{AgentId, YOU};
+use xenolib_os::nodepath::{style_of, NATIVE};
+use xenolib_os::sync::Locked;
+use xenolib_text::json::number;
+use xenolib_text::text::{display, to_number, trim, truthy};
 use xenonet_adapter::apps::is_session_id;
 use xenonet_adapter::products::product_of;
-use xenonet_model::ids::{AgentId, YOU};
-use xenonet_os::nodepath::{style_of, NATIVE};
-use xenonet_os::sync::Locked;
-use xenonet_text::json::number;
-use xenonet_text::text::{display, to_number, trim, truthy};
 
 pub const ACTIVE_MS: f64 = 2.0 * 3600e3;
 const EDIT_HOLD_MS: f64 = 30.0 * 60e3;
@@ -226,7 +226,7 @@ pub fn is_agent_id(id: &str) -> bool {
 }
 
 /// An actor of this machine as the engine has it, never you.
-pub use xenonet_model::ids::is_actor_agent;
+pub use xenolib_model::ids::is_actor_agent;
 
 /// Whether a document's id names an actor here.
 fn actor_value(id: Option<&Value>) -> bool {
@@ -489,7 +489,7 @@ fn line(a: &Value, me: &Value, kind: &str, reads: bool) -> String {
 /// The method a stored envelope names, or null.
 fn envelope_method(raw: Option<&Value>) -> Value {
     let text = if nullish(raw) { "null".to_string() } else { text(raw) };
-    match xenonet_text::json::parse(&text) {
+    match xenolib_text::json::parse(&text) {
         Ok(v) => match v.get("auth").and_then(|a| a.get("method")) {
             Some(m) if !m.is_null() => m.clone(),
             _ => Value::Null,
@@ -504,7 +504,7 @@ fn envelope_of(m: &Value) -> Value {
     if !truthy(e) {
         return Value::Null;
     }
-    xenonet_text::json::parse(&text(e)).unwrap_or(Value::Null)
+    xenolib_text::json::parse(&text(e)).unwrap_or(Value::Null)
 }
 
 /// What view() read first, before the sessions' own apps are asked.
@@ -594,7 +594,7 @@ fn in_clone(a: &Value, key: Option<&str>) -> bool {
 
 impl Engine {
     /// Puts the network's link behind the engine.
-    pub fn set_net(&self, net: std::sync::Arc<dyn xenonet_model::ops::Net>) {
+    pub fn set_net(&self, net: std::sync::Arc<dyn xenolib_model::ops::Net>) {
         self.net.set(net);
     }
 
@@ -689,7 +689,7 @@ impl Engine {
             }
             kept.push(v);
         }
-        xenonet_text::sort::sort_by(&mut kept, |a, b| {
+        xenolib_text::sort::sort_by(&mut kept, |a, b| {
             let w = |x: &Value| f64::from(u8::from(as_str(get(x, "status")) == Some("working")));
             let d = w(b) - w(a);
             let d = if d == 0.0 { num(get(b, "lastActive")) - num(get(a, "lastActive")) } else { d };
@@ -882,7 +882,7 @@ impl Engine {
         let app = id.split(':').next().unwrap_or("").to_string();
         let place = self.place_of(c, &id, &cwd)?;
         let mut edits: Vec<&Value> = items(get(&live, "edits")).iter().filter(|e| now - num(get(e, "ts")) < EDIT_HOLD_MS).collect();
-        xenonet_text::sort::sort_by(&mut edits, |a, b| (num(get(b, "ts")) - num(get(a, "ts"))).partial_cmp(&0.0).unwrap_or(std::cmp::Ordering::Equal));
+        xenolib_text::sort::sort_by(&mut edits, |a, b| (num(get(b, "ts")) - num(get(a, "ts"))).partial_cmp(&0.0).unwrap_or(std::cmp::Ordering::Equal));
         let base = if nullish(Some(&cwd)) { None } else { Some(text(Some(&cwd))) };
         let editing: Vec<Value> = edits
             .iter()
@@ -1454,7 +1454,7 @@ impl Engine {
         }
         let key = Self::net_repo_key(c, me)?;
         let near = |a: &Value| in_clone(a, key.as_deref());
-        xenonet_text::sort::sort_by(&mut far, |a, b| {
+        xenolib_text::sort::sort_by(&mut far, |a, b| {
             let d = f64::from(u8::from(near(b))) - f64::from(u8::from(near(a)));
             let d = if d == 0.0 { num(get(b, "lastActive")) - num(get(a, "lastActive")) } else { d };
             d.partial_cmp(&0.0).unwrap_or(std::cmp::Ordering::Equal)

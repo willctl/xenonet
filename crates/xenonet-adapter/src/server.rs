@@ -28,7 +28,7 @@ impl Answer {
 pub trait Machine {
     /// The system, as Node names it (darwin, linux, win32).
     fn platform(&self) -> &str {
-        xenonet_os::platform()
+        xenolib_os::platform()
     }
     /// The time, in ms.
     fn now(&mut self) -> f64;

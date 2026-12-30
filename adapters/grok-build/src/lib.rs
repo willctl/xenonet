@@ -1,5 +1,4 @@
-//! Grok Build's adapter (docs/design/direction.md, "Adapters and
-//! surfaces"): its processes, its ways in for live delivery, and its
+//! Grok Build's adapter (docs/design/rust-core.md): its processes, its ways in for live delivery, and its
 //! connect through Grok Build's config and hooks files, and where its
 //! sessions are written, for the watcher.
 use serde_json::Value;
@@ -198,7 +197,7 @@ impl Platform for Adapter {
     // doesn't have it (one started at login).
     fn program(&self, _env: &xenonet_adapter::dirs::Env, platform: &str, home: &str, look: &mut dyn xenonet_adapter::dirs::Look) -> Option<String> {
         let file = if platform == "win32" { "grok.exe" } else { "grok" };
-        let at = xenonet_os::paths::join_all(&[home, ".grok", "bin", file]);
+        let at = xenolib_os::paths::join_all(&[home, ".grok", "bin", file]);
         look.exists(&at).then_some(at)
     }
 }

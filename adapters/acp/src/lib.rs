@@ -1,5 +1,4 @@
-//! The generic ACP client (docs/design/direction.md, "Adapters and
-//! surfaces"): XenoNet starts and drives a session of any agent that
+//! The generic ACP client (docs/design/rust-core.md): XenoNet starts and drives a session of any agent that
 //! speaks the Agent Client Protocol, v1, through this one crate. Which
 //! apps start this way, and with which command, is the registry's to say;
 //! nothing here names one.
@@ -14,12 +13,12 @@
 //!   session's updates stream to the `Host`; `Session::cancel` cancels it.
 //! - `permission`: what a permission request becomes. Each is a XenoNet
 //!   prompt (`Prompt`), held until the host answers it. An Allow is an
-//!   `Authorized` that `xenonet_authz::decide` made for that very ask (the
+//!   `Authorized` that `xenolib_authz::decide` made for that very ask (the
 //!   person's presence, an actor's allow scope, or the person's
 //!   delegation); it picks the agent's allow-once option and nothing
 //!   wider. A Deny picks reject-once.
 //!
-//! What XenoNet never does as an ACP client (revision 25 of phase 6):
+//! What XenoNet never does as an ACP client:
 //!
 //! - offer the agent the file system or a terminal. Its client
 //!   capabilities say no to both, and such a request is refused, so the

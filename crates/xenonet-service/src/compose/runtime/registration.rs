@@ -1,6 +1,6 @@
 //! Registering actors (crates/xenonet-actors/src/registration.rs): their
 //! requests, tokens, the gateway's asks and the limits. The registry and
-//! the clock answer its host, and so does xenonet-authz: tokens are
+//! the clock answer its host, and so does xenolib-authz: tokens are
 //! minted from this start's token root and decided on the engine's
 //! ground; its rows are the engine store's; what it
 //! tells (requests, asked, asked-gateway) goes to the page once the call
@@ -10,16 +10,16 @@ use crate::compose::runtime::actors::{row_of, rows_json, thrown, Rows};
 use crate::compose::runtime::Runtime;
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
+use xenolib_authz::{decide, Act, Action, Door, Principal, Request, Resource, Token};
+use xenolib_os::sync::Locked;
+use xenolib_text::text::display;
+use xenolib_text::time::now_ms;
 use xenonet_actors::registration::{Checked, Fail, Host, Registration as Core, Store};
 use xenonet_actors::store as rows;
 use xenonet_api::cores::{CoreError, Kind, Registration, R};
 use xenonet_api::From;
-use xenonet_authz::{decide, Act, Action, Door, Principal, Request, Resource, Token};
 use xenonet_engine::engine::Thrown;
-use xenonet_os::sync::Locked;
 use xenonet_store::engine::Shared;
-use xenonet_text::text::display;
-use xenonet_text::time::now_ms;
 
 /// What registering asks of the world: the registry, the clock, and its
 /// own observing().
@@ -118,9 +118,9 @@ impl Host for RegHost<'_> {
         let mut rights = xenonet_actors::tokens::rights(capabilities);
         let (door, prefix) = if gateway {
             rights.push(Action::UseGateway);
-            (Some(Door::Gateway), xenonet_authz::GATEWAY_PREFIX)
+            (Some(Door::Gateway), xenolib_authz::GATEWAY_PREFIX)
         } else {
-            (None, xenonet_authz::ACTOR_PREFIX)
+            (None, xenolib_authz::ACTOR_PREFIX)
         };
         let token = crate::compose::runtime::ground::mint(self.w, slug, rights, None, None, door).map_err(|why| Fail::Error(rows::Error::new(why)))?;
         let text = token.encode(prefix).map_err(|e| Fail::Error(rows::Error::new(e.message)))?;
@@ -128,7 +128,7 @@ impl Host for RegHost<'_> {
     }
     fn verify(&mut self, text: &str, gateway: bool) -> Checked {
         let Some(g) = crate::compose::runtime::ground::ground(self.w, None) else { return Checked::Unknown };
-        let (prefix, door) = if gateway { (xenonet_authz::GATEWAY_PREFIX, Door::Gateway) } else { (xenonet_authz::ACTOR_PREFIX, Door::Local) };
+        let (prefix, door) = if gateway { (xenolib_authz::GATEWAY_PREFIX, Door::Gateway) } else { (xenolib_authz::ACTOR_PREFIX, Door::Local) };
         let token = match Token::parse(text, prefix, &g, g.facts.now) {
             Ok(t) => t,
             Err(e) if e.code == "revoked" => return Checked::Revoked(Token::ids_of(text, prefix).unwrap_or_default()),
@@ -144,7 +144,7 @@ impl Host for RegHost<'_> {
         // the run they start, and claims in each project their paths are
         // in: here, a claim only needs its token to hold the right.
         let principal = Principal::Actor { slug: slug.clone(), machine: own.clone() };
-        let mut allows: Vec<String> = [Act::Read { scope: xenonet_authz::ReadScope::Map, filters: None }, Act::Message, Act::Handoff]
+        let mut allows: Vec<String> = [Act::Read { scope: xenolib_authz::ReadScope::Map, filters: None }, Act::Message, Act::Handoff]
             .into_iter()
             .filter(|act| decide(Some(&token), &Request::new(principal.clone(), Resource::Machine(own.clone()), act.clone(), door, g.facts.now, None), &g, None).is_allow())
             .map(|act| act.action().as_str().to_string())
@@ -280,7 +280,7 @@ impl RegSide {
 
 /// `{ checked = false, chain = null, cwd = null }` of a verdict.
 fn verdict_parts(v: &Value) -> (bool, Vec<Value>, Value) {
-    let checked = xenonet_text::text::truthy(v.get("checked"));
+    let checked = xenolib_text::text::truthy(v.get("checked"));
     let chain = v.get("chain").and_then(Value::as_array).cloned().unwrap_or_default();
     let cwd = v.get("cwd").cloned().unwrap_or(Value::Null);
     (checked, chain, cwd)
@@ -301,7 +301,7 @@ impl RegistrationDriver {
 /// What authenticate gives for a call that failed: a refusal, never a pass.
 fn refusal(f: Fail) -> Value {
     match f {
-        Fail::Actor(e) => json!({ "ok": false, "status": xenonet_text::json::number(e.status), "code": e.code, "error": e.message }),
+        Fail::Actor(e) => json!({ "ok": false, "status": xenolib_text::json::number(e.status), "code": e.code, "error": e.message }),
         Fail::Error(e) => json!({ "ok": false, "status": 500, "code": "error", "error": e.message }),
     }
 }

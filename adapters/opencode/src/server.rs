@@ -6,12 +6,12 @@
 
 use serde_json::{json, Value};
 use std::sync::Mutex;
+use xenolib_os::sync::Locked;
+use xenolib_text::json::number_string;
+use xenolib_text::text::{display, truthy};
+use xenolib_text::url::component;
 use xenonet_adapter::formats::opencode::open_code_id;
 use xenonet_adapter::server::{Delivered, Machine, Server};
-use xenonet_os::sync::Locked;
-use xenonet_text::json::number_string;
-use xenonet_text::text::{display, truthy};
-use xenonet_text::url::component;
 
 /// How long what was found and answered is kept, in ms.
 const CACHE_MS: f64 = 10e3;
@@ -28,7 +28,7 @@ macro_rules! re {
 /// A GET's JSON, when it answered ok within `ms`; None otherwise.
 fn get(m: &mut dyn Machine, url: &str, ms: f64) -> Option<Value> {
     let a = m.fetch("GET", url, None, ms).ok().filter(xenonet_adapter::server::Answer::ok)?;
-    xenonet_text::json::parse(&String::from_utf8_lossy(&a.body)).ok()
+    xenolib_text::json::parse(&String::from_utf8_lossy(&a.body)).ok()
 }
 
 /// Whether a GET is answered 401: a server that wants a password.
@@ -86,16 +86,16 @@ fn unique(v: Vec<f64>) -> Vec<f64> {
 }
 
 fn words(s: &str) -> Vec<&str> {
-    re!(r"[\s\x{FEFF}--\x{85}]+").split(xenonet_text::text::trim(s)).collect()
+    re!(r"[\s\x{FEFF}--\x{85}]+").split(xenolib_text::text::trim(s)).collect()
 }
 
 fn number(s: &str) -> f64 {
-    xenonet_text::text::to_number(Some(&Value::String(s.to_string())))
+    xenolib_text::text::to_number(Some(&Value::String(s.to_string())))
 }
 
 /// parseInt(s, 16).
 fn parse_hex(s: &str) -> f64 {
-    let t = xenonet_text::text::trim(s);
+    let t = xenolib_text::text::trim(s);
     let t = t.strip_prefix("0x").or_else(|| t.strip_prefix("0X")).unwrap_or(t);
     let digits: String = t.chars().take_while(char::is_ascii_hexdigit).collect();
     if digits.is_empty() {
@@ -150,7 +150,7 @@ fn listening_ports(sys: &mut dyn Machine, pid: f64) -> Vec<f64> {
 /// /^n.*:(\d+)$/gm, with \r a line's end as JS's m flag has it.
 fn regex_lsof() -> &'static regex::Regex {
     static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
-    RE.get_or_init(|| regex::Regex::new(&format!(r"(?mR)^n{}*:([0-9]+)$", xenonet_text::text::DOT)).expect("a fixed pattern"))
+    RE.get_or_init(|| regex::Regex::new(&format!(r"(?mR)^n{}*:([0-9]+)$", xenolib_text::text::DOT)).expect("a fixed pattern"))
 }
 
 /// One folder, as OpenCode spells it in two places: the same once a
@@ -332,11 +332,11 @@ impl Server for OpenCode {
                 let updated = match updated {
                     None => Value::Null,
                     Some(u) => {
-                        let n = xenonet_text::text::to_number(Some(u));
+                        let n = xenolib_text::text::to_number(Some(u));
                         if n == 0.0 || n.is_nan() {
                             Value::Null
                         } else {
-                            xenonet_text::json::number(n)
+                            xenolib_text::json::number(n)
                         }
                     }
                 };
@@ -369,7 +369,7 @@ impl Server for OpenCode {
             });
         };
         let url = format!("{}/session/{}/prompt_async", s.base, component(&open_code_id(id)));
-        let body = xenonet_text::json::stringify(&json!({ "parts": [{ "type": "text", "text": text }] }), 0);
+        let body = xenolib_text::json::stringify(&json!({ "parts": [{ "type": "text", "text": text }] }), 0);
         let r = h.fetch("POST", &url, Some(&body), 3000.0)?;
         // Only the 204 it documents: a server that doesn't know the route may
         // answer it with its web page and a 200, and the message would be lost.

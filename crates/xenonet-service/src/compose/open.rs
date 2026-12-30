@@ -1,12 +1,12 @@
 //! Opening things and the xenonet command on your PATH: the URLs are the
 //! adapters' (xenonet-adapter's open.rs), the programs that open them the
-//! system's (xenonet-os's open.rs), and the command's script
+//! system's (xenolib-os's open.rs), and the command's script
 //! xenonet-components' command.rs; the programs they start run here.
 
 use serde_json::{json, Value};
+use xenolib_os::fx;
+use xenolib_os::platform;
 use xenonet_api::cores::{Command, CoreError, Opener, R};
-use xenonet_os::fx;
-use xenonet_os::platform;
 
 pub struct Open;
 
@@ -31,7 +31,7 @@ impl Opener for Open {
     }
 
     fn handoff_url(&self, target: &str, folder: &Value, brief: &str) -> R<String> {
-        let folder = xenonet_text::text::truthy(Some(folder)).then(|| xenonet_text::text::display(folder));
+        let folder = xenolib_text::text::truthy(Some(folder)).then(|| xenolib_text::text::display(folder));
         xenonet_adapter::open::handoff_url(target, folder.as_deref(), brief).ok_or_else(|| CoreError::status(400, "bad handoff"))
     }
 
@@ -40,12 +40,12 @@ impl Opener for Open {
     }
 
     fn launch(&self, target: &str) -> R<()> {
-        start(xenonet_os::open::launch_command(target, platform()));
+        start(xenolib_os::open::launch_command(target, platform()));
         Ok(())
     }
 
     fn reveal(&self, file: &str) -> R<()> {
-        start(xenonet_os::open::reveal_command(file, platform()));
+        start(xenolib_os::open::reveal_command(file, platform()));
         Ok(())
     }
 }
@@ -58,7 +58,7 @@ pub struct XenonetCommand {
 
 impl XenonetCommand {
     pub fn new() -> Self {
-        XenonetCommand { home: xenonet_os::home_dir(&|k| std::env::var(k).ok()) }
+        XenonetCommand { home: xenolib_os::home_dir(&|k| std::env::var(k).ok()) }
     }
 
     fn dir(&self) -> String {

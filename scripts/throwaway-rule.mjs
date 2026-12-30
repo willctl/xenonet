@@ -10,7 +10,7 @@
 // - no other feature, `default` included, has a value that reaches it;
 // - no dependency of any kind lists it in its `features`;
 // - no target but xenonet-throwaway requires it;
-// - the keys' `testing` feature (xenonet_keys::FakeUnmarked, a vault that
+// - the keys' `testing` feature (xenolib_keys::FakeUnmarked, a vault that
 //   never marks its chains) is enabled only by a dependency of kind "dev";
 // - no committed .cargo/config names it (a rustflag could cfg it in).
 import { spawnSync } from "node:child_process";
@@ -35,11 +35,11 @@ export function throwawayBreaches(metadata) {
       } else if (values.some((v) => reaches(v, "throwaway"))) {
         out.push(`${pkg.name}'s feature ${feature} reaches the throwaway feature (${values.join(", ")}): only the throwaway feature itself may`);
       }
-      if (values.some((v) => v.replace("?", "") === "xenonet-keys/testing")) out.push(`${pkg.name}'s feature ${feature} turns on the keys' testing feature: dev-dependencies alone may`);
+      if (values.some((v) => v.replace("?", "") === "xenolib-keys/testing")) out.push(`${pkg.name}'s feature ${feature} turns on the keys' testing feature: dev-dependencies alone may`);
     }
     for (const dep of pkg.dependencies ?? []) {
       if ((dep.features ?? []).includes("throwaway")) out.push(`${pkg.name} turns on ${dep.name}'s throwaway feature in a ${dep.kind ?? "normal"} dependency: nothing may but the features above`);
-      if (dep.name === "xenonet-keys" && (dep.features ?? []).includes("testing") && dep.kind !== "dev") {
+      if (dep.name === "xenolib-keys" && (dep.features ?? []).includes("testing") && dep.kind !== "dev") {
         out.push(`${pkg.name} turns on the keys' testing feature in a ${dep.kind ?? "normal"} dependency: dev-dependencies alone may`);
       }
     }

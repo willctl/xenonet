@@ -1,7 +1,7 @@
 //! Starting sessions (docs/guide/network.md), on
 //! this machine and on the others in its network.
 //!
-//! - **Here:** xenonet-authz decides (`crate::compose::runtime::ground`) by this machine's
+//! - **Here:** xenolib-authz decides (`crate::compose::runtime::ground`) by this machine's
 //!   start setting in the network's chain, the person's signature for a
 //!   start as you, and the person's delegation (in their chain, naming this
 //!   machine's device and the one the start came from) for a delegated
@@ -35,15 +35,15 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use xenolib_authz::Information;
+use xenolib_model::ids::YOU;
+use xenolib_model::ops::{Kind as FrameKind, To};
+use xenolib_os::sync::Locked;
+use xenolib_text::time::now_ms;
 use xenonet_api::From;
-use xenonet_authz::Information;
 use xenonet_engine::delivery::limits::{Ended, Limits};
 use xenonet_engine::delivery::starts::{self, Request, TARGET};
-use xenonet_model::ids::YOU;
-use xenonet_model::ops::{Kind as FrameKind, To};
-use xenonet_os::sync::Locked;
 use xenonet_store::delivery::Delegated;
-use xenonet_text::time::now_ms;
 
 /// How long Claude Code waits on an MCP tool: a minute past the permission
 /// tool's hold, so a prompt waiting for you isn't cut short.
@@ -538,22 +538,22 @@ fn apart(mut r: Request, defaulted: bool) -> Apart {
 /// behind: the request never names one, and the act is built with the
 /// wall the signer's id gives, so the signature covers that wall and no
 /// other.
-fn run_act(machine: &xenonet_authz::MachineId, r: &Request, signer: Option<&xenonet_authz::PersonId>) -> Result<(xenonet_authz::Resource, xenonet_authz::Act), String> {
-    let app = xenonet_authz::AppId::new(&r.app).map_err(|e| e.message)?;
-    let folder = xenonet_authz::Folder::new(&r.folder).map_err(|e| e.message)?;
-    let mode = if r.delegate { xenonet_authz::StartMode::Delegated } else { xenonet_authz::StartMode::Asks };
+fn run_act(machine: &xenolib_authz::MachineId, r: &Request, signer: Option<&xenolib_authz::PersonId>) -> Result<(xenolib_authz::Resource, xenolib_authz::Act), String> {
+    let app = xenolib_authz::AppId::new(&r.app).map_err(|e| e.message)?;
+    let folder = xenolib_authz::Folder::new(&r.folder).map_err(|e| e.message)?;
+    let mode = if r.delegate { xenolib_authz::StartMode::Delegated } else { xenolib_authz::StartMode::Asks };
     // What the request says: a request that says nothing asks for no
-    // level, and xenonet-authz refuses that from anyone but the person.
+    // level, and xenolib-authz refuses that from anyone but the person.
     let confine = match &r.confine {
         starts::ConfineAsk::Unset => None,
-        starts::ConfineAsk::Off => Some(xenonet_authz::Confine::Off),
-        starts::ConfineAsk::Vendor(d) => Some(xenonet_authz::Confine::Vendor { domains: d.clone() }),
+        starts::ConfineAsk::Off => Some(xenolib_authz::Confine::Off),
+        starts::ConfineAsk::Vendor(d) => Some(xenolib_authz::Confine::Vendor { domains: d.clone() }),
         starts::ConfineAsk::Cell => {
             let signer = signer.ok_or(CELL_NOT_YOURS)?;
-            Some(xenonet_authz::Confine::Cell { wall: xenonet_engine::confine::wall_for_identity(signer).map_err(|e| e.to_string())?.to_string() })
+            Some(xenolib_authz::Confine::Cell { wall: xenonet_engine::confine::wall_for_identity(signer).map_err(|e| e.to_string())?.to_string() })
         }
     };
-    Ok((xenonet_authz::Resource::Run { machine: machine.clone(), app: app.clone(), folder: folder.clone() }, xenonet_authz::Act::Start { app, folder, mode, confine }))
+    Ok((xenolib_authz::Resource::Run { machine: machine.clone(), app: app.clone(), folder: folder.clone() }, xenolib_authz::Act::Start { app, folder, mode, confine }))
 }
 
 /// Why a start in a cell is for the person alone.
@@ -637,7 +637,7 @@ pub fn waits(w: &Runtime, from: Option<&str>, id: &str, folder: &str, prompt: &I
 
 /// A start on this machine, asked for by `by` ({ kind, id, title }) from
 /// `from` (another machine, or None for this one), `kind` and `id` as this
-/// machine took them, once xenonet-authz allowed it, with its first
+/// machine took them, once xenolib-authz allowed it, with its first
 /// `prompt`. Its first answer, or why it didn't start; `answer` hears the
 /// rest.
 pub fn run_here(w: &Runtime, by: &Value, from: Option<&str>, kind: Kind, id: &str, start: &Apart, answer: Answer) -> Result<Value, String> {
@@ -660,7 +660,7 @@ pub fn run_here(w: &Runtime, by: &Value, from: Option<&str>, kind: Kind, id: &st
     // This machine's limits on messages hold for a start too: too fast
     // from one sender, a repeat of the same prompt.
     limits(w.policy.with(|p, h| p.check_send(h, id, &[json!(TARGET)], prompt.read(), 0.0)))?;
-    // Anyone but the person starts a run at vendor: xenonet-authz decided
+    // Anyone but the person starts a run at vendor: xenolib-authz decided
     // that at the door, and this holds it again, for whatever calls here.
     if r.confine == starts::ConfineAsk::Cell {
         if kind != Kind::You {
@@ -763,7 +763,7 @@ pub fn run_here(w: &Runtime, by: &Value, from: Option<&str>, kind: Kind, id: &st
     // Under the person's delegation, a session or actor asking is told it was
     // your user's delegation, set where and when, as this machine keeps it.
     let delegation = (reach.start == "delegate" && kind != Kind::You).then(|| reach.delegated.clone()).flatten();
-    let on = delegation.as_ref().map(|(_, at)| xenonet_text::time::iso(*at as f64).chars().take(10).collect::<String>());
+    let on = delegation.as_ref().map(|(_, at)| xenolib_text::time::iso(*at as f64).chars().take(10).collect::<String>());
     let text = match &start.intent {
         Some(i) => {
             let framed = crate::compose::runtime::intents::framed(i, prompt.read());
@@ -839,7 +839,7 @@ pub fn run_here(w: &Runtime, by: &Value, from: Option<&str>, kind: Kind, id: &st
     // so such a start is not made.
     if from.is_some() && kind != Kind::You && crate::compose::runtime::network::guest_network(w) {
         let marked = match &session {
-            Some(s) => crate::compose::runtime::taint::mark(w, s, xenonet_net::ground::current().as_deref()),
+            Some(s) => crate::compose::runtime::taint::mark(w, s, xenolib_net::ground::current().as_deref()),
             None => Err(format!(
                 "{} names its own sessions, which XenoNet can't mark as a guest network's before they run, so a network that isn't shown everything can't start one",
                 r.app
@@ -873,7 +873,7 @@ pub fn run_here(w: &Runtime, by: &Value, from: Option<&str>, kind: Kind, id: &st
     // session has a pending row from its start instead, which its process
     // takes over once the app names it.
     if from.is_some() {
-        w.starts.note_network(&key, xenonet_net::ground::current());
+        w.starts.note_network(&key, xenolib_net::ground::current());
     }
     let db = w.store.0.db();
     let unkept = |e: &xenonet_store::StoreError| w.log("warn", "start.agent", &format!("the started session's agent couldn't be kept: {}", e.message));
@@ -913,7 +913,7 @@ pub fn run_here(w: &Runtime, by: &Value, from: Option<&str>, kind: Kind, id: &st
     w.starts.history.locked().push((now, bucket));
     let agent = if session.is_some() { known } else { db.pending_agent(&r.app, Some(i64::from(pid)), Some(&asker), Some(&cwd), now as i64).inspect_err(unkept).ok() };
     let agent = agent.map(|a| a.as_str().to_string());
-    let folder = xenonet_os::paths::tilde(&cwd, &w.setup.home);
+    let folder = xenolib_os::paths::tilde(&cwd, &w.setup.home);
     w.log(
         "info",
         "start",
@@ -953,8 +953,7 @@ fn acp_for_sandboxed(name: &str, headless: bool) -> Option<Result<Value, String>
 /// its session is open, or why it couldn't be. None leaves it to the
 /// app's headless start: no ACP side here, an app not started over ACP,
 /// a mode asked for, or an agent that didn't start or didn't speak ACP as
-/// XenoNet does (revision 25 keeps the headless start behind it until the
-/// app's ACP mode is proven).
+/// XenoNet does.
 #[expect(clippy::too_many_arguments, reason = "the start's parts, as run_here took them")]
 fn over_acp(
     w: &Runtime,
@@ -984,8 +983,8 @@ fn over_acp(
     let world = w.arc()?;
     let reach = net(w).reach();
     let delegation = (reach.start == "delegate" && kind != Kind::You).then(|| reach.delegated.clone()).flatten();
-    let on = delegation.as_ref().map(|(_, at)| xenonet_text::time::iso(*at as f64).chars().take(10).collect::<String>());
-    let folder = xenonet_os::paths::tilde(cwd, &w.setup.home);
+    let on = delegation.as_ref().map(|(_, at)| xenolib_text::time::iso(*at as f64).chars().take(10).collect::<String>());
+    let folder = xenolib_os::paths::tilde(cwd, &w.setup.home);
     let start = crate::compose::runtime::acp::Start {
         app: r.app.clone(),
         program: command.program,
@@ -1008,7 +1007,7 @@ fn over_acp(
                 }
             }
             if from.is_some() {
-                w.starts.note_network(&started.session, xenonet_net::ground::current());
+                w.starts.note_network(&started.session, xenolib_net::ground::current());
             }
             w.log("info", "start", &format!("started {} over ACP in {folder} for {}", started.session, from.unwrap_or("this machine")));
             Some(Ok(json!({ "session": started.session, "pid": started.pid, "folder": folder, "app": r.app })))
@@ -1634,9 +1633,9 @@ pub fn ask(w: &Runtime, by: Value, req: &Value, at_window: bool) -> Result<Value
     let token_text = by.as_object_mut().and_then(|o| o.remove("token")).and_then(|t| t.as_str().map(str::to_string));
     let Some(g) = crate::compose::runtime::ground::ground(w, None) else { return Err((503, "this machine's governance isn't plugged in, so it starts nothing".into())) };
     // The identity that signs a start of yours, whose wall a cell runs behind.
-    let signer = (kind == Kind::You).then(|| g.facts.identity.person_id()).flatten().and_then(|p| xenonet_authz::PersonId::new(&p).ok());
+    let signer = (kind == Kind::You).then(|| g.facts.identity.person_id()).flatten().and_then(|p| xenolib_authz::PersonId::new(&p).ok());
     let token = match (kind, &token_text) {
-        (Kind::Actor, Some(t)) => Some(xenonet_authz::Token::parse(t, xenonet_authz::ACTOR_PREFIX, &g, g.facts.now).map_err(|e| (403, e.message))?),
+        (Kind::Actor, Some(t)) => Some(xenolib_authz::Token::parse(t, xenolib_authz::ACTOR_PREFIX, &g, g.facts.now).map_err(|e| (403, e.message))?),
         (Kind::Actor, None) => return Err((403, "an actor starts a session with its token".into())),
         _ => None,
     };
@@ -1654,7 +1653,7 @@ pub fn ask(w: &Runtime, by: Value, req: &Value, at_window: bool) -> Result<Value
                         .map_err(|why| (403, why))?;
                 crate::compose::runtime::ground::person(w, &g, None, &crate::compose::runtime::ground::Carried::parse(&auth), &resource, &act)
             }
-            (Some(t), _) => Ok(xenonet_authz::Principal::Actor { slug: t.bearer().slug.clone(), machine: t.bearer().machine.clone() }),
+            (Some(t), _) => Ok(xenolib_authz::Principal::Actor { slug: t.bearer().slug.clone(), machine: t.bearer().machine.clone() }),
             _ => crate::compose::runtime::ground::agent(&id, &g.facts.machine),
         }
         .map_err(|why| (403, why))?;
@@ -1696,7 +1695,7 @@ pub fn ask(w: &Runtime, by: Value, req: &Value, at_window: bool) -> Result<Value
     // person, signed, may start anywhere.
     let shown = (kind != Kind::You).then(|| {
         let project = s(&by, "id").and_then(|id| crate::compose::runtime::network::project_of_session(w, &id));
-        net(w).networks_for(project.as_ref().map(xenonet_authz::ProjectId::as_str))
+        net(w).networks_for(project.as_ref().map(xenolib_authz::ProjectId::as_str))
     });
     let network = network_for(w, &host, s(req, "network").as_deref(), shown.as_deref()).map_err(|why| (409, why))?;
     let mid = xenonet_engine::network::new_id("msg").map_err(|t| (500, t.message))?;
@@ -1719,10 +1718,10 @@ pub fn ask(w: &Runtime, by: Value, req: &Value, at_window: bool) -> Result<Value
             .map_err(|why| (403, why))?
     } else if let Some(t) = &token {
         let slug = &t.bearer().slug;
-        if !t.rights().contains(&xenonet_authz::Action::Start) {
+        if !t.rights().contains(&xenolib_authz::Action::Start) {
             return Err((403, "starting a session needs the spawn-sessions capability, which this actor wasn't allowed".into()));
         }
-        crate::compose::runtime::ground::actor_authority(w, slug.as_str(), vec![xenonet_authz::Action::Start]).map_err(|why| (503, why))?
+        crate::compose::runtime::ground::actor_authority(w, slug.as_str(), vec![xenolib_authz::Action::Start]).map_err(|why| (503, why))?
     } else {
         json!({})
     };
@@ -1792,14 +1791,14 @@ fn start_receipt(w: &Runtime, network: Option<&str>, to: &str, mid: &str, state:
 /// What a start in `folder` reaches here: the project the folder is in,
 /// through a checkout the person confirmed, or none (a folder in no
 /// project, or one that isn't there, which can't be told apart from here).
-fn folder_reach(w: &Runtime, folder: &str) -> xenonet_authz::Reaching {
+fn folder_reach(w: &Runtime, folder: &str) -> xenolib_authz::Reaching {
     let (known, reported) = folders(w);
     let project = starts::folder(folder, &w.setup.home, &known, &reported, cfg!(windows))
         .ok()
         .filter(|cwd| std::path::Path::new(cwd).is_dir())
         .and_then(|cwd| w.setup.db.as_ref().and_then(|db| crate::compose::runtime::checkouts::project_of(db, &cwd)))
-        .and_then(|p| xenonet_authz::ProjectId::new(&p).ok());
-    project.map_or(xenonet_authz::Reaching::Unplaced, xenonet_authz::Reaching::Project)
+        .and_then(|p| xenolib_authz::ProjectId::new(&p).ok());
+    project.map_or(xenolib_authz::Reaching::Unplaced, xenolib_authz::Reaching::Project)
 }
 
 /// A start request from another machine (`message_in` routes the target
@@ -1810,7 +1809,7 @@ fn folder_reach(w: &Runtime, folder: &str) -> xenonet_authz::Reaching {
 pub fn start_in(w: &Runtime, from: &str, mid: &str, kind: &str, sender: &str, agent: &str, body: Information<String>, authority: &Value, at: f64) {
     // What the request came in, which the run's receipts go back into
     // from whatever thread they are made on.
-    let network = xenonet_net::ground::current();
+    let network = xenolib_net::ground::current();
     let refuse = |why: &str| start_receipt(w, network.as_deref(), from, mid, "refused", &json!({ "reason": why }));
     let now = now_ms();
     {
@@ -1839,7 +1838,7 @@ pub fn start_in(w: &Runtime, from: &str, mid: &str, kind: &str, sender: &str, ag
     // wall is derived from that, never taken from the request. The
     // signature is checked over the act built with it.
     let signer =
-        (k == Kind::You).then(|| authority.get("person").and_then(|p| p.get("person")).and_then(Value::as_str)).flatten().and_then(|p| xenonet_authz::PersonId::new(p).ok());
+        (k == Kind::You).then(|| authority.get("person").and_then(|p| p.get("person")).and_then(Value::as_str)).flatten().and_then(|p| xenolib_authz::PersonId::new(p).ok());
     let decided = run_act(&g.facts.machine, r, signer.as_ref()).and_then(|(resource, act)| {
         crate::compose::runtime::network::judge_remote_reaching(
             w,
@@ -1877,7 +1876,7 @@ pub fn answer_in(w: &Runtime, from: &str, mid: &str, b: &Value) -> bool {
         let Some(a) = asked.get(mid) else { return false };
         // Only the machine asked, and only in the network the request went
         // through, answers it.
-        if a.host != from || xenonet_net::ground::current().is_some_and(|n| n != a.network) {
+        if a.host != from || xenolib_net::ground::current().is_some_and(|n| n != a.network) {
             return true;
         }
         let out = (a.by.clone(), a.host.clone());
@@ -1891,7 +1890,7 @@ pub fn answer_in(w: &Runtime, from: &str, mid: &str, b: &Value) -> bool {
     };
     // The run it names, for the prompts it will send.
     if state != "refused" {
-        if let Some(network) = xenonet_net::ground::current() {
+        if let Some(network) = xenolib_net::ground::current() {
             w.starts.note_run(mid, from, &network, b.get("session").and_then(Value::as_str), b.get("agent").and_then(Value::as_str).filter(|a| a.starts_with("agt_")));
         }
     }
@@ -1913,7 +1912,7 @@ pub fn answer_in(w: &Runtime, from: &str, mid: &str, b: &Value) -> bool {
     // kept leaves the words out.
     if !guest_text && crate::compose::runtime::network::guest_network(w) && by.get("kind").and_then(Value::as_str) != Some("you") {
         match s(&by, "id") {
-            Some(id) if crate::compose::runtime::taint::mark(w, &id, xenonet_net::ground::current().as_deref()).is_ok() => a["guestWords"] = json!(true),
+            Some(id) if crate::compose::runtime::taint::mark(w, &id, xenolib_net::ground::current().as_deref()).is_ok() => a["guestWords"] = json!(true),
             _ => a = structured_only(state, b),
         }
     }
@@ -1979,8 +1978,8 @@ mod tests {
     }
     use serde_json::json;
     use std::sync::Arc;
+    use xenolib_os::sync::Locked;
     use xenonet_engine::delivery::starts;
-    use xenonet_os::sync::Locked;
 
     // The token is kept under a name the credential store takes, and read
     // back from it: each store checks the name the same way.

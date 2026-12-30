@@ -4,7 +4,7 @@
 //! XENONET_DEMO=1 means demo, and anything else dev. A frozen instance
 //! runs the code as it was at launch.
 
-use xenonet_text::text::to_number;
+use xenolib_text::text::to_number;
 
 pub struct Instance {
     pub id: &'static str,

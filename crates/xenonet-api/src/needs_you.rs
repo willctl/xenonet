@@ -6,8 +6,8 @@
 
 use serde_json::{Map, Value};
 use std::cmp::Ordering;
-use xenonet_text::text::{display, truthy};
-use xenonet_text::utf16::cmp_units;
+use xenolib_text::text::{display, truthy};
+use xenolib_text::utf16::cmp_units;
 
 pub const KINDS: [&str; 9] = ["question", "permission", "actor", "request", "gateway", "requests", "ask", "sign-in", "identity"];
 
@@ -211,13 +211,13 @@ pub fn needs_you_queue(input: &Value) -> Vec<Value> {
         m.insert("key".into(), Value::String("requests".into()));
         m.insert("kind".into(), Value::String("requests".into()));
         m.insert("id".into(), Value::Null);
-        m.insert("title".into(), Value::String(if waiting == 1.0 { "A program".into() } else { format!("{} programs", xenonet_text::json::number_string(waiting)) }));
-        m.insert("count".into(), xenonet_text::json::number(waiting));
+        m.insert("title".into(), Value::String(if waiting == 1.0 { "A program".into() } else { format!("{} programs", xenolib_text::json::number_string(waiting)) }));
+        m.insert("count".into(), xenolib_text::json::number(waiting));
         m.insert("since".into(), Value::Null);
         m.insert("actions".into(), Value::Array(Vec::new()));
         out.push(Value::Object(m));
     }
-    xenonet_text::sort::sort_by(&mut out, order);
+    xenolib_text::sort::sort_by(&mut out, order);
     out
 }
 
@@ -276,7 +276,7 @@ pub fn count_of(items: &[Value]) -> f64 {
         n + if truthy(it.get("stale")) {
             0.0
         } else if it.get("kind").and_then(Value::as_str) == Some("requests") {
-            xenonet_text::text::to_number(it.get("count"))
+            xenolib_text::text::to_number(it.get("count"))
         } else {
             1.0
         }

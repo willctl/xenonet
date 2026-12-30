@@ -2,10 +2,10 @@
 //! sign-in, the sessions folder, and whether its threads are connected.
 
 use async_trait::async_trait;
+use xenolib_os::nodepath::{style_of, NATIVE};
+use xenolib_text::text::{display, truthy};
 use xenonet_adapter::check::{connected, folder, installed, privacy_fix, s, Facts, Folder, Release};
 use xenonet_adapter::{platform, Check, CheckCtx, CheckRow, Slot, Stop, Verdict};
-use xenonet_os::nodepath::{style_of, NATIVE};
-use xenonet_text::text::{display, truthy};
 
 /// The checks, in the order they show.
 pub fn all() -> Vec<Box<dyn Check>> {
@@ -85,7 +85,7 @@ impl Check for Auth {
         };
         let Some(bin) = bin else { return Ok(Verdict::skip("Codex isn't installed")) };
         let r = c.run(&bin, &["login", "status"], 6000.0).await?;
-        let text = xenonet_text::text::trim(&format!("{}{}", s(r.get("stdout")), s(r.get("stderr")))).to_string();
+        let text = xenolib_text::text::trim(&format!("{}{}", s(r.get("stdout")), s(r.get("stderr")))).to_string();
         let lower = text.to_ascii_lowercase();
         let first = text.split('\n').next().unwrap_or("").to_string();
         if lower.contains("logged in") && !lower.contains("not logged in") {

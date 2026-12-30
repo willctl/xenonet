@@ -1,5 +1,4 @@
-//! Gemini CLI's adapter (docs/design/direction.md, "Adapters and
-//! surfaces"): the reader of its chat records, which the watcher
+//! Gemini CLI's adapter (docs/design/rust-core.md): the reader of its chat records, which the watcher
 //! watches.
 use std::path::PathBuf;
 use std::sync::Arc;

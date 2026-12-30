@@ -1,12 +1,12 @@
 //! What the runtime's modules share: the time, a node's fields, and the
 //! cores' answers (absent fields, NaN, objects built a key at a time) as
-//! the JSON the service sends, in the format xenonet-text writes.
+//! the JSON the service sends, in the format xenolib-text writes.
 
 use serde_json::{Map, Value};
-use xenonet_text::json::number;
+use xenolib_text::json::number;
 
 /// Date.now().
-pub use xenonet_text::time::now_ms;
+pub use xenolib_text::time::now_ms;
 
 /// The clock the map's runtime reads: the system's, or one a test
 /// gives it, so what a refresh makes of a fixed world comes out the same
@@ -159,9 +159,9 @@ pub fn why_ended(e: tokio::task::JoinError) -> String {
 /// The local date and time at `ms`: year, month, day, hour, minute, in
 /// the system's time zone.
 pub fn local(ms: f64) -> [i64; 5] {
-    let t = ms + xenonet_text::utf16::local_offset_ms(ms);
+    let t = ms + xenolib_text::utf16::local_offset_ms(ms);
     let days = (t / 86400e3).floor();
-    let (y, m, d) = xenonet_text::time::civil_from_days(days as i64);
+    let (y, m, d) = xenolib_text::time::civil_from_days(days as i64);
     let rest = t - days * 86400e3;
     let minutes = (rest / 60e3).floor() as i64;
     [y, i64::from(m), i64::from(d), minutes / 60, minutes % 60]

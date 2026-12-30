@@ -9,9 +9,9 @@ use crate::js::{list, num, on, t};
 use crate::out::{c, json, json_at, print, table, Done, Fail, Layout};
 use crate::reach::need;
 use serde_json::{Map, Value};
-use xenonet_text::json::{number, number_string, stringify};
-use xenonet_text::text::display;
-use xenonet_text::units::{round, to_fixed};
+use xenolib_text::json::{number, number_string, stringify};
+use xenolib_text::text::display;
+use xenolib_text::units::{round, to_fixed};
 
 pub const HELP: &str = include_str!("help/live.txt");
 
@@ -52,7 +52,7 @@ fn status(d: &Value) {
         .into_iter()
         .flatten()
         .filter(|(_, u)| !u.is_null())
-        .map(|(app, u)| (app.clone(), xenonet_text::text::to_number(Some(u))))
+        .map(|(app, u)| (app.clone(), xenolib_text::text::to_number(Some(u))))
         .collect();
     if !plans.is_empty() {
         let said: Vec<String> =

@@ -1,4 +1,4 @@
-//! The shared context at the window (phase 6, revisions 7, 21 and 23):
+//! The shared context at the window:
 //! what Xenolith on this machine says of the spaces it curates, over its
 //! forward session (`say`), what the window offers for each, and signing
 //! one as the person.
@@ -10,10 +10,10 @@
 //!   move to the person, with presence). One of yours: share it into each
 //!   network the grant reaches that it isn't in yet, "from the project"
 //!   when it's a project's space and the project is shared into that
-//!   network (revision 7); and stop sharing it into one, marked when the
+//!   network; and stop sharing it into one, marked when the
 //!   project's sharing narrowed there.
 //! - **Signing.** The window asks Xenolith to draft the entry (`draft`),
-//!   checks the draft does exactly what was asked (xenonet-net's
+//!   checks the draft does exactly what was asked (xenolib-net's
 //!   `space_sign`), has the person's device sign it, with their presence
 //!   where it widens, and hands it back to be sequenced (`signed`).
 //! - **Narrowing.** Xenolith is told what each network sees of this
@@ -28,11 +28,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock, Weak};
 use std::time::Duration;
 use tokio::sync::oneshot;
-use xenonet_net::forward::Forwards;
-use xenonet_net::nodes::Nodes;
-use xenonet_net::space_sign::Asked;
-use xenonet_net::space_sign::Level;
-use xenonet_os::sync::{Locked, ReadWrite};
+use xenolib_net::forward::Forwards;
+use xenolib_net::nodes::Nodes;
+use xenolib_net::space_sign::Asked;
+use xenolib_net::space_sign::Level;
+use xenolib_os::sync::{Locked, ReadWrite};
 
 /// The ALPN Xenolith's session is on.
 pub const ALPN: &str = "xenolith/sync/2";
@@ -263,8 +263,8 @@ impl Context {
             Asked::Unshare { network } => req["unshareNetwork"] = json!(network),
         }
         let draft = self.ask(req).await?;
-        let now = xenonet_text::time::now_ms() as i64;
-        let signed = xenonet_net::space_sign::sign(&identity, at_window, space, asked, &draft, now).map_err(|e| e.message)?;
+        let now = xenolib_text::time::now_ms() as i64;
+        let signed = xenolib_net::space_sign::sign(&identity, at_window, space, asked, &draft, now).map_err(|e| e.message)?;
         let field = if matches!(asked, Asked::Unshare { .. }) { "side" } else { "entry" };
         let done = self.ask(json!({ "t": "signed", "space": space, field: signed })).await?;
         Ok(done.get("space").cloned().unwrap_or(Value::Null))

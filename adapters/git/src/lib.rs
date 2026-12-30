@@ -8,7 +8,7 @@
 //!   the main checkout, a linked worktree (and of which) or a submodule
 //!   (and of which), its head and branch, its remotes, and its repo key.
 //! - `repo_key`: a remote as a project's id is made from it
-//!   (`xenonet_model::ids::normalize_remote`), so the ids stay what they
+//!   (`xenolib_model::ids::normalize_remote`), so the ids stay what they
 //!   are wherever the key is read.
 //! - `Repo::watch`: what to watch for a checkout's head and refs to move:
 //!   HEAD, the refs, packed-refs and the config (a reftable repo's list
@@ -357,7 +357,7 @@ pub fn install() {
 /// user, a scheme or `.git` (`github.com/willctl/xenonet`). None when that
 /// leaves nothing.
 pub fn repo_key(url: &str) -> Option<String> {
-    let key = xenonet_model::ids::normalize_remote(url);
+    let key = xenolib_model::ids::normalize_remote(url);
     (!key.is_empty()).then_some(key)
 }
 
@@ -427,7 +427,7 @@ fn value_of(v: &str) -> String {
 // git's answer, trimmed, or None when it failed or said nothing. Without a
 // window, and with no lazy fetch, so asking never reaches a network.
 fn git(args: &[&str]) -> Option<String> {
-    use xenonet_os::process::Background as _;
+    use xenolib_os::process::Background as _;
     let out = std::process::Command::new("git")
         .no_window()
         .args(args)

@@ -29,14 +29,14 @@ fn cut(text: &str, chars: usize) -> String {
 /// invisible formatting characters as `\x1b` or `\u{202e}`, so the node
 /// lists the name apply sees and not another that looks like it.
 fn names(v: &Value) -> Vec<String> {
-    v.as_array().into_iter().flatten().filter_map(Value::as_str).take(MAX_NAMES).map(|n| xenonet_text::shown::escape(&cut(n, 300), false)).collect()
+    v.as_array().into_iter().flatten().filter_map(Value::as_str).take(MAX_NAMES).map(|n| xenolib_text::shown::escape(&cut(n, 300), false)).collect()
 }
 
 /// Text the cell wrote as the person reads it: each line written out as the diff and the names are
 /// (a backslash doubled, any control or invisible character as an escape), the line breaks kept so
 /// a message still reads as lines.
 fn said(text: &str) -> String {
-    text.split('\n').map(|l| xenonet_text::shown::escape(l, true)).collect::<Vec<_>>().join("\n")
+    text.split('\n').map(|l| xenolib_text::shown::escape(l, true)).collect::<Vec<_>>().join("\n")
 }
 
 /// One record as a session, or None for a record that isn't a run's.
@@ -50,7 +50,7 @@ pub fn session_of(record: &Value) -> Option<Value> {
     let cwd = record["project"].as_str().or_else(|| record["folder"].as_str()).map(|c| cut(c, 400));
     let ended = record["ended"].as_f64();
     let denied: Vec<String> =
-        record["denied"].as_array().into_iter().flatten().filter_map(Value::as_str).take(50).map(|d| xenonet_text::shown::escape(&cut(d, 120), false)).collect();
+        record["denied"].as_array().into_iter().flatten().filter_map(Value::as_str).take(50).map(|d| xenolib_text::shown::escape(&cut(d, 120), false)).collect();
     Some(json!({
         "id": format!("{app}:{id}"),
         "app": app,

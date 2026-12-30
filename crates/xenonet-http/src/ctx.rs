@@ -15,10 +15,10 @@ use crate::upstream::Upstream;
 use crate::window_key::{ApiKey, SelfKey, TrayKey, WindowKey};
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
+use xenolib_os::log::{ErrInfo, Log};
+use xenolib_os::sync::Locked;
 use xenonet_api::limits::Bucket;
 use xenonet_api::wire::DriftLog;
-use xenonet_os::log::{ErrInfo, Log};
-use xenonet_os::sync::Locked;
 
 pub struct Ctx {
     pub config: Config,

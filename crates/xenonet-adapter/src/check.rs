@@ -8,9 +8,9 @@ use crate::platform::Command;
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-pub use xenonet_model::doctor::Status;
-use xenonet_text::text::{display, truthy};
-pub use xenonet_text::version::Version;
+pub use xenolib_model::doctor::Status;
+use xenolib_text::text::{display, truthy};
+pub use xenolib_text::version::Version;
 
 /// Where an adapter's rows go in the doctor's list, which keeps one order
 /// for everyone: the app's own checks (installed, signed in, readable)
@@ -37,7 +37,7 @@ pub struct CheckRow {
 
 /// Why a check ended without a verdict: an error of its own, or the error
 /// an ask of the machine ended with, passed on as it was.
-pub type Stop = xenonet_os::error::Failure;
+pub type Stop = xenolib_os::error::Failure;
 
 /// What a check may ask of the machine it runs on, and the facts the
 /// doctor gathered before it ran (its home folder, platform, paths, what
@@ -454,10 +454,10 @@ pub mod fake {
             Ok(self.now)
         }
         async fn local_time(&self, ms: &Value) -> Result<String, Stop> {
-            Ok(format!("local time {}", xenonet_text::text::display(ms)))
+            Ok(format!("local time {}", xenolib_text::text::display(ms)))
         }
         fn tilde(&self, path: &str) -> String {
-            xenonet_os::paths::tilde(path, &Facts(&self.facts).home())
+            xenolib_os::paths::tilde(path, &Facts(&self.facts).home())
         }
     }
 }

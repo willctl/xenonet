@@ -15,9 +15,9 @@
 
 use crate::checks::{info, ok, skip, unreadable, warn, Ctx};
 use serde_json::Value;
-use xenonet_os::error::Failure;
-use xenonet_text::text::display;
-use xenonet_text::text::truthy;
+use xenolib_os::error::Failure;
+use xenolib_text::text::display;
+use xenolib_text::text::truthy;
 
 /// The checks, in order: id, group and title.
 pub const CHECKS: [(&str, &str, &str); 1] = [("network.firewall", "Network", "Other machines can reach this one")];
@@ -234,7 +234,7 @@ pub(crate) async fn run(c: &Ctx<'_>, id: &str) -> Result<Value, Failure> {
         paths.extend(next.clone());
         let r = c.run(POWERSHELL, &["-NoProfile", "-NonInteractive", "-Command", &windows_script(&paths)], 30000.0).await;
         let read = r.get("code").and_then(Value::as_f64) == Some(0.0) && !truthy(r.get("timedOut"));
-        let seen = if read { xenonet_text::json::parse(&r.get("stdout").filter(|v| !v.is_null()).map(display).unwrap_or_default()).ok() } else { None };
+        let seen = if read { xenolib_text::json::parse(&r.get("stdout").filter(|v| !v.is_null()).map(display).unwrap_or_default()).ok() } else { None };
         let after = next.as_deref().map(|n| c.tilde(n));
         return Ok(windows_verdict(seen.as_ref(), &paths, &c.tilde(&exe), after.as_deref()));
     }

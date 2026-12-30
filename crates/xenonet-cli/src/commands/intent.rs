@@ -27,7 +27,7 @@ fn show(v: &Value) {
         print("No intents yet. Make one in XenoNet's window: Intents, in the command palette.");
         return;
     }
-    let now = xenonet_text::time::now_ms();
+    let now = xenolib_text::time::now_ms();
     let wide = intents.iter().map(|i| t(i, "state").len()).max().unwrap_or(0);
     for i in intents {
         let state = t(i, "state");

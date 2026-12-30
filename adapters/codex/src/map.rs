@@ -3,12 +3,12 @@
 //! is, and the program XenoNet runs its own turns with.
 
 use serde_json::{json, Map, Value};
+use xenolib_os::paths;
+use xenolib_text::text::{display, to_number, trim, truthy};
 use xenonet_adapter::dirs;
 use xenonet_adapter::platform::{SessionFiles, Signin};
 use xenonet_adapter::reader::VendorCheck;
-use xenonet_os::paths;
 use xenonet_sources::lines::{opt_prop, Js};
-use xenonet_text::text::{display, to_number, trim, truthy};
 
 /// `typeof v === "string" && v.trim() ? v.trim() : null`
 fn str_of(v: Js<'_>) -> Option<String> {
@@ -66,7 +66,7 @@ pub fn id_token_claims(auth: Js<'_>) -> Value {
     }
     let token = tpl(opt_prop(opt_prop(auth, "tokens"), "id_token"));
     let Some(part) = token.split('.').nth(1) else { return Value::Null };
-    xenonet_text::json::parse(&String::from_utf8_lossy(&base64url(part))).unwrap_or(Value::Null)
+    xenolib_text::json::parse(&String::from_utf8_lossy(&base64url(part))).unwrap_or(Value::Null)
 }
 
 /// Codex's sign-in, from auth.json and its ID token's claims (as the lenient
@@ -87,7 +87,7 @@ pub fn chatgpt_account(auth: Js<'_>, claims: Js<'_>) -> Value {
     if let Some(w) = workspace {
         if mode.map_or(!key, |m| m.as_str() == Some("chatgpt")) {
             let since = to_number(opt_prop(claims, "auth_time")) * 1000.0;
-            let since = if since == 0.0 || since.is_nan() { Value::Null } else { xenonet_text::json::number(since) };
+            let since = if since == 0.0 || since.is_nan() { Value::Null } else { xenolib_text::json::number(since) };
             return json!({ "id": format!("chatgpt:{w}"), "kind": "chatgpt", "handle": opt_str(str_of(opt_prop(claims, "email"))), "detail": { "plan": opt_str(str_of(opt_prop(oa, "chatgpt_plan_type")).map(|p| crate::signin::plan_name(&p))) }, "since": since });
         }
     }
@@ -145,7 +145,7 @@ impl Files {
         self.listed_at = now;
         for root in dirs {
             for file in paths::list_files(root, &mut |name| is_rollout(name), 4) {
-                if let Some(id) = uuid_in(&xenonet_os::nodepath::basename(&file)) {
+                if let Some(id) = uuid_in(&xenolib_os::nodepath::basename(&file)) {
                     match self.rollouts.iter_mut().find(|(k, _)| *k == id) {
                         Some(r) => r.1 = file,
                         None => self.rollouts.push((id, file)),

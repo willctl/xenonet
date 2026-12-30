@@ -18,7 +18,7 @@ fn wait<F: std::future::Future>(f: F) -> Result<F::Output, String> {
 
 /// The launcher hooks and MCP servers run, or null when there's none.
 pub fn launcher() -> Result<Value, String> {
-    wait(machine::launcher())?.map_err(|e| e.get("message").map(xenonet_text::text::display).unwrap_or_default())
+    wait(machine::launcher())?.map_err(|e| e.get("message").map(xenolib_text::text::display).unwrap_or_default())
 }
 
 /// checkup()'s fallback: the doctor run here on these folders (config.js's,
@@ -38,7 +38,7 @@ mod tests {
     use serde_json::json;
 
     fn text(v: Option<&Value>) -> String {
-        v.map(xenonet_text::text::display).unwrap_or_default()
+        v.map(xenolib_text::text::display).unwrap_or_default()
     }
 
     fn tmp(name: &str) -> String {

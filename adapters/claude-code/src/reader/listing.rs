@@ -10,12 +10,12 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Mutex;
+use xenolib_text::text::{display, to_number, truthy};
+use xenolib_text::{json as js, utf16};
 use xenonet_adapter::reader::{Lister, Renamed, VendorCheck};
 use xenonet_sources::lines::{opt_prop, prop, Js, TypeError};
 use xenonet_sources::record::{nn, obj_json, Obj, F};
 use xenonet_sources::session::{Parent, ParentKind};
-use xenonet_text::text::{display, to_number, truthy};
-use xenonet_text::{json as js, utf16};
 
 const DESKTOP_SOURCE: &str = "anthropic/claude-desktop/session";
 const LISTING_SOURCE: &str = "anthropic/agent-sdk/session-listing";
@@ -79,7 +79,7 @@ impl Claude {
             match std::fs::rename(&tmp, &file) {
                 Ok(()) => return Ok(()),
                 Err(e) => {
-                    let busy = matches!(xenonet_os::fs::code_of(&e), Some("EPERM" | "EBUSY" | "EACCES"));
+                    let busy = matches!(xenolib_os::fs::code_of(&e), Some("EPERM" | "EBUSY" | "EACCES"));
                     if attempt >= 4 || !busy {
                         let _ = std::fs::remove_file(&tmp);
                         return Err(e.to_string());

@@ -16,7 +16,7 @@ fn handoff(folder: Option<&str>, text: &str) -> String {
     if let Some(f) = folder {
         pairs.push(("path", f));
     }
-    format!("codex://threads/new?{}", xenonet_text::url::form(&pairs))
+    format!("codex://threads/new?{}", xenolib_text::url::form(&pairs))
 }
 
 pub fn opener() -> Opener {
@@ -52,7 +52,7 @@ mod tests {
         assert_eq!(codex.team.as_deref(), desktop["macos"]["teamId"].as_str());
         for bundle in desktop["macos"]["bundles"].as_array().expect("bundles") {
             // Joined as this system joins paths, which is how they are looked for.
-            let inside = xenonet_os::paths::join_all(&["/Applications", bundle.as_str().expect("a name"), "Contents", "Resources", "codex"]);
+            let inside = xenolib_os::paths::join_all(&["/Applications", bundle.as_str().expect("a name"), "Contents", "Resources", "codex"]);
             struct Only(String);
             impl xenonet_adapter::dirs::Look for Only {
                 fn exists(&mut self, f: &str) -> bool {

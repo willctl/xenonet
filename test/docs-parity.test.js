@@ -49,9 +49,7 @@ test("the remote actors' guide counts the tools the assistant server has", () =>
   for (const tool of tools) assert.ok(guide.includes(`\`${tool}\``), `${tool} isn't in the guide's table`);
 });
 
-// The docs that describe XenoNet as it is. docs/design/direction.md and
-// direction/ tell what was, so they name files that are gone. Xenolith's
-// guide, shared-context.md, is kept with Xenolith's own docs.
+// Check every design and guide against this checkout.
 const living = () => {
   const under = (dir) => fs.readdirSync(path.join(root, dir), { recursive: true }).map((f) => `${dir}/${f.replaceAll(path.sep, "/")}`);
   return [
@@ -59,8 +57,8 @@ const living = () => {
     "SECURITY.md",
     "AGENTS.md",
     ...under(".oss-scanner"),
-    ...under("docs/guide").filter((f) => f.endsWith(".md") && f !== "docs/guide/shared-context.md"),
-    ...under("docs/design").filter((f) => f.endsWith(".md") && !/^docs\/design\/direction[./]/.test(f)),
+    ...under("docs/guide").filter((f) => f.endsWith(".md")),
+    ...under("docs/design").filter((f) => f.endsWith(".md")),
   ];
 };
 

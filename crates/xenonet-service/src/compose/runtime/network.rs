@@ -1,6 +1,6 @@
 //! The engine across machines (docs/design/network.md, sections 5, 6, 8,
 //! 10 and 11): what this host tells the others through the seam
-//! (`xenonet_model::ops`), and what it does with what they tell it.
+//! (`xenolib_model::ops`), and what it does with what they tell it.
 //!
 //! - **Presence.** Every 2 seconds, if its agents changed, this host sends
 //!   them to every other host; a full set when its link comes up or after
@@ -20,7 +20,7 @@
 //!   back: stored at once, then delivered, seen or held. One stored there
 //!   that no one read in a week is unread here.
 //! - **Feeds.** What another member sends is an entry of its feed
-//!   (xenonet-log's `feed`), which the network checked against the member's
+//!   (xenolib-log's `feed`), which the network checked against the member's
 //!   key: offered to the author's feed in the store and applied in the
 //!   transaction that writes what it does, so each is applied exactly once
 //!   (`entry_in`). Kept entries (handoffs) apply in their author's order,
@@ -36,7 +36,7 @@
 //!   them are kept entries too, applied by `crate::compose::runtime::intents`.
 //!
 //! Every act from another machine is decided here before it's taken
-//! (`crate::compose::runtime::ground`, xenonet-authz): a message, a start, an ask, a
+//! (`crate::compose::runtime::ground`, xenolib-authz): a message, a start, an ask, a
 //! handoff, claims, and the person's answer. The person's acts carry their
 //! device's signature (`network/message/v3`'s `authority`), checked
 //! against this machine's copy of their chain; an agent's is its
@@ -51,21 +51,21 @@ use serde_json::{json, Map, Value};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, Weak};
+use xenolib_authz::{Information, Reaching};
+use xenolib_model::ids::{parse_actor_id, AgentId, YOU};
+use xenolib_model::ops::{Host, Incoming, Kind, Net, Outgoing, Sink, To};
+use xenolib_net::feed::{Feed, Kind as EntryKind, Offer};
+use xenolib_net::sink::{Arrived, CompactedIn, Feeds};
+use xenolib_os::sync::Locked;
+use xenolib_text::time::now_ms;
 use xenonet_adapter::apps::is_session_id;
 use xenonet_api::From;
-use xenonet_authz::{Information, Reaching};
 use xenonet_engine::delivery::policy::Guard;
 use xenonet_engine::engine::{is_actor_agent, is_agent_id, Engine, Fail, Result, ACTIVE_MS};
 use xenonet_engine::host::Collaborators;
 use xenonet_engine::network::{is_remote, new_id};
-use xenonet_model::ids::{parse_actor_id, AgentId, YOU};
-use xenonet_model::ops::{Host, Incoming, Kind, Net, Outgoing, Sink, To};
-use xenonet_net::feed::{Feed, Kind as EntryKind, Offer};
-use xenonet_net::sink::{Arrived, CompactedIn, Feeds};
-use xenonet_os::sync::Locked;
 use xenonet_store::engine::EngineStore;
 use xenonet_store::sql::Row;
-use xenonet_text::time::now_ms;
 
 /// How often presence and claims go out when they changed.
 pub const PRESENCE_MS: f64 = 2000.0;
@@ -122,7 +122,7 @@ pub struct NetState {
     told: Mutex<String>,
     /// The network's governance: its chains and the person here, which
     /// every act from another machine is decided on.
-    pub(crate) governance: std::sync::RwLock<Option<Arc<dyn xenonet_net::ground::Governance>>>,
+    pub(crate) governance: std::sync::RwLock<Option<Arc<dyn xenolib_net::ground::Governance>>>,
 }
 
 #[derive(Default)]
@@ -225,12 +225,12 @@ impl EngineSink {
 }
 
 // What arrived in a network is decided against that network's chain and
-// answered into it (`xenonet_net::ground::within`), never another's.
+// answered into it (`xenolib_net::ground::within`), never another's.
 impl Sink for EngineSink {
     fn receive(&self, incoming: Incoming) {
         self.run(move |w| {
             let network = incoming.network.clone();
-            xenonet_net::ground::within(&network, || receive(w, incoming));
+            xenolib_net::ground::within(&network, || receive(w, incoming));
         });
     }
     fn linked(&self, up: bool) {
@@ -254,20 +254,20 @@ impl Feeds for EngineSink {
     fn entry(&self, arrived: Arrived) {
         self.run(move |w| {
             let network = arrived.entry.group.clone();
-            xenonet_net::ground::within(&network, || entry_in(w, arrived));
+            xenolib_net::ground::within(&network, || entry_in(w, arrived));
         });
     }
     fn compacted(&self, arrived: CompactedIn) {
         self.run(move |w| {
             let network = arrived.compacted.compact().group.clone();
-            xenonet_net::ground::within(&network, || compacted_in(w, arrived));
+            xenolib_net::ground::within(&network, || compacted_in(w, arrived));
         });
     }
     // On the caller's thread: the window waits for it, and the store's
     // transaction keeps it apart from what the sink's thread applies.
     fn unfreeze(&self, author: &str, network: &str) -> std::result::Result<usize, String> {
         let w = self.w.upgrade().ok_or("XenoNet is stopping")?;
-        xenonet_net::ground::within(network, || unfreeze(&w, author, network))
+        xenolib_net::ground::within(network, || unfreeze(&w, author, network))
     }
 }
 
@@ -389,12 +389,12 @@ fn n(v: &Value, k: &str) -> Option<f64> {
 
 /// A number as the API writes it: an integer when it is one.
 fn number(x: f64) -> Value {
-    xenonet_text::json::number(x)
+    xenolib_text::json::number(x)
 }
 
 /// A field as a number: NaN for one that isn't there.
 fn num_of(v: &Value, k: &str) -> f64 {
-    v.get(k).map_or(f64::NAN, |x| xenonet_text::text::to_number(Some(x)))
+    v.get(k).map_or(f64::NAN, |x| xenolib_text::text::to_number(Some(x)))
 }
 
 fn items(v: &Value, k: &str) -> Vec<Value> {
@@ -444,9 +444,9 @@ fn project_key(w: &Runtime, cwd: Option<&Value>) -> Option<String> {
 /// The project one of this machine's sessions is in (`local` is its own id
 /// for it), through a checkout the person confirmed; None for a session in
 /// none, or one this machine doesn't know.
-pub(crate) fn project_of_session(w: &Runtime, local: &str) -> Option<xenonet_authz::ProjectId> {
+pub(crate) fn project_of_session(w: &Runtime, local: &str) -> Option<xenolib_authz::ProjectId> {
     let view = engine(w, |e, c| e.view(c, local)).ok()?;
-    project_key(w, view.get("cwd")).and_then(|p| xenonet_authz::ProjectId::new(&p).ok())
+    project_key(w, view.get("cwd")).and_then(|p| xenolib_authz::ProjectId::new(&p).ok())
 }
 
 // ---------- from the link ----------
@@ -478,7 +478,7 @@ fn tell(w: &Runtime) {
             .iter()
             .map(|n| {
                 let hosts: Vec<_> = net.hosts_in(&n.network).into_iter().map(|h| (h.id, h.window, h.online)).collect();
-                xenonet_net::ground::within(&n.network, || (hosts, net.roster_head(), net.reach(), net.titles_only(), net.share_load()))
+                xenolib_net::ground::within(&n.network, || (hosts, net.roster_head(), net.reach(), net.titles_only(), net.share_load()))
             })
             .collect();
         let said: Vec<_> = store(w, EngineStore::net_presences)
@@ -610,7 +610,7 @@ pub fn entry_in(w: &Runtime, a: Arrived) {
         Ok(None) => {}
         Err(e) => w.log("warn", "net.feed", &format!("where this machine stands with {host}'s feed wasn't read: {}", e.message)),
     };
-    let kept = kind.class() == xenonet_net::feed::Class::Kept;
+    let kept = kind.class() == xenolib_net::feed::Class::Kept;
     match offered {
         Ok(Offer::New(_)) if kept => ack(w),
         Ok(Offer::New(_)) => {}
@@ -697,7 +697,7 @@ pub fn compacted_in(w: &Runtime, a: CompactedIn) {
 /// nothing to do. The entry ended is one place in the feed, while the claim
 /// or handoff kept here is what every entry about it left: one a later
 /// entry, still open, claimed or offered again stays.
-fn ended(w: &Runtime, db: &xenonet_store::Db, host: &str, author: &str, network: &str, places: &[xenonet_net::feed::Pos]) {
+fn ended(w: &Runtime, db: &xenonet_store::Db, host: &str, author: &str, network: &str, places: &[xenolib_net::feed::Pos]) {
     for at in places {
         let Ok(Some((e, _))) = db.feed_in_from(author, network, *at, 1).map(|v| v.into_iter().next()) else { continue };
         if e.pos() != *at {
@@ -738,7 +738,7 @@ fn ended(w: &Runtime, db: &xenonet_store::Db, host: &str, author: &str, network:
 
 /// Whether an entry is a start or a run's ask, which waits on what other
 /// threads write.
-fn waits_on_others(e: &xenonet_net::feed::FeedEntry) -> bool {
+fn waits_on_others(e: &xenolib_net::feed::FeedEntry) -> bool {
     e.kind == EntryKind::Message
         && matches!(e.body.get("target").and_then(Value::as_str), Some(t) if t == xenonet_engine::delivery::starts::TARGET || t == crate::compose::runtime::asks::TARGET)
 }
@@ -746,7 +746,7 @@ fn waits_on_others(e: &xenonet_net::feed::FeedEntry) -> bool {
 /// What an applied entry does here. What it says is the author's member's
 /// act, decided by its kind's own rules; one that isn't right is noted and
 /// passed by, never taken again.
-fn apply(w: &Runtime, host: &str, e: &xenonet_net::feed::FeedEntry, authority: &Value) {
+fn apply(w: &Runtime, host: &str, e: &xenolib_net::feed::FeedEntry, authority: &Value) {
     let done = match e.kind {
         EntryKind::Message => agent_in(w, &e.author, &e.body).and_then(|()| message_in(w, host, &e.body, authority, e.at as f64)),
         EntryKind::Receipt => receipt_in(w, host, &e.body),
@@ -833,7 +833,7 @@ pub fn unfreeze(w: &Runtime, author: &str, network: &str) -> std::result::Result
 // ---------- presence ----------
 
 fn tilde(w: &Runtime, p: &str) -> String {
-    xenonet_os::paths::tilde(p, &w.setup.home)
+    xenolib_os::paths::tilde(p, &w.setup.home)
 }
 
 /// This host's agents as presence lists them: with their detail, unless
@@ -891,7 +891,7 @@ fn agents_now(w: &Runtime, titles_only: bool) -> Result<BTreeMap<String, Value>>
                 .collect(),
             _ => Vec::new(),
         };
-        let waits = a.get("needsYou").is_some_and(|v| xenonet_text::text::truthy(Some(v)));
+        let waits = a.get("needsYou").is_some_and(|v| xenolib_text::text::truthy(Some(v)));
         let state = if waits { "waiting".to_string() } else { a.get("status").and_then(Value::as_str).unwrap_or("idle").to_string() };
         // Another machine names it by its agt_ alone; an actor says its
         // slug too, which scopes there match.
@@ -919,7 +919,7 @@ fn agents_now(w: &Runtime, titles_only: bool) -> Result<BTreeMap<String, Value>>
                 "lastActive": ms((n(&a, "lastActive").unwrap_or(f64::NAN) / 30e3).floor() * 30e3),
                 "waitsOnYou": waits,
                 // Kept on this machine: a network not shown everything lists
-                // only confined sessions (`xenonet_net::share::shown`).
+                // only confined sessions (`xenolib_net::share::shown`).
                 "confined": parse_actor_id(&id).is_none() && crate::compose::runtime::sandbox::is_confined(w, &id),
             }),
         );
@@ -975,11 +975,11 @@ fn declared(a: &Value) -> Option<Value> {
         // Free text in these two would reach unmarked sessions as it is, so each is kept
         // only when it is what it claims to be: an app this XenoNet knows, a project id.
         "app": s(a, "app").filter(|app| xenonet_adapter::platforms().get(app).is_some() || xenonet_adapter::apps::is_session_app(app) || app == "actor").map_or(Value::Null, Value::String),
-        "actor": s(a, "actor").filter(|slug| xenonet_model::ids::is_actor_slug(slug)),
+        "actor": s(a, "actor").filter(|slug| xenolib_model::ids::is_actor_slug(slug)),
         "title": text("title", 200),
         "state": text("state", 32),
         "doing": text("doing", 280),
-        "projectKey": s(a, "projectKey").filter(|k| xenonet_model::ids::ProjectId::parse(k).is_ok()).map_or(Value::Null, Value::String),
+        "projectKey": s(a, "projectKey").filter(|k| xenolib_model::ids::ProjectId::parse(k).is_ok()).map_or(Value::Null, Value::String),
         "edits": a.get("edits").and_then(Value::as_array).map_or_else(Vec::new, |e| e.iter().filter_map(Value::as_str).take(EDITS_SENT).map(|p| json!(clip(p, 1000))).collect()),
         "branch": text("branch", 200),
         "cwd": text("cwd", 500),
@@ -1054,7 +1054,7 @@ pub fn presence(w: &Runtime, full: bool) -> Option<Value> {
         out.you_at = you_at;
         out.roster.clone_from(&roster);
         out.reach = reach.clone();
-        json!({ "schema": "network/presence/v1", "counter": out.counter, "full": full, "agents": agents, "removed": removed, "you": you, "youAt": you_at.map_or(Value::Null, ms), "roster": roster, "reach": reach, "can": xenonet_model::ops::CAN })
+        json!({ "schema": "network/presence/v1", "counter": out.counter, "full": full, "agents": agents, "removed": removed, "you": you, "youAt": you_at.map_or(Value::Null, ms), "roster": roster, "reach": reach, "can": xenolib_model::ops::CAN })
     };
     send(w, To::All, Kind::Presence, body.clone());
     Some(body)
@@ -1179,7 +1179,7 @@ fn view_of(host: &Host, a: &Value, detail: bool) -> Value {
 /// here: what its own sharing is about.
 fn held_here(w: &Runtime, project: &str) -> bool {
     let Some(db) = w.setup.db.as_ref() else { return false };
-    let Ok(id) = xenonet_model::ids::ProjectId::parse(project) else { return false };
+    let Ok(id) = xenolib_model::ids::ProjectId::parse(project) else { return false };
     let id = db.resolve(&id).ok().flatten().unwrap_or(id);
     db.checkouts().unwrap_or_default().iter().any(|c| c.confirmed && c.gone_at.is_none() && c.project == id)
 }
@@ -1210,7 +1210,7 @@ pub(crate) fn networks_with(w: &Runtime, host: &str) -> Vec<String> {
 /// share everything into. Unknown is a guest.
 fn host_guest(w: &Runtime, host: &str) -> bool {
     let Some(g) = crate::compose::runtime::ground::governance(w) else { return true };
-    !net(w).networks_with(host).iter().any(|n| g.sharing(n) == xenonet_net::share::Sharing::All)
+    !net(w).networks_with(host).iter().any(|n| g.sharing(n) == xenolib_net::share::Sharing::All)
 }
 
 /// Whether `project` is shown a network this machine shares with `host`.
@@ -1359,7 +1359,7 @@ pub(crate) fn sent(w: &Runtime, a: &Value) -> Result<()> {
         None => None,
     };
     let text = s(a, "text").unwrap_or_default();
-    let scope = a.get("scope").map_or(Value::Null, |v| Value::String(xenonet_text::text::display(v)));
+    let scope = a.get("scope").map_or(Value::Null, |v| Value::String(xenolib_text::text::display(v)));
     // Who sent it, by its agt_ (made the first time it's named), which the
     // receiver keeps as this machine's agent and names it by.
     let agent = (me != YOU).then(|| wire_id(w, &me)).filter(|a| AgentId::parse(a).is_ok());
@@ -1449,7 +1449,7 @@ fn route(w: &Runtime, host: &str, sender: &Sender, named: Option<&str>) -> std::
         let n = net.networks().into_iter().find(|m| m.network == name || m.name == name).map(|m| m.network);
         return n.filter(|n| fit.contains(n)).ok_or_else(no_fit);
     }
-    match xenonet_net::ground::current() {
+    match xenolib_net::ground::current() {
         Some(n) if fit.contains(&n) => Ok(n),
         _ => fit.into_iter().next().ok_or_else(no_fit),
     }
@@ -1464,7 +1464,7 @@ fn receipt_network(w: &Runtime, host: &str, agent: &str, came: Option<&str>) -> 
     // An actor is in no project: it is shown by name (`actor:<slug>`).
     let shown = match parse_actor_id(agent) {
         Some(slug) => net.networks_for_actor(slug),
-        None => net.networks_for(project_of_session(w, agent).as_ref().map(xenonet_authz::ProjectId::as_str)),
+        None => net.networks_for(project_of_session(w, agent).as_ref().map(xenolib_authz::ProjectId::as_str)),
     };
     let holding: Vec<String> = net.networks_with(host).into_iter().filter(|n| shown.contains(n)).collect();
     came.filter(|c| holding.iter().any(|n| n == c)).map(str::to_string).or_else(|| holding.into_iter().next())
@@ -1475,9 +1475,9 @@ fn receipt_network(w: &Runtime, host: &str, agent: &str, came: Option<&str>) -> 
 /// (not from the window, or no identity yet), which that machine refuses.
 fn person_authority(w: &Runtime, host: &str, at_window: bool) -> Value {
     let (Some(gov), Ok(machine)) = (crate::compose::runtime::ground::governance(w), crate::compose::runtime::ground::machine(host)) else { return json!({}) };
-    let resource = xenonet_authz::Resource::Machine(machine);
+    let resource = xenolib_authz::Resource::Machine(machine);
     let now = gov.facts().now;
-    match crate::compose::runtime::ground::authority(&gov.identity(), at_window, &resource, &xenonet_authz::Act::Message, &format!("send a message as you to {host}"), now) {
+    match crate::compose::runtime::ground::authority(&gov.identity(), at_window, &resource, &xenolib_authz::Act::Message, &format!("send a message as you to {host}"), now) {
         Ok(a) => a,
         Err(why) => {
             w.log("info", "net.message", &format!("a message as you to {host} goes without your signature, and {host} will refuse it: {why}"));
@@ -1490,7 +1490,7 @@ fn person_authority(w: &Runtime, host: &str, at_window: bool) -> Value {
 /// for messages, minted for it here. Empty when it can't be made, which
 /// the machine it goes to refuses.
 fn actor_authority(w: &Runtime, slug: &str) -> Value {
-    crate::compose::runtime::ground::actor_authority(w, slug, vec![xenonet_authz::Action::Message]).unwrap_or_else(|why| {
+    crate::compose::runtime::ground::actor_authority(w, slug, vec![xenolib_authz::Action::Message]).unwrap_or_else(|why| {
         w.log("info", "net.message", &format!("a message from actor:{slug} goes without a token, and will be refused: {why}"));
         json!({})
     })
@@ -1546,7 +1546,7 @@ fn resend_for(w: &Runtime, only: Option<(&str, &str)>) {
         // Where it went first is preferred, and the only place it may go
         // again when it is still shown what the message is from and for.
         let routed = match &kept_in {
-            Some(n) => xenonet_net::ground::within(n, || route(w, host, &sender, None)).and_then(|got| {
+            Some(n) => xenolib_net::ground::within(n, || route(w, host, &sender, None)).and_then(|got| {
                 if got == *n {
                     Ok(got)
                 } else {
@@ -1662,9 +1662,9 @@ pub(crate) fn principal_of(
     w: &Runtime,
     g: &mut crate::compose::runtime::ground::EngineGround,
     from: &SentBy<'_>,
-    resource: &xenonet_authz::Resource,
-    act: &xenonet_authz::Act,
-) -> std::result::Result<(xenonet_authz::Principal, Option<xenonet_authz::Token>), String> {
+    resource: &xenolib_authz::Resource,
+    act: &xenolib_authz::Act,
+) -> std::result::Result<(xenolib_authz::Principal, Option<xenolib_authz::Token>), String> {
     let machine = crate::compose::runtime::ground::machine(from.host)?;
     let carried = crate::compose::runtime::ground::Carried::parse(from.authority);
     match from.kind {
@@ -1673,7 +1673,7 @@ pub(crate) fn principal_of(
             let (p, token) = crate::compose::runtime::ground::actor(g, &machine, &carried)?;
             let named = parse_actor_id(from.sender).map(str::to_string);
             match &p {
-                xenonet_authz::Principal::Actor { slug, .. } if named.as_deref() == Some(slug.as_str()) => Ok((p, Some(token))),
+                xenolib_authz::Principal::Actor { slug, .. } if named.as_deref() == Some(slug.as_str()) => Ok((p, Some(token))),
                 _ => Err(format!("that token isn't {}'s", from.sender)),
             }
         }
@@ -1688,8 +1688,8 @@ pub(crate) fn judge_remote(
     w: &Runtime,
     g: &mut crate::compose::runtime::ground::EngineGround,
     from: &SentBy<'_>,
-    resource: xenonet_authz::Resource,
-    act: xenonet_authz::Act,
+    resource: xenolib_authz::Resource,
+    act: xenolib_authz::Act,
 ) -> std::result::Result<(), String> {
     judge_remote_reaching(w, g, from, resource, act, vec![Reaching::Nothing])
 }
@@ -1701,18 +1701,18 @@ pub(crate) fn judge_remote_reaching(
     w: &Runtime,
     g: &mut crate::compose::runtime::ground::EngineGround,
     from: &SentBy<'_>,
-    resource: xenonet_authz::Resource,
-    act: xenonet_authz::Act,
+    resource: xenolib_authz::Resource,
+    act: xenolib_authz::Act,
     reaching: Vec<Reaching>,
 ) -> std::result::Result<(), String> {
     // What the network the frame came in isn't shown is refused first,
     // before the sender is looked at, so what comes back can't tell which
     // ids exist by whether the sender's proof was the problem.
     if let Some(n) = g.facts.network() {
-        xenonet_authz::shown(g, &n, act.action(), &resource, &reaching).map_err(|r| r.text().to_string())?;
+        xenolib_authz::shown(g, &n, act.action(), &resource, &reaching).map_err(|r| r.text().to_string())?;
     }
     let (p, token) = principal_of(w, g, from, &resource, &act)?;
-    let request = reaching.into_iter().fold(crate::compose::runtime::ground::remote(g, p, resource, act), xenonet_authz::Request::reaching);
+    let request = reaching.into_iter().fold(crate::compose::runtime::ground::remote(g, p, resource, act), xenolib_authz::Request::reaching);
     crate::compose::runtime::ground::judge_by(g, &request, token.as_ref(), None)
 }
 
@@ -1749,8 +1749,8 @@ fn message_in(w: &Runtime, from: &str, b: &Value, authority: &Value, at: f64) ->
     // A permission prompt of a run on another machine, for this console,
     // or its end (asks.rs): a member's message to this machine.
     if target == crate::compose::runtime::asks::TARGET {
-        let own = xenonet_authz::Resource::Machine(g.facts.machine.clone());
-        let decided = judge_remote(w, &mut g, &SentBy { host: from, kind: &kind, sender: &sender, authority: &authority }, own, xenonet_authz::Act::Message);
+        let own = xenolib_authz::Resource::Machine(g.facts.machine.clone());
+        let decided = judge_remote(w, &mut g, &SentBy { host: from, kind: &kind, sender: &sender, authority: &authority }, own, xenolib_authz::Act::Message);
         match decided {
             Ok(()) => crate::compose::runtime::asks::ask_in(w, from, agent.as_deref(), &body),
             Err(why) => w.log("info", "net.ask", &format!("an ask from {from} was refused: {why}")),
@@ -1760,18 +1760,18 @@ fn message_in(w: &Runtime, from: &str, b: &Value, authority: &Value, at: f64) ->
     // The target by its agt_: one of this machine's sessions or actors.
     let local = here_id(w, &target);
     if !(is_agent_id(&local) || is_actor_agent(&local)) {
-        receipt(w, from, &mid, &target, "refused", Some(xenonet_authz::NOT_SEEN));
+        receipt(w, from, &mid, &target, "refused", Some(xenolib_authz::NOT_SEEN));
         return Ok(());
     }
     // Decided here: who sent it, on this machine's own facts. A message as
     // you carries your device's signature, bound to this machine. A session
     // is reached only if the network it came in is shown its project, and
     // a session that isn't is refused in the words of one that isn't here.
-    let resource = xenonet_authz::Resource::Machine(g.facts.machine.clone());
+    let resource = xenolib_authz::Resource::Machine(g.facts.machine.clone());
     let mut reaching = Vec::new();
     if is_agent_id(&local) {
-        let Ok(session) = xenonet_authz::SessionId::new(&local) else {
-            receipt(w, from, &mid, &target, "refused", Some(xenonet_authz::NOT_SEEN));
+        let Ok(session) = xenolib_authz::SessionId::new(&local) else {
+            receipt(w, from, &mid, &target, "refused", Some(xenolib_authz::NOT_SEEN));
             return Ok(());
         };
         g.place(w, &local);
@@ -1780,9 +1780,9 @@ fn message_in(w: &Runtime, from: &str, b: &Value, authority: &Value, at: f64) ->
         // An actor is in no project: a network reaches it only if the
         // person shared it into that network by name (or shared everything),
         // and a hidden one is refused as an unknown one is.
-        reaching.push(parse_actor_id(&local).and_then(|slug| xenonet_authz::ActorSlug::new(slug).ok()).map_or(Reaching::Unplaced, Reaching::Actor));
+        reaching.push(parse_actor_id(&local).and_then(|slug| xenolib_authz::ActorSlug::new(slug).ok()).map_or(Reaching::Unplaced, Reaching::Actor));
     }
-    let decided = judge_remote_reaching(w, &mut g, &SentBy { host: from, kind: &kind, sender: &sender, authority: &authority }, resource, xenonet_authz::Act::Message, reaching);
+    let decided = judge_remote_reaching(w, &mut g, &SentBy { host: from, kind: &kind, sender: &sender, authority: &authority }, resource, xenolib_authz::Act::Message, reaching);
     // The person is one person, on every machine.
     let sender_id = if kind == "person" { YOU.to_string() } else { agent.clone().unwrap_or_default() };
     // A repeat: the sender didn't hear the stored receipt.
@@ -1846,7 +1846,7 @@ fn message_in(w: &Runtime, from: &str, b: &Value, authority: &Value, at: f64) ->
     // What a network not shown everything says marks who it reaches (a
     // session or an actor), before anything is delivered.
     if guest_network(w) {
-        if let Err(why) = crate::compose::runtime::taint::mark(w, &local, xenonet_net::ground::current().as_deref()) {
+        if let Err(why) = crate::compose::runtime::taint::mark(w, &local, xenolib_net::ground::current().as_deref()) {
             receipt(w, from, &mid, &target, "refused", Some(&why));
             return Ok(());
         }
@@ -1882,7 +1882,7 @@ fn message_in(w: &Runtime, from: &str, b: &Value, authority: &Value, at: f64) ->
         ("verified", env["line"].clone()),
         ("attestation", env["auth"]["attestation"].clone()),
         ("host", json!(from)),
-        ("network", json!(xenonet_net::ground::current())),
+        ("network", json!(xenolib_net::ground::current())),
         ("mid", json!(mid)),
         ("guest", Value::Bool(guest)),
     ]);
@@ -1899,8 +1899,8 @@ fn message_in(w: &Runtime, from: &str, b: &Value, authority: &Value, at: f64) ->
 /// Whether the network the frame being handled came in is one the person
 /// didn't share everything into. Unknown is a guest: fail closed.
 pub(crate) fn guest_network(w: &Runtime) -> bool {
-    match (xenonet_net::ground::current(), crate::compose::runtime::ground::governance(w)) {
-        (Some(n), Some(g)) => g.sharing(&n) != xenonet_net::share::Sharing::All,
+    match (xenolib_net::ground::current(), crate::compose::runtime::ground::governance(w)) {
+        (Some(n), Some(g)) => g.sharing(&n) != xenolib_net::share::Sharing::All,
         _ => true,
     }
 }
@@ -1946,7 +1946,7 @@ pub fn seen(w: &Runtime, agent: &str, ids: &[Value]) {
         return;
     }
     for id in ids {
-        let Ok(Some(m)) = store(w, |s| s.message(xenonet_text::text::to_number(Some(id)))) else { continue };
+        let Ok(Some(m)) = store(w, |s| s.message(xenolib_text::text::to_number(Some(id)))) else { continue };
         if let (Some(host), Some(mid)) = (m.text("host"), m.text("mid")) {
             // Through a network that has the sender's machine and is shown
             // the project this session is in; none, none.
@@ -1990,10 +1990,10 @@ pub(crate) fn claimed(w: &Runtime, mut body: Value) {
 
 /// `from`'s machine-level act here (a handoff), decided: a member of the
 /// network.
-fn member_act(w: &Runtime, from: &str, act: xenonet_authz::Act, reaching: &[Reaching]) -> Result<()> {
+fn member_act(w: &Runtime, from: &str, act: xenolib_authz::Act, reaching: &[Reaching]) -> Result<()> {
     let Some(mut g) = crate::compose::runtime::ground::ground(w, None) else { return Err(fail("this machine's governance isn't plugged in")) };
     let id = crate::compose::runtime::ground::machine(from).map_err(fail)?;
-    let mut request = crate::compose::runtime::ground::remote(&g, xenonet_authz::Principal::Machine { id }, xenonet_authz::Resource::Machine(g.facts.machine.clone()), act);
+    let mut request = crate::compose::runtime::ground::remote(&g, xenolib_authz::Principal::Machine { id }, xenolib_authz::Resource::Machine(g.facts.machine.clone()), act);
     for r in reaching {
         if let Reaching::Session(s) = r {
             g.place(w, s.as_str());
@@ -2013,9 +2013,9 @@ fn offered_reach(w: &Runtime, b: &Value) -> Vec<Reaching> {
     if let Some(a) = s(&to, "agent").filter(|a| a.chars().count() <= 200) {
         let local = here_id(w, &a);
         // Any session not here is placed nowhere.
-        out.push(xenonet_authz::SessionId::new(&local).map_or(Reaching::Unplaced, Reaching::Session));
+        out.push(xenolib_authz::SessionId::new(&local).map_or(Reaching::Unplaced, Reaching::Session));
     }
-    if let Some(p) = s(&to, "projectKey").and_then(|k| xenonet_authz::ProjectId::new(&k).ok()) {
+    if let Some(p) = s(&to, "projectKey").and_then(|k| xenolib_authz::ProjectId::new(&k).ok()) {
         out.push(Reaching::Project(p));
     }
     if out.is_empty() {
@@ -2037,9 +2037,9 @@ fn row_reach(w: &Runtime, row: &Row) -> Vec<Reaching> {
     let mut out = Vec::new();
     if let Some(local) = row.text("to_agent").map(|a| here_id(w, a)) {
         // A session of another machine is no reach of this one's.
-        out.extend(xenonet_authz::SessionId::new(&local).ok().filter(|_| is_agent_id(&local)).map(Reaching::Session));
+        out.extend(xenolib_authz::SessionId::new(&local).ok().filter(|_| is_agent_id(&local)).map(Reaching::Session));
     }
-    if let Some(p) = row.text("to_repo").and_then(|k| xenonet_authz::ProjectId::new(k).ok()) {
+    if let Some(p) = row.text("to_repo").and_then(|k| xenolib_authz::ProjectId::new(k).ok()) {
         out.push(Reaching::Project(p));
     }
     if out.is_empty() {
@@ -2059,7 +2059,7 @@ fn authors_own(w: &Runtime, agent: &str, author: &str) -> bool {
 /// as that member's claim in its project, of one of its own agents, and
 /// kept as its; or a release of what it kept.
 fn claim_in(w: &Runtime, from: &str, author: &str, b: &Value) -> Result<()> {
-    let c: xenonet_model::network::Claim = serde_json::from_value(b.clone()).map_err(|e| fail(format!("a claim that isn't network/claim/v1: {e}")))?;
+    let c: xenolib_model::network::Claim = serde_json::from_value(b.clone()).map_err(|e| fail(format!("a claim that isn't network/claim/v1: {e}")))?;
     let (agent, path) = (c.agent.as_str().to_string(), c.path.as_str().to_string());
     if !own_id(&agent) {
         return Err(fail(format!("{from} claimed for {agent}, which isn't one of its own agents")));
@@ -2070,19 +2070,19 @@ fn claim_in(w: &Runtime, from: &str, author: &str, b: &Value) -> Result<()> {
     let project = c.project.as_str().to_string();
     let Some(g) = crate::compose::runtime::ground::ground(w, None) else { return Err(fail("this machine's governance isn't plugged in")) };
     let id = crate::compose::runtime::ground::machine(from).map_err(fail)?;
-    let p = xenonet_authz::ProjectId::new(&project).map_err(|e| fail(e.message))?;
+    let p = xenolib_authz::ProjectId::new(&project).map_err(|e| fail(e.message))?;
     let request = crate::compose::runtime::ground::remote(
         &g,
-        xenonet_authz::Principal::Machine { id },
-        xenonet_authz::Resource::Project(p.clone()),
-        xenonet_authz::Act::Claim { project: p },
+        xenolib_authz::Principal::Machine { id },
+        xenolib_authz::Resource::Project(p.clone()),
+        xenolib_authz::Act::Claim { project: p },
     );
     crate::compose::runtime::ground::judge(&g, &request, None).map_err(fail)?;
     if !authors_own(w, &agent, author) {
         return Err(fail(format!("{agent} isn't {from}'s agent")));
     }
     let shown = agent.clone();
-    if c.op == xenonet_model::network::ClaimOp::Release {
+    if c.op == xenolib_model::network::ClaimOp::Release {
         store(w, |s| s.release_remote(from, &shown, &project, (!path.is_empty()).then_some(path.as_str())))?;
         return Ok(());
     }
@@ -2228,14 +2228,14 @@ fn scope_of(view: &Value) -> Value {
 /// be handed. A row whose network isn't known is held to the narrower rule.
 /// Whether a handoff from another host came in a network not shown everything.
 fn row_guest(w: &Runtime, row: &Row) -> bool {
-    row.text("host").is_some() && !row.text("to_scope").zip(crate::compose::runtime::ground::governance(w)).is_some_and(|(n, g)| g.sharing(n) == xenonet_net::share::Sharing::All)
+    row.text("host").is_some() && !row.text("to_scope").zip(crate::compose::runtime::ground::governance(w)).is_some_and(|(n, g)| g.sharing(n) == xenolib_net::share::Sharing::All)
 }
 
 fn served_to(w: &Runtime, row: &Row, id: &str) -> bool {
     if row.text("host").is_none() {
         return true;
     }
-    let everything = row.text("to_scope").zip(crate::compose::runtime::ground::governance(w)).is_some_and(|(n, g)| g.sharing(n) == xenonet_net::share::Sharing::All);
+    let everything = row.text("to_scope").zip(crate::compose::runtime::ground::governance(w)).is_some_and(|(n, g)| g.sharing(n) == xenolib_net::share::Sharing::All);
     everything || crate::compose::runtime::sandbox::is_confined(w, id)
 }
 
@@ -2375,7 +2375,7 @@ fn offer(w: &Runtime, me: &str, a: &Value, envelope: &Value) -> Result<Value> {
         let host = if is_remote(&first) { host_of_agent(w, &first) } else { None };
         (Some(first.clone()), host, Some(sent))
     };
-    if to_agent.is_none() && key.is_none() && !xenonet_text::text::truthy(Some(&scope)) {
+    if to_agent.is_none() && key.is_none() && !xenolib_text::text::truthy(Some(&scope)) {
         return Err(Fail::Bad("a handoff to the repo needs a repo: this session isn't in one".into()));
     }
     // Another machine's sessions are matched by the project alone.
@@ -2567,7 +2567,7 @@ fn known_in(w: &Runtime, agent: &str, network: &str) -> bool {
         return host_of_agent(w, agent).is_some_and(|h| net(w).networks_with(&h).iter().any(|n| n == network));
     }
     let project = project_of_session(w, agent);
-    net(w).networks_for(project.as_ref().map(xenonet_authz::ProjectId::as_str)).iter().any(|n| n == network)
+    net(w).networks_for(project.as_ref().map(xenolib_authz::ProjectId::as_str)).iter().any(|n| n == network)
 }
 
 /// A handoff's body, from its row here.
@@ -2759,7 +2759,7 @@ fn handoff_in(w: &Runtime, from: &str, author: &str, b: &Value) -> Result<()> {
         Some("taken" | "lapsed") => vec![Reaching::Nothing],
         _ => Vec::new(),
     };
-    member_act(w, from, xenonet_authz::Act::Handoff, &reaching)?;
+    member_act(w, from, xenolib_authz::Act::Handoff, &reaching)?;
     let (Some(id), Some(op)) = (s(b, "id"), s(b, "op")) else { return Err(fail("a handoff without its id or op")) };
     if !id.starts_with("hof_") {
         return Err(fail("a handoff that isn't network/handoff/v1"));
@@ -2805,8 +2805,8 @@ fn handoff_in(w: &Runtime, from: &str, author: &str, b: &Value) -> Result<()> {
                 ("to_repo", json!(s(&to, "projectKey").map(|k| clip(&k, 300)))),
                 // A row another host made keeps no scope of its own: the column
                 // holds the network the offer came in (`served_to`).
-                ("to_scope", json!(xenonet_net::ground::current())),
-                ("to_host", json!(s(&to, "host").filter(|h| xenonet_model::ids::is_host_id(h)))),
+                ("to_scope", json!(xenolib_net::ground::current())),
+                ("to_host", json!(s(&to, "host").filter(|h| xenolib_model::ids::is_host_id(h)))),
                 ("goal", json!(text(&goal))),
                 ("done", json!(text(&done))),
                 ("next", json!(text(&next))),
@@ -2843,7 +2843,7 @@ fn handoff_in(w: &Runtime, from: &str, author: &str, b: &Value) -> Result<()> {
                 let state = now_row.text("state").unwrap_or("taken").to_string();
                 // Who took it, only if the network it is told in knows them.
                 let mut body = body_of(&now_row, if state == "lapsed" { "lapsed" } else { "taken" }, Some(taker));
-                if xenonet_net::ground::current().is_none_or(|n| !known_in(w, taker, &n)) {
+                if xenolib_net::ground::current().is_none_or(|n| !known_in(w, taker, &n)) {
                     body["by"] = Value::Null;
                 }
                 send_handoff(w, None, Some(from), body);
@@ -2923,7 +2923,7 @@ mod tests {
         let kept = declared(&raw).unwrap();
         assert_eq!((kept["app"].clone(), kept["projectKey"].clone()), (Value::Null, Value::Null), "free text in either field is dropped");
         assert!(!kept.to_string().contains(sentinel));
-        let project = xenonet_model::ids::ProjectId::from_bytes(&[7; 20]).to_string();
+        let project = xenolib_model::ids::ProjectId::from_bytes(&[7; 20]).to_string();
         let real = declared(&json!({ "id": id, "app": "claude", "projectKey": project })).unwrap();
         assert_eq!((real["app"].clone(), real["projectKey"].clone()), (json!("claude"), json!(project)));
     }

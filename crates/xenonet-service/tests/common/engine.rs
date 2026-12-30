@@ -9,11 +9,11 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
+use xenolib_net::node::{now_ms, Options};
+use xenolib_os::log::Log;
 use xenonet_api::cores::NetLink;
 use xenonet_api::cores::{self, Cores, State, R};
 use xenonet_api::wire::WireEnv;
-use xenonet_net::node::{now_ms, Options};
-use xenonet_os::log::Log;
 use xenonet_service::a2a::{A2a, A2aCores, A2aParts, Limits};
 use xenonet_service::compose::runtime::Runtime;
 use xenonet_service::config::Config;
@@ -296,11 +296,11 @@ pub fn clone(dir: &Path, remote: &str, branch: &str) -> String {
 }
 
 /// Machines that stand for a real person's: their fake keys don't mark the
-/// chains they found (`xenonet_keys::FakeUnmarked`), so a test can put a
+/// chains they found (`xenolib_keys::FakeUnmarked`), so a test can put a
 /// machine of each kind side by side. Every other machine is a test run's.
 pub static REAL: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
-pub fn options(dir: &Path, who: &str, kept: Arc<dyn xenonet_net::persist::Persist>, ahead: &Arc<AtomicU64>) -> Options {
+pub fn options(dir: &Path, who: &str, kept: Arc<dyn xenolib_net::persist::Persist>, ahead: &Arc<AtomicU64>) -> Options {
     let who = who.to_string();
     let real = REAL.lock().unwrap().contains(&who);
     let mut o = Options::new(
@@ -317,7 +317,7 @@ pub fn options(dir: &Path, who: &str, kept: Arc<dyn xenonet_net::persist::Persis
     let ahead = ahead.clone();
     o.clock = Arc::new(move || now_ms() + ahead.load(Ordering::SeqCst) as f64);
     // Fake keys: a test never touches the machine's own, or prompts.
-    o.vault = if real { Some(Arc::new(xenonet_keys::FakeUnmarked { allow: true })) } else { Some(Arc::new(xenonet_keys::Fake { allow: true })) };
+    o.vault = if real { Some(Arc::new(xenolib_keys::FakeUnmarked { allow: true })) } else { Some(Arc::new(xenolib_keys::Fake { allow: true })) };
     // link/2's and join/2's endpoints on loopback alone.
     o.bind = Some("127.0.0.1:0".parse().unwrap());
     o
@@ -400,7 +400,7 @@ impl Host {
             xenonet_service::compose::runtime::network::plug(&plugged, svc);
         }));
         cores.verify = Arc::new(You);
-        let logs = xenonet_os::log::log_dir(&config.state_dir);
+        let logs = xenolib_os::log::log_dir(&config.state_dir);
         let ctx = Arc::new(Ctx::new(config, "0.0.0-test".into(), cores, Log::new(Some(&logs), "service", None, None, "/home/nova", 1 << 20)));
         // Its engine's events reach its console's stream, as they do in
         // `xenonet serve`.
@@ -503,8 +503,8 @@ impl Host {
     /// The receipts this host has for the messages it sent, by agent.
     /// The lines this machine's service logged under `code`, with their messages.
     pub fn logged(&self, code: &str) -> Vec<String> {
-        let dir = xenonet_os::log::log_dir(&self.ctx.config.state_dir);
-        xenonet_os::log::read_logs(Path::new(&dir), 0.0, "info", None, Some(code), 100).iter().filter_map(|e| e["message"].as_str().map(str::to_string)).collect()
+        let dir = xenolib_os::log::log_dir(&self.ctx.config.state_dir);
+        xenolib_os::log::read_logs(Path::new(&dir), 0.0, "info", None, Some(code), 100).iter().filter_map(|e| e["message"].as_str().map(str::to_string)).collect()
     }
 
     pub fn receipts(&self) -> Vec<(String, Option<String>)> {

@@ -62,7 +62,7 @@ pub fn wire(cores: &mut Cores, config: &Settings, env: &WireEnv) {
     cores.decider = decisions.clone();
     cores.openrouter = if demo { Arc::new(decide::DemoSpent) } else { Arc::new(decide::Spent::new(decision_secrets, env.emitter.clone())) };
 
-    cores.system = if demo { Arc::new(system::DemoSystem) } else { Arc::new(system::SystemPanel(xenonet_os::system::System::new())) };
+    cores.system = if demo { Arc::new(system::DemoSystem) } else { Arc::new(system::SystemPanel(xenolib_os::system::System::new())) };
     cores.mcp_info = Arc::new(mcp::Catalog::new(&js, &env.version, cores.state.clone(), xenonet_grok_build::connect::toml::read_settings));
 
     // Remote actors: their connections, reads, audit and tunnels, over

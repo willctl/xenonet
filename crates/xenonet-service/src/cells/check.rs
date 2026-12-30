@@ -247,7 +247,7 @@ fn adytum_rev() -> &'static str {
 /// A program's first line, or empty when it can't be asked. `limactl` is
 /// looked for on this process's PATH, as Adytum itself does.
 fn asked(program: &str, arg: &str) -> String {
-    use xenonet_os::process::Background as _;
+    use xenolib_os::process::Background as _;
     let out = std::process::Command::new(program).no_window().arg(arg).stdin(std::process::Stdio::null()).output();
     out.ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).lines().next().unwrap_or_default().trim().chars().take(120).collect()).unwrap_or_default()
 }
@@ -561,7 +561,7 @@ impl CellRunner {
             _ => {}
         }
         self.still_open(wall, &mut record);
-        record.at = xenonet_text::time::now_ms();
+        record.at = xenolib_text::time::now_ms();
         self.keep_check(wall, &record)?;
         stopped.map_or(Ok(record), Err)
     }
@@ -817,7 +817,7 @@ mod tests {
         });
         let image = ImagePin::new("https://example.test/a.img".into(), format!("sha256:{}", "ab".repeat(32)), Arch::Aarch64).expect("a pin");
         let runner = CellRunner::with_drivers(Arc::new(driver.clone()), Kind::Lima(LimaOptions::new(image)), home, CellRunner::apps()).with_prefix("adytum-test-").expect("prefix");
-        let wall = xenonet_engine::confine::wall_for_identity(&xenonet_authz::PersonId::new("git:x").unwrap()).expect("wall");
+        let wall = xenonet_engine::confine::wall_for_identity(&xenolib_authz::PersonId::new("git:x").unwrap()).expect("wall");
         World { root, driver, runner, wall, how }
     }
 

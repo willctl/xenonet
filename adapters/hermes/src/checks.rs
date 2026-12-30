@@ -3,10 +3,10 @@
 
 use crate::plugin as hp;
 use async_trait::async_trait;
+use xenolib_text::text::display;
+use xenolib_text::units::duration;
 use xenonet_adapter::check::Facts;
 use xenonet_adapter::{Check, CheckCtx, CheckRow, Slot, Stop, Verdict};
-use xenonet_text::text::display;
-use xenonet_text::units::duration;
 
 /// The checks, in the order they show.
 pub fn all() -> Vec<Box<dyn Check>> {
@@ -30,7 +30,7 @@ impl Check for Plugin {
         }
         let now = c.now().await?;
         let st = hp::inspect(&home, given.as_deref(), now);
-        let shown = |p: &std::path::Path| xenonet_os::paths::tilde(&p.display().to_string(), &home);
+        let shown = |p: &std::path::Path| xenolib_os::paths::tilde(&p.display().to_string(), &home);
         if !st.installed {
             return Ok(Verdict::info("XenoNet's plugin for Hermes isn't installed, so Hermes is only observed", Some("xenonet connect hermes adds it. It's optional.")));
         }

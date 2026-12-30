@@ -10,9 +10,9 @@
 use regex::Regex;
 use serde_json::{json, Map, Value};
 use std::sync::OnceLock;
-use xenonet_os::nodepath::Style;
-use xenonet_text::text::display;
-use xenonet_text::text::truthy;
+use xenolib_os::nodepath::Style;
+use xenolib_text::text::display;
+use xenolib_text::text::truthy;
 
 pub const RELEASES: &str = "https://github.com/openai/tunnel-client/releases";
 pub const TUNNELS_PAGE: &str = "https://platform.openai.com/settings/organization/tunnels";
@@ -82,7 +82,7 @@ pub fn find_client(env: &Map<String, Value>, platform: &str, home: &str, exists:
     }
     let path = var(env, "PATH").map(display).unwrap_or_default();
     let pathext = var(env, "PATHEXT").map(display);
-    if let Some(f) = xenonet_os::paths::on_path("tunnel-client", &path, pathext.as_deref(), platform == "win32", &mut |f| ok(f)) {
+    if let Some(f) = xenolib_os::paths::on_path("tunnel-client", &path, pathext.as_deref(), platform == "win32", &mut |f| ok(f)) {
         return Some(f);
     }
     client_places(env, platform, home).into_iter().find(|f| ok(f))
@@ -172,7 +172,7 @@ pub fn find_profiles(dirs: &[String], fs: &mut dyn Files) -> Vec<Value> {
     for dir in dirs {
         let Ok(names) = fs.list(dir) else { continue };
         for n in names.iter().filter(|n| yaml_name(n).is_some()) {
-            let file = xenonet_os::nodepath::NATIVE.join(&[dir, n]);
+            let file = xenolib_os::nodepath::NATIVE.join(&[dir, n]);
             let Ok(text) = fs.read(&file) else { continue };
             let p = read_profile(&text);
             if p["xenonet"] != json!(true) {
@@ -182,12 +182,12 @@ pub fn find_profiles(dirs: &[String], fs: &mut dyn Files) -> Vec<Value> {
             out.push((at, json!({ "name": yaml_name(n).unwrap_or(n), "file": file, "tunnelId": p["tunnelId"], "health": p["health"], "grant": p["grant"] })));
         }
     }
-    xenonet_text::sort::sort_by(&mut out, |a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+    xenolib_text::sort::sort_by(&mut out, |a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
     out.into_iter().map(|(_, p)| p).collect()
 }
 
 fn js_space(c: char) -> bool {
-    xenonet_text::text::is_space(c)
+    xenolib_text::text::is_space(c)
 }
 
 /// A command line as tunnel-client splits it: words apart by spaces, a
@@ -214,7 +214,7 @@ pub fn adapter_argv(bin: &Value, grant: &Value, port: &Value) -> Result<Vec<Valu
         return Err("not a grant id".into());
     }
     let mut argv = vec![bin.clone(), json!("mcp"), json!("assistant"), json!("--grant"), grant.clone()];
-    if !xenonet_text::value::same(Some(port), Some(&json!(47840))) {
+    if !xenolib_text::value::same(Some(port), Some(&json!(47840))) {
         argv.push(json!("--port"));
         argv.push(json!(display(port)));
     }
@@ -263,18 +263,18 @@ pub fn mask_keys(s: &str) -> String {
 /// message, with anything that looks like a key taken out. None for a
 /// line that isn't JSON.
 pub fn log_line(line: &str) -> Option<Value> {
-    let e = xenonet_text::json::parse(line).ok()?;
+    let e = xenolib_text::json::parse(line).ok()?;
     if !e.is_object() && !e.is_array() {
         return None;
     }
     let pick = |a: &str, b: &str| e.get(a).filter(|v| !v.is_null()).or_else(|| e.get(b).filter(|v| !v.is_null())).cloned();
     let msg = pick("msg", "message").map_or_else(String::new, |m| display(&m));
     let msg: String = mask_keys(&msg).chars().map(|c| if (c as u32) < 0x20 { ' ' } else { c }).collect();
-    let msg = xenonet_text::utf16::head(&msg, 300);
+    let msg = xenolib_text::utf16::head(&msg, 300);
     let level = e.get("level").filter(|v| !v.is_null()).map_or_else(|| "info".to_string(), display).to_lowercase();
     let err = pick("error", "err");
     let msg = match err.filter(|x| truthy(Some(x))) {
-        Some(x) => format!("{msg}: {}", xenonet_text::utf16::head(&mask_keys(&display(&x)), 200)),
+        Some(x) => format!("{msg}: {}", xenolib_text::utf16::head(&mask_keys(&display(&x)), 200)),
         None => msg,
     };
     Some(json!({ "level": level, "msg": msg }))

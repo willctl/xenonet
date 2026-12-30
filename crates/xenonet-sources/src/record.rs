@@ -6,8 +6,8 @@
 
 use crate::lines::Js;
 use serde_json::{Map, Value};
-use xenonet_text::text::display;
-use xenonet_text::{json, units};
+use xenolib_text::text::display;
+use xenolib_text::{json, units};
 
 /// A field of an object made for JS: missing (undefined), a number JSON
 /// can't hold (NaN), a JSON value, or a list of such.

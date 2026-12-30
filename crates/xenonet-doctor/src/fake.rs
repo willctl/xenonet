@@ -5,7 +5,7 @@ use crate::checks::DoctorHost;
 use async_trait::async_trait;
 use serde_json::{json, Value};
 use std::future::Future;
-use xenonet_os::error::Failure;
+use xenolib_os::error::Failure;
 
 /// Runs a check to its end: nothing a fake host does waits.
 pub fn ready<F: Future>(f: F) -> F::Output {

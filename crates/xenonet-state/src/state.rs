@@ -6,9 +6,9 @@
 
 use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
-use xenonet_os::paths::{is_under, path_key};
-use xenonet_text::json::number;
-use xenonet_text::text::{display, to_number, truthy};
+use xenolib_os::paths::{is_under, path_key};
+use xenolib_text::json::number;
+use xenolib_text::text::{display, to_number, truthy};
 
 fn get<'a>(v: &'a Value, k: &str) -> Option<&'a Value> {
     v.as_object().and_then(|m| m.get(k))
@@ -118,7 +118,7 @@ pub fn project_rules(codex: bool, root: &str, picks: Option<&Value>, yours: &Val
         for p in items(picks.and_then(|c| get(c, "picks"))) {
             let rel = s(p, "path").unwrap_or("");
             let parts: Vec<&str> = std::iter::once(root).chain(rel.split('/')).collect();
-            let dir = xenonet_os::paths::join_all(&parts);
+            let dir = xenolib_os::paths::join_all(&parts);
             let Some(key) = path_key(&dir) else { continue };
             rules.insert(key, json!({ "path": dir, "as": get(p, "as").cloned().unwrap_or(Value::Null), "by": sorter, "reason": get(p, "reason").cloned().unwrap_or(Value::Null) }));
         }
@@ -128,7 +128,7 @@ pub fn project_rules(codex: bool, root: &str, picks: Option<&Value>, yours: &Val
         rule.insert("by".into(), Value::String("you".into()));
         rules.insert(key.clone(), Value::Object(rule));
     }
-    Value::Object(xenonet_text::utf16::key_order(rules))
+    Value::Object(xenolib_text::utf16::key_order(rules))
 }
 
 /// Why a rule for a folder can't be set, or None. `is_dir` says whether the
@@ -149,7 +149,7 @@ pub fn rule_problem(as_: Option<&Value>, full: &str, projects_dir: &str, is_dir:
         _ => false,
     };
     if !inside {
-        return Some(format!("Only folders inside {} can have rules", xenonet_os::paths::base_name(projects_dir)));
+        return Some(format!("Only folders inside {} can have rules", xenolib_os::paths::base_name(projects_dir)));
     }
     if !is_dir {
         return Some("That folder doesn't exist".into());
@@ -177,7 +177,7 @@ pub fn project_detection(root: &str, scan: Option<&Value>, rules: &Value, codex:
             Value::Object(m)
         })
         .collect();
-    xenonet_text::sort::sort_by(&mut list, |a, b| to_number(get(b, "at")).partial_cmp(&to_number(get(a, "at"))).unwrap_or(std::cmp::Ordering::Equal));
+    xenolib_text::sort::sort_by(&mut list, |a, b| to_number(get(b, "at")).partial_cmp(&to_number(get(a, "at"))).unwrap_or(std::cmp::Ordering::Equal));
     let codex = nn(codex).filter(|c| truthy(Some(c))).map_or(Value::Null, |c| {
         let mut m = c.as_object().cloned().unwrap_or_default();
         m.insert("stale".into(), Value::Bool(current.unwrap_or(&Value::Null) != get(c, "fingerprint").unwrap_or(&Value::Null)));
@@ -211,7 +211,7 @@ pub fn title_of(title: Option<&Value>, name: Option<&Value>, id: &Value) -> Valu
 pub fn clean_identity_name(name: Option<&Value>) -> Option<String> {
     let name = name.and_then(Value::as_str)?;
     let no_controls: String = name.chars().filter(|c| !matches!(*c as u32, 0..=0x1f | 0x7f)).collect();
-    let clean = xenonet_text::utf16::head(xenonet_text::text::trim(&no_controls), 40);
+    let clean = xenolib_text::utf16::head(xenolib_text::text::trim(&no_controls), 40);
     (!clean.is_empty()).then_some(clean)
 }
 
@@ -242,7 +242,7 @@ pub fn identity_detection(enabled: bool, at: Option<&Value>, identities: Option<
             Value::Object(m)
         })
         .collect();
-    xenonet_text::sort::sort_by(&mut pins, |a, b| to_number(get(b, "at")).partial_cmp(&to_number(get(a, "at"))).unwrap_or(std::cmp::Ordering::Equal));
+    xenolib_text::sort::sort_by(&mut pins, |a, b| to_number(get(b, "at")).partial_cmp(&to_number(get(a, "at"))).unwrap_or(std::cmp::Ordering::Equal));
     let signins: Map<String, Value> = get(saved, "signins")
         .and_then(Value::as_object)
         .into_iter()

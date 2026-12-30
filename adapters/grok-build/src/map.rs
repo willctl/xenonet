@@ -2,8 +2,8 @@
 //! a folder named for it under the one for its working directory.
 
 use std::path::Path;
+use xenolib_os::paths;
 use xenonet_adapter::platform::SessionFiles;
-use xenonet_os::paths;
 
 /// A session's updates.jsonl, in its own folder.
 pub struct Files;

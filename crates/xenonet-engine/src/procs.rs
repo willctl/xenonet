@@ -29,12 +29,12 @@ use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::net::{SocketAddr, SocketAddrV4};
 use std::sync::{Arc, Mutex, MutexGuard};
+use xenolib_os::nodepath::Style;
+use xenolib_os::paths::normalize_posix;
+use xenolib_os::sync::Locked;
+use xenolib_text::json::number_string;
+use xenolib_text::text::{to_number, trim, truthy};
 use xenonet_adapter::products;
-use xenonet_os::nodepath::Style;
-use xenonet_os::paths::normalize_posix;
-use xenonet_os::sync::Locked;
-use xenonet_text::json::number_string;
-use xenonet_text::text::{to_number, trim, truthy};
 
 const TABLE_MS: f64 = 1500.0;
 // New vouched app bundles a census reads the ids of, at most.
@@ -117,9 +117,9 @@ impl Row {
     /// they are.
     pub fn json(&self) -> serde_json::Map<String, Value> {
         let mut o = serde_json::Map::new();
-        o.insert("pid".into(), xenonet_text::json::number(self.pid));
-        o.insert("ppid".into(), xenonet_text::json::number(self.ppid));
-        o.insert("start".into(), xenonet_text::json::number(self.start));
+        o.insert("pid".into(), xenolib_text::json::number(self.pid));
+        o.insert("ppid".into(), xenolib_text::json::number(self.ppid));
+        o.insert("start".into(), xenolib_text::json::number(self.start));
         o.insert("program".into(), Value::String(self.program.clone()));
         o
     }
@@ -375,7 +375,7 @@ fn date_utc(year: f64, month: f64, day: f64, h: f64, m: f64, s: f64) -> f64 {
     if !ym.is_finite() || ym.abs() > 400_000.0 {
         return f64::NAN;
     }
-    let days = xenonet_text::time::days_from_civil(ym as i64, mn as u32 + 1, 1) as f64 + day - 1.0;
+    let days = xenolib_text::time::days_from_civil(ym as i64, mn as u32 + 1, 1) as f64 + day - 1.0;
     let t = days * 86_400_000.0 + h * 3_600_000.0 + m * 60_000.0 + s * 1000.0;
     if t.abs() > 8.64e15 {
         f64::NAN
@@ -645,7 +645,7 @@ impl Procs {
             _ => parse_netstat(&io.exec(Call::new("netstat", &["-anv", "-p", "tcp"])).unwrap_or_default(), local, remote),
         };
         match found {
-            Some(pid) => (xenonet_text::json::number(pid), true),
+            Some(pid) => (xenolib_text::json::number(pid), true),
             None => (Value::Null, false),
         }
     }

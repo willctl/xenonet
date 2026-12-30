@@ -4,8 +4,7 @@
   "name": "iroh relay",
   "kind": "protocol",
   "owner": [
-    "crates/xenonet-net/src/endpoint.rs",
-    "crates/xenonet-net/src/doctor.rs",
+    "scripts/xenolib.mjs",
     "docs/guide/own-relay.md",
     "scripts/lab/guest.sh"
   ],
@@ -32,8 +31,7 @@
       "used": [
         "docs/guide/own-relay.md",
         "scripts/lab/guest.sh",
-        "crates/xenonet-net/src/doctor.rs",
-        "crates/xenonet-net/src/nodes.rs"
+        "scripts/xenolib.mjs"
       ],
       "snapshot": "contract/relay.json",
       "source": "the iroh-relay and iroh crates",
@@ -44,5 +42,5 @@
   "unverified": [
     "A relay from 1.6.0 on offers relay protocol v3, which binds a client's handshake to the relay's URL, only when it knows its URLs (tls.hostname, or the new relay_urls key). The guide's config for your own certificate names neither: add relay_urls to it when the pin moves."
   ],
-  "notes": "Read against 1.7.0 too: every setting the guide and the lab use is still there, and n0's relays have the same names. crates/xenonet-net/src/relay_tests.rs runs a real relay at the pinned version."
+  "notes": "Read against 1.7.0 too: every setting the guide and the lab use is still there, and n0's relays have the same names. XenoLib's crates/xenolib-net/src/relay_tests.rs runs a real relay at the pinned version."
 }

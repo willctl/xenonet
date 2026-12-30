@@ -21,12 +21,12 @@ use crate::packages::{current_component, lock, newer, select_component, stage_pa
 use crate::runtime::{bin_name, launcher_bin, runtime_dir, Env, Machine};
 use serde_json::{json, Value};
 use std::time::Duration;
-use xenonet_os::error::Failure;
-use xenonet_os::files::{self, FsError};
-use xenonet_os::nodepath::NATIVE;
-use xenonet_text::text::display;
-use xenonet_text::text::truthy;
-use xenonet_text::time::now_ms;
+use xenolib_os::error::Failure;
+use xenolib_os::files::{self, FsError};
+use xenolib_os::nodepath::NATIVE;
+use xenolib_text::text::display;
+use xenolib_text::text::truthy;
+use xenolib_text::time::now_ms;
 
 /// What installing needs to know of the machine besides an env: where the
 /// xenonet command goes.
@@ -144,7 +144,7 @@ fn tmp_of(entry: &str, name: &str) -> Option<u32> {
 pub fn sweep_aside(to: &str) {
     let (dir, name) = (NATIVE.dirname(to), NATIVE.basename(to, None));
     for entry in files::read_dir_names(&dir).unwrap_or_default() {
-        let stale = tmp_of(&entry, &name).is_some_and(|pid| !xenonet_os::process::running(pid, true));
+        let stale = tmp_of(&entry, &name).is_some_and(|pid| !xenolib_os::process::running(pid, true));
         if is_aside(&entry, &name) || stale {
             let _ = files::unlink(&NATIVE.join(&[&dir, &entry]));
         }
@@ -215,7 +215,7 @@ pub fn install_launcher(env: &Env, ctx: &Ctx) -> Result<Option<Value>, Failure> 
 fn run_sync(file: &str, args: &[String], cwd: &str, timeout: Duration) -> (Option<i32>, String) {
     use std::io::Read;
     let mut command = std::process::Command::new(file);
-    xenonet_os::process::Background::no_window(&mut command);
+    xenolib_os::process::Background::no_window(&mut command);
     command
         .args(args)
         .current_dir(cwd)
@@ -274,7 +274,7 @@ pub fn check_runtime(staged: &Value, platform: &str) -> Result<(), Failure> {
     let root = display(staged.get("root").unwrap_or(&Value::Null));
     let bin = NATIVE.join(&[&root, "bin", bin_name(platform)]);
     let (status, out) = run_sync(&bin, &["--version".into(), "--json".into()], &root, Duration::from_secs(15));
-    let version = xenonet_text::json::parse(&out).ok().and_then(|v| v.get("version").cloned()).filter(|v| !v.is_null());
+    let version = xenolib_text::json::parse(&out).ok().and_then(|v| v.get("version").cloned()).filter(|v| !v.is_null());
     if status != Some(0) || version.is_none() {
         return Err(Failure::msg("The new component runtime did not pass its startup check."));
     }
@@ -332,7 +332,7 @@ async fn rename_dir(host: &dyn Lifecycle, from: &str, to: &str) -> Result<(), Fs
         match std::fs::rename(from, to) {
             Ok(()) => return Ok(()),
             Err(e) => {
-                let code = xenonet_os::fs::code_of(&e);
+                let code = xenolib_os::fs::code_of(&e);
                 if !cfg!(windows) || !matches!(code, Some("EPERM" | "EACCES" | "EBUSY")) || now_ms() >= until {
                     return Err(FsError::of(e, "rename", from));
                 }
@@ -453,7 +453,7 @@ fn pointer(v: Option<&Value>) -> Value {
 fn write_journal(env: &Env, m: &Machine, previous: Option<&Value>, next: &Value) -> Result<(), FsError> {
     let file = journal_file(env, m);
     let tmp = format!("{file}.{}.tmp", std::process::id());
-    files::write_file(&tmp, xenonet_text::json::stringify(&json!({ "previous": pointer(previous), "next": pointer(Some(next)) }), 0).as_bytes(), Some(0o600))?;
+    files::write_file(&tmp, xenolib_text::json::stringify(&json!({ "previous": pointer(previous), "next": pointer(Some(next)) }), 0).as_bytes(), Some(0o600))?;
     files::rename(&tmp, &file)
 }
 
@@ -550,7 +550,7 @@ async fn recover(host: &dyn Lifecycle, env: &Env, ctx: &Ctx, life: &Life) -> Res
         Err(e) if e.is("ENOENT") => return Ok(Value::Null),
         Err(e) => return Err(e.into()),
     };
-    let record = xenonet_text::json::parse(&text).map_err(|e| Failure::msg(e.to_string()))?;
+    let record = xenolib_text::json::parse(&text).map_err(|e| Failure::msg(e.to_string()))?;
     let valid = |v: Option<&Value>| truthy(v) && crate::packages::is_semver(v.and_then(|v| v.get("version"))) && crate::packages::is_sha(v.and_then(|v| v.get("sha256")));
     let previous = record.get("previous");
     let next = match record.get("next") {
@@ -607,7 +607,7 @@ async fn install_bundle_locked(host: &dyn Lifecycle, bundle: &str, env: &Env, co
     let m = &ctx.machine;
     recover(host, env, ctx, life).await?;
     let text = files::read_text(&NATIVE.join(&[bundle, "components.json"]))?;
-    let manifest = xenonet_text::json::parse(&text).map_err(|e| Failure::msg(e.to_string()))?;
+    let manifest = xenolib_text::json::parse(&text).map_err(|e| Failure::msg(e.to_string()))?;
     let Some(Value::Array(items)) = manifest.get("packages") else { return Err(Failure::type_error("manifest.packages is not iterable")) };
     let mut earlier = None;
     for item in items {

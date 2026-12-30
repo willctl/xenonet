@@ -3,7 +3,7 @@
 //! the service.
 
 use serde_json::Value;
-use xenonet_text::json;
+use xenolib_text::json;
 
 pub mod net;
 

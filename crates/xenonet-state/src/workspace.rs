@@ -7,10 +7,10 @@
 
 use serde_json::{json, Value};
 use std::path::Path;
-use xenonet_os::nodepath::NATIVE;
-use xenonet_os::paths::{self, is_under, path_key};
-use xenonet_text::json::number_string;
-use xenonet_text::text::{display, trim, truthy};
+use xenolib_os::nodepath::NATIVE;
+use xenolib_os::paths::{self, is_under, path_key};
+use xenolib_text::json::number_string;
+use xenolib_text::text::{display, trim, truthy};
 
 // paths.tilde: nothing to do without a home.
 fn tilde(text: &str, home: &str) -> String {
@@ -95,7 +95,7 @@ fn privacy(shown: &str, platform: &str) -> String {
 }
 
 fn code_of(e: &std::io::Error) -> String {
-    xenonet_os::fs::code_of(e).map_or_else(|| "undefined".into(), String::from)
+    xenolib_os::fs::code_of(e).map_or_else(|| "undefined".into(), String::from)
 }
 
 /// Whether XenoNet can read a folder as its projects folder: { ok, path,
@@ -107,7 +107,7 @@ pub fn validate(input: Option<&Value>, home: &str, platform: &str) -> Value {
     let shown = tilde(&d, home);
     let st = match std::fs::metadata(&d) {
         Ok(m) => Some(m),
-        Err(e) if matches!(e.kind(), std::io::ErrorKind::NotFound) || xenonet_os::fs::code_of(&e) == Some("ENOTDIR") => None,
+        Err(e) if matches!(e.kind(), std::io::ErrorKind::NotFound) || xenolib_os::fs::code_of(&e) == Some("ENOTDIR") => None,
         Err(e) => return no(format!("XenoNet can't reach {shown} ({}).{}", code_of(&e), privacy(&shown, platform))),
     };
     let Some(st) = st else { return no(format!("{shown} doesn't exist.")) };

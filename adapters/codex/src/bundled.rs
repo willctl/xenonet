@@ -1,8 +1,8 @@
 //! The codex XenoNet runs: the ones the ChatGPT desktop app ships, and
 //! which one a session is started with.
 
+use xenolib_os::paths::{join_all, on_path};
 use xenonet_adapter::dirs::{CliEnv, Env, Look};
-use xenonet_os::paths::{join_all, on_path};
 
 /// The codex binaries that ship inside the ChatGPT desktop app, newest
 /// first, so the protocol matches whatever is writing ~/.codex.

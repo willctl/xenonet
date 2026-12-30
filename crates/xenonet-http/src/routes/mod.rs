@@ -36,11 +36,11 @@ use serde_json::{json, Value};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
-use xenonet_model::ids::is_actor_agent;
-use xenonet_model::ids::YOU;
-use xenonet_os::log::{log_dir, read_logs, summarize, LEVELS};
-use xenonet_os::sync::Locked;
-use xenonet_text::text::{display, to_number, truthy};
+use xenolib_model::ids::is_actor_agent;
+use xenolib_model::ids::YOU;
+use xenolib_os::log::{log_dir, read_logs, summarize, LEVELS};
+use xenolib_os::sync::Locked;
+use xenolib_text::text::{display, to_number, truthy};
 
 pub const SERVICE_API: (u32, u32) = (1, 1);
 pub const CONSOLE_API: (u32, u32) = (1, 1);
@@ -120,7 +120,7 @@ async fn api_inner(ctx: &Arc<Ctx>, req: &mut Req) -> Answer {
         let to = body.get("to").and_then(Value::as_str).unwrap_or("").to_string();
         // Any agent by its agt_, this machine's or another's.
         let local_id = |id: &str| ctx.cores.apps.is_session_id(id) || is_actor_agent(id);
-        if !(local_id(&to) || xenonet_model::ids::AgentId::parse(&to).is_ok()) {
+        if !(local_id(&to) || xenolib_model::ids::AgentId::parse(&to).is_ok()) {
             return Ok(Reply::coded(400, "bad-request", "write to a session or an actor by its id (claude:<session id>, actor:<slug>, or its agt_)"));
         }
         let envelope = attest(Sender { id: YOU, kind: "you", name: Some("you".into()), product: None }, "window", &Value::Null, &ctx.config.home, ctx.now());
@@ -203,7 +203,7 @@ async fn api_inner(ctx: &Arc<Ctx>, req: &mut Req) -> Answer {
                 "instance": ctx.config.instance,
                 "pid": std::process::id(),
                 // The program this service is, as a firewall knows it.
-                "exe": xenonet_os::fs::running_exe(),
+                "exe": xenolib_os::fs::running_exe(),
                 "sources": cores.state.sources().unwrap_or_else(|_| json!([])),
                 "blocks": cores.state.blocks().unwrap_or_else(|_| json!([])),
             }),
@@ -215,8 +215,8 @@ async fn api_inner(ctx: &Arc<Ctx>, req: &mut Req) -> Answer {
         let body = req.json(8192).await.ok();
         if let Some(message) = body.as_ref().and_then(|b| b.get("message")).and_then(Value::as_str) {
             let stack = body.as_ref().and_then(|b| b.get("stack")).and_then(Value::as_str).filter(|s| !s.is_empty());
-            let err = stack.map(|s| xenonet_os::log::ErrInfo { message: Some(message.to_string()), stack: Some(xenonet_text::utf16::whole_head(s, 3000).to_string()), code: None });
-            ctx.log("error", "page.uncaught", xenonet_text::utf16::whole_head(message, 1000), err.as_ref(), None);
+            let err = stack.map(|s| xenolib_os::log::ErrInfo { message: Some(message.to_string()), stack: Some(xenolib_text::utf16::whole_head(s, 3000).to_string()), code: None });
+            ctx.log("error", "page.uncaught", xenolib_text::utf16::whole_head(message, 1000), err.as_ref(), None);
         }
         return Ok(Reply::json(200, json!({ "ok": true })));
     }
@@ -234,7 +234,7 @@ async fn api_inner(ctx: &Arc<Ctx>, req: &mut Req) -> Answer {
             let code = req.param("code").filter(|c| !c.is_empty()).map(str::to_string);
             read_logs(Path::new(&log_dir(&ctx.config.state_dir)), since, &level, component.as_deref(), code.as_deref(), limit.max(0.0) as usize)
         };
-        let at = xenonet_text::json::number(now);
+        let at = xenolib_text::json::number(now);
         return Ok(Reply::json(200, if req.param("summary") == Some("1") { json!({ "at": at, "summary": summarize(&entries) }) } else { json!({ "at": at, "entries": entries }) }));
     }
 
@@ -440,7 +440,7 @@ async fn api_inner(ctx: &Arc<Ctx>, req: &mut Req) -> Answer {
             })
             .collect();
         let line = std::iter::once(app.to_string()).chain(words).collect::<Vec<_>>().join(" ");
-        return Ok(Reply::json(200, json!({ "app": app, "model": model, "dir": dir, "folder": xenonet_os::paths::tilde(&dir, &ctx.config.home), "command": line })));
+        return Ok(Reply::json(200, json!({ "app": app, "model": model, "dir": dir, "folder": xenolib_os::paths::tilde(&dir, &ctx.config.home), "command": line })));
     }
 
     if m == "GET" && route == "/api/graph" {
@@ -468,7 +468,7 @@ async fn api_inner(ctx: &Arc<Ctx>, req: &mut Req) -> Answer {
     if m == "GET" && route == "/api/history" {
         let now = ctx.now();
         let since = num_or(req, "since", now - 24.0 * 3600e3);
-        return Ok(Reply::json(200, json!({ "events": cores.state.history_since(since)?, "now": xenonet_text::json::number(now) })));
+        return Ok(Reply::json(200, json!({ "events": cores.state.history_since(since)?, "now": xenolib_text::json::number(now) })));
     }
     if m == "GET" && route == "/api/search" {
         let q = req.param("q").unwrap_or("").to_string();
@@ -534,7 +534,7 @@ async fn api_inner(ctx: &Arc<Ctx>, req: &mut Req) -> Answer {
                 None => None,
             };
             let target = body.get("target").and_then(Value::as_str).filter(|t| ["claude", "codex"].contains(t));
-            let brief = body.get("brief").and_then(Value::as_str).filter(|b| !xenonet_text::text::is_blank(b) && b.encode_utf16().count() <= MAX_BRIEF);
+            let brief = body.get("brief").and_then(Value::as_str).filter(|b| !xenolib_text::text::is_blank(b) && b.encode_utf16().count() <= MAX_BRIEF);
             let (Some(node), Some(target), Some(brief)) = (node.filter(|n| n["kind"] == "session"), target, brief) else {
                 return Ok(Reply::error(400, "bad handoff"));
             };
@@ -889,10 +889,10 @@ async fn api_inner(ctx: &Arc<Ctx>, req: &mut Req) -> Answer {
         let timeout = to_number(body.get("timeout"));
         let ms = 30e3 + (if timeout.is_nan() { 0.0 } else { timeout }).min(120e3);
         return Ok(match tokio::time::timeout(Duration::from_millis(ms.max(0.0) as u64), components.console(body)).await {
-            Err(_) => Reply::error(504, format!("XenoNet Dev didn't answer in {}s", xenonet_text::json::number_string(ms / 1000.0))),
+            Err(_) => Reply::error(504, format!("XenoNet Dev didn't answer in {}s", xenolib_text::json::number_string(ms / 1000.0))),
             Ok(Err(e)) => Reply::error(400, e),
             // Always JSON: a result can be a string.
-            Ok(Ok(result)) => Reply::raw(200, xenonet_text::json::stringify(&result, 0), &[]),
+            Ok(Ok(result)) => Reply::raw(200, xenolib_text::json::stringify(&result, 0), &[]),
         });
     }
 
@@ -956,7 +956,7 @@ pub(crate) fn current_theme(ctx: &Ctx) -> Result<Value, CoreError> {
 /// A session by its id, or by its agent's agt_ when it's this machine's
 /// (as another machine's window read names it).
 fn session_of(ctx: &Ctx, id: String) -> String {
-    if xenonet_model::ids::AgentId::parse(&id).is_err() {
+    if xenolib_model::ids::AgentId::parse(&id).is_err() {
         return id;
     }
     ctx.cores.engine.session_of_agent(&id).ok().flatten().unwrap_or(id)
@@ -990,8 +990,8 @@ fn waits_on_you(ctx: &Ctx) -> Result<Value, CoreError> {
 }
 
 fn sessions(ctx: &Ctx, req: &Req) -> Result<Value, CoreError> {
-    let q = xenonet_text::text::trim(req.param("q").unwrap_or("")).to_lowercase();
-    let words: Vec<&str> = q.split(xenonet_text::text::is_space).filter(|w| !w.is_empty()).collect();
+    let q = xenolib_text::text::trim(req.param("q").unwrap_or("")).to_lowercase();
+    let words: Vec<&str> = q.split(xenolib_text::text::is_space).filter(|w| !w.is_empty()).collect();
     let cwd = req.param("cwd").map(str::to_string);
     let sep = if cfg!(windows) { '\\' } else { '/' };
     let under = |dir: &Value| -> bool {
@@ -1203,7 +1203,7 @@ fn simulate(ctx: &Arc<Ctx>, kind: &Value, body: &Value) -> Result<Option<Value>,
             }
         };
         let transport = actors.remote_of(&a).and_then(|r| r.get("transports").and_then(|t| t.get(0)).cloned()).unwrap_or(Value::Null);
-        ctx.broadcast("remote-read", &json!({ "actor": a, "transport": transport, "reach": reach, "at": xenonet_text::json::number(ctx.now()) }));
+        ctx.broadcast("remote-read", &json!({ "actor": a, "transport": transport, "reach": reach, "at": xenolib_text::json::number(ctx.now()) }));
         return Ok(Some(json!({ "ok": true, "kind": kind_s, "a": a, "reach": reach })));
     }
     if kind_s.starts_with("actor-") {
@@ -1238,7 +1238,7 @@ fn simulate(ctx: &Arc<Ctx>, kind: &Value, body: &Value) -> Result<Option<Value>,
             cores.doctor.last().and_then(|l| l["results"].as_array().cloned()).unwrap_or_default().into_iter().filter(|r| r["id"] != problem["id"]).collect();
         results.push(problem.clone());
         let results = Value::Array(results);
-        let now = xenonet_text::json::number(ctx.now());
+        let now = xenolib_text::json::number(ctx.now());
         cores.doctor.report(json!({ "at": now, "ms": 1, "results": results, "summary": cores.doctor.summarize(&results)? }))?;
         crate::glue::notify_doctor(ctx, &[problem]);
         return Ok(Some(json!({ "ok": true, "kind": kind_s })));

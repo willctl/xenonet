@@ -12,5 +12,5 @@ if (existing.status === 0) {
   if (!JSON.parse(existing.stdout).isDraft) throw new Error("This release is already public. Ship a new version instead of replacing its files.");
   execFileSync("gh", ["release", "upload", tag, ...assets, "--clobber"], { stdio: "inherit" });
 } else {
-  execFileSync("gh", ["release", "create", tag, ...assets, "--verify-tag", "--draft", "--title", `XenoNet ${pkg.version}`, "--notes-file", `docs/releases/${pkg.version}.md`], { stdio: "inherit" });
+  execFileSync("gh", ["release", "create", tag, ...assets, "--verify-tag", "--draft", "--title", `XenoNet ${pkg.version}`, "--notes-from-tag"], { stdio: "inherit" });
 }

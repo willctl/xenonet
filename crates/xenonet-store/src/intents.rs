@@ -3,7 +3,7 @@
 //! what came of it. Every machine of the network keeps the intents it
 //! hears of, from the maker's feed, and the reports on them from the
 //! target's; what may change one is the runtime's to decide
-//! (xenonet-authz), never the store's.
+//! (xenolib-authz), never the store's.
 //!
 //! An intent moves through `made` → `assigned` → `running` → `done`,
 //! `failed`, `cancelled` or `expired`, and only forward: a move names the
@@ -112,7 +112,7 @@ pub struct IntentRow {
     pub project: String,
     pub app: String,
     /// The machine it's worked on, by its host id, or `@any`
-    /// (`xenonet_authz::ANY_MACHINE`) for any its delegation names.
+    /// (`xenolib_authz::ANY_MACHINE`) for any its delegation names.
     pub target: String,
     pub goal: String,
     pub until: i64,

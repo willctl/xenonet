@@ -5,6 +5,8 @@
 // second reader of those pages, not the provider's word: a rate that moves in
 // it says to go and look at the page.
 import fs from "node:fs";
+import path from "node:path";
+import { libraryRoot } from "./xenolib.mjs";
 
 export const LITELLM = "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json";
 
@@ -18,7 +20,7 @@ export async function read(run, url) {
 const perMillion = (v) => (typeof v === "number" ? Math.round(v * 1e6 * 1e6) / 1e6 : undefined);
 
 // LiteLLM's names for the rates pricing.json has, as the tests in
-// crates/xenonet-model/src/usage/pricing.rs name them.
+// crates/xenolib-model/src/usage/pricing.rs name them.
 const RATES = {
   input: "input_cost_per_token",
   output: "output_cost_per_token",
@@ -46,7 +48,7 @@ function rates(row, { over, priority }) {
 // dropped is in the notes.
 export async function litellm(run, provider, { prefix = "", over, priority = false }) {
   const table = JSON.parse(await read(run, LITELLM));
-  const ours = JSON.parse(fs.readFileSync(new URL("../crates/xenonet-model/src/usage/pricing.json", import.meta.url), "utf8"));
+  const ours = JSON.parse(fs.readFileSync(path.join(libraryRoot(), "crates/xenolib-model/src/usage/pricing.json"), "utf8"));
   const prices = {};
   const notes = [];
   for (const m of ours.models.filter((m) => m.provider === provider)) {

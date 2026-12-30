@@ -22,9 +22,9 @@ use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use xenonet_os::sync::Locked;
-use xenonet_text::ordered::OrderedMap;
-use xenonet_text::version::Version;
+use xenolib_os::sync::Locked;
+use xenolib_text::ordered::OrderedMap;
+use xenolib_text::version::Version;
 
 // ---------- versions ----------
 
@@ -601,7 +601,7 @@ impl Readers {
 
 fn variant_string(v: Option<&[Value]>) -> String {
     // String(variant), as the JS compares them: a list joined with commas.
-    v.map_or("null".into(), |v| v.iter().map(|x| xenonet_text::text::join_item(Some(x))).collect::<Vec<_>>().join(","))
+    v.map_or("null".into(), |v| v.iter().map(|x| xenolib_text::text::join_item(Some(x))).collect::<Vec<_>>().join(","))
 }
 
 fn value_at<'a>(record: &'a Value, keys: &[Key]) -> Option<&'a Value> {

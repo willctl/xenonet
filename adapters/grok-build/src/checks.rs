@@ -4,11 +4,11 @@
 
 use async_trait::async_trait;
 use serde_json::Value;
+use xenolib_os::nodepath::style_of;
+use xenolib_text::text::{display, truthy};
+use xenolib_text::units::plural;
 use xenonet_adapter::check::{connected, folder, installed, list, privacy_fix, Facts, Folder, Release};
 use xenonet_adapter::{platform, Check, CheckCtx, CheckRow, Slot, Stop, Verdict};
-use xenonet_os::nodepath::style_of;
-use xenonet_text::text::{display, truthy};
-use xenonet_text::units::plural;
 
 /// The checks, in the order they show.
 pub fn all() -> Vec<Box<dyn Check>> {

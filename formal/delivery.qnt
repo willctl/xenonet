@@ -1,9 +1,9 @@
 // Feed delivery (docs/design/direction.md, verification plan row 2).
 //
 // What a receiver does with the entries of an author's feed
-// (crates/xenonet-log/src/feed.rs), as phase 5 extends it: kept entries
-// name the id of the entry before them (revision 11d), a compact entry
-// stands for the range before it (revision 15), and a revoked proof is
+// (XenoLib, crates/xenolib-log/src/feed.rs): kept entries
+// name the id of the entry before them, a compact entry
+// stands for the range before it, and a revoked proof is
 // refused by store order. The receivers here run that rule; everything
 // around them may misbehave.
 //
@@ -43,7 +43,7 @@ module deliveryCore {
   pure val MAX_LOOSE = 2
   pure val MAX_TIME = 6
   // Loose entries older than this are refused, and their dedupe records
-  // may be pruned (revision 12d).
+  // may be pruned.
   pure val RETENTION = 2
   // Longer than any chain: MAX_INC * MAX_SEQ entries plus the origin.
   pure val DEPTH = 14

@@ -271,7 +271,7 @@ pub fn problems(project: &str, rule: &Value, check: &Value, commits: &[Commit]) 
 fn git(dir: &str, args: &[&str]) -> Result<String, String> {
     let mut cmd = Command::new("git");
     cmd.arg("-C").arg(dir).args(args);
-    xenonet_os::process::Background::no_window(&mut cmd);
+    xenolib_os::process::Background::no_window(&mut cmd);
     let out = cmd.output().map_err(|e| format!("couldn't run git: {e}"))?;
     if out.status.success() {
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
@@ -370,7 +370,7 @@ fn hook(args: &[String], flags: &Flags) -> Done {
     let folder = folder_arg(args.get(2));
     let file = hook_path(&folder)?;
     let ours = std::fs::read_to_string(&file).map(|t| t.lines().any(|l| l == MARK));
-    let shown = xenonet_os::paths::tilde(&file.to_string_lossy(), &sys::home());
+    let shown = xenolib_os::paths::tilde(&file.to_string_lossy(), &sys::home());
     let done = |text: String| -> Done {
         if flags.on("json") {
             json(&json!({ "hook": file.to_string_lossy(), "done": what }));

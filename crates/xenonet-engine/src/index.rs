@@ -29,8 +29,8 @@ use serde_json::Value;
 use std::cmp::Ordering;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
-use xenonet_os::sync::Locked;
-use xenonet_text::text::{display, truthy};
+use xenolib_os::sync::Locked;
+use xenolib_text::text::{display, truthy};
 
 /// How often the index is rebuilt from the scans, whatever was pushed.
 pub const RECONCILE_MS: f64 = 60e3;

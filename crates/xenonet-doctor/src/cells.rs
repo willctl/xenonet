@@ -12,8 +12,8 @@
 use crate::checks::{info, ok, unreadable, warn, Ctx};
 use adytum::doctor::{Finding, Verdict};
 use serde_json::{json, Value};
-use xenonet_os::error::Failure;
-use xenonet_text::units::plural;
+use xenolib_os::error::Failure;
+use xenolib_text::units::plural;
 
 /// The checks, in order: id, group and title.
 pub const CHECKS: [(&str, &str, &str); 3] = [

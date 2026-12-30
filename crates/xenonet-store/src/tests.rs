@@ -1,6 +1,6 @@
 use super::*;
-use xenonet_id::sign::{KeyHome, SeedSigner};
-use xenonet_log::person::{self, PersonChain, PersonPolicy, SALT_BYTES};
+use xenolib_id::sign::{KeyHome, SeedSigner};
+use xenolib_log::person::{self, PersonChain, PersonPolicy, SALT_BYTES};
 
 fn folder(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("xenonet-store-{name}-{}", std::process::id()));
@@ -205,7 +205,7 @@ fn what_you_saved_keeps_the_order_it_was_saved_in() {
     let db = Db::memory().unwrap();
     db.set_layout(&[("b".into(), Some([1.0, 2.0, 3.5])), ("a".into(), Some([0.0, 0.0, 0.0]))]).unwrap();
     db.set_layout(&[("b".into(), Some([4.0, 4.0, 4.0]))]).unwrap();
-    assert_eq!(xenonet_text::json::stringify(&db.layout().unwrap(), 0), r#"{"b":{"x":4,"y":4,"z":4},"a":{"x":0,"y":0,"z":0}}"#, "a place moved keeps its turn");
+    assert_eq!(xenolib_text::json::stringify(&db.layout().unwrap(), 0), r#"{"b":{"x":4,"y":4,"z":4},"a":{"x":0,"y":0,"z":0}}"#, "a place moved keeps its turn");
     db.set_layout(&[("b".into(), None)]).unwrap();
     assert_eq!(db.layout().unwrap().as_object().unwrap().len(), 1);
     db.set_setting("theme", Some(&serde_json::json!("rime"))).unwrap();
@@ -267,8 +267,8 @@ fn the_store_is_the_owners_alone() {
 mod feeds {
     use super::*;
     use crate::feed::WriterAt;
-    use xenonet_id::sign::Signer;
-    use xenonet_log::feed::{Feed, Kind, Offer, Pos, Verified, Writer};
+    use xenolib_id::sign::Signer;
+    use xenolib_log::feed::{Feed, Kind, Offer, Pos, Verified, Writer};
 
     const NET: &str = "net_00112233445566778899aabbccddeeff";
 
@@ -361,7 +361,7 @@ mod feeds {
     }
 
     /// The author writes through the store, as the network does.
-    fn put(db: &Db, w: &Writer, e: &xenonet_log::feed::FeedEntry) {
+    fn put(db: &Db, w: &Writer, e: &xenolib_log::feed::FeedEntry) {
         let at = WriterAt { inc: w.inc(), kept: w.kept(), loose: w.loose(), link: w.link(), head: w.head() };
         db.put_feed_writer(NET, &author().public().id(), at, Some(e)).unwrap();
     }
@@ -394,7 +394,7 @@ mod feeds {
         assert_eq!(db.feed_held_count(NET).unwrap(), 0, "the held claim is dropped");
         assert_eq!(f.offer(written[1].clone().verify(&k.public()).unwrap()).unwrap(), Offer::Duplicate, "the chain's id is kept for the place it skipped");
         let id = k.public().id();
-        let open: Vec<Pos> = xenonet_log::feed::FeedStore::open_upto(&db.feeds(), &id, NET, c.pos()).unwrap().into_iter().map(|o| o.at).collect();
+        let open: Vec<Pos> = xenolib_log::feed::FeedStore::open_upto(&db.feeds(), &id, NET, c.pos()).unwrap().into_iter().map(|o| o.at).collect();
         assert_eq!(open, [written[0].pos(), c.pos()]);
         // A new member gets the whole range: the live claim and three headers.
         let fresh = author_db.feed_compacted(NET, Pos::ORIGIN).unwrap().unwrap();
@@ -408,7 +408,7 @@ mod feeds {
 
     #[test]
     fn loose_records_are_pruned_past_their_dedupe_period() {
-        use xenonet_log::feed::LOOSE_DEDUPE_MS;
+        use xenolib_log::feed::LOOSE_DEDUPE_MS;
         let db = Db::memory().unwrap();
         let k = author();
         let t = 1_792_000_000_000;
@@ -452,7 +452,7 @@ fn what_belongs_together_is_one_commit() {
     let claim = json!({ "project": "prj_x", "path": "src/a.rs", "agent": "claude:a", "author": "xns1_me", "created_at": 1.0, "expires_at": 9e12 });
     one("a claim", &|| s.claim(&claim).unwrap());
     one("the claim made again", &|| s.claim(&claim).unwrap());
-    let named: Vec<_> = (0..500u32).map(|i| (xenonet_model::ids::AgentId::from_bytes(&std::array::from_fn(|b| (i >> (8 * (b % 4))) as u8)), None)).collect();
+    let named: Vec<_> = (0..500u32).map(|i| (xenolib_model::ids::AgentId::from_bytes(&std::array::from_fn(|b| (i >> (8 * (b % 4))) as u8)), None)).collect();
     one("a presence naming 500 agents", &|| assert_eq!(s.db().remote_agents(&named, "xns1_laptop", 1000).unwrap(), vec![true; 500]));
     let before = commits(&dir);
     s.db().remote_agents(&named, "xns1_laptop", 30_000).unwrap();

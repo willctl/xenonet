@@ -321,7 +321,7 @@ impl A2aStore {
                 c.prepare("SELECT actor, last_at, target, (SELECT count(*) FROM a2a_loose l WHERE l.actor = a.actor) FROM a2a_agents a ORDER BY last_at DESC LIMIT 200")?;
             let rows = st.query_map([], |r| {
                 let (id, at, target, aside): (String, f64, Option<String>, i64) = (r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?);
-                Ok(json!({ "id": id, "lastAt": xenonet_text::json::number(at), "target": target, "aside": aside }))
+                Ok(json!({ "id": id, "lastAt": xenolib_text::json::number(at), "target": target, "aside": aside }))
             })?;
             Ok(rows.collect::<Result<Vec<_>, _>>()?)
         })
@@ -537,7 +537,7 @@ impl A2aStore {
             let mut st = c.prepare("DELETE FROM a2a_loose WHERE actor = ? RETURNING message, sender, text, at")?;
             let rows = st.query_map([actor], |r| {
                 let (id, sender, text, at): (i64, Option<String>, String, f64) = (r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?);
-                Ok((id, json!({ "id": id, "from": { "id": sender }, "to": "you", "text": text, "at": xenonet_text::json::number(at) })))
+                Ok((id, json!({ "id": id, "from": { "id": sender }, "to": "you", "text": text, "at": xenolib_text::json::number(at) })))
             })?;
             let mut rows = rows.collect::<Result<Vec<_>, _>>()?;
             rows.sort_by_key(|(id, _)| *id);

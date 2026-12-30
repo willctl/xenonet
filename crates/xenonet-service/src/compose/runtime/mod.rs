@@ -10,7 +10,7 @@
 //! the network, authz's decisions, the actors and the api's cores, which
 //! no library crate holds together. Where text from another machine or an
 //! actor comes in (`network`'s message_in and handoff_in, `asks::ask_in`,
-//! `starts::start_in`) it becomes xenonet-authz's `Information`, which
+//! `starts::start_in`) it becomes xenolib-authz's `Information`, which
 //! converts into no request, token or authorization.
 
 // The service's traits answer with its CoreError, and a command that
@@ -126,7 +126,7 @@ pub fn open_store(state_dir: &str, env: &WireEnv) -> Option<Arc<Db>> {
             // The ids it mints, the same each run for the golden files,
             // which name a seed.
             if let Ok(seed) = std::env::var("XENONET_IDS_SEED") {
-                db.use_ids(xenonet_model::ids::Ids::seeded(&seed));
+                db.use_ids(xenolib_model::ids::Ids::seeded(&seed));
             }
             Some(Arc::new(db))
         }
@@ -140,13 +140,13 @@ pub fn open_store(state_dir: &str, env: &WireEnv) -> Option<Arc<Db>> {
 /// The store's random ids from `seed` from now on: the same ids each run,
 /// for a made-up world.
 pub fn seed_ids(db: &Db, seed: &str) {
-    db.use_ids(xenonet_model::ids::Ids::seeded(seed));
+    db.use_ids(xenolib_model::ids::Ids::seeded(seed));
 }
 
 /// The runtime, made on the map the cores already have; None without the
 /// store (`Setup::db`), and the engine's routes stay pending.
 pub fn runtime(cores: &Cores, setup: Setup, env: &WireEnv) -> Option<Arc<Runtime>> {
-    let now = xenonet_text::time::now_ms();
+    let now = xenolib_text::time::now_ms();
     let mut life = Lifecycle::new(now);
     let opened = EngineStore::new(setup.db.clone()?, now);
     let store = match opened {
@@ -380,7 +380,7 @@ pub fn platform() -> &'static str {
 
 /// Whether a process still runs, a process of another user's included.
 pub fn alive(pid: f64) -> bool {
-    pid.is_finite() && pid.fract() == 0.0 && pid > 0.0 && pid <= f64::from(i32::MAX) && xenonet_os::process::running(pid as u32, true)
+    pid.is_finite() && pid.fract() == 0.0 && pid > 0.0 && pid <= f64::from(i32::MAX) && xenolib_os::process::running(pid as u32, true)
 }
 
 /// A time in epoch ms as the console's notices write it in an English
@@ -389,7 +389,7 @@ pub fn time_of(ms: f64) -> String {
     if !ms.is_finite() {
         return "Invalid Date".into();
     }
-    let local = ms + xenonet_text::utf16::local_offset_ms(ms);
+    let local = ms + xenolib_text::utf16::local_offset_ms(ms);
     let minutes = (local / 60e3).floor() as i64;
     let (h, m) = (minutes.div_euclid(60).rem_euclid(24), minutes.rem_euclid(60));
     let (h12, half) = (if h % 12 == 0 { 12 } else { h % 12 }, if h < 12 { "AM" } else { "PM" });
@@ -398,10 +398,10 @@ pub fn time_of(ms: f64) -> String {
 
 /// The start of a time's local day, in epoch ms.
 pub fn day_start(ms: f64) -> f64 {
-    let off = xenonet_text::utf16::local_offset_ms(ms);
+    let off = xenolib_text::utf16::local_offset_ms(ms);
     let start = ((ms + off) / 86400e3).floor() * 86400e3;
     // Midnight's own offset, which differs on a day the clocks change.
-    start - xenonet_text::utf16::local_offset_ms(start - off)
+    start - xenolib_text::utf16::local_offset_ms(start - off)
 }
 
 #[cfg(test)]

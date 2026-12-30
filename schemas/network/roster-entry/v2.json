@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://xenonet.dev/schemas/network/roster-entry/v2.json",
-  "$comment": "Written from crates/xenonet-model by cargo test -p xenonet-model. Change the type there, not this file.",
+  "$comment": "Written from crates/xenolib-model by cargo test -p xenolib-model. Change the type there, not this file.",
   "title": "A roster entry",
   "description": "One link in a network's chain of hosts: who joined, who left, who's the gateway, each one's settings and transport keys, the network's relays and mailboxes, and which hosts signed it, with the person's presence where it admits or widens.",
   "type": "object",

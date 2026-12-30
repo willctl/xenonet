@@ -25,7 +25,7 @@ pub fn specs(env: &ListerEnv<'_>) -> Vec<WatchSpec> {
 // The session a desktop record is of, as its cliSessionId names it.
 fn desktop_session(path: &Path) -> Option<String> {
     let text = std::fs::read_to_string(path).ok()?;
-    let v = xenonet_text::json::parse(&text).ok()?;
+    let v = xenolib_text::json::parse(&text).ok()?;
     v.get("cliSessionId").and_then(serde_json::Value::as_str).filter(|s| !s.is_empty()).map(str::to_string)
 }
 

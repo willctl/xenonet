@@ -6,8 +6,8 @@
 
 use crate::http;
 use std::time::Duration;
-use xenonet_text::json::{self, number_string, Value};
-use xenonet_text::text::{display, to_number};
+use xenolib_text::json::{self, number_string, Value};
+use xenolib_text::text::{display, to_number};
 
 pub const XENONET_PORT: u16 = 47840;
 pub const DEMO_PORT: u16 = 47841;

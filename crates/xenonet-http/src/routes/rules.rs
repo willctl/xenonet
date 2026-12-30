@@ -27,7 +27,7 @@
 //!   the hook's body names.
 //! - `Checked(scope)`: a read that matters. The window, the service's own
 //!   reads, a session in x-xenonet-agent whose process passes the check,
-//!   or your own terminal; decided through xenonet-authz with the process
+//!   or your own terminal; decided through xenolib-authz with the process
 //!   check as the agent's attestation, where an unchecked caller doesn't
 //!   read it. Never an actor's token: actors read through their grants.
 //! - `You`: the window, or your own terminal (not from under an agent or
@@ -37,7 +37,7 @@
 //! - `Session`: a session named in x-xenonet-agent, its process checked
 //!   here; the handler gets the verdict in `req.by.session`.
 //! - `Actor`: an actor's token, which the handler decides as the actor
-//!   (ActorCaller, through xenonet-authz), with the right the row's act
+//!   (ActorCaller, through xenolib-authz), with the right the row's act
 //!   names.
 //!
 //! A row lists the kinds it takes. With a token the caller is the actor,
@@ -82,7 +82,7 @@ pub enum Who {
     Actor,
 }
 
-/// The acts a row names, by authz's names for them (xenonet-authz's
+/// The acts a row names, by authz's names for them (xenolib-authz's
 /// `Action`): the local door decides a message and a handoff; the rest
 /// are their handlers'.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -360,7 +360,7 @@ pub const RULES: &[Rule] = &[
     r("GET",    "/api/a2a", YOU, Nothing),
     r("POST",   "/api/a2a", YOU, Nothing),
     // Outbound actors: the window registers them (with presence), and a
-    // session hands one work, decided by xenonet-authz's delegate rule.
+    // session hands one work, decided by xenolib-authz's delegate rule.
     r("GET",    "/api/a2a/outbound", YOU, Nothing),
     r("POST",   "/api/a2a/outbound/card", WINDOW, Nothing),
     r("POST",   "/api/a2a/outbound", WINDOW, Nothing),
@@ -546,13 +546,13 @@ fn names_elsewhere(ctx: &Ctx, req: &Req) -> bool {
     // an id that starts with @ is another machine's node.
     let far = |s: &str| {
         decode_uri_component(s)
-            .is_some_and(|d| d.starts_with('@') || (xenonet_model::ids::AgentId::parse(&d).is_ok() && ctx.cores.engine.session_of_agent(&d).ok().flatten().is_none()))
+            .is_some_and(|d| d.starts_with('@') || (xenolib_model::ids::AgentId::parse(&d).is_ok() && ctx.cores.engine.session_of_agent(&d).ok().flatten().is_none()))
     };
     req.param("host").is_some_and(|h| !h.is_empty()) || ["a", "b"].iter().any(|k| req.param(k).is_some_and(far)) || req.path.split('/').any(far)
 }
 
 /// Decides `act` for `caller` at this machine's local door (the
-/// composition root's, through xenonet-authz): Ok, or why not.
+/// composition root's, through xenolib-authz): Ok, or why not.
 fn decide(ctx: &Ctx, caller: &Caller, act: Act) -> Result<(), String> {
     ctx.cores.door.decide(caller, act, ctx.now())
 }
@@ -893,7 +893,7 @@ mod tests {
     fn throwaway_ctx(on: bool) -> Arc<Ctx> {
         let mut config = Config::from(&["--demo".to_string()], &|k: &str| (k == "HOME" || k == "USERPROFILE").then(|| "/home/nova".to_string()));
         config.throwaway = on;
-        Arc::new(Ctx::new(config, "0.0.0".into(), crate::cores::Cores::pending(true, true), xenonet_os::log::Log::new(None, "service", None, None, "/home/nova", 1 << 20)))
+        Arc::new(Ctx::new(config, "0.0.0".into(), crate::cores::Cores::pending(true, true), xenolib_os::log::Log::new(None, "service", None, None, "/home/nova", 1 << 20)))
     }
 
     #[cfg(feature = "throwaway")]

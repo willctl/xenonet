@@ -6,10 +6,10 @@ use crate::host::{Desktop, Spawn};
 use crate::protocol::{api_value, negotiate, CONSOLE_API};
 use crate::runtime::{runtime_dir, Env, Machine};
 use serde_json::{json, Value};
-use xenonet_os::error::Failure;
-use xenonet_os::nodepath::NATIVE;
-use xenonet_text::text::truthy;
-use xenonet_text::time::now_ms;
+use xenolib_os::error::Failure;
+use xenolib_os::nodepath::NATIVE;
+use xenolib_text::text::truthy;
+use xenolib_text::time::now_ms;
 
 pub fn no_desktop() -> Value {
     json!({ "instance": "installed", "name": "XenoNet", "controlled": false, "service": true, "page": { "ready": false }, "error": "XenoNet Desktop is closed or restarting." })
@@ -119,17 +119,17 @@ impl Console {
             return self.ready(host, timeout).await;
         }
         let file = NATIVE.join(&[&runtime_dir(&self.env, &self.machine), "desktop.json"]);
-        let desktop = xenonet_os::files::read_text(&file)
+        let desktop = xenolib_os::files::read_text(&file)
             .ok()
-            .and_then(|t| xenonet_text::json::parse(&t).ok())
+            .and_then(|t| xenolib_text::json::parse(&t).ok())
             .ok_or_else(|| Failure::msg("Open XenoNet once to register Desktop, or install the XenoNet bundle."))?;
         let mut env = self.env.clone();
         env.insert("XENONET_SHOW".into(), json!(show));
         env.shift_remove("ELECTRON_RUN_AS_NODE");
         let field = |k: &str| desktop.get(k).cloned().unwrap_or(Value::Null);
         let spawn = Spawn {
-            command: xenonet_text::text::display(&field("command")),
-            args: field("args").as_array().into_iter().flatten().map(xenonet_text::text::display).collect(),
+            command: xenolib_text::text::display(&field("command")),
+            args: field("args").as_array().into_iter().flatten().map(xenolib_text::text::display).collect(),
             cwd: field("cwd").as_str().map(str::to_string),
             env,
             log: None,

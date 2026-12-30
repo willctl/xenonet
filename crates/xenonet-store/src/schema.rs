@@ -1,7 +1,6 @@
 //! The store's tables, and its version: the hash of the statements that
 //! make them. A database made by another schema has another version, and
-//! is refused rather than migrated (docs/design/direction.md: no
-//! backwards compatibility in the rewrite), so a change here is a new
+//! is refused rather than migrated, so a change here is a new
 //! version by itself. Each domain adds its tables here as it moves into
 //! the store.
 

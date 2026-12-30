@@ -17,7 +17,7 @@ members = ["."]
 
 # libfuzzer-sys is the only crate the workspace doesn't have already;
 # async-trait and tokio are for the service's routes and its stand-in cores.
-# The network's targets read xenonet-net's envelopes, chain and services, and the
+# The network's targets read xenolib-net's envelopes, chain and services, and the
 # engine's runtime (xenonet-service's compose/runtime/) for the bodies other
 # hosts send.
 [dependencies]
@@ -36,18 +36,18 @@ xenonet-cursor = { path = "../adapters/cursor" }
 xenonet-gemini-cli = { path = "../adapters/gemini-cli" }
 xenonet-opencode = { path = "../adapters/opencode" }
 xenonet-platforms = { path = "../adapters/all" }
-xenonet-os = { path = "../crates/xenonet-os" }
-xenonet-text = { path = "../crates/xenonet-text" }
+xenolib-os = { git = "https://github.com/willctl/xenolib.git", rev = "7021800758b949261a1665aa632b6b867b45827f" }
+xenolib-text = { git = "https://github.com/willctl/xenolib.git", rev = "7021800758b949261a1665aa632b6b867b45827f" }
 xenonet-blocks = { path = "../crates/xenonet-blocks" }
 xenonet-components = { path = "../crates/xenonet-components" }
 xenonet-engine = { path = "../crates/xenonet-engine" }
 xenonet-store = { path = "../crates/xenonet-store" }
-xenonet-model = { path = "../crates/xenonet-model" }
-xenonet-net = { path = "../crates/xenonet-net" }
+xenolib-model = { git = "https://github.com/willctl/xenolib.git", rev = "7021800758b949261a1665aa632b6b867b45827f" }
+xenolib-net = { git = "https://github.com/willctl/xenolib.git", rev = "7021800758b949261a1665aa632b6b867b45827f" }
 # The roster's owner and their devices' presence, for the network targets.
-xenonet-id = { path = "../crates/xenonet-id" }
-xenonet-log = { path = "../crates/xenonet-log" }
-xenonet-authz = { path = "../crates/xenonet-authz" }
+xenolib-id = { git = "https://github.com/willctl/xenolib.git", rev = "7021800758b949261a1665aa632b6b867b45827f" }
+xenolib-log = { git = "https://github.com/willctl/xenolib.git", rev = "7021800758b949261a1665aa632b6b867b45827f" }
+xenolib-authz = { git = "https://github.com/willctl/xenolib.git", rev = "7021800758b949261a1665aa632b6b867b45827f" }
 xenonet-schema = { path = "../crates/xenonet-schema" }
 xenonet-service = { path = "../crates/xenonet-service" }
 xenonet-sources = { path = "../crates/xenonet-sources" }

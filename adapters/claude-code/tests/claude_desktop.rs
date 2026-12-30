@@ -10,7 +10,7 @@ use xenonet_claude_code::Adapter;
 
 fn contract(name: &str) -> Value {
     let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../integrations/claude-desktop/contract").join(name);
-    xenonet_text::json::parse(&std::fs::read_to_string(file).expect("the contract")).expect("JSON")
+    xenolib_text::json::parse(&std::fs::read_to_string(file).expect("the contract")).expect("JSON")
 }
 
 #[test]
@@ -65,7 +65,7 @@ fn a_session_shows_what_the_desktops_record_says() {
     let mut want = record;
     want["title"] = json!("Refunds");
     want["titleSource"] = json!("user");
-    let got = xenonet_text::json::parse(&std::fs::read_to_string(&file).expect("the record")).expect("JSON");
+    let got = xenolib_text::json::parse(&std::fs::read_to_string(&file).expect("the record")).expect("JSON");
     assert_eq!(got, want);
     std::fs::remove_dir_all(&home).expect("cleaned up");
 }

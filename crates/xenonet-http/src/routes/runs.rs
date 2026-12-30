@@ -151,7 +151,7 @@ async fn who(ctx: &Ctx, req: &mut Req) -> Result<(Value, bool), Reply> {
     if !req.by.window {
         return Err(Reply::coded(403, "weak", AS_YOU));
     }
-    Ok((json!({ "kind": "you", "id": xenonet_model::ids::YOU, "title": "you" }), true))
+    Ok((json!({ "kind": "you", "id": xenolib_model::ids::YOU, "title": "you" }), true))
 }
 
 fn core_reply(r: Result<Value, crate::cores::CoreError>) -> Reply {

@@ -179,14 +179,14 @@ fn in_home(cmd: &mut std::process::Command, home: &str) {
 }
 
 async fn ask_codex(bin: &str, prompt: &str, schema: Option<Value>, codex_home: &str) -> Result<String, String> {
-    let dir = std::env::temp_dir().join(format!("xenonet-codex-{}-{}", std::process::id(), xenonet_text::time::now_ms() as u64));
+    let dir = std::env::temp_dir().join(format!("xenonet-codex-{}-{}", std::process::id(), xenolib_text::time::now_ms() as u64));
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let out = dir.join("last.txt");
     let ready = (|| -> Result<(Option<String>, String), String> {
         let schema_file = match schema {
             Some(s) => {
                 let f = dir.join("schema.json");
-                std::fs::write(&f, xenonet_text::json::stringify(&s, 0)).map_err(|e| e.to_string())?;
+                std::fs::write(&f, xenolib_text::json::stringify(&s, 0)).map_err(|e| e.to_string())?;
                 Some(f.to_string_lossy().into_owned())
             }
             None => None,
@@ -204,7 +204,7 @@ async fn ask_codex(bin: &str, prompt: &str, schema: Option<Value>, codex_home: &
     let args = codex_exec_args(&dir.to_string_lossy(), &out.to_string_lossy(), schema_file.as_deref());
     let ran = async {
         let mut cmd = Command::new(bin);
-        xenonet_os::process::Background::no_window(cmd.as_std_mut());
+        xenolib_os::process::Background::no_window(cmd.as_std_mut());
         in_home(cmd.as_std_mut(), &home);
         let mut child = cmd
             .args(&args)
@@ -224,7 +224,7 @@ async fn ask_codex(bin: &str, prompt: &str, schema: Option<Value>, codex_home: &
         Ok::<_, String>((done.status.code(), stderr))
     }
     .await;
-    let msg = std::fs::read_to_string(&out).map(|t| xenonet_text::text::trim(&t).to_string()).unwrap_or_default();
+    let msg = std::fs::read_to_string(&out).map(|t| xenolib_text::text::trim(&t).to_string()).unwrap_or_default();
     let _ = std::fs::remove_dir_all(&dir);
     let (code, stderr) = ran?;
     if msg.is_empty() {

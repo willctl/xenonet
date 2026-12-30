@@ -13,9 +13,9 @@ publish.workspace = true
 # A checkout's watch specs.
 xenonet-adapter.workspace = true
 # The repo key, normalized as project ids are made from it.
-xenonet-model.workspace = true
+xenolib-model.workspace = true
 # git run without a window, where the ref store isn't files.
-xenonet-os.workspace = true
+xenolib-os.workspace = true
 
 [dev-dependencies]
 # The probe's record of what git writes.

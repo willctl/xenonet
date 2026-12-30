@@ -19,7 +19,7 @@ impl xenonet_adapter::dirs::Look for Disk {
         Ok(out)
     }
     fn mtime(&mut self, p: &str) -> f64 {
-        std::fs::metadata(p).ok().and_then(|m| xenonet_os::fs::mtime_ms_of(&m).ok()).unwrap_or(f64::NAN)
+        std::fs::metadata(p).ok().and_then(|m| xenolib_os::fs::mtime_ms_of(&m).ok()).unwrap_or(f64::NAN)
     }
 }
 
@@ -39,7 +39,7 @@ impl Finds for Found<'_> {
     }
     fn context(&mut self) -> Value {
         let env = xenonet_sources::xenolith::env_of(&Value::Object(self.env.clone()));
-        xenonet_sources::xenolith::find_context_dir(&env, self.home, xenonet_os::platform()).map_or(Value::Null, |(dir, server)| json!({ "dir": dir, "server": server }))
+        xenonet_sources::xenolith::find_context_dir(&env, self.home, xenolib_os::platform()).map_or(Value::Null, |(dir, server)| json!({ "dir": dir, "server": server }))
     }
     fn context_server(&mut self, dir: Option<&str>) -> Value {
         dir.map_or(Value::Null, |d| json!(xenonet_sources::xenolith::context_server_of(d)))
@@ -51,26 +51,26 @@ impl Finds for Found<'_> {
             app_data: var(self.env, "APPDATA"),
             xdg_config_home: var(self.env, "XDG_CONFIG_HOME").filter(|d| !d.is_empty()),
         };
-        xenonet_adapter::dirs::find_claude_desktop_dir(&env, xenonet_os::platform(), self.home, &mut Disk)
+        xenonet_adapter::dirs::find_claude_desktop_dir(&env, xenolib_os::platform(), self.home, &mut Disk)
     }
 }
 
 /// The settings as JSON: its sets as lists.
 pub fn config_json(c: &Settings) -> Value {
-    let env = xenonet_os::fx::env_map();
+    let env = xenolib_os::fx::env_map();
     let argv: Vec<String> = [c.demo.then_some("--demo"), c.dev.then_some("--dev")].into_iter().flatten().map(String::from).collect();
     // Your own home, as os.homedir() reads it; the demo's world moves the
     // folders on top of it.
-    let home = xenonet_os::home_dir(&|k| std::env::var(k).ok());
+    let home = xenolib_os::home_dir(&|k| std::env::var(k).ok());
     let mut finds = Found { world: c.world.as_ref(), env: &env, home: &home };
-    let made = config(&argv, &env, &home, xenonet_os::platform(), &mut finds);
+    let made = config(&argv, &env, &home, xenolib_os::platform(), &mut finds);
     let mut out = Map::new();
     for (k, f) in made.fields {
         let v = match f {
-            Field::Num(n) => xenonet_text::json::number(n),
+            Field::Num(n) => xenolib_text::json::number(n),
             Field::Json(v) => v,
             Field::Set(items) => json!(items),
-            Field::Nums(nums) => Value::Object(nums.into_iter().map(|(k, n)| (k.to_string(), xenonet_text::json::number(n))).collect()),
+            Field::Nums(nums) => Value::Object(nums.into_iter().map(|(k, n)| (k.to_string(), xenolib_text::json::number(n))).collect()),
         };
         out.insert(k.to_string(), v);
     }

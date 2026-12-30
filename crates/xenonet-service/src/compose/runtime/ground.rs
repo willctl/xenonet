@@ -1,5 +1,4 @@
-//! Where the engine decides an act (docs/design/direction.md,
-//! "Authorization"): a `Ground` over the network's facts (xenonet-net's
+//! Where the engine decides an act (docs/design/authorization.md): a `Ground` over the network's facts (xenolib-net's
 //! `Facts`: the network's chain, the person's chain, when governance was
 //! synced) with what only the engine holds added, the asks waiting here;
 //! and the requests the engine builds from an act and the authority it
@@ -29,15 +28,15 @@
 use crate::compose::runtime::Runtime;
 use std::collections::HashMap;
 use std::sync::Arc;
-use xenonet_authz::{
+use xenolib_authz::{
     decide, Act, Action, ActorGrant, ActorSlug, AllowScope, AskId, Asked, Attestation, Consent, Decision, Device, DeviceId, Door, Ground, MachineId, Narrowing, NetworkId,
     PersonId, PersonSigned, Principal, PromptKind, Request, Resource, Role, RootCertificate, SessionId, Set, Settings, StandingGrant, Token, VerifiedPresence, ACTOR_PREFIX,
 };
-use xenonet_id::presence::PresenceBlock;
-use xenonet_id::sign::VerifyingKey;
-use xenonet_net::ground::{Facts, Governance};
-use xenonet_net::identity::Identity;
-use xenonet_os::sync::ReadWrite;
+use xenolib_id::presence::PresenceBlock;
+use xenolib_id::sign::VerifyingKey;
+use xenolib_net::ground::{Facts, Governance};
+use xenolib_net::identity::Identity;
+use xenolib_os::sync::ReadWrite;
 
 /// The network's facts, with the asks waiting here, the revoked tokens,
 /// and the token roots of other machines that came with an act.
@@ -53,9 +52,9 @@ pub struct EngineGround {
     /// token's parse checks each against that machine's signing key.
     pub roots: Vec<RootCertificate>,
     /// What the person shares into the network these facts are for.
-    pub sharing: xenonet_net::share::Sharing,
+    pub sharing: xenolib_net::share::Sharing,
     /// The project each of this machine's sessions named to `place` is in.
-    pub placed: HashMap<String, xenonet_authz::ProjectId>,
+    pub placed: HashMap<String, xenolib_authz::ProjectId>,
     /// The sessions named to `place` that run confined.
     pub confined: std::collections::HashSet<String>,
     /// The consent rows of the sessions a decision is given (by this
@@ -82,11 +81,11 @@ impl Ground for EngineGround {
     /// network; one shown projects sees nothing that sits in none. The
     /// sharing is this network's alone, so another network is never
     /// answered from it.
-    fn sees(&self, network: &NetworkId, project: Option<&xenonet_authz::ProjectId>) -> bool {
+    fn sees(&self, network: &NetworkId, project: Option<&xenolib_authz::ProjectId>) -> bool {
         self.facts.network().as_ref() == Some(network)
             && match project {
                 Some(p) => self.sharing.shows_project(p.as_str()),
-                None => self.sharing == xenonet_net::share::Sharing::All,
+                None => self.sharing == xenolib_net::share::Sharing::All,
             }
     }
     /// An actor is shown when the person shared it into this network by
@@ -100,7 +99,7 @@ impl Ground for EngineGround {
     fn session_confined(&self, session: &SessionId) -> bool {
         self.confined.contains(session.as_str())
     }
-    fn session_project(&self, session: &SessionId) -> Option<xenonet_authz::ProjectId> {
+    fn session_project(&self, session: &SessionId) -> Option<xenolib_authz::ProjectId> {
         self.placed.get(session.as_str()).cloned()
     }
     fn own_machine(&self) -> &MachineId {
@@ -121,7 +120,7 @@ impl Ground for EngineGround {
     /// Revoked when the revoked table holds it, or when the store can't
     /// say.
     fn revoked(&self, revocation_id: &[u8]) -> bool {
-        let id = xenonet_id::codec::hex(revocation_id);
+        let id = xenolib_id::codec::hex(revocation_id);
         self.facts.revoked(revocation_id) || self.store.as_ref().is_some_and(|s| s.with(|s| s.revoked(&id)).map_or(true, |r| r.is_some()))
     }
     fn token_roots(&self, key_id: u32) -> Vec<RootCertificate> {
@@ -145,7 +144,7 @@ impl Ground for EngineGround {
     /// token minted elsewhere has no row here, so it allows nothing.
     fn allow_scope(&self, token: &[u8]) -> Option<AllowScope> {
         let store = self.store.as_ref()?;
-        let row = store.with(|s| s.scope(&xenonet_id::codec::hex(token))).ok().flatten()?;
+        let row = store.with(|s| s.scope(&xenolib_id::codec::hex(token))).ok().flatten()?;
         allow_scope_of(&serde_json::from_str(row.text("allows")?).ok()?)
     }
     fn ask(&self, ask: &AskId) -> Option<Asked> {
@@ -154,24 +153,24 @@ impl Ground for EngineGround {
     fn governance_synced_at(&self) -> Option<i64> {
         self.facts.governance_synced_at()
     }
-    fn grant_projects(&self, token: &[u8]) -> Option<Vec<xenonet_authz::ProjectId>> {
+    fn grant_projects(&self, token: &[u8]) -> Option<Vec<xenolib_authz::ProjectId>> {
         let store = self.store.as_ref()?;
-        let ids = store.with(|s| s.grant_projects(&xenonet_id::codec::hex(token))).ok().flatten()?;
-        Some(ids.iter().filter_map(|p| xenonet_authz::ProjectId::new(p).ok()).collect())
+        let ids = store.with(|s| s.grant_projects(&xenolib_id::codec::hex(token))).ok().flatten()?;
+        Some(ids.iter().filter_map(|p| xenolib_authz::ProjectId::new(p).ok()).collect())
     }
-    fn grant_intents(&self, token: &[u8]) -> Option<Vec<xenonet_authz::IntentId>> {
+    fn grant_intents(&self, token: &[u8]) -> Option<Vec<xenolib_authz::IntentId>> {
         let store = self.store.as_ref()?;
-        let ids = store.with(|s| s.db().grant_intents(&xenonet_id::codec::hex(token))).ok().flatten()?;
-        Some(ids.iter().filter_map(|i| xenonet_authz::IntentId::new(i).ok()).collect())
+        let ids = store.with(|s| s.db().grant_intents(&xenolib_id::codec::hex(token))).ok().flatten()?;
+        Some(ids.iter().filter_map(|i| xenolib_authz::IntentId::new(i).ok()).collect())
     }
     /// The intent as this machine's store keeps it.
-    fn intent(&self, id: &xenonet_authz::IntentId) -> Option<xenonet_authz::HeldIntent> {
+    fn intent(&self, id: &xenolib_authz::IntentId) -> Option<xenolib_authz::HeldIntent> {
         let store = self.store.as_ref()?;
         let i = store.with(|s| s.db().intent(id.as_str())).ok().flatten()?;
-        Some(xenonet_authz::HeldIntent {
+        Some(xenolib_authz::HeldIntent {
             maker: MachineId::new(&i.machine).ok()?,
             target: MachineId::new(i.worked_on().unwrap_or(&i.target)).ok()?,
-            agent: i.agent.as_deref().and_then(|a| xenonet_authz::AgentId::new(a).ok()),
+            agent: i.agent.as_deref().and_then(|a| xenolib_authz::AgentId::new(a).ok()),
             open: i.open(),
         })
     }
@@ -197,8 +196,8 @@ pub fn ground(w: &Runtime, extra: Option<(&str, crate::compose::runtime::asks::W
     }
     let asks = waiting.into_iter().filter_map(|(id, a)| Some((id, asked(&facts.machine, a)?))).collect();
     let sharing = facts.network().map_or_else(
-        || xenonet_net::share::Sharing::default_for(false),
-        |n| governance(w).map_or_else(|| xenonet_net::share::Sharing::default_for(false), |g| g.sharing(n.as_str())),
+        || xenolib_net::share::Sharing::default_for(false),
+        |n| governance(w).map_or_else(|| xenolib_net::share::Sharing::default_for(false), |g| g.sharing(n.as_str())),
     );
     Some(EngineGround {
         facts,
@@ -223,7 +222,7 @@ fn asked(own: &MachineId, a: crate::compose::runtime::asks::Waiting) -> Option<A
         Some(Some(host)) => Some(MachineId::new(&host).ok()?),
     };
     let delegation = match a.delegation {
-        Some(d) => Some(xenonet_authz::DelegationId::new(&d).ok()?),
+        Some(d) => Some(xenolib_authz::DelegationId::new(&d).ok()?),
         None => None,
     };
     Some(Asked { session: SessionId::new(&a.session).ok()?, by: a.by, kind: a.kind, delegated_by, delegation })
@@ -269,7 +268,7 @@ impl Carried {
         let p = v.get("person");
         let text = |v: Option<&serde_json::Value>, k: &str| v.and_then(|v| v.get(k)).and_then(serde_json::Value::as_str).map(str::to_string);
         let person = match (text(p, "person"), text(p, "device")) {
-            (Some(a), Some(b)) => Some((a, b, text(p, "sig").and_then(|s| xenonet_id::codec::unb64(&s)))),
+            (Some(a), Some(b)) => Some((a, b, text(p, "sig").and_then(|s| xenolib_id::codec::unb64(&s)))),
             _ => None,
         };
         Carried {
@@ -288,7 +287,7 @@ impl Carried {
 /// signature over it. With the head of their chain. Asks the person, so
 /// only for an act from XenoNet's window (`at_window`).
 pub fn authority(identity: &Identity, at_window: bool, resource: &Resource, act: &Act, reason: &str, now: i64) -> Result<serde_json::Value, String> {
-    let hash = xenonet_authz::act_hash(resource, act);
+    let hash = xenolib_authz::act_hash(resource, act);
     let person = identity.person_id().ok_or("this machine has no identity of yours yet: make or join a network from XenoNet's window")?;
     let mut out = if let Some(what) = act.presence_what() {
         if !identity.can_act() {
@@ -298,7 +297,7 @@ pub fn authority(identity: &Identity, at_window: bool, resource: &Resource, act:
         serde_json::json!({ "person": { "person": person, "device": block.device }, "presence": block.to_json() })
     } else {
         let (device, sig) = identity.sign_act(at_window, &hash, reason).map_err(|e| e.message)?;
-        serde_json::json!({ "person": { "person": person, "device": device, "sig": xenonet_id::codec::b64(&sig) } })
+        serde_json::json!({ "person": { "person": person, "device": device, "sig": xenolib_id::codec::b64(&sig) } })
     };
     if let Some(head) = identity.head() {
         out["personHead"] = serde_json::Value::String(head);
@@ -337,7 +336,7 @@ pub const ACT_TOKEN_MS: i64 = 8 * 24 * 3600 * 1000;
 /// start's token root: for `network`, or else the network this machine
 /// acts in now (one it's in), until `until` or the root's end, narrowed to
 /// `door` when it names one. Every grant names its network once there is
-/// one, so joining another network never widens it (revision 20).
+/// one, so joining another network never widens it.
 pub fn mint(w: &Runtime, slug: &str, rights: Vec<Action>, network: Option<NetworkId>, until: Option<i64>, door: Option<Door>) -> Result<Token, String> {
     let gov = governance(w).ok_or("this machine's governance isn't plugged in, so it mints no tokens")?;
     let facts = gov.facts();
@@ -369,7 +368,7 @@ pub fn actor_authority(w: &Runtime, slug: &str, rights: Vec<Action>) -> Result<s
 /// carried (kept in `g` for the decision), which must be that machine's.
 /// The token names the network the act came in (`g`'s): one naming none
 /// would reach every network its machine is in, one joined later too, so
-/// it's refused (revision 20; "any network" would be a widening).
+/// it's refused ("any network" would be a widening).
 pub fn actor(g: &mut EngineGround, from: &MachineId, carried: &Carried) -> Result<(Principal, Token), String> {
     let text = carried.token.as_deref().ok_or("an actor's act from another machine comes with a token its machine minted for it")?;
     if let Some(r) = &carried.root {
@@ -427,7 +426,7 @@ pub fn judge_by(g: &EngineGround, request: &Request, token: Option<&Token>, pres
 
 /// `judge_by`, with what decide allowed: the Authorized an ACP agent's
 /// allow-once is picked on, which nothing but decide makes.
-pub fn judged_by(g: &EngineGround, request: &Request, token: Option<&Token>, presence: Option<&PresenceBlock>) -> Result<Box<xenonet_authz::Authorized>, String> {
+pub fn judged_by(g: &EngineGround, request: &Request, token: Option<&Token>, presence: Option<&PresenceBlock>) -> Result<Box<xenolib_authz::Authorized>, String> {
     let v = match verified(g, request, presence) {
         Ok(v) => v,
         Err(e) => return Err(format!("that presence doesn't count: {e}")),
@@ -442,7 +441,7 @@ fn verified(g: &EngineGround, request: &Request, presence: Option<&PresenceBlock
     let Some(block) = presence else { return Ok(None) };
     g.facts
         .identity
-        .with_seen(|seen| VerifiedPresence::check(seen, block, g, request).map_err(|e| xenonet_net::NetError::new(403, "presence", e.message)))
+        .with_seen(|seen| VerifiedPresence::check(seen, block, g, request).map_err(|e| xenolib_net::NetError::new(403, "presence", e.message)))
         .map(Some)
         .map_err(|e| e.message)
 }
@@ -466,7 +465,7 @@ pub fn remote(g: &EngineGround, principal: Principal, resource: Resource, act: A
 /// An agent on `machine`, vouched for by that machine: process-checked,
 /// since a machine sends only what its routes checked.
 pub fn agent(id: &str, machine: &MachineId) -> Result<Principal, String> {
-    let id = xenonet_authz::AgentId::new(id).map_err(|e| e.message)?;
+    let id = xenolib_authz::AgentId::new(id).map_err(|e| e.message)?;
     Ok(Principal::Agent { id, machine: machine.clone(), attestation: Attestation::ProcessChecked })
 }
 
@@ -477,26 +476,26 @@ pub fn machine(id: &str) -> Result<MachineId, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use xenonet_authz::{AnswerDecision, Folder, StartMode};
-    use xenonet_id::presence::FixedCheck;
-    use xenonet_id::sign::{SeedSigner, Signer};
-    use xenonet_id::vault::{DeviceKey, Vault};
-    use xenonet_log::network::{self as chain, Member, View};
+    use xenolib_authz::{AnswerDecision, Folder, StartMode};
+    use xenolib_id::presence::FixedCheck;
+    use xenolib_id::sign::{SeedSigner, Signer};
+    use xenolib_id::vault::{DeviceKey, Vault};
+    use xenolib_log::network::{self as chain, Member, View};
 
     struct Fake;
 
     impl Vault for Fake {
-        fn machine_signer(&self, dir: &std::path::Path) -> xenonet_id::R<Box<dyn Signer>> {
+        fn machine_signer(&self, dir: &std::path::Path) -> xenolib_id::R<Box<dyn Signer>> {
             Ok(Box::new(SeedSigner::load_or_create(&dir.join("machine.key"))?))
         }
-        fn device(&self, dir: &std::path::Path) -> xenonet_id::R<Option<DeviceKey>> {
+        fn device(&self, dir: &std::path::Path) -> xenolib_id::R<Option<DeviceKey>> {
             Ok(Some(DeviceKey { signer: Box::new(SeedSigner::load_or_create(&dir.join("device.key"))?), check: Some(Box::new(FixedCheck(true))), biometric: true }))
         }
-        fn seal(&self, _to: &VerifyingKey, _secret: &[u8]) -> xenonet_id::R<Option<Vec<u8>>> {
+        fn seal(&self, _to: &VerifyingKey, _secret: &[u8]) -> xenolib_id::R<Option<Vec<u8>>> {
             Ok(None)
         }
-        fn open(&self, _dir: &std::path::Path, _sealed: &[u8], _reason: &str) -> xenonet_id::R<Vec<u8>> {
-            Err(xenonet_id::IdError::internal("none"))
+        fn open(&self, _dir: &std::path::Path, _sealed: &[u8], _reason: &str) -> xenolib_id::R<Vec<u8>> {
+            Err(xenolib_id::IdError::internal("none"))
         }
         fn asking(&self, _reason: &str, f: &mut dyn FnMut()) {
             f();
@@ -507,13 +506,13 @@ mod tests {
     const NOW: i64 = 1_792_512_345_678;
 
     fn member(id: &str, window: bool, settings: chain::Settings) -> Member {
-        let keys = xenonet_id::keys::HostKey::generate().unwrap();
+        let keys = xenolib_id::keys::HostKey::generate().unwrap();
         Member {
             id: id.into(),
             keys: *keys.public(),
             window,
             device: None,
-            machine: SeedSigner::from_seed(&[3; 32], xenonet_id::sign::KeyHome::File).unwrap().public(),
+            machine: SeedSigner::from_seed(&[3; 32], xenolib_id::sign::KeyHome::File).unwrap().public(),
             settings,
             settings_by: None,
             since: 0,
@@ -527,7 +526,7 @@ mod tests {
     fn ground(name: &str, settings: chain::Settings, synced: Option<i64>) -> (EngineGround, Arc<Identity>, std::path::PathBuf) {
         let dir = std::env::temp_dir().join(format!("xenonet-runtime-ground-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let identity = Identity::open(&dir, Arc::new(xenonet_net::persist::Memory::default()), Some(Arc::new(Fake))).unwrap();
+        let identity = Identity::open(&dir, Arc::new(xenolib_net::persist::Memory::default()), Some(Arc::new(Fake))).unwrap();
         identity.found(true, "laptop", NOW).unwrap();
         let mut view = View { network: NET.into(), founder: "studio".into(), owner: identity.person_id(), gateway: "studio".into(), ..View::default() };
         for (id, window, s) in
@@ -543,7 +542,7 @@ mod tests {
                 asks,
                 store: None,
                 roots: Vec::new(),
-                sharing: xenonet_net::share::Sharing::All,
+                sharing: xenolib_net::share::Sharing::All,
                 placed: HashMap::new(),
                 confined: std::collections::HashSet::new(),
                 consents: HashMap::new(),
@@ -585,15 +584,15 @@ mod tests {
     }
 
     fn run() -> Resource {
-        Resource::Run { machine: MachineId::new("laptop").unwrap(), app: xenonet_authz::AppId::new("claude").unwrap(), folder: Folder::new("~/atlas").unwrap() }
+        Resource::Run { machine: MachineId::new("laptop").unwrap(), app: xenolib_authz::AppId::new("claude").unwrap(), folder: Folder::new("~/atlas").unwrap() }
     }
 
     fn start(mode: StartMode) -> Act {
         Act::Start {
-            app: xenonet_authz::AppId::new("claude").unwrap(),
+            app: xenolib_authz::AppId::new("claude").unwrap(),
             folder: Folder::new("~/atlas").unwrap(),
             mode,
-            confine: Some(xenonet_authz::Confine::Vendor { domains: vec![] }),
+            confine: Some(xenolib_authz::Confine::Vendor { domains: vec![] }),
         }
     }
 
@@ -635,7 +634,7 @@ mod tests {
         assert!(carried.person.as_ref().unwrap().2.is_some() && carried.presence.is_none());
         assert!(decide_with(&g, &remote(&g, p, run(), start(StartMode::Asks)), None).is_allow());
         // A signature over another act doesn't verify for this one.
-        let other = Resource::Run { machine: MachineId::new("laptop").unwrap(), app: xenonet_authz::AppId::new("codex").unwrap(), folder: Folder::new("~/atlas").unwrap() };
+        let other = Resource::Run { machine: MachineId::new("laptop").unwrap(), app: xenolib_authz::AppId::new("codex").unwrap(), folder: Folder::new("~/atlas").unwrap() };
         let auth = Carried::parse(&authority(&identity, true, &other, &start(StartMode::Asks), "", NOW).unwrap());
         let (person, device, sig) = auth.person.unwrap();
         assert!(PersonSigned::verify(&g, &PersonId::new(&person).unwrap(), &DeviceId::new(&device).unwrap(), &run(), &start(StartMode::Asks), &sig.unwrap()).is_err());
@@ -655,14 +654,14 @@ mod tests {
         let studio = MachineId::new("studio").unwrap();
         let delegated = |g: &EngineGround, by: &MachineId| decide_with(g, &local_or_remote(g, by, start(StartMode::Delegated)), None);
         // No delegation yet: delegated work is refused, here and from studio.
-        assert_eq!(delegated(&g, &laptop).reason().map(xenonet_authz::Reason::code), Some("grant"));
+        assert_eq!(delegated(&g, &laptop).reason().map(xenolib_authz::Reason::code), Some("grant"));
         // The person's standard delegation, signed by laptop's device with
         // its presence, names every device: laptop's own work runs.
-        identity.delegate(true, xenonet_log::person::Delegation::standard("dlg_0123456789abcdef".into(), NOW + 1000), NOW).unwrap();
+        identity.delegate(true, xenolib_log::person::Delegation::standard("dlg_0123456789abcdef".into(), NOW + 1000), NOW).unwrap();
         g.facts.identity = identity.clone();
         assert!(delegated(&g, &laptop).is_allow());
         // studio has no device of the person's, so no delegation names it.
-        assert_eq!(delegated(&g, &studio).reason().map(xenonet_authz::Reason::code), Some("grant"));
+        assert_eq!(delegated(&g, &studio).reason().map(xenolib_authz::Reason::code), Some("grant"));
         // This machine allows a command prompt of a run started under it,
         // from here; not one of a run that wasn't.
         let me = Principal::Machine { id: laptop.clone() };
@@ -718,7 +717,7 @@ mod tests {
         let studio = Principal::Machine { id: MachineId::new("studio").unwrap() };
         assert!(decide_with(&g, &remote(&g, studio.clone(), session(), deny.clone()), None).is_allow());
         let vm1 = Principal::Machine { id: MachineId::new("vm1").unwrap() };
-        assert_eq!(decide_with(&g, &remote(&g, vm1, session(), deny.clone()), None).reason().map(xenonet_authz::Reason::code), Some("role"));
+        assert_eq!(decide_with(&g, &remote(&g, vm1, session(), deny.clone()), None).reason().map(xenolib_authz::Reason::code), Some("role"));
         // A window host relays a Deny, never an Allow.
         assert!(!decide_with(&g, &remote(&g, studio, session(), allow.clone()), None).is_allow());
         let _ = std::fs::remove_dir_all(dir);
@@ -737,7 +736,7 @@ mod tests {
     fn an_ask_keeps_what_the_process_check_found_of_its_caller() {
         let delegate = chain::Settings { start: chain::Start::Delegate, wake: chain::Wake::Consent };
         let (mut g, identity, dir) = ground("asker", delegate, Some(NOW));
-        identity.delegate(true, xenonet_log::person::Delegation::standard("dlg_0123456789abcdef".into(), NOW + 1000), NOW).unwrap();
+        identity.delegate(true, xenolib_log::person::Delegation::standard("dlg_0123456789abcdef".into(), NOW + 1000), NOW).unwrap();
         g.facts.identity = identity.clone();
         let laptop = MachineId::new("laptop").unwrap();
         let ask = |by| crate::compose::runtime::asks::Waiting { session: "claude:run".into(), kind: PromptKind::Command, by, delegated_from: Some(None), delegation: None };
@@ -779,8 +778,8 @@ mod tests {
         // The person's own device revokes itself.
         let device = identity.device_id().unwrap();
         let mut c = identity.chain();
-        let mut e = c.next(xenonet_log::person::Body { op: xenonet_log::person::Op::Revoke(xenonet_log::person::Revocation::Device(device.clone())), at: NOW });
-        let block = identity.prove(true, xenonet_log::person::REVOKE, &e.digest(), "", NOW).unwrap();
+        let mut e = c.next(xenolib_log::person::Body { op: xenolib_log::person::Op::Revoke(xenolib_log::person::Revocation::Device(device.clone())), at: NOW });
+        let block = identity.prove(true, xenolib_log::person::REVOKE, &e.digest(), "", NOW).unwrap();
         let key = SeedSigner::load_or_create(&dir.join("device.key")).unwrap();
         e.sign(&device, &key, Some(block)).unwrap();
         c.offer(e.clone()).unwrap();

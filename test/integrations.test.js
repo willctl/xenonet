@@ -154,7 +154,8 @@ test("this repository's pins are read from its manifests", () => {
   assert.equal(pin({ name: "electron", registry: "npm" }).where, "package-lock.json");
   assert.equal(pin({ name: "rust-lang/rust", registry: "github" }).where, "rust-toolchain.toml");
   assert.equal(pin({ name: "https://github.com/willctl/adytum", registry: "git" }).where, "Cargo.toml");
-  assert.equal(pin({ name: "xenonet-model", registry: "crates" }), null, "XenoNet's own crates are no upstream");
+  assert.equal(pin({ name: "xenolib-model", registry: "crates" }), null);
+  assert.match(pin({ name: "willctl/xenolib", registry: "git" }).versions[0], /^[0-9a-f]{40}$/);
 });
 
 test("versions compare by their numbers, and a prerelease comes before its release", () => {

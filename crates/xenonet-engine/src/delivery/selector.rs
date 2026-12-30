@@ -1,4 +1,4 @@
-//! Selectors are the data model's (xenonet_model::selector), which the
+//! Selectors are the data model's (xenolib_model::selector), which the
 //! routes check a peers scope with too.
 
-pub use xenonet_model::selector::*;
+pub use xenolib_model::selector::*;

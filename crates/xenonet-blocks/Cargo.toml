@@ -11,8 +11,8 @@ publish.workspace = true
 
 [dependencies]
 serde_json.workspace = true
-xenonet-os.workspace = true
-xenonet-text.workspace = true
+xenolib-os.workspace = true
+xenolib-text.workspace = true
 
 [lints]
 workspace = true

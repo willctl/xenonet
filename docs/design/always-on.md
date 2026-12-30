@@ -236,20 +236,3 @@ workflow supports Developer ID signing and notarization (`MAC_SIGN`), so
 switching is configuration once that certificate exists. Until then the
 tray is signed ad hoc like the console, and `SMAppService` registration,
 which wants a signed bundle, isn't used.
-
-## Not built
-
-- The service checking for updates on its own and installing them at a
-  safe moment.
-- Updating the tray through `xenonet update` or Desktop's Updates panel.
-- The tray's own controls: turning the gateway off, pausing notifications,
-  starting at login, quitting XenoNet.
-- Trays for Windows and Linux.
-- The service starting before anyone signs in on Windows.
-
-## Sources
-
-- Apple, Service Management: [`SMAppService`](https://developer.apple.com/documentation/servicemanagement/smappservice),
-  [`agent(plistName:)`](https://developer.apple.com/documentation/servicemanagement/smappservice/agent%28plistname%3A%29),
-  [`register()`](https://developer.apple.com/documentation/servicemanagement/smappservice/register%28%29),
-  [Updating helper executables from earlier versions of macOS](https://developer.apple.com/documentation/servicemanagement/updating-helper-executables-from-earlier-versions-of-macos).

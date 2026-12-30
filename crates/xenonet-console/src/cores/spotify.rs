@@ -8,10 +8,10 @@ use async_trait::async_trait;
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use xenolib_os::sync::Locked;
+use xenolib_text::time::now_ms;
 use xenonet_api::cores::{CoreError, Kind, Spotify, R};
 use xenonet_api::wire::Emitter;
-use xenonet_os::sync::Locked;
-use xenonet_text::time::now_ms;
 
 fn spotify_error(e: SpotifyError) -> CoreError {
     CoreError::of(Kind::Spotify, e.status, e.code, e.message)
@@ -63,9 +63,9 @@ impl SpotifyRemote {
                 }
                 Ask::Fetch { url, method, headers, body, timeout_ms, fallback, skip } => {
                     let headers: Vec<(String, String)> = headers.iter().map(|(k, v)| (k.to_string(), v.clone())).collect();
-                    match xenonet_os::net::fetch(method, url, &headers, body.clone().map(String::into_bytes), Duration::from_millis(*timeout_ms as u64)).await {
+                    match xenolib_os::net::fetch(method, url, &headers, body.clone().map(String::into_bytes), Duration::from_millis(*timeout_ms as u64)).await {
                         Ok(res) => {
-                            let body = if skip.contains(&res.status) { Value::Null } else { xenonet_text::json::parse(&res.text()).unwrap_or_else(|_| fallback.clone()) };
+                            let body = if skip.contains(&res.status) { Value::Null } else { xenolib_text::json::parse(&res.text()).unwrap_or_else(|_| fallback.clone()) };
                             Got::Response { ok: res.ok(), status: res.status, body, retry_after: res.header("retry-after").map(str::to_string) }
                         }
                         Err(m) => {
@@ -117,7 +117,7 @@ impl Spotify for SpotifyRemote {
     }
 
     fn set_app(&self, client_id: &Value) -> R<Value> {
-        let id = if client_id.is_null() { String::new() } else { xenonet_text::text::display(client_id) };
+        let id = if client_id.is_null() { String::new() } else { xenolib_text::text::display(client_id) };
         settle(self.core.locked().set_app(&id))
     }
 
@@ -143,7 +143,7 @@ fn plan(waiting: bool, player: &Value, device: &Value, held: &Value) -> Value {
     }
     let d = core::duck_plan(waiting, some(player), some(device), some(held), 0.35);
     let mut out = match d.volume {
-        Some(v) => json!({ "op": "volume", "volume": xenonet_text::json::number(v) }),
+        Some(v) => json!({ "op": "volume", "volume": xenolib_text::json::number(v) }),
         None => json!({ "op": null }),
     };
     out["held"] = d.held.unwrap_or(Value::Null);
@@ -203,7 +203,7 @@ impl Spotify for DemoSpotify {
             s["device"] = device.clone();
         }
         if !duck.is_null() {
-            s["duck"] = json!(xenonet_text::text::truthy(Some(duck)));
+            s["duck"] = json!(xenolib_text::text::truthy(Some(duck)));
         }
         Ok(json!({ "device": s["device"], "duck": s["duck"] }))
     }

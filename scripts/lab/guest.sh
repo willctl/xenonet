@@ -218,7 +218,7 @@ facts() {
 }
 
 # The subjects of the commits the VM's XenoNet was built from, newest
-# first: the transport checks look in them for the phase 5 commits they
+# first: the transport checks look in them for the capabilities they
 # wait on.
 subjects() {
   git -C "$HOME/xenonet" log --format=%s -n 5000 2>/dev/null || true

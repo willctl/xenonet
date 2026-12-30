@@ -1,6 +1,6 @@
 # Formal models
 
-Quint models of the protocols where a bug costs most ([goal 9](../docs/design/goals.md), the [verification plan](../docs/design/direction.md#verification-plan)): `delivery.qnt`, how a receiver takes the entries of other machines' feeds, and `space.qnt`, how a holder of a space of shared context reads its chain.
+Two Quint models exercise the [protocols](../docs/design/network.md). The first, `delivery.qnt`, checks how a receiver takes the entries of other machines' feeds. The second, `space.qnt`, checks how a holder of a space of shared context reads its chain.
 
 ```bash
 npm run formal                                    # both models: typecheck, scenarios, random runs, seeded bugs
@@ -11,16 +11,16 @@ npm run formal -- --model delivery --seed 0x6c7445f854ee425f  # reproduce one ru
 
 `scripts/formal.mjs` runs Quint through `npx` at a pinned version (`@informalsystems/quint@0.33.1`), so it isn't a package dependency. The first run fetches Quint and its Rust evaluator (into `~/.quint`). The `formal` job in `.github/workflows/ci.yml` runs the same command.
 
-The hybrid clock that orders what machines write isn't a Quint model but Kani proofs beside its code ([crates/xenonet-id/src/hlc.rs](../crates/xenonet-id/src/hlc.rs)): for every value, packing round-trips, a full counter carries into the milliseconds and never wraps, the clock only moves forward, and a remote time too far ahead is clamped. The `kani` job runs them, and so does this on Linux or a Mac, in seconds once Kani is installed:
+The hybrid clock that orders what machines write isn't a Quint model but Kani proofs beside its code ([crates/xenolib-id/src/hlc.rs](https://github.com/willctl/xenolib/blob/main/crates/xenolib-id/src/hlc.rs)): for every value, packing round-trips, a full counter carries into the milliseconds and never wraps, the clock only moves forward, and a remote time too far ahead is clamped. XenoLib runs these proofs in its `kani` job. To repeat them, run the following commands in the XenoLib checkout.
 
 ```bash
 cargo install --locked kani-verifier@0.69.0 && cargo kani setup
-cargo kani -p xenonet-id
+cargo kani -p xenolib-id
 ```
 
 ## What `delivery.qnt` models
 
-The receiver is `Feed::offer` and `Feed::offer_compacted` ([crates/xenonet-log/src/feed.rs](../crates/xenonet-log/src/feed.rs)): every kept entry names the id of the entry before it, a compact entry stands for the range before it, and a revoked proof is refused by store order. The first two are in the code (revisions 11d, 12d and 15 of the phase 5 plan, its commit 17); refusing by store order is ahead of it, and the model is the spec the code will follow there.
+The receiver is `Feed::offer` and `Feed::offer_compacted` ([crates/xenolib-log/src/feed.rs](https://github.com/willctl/xenolib/blob/main/crates/xenolib-log/src/feed.rs)): every kept entry names the id of the entry before it, a compact entry stands for the range before it, and a revoked proof is refused by store order. The model specifies these properties independently of the Rust tests.
 
 - **Authors** write kept entries (open or close an item), loose entries (messages) and compact entries. They restore to a new incarnation that links at the last entry they still hold (the code links at the origin, below everything a receiver holds, since a restored machine may have written again at places its receivers hold), and a faulty author equivocates: it signs a second entry at a place it already used and carries on from it.
 - **Receivers** (R1, R2) hold entries behind a gap and send a Want, drop duplicates and stale incarnations, freeze an author on a fork, and keep loose dedupe records for the retention period. The code keeps them longer than it keeps loose entries (`LOOSE_DEDUPE_MS`, 9 days, against 7 days' `RETENTION_MS`); the model's equal bounds are the tightest case of that rule. A receiver that applies a compact entry across a gap keeps the header chain's id for each place it skipped, so a later copy there is a duplicate and another entry there is a fork.
@@ -47,7 +47,7 @@ Checked in every state of every run (`safety` is their conjunction):
 
 An invariant can pass because the runs never reach the states it's about, so `npm run formal` also fails unless some run reaches each witness: a frozen author, an entry held behind a gap, a compact entry applied across a gap, a restored incarnation linked, a refused entry, and a holder that served what it queued.
 
-**Eventual storage as a bounded invariant.** On a reconnect the honest holder queues its applied kept entries after the receiver's ack, k of them (at most what it holds, here at most 24). Once it has served all k, the receiver stands at or past where the holder stood when it reconnected, or has frozen the author on a fork. The bound is sound because the stream is ordered and reliable while the connection is up, and because the holder's applied entries form a chain the receiver can follow from its own ack. Anything else may happen between the k steps: the adversary's entries, other deliveries, compaction. What the model can't say is that a connection stays up long enough, that a Want reaches some honest holder, or that a holder that answers "don't have" is skipped after 10 s. Those need fairness, which `quint run` doesn't check, and are left to the nodes' runs on a simulated network (`node_sim_tests.rs` in `crates/xenonet-net`).
+**Eventual storage as a bounded invariant.** On a reconnect the honest holder queues its applied kept entries after the receiver's ack, k of them (at most what it holds, here at most 24). Once it has served all k, the receiver stands at or past where the holder stood when it reconnected, or has frozen the author on a fork. The bound is sound because the stream is ordered and reliable while the connection is up, and because the holder's applied entries form a chain the receiver can follow from its own ack. Anything else may happen between the k steps: the adversary's entries, other deliveries, compaction. What the model can't say is that a connection stays up long enough, that a Want reaches some honest holder, or that a holder that answers "don't have" is skipped after 10 s. Those need fairness, which `quint run` doesn't check, and are left to the nodes' runs on a simulated network (`node_sim_tests.rs` in [`xenolib/crates/xenolib-net`](https://github.com/willctl/xenolib/tree/main/crates/xenolib-net)).
 
 ## Scenarios
 
@@ -72,10 +72,10 @@ On a 16-core M3 Max, `npm run formal` takes about 50 s. For `delivery.qnt`: type
 ## What isn't modelled
 
 - Signatures, hashes and sealing: an id stands for a hash, and nothing unsigned is ever delivered. Codecs are fuzzed instead.
-- The envelope head, admission and membership: every member may serve every entry. Holders serving only members, and only the live set before the requester's admission, are revision 11b, for the network tests.
-- Want routing, timeouts and rate limits (revision 11a, c), and mailbox quotas and Held receipts (revision 12a, b).
-- Presence, HLC and clock skew (revisions 13, 14), and `any` arbitration (revision 16).
-- Intents staying in `live` until their `until` passes (revision 15b): every item is a claim the author may end alone.
+- The envelope head, admission and membership: every member may serve every entry.
+- Want routing, timeouts and rate limits, and mailbox quotas and Held receipts.
+- Presence, HLC and clock skew, and `any` arbitration.
+- Intents staying in `live` until their `until` passes: every item is a claim the author may end alone.
 - A compact entry is checked against the header chain of the range it covers (the ids and predecessors of the entries in it). The model takes that chain from the set of signed entries; the code gets it in the author's `Compacted` answer to a Want below its floor, which carries the headers of the range from the place wanted, and a compact entry never applies across a gap without them.
 - The live entries themselves: the model's compact entry lists open items, while the code's lists the places of the entries still open, which the `Compacted` answer carries and the receiver applies before the compact entry.
 - Receivers keep the id of every kept entry they applied, and of every place a compact entry let them skip (`FeedStore::kept`, `FeedStore::know`), which the fork rule needs; compaction on the receiver's side isn't modelled.
@@ -83,7 +83,7 @@ On a 16-core M3 Max, `npm run formal` takes about 50 s. For `delivery.qnt`: type
 
 ## What `space.qnt` models
 
-The holder is `Space::rebuild` and `Space::level` ([crates/xenonet-log/src/space.rs](../crates/xenonet-log/src/space.rs), phase 6 revisions 10, 11 and 14): sequenced entries (the owner's shares, appended by the curator of their epoch) and side entries (the owner's unshares, takes and moves) give the effective chain by one rule, whatever order they arrive in. Each epoch's run grows with entries its curator signed and stops at a fork; of the takes and moves for the next epoch whose base is on the run, the lowest id wins and the run is cut after its base. A subject's level is its last share on the chain, unless the holder holds an unshare of it that no share of it lists as seen.
+The holder is `Space::rebuild` and `Space::level` ([crates/xenolib-log/src/space.rs](https://github.com/willctl/xenolib/blob/main/crates/xenolib-log/src/space.rs)): sequenced entries (the owner's shares, appended by the curator of their epoch) and side entries (the owner's unshares, takes and moves) give the effective chain by one rule, whatever order they arrive in. Each epoch's run grows with entries its curator signed and stops at a fork; of the takes and moves for the next epoch whose base is on the run, the lowest id wins and the run is cut after its base. A subject's level is its last share on the chain, unless the holder holds an unshare of it that no share of it lists as seen.
 
 - **The owner** acts at any holder (one of their devices is there): shares through the curator, unshares, takes, and moves together with the curator.
 - **Holders** A, B and C each keep their own copy. A is the founding curator. A curator sequences only while its own view says it is the curator, and it may equivocate: sign a second entry at a place it already signed.
@@ -96,7 +96,7 @@ Bounds: three holders, two subjects, two levels, twelve signed entries, four seq
 | 1 | `noWideningWithoutOwner` | Every level a holder gives a subject is one the owner gave it. |
 | 2 | `curatorFromOwner` | Every curator a holder follows is the founder or one the owner named in a take or a move. |
 | 3 | `agreement` | Two holders with the same entries have the same chain, epoch and curator, so once a partition heals there is one curator everywhere, under moves, competing takes and a curator that kept sequencing after it was taken. |
-| 4 | `unshareStopsReads` | A holder that holds an unshare serves the subject nothing after it stored it, unless it held by then a share of the owner's that lists the unshare as seen. Stated per holder: one that doesn't hold the unshare yet may still serve (revision 14). |
+| 4 | `unshareStopsReads` | A holder that holds an unshare serves the subject nothing after it stored it, unless it held by then a share of the owner's that lists the unshare as seen. Stated per holder: one that doesn't hold the unshare yet may still serve. |
 | 5 | `forkFreezes` | No entry on a holder's chain has another at its place, after the same entry, signed by the same curator in the same epoch. |
 
 The witnesses: a take won, a run frozen, competing takes held, two holders that met after competing takes, a subject shared again after an unshare, and a subject served before an unshare and refused after. The scenarios (`quint test --main=space`): two takes in a partition (`twoTakesTest`), a share made beside an unshare (`shareBesideUnshareTest`), a share and a take without the owner (`rogueTest`), a curator's fork and the take that moves on from it (`forkTest`), and a move whose old curator signs on (`moveTest`).
@@ -108,7 +108,7 @@ The witnesses: a take won, a run frozen, competing takes held, two holders that 
 | `bugServeAfterUnshare` | serves by the last share, whatever unshare it holds | `unshareStopsReads` |
 | `bugNoForkFreeze` | takes one side of a curator's fork and goes on | `forkFreezes` |
 
-Not modelled: signatures, presence and person devices (an entry is the owner's or not; the policy matrix in `space/tests.rs` covers who signs and with what), binding and moving the owner, sharing with networks (a subject is a name), holders' limits on what they keep and serve, and liveness. The model and the code are in step: `Space` implements this rule today, and `space/tests.rs` runs the same gates (two takes in a partition, a share beside an unshare, a fork, a member that saw one branch) against it. Driving the code from the model's traces with quint-connect (`=0.1.2`, as the phase 6 plan names it) isn't done: it needs a Rust driver per model and its own dependency tree for one dev crate, more than this step was worth while the code and the model are this small. It's the next step for both models.
+Not modelled: signatures, presence and person devices (an entry is the owner's or not; the policy matrix in `space/tests.rs` covers who signs and with what), binding and moving the owner, sharing with networks (a subject is a name), holders' limits on what they keep and serve, and liveness. The model and the code are in step: `Space` implements this rule today, and `space/tests.rs` runs the same gates (two takes in a partition, a share beside an unshare, a fork, a member that saw one branch) against it.
 
 ## Why there's no `quint verify`
 

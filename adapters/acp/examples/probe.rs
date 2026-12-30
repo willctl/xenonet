@@ -1,5 +1,5 @@
 //! A probe of a real agent's ACP mode, through this crate as XenoNet runs
-//! it (revision 25 of phase 6: a fake agent built from the same SDK can't
+//! it (a fake agent built from the same SDK can't
 //! catch a protocol mismatch). It starts the agent with no window and a
 //! clean environment (PATH, HOME, USER, LANG, TMPDIR and SHELL), opens a
 //! session in a fresh folder, sends one framed turn asking for a one-word
@@ -21,9 +21,9 @@ use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use xenolib_authz::Information;
 use xenonet_acp::schema::{ContentBlock, SessionId, SessionUpdate};
 use xenonet_acp::{AcpError, Answer, Client, Host, Launch, Prompt, Turn};
-use xenonet_authz::Information;
 
 /// How long each step has.
 const STEP: Duration = Duration::from_secs(60);

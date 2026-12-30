@@ -19,7 +19,7 @@ const SERVICE: &str = "core/assistant/service.js";
 /// | enabled | changed, its data).
 pub type ConnectionEvents = mpsc::UnboundedReceiver<(String, Value)>;
 
-/// Actors' grants (xenonet-authz's Biscuits): one kind for every actor, a
+/// Actors' grants (xenolib-authz's Biscuits): one kind for every actor, a
 /// bot or a cloud assistant, `xenonet_actor_` and its base64url, rooted at
 /// this machine. Its rights are authz's actions (`read`, `message`,
 /// `start`…); which sessions and identities it may use are rows kept by its

@@ -4,10 +4,10 @@
 
 use crate::host::{Spawn, Starter};
 use serde_json::{json, Map, Value};
-use xenonet_os::error::Failure;
-use xenonet_os::files::{self, FsError};
-use xenonet_os::nodepath::NATIVE;
-use xenonet_text::time::now_ms;
+use xenolib_os::error::Failure;
+use xenolib_os::files::{self, FsError};
+use xenolib_os::nodepath::NATIVE;
+use xenolib_text::time::now_ms;
 
 /// The variables of the environment a call was given.
 pub type Env = Map<String, Value>;
@@ -36,7 +36,7 @@ pub fn runtime_dir(env: &Env, m: &Machine) -> String {
     if let Some(d) = set(env, "XENONET_RUNTIME_DIR") {
         return d.into();
     }
-    let state = xenonet_os::dirs::app_dir("state", var(env, "XDG_STATE_HOME"), var(env, "LOCALAPPDATA"), &m.platform, &m.home, "XenoNet");
+    let state = xenolib_os::dirs::app_dir("state", var(env, "XDG_STATE_HOME"), var(env, "LOCALAPPDATA"), &m.platform, &m.home, "XenoNet");
     NATIVE.join(&[&state, "runtime"])
 }
 
@@ -66,7 +66,7 @@ pub fn xenonet_bin(env: &Env, m: &Machine, this: &str) -> String {
         return b.into();
     }
     if let Some(root) = set(env, "XENONET_LAUNCHER_ROOT") {
-        return xenonet_os::nodepath::Style::of(&m.platform).join(&[root, bin_name(&m.platform)]);
+        return xenolib_os::nodepath::Style::of(&m.platform).join(&[root, bin_name(&m.platform)]);
     }
     this.into()
 }
@@ -75,7 +75,7 @@ pub fn xenonet_bin(env: &Env, m: &Machine, this: &str) -> String {
 /// `home` as its home folder, and the running binary.
 pub fn xenonet_bin_here(home: &str) -> String {
     let env: Env = std::env::vars().map(|(k, v)| (k, Value::String(v))).collect();
-    let m = Machine { platform: xenonet_os::platform().into(), arch: std::env::consts::ARCH.into(), home: home.into() };
+    let m = Machine { platform: xenolib_os::platform().into(), arch: std::env::consts::ARCH.into(), home: home.into() };
     let this = std::env::current_exe().map(|e| e.to_string_lossy().into_owned()).unwrap_or_default();
     xenonet_bin(&env, &m, &this)
 }
@@ -106,7 +106,7 @@ pub fn service_log(env: &Env, m: &Machine) -> String {
 /// and the last lines of it, which usually say why.
 pub fn start_failed(what: &str, env: &Env, m: &Machine) -> Failure {
     let log = service_log(env, m);
-    let shown = xenonet_os::paths::tilde(&log, &m.home);
+    let shown = xenolib_os::paths::tilde(&log, &m.home);
     let end = log_end(&log);
     Failure::msg(if end.is_empty() { format!("{what} Its log is {shown}.") } else { format!("{what} Its log, {shown}, ends:\n  {}", end.join("\n  ")) })
 }
@@ -132,9 +132,9 @@ fn log_end(file: &str) -> Vec<String> {
 pub fn read_descriptor(env: &Env, m: &Machine) -> Result<(f64, String), FsError> {
     let file = descriptor_file(env, m);
     let text = files::read_text(&file)?;
-    let d = xenonet_text::json::parse(&text).map_err(|e| files::said(e.to_string()))?;
+    let d = xenolib_text::json::parse(&text).map_err(|e| files::said(e.to_string()))?;
     let port = d.get("port").and_then(Value::as_f64).filter(|p| p.fract() == 0.0 && (1.0..=65535.0).contains(p));
-    let token = d.get("token").map(xenonet_text::text::display).filter(|t| crate::packages::sha_re().is_match(t));
+    let token = d.get("token").map(xenolib_text::text::display).filter(|t| crate::packages::sha_re().is_match(t));
     match (port, token) {
         (Some(p), Some(t)) => Ok((p, t)),
         _ => Err(files::said("Invalid XenoNet service connection file.")),
@@ -150,7 +150,7 @@ pub fn hello(token: &str, role: &str) -> Value {
 /// `serve`.
 pub fn service_args(args: Option<&Value>) -> Vec<String> {
     match args {
-        Some(Value::Array(a)) => a.iter().map(xenonet_text::text::display).collect(),
+        Some(Value::Array(a)) => a.iter().map(xenolib_text::text::display).collect(),
         _ => vec!["serve".into()],
     }
 }

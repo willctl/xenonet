@@ -2,8 +2,8 @@
 //! sessions the map reads, left out while there are none.
 
 use serde_json::Value;
-use xenonet_text::text::{to_number, truthy};
-use xenonet_text::units::plural;
+use xenolib_text::text::{to_number, truthy};
+use xenolib_text::units::plural;
 
 pub fn counted(count: &Value) -> Option<String> {
     truthy(Some(count)).then(|| plural(to_number(Some(count)), "Grok Build session", None))

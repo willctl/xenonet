@@ -35,9 +35,9 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use xenonet_os::paths::tilde;
-use xenonet_os::sync::Locked;
-use xenonet_text::json;
+use xenolib_os::paths::tilde;
+use xenolib_os::sync::Locked;
+use xenolib_text::json;
 
 /// A program a tunnel needs on this computer.
 pub struct Tool {
@@ -160,7 +160,7 @@ const LINES: usize = 20;
 /// Every copy of a tool on this computer: on PATH, then the usual places.
 pub fn find_tools(tool: &Tool, path_var: &str, pathext: Option<&str>, platform: &str, exists: &dyn Fn(&str) -> bool) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
-    let on = xenonet_os::paths::on_path(tool.name, path_var, pathext, platform == "win32", &mut |f| exists(f));
+    let on = xenolib_os::paths::on_path(tool.name, path_var, pathext, platform == "win32", &mut |f| exists(f));
     for f in on.into_iter().chain((tool.places)(platform).iter().map(ToString::to_string)) {
         if exists(&f) && !out.contains(&f) {
             out.push(f);
@@ -211,7 +211,7 @@ pub struct Line {
 
 /// What a line of a child's output says; none for an empty line.
 pub fn read_line(child: &Child, raw: &str) -> Option<Line> {
-    let line = xenonet_text::text::trim(raw);
+    let line = xenolib_text::text::trim(raw);
     (!line.is_empty()).then(|| (child.read)(line))
 }
 
@@ -364,7 +364,7 @@ impl Tunnel {
             return;
         }
         let out = self.host.run("ps", &["-o".into(), "comm=".into(), "-p".into(), pid.to_string()], Duration::from_secs(3)).await;
-        let comm = xenonet_os::paths::base_name(out.stdout.trim()).to_lowercase();
+        let comm = xenolib_os::paths::base_name(out.stdout.trim()).to_lowercase();
         if !out.ok || !comm.starts_with(tool) {
             return;
         }
@@ -440,7 +440,7 @@ impl Tunnel {
                                 let Some(got) = read_line(child, &raw) else { continue };
                                 {
                                     let mut i = me.inner.locked();
-                                    let msg = xenonet_text::utf16::whole_head(&tilde(&got.msg, &me.home), 300).to_string();
+                                    let msg = xenolib_text::utf16::whole_head(&tilde(&got.msg, &me.home), 300).to_string();
                                     i.lines.push(json!({ "at": json::number(me.host.now()), "error": got.error, "msg": msg }));
                                     let n = i.lines.len();
                                     if n > LINES {
@@ -466,7 +466,7 @@ impl Tunnel {
                             while let Ok(raw) = lines.try_recv() {
                                 if let Some(got) = read_line(child, &raw) {
                                     let mut i = me.inner.locked();
-                                    i.lines.push(json!({ "at": json::number(me.host.now()), "error": got.error, "msg": xenonet_text::utf16::whole_head(&tilde(&got.msg, &me.home), 300) }));
+                                    i.lines.push(json!({ "at": json::number(me.host.now()), "error": got.error, "msg": xenolib_text::utf16::whole_head(&tilde(&got.msg, &me.home), 300) }));
                                 }
                             }
                             me.exited(Some(gen), why.unwrap_or_else(|_| "it exited".into()));

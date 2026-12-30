@@ -14,15 +14,15 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::mpsc;
+use xenolib_os::sync::Locked;
+use xenolib_text::time::now_ms;
 use xenonet_actors::secret_store::{self, MemorySecrets, SecretStore};
 use xenonet_actors::store as rows;
 use xenonet_actors::wake::{self, Fail, Fetched, Request, Wakes as Core, TIMEOUT_MS};
 use xenonet_api::cores::actors::WakeStream;
 use xenonet_api::cores::{CoreError, Kind, Wakes, R};
 use xenonet_api::From;
-use xenonet_os::sync::Locked;
 use xenonet_store::engine::Shared;
-use xenonet_text::time::now_ms;
 
 /// Your computer's credential store, or the demo's memory.
 pub enum Secrets {
@@ -48,7 +48,7 @@ impl Secrets {
         if demo {
             return Secrets::Memory(Mutex::new(MemorySecrets::default()));
         }
-        let tool = std::env::var("PATH").ok().and_then(|p| xenonet_os::paths::on_path("secret-tool", &p, None, false, &mut |f: &str| xenonet_os::paths::can_run(f)));
+        let tool = std::env::var("PATH").ok().and_then(|p| xenolib_os::paths::on_path("secret-tool", &p, None, false, &mut |f: &str| xenolib_os::paths::can_run(f)));
         Secrets::System(SecretStore::new(crate::compose::runtime::platform(), tool))
     }
 
@@ -234,7 +234,7 @@ impl WakeHost<'_> {
 async fn fetch_once(method: &str, url: &str, headers: &[(String, String)], body: Option<Vec<u8>>) -> Result<u16, String> {
     static CLIENT: std::sync::OnceLock<Option<reqwest::Client>> = std::sync::OnceLock::new();
     let client = CLIENT.get_or_init(|| {
-        let _ = xenonet_os::net::client();
+        let _ = xenolib_os::net::client();
         reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).build().ok()
     });
     let Some(client) = client else { return Err("TypeError".into()) };

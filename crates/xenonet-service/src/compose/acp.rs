@@ -36,12 +36,12 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::{Duration, Instant};
+use xenolib_authz::Information;
+use xenolib_os::sync::Locked as _;
 use xenonet_acp::schema::{ContentBlock, SessionId, SessionUpdate, StopReason, ToolKind};
 use xenonet_acp::{AcpError, Answer, Client, Host, Launch, Prompt, Session, Turn};
 use xenonet_api::From;
-use xenonet_authz::Information;
 use xenonet_engine::delivery::starts::Finish;
-use xenonet_os::sync::Locked as _;
 
 /// How long a session is held open after its last turn, for a reply,
 /// before its agent is closed.
@@ -187,7 +187,7 @@ impl Host for Hears {
             return;
         }
         let Some(w) = self.w.upgrade() else { return };
-        if let Some(ev) = activity(&self.app, &self.agent(session), &update, xenonet_text::time::now_ms()) {
+        if let Some(ev) = activity(&self.app, &self.agent(session), &update, xenolib_text::time::now_ms()) {
             w.emit(From::State, "activity", ev);
         }
     }
@@ -389,7 +389,7 @@ impl AcpSide {
             if let Some(w) = w.upgrade() {
                 if held.host.feed {
                     let interrupted = matches!(ended, Ok(StopReason::Cancelled));
-                    w.emit(From::State, "activity", json!({ "sessionId": agent, "app": app, "kind": "turn-end", "interrupted": interrupted, "ts": xenonet_text::time::now_ms() }));
+                    w.emit(From::State, "activity", json!({ "sessionId": agent, "app": app, "kind": "turn-end", "interrupted": interrupted, "ts": xenolib_text::time::now_ms() }));
                 }
                 let body = crate::compose::runtime::starts::acp_turn_end(&w, app, agent, &f, minutes, !held.session.closed());
                 told(&w, "ended", body);

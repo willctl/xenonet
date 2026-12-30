@@ -1,4 +1,4 @@
-// Several networks on one machine, end to end (phase 5, commit 13): studio
+// Several networks on one machine, end to end: studio
 // founds N1 and desk founds N2, and laptop joins both with invites, so
 // laptop is the one machine in two networks. Each service runs in this
 // process with its own state folder, on link/2 over loopback, and a test
@@ -17,10 +17,10 @@ use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use xenolib_model::ops::{Incoming, Kind, Outgoing, Sink, To};
+use xenolib_net::node::{now_ms, Options};
+use xenolib_os::log::Log;
 use xenonet_api::cores::{self, Cores};
-use xenonet_model::ops::{Incoming, Kind, Outgoing, Sink, To};
-use xenonet_net::node::{now_ms, Options};
-use xenonet_os::log::Log;
 use xenonet_service::config::Config;
 use xenonet_service::ctx::Ctx;
 use xenonet_service::gateway::network::NetService;
@@ -83,7 +83,7 @@ struct Host {
     svc: Arc<NetService>,
     heard: Arc<Heard>,
     /// What this machine's node keeps, as it writes it.
-    kept: Arc<dyn xenonet_net::persist::Persist>,
+    kept: Arc<dyn xenolib_net::persist::Persist>,
     dir: PathBuf,
 }
 
@@ -103,14 +103,14 @@ fn options(dir: &std::path::Path, offset: &Arc<std::sync::atomic::AtomicI64>, co
     let offset = offset.clone();
     o.clock = Arc::new(move || now_ms() + offset.load(std::sync::atomic::Ordering::SeqCst) as f64);
     o.compact_after = compact_after;
-    o.vault = Some(Arc::new(xenonet_keys::Fake { allow: true }));
+    o.vault = Some(Arc::new(xenolib_keys::Fake { allow: true }));
     o.bind = Some("127.0.0.1:0".parse().unwrap());
     o
 }
 
 impl Host {
     async fn new(test: &str, name: &str) -> Host {
-        Host::compacting(test, name, xenonet_net::compaction::AFTER).await
+        Host::compacting(test, name, xenolib_net::compaction::AFTER).await
     }
 
     /// One that compacts its feed after `compact_after` kept entries.
@@ -194,7 +194,7 @@ async fn network(founder: &Host, joiner: &Host, name: &str, me: &str, host: &str
 }
 
 /// `h`'s link/2, once it runs and has a member connected.
-async fn linked(h: &Host) -> Arc<xenonet_net::node::link2n::Transport2> {
+async fn linked(h: &Host) -> Arc<xenolib_net::node::link2n::Transport2> {
     let link = || h.svc.node().shared().link2().filter(|t| !t.links.peers().is_empty());
     until("link/2 with a member", 20, || link().is_some()).await;
     link().unwrap()
@@ -403,10 +403,10 @@ async fn a_mailbox_is_named_at_the_window_and_taken_off_by_a_window_host_or_itse
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_rekeyed_machine_stays_in_its_network_and_its_old_key_is_refused() {
-    use xenonet_net::admission::Admission;
-    use xenonet_net::dial::{Alpn, Close, Mesh};
-    use xenonet_net::endpoint::{peer_id, IrohDial, LanLookup, Relays, Settings};
-    use xenonet_net::keys::HostKey;
+    use xenolib_net::admission::Admission;
+    use xenolib_net::dial::{Alpn, Close, Mesh};
+    use xenolib_net::endpoint::{peer_id, IrohDial, LanLookup, Relays, Settings};
+    use xenolib_net::keys::HostKey;
     let studio = Host::new("rekey", "studio").await;
     let laptop = Host::new("rekey", "laptop").await;
     let id = network(&studio, &laptop, "home", "studio", "laptop").await;
@@ -476,23 +476,23 @@ async fn a_machine_a_week_behind_catches_up_from_a_compaction_made_on_its_own() 
     studio.send(None, To::All, Kind::Claims, claim("claim", "lib/")).unwrap();
     let kept = common::kept(&studio.dir.join("state"));
     let net = s.network().unwrap().id;
-    let out = || kept.feed_out_after(&net, xenonet_net::feed::Pos::ORIGIN, 100).unwrap();
+    let out = || kept.feed_out_after(&net, xenolib_net::feed::Pos::ORIGIN, 100).unwrap();
     let let_go = out().last().cloned().unwrap();
     assert_eq!(let_go.seq, 2);
     studio.offset.store(-8 * 24 * 3_600_000, std::sync::atomic::Ordering::SeqCst);
-    s.write_entry(xenonet_net::feed::Kind::Report, json!({ "schema": "network/report/v1", "text": "eight days ago" })).unwrap();
+    s.write_entry(xenolib_net::feed::Kind::Report, json!({ "schema": "network/report/v1", "text": "eight days ago" })).unwrap();
     studio.offset.store(0, std::sync::atomic::Ordering::SeqCst);
     // The fourth: the compaction comes on its own, keeping the first claim.
     studio.send(None, To::All, Kind::Claims, claim("release", "lib/")).unwrap();
-    let c = out().into_iter().find(|e| e.kind == xenonet_net::feed::Kind::Compact).expect("compacted");
-    assert_eq!(c.kind, xenonet_net::feed::Kind::Compact, "a compact entry after the fourth");
+    let c = out().into_iter().find(|e| e.kind == xenolib_net::feed::Kind::Compact).expect("compacted");
+    assert_eq!(c.kind, xenolib_net::feed::Kind::Compact, "a compact entry after the fourth");
     assert_eq!(c.compact().unwrap().live, [1], "only the claim that stays");
 
     // laptop held the let-go claim behind a gap before it went away, as if
     // it had come alone: a compaction that drops it, it never applies.
     let n = laptop.svc.node().shared().clone();
     let machine = n.identity().machine_key().unwrap().public().id();
-    let env = xenonet_net::envelope::Envelope::seal_act(&let_go, &machine, n.key().unwrap().public(), None, None).unwrap();
+    let env = xenolib_net::envelope::Envelope::seal_act(&let_go, &machine, n.key().unwrap().public(), None, None).unwrap();
     n.envelope_from("studio", env);
     tokio::time::sleep(Duration::from_millis(300)).await;
     let claims = || laptop.heard.all().into_iter().filter(|h| h.2 == "claims" && h.1 == "studio").map(|h| h.3["path"].as_str().unwrap_or("").to_string()).collect::<Vec<_>>();
@@ -520,7 +520,7 @@ async fn a_send_made_while_an_entry_is_applied_and_one_beside_it_both_go() {
     assert_eq!(s, 200, "{v}");
     let (done, both) = std::sync::mpsc::channel();
     let (began, begun) = std::sync::mpsc::channel();
-    let write = |n: &xenonet_net::node::Shared, path: &str| n.write_entry(xenonet_net::feed::Kind::Claim, claim("claim", path)).map(|e| e.seq);
+    let write = |n: &xenolib_net::node::Shared, path: &str| n.write_entry(xenolib_net::feed::Kind::Claim, claim("claim", path)).map(|e| e.seq);
     let (n, kept, d) = (studio.svc.node().shared().clone(), studio.kept.clone(), done.clone());
     std::thread::spawn(move || {
         let mut seq = 0;
@@ -553,10 +553,10 @@ async fn an_entry_after_one_that_failed_takes_the_place_it_left() {
     let (beside, stopped) = (n.clone(), stop.clone());
     let refused = std::thread::spawn(move || {
         while !stopped.load(std::sync::atomic::Ordering::SeqCst) {
-            beside.write_entry(xenonet_net::feed::Kind::Claim, json!("no object")).unwrap_err();
+            beside.write_entry(xenolib_net::feed::Kind::Claim, json!("no object")).unwrap_err();
         }
     });
-    let seqs: Vec<u64> = (0..300).map(|i| n.write_entry(xenonet_net::feed::Kind::Claim, claim("claim", &format!("{i}.rs"))).unwrap().seq).collect();
+    let seqs: Vec<u64> = (0..300).map(|i| n.write_entry(xenolib_net::feed::Kind::Claim, claim("claim", &format!("{i}.rs"))).unwrap().seq).collect();
     stop.store(true, std::sync::atomic::Ordering::SeqCst);
     refused.join().unwrap();
     assert_eq!(seqs, (1..=300).collect::<Vec<u64>>());
@@ -586,7 +586,7 @@ async fn settings_changed_while_presence_has_the_store_wait_for_it() {
     begun.recv().unwrap();
     let (node, rt) = (studio.svc.node(), tokio::runtime::Handle::current());
     std::thread::spawn(move || {
-        let change = xenonet_net::node::Change { titles_only: Some(true), ..Default::default() };
+        let change = xenolib_net::node::Change { titles_only: Some(true), ..Default::default() };
         rt.block_on(node.settings(change, true)).unwrap();
         done.send("settings").unwrap();
     });
@@ -640,7 +640,7 @@ async fn a_change_while_a_connection_says_hello_comes_after_the_whole_presence()
         s.links.keep([]);
         l.links.keep([]);
         for c in l.mesh.links() {
-            c.close(xenonet_net::dial::Close::Done);
+            c.close(xenolib_net::dial::Close::Done);
         }
         until("the connection goes", 20, || !s.links.is_connected(l.dial.me()) && !l.links.is_connected(s.dial.me())).await;
         // One change may be on its way still. Those after it are made with
@@ -686,7 +686,7 @@ async fn a_machine_joins_a_member_whose_compacted_range_is_past_one_record() {
         .kept
         .in_turn(&mut || {
             for i in 0..4_000 {
-                l.write_entry(xenonet_net::feed::Kind::Claim, claim("claim", &format!("{i}.rs")))?;
+                l.write_entry(xenolib_net::feed::Kind::Claim, claim("claim", &format!("{i}.rs")))?;
             }
             Ok(())
         })
@@ -752,7 +752,7 @@ async fn the_mdns_question_is_answered_at_setup_and_kept_as_the_machines() {
     assert_eq!(v["mdns"], "off");
     let kept = common::kept(&studio.dir.join("state"));
     assert_eq!(kept.lan().unwrap(), Some(false));
-    assert_eq!(studio.svc.nodes().lan(), xenonet_net::endpoint::LanLookup::Off);
+    assert_eq!(studio.svc.nodes().lan(), xenolib_net::endpoint::LanLookup::Off);
     // A second network leaves the answer as it was when it gives none.
     let (s, v) = studio.call("POST", "/api/net/create", json!({ "name": "work", "host": "studio" })).await;
     assert_eq!(s, 200, "{v}");

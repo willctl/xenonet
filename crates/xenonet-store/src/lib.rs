@@ -1,4 +1,4 @@
-//! The one store (docs/design/direction.md, phase 4): every domain's state
+//! The one store: every domain's state
 //! in `<state>/xenonet.sqlite`, in place of the dozen files and databases
 //! each kept apart.
 //!
@@ -138,7 +138,7 @@ pub struct Db {
     path: Option<PathBuf>,
     // Where the random ids the store mints come from, and who this
     // machine's projects are owned by (`projects`).
-    ids: std::sync::RwLock<std::sync::Arc<xenonet_model::ids::Ids>>,
+    ids: std::sync::RwLock<std::sync::Arc<xenolib_model::ids::Ids>>,
     owner: std::sync::RwLock<Option<projects::OwnerFn>>,
 }
 
@@ -191,7 +191,7 @@ impl Db {
         // the start, so SQLite's own files beside it are too.
         private(&file);
         let conn = Connection::open(&file)?;
-        let _ = xenonet_os::private_file::chmod_600(&file);
+        let _ = xenolib_os::private_file::chmod_600(&file);
         // WAL, so a commit is one sync, and another process (the doctor)
         // reads while this one writes; FULL, so an entry the store said it
         // took survives the machine losing power.
@@ -227,7 +227,7 @@ impl Db {
             conn: Mutex::new(Turn { conn, holder: None }),
             free: Condvar::new(),
             path,
-            ids: std::sync::RwLock::new(std::sync::Arc::new(xenonet_model::ids::Ids::random())),
+            ids: std::sync::RwLock::new(std::sync::Arc::new(xenolib_model::ids::Ids::random())),
             owner: std::sync::RwLock::new(None),
         })
     }

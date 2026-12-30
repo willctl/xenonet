@@ -1,11 +1,9 @@
 # XenoNet
 
-**The network for SI.**
-
-XenoNet helps actors, people and bots, take an intent to an outcome
-together. The work runs on hosts (your machines), as identities (the
-accounts it's done as), in running sessions (Claude Code, Codex, Grok Build
-and other agents), and each actor works only within what it's allowed.
+XenoNet shows the coding sessions running on your machines. Find the one
+waiting for an answer, see which files two sessions are editing, or hand
+a task to another agent. Connect Claude Code, Codex and Grok Build from
+the [Desktop app or command line](#install).
 
 <p align="center">
   <a href="docs/showcase.mp4"><img src="docs/showcase-preview.gif" alt="Watch XenoNet in action. It finds a waiting question, compares two sessions' edits, shows what an always-on agent is doing, and changes themes and environments." width="100%"></a>
@@ -343,8 +341,7 @@ command:
 curl -fsSL https://github.com/willctl/xenonet/releases/latest/download/install.sh | sh
 ```
 
-The releases after 0.8.7 have it. For 0.8.7, or to do it by hand, follow
-[Install without Desktop](docs/guide/components.md#install-without-desktop).
+For a manual install, see [Install without Desktop](docs/guide/components.md#install-without-desktop).
 
 XenoNet checks for new releases itself. On Windows it downloads updates and
 waits for you to choose **Restart and update**. Mac builds link to the new
@@ -460,24 +457,6 @@ changes, it keeps using the fields that still fit and records the
 difference as drift. Drift keeps shapes and types, never values from your
 data. `xenonet drift` shows it, and the doctor warns about new drift.
 
-## Where it's going
-
-XenoNet's core was rewritten in six phases.
-[direction.md](docs/design/direction.md) says what each changed and what
-comes next, and [goals.md](docs/design/goals.md) what XenoNet is for. Today a network's machines
-reach each other over [iroh](https://www.iroh.computer), with relays and
-mailboxes you choose, and a new machine joins straight from the machine
-that invited it. You can make an intent at your window on one machine, and a
-session on a machine your delegation names works it and reports what came of
-it. Here is what's next:
-
-- Cost. XenoNet will show usage and spend across Claude, OpenAI and other
-  model APIs, by project, session and provider.
-- More sources. Besides Claude Code, Codex and Grok Build, XenoNet reads
-  OpenCode, Gemini CLI, Copilot CLI and Cursor sessions as an experiment
-  (an OpenCode session carries the cost, tokens and model OpenCode records
-  for it), and will read more agent apps.
-
 ## Related work
 
 [numbat](https://github.com/perplexityai/numbat) audits what coding agents
@@ -489,6 +468,10 @@ records, and a run in a SPACE sandbox, as sessions, both experimental. See
 [Related work](docs/guide/related-work.md).
 
 ## Development
+
+Cargo fetches the shared Rust crates from [XenoLib](https://github.com/willctl/xenolib).
+[Xenolith](https://github.com/willctl/xenolith) runs separately. Build its
+CLI and service for the [cross-application test](docs/guide/development.md#shared-libraries-and-xenolith).
 
 ```bash
 npm run app       # the desktop app (Electron) from source, as XenoNet Dev

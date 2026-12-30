@@ -15,8 +15,8 @@
 use crate::{Db, R};
 use rusqlite::{params, OptionalExtension};
 use serde_json::{json, Value};
-use xenonet_log::space::marker::{self, Marker};
-use xenonet_model::ids::{EntityRef, ProjectId};
+use xenolib_log::space::marker::{self, Marker};
+use xenolib_model::ids::{EntityRef, ProjectId};
 
 pub(crate) const TABLES: &[&str] = &[
     // The context keys this machine's actors' grants name (`key(id)`), by
@@ -238,9 +238,9 @@ mod tests {
     use super::*;
     use crate::projects::{CheckoutKind, Found, Owner as ProjectOwner};
     use std::sync::Arc;
-    use xenonet_id::sign::{KeyHome, SeedSigner, Signer};
-    use xenonet_log::space::{found, Owner, Space, SpacePolicy};
-    use xenonet_model::ids::Ids;
+    use xenolib_id::sign::{KeyHome, SeedSigner, Signer};
+    use xenolib_log::space::{found, Owner, Space, SpacePolicy};
+    use xenolib_model::ids::Ids;
 
     const WILL: &str = "prs_wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww";
     const MALLORY: &str = "prs_mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm";

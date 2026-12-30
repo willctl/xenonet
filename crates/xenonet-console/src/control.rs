@@ -11,14 +11,14 @@
 
 use async_trait::async_trait;
 use serde_json::{json, Map, Value};
+use xenolib_os::error::Failure;
+use xenolib_os::files;
+use xenolib_os::nodepath::NATIVE;
+use xenolib_text::json::{number_string, stringify};
+use xenolib_text::text::{display, truthy};
+use xenolib_text::time::now_ms;
+use xenolib_text::value::raw;
 use xenonet_api::instances::{instance, INSTANCES};
-use xenonet_os::error::Failure;
-use xenonet_os::files;
-use xenonet_os::nodepath::NATIVE;
-use xenonet_text::json::{number_string, stringify};
-use xenonet_text::text::{display, truthy};
-use xenonet_text::time::now_ms;
-use xenonet_text::value::raw;
 
 /// A request to an instance's server: a GET, or a POST of this JSON.
 pub struct Request {
@@ -39,8 +39,8 @@ impl Response {
         (200..300).contains(&self.status)
     }
 
-    fn json(&self) -> Result<Value, xenonet_text::json::SyntaxError> {
-        xenonet_text::json::parse(&String::from_utf8_lossy(&self.body))
+    fn json(&self) -> Result<Value, xenolib_text::json::SyntaxError> {
+        xenolib_text::json::parse(&String::from_utf8_lossy(&self.body))
     }
 
     // Its body as JSON, a body that isn't failing as a SyntaxError.
@@ -102,7 +102,7 @@ pub fn electron_command(root: &str, home: &str, platform: &str, software_renderi
     let pointer = NATIVE.join(&[&bundle, "Contents", "Resources", "app", "main.js"]);
     if platform == "darwin" {
         if let Ok(text) = std::fs::read_to_string(&pointer) {
-            if text.contains(&xenonet_text::url::file_url(&NATIVE.join(&[root, "electron", "main.js"]))) {
+            if text.contains(&xenolib_text::url::file_url(&NATIVE.join(&[root, "electron", "main.js"]))) {
                 return (Some(NATIVE.join(&[&bundle, "Contents", "MacOS", "Electron"])), Vec::new());
             }
         }
@@ -154,7 +154,7 @@ pub async fn lock_holder(host: &dyn DevHost, dir: &str) -> Value {
     let socket = NATIVE.join(&[dir, "SingletonSocket"]);
     let socket = files::realpath(&socket).unwrap_or(socket);
     if connects(&socket) {
-        xenonet_text::json::number(pid)
+        xenolib_text::json::number(pid)
     } else {
         Value::Null
     }
@@ -216,7 +216,7 @@ fn descendants(table: &[Proc], pid: f64) -> Vec<Proc> {
 /// instance's only, and never on the ports of the installed XenoNet or of
 /// XenoNet Dev's demo and dev instances (47840 to 47842), which are yours.
 pub fn owns_tree(id: &str, port: &Value) -> bool {
-    id == "test" && !(47840.0..=47842.0).contains(&xenonet_text::text::to_number(Some(port)))
+    id == "test" && !(47840.0..=47842.0).contains(&xenolib_text::text::to_number(Some(port)))
 }
 
 /// One instance of XenoNet Dev, and how to reach it.
@@ -460,7 +460,7 @@ impl Instance {
                     return Err(Failure::msg(format!("{} quit at once: {}", self.name, self.held(&holder))));
                 }
                 let text = files::read_text(&log_file)?;
-                let lines: Vec<&str> = xenonet_text::text::trim(&text).split('\n').collect();
+                let lines: Vec<&str> = xenolib_text::text::trim(&text).split('\n').collect();
                 let tail = lines[lines.len().saturating_sub(12)..].join("\n");
                 return Err(Failure::msg(format!("{} exited ({}) before it was ready. The end of {relative}:\n{tail}", self.name, display(&exited))));
             }
@@ -594,7 +594,7 @@ impl Instance {
         let tree = self.tree_of(host, pid).await;
         let _ = self.call(host, &json!({ "op": "quit" }), 0.0).await;
         let until = now_ms() + timeout;
-        let pids = |l: &[f64]| Value::Array(l.iter().map(|p| xenonet_text::json::number(*p)).collect());
+        let pids = |l: &[f64]| Value::Array(l.iter().map(|p| xenolib_text::json::number(*p)).collect());
         loop {
             let state = self.probe(host).await;
             let alive = match pid {
@@ -623,7 +623,7 @@ impl Instance {
                 let pid = pid.unwrap_or(f64::NAN);
                 let all: Vec<f64> = std::iter::once(pid).chain(left.iter().copied()).collect();
                 if self.killed(host, &all).await {
-                    let mut out = json!({ "quit": true, "killed": xenonet_text::json::number(pid) });
+                    let mut out = json!({ "quit": true, "killed": xenolib_text::json::number(pid) });
                     if !left.is_empty() {
                         out["ended"] = pids(&left);
                     }

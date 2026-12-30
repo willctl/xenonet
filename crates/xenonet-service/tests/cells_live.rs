@@ -103,7 +103,7 @@ env | sort | cut -d= -f1 | tr '\n' ' '; echo
     std::fs::write(project.join("agent.sh"), script).unwrap();
     std::fs::write(project.join(".env"), "SECRET=1\n").unwrap();
 
-    let identity = xenonet_authz::PersonId::new("git:live-test").unwrap();
+    let identity = xenolib_authz::PersonId::new("git:live-test").unwrap();
     let wall = wall_for_identity(&identity).unwrap().to_string();
     let runner = CellRunner::lima(home.0.clone(), vec![CellApp { app: "fake-agent".into(), program: "/bin/sh".into() }]).unwrap().with_prefix("adytum-test-").unwrap();
     let args = ["agent.sh".to_owned()];
@@ -518,7 +518,7 @@ p uname "$(uname -sr)"; p user "$(id -un)"
         };
         std::fs::write(project.join("probe.sh"), probe(port)).unwrap();
 
-        let identity = xenonet_authz::PersonId::new("git:live-claude-test").unwrap();
+        let identity = xenolib_authz::PersonId::new("git:live-claude-test").unwrap();
         let wall = wall_for_identity(&identity).unwrap();
         let lima_home = adytum::lima::lima_home_in(&home.0);
         let spy = Arc::new(Spy {
@@ -961,7 +961,7 @@ touch README.md
         xenonet_platforms::install();
         let tag = format!("{:x}", std::process::id() ^ 0x2e2e);
         let home = Home(PathBuf::from("/tmp").join(format!("adytum-test-{tag}")));
-        let wall = wall_for_identity(&xenonet_authz::PersonId::new("git:live-prepare-test").unwrap()).unwrap();
+        let wall = wall_for_identity(&xenolib_authz::PersonId::new("git:live-prepare-test").unwrap()).unwrap();
         let runner = CellRunner::lima(home.0.clone(), CellRunner::apps()).unwrap().with_prefix("adytum-test-").unwrap();
         let started = Instant::now();
         let prepared = runner.prepare(&wall).unwrap_or_else(|e| panic!("prepare failed: {e}"));
@@ -1040,7 +1040,7 @@ touch README.md
             })
         };
 
-        let identity = xenonet_authz::PersonId::new("git:live-codex-test").unwrap();
+        let identity = xenolib_authz::PersonId::new("git:live-codex-test").unwrap();
         let wall = wall_for_identity(&identity).unwrap();
         let lima_home = adytum::lima::lima_home_in(&home.0);
         let spy = Arc::new(Spy {
@@ -1095,7 +1095,7 @@ touch README.md
         // own expiry is far off (`proactive_refresh_reason`), so the copy's access token also gets a broken signature: OpenAI
         // answers 401, and Codex refreshes with the real refresh token.
         let handed = session.as_ref().map(|s| {
-            let aged = xenonet_codex::signin::aged(&s.json, 9, xenonet_text::time::now_ms()).expect("a session with a last_refresh");
+            let aged = xenonet_codex::signin::aged(&s.json, 9, xenolib_text::time::now_ms()).expect("a session with a last_refresh");
             let mut v: serde_json::Value = serde_json::from_str(&aged).expect("JSON");
             let at = v.pointer_mut("/tokens/access_token").expect("an access token");
             let token = at.as_str().expect("text").to_owned();
@@ -1325,7 +1325,7 @@ mod codex_sign_in {
         assert!(!under_agent, "signing in is yours: run this in your own terminal, not under an agent");
         xenonet_platforms::install();
         let home = Home(PathBuf::from("/tmp").join(format!("axs-{:x}", std::process::id())));
-        let wall = wall_for_identity(&xenonet_authz::PersonId::new("git:live-codex-sign-in").unwrap()).unwrap();
+        let wall = wall_for_identity(&xenolib_authz::PersonId::new("git:live-codex-sign-in").unwrap()).unwrap();
         let runner = CellRunner::lima(home.0.clone(), CellRunner::apps()).unwrap().with_prefix("adytum-test-").unwrap();
         println!("Preparing a cell (a few minutes the first time)...");
         let prepared = runner.prepare(&wall).unwrap_or_else(|e| panic!("prepare failed: {e}"));

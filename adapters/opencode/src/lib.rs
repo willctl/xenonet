@@ -1,5 +1,4 @@
-//! OpenCode's adapter (docs/design/direction.md, "Adapters and
-//! surfaces"): its processes, its sessions reached through its own
+//! OpenCode's adapter (docs/design/rust-core.md): its processes, its sessions reached through its own
 //! server, and the reader of its database, which the watcher watches.
 use std::path::PathBuf;
 use std::sync::Arc;

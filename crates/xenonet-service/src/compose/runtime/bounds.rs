@@ -10,8 +10,8 @@
 
 use crate::compose::runtime::{cellruns, Runtime};
 use serde_json::{json, Value};
+use xenolib_text::time::now_ms;
 use xenonet_engine::delivery::limits::{self, Ended, Limits};
-use xenonet_text::time::now_ms;
 
 /// What a run that starts now is held to, or why none may start.
 pub fn limits(w: &Runtime) -> Result<Limits, String> {
@@ -73,7 +73,7 @@ fn list(w: &Runtime) -> Vec<Value> {
     if let Some(r) = w.router.resume.as_ref() {
         for run in r.runner.under_way() {
             out.push(json!({
-                "id": run.id, "app": run.app, "session": r.runner.session_of(&run.key), "at": xenonet_text::json::number(run.at),
+                "id": run.id, "app": run.app, "session": r.runner.session_of(&run.key), "at": xenolib_text::json::number(run.at),
                 "limits": run.limits.json(), "in": "machine",
             }));
         }
@@ -111,7 +111,7 @@ fn stop(w: &Runtime, id: &str) -> Result<Value, (u16, String)> {
         for_good(w, id, Ended::Stopped);
         return done(id);
     }
-    Err((404, format!("{} isn't running here: xenonet runs list has what is", xenonet_text::shown::escape(id, false))))
+    Err((404, format!("{} isn't running here: xenonet runs list has what is", xenolib_text::shown::escape(id, false))))
 }
 
 /// Stops everything that runs here unattended. XenoNet is paused first, so

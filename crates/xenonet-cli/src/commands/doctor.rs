@@ -8,8 +8,8 @@ use crate::js::{list, num, on, str, t};
 use crate::out::{c, json, plural, print, table, Done, Fail, Layout};
 use crate::reach::find;
 use serde_json::{json, Value};
+use xenolib_text::units::to_fixed;
 use xenonet_api::client::name_of;
-use xenonet_text::units::to_fixed;
 
 pub const HELP: &str = include_str!("help/doctor.txt");
 
@@ -58,7 +58,7 @@ fn only(flags: &Flags) -> Result<Option<Vec<String>>, Fail> {
     if !flags.has("only") {
         return Ok(None);
     }
-    let named: Vec<String> = flags.str("only").unwrap_or_default().split(',').map(|x| xenonet_text::text::trim(x).to_string()).filter(|x| !x.is_empty()).collect();
+    let named: Vec<String> = flags.str("only").unwrap_or_default().split(',').map(|x| xenolib_text::text::trim(x).to_string()).filter(|x| !x.is_empty()).collect();
     let groups = super::words::groups().join(", ");
     let all = xenonet_doctor::checks::all();
     // A machine's network has checks of its own, which only it knows.
@@ -99,7 +99,7 @@ fn live(flags: &Flags) -> Done {
         .map_or_else(|| "not found: XenoNet can't type into terminals, which only matters for sessions you allow it to".into(), |v| crate::js::text(Some(v)));
     print(format!("  {} tmux {tmux}", ok(on(&r, "tmux"))));
     let opencode = list(&r, "opencode");
-    print(format!("  {} OpenCode servers running: {}", c::blue("·"), if opencode.is_empty() { "none".into() } else { xenonet_text::text::join(opencode.iter().map(Some), ", ") }));
+    print(format!("  {} OpenCode servers running: {}", c::blue("·"), if opencode.is_empty() { "none".into() } else { xenolib_text::text::join(opencode.iter().map(Some), ", ") }));
     print("");
     print("Start Claude Code with XenoNet as a channel, so messages reach the session as they're sent:");
     print(format!("  {}", t(&r, "command")));

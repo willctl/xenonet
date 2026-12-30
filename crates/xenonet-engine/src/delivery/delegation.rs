@@ -125,7 +125,7 @@ const NEVER: [&str; 36] = [
 ];
 
 /// What kind of prompt a tool call is, by its word: `read`, `edit`,
-/// `command`, `web` or `tool` (xenonet-authz's prompt kinds). What an
+/// `command`, `web` or `tool` (xenolib-authz's prompt kinds). What an
 /// actor's allow scope or a delegation names; the judge below is the
 /// delegation's limits within it.
 pub fn prompt_kind(tool: &str) -> &'static str {
@@ -176,7 +176,7 @@ pub fn judge(tool: &str, input: &Value, folder: &str, home: &str, windows: bool)
                 return ask("it reads the machine's own process and device files");
             }
             if !within(&p, folder, home, windows) {
-                return ask(format!("it reads outside {}", xenonet_os::paths::tilde(folder, home)));
+                return ask(format!("it reads outside {}", xenolib_os::paths::tilde(folder, home)));
             }
         }
         return Verdict::Allow;
@@ -192,7 +192,7 @@ pub fn judge(tool: &str, input: &Value, folder: &str, home: &str, windows: bool)
         if runs_later(&p, folder, home, windows) {
             return ask("it changes a file that hooks, configures or starts tools later, outside the sandbox");
         }
-        return if within(&p, folder, home, windows) { Verdict::Allow } else { ask(format!("it changes a file outside {}", xenonet_os::paths::tilde(folder, home))) };
+        return if within(&p, folder, home, windows) { Verdict::Allow } else { ask(format!("it changes a file outside {}", xenolib_os::paths::tilde(folder, home))) };
     }
     if matches!(tool, "Bash" | "PowerShell") {
         return command(input.get("command").and_then(Value::as_str).unwrap_or(""));

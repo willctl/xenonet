@@ -9,10 +9,10 @@
 //! one it would read as null is `Some(Value::Null)`.
 
 use serde_json::{Map, Value};
-use xenonet_model::usage::{Figure, Speed, TokenUsage};
-use xenonet_text::json;
-use xenonet_text::text::{is_blank, join, to_number, trim, trim_start, truthy, type_of};
-use xenonet_text::time::parse_iso;
+use xenolib_model::usage::{Figure, Speed, TokenUsage};
+use xenolib_text::json;
+use xenolib_text::text::{is_blank, join, to_number, trim, trim_start, truthy, type_of};
+use xenolib_text::time::parse_iso;
 
 /// What JS would throw reading a record.
 pub use xenonet_adapter::reader::TypeError;

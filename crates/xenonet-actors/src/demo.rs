@@ -18,9 +18,9 @@
 
 use crate::registry::{Actors, Host, Result};
 use serde_json::{json, Map, Value};
-use xenonet_model::ids::YOU;
-use xenonet_text::json::number;
-use xenonet_text::units::round;
+use xenolib_model::ids::YOU;
+use xenolib_text::json::number;
+use xenolib_text::units::round;
 
 const WREN: &str = "actor:wren";
 const KESTREL: &str = "actor:kestrel";
@@ -139,8 +139,8 @@ impl Demo {
             actors.report(id, &Value::Object(o), host)?;
         }
         for t in step.get("targets").and_then(Value::as_array).cloned().unwrap_or_default() {
-            let node = xenonet_text::text::template(t.get(0));
-            let relation = xenonet_text::text::template(t.get(1));
+            let node = xenolib_text::text::template(t.get(0));
+            let relation = xenolib_text::text::template(t.get(1));
             actors.target(id, &node, &relation, when)?;
         }
         if let Some(e) = step.get("event") {

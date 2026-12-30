@@ -31,15 +31,15 @@
 use crate::files::{self as hf, ms_of, re, same_start};
 use serde_json::{json, Value};
 use std::sync::{Mutex, OnceLock};
+use xenolib_os::nodepath::{style_of, NATIVE};
+use xenolib_os::paths::{is_under, path_key, tilde};
+use xenolib_os::sync::Locked;
+use xenolib_text::json::{number, number_string};
+use xenolib_text::text::{display, truthy, SPACE};
 use xenonet_actors::names::hermes_slug;
 use xenonet_adapter::observe::attribution::{self, census, spawned, Census, Pending, SpawnsState};
 use xenonet_adapter::observe::{Core, Gather, Keep, Observer, ObserverHost, Result, Say};
 use xenonet_adapter::products::Product;
-use xenonet_os::nodepath::{style_of, NATIVE};
-use xenonet_os::paths::{is_under, path_key, tilde};
-use xenonet_os::sync::Locked;
-use xenonet_text::json::{number, number_string};
-use xenonet_text::text::{display, truthy, SPACE};
 
 /// Every Hermes heartbeat (the gateway's, the ticker's, a backend's)
 /// comes every 60 s.
@@ -159,7 +159,7 @@ fn stamp_of(h: &dyn ObserverHost, paths: &[String]) -> String {
 }
 
 fn join(base: &str, parts: &[&str]) -> String {
-    parts.iter().fold(base.to_string(), |a, p| xenonet_os::paths::join(&a, p))
+    parts.iter().fold(base.to_string(), |a, p| xenolib_os::paths::join(&a, p))
 }
 
 #[derive(Clone, Debug, Default)]
@@ -329,7 +329,7 @@ impl Hermes {
     fn roots(&self, h: &dyn ObserverHost) -> &Roots {
         self.roots.get_or_init(|| {
             let home = h.home().to_string();
-            let given = std::env::var("HERMES_HOME").ok().filter(|r| !r.is_empty()).map(|r| xenonet_os::paths::resolve(&r));
+            let given = std::env::var("HERMES_HOME").ok().filter(|r| !r.is_empty()).map(|r| xenolib_os::paths::resolve(&r));
             let root = crate::plugin::root(&home, given.as_deref()).display().to_string();
             Roots { root, home }
         })
@@ -447,7 +447,7 @@ impl Hermes {
     fn absolute(home: &str, p: &Value, s: Option<&Session>) -> Option<String> {
         let p = p.as_str().filter(|p| !p.is_empty() && !p.contains('\0'))?;
         if p == "~" || p.starts_with("~/") {
-            return Some(xenonet_os::paths::join(home, &p[1..]));
+            return Some(xenolib_os::paths::join(home, &p[1..]));
         }
         if NATIVE.is_absolute(p) {
             return Some(style_of(p).join(&[p]));
@@ -655,7 +655,7 @@ impl Hermes {
         let latest = |s: &Session| s.activity_at.unwrap_or(0.0).max(s.last_message_at.unwrap_or(0.0));
         let mut active: Vec<Session> =
             p.sessions.iter().map(|(_, s)| s.clone()).filter(|s| s.ended_at.is_none() && !s.archived && !s.hidden && latest(s) >= at - ACTIVE_MS).collect();
-        xenonet_text::sort::sort_by(&mut active, |a, b| latest(b).partial_cmp(&latest(a)).unwrap_or(std::cmp::Ordering::Equal));
+        xenolib_text::sort::sort_by(&mut active, |a, b| latest(b).partial_cmp(&latest(a)).unwrap_or(std::cmp::Ordering::Equal));
         // A gateway whose heartbeat is stale while its process runs has gone
         // quiet: only its sessions' own activity says what it's doing.
         let quiet = r.gateway_alive && n(r.gateway.get("updatedAt")).is_some_and(|u| at - u > STALE_MS);

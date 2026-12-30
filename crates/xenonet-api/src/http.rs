@@ -22,8 +22,8 @@ pub fn runtime_dir() -> PathBuf {
     if let Some(d) = env("XENONET_RUNTIME_DIR") {
         return PathBuf::from(d);
     }
-    let home = xenonet_os::home_dir(&env);
-    let state = xenonet_os::dirs::app_dir("state", env("XDG_STATE_HOME").as_deref(), env("LOCALAPPDATA").as_deref(), xenonet_os::platform(), &home, "XenoNet");
+    let home = xenolib_os::home_dir(&env);
+    let state = xenolib_os::dirs::app_dir("state", env("XDG_STATE_HOME").as_deref(), env("LOCALAPPDATA").as_deref(), xenolib_os::platform(), &home, "XenoNet");
     Path::new(&state).join("runtime")
 }
 

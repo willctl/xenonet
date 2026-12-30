@@ -10,6 +10,10 @@ use super::{connection_error, row_json};
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex, Weak};
 use tokio::sync::mpsc;
+use xenolib_model::ids::{CheckoutId, ProjectId};
+use xenolib_os::sync::Locked;
+use xenolib_text::text::display;
+use xenolib_text::time::now_ms;
 use xenonet_actors::account_links::Links;
 use xenonet_actors::adapters::ADAPTERS;
 use xenonet_actors::assistant::credentials as disk;
@@ -17,12 +21,8 @@ use xenonet_actors::connections::{self as core, Adapter, Connections as Core, Ho
 use xenonet_actors::store::{self, Tx};
 use xenonet_api::cores::assistant::ConnectionEvents;
 use xenonet_api::cores::{Actors, Connections, EngineStore, Grants, State, R};
-use xenonet_model::ids::{CheckoutId, ProjectId};
-use xenonet_os::sync::Locked;
 use xenonet_store::engine::{EngineStore as Tables, Shared};
 use xenonet_store::sql::SqlError;
-use xenonet_text::text::display;
-use xenonet_text::time::now_ms;
 
 pub struct Remote {
     core: Core,
@@ -48,7 +48,7 @@ struct Base<'a> {
 }
 
 /// What a file of the credentials couldn't do, as the core hears it.
-fn fs(e: xenonet_os::fs::FsError) -> core::Fail {
+fn fs(e: xenolib_os::fs::FsError) -> core::Fail {
     core::Fail::Error(store::Error { message: e.message, code: e.code })
 }
 
@@ -61,12 +61,12 @@ struct Private;
 
 impl disk::Private for Private {
     fn protect(&mut self, file: &str) -> Result<(), String> {
-        let mut run = |f: &str, a: &[&str]| xenonet_os::private_file::run_private(f, a);
-        xenonet_os::private_file::protect_file(file, cfg!(windows), &mut run).map_err(|e| e.message().to_string())
+        let mut run = |f: &str, a: &[&str]| xenolib_os::private_file::run_private(f, a);
+        xenolib_os::private_file::protect_file(file, cfg!(windows), &mut run).map_err(|e| e.message().to_string())
     }
     fn readers(&mut self, file: &str) -> Result<Vec<String>, String> {
-        let mut run = |f: &str, a: &[&str]| xenonet_os::private_file::run_private(f, a);
-        xenonet_os::private_file::other_readers(file, cfg!(windows), &mut run).map_err(|e| e.message().to_string())
+        let mut run = |f: &str, a: &[&str]| xenolib_os::private_file::run_private(f, a);
+        xenolib_os::private_file::other_readers(file, cfg!(windows), &mut run).map_err(|e| e.message().to_string())
     }
 }
 

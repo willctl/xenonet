@@ -10,9 +10,9 @@ use crate::runtime::util::{blocking, lock, num, Clock};
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use xenolib_os::fs::{DirEntry, Fs, StdFs};
 use xenonet_blocks::scanner::{Limits, Rules, Scanner};
 use xenonet_blocks::Halt;
-use xenonet_os::fs::{DirEntry, Fs, StdFs};
 
 /// What a scan found: the projects, the scan's status (`ok` false, with an
 /// `error`, when the root itself couldn't be read), and the folders it looked

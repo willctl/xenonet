@@ -16,12 +16,12 @@ use crate::sys;
 use async_trait::async_trait;
 use serde_json::{json, Map, Value};
 use std::cell::RefCell;
+use xenolib_os::error::Failure;
+use xenolib_os::process::Background as _;
 use xenonet_components::console::Console;
 use xenonet_components::host::{self, Connected, Spawn};
 use xenonet_console::control::{self, DevHost, Instance, Launch, Opts, Request, Response};
 use xenonet_console::script::{self, Answer, Arg, Then};
-use xenonet_os::error::Failure;
-use xenonet_os::process::Background as _;
 
 /// Who a command drives: an instance of XenoNet Dev from this checkout,
 /// or installed XenoNet.
@@ -146,11 +146,11 @@ fn electron_command(root: &str) -> Result<Launch, Failure> {
     let command = match command {
         Some(c) => c,
         None => {
-            let dir = xenonet_os::paths::join_all(&[root, "node_modules", "electron"]);
-            let path = std::fs::read_to_string(xenonet_os::paths::join(&dir, "path.txt"))
+            let dir = xenolib_os::paths::join_all(&[root, "node_modules", "electron"]);
+            let path = std::fs::read_to_string(xenolib_os::paths::join(&dir, "path.txt"))
                 .map_err(|_| Failure::msg("Electron failed to install correctly. Please delete `node_modules/electron` and run \"npx install-electron --no\" manually."))?;
-            let dist = sys::var("ELECTRON_OVERRIDE_DIST_PATH").unwrap_or_else(|| xenonet_os::paths::join(&dir, "dist"));
-            xenonet_os::paths::join(&dist, path.trim())
+            let dist = sys::var("ELECTRON_OVERRIDE_DIST_PATH").unwrap_or_else(|| xenolib_os::paths::join(&dir, "dist"));
+            xenolib_os::paths::join(&dist, path.trim())
         }
     };
     Ok(Launch { command, args })
@@ -162,7 +162,7 @@ fn spawn(command: &str, args: &[String], cwd: Option<&str>, env: &Map<String, Va
     cmd.args(args).stdin(std::process::Stdio::null());
     match log {
         Some(file) => {
-            let out = std::fs::OpenOptions::new().create(true).append(true).open(file).map_err(|e| Failure::msg(xenonet_os::fs::FsError::of(e, "open", file).message))?;
+            let out = std::fs::OpenOptions::new().create(true).append(true).open(file).map_err(|e| Failure::msg(xenolib_os::fs::FsError::of(e, "open", file).message))?;
             let err = out.try_clone().map_err(|e| Failure::msg(e.to_string()))?;
             cmd.stdout(out).stderr(err);
         }
@@ -175,7 +175,7 @@ fn spawn(command: &str, args: &[String], cwd: Option<&str>, env: &Map<String, Va
     }
     cmd.env_clear();
     for (k, v) in env {
-        cmd.env(k, xenonet_text::text::display(v));
+        cmd.env(k, xenolib_text::text::display(v));
     }
     #[cfg(unix)]
     {
@@ -188,7 +188,7 @@ fn spawn(command: &str, args: &[String], cwd: Option<&str>, env: &Map<String, Va
         cmd.creation_flags(0x0000_0008 | 0x0000_0200 | 0x0800_0000);
     }
     cmd.spawn().map_err(|e| {
-        let code = xenonet_os::fs::code_of(&e).unwrap_or("ENOENT");
+        let code = xenolib_os::fs::code_of(&e).unwrap_or("ENOENT");
         Failure::coded(format!("spawn {command} {code}"), code)
     })
 }
@@ -293,7 +293,7 @@ impl host::Desktop for Installed {
     }
     async fn get_json(&self, url: &str) -> Result<Value, Failure> {
         let res = fetch("GET", url, &[], None, None).await?;
-        xenonet_text::json::parse(&String::from_utf8_lossy(&res.body)).map_err(|e| {
+        xenolib_text::json::parse(&String::from_utf8_lossy(&res.body)).map_err(|e| {
             let mut m = Map::new();
             m.insert("name".into(), json!("SyntaxError"));
             Failure::with(e.to_string(), m)
@@ -351,7 +351,7 @@ async fn method(t: &Target, kind: &str, a: Value) -> Result<Value, Failure> {
                 "ready" => c.ready(&host, num(&a, "timeout", 60000.0)).await,
                 "quit" => c.quit(&host).await,
                 "launch" => {
-                    let show = a.get("show").filter(|s| !s.is_null()).map_or_else(|| "inactive".to_string(), xenonet_text::text::display);
+                    let show = a.get("show").filter(|s| !s.is_null()).map_or_else(|| "inactive".to_string(), xenolib_text::text::display);
                     c.launch(&host, &show, a.get("restart") == Some(&Value::Bool(true)), num(&a, "timeout", 60000.0)).await
                 }
                 "driver" => {
@@ -361,7 +361,7 @@ async fn method(t: &Target, kind: &str, a: Value) -> Result<Value, Failure> {
                 "api" => c.api(&host, a.get("route").and_then(Value::as_str).unwrap_or("")).await,
                 _ => Err(Failure::msg(format!("no console task {kind}"))),
             }?;
-            Ok(if health { json!(xenonet_text::text::truthy(Some(&out))) } else { out })
+            Ok(if health { json!(xenolib_text::text::truthy(Some(&out))) } else { out })
         }
     }
 }
@@ -510,7 +510,7 @@ pub fn run_script(instance: &str, steps: &[Value], say: &mut dyn FnMut(&Value)) 
 /// `plain`, or nowhere when `quiet`.
 pub fn run_module(full: &str, file: &str, instance: &str, quiet: bool, plain: bool) -> Result<(), Fail> {
     let root = sys::xenonet_root();
-    let control = xenonet_os::paths::join_all(&[&root, "test", "harness", "control.js"]);
+    let control = xenolib_os::paths::join_all(&[&root, "test", "harness", "control.js"]);
     if !std::path::Path::new(&control).is_file() {
         return Err(Fail::new(format!("{file} is a JS module, which runs only in a checkout of XenoNet; run it there with node scripts/xenonet.mjs script run"), 1));
     }
@@ -540,10 +540,10 @@ try {
         .args(["--input-type=module", "-e", code, &root, full, file, instance, if quiet { "1" } else { "0" }, if plain { "1" } else { "0" }, &said.to_string_lossy()])
         .status()
         .map_err(|e| Fail::error(format!("couldn't start node: {e}")))?;
-    let why = std::fs::read_to_string(&said).ok().and_then(|t| xenonet_text::json::parse(&t).ok());
+    let why = std::fs::read_to_string(&said).ok().and_then(|t| xenolib_text::json::parse(&t).ok());
     let _ = std::fs::remove_file(&said);
     if let Some(w) = why {
-        let message = w.get("message").map(xenonet_text::text::display).unwrap_or_default();
+        let message = w.get("message").map(xenolib_text::text::display).unwrap_or_default();
         return Err(if w.get("expected") == Some(&json!(true)) { Fail::new(message, 1) } else { Fail::error(message) });
     }
     if !status.success() {

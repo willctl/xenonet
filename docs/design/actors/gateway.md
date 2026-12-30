@@ -167,36 +167,3 @@ as an agent mint a credential that works from the internet. Asking costs
 a card, and the secret still only ever exists where the person is looking.
 A delivery that needs no click would need somewhere safe to put the token
 (a keychain item the agent can't read, say), which this doesn't build.
-
-## Still open
-
-- **Sign-in instead of tokens.** MCP's authorization (OAuth 2.1 with
-  dynamic client registration) would let an app connect by URL, send the
-  owner to an approval in XenoNet's window, and renew its own access.
-  Nothing would be copied, and a new token wouldn't strand an app. Muse's
-  connectors (`direct_oauth` with a registration URL) and Grok Bot's URL
-  servers both seem to support it, judging from their code. Neither has
-  been tried against XenoNet. It needs the gateway to serve the
-  authorization endpoints, with a consent card like a registration
-  request's.
-- **An address that outlives the computer.** A stable name today comes
-  from the tunnel: a renamed tailnet machine, a Cloudflare name, an ngrok
-  domain. Moving XenoNet to another computer still means a new address for
-  each app, unless the owner's own name points at the new one. A relay
-  XenoNet connects out to would avoid that, at the cost of a service someone
-  has to run.
-
-## Tests
-
-- `crates/xenonet-service/tests/tunnel.rs`: Tailscale with stand-in
-  commands (version matching, Funnel's states, the link Tailscale asks you
-  to visit), the lines each tool writes, a child's restarts and failure,
-  and a tunnel left running stopped only while it is still that tool.
-- `crates/xenonet-service/tests/gateway.rs` and `gateway_control.rs`: the
-  routes, the one-time word, refused tokens, the gateway's port, and on
-  and off with a tunnel of your own.
-- `test/gateway-tunnel.test.js`: the handoff text the page shows.
-- `test/e2e/actor-requests.test.js`: setting up in the window, with
-  `XENONET_GATEWAY_PROBE=local` checking through the gateway's own port
-  instead of the internet.
-- `npm run test:real`: Grok Bot and Muse, for real.

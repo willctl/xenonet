@@ -635,7 +635,7 @@ async function check(ids, flags) {
   }
   const all = cells();
   const both = ["vm1", "vm2"].every((id) => vms.includes(id) && isRunning(all[VMS[id].cell]));
-  step("Across the cells: the transport (phase 5's plan, 4b)");
+  step("Across the cells: transport");
   const ctx = transportCtx(both);
   if (both) for (const id of ["vm1", "vm2"]) ctx.nft(id, null);
   for (const c of CHECKS.filter((c) => !only || only.includes(c.id))) {
@@ -644,7 +644,7 @@ async function check(ids, flags) {
     if (r.status === "owner" && c.standIn) say(`      an agent looks at it in XenoNet Dev instead: ${c.standIn}`);
   }
   // Xenolith's (xenolith.mjs), each in the cells it needs.
-  step("Across the cells: Xenolith (phase 6's plan, commit 27)");
+  step("Across the cells: Xenolith");
   const has = (id) => Boolean(VMS[id]) && vms.includes(id) && isRunning(all[VMS[id].cell]);
   const hasRef = (ref) => run("git", ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`], { cwd: REPO, capture: true, allowFail: true }).status === 0;
   const xguest = (id, name, vars = {}, opts = {}) => inCell(VMS[id].cell, ["bash", "-s"], { capture: true, allowFail: true, ...opts, input: guestScript(name, vars, XGUEST) });
@@ -951,7 +951,7 @@ function help() {
                                  --only runs just the checks named
   teardown [--yes]               remove the lab's cells, by name
 
-A transport check that waits on phase 5 code says "not in this build yet",
+A transport check that waits on a missing feature says "not in this build yet",
 and one that needs a network says what the owner runs; neither fails.`);
 }
 

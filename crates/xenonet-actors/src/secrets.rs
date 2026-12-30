@@ -8,7 +8,7 @@ use std::io::{Read, Write};
 use std::process::{Command as Proc, Stdio};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
-use xenonet_os::sync::Locked;
+use xenolib_os::sync::Locked;
 
 pub enum Secrets {
     Store { platform: String, tool: Option<String> },
@@ -65,8 +65,8 @@ impl Secrets {
     /// Your credential store: the keychain, Windows Credential Manager or
     /// secret-tool on PATH.
     pub fn real() -> Secrets {
-        let platform = xenonet_os::platform().to_string();
-        let tool = if platform != "darwin" && platform != "win32" { xenonet_os::fx::on_path("secret-tool") } else { None };
+        let platform = xenolib_os::platform().to_string();
+        let tool = if platform != "darwin" && platform != "win32" { xenolib_os::fx::on_path("secret-tool") } else { None };
         Secrets::Store { platform, tool }
     }
 

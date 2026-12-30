@@ -17,14 +17,14 @@ pub mod transcript;
 
 use serde_json::{Map, Value};
 use std::io::Read;
+use xenolib_text::json::number;
+use xenolib_text::text::{to_number, trim, truthy};
 use xenonet_adapter::reader::{Call, Classified, Emit, LineFormat, Run, Tail, Tailed, ToolCall, TypeError, VendorCheck, Where};
 use xenonet_sources::line_events::{self, broken_at, usage_of, End, Field, Kind, LineEvent, LineFile};
 use xenonet_sources::lines::{claude_kind_of, opt_prop, prop, ClaudeLine};
 use xenonet_sources::live::js::{ev, index0, is_str, js_max, nn, num_of, nv, obj, obj_opt, pages_extra, sort_by_num, sv};
 use xenonet_sources::live::telemetry::{project_limit, refusals};
 use xenonet_sources::live::{categorize, claude_edits, clip, clip_value, files_of, mcp_server_of, mcp_tool_of, string_of, tool_detail, wiki_pages_of};
-use xenonet_text::json::number;
-use xenonet_text::text::{to_number, trim, truthy};
 
 pub const SOURCE: &str = "anthropic/claude-code/transcript-line";
 // Claude plan usage is asked of Anthropic every 5 minutes; a reading this
@@ -88,7 +88,7 @@ pub fn description_of(file: &str) -> Option<String> {
     let f = std::fs::File::open(format!("{}.meta.json", file.strip_suffix(".jsonl")?)).ok()?;
     let mut text = String::new();
     f.take(META_MOST).read_to_string(&mut text).ok()?;
-    let meta = xenonet_text::json::parse(&text).ok()?;
+    let meta = xenolib_text::json::parse(&text).ok()?;
     meta.get("description").and_then(Value::as_str).filter(|d| !trim(d).is_empty()).map(str::to_string)
 }
 

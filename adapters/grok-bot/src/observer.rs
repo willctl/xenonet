@@ -20,11 +20,11 @@
 
 use serde_json::{json, Value};
 use std::sync::Mutex;
+use xenolib_os::sync::Locked;
+use xenolib_text::text::{display, truthy};
 use xenonet_adapter::observe::attribution::{self, census, spawned, Candidate, Census, Pending, SpawnsState};
 use xenonet_adapter::observe::{known, AppBundle, Core, Gather, Keep, Observer, ObserverHost, Result, Say};
 use xenonet_adapter::products::Product;
-use xenonet_os::sync::Locked;
-use xenonet_text::text::{display, truthy};
 
 pub const ID: &str = "actor:grok-bot";
 pub const POLL_MS: f64 = 3000.0;
@@ -222,7 +222,7 @@ impl GrokBot {
             if !live.is_empty() {
                 s.busy_at = Some(s.busy_at.unwrap_or(0.0).max(at));
             }
-            xenonet_text::sort::sort_by(&mut live, |a, b| b.started_at.partial_cmp(&a.started_at).unwrap_or(std::cmp::Ordering::Equal));
+            xenolib_text::sort::sort_by(&mut live, |a, b| b.started_at.partial_cmp(&a.started_at).unwrap_or(std::cmp::Ordering::Equal));
             (app_runs, live.into_iter().next(), s.busy_at)
         };
         let (presence, status) = if app_runs && busy_at.is_some_and(|b| at - b < LINGER_MS) {
@@ -259,7 +259,7 @@ impl GrokBot {
             Agent::Unknown | Agent::None => Value::Null,
             Agent::Is(x) => json!(x),
         };
-        let num = xenonet_text::json::number;
+        let num = xenolib_text::json::number;
         let items = s
             .tracked
             .iter()
@@ -429,7 +429,7 @@ impl Observer for GrokBot {
         let mut rows: Vec<Value> = procs.describe(&children);
         let n = |v: &Value, k: &str| v.get(k).and_then(Value::as_f64).unwrap_or(f64::NAN);
         // Parents before children, so a command's own children know it.
-        xenonet_text::sort::sort_by(&mut rows, |a, b| {
+        xenolib_text::sort::sort_by(&mut rows, |a, b| {
             let d = n(a, "start") - n(b, "start");
             let d = if d != 0.0 && !d.is_nan() { d } else { n(a, "pid") - n(b, "pid") };
             if d > 0.0 {

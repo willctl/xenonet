@@ -5,8 +5,8 @@
 //! checks that a request in a session's name comes from its app's process.
 
 use crate::procs::slashes;
+use xenolib_os::nodepath::Style;
 use xenonet_adapter::apps::App;
-use xenonet_os::nodepath::Style;
 
 pub use xenonet_adapter::processes::Rules;
 

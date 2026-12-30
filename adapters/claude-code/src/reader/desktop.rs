@@ -5,10 +5,10 @@
 
 use serde_json::{Map, Value};
 use std::path::Path;
-use xenonet_os::paths;
+use xenolib_os::paths;
+use xenolib_text::text::truthy;
+use xenolib_text::{json, utf16};
 use xenonet_sources::lines::{opt_prop, Js};
-use xenonet_text::text::truthy;
-use xenonet_text::{json, utf16};
 
 /// One of Claude desktop's session files: where it is, the folders it sits
 /// in below claude-code-sessions/, and what it says (None when it isn't
@@ -47,7 +47,7 @@ pub fn desktop_files(root: &str) -> Vec<DesktopFile> {
                 deeper.push(name);
                 walk(&full, &deeper, out);
             } else if t.is_file() && is_session_file(&name) {
-                let data = xenonet_os::fs::read_capped(Path::new(&full), SESSION_FILE_MAX).ok().and_then(|b| json::parse(&String::from_utf8_lossy(&b)).ok());
+                let data = xenolib_os::fs::read_capped(Path::new(&full), SESSION_FILE_MAX).ok().and_then(|b| json::parse(&String::from_utf8_lossy(&b)).ok());
                 out.push(DesktopFile { file: full, parts: parts.to_vec(), data });
             }
         }

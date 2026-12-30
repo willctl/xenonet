@@ -340,14 +340,6 @@ and XenoNet shows the session instead. If one does, it fits in as an
 with its name in `APP_DESKTOP` in `src/theme.js`. Grok Bot,
 SpaceXAI's always-on agent, stays an actor.
 
-## Still to do
-
-- Renaming a session, by its `summary.json`'s title.
-- Questions waiting on you read from the updates, as they are from Claude
-  Code's transcripts.
-- The context's fill in a session's stats, from `params._meta.totalTokens`,
-  as the live tailer reads it.
-
 ## Checking it against a real install
 
 Once `grok` is signed in and has run a session or two, in a repo, with

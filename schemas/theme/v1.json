@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://xenonet.dev/schemas/theme/v1.json",
-  "$comment": "Written from crates/xenonet-model by cargo test -p xenonet-model. Change the type there, not this file.",
+  "$comment": "Written from crates/xenolib-model by cargo test -p xenolib-model. Change the type there, not this file.",
   "title": "Theme",
   "description": "How the console looks and sounds: colors, fonts, the sky, stars, floor, sweep and sonar, the glow, the music, and the actors layer. Every field is optional: what a theme leaves out comes from the one it extends.",
   "type": "object",

@@ -6,8 +6,8 @@
 
 use crate::compose::integrations::common::{clean, fail, failed, has_credential, text, Fail};
 use serde_json::{json, Map, Value};
-use xenonet_text::text::to_number;
-use xenonet_text::text::truthy;
+use xenolib_text::text::to_number;
+use xenolib_text::text::truthy;
 
 /// The agents a task could go to: the apps the registry makes routing
 /// candidates, in their order, each available while a session of it is on
@@ -36,7 +36,7 @@ pub fn inventory(nodes: &[Value]) -> Value {
 pub fn payload(request: &str, candidates: &[Value]) -> Value {
     let criteria: Map<String, Value> = candidates
         .iter()
-        .map(|c| (xenonet_text::text::display(&c["id"]), json!({ "description": c.get("description"), "available": c.get("availability").and_then(|a| a.get("available")) })))
+        .map(|c| (xenolib_text::text::display(&c["id"]), json!({ "description": c.get("description"), "available": c.get("availability").and_then(|a| a.get("available")) })))
         .collect();
     json!({ "state": { "request": request }, "questions": { "tool": { "type": "choice", "instructions": "Which single candidate should handle this task? Prefer human review if none fits. This is a suggestion only.", "criteria": criteria } } })
 }
@@ -75,11 +75,11 @@ pub fn answer_ok(answers: &Value, candidates: &[Value]) -> bool {
     if prob(a.get("confidence")).is_none() {
         return false;
     }
-    if !candidates.iter().any(|c| xenonet_text::value::same(c.get("id"), a.get("choice"))) {
+    if !candidates.iter().any(|c| xenolib_text::value::same(c.get("id"), a.get("choice"))) {
         return false;
     }
     let Some(probs) = a.get("probabilities").and_then(Value::as_object).filter(|p| p.len() == candidates.len()) else { return false };
-    if candidates.iter().any(|c| prob(probs.get(&xenonet_text::text::display(&c["id"]))).is_none()) {
+    if candidates.iter().any(|c| prob(probs.get(&xenolib_text::text::display(&c["id"]))).is_none()) {
         return false;
     }
     let sum: f64 = probs.values().map(|p| to_number(Some(p))).sum();
@@ -120,8 +120,8 @@ pub fn decision_record(result: &Value, request: &str, metrics: &Value) -> Value 
         ("selected", decision.and_then(|d| d.get("selected")).cloned()),
         ("taskHash", Some(json!(crate::compose::integrations::b64::sha256_hex(request.as_bytes())))),
         ("model", Some(json!(clean(metrics.get("model"), 160)))),
-        ("cost", Some(xenonet_text::json::number(n("cost")))),
-        ("ms", Some(xenonet_text::json::number(n("ms")))),
+        ("cost", Some(xenolib_text::json::number(n("cost")))),
+        ("ms", Some(xenolib_text::json::number(n("ms")))),
         ("reason", Some(result.get("fallback").and_then(|f| f.get("type")).filter(|v| !v.is_null()).cloned().unwrap_or(Value::Null))),
         ("candidates", Some(Value::Array(candidates))),
         ("outcome", Some(json!("unreviewed"))),

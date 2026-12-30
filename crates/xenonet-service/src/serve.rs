@@ -26,9 +26,9 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::net::TcpListener;
 use tokio::sync::mpsc;
+use xenolib_os::log::{log_dir, Log, MAX_BYTES};
+use xenolib_os::sync::Locked;
 use xenonet_http::server::{handle, poll_spotify, to_response};
-use xenonet_os::log::{log_dir, Log, MAX_BYTES};
-use xenonet_os::sync::Locked;
 use xenonet_schema::drift::DRIFT_FILE;
 
 /// The service's own parts, as it made them: what it starts and stops
@@ -41,7 +41,7 @@ struct Parts {
 }
 
 /// What the composition root puts in every service's cores, whatever made
-/// the rest: the local door's decisions (xenonet-authz, through the
+/// the rest: the local door's decisions (xenolib-authz, through the
 /// runtime) and the app registry as the routes ask it (the adapters).
 pub fn wire_root(cores: &mut Cores) {
     cores.door = xenonet_door::local();
@@ -52,10 +52,10 @@ pub fn wire_root(cores: &mut Cores) {
 fn holder(port: u16) -> String {
     match xenonet_api::http::request(port, "GET", "/api/health", &[], None, Some(Duration::from_millis(1500))) {
         Ok(a) if a.status < 300 => {
-            let h = a.body.ok().and_then(|b| xenonet_text::json::parse(&String::from_utf8_lossy(&b)).ok()).unwrap_or(Value::Null);
+            let h = a.body.ok().and_then(|b| xenolib_text::json::parse(&String::from_utf8_lossy(&b)).ok()).unwrap_or(Value::Null);
             let name = h.get("name").and_then(Value::as_str).unwrap_or("another XenoNet");
             let instance = h.get("instance").and_then(Value::as_str).filter(|i| !i.is_empty()).map(|i| format!(" ({i})")).unwrap_or_default();
-            let pid = h.get("pid").filter(|p| xenonet_text::text::truthy(Some(p))).map(|p| format!(", pid {}", xenonet_text::text::display(p))).unwrap_or_default();
+            let pid = h.get("pid").filter(|p| xenolib_text::text::truthy(Some(p))).map(|p| format!(", pid {}", xenolib_text::text::display(p))).unwrap_or_default();
             format!(" by {name}{instance}{pid}")
         }
         _ => " by a program that isn't XenoNet".into(),
@@ -90,7 +90,7 @@ pub type Prepare = Box<dyn FnOnce(&mut Config) -> Result<(), String> + Send>;
 pub fn run_prepared(args: &[String], built: &str, build: Builder, prepare: Option<Prepare>) -> i32 {
     // Its streams, held waits and followed transcripts each keep a file
     // open, and a Mac starts a program with 256.
-    xenonet_os::process::raise_open_files();
+    xenolib_os::process::raise_open_files();
     let rt = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
         Ok(rt) => rt,
         Err(e) => {
@@ -284,7 +284,7 @@ pub async fn serve_with(config: &mut Config, mut cores: Cores, built: &str, env:
     // nodes, one for each network it's in, on link/2.
     if let Some(kept) = kept {
         let c = ctx.clone();
-        let log: xenonet_net::sink::LogFn = Arc::new(move |code: &str, words: &str| c.log("info", code, words, None, None));
+        let log: xenolib_net::sink::LogFn = Arc::new(move |code: &str, words: &str| c.log("info", code, words, None, None));
         let mut opts = NetService::options(&config.state_dir, kept, &config.home, &version, log);
         opts.vault = Some(crate::compose::keys::vault(config.instance.as_deref(), config.demo));
         opts.forwards = ctx.cores.forwards.net();
@@ -547,7 +547,7 @@ fn plug_net(ctx: &Arc<Ctx>, net: Option<&Arc<NetService>>, port: u16) {
     svc.nodes().common().set_reads(Arc::new(SelfReads(api)));
     let (c, nodes) = (Arc::downgrade(ctx), svc.nodes().clone());
     tokio::spawn(async move {
-        let mut every = tokio::time::interval(Duration::from_millis(xenonet_net::load::EVERY_MS));
+        let mut every = tokio::time::interval(Duration::from_millis(xenolib_net::load::EVERY_MS));
         loop {
             every.tick().await;
             let Some(ctx) = c.upgrade() else { return };
@@ -564,8 +564,8 @@ fn plug_net(ctx: &Arc<Ctx>, net: Option<&Arc<NetService>>, port: u16) {
 /// This service's own API, as svc/2's window reads read it.
 pub struct SelfReads(pub Arc<dyn crate::cores::SelfApi>);
 
-impl xenonet_net::svc2::LocalReads for SelfReads {
-    fn get(&self, path: &str) -> xenonet_net::dial::Fut<'_, Result<(u16, Value), (String, u16)>> {
+impl xenolib_net::svc2::LocalReads for SelfReads {
+    fn get(&self, path: &str) -> xenolib_net::dial::Fut<'_, Result<(u16, Value), (String, u16)>> {
         let path = path.to_string();
         Box::pin(async move { self.0.get(&path).await })
     }
@@ -611,7 +611,7 @@ pub fn store_of(cores: &Cores) -> Option<Arc<xenonet_store::Db>> {
 
 /// Where the network and the person are kept: the store
 /// (`compose::net`), or None when the engine is pending.
-pub fn kept_network(cores: &Cores) -> Option<Arc<dyn xenonet_net::persist::Persist>> {
+pub fn kept_network(cores: &Cores) -> Option<Arc<dyn xenolib_net::persist::Persist>> {
     Some(Arc::new(crate::compose::net::StorePersist(store_of(cores)?)))
 }
 

@@ -10,7 +10,7 @@
 //! A mark that can't be read counts as a mark.
 
 use serde_json::{json, Value};
-use xenonet_net::share::Sharing;
+use xenolib_net::share::Sharing;
 
 use super::Runtime;
 
@@ -72,7 +72,7 @@ pub fn mark_with(w: &Runtime, id: &str, more: &[String]) -> Result<(), String> {
     networks.extend(more.iter().cloned());
     networks.sort();
     networks.dedup();
-    let v = json!({ "networks": networks, "at": xenonet_net::node::now_ms() });
+    let v = json!({ "networks": networks, "at": xenolib_net::node::now_ms() });
     w.store
         .0
         .db()

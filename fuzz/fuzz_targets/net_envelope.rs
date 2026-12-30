@@ -21,11 +21,11 @@
 
 use libfuzzer_sys::fuzz_target;
 use std::sync::Mutex;
+use xenolib_id::sign::{Purpose, Signer};
+use xenolib_log::feed::{FeedEntry, Verified};
+use xenolib_net::envelope::{Class, Envelope, Me, Seen, To};
+use xenolib_net::roster::View;
 use xenonet_fuzz::net::{self, Choices, LAPTOP};
-use xenonet_id::sign::{Purpose, Signer};
-use xenonet_log::feed::{FeedEntry, Verified};
-use xenonet_net::envelope::{Class, Envelope, Me, Seen, To};
-use xenonet_net::roster::View;
 
 static SEEN: Mutex<Option<Seen>> = Mutex::new(None);
 

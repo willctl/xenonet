@@ -20,12 +20,12 @@ use regex::Regex;
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use std::sync::OnceLock;
-use xenonet_os::files;
-use xenonet_os::nodepath::NATIVE;
-use xenonet_text::text::truthy;
-use xenonet_text::text::{display, to_number, trim};
-use xenonet_text::units::round;
-use xenonet_text::value::{get, raw};
+use xenolib_os::files;
+use xenolib_os::nodepath::NATIVE;
+use xenolib_text::text::truthy;
+use xenolib_text::text::{display, to_number, trim};
+use xenolib_text::units::round;
+use xenolib_text::value::{get, raw};
 
 pub const SCOPES: [&str; 2] = ["user-read-playback-state", "user-modify-playback-state"];
 pub const REFRESH_TARGET: &str = "XenoNet/Spotify/refresh";
@@ -64,7 +64,7 @@ fn spotify_link() -> &'static Regex {
 
 /// PKCE's S256 challenge for a verifier.
 pub fn challenge_of(verifier: &str) -> String {
-    xenonet_text::utf16::base64url(&Sha256::digest(verifier.as_bytes()))
+    xenolib_text::utf16::base64url(&Sha256::digest(verifier.as_bytes()))
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -110,11 +110,11 @@ pub fn now_playing(p: Option<&Value>) -> Value {
         _ => vec![raw(raw(item, "show"), "name").cloned().unwrap_or(Value::Null)],
     };
     let artists = names.iter().filter(|n| truthy(Some(n))).map(display).collect::<Vec<_>>().join(", ");
-    let artists = xenonet_text::utf16::head(&artists, 200);
+    let artists = xenolib_text::utf16::head(&artists, 200);
     let link = raw(raw(item, "external_urls"), "spotify").and_then(Value::as_str).filter(|u| spotify_link().is_match(u));
     json!({
         "playing": truthy(raw(p, "is_playing")),
-        "title": xenonet_text::utf16::head(&get(item, "name").map(display).unwrap_or_default(), 200),
+        "title": xenolib_text::utf16::head(&get(item, "name").map(display).unwrap_or_default(), 200),
         "artists": if artists.is_empty() { Value::Null } else { Value::String(artists) },
         "url": link,
         "device": device_of(raw(p, "device")),
@@ -136,7 +136,7 @@ pub struct Duck {
 /// way ({ from, to }), or null.
 pub fn duck_plan(waiting: bool, player: Option<&Value>, device: Option<&Value>, held: Option<&Value>, dip: f64) -> Duck {
     let pd = raw(player, "device");
-    let here = truthy(pd) && truthy(device) && xenonet_text::value::same(raw(pd, "id"), device);
+    let here = truthy(pd) && truthy(device) && xenolib_text::value::same(raw(pd, "id"), device);
     let keep = |h: Option<&Value>| Duck { volume: None, held: h.cloned() };
     let volume = raw(pd, "volume");
     // Not playing here: nothing to dip, and a dip under way is let go when
@@ -148,14 +148,14 @@ pub fn duck_plan(waiting: bool, player: Option<&Value>, device: Option<&Value>, 
     let held_on = truthy(held);
     if waiting && !held_on {
         let to = round(v * dip).max(5.0);
-        return if to < v { Duck { volume: Some(to), held: Some(json!({ "from": volume, "to": xenonet_text::json::number(to) })) } } else { keep(held) };
+        return if to < v { Duck { volume: Some(to), held: Some(json!({ "from": volume, "to": xenolib_text::json::number(to) })) } } else { keep(held) };
     }
     let to = raw(held, "to");
     if !waiting && held_on {
-        return if xenonet_text::value::same(volume, to) { Duck { volume: Some(to_number(raw(held, "from"))), held: Some(Value::Null) } } else { keep(Some(&Value::Null)) };
+        return if xenolib_text::value::same(volume, to) { Duck { volume: Some(to_number(raw(held, "from"))), held: Some(Value::Null) } } else { keep(Some(&Value::Null)) };
     }
     // You changed it while it was dipped: yours stands.
-    if waiting && held_on && !xenonet_text::value::same(volume, to) {
+    if waiting && held_on && !xenolib_text::value::same(volume, to) {
         return keep(Some(&Value::Null));
     }
     keep(held)
@@ -179,7 +179,7 @@ impl Settings {
 fn read_settings(file: &str) -> Settings {
     let none = Settings { client_id: None, device: None, duck: false };
     let Ok(text) = std::fs::read_to_string(file) else { return none };
-    match xenonet_text::json::parse(&text) {
+    match xenolib_text::json::parse(&text) {
         Ok(s @ Value::Object(_)) => {
             let s = Some(&s);
             let id = get(s, "clientId").map_or_else(String::new, display);
@@ -283,7 +283,7 @@ impl Spotify {
 
     fn save(&self) -> Result<(), files::FsError> {
         files::mkdir_p(&NATIVE.dirname(&self.file), None)?;
-        files::write_file(&self.file, format!("{}\n", xenonet_text::json::stringify(&self.settings.to_value(), 0)).as_bytes(), Some(0o600))
+        files::write_file(&self.file, format!("{}\n", xenolib_text::json::stringify(&self.settings.to_value(), 0)).as_bytes(), Some(0o600))
     }
 
     /// Your app's client id, from its page on Spotify's dashboard.
@@ -301,7 +301,7 @@ impl Spotify {
     /// when given.
     pub fn set(&mut self, device: Option<&Value>, duck: Option<&Value>) -> Result<Value, files::FsError> {
         if let Some(d) = device {
-            self.settings.device = d.as_str().filter(|s| !s.is_empty()).map(|s| xenonet_text::utf16::head(s, 120));
+            self.settings.device = d.as_str().filter(|s| !s.is_empty()).map(|s| xenolib_text::utf16::head(s, 120));
         }
         if let Some(d) = duck {
             self.settings.duck = d == &Value::Bool(true);
@@ -317,14 +317,14 @@ impl Spotify {
         let random = |n: usize| {
             let mut b = vec![0u8; n];
             getrandom::fill(&mut b).expect("the system's random numbers");
-            xenonet_text::utf16::base64url(&b)
+            xenolib_text::utf16::base64url(&b)
         };
         let verifier = random(48);
         let state = random(16);
         let challenge = challenge_of(&verifier);
         let redirect = self.redirect();
         let scope = SCOPES.join(" ");
-        let q = xenonet_text::url::form(&[
+        let q = xenolib_text::url::form(&[
             ("client_id", &client_id),
             ("response_type", "code"),
             ("redirect_uri", &redirect),
@@ -342,7 +342,7 @@ impl Spotify {
             url: format!("{ACCOUNTS}/api/token"),
             method: "POST",
             headers: vec![("content-type", "application/x-www-form-urlencoded".into())],
-            body: Some(xenonet_text::url::form(form)),
+            body: Some(xenolib_text::url::form(form)),
             timeout_ms: 15000.0,
             fallback: json!({}),
             skip: Vec::new(),
@@ -361,7 +361,7 @@ impl Spotify {
                 let b = Some(&body);
                 let why = get(b, "error_description").or_else(|| get(b, "error")).map_or_else(|| status.to_string(), display);
                 let code = if raw(b, "error").and_then(Value::as_str) == Some("invalid_grant") { "reconnect" } else { "refused" };
-                Err(err(if status == 400 || status == 401 { 409 } else { 502 }, code, format!("Spotify said: {}", xenonet_text::utf16::head(&why, 160))))
+                Err(err(if status == 400 || status == 401 { 409 } else { 502 }, code, format!("Spotify said: {}", xenolib_text::utf16::head(&why, 160))))
             }
         }
     }
@@ -403,7 +403,7 @@ impl Spotify {
                     return (Value::Object(job), Ask::Fail(err(400, "expired", "this sign-in took too long; start again from XenoNet")));
                 }
                 if let Some(e) = raw(a, "error").filter(|e| truthy(Some(e))) {
-                    return (Value::Object(job), Ask::Fail(err(400, "declined", format!("Spotify said: {}", xenonet_text::utf16::head(&display(e), 80)))));
+                    return (Value::Object(job), Ask::Fail(err(400, "declined", format!("Spotify said: {}", xenolib_text::utf16::head(&display(e), 80)))));
                 }
                 let Some(code) = raw(a, "code").filter(|c| truthy(Some(c))).map(display) else {
                     return (Value::Object(job), Ask::Fail(err(400, "bad-request", "Spotify sent no code")));
@@ -463,7 +463,7 @@ impl Spotify {
     // play, pause, next, previous, or volume (0 to 100), to this
     // computer's device once it's chosen.
     fn command_route(&self, op: Option<&Value>, value: Option<&Value>) -> Result<(&'static str, String), SpotifyError> {
-        let device = self.settings.device.as_ref().map_or(String::new(), |d| format!("?device_id={}", xenonet_text::url::component(d)));
+        let device = self.settings.device.as_ref().map_or(String::new(), |d| format!("?device_id={}", xenolib_text::url::component(d)));
         match op.and_then(Value::as_str) {
             Some("play") => Ok(("PUT", format!("/me/player/play{device}"))),
             Some("pause") => Ok(("PUT", format!("/me/player/pause{device}"))),
@@ -475,7 +475,7 @@ impl Spotify {
                     return Err(err(400, "bad-request", "volume is 0 to 100"));
                 }
                 let and = if device.is_empty() { String::new() } else { format!("&{}", &device[1..]) };
-                Ok(("PUT", format!("/me/player/volume?volume_percent={}{and}", xenonet_text::json::number_string(v + 0.0))))
+                Ok(("PUT", format!("/me/player/volume?volume_percent={}{and}", xenolib_text::json::number_string(v + 0.0))))
             }
             _ => Err(err(400, "bad-request", "play, pause, next, previous or volume")),
         }
@@ -647,7 +647,7 @@ impl Spotify {
                             return fail(job, err(409, "premium", "Spotify needs Premium for this, on your account and the one your app belongs to"));
                         }
                     }
-                    return fail(job, err(502, "refused", format!("Spotify said: {}", xenonet_text::utf16::head(&why, 160))));
+                    return fail(job, err(502, "refused", format!("Spotify said: {}", xenolib_text::utf16::head(&why, 160))));
                 }
                 if player {
                     return done(job, now_playing(Some(&body)));
@@ -678,7 +678,7 @@ pub fn demo_command(p: &mut Value, op: Option<&str>, value: Option<&Value>) {
             let next = if p["title"] == "Night Drive" { "Low Orbit" } else { "Night Drive" };
             p["title"] = json!(next);
         }
-        Some("volume") => p["device"]["volume"] = xenonet_text::json::number(round(to_number(value))),
+        Some("volume") => p["device"]["volume"] = xenolib_text::json::number(round(to_number(value))),
         _ => {}
     }
 }
@@ -691,7 +691,7 @@ mod tests {
     fn pkce_as_spotify_checks_it() {
         // As Node's crypto makes it.
         assert_eq!(challenge_of("dBjftJeZ4CVP-mJ92K9qXkMSKOcmXzo0PPYfyHaOv3Y"), "AfspCjDGPb4YlKconZDqNIcar_ul8HSQx_KSqjKiMk0");
-        assert_eq!(xenonet_text::utf16::base64url(b"\xfb\xff"), "-_8");
+        assert_eq!(xenolib_text::utf16::base64url(b"\xfb\xff"), "-_8");
     }
 
     #[test]
@@ -793,7 +793,7 @@ mod tests {
         let shown = s.status(json!(true))["redirect"].as_str().unwrap().to_string();
         assert_eq!(shown, "http://127.0.0.1:47840/api/spotify/callback");
         let url = s.begin(0.0).unwrap()["url"].as_str().unwrap().to_string();
-        assert!(url.contains(&format!("redirect_uri={}", xenonet_text::url::component(&shown))), "{url}");
+        assert!(url.contains(&format!("redirect_uri={}", xenolib_text::url::component(&shown))), "{url}");
     }
 
     #[test]

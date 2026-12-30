@@ -9,10 +9,10 @@ use super::entries;
 use super::usage::grok_time;
 use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
+use xenolib_text::text::trim;
+use xenolib_text::utf16;
 use xenonet_adapter::reader::{Lister, VendorCheck};
 use xenonet_sources::lines::GrokLine;
-use xenonet_text::text::trim;
-use xenonet_text::utf16;
 
 // Text's first line, trimmed, at most n characters (UTF-16 units, as JS
 // counts them).
@@ -91,7 +91,7 @@ fn or_null(v: Option<String>) -> Value {
 }
 
 fn number(v: Option<f64>) -> Value {
-    v.map_or(Value::Null, xenonet_text::json::number)
+    v.map_or(Value::Null, xenolib_text::json::number)
 }
 
 /// A subagent a session ran, as its folder's `subagents/<id>/meta.json` says:
@@ -110,7 +110,7 @@ pub struct Subagent {
 fn subagents_in(dir: &Path, id: &str, sample: &mut dyn FnMut(&str, Value) -> Option<Value>) -> Vec<Subagent> {
     let mut out = Vec::new();
     for name in dirs_in(&dir.join("subagents")) {
-        let Some(raw) = std::fs::read_to_string(dir.join("subagents").join(&name).join("meta.json")).ok().and_then(|t| xenonet_text::json::parse(&t).ok()) else { continue };
+        let Some(raw) = std::fs::read_to_string(dir.join("subagents").join(&name).join("meta.json")).ok().and_then(|t| xenolib_text::json::parse(&t).ok()) else { continue };
         let Some(m @ Value::Object(_)) = sample(META, raw) else { continue };
         let either = |a: &str, b: &str| nonempty(m.get(a)).or_else(|| nonempty(m.get(b))).map(str::to_string);
         if let Some(child) = either("child_session_id", "childSessionId") {
@@ -192,8 +192,8 @@ pub fn list_sessions(home: &str, sample: &mut dyn FnMut(&str, Value) -> Option<V
         let cwd = group_cwd(&group_dir, &group);
         for id in dirs_in(&group_dir) {
             let dir = group_dir.join(&id);
-            let updates = std::fs::metadata(dir.join("updates.jsonl")).ok().map(|m| (xenonet_os::fs::mtime_ms_of(&m).ok(), m.len() as f64));
-            let raw = std::fs::read_to_string(dir.join("summary.json")).ok().and_then(|t| xenonet_text::json::parse(&t).ok());
+            let updates = std::fs::metadata(dir.join("updates.jsonl")).ok().map(|m| (xenolib_os::fs::mtime_ms_of(&m).ok(), m.len() as f64));
+            let raw = std::fs::read_to_string(dir.join("summary.json")).ok().and_then(|t| xenolib_text::json::parse(&t).ok());
             // A folder without a summary yet is a session being made, once
             // its conversation is there.
             let s = match raw {

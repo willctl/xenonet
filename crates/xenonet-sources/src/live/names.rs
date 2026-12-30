@@ -6,9 +6,9 @@
 
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
+use xenolib_text::text::{is_space, trim};
+use xenolib_text::utf16;
 pub use xenonet_adapter::delivery::is_uuid;
-use xenonet_text::text::{is_space, trim};
-use xenonet_text::utf16;
 
 const MIN_PROSE: usize = 3;
 const MAX_LABELS: usize = 24;

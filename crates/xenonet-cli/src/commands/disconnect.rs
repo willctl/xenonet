@@ -28,7 +28,7 @@ fn hermes(flags: &Flags) -> Done {
         json(&hermes_state(&st, &home));
         return Ok(0);
     }
-    let dir = xenonet_os::paths::tilde(&st.dir.display().to_string(), &home);
+    let dir = xenolib_os::paths::tilde(&st.dir.display().to_string(), &home);
     if !st.installed && st.token == "none" {
         print(c::dim("XenoNet's plugin isn't in Hermes's plugins folder; nothing to take out."));
         return Ok(0);

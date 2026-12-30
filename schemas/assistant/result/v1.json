@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://xenonet.dev/schemas/assistant/result/v1.json",
-  "$comment": "Written from crates/xenonet-model by cargo test -p xenonet-model. Change the type there, not this file.",
+  "$comment": "Written from crates/xenolib-model by cargo test -p xenolib-model. Change the type there, not this file.",
   "title": "A remote actor's answer",
   "description": "What one of the six read-only tools of xenonet mcp assistant answers: who asked (request_id), from which device and grant revision, how fresh it is, and the data. Strict: nothing the contract doesn't name.",
   "type": "object",

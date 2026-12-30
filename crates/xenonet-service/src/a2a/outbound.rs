@@ -1,5 +1,5 @@
 //! A2A out of XenoNet: outbound actors, the agents XenoNet calls for its
-//! sessions (revision 26). The client and its rules are xenonet-a2a's;
+//! sessions. The client and its rules are xenonet-a2a's;
 //! this is who may use one, what's kept of it, and what a session gets
 //! back.
 //!
@@ -12,7 +12,7 @@
 //!   bearer goes in the credential store, never in a file, a log, an
 //!   answer or the page.
 //! - **A session hands it work** through `/api/a2a/delegate` (the
-//!   `delegate` tool, with `actor`). Each call is decided by xenonet-authz
+//!   `delegate` tool, with `actor`). Each call is decided by xenolib-authz
 //!   (`Act::Delegate` on `Resource::Actor`): through this machine's own
 //!   door, never for an unchecked agent, only inside the scope. The call
 //!   carries the remote's bearer and nothing of XenoNet's authority.
@@ -36,14 +36,14 @@ use std::collections::HashSet;
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, watch};
-use xenonet_a2a::card::{self, Pinned};
-use xenonet_a2a::{A2aError, Agent, Bearer, Private, Update};
-use xenonet_authz::{
+use xenolib_authz::{
     decide, Act, ActorSlug, AgentId, AllowScope, AskId, Asked, Attestation, Consent, Decision, Device, DeviceId, Door, Ground, MachineId, NetworkId, OutboundScope, PersonId,
     Principal, ProjectId, Request, Resource, Role, RootCertificate, SessionId, Set, Settings, StandingGrant,
 };
-use xenonet_id::codec::{b64, sha256};
-use xenonet_os::sync::Locked;
+use xenolib_id::codec::{b64, sha256};
+use xenolib_os::sync::Locked;
+use xenonet_a2a::card::{self, Pinned};
+use xenonet_a2a::{A2aError, Agent, Bearer, Private, Update};
 use xenonet_store::Db;
 
 /// How long a delegation's answer waits for its task to stop.
@@ -232,7 +232,7 @@ impl Ground for Here {
     fn token_roots(&self, _: u32) -> Vec<RootCertificate> {
         Vec::new()
     }
-    fn signing_key(&self, _: &MachineId) -> Option<xenonet_id::sign::VerifyingKey> {
+    fn signing_key(&self, _: &MachineId) -> Option<xenolib_id::sign::VerifyingKey> {
         None
     }
     fn consent(&self, _: &SessionId) -> Consent {
@@ -580,7 +580,7 @@ impl Outbound {
         Some(json!({ "ok": true, "kind": kind, "a": session, "actor": format!("actor:{SLUG}"), "delegation": tasks.last().map(|t| &t.id) }))
     }
 
-    /// Decides whether `caller` may hand work to `slug`: xenonet-authz's
+    /// Decides whether `caller` may hand work to `slug`: xenolib-authz's
     /// rule for a delegation, on this machine's own door.
     fn decide(&self, caller: &Caller, slug: &str, row: &OutboundRow) -> Result<(), String> {
         let machine = MachineId::new("this-machine").map_err(|e| e.message)?;
@@ -696,7 +696,7 @@ impl Outbound {
             }
             None => None,
         };
-        let text = text.map(xenonet_text::text::trim).filter(|t| !t.is_empty());
+        let text = text.map(xenolib_text::text::trim).filter(|t| !t.is_empty());
         let Some(text) = text else {
             // Reading on: XenoNet's own row, which the stream keeps.
             let d = earlier.ok_or("say what to hand over (text), or which delegation to read on (task)")?;
@@ -732,7 +732,7 @@ impl Outbound {
             }
             _ => {
                 let d = DelegationRow {
-                    id: format!("dlg_{}", xenonet_os::random_uuid()),
+                    id: format!("dlg_{}", xenolib_os::random_uuid()),
                     slug: slug.clone(),
                     agent: caller.agent.clone(),
                     task: None,
@@ -857,7 +857,7 @@ impl Keep for Credentials {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use xenonet_authz::Information;
+    use xenolib_authz::Information;
 
     #[tokio::test]
     async fn a_store_that_doesnt_forget_a_bearer_says_so() {

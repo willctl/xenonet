@@ -24,12 +24,12 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot, Notify};
-use xenonet_acp::schema::{ContentBlock, SessionId, SessionUpdate, StopReason};
-use xenonet_acp::{AcpError, Answer, Client, Host, Launch, Mcp, Prompt, Session, Turn};
-use xenonet_authz::{
+use xenolib_authz::{
     decide, Act, AllowScope, AnswerDecision, AskId, Asked, Attestation, Authority, Authorized, Consent, Decision, Device, DeviceId, DeviceKind, Door, Ground, Information,
     MachineId, NetworkId, PersonId, PersonSigned, Principal, PromptKind, Request, Resource, Role, RootCertificate, Settings, StandingGrant, VerifiedPresence,
 };
+use xenonet_acp::schema::{ContentBlock, SessionId, SessionUpdate, StopReason};
+use xenonet_acp::{AcpError, Answer, Client, Host, Launch, Mcp, Prompt, Session, Turn};
 
 /// A test, as main runs them.
 type Test = fn() -> BoxFuture<'static, ()>;
@@ -375,8 +375,8 @@ async fn a_missing_agent_doesnt_start() {
 mod person {
     use super::*;
     use std::collections::HashMap;
-    use xenonet_id::presence::{prove, FixedCheck, PresenceCheck};
-    use xenonet_id::sign::{KeyHome, SeedSigner, Signer};
+    use xenolib_id::presence::{prove, FixedCheck, PresenceCheck};
+    use xenolib_id::sign::{KeyHome, SeedSigner, Signer};
 
     const NOW: i64 = 1_800_000_000_000;
 
@@ -400,13 +400,13 @@ mod person {
         fn own_machine(&self) -> &MachineId {
             &self.own
         }
-        fn sees(&self, _: &NetworkId, _: Option<&xenonet_authz::ProjectId>) -> bool {
+        fn sees(&self, _: &NetworkId, _: Option<&xenolib_authz::ProjectId>) -> bool {
             false
         }
-        fn sees_actor(&self, _: &NetworkId, _: &xenonet_authz::ActorSlug) -> bool {
+        fn sees_actor(&self, _: &NetworkId, _: &xenolib_authz::ActorSlug) -> bool {
             false
         }
-        fn session_confined(&self, _: &xenonet_authz::SessionId) -> bool {
+        fn session_confined(&self, _: &xenolib_authz::SessionId) -> bool {
             false
         }
         fn role(&self, _: &NetworkId, _: &MachineId) -> Option<Role> {
@@ -427,10 +427,10 @@ mod person {
         fn token_roots(&self, _: u32) -> Vec<RootCertificate> {
             Vec::new()
         }
-        fn signing_key(&self, _: &MachineId) -> Option<xenonet_id::sign::VerifyingKey> {
+        fn signing_key(&self, _: &MachineId) -> Option<xenolib_id::sign::VerifyingKey> {
             None
         }
-        fn consent(&self, _: &xenonet_authz::SessionId) -> Consent {
+        fn consent(&self, _: &xenolib_authz::SessionId) -> Consent {
             Consent::default()
         }
         fn device_of(&self, _: &MachineId) -> Option<DeviceId> {
@@ -453,7 +453,7 @@ mod person {
     /// What decide allows when the person answers `ask` at this machine's
     /// window with `decision`, Touch ID and all.
     pub fn allow(ask: &AskId, decision: AnswerDecision) -> Box<Authorized> {
-        let session = xenonet_authz::SessionId::new("s1").unwrap();
+        let session = xenolib_authz::SessionId::new("s1").unwrap();
         let asked = Asked { session: session.clone(), by: Attestation::HarnessSigned, kind: PromptKind::Command, delegated_by: None, delegation: None };
         let world = World { own: MachineId::new("m1").unwrap(), device: SeedSigner::from_seed(&[21; 32], KeyHome::File).unwrap(), asks: HashMap::from([(ask.clone(), asked)]) };
         let resource = Resource::Session(session);
@@ -520,7 +520,7 @@ async fn close_stops_the_agent_and_what_it_started() {
     let agent = client.pid().expect("the agent's pid");
     session.prompt(turn("child")).await.unwrap();
     let child: u32 = host.said("child:").await["child:".len()..].parse().unwrap();
-    assert!(xenonet_os::process::running(child, false), "the agent's child runs");
+    assert!(xenolib_os::process::running(child, false), "the agent's child runs");
     client.close().await;
     assert!(gone(agent).await, "the agent stopped");
     assert!(gone(child).await, "what it started stopped with it");
@@ -528,7 +528,7 @@ async fn close_stops_the_agent_and_what_it_started() {
 
 async fn gone(pid: u32) -> bool {
     for _ in 0..50 {
-        if !xenonet_os::process::running(pid, false) {
+        if !xenolib_os::process::running(pid, false) {
             return true;
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
@@ -545,7 +545,7 @@ async fn end_stops_a_command_in_a_group_of_its_own() {
     let agent = client.pid().expect("the agent's pid");
     session.prompt(turn("child-apart")).await.unwrap();
     let child: u32 = host.said("child:").await["child:".len()..].parse().unwrap();
-    assert!(xenonet_os::process::running(child, false), "the agent's child runs");
+    assert!(xenolib_os::process::running(child, false), "the agent's child runs");
     client.end().await;
     assert!(gone(agent).await, "the agent stopped");
     assert!(gone(child).await, "its command stopped with it");

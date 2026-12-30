@@ -1,4 +1,4 @@
-//! This machine's local door, decided through xenonet-authz: what the HTTP
+//! This machine's local door, decided through xenolib-authz: what the HTTP
 //! routes' rules table (xenonet-http's routes/rules.rs) asks before a
 //! route's handler runs, as `Cores::door`, which the composition root puts
 //! in place. Local acts are decided with no
@@ -6,11 +6,11 @@
 //! they were checked matter, and the machine's name doesn't.
 
 use std::sync::Arc;
-use xenonet_api::cores::door::{self, Caller, LocalDoor};
-use xenonet_authz::{
+use xenolib_authz::{
     Act, AgentId, AllowScope, AskId, Asked, Attestation, Consent, Device, DeviceId, Door, Ground, MachineId, NetworkId, PersonId, Principal, ReadScope, Request, Resource, Role,
     RootCertificate, SessionId, Settings, StandingGrant,
 };
+use xenonet_api::cores::door::{self, Caller, LocalDoor};
 
 /// This machine as its own local door sees it.
 struct Here(MachineId);
@@ -20,10 +20,10 @@ impl Ground for Here {
         &self.0
     }
     /// Never a network's: this ground is for decisions at a local door.
-    fn sees(&self, _: &NetworkId, _: Option<&xenonet_authz::ProjectId>) -> bool {
+    fn sees(&self, _: &NetworkId, _: Option<&xenolib_authz::ProjectId>) -> bool {
         false
     }
-    fn sees_actor(&self, _: &NetworkId, _: &xenonet_authz::ActorSlug) -> bool {
+    fn sees_actor(&self, _: &NetworkId, _: &xenolib_authz::ActorSlug) -> bool {
         false
     }
     fn session_confined(&self, _: &SessionId) -> bool {
@@ -47,7 +47,7 @@ impl Ground for Here {
     fn token_roots(&self, _: u32) -> Vec<RootCertificate> {
         Vec::new()
     }
-    fn signing_key(&self, _: &MachineId) -> Option<xenonet_id::sign::VerifyingKey> {
+    fn signing_key(&self, _: &MachineId) -> Option<xenolib_id::sign::VerifyingKey> {
         None
     }
     fn consent(&self, _: &SessionId) -> Consent {
@@ -91,7 +91,7 @@ fn act(a: door::Act) -> Act {
     }
 }
 
-/// The local door, through xenonet-authz.
+/// The local door, through xenolib-authz.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Local;
 
@@ -110,8 +110,8 @@ impl LocalDoor for Local {
             }
         };
         let request = Request::new(principal, Resource::Machine(machine.clone()), act(a), Door::Local, now as i64, None);
-        match xenonet_authz::decide(None, &request, &Here(machine), None) {
-            xenonet_authz::Decision::Allow(_) => Ok(()),
+        match xenolib_authz::decide(None, &request, &Here(machine), None) {
+            xenolib_authz::Decision::Allow(_) => Ok(()),
             d => Err(d.reason().map_or_else(|| "not allowed".to_string(), |r| r.text().to_string())),
         }
     }

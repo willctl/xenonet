@@ -1,12 +1,5 @@
 # What XenoNet is for
 
-Will's statement of the project's goals, written down on 2026-11-08 so every
-design, plan and PR can be checked against it. Change this file only when
-Will changes the goals. `direction.md` beside it says how the current code
-measures up and what to build next.
-
-## The one-sentence version
-
 XenoNet is a system, a data model and a set of protocols that let actors
 (people and bots) collaborate to take an intent to an outcome, securely,
 across machines. To get there they use three kinds of thing, each within
@@ -20,7 +13,9 @@ The console, the CLI and the MCP servers are surfaces onto that system. They
 matter, but they are not the core. Xenolith, the shared context, is one of the
 system's layers and follows the same model.
 
-## Goals
+## Design goals
+
+The performance and scale figures below are targets. Measure them on the intended workload.
 
 1. **Collaboration across machines is the core.** A session on one machine
    and an actor on another can see each other, message each other, share
@@ -66,16 +61,14 @@ system's layers and follows the same model.
     identities, spaces and grants as the rest of XenoNet, and syncs over the
     same network.
 
-## Non-goals, for now
+## Non-goals
 
-- **Backwards compatibility.** XenoNet is a prototype used by one person.
-  Major redesigns and refactors are welcome. Migrations are nice to have, not
-  required.
+- **Backwards compatibility.** Storage formats may change without a migration.
 - **The console as the product.** The map is a surface. Its needs do not
   shape the data model.
-- **Will's own setup.** Nothing assumes Tailscale, macOS, a particular
+- **Machine-specific defaults.** Nothing assumes Tailscale, macOS, a particular
   folder or a particular account. Every such choice is the user's, with
-  options for anyone ([xenonet-public-defaults](../../AGENTS.md)).
+  options for anyone ([contributor guidelines](../../AGENTS.md)).
 
 ## The alignment check
 
@@ -96,11 +89,4 @@ Every design doc, plan and non-trivial PR answers these before it is built:
 - Which property should hold, and how will we know it does: a test, a
   property test, a model? (Goal 9.)
 
-## Related
-
-- [direction.md](direction.md): where the code stands against these goals,
-  the target architecture and the order of work.
-- [network.md](network.md), [contracts.md](contracts.md),
-  [rust-core.md](rust-core.md): the designs built so far.
-- [../guide/related-work.md](../guide/related-work.md): protocols and
-  projects XenoNet already looked at.
+See the [architecture](direction.md) and [protocol contracts](contracts.md).

@@ -27,10 +27,10 @@ use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::sync::{mpsc, oneshot, watch};
+use xenolib_os::paths::join_all;
+use xenolib_text::json as js;
+use xenolib_text::text::{display, to_number, trim, truthy};
 use xenonet_api::credentials::{is_grant, is_token};
-use xenonet_os::paths::join_all;
-use xenonet_text::json as js;
-use xenonet_text::text::{display, to_number, trim, truthy};
 
 /// How long a read may take, the service's ten seconds and some.
 pub const CALL_MS: u64 = 12_000;
@@ -60,7 +60,7 @@ fn platform() -> &'static str {
 /// The runtime folder (core/components/runtime.js).
 fn runtime_dir() -> String {
     process::set("XENONET_RUNTIME_DIR").unwrap_or_else(|| {
-        let state = xenonet_os::dirs::app_dir("state", process::set("XDG_STATE_HOME").as_deref(), process::var("LOCALAPPDATA").as_deref(), platform(), &home(), "XenoNet");
+        let state = xenolib_os::dirs::app_dir("state", process::set("XDG_STATE_HOME").as_deref(), process::var("LOCALAPPDATA").as_deref(), platform(), &home(), "XenoNet");
         join_all(&[&state, "runtime"])
     })
 }

@@ -1,5 +1,4 @@
-//! How a platform plugs into XenoNet (docs/design/direction.md, "Adapters
-//! and surfaces"). The core knows no vendor: what it knows of Claude Code,
+//! How a platform plugs into XenoNet (docs/design/rust-core.md). The core knows no vendor: what it knows of Claude Code,
 //! Codex, Grok Build, Hermes and the rest comes through here.
 //!
 //! - `apps`: the registry of apps XenoNet knows sessions of, each entry

@@ -185,8 +185,8 @@ pub fn write_private(file: &Path, bytes: &[u8]) -> std::io::Result<()> {
             opts.mode(0o600);
         }
         drop(opts.open(&tmp)?);
-        let mut run = |f: &str, a: &[&str]| xenonet_os::private_file::run_private(f, a);
-        xenonet_os::private_file::protect_file(&tmp.to_string_lossy(), cfg!(windows), &mut run).map_err(|e| std::io::Error::other(e.message().to_string()))?;
+        let mut run = |f: &str, a: &[&str]| xenolib_os::private_file::run_private(f, a);
+        xenolib_os::private_file::protect_file(&tmp.to_string_lossy(), cfg!(windows), &mut run).map_err(|e| std::io::Error::other(e.message().to_string()))?;
         std::fs::write(&tmp, bytes)?;
         std::fs::rename(&tmp, file)
     })();
@@ -205,7 +205,7 @@ pub fn same(a: &[u8], b: &[u8]) -> bool {
 pub fn random_hex(n: usize) -> String {
     let mut b = vec![0u8; n];
     getrandom::fill(&mut b).expect("the system's random numbers");
-    xenonet_text::utf16::hex(&b)
+    xenolib_text::utf16::hex(&b)
 }
 
 #[cfg(test)]

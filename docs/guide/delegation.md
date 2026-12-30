@@ -26,7 +26,7 @@ The answer comes at once. When the new session stops, the assistant is told what
 
 A machine that isn't set to Delegated refuses the task, and says how you set it. The assistant isn't started as a plain agent start instead: `delegate` is for machines you decided to delegate to, and `start_session` is the tool for a machine that lets the network start sessions without a delegation.
 
-To hand a task to an agent outside your machines that speaks A2A, the assistant calls `delegate` with `actor` instead: see [Handing work to an A2A agent](actors.md#handing-work-to-an-a2a-agent). Intents, where you make the request at your window and name the machine that works it, are next on the plan ([direction.md](../design/direction.md)).
+To hand a task to an agent outside your machines that speaks A2A, the assistant calls `delegate` with `actor` instead: see [Handing work to an A2A agent](actors.md#handing-work-to-an-a2a-agent).
 
 ## What the machine tells the new session
 

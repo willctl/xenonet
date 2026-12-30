@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://xenonet.dev/schemas/network/svc/v2.json",
-  "$comment": "Written from crates/xenonet-model by cargo test -p xenonet-model. Change the type there, not this file.",
+  "$comment": "Written from crates/xenolib-model by cargo test -p xenolib-model. Change the type there, not this file.",
   "title": "A head on a svc/2 stream",
   "description": "One stream per request between members of a network (xenonet/svc/2): a request to a service another host published, or the window's read of another machine's transcript, and the answer, each a head and then its body.",
   "anyOf": [

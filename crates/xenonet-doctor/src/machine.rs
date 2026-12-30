@@ -15,11 +15,11 @@ use async_trait::async_trait;
 use serde_json::{json, Map, Value};
 use std::sync::Arc;
 use std::time::Duration;
+use xenolib_os::error::Failure;
+use xenolib_os::fx::{self, BoxFuture, RunOptions};
+use xenolib_os::sync::Locked;
+use xenolib_text::time::now_ms;
 use xenonet_api::cores::CoreError;
-use xenonet_os::error::Failure;
-use xenonet_os::fx::{self, BoxFuture, RunOptions};
-use xenonet_os::sync::Locked;
-use xenonet_text::time::now_ms;
 
 const CHECK_MS: u64 = 8000;
 pub(crate) const DAY_MS: f64 = 24.0 * 3600e3;
@@ -33,7 +33,7 @@ pub struct Asks {
     pub standing: fn(&str) -> Option<String>,
     /// The machine signing key's row (its verdict), from the key folder:
     /// where the key is, and that it opens; None before it's made
-    /// (`xenonet_keys::machine_standing`).
+    /// (`xenolib_keys::machine_standing`).
     pub machine_key: fn(&std::path::Path) -> Option<Value>,
     /// The process lookups' self-test (`{ supported, peer, chain, exe }`).
     /// It waits on programs, so it's called off the runtime's threads.
@@ -81,7 +81,7 @@ pub(crate) struct Machine {
 /// The checks run on these folders with no XenoNet to ask.
 pub async fn run_here(paths: Value, version: &str, asks: Asks, only: Option<&[String]>) -> Value {
     // The home folder the paths are for: the demo world's, for the demo.
-    let home = paths.get("homeDir").and_then(Value::as_str).map_or_else(|| xenonet_os::home_dir(&|k| std::env::var(k).ok()), String::from);
+    let home = paths.get("homeDir").and_then(Value::as_str).map_or_else(|| xenolib_os::home_dir(&|k| std::env::var(k).ok()), String::from);
     let m = Arc::new(Machine { paths, home, version: version.into(), asks, service: None });
     let facts = m.facts(&json!({}));
     m.run(facts, Vec::new(), only).await
@@ -93,7 +93,7 @@ fn failure(e: CoreError) -> Failure {
 
 impl Machine {
     fn path(&self, k: &str) -> Option<String> {
-        self.paths.get(k).filter(|v| xenonet_text::text::truthy(Some(v))).map(xenonet_text::text::display)
+        self.paths.get(k).filter(|v| xenolib_text::text::truthy(Some(v))).map(xenolib_text::text::display)
     }
 
     /// What the checks read as data: what this machine has, with `more` of
@@ -108,7 +108,7 @@ impl Machine {
             "connect": null,
             "paths": self.paths,
             "home": self.home,
-            "platform": xenonet_os::platform(),
+            "platform": xenolib_os::platform(),
             "electron": null,
             "node": null,
             "byHand": null,
@@ -156,12 +156,12 @@ impl Machine {
                 for (k, v) in r.as_object().into_iter().flatten() {
                     out.insert(k.clone(), v.clone());
                 }
-                out.insert("ms".into(), xenonet_text::json::number((now_ms() - t0).max(0.0)));
+                out.insert("ms".into(), xenolib_text::json::number((now_ms() - t0).max(0.0)));
                 Value::Object(out)
             }
         });
         let results: Vec<Value> = join_all(runs.collect()).await;
-        json!({ "at": xenonet_text::json::number(started), "ms": xenonet_text::json::number(now_ms() - started), "results": results, "summary": run::summarize(&results) })
+        json!({ "at": xenolib_text::json::number(started), "ms": xenolib_text::json::number(now_ms() - started), "results": results, "summary": run::summarize(&results) })
     }
 }
 
@@ -203,7 +203,7 @@ fn statfs(_: &str) -> Option<Value> {
     None
 }
 
-fn fs_error(e: xenonet_os::fs::FsError) -> Value {
+fn fs_error(e: xenolib_os::fs::FsError) -> Value {
     let mut m = Map::new();
     m.insert("message".into(), json!(e.message));
     if let Some(c) = e.code {
@@ -223,7 +223,7 @@ async fn run_program(file: &str, args: &[String], ms: f64) -> Value {
 async fn git_available(needs_tools: fn(&str, Option<&str>) -> bool) -> bool {
     let git = fx::on_path("git");
     let mut ok = git.is_some();
-    if needs_tools(xenonet_os::platform(), git.as_deref()) {
+    if needs_tools(xenolib_os::platform(), git.as_deref()) {
         let r = fx::exec_file("/usr/bin/xcode-select", &["-p".into()], 3000, RunOptions::default()).await;
         if !r.ok() {
             ok = false;
@@ -239,12 +239,12 @@ impl xenonet_adapter::dirs::Look for Disk {
         std::fs::metadata(p).is_ok()
     }
     fn readdir(&mut self, p: &str) -> Result<Vec<String>, xenonet_adapter::dirs::Unreadable> {
-        xenonet_os::paths::read_dir_sorted(std::path::Path::new(p))
+        xenolib_os::paths::read_dir_sorted(std::path::Path::new(p))
             .map(|v| v.iter().map(|e| e.file_name().to_string_lossy().into_owned()).collect())
             .map_err(|_| xenonet_adapter::dirs::Unreadable)
     }
     fn mtime(&mut self, p: &str) -> f64 {
-        std::fs::metadata(p).ok().and_then(|m| xenonet_os::fs::mtime_ms_of(&m).ok()).unwrap_or(0.0)
+        std::fs::metadata(p).ok().and_then(|m| xenolib_os::fs::mtime_ms_of(&m).ok()).unwrap_or(0.0)
     }
 }
 
@@ -265,30 +265,30 @@ fn adapter_facts(home: &str) -> Vec<(&'static str, Value)> {
 /// XenoNet ships, the launcher script built in.
 pub async fn launcher() -> Result<Value, Value> {
     let env = fx::env_map();
-    let home = xenonet_os::home_dir(&|k| std::env::var(k).ok());
-    let m = xenonet_components::runtime::Machine { platform: xenonet_os::platform().into(), arch: String::new(), home };
-    let dir = xenonet_os::paths::join(&xenonet_components::runtime::runtime_dir(&env, &m), "launcher");
+    let home = xenolib_os::home_dir(&|k| std::env::var(k).ok());
+    let m = xenonet_components::runtime::Machine { platform: xenolib_os::platform().into(), arch: String::new(), home };
+    let dir = xenolib_os::paths::join(&xenonet_components::runtime::runtime_dir(&env, &m), "launcher");
     // The xenonet binary first, which entries run now; it's a copy of the
     // Tools' own, so it's as new as they are.
-    let bin = xenonet_os::paths::join(&dir, if cfg!(windows) { "xenonet.exe" } else { "xenonet" });
+    let bin = xenolib_os::paths::join(&dir, if cfg!(windows) { "xenonet.exe" } else { "xenonet" });
     if std::fs::metadata(&bin).is_ok() {
         let r = run_program(&bin, &["--launcher".into()], 8000.0).await;
-        let said = r["stdout"].as_str().and_then(|s| xenonet_text::json::parse(s).ok()).unwrap_or(Value::Null);
+        let said = r["stdout"].as_str().and_then(|s| xenolib_text::json::parse(s).ok()).unwrap_or(Value::Null);
         let ships = xenonet_components::install::launcher_version(Some(xenonet_components::install::LAUNCHER_SCRIPT));
-        let version = said.get("launcher").cloned().unwrap_or_else(|| xenonet_text::json::number(ships));
-        return Ok(json!({ "dir": dir, "said": said, "version": version, "ships": xenonet_text::json::number(ships) }));
+        let version = said.get("launcher").cloned().unwrap_or_else(|| xenolib_text::json::number(ships));
+        return Ok(json!({ "dir": dir, "said": said, "version": version, "ships": xenolib_text::json::number(ships) }));
     }
-    let node = xenonet_os::paths::join(&dir, if cfg!(windows) { "node.exe" } else { "node" });
-    let entry = xenonet_os::paths::join_all(&[&dir, "cli", "xenonet.js"]);
+    let node = xenolib_os::paths::join(&dir, if cfg!(windows) { "node.exe" } else { "node" });
+    let entry = xenolib_os::paths::join_all(&[&dir, "cli", "xenonet.js"]);
     if std::fs::metadata(&node).is_err() || std::fs::metadata(&entry).is_err() {
         return Ok(Value::Null);
     }
     let r = run_program(&node, &[entry.clone(), "--launcher".into()], 8000.0).await;
-    let said = r["stdout"].as_str().and_then(|s| xenonet_text::json::parse(s).ok()).unwrap_or(Value::Null);
-    let read = |f: &str| std::fs::read(f).map(|b| String::from_utf8_lossy(&b).into_owned()).map_err(|e| fs_error(xenonet_os::fs::FsError::of(e, "open", f)));
+    let said = r["stdout"].as_str().and_then(|s| xenolib_text::json::parse(s).ok()).unwrap_or(Value::Null);
+    let read = |f: &str| std::fs::read(f).map(|b| String::from_utf8_lossy(&b).into_owned()).map_err(|e| fs_error(xenolib_os::fs::FsError::of(e, "open", f)));
     let version = xenonet_components::install::launcher_version(Some(&read(&entry)?));
     let ships = xenonet_components::install::launcher_version(Some(xenonet_components::install::LAUNCHER_SCRIPT));
-    Ok(json!({ "dir": dir, "said": said, "version": xenonet_text::json::number(version), "ships": xenonet_text::json::number(ships) }))
+    Ok(json!({ "dir": dir, "said": said, "version": xenolib_text::json::number(version), "ships": xenolib_text::json::number(ships) }))
 }
 
 /// The program a restart of the service runs (installed_runtime's
@@ -298,10 +298,10 @@ pub async fn launcher() -> Result<Value, Value> {
 pub fn restart_exe() -> Value {
     use xenonet_components::{install, packages, runtime};
     let env = fx::env_map();
-    let home = xenonet_os::home_dir(&|k| std::env::var(k).ok());
-    let m = runtime::Machine { platform: xenonet_os::platform().into(), arch: String::new(), home };
-    let dir = xenonet_os::paths::join(&packages::components_dir(&env, &m), "service");
-    let (Some(me), Ok(dir)) = (xenonet_os::fs::running_exe(), xenonet_os::fs::realpath_native(&dir)) else { return Value::Null };
+    let home = xenolib_os::home_dir(&|k| std::env::var(k).ok());
+    let m = runtime::Machine { platform: xenolib_os::platform().into(), arch: String::new(), home };
+    let dir = xenolib_os::paths::join(&packages::components_dir(&env, &m), "service");
+    let (Some(me), Ok(dir)) = (xenolib_os::fs::running_exe(), xenolib_os::fs::realpath_native(&dir)) else { return Value::Null };
     if !std::path::Path::new(&me).starts_with(&dir) {
         return Value::Null;
     }
@@ -310,14 +310,14 @@ pub fn restart_exe() -> Value {
         return Value::Null;
     }
     let (root, _) = install::service_root(&service, &env, &m);
-    let exe = xenonet_os::paths::join_all(&[&root, "bin", runtime::bin_name(&m.platform)]);
-    xenonet_os::fs::realpath_native(&exe).map_or(Value::Null, Value::String)
+    let exe = xenolib_os::paths::join_all(&[&root, "bin", runtime::bin_name(&m.platform)]);
+    xenolib_os::fs::realpath_native(&exe).map_or(Value::Null, Value::String)
 }
 
 /// The folders of the user's saved Path, read from the registry on
 /// Windows; null elsewhere.
 async fn saved_path() -> Value {
-    if xenonet_os::platform() != "win32" {
+    if xenolib_os::platform() != "win32" {
         return Value::Null;
     }
     let env = fx::env_map();
@@ -341,7 +341,7 @@ async fn saved_path() -> Value {
 // The drift log the last XenoNet to run here kept: its file, when you
 // last looked, and its records.
 fn kept_drift(cache_dir: &str) -> (Option<String>, Option<f64>, Vec<Value>) {
-    let file = xenonet_os::paths::join(cache_dir, xenonet_schema::drift::DRIFT_FILE);
+    let file = xenolib_os::paths::join(cache_dir, xenonet_schema::drift::DRIFT_FILE);
     let (looked, records) = xenonet_schema::drift::read_drift_file(std::path::Path::new(&file)).unwrap_or_default();
     (Some(file), looked, records)
 }
@@ -370,7 +370,7 @@ impl DoctorHost for Here {
         now_ms()
     }
     async fn local_time(&self, ms: f64) -> String {
-        xenonet_os::clock::local_time(ms)
+        xenolib_os::clock::local_time(ms)
     }
     async fn which(&self, cmd: &str) -> Option<String> {
         fx::on_path(cmd)
@@ -386,9 +386,9 @@ impl DoctorHost for Here {
         std::fs::read_to_string(path).ok()
     }
     async fn readdir(&self, path: &str) -> Result<Vec<String>, Failure> {
-        xenonet_os::paths::read_dir_sorted(std::path::Path::new(path))
+        xenolib_os::paths::read_dir_sorted(std::path::Path::new(path))
             .map(|v| v.iter().map(|e| e.file_name().to_string_lossy().into_owned()).collect())
-            .map_err(|e| xenonet_os::fs::FsError::of(e, "scandir", path).into())
+            .map_err(|e| xenolib_os::fs::FsError::of(e, "scandir", path).into())
     }
     async fn writable(&self, dir: &str) -> bool {
         writable(dir)
@@ -400,8 +400,8 @@ impl DoctorHost for Here {
         (self.m.asks.standing)(dir)
     }
     async fn command(&self) -> Value {
-        let dir = xenonet_components::command::command_dir(&self.m.home, xenonet_os::platform(), fx::env_set("LOCALAPPDATA").as_deref());
-        let st = xenonet_components::command::command_state(Some(&dir), std::env::var("PATH").ok().as_deref(), xenonet_os::platform());
+        let dir = xenonet_components::command::command_dir(&self.m.home, xenolib_os::platform(), fx::env_set("LOCALAPPDATA").as_deref());
+        let st = xenonet_components::command::command_state(Some(&dir), std::env::var("PATH").ok().as_deref(), xenolib_os::platform());
         json!({ "file": st.file, "installed": st.installed, "ours": st.ours, "runs": st.runs, "broken": st.broken, "onPath": st.on_path })
     }
     async fn saved_path(&self) -> Value {
@@ -419,7 +419,7 @@ impl DoctorHost for Here {
     }
     async fn errors(&self) -> Value {
         match self.m.path("stateDir") {
-            Some(dir) => Value::Array(xenonet_os::log::read_logs(std::path::Path::new(&xenonet_os::log::log_dir(&dir)), now_ms() - DAY_MS, "error", None, None, 500)),
+            Some(dir) => Value::Array(xenolib_os::log::read_logs(std::path::Path::new(&xenolib_os::log::log_dir(&dir)), now_ms() - DAY_MS, "error", None, None, 500)),
             None => Value::Null,
         }
     }
@@ -432,7 +432,7 @@ impl DoctorHost for Here {
                 None => return Value::Null,
             },
         };
-        json!({ "file": file, "lookedAt": looked.map_or(Value::Null, xenonet_text::json::number), "records": records })
+        json!({ "file": file, "lookedAt": looked.map_or(Value::Null, xenolib_text::json::number), "records": records })
     }
     // How the service started at login stands (the supervisor's review): it
     // asks launchctl, systemctl or schtasks, so off the runtime's threads.
@@ -448,7 +448,7 @@ impl DoctorHost for Here {
         Some(restart_exe())
     }
     async fn realpath(&self, path: &str) -> Option<Value> {
-        Some(xenonet_os::fs::realpath_native(path).map_or(Value::Null, Value::String))
+        Some(xenolib_os::fs::realpath_native(path).map_or(Value::Null, Value::String))
     }
     async fn verify(&self) -> Option<Value> {
         self.m.service.as_ref().map(|p| p.cores.verify.state())

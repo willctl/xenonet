@@ -20,9 +20,9 @@ use crate::lenient::json_type;
 use serde_json::{json, Map, Value};
 use std::collections::HashSet;
 use std::path::Path;
-use xenonet_text::json;
-use xenonet_text::ordered::OrderedMap;
-use xenonet_text::text::display;
+use xenolib_text::json;
+use xenolib_text::ordered::OrderedMap;
+use xenolib_text::text::display;
 
 pub const DRIFT_MAX: usize = 500;
 pub const DRIFT_FILE: &str = "drift.json";
@@ -502,7 +502,7 @@ impl DriftLog {
     pub fn sync(&mut self, force: bool) {
         let Some(file) = self.file.clone() else { return };
         let Ok(meta) = std::fs::metadata(&file) else { return };
-        let mtime = xenonet_os::fs::mtime_ms_of(&meta).ok();
+        let mtime = xenolib_os::fs::mtime_ms_of(&meta).ok();
         if !force && self.mtime.is_some() && self.mtime == mtime {
             return;
         }
@@ -559,9 +559,9 @@ impl DriftLog {
             Ok(())
         })();
         if let Err(e) = wrote {
-            return Some(xenonet_os::fs::FsError::of(e, "open", &tmp).message);
+            return Some(xenolib_os::fs::FsError::of(e, "open", &tmp).message);
         }
-        self.mtime = std::fs::metadata(&file).ok().and_then(|m| xenonet_os::fs::mtime_ms_of(&m).ok());
+        self.mtime = std::fs::metadata(&file).ok().and_then(|m| xenolib_os::fs::mtime_ms_of(&m).ok());
         for (_, e) in self.records.iter_mut() {
             e.base = num(&e.record, "count");
             e.delta = 0.0;

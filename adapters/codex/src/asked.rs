@@ -6,11 +6,11 @@
 
 use async_trait::async_trait;
 use serde_json::{json, Value};
+use xenolib_text::text::to_number;
+use xenolib_text::units::plural;
 use xenonet_adapter::dirs;
 use xenonet_adapter::platform::{Ask, Presence, Scratch};
 use xenonet_adapter::{CheckCtx, Stop};
-use xenonet_text::text::to_number;
-use xenonet_text::units::plural;
 
 /// Codex read-only and asking before it does anything, with the model
 /// chosen and XenoNet's docs and code to read.
@@ -29,7 +29,7 @@ pub fn ask(a: &Ask<'_>) -> (String, Vec<String>) {
 pub fn facts(home: &str, env: &dirs::Env, look: &mut dyn dirs::Look) -> Vec<(&'static str, Value)> {
     let bin = std::env::var("XENONET_CODEX_BIN")
         .ok()
-        .unwrap_or_else(|| crate::bundled::binaries(env, xenonet_os::platform(), home, look).into_iter().next().unwrap_or_else(|| "codex".into()));
+        .unwrap_or_else(|| crate::bundled::binaries(env, xenolib_os::platform(), home, look).into_iter().next().unwrap_or_else(|| "codex".into()));
     vec![("codexBin", json!(bin))]
 }
 

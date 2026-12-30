@@ -3,8 +3,6 @@
 [workspace]
 resolver = "3"
 members = ["crates/*", "adapters/*"]
-# Xenolith's crates join once its own workspace folds into this one.
-exclude = ["xenolith"]
 
 [workspace.package]
 version = "0.2.0"
@@ -26,7 +24,7 @@ publish = false
 adytum = { git = "https://github.com/willctl/adytum", rev = "e5e760f624837c1387d32149d819851277953c7d", default-features = false }
 xenonet-actors = { path = "crates/xenonet-actors" }
 # The formats XenoNet writes: JSON, text, times, units, orderings.
-xenonet-text = { path = "crates/xenonet-text" }
+xenolib-text = { git = "https://github.com/willctl/xenolib.git", rev = "7021800758b949261a1665aa632b6b867b45827f" }
 xenonet-blocks = { path = "crates/xenonet-blocks" }
 xenonet-engine = { path = "crates/xenonet-engine" }
 xenonet-schema = { path = "crates/xenonet-schema" }
@@ -41,11 +39,10 @@ xenonet-console = { path = "crates/xenonet-console" }
 # JS keeps an object's keys in the order they were added, and so do the
 # files and answers XenoNet writes: preserve_order keeps that order here.
 serde_json = { version = "1", features = ["preserve_order"] }
-# The data model's types (crates/xenonet-model), from which the JSON Schemas
+# The data model's types in XenoLib, from which the JSON Schemas
 # in schemas/ are written: serde for the data, schemars for the schemas.
 serde = { version = "1", features = ["derive"] }
-schemars = { version = "1", default-features = false, features = ["derive", "std"] }
-xenonet-model = { path = "crates/xenonet-model" }
+xenolib-model = { git = "https://github.com/willctl/xenolib.git", rev = "7021800758b949261a1665aa632b6b867b45827f" }
 # Names the field a document fails at, which serde's own errors don't.
 serde_path_to_error = "0.1"
 xenonet-adapter = { path = "crates/xenonet-adapter" }
@@ -125,7 +122,7 @@ xenonet-mcp = { path = "crates/xenonet-mcp" }
 # The typed protocol between the service and its cores' drivers.
 xenonet-api = { path = "crates/xenonet-api" }
 # The system as XenoNet reads it: home, platform, random ids, fetch, lines.
-xenonet-os = { path = "crates/xenonet-os" }
+xenolib-os = { git = "https://github.com/willctl/xenolib.git", rev = "7021800758b949261a1665aa632b6b867b45827f" }
 xenonet-service = { path = "crates/xenonet-service" }
 # The local HTTP API and its event stream, over xenonet-api alone.
 xenonet-http = { path = "crates/xenonet-http" }
@@ -141,7 +138,7 @@ rmcp = { version = "3.17", default-features = false, features = ["server", "tran
 # The service's cores are traits the routes call through, async where the
 # JS awaits (crates/xenonet-service/src/cores).
 async-trait = "0.1"
-# This machine's local door, decided through xenonet-authz.
+# This machine's local door, decided through xenolib-authz.
 xenonet-door = { path = "crates/xenonet-door" }
 # What XenoNet saves for you (the Store core).
 xenonet-saved = { path = "crates/xenonet-saved" }
@@ -152,53 +149,21 @@ reqwest = { version = "0.13", default-features = false, features = ["rustls-no-p
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 # One network across machines (docs/design/network.md): a host's keys, its
 # signed and sealed frames, the roster, the gateway's routes and the link.
-xenonet-net = { path = "crates/xenonet-net" }
-xenonet-id = { path = "crates/xenonet-id" }
+xenolib-net = { git = "https://github.com/willctl/xenolib.git", rev = "7021800758b949261a1665aa632b6b867b45827f" }
+xenolib-id = { git = "https://github.com/willctl/xenolib.git", rev = "7021800758b949261a1665aa632b6b867b45827f" }
 # Signed hash chains and their policies: the network's roster, a person's
 # device keys.
-xenonet-log = { path = "crates/xenonet-log" }
+xenolib-log = { git = "https://github.com/willctl/xenolib.git", rev = "7021800758b949261a1665aa632b6b867b45827f" }
 # Who may do what, decided at the receiver.
-xenonet-authz = { path = "crates/xenonet-authz" }
+xenolib-authz = { git = "https://github.com/willctl/xenolib.git", rev = "7021800758b949261a1665aa632b6b867b45827f" }
 # The one store, <state>/xenonet.sqlite.
 xenonet-store = { path = "crates/xenonet-store" }
 # The machine's own keys (the Secure Enclave, polkit), for the composition
 # root alone, and fakes of them.
-xenonet-keys = { path = "crates/xenonet-keys" }
-# The person's own time zone, where a program says when its limit resets.
-chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
-# Authority as Biscuit tokens (xenonet-authz): offline attenuation and a
-# Datalog authorizer. No PEM, full regex or Datalog macros.
-biscuit-auth = { version = "7", default-features = false }
+xenolib-keys = { git = "https://github.com/willctl/xenolib.git", rev = "7021800758b949261a1665aa632b6b867b45827f" }
 # The network's Ed25519 signatures, HKDF-SHA256, ChaCha20-Poly1305, HMAC
 # and SHA-256: ring, which rustls already builds on.
 ring = "0.17"
-# X25519 with a key kept on disk, which ring's agreement can't load (it's
-# ephemeral only): pure Rust, no C.
-x25519-dalek = { version = "3", default-features = false, features = ["static_secrets", "zeroize"] }
-# The transport between machines (docs/design/network.md): QUIC with hole
-# punching, relays the person names and address lookup, the endpoint id
-# being host.key's Ed25519 key. TLS on ring, as rustls is here. Left out
-# with the defaults: portmapper (UPnP/NAT-PMP asks the router to open a
-# port, which the person hasn't chosen), metrics, and fast-apple-datapath,
-# which sends and receives UDP in batches through Apple's private
-# sendmsg_x/recvmsg_x calls: undocumented, so free to change or go in any
-# macOS release, and the plain path is fast enough for XenoNet's traffic.
-iroh = { version = "1.7.0", default-features = false, features = ["tls-ring"] }
-# Finds the other members on the LAN, behind a machine setting asked at
-# the first network setup. 0.x, so pinned exactly: a minor release may
-# break it.
-iroh-mdns-address-lookup = "=0.6.1"
-# A real self-hosted relay in the transport's tests (iroh's own relay
-# server, at iroh's version): a dev-dependency only, so the server never
-# ships. Its own iroh-relay binary is what the lab and people run.
-iroh-relay = { version = "=1.7.0", default-features = false, features = ["server", "tls-ring"] }
-# The test CA and relay certificate those tests trust, on ring as the
-# rest is (iroh-relay's server brings rcgen into the lock already).
-rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "ring"] }
-# A simulated network for the transport's tests (MIT): hosts, partitions,
-# loss and latency, on one seeded clock. A dev-dependency only, so it never
-# ships.
-turmoil = "0.7.2"
 # base64url for the network's keys, signatures and sealed bodies (in the
 # lock already through reqwest).
 base64 = "0.23"
@@ -231,7 +196,6 @@ unsafe_code = "deny"
 unsafe_op_in_unsafe_fn = "deny"
 rust_2018_idioms = { level = "warn", priority = -1 }
 unused_qualifications = "warn"
-# Kani's model-checking proofs sit under #[cfg(kani)] (xenonet-id's hlc).
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)"] }
 
 [workspace.lints.clippy]

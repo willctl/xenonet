@@ -1,6 +1,6 @@
 //! The `cell` level of confinement: the app runs inside an Adytum cell
 //! behind one wall, in a VM or container of its own. The levels themselves
-//! (`off`, `vendor`, `cell`) are `xenonet_authz::Confine`, which the person
+//! (`off`, `vendor`, `cell`) are `xenolib_authz::Confine`, which the person
 //! signs on a start; this file holds what only a cell needs.
 //!
 //! This file holds only the rules, as pure functions, and the trait the
@@ -38,7 +38,7 @@ use sha2::{Digest, Sha256};
 use std::fmt::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
-use xenonet_authz::PersonId;
+use xenolib_authz::PersonId;
 
 /// What is not copied into a cell from a project: files that hold secrets
 /// (`.env*`, `.envrc`, `.npmrc` and `.pypirc` at any depth, which often hold

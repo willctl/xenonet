@@ -12,7 +12,7 @@ use serde_json::{json, Map, Value};
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
-use xenonet_text::text::truthy;
+use xenolib_text::text::truthy;
 
 // ---------- a transcript's rows ----------
 
@@ -898,7 +898,7 @@ pub fn messages(projects_dir: &str, id: &str) -> Messages {
 // A line's entry, if it's JSON.
 fn parse_line(l: &[u8]) -> Option<Value> {
     let start = l.iter().position(|b| *b > 0x20)?;
-    xenonet_text::json::parse(&String::from_utf8_lossy(&l[start..])).ok()
+    xenolib_text::json::parse(&String::from_utf8_lossy(&l[start..])).ok()
 }
 
 fn shown(data: &[u8]) -> Vec<Message> {

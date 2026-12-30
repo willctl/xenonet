@@ -15,8 +15,8 @@
 //! backslash in it (a path on Windows) in single quotes. Both are read.
 
 use serde_json::{Map, Value};
-use xenonet_text::json::stringify;
-use xenonet_text::text::{is_space, trim, DOT, SPACE};
+use xenolib_text::json::stringify;
+use xenolib_text::text::{is_space, trim, DOT, SPACE};
 
 /// A pattern compiled once. A settings file's white space and line ends
 /// are JS's, not Unicode's, so `\s` and `.` are spelled out.
@@ -178,7 +178,7 @@ fn string(text: &str) -> Option<(String, &str)> {
     let q = quotes(text).filter(|q| *q != "\"\"\"")?;
     let (whole, rest) = quoted(text)?;
     if q == "\"" {
-        let Value::String(s) = xenonet_text::json::parse(whole).ok()? else { return None };
+        let Value::String(s) = xenolib_text::json::parse(whole).ok()? else { return None };
         return Some((s, rest));
     }
     Some((whole[q.len()..whole.len() - q.len()].to_string(), rest))
@@ -369,7 +369,7 @@ pub fn read_settings(file: Option<&str>) -> Value {
     if file.is_some_and(|f| std::path::Path::new(f).extension().is_some_and(|e| e == "toml")) {
         return mcp_servers(&text);
     }
-    xenonet_text::json::parse(&text).unwrap_or_else(|_| Value::Object(Map::new()))
+    xenolib_text::json::parse(&text).unwrap_or_else(|_| Value::Object(Map::new()))
 }
 
 /// Server `name` as the file has it: { command, args, env } from its

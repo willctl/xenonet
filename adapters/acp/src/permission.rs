@@ -7,7 +7,7 @@ use crate::schema::{
     ToolCallUpdateFields, ToolKind,
 };
 use serde_json::{json, Value};
-use xenonet_authz::{act_hash, Act, Action, AnswerDecision, AskId, Authority, Authorized, Information, PromptKind};
+use xenolib_authz::{act_hash, Act, Action, AnswerDecision, AskId, Authority, Authorized, Information, PromptKind};
 
 /// A permission prompt from an agent's session, for the host to hold and
 /// ask: the ask's id (XenoNet's, made here, which an Allow must name), the
@@ -27,7 +27,7 @@ pub struct Prompt {
 
 impl Prompt {
     pub(crate) fn of(req: &RequestPermissionRequest) -> Prompt {
-        let hex = xenonet_os::random_uuid().replace('-', "");
+        let hex = xenolib_os::random_uuid().replace('-', "");
         let f = &req.tool_call.fields;
         Prompt {
             ask: AskId::new(&format!("ask_{hex}")).expect("ask_ and hex digits are an id"),
@@ -99,7 +99,7 @@ pub fn prompt_kind(kind: ToolKind) -> PromptKind {
 }
 
 /// The host's answer to a prompt. An Allow carries what
-/// `xenonet_authz::decide` allowed, which nothing else makes; a Deny needs
+/// `xenolib_authz::decide` allowed, which nothing else makes; a Deny needs
 /// nothing, since it only narrows (and no answer by the hold's end is one).
 #[derive(Debug)]
 pub enum Answer {
