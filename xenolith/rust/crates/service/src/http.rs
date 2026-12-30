@@ -262,7 +262,7 @@ impl App {
         {
             return Caller::Owner(if req.header("x-xenolith").as_deref() == Some("cli") { "cli" } else { "owner" });
         }
-        if req.header(owner::HEADER).is_none() && pairing::credential(req).is_some_and(|s| self.pairing.valid(&s)) {
+        if req.header(owner::HEADER).is_none() && self.pairing.expiry(req).is_some() {
             return Caller::Owner("browser");
         }
         Caller::Local(None)
@@ -289,6 +289,10 @@ impl App {
         let keys = self.keys.as_ref().map_err(Clone::clone)?;
         let owner = self.owner.as_ref().map_err(Clone::clone)?;
         Ok((&keys.context, keys.owner.signer(owner, &owner.key)?))
+    }
+
+    pub fn browser_expiry(&self, req: &Request) -> Option<String> {
+        self.pairing.expiry(req).map(|ms| local_iso(&from_ms(ms)))
     }
 
     /// This start's owner key, for an owner act that signs later (an invite's Shares, once its
@@ -323,6 +327,7 @@ pub fn status_report(app: &App, st: &State) -> Value {
     s.insert("pid".into(), json!(std::process::id()));
     s.insert("startedAt".into(), json!(local_iso(&from_ms(started))));
     s.insert("uptimeSec".into(), json!(((now_ms() - started) as f64 / 1000.0).round() as i64));
+    s.insert("persistentBrowsers".into(), json!(app.pairing.persistent()));
     s.insert("browserSessionHours".into(), json!(pairing::hours(&st.config)));
     s.insert("wikiDir".into(), st.wiki_dir.as_ref().map(|d| json!(wiki::disp(d))).unwrap_or(Value::Null));
     if let Some(url) = &app.https_url {
@@ -743,6 +748,9 @@ fn handle(app: &App, req: &Request, entry: &mut Entry) -> Reply {
         }
         return app.pairing.issue(app);
     }
+    if browser && method == "POST" && path == "/api/disconnect-all" && req.header("x-xenolith").as_deref() == Some("ui") {
+        return app.pairing.disconnect_all(req);
+    }
     if browser
         && method == "POST"
         && path == "/api/disconnect"
@@ -1029,8 +1037,15 @@ pub fn serve(port: u16, stop: Arc<Waker>, watch_exe: bool, owner_sid: Option<Str
     if let Err(e) = &root {
         log(&format!("no token root this start, so no token can be made: {e}"));
     }
+    let browsers = match (&https_url, &keys, &state.wiki_dir) {
+        (Some(origin), Ok(keys), Some(dir)) => owner::browsers::Browsers::open(&AppPaths::current(), origin, &keys.owner.public().id(), dir, pairing::hours(&state.config)).unwrap_or_else(|_| {
+            log("Cannot open private browser storage. Only temporary sessions are available.");
+            Default::default()
+        }),
+        _ => Default::default(),
+    };
     let app = Arc::new(App {
-        pairing: pairing::Pairs::default(),
+        pairing: pairing::Pairs::new(browsers),
         owner_readers,
         state: RwLock::new(state),
         reqlog,

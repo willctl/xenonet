@@ -2413,3 +2413,6 @@ body {
 @container (max-width:38rem) {
   .sx-totals { grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; }
 }
+.browser-access > div { display:flex; align-items:center; gap:10px; color:var(--accent-text); }
+.browser-access h3 { margin:0; }
+.browser-access p:first-of-type { font:13px/1.65 var(--mono); color:var(--accent-2); }

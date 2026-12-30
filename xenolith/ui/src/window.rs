@@ -386,10 +386,7 @@ async fn load(route: &str, arg: &str, query: &str, filter: &str, owner: bool) ->
                 html += r#"<p>Choose access to this server’s own memory for up to 30 days. Paste the code at the prompt within five minutes.</p><button class="btn" data-action="link-reader">Read only</button> <button class="btn" data-action="link-writer">Read and save notes</button><p>For Claude Code or Codex, allow this trusted client to save personal notes and manage automatic Git project spaces. Workers can read the current project only. Use separate operating system accounts for untrusted workers.</p><button class="btn" data-action="link-projects">Pair with automatic projects</button><output id="app-output"></output></section>"#;
             }
             if (https() || browser_session().is_some()) && OWNER.with(Option::is_none) {
-                html += &format!(
-                    r#"<section class="card pair-card"><h3>Browser access</h3><p>Sessions last up to {}. Signing out revokes this session.</p><button class="btn" data-action="sign-out">Sign out</button></section>"#,
-                    duration(&status)
-                );
+                html += &views::browser_access(&status, browser_session().is_some(), &duration(&status));
             } else if owner {
                 html += r#"<section class="card pair-card"><h3>Connect a browser</h3>"#;
                 html += &views::pairing_address(&status, true);
@@ -397,6 +394,9 @@ async fn load(route: &str, arg: &str, query: &str, filter: &str, owner: bool) ->
                     r#"<p>Owner access for up to {}. Only the latest code works, and it expires in five minutes.</p><button class="btn" data-action="pair">Create one-time code</button><output id="pair-output"></output></section>"#,
                     duration(&status)
                 );
+            }
+            if status["persistentBrowsers"] == true {
+                html += r#"<details class="card pair-card"><summary>Lost a device?</summary><p>End browser access everywhere and cancel any unused browser code. Connected apps and hooks keep working.</p><button class="btn" data-action="sign-out-all">Sign out all browsers</button></details>"#;
             }
             html
         }
@@ -516,8 +516,17 @@ async fn act(action: &str, mut data: V) -> Result<(), String> {
             }
             return Ok(());
         }
-        "sign-out" => {
-            post("disconnect", &json!({})).await?;
+        "sign-out" | "sign-out-all" => {
+            let all = action == "sign-out-all";
+            if all && !confirm("Sign out every browser and cancel any unused browser code? Each browser will need to pair again.") {
+                return Ok(());
+            }
+            post(if all { "disconnect-all" } else { "disconnect" }, &json!({})).await?;
+            if OWNER.with(Option::is_some) {
+                notice("All browser sessions ended.");
+                refresh(false);
+                return Ok(());
+            }
             if let Some(st) = win().session_storage().ok().flatten() {
                 st.remove_item("xenolith-session").ok();
             }

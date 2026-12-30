@@ -291,7 +291,11 @@ pub fn handle(app: &App, st: &State, req: &Request, method: &str, path: &str, qu
     let caller = app.caller(req);
     if path == "/api/status" {
         entry.quiet = true;
-        return json_reply(200, &status_for(app, st, caller));
+        let mut status = status_for(app, st, caller);
+        if let Some(expiry) = app.browser_expiry(req) {
+            status["browserExpiresAt"] = json!(expiry);
+        }
+        return json_reply(200, &status);
     }
     let Some(wiki_dir) = st.wiki_dir.as_ref().filter(|_| st.setup_error.is_none()) else {
         return json_reply(503, &json!({ "error": st.setup_error.clone().unwrap_or_else(|| "wiki not available".into()) }));

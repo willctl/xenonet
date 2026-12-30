@@ -10,6 +10,7 @@
 //! folder can't approve. An agent running unsandboxed as the user can read the file, as it can
 //! every other file of the user's.
 
+pub mod browsers;
 use crate::paths::AppPaths;
 use crate::text::{local_iso, now};
 use serde_json::{Value, json};

@@ -138,12 +138,26 @@ Sign out** to revoke the session. Bookmark the page URL without credentials.
 Sessions last up to 12 hours by default. To allow two weeks, set
 `"browserSessionHours": 336` in the server's `config.json` and restart the
 service. Use a whole number from 1 to 720 hours. Other values use the default.
-The limit starts at pairing and does not slide. A restart ends every session.
+The limit starts at pairing. A restart never renews it. Reducing the
+limit caps existing sessions when the service starts again.
 
-By default access stays in the current tab. On direct HTTPS, select
-**Stay signed in on this browser** only on a private device. That browser
-can reopen the bookmark until the session ends. Use a dedicated hostname
-for Xenolith. Cookies are shared across HTTPS ports on the same host.
+By default access stays in the current tab and ends on server restart.
+On direct HTTPS, select **Stay signed in on this browser** on a trusted
+device to keep access across restarts and upgrades. Settings shows the
+expiry in your chosen time zone. Browsers paired with a version that kept
+sessions only in memory need to pair once after the upgrade. Use a
+dedicated hostname for Xenolith. Cookies are shared across HTTPS ports on
+the same host.
+
+Sign out to revoke just this session. If a device goes missing, open
+**Lost a device?** in Settings and choose **Sign out all browsers**.
+This cancels unused browser codes too. App grants are independent.
+
+The service authenticates the remembered session list with a separate
+private key. Keep `runtime/browser.key` and `runtime/browser-sessions.json`
+in the state directory out of backups and sync. Restoring an old pair of
+files could restore a revoked session before it expires. To reset browser
+access offline, stop the service and remove both files before starting it.
 
 Keep plain HTTP on loopback. For another computer, use
 [direct HTTPS](clients.md#host-without-a-proxy). The service checks its

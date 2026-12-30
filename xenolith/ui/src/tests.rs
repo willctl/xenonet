@@ -161,3 +161,12 @@ fn sessions_distinguish_named_projects_and_local_sources() {
     assert!(detail.contains("No matches") && detail.contains("Repeat") && !detail.contains("<img>"));
     assert!(session_detail(&V::Null).contains("outside the available history"));
 }
+
+#[test]
+fn only_confirmed_remembered_browsers_promise_restart_access() {
+    let status = json!({"persistentBrowsers":true,"browserExpiresAt":"2027-01-09T19:10:00Z"});
+    assert!(browser_access(&status, false, "14 days").contains("2027-01-09 19:10"));
+    assert!(browser_access(&status, false, "14 days").contains("Remembered browser"));
+    assert!(!browser_access(&status, true, "14 days").contains("Remembered browser"));
+    assert!(!browser_access(&V::Null, false, "14 days").contains("Remembered browser"));
+}

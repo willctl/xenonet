@@ -179,7 +179,8 @@ describe('tokens over HTTP', { timeout: 60_000 }, () => {
       q.on('error',reject);
       q.end(body?JSON.stringify(body):undefined);
     });
-    const server=await startService(env);
+    let server=await startService(env);
+    const restart=async()=>{await server.stop();server=await startService(env);};
     try {
       assert.equal((await api('/ui/')).status,200);
       assert.equal((await api('/api/pages')).status,401);
@@ -226,8 +227,36 @@ describe('tokens over HTTP', { timeout: 60_000 }, () => {
       assert.equal((await api('/api/pages',{...browser,Origin:'https://other.example'})).status,403);
       assert.equal((await api('/mcp',browser,{})).status,401);
       assert.equal((await api('/api/pair',browser,{})).status,403);
+      const raw=browser.Cookie.split('=')[1];
+      const registry=path.join(home,'runtime','browser-sessions.json');
+      ownerOnly(registry);
+      ownerOnly(path.join(home,'runtime','browser.key'));
+      assert.ok(!fs.readFileSync(registry,'utf8').includes(raw));
+      const tab=await api('/api/connect',{},{code:cli(env,'pair').out.trim()});
+      const unused=cli(env,'pair').out.trim();
+      const before=(await api('/api/status',browser)).json.browserExpiresAt;
+      assert.ok(Date.parse(before)>Date.now()+13*86400000);
+      await restart();
+      assert.equal((await api('/api/status',browser)).json.browserExpiresAt,before);
+      assert.equal((await api('/api/pages',browser)).status,200);
+      assert.equal((await api('/api/pages',{'X-Xenolith-Session':raw})).status,401);
+      assert.equal((await api('/api/pages',{'X-Xenolith-Session':tab.json.session})).status,401);
+      assert.equal((await api('/api/connect',{},{code:unused})).status,401);
+      assert.equal((await api('/mcp',browser,{})).status,401);
+      assert.equal((await api('/api/pages',{...browser,'X-Xenolith':''})).status,401);
+      assert.equal((await api('/api/disconnect-all',{},{})).status,401);
+      const second=await api('/api/connect',{},{code:cli(env,'pair').out.trim(),remember:true});
+      const other={Cookie:second.cookies[0].split(';')[0]};
       assert.match((await api('/api/disconnect',browser,{})).cookies[0],/Max-Age=0$/);
+      await restart();
       assert.equal((await api('/api/pages',browser)).status,401);
+      assert.equal((await api('/api/pages',other)).status,200);
+      const pending=cli(env,'pair').out.trim();
+      assert.equal((await api('/api/disconnect-all',other,{})).status,200);
+      assert.equal((await api('/api/connect',{},{code:pending})).status,401);
+      await restart();
+      assert.equal((await api('/api/pages',other)).status,401);
+      assert.equal((await api('/mcp',bearer,{jsonrpc:'2.0',method:'tools/list',id:2})).status,200);
     } finally { await server.stop(); }
     fs.writeFileSync(config,JSON.stringify({https:{host,listen,cert,key:cert}}));
     const invalid=await startService(env);

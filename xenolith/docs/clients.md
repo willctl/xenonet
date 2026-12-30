@@ -56,7 +56,8 @@ you intend to use. The local HTTP service stays on loopback.
 If the certificate or socket fails, local access stays available and the
 installer reports the failure. Check the service log. Restart the service
 after replacing the certificate. Run `xenolith install --no-https` on the
-host to stop serving remote clients. This ends active browser sessions.
+host to stop serving remote clients. To revoke remembered browsers,
+use **Sign out all browsers** in Settings before disabling HTTPS.
 Use [token revocation](access.md#tokens) to remove an app's grant.
 
 ## Pair an app

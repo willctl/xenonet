@@ -598,6 +598,29 @@ fn human_label(key: &str) -> String {
     }
     out
 }
+pub fn browser_access(status: &V, tab: bool, duration: &str) -> String {
+    let remembered = !tab && status["persistentBrowsers"] == true && status["browserExpiresAt"].is_string();
+    let kind = if remembered {
+        "Remembered browser"
+    } else if tab {
+        "This tab"
+    } else {
+        "Browser access"
+    };
+    let expires =
+        if status["browserExpiresAt"].is_string() { format!("Expires {} · {}", date(&status["browserExpiresAt"]), zone_name()) } else { format!("Up to {}", esc(duration)) };
+    let detail = if remembered {
+        "Stays signed in across server restarts."
+    } else if tab {
+        "Closing this tab or restarting the server ends this session."
+    } else {
+        "Signing out revokes this session."
+    };
+    format!(
+        r#"<section class="card pair-card browser-access"><div>{}<h3>{kind}</h3></div><p>{expires}</p><p>{detail}</p><button class="btn" data-action="sign-out">Sign out</button></section>"#,
+        icon("access")
+    )
+}
 pub fn status(v: &V, m: &V, owner: bool) -> String {
     if v.is_null() {
         return "<h2>Service offline</h2><p>Restart the service from the tray. Xenolith will reconnect automatically.</p>".into();

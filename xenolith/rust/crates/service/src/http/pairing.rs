@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 pub(super) struct Pairs {
     client: Mutex<Option<ClientCode>>,
     code: Mutex<Option<(String, Instant)>>,
-    browsers: Mutex<Vec<(String, Instant)>>,
+    browsers: Mutex<owner::browsers::Browsers>,
 }
 
 struct ClientCode {
@@ -54,6 +54,23 @@ fn browser_limits() {
 }
 
 impl Pairs {
+    pub(super) fn new(browsers: owner::browsers::Browsers) -> Self {
+        Self { browsers: Mutex::new(browsers), ..Self::default() }
+    }
+    pub(super) fn persistent(&self) -> bool {
+        self.browsers.lock().unwrap().persistent()
+    }
+    pub(super) fn disconnect_all(&self, req: &Request) -> Reply {
+        let mut pending = self.code.lock().unwrap();
+        let mut browsers = self.browsers.lock().unwrap();
+        if !browsers.persistent() || browsers.revoke_all().is_err() {
+            return revoke_error();
+        }
+        *pending = None;
+        let reply = Reply::json(200, &json!({"ok":true}));
+        if req.https.is_some() { reply.with("Set-Cookie", &cookie("", 0)) } else { reply }
+    }
+
     pub(super) fn client_code(&self, app: &super::App, req: &Request) -> Reply {
         let body = req.body().ok().and_then(|b| serde_json::from_slice::<Value>(b).ok()).unwrap_or_default();
         let mut project = None;
@@ -140,15 +157,17 @@ impl Pairs {
         Reply::json(200, &json!({"code":code,"url":format!("{}/ui/",app.https_url.clone().unwrap_or_else(||format!("http://127.0.0.1:{}",app.port)))}))
     }
     pub(super) fn disconnect(&self, req: &Request, key: &str) -> Reply {
-        self.browsers.lock().unwrap().retain(|(real, _)| !owner::matches(real, key));
+        if self.browsers.lock().unwrap().revoke(key).is_err() {
+            return revoke_error();
+        }
         let reply = Reply::json(200, &json!({"ok":true}));
         if req.https.is_some() && req.header("x-xenolith-session").is_none() {
             return reply.with("Set-Cookie", &cookie("", 0));
         }
         reply
     }
-    pub(super) fn valid(&self, key: &str) -> bool {
-        self.browsers.lock().unwrap().iter().any(|(real, until)| *until > Instant::now() && owner::matches(real, key))
+    pub(super) fn expiry(&self, req: &Request) -> Option<i64> {
+        credential(req).and_then(|key| self.browsers.lock().unwrap().expiry(&key, req.header("x-xenolith-session").is_none()))
     }
     pub(super) fn exchange(&self, req: &Request, hours: u64) -> Reply {
         let body = req.body().ok().filter(|b| b.len() < 512).and_then(|b| serde_json::from_slice::<Value>(b).ok()).unwrap_or_default();
@@ -158,19 +177,20 @@ impl Pairs {
             return Reply::json(401, &json!({"error":"Invalid or expired code. Request a new code."}));
         }
         let Ok(session) = owner::secret() else { return unavailable() };
-        *slot = None;
-        let mut sessions = self.browsers.lock().unwrap();
-        sessions.retain(|(_, until)| *until > Instant::now());
-        if sessions.len() >= 32 {
-            sessions.remove(0);
-        }
         let seconds = hours * 3600;
-        sessions.push((session.clone(), Instant::now() + Duration::from_secs(seconds)));
-        if req.https.is_some() && body["remember"] == true {
+        let remember = req.https.is_some() && body["remember"] == true;
+        if self.browsers.lock().unwrap().add(&session, remember, seconds).is_err() {
+            return unavailable();
+        }
+        *slot = None;
+        if remember {
             return Reply::json(200, &json!({"remembered":true})).with("Set-Cookie", &cookie(&session, seconds));
         }
         Reply::json(200, &json!({"session":session}))
     }
+}
+fn revoke_error() -> Reply {
+    Reply::json(503, &json!({"error":"Could not revoke browser access. Check server storage and try again."}))
 }
 fn unavailable() -> Reply {
     Reply::json(503, &json!({"error":"Cannot create a secure session."}))
