@@ -72,9 +72,8 @@ to see what changed.
 | Give a worker access to one repository | [Set up project access](docs/projects.md) |
 | Keep a local copy on both computers | [Sync selected spaces](docs/sync.md) |
 
-This README describes `main`. Direct HTTPS hosting, pairing codes, automatic project
-access and worker summaries came after [2.5.0](docs/releases/2.5.0.md).
-For that release, use [manual client setup](docs/clients.md#manual-setup-and-server-configuration).
+[Xenolith 2.6.0](docs/releases/2.6.0.md) adds direct HTTPS hosting, pairing
+codes and automatic project access. For 2.5.0, use [manual client setup](docs/clients.md#manual-setup-and-server-configuration).
 
 <details>
 <summary>How do I review, update or remove Xenolith?</summary>

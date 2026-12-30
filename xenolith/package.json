@@ -1,6 +1,6 @@
 {
   "name": "xenolith",
-  "version": "2.5.0",
+  "version": "2.6.0",
   "private": true,
   "description": "Share decisions, preferences and project history across AI agents through MCP. Xenolith organizes notes into searchable Markdown pages.",
   "author": "willctl",

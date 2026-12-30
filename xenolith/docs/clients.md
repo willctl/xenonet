@@ -1,6 +1,6 @@
 # Connect a remote client
 
-The pairing commands below require a build newer than 2.5.0. The release
+Pairing commands require Xenolith 2.6.0 or later. The release
 archives for 2.5.0 support [manual setup](#manual-setup-and-server-configuration).
 
 For Git projects with subagents, use [automatic project access](projects.md).
