@@ -132,3 +132,15 @@ fn pairing_displays_the_running_endpoint() {
     assert!(command.contains("xenolith remote connect https://memory.example:8443/mcp"));
     assert!(!command.contains("127.0.0.1"))
 }
+
+#[test]
+fn sign_in_separates_the_command_from_the_credential() {
+    let screen = sign_in("14 days", true);
+    for text in ["14 days", "xenolith pair", "Copy command", "id=\"remember\"", "type=\"password\"", "<svg"] {
+        assert!(screen.contains(text));
+    }
+    assert!(!sign_in("12 hours", false).contains("id=\"remember\""));
+    assert!(!screen.contains("<strong>"));
+    assert!(chrome().contains(SIGNAL));
+    assert!(SIGNAL.contains("role=\"status\""));
+}

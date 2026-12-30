@@ -39,16 +39,47 @@ fn url(kind: &str, id: &str) -> String {
     };
     format!("#/{route}/{}", esc(id.trim_start_matches("note:").split('#').next().unwrap_or_default()))
 }
+pub const SIGNAL: &str = r#"<div class="signal" role="status" aria-label="Opening view"><span aria-hidden="true"></span></div>"#;
+
+pub fn sign_in(duration: &str, secure: bool) -> String {
+    let remember = if secure { r#"<label class="remember"><input type="checkbox" id="remember">Stay signed in on this browser</label>"# } else { "" };
+    format!(
+        r#"<section class="pair-box" aria-labelledby="pair-title">
+      <header><span class="pair-emblem">{}</span><div><h2 id="pair-title">Connect this browser</h2>
+      <p>Owner access for up to {}</p></div></header>
+      <div class="pair-form">
+        <div class="pair-label"><label for="pair-code">Browser code</label><span>{}Valid for 5 minutes</span></div>
+        <div class="pair-entry">{}<input id="pair-code" type="password" autocomplete="off" spellcheck="false" maxlength="64" placeholder="Paste your one-time code" aria-describedby="code-help"></div>
+        {remember}<button class="btn" data-action="connect">{}Connect</button>
+      </div>
+      <footer><h3>Need a code?</h3>
+        <p id="code-help">Run this command on your Xenolith host.</p>
+        <div class="pair-command">{}<code>xenolith pair</code>
+        <button class="ghost" data-action="copy" data-value="&quot;xenolith pair&quot;" aria-label="Copy command">{}Copy</button></div>
+        <details><summary>{}Use the desktop app</summary><p>Open Settings in the tray window. In Connect a browser, choose Create one-time code.</p></details>
+      </footer>
+    </section>"#,
+        icon("access"),
+        esc(duration),
+        icon("timer"),
+        icon("pair-key"),
+        icon("link"),
+        icon("console"),
+        icon("copy"),
+        icon("settings")
+    )
+}
+
 pub fn chrome() -> String {
     format!(
         r##"<div class="app"><div class="chrome">
  <header class="top">
  <span id="mineral" class="mineral"><canvas id="stone" width="256" height="256" aria-hidden="true"></canvas><img src="icon.svg" alt=""></span>
- <button id="brand" class="brand" data-action="pages" title="Xenolith · Library"><span class="brand-text"><span class="name">Xenolith</span><span class="sub" id="sub">Connecting…</span></span></button>
- <button id="health" class="pill pill-wait" data-action="status"><span class="dot"></span>Connecting</button></header>
+ <button id="brand" class="brand" data-action="pages" title="Xenolith · Library"><span class="brand-text"><span class="name">Xenolith</span><span class="sub" id="sub">Shared memory</span></span></button>
+ <button id="health" class="pill pill-wait" aria-label="Connection settings" data-action="status"><span class="dot"></span></button></header>
  <div class="search">{}<input id="search" type="search" autocomplete="off" maxlength="200" placeholder="Search pages, notes and history" aria-label="Search shared context"><kbd>/</kbd></div>
  <nav id="tabs" class="tabs" aria-label="Xenolith"></nav></div>
- <main id="view" class="view" tabindex="-1"></main><div id="notice" role="status"></div></div>"##,
+ <main id="view" class="view" tabindex="-1">{SIGNAL}</main><div id="notice" role="status"></div></div>"##,
         icon("search")
     )
 }
@@ -292,7 +323,7 @@ pub fn ask(a: &V, list: &[V], status: &V, id: &str) -> String {
     if id.is_empty() {
         h += &heading("Ask Xenolith", "Get an answer with sources from your saved work.");
     } else {
-        h += r##"<a class="ghost" href="#/ask">← All questions</a>"##;
+        h += &format!(r##"<a class="ghost" href="#/ask">{} All questions</a>"##, icon("answers"));
         for turn in arr(&a["thread"]).iter().chain([a]) {
             h += &format!("<section class=\"turn\"><div class=\"question\"><h2>{}</h2></div><span class=\"chip\">{}</span>", e(&turn["question"]), e(&turn["status"]));
             if !arr(&turn["events"]).is_empty() {

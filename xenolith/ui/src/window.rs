@@ -148,11 +148,16 @@ fn lock_window(settings: &V) {
     STATUS.replace(V::Null);
     search().set_value("");
     el("root").set_attribute("data-locked", "").ok();
+    el("brand").set_attribute("disabled", "").ok();
+    el("brand").remove_attribute("title").ok();
     el("sub").set_text_content(Some("Sign in"));
     el("tabs").set_inner_html("");
     el("notice").set_text_content(None);
-    let remember = if https() { r#"<label class="remember"><input type="checkbox" id="remember">Stay signed in on this browser</label>"# } else { "" };
-    el("view").set_inner_html(&format!(r#"<section class="pair-box"><h2>Connect this browser</h2><p>On the computer running Xenolith, open <strong>Settings → Connect a browser</strong> or run <code>xenolith pair</code>. Use the newest browser code. App codes work only with the CLI.</p><label for="pair-code">One-time code</label><input id="pair-code" type="password" autocomplete="off" maxlength="64" placeholder="Paste your code"><p>Only enter a code you requested. This grants owner access for up to {}.</p>{remember}<button class="btn" data-action="connect">Connect</button></section>"#,duration(settings)));
+    el("view").set_inner_html(&views::sign_in(&duration(settings), https()));
+    el("view").set_scroll_top(0);
+    if let Ok(field) = el("pair-code").dyn_into::<HtmlInputElement>() {
+        let _ = field.focus();
+    }
 }
 type ResultV = Result<V, String>;
 async fn request(path: &str, body: Option<&V>) -> ResultV {
@@ -196,11 +201,15 @@ async fn post(path: &str, data: &V) -> ResultV {
 }
 
 fn reset() {
+    // A locked view has no pending page request to replace a loading indicator.
+    if LOCKED.get() {
+        return;
+    }
     search().set_value("");
     FILTER.replace("all".into());
     HIT.set(-1);
     el("view").set_scroll_top(0);
-    el("view").set_inner_html("<div class=\"loading\">Loading…</div>");
+    el("view").set_inner_html(views::SIGNAL);
     refresh(false);
 }
 fn header(status: &V, route: &str) {
@@ -212,9 +221,10 @@ fn header(status: &V, route: &str) {
         _ => ("warn", "Needs attention"),
     };
     let health = el("health");
+    health.set_attribute("aria-label", &format!("Connection settings · {label}")).ok();
     health.set_class_name(&format!("pill pill-{kind}"));
     health.set_inner_html(&format!("<span class=\"dot\"></span>{label}"));
-    let sub = if status.is_null() { "Reconnecting…" } else { "Shared memory" };
+    let sub = if status.is_null() { "Offline" } else { "Shared memory" };
     el("sub").set_text_content(Some(sub));
     health.set_attribute("title", "Open settings and diagnostics").ok();
     let nav = views::tabs(route, status);
@@ -316,7 +326,7 @@ async fn load(route: &str, arg: &str, query: &str, filter: &str, owner: bool) ->
         let hits = get(&format!("search?q={}&scope={}&limit=30", enc(query), enc(filter))).await?;
         let mut html = views::search(&hits, query, filter);
         if STATUS.with_borrow(|st| st["curator"]["running"] == false || st["curator"]["paused"] == true) {
-            html += r#"<button class="ghost waiting-link" data-action="inbox">Recent notes may still be in the inbox →</button>"#;
+            html += &format!(r#"<button class="ghost waiting-link" data-action="inbox">{} Check the inbox for recent notes</button>"#, crate::icons::icon("inbox"));
         }
         if let [hit] = arr(&hits["results"])
             && hit["kind"] == "page"
@@ -374,7 +384,7 @@ async fn load(route: &str, arg: &str, query: &str, filter: &str, owner: bool) ->
                 html += r#"<section class="card pair-card"><h3>Connect a browser</h3>"#;
                 html += &views::pairing_address(&status, true);
                 html += &format!(
-                    r#"<p>Open this address in your browser. Enter a one-time code within five minutes to give the browser owner access for up to {}. A new code cancels the previous one.</p><button class="btn" data-action="pair">Create one-time code</button><output id="pair-output"></output></section>"#,
+                    r#"<p>Owner access for up to {}. Only the latest code works, and it expires in five minutes.</p><button class="btn" data-action="pair">Create one-time code</button><output id="pair-output"></output></section>"#,
                     duration(&status)
                 );
             }
@@ -442,7 +452,14 @@ async fn act(action: &str, mut data: V) -> Result<(), String> {
     match action {
         "connect" => {
             let remember = https() && el("remember").unchecked_into::<HtmlInputElement>().checked();
-            let response = post("connect", &json!({"code":input("pair-code").trim(),"remember":remember})).await?;
+            let code = input("pair-code");
+            if code.trim().is_empty() {
+                return Err("Enter a browser code.".into());
+            }
+            if code.trim().starts_with("xl_app_") {
+                return Err("That code connects an app. Request a browser code instead.".into());
+            }
+            let response = post("connect", &json!({"code":code.trim(),"remember":remember})).await?;
             if response["remembered"] != true {
                 let session = response["session"].as_str().filter(|s| s.len() == 64).ok_or("Invalid session")?;
                 let storage = win().session_storage().ok().flatten().ok_or("Allow tab storage to connect")?;
@@ -673,10 +690,12 @@ fn click(ev: Event) {
                 return;
             }
             let _ = b.set_attribute("disabled", "");
+            let _ = b.set_attribute("aria-busy", "true");
             spawn_local(async move {
                 if let Err(msg) = act(&action, data).await {
                     notice(&msg);
                 }
+                b.remove_attribute("aria-busy").ok();
                 if !b.class_list().contains("save-model") || b.closest("[data-edited]").ok().flatten().is_some() {
                     let _ = b.remove_attribute("disabled");
                 }

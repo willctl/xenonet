@@ -1,5 +1,15 @@
 pub fn icon(name: &str) -> String {
     let path = match name {
+        "access" => {
+            r#"<path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" d="M12 2 21 6v6l-3 6-6 4-6-4-3-6V6zM9 11l3-3 3 3-3 3zM12 14v3"/>"#
+        }
+        "console" => r#"<path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" d="M2 5h16l4 4v11H2zM6 10l3 3-3 3m6 0h5"/>"#,
+        "pair-key" => {
+            r#"<path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" d="M2 9l4-5h6l4 5-4 5H6zM14 12l8 8m-5-5 2-2m0 4 2-2"/><circle cx="8.5" cy="9" r="1.6"/>"#
+        }
+        "timer" => {
+            r#"<path fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" d="M9 2h6m-3 0v3m0 4v4l4 2m3-8 2-2"/><circle cx="12" cy="13" r="8" fill="none" stroke="currentColor" stroke-width="1.65"/>"#
+        }
         "filing" => {
             r#"<path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" d="m3 7 9-5 9 5-9 5zM3 12l9 5 9-5M3 17l9 5 9-5M9 7h6"/>"#
         }
