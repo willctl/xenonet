@@ -87,7 +87,7 @@ xinit() {
 xbuild() {
   local head stamp="$NEW/.lab-built"
   local repo="$HOME/xenonet/.integration/xenolith"
-  head=2f61ec44000b81d03552d862ca737a31c0d4c383
+  head=9216c965eb2c916849eca62e083f8bdbfc0ed7f4
   if [ ! -d "$repo/.git" ]; then
     git clone -q --no-checkout https://github.com/willctl/xenolith.git "$repo"
   fi

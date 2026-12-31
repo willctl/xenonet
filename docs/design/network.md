@@ -594,7 +594,9 @@ and says so.
    same fields with its own label, sign the `add` with the person's
    presence there, and answer with the chain and the address records it
    holds. When the inviter holds the person's root key, it also pairs the
-   new machine's device into the person chain, which asks again. An
+   new machine's device into the person chain, which asks again. A
+   device the person already has needs no pairing, but the joiner only
+   names it, so the person is asked whether that machine acts as them. An
    inviter that proved first would hand anyone with the invite something
    to try all 2^50 codes against offline; this way a guess costs a
    connection, and five wrong codes retire the ticket. An attempt names
@@ -867,7 +869,10 @@ among them.
   machine and account that reads the actor's folder anyway. The actor
   decides again on what it receives: Xenolith on its space chains and its
   signed hello. `chains` hands it copies of this machine's chains, which
-  it verifies from genesis itself.
+  it verifies from genesis itself. When one changes it's told so
+  (`told {t: "chains"}`) and asks for them again: a machine removed from
+  one network keeps its connection by another, whose header still names
+  both.
 - **Its word.** On its session the actor can `say` something to the
   composition root, which decides nothing by it. Xenolith says which spaces
   it curates; the window offers what the person can sign for each, and

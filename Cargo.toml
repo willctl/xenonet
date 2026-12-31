@@ -24,7 +24,7 @@ publish = false
 adytum = { git = "https://github.com/willctl/adytum", rev = "e5e760f624837c1387d32149d819851277953c7d", default-features = false }
 xenonet-actors = { path = "crates/xenonet-actors" }
 # The formats XenoNet writes: JSON, text, times, units, orderings.
-xenolib-text = { git = "https://github.com/willctl/xenolib.git", rev = "7021800758b949261a1665aa632b6b867b45827f" }
+xenolib-text = { git = "https://github.com/willctl/xenolib.git", rev = "96fb61157ce9cab7ab84c569d634e6feb556685b" }
 xenonet-blocks = { path = "crates/xenonet-blocks" }
 xenonet-engine = { path = "crates/xenonet-engine" }
 xenonet-schema = { path = "crates/xenonet-schema" }
@@ -42,7 +42,7 @@ serde_json = { version = "1", features = ["preserve_order"] }
 # The data model's types in XenoLib, from which the JSON Schemas
 # in schemas/ are written: serde for the data, schemars for the schemas.
 serde = { version = "1", features = ["derive"] }
-xenolib-model = { git = "https://github.com/willctl/xenolib.git", rev = "7021800758b949261a1665aa632b6b867b45827f" }
+xenolib-model = { git = "https://github.com/willctl/xenolib.git", rev = "96fb61157ce9cab7ab84c569d634e6feb556685b" }
 # Names the field a document fails at, which serde's own errors don't.
 serde_path_to_error = "0.1"
 xenonet-adapter = { path = "crates/xenonet-adapter" }
@@ -122,7 +122,7 @@ xenonet-mcp = { path = "crates/xenonet-mcp" }
 # The typed protocol between the service and its cores' drivers.
 xenonet-api = { path = "crates/xenonet-api" }
 # The system as XenoNet reads it: home, platform, random ids, fetch, lines.
-xenolib-os = { git = "https://github.com/willctl/xenolib.git", rev = "7021800758b949261a1665aa632b6b867b45827f" }
+xenolib-os = { git = "https://github.com/willctl/xenolib.git", rev = "96fb61157ce9cab7ab84c569d634e6feb556685b" }
 xenonet-service = { path = "crates/xenonet-service" }
 # The local HTTP API and its event stream, over xenonet-api alone.
 xenonet-http = { path = "crates/xenonet-http" }
@@ -149,18 +149,18 @@ reqwest = { version = "0.13", default-features = false, features = ["rustls-no-p
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 # One network across machines (docs/design/network.md): a host's keys, its
 # signed and sealed frames, the roster, the gateway's routes and the link.
-xenolib-net = { git = "https://github.com/willctl/xenolib.git", rev = "7021800758b949261a1665aa632b6b867b45827f" }
-xenolib-id = { git = "https://github.com/willctl/xenolib.git", rev = "7021800758b949261a1665aa632b6b867b45827f" }
+xenolib-net = { git = "https://github.com/willctl/xenolib.git", rev = "96fb61157ce9cab7ab84c569d634e6feb556685b" }
+xenolib-id = { git = "https://github.com/willctl/xenolib.git", rev = "96fb61157ce9cab7ab84c569d634e6feb556685b" }
 # Signed hash chains and their policies: the network's roster, a person's
 # device keys.
-xenolib-log = { git = "https://github.com/willctl/xenolib.git", rev = "7021800758b949261a1665aa632b6b867b45827f" }
+xenolib-log = { git = "https://github.com/willctl/xenolib.git", rev = "96fb61157ce9cab7ab84c569d634e6feb556685b" }
 # Who may do what, decided at the receiver.
-xenolib-authz = { git = "https://github.com/willctl/xenolib.git", rev = "7021800758b949261a1665aa632b6b867b45827f" }
+xenolib-authz = { git = "https://github.com/willctl/xenolib.git", rev = "96fb61157ce9cab7ab84c569d634e6feb556685b" }
 # The one store, <state>/xenonet.sqlite.
 xenonet-store = { path = "crates/xenonet-store" }
 # The machine's own keys (the Secure Enclave, polkit), for the composition
 # root alone, and fakes of them.
-xenolib-keys = { git = "https://github.com/willctl/xenolib.git", rev = "7021800758b949261a1665aa632b6b867b45827f" }
+xenolib-keys = { git = "https://github.com/willctl/xenolib.git", rev = "96fb61157ce9cab7ab84c569d634e6feb556685b" }
 # The network's Ed25519 signatures, HKDF-SHA256, ChaCha20-Poly1305, HMAC
 # and SHA-256: ring, which rustls already builds on.
 ring = "0.17"

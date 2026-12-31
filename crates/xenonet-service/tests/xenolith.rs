@@ -501,6 +501,55 @@ async fn a_space_shared_into_one_network_reaches_its_members_alone_and_a_grant_w
     assert!(!s.logged(&atlas), "studio was never told of atlas");
 }
 
+/// Two machines share two networks over one connection. Removed from one, a
+/// machine gets nothing more by it though the other keeps it connected, and
+/// neither Xenolith is restarted or connects again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_machine_removed_from_one_network_gets_nothing_more_by_it_while_another_keeps_it_connected() {
+    let (hub, peer) = (Host::new("hub").await, Host::new("peer").await);
+    let gone = network(&hub, &peer, "home", "hub", "peer").await;
+    let kept = network(&hub, &peer, "work", "hub", "peer").await;
+    linked(&hub, &[&peer, &peer]).await;
+    let (h, p) = (Lith::start("hub", &hub), Lith::start("peer", &peer));
+    for (lith, host) in [(&h, &hub), (&p, &peer)] {
+        host.approve(&lith.key()).await;
+        until(&format!("{}'s Xenolith attached to its XenoNet", lith.name), 60, || lith.status()["xenonet"]["mode"] == "attached").await;
+    }
+
+    let id_of = |name: &str| {
+        let addr = format!("project:{name}");
+        let list = h.run(&["spaces", "--json"], None);
+        list["spaces"].as_array().and_then(|a| a.iter().find(|x| x["space"] == addr.as_str()).and_then(|x| x["chain"]["id"].as_str().map(String::from)))
+    };
+    let write = |space: &str, body: &str| std::fs::write(h.wiki.join("spaces/project").join(space).join("pages/plan.md"), page("Plan", body)).unwrap();
+    for (name, net) in [("atlas", &gone), ("notes", &kept)] {
+        h.run(&["spaces", "add", &format!("project:{name}")], None);
+        write(name, "First.");
+        until("the hub founded its space", 20, || id_of(name).is_some()).await;
+        let id = id_of(name).unwrap();
+        until("the window sees the space", 30, || hub.offers(&id) == vec![("moveOwner".to_string(), None)]).await;
+        hub.context.sign(&id, &Asked::MoveOwner, true).await.unwrap();
+        until("the window offers to share it", 30, || hub.offers(&id).iter().any(|(op, n)| op == "shareNetwork" && n.as_ref() == Some(net))).await;
+        hub.context.sign(&id, &Asked::Share { network: net.clone(), level: Level::Append }, true).await.unwrap();
+        until("its page at the peer", 60, || p.page(name, "plan").is_some_and(|x| x.contains("First."))).await;
+    }
+    let networks = || -> Vec<Value> { h.status()["xenonet"]["peers"].as_array().into_iter().flatten().map(|x| x["networks"].clone()).collect() };
+    let mut both = vec![gone.clone(), kept.clone()];
+    both.sort();
+    assert_eq!(networks(), vec![json!(both)]);
+
+    let (s, v) = hub.call("POST", "/api/net/remove", json!({ "host": "peer", "network": "home" })).await;
+    assert_eq!(s, 200, "{v}");
+    // At once: XenoNet says the chains changed. By itself Xenolith asks each minute.
+    until("the hub's Xenolith counts the peer in the other network alone", 20, || networks() == vec![json!([kept])]).await;
+
+    write("atlas", "Second, after the removal.");
+    write("notes", "Second, still shared.");
+    until("the other network's page at the peer", 60, || p.page("notes", "plan").is_some_and(|x| x.contains("still shared"))).await;
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert!(p.page("atlas", "plan").is_some_and(|x| x.contains("First.")), "what it had stays, and nothing newer reaches it");
+}
+
 /// One machine is the root of the person's memory: it curates its own
 /// (machine:local) and shares it into one network, to read and to send notes.
 /// The follower's apps use it as theirs, though nothing on the follower can

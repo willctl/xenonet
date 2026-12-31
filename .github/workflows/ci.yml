@@ -59,7 +59,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: willctl/xenolith
-          ref: 2f61ec44000b81d03552d862ca737a31c0d4c383
+          ref: 9216c965eb2c916849eca62e083f8bdbfc0ed7f4
           path: .integration/xenolith
           persist-credentials: false
       # The registry and the debug build, keyed on the toolchain, the lock file
